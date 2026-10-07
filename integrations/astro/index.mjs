@@ -16,9 +16,13 @@
  * any Astro project. The helpers NEVER throw — a bad entry returns {} and the
  * build goes on; the field is simply not editable.
  *
+ * Added to astro.config.mjs as an integration, it also publishes the
+ * collections' schemas with the site, at /kiln-schema.json, so the editor
+ * can refuse a value the next build would turn away.
+ *
  * Set KILN_DISABLE=1 in a build's environment to strip provenance from that
- * build (the helpers return {}), e.g. if you'd rather not publish your
- * repo's content paths on the production site.
+ * build (the helpers return {} and no schema is published), e.g. if you'd
+ * rather not publish your repo's content paths on the production site.
  */
 
 const ATTR = 'data-kiln-source';
@@ -61,12 +65,27 @@ function entryPath(entry) {
   return p;
 }
 
+/** The reference for one field: path#pointer, with its type and its collection when known; null when underivable. */
+function ref(path, pointer, type, collection) {
+  if (!path) return null;
+  const q = [];
+  if (typeof type === 'string' && /^[a-z]+$/.test(type)) q.push(`type=${type}`);
+  if (typeof collection === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(collection)) q.push(`c=${collection}`);
+  return `${path}#${pointer}${q.length ? `?${q.join('&')}` : ''}`;
+}
+
+/** The front matter pointer for a key or an array of keys/indexes; null when unusable. */
+function fmPointer(field) {
+  if (field == null || field === '') return null;
+  const segs = Array.isArray(field) ? field : [field];
+  if (!segs.length || segs.some(s => s == null || s === '')) return null;
+  return `/frontmatter/${segs.map(esc).join('/')}`;
+}
+
 /** Build the attrs object, or {} when disabled/underivable. */
-function attrs(path, pointer, type) {
-  if (!path) return {};
-  let ref = `${path}#${pointer}`;
-  if (typeof type === 'string' && /^[a-z]+$/.test(type)) ref += `?type=${type}`;
-  return { [ATTR]: ref };
+function attrs(path, pointer, type, collection) {
+  const r = ref(path, pointer, type, collection);
+  return r ? { [ATTR]: r } : {};
 }
 
 /**
@@ -79,14 +98,29 @@ function attrs(path, pointer, type) {
  * `field` is a frontmatter key, or an array of keys/indexes for nested values.
  * `opts.type` (string|text|markdown|date|time|enum|boolean|number|url|image)
  * tells the editor how to validate — otherwise it degrades to string.
+ *
+ * A picture and a link carry a second field:
+ *
+ *   <img {...kilnSource(entry, 'cover', { type: 'image', alt: 'coverAlt' })} src={…} alt={entry.data.coverAlt} />
+ *   <a {...kilnSource(entry, ['cta', 'label'], { href: ['cta', 'href'] })} href={entry.data.cta.href}>{entry.data.cta.label}</a>
+ *
+ * `opts.alt` names the field that holds the picture's description, and
+ * `opts.href` the field that holds the link's address.
  * Returns {} when the entry can't be resolved or KILN_DISABLE is set.
  */
 export function kilnSource(entry, field, opts = {}) {
   if (disabled()) return {};
-  if (field == null || field === '') return {};
-  const segs = Array.isArray(field) ? field : [field];
-  if (!segs.length || segs.some(s => s == null || s === '')) return {};
-  return attrs(entryPath(entry), `/frontmatter/${segs.map(esc).join('/')}`, opts && opts.type);
+  const pointer = fmPointer(field);
+  if (!pointer) return {};
+  const path = entryPath(entry);
+  const collection = entry && entry.collection;
+  const out = attrs(path, pointer, opts && opts.type, collection);
+  if (!out[ATTR]) return {};
+  const alt = opts && fmPointer(opts.alt);
+  if (alt) out[`${ATTR}-alt`] = ref(path, alt, undefined, collection);
+  const href = opts && fmPointer(opts.href);
+  if (href) out[`${ATTR}-href`] = ref(path, href, 'url', collection);
+  return out;
 }
 
 /**
@@ -106,27 +140,49 @@ export function kilnBody(entry) {
 let announced = false;
 
 /**
- * The Astro integration. In v1 it is deliberately a no-op — provenance comes
- * from the explicit helpers above — so adding it to astro.config.mjs today
- * only announces how to use them. Automatic stamping of collection fields and
- * the .kiln/schema.json export land in a later version under this same entry
- * point, which is why it exists now.
+ * The Astro integration. Provenance comes from the explicit helpers above;
+ * the integration publishes the collections' schemas with the built site, at
+ * /kiln-schema.json, as Astro itself describes them (JSON Schema, from
+ * .astro/collections/). The editor reads it to refuse a value the next build
+ * would turn away: one too long, an address that is not a full one, a field
+ * the site requires left empty.
  *
  *   import kiln from '@kilncms/astro';
  *   export default defineConfig({ integrations: [kiln()] });
  */
 export default function kiln() {
+  let root = null;
   return {
     name: '@kilncms/astro',
     hooks: {
       'astro:config:setup'(ctx) {
+        if (ctx && ctx.config && ctx.config.root) root = ctx.config.root;
         if (announced) return;
         announced = true;
         const log = ctx && ctx.logger && typeof ctx.logger.info === 'function'
           ? (m) => ctx.logger.info(m)
           : (m) => console.log(`[@kilncms/astro] ${m}`);
-        log('Kiln provenance: use the kilnSource()/kilnBody() helpers; automatic stamping and schema export land later');
+        log('Kiln provenance: use the kilnSource()/kilnBody() helpers; the collections\' schemas are published as /kiln-schema.json');
         if (disabled()) log('KILN_DISABLE is set — helpers emit no provenance in this build');
+      },
+      async 'astro:build:done'(ctx) {
+        // Never fails a build: a site without schemas is edited as before.
+        try {
+          if (disabled() || !root || !ctx || !ctx.dir) return;
+          const fs = await import('node:fs/promises');
+          const from = new URL('.astro/collections/', root);
+          const collections = {};
+          for (const name of (await fs.readdir(from).catch(() => [])).sort()) {
+            const m = /^([A-Za-z0-9_-]{1,64})\.schema\.json$/.exec(name);
+            if (!m) continue;
+            try { collections[m[1]] = JSON.parse(await fs.readFile(new URL(name, from), 'utf8')); } catch { /* left out */ }
+          }
+          if (!Object.keys(collections).length) return;
+          await fs.writeFile(new URL('kiln-schema.json', ctx.dir), JSON.stringify({ version: 1, collections }));
+        } catch (err) {
+          const warn = ctx && ctx.logger && typeof ctx.logger.warn === 'function' ? (m) => ctx.logger.warn(m) : (m) => console.warn(`[@kilncms/astro] ${m}`);
+          warn(`kiln-schema.json was not written: ${err && err.message ? err.message : err}`);
+        }
       },
     },
   };
