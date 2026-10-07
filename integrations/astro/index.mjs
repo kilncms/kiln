@@ -137,6 +137,22 @@ export function kilnBody(entry) {
   return attrs(entryPath(entry), '/body');
 }
 
+/**
+ * Marks the element that shows one entry: a card in a list, or the article
+ * on the entry's own page. The editor puts the entry's own controls there
+ * (copy, remove, draft, schedule, move up or down, history):
+ *
+ *   <li {...kilnEntry(post)}>…</li>
+ */
+export function kilnEntry(entry) {
+  if (disabled()) return {};
+  const path = entryPath(entry);
+  if (!path) return {};
+  const collection = entry && entry.collection;
+  const c = typeof collection === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(collection) ? `?c=${collection}` : '';
+  return { 'data-kiln-entry': `${path}${c}` };
+}
+
 let announced = false;
 
 /**
