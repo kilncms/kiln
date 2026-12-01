@@ -558,7 +558,8 @@ export async function sendOnce(env, key, to, mail, about = null) {
   if (!customerMailOn(env) || !mailAddress(to)) return { ok: false, reason: 'not sent' };
   const marker = `mail:${key}`;
   try { if (await env.KILN.get(marker)) return { ok: false, reason: 'already sent' }; } catch { /* a read that fails is not a reason to stay silent */ }
-  const sent = await sendMail(env, to, mail);
+  // The site goes with it, so a mail that fails is counted with its site (the problem tally, problems.js).
+  const sent = await sendMail(env, to, mail, { repo: about?.repo || null, site_id: about?.site_id || null });
   if (sent.ok) { try { await env.KILN.put(marker, String(Date.now()), { expirationTtl: 60 * 86400 }); } catch { /* the mail went: at worst it goes once more */ } }
   // The activity record (activity.js): the kind of email and the site it was about, nothing else.
   if (sent.ok) await noteEmailSent(env, key, about || {});

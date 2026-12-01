@@ -368,3 +368,20 @@ test('the site\'s sign-in card and the members sign-in page offer the email link
   assert.ok(members.indexOf('Get a sign-in link by email') > members.indexOf('Continue with Google'));
   assert.match(members, /go\('email'\)/);
 });
+
+test('a wrong code is counted before the security log is written, so a slow log does not leave more time for guesses', async () => {
+  const w = world();
+  const a = await ask(w, 'ada@example.com');
+  const wrong = a.code === '000000' ? '111111' : '000000';
+  const [key] = w.keys('ecode:');
+  // What the code's record held each time the security log was reached (security-log.js reads this setting first).
+  const seen = [];
+  Object.defineProperty(w.env, 'SECURITY_LOG', { enumerable: true, get() { seen.push(w.kv.map.has(key) ? (w.json(key).tries ?? 0) : 'gone'); return 'on'; } });
+  assert.equal((await typeCode(w, a.req, wrong)).status, 400);
+  assert.ok(seen.length >= 1, 'the security log was reached');
+  assert.equal(seen[seen.length - 1], 1, 'the first wrong code was already counted');
+  for (let i = 0; i < 3; i++) assert.equal((await typeCode(w, a.req, wrong)).status, 400);
+  seen.length = 0;
+  assert.equal((await typeCode(w, a.req, wrong)).status, 403);
+  assert.equal(seen[seen.length - 1], 'gone', 'and the fifth had already ended the code');
+});

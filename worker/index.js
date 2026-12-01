@@ -3769,17 +3769,19 @@ async function emailCodeFinish(request, env) {
   }
   const right = !!rec.code && /^\d{6}$/.test(code) && (await sha256Hex(`${req}:${code}`)) === rec.code;
   if (!right) {
+    // The count first (or the end of the code, at the last try), before anything else is waited for: the
+    // security log is a database write that can take seconds, and a guess sent meanwhile must find the count.
+    const tries = (Number(rec.tries) || 0) + 1;
+    if (tries >= EMAIL_CODE_TRIES) await env.KILN.delete(key);
+    else await env.KILN.put(key, JSON.stringify({ ...rec, tries }), { expirationTtl: secondsLeft(rec.exp) });
     // The security log (security-log.js): a code typed wrong, for the site it was asked at; never the code or the address.
     await noteSecurity(env, { kind: 'wrong_code', repo: place.repo });
-    const tries = (Number(rec.tries) || 0) + 1;
     if (tries >= EMAIL_CODE_TRIES) {
       await noteSecurity(env, { kind: 'rate_limited', repo: place.repo, detail: 'code_tries' });
-      await env.KILN.delete(key);
       return privatePage(html(`<h1>This code no longer works</h1>
         <p>The code was typed wrong ${EMAIL_CODE_TRIES} times, so it no longer works. The link in the same email still does, until its 15 minutes are over.</p>
         <p><a class="btn" href="${esc(askAgainLink(place))}">Ask for a new link</a></p>`, 403));
     }
-    await env.KILN.put(key, JSON.stringify({ ...rec, tries }), { expirationTtl: secondsLeft(rec.exp) });
     const left = EMAIL_CODE_TRIES - tries;
     return emailCheckPage(place, { req, note: `That code is not right. You can try ${left} more ${left === 1 ? 'time' : 'times'}.` }, 400);
   }

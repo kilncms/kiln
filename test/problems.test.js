@@ -12,7 +12,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import worker from '../worker/index.js';
 import { noteProblem, notePublishFailed, forgetProblems, pruneProblems, refusedAfterRetries, refusedAtDoor, PROBLEM_KINDS, easternDay, easternMonday, dayPlus, addUp, WRITE_GIVEN_UP_MS } from '../worker/problems.js';
-import { sendMail } from '../worker/mail.js';
+import { sendMail, sendOnce } from '../worker/mail.js';
 import { notifyOwner } from '../worker/cloud.js';
 import { fakeKV, withFetch } from './worker-harness.js';
 import { cloudEnv, addSite, addAccount, d1Skip } from './d1-fake.js';
@@ -236,4 +236,14 @@ test('a burst while a row is being written is written by that same request, and 
   assert.equal(await addUp(db, 'row', { count: 1 }, failing, (e) => said.push(String(e.message))), false);
   assert.deepEqual(said, ['database down']);
   assert.equal(await addUp(db, 'row', { count: 1 }, async (r) => { written.push({ ...r }); }, () => {}), true, 'the row is free after a failed write');
+});
+
+test('a customer email sent once that fails is counted with its site, so the problems page can say whose mail failed', { skip: d1Skip }, async () => {
+  const { env } = world();
+  await quiet(() => hushed(async () => {
+    Object.assign(env, { NOTIFY: down, CUSTOMER_MAIL_FROM: 'hello@kiln.example' });
+    const res = await sendOnce(env, 'trial-soon:site-2', 'uma@example.com', { subject: 'Your free days end soon', text: 'x' }, { site_id: 'site-2' });
+    assert.deepEqual(res, { ok: false, reason: 'send failed' });
+  }));
+  assert.deepEqual(rows(env), [{ kind: 'email_not_sent', site_id: 'site-2', detail: 'customer', count: 1 }]);
 });
