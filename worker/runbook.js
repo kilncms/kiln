@@ -278,6 +278,12 @@ npx wrangler secret list --env production</pre>
           <tr><td>part 3: forwarded addresses</td><td>Switches a forwarded address on once its inbox has confirmed. Stops waiting after 30 days.</td><td>The customer: when it is on, one reminder after 7 days, and when Kiln stops waiting.</td></tr>
           <tr><td>part 4: copies</td><td>Gives up on a copying job that has said nothing for 30 minutes.</td><td>The customer and you.</td></tr>
           <tr><td>part 5: hosted sites</td><td>Tries again a copy to the hosting that failed, five a run at most. Looks at up to twenty repositories for a change nobody announced. Takes down a site whose time on the hosting is over. Takes down old previews. Brings a hosted site's editor up to the released one.</td><td>You: "Kiln took REPOSITORY down from its hosting".</td></tr>
+          <tr><td><code>sitechecks</code></td><td>Looks whether a few sites and their Kiln pages answer, each site once a day. Runs only while <code>SITE_CHECK_DAILY</code> is on.</td><td>Nothing.</td></tr>
+          <tr><td><code>totals</code></td><td>Writes one line a day of Kiln's own totals. Runs only while <code>DAILY_TOTALS</code> is on.</td><td>Nothing.</td></tr>
+          <tr><td><code>security</code></td><td>Deletes security log rows older than 90 days. Runs only while <code>SECURITY_LOG</code> is on.</td><td>Nothing.</td></tr>
+          <tr><td><code>problems</code></td><td>Deletes problem tally rows older than 400 days, and those of removed sites. Runs only while <code>PROBLEM_TALLY</code> is on.</td><td>Nothing.</td></tr>
+          <tr><td><code>features</code></td><td>Deletes feature use rows older than 400 days, and those of removed sites. Runs only while <code>FEATURE_USE</code> is on.</td><td>Nothing.</td></tr>
+          <tr><td><code>alerts</code></td><td>Reads the last hour of the security log for a burst of refused requests or a reach into another account. Runs only while <code>ALERTS</code> and <code>SECURITY_LOG</code> are on.</td><td>You: "Kiln alert: many refused requests in the last hour" and "Kiln alert: a refused reach into another account", each at most once an hour.</td></tr>
         </tbody>
       </table></div>
       <h3 class="sub">Every minute</h3>
@@ -709,6 +715,12 @@ npx wrangler tail --env production</pre>
           <tr><td><code>signin_trouble</code></td><td>A sign-in failed, with the reason.</td></tr>
           <tr><td><code>webhook_rejected</code></td><td>A notice about billing arrived that was not signed properly.</td></tr>
           <tr><td><code>notify_failed</code>, <code>customer_mail_failed</code></td><td>A note to you, or an email to a customer, could not be sent.</td></tr>
+          <tr><td><code>stripe_charge_unknown</code></td><td>Stripe sent a refund or a dispute that matches no site Kiln knows. Nothing was recorded. Look the charge up in Stripe.</td></tr>
+          <tr><td><code>cron_heartbeat_not_written</code></td><td>The five-minute run could not note that it ran, so <code>/healthz?deep=1</code> shows its last run as older than it was.</td></tr>
+          <tr><td><code>security_not_written</code>, <code>problem_not_written</code>, <code>feature_not_written</code></td><td>One count for the security log, the problem tally or feature use could not be kept. The request was answered as usual. Many of these in a row mean the database is not taking writes.</td></tr>
+          <tr><td><code>security_not_read</code>, <code>daily_totals_not_read</code>, <code>problems_not_read</code>, <code>features_not_read</code></td><td>You asked to read one of those records, or the daily totals, and the database did not answer. Ask again.</td></tr>
+          <tr><td><code>problems_not_removed</code>, <code>features_not_removed</code></td><td>A removed site's counts could not be deleted at once. The five-minute run deletes them later.</td></tr>
+          <tr><td><code>alert_not_sent</code></td><td>An alert to you could not be made: the line names its kind and what failed. Nothing is sent while the stored values (KV) cannot be read or written. Look at the thing the alert would have been about.</td></tr>
         </tbody>
       </table></div>
       <div class="call caution"><span class="tag">One thing to watch</span><p>The test service once logged "Worker exceeded memory limit" during the release checks, on a request that saved pictures. Its cause has not been found. If you ever see that line on production, write down the time and the request, and treat it as a fault to report, not a blip.</p></div>
