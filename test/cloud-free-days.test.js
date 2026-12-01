@@ -179,6 +179,30 @@ test('free days: the same add tried again once GitHub answers adds the site, wit
   for (const k of CLUB) assert.equal(Number(w.env.KILN.map.get(k)), a.site.created_at);
 });
 
+const look = (w, token, query) => withFetch(w.handler, async () => {
+  const res = await worker.fetch(new Request(`https://worker.example/cloud/sites/look?${query}`, { headers: { Authorization: `Bearer ${token}`, Origin: 'https://app.example' } }), w.env);
+  return { status: res.status, body: await res.json() };
+});
+
+test('free days: a look that does not get the repository\'s number names no days (null), unless the days are over already', { skip: d1Skip }, async () => {
+  const w = world({});
+  const q = 'repo=ada/club&origin=https://club.example';
+  const r = await look(w, 'ada', q);
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.body.add, { ok: true });
+  assert.deepEqual([r.body.free_days, r.body.free_days_sentence], [null, null]);
+  // the address's days are over: none, whatever the repository's mark would say
+  ago(w.env, 8, 'firstseen:https://club.example');
+  const over = await look(w, 'ada', q);
+  assert.deepEqual([over.body.free_days, over.body.free_days_sentence], [0, "This site's address has had its free days on Kiln, and they are over, so this site has none. Subscribe on the site's row to edit it."]);
+  // once GitHub gives the number, the days are counted as before
+  w.env.KILN.map.delete('firstseen:https://club.example');
+  w.numbers['ada/club'] = 4242;
+  const known = await look(w, 'ada', q);
+  assert.deepEqual([known.body.free_days, known.body.free_days_sentence], [7, null]);
+  assert.deepEqual(marks(w.env), [], 'a look writes no mark');
+});
+
 test('free days: the clock starts at the earliest mark, whichever it is', { skip: d1Skip }, async () => {
   const env = cloudEnv(fakeKV());
   const now = Date.now();
