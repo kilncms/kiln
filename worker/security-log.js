@@ -22,10 +22,13 @@
  *
  * The kinds, and the words `detail` holds for each:
  *   rate_limited     asked too often. address, standing, session (index.js rateLimited, standingLimited,
- *                    workLimited); signin_email, signin_network (emailLoginSend); code_tries (emailCodeFinish)
+ *                    workLimited); signin_email, signin_network (emailLoginSend); code_tries (emailCodeFinish);
+ *                    changes (cloud.js changesLimited, a site's recent changes); people (cloud.js
+ *                    peopleLimited, the dashboard's People routes)
  *   wrong_code       a sign-in code typed wrong (emailCodeFinish)
  *   cross_account    refused because the site or account is not the asker's. other_site, origin_repo, no_push
- *                    (index.js, the editor door); site, repo (cloud.js ownedSite); admin (the admin routes)
+ *                    (index.js, the editor door); site, repo (cloud.js ownedSite); people (cloud.js peopleSite:
+ *                    GitHub says the owner of the site row can no longer push to its repository); admin (the admin routes)
  *   bad_signature    a message claiming to be from Stripe or GitHub whose signature failed. stripe, github
  *   operator_signin  the operator signed in to the dashboard, about the operator only. github
  */
