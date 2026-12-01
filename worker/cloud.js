@@ -4064,7 +4064,7 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     }
     // One site, for the operator's site page: how many people may edit it and in which roles (never who), its
     // recent commits (readChanges), where it is served and its own domain, and what Kiln did when it first put
-    // it up. Read when asked; nothing kept.
+    // it up. Read when asked; nothing about a person is kept, though the App's token for the repository may be, as on every route.
     if (path === '/admin/cloud/site' && request.method === 'GET') {
       const id = url.searchParams.get('site');
       const site = id ? await env.kiln_cloud.prepare('SELECT * FROM sites WHERE id = ?').bind(String(id)).first() : null;
@@ -4720,8 +4720,11 @@ async function peopleCount(env, site, tools) {
 /**
  * The operator's look at one site (GET /admin/cloud/site): { id, added_way,
  * people, commits (or null with commits_not_read 'no_access' or 'github'),
- * hosting, domain, looked_after }. GitHub is asked for the commits only.
- * Nothing is written.
+ * hosting, domain, looked_after }. Nothing about a person is written. As on
+ * every other route, the GitHub App's installation token for the repository
+ * may be fetched and kept: when none is kept, GitHub is asked for one, it is
+ * kept for 50 minutes (`itok:`) and the repository's identity is put on record
+ * (`rsee:`, `rid:`, `rname:`, lookUpRepo), before the commits are asked for.
  */
 async function operatorSite(env, site, tools) {
   const kept = Number(site.kept) === 1;
