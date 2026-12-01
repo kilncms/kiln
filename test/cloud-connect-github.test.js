@@ -41,7 +41,7 @@ const TAKEN = 'That GitHub account already has a Kiln account of its own, so it 
 const OTHER = 'This Kiln account is connected to the GitHub account eve-gh, and you came back from GitHub as mallory. Nothing was changed. Sign in to GitHub as eve-gh, then connect again.';
 const LINKED_ADDRESS = 'Kiln writes to the address this account was started with, the one Google or a sign-in link confirmed. Nobody confirms an address typed here, so it cannot take that one\'s place.';
 const NEEDS_GITHUB_TO_ADD = 'Adding a repository of your own needs a GitHub sign-in. Sign out, then sign in with GitHub.';
-const NEEDS_GITHUB_FOR_SITE = 'This site is in a GitHub repository, and you are signed in with Google. Sign out, then sign in with GitHub.';
+const NEEDS_GITHUB_FOR_SITE = 'This needs a GitHub sign-in, and you signed in with Google or by email. Sign out, then sign in with GitHub.';
 const ELSEWHERE = 'Kiln could not tell that this sign-in was started in this browser, so nobody was signed in.';
 
 function env(extra = {}) {
