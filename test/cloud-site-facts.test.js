@@ -23,13 +23,16 @@ const stripe = (url) => {
 };
 const ALL_PRICES = { STRIPE_PRICE_CLOUD_YEARLY: 'price_cloud_year', STRIPE_PRICE_MANAGED: 'price_managed', STRIPE_PRICE_MANAGED_YEARLY: 'price_managed_year' };
 
+const meRequest = () => new Request('https://worker.example/cloud/me', { headers: { Authorization: 'Bearer tok' } });
+/** The dashboard loads twice: the first load has Stripe's prices read after it answers (waitUntil), the second is answered from them. */
 async function me(env) {
-  const res = await worker.fetch(new Request('https://worker.example/cloud/me', { headers: { Authorization: 'Bearer tok' } }), env);
+  for (let i = 0; i < 2; i++) { const waits = []; await worker.fetch(meRequest(), env, { waitUntil: (w) => waits.push(w) }); await Promise.all(waits); }
+  const res = await worker.fetch(meRequest(), env);
   assert.equal(res.status, 200);
   const body = await res.json();
   return { body, text: JSON.stringify(body), site: (id) => body.sites.find(s => s.id === id) };
 }
-const facts = (s) => ({ billing_period: s.billing_period, paid_until: s.paid_until, last_publish: s.last_publish, price: s.price });
+const facts = (s) => { assert.equal('billing_period' in s, false, 'the period is told by `yearly` only'); return { paid_until: s.paid_until, last_publish: s.last_publish, price: s.price }; };
 
 test('/cloud/me: a paid site by the month says when it is paid until, when it was last published, and its price', { skip: d1Skip }, async () => {
   const env = cloudEnv(fakeKV(), ALL_PRICES);
@@ -37,7 +40,7 @@ test('/cloud/me: a paid site by the month says when it is paid until, when it wa
   addSite(env, { status: 'active', stripe_subscription_id: 'sub_1', billing_period: 'month', paid_until: until, last_publish: published });
   await withFetch(stripe, async () => {
     const { site, text } = await me(env);
-    assert.deepEqual(facts(site('site-1')), { billing_period: 'month', paid_until: until, last_publish: published, price: { cents: 499, period: 'month' } });
+    assert.deepEqual(facts(site('site-1')), { paid_until: until, last_publish: published, price: { cents: 499, period: 'month' } });
     assert.equal(site('site-1').yearly, undefined);
     for (const id of ['sub_1', 'price_cloud', 'cus_']) assert.equal(text.includes(id), false, `no Stripe id (${id}) in the answer`);
   });
@@ -49,7 +52,7 @@ test('/cloud/me: a site on its free days has nothing paid and nothing published,
   addSite(env, { id: 'site-2', repo: 'ada/shop', origin: 'https://shop.example', plan: 'managed', status: 'trialing', created_at: Date.now() - DAY });
   await withFetch(stripe, async () => {
     const { site } = await me(env);
-    assert.deepEqual(facts(site('site-1')), { billing_period: null, paid_until: null, last_publish: null, price: { cents: 499, period: 'month' } });
+    assert.deepEqual(facts(site('site-1')), { paid_until: null, last_publish: null, price: { cents: 499, period: 'month' } });
     assert.deepEqual(site('site-2').price, { cents: 1499, period: 'month' });
     assert.ok(site('site-1').trial_ends > Date.now(), 'the free days are told as before');
   });
@@ -61,7 +64,7 @@ test('/cloud/me: a cancelled site keeps the day it was paid until, and the price
   addSite(env, { status: 'canceled', billing_period: 'month', paid_until: until, access_until: until, last_publish: until - DAY });
   await withFetch(stripe, async () => {
     const { site } = await me(env);
-    assert.deepEqual(facts(site('site-1')), { billing_period: 'month', paid_until: until, last_publish: until - DAY, price: { cents: 499, period: 'month' } });
+    assert.deepEqual(facts(site('site-1')), { paid_until: until, last_publish: until - DAY, price: { cents: 499, period: 'month' } });
     assert.equal(site('site-1').editable, false);
   });
 });
@@ -73,7 +76,7 @@ test('/cloud/me: a site paid by the year gives the year\'s price as its own figu
   addSite(env, { id: 'site-2', repo: 'ada/shop', origin: 'https://shop.example', plan: 'cloud', status: 'active', stripe_subscription_id: 'sub_2', billing_period: 'year', paid_until: until });
   await withFetch(stripe, async () => {
     const { site } = await me(env);
-    assert.deepEqual(facts(site('site-1')), { billing_period: 'year', paid_until: until, last_publish: null, price: { cents: 14999, period: 'year' } });
+    assert.deepEqual(facts(site('site-1')), { paid_until: until, last_publish: null, price: { cents: 14999, period: 'year' } });
     assert.equal(site('site-1').yearly, true);
     assert.deepEqual(site('site-2').price, { cents: 4999, period: 'year' });
   });
@@ -90,7 +93,7 @@ test('/cloud/me: with billing off every price is null and Stripe is not asked', 
   await withFetch(stripe, async (calls) => {
     const { site, body } = await me(env);
     assert.equal(body.billing, false);
-    assert.deepEqual(facts(site('site-1')), { billing_period: 'month', paid_until: until, last_publish: null, price: null });
+    assert.deepEqual(facts(site('site-1')), { paid_until: until, last_publish: null, price: null });
     assert.deepEqual(calls.filter(c => c.url.includes('stripe.com')), []);
   });
 });
@@ -100,6 +103,10 @@ test('/cloud/me: the prices are read from Stripe once and kept an hour; a price 
   const env = cloudEnv(kv, ALL_PRICES);
   addSite(env, { status: 'active', billing_period: 'month' });
   await withFetch(stripe, async (calls) => {
+    // Nothing kept yet, and no waitUntil to read it after: the answer has no price, and Stripe is not asked while it is made.
+    const bare = await (await worker.fetch(meRequest(), env)).json();
+    assert.equal(bare.sites[0].price, null);
+    assert.equal(calls.length, 0);
     await me(env); await me(env);
     assert.equal(calls.filter(c => c.url.includes('stripe.com')).length, 4, 'four prices, read once');
     assert.equal(calls.every(c => c.method === 'GET'), true);
@@ -129,8 +136,8 @@ test('/cloud/me: an older database without the columns still answers, each new f
   const middle = cloudEnv(fakeKV(), { ...ALL_PRICES, d1: { upTo: at('0020_') } });
   addSite(middle, { status: 'active', billing_period: 'month', paid_until: 7, last_publish: 8 });
   await withFetch(stripe, async () => {
-    assert.deepEqual(facts((await me(old)).site('site-1')), { billing_period: null, paid_until: null, last_publish: null, price: { cents: 499, period: 'month' } });
-    assert.deepEqual(facts((await me(middle)).site('site-1')), { billing_period: 'month', paid_until: 7, last_publish: null, price: { cents: 499, period: 'month' } });
+    assert.deepEqual(facts((await me(old)).site('site-1')), { paid_until: null, last_publish: null, price: { cents: 499, period: 'month' } });
+    assert.deepEqual(facts((await me(middle)).site('site-1')), { paid_until: 7, last_publish: null, price: { cents: 499, period: 'month' } });
   });
 });
 

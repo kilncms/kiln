@@ -286,19 +286,27 @@ export const PRICES_KEY = 'stripe:prices';
 /**
  * What each price this service sells costs, as Stripe holds it:
  * [{ plan, period, cents, interval }], `interval` being how often the figure
- * is paid ('month' or 'year'). Read from Stripe (the prices only, as the
- * admin's store line reads them) and kept for an hour, so the dashboard's
- * /cloud/me does not ask Stripe each time it loads; a read that missed a
- * price is kept for five minutes only. A price set to another id is read
- * anew. Empty where billing is off; a price Stripe did not give is left out.
- * Never throws.
+ * is paid ('month' or 'year'). Answered from the copy kept in KV only, so the
+ * dashboard's /cloud/me never waits on Stripe nor asks it while it answers.
+ * A copy older than an hour (five minutes when a price was missing from it),
+ * or none, is read again from Stripe after the answer, through `later`
+ * (the request's waitUntil); with no `later` it is not read. A price set to
+ * another id is not answered from the old copy. Empty where billing is off
+ * or nothing is kept yet; a price Stripe did not give is left out. Never throws.
  */
-export async function knownPrices(env) {
+export async function knownPrices(env, { later = null, now = Date.now() } = {}) {
   const want = billingOn(env) ? stripePrices(env) : [];
-  if (!want.length) return [];
+  if (!want.length || !env.KILN) return [];
   const ids = want.map(([, , id]) => id).join(',');
-  const kept = env.KILN ? await env.KILN.get(PRICES_KEY, 'json').catch(() => null) : null;
-  if (kept && kept.ids === ids && Array.isArray(kept.prices)) return kept.prices;
+  const kept = await env.KILN.get(PRICES_KEY, 'json').catch(() => null);
+  const same = !!(kept && kept.ids === ids && Array.isArray(kept.prices));
+  const fresh = same && now - Number(kept.at) < (kept.prices.length === want.length ? 3600 : 300) * 1000;
+  if (!fresh && typeof later === 'function') later(readPrices(env, want, ids, now).catch(() => {}));
+  return same ? kept.prices : [];
+}
+
+/** knownPrices' read: each price from Stripe (the prices only, as the admin's store line reads them), kept in KV with the moment it was read. */
+async function readPrices(env, want, ids, now) {
   const prices = (await Promise.all(want.map(async ([plan, period, id]) => {
     const p = await stripeCall(env, 'GET', `/prices/${encodeURIComponent(id)}`);
     const b = p.ok ? p.body || {} : null;
@@ -307,7 +315,7 @@ export async function knownPrices(env) {
     const every = b.recurring && b.recurring.interval;
     return { plan, period, cents, interval: every === 'month' || every === 'year' ? every : period };
   }))).filter(Boolean);
-  if (env.KILN) await env.KILN.put(PRICES_KEY, JSON.stringify({ ids, prices }), { expirationTtl: prices.length === want.length ? 3600 : 300 }).catch(() => {});
+  await env.KILN.put(PRICES_KEY, JSON.stringify({ ids, at: now, prices }), { expirationTtl: 7 * 86400 }).catch(() => {});
   return prices;
 }
 
