@@ -31,6 +31,8 @@
  */
 
 export const SECURITY_KINDS = Object.freeze(['rate_limited', 'wrong_code', 'cross_account', 'bad_signature', 'operator_signin']);
+import { addUp } from './problems.js';   // one write at a time for a row, and no request waiting on another's
+
 export const SECURITY_KEEP_DAYS = 90;
 export const SECURITY_DAYS_DEFAULT = 7;
 export const SECURITY_ROWS_MAX = 500;
@@ -52,11 +54,9 @@ const UPSERT = `INSERT INTO security_log (hour, kind, account_id, site_id, detai
   ON CONFLICT (hour, kind, account_id, site_id, detail) DO UPDATE SET count = count + excluded.count,
     first_at = MIN(first_at, excluded.first_at), last_at = MAX(last_at, excluded.last_at)`;
 
-const waiting = new WeakMap();   // the database → Map(row key → the write of that row that has not started)
-
 /**
  * One refusal. `site_id`, or `repo` for a site named by its repository; `detail`
- * one word. Answers true when its row was written (with others, or alone).
+ * one word. Answers true when its row was written.
  */
 export async function noteSecurity(env, { kind, account_id = null, site_id = null, repo = null, detail = null, at = Date.now() } = {}) {
   if (!securityOn(env)) return false;
@@ -69,28 +69,11 @@ export async function noteSecurity(env, { kind, account_id = null, site_id = nul
       detail: typeof detail === 'string' && WORD.test(detail) ? detail : '', count: 1, first: t, last: t,
     };
     const db = env.kiln_cloud;
-    let rows = waiting.get(db);
-    if (!rows) { rows = new Map(); waiting.set(db, rows); }
-    const key = [row.hour, kind, row.account, row.site, row.repo.toLowerCase(), row.detail].join('\n');
-    const queued = rows.get(key);
-    if (queued && !queued.started) {   // this row's write waits already: the refusal is added to it
-      queued.row.count += 1;
-      queued.row.first = Math.min(queued.row.first, t);
-      queued.row.last = Math.max(queued.row.last, t);
-      return await queued.done;
-    }
-    const entry = { row, started: false };
-    entry.done = (queued ? queued.done : Promise.resolve()).then(async () => {
-      entry.started = true;
-      const r = entry.row;
-      try {
-        await db.prepare(UPSERT).bind(r.hour, r.kind, r.account, r.site, r.repo, r.repo, r.detail, r.count, r.first, r.last).run();
-        return true;
-      } catch (e) { notKept(kind, e); return false; }
-      finally { if (rows.get(key) === entry) rows.delete(key); }
-    });
-    rows.set(key, entry);
-    return await entry.done;
+    const key = ['refusal', row.hour, kind, row.account, row.site, row.repo.toLowerCase(), row.detail].join('\n');
+    // One write at a time for a row, and no request waits on another's (problems.js addUp says why).
+    return await addUp(db, key, row,
+      (r) => db.prepare(UPSERT).bind(r.hour, r.kind, r.account, r.site, r.repo, r.repo, r.detail, r.count, r.first, r.last).run(),
+      (e) => notKept(kind, e));
   } catch (e) { notKept(kind, e); return false; }
 }
 

@@ -11,7 +11,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import worker from '../worker/index.js';
-import { noteProblem, notePublishFailed, forgetProblems, pruneProblems, refusedAfterRetries, refusedAtDoor, PROBLEM_KINDS, easternDay, easternMonday, dayPlus } from '../worker/problems.js';
+import { noteProblem, notePublishFailed, forgetProblems, pruneProblems, refusedAfterRetries, refusedAtDoor, PROBLEM_KINDS, easternDay, easternMonday, dayPlus, addUp, WRITE_GIVEN_UP_MS } from '../worker/problems.js';
 import { sendMail } from '../worker/mail.js';
 import { notifyOwner } from '../worker/cloud.js';
 import { fakeKV, withFetch } from './worker-harness.js';
@@ -191,4 +191,49 @@ test('the five-minute run deletes rows older than 400 days and those of sites go
   assert.equal(env.kiln_cloud.row("SELECT COUNT(*) n FROM sites WHERE id = 'site-2'").n, 0);
   assert.equal(env.kiln_cloud.row("SELECT COUNT(*) n FROM problem_tally WHERE site_id = 'site-2'").n, 0);
   assert.equal(env.kiln_cloud.row("SELECT COUNT(*) n FROM problem_tally WHERE site_id = 'site-1'").n, 1);
+});
+
+test('a write that never finishes holds nobody up: later counts for its row go on at once, and the next request takes over what it held', async () => {
+  const db = {}, written = [], said = [];
+  const never = () => new Promise(() => {});                       // its request went away mid-write
+  const write = async (r) => { written.push({ ...r }); };
+  const stuck = addUp(db, 'row', { count: 1, first: 10, last: 10 }, never, (e) => said.push(e));
+  let stuckDone = false;
+  stuck.then(() => { stuckDone = true; });
+  // Two more for the same row while that write hangs: each is answered at once, without a write of its own.
+  const started = Date.now();
+  assert.equal(await addUp(db, 'row', { count: 1, first: 20, last: 20 }, write, () => {}), true);
+  assert.equal(await addUp(db, 'row', { count: 2, first: 5, last: 30 }, write, () => {}), true);
+  assert.ok(Date.now() - started < 500, 'neither waited');
+  assert.deepEqual(written, []);
+  // Another row is never held up by it.
+  assert.equal(await addUp(db, 'other', { count: 1, first: 1, last: 1 }, write, () => {}), true);
+  assert.deepEqual(written, [{ count: 1, first: 1, last: 1 }]);
+  // Once the hung write is given up, the next request writes its own count with what was handed on.
+  assert.ok(WRITE_GIVEN_UP_MS >= 5000 && WRITE_GIVEN_UP_MS <= 60000);
+  assert.equal(await addUp(db, 'row', { count: 1, first: 40, last: 40 }, write, () => {}, { stale: 0 }), true);
+  assert.deepEqual(written[1], { count: 4, first: 5, last: 40 });
+  // And the row is free again: the one after writes alone.
+  assert.equal(await addUp(db, 'row', { count: 1, first: 50, last: 50 }, write, () => {}), true);
+  assert.deepEqual(written[2], { count: 1, first: 50, last: 50 });
+  assert.equal(stuckDone, false);
+  assert.deepEqual(said, []);
+});
+
+test('a burst while a row is being written is written by that same request, and a failed write says so without throwing', async () => {
+  const db = {}, written = [], said = [];
+  let release;
+  const slow = (r) => { written.push({ ...r }); return new Promise((res) => { release = res; }); };
+  const first = addUp(db, 'row', { count: 1 }, slow, () => {});
+  for (let i = 0; i < 5; i++) assert.equal(await addUp(db, 'row', { count: 1 }, slow, () => {}), true);
+  assert.deepEqual(written, [{ count: 1 }]);
+  release();
+  await new Promise((r) => setTimeout(r, 5));
+  assert.deepEqual(written, [{ count: 1 }, { count: 5 }], 'the five that arrived meanwhile, in one write');
+  release();
+  assert.equal(await first, true);
+  const failing = async () => { throw new Error('database down'); };
+  assert.equal(await addUp(db, 'row', { count: 1 }, failing, (e) => said.push(String(e.message))), false);
+  assert.deepEqual(said, ['database down']);
+  assert.equal(await addUp(db, 'row', { count: 1 }, async (r) => { written.push({ ...r }); }, () => {}), true, 'the row is free after a failed write');
 });
