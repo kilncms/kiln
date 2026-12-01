@@ -10710,7 +10710,7 @@ function offerPendingRestore() {
   restoreAsked = new Promise((resolve) => { answered = resolve; });
   const m = modal(`
     <h3>Pick up where you left off?</h3>
-    <p class="kiln-dim">${saved.count ? `You have ${saved.count} unpublished edit${saved.count > 1 ? 's' : ''} from
+    <p class="kiln-dim">${saved.count ? `${mine ? 'You have' : 'Someone else who used this browser left'} ${saved.count} unpublished edit${saved.count > 1 ? 's' : ''} from
     ${when}
     on this page (${names.map(escapeHtml).join(', ')})${typedName ? `, and ${typedName}` : ''}.` : `${typedName.charAt(0).toUpperCase() + typedName.slice(1)} from ${when} is saved in this browser.`}</p>
     <div class="kiln-modal-actions">

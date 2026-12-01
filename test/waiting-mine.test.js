@@ -78,6 +78,7 @@ test('the editor counts, lists and publishes only the signed-in person\'s copies
   assert.ok(offer.includes('if (back && mine) { restoreSaved(saved, kept, true, false, prior); return; }'));
   assert.ok(offer.includes("if (mine && way() === 'together' && saved.count) { restoreSaved(saved, kept, false, true, prior); return; }"));
   assert.ok(offer.indexOf('if (mine && way()') < offer.indexOf('<h3>Pick up where you left off?</h3>'), 'the question, in the words it always had');
+  assert.ok(offer.includes("${mine ? 'You have' : 'Someone else who used this browser left'} ${saved.count} unpublished edit"), 'and it says whose edits they are');
 });
 
 test('a kept copy carries a one-way mark of its maker, never the name', () => {
