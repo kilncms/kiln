@@ -44,9 +44,12 @@ const ADMIN_ROUTES = [
 // What belongs to the first account, and must never be in an answer to anyone else.
 const THEIRS = ['ada/club', 'club.example', 'kiln-sites/ada-kept', 'ada-kept.example', 'sub_ada', 'cus_ada', 'ada@example.com'];
 
-function world() {
+// A service that keeps and copies sites, as cloud-look.test.js sets it up, so a copy look goes as far as the copy's own checks.
+const KEEPS = { KEEP_ORG: 'kiln-sites', KEEP_APP_ID: '1', KEEP_APP_KEY: 'k', HOSTING_SUBDOMAIN: 'kiln-sites', CONVERT_SECRET: 's3cret' };
+
+function world(extra = {}) {
   const kv = fakeKV();
-  const env = cloudEnv(kv, { CLOUD_ADMIN: 'ada', HOSTING_ACCOUNT_ID: 'cf-acct', HOSTING_API_TOKEN: 'cf-token' });
+  const env = cloudEnv(kv, { CLOUD_ADMIN: 'ada', HOSTING_ACCOUNT_ID: 'cf-acct', HOSTING_API_TOKEN: 'cf-token', ...extra });
   // The first account ('acct-1', signed in as 'ada' with 'tok'): a paid site in a repository, and a site Kiln keeps.
   addSite(env, { id: 'site-ada', repo: 'ada/club', origin: 'https://club.example', plan: 'managed', status: 'active', stripe_subscription_id: 'sub_ada', prepared_at: 5, firstpass_at: 6 });
   addSite(env, { id: 'kept-ada', repo: 'kiln-sites/ada-kept', origin: 'https://ada-kept.example', plan: 'managed', status: 'trialing', kept: 1 });
@@ -166,7 +169,7 @@ test('the dashboard is told who runs the service: operator is true for the opera
 });
 
 test('a look before adding, at another account\'s repository or site, is refused as adding would be, with nothing of theirs in it', { skip: d1Skip }, async () => {
-  const { env, kv } = world();
+  const { env, kv } = world(KEEPS);
   const before = theirState(env, kv);
   await withFetch(async () => undefined, async (calls) => {
     for (const token of ['tok-eve', 'tok-gus', 'tok-em']) {
@@ -174,8 +177,15 @@ test('a look before adding, at another account\'s repository or site, is refused
         const res = await worker.fetch(new Request(`https://worker.example/cloud/sites/look?${q}`, { headers: { Authorization: `Bearer ${token}`, Origin: 'https://app.example' } }), env);
         const text = await res.text();
         const body = JSON.parse(text);
-        assert.ok((body.add || body.copy).status >= 400, `${token} ${q} answered ${text.slice(0, 200)}`);
+        if (q.startsWith('repo=')) assert.ok(body.add.status >= 400, `${token} ${q} answered ${text.slice(0, 200)}`);
+        else {
+          // A copy look at their site's address: the copy's own answer, an ordinary one or an ordinary refusal; never "not set up".
+          assert.equal(body.look, 'copy', `${token} ${q}`);
+          assert.ok(body.copy.ok === true || body.copy.status >= 400, `${token} ${q} answered ${text.slice(0, 200)}`);
+          assert.notEqual(body.copy.code, 'not_set_up', `${token} ${q} reached the copy's checks`);
+        }
         assert.equal('already_added' in body, false, `${token} ${q}`);
+        assert.equal(/site-ada|kept-ada|acct-1/.test(text), false, `${token} ${q}: no id of theirs`);
         for (const t of THEIRS) assert.equal(text.includes(t), false, `${token} look ${q} answered with "${t}": ${text.slice(0, 200)}`);
       }
     }
