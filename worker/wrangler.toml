@@ -101,7 +101,7 @@ crons = ["*/5 * * * *"]
 [[unsafe.bindings]]
 name = "RL"
 type = "ratelimit"
-namespace_id = "1001"          # any unique number across your worker's limiters
+namespace_id = "1001"          # a number no other limiter in your Cloudflare account uses: workers that share a number share its counts
 simple = { limit = 100, period = 60 }   # 100 requests per 60s per IP (see ENVIRONMENTS.md for why not fewer)
 
 # RL_ROOMY: a roomier count for people at work. Each signed-in person's requests
@@ -228,28 +228,28 @@ crons = ["*/5 * * * *", "* * * * *"]
 [[env.staging.unsafe.bindings]]
 name = "RL"
 type = "ratelimit"
-namespace_id = "1002"
+namespace_id = "7102"
 simple = { limit = 100, period = 60 }
 
 # The roomier count for signed-in people (see the top of this file).
 [[env.staging.unsafe.bindings]]
 name = "RL_ROOMY"
 type = "ratelimit"
-namespace_id = "1004"
+namespace_id = "7104"
 simple = { limit = 120, period = 60 }
 
 # Sign-in emails from one network address (see the top of this file).
 [[env.staging.unsafe.bindings]]
 name = "RL_MAIL"
 type = "ratelimit"
-namespace_id = "1006"
+namespace_id = "7106"
 simple = { limit = 5, period = 60 }
 
 # RL_LOOK: how many looks before adding (GET /cloud/sites/look) one account may ask for in a minute.
 [[env.staging.unsafe.bindings]]
 name = "RL_LOOK"
 type = "ratelimit"
-namespace_id = "1008"
+namespace_id = "7108"
 simple = { limit = 10, period = 60 }   # 10 looks per 60s per account
 
 # Cloudflare's record of this upload (id, tag, time), shown by /healthz.
@@ -344,28 +344,28 @@ crons = ["*/5 * * * *", "* * * * *"]
 [[env.production.unsafe.bindings]]
 name = "RL"
 type = "ratelimit"
-namespace_id = "1001"
+namespace_id = "7101"
 simple = { limit = 100, period = 60 }
 
 # The roomier count for signed-in people (see the top of this file).
 [[env.production.unsafe.bindings]]
 name = "RL_ROOMY"
 type = "ratelimit"
-namespace_id = "1003"
+namespace_id = "7103"
 simple = { limit = 120, period = 60 }
 
 # Sign-in emails from one network address (see the top of this file).
 [[env.production.unsafe.bindings]]
 name = "RL_MAIL"
 type = "ratelimit"
-namespace_id = "1005"
+namespace_id = "7105"
 simple = { limit = 5, period = 60 }
 
 # RL_LOOK: how many looks before adding (GET /cloud/sites/look) one account may ask for in a minute.
 [[env.production.unsafe.bindings]]
 name = "RL_LOOK"
 type = "ratelimit"
-namespace_id = "1007"
+namespace_id = "7107"
 simple = { limit = 10, period = 60 }   # 10 looks per 60s per account
 
 [env.production.version_metadata]
