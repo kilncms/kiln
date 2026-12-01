@@ -6,6 +6,21 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.15.1] - 2026-12-01
+
+### Fixed
+
+- **A repository's free days are counted once, even when GitHub fails.**
+  Adding a GitHub repository now asks GitHub for the repository's own number
+  before anything is written. If GitHub does not give it, the site is not
+  added and the answer says to try again in a minute; nothing is kept. Before,
+  the add went ahead without the repository's mark, so in that rare case the
+  same repository could later have had its free days again.
+- The refusal for a site that needs a GitHub sign-in reads truly for everyone
+  without one: "This needs a GitHub sign-in, and you signed in with Google or
+  by email. Sign out, then sign in with GitHub." It said "signed in with
+  Google" to people who had signed in by email.
+
 ## [0.15.0] - 2026-12-01
 
 ### Added
