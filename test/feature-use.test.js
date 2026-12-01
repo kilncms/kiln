@@ -121,7 +121,7 @@ test('the five-minute run deletes old rows and those of sites gone; a removed si
   put(week, 'site-1', 'publish', 5);
   put(dayPlus(week, -7), 'site-2', 'publish', 2);
   put(dayPlus(week, -35), 'site-1', 'comment', 1);   // five weeks ago: in the last 12, not the last 4
-  put(dayPlus(week, -406), 'site-1', 'api', 9);      // older than 400 days
+  put(dayPlus(week, -413), 'site-1', 'api', 9);      // a week older than any cut-off of 400 days, whatever day it is run
   put(week, 'site-gone', 'api', 3);
   await quiet(() => hushed(() => worker.scheduled({ cron: '*/5 * * * *', scheduledTime: Date.now() }, env)));
   assert.deepEqual(rows(env).map(r => [r.site_id, r.feature]), [['site-1', 'comment'], ['site-1', 'publish'], ['site-2', 'publish']]);
