@@ -19,6 +19,7 @@
  *   noteSiteRemoved  one line says a site was removed; its earlier lines stay with the account
  *   forgetActivity   the lines of an account or a site go
  *   activityPage     newest first, for the operator
+ *   recentActivity   the newest lines, capped, for the operator's overview
  */
 
 export const ACTIVITY_KINDS = Object.freeze([
@@ -42,6 +43,9 @@ const WORD = /^[A-Za-z0-9_.:-]{1,32}$/;
 export const DETAIL_MAX = 500;
 export const ACTIVITY_PAGE_MAX = 200;
 const PAGE_DEFAULT = 50;
+/** What the operator's overview carries: the lines of the last RECENT_DAYS days, at most RECENT_MAX of them. */
+export const RECENT_MAX = 200;
+export const RECENT_DAYS = 90;
 
 export const activityOn = (env) => String(env?.ACTIVITY_RECORD || '').trim() === 'on' && !!env?.kiln_cloud;
 
@@ -147,6 +151,26 @@ export async function activityPage(env, { account = null, site = null, limit = P
   if (Number.isSafeInteger(b) && b > 0) { where.push('id < ?'); args.push(b); }
   const sql = `SELECT id, at, account_id, site_id, kind, "by", detail FROM activity${where.length ? ` WHERE ${where.join(' AND ')}` : ''} ORDER BY id DESC LIMIT ?`;
   const rows = (await env.kiln_cloud.prepare(sql).bind(...args, n).all())?.results || [];
-  const read = (d) => { try { return d ? JSON.parse(d) : null; } catch { return null; } };
-  return { activity: rows.map(r => ({ ...r, detail: read(r.detail) })), next: rows.length === n ? rows[rows.length - 1].id : null };
+  return { activity: rows.map(lineOf), next: rows.length === n ? rows[rows.length - 1].id : null };
+}
+
+/** A line as the operator reads it: its kept detail read back from JSON. */
+function lineOf(r) {
+  let detail = null;
+  try { detail = r.detail ? JSON.parse(r.detail) : null; } catch { detail = null; }
+  return { ...r, detail };
+}
+
+/**
+ * The operator's overview (GET /admin/cloud/overview): the newest lines of
+ * everyone's record, the same lines GET /admin/cloud/activity answers with,
+ * from the last RECENT_DAYS days and never more than RECENT_MAX, whichever
+ * is fewer. It reads only what is already kept. It throws when the table
+ * cannot be read (cloud.js leaves the field out then).
+ */
+export async function recentActivity(env, { now = Date.now() } = {}) {
+  const since = now - RECENT_DAYS * 86400e3;
+  const rows = (await env.kiln_cloud.prepare('SELECT id, at, account_id, site_id, kind, "by", detail FROM activity WHERE at >= ? ORDER BY id DESC LIMIT ?')
+    .bind(since, RECENT_MAX).all())?.results || [];
+  return rows.map(lineOf);
 }

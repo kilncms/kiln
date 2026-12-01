@@ -2,7 +2,8 @@
  * The operator's facts for the admin pages: what /admin/cloud/overview adds
  * (editor_latest, prices, each site's hosting and domain summary and the way
  * it was added, the hidden lines of Needs you), GET /admin/cloud/site and
- * GET /admin/cloud/payments. Every route is for the operator only, refused to
+ * GET /admin/cloud/payments, and while the activity record is on its newest
+ * lines. Every route is for the operator only, refused to
  * everyone else with nothing of any customer in the refusal; nothing is kept.
  */
 import { test } from 'node:test';
@@ -63,21 +64,26 @@ const NOT_OF_ANY_CARD = ['4242', '7319', 'last4', 'exp_year', 'ada@example.com',
 // ─── Refusals ────────────────────────────────────────────────────────────────
 
 test('operator facts: every route is refused to the signed out, a customer, and a Google or email sign-in, with nothing of any customer', { skip: d1Skip }, async () => {
-  const { env, kv } = world();
+  const { env, kv } = world({ ACTIVITY_RECORD: 'on' });
   kv.map.set('people:ada/club', JSON.stringify([{ email: 'friend@example.com', role: 'editor' }]));
+  // The activity record holds lines the overview carries to the operator: none of them reaches anyone else.
+  env.kiln_cloud.exec("INSERT INTO activity (at, account_id, site_id, kind, \"by\", detail) VALUES (?, 'acct-1', 'site-1', 'published', 'person', NULL), (?, 'acct-1', 'site-2', 'setup_step', 'kiln', '{\"step\":\"kiln_added\"}')", Date.now() - DAY, Date.now());
   const before = snapshot(env, kv).replace(/"security_log"[^]*$/, '');
+  const lines = () => JSON.stringify(env.kiln_cloud.db.prepare('SELECT * FROM activity ORDER BY id').all());
+  const linesBefore = lines();
   await withFetch(stripe(), async (calls) => {
     for (const path of ['/admin/cloud/overview', '/admin/cloud/site?site=site-1', '/admin/cloud/payments', '/admin/cloud/payments?account=acct-1']) {
       for (const token of [null, 'tok', 'google', 'email', 'no-such-session']) {
         const r = await ask(env, path, token);
         assert.equal(r.status, 403, `${path} as ${token}`);
         assert.deepEqual(r.body, { error: 'forbidden' }, `${path} as ${token}`);
-        for (const t of ['site-1', 'ada', 'club', 'cus_', 'friend@', 'bakery', 'acct-1']) assert.equal(r.text.includes(t), false, `${path} as ${token} says ${t}`);
+        for (const t of ['site-1', 'ada', 'club', 'cus_', 'friend@', 'bakery', 'acct-1', 'activity', 'published', 'setup_step', 'kiln_added']) assert.equal(r.text.includes(t), false, `${path} as ${token} says ${t}`);
       }
     }
     assert.equal(calls.length, 0, 'neither Stripe nor GitHub is asked for anyone but the operator');
   });
   assert.equal(snapshot(env, kv).replace(/"security_log"[^]*$/, ''), before);
+  assert.equal(lines(), linesBefore, 'no line of the activity record is added or taken away');
 });
 
 test('operator facts: the operator\'s old GitHub login under another GitHub id, and a customer with her own GitHub id, are refused, each refusal with its security-log line', { skip: d1Skip }, async () => {
@@ -140,6 +146,53 @@ test('overview adds the released editor, the month figure of each price, each si
   // Every field the overview had is still there as it was.
   for (const k of ['accounts', 'sites', 'active', 'mrr', 'store', 'insights', 'customers', 'needs_you', 'funnel']) assert.ok(k in r.body, k);
   assert.equal(site('site-1').editor_build, '0.15.0');
+});
+
+test('overview carries the activity record\'s newest lines to the operator: the last 90 days, at most 200, newest first, as the activity route sends them', { skip: d1Skip }, async () => {
+  const { env } = world({ ACTIVITY_RECORD: 'on' });
+  const db = env.kiln_cloud, now = Date.now();
+  const insert = (at, kind, site, detail = null) => db.exec('INSERT INTO activity (at, account_id, site_id, kind, "by", detail) VALUES (?, ?, ?, ?, ?, ?)', at, 'acct-1', site, kind, 'person', detail);
+  // Lines older than 90 days, written first, are never carried.
+  for (let i = 0; i < 5; i++) insert(now - 120 * DAY + i, 'published', 'site-1');
+  insert(now - 3 * DAY, 'setup_step', 'site-2', JSON.stringify({ step: 'kiln_added' }));
+  insert(now - 2 * DAY, 'published', 'site-1');
+  insert(now - DAY, 'subscription_started', 'site-1', JSON.stringify({ period: 'year' }));
+  const few = await withFetch(() => undefined, () => ask(env, '/admin/cloud/overview'));
+  assert.equal(few.status, 200);
+  assert.deepEqual(few.body.activity.map(({ id, ...l }) => l), [
+    { at: now - DAY, account_id: 'acct-1', site_id: 'site-1', kind: 'subscription_started', by: 'person', detail: { period: 'year' } },
+    { at: now - 2 * DAY, account_id: 'acct-1', site_id: 'site-1', kind: 'published', by: 'person', detail: null },
+    { at: now - 3 * DAY, account_id: 'acct-1', site_id: 'site-2', kind: 'setup_step', by: 'person', detail: { step: 'kiln_added' } },
+  ], 'the fields the admin\'s What happened and the funnel read, newest first, none older than 90 days');
+  // The same lines as GET /admin/cloud/activity answers with.
+  const route = await ask(env, '/admin/cloud/activity?limit=3');
+  assert.deepEqual(few.body.activity, route.body.activity);
+  // Many lines: at most 200, the newest.
+  for (let i = 0; i < 250; i++) insert(now - 60 * DAY + i * 1000, 'published', 'site-1');
+  const lots = await withFetch(() => undefined, () => ask(env, '/admin/cloud/overview'));
+  assert.equal(lots.body.activity.length, 200);
+  assert.equal(lots.body.activity[0].at, now - 60 * DAY + 249 * 1000, 'the newest first');
+  assert.ok(lots.body.activity.every(l => l.at >= now - 90 * DAY));
+  for (const l of lots.body.activity) assert.deepEqual(Object.keys(l).sort(), ['account_id', 'at', 'by', 'detail', 'id', 'kind', 'site_id']);
+  // Every field the overview had is still there; nothing is written.
+  for (const k of ['accounts', 'sites', 'active', 'mrr', 'store', 'insights', 'customers', 'needs_you', 'funnel', 'editor_latest', 'prices']) assert.ok(k in lots.body, k);
+  assert.equal(db.row('SELECT COUNT(*) n FROM activity').n, 258, 'no line is added or taken away');
+});
+
+test('overview: with the activity record off, or its table not read, there is no activity field and the rest answers as before', { skip: d1Skip }, async () => {
+  for (const ACTIVITY_RECORD of [undefined, 'off', 'ON']) {
+    const { env } = world(ACTIVITY_RECORD === undefined ? {} : { ACTIVITY_RECORD });
+    env.kiln_cloud.exec("INSERT INTO activity (at, account_id, site_id, kind, \"by\") VALUES (?, 'acct-1', 'site-1', 'published', 'person')", Date.now());
+    const r = await withFetch(() => undefined, () => ask(env, '/admin/cloud/overview'));
+    assert.equal(r.status, 200, String(ACTIVITY_RECORD));
+    assert.equal('activity' in r.body, false, `ACTIVITY_RECORD=${ACTIVITY_RECORD}`);
+  }
+  const { env } = world({ ACTIVITY_RECORD: 'on' });
+  env.kiln_cloud.exec('DROP TABLE activity');
+  const r = await withFetch(() => undefined, () => ask(env, '/admin/cloud/overview'));
+  assert.equal(r.status, 200);
+  assert.equal('activity' in r.body, false, 'left out when it cannot be read, so the admin goes on with the dates it has');
+  for (const k of ['accounts', 'sites', 'active', 'mrr', 'store', 'insights', 'customers', 'needs_you', 'funnel', 'editor_latest', 'prices']) assert.ok(k in r.body, k);
 });
 
 test('overview: with no kept prices and no hosting tables read, the new fields say not known, never wrong', { skip: d1Skip }, async () => {
