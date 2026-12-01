@@ -21,6 +21,8 @@ import { makeGh, commitFilesOn, branchHead, isHeadMoved, HeadMoved } from '../sr
 import { readValues, attrNameAllowed } from '../src/engine.js';
 import { CONTAINER_SANITIZE } from '../src/editor/sanitize.js';
 import { fakeGitHub } from './github-fake.js';
+import { readFileSync } from 'node:fs';
+import * as setSheet from '../src/editor/set-sheet.js';
 import { editorEnv, withFetch, REPO, SESSION, ORIGIN } from './worker-harness.js';
 
 const page = (n, extra = '') => `<!doctype html>\n<html><head><title>Page ${n}</title></head><body>\n<h1 data-cms="title">Title ${n}</h1>\n<p data-cms="intro">Intro ${n}</p>\n<img data-cms="photo" src="/img/old.jpg" alt="">${extra}\n<footer data-cms-partial="footer"><p data-cms="footer_note">Open daily</p></footer>\n</body></html>\n`;
@@ -409,4 +411,57 @@ test('set: an invited editor\'s set goes through the service as one commit in th
     await assert.rejects(publishSet({ gh, repo: REPO, branch: 'main', copies: [bad, outside], message, wait: async () => {} }), (err) => err.status === 403 || err.status === 422);
     assert.equal(fake.head(), head);
   });
+});
+
+test('set: a change that names a new picture this browser no longer holds stays waiting, and the rest is published', async () => {
+  const fake = fakeGitHub({ files: { ...site(4), 'assets/uploads/on-site.webp': 'already published' } });
+  const copies = [
+    // The picture was added on this page, and the browser's store did not keep it.
+    saved(fake, 'index.html', { title: 'New title', photo: { attrs: { src: '/assets/uploads/photo.webp' } } }),
+    // Kept, and handed in.
+    saved(fake, pathOf(1), { photo: { attrs: { src: '/assets/uploads/kept.webp' } } }),
+    // One the site already has, and one inside the words that is gone.
+    saved(fake, pathOf(2), { photo: { attrs: { src: '/assets/uploads/on-site.webp' } }, intro: 'See <img src="/assets/uploads/lost-2.png" alt="">' }),
+  ];
+  const out = await send(fake, copies, { pictures: [{ path: 'assets/uploads/kept.webp', base64: B64('kept') }] });
+  assert.deepEqual(out.left, [{ path: 'index.html', key: 'photo', reason: 'picture_gone' }, { path: pathOf(2), key: 'intro', reason: 'picture_gone' }]);
+  assert.ok(out.commit, 'the rest went');
+  assert.ok(fake.read('index.html').includes('New title') && !fake.read('index.html').includes('photo.webp'), 'no address of a picture that is not there');
+  assert.ok(fake.read(pathOf(1)).includes('/assets/uploads/kept.webp'));
+  assert.ok(fake.read(pathOf(2)).includes('/assets/uploads/on-site.webp') && !fake.read(pathOf(2)).includes('lost-2.png'));
+  assert.deepEqual(out.pictures.send.map(p => p.path), ['assets/uploads/kept.webp']);
+  assert.deepEqual(out.published, [{ path: 'index.html', keys: ['title'] }, { path: pathOf(1), keys: ['photo'] }, { path: pathOf(2), keys: ['photo'] }]);
+
+  // Only that change: nothing is written at all, and it still waits.
+  const before = fake.head();
+  const alone = await send(fake, [saved(fake, pathOf(3), { photo: { attrs: { src: '/assets/uploads/photo.webp' } } })]);
+  assert.deepEqual([alone.commit, alone.files, alone.left.map(l => l.reason), fake.head()], [null, [], ['picture_gone'], before]);
+});
+
+test('set: a picture counts as there under a site folder, when the part named it already, and when the list of files was cut short', async () => {
+  const html = (inner) => `<!doctype html>\n<html><body><div data-cms="body">${inner}</div><img data-cms="photo" src="/img/old.jpg" alt=""></body></html>`;
+  const plan = (copy, { files = [], pictures = [], complete = true, text = html('Old') } = {}) => planSet({
+    copies: [{ ts: 1, page: { path: 'a.html' }, ...copy }], files: new Map([['a.html', 'sha-a'], ...files.map(f => [f, 'sha'])]), complete, pictures, read: async () => text });
+  const src = { edits: { photo: { attrs: { src: '/assets/uploads/new.webp' } } } };
+  assert.deepEqual((await plan(src)).left.map(l => l.reason), ['picture_gone']);
+  assert.deepEqual((await plan(src, { pictures: [{ path: 'public/assets/uploads/new.webp', base64: B64('n') }] })).left, [], 'handed in, the site kept under a folder');
+  assert.deepEqual((await plan(src, { files: ['public/assets/uploads/new.webp'] })).left, [], 'already among the site\'s files');
+  assert.deepEqual((await plan(src, { files: ['other-assets/uploads/new.webp', 'assets/uploads/new.webp.bak'] })).left.map(l => l.reason), ['picture_gone'], 'another file is not that picture');
+  assert.deepEqual((await plan(src, { complete: false })).left, [], 'a list cut short proves nothing is missing');
+  // Words changed around a picture the part already held: not a new picture, so nothing is asked of it.
+  const old = 'Old <img src="/assets/uploads/gone-long-ago.png" alt="">';
+  const words = { edits: { body: { html: old.replace('Old', 'New') } }, more: { body: { was: old } } };
+  assert.deepEqual((await plan(words, { text: html(old) })).left, []);
+  assert.deepEqual((await plan({ edits: { photo: { attrs: { src: 'https://example.com/assets/uploads/far.png' } } } })).left, [], 'a picture on another site is not one of this site\'s uploads');
+  assert.deepEqual((await plan({ edits: { photo: { attrs: { src: '/img/elsewhere.png', alt: 'A hill' } } } })).left, [], 'any other address is left alone');
+});
+
+test('set: the sheet and the done line say why a change with a lost picture still waits', () => {
+  assert.equal(setSheet.PICTURE_GONE_TEXT, 'This change added a picture this browser no longer holds. Open the page and add it again.');
+  assert.equal(setSheet.setDoneText({ pages: 2, left: [{ reason: 'picture_gone' }] }), 'Published 2 pages as one change. 1 edit is still waiting: this browser no longer holds the picture it added.');
+  const main = readFileSync(new URL('../src/editor/main.js', import.meta.url), 'utf8');
+  const rows = main.slice(main.indexOf('function savedRows('), main.indexOf('function dropSavedKey('));
+  assert.ok(rows.includes('if (picturesGone().has(`${p.key}\\n${key}`))') && rows.includes("parts: [{ type: 'note', tone: 'remove', text: PICTURE_GONE_TEXT }]"), 'said on the row, as a held change is');
+  const run = main.slice(main.indexOf('async function runSet('), main.indexOf('async function afterSet('));
+  assert.ok(run.includes('picturesGone(res.left, going);'), 'the rows are told by the set that found it');
 });

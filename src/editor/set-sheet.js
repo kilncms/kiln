@@ -51,6 +51,8 @@ export const OTHER_TAB_TEXT = { published: 'These were published from another ta
 
 /** The row under a change that a check held back. */
 export const HELD_TEXT = 'This change holds code Kiln does not publish from here. Open the page to look at it.';
+/** The row under a change whose new picture this browser did not keep: publishing it would put the address of a missing picture on the site. */
+export const PICTURE_GONE_TEXT = 'This change added a picture this browser no longer holds. Open the page and add it again.';
 /** The heading's line for this page when it cannot go in a set. */
 export const OWN_PUBLISH_TEXT = 'Published from the page itself';
 
@@ -80,6 +82,7 @@ const LEFT_WHY = {
   page_gone: 'its page is no longer on the site',
   not_utf8: 'its page is not saved as plain text Kiln can write',
   no_page: 'Kiln does not know which file it belongs to',
+  picture_gone: 'this browser no longer holds the picture it added',
 };
 
 /** The line when a set is done: "Published 3 pages as one change. 1 edit is still waiting: …". */

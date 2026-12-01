@@ -133,6 +133,19 @@ function readCopy(copy) {
 const valuesOf = (edits) => edits.map(e => String(e.html ?? e.value ?? ''));
 
 /**
+ * A new picture or file is kept under this folder of the site, and a change
+ * names it by this address on the site itself: the same words in an address
+ * on another site are not one of its uploads.
+ */
+const UPLOAD = /(^|[\s"'(=,])(\/assets\/uploads\/([^\s"'<>?#),]+))/g;
+const UPLOADS_AT = 'assets/uploads/';
+/** The name of the upload this file of the repository is, or null: the folder may sit under the site's own folder. */
+function uploadName(path) {
+  const i = typeof path === 'string' ? path.lastIndexOf(UPLOADS_AT) : -1;
+  return i === 0 || (i > 0 && path[i - 1] === '/') ? path.slice(i + UPLOADS_AT.length) : null;
+}
+
+/**
  * What a set would write, worked out from the files as they are at one commit.
  * Nothing is sent from here.
  *
@@ -152,7 +165,9 @@ const valuesOf = (edits) => edits.map(e => String(e.html ?? e.value ?? ''));
  *              `kept` are named only by a change still waiting; `unnamed` by nothing
  *   published: [{ path, keys }] the waiting changes that are in `files`, or that the file already reads as
  *   left:      [{ path, key, reason }] still waiting: 'page_gone', 'part_gone',
- *              'not_applied', 'not_utf8', 'no_page' (that one carries `copy`)
+ *              'not_applied', 'not_utf8', 'no_page' (that one carries `copy`),
+ *              'picture_gone' (it names a new picture or file that is neither
+ *              among the site's files nor among the pictures handed in)
  *   dropped:   [{ path, key, reason }] no longer wanted: 'theirs' (the person
  *              kept the other words), 'older' (a newer change to the same shared part stands)
  *   conflicts: [{ path, key, was, theirs, mine, shared }]
@@ -173,6 +188,23 @@ export async function planSet({ copies, files, complete = true, read, readList =
     try { return { text: await read(path) }; }
     catch (err) { if (err && err.code === 'NOT_UTF8') return { notUtf8: true }; throw err; }
   };
+  // A new picture a change names has to be there when the page is written: among the site's files
+  // already, or among the pictures handed in. A browser that could not keep the picture hands in
+  // none, and the page would go live with the address of a picture that does not exist.
+  let there = null;
+  const isThere = (name) => {
+    if (!there) {
+      const handed = pictures instanceof Map ? [...pictures.keys()] : (pictures || []).map(p => p && p.path);
+      there = new Set([...handed, ...files.keys()].map(uploadName).filter(Boolean));
+    }
+    let plain = name;
+    try { plain = decodeURIComponent(name); } catch { /* not an encoded name */ }
+    return there.has(name) || there.has(plain);
+  };
+  // Asked only of a picture the change itself brought: one the part named before the edit is not new.
+  // A list of files that was cut short proves nothing is missing.
+  const pictureGone = (p) => complete && p.edits.some(e => [...String(e.html ?? e.value ?? '').matchAll(UPLOAD)]
+    .some(m => !(e.html !== undefined && typeof p.was === 'string' && p.was.includes(m[2])) && !isThere(m[3])));
 
   // One file may have been edited at two addresses (/about and /about.html): the newer words for a part stand.
   const pages = new Map();
@@ -206,6 +238,7 @@ export async function planSet({ copies, files, complete = true, read, readList =
       const out = () => { if (p.shared) shared.delete(p.key); };
       const f = fields.get(p.key);
       if (!f) { leave(path, p, 'part_gone'); out(); continue; }
+      if (pictureGone(p)) { leave(path, p, 'picture_gone'); out(); continue; }
       const theirs = f.inner ? got.text.slice(f.inner.start, f.inner.end) : null;
       const mine = typeof p.entry.html === 'string' ? p.entry.html : null;
       const sameFile = !!p.sha && p.sha === files.get(path);
