@@ -42,6 +42,7 @@ function world({ on = true } = {}) {
   site('s5', 'https://plain.example');                        // never checked, no Kiln on it
   site('s6', 'https://kiln.example');                         // never checked
   site('s7', 'https://kiln.example', { status: 'canceled' }); // its free days ended unpaid: never asked
+  site('s8', 'https://kiln.example', { status: 'canceled', access_until: Date.now() - DAY });   // paid time over: never asked
   kv.map.set('ebuild:ada/s3', JSON.stringify({ build: '0.11.0', at: 1 }));
   return { env, kv };
 }
@@ -53,7 +54,7 @@ test('switched off, a run reads and writes nothing', async () => {
     assert.deepEqual(await runDailySiteChecks({ kiln_cloud: db, ...(SITE_CHECK_DAILY === undefined ? {} : { SITE_CHECK_DAILY }) }), { ran: false });
   }
   assert.deepEqual(asked, []);
-  assert.equal(DAILY_CHECK_SLICE, 4);
+  assert.equal(DAILY_CHECK_SLICE, 2);
 });
 
 test('a summary is a word or two for each check and the editor version, nothing else', () => {
@@ -82,11 +83,11 @@ test('a run checks only sites not checked for a day, at most the slice, one row 
   keep('s2', now - 25 * HOUR);
   keep('gone', now - HOUR);       // a site no longer on Kiln: goes
   await withFetch(web, async () => {
-    const first = await runDailySiteChecks(env, { now });
+    const first = await runDailySiteChecks(env, { now, slice: 4 });
     assert.deepEqual(first, { ran: true, due: 4, checked: 4 });
-    const second = await runDailySiteChecks(env, { now });
+    const second = await runDailySiteChecks(env, { now, slice: 4 });
     assert.deepEqual(second, { ran: true, due: 1, checked: 1 });
-    assert.deepEqual(await runDailySiteChecks(env, { now }), { ran: true, due: 0, checked: 0 });
+    assert.deepEqual(await runDailySiteChecks(env, { now, slice: 4 }), { ran: true, due: 0, checked: 0 });
   });
   const kept = rows(env).map(r => [r.site_id, r.at === now ? 'now' : Math.round((now - r.at) / HOUR) + 'h', r.ok, JSON.parse(r.summary)]);
   assert.deepEqual(kept, [
@@ -99,13 +100,27 @@ test('a run checks only sites not checked for a day, at most the slice, one row 
     ['s6', 'now', 1, { address: 'answers', live: 'loads kiln', signin: 'answers', editor: null }],
   ]);
   // A day later every site is due again, and a run takes the slice.
-  await withFetch(web, async () => assert.equal((await runDailySiteChecks(env, { now: now + DAY })).due, 4));
+  await withFetch(web, async () => assert.equal((await runDailySiteChecks(env, { now: now + DAY, slice: 4 })).due, 4));
+});
+
+test('a paid site set to end is stored as canceled and is still checked while its paid time lasts', { skip: d1Skip }, async () => {
+  const { env } = world();
+  const now = Date.now();
+  env.kiln_cloud.exec("UPDATE sites SET status = 'canceled', access_until = ? WHERE id = 's3'", now + 20 * DAY);
+  await withFetch(web, async () => {
+    for (let i = 0; i < 4; i++) await runDailySiteChecks(env, { now });
+  });
+  const checked = [...new Set(rows(env).map(r => r.site_id))];
+  assert.ok(checked.includes('s3'), 'set to end, paid for 20 more days: checked');
+  assert.ok(!checked.includes('s7') && !checked.includes('s8'), 'free days ended unpaid, or paid time over: not asked');
 });
 
 test('switched on, the five-minute run does one slice, and only the operator reads the latest check of each site', { skip: d1Skip }, async () => {
   const { env } = world();
   await withFetch(web, async () => { await worker.scheduled({ cron: '*/5 * * * *', scheduledTime: Date.now() }, env); });
   assert.equal(rows(env).length, DAILY_CHECK_SLICE);
+  await withFetch(web, async () => { await worker.scheduled({ cron: '*/5 * * * *', scheduledTime: Date.now() }, env); });
+  assert.equal(rows(env).length, 2 * DAILY_CHECK_SLICE, 'the next run takes the next slice');
   assert.equal((await call(env, '/admin/cloud/checks', 'tok-uma')).status, 403);
   const read = await call(env, '/admin/cloud/checks');
   assert.equal(read.status, 200);

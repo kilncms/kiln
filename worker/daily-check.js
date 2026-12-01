@@ -16,7 +16,10 @@
  * live and signin lines of "Check this site" (sitecheck.js checkPublic). The
  * repository is not read and no one's token is used, so the lines about the
  * repository, Kiln's files in it and its settings are left out of this check.
- * Sites whose free days ended unpaid (status canceled) are not asked.
+ * Sites whose free days ended unpaid (status canceled) are not asked. A paid
+ * site set to end is stored as canceled too, and is asked for as long as its
+ * paid time lasts (access_until). Two sites a run: at the worst each takes
+ * twelve requests of eight seconds, and a run must end before the next begins.
  *
  * A row holds when, whether all three answered, and a summary: each check's
  * outcome in a word or two and the editor version the site's editors last
@@ -27,7 +30,7 @@
 
 import { checkPublic } from './sitecheck.js';
 
-export const DAILY_CHECK_SLICE = 4;
+export const DAILY_CHECK_SLICE = 2;
 export const DAILY_CHECK_EVERY_MS = 24 * 3600 * 1000;
 export const DAILY_CHECK_KEEP_DAYS = 30;
 const DAY = 86400 * 1000;
@@ -63,9 +66,9 @@ export async function runDailySiteChecks(env, { now = Date.now(), slice = DAILY_
   const due = (await db.prepare(
     `SELECT s.id, s.repo, s.origin FROM sites s
      LEFT JOIN (SELECT site_id, MAX(at) AS last FROM site_checks GROUP BY site_id) c ON c.site_id = s.id
-     WHERE s.status != 'canceled' AND s.origin IS NOT NULL AND (c.last IS NULL OR c.last <= ?)
+     WHERE (s.status != 'canceled' OR s.access_until > ?) AND s.origin IS NOT NULL AND (c.last IS NULL OR c.last <= ?)
      ORDER BY c.last IS NOT NULL, c.last, s.created_at LIMIT ?`
-  ).bind(now - DAILY_CHECK_EVERY_MS, Math.max(0, Math.floor(Number(slice) || 0))).all())?.results || [];
+  ).bind(now, now - DAILY_CHECK_EVERY_MS, Math.max(0, Math.floor(Number(slice) || 0))).all())?.results || [];
   let checked = 0;
   for (const s of due) {
     let found = null;
