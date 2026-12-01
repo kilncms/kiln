@@ -4071,7 +4071,8 @@ async function stripePaymentFailed(env, inv, at) {
  * along, else by the charge's customer (keepStripeCustomer): the one site that
  * customer pays for, or, when it pays for several, the account alone. A
  * dispute's notice names only its charge, so the charge is asked of Stripe. A
- * charge that is no site's is ignored with a log line.
+ * charge that is no site's is ignored with a log line, except that a dispute
+ * on one still alerts the operator.
  */
 async function stripeChargeEvent(env, type, obj) {
   const kind = type === 'charge.refunded' ? 'refund' : type === 'charge.dispute.created' ? 'dispute_opened' : 'dispute_closed';
@@ -4080,6 +4081,16 @@ async function stripeChargeEvent(env, type, obj) {
   const found = charge && typeof charge === 'object' ? await chargeSite(env, charge) : null;
   if (!found) {
     console.log(JSON.stringify({ evt: 'stripe_charge_unknown', type }));
+    // A dispute carries a deadline whoever the customer was: one from a person whose site is no longer here
+    // (the common kind) still reaches the operator.
+    if (kind === 'dispute_opened') {
+      const due = secondsToMs(obj.evidence_details && obj.evidence_details.due_by);
+      await notifyOwner(env, 'Kiln alert: a payment was disputed (no site on record)', [
+        'No site on Kiln matches this charge: it may have been removed since the payment.',
+        `Dispute: ${idOf(obj) || 'no id'}, on charge ${idOf(charge) || (typeof obj.charge === 'string' ? obj.charge.slice(0, 80) : 'unknown')}`,
+        `Answer it in Stripe before ${due ? new Date(due).toISOString() : 'its deadline'}; unanswered, the money stays with the customer.`,
+      ]);
+    }
     return { ignored: 'no site this service knows' };
   }
   const { site, account_id } = found;

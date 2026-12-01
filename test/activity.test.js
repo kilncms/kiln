@@ -256,7 +256,7 @@ test('only the operator reads the record: newest first, by account or by site, a
   assert.equal(last.json.next, null);
 });
 
-test('Stripe\'s refunds and disputes: one line each for the site the charge paid for, a dispute opened alerts the operator, and a charge that is no site\'s leaves nothing', { skip: d1Skip }, async () => {
+test('Stripe\'s refunds and disputes: one line each for the site the charge paid for, a dispute opened alerts the operator, and a charge that is no site\'s leaves no line, though a dispute on one still alerts', { skip: d1Skip }, async () => {
   const T = sec(Date.now()) * 1000;
   const charges = { ch_1: { id: 'ch_1', object: 'charge', customer: 'cus_1', amount: 1499, currency: 'usd' }, ch_9: { id: 'ch_9', object: 'charge', customer: 'cus_nobody', amount: 1499, currency: 'usd' } };
   // Stripe, as far as a dispute's notice asks it: the charge disputed. Anything else is not found.
@@ -273,7 +273,7 @@ test('Stripe\'s refunds and disputes: one line each for the site the charge paid
       assert.equal(await stripe(env, 'charge.dispute.created', dispute('dp_1', 'ch_1', 'needs_response'), T + 1000), 200);
       assert.equal(await stripe(env, 'charge.dispute.closed', dispute('dp_1', 'ch_1', 'won'), T + 2000), 200);
       assert.equal(await stripe(env, 'charge.refunded', { ...charges.ch_9, refunded: true }, T + 3000), 200);                  // no site's: nothing
-      assert.equal(await stripe(env, 'charge.dispute.created', dispute('dp_9', 'ch_9', 'needs_response'), T + 4000), 200);   // nor this, and no alert
+      assert.equal(await stripe(env, 'charge.dispute.created', dispute('dp_9', 'ch_9', 'needs_response'), T + 4000), 200);   // no line either, but an alert
       assert.equal(await stripe(env, 'charge.dispute.created', dispute('dp_8', 'ch_8', 'needs_response'), T + 5000), 200);   // a charge Stripe does not know
       assert.equal(await stripe(env, 'charge.succeeded', charges.ch_1, T + 6000), 200);                                       // not listened for: answered as before
     });
@@ -287,11 +287,17 @@ test('Stripe\'s refunds and disputes: one line each for the site the charge paid
   ]);
   const text = JSON.stringify(lines(on.env));
   for (const never of ['1499', 'usd', 'fraudulent', 'cus_', 'ch_', 'dp_']) assert.ok(!text.includes(never), never);
-  assert.equal(on.sent.length, 1, 'one alert, for the dispute on a site\'s charge');
+  assert.equal(on.sent.length, 3, 'every dispute alerts: one for the site, two with no site on record');
   assert.match(on.sent[0].raw, /^Subject: Kiln alert: a payment was disputed \(uma\/cafe\)$/m);
   assert.match(on.sent[0].raw, /dp_1/);
+  // A dispute from someone whose site is no longer here, and one on a charge Stripe does not know: the deadline is the same.
+  for (const [i, dp, ch] of [[1, 'dp_9', 'ch_9'], [2, 'dp_8', 'ch_8']]) {
+    assert.match(on.sent[i].raw, /^Subject: Kiln alert: a payment was disputed \(no site on record\)$/m);
+    assert.ok(on.sent[i].raw.includes(dp) && on.sent[i].raw.includes(ch), `${dp} on ${ch}`);
+    assert.match(on.sent[i].raw, /Answer it in Stripe before \d{4}-/);
+  }
   // Switched off, no line is written, and the dispute is still an alert.
   const off = await run({ on: false });
   assert.equal(count(off.env), 0);
-  assert.equal(off.sent.length, 1);
+  assert.equal(off.sent.length, 3);
 });
