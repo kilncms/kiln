@@ -15,7 +15,7 @@
  * itemWarnings and the preview setting are pure and exported for tests.
  */
 
-import { PAGE_CONTROLS } from './set-sheet.js';
+import { PAGE_CONTROLS, SET_CHANGED_TEXT } from './set-sheet.js';
 
 const NOTE_MAX = 140;
 const NO_PREVIEW_KEY = 'kiln_publish_nopreview';
@@ -456,7 +456,7 @@ export function openSetSheet(deps) {
   const note = m.querySelector('#kiln-ss-note');
   const say = m.querySelector('#kiln-ss-say');
   if (deps.note) note.value = cleanNote(deps.note);
-  let busy = false, next = null;
+  let busy = false, next = null, shown = null;
   // While the set is being sent nothing puts the sheet away: Cancel and ✕ are dimmed, and a click outside or Escape does nothing (main.js modal).
   const shut = [m.querySelector('.kiln-modal-actions [data-close]'), m.querySelector('.kiln-modal-x')].filter(Boolean);
   const sending = (on) => {
@@ -469,6 +469,7 @@ export function openSetSheet(deps) {
   const render = () => {
     const groups = deps.groups();
     if (!groups.length) { m.querySelector('[data-close]').click(); return; }
+    shown = deps.seen ? deps.seen() : null;
     m.querySelector('#kiln-ss-title').textContent = setSheetTitle(groups);
     list.textContent = '';
     for (const g of groups) {
@@ -519,6 +520,9 @@ export function openSetSheet(deps) {
   if (deps.said) ui.stop(deps.said.text, deps.said.next || null);
   go.addEventListener('click', async () => {
     if (busy || go.disabled) return;
+    // What is waiting is read again at the press: an edit another tab added, changed or sent since the list
+    // was drawn is shown first, and nothing goes until the person presses again.
+    if (deps.seen && deps.seen() !== shown) { next = null; if (!render() || !m.isConnected) return; tell(SET_CHANGED_TEXT); return; }
     sending(true);
     const run = next ? next.run : deps.publishAll;
     next = null;

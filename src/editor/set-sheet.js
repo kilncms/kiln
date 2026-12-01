@@ -47,6 +47,8 @@ export function dropPageCopy(count, title) {
 export const PAGE_CONTROLS = { open: 'Open', drop: 'Discard' };
 
 /** What another tab is told when a page's waiting changes went from here. */
+/** Said in the set sheet when what is waiting changed after the list was drawn (another tab): the list is drawn again, and nothing goes. */
+export const SET_CHANGED_TEXT = 'What is waiting changed since this list was shown, so it was drawn again. Look it over, then press again.';
 export const OTHER_TAB_TEXT = { published: 'These were published from another tab.', dropped: 'These were discarded in another tab.' };
 
 /** The row under a change that a check held back. */
@@ -193,6 +195,45 @@ export function sentKeys(now, sent, keys) {
   const a = now && typeof now === 'object' && now.edits && typeof now.edits === 'object' ? now.edits : {};
   const b = sent && typeof sent === 'object' && sent.edits && typeof sent.edits === 'object' ? sent.edits : {};
   return (keys || []).filter(k => Object.hasOwn(a, k) && Object.hasOwn(b, k) && JSON.stringify(a[k]) === JSON.stringify(b[k]));
+}
+
+/**
+ * The values of `keys` in a copy's edits, for the notice other tabs hear
+ * (main.js tellOtherTabs): { key: value } for each key the copy holds.
+ */
+export function noticeValues(edits, keys) {
+  const from = edits && typeof edits === 'object' ? edits : {};
+  const out = {};
+  for (const k of keys || []) if (typeof k === 'string' && Object.hasOwn(from, k)) out[k] = from[k];
+  return out;
+}
+
+/**
+ * Another tab says it published (or discarded) parts of the page kept under
+ * `pageKey`. Of those, the parts this tab may stop showing as waiting: the
+ * ones whose value here (`mine`, Map key → value, with the words in a box
+ * still open) is the value that tab sent. A part typed into again here since
+ * (the words not yet saved when the other tab read the copy) stays waiting
+ * with the newer words; so does a part the notice carries no value for (a
+ * notice from an older editor), as afterSet does with sentKeys.
+ */
+export function otherTabClears(said, pageKey, mine) {
+  const pages = said && typeof said === 'object' && said.pages && typeof said.pages === 'object' ? said.pages : {};
+  const listed = Object.hasOwn(pages, pageKey) && Array.isArray(pages[pageKey]) ? pages[pageKey] : [];
+  const all = said && said.values && typeof said.values === 'object' ? said.values : {};
+  const sent = Object.hasOwn(all, pageKey) && all[pageKey] && typeof all[pageKey] === 'object' ? all[pageKey] : {};
+  const here = mine instanceof Map ? mine : new Map();
+  return listed.filter(k => typeof k === 'string' && here.has(k) && Object.hasOwn(sent, k)
+    && JSON.stringify(here.get(k)) === JSON.stringify(sent[k]));
+}
+
+/**
+ * What the set sheet shows, as one string that changes when any page, part or
+ * value in it does (not when only a time does). "Publish all" compares it at
+ * the press with what the sheet last drew, so nothing goes that was not shown.
+ */
+export function setSeen(entries) {
+  return JSON.stringify((entries || []).map(e => [e.key, e.path, e.copy?.edits || {}, e.copy?.source || null]));
 }
 
 /**

@@ -21,7 +21,7 @@ import {
 import { publishSet, setStepText, setConflictText, SET_FILES_MAX } from './publish-set.js';
 import { waitingPages, dropPage, keptFor, wayNow, wayOffered, setWay, WAYS, togetherLabel, leaveIsSafe, backLine, NO_ROOM_TEXT } from './waiting.js';
 import { EDITOR_SET_PAGES_MAX, waitingItemLabel, editedAgo, setLabel, dropPageCopy, HELD_TEXT, PICTURE_GONE_TEXT, OWN_PUBLISH_TEXT, editorLimitText, firstPagesLabel,
-  overText, blockedText, setDoneText, holdBack, withoutKeys, copyPath, canJoinSet, firstPages, sentKeys, OTHER_TAB_TEXT,
+  overText, blockedText, setDoneText, holdBack, withoutKeys, copyPath, canJoinSet, firstPages, sentKeys, OTHER_TAB_TEXT, noticeValues, otherTabClears, setSeen,
   setDeployName, setGoingLine, SET_DONE_STAYS, setTheirsOrMine, setClears, setDropped, sharedOverText, sharedPagePaths } from './set-sheet.js';
 import { SOURCE_ATTR, parseSourceRef, safeSourcePath } from '../adapters/pointer.js';
 import { uploadProblem, fileRefusalText, UPLOAD_MAX_BYTES, FILE_MESSAGES } from '../file-policy.js';
@@ -3992,9 +3992,21 @@ function hereHasAnything() {
   return !!(state.pending.size || state.pendingSource.size || state.pendingBinaries.size || state.pendingStructural.length || state.restoring);
 }
 
-/** Say to other tabs which parts of which copies went (published or dropped). */
-function tellOtherTabs(pages, how) {
-  try { localStorage.setItem(setDoneKey(), JSON.stringify({ ts: Date.now(), how, pages })); } catch { /* storage blocked: the other tab reads the copy when it next writes */ }
+/**
+ * Say to other tabs which parts of which copies went (published or dropped),
+ * with each value that went (`values`, copy key → { part: value }): a tab
+ * stops showing a part as waiting only when its own value is that one
+ * (set-sheet.js otherTabClears). The notice is taken away at once, so the
+ * values are not left in storage; other tabs have heard it by then.
+ */
+function tellOtherTabs(pages, how, values = {}) {
+  const ts = Date.now();
+  try { localStorage.setItem(setDoneKey(), JSON.stringify({ ts, how, pages, values })); }
+  catch {
+    // No room for the values: the notice goes without them, and the other tab keeps its parts waiting.
+    try { localStorage.setItem(setDoneKey(), JSON.stringify({ ts, how, pages })); } catch { /* storage blocked: the other tab reads the copy when it next writes */ }
+  }
+  try { localStorage.removeItem(setDoneKey()); } catch {}
 }
 
 /** The rows of a page that is not open, from its saved copy. Every value is shown as text. */
@@ -4046,21 +4058,23 @@ function picturesGone(left = null, going = []) {
 
 /** Drop one waiting change of a page that is not open. */
 function dropSavedKey(p, key) {
-  const out = withoutKeys(readSaved(p.key), [key]);
+  const saved = readSaved(p.key);
+  const out = withoutKeys(saved, [key]);
   try {
     if (out) localStorage.setItem(p.key, JSON.stringify(out));
     else { dropPage(localStorage, cfg.repo, p.at); forgetFiles(p.key).catch(() => {}); }
   } catch { /* storage blocked: nothing was dropped */ }
-  tellOtherTabs({ [p.key]: [key] }, 'dropped');
+  tellOtherTabs({ [p.key]: [key] }, 'dropped', { [p.key]: noticeValues(saved?.edits, [key]) });
   refreshPublishButton();
 }
 
 /** Drop every waiting change of a page that is not open, after asking with Kiln's own dialog. */
 async function askDropPage(p) {
   if (!(await askFirst(modal, dropPageCopy(p.count, p.title || p.url || p.path)))) return false;
-  const keys = Object.keys(readSaved(p.key)?.edits || {});
+  const edits = readSaved(p.key)?.edits || {};
+  const keys = Object.keys(edits);
   if (dropPage(localStorage, cfg.repo, p.at)) forgetFiles(p.key).catch(() => {});
-  tellOtherTabs({ [p.key]: keys }, 'dropped');
+  tellOtherTabs({ [p.key]: keys }, 'dropped', { [p.key]: noticeValues(edits, keys) });
   refreshPublishButton();
   return true;
 }
@@ -4124,6 +4138,8 @@ function openWaitingSheet(said = null) {
     modal, note: keptNote,
     said: said && typeof said.text === 'string' ? said : null,
     groups: setGroups, label: setButtonLabel, limit: setLimitLine,
+    // What "Publish all" would send, read again at the press: a change since the sheet was drawn redraws it first.
+    seen: () => setSeen(setEntries()),
     only: () => hereHasAnything(),
     publishAll: (note, ui) => whileSending(() => runSet(note, ui)),
     onlyThis: (note) => publish({ note }),
@@ -4206,7 +4222,7 @@ async function afterSet(res, going, snapshot, picFrom) {
   // What was published, and what was dropped: for theirs, or for a newer edit of the person's own to the same shared part.
   const clear = setClears(res);
   const sent = new Set(res.pictures.send.map(p => p.path));
-  const told = {};
+  const told = {}, values = {};
   // Every saved copy of a page in the set, both when one file was kept under two keys.
   for (const e of going) {
     if (e.here) continue;
@@ -4220,6 +4236,7 @@ async function afterSet(res, going, snapshot, picFrom) {
       else dropPage(localStorage, cfg.repo, e.at);
     } catch { /* storage blocked: the copy stays, and is offered again */ }
     told[e.key] = keys;
+    values[e.key] = noticeValues(e.copy.edits, keys);
     const pics = (picFrom.get(e.key) || []).filter(p => sent.has(p));
     if (pics.length || !out) forgetFiles(e.key, out ? pics : null).catch(() => {});
   }
@@ -4227,9 +4244,10 @@ async function afterSet(res, going, snapshot, picFrom) {
   const hereKeys = here ? clear.get(here.path) : null;
   if (hereKeys) {
     told[here.key] = hereKeys;
+    values[here.key] = noticeValues(here.copy?.edits, hereKeys);
     await afterSetHere(hereKeys, res, snapshot, sent);
   }
-  tellOtherTabs(told, 'published');
+  tellOtherTabs(told, 'published', values);
   refreshPublishButton();
   setStatus(setDoneText({ pages: res.files.length, left: res.left }), res.left.length ? 'idle' : 'saved', { hold: 9000 });
 }
@@ -4286,7 +4304,10 @@ function onOtherTabStorage(e) {
   let said = null;
   try { said = JSON.parse(e.newValue); } catch { return; }
   const listed = said && said.pages && typeof said.pages === 'object' && Object.hasOwn(said.pages, pendingStorageKey()) ? said.pages[pendingStorageKey()] : null;
-  const keys = Array.isArray(listed) ? listed.filter(k => typeof k === 'string' && state.pending.has(k)) : [];
+  // Only a part whose value here (with the words in a box still open) is the one that went: words typed since stay waiting.
+  const keys = otherTabClears(said, pendingStorageKey(), withOpenBox(state.pending)).filter(k => state.pending.has(k));
+  const kept = Array.isArray(listed) && listed.some(k => typeof k === 'string' && state.pending.has(k) && !keys.includes(k));
+  // The other tab took the parts kept here out of the saved copy: refreshPublishButton writes it again with the words they hold here.
   if (!keys.length) { refreshPublishButton(); return; }
   for (const key of keys) {
     state.pending.delete(key);
@@ -4295,6 +4316,7 @@ function onOtherTabStorage(e) {
         .forEach(el => el.classList.remove('kiln-modified'));
     } catch {}
   }
+  if (kept) savePendingToStorage();
   forgetEditHistory();
   loadPageSource()
     .then(() => { for (const key of keys) applyKeyDom(key, state.baseline?.[key]); })
