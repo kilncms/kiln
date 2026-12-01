@@ -1,0 +1,264 @@
+/**
+ * A site's own facts in /cloud/me (`billing_period`, `paid_until`,
+ * `last_publish`, `price`), and its recent changes
+ * (GET /cloud/sites/changes?site=): the last ten commits on its branch, read
+ * from GitHub when asked, with nothing kept.
+ */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import worker from '../worker/index.js';
+import { fakeKV, withFetch } from './worker-harness.js';
+import { cloudEnv, addSite, addAccount, d1Skip, schemaFiles } from './d1-fake.js';
+import { publicChange } from '../worker/cloud.js';
+import { PRICES_KEY } from '../worker/billing.js';
+
+const DAY = 86400 * 1000;
+const PRICES = { price_cloud: [499, 'month'], price_cloud_year: [4999, 'year'], price_managed: [1499, 'month'], price_managed_year: [14999, 'year'] };
+/** Stripe, holding the four prices above; anything else is not found. */
+const stripe = (url) => {
+  const m = /^https:\/\/api\.stripe\.com\/v1\/prices\/([^/?]+)$/.exec(url);
+  if (!m || !PRICES[m[1]]) return undefined;
+  const [unit_amount, interval] = PRICES[m[1]];
+  return Response.json({ id: m[1], object: 'price', active: true, currency: 'usd', unit_amount, recurring: { interval } });
+};
+const ALL_PRICES = { STRIPE_PRICE_CLOUD_YEARLY: 'price_cloud_year', STRIPE_PRICE_MANAGED: 'price_managed', STRIPE_PRICE_MANAGED_YEARLY: 'price_managed_year' };
+
+async function me(env) {
+  const res = await worker.fetch(new Request('https://worker.example/cloud/me', { headers: { Authorization: 'Bearer tok' } }), env);
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  return { body, text: JSON.stringify(body), site: (id) => body.sites.find(s => s.id === id) };
+}
+const facts = (s) => ({ billing_period: s.billing_period, paid_until: s.paid_until, last_publish: s.last_publish, price: s.price });
+
+test('/cloud/me: a paid site by the month says when it is paid until, when it was last published, and its price', { skip: d1Skip }, async () => {
+  const env = cloudEnv(fakeKV(), ALL_PRICES);
+  const until = Date.now() + 20 * DAY, published = Date.now() - 3 * DAY;
+  addSite(env, { status: 'active', stripe_subscription_id: 'sub_1', billing_period: 'month', paid_until: until, last_publish: published });
+  await withFetch(stripe, async () => {
+    const { site, text } = await me(env);
+    assert.deepEqual(facts(site('site-1')), { billing_period: 'month', paid_until: until, last_publish: published, price: { cents: 499, period: 'month' } });
+    assert.equal(site('site-1').yearly, undefined);
+    for (const id of ['sub_1', 'price_cloud', 'cus_']) assert.equal(text.includes(id), false, `no Stripe id (${id}) in the answer`);
+  });
+});
+
+test('/cloud/me: a site on its free days has nothing paid and nothing published, and says what it would pay', { skip: d1Skip }, async () => {
+  const env = cloudEnv(fakeKV(), ALL_PRICES);
+  addSite(env, { status: 'trialing' });
+  addSite(env, { id: 'site-2', repo: 'ada/shop', origin: 'https://shop.example', plan: 'managed', status: 'trialing', created_at: Date.now() - DAY });
+  await withFetch(stripe, async () => {
+    const { site } = await me(env);
+    assert.deepEqual(facts(site('site-1')), { billing_period: null, paid_until: null, last_publish: null, price: { cents: 499, period: 'month' } });
+    assert.deepEqual(site('site-2').price, { cents: 1499, period: 'month' });
+    assert.ok(site('site-1').trial_ends > Date.now(), 'the free days are told as before');
+  });
+});
+
+test('/cloud/me: a cancelled site keeps the day it was paid until, and the price it would pay again', { skip: d1Skip }, async () => {
+  const env = cloudEnv(fakeKV(), ALL_PRICES);
+  const until = Date.now() - 2 * DAY;
+  addSite(env, { status: 'canceled', billing_period: 'month', paid_until: until, access_until: until, last_publish: until - DAY });
+  await withFetch(stripe, async () => {
+    const { site } = await me(env);
+    assert.deepEqual(facts(site('site-1')), { billing_period: 'month', paid_until: until, last_publish: until - DAY, price: { cents: 499, period: 'month' } });
+    assert.equal(site('site-1').editable, false);
+  });
+});
+
+test('/cloud/me: a site paid by the year gives the year\'s price as its own figure, on both plans', { skip: d1Skip }, async () => {
+  const env = cloudEnv(fakeKV(), ALL_PRICES);
+  const until = Date.now() + 300 * DAY;
+  addSite(env, { plan: 'managed', status: 'active', stripe_subscription_id: 'sub_1', billing_period: 'year', paid_until: until });
+  addSite(env, { id: 'site-2', repo: 'ada/shop', origin: 'https://shop.example', plan: 'cloud', status: 'active', stripe_subscription_id: 'sub_2', billing_period: 'year', paid_until: until });
+  await withFetch(stripe, async () => {
+    const { site } = await me(env);
+    assert.deepEqual(facts(site('site-1')), { billing_period: 'year', paid_until: until, last_publish: null, price: { cents: 14999, period: 'year' } });
+    assert.equal(site('site-1').yearly, true);
+    assert.deepEqual(site('site-2').price, { cents: 4999, period: 'year' });
+  });
+  // Where the plan is not sold by the year here, a yearly site's price is not known: never the month figure in its place.
+  const monthOnly = cloudEnv(fakeKV());
+  addSite(monthOnly, { status: 'active', billing_period: 'year', paid_until: until });
+  await withFetch(stripe, async () => assert.equal((await me(monthOnly)).site('site-1').price, null));
+});
+
+test('/cloud/me: with billing off every price is null and Stripe is not asked', { skip: d1Skip }, async () => {
+  const env = cloudEnv(fakeKV(), { STRIPE_SECRET_KEY: undefined });
+  const until = Date.now() + 9 * DAY;
+  addSite(env, { status: 'active', billing_period: 'month', paid_until: until });
+  await withFetch(stripe, async (calls) => {
+    const { site, body } = await me(env);
+    assert.equal(body.billing, false);
+    assert.deepEqual(facts(site('site-1')), { billing_period: 'month', paid_until: until, last_publish: null, price: null });
+    assert.deepEqual(calls.filter(c => c.url.includes('stripe.com')), []);
+  });
+});
+
+test('/cloud/me: the prices are read from Stripe once and kept an hour; a price Stripe does not give is null and read again sooner', { skip: d1Skip }, async () => {
+  const kv = fakeKV();
+  const env = cloudEnv(kv, ALL_PRICES);
+  addSite(env, { status: 'active', billing_period: 'month' });
+  await withFetch(stripe, async (calls) => {
+    await me(env); await me(env);
+    assert.equal(calls.filter(c => c.url.includes('stripe.com')).length, 4, 'four prices, read once');
+    assert.equal(calls.every(c => c.method === 'GET'), true);
+  });
+  assert.ok(kv.map.has(PRICES_KEY));
+  assert.equal(/acct|ada|site-1|club/.test(String(kv.map.get(PRICES_KEY))), false, 'the kept prices name nobody');
+  // A price set to a new id is read anew.
+  env.STRIPE_PRICE_CLOUD = 'price_gone';
+  await withFetch(stripe, async (calls) => {
+    assert.equal((await me(env)).site('site-1').price, null, 'Stripe does not have it: not known');
+    assert.equal(calls.filter(c => c.url.includes('/prices/price_gone')).length, 1);
+  });
+  // Stripe not answering at all: the dashboard still loads, every price null.
+  const down = cloudEnv(fakeKV(), ALL_PRICES);
+  addSite(down, { status: 'trialing' });
+  await withFetch(async (u) => (u.includes('stripe.com') ? new Response('nope', { status: 500 }) : undefined), async () => {
+    assert.equal((await me(down)).site('site-1').price, null);
+  });
+});
+
+test('/cloud/me: an older database without the columns still answers, each new fact null', { skip: d1Skip }, async () => {
+  const at = (name) => schemaFiles().findIndex(f => f.includes(name));
+  // Before migration 0016: no billing_period, no paid_until, no last_publish.
+  const old = cloudEnv(fakeKV(), { ...ALL_PRICES, d1: { upTo: at('0016_') } });
+  addSite(old, { status: 'active', billing_period: 'year', paid_until: 5, last_publish: 6 });
+  // Between 0016 and 0020: the billing columns, but no last_publish.
+  const middle = cloudEnv(fakeKV(), { ...ALL_PRICES, d1: { upTo: at('0020_') } });
+  addSite(middle, { status: 'active', billing_period: 'month', paid_until: 7, last_publish: 8 });
+  await withFetch(stripe, async () => {
+    assert.deepEqual(facts((await me(old)).site('site-1')), { billing_period: null, paid_until: null, last_publish: null, price: { cents: 499, period: 'month' } });
+    assert.deepEqual(facts((await me(middle)).site('site-1')), { billing_period: 'month', paid_until: 7, last_publish: null, price: { cents: 499, period: 'month' } });
+  });
+});
+
+test('/cloud/me: another account\'s sites and facts are in no answer', { skip: d1Skip }, async () => {
+  const kv = fakeKV();
+  const env = cloudEnv(kv, ALL_PRICES);
+  addSite(env, { status: 'active', billing_period: 'year', paid_until: 123456789, last_publish: 987654321 });
+  addAccount(env, { id: 'acct-eve', github_login: 'eve' });
+  kv.map.set('csess:tok-eve', JSON.stringify({ account_id: 'acct-eve', login: 'eve', gh: 'gho_eve' }));
+  await withFetch(stripe, async () => {
+    const res = await worker.fetch(new Request('https://worker.example/cloud/me', { headers: { Authorization: 'Bearer tok-eve' } }), env);
+    const text = await res.text();
+    assert.deepEqual(JSON.parse(text).sites, []);
+    for (const t of ['123456789', '987654321', 'site-1', 'ada/club']) assert.equal(text.includes(t), false, t);
+  });
+});
+
+// ─── GET /cloud/sites/changes ────────────────────────────────────────────────
+
+const commit = (i, name, more = {}) => ({
+  sha: `c${i}`, html_url: `https://github.com/ada/club/commit/c${i}`,
+  commit: { author: { name, email: `${i}@example.com`, date: new Date(Date.UTC(2026, 10, 30 - i)).toISOString() }, committer: { name: 'GitHub', email: 'noreply@github.com', date: new Date(Date.UTC(2026, 10, 30 - i, 1)).toISOString() }, message: `secret message ${i}` },
+  author: { login: `login${i}`, id: i }, ...more,
+});
+const TWELVE = Array.from({ length: 12 }, (_, i) => commit(i, i % 3 === 0 ? 'Ana (via Kiln)' : i % 3 === 1 ? 'Ben (via Kiln, scheduled)' : 'Cara Ortiz'));
+
+function changesWorld(extra = {}) {
+  const kv = fakeKV();
+  const env = cloudEnv(kv, extra);
+  addSite(env, { id: 'site-ada', repo: 'ada/club', status: 'active' });
+  addSite(env, { id: 'kept-ada', repo: 'kiln-sites/ada-kept', origin: 'https://ada-kept.example', plan: 'managed', status: 'trialing', kept: 1 });
+  addSite(env, { id: 'ended-ada', repo: 'ada/old', origin: 'https://old.example', status: 'canceled', access_until: Date.now() - DAY });
+  // The app's token for each repository, as installationToken keeps it.
+  for (const repo of ['ada/club', 'kiln-sites/ada-kept', 'ada/old']) kv.map.set(`itok:${repo}`, `ghs_${repo.replace(/\W/g, '_')}`);
+  return { env, kv };
+}
+const changes = async (env, site, token = 'tok') => {
+  const res = await worker.fetch(new Request(`https://worker.example/cloud/sites/changes?site=${encodeURIComponent(site)}`, { headers: { Authorization: `Bearer ${token}`, Origin: 'https://app.example' } }), env);
+  return { status: res.status, json: await res.clone().json().catch(() => null), text: await res.text(), cache: res.headers.get('Cache-Control') };
+};
+const github = (list, status = 200) => (u) => (u.startsWith('https://api.github.com/repos/') && u.includes('/commits') ? Response.json(list, { status }) : undefined);
+
+test('changes: the last ten commits, newest first, with when, who, whether Kiln made it and the address; nothing else of them', { skip: d1Skip }, async () => {
+  const { env, kv } = changesWorld();
+  const keys = [...kv.map.keys()].sort();
+  const rows = JSON.stringify(env.kiln_cloud.db.prepare('SELECT * FROM sites ORDER BY id').all());
+  await withFetch(github(TWELVE), async (calls) => {
+    const r = await changes(env, 'site-ada');
+    assert.equal(r.status, 200);
+    assert.equal(r.cache, 'no-store');
+    assert.equal(r.json.changes.length, 10);
+    assert.deepEqual(r.json.changes.slice(0, 3), [
+      { at: Date.UTC(2026, 10, 30, 1), author: 'Ana', kiln: true, url: 'https://github.com/ada/club/commit/c0' },
+      { at: Date.UTC(2026, 10, 29, 1), author: 'Ben', kiln: true, url: 'https://github.com/ada/club/commit/c1' },
+      { at: Date.UTC(2026, 10, 28, 1), author: 'Cara Ortiz', kiln: false, url: 'https://github.com/ada/club/commit/c2' },
+    ]);
+    for (const t of ['@example.com', 'secret message', 'login', 'noreply']) assert.equal(r.text.includes(t), false, t);
+    // One read of the site's own repository, with the app's token for it.
+    assert.deepEqual(calls.map(c => `${c.method} ${c.url}`), ['GET https://api.github.com/repos/ada/club/commits?per_page=10']);
+    assert.equal(calls[0].headers.Authorization, 'Bearer ghs_ada_club');
+  });
+  // Nothing kept: no new key, no row changed.
+  assert.deepEqual([...kv.map.keys()].sort(), keys);
+  assert.equal(JSON.stringify(env.kiln_cloud.db.prepare('SELECT * FROM sites ORDER BY id').all()), rows);
+});
+
+test('changes: a site whose files Kiln keeps is read from Kiln\'s repository; a site whose plan ended is still read', { skip: d1Skip }, async () => {
+  const { env } = changesWorld();
+  await withFetch(github(TWELVE.slice(0, 2)), async (calls) => {
+    const kept = await changes(env, 'kept-ada');
+    assert.equal(kept.status, 200);
+    assert.equal(kept.json.changes.length, 2);
+    assert.equal(calls[0].url, 'https://api.github.com/repos/kiln-sites/ada-kept/commits?per_page=10');
+    assert.equal(calls[0].headers.Authorization, 'Bearer ghs_kiln_sites_ada_kept');
+    const ended = await changes(env, 'ended-ada');
+    assert.equal(ended.status, 200, ended.text);
+  });
+});
+
+test('changes: an empty repository has none; GitHub not answering is said so; a repository the app cannot reach asks for the app', { skip: d1Skip }, async () => {
+  const { env, kv } = changesWorld();
+  await withFetch(github({ message: 'Git Repository is empty.' }, 409), async () => {
+    assert.deepEqual((await changes(env, 'site-ada')).json, { ok: true, changes: [] });
+  });
+  await withFetch(github({ message: 'Server Error' }, 500), async () => {
+    const r = await changes(env, 'site-ada');
+    assert.equal(r.status, 502);
+    assert.equal(r.json.code, 'github');
+  });
+  kv.map.delete('itok:ada/club');
+  await withFetch(github(TWELVE), async (calls) => {
+    const r = await changes(env, 'site-ada');
+    assert.equal(r.status, 409);
+    assert.equal(r.json.code, 'no_access');
+    assert.deepEqual(calls.filter(c => c.url.includes('/commits')), []);
+  });
+});
+
+test('changes: refused to nobody signed in, and to another account in the same words whether the site is theirs or does not exist', { skip: d1Skip }, async () => {
+  const { env, kv } = changesWorld();
+  addAccount(env, { id: 'acct-eve', github_login: 'eve' });
+  kv.map.set('csess:tok-eve', JSON.stringify({ account_id: 'acct-eve', login: 'eve', gh: 'gho_eve' }));
+  await withFetch(github(TWELVE), async (calls) => {
+    assert.equal((await changes(env, 'site-ada', 'nobody')).status, 401);
+    const theirs = await changes(env, 'site-ada', 'tok-eve');
+    const none = await changes(env, 'no-such-site', 'tok-eve');
+    assert.equal(theirs.status, 404);
+    assert.equal(theirs.text, none.text);
+    assert.equal(theirs.text.includes('ada'), false);
+    assert.deepEqual(calls, [], 'GitHub was not asked');
+  });
+});
+
+test('changes: counted for each account, and refused past the count with the account in the security log', { skip: d1Skip }, async () => {
+  const counted = new Map();
+  const RL_LOOK = { async limit({ key }) { counted.set(key, (counted.get(key) || 0) + 1); return { success: counted.get(key) <= 10 }; } };
+  const { env } = changesWorld({ RL_LOOK, SECURITY_LOG: 'on' });
+  await withFetch(github(TWELVE), async () => {
+    for (let i = 0; i < 10; i++) assert.equal((await changes(env, 'site-ada')).status, 200);
+    const r = await changes(env, 'site-ada');
+    assert.equal(r.status, 429);
+    assert.equal(r.json.code, 'too_often');
+  });
+  assert.equal(counted.get('changes:acct-1'), 11);
+  assert.equal(counted.has('look:acct-1'), false, 'a count of its own, not the looks\'');
+});
+
+test('publicChange: a commit with missing parts gives nulls, never another address', () => {
+  assert.deepEqual(publicChange({}), { at: null, author: null, kiln: false, url: null });
+  assert.deepEqual(publicChange({ html_url: 'https://evil.example/x', commit: { author: { name: ' (via Kiln)', date: '2026-01-01T00:00:00Z' } } }), { at: Date.UTC(2026, 0, 1), author: null, kiln: true, url: null });
+});

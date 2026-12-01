@@ -279,3 +279,45 @@ export function monthlyFromPrices(store, plan, period) {
 export function monthlyPrice(store, plan, period) {
   return monthlyFromPrices(store, plan, period) ?? (plan === 'managed' ? 14.99 : 4.99);
 }
+
+/** Where the figures of knownPrices are kept for a while: product prices, nothing about any person. */
+export const PRICES_KEY = 'stripe:prices';
+
+/**
+ * What each price this service sells costs, as Stripe holds it:
+ * [{ plan, period, cents, interval }], `interval` being how often the figure
+ * is paid ('month' or 'year'). Read from Stripe (the prices only, as the
+ * admin's store line reads them) and kept for an hour, so the dashboard's
+ * /cloud/me does not ask Stripe each time it loads; a read that missed a
+ * price is kept for five minutes only. A price set to another id is read
+ * anew. Empty where billing is off; a price Stripe did not give is left out.
+ * Never throws.
+ */
+export async function knownPrices(env) {
+  const want = billingOn(env) ? stripePrices(env) : [];
+  if (!want.length) return [];
+  const ids = want.map(([, , id]) => id).join(',');
+  const kept = env.KILN ? await env.KILN.get(PRICES_KEY, 'json').catch(() => null) : null;
+  if (kept && kept.ids === ids && Array.isArray(kept.prices)) return kept.prices;
+  const prices = (await Promise.all(want.map(async ([plan, period, id]) => {
+    const p = await stripeCall(env, 'GET', `/prices/${encodeURIComponent(id)}`);
+    const b = p.ok ? p.body || {} : null;
+    const cents = b && b.unit_amount !== null && Number.isInteger(Number(b.unit_amount)) ? Number(b.unit_amount) : null;
+    if (cents === null) return null;
+    const every = b.recurring && b.recurring.interval;
+    return { plan, period, cents, interval: every === 'month' || every === 'year' ? every : period };
+  }))).filter(Boolean);
+  if (env.KILN) await env.KILN.put(PRICES_KEY, JSON.stringify({ ids, prices }), { expirationTtl: prices.length === want.length ? 3600 : 300 }).catch(() => {});
+  return prices;
+}
+
+/**
+ * What a site on `plan`, paid by `period`, pays or would pay: { cents, period },
+ * the figure as it is paid (a month's, or a year's as its own figure), from
+ * knownPrices. Null where that price is not known, or where the plan is not
+ * sold by that period here.
+ */
+export function sitePrice(prices, plan, period) {
+  const p = (prices || []).find(x => x.plan === plan && x.period === (period === 'year' ? 'year' : 'month'));
+  return p ? { cents: p.cents, period: p.interval } : null;
+}
