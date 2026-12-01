@@ -6,6 +6,17 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.13.5] - 2026-11-30
+
+### Added
+
+- **A test of the operator's alerts.** An alert that has never arrived is not
+  known to arrive, and every real one would read as an alarm. With the key
+  `alert:test:ask` put in the store by hand, the five-minute run sends one
+  alert whose subject is "Kiln alert: TEST, no action needed" by the same way
+  as a real one, and removes the key. The runbook lists the alerts and has the
+  command.
+
 ## [0.13.4] - 2026-11-30
 
 ### Changed
