@@ -235,6 +235,40 @@ test('payments ?account=: what one customer has paid so far, refunds taken off; 
   assert.equal((await ask(env, '/admin/cloud/payments?account=a%20b')).status, 400);
 });
 
+test('payments ?account=: a total over part of the charges says partial, when there are more lists of charges or more Stripe customers than are read', { skip: d1Skip }, async () => {
+  const { env } = world();
+  // Stripe holding `n` paid charges of 4.99 for cus_ada, newest first, answered a list of `limit` at a time.
+  const many = (n) => (u) => {
+    if (!u.startsWith('https://api.stripe.com/v1/charges')) return undefined;
+    const q = new URL(u).searchParams;
+    const all = q.get('customer') === 'cus_ada' ? Array.from({ length: n }, (_, i) => ({ id: `ch_m${i}`, created: 1700000000 - i, amount: 499, amount_refunded: 0, currency: 'usd', status: 'succeeded', paid: true, refunded: false, customer: 'cus_ada' })) : [];
+    const from = q.get('starting_after') ? all.findIndex(c => c.id === q.get('starting_after')) + 1 : 0;
+    const data = all.slice(from, from + Number(q.get('limit')));
+    return Response.json({ object: 'list', has_more: from + data.length < all.length, data });
+  };
+  // Two lists: both read, and the total is whole.
+  const two = await withFetch(many(150), async (calls) => {
+    const got = await ask(env, '/admin/cloud/payments?account=acct-1');
+    assert.deepEqual(calls.map(c => c.url), ['https://api.stripe.com/v1/charges?customer=cus_ada&limit=100', 'https://api.stripe.com/v1/charges?customer=cus_ada&limit=100&starting_after=ch_m99']);
+    return got;
+  });
+  assert.deepEqual(two.body.paid, [{ currency: 'usd', cents: 150 * 499, payments: 150 }]);
+  assert.equal('partial' in two.body, false);
+  // More than five lists: five are read, and the total says it is partial.
+  const lots = await withFetch(many(650), async (calls) => { const got = await ask(env, '/admin/cloud/payments?account=acct-1'); assert.equal(calls.length, 5); return got; });
+  assert.deepEqual(lots.body.paid, [{ currency: 'usd', cents: 500 * 499, payments: 500 }]);
+  assert.equal(lots.body.partial, true);
+  assert.equal(lots.body.payments.length, 25);
+  // Six Stripe customers on the account: five are read, and the total says it is partial.
+  addSite(env, { id: 'site-4', repo: 'ada/four', origin: 'https://four.example' });
+  addSite(env, { id: 'site-5', repo: 'ada/five', origin: 'https://five.example' });
+  for (const [id, cus] of [['site-2', 'cus_b'], ['site-3', 'cus_c'], ['site-4', 'cus_d'], ['site-5', 'cus_e']]) env.kiln_cloud.exec('UPDATE sites SET stripe_customer_id = ? WHERE id = ?', cus, id);
+  env.kiln_cloud.exec("UPDATE accounts SET stripe_customer_id = 'cus_f' WHERE id = 'acct-1'");
+  const six = await withFetch(stripe(), async (calls) => { const got = await ask(env, '/admin/cloud/payments?account=acct-1'); assert.equal(calls.length, 5); return got; });
+  assert.equal(six.status, 200);
+  assert.equal(six.body.partial, true);
+});
+
 test('payments: Stripe down is said so, never an empty list that looks read; with billing off Stripe is not asked', { skip: d1Skip }, async () => {
   const { env } = world();
   for (const path of ['/admin/cloud/payments', '/admin/cloud/payments?account=acct-1']) {
