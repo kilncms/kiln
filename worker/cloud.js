@@ -41,6 +41,8 @@
  *   POST /cloud/account/came-from → {source, medium, campaign}: the campaign tags of the link the person
  *                                  followed, kept on a new account once (only while CAMPAIGN_TAGS is "on")
  *   POST /admin/cloud/needs/hide → (owner only) {key}: hide one line of `needs_you` for 30 days; {key, undo: true} shows it again
+ *   GET  /admin/cloud/site       → (owner only) ?site=: how many may edit it and in which roles, its recent commits, its hosting and domain, what Kiln did to put it up
+ *   GET  /admin/cloud/payments   → (owner only) the latest and the failed payments from Stripe, or ?account= what one customer has paid; nothing kept
  *   GET  /admin/cloud/activity   → (owner only) the activity record, newest first (activity.js): ?account= or ?site=, limit, before
  *   GET  /admin/cloud/checks     → (owner only) the latest daily check of each site (daily-check.js)
  *   GET  /admin/cloud/totals     → (owner only) one line of totals a day for all of Kiln, newest first, up to 400 (daily-totals.js): ?limit=
@@ -982,6 +984,26 @@ export function publicChange(c, { bot = null, kept = false } = {}) {
 export function appBot(c) {
   const slug = c && typeof c.slug === 'string' && /^[a-z0-9][a-z0-9-]*$/i.test(c.slug) ? c.slug : null;
   return slug ? `${slug}[bot]` : null;
+}
+
+/**
+ * The last CHANGES_SHOWN commits on a site's branch, newest first, read from
+ * GitHub with `token` (publicChange): { changes }, or null when GitHub did not
+ * give them. A repository with no commit yet (GitHub's 409) has none. Nothing
+ * is kept. GET /cloud/sites/changes and the operator's GET /admin/cloud/site
+ * both read by it.
+ */
+async function readChanges(env, site, token) {
+  const res = await gh(token, 'GET', `/repos/${site.repo}/commits?per_page=${CHANGES_SHOWN}`).catch(() => null);
+  if (res && res.status === 409) return { changes: [] };
+  const list = res && res.ok ? await res.json().catch(() => null) : null;
+  if (!Array.isArray(list)) {
+    console.warn(JSON.stringify({ evt: 'changes_failed', repo: site.repo, status: res ? res.status : 0 }));
+    return null;
+  }
+  let bot = null;
+  try { bot = appBot(await creds(env)); } catch { bot = null; }
+  return { changes: list.slice(0, CHANGES_SHOWN).map(c => publicChange(c, { bot, kept: !!site.kept })) };
 }
 
 // ─── People (GET/POST /cloud/sites/people, POST /cloud/sites/people/remove) ──
@@ -3766,17 +3788,9 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     const asked = await ownedSite(request, env, url, sess, tools, { needAccess: false });
     if (asked.response) return asked.response;
     const { site, token } = asked;
-    const res = await gh(token, 'GET', `/repos/${site.repo}/commits?per_page=${CHANGES_SHOWN}`).catch(() => null);
-    // A repository with no commit yet is answered by GitHub with 409: it has no changes to list.
-    if (res && res.status === 409) return json({ ok: true, changes: [] }, 200, { 'Cache-Control': 'no-store' });
-    const list = res && res.ok ? await res.json().catch(() => null) : null;
-    if (!Array.isArray(list)) {
-      console.warn(JSON.stringify({ evt: 'changes_failed', repo: site.repo, status: res ? res.status : 0 }));
-      return json({ error: CHANGES_NOT_NOW, code: 'github' }, 502);
-    }
-    let bot = null;
-    try { bot = appBot(await creds(env)); } catch { bot = null; }
-    return json({ ok: true, changes: list.slice(0, CHANGES_SHOWN).map(c => publicChange(c, { bot, kept: !!site.kept })) }, 200, { 'Cache-Control': 'no-store' });
+    const read = await readChanges(env, site, token);
+    if (!read) return json({ error: CHANGES_NOT_NOW, code: 'github' }, 502);
+    return json({ ok: true, changes: read.changes }, 200, { 'Cache-Control': 'no-store' });
   }
 
   // People: who may edit a site, from the dashboard. The editor's own People list and its own code to add,
@@ -4026,14 +4040,37 @@ export async function handleCloud(request, env, url, path, tools = {}) {
       // Who the customers are, where each one stopped and who needs a word from the operator (buildCustomers).
       // It is read after everything the answer already had and left out whole when it cannot be read, so
       // nothing that was answered before depends on it.
+      // For the operator's pages (each only added): the released editor, the month figure of each price
+      // from the kept copy (knownPrices), and for each site where it is served, its own domain and the way it was added.
+      const editorLatest = (await editorStanding(env, rows.map(r => r.repo).filter(Boolean), env.KILN_RELEASE_BASE).catch(() => ({ latest: null }))).latest ?? null;
+      const prices = monthFigures(await knownPrices(env, { later: tools.later }).catch(() => []));
+      await siteSummaries(env, rows);
       let people = {};
       try {
         people = buildCustomers(await customerAccounts(env), rows, { asking: sess.account_id });
-        people.needs_you = await withoutHidden(env, people.needs_you);
+        const sorted = await sortHidden(env, people.needs_you);
+        people.needs_you = sorted.shown;
+        // How many lines the operator hid are still so, each with its kind and the day it comes back.
+        people.needs_hidden = { count: sorted.hidden.length, lines: sorted.hidden };
       }
       // `customers_not_read` lets the admin page say so: without it a failed read looks the same as an older service.
       catch (e) { console.warn(JSON.stringify({ evt: 'cloud_customers_not_read', detail: String(e?.message || e).slice(0, 160) })); people = { customers_not_read: true }; }
-      return json({ accounts: accounts.n, sites: rows, active: active.length, mrr: Number(mrr.toFixed(2)), store, insights, ...people });
+      return json({ accounts: accounts.n, sites: rows, active: active.length, mrr: Number(mrr.toFixed(2)), store, insights, ...people, editor_latest: editorLatest, prices });
+    }
+    // One site, for the operator's site page: how many people may edit it and in which roles (never who), its
+    // recent commits (readChanges), where it is served and its own domain, and what Kiln did when it first put
+    // it up. Read when asked; nothing kept.
+    if (path === '/admin/cloud/site' && request.method === 'GET') {
+      const id = url.searchParams.get('site');
+      const site = id ? await env.kiln_cloud.prepare('SELECT * FROM sites WHERE id = ?').bind(String(id)).first() : null;
+      if (!site) return json({ error: 'not found' }, 404);
+      return json({ ok: true, ...(await operatorSite(env, site, tools)) }, 200, { 'Cache-Control': 'no-store' });
+    }
+    // Payments, read from Stripe when asked and kept nowhere: the latest and the failed ones, or with
+    // ?account=<id> what one customer has paid so far. No card details, nothing of Stripe's keys.
+    if (path === '/admin/cloud/payments' && request.method === 'GET') {
+      const done = await operatorPayments(env, { account: url.searchParams.get('account') });
+      return json(done.body, done.status, { 'Cache-Control': 'no-store' });
     }
     // The daily site check (daily-check.js): the latest check of each site, for the admin pages. Nothing is read while it is off.
     if (path === '/admin/cloud/checks' && request.method === 'GET') {
@@ -4585,11 +4622,206 @@ const NEED_KEY_RE = /^(trial_no_address|trial_ended|payment_failed|stuck_setup|n
  * leaves every line shown.
  */
 async function withoutHidden(env, list) {
-  if (!Array.isArray(list) || !list.length) return list || [];
-  const shown = await Promise.all(list.map(async (n) => {
-    try { return (await env.KILN.get(`nhide:${n.key}`)) ? null : n; } catch { return n; }
+  return (await sortHidden(env, list)).shown;
+}
+
+/**
+ * `needs_you` sorted as withoutHidden sorts it: { shown, hidden }, `hidden`
+ * being the lines the operator hid, each as { kind, until } (when it comes
+ * back, ms; null when the mark does not say), soonest first. Nothing about
+ * the person is in `hidden`. KV not answering leaves a line shown.
+ */
+async function sortHidden(env, list) {
+  if (!Array.isArray(list) || !list.length) return { shown: list || [], hidden: [] };
+  const read = await Promise.all(list.map(async (n) => {
+    try { return { n, mark: await env.KILN.get(`nhide:${n.key}`) }; } catch { return { n, mark: null }; }
   }));
-  return shown.filter(Boolean);
+  const until = (mark) => { try { const t = Number(JSON.parse(mark)?.until); return t > 0 ? t : null; } catch { return null; } };
+  const hidden = read.filter(r => r.mark).map(r => ({ kind: r.n.kind, until: until(r.mark) }))
+    .sort((a, b) => (a.until ?? Infinity) - (b.until ?? Infinity));
+  return { shown: read.filter(r => !r.mark).map(r => r.n), hidden };
+}
+
+// ─── The operator's facts (GET /admin/cloud/overview, /admin/cloud/site, /admin/cloud/payments) ──
+
+/**
+ * The month figure of each price this service sells, from the kept copy
+ * (knownPrices): [{ plan, period, cents, interval, month }], `month` in
+ * dollars a month (a yearly price counts as a twelfth of it). Product prices
+ * only, nothing about any person. Empty where none is kept.
+ */
+export function monthFigures(prices) {
+  return (Array.isArray(prices) ? prices : []).filter(p => p && Number.isFinite(Number(p.cents)) && (p.plan === 'cloud' || p.plan === 'managed')).map(p => ({
+    plan: p.plan, period: p.period === 'year' ? 'year' : 'month', cents: Number(p.cents), interval: p.interval === 'year' ? 'year' : 'month',
+    month: Number((Number(p.cents) / 100 / (p.interval === 'year' ? 12 : 1)).toFixed(2)),
+  }));
+}
+
+/** Where a hosted site is served, whether it is up, and whether Kiln builds it; null when it is not hosted. */
+export function hostingSummary(row) {
+  if (!row || row.state === 'removing') return null;
+  return { served_at: row.url || null, state: row.state, up: isUp(row), deployed_at: row.deployed_at || null, built: !!row.built, ...(row.built ? { build_state: row.build_state || null } : {}) };
+}
+
+/** A site's own domain: its name and where it stands; null when it has none. */
+export function domainSummary(row) {
+  return row ? { name: row.name, state: row.state, live_at: row.live_at || null } : null;
+}
+
+/**
+ * Adds to each of the overview's site rows `hosting_summary`, `domain_summary`
+ * and `added_way` ('github', 'copied' or 'starter'). Three reads for every
+ * site together. A field whose table cannot be read is left out: absent
+ * means not known. Changes no field the rows had.
+ */
+async function siteSummaries(env, rows) {
+  const read = async (sql) => { try { return (await env.kiln_cloud.prepare(sql).all())?.results || []; } catch { return null; } };
+  const [hosted, domains, copied] = await Promise.all([
+    read('SELECT * FROM hosting'),
+    read('SELECT site_id, name, state, live_at FROM domains'),
+    read('SELECT DISTINCT site_id FROM conversions'),
+  ]);
+  const by = (list) => Object.fromEntries((list || []).map(r => [r.site_id, r]));
+  const h = by(hosted), d = by(domains), c = new Set((copied || []).map(r => r.site_id));
+  for (const r of rows) {
+    if (hosted) r.hosting_summary = hostingSummary(h[r.id]);
+    if (domains) r.domain_summary = domainSummary(d[r.id]);
+    // A copied site is one Kiln keeps the files of too: only the conversions table tells the two apart.
+    const kept = Number(r.kept) === 1;
+    if (!kept) r.added_way = 'github';
+    else if (copied) r.added_way = c.has(r.id) ? 'copied' : 'starter';
+  }
+}
+
+/**
+ * How many people may edit a site and in which roles, from the editor's own
+ * People list (index.js peopleName and getPeople, read only): { count, roles:
+ * { editor, member } }, or { not_read } ('two_lists', 'not_now', 'not_here').
+ * No address and no name.
+ */
+async function peopleCount(env, site, tools) {
+  if (!tools.people) return { not_read: 'not_here' };
+  try {
+    const settled = Number(site.kept) === 1 ? { name: site.repo } : await tools.people.name(env, site.repo, null);
+    if (!settled || !settled.name) return { not_read: settled?.refused || 'not_now' };
+    const list = await tools.people.list(env, settled.name);
+    const people = Array.isArray(list) ? list.filter(Boolean) : [];
+    const roles = { editor: 0, member: 0 };
+    for (const p of people) roles[p.role === 'member' ? 'member' : 'editor'] += 1;
+    return { count: people.length, roles };
+  } catch { return { not_read: 'not_now' }; }
+}
+
+/**
+ * The operator's look at one site (GET /admin/cloud/site): { id, added_way,
+ * people, commits (or null with commits_not_read 'no_access' or 'github'),
+ * hosting, domain, looked_after }. GitHub is asked for the commits only.
+ * Nothing is written.
+ */
+async function operatorSite(env, site, tools) {
+  const kept = Number(site.kept) === 1;
+  const out = { id: site.id };
+  let copied = null;
+  if (kept) { try { copied = !!(await env.kiln_cloud.prepare('SELECT 1 AS y FROM conversions WHERE site_id = ? LIMIT 1').bind(site.id).first()); } catch { copied = null; } }
+  if (!kept) out.added_way = 'github'; else if (copied !== null) out.added_way = copied ? 'copied' : 'starter';
+  out.people = await peopleCount(env, site, tools);
+  let token = null;
+  if (typeof tools.installationToken === 'function') { try { token = await tools.installationToken(env, site.repo); } catch { token = null; } }
+  const read = token ? await readChanges(env, { repo: site.repo, kept }, token) : null;
+  out.commits = read ? read.changes : null;
+  if (!read) out.commits_not_read = token ? 'github' : 'no_access';
+  const row = await hostingRow(env, site.id);
+  out.hosting = row ? await shownHosting(env, row, site) : null;
+  out.domain = publicDomain(await domainRow(env, site.id), { records: false });
+  out.looked_after = row ? (await lookedAfter(env, site.id)) || null : null;
+  return out;
+}
+
+/** How many payments the operator's list shows, and how many Stripe is asked for at once. */
+const PAYMENTS_SHOWN = 25;
+const PAYMENTS_ASKED = 100;
+const PAYMENTS_NOT_READ = 'Stripe did not give the payments just now. Try again in a minute.';
+
+/**
+ * One payment as the operator is shown it, from a Stripe charge: { id, at,
+ * cents, refunded_cents, currency, state ('paid', 'refunded', 'failed',
+ * 'pending'), failure (Stripe's code for why, when it failed), account_id,
+ * site_id }. Nothing of the card, the person's name, address or email, or the
+ * charge's description and metadata.
+ */
+export function publicPayment(c, { account_id = null, site_id = null } = {}) {
+  const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : null);
+  const failed = c?.status === 'failed';
+  const state = failed ? 'failed' : c?.status === 'succeeded' && c?.paid ? (c?.refunded ? 'refunded' : 'paid') : 'pending';
+  return {
+    id: typeof c?.id === 'string' && /^(ch|py)_\w{1,64}$/.test(c.id) ? c.id : null,
+    at: num(c?.created) ? num(c.created) * 1000 : null,
+    cents: num(c?.amount), refunded_cents: num(c?.amount_refunded) ?? 0,
+    currency: typeof c?.currency === 'string' && /^[a-z]{3}$/.test(c.currency) ? c.currency : null,
+    state, failure: failed ? (typeof c?.failure_code === 'string' && /^\w{1,64}$/.test(c.failure_code) ? c.failure_code : 'failed') : null,
+    account_id, site_id,
+  };
+}
+
+/**
+ * Which Kiln account (and site, when the customer has one site) each Stripe
+ * customer is, from the ids the billing code already wrote on the rows. A
+ * column a database has not reached is passed over.
+ */
+async function stripeCustomers(env, accountId = null) {
+  const out = Object.create(null);
+  const rows = async (sql, ...args) => { try { return (await env.kiln_cloud.prepare(sql).bind(...args).all())?.results || []; } catch { return []; } };
+  const where = accountId ? ' AND account_id = ?' : '';
+  const args = accountId ? [accountId] : [];
+  for (const s of await rows(`SELECT id, account_id, stripe_customer_id FROM sites WHERE stripe_customer_id IS NOT NULL${where}`, ...args)) {
+    const had = out[s.stripe_customer_id];
+    out[s.stripe_customer_id] = { account_id: s.account_id, site_id: had ? null : s.id };
+  }
+  for (const a of await rows(`SELECT id AS account_id, stripe_customer_id FROM accounts WHERE stripe_customer_id IS NOT NULL${accountId ? ' AND id = ?' : ''}`, ...args)) {
+    if (!out[a.stripe_customer_id]) out[a.stripe_customer_id] = { account_id: a.account_id, site_id: null };
+  }
+  return out;
+}
+
+/**
+ * GET /admin/cloud/payments: { ok, billing, payments, failed } (the latest
+ * PAYMENTS_SHOWN, and the failed ones among the latest PAYMENTS_ASKED), or with
+ * `account` { ok, billing, account, paid: [{ currency, cents, payments }],
+ * payments }. Stripe not answering: `not_read: true` with empty lists, never
+ * an empty list that looks read. Billing off: Stripe is not asked. Nothing is
+ * kept. Answers { status, body }.
+ */
+async function operatorPayments(env, { account = null } = {}) {
+  if (account !== null && !/^[\w-]{1,80}$/.test(String(account))) return { status: 400, body: { error: 'That is not an account.' } };
+  if (account !== null && !(await env.kiln_cloud.prepare('SELECT id FROM accounts WHERE id = ?').bind(String(account)).first().catch(() => null))) return { status: 404, body: { error: 'not found' } };
+  const empty = account !== null ? { account, paid: [], payments: [] } : { payments: [], failed: [] };
+  if (!billingOn(env)) return { status: 200, body: { ok: true, billing: false, ...empty } };
+  const who = await stripeCustomers(env, account);
+  const ask = (q) => stripeCall(env, 'GET', `/charges?${q}`);
+  const notRead = (r) => { console.warn(JSON.stringify({ evt: 'payments_not_read', status: r.status })); return { status: 200, body: { ok: true, billing: true, not_read: true, error: PAYMENTS_NOT_READ, ...empty } }; };
+  const listed = (r) => (r.ok && Array.isArray(r.body?.data) ? r.body.data : null);
+  if (account === null) {
+    const r = await ask(`limit=${PAYMENTS_ASKED}`);
+    const list = listed(r);
+    if (!list) return notRead(r);
+    const shown = list.map(c => publicPayment(c, who[c?.customer] || {}));
+    return { status: 200, body: { ok: true, billing: true, payments: shown.slice(0, PAYMENTS_SHOWN), failed: shown.filter(p => p.state === 'failed').slice(0, PAYMENTS_SHOWN) } };
+  }
+  const payments = [];
+  for (const customer of Object.keys(who).slice(0, 5)) {
+    const r = await ask(`customer=${encodeURIComponent(customer)}&limit=${PAYMENTS_ASKED}`);
+    const list = listed(r);
+    if (!list) return notRead(r);
+    payments.push(...list.map(c => publicPayment(c, who[customer])));
+  }
+  payments.sort((a, b) => (b.at || 0) - (a.at || 0));
+  const paid = {};
+  for (const p of payments) {
+    if ((p.state !== 'paid' && p.state !== 'refunded') || !p.currency) continue;
+    const t = paid[p.currency] || (paid[p.currency] = { currency: p.currency, cents: 0, payments: 0 });
+    t.cents += (p.cents || 0) - (p.refunded_cents || 0); t.payments += 1;
+  }
+  return { status: 200, body: { ok: true, billing: true, account, paid: Object.values(paid), payments: payments.slice(0, PAYMENTS_SHOWN) } };
 }
 
 /**
