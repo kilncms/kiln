@@ -25,7 +25,7 @@ export const ACTIVITY_KINDS = Object.freeze([
   'signed_up', 'site_added', 'setup_step', 'published',
   'subscription_started', 'subscription_renewed', 'payment_failed', 'subscription_ending', 'subscription_ended',
   'free_days_ended', 'free_days_given', 'email_sent', 'site_removed',
-  'hosting_down', 'hosting_up', 'domain_live', 'operator_status_set', 'operator_line_hidden',
+  'hosting_down', 'hosting_up', 'domain_live', 'operator_status_set',
   // Heard from Stripe (cloud.js stripeChargeEvent): a charge refunded, a payment disputed, a dispute
   // closed. A closed dispute's outcome is the one detail; never the amount, the card or the reason given.
   'refund', 'dispute_opened', 'dispute_closed',

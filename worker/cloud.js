@@ -3744,10 +3744,11 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     if (path === '/admin/cloud/needs/hide' && request.method === 'POST') {
       const { key, undo } = await request.json().catch(() => ({}));
       if (typeof key !== 'string' || !NEED_KEY_RE.test(key)) return json({ error: 'That is not a line of Needs you.' }, 400);
-      if (undo === true) { await env.KILN.delete(`nhide:${key}`); await noteLineHidden(env, key, true); return json({ ok: true, hidden: false }); }
+      if (undo === true) { await env.KILN.delete(`nhide:${key}`); return json({ ok: true, hidden: false }); }
       const until = Date.now() + NEEDS_HIDE_DAYS * 86400 * 1000;
+      // Kept only here, for the operator: hiding a line changes nothing on the person's account, so their
+      // activity record (the privacy page names what it holds) gets no line for it.
       await env.KILN.put(`nhide:${key}`, JSON.stringify({ at: Date.now(), until }), { expirationTtl: NEEDS_HIDE_DAYS * 86400 });
-      await noteLineHidden(env, key, false);
       return json({ ok: true, until });
     }
     if (path === '/admin/cloud/remove' && request.method === 'POST') {
@@ -4219,8 +4220,6 @@ const NEEDS_HIDE_DAYS = 30;     // a line the operator hid stays hidden this lon
  * is a new line.
  */
 const needKey = (kind, accountId, siteId, when = null) => `${kind}:${accountId}:${siteId || '-'}${Number(when) > 0 ? `:${Math.floor(Number(when))}` : ''}`;
-// The activity record (activity.js): the operator hid a line of Needs you, or showed it again. Its key names the kind of line, the account and the site.
-const noteLineHidden = (env, key, undo) => { const [line, account, site] = String(key).split(':'); return noteActivity(env, { account_id: account, site_id: site && site !== '-' ? site : null, kind: 'operator_line_hidden', by: 'operator', detail: { line, ...(undo ? { undo: true } : {}) } }); };
 const NEED_KEY_RE = /^(trial_no_address|trial_ended|payment_failed|stuck_setup|no_site):[\w-]{1,80}:[\w-]{1,80}(:\d{1,16})?$/;
 /**
  * `needs_you` without the lines the operator hid (KV `nhide:<key>`, written by
