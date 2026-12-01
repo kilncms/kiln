@@ -78,32 +78,58 @@ export function easternMonday(ms) {
   return dayPlus(day, -((new Date(`${day}T12:00:00Z`).getUTCDay() + 6) % 7));
 }
 
-const waiting = new WeakMap();   // the database → Map(row key → the write of that row that has not started)
+export const WRITE_GIVEN_UP_MS = 15000;   // a write not finished after this long: its request has gone
+const ROUNDS = 4;                         // the writes one request makes for a row before it answers
+const writing = new WeakMap();            // the database → Map(row key → { began, more }): the row being written now
+
+const fold = (into, row) => {
+  if (!into) return { ...row };
+  into.count += row.count;
+  if (row.first !== undefined) { into.first = Math.min(into.first, row.first); into.last = Math.max(into.last, row.last); }
+  return into;
+};
 
 /**
  * Adds a row's count with `write`, one write at a time for each row in this
- * isolate: counts for a row that arrive while its write waits are added to it
- * and written with it. Answers true when the row was written (with others, or
- * alone). Feature use (feature-use.js) counts the same way.
+ * copy of the service, so a burst is a few writes and not one for each. The
+ * request that finds no write under way for the row makes it, and then writes
+ * once more for whatever arrived meanwhile (at most ROUNDS times; the rest is
+ * left for the next request). A request that finds one under way adds its
+ * count to that and goes on at once: NO request waits on a write another
+ * request began. A request can end before its write does (its visitor gone),
+ * and whatever waited on it would never be answered. A write still unfinished
+ * after WRITE_GIVEN_UP_MS is given up, and the next request takes over what
+ * it held. So the counts are a floor: those riding on a write that never
+ * happens are lost. Answers true when the count was written or handed on.
+ * Feature use (feature-use.js) and the security log count the same way.
  */
-export async function addUp(db, key, row, write, notKept) {
-  let rows = waiting.get(db);
-  if (!rows) { rows = new Map(); waiting.set(db, rows); }
-  const queued = rows.get(key);
-  if (queued && !queued.started) {   // this row's write waits already: the count is added to it
-    queued.row.count += row.count;
-    if (row.first !== undefined) { queued.row.first = Math.min(queued.row.first, row.first); queued.row.last = Math.max(queued.row.last, row.last); }
-    return await queued.done;
+export async function addUp(db, key, row, write, notKept, { stale = WRITE_GIVEN_UP_MS } = {}) {
+  let rows = writing.get(db);
+  if (!rows) { rows = new Map(); writing.set(db, rows); }
+  const cur = rows.get(key);
+  if (cur && Date.now() - cur.began < stale) { cur.more = fold(cur.more, row); return true; }
+  const mine = { began: Date.now(), more: null };
+  let next = fold(cur ? cur.more : null, row);   // with what a given-up write still held
+  if (cur) cur.more = null;
+  rows.set(key, mine);
+  let ok = true;
+  try {
+    for (let round = 0; next && round < ROUNDS; round++) {
+      const r = next;
+      next = null;
+      mine.began = Date.now();
+      try { await write(r); } catch (e) { notKept(e); ok = false; }
+      if (rows.get(key) !== mine) return ok;   // given up meanwhile: another request has taken over
+      next = mine.more;
+      mine.more = null;
+    }
+  } finally {
+    if (rows.get(key) === mine) {
+      if (next) { mine.more = next; mine.began = 0; }   // more than this request writes: the next one takes it over
+      else rows.delete(key);
+    }
   }
-  const entry = { row, started: false };
-  entry.done = (queued ? queued.done : Promise.resolve()).then(async () => {
-    entry.started = true;
-    try { await write(entry.row); return true; }
-    catch (e) { notKept(e); return false; }
-    finally { if (rows.get(key) === entry) rows.delete(key); }
-  });
-  rows.set(key, entry);
-  return await entry.done;
+  return ok;
 }
 
 function notKept(evt, kind, e) {
