@@ -133,9 +133,11 @@ export async function alertSecurity(env, { now = Date.now() } = {}) {
       "First thing to do. Look at Cloudflare's security events, and switch on Cloudflare's challenge page for the sign-in pages while it lasts. The rows are in the security log (/admin/cloud/security).",
     ], { now });
   }
-  // The admin routes refused with no account are left out: the admin page itself is, once the operator's session ends.
+  // Only a refusal to someone signed in is a reach from one account into another's. A request with no account behind
+  // it (a sign-in link naming a site the address does not serve, an admin route after the operator's session ended) is
+  // anyone's to send, and is counted by the burst alert above when there are many.
   const reaches = await rowsOf(env, `SELECT l.detail, l.account_id, l.site_id, s.repo, l.count, l.last_at FROM security_log l LEFT JOIN sites s ON s.id = l.site_id
-    WHERE l.hour >= ? AND l.last_at >= ? AND l.kind = 'cross_account' AND NOT (l.detail = 'admin' AND l.account_id = '') ORDER BY l.last_at DESC LIMIT 200`, since - HOUR, since);
+    WHERE l.hour >= ? AND l.last_at >= ? AND l.kind = 'cross_account' AND l.account_id != '' ORDER BY l.last_at DESC LIMIT 200`, since - HOUR, since);
   if (reaches.length) {
     await sendAlert(env, 'cross_account', 'a refused reach into another account', [
       "What happened. Kiln refused requests for a site or account that is not the asker's:",
