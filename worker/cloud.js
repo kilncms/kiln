@@ -111,9 +111,10 @@ export function selfOrigin(url, env) {
   if (fixed) return fixed;
   return /^(localhost|127\.0\.0\.1|\[::1\])$/.test(url.hostname) ? url.origin : `https://${url.host}`;
 }
-// What a person signed in with Google is told when they ask for something that takes a GitHub account.
+// What a person signed in with Google or by email is told when they ask for something that takes a GitHub account.
+// The site sentence is true whatever the site id names, so it tells nobody whether such a site exists.
 const NEEDS_GITHUB_TO_ADD = 'Adding a repository of your own needs a GitHub sign-in. Sign out, then sign in with GitHub.';
-const NEEDS_GITHUB_FOR_SITE = 'This site is in a GitHub repository, and you are signed in with Google. Sign out, then sign in with GitHub.';
+const NEEDS_GITHUB_FOR_SITE = 'This needs a GitHub sign-in, and you signed in with Google or by email. Sign out, then sign in with GitHub.';
 // Connecting GitHub to an account that began without it (the /cloud/link routes): what a person reads when it does not happen.
 const LINK_NOT_READY = 'This Kiln service cannot connect a GitHub account yet. That is for whoever runs the service to put right. Nothing was changed.';
 const LINK_ALREADY = 'You are signed in with GitHub already, so there is nothing to connect.';

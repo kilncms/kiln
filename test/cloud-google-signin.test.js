@@ -254,7 +254,7 @@ test('a Google account cannot add a repository, reach one, or be the operator', 
       for (const ask of [() => get(env, `/cloud/sites/prepare?site=${site}`, sid), () => post(env, '/cloud/sites/prepare', { id: site }, sid), () => get(env, `/cloud/sites/firstpass?site=${site}`, sid)]) {
         res = await ask();
         assert.equal(res.status, 403, site);
-        assert.deepEqual(await res.json(), { error: 'This site is in a GitHub repository, and you are signed in with Google. Sign out, then sign in with GitHub.', code: 'needs_github' });
+        assert.deepEqual(await res.json(), { error: 'This needs a GitHub sign-in, and you signed in with Google or by email. Sign out, then sign in with GitHub.', code: 'needs_github' });
       }
     }
     assert.equal((await get(env, '/admin/cloud/overview', sid)).status, 403, 'the operator\'s pages stay shut');
