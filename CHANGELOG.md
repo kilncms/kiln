@@ -6,6 +6,32 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-01
+
+### Added
+
+- **People from the dashboard.** A site's owner can see who may edit the site,
+  invite someone with the editor's default tools, change what they may do, and
+  take them off, from Kiln Cloud's dashboard as well as from the editor:
+  `GET /cloud/sites/people?site=`, `POST /cloud/sites/people` and
+  `POST /cloud/sites/people/remove`. They use the editor's own People code and
+  list, whatever the letter case of the repository's name. Only the account
+  that owns the site may use them, and, for a site in its owner's GitHub
+  repository, only while GitHub says that person can still push to it, asked
+  each time; when GitHub cannot be asked (its own limit, or a GitHub sign-in
+  that has run out), they say so. Taking off someone who is not on the list
+  says so. Ten a minute
+  for an account; refusals are written in the security log with the account.
+  No email is sent: invited people sign in at the site with Google or an email
+  link, as before.
+- **A site's recent changes.** `GET /cloud/sites/changes?site=` gives the last
+  ten commits on the site's branch: when, who, whether Kiln made it, and a link
+  to it on GitHub (no link for a site whose files Kiln keeps). Nothing is kept.
+- **`/cloud/me` says more about each site:** when its paid period ends
+  (`paid_until`), when it was last published through Kiln (`last_publish`),
+  and its price by its period (`price`), read from a copy of the plan prices
+  the service keeps fresh.
+
 ## [0.14.0] - 2026-12-01
 
 ### Added
