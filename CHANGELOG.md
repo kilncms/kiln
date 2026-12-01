@@ -22,6 +22,12 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The sentence about the free days left on a later site says "Subscribe
   before they end", now that a site's page has no row.
 
+### Security
+
+- The MCP package's lockfile takes cross-spawn 7.1.2, for an advisory
+  published on 1 December (command injection on Windows when spawning batch
+  files). Kiln's service and editor do not use cross-spawn.
+
 ## [0.13.6] - 2026-11-30
 
 ### Fixed
