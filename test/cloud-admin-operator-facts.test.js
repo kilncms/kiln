@@ -132,6 +132,33 @@ test('overview: with no kept prices and no hosting tables read, the new fields s
   assert.deepEqual(r.body.needs_hidden, { count: 0, lines: [] });
 });
 
+test('overview: the released editor is read once, however many sites there are, and nothing more is read for each site', { skip: d1Skip }, async () => {
+  const reads = async (n) => {
+    const { env, kv } = world();
+    for (let i = 0; i < n; i++) {
+      addSite(env, { id: `site-x${i}`, repo: `ada/x${i}`, origin: `https://x${i}.example` });
+      kv.map.set(`ebuild:ada/x${i}`, JSON.stringify({ build: '0.15.0', at: 1 }));
+    }
+    kv.map.set('elatest', JSON.stringify({ stamp: '0.15.1', at: Date.now() }));
+    const got = [];
+    const get = kv.get.bind(kv);
+    kv.get = (key, type) => { got.push(key); return get(key, type); };
+    const r = await withFetch(() => undefined, () => ask(env, '/admin/cloud/overview'));
+    assert.equal(r.status, 200);
+    assert.equal(r.body.editor_latest, '0.15.1');
+    const count = (re) => got.filter(k => re.test(k)).length;
+    return { sites: r.body.sites.length, latest: count(/^elatest$/), held: count(/^erepo:/), said: count(/^ebuild:/), other: got.filter(k => !/^(ebuild:|erepo:|elatest$)/.test(k)).length };
+  };
+  const few = await reads(2);
+  const lots = await reads(200);
+  for (const t of [few, lots]) {
+    assert.equal(t.latest, 1, 'the released editor, once');
+    assert.equal(t.held, 0);
+    assert.equal(t.said, t.sites, 'each site\'s own editor record, once');
+  }
+  assert.equal(lots.other, few.other, 'nothing else that is read grows with the sites');
+});
+
 test('monthFigures and hostingSummary: product prices only, a yearly price a twelfth a month; a site being taken off is not hosted', () => {
   assert.deepEqual(monthFigures([{ plan: 'managed', period: 'year', cents: 14999, interval: 'year' }, { plan: 'other', period: 'month', cents: 1, interval: 'month' }, { plan: 'cloud', cents: 'x' }, null]),
     [{ plan: 'managed', period: 'year', cents: 14999, interval: 'year', month: 12.5 }]);
