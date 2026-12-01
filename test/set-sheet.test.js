@@ -5,8 +5,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   EDITOR_SET_PAGES_MAX, waitingItemLabel, editedAgo, setLabel, dropPageCopy, HELD_TEXT, editorLimitText, firstPagesLabel,
-  overText, blockedText, setDoneText, holdBack, withoutKeys, copyPath, canJoinSet, firstPages,
+  overText, blockedText, setDoneText, holdBack, withoutKeys, copyPath, canJoinSet, firstPages, sentKeys, setClears, setDropped,
 } from '../src/editor/set-sheet.js';
+import { readFileSync } from 'node:fs';
 import { setCommitMessage, setCommitLine, editCommitMessage } from '../src/editor/firstrun.js';
 import { planSet } from '../src/editor/publish-set.js';
 
@@ -133,4 +134,47 @@ test('a saved copy with no version of its file is compared part by part, never t
   // a tampered version (not a sha) is not read as one
   const bad = await planSet({ copies: [{ ...copy, page: { path: 'a.html', sha: 'x' } }], files: new Map([['a.html', 'x']]), read: async () => text });
   assert.equal(bad.conflicts.length, 1);
+});
+
+test('after a set, the older of two edits to one shared part stops waiting with the newer one, and is not asked about at the next publish', async () => {
+  const html = (words) => `<!doctype html>\n<html><body><header><p data-cms="tagline">${words}</p></header><h1 data-cms="title">Title</h1></body></html>`;
+  const texts = { 'a.html': html('Old words'), 'b.html': html('Old words') };
+  const copy = (path, words, ts) => ({ ts, edits: { tagline: { html: words } }, more: { tagline: { was: 'Old words', shared: true } }, page: { path, sha: SHA } });
+  const kept = { 'a.html': copy('a.html', 'older words', 1000), 'b.html': copy('b.html', 'newer words', 2000) };
+  const plan = await planSet({ copies: Object.values(kept), files: new Map([['a.html', SHA], ['b.html', SHA]]), read: async (p) => texts[p] });
+  assert.equal(plan.ok, true);
+  assert.deepEqual(plan.dropped, [{ path: 'a.html', key: 'tagline', reason: 'older' }]);
+  assert.deepEqual(plan.files.map(f => f.path).sort(), ['a.html', 'b.html']);
+  assert.ok(plan.files.every(f => f.text.includes('newer words')), 'the newer words went to both pages');
+
+  // What the editor clears after the set (main.js afterSet): both copies, the older edit with the newer.
+  const clear = setClears(plan);
+  assert.deepEqual([clear.get('a.html'), clear.get('b.html')], [['tagline'], ['tagline']]);
+  const left = Object.entries(kept).map(([path, c]) => withoutKeys(c, sentKeys(c, c, clear.get(path) || []))).filter(Boolean);
+  assert.deepEqual(left, [], 'nothing is still counted on the Publish button');
+
+  // The next publish finds nothing to ask about the person's own newer words.
+  for (const f of plan.files) texts[f.path] = f.text;
+  const NEXT = 'c'.repeat(40);
+  const again = await planSet({ copies: left, files: new Map([['a.html', NEXT], ['b.html', NEXT]]), read: async (p) => texts[p] });
+  assert.deepEqual([again.conflicts, again.files], [[], []]);
+});
+
+test('what a set clears: the parts published, those dropped for theirs or for a newer edit, and nothing that was left waiting', () => {
+  const res = {
+    published: [{ path: 'a.html', keys: ['title', 'intro'] }],
+    dropped: [{ path: 'a.html', key: 'lede', reason: 'theirs' }, { path: 'b.html', key: 'tagline', reason: 'older' }, { path: 'b.html', key: 'odd', reason: 'something else' }],
+    left: [{ path: 'c.html', key: 'title', reason: 'part_gone' }],
+  };
+  assert.deepEqual([...setClears(res)], [['a.html', ['title', 'intro', 'lede']], ['b.html', ['tagline']]]);
+  assert.deepEqual([...setClears(null)], []);
+  assert.deepEqual([{ reason: 'theirs' }, { reason: 'older' }, { reason: 'page_gone' }, null].map(d => setDropped(d)), [true, true, false, false]);
+  // The newer edit could not go (its page is gone): the older one waits with it, and no words are lost.
+  const stuck = { published: [], dropped: [{ path: 'a.html', key: 'tagline', reason: 'older' }], left: [{ path: 'gone.html', key: 'tagline', reason: 'page_gone' }] };
+  assert.deepEqual([...setClears(stuck)], []);
+  const main = readFileSync(new URL('../src/editor/main.js', import.meta.url), 'utf8');
+  const after = main.slice(main.indexOf('async function afterSet('), main.indexOf('function onOtherTabStorage('));
+  assert.ok(after.includes('const clear = setClears(res);'), 'afterSet clears by the one rule');
+  assert.ok(after.includes('res.dropped.filter(d => setDropped(d, res.left) && d.path === state.page.path)'), 'and the open page shows the words the file holds');
+  assert.ok(!after.includes("d.reason === 'theirs'"), 'no second rule of its own');
 });
