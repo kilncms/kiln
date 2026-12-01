@@ -48,6 +48,10 @@ const remove = (env, email, o = {}) => ask(env, 'POST', '/cloud/sites/people/rem
 
 /** GitHub answering whether the asker may push to a repository. */
 const pushes = (push, status = 200) => (u) => (/^https:\/\/api\.github\.com\/repos\/[^/]+\/[^/]+$/.test(u) ? Response.json(status === 200 ? { full_name: u.split('/repos/')[1], permissions: { push, pull: true } } : { message: 'x' }, { status }) : undefined);
+/** GitHub answering as it does: with the repository's id and its own spelling of the name, or a refusal with headers. */
+const answers = ({ push = true, status = 200, id, name, headers = {} } = {}) => (u) => (/^https:\/\/api\.github\.com\/repos\/[^/]+\/[^/]+$/.test(u)
+  ? (status === 200 ? Response.json({ id, full_name: name || u.split('/repos/')[1], permissions: { push, pull: true } }) : Response.json({ message: 'x' }, { status, headers }))
+  : undefined);
 const stored = (kv, repo) => JSON.parse(kv.map.get(`people:${repo}`) || '[]');
 const securityRows = (env) => env.kiln_cloud.db.prepare('SELECT kind, account_id, site_id, detail FROM security_log ORDER BY kind, detail').all().map(r => ({ ...r }));
 
@@ -139,21 +143,125 @@ test('people: an owner GitHub says can no longer push is refused, in the securit
   assert.deepEqual(securityRows(env), [{ kind: 'cross_account', account_id: 'acct-1', site_id: 'site-ada', detail: 'people' }]);
 });
 
-test('people: refused when GitHub cannot be asked (down, throwing, the token turned down), and nothing is logged as a reach', { skip: d1Skip }, async () => {
+test('people: refused when GitHub cannot be asked (down, at its own limit, throwing), told to sign in again when the token ran out; nothing is logged as a reach', { skip: d1Skip }, async () => {
   const { env, kv } = peopleWorld();
-  const before = kv.map.get('people:ada/club');
-  for (const github of [pushes(true, 500), pushes(true, 401), () => { throw new Error('offline'); }]) {
-    await withFetch(github, async () => {
-      for (const r of [await list(env), await invite(env, { email: 'x@example.org' }), await remove(env, 'pat@example.org')]) {
-        assert.equal(r.status, 503, r.text);
-        assert.equal(r.json.code, 'github');
+  addSite(env, { id: 'site-org', repo: 'club-org/site', origin: 'https://org.example', status: 'active' });
+  kv.map.set('people:club-org/site', JSON.stringify([PAT]));
+  const before = JSON.stringify([...kv.map.entries()].filter(([k]) => k.startsWith('people:')));
+  const all = async (o) => [await list(env, o), await invite(env, { email: 'x@example.org' }, o), await remove(env, 'pat@example.org', o)];
+  const limits = [{ 'x-ratelimit-remaining': '0' }, { 'retry-after': '60' }];
+  const silent = [pushes(true, 500), pushes(true, 429), ...limits.map(h => answers({ status: 403, headers: h })), () => { throw new Error('offline'); }];
+  for (const github of silent) {
+    await withFetch(github, async (calls) => {
+      // A repository under the owner's own login, and one under an organisation (not asked twice either).
+      for (const site of ['site-ada', 'site-org']) {
+        for (const r of await all({ site })) assert.deepEqual([r.status, r.json.code], [503, 'github'], r.text);
       }
+      assert.equal(calls.length, 6, 'GitHub asked once a request');
     });
   }
-  // GitHub answering that it does not know the repository for this person: not theirs, not logged.
-  await withFetch(pushes(true, 404), async () => assert.equal((await list(env)).json.code, 'not_yours'));
-  assert.equal(kv.map.get('people:ada/club'), before);
+  await withFetch(pushes(true, 401), async () => {
+    for (const site of ['site-ada', 'site-org']) {
+      for (const r of await all({ site })) {
+        assert.deepEqual([r.status, r.json.code], [401, 'signin_ended'], r.text);
+        assert.match(r.json.error, /Sign in with GitHub again/);
+      }
+    }
+  });
+  // GitHub refusing for another reason, or not knowing the repository for this person: not theirs, not logged.
+  for (const status of [403, 404]) {
+    await withFetch(pushes(true, status), async () => {
+      for (const site of ['site-ada', 'site-org']) assert.equal((await list(env, { site })).json.code, 'not_yours');
+    });
+  }
+  assert.equal(JSON.stringify([...kv.map.entries()].filter(([k]) => k.startsWith('people:'))), before);
   assert.deepEqual(securityRows(env), []);
+});
+
+test('people: the site row spelling its repository Ada/Club while the editor\'s list is under ada/club, with no record linking them: the editor\'s list is read and written', { skip: d1Skip }, async () => {
+  const { env, kv } = peopleWorld();
+  env.kiln_cloud.db.prepare("UPDATE sites SET repo = 'Ada/Club' WHERE id = 'site-ada'").run();
+  assert.equal(kv.map.has('rid:42'), false);
+  await withFetch(answers({ id: 42, name: 'Ada/Club' }), async () => {
+    assert.deepEqual((await list(env)).json.people.map(p => p.email), ['pat@example.org', 'mel@example.org']);
+    assert.equal((await invite(env, { email: 'new@example.org' })).status, 200);
+    assert.deepEqual([(await remove(env, 'pat@example.org')).status], [200]);
+    // The editor, whose kiln-config.js says ada/club, reads that same list.
+    const res = await worker.fetch(new Request('https://worker.example/admin/people?repo=ada/club', { headers: { Authorization: 'Bearer gho_x', Origin: 'https://club.example' } }), env);
+    assert.deepEqual((await res.json()).people.map(p => p.email), ['mel@example.org', 'new@example.org']);
+  });
+  assert.deepEqual(stored(kv, 'ada/club').map(p => p.email), ['mel@example.org', 'new@example.org']);
+  assert.equal(kv.map.has('people:Ada/Club'), false, 'no second list');
+  assert.equal(JSON.parse(kv.map.get('rid:42')).name, 'ada/club', 'put on record under the name the list is filed under');
+  // Once on record, the next request goes by the record.
+  await withFetch(answers({ id: 42, name: 'Ada/Club' }), async () => {
+    assert.deepEqual((await list(env)).json.people.map(p => p.email), ['mel@example.org', 'new@example.org']);
+  });
+});
+
+test('people: a list under another letter case of the row\'s name than GitHub\'s or all lower case is found by its key; two lists are refused', { skip: d1Skip }, async () => {
+  const { env, kv } = peopleWorld();
+  kv.map.delete('people:ada/club');
+  kv.map.set('people:ADA/Club', JSON.stringify([PAT]));
+  for (let i = 0; i < 1500; i++) kv.map.set(`people:a${i}/x`, '[]');   // more than one page of keys under the first letter
+  await withFetch(answers({ id: 42, name: 'ada/club' }), async () => {
+    assert.deepEqual((await list(env)).json.people.map(p => p.email), ['pat@example.org']);
+    assert.equal((await remove(env, 'pat@example.org')).status, 200);
+  });
+  assert.deepEqual(stored(kv, 'ADA/Club'), []);
+  assert.equal(kv.map.has('people:ada/club'), false, 'no second list');
+  // Two lists under two spellings, with no record to say which the editor reads: refused, nothing changed.
+  const two = peopleWorld();
+  two.kv.map.set('people:Ada/Club', JSON.stringify([MEL]));
+  const before = JSON.stringify([...two.kv.map.entries()].filter(([k]) => k.startsWith('people:')));
+  await withFetch(answers({ id: 42, name: 'ada/club' }), async () => {
+    for (const r of [await list(two.env), await invite(two.env, { email: 'x@example.org' }), await remove(two.env, 'pat@example.org')]) {
+      assert.deepEqual([r.status, r.json.code], [409, 'two_lists'], r.text);
+      assert.equal(r.text.includes('pat@'), false);
+    }
+  });
+  assert.equal(JSON.stringify([...two.kv.map.entries()].filter(([k]) => k.startsWith('people:'))), before);
+});
+
+test('people: a new list, with nothing on record, is filed under the row\'s name and put on record for the editor to follow', { skip: d1Skip }, async () => {
+  const { env, kv } = peopleWorld();
+  kv.map.delete('people:ada/club');
+  await withFetch(answers({ id: 42, name: 'Ada/Club' }), async () => {
+    assert.deepEqual((await list(env)).json.people, []);
+    assert.equal((await invite(env, { email: 'new@example.org' })).status, 200);
+  });
+  assert.deepEqual(stored(kv, 'ada/club').map(p => p.email), ['new@example.org']);
+  assert.equal(JSON.parse(kv.map.get('rid:42')).name, 'ada/club');
+  assert.deepEqual([...kv.map.keys()].filter(k => k.startsWith('people:ada/') || k.startsWith('people:Ada/')).sort(), ['people:ada/club', 'people:ada/old']);
+});
+
+test('people: removing an address that is not on the list says so, and changes nobody\'s access', { skip: d1Skip }, async () => {
+  const { env, kv } = peopleWorld();
+  const before = kv.map.get('people:ada/club');
+  await withFetch(pushes(true), async () => {
+    const r = await remove(env, 'nobody@example.org');
+    assert.deepEqual([r.status, r.json.code], [404, 'not_listed']);
+    assert.match(r.json.error, /not on this site's people/);
+    assert.equal((await remove(env, 'nobody@example.org', { site: 'kept-ada' })).json.code, 'not_listed');
+  });
+  assert.deepEqual(JSON.parse(kv.map.get('people:ada/club')), JSON.parse(before));
+});
+
+test('people: a name now held by a different repository than the one its people were added to is refused (repo_changed), nothing changed', { skip: d1Skip }, async () => {
+  const { env, kv } = peopleWorld();
+  kv.map.set('rname:ada/club', JSON.stringify({ id: 3, at: 1 }));
+  kv.map.set('rid:3', JSON.stringify({ id: 3, name: 'ada/club', at: 1 }));
+  const before = JSON.stringify([...kv.map.entries()].filter(([k]) => /^(people|rname|rid):/.test(k)).sort());
+  await withFetch(answers({ id: 7, name: 'ada/club' }), async () => {
+    for (const r of [await list(env), await invite(env, { email: 'x@example.org' }), await remove(env, 'pat@example.org')]) {
+      assert.deepEqual([r.status, r.json.code], [403, 'repo_changed'], r.text);
+      assert.equal(r.text.includes('pat@'), false);
+    }
+  });
+  assert.equal(JSON.stringify([...kv.map.entries()].filter(([k]) => /^(people|rname|rid):/.test(k)).sort()), before);
+  assert.deepEqual(securityRows(env), []);
+  // The same repository (its id on record): let through.
+  await withFetch(answers({ id: 3, name: 'ada/club' }), async () => assert.equal((await list(env)).status, 200));
 });
 
 test('people: a site Kiln keeps is its row\'s account\'s, GitHub not asked; a site whose plan ended can be seen and cleared, not added to', { skip: d1Skip }, async () => {

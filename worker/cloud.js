@@ -984,7 +984,11 @@ export function appBot(c) {
 
 const PEOPLE_TOO_OFTEN = 'You have looked at or changed this site\'s people a lot in the last minute. Wait a minute, then try again.';
 const PEOPLE_NOT_ASKED = 'GitHub could not be asked just now whether you can still change this site\'s repository, so its people are not shown or changed. Try again in a minute.';
-const PEOPLE_REPO_CHANGED = 'That repository name now belongs to a different repository than the one this site\'s people were added to, so they are not shown or changed here. Write to hello@kilncms.com.';
+const PEOPLE_SIGN_IN_AGAIN = 'Your GitHub sign-in on this dashboard has run out, so Kiln cannot ask GitHub whether you can still change this site\'s repository. Sign in with GitHub again, then open People again.';
+const PEOPLE_TWO_LISTS = 'Kiln has two lists of people for this site, under its repository\'s name spelled in different letter case, and cannot tell which one the editor uses, so they are not shown or changed here. Write to hello@kilncms.com.';
+const PEOPLE_NOT_READ = 'Kiln could not read this site\'s people just now, so they are not shown or changed. Try again in a minute.';
+const PEOPLE_NOT_LISTED = 'That address is not on this site\'s people, so nobody was taken off.';
+const PEOPLE_REPO_CHANGED ='That repository name now belongs to a different repository than the one this site\'s people were added to, so they are not shown or changed here. Write to hello@kilncms.com.';
 /** What the dashboard may set on a person. Anything else in the body is not read. */
 const PERSON_FIELDS = ['name', 'role', 'days', 'paths', 'keys', 'features', 'mode'];
 
@@ -1031,27 +1035,42 @@ export function publicPerson(p) {
  * GitHub repository, GitHub is asked again with the person's own token
  * whether they can still push to it, as the editor's People route asks it
  * (index.js pushAnswer), and with no shortcut for a repository under their
- * own name: refused when GitHub says no and when it cannot be asked. A site
+ * own name: refused when GitHub says no and when it cannot be asked (GitHub
+ * down or at its own limit, or this sign-in's GitHub token run out). A site
  * whose files Kiln keeps belongs to the account on its row, and GitHub is
- * not asked. Answers { site, body } or { response }.
+ * not asked.
+ * Then the name the editor's People list is filed under is settled
+ * (index.js peopleName: the site row may spell the repository in another
+ * letter case than the site's kiln-config.js), and only then put on record
+ * as this repository (admitRepo, as the editor's own push check does), so
+ * that every People route reads and writes the very list the editor reads.
+ * Answers { site, body, name } or { response }.
  */
 async function peopleSite(request, env, url, sess, tools, { needAccess }) {
   if (sess && await peopleLimited(env, sess.account_id)) {
     return { response: json({ error: PEOPLE_TOO_OFTEN, code: 'too_often', retry_after: 60 }, 429, { 'Retry-After': '60' }) };
   }
-  const asked = await ownedSite(request, env, url, sess, {}, { needToken: false, needAccess });
+  const asked = await ownedSite(request, env, url, sess, {}, { needToken: false, needAccess, askedAfter: true });
   if (asked.response) return asked;
   const { site, body } = asked;
-  if (site.kept) return { site, body };
+  // Kiln names a kept repository and writes its kiln-config.js: one spelling.
+  if (site.kept) return { site, body, name: site.repo };
   let said = null;
-  try { said = await tools.people.pushAnswer(env, site.repo, sess.gh); } catch { said = null; }
-  if (said && said.answer === 'yes') return { site, body };
-  if (said && said.answer === 'changed') return { response: json({ error: PEOPLE_REPO_CHANGED, code: 'repo_changed' }, 403) };
+  try { said = await tools.people.pushAnswer(env, site.repo, sess.gh, { admit: false }); } catch { said = null; }
+  if (said && said.answer === 'yes') {
+    const settled = await tools.people.name(env, site.repo, said.seen || null);
+    if (settled.refused === 'two_lists') return { response: json({ error: PEOPLE_TWO_LISTS, code: 'two_lists' }, 409) };
+    if (!settled.name) return { response: json({ error: PEOPLE_NOT_READ, code: 'not_now' }, 503) };
+    if (said.seen && !(await tools.people.admit(env, settled.name, said.seen))) return { response: json({ error: PEOPLE_REPO_CHANGED, code: 'repo_changed' }, 403) };
+    return { site, body, name: settled.name };
+  }
   if (said && said.answer === 'no') {
     await noteSecurity(env, { kind: 'cross_account', account_id: sess.account_id, site_id: site.id, detail: 'people' });   // the security log (security-log.js)
     return { response: json({ error: NOT_YOUR_REPO, code: 'not_yours' }, 403) };
   }
-  if (!said || githubSilent({ status: said.status, headers: new Headers() })) {
+  // GitHub turned the token this sign-in holds down: it has run out, and only a new sign-in brings one.
+  if (said && said.answer === 'ended') return { response: json({ error: PEOPLE_SIGN_IN_AGAIN, code: 'signin_ended' }, 401) };
+  if (!said || githubSilent({ status: said.status, headers: said.headers || new Headers() })) {
     console.warn(JSON.stringify({ evt: 'people_not_asked', status: said ? said.status : 0 }));
     return { response: json({ error: PEOPLE_NOT_ASKED, code: 'github' }, 503) };
   }
@@ -2288,7 +2307,7 @@ const keptNotReached = () => json({ error: KEPT_NOT_REACHED, code: 'not_reached'
  * switched off) and `token` (null when the app cannot reach the repository)
  * and answers for itself.
  */
-async function ownedSite(request, env, url, sess, tools = {}, { needToken = true, needAccess = true } = {}) {
+async function ownedSite(request, env, url, sess, tools = {}, { needToken = true, needAccess = true, askedAfter = false } = {}) {
   if (!sess) return { response: json({ error: 'not signed in' }, 401) };
   const write = request.method === 'POST';
   const body = write ? await request.json().catch(() => ({})) : {};
@@ -2320,7 +2339,9 @@ async function ownedSite(request, env, url, sess, tools = {}, { needToken = true
     return { response: json({ error: 'Editing is switched off for this site, so Kiln cannot change its repository. Subscribe on the site\'s row, then try again.', code: 'plan_ended' }, 403) };
   }
   const owner = String(site.repo).split('/')[0].toLowerCase();
-  if (!mine && !(owner === String(sess.login || '').toLowerCase() || await userCanPush(sess.gh, site.repo))) {
+  // `askedAfter`: the caller asks GitHub itself right after, with no shortcut for a repository under the
+  // person's own login, and tells GitHub's own limits from a "no" (peopleSite), so GitHub is not asked twice.
+  if (!mine && !askedAfter && !(owner === String(sess.login || '').toLowerCase() || await userCanPush(sess.gh, site.repo))) {
     await noteSecurity(env, { kind: 'cross_account', account_id: sess.account_id, site_id: site.id, detail: 'repo' });   // the security log (security-log.js)
     return { response: json({ error: NOT_YOUR_REPO, code: 'not_yours' }, 403) };
   }
@@ -3759,7 +3780,7 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     // Seeing who has access stays open on a site whose plan has ended.
     const asked = await peopleSite(request, env, url, sess, tools, { needAccess: false });
     if (asked.response) return asked.response;
-    const people = await tools.people.list(env, asked.site.repo);
+    const people = await tools.people.list(env, asked.name);
     return json({ ok: true, people: (Array.isArray(people) ? people : []).map(publicPerson) }, 200, { 'Cache-Control': 'no-store' });
   }
 
@@ -3768,12 +3789,12 @@ export async function handleCloud(request, env, url, path, tools = {}) {
   if (path === '/cloud/sites/people' && request.method === 'POST' && tools.people) {
     const asked = await peopleSite(request, env, url, sess, tools, { needAccess: true });
     if (asked.response) return asked.response;
-    const { site, body } = asked;
+    const { site, body, name } = asked;
     const email = String(body.email || '').trim().toLowerCase();
-    const had = email ? (await tools.people.list(env, site.repo)).find(p => p && p.email === email) : null;
+    const had = email ? (await tools.people.list(env, name)).find(p => p && p.email === email) : null;
     const given = {};
     for (const k of PERSON_FIELDS) if (body[k] !== undefined) given[k] = body[k];
-    const res = await tools.people.save(env, site.repo, { role: 'editor', ...(had || {}), ...given, email });
+    const res = await tools.people.save(env, name, { role: 'editor', ...(had || {}), ...given, email });
     const out = await res.json().catch(() => ({}));
     if (!res.ok || !out.ok) {
       return json(out.error === 'bad role'
@@ -3790,10 +3811,12 @@ export async function handleCloud(request, env, url, path, tools = {}) {
   if (path === '/cloud/sites/people/remove' && request.method === 'POST' && tools.people) {
     const asked = await peopleSite(request, env, url, sess, tools, { needAccess: false });
     if (asked.response) return asked.response;
-    const { site, body } = asked;
+    const { body, name } = asked;
     const email = String(body.email || '').trim().toLowerCase();
     if (!email.includes('@')) return json({ error: 'That does not look like an email address.', code: 'bad_email' }, 400);
-    await tools.people.drop(env, site.repo, email);
+    // Any sessions and scheduled changes under that address end all the same; the owner is told when nobody was on the list.
+    const { removed } = await tools.people.drop(env, name, email);
+    if (!removed) return json({ error: PEOPLE_NOT_LISTED, code: 'not_listed' }, 404, { 'Cache-Control': 'no-store' });
     return json({ ok: true }, 200, { 'Cache-Control': 'no-store' });
   }
 
