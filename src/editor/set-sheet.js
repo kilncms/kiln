@@ -7,7 +7,7 @@
  * page or the browser's storage: the caller hands in the saved copies and the
  * check a restored value passes (main.js safeToRestore).
  */
-import { savedPage } from './saved-edits.js';
+import { savedPage, savedMore } from './saved-edits.js';
 
 /** An invited editor's set holds no more pages than this: the service checks every page of the commit, twice. */
 export const EDITOR_SET_PAGES_MAX = 20;
@@ -65,6 +65,24 @@ export function overText(over) {
   if (!over) return '';
   if (over.what === 'pictures') return `Kiln sends ${over.max} new pictures at a time, and these hold ${over.count}. Publish the first pages now, then the rest.`;
   return `Kiln publishes ${over.max} pages at a time, and this would change ${over.count}. Publish these ${over.max} first, then the rest.`;
+}
+
+/**
+ * A set whose files pass the limit. The pages of a set never pass it
+ * themselves (firstPages), so the files over it come from a shared part, which
+ * goes to every page that has it: publishing fewer pages changes nothing. Said
+ * in the sheet, with the way that works.
+ */
+export const sharedOverText = (over, editor = false) => `Kiln publishes ${over.max} pages at a time${editor ? ' for an invited editor' : ''}, and a part shared across pages would change ${over.count}. Publish that part from its own page with “Only this page”.`;
+
+/** Of a set's pages ([{ path, copy }]), the files of those whose waiting changes include a shared part. */
+export function sharedPagePaths(entries) {
+  const paths = [];
+  for (const e of entries || []) {
+    if (!e || !e.path || paths.includes(e.path)) continue;
+    if (Object.values(savedMore(e.copy)).some(m => m && m.shared === true)) paths.push(e.path);
+  }
+  return paths;
 }
 
 /** Something that stops the whole set, said in the sheet. */

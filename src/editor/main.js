@@ -22,7 +22,7 @@ import { publishSet, setStepText, setConflictText, SET_FILES_MAX } from './publi
 import { waitingPages, dropPage, keptFor, wayNow, wayOffered, setWay, WAYS, togetherLabel, leaveIsSafe, backLine, NO_ROOM_TEXT } from './waiting.js';
 import { EDITOR_SET_PAGES_MAX, waitingItemLabel, editedAgo, setLabel, dropPageCopy, HELD_TEXT, PICTURE_GONE_TEXT, OWN_PUBLISH_TEXT, editorLimitText, firstPagesLabel,
   overText, blockedText, setDoneText, holdBack, withoutKeys, copyPath, canJoinSet, firstPages, sentKeys, OTHER_TAB_TEXT,
-  setDeployName, setGoingLine, SET_DONE_STAYS, setTheirsOrMine, setClears, setDropped } from './set-sheet.js';
+  setDeployName, setGoingLine, SET_DONE_STAYS, setTheirsOrMine, setClears, setDropped, sharedOverText, sharedPagePaths } from './set-sheet.js';
 import { SOURCE_ATTR, parseSourceRef, safeSourcePath } from '../adapters/pointer.js';
 import { uploadProblem, fileRefusalText, UPLOAD_MAX_BYTES, FILE_MESSAGES } from '../file-policy.js';
 import { generatorSignals } from '../adapters/detect.js';
@@ -4184,6 +4184,14 @@ async function runSet(note, ui, answers = [], skip = [], max = setPagesMax()) {
     return false;
   }
   if (res.over) {
+    // More files than the limit come from a shared part (the set's own pages never pass it): fewer pages
+    // would be refused the same way. The way on is the pages without that part, and "Only this page" for it.
+    if (res.over.what === 'files') {
+      const withShared = sharedPagePaths(going);
+      ui.stop(sharedOverText(res.over, mode === 'editor'), withShared.length && paths.some(p => !withShared.includes(p))
+        ? { label: 'Publish the other pages', run: (n, u) => runSet(n, u, answers, [...skip, ...withShared], max) } : null);
+      return false;
+    }
     const fewer = res.over.what === 'files' ? Math.min(res.over.max, paths.length - 1) : Math.max(1, Math.floor(paths.length / 2));
     ui.stop(overText(res.over), fewer >= 1 ? { label: firstPagesLabel(fewer), run: (n, u) => runSet(n, u, answers, skip, fewer) } : null);
     return false;
