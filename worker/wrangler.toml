@@ -198,7 +198,7 @@ FEATURE_USE = "on"
 # refused requests come in a burst or reach into another account (these three
 # kinds of recording above), or publishes fail. Each works only while its
 # recording is on. While this is anything but "on", nothing is sent or read.
-ALERTS = "off"
+ALERTS = "on"
 # Campaign tags (cloud.js /cloud/account/came-from): on since the privacy page says so ("Which ad or post brought you").
 CAMPAIGN_TAGS = "on"
 
