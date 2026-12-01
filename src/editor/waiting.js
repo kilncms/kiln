@@ -167,6 +167,33 @@ export function wayShowsWaiting(was, now, waiting) {
   return was !== 'together' && now === 'together' && Number(waiting) > 0;
 }
 
+const WAITING_LATER_KEY = 'kiln_waiting_later';   // sessionStorage: a Save that could not show what waits
+
+/**
+ * The Save that chose "Several pages together" could not show what is waiting
+ * itself: it reloads the editor to apply a new layout, or the site settings
+ * were not saved. A one-time mark in this tab's sessionStorage has the next
+ * start of the editor show it (waitingLaterOpens). Nothing else reads it.
+ */
+export function showWaitingLater(storage) {
+  try { storage.setItem(WAITING_LATER_KEY, '1'); } catch { /* storage blocked: not shown later */ }
+}
+
+/**
+ * At the start of the editor: whether a mark showWaitingLater left opens the
+ * sheet of what is waiting, once. The mark is cleared whatever the answer, and
+ * the sheet opens only while the way is still "Several pages together" and
+ * edits still wait on other pages.
+ */
+export function waitingLaterOpens(storage, now, waiting) {
+  let marked = false;
+  try {
+    marked = storage.getItem(WAITING_LATER_KEY) === '1';
+    if (marked) storage.removeItem(WAITING_LATER_KEY);
+  } catch { return false; }
+  return marked && now === 'together' && Number(waiting) > 0;
+}
+
 /** The way of working that applies: what this browser chose, where the choice is offered; else 'one'. */
 export function wayNow(storage, who = {}) {
   return wayOffered(who) ? readWay(storage) : 'one';

@@ -19,7 +19,7 @@ import {
   makeGh, getFile, resolvePageFile, editFile, putFile, putBinaryFile, commitFiles, deployState,
 } from '../github.js';
 import { publishSet, setStepText, setConflictText, SET_FILES_MAX } from './publish-set.js';
-import { waitingPages, dropPage, keptFor, wayNow, wayOffered, setWay, WAYS, togetherLabel, leaveIsSafe, backLine, NO_ROOM_TEXT, wayShowsWaiting } from './waiting.js';
+import { waitingPages, dropPage, keptFor, wayNow, wayOffered, setWay, WAYS, togetherLabel, leaveIsSafe, backLine, NO_ROOM_TEXT, wayShowsWaiting, showWaitingLater, waitingLaterOpens } from './waiting.js';
 import { EDITOR_SET_PAGES_MAX, waitingItemLabel, editedAgo, setLabel, dropPageCopy, HELD_TEXT, PICTURE_GONE_TEXT, OWN_PUBLISH_TEXT, editorLimitText, firstPagesLabel,
   overText, blockedText, setDoneText, holdBack, withoutKeys, copyPath, canJoinSet, firstPages, sentKeys, OTHER_TAB_TEXT, noticeValues, otherTabClears, setSeen,
   setDeployName, setGoingLine, SET_DONE_STAYS, setTheirsOrMine, setClears, setDropped, sharedOverText, sharedPagePaths } from './set-sheet.js';
@@ -449,6 +449,9 @@ async function init() {
   if (mode === 'admin' && !cfg.sandbox) checkForUpdate();
   startedUp = true;
   for (const open of onceStarted.splice(0)) open();
+  // A Save in Settings chose "Several pages together" with edits waiting and could not show them (it reloaded
+  // the editor for a new layout, or the site settings were not saved): they are shown now, once.
+  if (waitingLaterOpens(tabStorage(), way(), otherWaiting().length)) openWaitingSheet();
 
   window.addEventListener('beforeunload', (e) => {
     // Leaving to sign in again was chosen in a dialog that said what is kept.
@@ -8917,7 +8920,7 @@ function settingsPanel() {
     const siteChanged = isAdmin && google !== (cfg.auth?.google !== false);
     if (!siteChanged) {
       status.textContent = uiChanged ? 'Saved. Reloading to apply your editor layout…' : 'Saved.';
-      if (uiChanged) setTimeout(() => location.reload(), 600);
+      if (uiChanged) { if (showWaiting) showWaitingLater(tabStorage()); setTimeout(() => location.reload(), 600); }
       // What waits on other pages is shown in place of these settings, with each page's age, before Publish sends it.
       else if (showWaiting) openWaitingSheet();
       return;
@@ -8935,10 +8938,19 @@ function settingsPanel() {
       }, 'Kiln settings (via Kiln)'));
       journalAdd({ type: 'compare', target: '/assets/kiln-config.js', expect: djb2(result.text), desc: 'Site settings', sha: result.commit?.sha });
       status.textContent = 'Saved ✓ Everyone gets it once the site has rebuilt, in about a minute.' + (uiChanged ? ' Reloading…' : '');
-      if (uiChanged) setTimeout(() => location.reload(), 1500);
+      if (uiChanged) { if (showWaiting) showWaitingLater(tabStorage()); setTimeout(() => location.reload(), 1500); }
       else if (showWaiting) openWaitingSheet();
-    } catch (err) { status.textContent = stopped(err, 'saved') || notDone('The settings were not saved.', err); }
+    } catch (err) {
+      status.textContent = stopped(err, 'saved') || notDone('The settings were not saved.', err);
+      // The way was changed all the same: what waits is shown at the next start, in place of nothing.
+      if (showWaiting) showWaitingLater(tabStorage());
+    }
   };
+}
+
+/** This tab's sessionStorage, or null where the browser refuses it. */
+function tabStorage() {
+  try { return window.sessionStorage; } catch { return null; }
 }
 
 // ─── Make things editable (admin) ────────────────────────────────────────────
