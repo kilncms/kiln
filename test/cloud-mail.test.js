@@ -75,6 +75,7 @@ test('adding a site writes to the owner once, from the Kiln address, with replie
   env.KILN.map.set('app:creds', JSON.stringify({ app_id: 1, slug: 'kiln-cms', client_id: 'cid', client_secret: 'sec', pk8: APP_KEY }));
   await withFetch(async (url) => {
     if (url === 'https://api.github.com/repos/ada/club/installation') return jsonRes({ id: 1 });
+    if (url === 'https://api.github.com/repos/ada/club') return jsonRes({ id: 4242 });   // the repository's number, which adding waits for
   }, async () => {
     const res = await post(env, '/cloud/sites', { repo: 'ada/club', origin: 'https://club.example', plan: 'cloud', email: 'ada.new@example.com' });
     const body = await res.json();

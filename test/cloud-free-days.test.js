@@ -150,16 +150,33 @@ test('free days: a session from before the account\'s number was kept still adds
   assert.deepEqual([club.site.status, club.free_days], ['canceled', REPO_OVER]);
 });
 
-test('free days: when GitHub does not give the repository\'s number the site is added all the same, on the address alone', { skip: d1Skip }, async () => {
+const TRY_AGAIN = 'GitHub did not answer just now, so the site was not added. Please try again in a minute.';
+const sites = (env) => env.kiln_cloud.prepare('SELECT COUNT(*) AS n FROM sites').first().n;
+
+test('free days: when GitHub does not give the repository\'s number nothing is added and nothing is marked, and the person is asked to try again', { skip: d1Skip }, async () => {
   const w = world({});
-  const a = await added(w, 'tok', 'ada/club', 'https://club.example');
+  // GitHub errs for the repository itself, with the app's token and with the person's
+  const busy = { ...w, handler: async (url, init) => /\/repos\/ada\/club$/.test(url) ? new Response('{"message":"Server Error"}', { status: 500 }) : w.handler(url, init) };
+  const before = sites(w.env);
+  for (const t of [busy, w]) {   // GitHub answering 500, and GitHub not knowing the repository
+    const a = await add(t, 'ada', 'ada/club', 'https://club.example');
+    assert.deepEqual([a.status, a.json], [503, { error: TRY_AGAIN, code: 'try_again' }]);
+  }
+  assert.equal(sites(w.env), before, 'no row');
+  assert.deepEqual(marks(w.env), [], 'no mark of any kind, the address\'s included');
+});
+
+test('free days: the same add tried again once GitHub answers adds the site, with all three marks', { skip: d1Skip }, async () => {
+  const w = world({});
+  assert.equal((await add(w, 'ada', 'ada/club', 'https://club.example')).status, 503);
+  w.numbers['ada/club'] = 4242;
+  const t0 = Date.now();
+  const a = await added(w, 'ada', 'ada/club', 'https://club.example');
   assert.equal(a.site.status, 'trialing');
-  assert.deepEqual(marks(w.env), ['firstseen:https://club.example']);
-  // the same address again after its days: ended at once, as for any site whose days are over
-  const began = ago(w.env, 8, 'firstseen:https://club.example');
-  remove(w.env, a.site.id);
-  const again = await added(w, 'tok', 'ada/club', 'https://club.example');
-  assert.deepEqual([again.site.status, again.site.created_at, again.free_days], ['canceled', began, "This site's address has had its free days on Kiln, and they are over, so this site has none. Subscribe on the site's row to edit it."]);
+  assert.ok(a.site.created_at >= t0, 'seven days from the add that went through');
+  assert.equal('free_days' in a, false);
+  assert.deepEqual(marks(w.env), CLUB);
+  for (const k of CLUB) assert.equal(Number(w.env.KILN.map.get(k)), a.site.created_at);
 });
 
 test('free days: the clock starts at the earliest mark, whichever it is', { skip: d1Skip }, async () => {
