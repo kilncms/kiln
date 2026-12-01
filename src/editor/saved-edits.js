@@ -260,12 +260,38 @@ export function savedSourceWas(saved) {
  * back and what "it is saved" means do not change. A copy with no edits (only
  * something that was being typed) is given back as it is, and so is null.
  */
-export function pageRecord(record, { page, more, sourceWas } = {}) {
+const BY_MAX = 200;
+
+/**
+ * Who made a saved copy, as the editor wrote it beside the page facts (main.js
+ * signedInAs), or '' when the copy does not say: one made before names were
+ * kept, or with nobody known to be signed in.
+ */
+export function savedBy(saved) {
+  const by = saved && typeof saved === 'object' && typeof saved.by === 'string' ? saved.by.trim() : '';
+  return by.length <= BY_MAX ? by : '';
+}
+
+/**
+ * Whether a saved copy is the signed-in person's own. The copies are kept per
+ * browser, and more than one person may sign in on it: another person's
+ * unfinished edits are not counted, listed, published or put back as this
+ * person's. A copy that names nobody is taken as theirs, as every copy was
+ * before names were kept; so is every copy when `me` is not known.
+ */
+export function copyIsMine(saved, me) {
+  const by = savedBy(saved), who = typeof me === 'string' ? me.trim() : '';
+  return !by || !who || by.toLowerCase() === who.toLowerCase();
+}
+
+export function pageRecord(record, { page, more, sourceWas, by } = {}) {
   if (!record || (!Object.keys(record.edits || {}).length && !Object.keys(record.source || {}).length)) return record;
   const out = { ...record };
-  delete out.page; delete out.more; delete out.sourceWas;
+  delete out.page; delete out.more; delete out.sourceWas; delete out.by;
   const p = savedPage({ page });
   if (p) out.page = p;
+  const who = savedBy({ by });
+  if (who) out.by = who;
   const m = savedMore({ edits: record.edits, more });
   if (Object.keys(m).length) out.more = m;
   const w = savedSourceWas({ source: record.source, sourceWas });

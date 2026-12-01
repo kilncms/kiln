@@ -65,7 +65,7 @@ import { keepFile, forgetFiles, keptFiles as keptFilesFor, filesToRestore, siteA
 import { openImagePicker, chooseSiteImage, clearImageCache, imagePickerCss } from './image-picker.js';
 import { openPublishSheet, openSetSheet, publishSheetCss, previewOff, setPreviewOff, noteMessage, listChanges, countChanges, plainText,
   imageSources, linkProblems, itemWarnings } from './publish-sheet.js';
-import { draftRecord, readDraft, draftHolds, TYPED, openBoxEdit, openListEdit, pageRecord, savedMore } from './saved-edits.js';
+import { draftRecord, readDraft, draftHolds, TYPED, openBoxEdit, openListEdit, pageRecord, savedMore, copyIsMine } from './saved-edits.js';
 import { priorFacts, carried, keepWaiting, factsSha, changedUnder, reviewed } from './before.js';
 import { TYPING_PAUSE, afterLastKey } from './typing-counts.js';
 import { wayOf, onLoadFailure, endedNotice, notStartedNotice, signInUrl, readFailure, whatSurvives, publishEnded, publishRefused, publishTrouble, readRefused, editsAsText, backAfterSignIn } from './sign-in-ended.js';
@@ -3958,11 +3958,22 @@ function publishTogether() {
   }));
 }
 
-/** The other pages of this site with edits waiting in this browser. */
+/**
+ * The signed-in person, as the edits they leave waiting are marked
+ * (saved-edits.js copyIsMine): the owner's login or address, or the name an
+ * invited editor's sign-in carries (the browser is given no address for
+ * them). '' when it is not known, and in the demo.
+ */
+function signedInAs() {
+  const name = cfg.sandbox ? '' : String(state.user || '').trim();
+  return name ? `${mode === 'editor' ? 'editor' : 'owner'}:${name}` : '';
+}
+
+/** The other pages of this site with this person's edits waiting in this browser. */
 function otherWaiting() {
   if (!mayPublishSet()) return [];
   try {
-    return waitingPages(localStorage, cfg.repo, { keep: keptFor(way()), except: [pendingStorageKey().slice(`kiln_pending:${cfg.repo}:`.length)] })
+    return waitingPages(localStorage, cfg.repo, { keep: keptFor(way()), me: signedInAs(), except: [pendingStorageKey().slice(`kiln_pending:${cfg.repo}:`.length)] })
       .filter(p => !(p.path && p.path === state.page?.path));
   } catch { return []; }
 }
@@ -10539,11 +10550,14 @@ function savePendingToStorage() {
  * (what confirmOverwrites compares), a list as it showed before the edit
  * (what listsWaiting hands editsForFile), and whether the part is shared
  * across pages (found as publishNow finds it); for each content-file field,
- * what it held when the page was read (sourceWas). Nothing in the demo, which
- * publishes into the browser, and nothing for a page whose file is not known.
+ * what it held when the page was read (sourceWas); and who is signed in, so
+ * that the next person to sign in on this browser is not handed these edits as
+ * their own. Nothing in the demo, which publishes into the browser, and only
+ * the person for a page whose file is not known.
  */
 function pageFacts(record) {
-  if (cfg.sandbox || !state.page?.path) return {};
+  if (cfg.sandbox) return {};
+  if (!state.page?.path) return { by: signedInAs() };
   const more = Object.create(null);
   const baseline = state.baseline || {};
   // An edit put back after a reload keeps what it was made against, never this newer reading (before.js).
@@ -10569,6 +10583,7 @@ function pageFacts(record) {
   }
   return {
     page: { path: state.page.path, url: location.pathname, title: document.title, sha: factsSha(prior, state.page.path, state.page.sha) },
+    by: signedInAs(),
     more, sourceWas: was,
   };
 }
@@ -10660,9 +10675,11 @@ function offerPendingRestore() {
   // Back from "Sign in again" in this tab: the edits are put back without asking.
   let back = false;
   try { back = sessionStorage.getItem(BACK_KEY) === '1'; sessionStorage.removeItem(BACK_KEY); } catch { /* private mode */ }
-  let saved, ts, prior = null;
+  let saved, ts, prior = null, mine = true;
   try {
     const stored = JSON.parse(localStorage.getItem(pendingStorageKey()));
+    // A copy another person made in this browser is never put back by itself: it is offered, with the question.
+    mine = copyIsMine(stored, signedInAs());
     // What these edits were made against, read now: the copy itself can be rewritten before an answer is given.
     prior = priorFacts(stored);
     // A content-file edit comes back only to a field that is on this page and can be edited now.
@@ -10672,9 +10689,9 @@ function offerPendingRestore() {
   if (!saved) return;
   // The demo starts over after a day, and what was not published goes with it.
   if (cfg.sandbox && Date.now() - ts > SANDBOX_TTL) { clearSavedPending(); return; }
-  if (back) { restoreSaved(saved, kept, true, false, prior); return; }
-  // "Several pages together": the waiting edits are put back without the question, by the same steps as "Restore edits".
-  if (way() === 'together' && saved.count) { restoreSaved(saved, kept, false, true, prior); return; }
+  if (back && mine) { restoreSaved(saved, kept, true, false, prior); return; }
+  // "Several pages together": the person's own waiting edits are put back without the question, by the same steps as "Restore edits".
+  if (mine && way() === 'together' && saved.count) { restoreSaved(saved, kept, false, true, prior); return; }
   const names = [...Object.keys(saved.edits).map(readableName), ...Object.keys(saved.source).map(sourceName)];
   const when = new Date(ts).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
   // What was being typed when a sign-in ended (a comment, a note, a time) is offered back with the edits, or on its own.

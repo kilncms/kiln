@@ -13,7 +13,7 @@
  * What is read is not taken on trust (saved-edits.js savedPage), and a
  * storage that refuses is read as holding nothing.
  */
-import { readDraft, savedPage, draftHolds, WEEK } from './saved-edits.js';
+import { readDraft, savedPage, draftHolds, copyIsMine, WEEK } from './saved-edits.js';
 import { canJoinSet, setLabel } from './set-sheet.js';
 
 const DAY = 24 * 3600 * 1000;
@@ -59,10 +59,13 @@ function keysOf(storage) {
  *              no copy holds: such a page is published from the page itself
  * `keep` is how long a copy is offered (keptFor); one past that is not listed.
  * `except` names pages to leave out, by `at` (the page that is open, say).
+ * `me` is the signed-in person as copies are marked (saved-edits.js
+ * copyIsMine): a copy another person made in this browser is left out, and
+ * stays where it is for them. With no `me`, every copy is listed.
  * A copy that cannot be read, holds no edit, or holds only something that
  * was being typed into a panel is not a page with changes waiting.
  */
-export function waitingPages(storage, repo, { now = Date.now(), keep = WEEK, except = [] } = {}) {
+export function waitingPages(storage, repo, { now = Date.now(), keep = WEEK, except = [], me = '' } = {}) {
   const pages = [];
   if (!storage || typeof repo !== 'string' || !repo) return pages;
   const mine = pendingKey(repo, '');
@@ -75,6 +78,7 @@ export function waitingPages(storage, repo, { now = Date.now(), keep = WEEK, exc
     try { saved = JSON.parse(storage.getItem(key)); } catch { continue; }
     const draft = readDraft(saved, { now, keep });
     if (!draft || !draft.count) continue;
+    if (!copyIsMine(saved, me)) continue;
     // The key is where the editor wrote the copy, and it is what names the
     // page. Page facts that name another file are not this page's: none are used.
     const said = savedPage(saved);
