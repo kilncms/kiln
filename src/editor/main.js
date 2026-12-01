@@ -65,7 +65,7 @@ import { keepFile, forgetFiles, keptFiles as keptFilesFor, filesToRestore, siteA
 import { openImagePicker, chooseSiteImage, clearImageCache, imagePickerCss } from './image-picker.js';
 import { openPublishSheet, openSetSheet, publishSheetCss, previewOff, setPreviewOff, noteMessage, listChanges, countChanges, plainText,
   imageSources, linkProblems, itemWarnings } from './publish-sheet.js';
-import { draftRecord, readDraft, draftHolds, TYPED, openBoxEdit, openListEdit, pageRecord, savedMore, copyIsMine, personMark } from './saved-edits.js';
+import { draftRecord, readDraft, draftHolds, TYPED, openBoxEdit, openListEdit, pageRecord, savedMore, copyIsMine, personMark, emptyPageClears } from './saved-edits.js';
 import { priorFacts, carried, keepWaiting, factsSha, changedUnder, reviewed } from './before.js';
 import { TYPING_PAUSE, afterLastKey } from './typing-counts.js';
 import { wayOf, onLoadFailure, endedNotice, notStartedNotice, signInUrl, readFailure, whatSurvives, publishEnded, publishRefused, publishTrouble, readRefused, editsAsText, backAfterSignIn } from './sign-in-ended.js';
@@ -10533,7 +10533,8 @@ function savePendingToStorage() {
     else if (record) localStorage.removeItem(restoreMarkKey());
     // What put-back edits rest on is kept for those still waiting; one published or dropped starts afresh.
     state.before = record ? keepWaiting(priorHere(), record.edits, record.source) : null;
-    if (!record) { localStorage.removeItem(pendingStorageKey()); return; }
+    // Nothing is waiting here: the copy goes, unless another person made it. They find it when they sign in again.
+    if (!record) { if (emptyPageClears(localStorage.getItem(pendingStorageKey()), signedInAs())) localStorage.removeItem(pendingStorageKey()); return; }
     const plain = JSON.stringify(record);
     // What is known of this page goes beside the edits, so that they can be published without the
     // page open (saved-edits.js pageRecord). It is an addition: if it cannot be made, or there is
