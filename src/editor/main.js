@@ -20,7 +20,7 @@ import {
 } from '../github.js';
 import { publishSet, setStepText, setConflictText, SET_FILES_MAX } from './publish-set.js';
 import { waitingPages, dropPage, keptFor, wayNow, wayOffered, setWay, WAYS, togetherLabel, leaveIsSafe, backLine, NO_ROOM_TEXT } from './waiting.js';
-import { EDITOR_SET_PAGES_MAX, waitingItemLabel, editedAgo, setLabel, dropPageCopy, HELD_TEXT, OWN_PUBLISH_TEXT, editorLimitText, firstPagesLabel,
+import { EDITOR_SET_PAGES_MAX, waitingItemLabel, editedAgo, setLabel, dropPageCopy, HELD_TEXT, PICTURE_GONE_TEXT, OWN_PUBLISH_TEXT, editorLimitText, firstPagesLabel,
   overText, blockedText, setDoneText, holdBack, withoutKeys, copyPath, canJoinSet, firstPages, sentKeys, OTHER_TAB_TEXT,
   setDeployName, setGoingLine, SET_DONE_STAYS, setTheirsOrMine, setClears, setDropped } from './set-sheet.js';
 import { SOURCE_ATTR, parseSourceRef, safeSourcePath } from '../adapters/pointer.js';
@@ -3996,6 +3996,11 @@ function savedRows(p, saved, held) {
       rows.push({ id: `${p.key}\n${key}`, key, label: readableName(key), parts: [{ type: 'note', tone: 'remove', text: HELD_TEXT }], warnings: [], drop: () => dropSavedKey(p, key) });
       continue;
     }
+    // The last set left this change waiting because its new picture is gone from this browser: the row says so.
+    if (picturesGone().has(`${p.key}\n${key}`)) {
+      rows.push({ id: `${p.key}\n${key}`, key, label: readableName(key), parts: [{ type: 'note', tone: 'remove', text: PICTURE_GONE_TEXT }], warnings: [], drop: () => dropSavedKey(p, key) });
+      continue;
+    }
     const parts = [];
     if (typeof e.html === 'string') {
       const was = more[key]?.was;
@@ -4009,6 +4014,22 @@ function savedRows(p, saved, held) {
     rows.push({ id: `${p.key}\n${key}`, key, label: readableName(key), parts, warnings: [], drop: () => dropSavedKey(p, key) });
   }
   return rows;
+}
+
+/**
+ * The changes of pages that are not open which a set left waiting because
+ * their new picture is gone from this browser (publish-set.js 'picture_gone'),
+ * as `${the copy's key}\n${the part}`. Handed what a set left and the pages
+ * it was built from, it brings those pages up to date first. Kept on the
+ * function, not in a module variable: nothing has to be set before boot.
+ */
+function picturesGone(left = null, going = []) {
+  const at = picturesGone.at || (picturesGone.at = new Set());
+  if (left) {
+    for (const e of going) for (const id of [...at]) if (id.startsWith(`${e.key}\n`)) at.delete(id);
+    for (const l of left) if (l.reason === 'picture_gone') for (const e of going) if (!e.here && e.path === l.path) at.add(`${e.key}\n${l.key}`);
+  }
+  return at;
 }
 
 /** Drop one waiting change of a page that is not open. */
@@ -4133,6 +4154,7 @@ async function runSet(note, ui, answers = [], skip = [], max = setPagesMax()) {
     ui.stop(f && f.kind === 'trouble' ? publishTrouble(f, { edits: going.length, source: 0 }) : `${notDone('That was not published.', err)} Your edits are still waiting.`);
     return false;
   }
+  picturesGone(res.left, going);
   if (res.conflicts.length) {
     ui.step(setConflictText(res.conflicts.length));
     const picks = [];
