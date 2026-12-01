@@ -7,6 +7,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { generateKeyPairSync } from 'node:crypto';
 import worker from '../worker/index.js';
 import { fakeKV, withFetch } from './worker-harness.js';
 import { cloudEnv, addSite, addAccount, d1Skip } from './d1-fake.js';
@@ -173,7 +174,7 @@ const commits = Array.from({ length: 12 }, (_, i) => ({ sha: `c${i}`, html_url: 
   commit: { author: { name: i % 2 ? 'Ana (via Kiln)' : 'Cara', email: `${i}@mail.example`, date: new Date(Date.UTC(2026, 10, 20 - i)).toISOString() }, committer: { date: new Date(Date.UTC(2026, 10, 20 - i)).toISOString() }, message: `hidden message ${i}` } }));
 const github = (status = 200) => (u) => (u.startsWith('https://api.github.com/repos/') && u.includes('/commits') ? Response.json(status === 200 ? commits : { message: 'down' }, { status }) : undefined);
 
-test('site: the people count and roles (never who), the recent commits, hosting, domain and what Kiln did; nothing kept', { skip: d1Skip }, async () => {
+test('site: the people count and roles (never who), the recent commits, hosting, domain and what Kiln did; with the App\'s token already kept, nothing is written', { skip: d1Skip }, async () => {
   const { env, kv } = world();
   kv.map.set('people:kiln-sites/ada-start', JSON.stringify([{ email: 'friend@example.com', name: 'Friend', role: 'editor' }, { email: 'member@example.com', role: 'member' }, { email: 'two@example.com', role: 'editor' }]));
   kv.map.set('itok:kiln-sites/ada-start', 'ghs_kept');
@@ -199,6 +200,35 @@ test('site: the people count and roles (never who), the recent commits, hosting,
   assert.deepEqual(r.body.looked_after, [{ step: 'charset', done: true }]);
   for (const t of ['friend@', 'member@', 'two@', 'Friend', 'mail.example', 'hidden message', 'ghs_']) assert.equal(r.text.includes(t), false, t);
   assert.equal(snapshot(env, kv), before, 'nothing is written');
+});
+
+test('site: with no token kept, the App\'s token for the repository is fetched and kept as on every route, and nothing else is written', { skip: d1Skip }, async () => {
+  const { env, kv } = world();
+  const pk8 = generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ type: 'pkcs8', format: 'der' }).toString('base64');
+  kv.map.set('app:creds', JSON.stringify({ app_id: 1, slug: 'kiln-cms', client_id: 'cid', client_secret: 'sec', pk8 }));
+  const before = snapshot(env, kv);
+  const keys = new Set(kv.map.keys());
+  const gh = (u) => {
+    if (u === 'https://api.github.com/repos/kiln-sites/ada-start/installation') return Response.json({ id: 77 });
+    if (u === 'https://api.github.com/app/installations/77/access_tokens') return Response.json({ token: 'ghs_new' }, { status: 201 });
+    if (u === 'https://api.github.com/repos/kiln-sites/ada-start') return Response.json({ id: 555, full_name: 'kiln-sites/ada-start' });
+    return github()(u);
+  };
+  const r = await withFetch(gh, async (calls) => {
+    const got = await ask(env, '/admin/cloud/site?site=site-2');
+    const commitsAsked = calls.filter(c => c.url.startsWith('https://api.github.com/repos/kiln-sites/ada-start/commits'));
+    assert.equal(commitsAsked.length, 1);
+    assert.ok(JSON.stringify(commitsAsked[0].headers).includes('ghs_new'), 'the commits are read with the new token');
+    return got;
+  });
+  assert.equal(r.status, 200);
+  assert.equal(r.body.commits.length, 10);
+  assert.equal(r.text.includes('ghs_'), false, 'the token never leaves');
+  const written = [...kv.map.keys()].filter(k => !keys.has(k)).sort();
+  assert.deepEqual(written, ['itok:kiln-sites/ada-start', 'rid:555', 'rname:kiln-sites/ada-start', 'rsee:kiln-sites/ada-start'], 'the token and the repository\'s identity, as for any request');
+  assert.equal(kv.map.get('itok:kiln-sites/ada-start'), 'ghs_new');
+  for (const k of written) kv.map.delete(k);
+  assert.equal(snapshot(env, kv), before, 'nothing else is written');
 });
 
 test('site: GitHub down, or no way into the repository, leaves the commits not read and the rest answered; an unknown site is not found', { skip: d1Skip }, async () => {
