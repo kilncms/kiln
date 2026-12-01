@@ -797,6 +797,8 @@ const ACCOUNT_HAD_ITS_DAYS = "Your free days began with the first site you added
 const ADDRESS_HAD_ITS_DAYS = "This site's address has had its free days on Kiln, and they are over, so this site has none. Subscribe on the site's row to edit it.";
 const accountDaysLeft = (much) => `Your free days began with the first site you added here, so this site has ${much} left. Subscribe on the site's row before they end to keep editing it.`;
 const repoDaysLeft = (much) => `This repository's free days began when it was first added to Kiln, so this site has ${much} left. Subscribe on the site's row before they end to keep editing it.`;
+// Adding a repository when GitHub did not give its number (POST /cloud/sites): nothing was written.
+const REPO_NUMBER_LATER = 'GitHub did not answer just now, so the site was not added. Please try again in a minute.';
 const addressDaysLeft = (much) => `This address's free days began when a site was first added to Kiln at it, so this site has ${much} left. Subscribe on the site's row before they end to keep editing it.`;
 export const domainHadItsDays = (domain) => `${domain} has had its free days on Kiln, and they are over. Subscribe on the site's row to keep this site up at ${domain}.`;
 
@@ -835,9 +837,10 @@ async function repoNumber(env, tools, sess, repo) {
  *                             for it. It is written for every account and
  *                             counted only for one that pays for no site (the
  *                             rule keeps.js follows for the sites Kiln keeps).
- * A number that is not known (GitHub did not give the repository's, or the
- * session is from before the account's was kept) is left out, and the other
- * marks count. No rule starts the days again: a person at Kiln deletes a mark
+ * A number that is not known (the session is from before the account's was
+ * kept, or a look did not get the repository's) is left out, and the other
+ * marks count. Adding a repository (POST /cloud/sites) does not go on without
+ * the repository's number. No rule starts the days again: a person at Kiln deletes a mark
  * by hand when someone asks.
  * With `write: false` (GET /cloud/sites/look) the marks are only read, none is
  * written, and a look that knows no address yet leaves the address out.
@@ -3027,8 +3030,11 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     const dupe = await env.kiln_cloud.prepare('SELECT id FROM sites WHERE origin = ?').bind(o).first();
     if (dupe) return json({ error: 'That site address is already on Kiln Cloud. If it is yours and you cannot see it here, write to hello@kilncms.com.' }, 409);
     // Fair use of the free days: counted from the first time this address, this repository or this GitHub account
-    // was seen here (freeDayClock). When GitHub does not give the repository's number the site is added all the same.
-    const days = await freeDayClock(env, { accountId: sess.account_id, origin: o, repoId: await repoNumber(env, tools, sess, repo), ghId: githubNumber(sess) });
+    // was seen here (freeDayClock). The repository's number is asked for before anything is written: without it the
+    // repository could not be marked, so no mark is written, no row is made, and the person is asked to try again.
+    const repoId = await repoNumber(env, tools, sess, repo);
+    if (!repoId) return json({ error: REPO_NUMBER_LATER, code: 'try_again' }, 503);
+    const days = await freeDayClock(env, { accountId: sess.account_id, origin: o, repoId, ghId: githubNumber(sess) });
     const site = await registerSite(env, { accountId: sess.account_id, repo, origin: o, plan, days, way: 'github' });
     // An address given with the form becomes the account's address for notices.
     if (mailAddress(email)) { try { await env.kiln_cloud.prepare('UPDATE accounts SET email = ? WHERE id = ?').bind(mailAddress(email), sess.account_id).run(); } catch { /* the site is added either way */ } }
