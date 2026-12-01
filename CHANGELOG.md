@@ -32,6 +32,13 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The operator's overview reads the released editor's version once, however
   many sites there are.
 
+### Security
+
+- The development tools' lockfile takes ws 8.23.1, for an advisory published
+  on 1 December (memory exhaustion through unbounded automatic replies). ws
+  comes in only through wrangler and miniflare, which pin 8.21.0, so an
+  override sets it; Kiln's service and editor do not use ws.
+
 ## [0.15.1] - 2026-12-01
 
 ### Fixed
