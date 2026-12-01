@@ -4740,9 +4740,15 @@ async function operatorSite(env, site, tools) {
   return out;
 }
 
-/** How many payments the operator's list shows, and how many Stripe is asked for at once. */
+/**
+ * How many payments the operator's list shows, how many Stripe is asked for at
+ * once, and for one account how many of its Stripe customers are read and how
+ * many lists of each (a total over fewer says `partial: true`).
+ */
 const PAYMENTS_SHOWN = 25;
 const PAYMENTS_ASKED = 100;
+const PAYMENTS_CUSTOMERS = 5;
+const PAYMENTS_PAGES = 5;
 const PAYMENTS_NOT_READ = 'Stripe did not give the payments just now. Try again in a minute.';
 
 /**
@@ -4790,7 +4796,9 @@ async function stripeCustomers(env, accountId = null) {
  * GET /admin/cloud/payments: { ok, billing, payments, failed } (the latest
  * PAYMENTS_SHOWN, and the failed ones among the latest PAYMENTS_ASKED), or with
  * `account` { ok, billing, account, paid: [{ currency, cents, payments }],
- * payments }. Stripe not answering: `not_read: true` with empty lists, never
+ * payments }, with `partial: true` when the total is over part of what Stripe
+ * holds: the account has more Stripe customers than PAYMENTS_CUSTOMERS, or one
+ * of them more charges than PAYMENTS_PAGES lists. Stripe not answering: `not_read: true` with empty lists, never
  * an empty list that looks read. Billing off: Stripe is not asked. Nothing is
  * kept. Answers { status, body }.
  */
@@ -4811,11 +4819,20 @@ async function operatorPayments(env, { account = null } = {}) {
     return { status: 200, body: { ok: true, billing: true, payments: shown.slice(0, PAYMENTS_SHOWN), failed: shown.filter(p => p.state === 'failed').slice(0, PAYMENTS_SHOWN) } };
   }
   const payments = [];
-  for (const customer of Object.keys(who).slice(0, 5)) {
-    const r = await ask(`customer=${encodeURIComponent(customer)}&limit=${PAYMENTS_ASKED}`);
-    const list = listed(r);
-    if (!list) return notRead(r);
-    payments.push(...list.map(c => publicPayment(c, who[customer])));
+  const customers = Object.keys(who);
+  let partial = customers.length > PAYMENTS_CUSTOMERS;
+  for (const customer of customers.slice(0, PAYMENTS_CUSTOMERS)) {
+    // Stripe answers a list at a time, newest first; the next one starts after the last charge of this one.
+    let after = null;
+    for (let page = 1; ; page++) {
+      const r = await ask(`customer=${encodeURIComponent(customer)}&limit=${PAYMENTS_ASKED}${after ? `&starting_after=${encodeURIComponent(after)}` : ''}`);
+      const list = listed(r);
+      if (!list) return notRead(r);
+      payments.push(...list.map(c => publicPayment(c, who[customer])));
+      if (r.body.has_more !== true) break;
+      after = typeof list[list.length - 1]?.id === 'string' ? list[list.length - 1].id : null;
+      if (page >= PAYMENTS_PAGES || !after) { partial = true; break; }
+    }
   }
   payments.sort((a, b) => (b.at || 0) - (a.at || 0));
   const paid = {};
@@ -4824,7 +4841,7 @@ async function operatorPayments(env, { account = null } = {}) {
     const t = paid[p.currency] || (paid[p.currency] = { currency: p.currency, cents: 0, payments: 0 });
     t.cents += (p.cents || 0) - (p.refunded_cents || 0); t.payments += 1;
   }
-  return { status: 200, body: { ok: true, billing: true, account, paid: Object.values(paid), payments: payments.slice(0, PAYMENTS_SHOWN) } };
+  return { status: 200, body: { ok: true, billing: true, account, paid: Object.values(paid), ...(partial ? { partial: true } : {}), payments: payments.slice(0, PAYMENTS_SHOWN) } };
 }
 
 /**
