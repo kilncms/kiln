@@ -20,8 +20,8 @@ updated as we investigate and ship a fix.
 
 | Version | Supported |
 |---------|-----------|
-| 0.10.x  | yes       |
-| < 0.10  | no        |
+| 0.13.x  | yes       |
+| < 0.13  | no        |
 
 Security fixes land on the latest release line.
 
