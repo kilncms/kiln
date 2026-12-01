@@ -463,7 +463,10 @@ page, the browser's "Leave site?" question is skipped when everything on the pag
 is safely kept in the browser, coming back to a page puts its waiting edits back
 without a question, and waiting edits are kept for 30 days from the last change to
 that page (one week with **One page at a time**). If the browser has no room to
-keep them, the editor says so and asks before the page is left.
+keep them, the editor says so and asks before the page is left. Waiting edits are
+lost when a private window is closed or when the browser clears the site's stored
+data, which some browsers do by themselves after a while, so editors should
+publish what matters rather than leave it waiting.
 
 If someone else changed the same part of a page in the meantime, nothing is
 published and the editor asks, for each such part, **Keep theirs** or **Use mine**,
