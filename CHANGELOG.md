@@ -6,6 +6,34 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.13.6] - 2026-11-30
+
+### Fixed
+
+Publishing several pages together (0.11.0), found by a second read of its
+code:
+
+- **Edits left waiting in a browser belong to the person who made them.** On
+  a shared computer the next person to sign in had the last person's waiting
+  edits counted on their Publish button, listed as their own and sent by
+  "Publish all". Each kept copy now carries a one-way mark of its maker (never
+  their name): another person's copy is not counted, listed or published, is
+  not thrown away when its page is opened, and is offered on its own page
+  with the question, which says the edits are someone else's.
+- A waiting change that adds a picture the browser no longer holds stays
+  waiting, with its reason, and the rest is published; the page is no longer
+  written with the address of a picture that was never sent.
+- The older of two edits to one shared part is cleared when the newer one is
+  published, so the next Publish no longer asks about the person's own words.
+- An edit put back from a kept copy that had no version of its file is
+  compared part by part again, so someone else's words in that part are asked
+  about, not written over.
+- When a part shared across pages takes a set over the limit, the sheet says
+  so and offers the other pages, with "Only this page" for the shared part.
+
+Also: a customer email that cannot be sent is counted with its site, and a
+wrong sign-in code is counted before the security log's line is written.
+
 ## [0.13.5] - 2026-11-30
 
 ### Added
