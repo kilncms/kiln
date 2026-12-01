@@ -22,7 +22,7 @@ import { publishSet, setStepText, setConflictText, SET_FILES_MAX } from './publi
 import { waitingPages, dropPage, keptFor, wayNow, wayOffered, setWay, WAYS, togetherLabel, leaveIsSafe, backLine, NO_ROOM_TEXT } from './waiting.js';
 import { EDITOR_SET_PAGES_MAX, waitingItemLabel, editedAgo, setLabel, dropPageCopy, HELD_TEXT, OWN_PUBLISH_TEXT, editorLimitText, firstPagesLabel,
   overText, blockedText, setDoneText, holdBack, withoutKeys, copyPath, canJoinSet, firstPages, sentKeys, OTHER_TAB_TEXT,
-  setDeployName, setGoingLine, SET_DONE_STAYS, setTheirsOrMine } from './set-sheet.js';
+  setDeployName, setGoingLine, SET_DONE_STAYS, setTheirsOrMine, setClears, setDropped } from './set-sheet.js';
 import { SOURCE_ATTR, parseSourceRef, safeSourcePath } from '../adapters/pointer.js';
 import { uploadProblem, fileRefusalText, UPLOAD_MAX_BYTES, FILE_MESSAGES } from '../file-policy.js';
 import { generatorSignals } from '../adapters/detect.js';
@@ -4161,10 +4161,8 @@ async function runSet(note, ui, answers = [], skip = [], max = setPagesMax()) {
 
 /** Clear exactly what the set published, and nothing else; then say so. */
 async function afterSet(res, going, snapshot, picFrom) {
-  const clear = new Map();
-  const add = (path, keys) => clear.set(path, [...new Set([...(clear.get(path) || []), ...keys])]);
-  for (const p of res.published) add(p.path, p.keys);
-  for (const d of res.dropped) if (d.reason === 'theirs') add(d.path, [d.key]);
+  // What was published, and what was dropped: for theirs, or for a newer edit of the person's own to the same shared part.
+  const clear = setClears(res);
   const sent = new Set(res.pictures.send.map(p => p.path));
   const told = {};
   // Every saved copy of a page in the set, both when one file was kept under two keys.
@@ -4201,7 +4199,7 @@ async function afterSet(res, going, snapshot, picFrom) {
  * "live" watch started. No ten-second Undo after a set, as for shared parts.
  */
 async function afterSetHere(keys, res, snapshot, sent) {
-  const dropped = new Set(res.dropped.filter(d => d.reason === 'theirs' && d.path === state.page.path).map(d => d.key));
+  const dropped = new Set(res.dropped.filter(d => setDropped(d, res.left) && d.path === state.page.path).map(d => d.key));
   const done = [];
   for (const key of keys) {
     const snap = snapshot.get(key);
@@ -4233,7 +4231,7 @@ async function afterSetHere(keys, res, snapshot, sent) {
       state.baseline = readValues(file.text);
     }
   }
-  // "Keep theirs": the page shows their words.
+  // "Keep theirs", or a newer edit to the same shared part made on another page: the page shows the words its file holds now.
   for (const key of dropped) applyKeyDom(key, state.baseline?.[key]);
   // Named for the set, and quiet while the done line is read (set-sheet.js setGoingLine, SET_DONE_STAYS).
   if (res.commit && file) watchDeploy(res.commit.sha, file.text, setDeployName(res.files.length), { going: setGoingLine(res.files.length), stays: SET_DONE_STAYS });

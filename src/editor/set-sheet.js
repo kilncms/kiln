@@ -174,6 +174,32 @@ export function sentKeys(now, sent, keys) {
   return (keys || []).filter(k => Object.hasOwn(a, k) && Object.hasOwn(b, k) && JSON.stringify(a[k]) === JSON.stringify(b[k]));
 }
 
+/**
+ * A change the set dropped that no longer waits: the person kept the other
+ * words ('theirs'), or a newer edit of their own to the same shared part went
+ * to every page in its place ('older'). While that newer edit is itself left
+ * waiting (`left`: its page or its part is gone), the older one waits with it,
+ * so none of the person's words are lost.
+ */
+export function setDropped(d, left = []) {
+  if (!d) return false;
+  if (d.reason === 'theirs') return true;
+  return d.reason === 'older' && !(left || []).some(l => l && l.key === d.key);
+}
+
+/**
+ * What a set leaves nothing waiting of: Map path → [key], the parts it
+ * published (or that the file already read as) and the parts it dropped.
+ * A part left waiting is in neither.
+ */
+export function setClears(res) {
+  const clear = new Map();
+  const add = (path, keys) => clear.set(path, [...new Set([...(clear.get(path) || []), ...keys])]);
+  for (const p of (res && res.published) || []) add(p.path, p.keys);
+  for (const d of (res && res.dropped) || []) if (setDropped(d, res.left)) add(d.path, [d.key]);
+  return clear;
+}
+
 /** The file a saved copy is for, read with care (saved-edits.js savedPage), or null. */
 export function copyPath(saved) {
   return savedPage(saved)?.path || null;
