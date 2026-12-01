@@ -80,6 +80,31 @@ test('operator facts: every route is refused to the signed out, a customer, and 
   assert.equal(snapshot(env, kv).replace(/"security_log"[^]*$/, ''), before);
 });
 
+test('operator facts: the operator\'s old GitHub login under another GitHub id, and a customer with her own GitHub id, are refused, each refusal with its security-log line', { skip: d1Skip }, async () => {
+  const { env, kv } = world({ SECURITY_LOG: 'on' });
+  // Someone who took the operator's GitHub login after a rename (another GitHub id), and the customer ada as GitHub knows her.
+  kv.map.set('csess:renamed', JSON.stringify({ account_id: 'acct-other', login: 'operator', uid: 999, gh: 'gho_x' }));
+  kv.map.set('csess:ada', JSON.stringify({ account_id: 'acct-1', login: 'ada', uid: 101, gh: 'gho_ada' }));
+  const paths = ['/admin/cloud/overview', '/admin/cloud/site?site=site-1', '/admin/cloud/payments', '/admin/cloud/payments?account=acct-1'];
+  await withFetch(stripe(), async (calls) => {
+    for (const path of paths) {
+      for (const token of ['renamed', 'ada']) {
+        const r = await ask(env, path, token);
+        assert.equal(r.status, 403, `${path} as ${token}`);
+        assert.deepEqual(r.body, { error: 'forbidden' }, `${path} as ${token}`);
+        for (const t of ['site-1', 'club', 'cus_', 'bakery']) assert.equal(r.text.includes(t), false, `${path} as ${token} says ${t}`);
+      }
+    }
+    assert.equal(calls.length, 0, 'neither Stripe nor GitHub is asked');
+  });
+  const rows = env.kiln_cloud.db.prepare('SELECT kind, account_id, site_id, detail, count FROM security_log').all().map(r => ({ ...r }));
+  assert.ok(rows.length > 0, 'the refusals are in the security log');
+  for (const r of rows) assert.deepEqual({ kind: r.kind, detail: r.detail }, { kind: 'cross_account', detail: 'admin' });
+  const counted = (account) => rows.filter(r => r.account_id === account).reduce((n, r) => n + r.count, 0);
+  assert.equal(counted('acct-other'), paths.length, 'one line for each refusal of the old login');
+  assert.equal(counted('acct-1'), paths.length, 'one line for each refusal of the customer');
+});
+
 // ─── /admin/cloud/overview ───────────────────────────────────────────────────
 
 test('overview adds the released editor, the month figure of each price, each site\'s hosting, domain and way in, and the hidden lines', { skip: d1Skip }, async () => {
