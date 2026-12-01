@@ -56,9 +56,16 @@ export function keepWaiting(prior, edits, source) {
   return { ...prior, more, sourceWas };
 }
 
-/** The version of the file to keep beside the edits: the kept copy's while an edit still rests on what it said, else this reading's. */
+/**
+ * The version of the file to keep beside the edits: the kept copy's while an
+ * edit still rests on what it said, else this reading's. A kept copy that had
+ * no version (its page could not be read back after a publish) keeps none:
+ * this reading's version beside what the older copy said would tell a set the
+ * file has not changed since the edit, and the check of its parts would be
+ * skipped. With no version a set compares part by part.
+ */
 export function factsSha(prior, path, sha) {
-  if (prior && prior.path === path && prior.sha && Object.keys(prior.more || {}).length) return prior.sha;
+  if (prior && prior.path === path && Object.keys(prior.more || {}).length) return prior.sha || null;
   return sha;
 }
 
