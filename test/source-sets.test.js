@@ -102,6 +102,25 @@ test('a suggest-only session and a comment-only session are refused, and GitHub 
   }
 });
 
+test('a branch whose name has an empty part or a part that begins with a dot is refused by both set routes, and GitHub is asked nothing', async () => {
+  // The name goes into the path of a GitHub address: "kiln/../main" would be read there as main, past the checks
+  // that judged it as a Kiln branch, and "../tags/v1" as a tag.
+  for (const branch of ['kiln/../main', '../tags/v1', 'kiln/./x', '.hidden', 'kiln//x', 'kiln/x/', '/main', 'kiln/.x', '..']) {
+    const gh = site(2);
+    const r = await withFetch(gh.handler, () => postSet(editorEnv(), [rename(1, 'x'), rename(2, 'y')], { branch }));
+    assert.equal(r.status, 400, branch);
+    assert.equal(r.json.code, 'bad_ref', branch);
+    const back = await withFetch(gh.handler, () => call(editorEnv(), 'POST', '/source/revert', { body: { repo: REPO, branch, toSha: 'a'.repeat(40), files: [entry(1)] } }));
+    assert.equal(back.status, 400, branch);
+    assert.equal(back.json.code, 'bad_ref', branch);
+    assert.equal(gh.calls.length, 0, branch);
+  }
+  // Names git allows are taken as before (a dot inside a part, a slash between parts).
+  const gh = site(2);
+  const ok = await withFetch(gh.handler, () => postSet(editorEnv(), [rename(1, 'x'), rename(2, 'y')], { branch: 'main' }));
+  assert.equal(ok.status, 200);
+});
+
 test('one file the editor may not change refuses the whole set, by name', async () => {
   const gh = site(2);
   const r = await withFetch(gh.handler, () => postSet(editorEnv({ paths: ['src/content/events/e1.md'] }), [rename(1, 'x'), rename(2, 'y')]));

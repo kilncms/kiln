@@ -2665,6 +2665,10 @@ async function commitSourceEdits(h, repo, branch, v, { message, author, email = 
 // one-file forms above are untouched. Pure rules: worker/source.js.
 
 const setRefused = (v) => json({ error: v.error, code: v.code, ...(v.file !== undefined && { file: v.file }), ...(v.detail !== undefined && { detail: v.detail }) }, v.status);
+// A branch as the routes for a set of files take it. Git lets no part of a branch's name be empty or begin with a
+// dot, and neither do these: the name goes into the path of a GitHub address, where "kiln/../main" would be read as
+// main (and "../tags/v1" as a tag), past the checks that judged the name as it was written.
+const branchNamed = (b) => typeof b === 'string' && /^[\w./-]{1,100}$/.test(b) && !b.split('/').some(part => !part || part.startsWith('.'));
 const refPath = (branch) => branch.split('/').map(encodeURIComponent).join('/');
 
 /** The commit a branch points at now, or null when there is no such branch. */
@@ -2702,7 +2706,7 @@ async function commitTreeOnHead(h, repo, branch, head, entries, { message, autho
 async function sourceCommitSet(request, env, body) {
   const { repo, branch = 'main', adapter, files, message } = body;
   if (!/^[\w.-]+\/[\w.-]+$/.test(repo || '')) return json({ error: 'bad repo', code: 'bad_repo' }, 400);
-  if (typeof branch !== 'string' || !/^[\w./-]{1,100}$/.test(branch)) return json({ error: 'bad ref', code: 'bad_ref' }, 400);
+  if (!branchNamed(branch)) return json({ error: 'bad ref', code: 'bad_ref' }, 400);
   if (body.file !== undefined) return json({ error: 'a set names its files in files, not file', code: 'bad_files' }, 400);
   const actor = await authActor(request, env, repo);
   // A kept site's owner is held to the files Kiln changes for them, file by file, before anything else.
@@ -2769,7 +2773,7 @@ async function commitSourceSet(h, repo, branch, set, { message, author, email = 
 async function sourceRevertSet(request, env, body) {
   const { repo, branch = 'main', files, toSha } = body;
   if (!/^[\w.-]+\/[\w.-]+$/.test(repo || '')) return json({ error: 'bad repo', code: 'bad_repo' }, 400);
-  if (typeof branch !== 'string' || !/^[\w./-]{1,100}$/.test(branch)) return json({ error: 'bad ref', code: 'bad_ref' }, 400);
+  if (!branchNamed(branch)) return json({ error: 'bad ref', code: 'bad_ref' }, 400);
   if (body.file !== undefined) return json({ error: 'a set names its files in files, not file', code: 'bad_files' }, 400);
   const actor = await authActor(request, env, repo);
   if (Array.isArray(files) && files.length <= 100) {
