@@ -1,0 +1,263 @@
+/**
+ * The operator's facts for the admin pages: what /admin/cloud/overview adds
+ * (editor_latest, prices, each site's hosting and domain summary and the way
+ * it was added, the hidden lines of Needs you), GET /admin/cloud/site and
+ * GET /admin/cloud/payments. Every route is for the operator only, refused to
+ * everyone else with nothing of any customer in the refusal; nothing is kept.
+ */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import worker from '../worker/index.js';
+import { fakeKV, withFetch } from './worker-harness.js';
+import { cloudEnv, addSite, addAccount, d1Skip } from './d1-fake.js';
+import { monthFigures, hostingSummary, publicPayment } from '../worker/cloud.js';
+import { PRICES_KEY } from '../worker/billing.js';
+
+const DAY = 86400 * 1000;
+const OP = 'op-token';
+
+/** A world with the operator, the customer ada (acct-1) and her three sites: from GitHub, started, and copied in. */
+function world(extra = {}) {
+  const kv = fakeKV();
+  const env = cloudEnv(kv, { CLOUD_ADMIN: 'operator', CLOUD_ADMIN_ID: '4242', ...extra });
+  addAccount(env, { id: 'acct-op', github_login: 'operator', created_at: Date.now() - 90 * DAY });
+  kv.map.set(`csess:${OP}`, JSON.stringify({ account_id: 'acct-op', login: 'operator', uid: 4242, gh: 'gho_op' }));
+  // The operator's own GitHub id, signed in with Google or by email: never the operator.
+  kv.map.set('csess:google', JSON.stringify({ account_id: 'acct-op', login: null, uid: 4242, gh: null, google: { sub: 'g-1', email: 'op@example.com', name: 'Op' } }));
+  kv.map.set('csess:email', JSON.stringify({ account_id: 'acct-op', login: null, uid: 4242, gh: null, byEmail: { email: 'op@example.com' } }));
+  addSite(env, { id: 'site-1', repo: 'ada/club', origin: 'https://club.example', status: 'active' });
+  addSite(env, { id: 'site-2', repo: 'kiln-sites/ada-start', origin: 'https://start.example', plan: 'managed', status: 'trialing', kept: 1, name: 'Bakery' });
+  addSite(env, { id: 'site-3', repo: 'kiln-sites/ada-copy', origin: 'https://copy.example', plan: 'managed', status: 'trialing', kept: 1 });
+  const db = env.kiln_cloud;
+  db.exec("UPDATE sites SET stripe_customer_id = 'cus_ada' WHERE id = 'site-1'");
+  db.exec("INSERT INTO conversions (id, site_id, account_id, address, state, tries, created_at, updated_at) VALUES ('cv1', 'site-3', 'acct-1', 'https://old.example', 'done', 1, 1, 1)");
+  db.exec("INSERT INTO hosting (site_id, name, url, state, deployed_at, created_at, updated_at) VALUES ('site-2', 'ada-start', 'https://ada-start.kiln.site', 'live', ?, 1, 1)", Date.now() - DAY);
+  db.exec("INSERT INTO domains (site_id, name, state, ns1, ns2, live_at, created_at, updated_at) VALUES ('site-2', 'bakery.example', 'live', 'a.ns', 'b.ns', 5, 1, 1)");
+  return { env, kv };
+}
+const ask = async (env, path, token = OP) => {
+  const res = await worker.fetch(new Request(`https://worker.example${path}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} }), env);
+  const text = await res.text();
+  let body = null; try { body = JSON.parse(text); } catch { body = null; }
+  return { status: res.status, body, text, cache: res.headers.get('Cache-Control') };
+};
+const snapshot = (env, kv) => JSON.stringify([[...kv.map.entries()].sort(), ['sites', 'accounts', 'hosting', 'domains', 'conversions'].map(t => env.kiln_cloud.db.prepare(`SELECT * FROM ${t} ORDER BY 1`).all())]);
+
+const CHARGES = [
+  { id: 'ch_1', object: 'charge', created: 1700000300, amount: 499, amount_refunded: 0, currency: 'usd', status: 'succeeded', paid: true, refunded: false, customer: 'cus_ada',
+    billing_details: { email: 'ada@example.com', name: 'Ada Lovelace', address: { line1: '1 Secret St' } }, payment_method_details: { card: { brand: 'visa', last4: '4242', exp_year: 2031 } }, receipt_email: 'ada@example.com', description: 'Subscription', metadata: { note: 'private' } },
+  { id: 'ch_2', object: 'charge', created: 1700000200, amount: 1499, amount_refunded: 0, currency: 'usd', status: 'failed', paid: false, refunded: false, customer: 'cus_other', failure_code: 'card_declined', failure_message: 'Your card was declined.',
+    billing_details: { email: 'eve@example.com' }, payment_method_details: { card: { last4: '7319' } } },
+  { id: 'ch_3', object: 'charge', created: 1700000100, amount: 499, amount_refunded: 499, currency: 'usd', status: 'succeeded', paid: true, refunded: true, customer: 'cus_ada' },
+];
+/** Stripe holding the charges above; `down` makes it unreachable. */
+const stripe = ({ down = false } = {}) => (u) => {
+  if (!u.startsWith('https://api.stripe.com/v1/charges')) return undefined;
+  if (down) throw new Error('unreachable');
+  const customer = new URL(u).searchParams.get('customer');
+  return Response.json({ object: 'list', has_more: false, data: customer ? CHARGES.filter(c => c.customer === customer) : CHARGES });
+};
+const NOT_OF_ANY_CARD = ['4242', '7319', 'last4', 'exp_year', 'ada@example.com', 'eve@example.com', 'Ada Lovelace', 'Secret St', 'private', 'Your card was declined', 'sk_test_key', 'Subscription'];
+
+// ─── Refusals ────────────────────────────────────────────────────────────────
+
+test('operator facts: every route is refused to the signed out, a customer, and a Google or email sign-in, with nothing of any customer', { skip: d1Skip }, async () => {
+  const { env, kv } = world();
+  kv.map.set('people:ada/club', JSON.stringify([{ email: 'friend@example.com', role: 'editor' }]));
+  const before = snapshot(env, kv).replace(/"security_log"[^]*$/, '');
+  await withFetch(stripe(), async (calls) => {
+    for (const path of ['/admin/cloud/overview', '/admin/cloud/site?site=site-1', '/admin/cloud/payments', '/admin/cloud/payments?account=acct-1']) {
+      for (const token of [null, 'tok', 'google', 'email', 'no-such-session']) {
+        const r = await ask(env, path, token);
+        assert.equal(r.status, 403, `${path} as ${token}`);
+        assert.deepEqual(r.body, { error: 'forbidden' }, `${path} as ${token}`);
+        for (const t of ['site-1', 'ada', 'club', 'cus_', 'friend@', 'bakery', 'acct-1']) assert.equal(r.text.includes(t), false, `${path} as ${token} says ${t}`);
+      }
+    }
+    assert.equal(calls.length, 0, 'neither Stripe nor GitHub is asked for anyone but the operator');
+  });
+  assert.equal(snapshot(env, kv).replace(/"security_log"[^]*$/, ''), before);
+});
+
+// ─── /admin/cloud/overview ───────────────────────────────────────────────────
+
+test('overview adds the released editor, the month figure of each price, each site\'s hosting, domain and way in, and the hidden lines', { skip: d1Skip }, async () => {
+  const { env, kv } = world({ STRIPE_PRICE_CLOUD_YEARLY: 'price_cloud_year', STRIPE_PRICE_MANAGED: 'price_managed' });
+  kv.map.set(PRICES_KEY, JSON.stringify({ ids: 'price_cloud,price_cloud_year,price_managed', at: Date.now(), prices: [
+    { plan: 'cloud', period: 'month', cents: 499, interval: 'month' }, { plan: 'cloud', period: 'year', cents: 4999, interval: 'year' }, { plan: 'managed', period: 'month', cents: 1499, interval: 'month' }] }));
+  kv.map.set('ebuild:ada/club', JSON.stringify({ build: '0.15.0', at: 1 }));
+  kv.map.set('elatest', JSON.stringify({ stamp: '0.15.1', at: Date.now() }));
+  // Two lines of Needs you (accounts with no site yet), one of them hidden by the operator.
+  addAccount(env, { id: 'acct-new', github_login: 'newbie', created_at: Date.now() - 5 * DAY });
+  addAccount(env, { id: 'acct-new2', github_login: 'newbie2', created_at: Date.now() - 6 * DAY });
+  const until = Date.now() + 20 * DAY;
+  kv.map.set('nhide:no_site:acct-new:-', JSON.stringify({ at: Date.now(), until }));
+  const r = await withFetch(() => undefined, () => ask(env, '/admin/cloud/overview'));
+  assert.equal(r.status, 200);
+  assert.equal(r.body.editor_latest, '0.15.1');
+  assert.deepEqual(r.body.prices, [
+    { plan: 'cloud', period: 'month', cents: 499, interval: 'month', month: 4.99 },
+    { plan: 'cloud', period: 'year', cents: 4999, interval: 'year', month: 4.17 },
+    { plan: 'managed', period: 'month', cents: 1499, interval: 'month', month: 14.99 },
+  ]);
+  const site = (id) => r.body.sites.find(s => s.id === id);
+  assert.equal(site('site-1').added_way, 'github');
+  assert.equal(site('site-2').added_way, 'starter');
+  assert.equal(site('site-3').added_way, 'copied');
+  assert.equal(site('site-1').hosting_summary, null);
+  assert.equal(site('site-1').domain_summary, null);
+  assert.deepEqual({ ...site('site-2').hosting_summary, deployed_at: 'x' }, { served_at: 'https://ada-start.kiln.site', state: 'live', up: true, deployed_at: 'x', built: false });
+  assert.deepEqual(site('site-2').domain_summary, { name: 'bakery.example', state: 'live', live_at: 5 });
+  assert.deepEqual(r.body.needs_hidden, { count: 1, lines: [{ kind: 'no_site', until }] });
+  assert.ok(r.body.needs_you.some(n => n.key === 'no_site:acct-new2:-'));
+  assert.equal(r.body.needs_you.some(n => n.key === 'no_site:acct-new:-'), false);
+  // Every field the overview had is still there as it was.
+  for (const k of ['accounts', 'sites', 'active', 'mrr', 'store', 'insights', 'customers', 'needs_you', 'funnel']) assert.ok(k in r.body, k);
+  assert.equal(site('site-1').editor_build, '0.15.0');
+});
+
+test('overview: with no kept prices and no hosting tables read, the new fields say not known, never wrong', { skip: d1Skip }, async () => {
+  const { env } = world();
+  env.kiln_cloud.exec('DROP TABLE conversions');
+  env.kiln_cloud.exec('DROP TABLE hosting');
+  const r = await withFetch(() => undefined, () => ask(env, '/admin/cloud/overview'));
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.body.prices, []);
+  assert.equal(r.body.editor_latest, null);
+  const site = (id) => r.body.sites.find(s => s.id === id);
+  assert.equal(site('site-1').added_way, 'github');
+  assert.equal('added_way' in site('site-2'), false, 'a kept site cannot be told started or copied without the table');
+  assert.equal('hosting_summary' in site('site-2'), false);
+  assert.deepEqual(site('site-2').domain_summary, { name: 'bakery.example', state: 'live', live_at: 5 });
+  assert.deepEqual(r.body.needs_hidden, { count: 0, lines: [] });
+});
+
+test('monthFigures and hostingSummary: product prices only, a yearly price a twelfth a month; a site being taken off is not hosted', () => {
+  assert.deepEqual(monthFigures([{ plan: 'managed', period: 'year', cents: 14999, interval: 'year' }, { plan: 'other', period: 'month', cents: 1, interval: 'month' }, { plan: 'cloud', cents: 'x' }, null]),
+    [{ plan: 'managed', period: 'year', cents: 14999, interval: 'year', month: 12.5 }]);
+  assert.deepEqual(monthFigures(null), []);
+  assert.equal(hostingSummary({ state: 'removing', url: 'u' }), null);
+  assert.deepEqual(hostingSummary({ state: 'failed', url: 'u', deployed_at: 0, built: 1, build_state: 'needs_file' }), { served_at: 'u', state: 'failed', up: false, deployed_at: null, built: true, build_state: 'needs_file' });
+});
+
+// ─── GET /admin/cloud/site ───────────────────────────────────────────────────
+
+const commits = Array.from({ length: 12 }, (_, i) => ({ sha: `c${i}`, html_url: `https://github.com/ada/club/commit/c${i}`, author: { login: `l${i}` },
+  commit: { author: { name: i % 2 ? 'Ana (via Kiln)' : 'Cara', email: `${i}@mail.example`, date: new Date(Date.UTC(2026, 10, 20 - i)).toISOString() }, committer: { date: new Date(Date.UTC(2026, 10, 20 - i)).toISOString() }, message: `hidden message ${i}` } }));
+const github = (status = 200) => (u) => (u.startsWith('https://api.github.com/repos/') && u.includes('/commits') ? Response.json(status === 200 ? commits : { message: 'down' }, { status }) : undefined);
+
+test('site: the people count and roles (never who), the recent commits, hosting, domain and what Kiln did; nothing kept', { skip: d1Skip }, async () => {
+  const { env, kv } = world();
+  kv.map.set('people:kiln-sites/ada-start', JSON.stringify([{ email: 'friend@example.com', name: 'Friend', role: 'editor' }, { email: 'member@example.com', role: 'member' }, { email: 'two@example.com', role: 'editor' }]));
+  kv.map.set('itok:kiln-sites/ada-start', 'ghs_kept');
+  kv.map.set('hostcare:site-2', JSON.stringify({ steps: [{ step: 'charset', done: true }] }));
+  const before = snapshot(env, kv);
+  const r = await withFetch(github(), async (calls) => {
+    const got = await ask(env, '/admin/cloud/site?site=site-2');
+    assert.ok(calls.every(c => c.url.startsWith('https://api.github.com/repos/kiln-sites/ada-start/commits')), 'GitHub is asked for the commits only');
+    return got;
+  });
+  assert.equal(r.status, 200);
+  assert.equal(r.cache, 'no-store');
+  assert.equal(r.body.id, 'site-2');
+  assert.equal(r.body.added_way, 'starter');
+  assert.deepEqual(r.body.people, { count: 3, roles: { editor: 2, member: 1 } });
+  assert.equal(r.body.commits.length, 10);
+  assert.deepEqual(Object.keys(r.body.commits[0]).sort(), ['at', 'author', 'kiln', 'url']);
+  assert.equal(r.body.commits[1].kiln, true);
+  assert.equal(r.body.hosting.state, 'live');
+  assert.equal(r.body.hosting.url, 'https://ada-start.kiln.site');
+  assert.equal(r.body.domain.name, 'bakery.example');
+  assert.equal('records' in r.body.domain, false);
+  assert.deepEqual(r.body.looked_after, [{ step: 'charset', done: true }]);
+  for (const t of ['friend@', 'member@', 'two@', 'Friend', 'mail.example', 'hidden message', 'ghs_']) assert.equal(r.text.includes(t), false, t);
+  assert.equal(snapshot(env, kv), before, 'nothing is written');
+});
+
+test('site: GitHub down, or no way into the repository, leaves the commits not read and the rest answered; an unknown site is not found', { skip: d1Skip }, async () => {
+  const { env, kv } = world();
+  kv.map.set('people:ada/club', JSON.stringify([{ email: 'a@example.com', role: 'editor' }]));
+  kv.map.set('itok:ada/club', 'ghs_club');
+  const down = await withFetch(github(500), () => ask(env, '/admin/cloud/site?site=site-1'));
+  assert.equal(down.status, 200);
+  assert.equal(down.body.commits, null);
+  assert.equal(down.body.commits_not_read, 'github');
+  assert.deepEqual(down.body.people, { count: 1, roles: { editor: 1, member: 0 } });
+  assert.equal(down.body.added_way, 'github');
+  assert.equal(down.body.hosting, null);
+  assert.equal(down.body.domain, null);
+  kv.map.delete('itok:ada/club');
+  const none = await withFetch(() => undefined, () => ask(env, '/admin/cloud/site?site=site-1'));
+  assert.equal(none.status, 200);
+  assert.equal(none.body.commits_not_read, 'no_access');
+  const copied = await withFetch(github(500), () => ask(env, '/admin/cloud/site?site=site-3'));
+  assert.equal(copied.body.added_way, 'copied');
+  assert.equal((await ask(env, '/admin/cloud/site?site=nope')).status, 404);
+  assert.equal((await ask(env, '/admin/cloud/site')).status, 404);
+});
+
+// ─── GET /admin/cloud/payments ───────────────────────────────────────────────
+
+test('payments: the latest and the failed ones, each joined to its Kiln account, with nothing of the card or the person', { skip: d1Skip }, async () => {
+  const { env, kv } = world();
+  const before = snapshot(env, kv);
+  const r = await withFetch(stripe(), async (calls) => {
+    const got = await ask(env, '/admin/cloud/payments');
+    assert.equal(calls.length, 1);
+    assert.match(calls[0].url, /^https:\/\/api\.stripe\.com\/v1\/charges\?limit=100$/);
+    return got;
+  });
+  assert.equal(r.status, 200);
+  assert.equal(r.cache, 'no-store');
+  assert.equal(r.body.billing, true);
+  assert.deepEqual(r.body.payments.map(p => [p.id, p.state, p.cents, p.account_id, p.site_id]), [['ch_1', 'paid', 499, 'acct-1', 'site-1'], ['ch_2', 'failed', 1499, null, null], ['ch_3', 'refunded', 499, 'acct-1', 'site-1']]);
+  assert.deepEqual(r.body.failed.map(p => [p.id, p.failure]), [['ch_2', 'card_declined']]);
+  assert.deepEqual(Object.keys(r.body.payments[0]).sort(), ['account_id', 'at', 'cents', 'currency', 'failure', 'id', 'refunded_cents', 'site_id', 'state']);
+  for (const t of NOT_OF_ANY_CARD) assert.equal(r.text.includes(t), false, t);
+  assert.equal(snapshot(env, kv), before, 'nothing is kept');
+});
+
+test('payments ?account=: what one customer has paid so far, refunds taken off; a customer with no Stripe customer has paid nothing', { skip: d1Skip }, async () => {
+  const { env } = world();
+  const r = await withFetch(stripe(), async (calls) => {
+    const got = await ask(env, '/admin/cloud/payments?account=acct-1');
+    assert.deepEqual(calls.map(c => c.url), ['https://api.stripe.com/v1/charges?customer=cus_ada&limit=100']);
+    return got;
+  });
+  assert.equal(r.status, 200);
+  assert.equal(r.body.account, 'acct-1');
+  assert.deepEqual(r.body.paid, [{ currency: 'usd', cents: 499, payments: 2 }]);
+  assert.deepEqual(r.body.payments.map(p => p.id), ['ch_1', 'ch_3']);
+  for (const t of NOT_OF_ANY_CARD) assert.equal(r.text.includes(t), false, t);
+  const none = await withFetch(stripe(), async (calls) => { const got = await ask(env, '/admin/cloud/payments?account=acct-op'); assert.equal(calls.length, 0); return got; });
+  assert.deepEqual(none.body, { ok: true, billing: true, account: 'acct-op', paid: [], payments: [] });
+  assert.equal((await ask(env, '/admin/cloud/payments?account=nobody')).status, 404);
+  assert.equal((await ask(env, '/admin/cloud/payments?account=a%20b')).status, 400);
+});
+
+test('payments: Stripe down is said so, never an empty list that looks read; with billing off Stripe is not asked', { skip: d1Skip }, async () => {
+  const { env } = world();
+  for (const path of ['/admin/cloud/payments', '/admin/cloud/payments?account=acct-1']) {
+    const r = await withFetch(stripe({ down: true }), () => ask(env, path));
+    assert.equal(r.status, 200);
+    assert.equal(r.body.not_read, true, path);
+    assert.deepEqual(r.body.payments, []);
+    assert.equal(r.text.includes('sk_test_key'), false);
+  }
+  const refused = await withFetch((u) => (u.startsWith('https://api.stripe.com/') ? Response.json({ error: { message: 'Invalid API Key provided: sk_test_key' } }, { status: 401 }) : undefined), () => ask(env, '/admin/cloud/payments'));
+  assert.equal(refused.body.not_read, true);
+  assert.equal(refused.text.includes('sk_test_key'), false, 'Stripe\'s own words are not passed on');
+  const off = world({ STRIPE_SECRET_KEY: undefined });
+  await withFetch(stripe(), async (calls) => {
+    const r = await ask(off.env, '/admin/cloud/payments');
+    assert.deepEqual(r.body, { ok: true, billing: false, payments: [], failed: [] });
+    assert.equal(calls.length, 0);
+  });
+});
+
+test('publicPayment keeps only its own fields, whatever Stripe sends', () => {
+  const p = publicPayment({ id: 'ch_9', created: 2, amount: 100, amount_refunded: 0, currency: 'usd', status: 'succeeded', paid: true, customer: 'cus_x', billing_details: { email: 'x@example.com' }, payment_method_details: { card: { last4: '1111' } } }, { account_id: 'a', site_id: 's' });
+  assert.deepEqual(p, { id: 'ch_9', at: 2000, cents: 100, refunded_cents: 0, currency: 'usd', state: 'paid', failure: null, account_id: 'a', site_id: 's' });
+  assert.equal(publicPayment({ id: 'not an id', currency: 'US DOLLARS', status: 'failed', failure_code: 'x y' }).id, null);
+  assert.equal(publicPayment({ status: 'failed', failure_code: '<script>' }).failure, 'failed');
+});
