@@ -6,6 +6,26 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.13.2] - 2026-11-30
+
+### Added
+
+- **Alerts for the operator, off until the service's `ALERTS` setting says
+  "on".** An email whose subject starts "Kiln alert:", saying what happened,
+  what it affects and the first thing to do, at most once an hour for each
+  kind: two or more payments failing within a day; a message refused although
+  it has the shape of one Stripe sends (the signing secret may be wrong); a
+  burst of refused requests, or a refused reach into another account; three
+  publishes failing within an hour. Each works only while the recording it
+  reads is on. It is switched on for Kiln's own test service in this release.
+- The runbook lists the log lines of the recordings and of the alerts, with
+  what to do about each.
+
+### Fixed
+
+- A sign-in link that cannot be sent now names its site in the problem tally.
+- A test of feature use failed on Mondays.
+
 ## [0.13.1] - 2026-11-26
 
 ### Changed
