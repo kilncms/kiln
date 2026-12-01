@@ -6,6 +6,13 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.13.4] - 2026-11-30
+
+### Changed
+
+- The operator's alerts are switched on in Kiln's own production service.
+- `SECURITY.md` names 0.13.x as the supported line.
+
 ## [0.13.3] - 2026-11-30
 
 ### Security
