@@ -1280,7 +1280,7 @@ async function requirePush(request, repo, env) {
   if (res.status === 401 && asking.owner) { await endOwnerSession(env, request, asking.owner); return false; }
   if (!res.ok) return false;
   const info = await res.json();
-  if (!info.permissions?.push) return false;
+  if (!info.permissions?.push) { pushDenied.add(request); return false; }
   if (env && Number.isInteger(info.id)) {
     const seen = { id: info.id, name: typeof info.full_name === 'string' ? info.full_name : repo };
     if (!(await admitRepo(env, repo, seen))) { pushRefusal.set(request, REPO_CHANGED); return false; }
@@ -1291,6 +1291,8 @@ async function requirePush(request, repo, env) {
 // Why requirePush said no, when the reason is worth telling the person asking.
 const pushRefusal = new WeakMap();
 const pushRefusalCode = new WeakMap();   // its code, when that is not 'repo_changed'
+// The requests GitHub answered about, saying this signed-in person cannot push to the repository.
+const pushDenied = new WeakSet();
 
 /**
  * requirePush for a kept session on its own repository (askingToken has held
@@ -1308,8 +1310,10 @@ const REPO_CHANGED = 'This name now belongs to a different repository than the o
 /** The answer to an owner request that requirePush turned down. */
 async function forbidden(request, env, repo) {
   const why = pushRefusal.get(request);
-  // GitHub said this sign-in cannot change the repository: a reach for a site that is not the asker's (security-log.js).
-  if (!why) await noteSecurity(env, { kind: 'cross_account', repo, detail: 'no_push' });
+  // GitHub answered that this sign-in cannot change the repository: a reach for a site that is not the
+  // asker's (security-log.js). No sign-in, GitHub not answering or refusing the check, and a sign-in
+  // that has ended are not that, and write nothing: the operator's alert is sent on these lines.
+  if (!why && pushDenied.has(request)) await noteSecurity(env, { kind: 'cross_account', repo, detail: 'no_push' });
   return json(why ? { error: why, code: pushRefusalCode.get(request) || 'repo_changed' } : { error: 'forbidden' }, 403);
 }
 

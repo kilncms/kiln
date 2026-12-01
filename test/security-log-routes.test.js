@@ -118,6 +118,25 @@ test('an owner request GitHub will not let push is counted; one it allows is not
   assert.deepEqual(rows(env), [row('cross_account', 'no_push')]);
 });
 
+// Only GitHub answering that this signed-in person cannot push is a reach into another account. These
+// refusals keep their 403 and write nothing, so no one can set off the operator's alert with them.
+test('a refusal GitHub did not decide is not counted: no sign-in, GitHub down, GitHub refusing the check, an ended sign-in', { skip: d1Skip }, async () => {
+  const answering = (status) => async (url) => (url.startsWith(`${GH}/repos/`) ? new Response('{}', { status }) : new Response('{}', { status: 404 }));
+  // An ended sign-in is answered as one (401, sign in again), as it was before; the others with the plain 403.
+  for (const [label, session, fetcher, status] of [
+    ['no sign-in at all', null, github(), 403],
+    ['GitHub down (502)', SESSION, answering(502), 403],
+    ['GitHub refusing the check (403)', SESSION, answering(403), 403],
+    ['the GitHub sign-in has ended (401)', SESSION, answering(401), 401],
+  ]) {
+    const env = ownerWorld();
+    const res = await withFetch(fetcher, () => call(env, 'GET', `/admin/people?repo=${REPO}`, { session }));
+    assert.equal(res.status, status, label);
+    if (status === 403) assert.deepEqual(res.json, { error: 'forbidden' }, label);
+    assert.deepEqual(rows(env), [], label);
+  }
+});
+
 const dashboard = async (env, path, token) => {
   const res = await worker.fetch(new Request(`https://worker.example${path}`, { redirect: 'manual', headers: { Authorization: `Bearer ${token}`, Origin: 'https://app.example', Cookie: '__Host-kiln_signin=s1' } }), env);
   return { status: res.status, json: await res.json().catch(() => null) };
