@@ -37,7 +37,8 @@
  *   POST /cloud/webhook/stripe   → Stripe webhook (signed) → set site status (billing.js has the Stripe calls)
  *   GET  /admin/cloud/overview   → (owner only) accounts, sites (with the editor build each runs), MRR
  *                                  and `customers`, `needs_you`, `funnel`: who has an account, how far each
- *                                  one got, and what needs the operator (buildCustomers)
+ *                                  one got, and what needs the operator (buildCustomers); while the activity
+ *                                  record is on, `activity`: its newest lines (last 90 days, at most 200)
  *   POST /cloud/account/came-from → {source, medium, campaign}: the campaign tags of the link the person
  *                                  followed, kept on a new account once (only while CAMPAIGN_TAGS is "on")
  *   POST /admin/cloud/needs/hide → (owner only) {key}: hide one line of `needs_you` for 30 days; {key, undo: true} shows it again
@@ -66,7 +67,7 @@ import { planPrepare, applyPrepare, publicPlan, prepareSentence, PrepareError, S
 import { planFirstPass, applyFirstPass, publicFirstPass, firstPassSentence, astroAfterSentences } from './firstpass.js';
 import { planUpdate, applyUpdate, publicUpdate, updateSentence, editorStanding, latestStamp, rememberLatest, noteRepoBuild, UPDATE_COMMAND } from './update.js';
 import { checkSite, editingOffLine, domainWaitingLine } from './sitecheck.js';
-import { noteActivity, notePublished, noteSiteRemoved, forgetActivity, activityOn, activityPage } from './activity.js';
+import { noteActivity, notePublished, noteSiteRemoved, forgetActivity, activityOn, activityPage, recentActivity } from './activity.js';
 import { dailyCheckOn, latestChecks } from './daily-check.js';
 import { totalsOn, totalsPage } from './daily-totals.js';
 import { securityOn, noteSecurity, securityPage } from './security-log.js';
@@ -4060,7 +4061,15 @@ export async function handleCloud(request, env, url, path, tools = {}) {
       }
       // `customers_not_read` lets the admin page say so: without it a failed read looks the same as an older service.
       catch (e) { console.warn(JSON.stringify({ evt: 'cloud_customers_not_read', detail: String(e?.message || e).slice(0, 160) })); people = { customers_not_read: true }; }
-      return json({ accounts: accounts.n, sites: rows, active: active.length, mrr: Number(mrr.toFixed(2)), store, insights, ...people, editor_latest: editorLatest, prices });
+      // The activity record's newest lines (activity.js recentActivity: the last 90 days, at most 200), for the
+      // admin's What happened and the funnel's dates. Only added, only while the record is on, and left out when
+      // it cannot be read, so the admin goes on with the dates it already has. It reads what is kept and keeps nothing.
+      let recent = null;
+      if (activityOn(env)) {
+        try { recent = await recentActivity(env); }
+        catch (e) { console.warn(JSON.stringify({ evt: 'activity_not_read', detail: String(e?.message || e).slice(0, 160) })); recent = null; }
+      }
+      return json({ accounts: accounts.n, sites: rows, active: active.length, mrr: Number(mrr.toFixed(2)), store, insights, ...people, editor_latest: editorLatest, prices, ...(recent ? { activity: recent } : {}) });
     }
     // One site, for the operator's site page: how many people may edit it and in which roles (never who), its
     // recent commits (readChanges), where it is served and its own domain, and what Kiln did when it first put
