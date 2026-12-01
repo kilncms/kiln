@@ -25,7 +25,7 @@
  */
 import { gh, kilnConfigFile } from './prepare.js';
 import { previewPattern } from './hosting.js';
-import { keepsReady, keepOrg, keepToken, forgetKeepToken, cleanName, startKept } from './keeps.js';
+import { keepsReady, keepOrg, keepToken, forgetKeepToken, cleanName, startKept, keptLook } from './keeps.js';
 import { sendOnce, trialEndsAt, siteCopiedMail, copyFailedMail, accountAddress } from './mail.js';
 import { subscriptionSql } from './billing.js';
 import { noteProblem } from './problems.js';
@@ -218,6 +218,26 @@ async function ownSite(env, accountId, id) {
 
 /** The address the account is written to: for one that signed in with Google, the address Google confirmed (mail.js). */
 const ownerEmail = (env, accountId) => accountAddress(env, accountId);
+
+/**
+ * What POST /cloud/sites/bring would answer for an address before it makes
+ * anything, read only (GET /cloud/sites/look): the refusal, or { ok: true,
+ * address, since }, with when the account's free days began. The box the
+ * person ticks and the site's name are asked about by the copy itself.
+ */
+export async function bringLook(env, { accountId, address, worker, dashboard = '', now = Date.now() } = {}) {
+  if (!bringOn(env)) return refusal('not_set_up');
+  const at = cleanAddress(address, ownAddresses(env, [worker, dashboard]));
+  if (!at.ok) return refusal(at.code);
+  const kept = await keptLook(env, { accountId, now });
+  if (!kept.ok) return kept;
+  try { await env.kiln_cloud.prepare('SELECT id FROM conversions LIMIT 1').first(); } catch { return refusal('not_set_up'); }
+  if (!(await hasPaidSite(env, accountId))) {
+    if (await env.KILN.get(broughtKey(accountId, at.source))) return refusal('not_now');
+    if ((await copiedTimes(env, at.source, now)).length >= MOST_COPIES_OF_ONE) return refusal('copied_often');
+  }
+  return { ok: true, address: at.address, since: kept.since };
+}
 
 async function hasPaidSite(env, accountId) {
   try { return Number((await env.kiln_cloud.prepare(`SELECT COUNT(*) n FROM sites WHERE account_id = ? AND ${await subscriptionSql(env)} IS NOT NULL`).bind(accountId).first())?.n) > 0; }

@@ -164,3 +164,23 @@ test('the dashboard is told who runs the service: operator is true for the opera
     }
   });
 });
+
+test('a look before adding, at another account\'s repository or site, is refused as adding would be, with nothing of theirs in it', { skip: d1Skip }, async () => {
+  const { env, kv } = world();
+  const before = theirState(env, kv);
+  await withFetch(async () => undefined, async (calls) => {
+    for (const token of ['tok-eve', 'tok-gus', 'tok-em']) {
+      for (const q of ['repo=ada/club', 'repo=ada/club&origin=https://club.example', 'repo=kiln-sites/ada-kept', 'origin=https://club.example', 'origin=https://ada-kept.example']) {
+        const res = await worker.fetch(new Request(`https://worker.example/cloud/sites/look?${q}`, { headers: { Authorization: `Bearer ${token}`, Origin: 'https://app.example' } }), env);
+        const text = await res.text();
+        const body = JSON.parse(text);
+        assert.ok((body.add || body.copy).status >= 400, `${token} ${q} answered ${text.slice(0, 200)}`);
+        assert.equal('already_added' in body, false, `${token} ${q}`);
+        for (const t of THEIRS) assert.equal(text.includes(t), false, `${token} look ${q} answered with "${t}": ${text.slice(0, 200)}`);
+      }
+    }
+    const outside = calls.filter(c => !String(c.url).startsWith('https://api.github.com/'));
+    assert.deepEqual(outside.map(c => c.url), []);
+  });
+  assert.equal(theirState(env, kv), before, 'nothing of the first account changed');
+});

@@ -257,7 +257,7 @@ async function routeRequest(request, env, ctx) {
       // `pkcs1`: a GitHub App's private key as GitHub hands it out, rewrapped for the signer (keeps.js, for the app that makes repositories).
       // `later`: work that goes on after the answer is sent (a copied site put on Kiln's hosting, bring.js). Absent where nothing can wait.
       const later = ctx && typeof ctx.waitUntil === 'function' ? (work) => ctx.waitUntil(work) : null;
-      const r = await handleCloud(request, env, url, path, { installationToken, readBody: readBodyCapped, editorSession: keptEditorSession, page: html, pkcs1: (pem) => bufToB64(pkcs1PemToPkcs8Der(pem)), later });
+      const r = await handleCloud(request, env, url, path, { installationToken, lookToken: (e, name) => installationToken(e, name, { keep: false }), readBody: readBodyCapped, editorSession: keptEditorSession, page: html, pkcs1: (pem) => bufToB64(pkcs1PemToPkcs8Der(pem)), later });
       if (r) return await cors(env, request, r);
     }
 
@@ -5113,7 +5113,7 @@ async function repoIdForToken(repo, ask) {
   finally { try { await fetch(`${GH}/installation/token`, { method: 'DELETE', headers: h }); } catch { /* it ends within the hour on its own */ } }
 }
 
-async function installationToken(env, repo) {
+async function installationToken(env, repo, { keep = true } = {}) {
   const cached = await env.KILN.get(`itok:${repo}`);
   if (cached) return cached;
 
@@ -5142,6 +5142,7 @@ async function installationToken(env, repo) {
   if (!tokRes.ok) return null;
   const tok = await tokRes.json();
 
+  if (!keep) return tok.token;   // for a look (GET /cloud/sites/look), which keeps nothing
   await env.KILN.put(`itok:${repo}`, tok.token, { expirationTtl: 50 * 60 });
   // Once per fresh token (every 50 minutes for a site in use): put this
   // repository's id on record, so a later rename can be followed. Never in the

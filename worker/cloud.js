@@ -21,6 +21,7 @@
  *   GET  /cloud/sites/update     → which Kiln editor the site's repository holds, and what an update would replace
  *   POST /cloud/sites/update     → replace the editor's files with the released ones (update.js), in one commit
  *   GET  /cloud/sites/check      → a checklist of how the site is set up (sitecheck.js); changes nothing
+ *   GET  /cloud/sites/look       → what adding a repository, or copying a site in, would answer, with its free days; writes nothing
  *   GET  /cloud/sites/hosting    → where a hosted site stands (hosted.js)
  *   POST /cloud/sites/hosting    → put the site on Kiln's hosting, or publish it again (hosting.js)
  *   POST /cloud/sites/hosting/build → "Build again" for a site Astro builds: look now whether its build is done (hosted.js lookAgain)
@@ -66,9 +67,9 @@ import { securityOn, noteSecurity, securityPage } from './security-log.js';
 import { problemsOn, noteProblem, forgetProblems, problemsPage } from './problems.js';
 import { featuresOn, noteFeature, forgetFeatureUse, featuresPage } from './feature-use.js';
 import { alertPayments, alertStripeRefused } from './alerts.js';   // alerts.js imports notifyOwner from here
-import { hostingOn, hostingSentence, membersGateOn, previewPattern, serviceAddress } from './hosting.js';
+import { hostingOn, hostingSentence, hostingLook, membersGateOn, previewPattern, serviceAddress } from './hosting.js';
 import { keepsReady, inKeepOrg, keepSentence, keptSite, keptIds, keptNames, keptRemovedNote, keptStandsKey, startKept, freeDaysSentence, keptFilesLink, keptFilesName } from './keeps.js';
-import { bringOn, bringIn, bringAgain, copyOf, copiesForAccount, copyAnswered, sweepCopies, MOST_ANSWER } from './bring.js';
+import { bringOn, bringIn, bringLook, bringAgain, copyOf, copiesForAccount, copyAnswered, sweepCopies, MOST_ANSWER } from './bring.js';
 import { hostingRow, hostingForAccount, publicHosting, publishSite, forgetHosting, siteForHostingAddress, lookAgain } from './hosted.js';
 import { lookAfter, lookedAfter, careOwed, planCharset, applyCharset, charsetSentence, publicCharset } from './lookafter.js';
 import {
@@ -834,15 +835,17 @@ async function repoNumber(env, tools, sess, repo) {
  * session is from before the account's was kept) is left out, and the other
  * marks count. No rule starts the days again: a person at Kiln deletes a mark
  * by hand when someone asks.
+ * With `write: false` (GET /cloud/sites/look) the marks are only read, none is
+ * written, and a look that knows no address yet leaves the address out.
  */
-export async function freeDayClock(env, { accountId, origin, repoId = null, ghId = null, now = Date.now() }) {
+export async function freeDayClock(env, { accountId, origin, repoId = null, ghId = null, now = Date.now(), write = true }) {
   const day = 86400 * 1000;
   const mark = async (key) => {
     const was = Number(await env.KILN.get(key)) || null;
-    if (!was) await env.KILN.put(key, String(now));   // no expiry: the mark stays
+    if (!was && write) await env.KILN.put(key, String(now));   // no expiry: the mark stays
     return was;
   };
-  const address = await mark(`firstseen:${origin}`);
+  const address = origin ? await mark(`firstseen:${origin}`) : null;
   const repository = Number.isInteger(repoId) && repoId > 0 ? await mark(`firstseen:repo:${repoId}`) : null;
   let account = Number.isInteger(ghId) && ghId > 0 ? await mark(`firstseen:gh:${ghId}`) : null;
   if (account) {
@@ -898,6 +901,74 @@ export async function domainFreeDays(env, siteId, name, { now = Date.now(), goes
     console.warn(JSON.stringify({ evt: 'domain_free_days_not_read', site: siteId, name: domain, detail: String(e?.message || e).slice(0, 200) }));
     return null;
   }
+}
+
+// ─── A look before adding (GET /cloud/sites/look) ─────────────────────────────
+
+const LOOKS_TOO_OFTEN = 'You have looked at a lot of sites in the last minute. Wait a minute, then try again.';
+
+/**
+ * The look's own count for each account: RL_LOOK (10 a minute as shipped), or
+ * RL under a key of its own where RL_LOOK is not bound. A limiter, never KV, so
+ * a look that is answered writes nothing. A refusal goes in the security log
+ * as every limiter's does. True when the look is refused.
+ */
+async function lookLimited(env, accountId) {
+  const limiter = env.RL_LOOK || env.RL;
+  if (!limiter) return false;
+  const { success } = await limiter.limit({ key: `look:${accountId}` });
+  if (success) return false;
+  await noteSecurity(env, { kind: 'rate_limited', detail: 'look' });
+  return true;
+}
+
+/** The whole free days a site would have, counted from `began` as the dashboard counts them (part of a day is a day): all of them when `began` is null, 0 when they are over. */
+export function daysLeft(began, now = Date.now()) {
+  if (!Number(began)) return TRIAL_GRACE_DAYS;
+  const left = Number(began) + TRIAL_GRACE_DAYS * 86400 * 1000 - now;
+  return left <= 0 ? 0 : Math.min(TRIAL_GRACE_DAYS, Math.ceil(left / (86400 * 1000)));
+}
+
+/**
+ * The repository half of GET /cloud/sites/look: POST /cloud/sites's checks, in
+ * its order, read only. When adding would be refused, that refusal is the whole
+ * answer (`add`: the status and body adding would get), so a repository the
+ * person cannot change says nothing more about itself. Otherwise: whether it is
+ * already a Kiln site (anyone's: never whose), what Add Kiln would answer, whether
+ * Kiln's hosting would take it, and its free days, from the free-day clock read
+ * without a mark. GitHub is asked with the App's token for the repository, which
+ * is not kept (tools.lookToken).
+ */
+async function lookAtRepo(env, { sess, repo, origin, tools = {}, worker, now = Date.now() }) {
+  const refused = (status, body) => ({ ok: true, look: 'repo', add: { status, ...body }, free_days: 0 });
+  if (withoutGitHub(sess)) return refused(403, { error: NEEDS_GITHUB_TO_ADD, code: 'needs_github' });
+  if (!REPO_NAME.test(repo)) return refused(400, { error: 'The repository should look like owner/name, for example acme/website.' });
+  if (inKeepOrg(env, repo)) return refused(403, { error: keepSentence('in_keep_org'), code: 'in_keep_org' });
+  let o = null;
+  if (origin) { try { o = new URL(origin).origin; } catch { return refused(400, { error: 'The live site address should be a full web address, such as https://yoursite.com.' }); } }
+  const owner = repo.split('/')[0].toLowerCase();
+  const ownsIt = owner === String(sess.login || '').toLowerCase() || await userCanPush(sess.gh, repo);
+  if (!ownsIt) return refused(403, { error: NOT_YOUR_REPO });
+  if (!(await repoInstalled(env, repo))) return refused(409, { error: 'The Kiln app is not installed on that repository yet.', install_url: await installUrlFor(env) });
+  if (o && await env.kiln_cloud.prepare('SELECT id FROM sites WHERE origin = ?').bind(o).first()) {
+    return refused(409, { error: 'That site address is already on Kiln Cloud. If it is yours and you cannot see it here, write to hello@kilncms.com.' });
+  }
+  const already = !!(await env.kiln_cloud.prepare('SELECT id FROM sites WHERE lower(repo) = lower(?) LIMIT 1').bind(repo).first());
+  let token = null;
+  if (typeof tools.lookToken === 'function') { try { token = await tools.lookToken(env, repo); } catch { token = null; } }
+  const repoId = await repoNumber(env, { installationToken: token ? async () => token : null }, sess, repo);
+  const clock = await freeDayClock(env, { accountId: sess.account_id, origin: o, repoId, ghId: githubNumber(sess), now, write: false });
+  // What Add Kiln would answer (GET /cloud/sites/prepare without its mark), and whether Kiln's hosting would take the site.
+  let prepare = null, hosting = null;
+  if (token) {
+    try {
+      const plan = await planPrepare({ token, repo, worker });
+      prepare = plan.state === 'ready' || plan.state === 'prepared' ? { state: plan.state } : { state: plan.state, sentence: prepareSentence(plan.state, { repo }) };
+    } catch { prepare = { state: 'github', sentence: prepareSentence('github', { repo }) }; }
+    if (hostingOn(env)) { try { hosting = await hostingLook({ token, repo }); } catch { hosting = { can: null, code: 'github', sentence: hostingSentence('github') }; } }
+  }
+  return { ok: true, look: 'repo', repo, origin: o, add: { ok: true }, already_added: already, prepare, hosting,
+    free_days: clock.over ? 0 : daysLeft(clock.began, now), free_days_sentence: clock.sentence };
 }
 
 /**
@@ -2637,8 +2708,9 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     }
     // `yearly`: the hosting plan can be paid by the year here (`/cloud/checkout?site=…&period=year`), and `yearly_cloud` the plan
     // without hosting. Each is absent where it cannot.
+    // `looks`: GET /cloud/sites/look answers here: what adding a repository or copying a site in would answer, read only.
     // `operator`: whether this person runs the service, so the dashboard shows its Admin link without asking the admin page.
-    return json({ account, operator: isCloudAdmin(sess, env), sites: rows, billing: billingOn(env), mail: customerMailOn(env), prepare: can, firstpass: can, editor_latest: editors.latest, hosting: can && hostingOn(env), domains, forwarding, keeps: can && keepsReady(env), brings: can && bringOn(env), registers, ...(billingOn(env) && yearlyOn(env) ? { yearly: true } : {}), ...(cloudYearlyOn(env) ? { yearly_cloud: true } : {}) });
+    return json({ account, operator: isCloudAdmin(sess, env), sites: rows, billing: billingOn(env), mail: customerMailOn(env), prepare: can, firstpass: can, editor_latest: editors.latest, hosting: can && hostingOn(env), domains, forwarding, keeps: can && keepsReady(env), brings: can && bringOn(env), looks: true, registers, ...(billingOn(env) && yearlyOn(env) ? { yearly: true } : {}), ...(cloudYearlyOn(env) ? { yearly_cloud: true } : {}) });
   }
 
   // Which repositories Kiln's GitHub App can reach for the person signed in:
@@ -2786,6 +2858,27 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     ]);
     // `free_days`: one sentence for the dashboard to show when this site got no free days of its own, or fewer than seven.
     return json({ ok: true, site, checkout, ...(days.sentence ? { free_days: days.sentence } : {}) });   // checkout is null until Stripe's keys are set
+  }
+
+  // A look before adding (GET /cloud/sites/look): what adding a repository
+  // (?repo=owner/name, with &origin= once the live address is known) or copying
+  // a site in (?origin=https://…) would answer, and the free days it would get.
+  // It writes nothing: no row, no KV key, no first sighting, no activity line,
+  // no mail. Only a look refused for asking too often is written down, in the
+  // security log, as every limiter's refusal is.
+  if (path === '/cloud/sites/look' && request.method === 'GET') {
+    if (!sess) return json({ error: 'not signed in' }, 401);
+    if (await lookLimited(env, sess.account_id)) return json({ error: LOOKS_TOO_OFTEN, code: 'too_often', retry_after: 60 }, 429, { 'Retry-After': '60' });
+    const repo = url.searchParams.get('repo');
+    const origin = url.searchParams.get('origin');
+    const now = Date.now();
+    if (repo === null && origin === null) return json({ error: 'Name a repository (repo=owner/name) or the address of a site to copy (origin=https://…).', code: 'nothing_asked' }, 400);
+    if (repo !== null) return json(await lookAtRepo(env, { sess, repo, origin, tools, worker: selfOrigin(url, env), now }));
+    // Copying a site in: the copy's own checks (bring.js), its free days counted for the account as a started site's are.
+    const out = await bringLook(env, { accountId: sess.account_id, address: origin, worker: selfOrigin(url, env), dashboard: dash, now });
+    if (!out.ok) return json({ ok: true, look: 'copy', copy: { status: out.status, error: out.error, code: out.code }, free_days: 0 });
+    const sentence = freeDaysSentence({ since: out.since, days: TRIAL_GRACE_DAYS, now });
+    return json({ ok: true, look: 'copy', copy: { ok: true, address: out.address }, free_days: daysLeft(out.since, now), free_days_sentence: sentence });
   }
 
   // Start a site whose files Kiln keeps (keeps.js), for someone with no GitHub
