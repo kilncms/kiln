@@ -29,6 +29,7 @@
  *   POST /cloud/sites/domain     → set the domain up, ask whether its name servers have changed, or stop a set-up that is not live
  *   GET  /cloud/sites/domain/records → the domain's records as a file, for an owner who moves the domain away
  *   GET  /cloud/sites/files?site= → GitHub's short-lived link to a zip of a kept site's files, once the site has been paid for
+ *   GET  /cloud/sites/changes?site= → the last ten commits on the site's branch: when, who, whether Kiln made it, the address; nothing kept
  *   GET  /cloud/portal?site=     → "Manage billing": Stripe's Billing Portal for the customer the site's subscription belongs to
  *   POST /cloud/webhook/stripe   → Stripe webhook (signed) → set site status (billing.js has the Stripe calls)
  *   GET  /admin/cloud/overview   → (owner only) accounts, sites (with the editor build each runs), MRR
@@ -52,11 +53,11 @@
  */
 
 import { RUNBOOK_HTML } from './runbook.js';
-import { billingOn, providerName, subscriptionOf, subscriptionProvider, subscriptionSql, stripeYearlyOn, stripeCloudYearlyOn, stripeCheckout, stripePortal, stripeCancel, stripeCall, verifyStripeSignature, stripeSignatureShaped, stripeStoreMode, monthlyPrice, planForPrice, periodForPrice } from './billing.js';
+import { billingOn, providerName, subscriptionOf, subscriptionProvider, subscriptionSql, stripeYearlyOn, stripeCloudYearlyOn, stripeCheckout, stripePortal, stripeCancel, stripeCall, verifyStripeSignature, stripeSignatureShaped, stripeStoreMode, monthlyPrice, planForPrice, periodForPrice, knownPrices, sitePrice } from './billing.js';
 import { troubleBody, forDashboard, githubSilent, UNCONFIRMED_GOOGLE, DASHBOARD_SIGN_IN_STOPPED, ACCOUNT_NOT_READY, NO_GOOGLE_SIGN_IN, EMAIL_ACCOUNT_NOT_READY, TWO_ACCOUNTS } from './signin-trouble.js';
 import { startSignIn, startedHere, signInOver, STARTED_ELSEWHERE } from './signin-trouble.js';
 import { customerMailOn, mailAddress, addressSql, accountAddress, sendOnce, siteAddedMail, siteStartedMail, trialEndingMail, trialEndedMail, editingStoppedMail, hostingEndingMail, domainNameServersMail, domainLiveMail, domainReminderMail, domainPutAwayMail, domainMovedMail, forwardOnMail, forwardWaitingMail, trialEndsAt, TRIAL_NOTICE_DAYS } from './mail.js';
-import { planPrepare, applyPrepare, publicPlan, prepareSentence, PrepareError, SETUP_COMMAND, readPages, VIA_KILN, astroAfter, ASTRO_GUIDE } from './prepare.js';
+import { planPrepare, applyPrepare, publicPlan, prepareSentence, PrepareError, SETUP_COMMAND, readPages, VIA_KILN, astroAfter, ASTRO_GUIDE, gh } from './prepare.js';
 import { planFirstPass, applyFirstPass, publicFirstPass, firstPassSentence, astroAfterSentences } from './firstpass.js';
 import { planUpdate, applyUpdate, publicUpdate, updateSentence, editorStanding, rememberLatest, noteRepoBuild, UPDATE_COMMAND } from './update.js';
 import { checkSite, editingOffLine, domainWaitingLine } from './sitecheck.js';
@@ -921,6 +922,45 @@ async function lookLimited(env, accountId) {
   if (success) return false;
   await noteSecurity(env, { kind: 'rate_limited', account_id: accountId, detail: 'look' });
   return true;
+}
+
+// ─── Recent changes (GET /cloud/sites/changes) ───────────────────────────────
+
+const CHANGES_TOO_OFTEN = 'You have asked for recent changes a lot in the last minute. Wait a minute, then try again.';
+const CHANGES_NOT_NOW = 'GitHub did not give the site\'s recent changes just now. Try again in a minute.';
+/** How many commits the recent changes list. */
+const CHANGES_SHOWN = 10;
+/** The end of an author's name on a commit Kiln wrote: " (via Kiln)" (VIA_KILN), or " (via Kiln, scheduled)" for a scheduled publish. */
+const MADE_IN_KILN = / \(via Kiln(, scheduled)?\)$/;
+
+/**
+ * Recent changes' own count for each account, as lookLimited counts looks:
+ * RL_LOOK (10 a minute as shipped) under a key of its own, or RL where
+ * RL_LOOK is not bound. A limiter, never KV, so an answered ask writes
+ * nothing. A refusal goes in the security log with the account. True when
+ * the ask is refused.
+ */
+async function changesLimited(env, accountId) {
+  const limiter = env.RL_LOOK || env.RL;
+  if (!limiter) return false;
+  const { success } = await limiter.limit({ key: `changes:${accountId}` });
+  if (success) return false;
+  await noteSecurity(env, { kind: 'rate_limited', account_id: accountId, detail: 'changes' });
+  return true;
+}
+
+/**
+ * One commit as the dashboard is given it, from GitHub's list of commits:
+ * { at, author, kiln, url }. `at` is when it landed on the branch (ms), `author`
+ * the author's name with Kiln's " (via Kiln)" ending taken off, `kiln` whether
+ * Kiln wrote it for someone, `url` its address on GitHub. No email address,
+ * no GitHub account, no message.
+ */
+export function publicChange(c) {
+  const name = String(c?.commit?.author?.name || '');
+  const at = Date.parse(c?.commit?.committer?.date || c?.commit?.author?.date || '');
+  const url = typeof c?.html_url === 'string' && c.html_url.startsWith('https://github.com/') ? c.html_url : null;
+  return { at: Number.isFinite(at) ? at : null, author: name.replace(MADE_IN_KILN, '') || null, kiln: MADE_IN_KILN.test(name), url };
 }
 
 /** The whole free days a site would have, counted from `began` as the dashboard counts them (part of a day is a day): all of them when `began` is null, 0 when they are over. */
@@ -2671,6 +2711,28 @@ export async function handleCloud(request, env, url, path, tools = {}) {
       const yearly = new Set((years.results || []).map(y => y.id));
       for (const r of rows) if (yearly.has(r.id)) r.yearly = true;
     } catch { /* no billing_period column yet */ }
+    // Each site's own facts, as stored: `billing_period` ('month' or 'year', as Stripe last said), `paid_until`
+    // (the end of the period paid for, as Stripe last said it) from migration 0016, and `last_publish` (when a
+    // change was last published through Kiln) from 0020. Each is null where it is not known, and on a database
+    // a migration has not reached.
+    const facts = {};
+    for (const columns of ['billing_period, paid_until, last_publish', 'billing_period, paid_until']) {
+      try {
+        const got = await env.kiln_cloud.prepare(`SELECT id, ${columns} FROM sites WHERE account_id = ?`).bind(sess.account_id).all();
+        for (const f of got.results || []) facts[f.id] = f;
+        break;
+      } catch { /* a column not on this database yet: ask for fewer */ }
+    }
+    for (const r of rows) {
+      r.billing_period = facts[r.id]?.billing_period ?? null;
+      r.paid_until = facts[r.id]?.paid_until ?? null;
+      r.last_publish = facts[r.id]?.last_publish ?? null;
+    }
+    // `price`: what the site pays, or would pay, on its plan by its period: { cents, period }, a yearly price as
+    // its own figure (period 'year'). From the prices Stripe holds for this service (knownPrices, kept an hour);
+    // null where billing is off or the price is not known.
+    const prices = rows.length ? await knownPrices(env).catch(() => []) : [];
+    for (const r of rows) r.price = sitePrice(prices, r.plan, r.billing_period);
     // Which Kiln editor each site has (`editor_build`) and which one is released
     // (`editor_latest`), so the dashboard can offer an update without reading a
     // repository (update.js). Either is null when it is not known.
@@ -3568,6 +3630,27 @@ export async function handleCloud(request, env, url, path, tools = {}) {
       ]);
     }
     return json({ ok: true, url: link.url, name: keptFilesName({ name: more?.name, repo: site.repo }) }, 200, { 'Cache-Control': 'no-store' });
+  }
+
+  // Recent changes: the last ten commits on the site's branch (the repository's own), read from GitHub when
+  // asked with the app's token, as the other dashboard reads are; for a site whose files Kiln keeps, from
+  // Kiln's repository of them. Answers { ok, changes: [{ at, author, kiln, url }] }, newest first (publicChange).
+  // Nothing is kept and nothing is cached. Refused for anyone but the account that owns the site row, as every
+  // site route refuses (ownedSite), and counted per account (changesLimited).
+  if (path === '/cloud/sites/changes' && request.method === 'GET') {
+    if (sess && await changesLimited(env, sess.account_id)) return json({ error: CHANGES_TOO_OFTEN, code: 'too_often', retry_after: 60 }, 429, { 'Retry-After': '60' });
+    const asked = await ownedSite(request, env, url, sess, tools, { needAccess: false });
+    if (asked.response) return asked.response;
+    const { site, token } = asked;
+    const res = await gh(token, 'GET', `/repos/${site.repo}/commits?per_page=${CHANGES_SHOWN}`).catch(() => null);
+    // A repository with no commit yet is answered by GitHub with 409: it has no changes to list.
+    if (res && res.status === 409) return json({ ok: true, changes: [] }, 200, { 'Cache-Control': 'no-store' });
+    const list = res && res.ok ? await res.json().catch(() => null) : null;
+    if (!Array.isArray(list)) {
+      console.warn(JSON.stringify({ evt: 'changes_failed', repo: site.repo, status: res ? res.status : 0 }));
+      return json({ error: CHANGES_NOT_NOW, code: 'github' }, 502);
+    }
+    return json({ ok: true, changes: list.slice(0, CHANGES_SHOWN).map(publicChange) }, 200, { 'Cache-Control': 'no-store' });
   }
 
   // Open the editor of a site whose files Kiln keeps. Its owner has no GitHub
