@@ -202,8 +202,9 @@ test('the look has a rate limit of its own, counted for the account, and a refus
   const logged = w.env.kiln_cloud.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE '%security%'").all()
     .flatMap(t => w.env.kiln_cloud.db.prepare(`SELECT * FROM "${t.name}"`).all());
   assert.equal(logged.length, 1);
-  assert.match(JSON.stringify(logged[0]), /rate_limited/);
-  assert.match(JSON.stringify(logged[0]), /look/);
+  assert.equal(logged[0].kind, 'rate_limited');
+  assert.equal(logged[0].detail, 'look');
+  assert.equal(logged[0].account_id, 'acct-1', 'the account the look was counted for');
 });
 
 test('/cloud/me says the look is here; nobody signed in gets nothing; a look that asks for nothing is told what to ask', { skip: d1Skip }, async () => {

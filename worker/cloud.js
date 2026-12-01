@@ -911,14 +911,15 @@ const LOOKS_TOO_OFTEN = 'You have looked at a lot of sites in the last minute. W
  * The look's own count for each account: RL_LOOK (10 a minute as shipped), or
  * RL under a key of its own where RL_LOOK is not bound. A limiter, never KV, so
  * a look that is answered writes nothing. A refusal goes in the security log
- * as every limiter's does. True when the look is refused.
+ * as every limiter's does, with the account it was counted for, as other
+ * refusals to someone signed in are. True when the look is refused.
  */
 async function lookLimited(env, accountId) {
   const limiter = env.RL_LOOK || env.RL;
   if (!limiter) return false;
   const { success } = await limiter.limit({ key: `look:${accountId}` });
   if (success) return false;
-  await noteSecurity(env, { kind: 'rate_limited', detail: 'look' });
+  await noteSecurity(env, { kind: 'rate_limited', account_id: accountId, detail: 'look' });
   return true;
 }
 
