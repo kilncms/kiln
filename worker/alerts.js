@@ -12,7 +12,7 @@
  *
  *   sendAlert           one alert, unless its kind was sent within the hour
  *   alertPayments       two or more payments failed within 24 hours (ACTIVITY_RECORD)
- *   alertStripeRefused  a message claiming to be Stripe's was refused (SECURITY_LOG; the same kind as payments)
+ *   alertStripeRefused  a message with the shape of Stripe's own was refused (SECURITY_LOG; a kind of its own)
  *   alertSecurity       a burst of refused requests, or a reach into another account, in the last hour
  *                       (SECURITY_LOG; the five-minute schedule)
  *   alertPublishes      three publishes failed within an hour (PROBLEM_TALLY)
@@ -88,10 +88,16 @@ export async function alertPayments(env, { now = Date.now() } = {}) {
   } catch (e) { notSent('payments', e); return false; }
 }
 
-/** After a message claiming to be Stripe's is refused for its signature. */
+/**
+ * After a message is refused for its signature although it has the shape of one
+ * Stripe sends now (billing.js stripeSignatureShaped; cloud.js calls this for
+ * those only). A bare request to the address is anyone's to make and is not an
+ * alert. Someone who forges the shape gets one mail an hour sent at most, and
+ * the kind is its own, so that never uses up the hour of "payments failing".
+ */
 export async function alertStripeRefused(env, { now = Date.now() } = {}) {
   if (!alertsOn(env) || !securityOn(env)) return false;
-  return sendAlert(env, 'payments', 'a message from Stripe was refused', [
+  return sendAlert(env, 'stripe_refused', 'a message from Stripe was refused', [
     `What happened. Kiln refused a message that claimed to come from Stripe, because its signature is wrong (${when(now)}).`,
     '',
     "What it affects. Nothing was done with the message. If it was Stripe's, Kiln is not hearing about new subscriptions, renewals or failed payments.",

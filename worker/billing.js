@@ -216,6 +216,24 @@ export async function verifyStripeSignature(header, bodyText, secret, now = Date
 }
 
 /**
+ * Does this header have the shape of one Stripe sends now: a timestamp within
+ * the tolerance and a signature of the right length? It says nothing about who
+ * sent it. It tells a message that is very likely Stripe's own, refused because
+ * the secret here is not the endpoint's, from a bare request to the address,
+ * which anyone can make. The operator is alerted only for the first (alerts.js).
+ */
+export function stripeSignatureShaped(header, now = Date.now()) {
+  if (!header) return false;
+  let t = null, sig = false;
+  for (const part of String(header).split(',')) {
+    const i = part.indexOf('='); if (i < 0) continue;
+    const k = part.slice(0, i).trim(), v = part.slice(i + 1).trim();
+    if (k === 't') t = v; else if (k === 'v1' && /^[0-9a-f]{64}$/i.test(v)) sig = true;
+  }
+  return !!t && /^\d+$/.test(t) && sig && Math.abs(now / 1000 - Number(t)) <= STRIPE_TOLERANCE_SECONDS;
+}
+
+/**
  * Where the Stripe account stands, for the store line on the admin page:
  * `mode` is 'live', 'test', 'unknown' or 'unconfigured'.
  * Besides: whether charges are enabled, and for each price that is set whether
