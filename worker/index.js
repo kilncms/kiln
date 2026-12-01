@@ -257,7 +257,7 @@ async function routeRequest(request, env, ctx) {
       // `pkcs1`: a GitHub App's private key as GitHub hands it out, rewrapped for the signer (keeps.js, for the app that makes repositories).
       // `later`: work that goes on after the answer is sent (a copied site put on Kiln's hosting, bring.js). Absent where nothing can wait.
       const later = ctx && typeof ctx.waitUntil === 'function' ? (work) => ctx.waitUntil(work) : null;
-      const r = await handleCloud(request, env, url, path, { installationToken, lookToken: (e, name) => installationToken(e, name, { keep: false }), readBody: readBodyCapped, editorSession: keptEditorSession, page: html, pkcs1: (pem) => bufToB64(pkcs1PemToPkcs8Der(pem)), later });
+      const r = await handleCloud(request, env, url, path, { installationToken, lookToken, readBody: readBodyCapped, editorSession: keptEditorSession, page: html, pkcs1: (pem) => bufToB64(pkcs1PemToPkcs8Der(pem)), later });
       if (r) return await cors(env, request, r);
     }
 
@@ -5113,9 +5113,33 @@ async function repoIdForToken(repo, ask) {
   finally { try { await fetch(`${GH}/installation/token`, { method: 'DELETE', headers: h }); } catch { /* it ends within the hour on its own */ } }
 }
 
+/**
+ * The token a look (GET /cloud/sites/look) uses, with `handBack` for when the
+ * look is done. A token kept for the repository (`itok:`) is shared with every
+ * other request and is left alone. A new one is the look's alone and never
+ * kept, so the look hands it back to GitHub, as repoIdForToken does its own.
+ */
+async function lookToken(env, repo) {
+  const got = await installationToken(env, repo, { keep: false });
+  if (!got || !got.token) return null;
+  return { token: got.token, handBack: got.mine ? () => handBackToken(got.token) : async () => {} };
+}
+
+/** Ends an installation token at GitHub before its hour is up. */
+async function handBackToken(token) {
+  try { await fetch(`${GH}/installation/token`, { method: 'DELETE', headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'User-Agent': UA } }); }
+  catch { /* it ends within the hour on its own */ }
+}
+
+/**
+ * The App's token for one repository: the kept one (`itok:`) when there is one,
+ * else a new one, kept for 50 minutes. With `keep: false` (a look) nothing is
+ * kept, and the answer is `{ token, mine }`: `mine` when the token is new and
+ * nobody else holds it.
+ */
 async function installationToken(env, repo, { keep = true } = {}) {
   const cached = await env.KILN.get(`itok:${repo}`);
-  if (cached) return cached;
+  if (cached) return keep ? cached : { token: cached, mine: false };
 
   const creds = await env.KILN.get('app:creds', 'json');
   if (!creds) return null;
@@ -5142,7 +5166,7 @@ async function installationToken(env, repo, { keep = true } = {}) {
   if (!tokRes.ok) return null;
   const tok = await tokRes.json();
 
-  if (!keep) return tok.token;   // for a look (GET /cloud/sites/look), which keeps nothing
+  if (!keep) return tok.token ? { token: tok.token, mine: true } : null;   // for a look (GET /cloud/sites/look), which keeps nothing
   await env.KILN.put(`itok:${repo}`, tok.token, { expirationTtl: 50 * 60 });
   // Once per fresh token (every 50 minutes for a site in use): put this
   // repository's id on record, so a later rename can be followed. Never in the

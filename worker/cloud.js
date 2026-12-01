@@ -937,7 +937,7 @@ export function daysLeft(began, now = Date.now()) {
  * already a Kiln site (anyone's: never whose), what Add Kiln would answer, whether
  * Kiln's hosting would take it, and its free days, from the free-day clock read
  * without a mark. GitHub is asked with the App's token for the repository, which
- * is not kept (tools.lookToken).
+ * is not kept (tools.lookToken) and, when it is new, is handed back at the end.
  */
 async function lookAtRepo(env, { sess, repo, origin, tools = {}, worker, now = Date.now() }) {
   const refused = (status, body) => ({ ok: true, look: 'repo', add: { status, ...body }, free_days: 0 });
@@ -954,21 +954,27 @@ async function lookAtRepo(env, { sess, repo, origin, tools = {}, worker, now = D
     return refused(409, { error: 'That site address is already on Kiln Cloud. If it is yours and you cannot see it here, write to hello@kilncms.com.' });
   }
   const already = !!(await env.kiln_cloud.prepare('SELECT id FROM sites WHERE lower(repo) = lower(?) LIMIT 1').bind(repo).first());
-  let token = null;
-  if (typeof tools.lookToken === 'function') { try { token = await tools.lookToken(env, repo); } catch { token = null; } }
-  const repoId = await repoNumber(env, { installationToken: token ? async () => token : null }, sess, repo);
-  const clock = await freeDayClock(env, { accountId: sess.account_id, origin: o, repoId, ghId: githubNumber(sess), now, write: false });
-  // What Add Kiln would answer (GET /cloud/sites/prepare without its mark), and whether Kiln's hosting would take the site.
-  let prepare = null, hosting = null;
-  if (token) {
-    try {
-      const plan = await planPrepare({ token, repo, worker });
-      prepare = plan.state === 'ready' || plan.state === 'prepared' ? { state: plan.state } : { state: plan.state, sentence: prepareSentence(plan.state, { repo }) };
-    } catch { prepare = { state: 'github', sentence: prepareSentence('github', { repo }) }; }
-    if (hostingOn(env)) { try { hosting = await hostingLook({ token, repo }); } catch { hosting = { can: null, code: 'github', sentence: hostingSentence('github') }; } }
+  let got = null;
+  if (typeof tools.lookToken === 'function') { try { got = await tools.lookToken(env, repo); } catch { got = null; } }
+  const token = (got && got.token) || null;
+  try {
+    const repoId = await repoNumber(env, { installationToken: token ? async () => token : null }, sess, repo);
+    const clock = await freeDayClock(env, { accountId: sess.account_id, origin: o, repoId, ghId: githubNumber(sess), now, write: false });
+    // What Add Kiln would answer (GET /cloud/sites/prepare without its mark), and whether Kiln's hosting would take the site.
+    let prepare = null, hosting = null;
+    if (token) {
+      try {
+        const plan = await planPrepare({ token, repo, worker });
+        prepare = plan.state === 'ready' || plan.state === 'prepared' ? { state: plan.state } : { state: plan.state, sentence: prepareSentence(plan.state, { repo }) };
+      } catch { prepare = { state: 'github', sentence: prepareSentence('github', { repo }) }; }
+      if (hostingOn(env)) { try { hosting = await hostingLook({ token, repo }); } catch { hosting = { can: null, code: 'github', sentence: hostingSentence('github') }; } }
+    }
+    return { ok: true, look: 'repo', repo, origin: o, add: { ok: true }, already_added: already, prepare, hosting,
+      free_days: clock.over ? 0 : daysLeft(clock.began, now), free_days_sentence: clock.sentence };
+  } finally {
+    // The look is done with the token, however it ended: a new one goes back to GitHub; a kept one, which others share, is left alone.
+    if (got && typeof got.handBack === 'function') { try { await got.handBack(); } catch { /* it ends within the hour on its own */ } }
   }
-  return { ok: true, look: 'repo', repo, origin: o, add: { ok: true }, already_added: already, prepare, hosting,
-    free_days: clock.over ? 0 : daysLeft(clock.began, now), free_days_sentence: clock.sentence };
 }
 
 /**

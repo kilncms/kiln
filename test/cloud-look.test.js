@@ -79,8 +79,39 @@ test('a repository that would be added: every answer, and nothing written anywhe
   assert.equal(typeof r.body.prepare.state, 'string');
   assert.equal(everything(w.env), before, 'no row, no KV key, no first sighting');
   assert.deepEqual(r.calls.filter(c => !c.url.startsWith('https://api.github.com/')).map(c => c.url), [], 'nothing but GitHub was asked: no mail, no Stripe');
-  assert.deepEqual(r.calls.filter(c => c.method !== 'GET').map(c => c.url), ['https://api.github.com/app/installations/1/access_tokens'], 'the one thing asked for at GitHub is a token, which is not kept');
+  assert.deepEqual(r.calls.filter(c => c.method !== 'GET').map(c => `${c.method} ${c.url}`), ['POST https://api.github.com/app/installations/1/access_tokens', 'DELETE https://api.github.com/installation/token'], 'the one thing asked for at GitHub is a token, which is not kept and is handed back');
   assert.equal(w.env.KILN.map.has('itok:ada/new'), false);
+});
+
+test('a look hands its new token back once, last, however it ends; a kept token, which other requests share, is left alone', { skip: d1Skip }, async () => {
+  const handedBack = (r) => r.calls.filter(c => c.method === 'DELETE' && c.url === 'https://api.github.com/installation/token');
+  const w = world();
+  const r = await look(w, 'ada', 'repo=ada/new');
+  const back = handedBack(r);
+  assert.equal(back.length, 1, 'handed back once');
+  assert.match(JSON.stringify(back[0].headers), /Bearer ghs_look/, 'the token the look was given');
+  assert.equal(r.calls.at(-1), back[0], 'after everything else the look asked GitHub');
+  // A thrown error after the token was given (the free-day clock's read fails): the token still goes back.
+  const broken = world();
+  const get = broken.env.KILN.get.bind(broken.env.KILN);
+  broken.env.KILN.get = async (key, ...rest) => { if (String(key).startsWith('firstseen:')) throw new Error('KV away'); return get(key, ...rest); };
+  const failed = await look(broken, 'ada', 'repo=ada/new');
+  assert.equal(failed.status >= 500, true, 'the look failed');
+  assert.equal(failed.calls.filter(c => /access_tokens$/.test(c.url)).length, 1, 'after a token was given');
+  assert.equal(handedBack(failed).length, 1, 'and it went back all the same');
+  // The refusals all come before a token is asked for: none is given, none goes back.
+  const refused = await look(world({ installed: [] }), 'ada', 'repo=ada/new');
+  assert.equal(refused.body.add.status, 409);
+  assert.equal(refused.calls.some(c => /access_tokens$/.test(c.url)), false);
+  assert.equal(handedBack(refused).length, 0);
+  // A token kept for the repository (itok:) is used as it is: no new one is asked for, and it is not handed back.
+  const kept = world();
+  kept.env.KILN.map.set('itok:ada/new', 'ghs_kept');
+  const k = await look(kept, 'ada', 'repo=ada/new');
+  assert.equal(k.body.add.ok, true);
+  assert.equal(k.calls.some(c => /access_tokens$/.test(c.url)), false, 'no new token');
+  assert.equal(handedBack(k).length, 0, 'the kept token is left alone');
+  assert.equal(kept.env.KILN.map.get('itok:ada/new'), 'ghs_kept');
 });
 
 test('the clock already ran for the repository: no free days, the sentence adding would give, and still no mark written', { skip: d1Skip }, async () => {
