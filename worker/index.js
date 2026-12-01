@@ -3210,6 +3210,50 @@ async function getPeople(env, repo) {
   return [];
 }
 
+// One change to a repository's People at a time (savePerson, takePersonOff).
+// KV has no way to look and write in one step, so each reads the whole list,
+// changes it and writes it back; two at the same moment could each write back
+// a list without the other's change, putting a removed person back or losing
+// a save. The lock ties the read to the write. It is kept under
+// `peoplelock:<name>`, holds only its own time and a random mark (no one's
+// address), and is believed for PEOPLE_LOCK_MS: KV keeps nothing for less than
+// a minute, so the entry carries its own time. A request that finds it held
+// waits a little and looks again; after the last wait it goes on without it,
+// as before, so every answer stays as it was. As with Kiln's other KV locks,
+// two requests in the very same instant can both take it.
+const PEOPLE_LOCK_MS = 10000;
+const PEOPLE_LOCK_WAITS = [25, 50, 100, 200, 400, 800, 1200];   // about 2.8 seconds in all
+
+/** Take the lock on the People list filed under `home`: { key, mark }, or null when it could not be had. Never throws. */
+async function takePeopleLock(env, home) {
+  const key = `peoplelock:${home}`;
+  for (let i = 0; ; i++) {
+    try {
+      const held = await env.KILN.get(key, 'json');
+      const age = held ? Date.now() - Number(held.at) : NaN;
+      if (!(held && age >= 0 && age < PEOPLE_LOCK_MS)) {
+        const mark = crypto.randomUUID();
+        await env.KILN.put(key, JSON.stringify({ at: Date.now(), mark }), { expirationTtl: 60 });
+        if ((await env.KILN.get(key, 'json'))?.mark === mark) return { key, mark };
+      }
+    } catch { return null; }   // a lock that cannot be read or written is not waited for
+    if (i >= PEOPLE_LOCK_WAITS.length) return null;
+    await new Promise(r => setTimeout(r, PEOPLE_LOCK_WAITS[i]));
+  }
+}
+
+/** Give the lock back, only if it is still this request's. Never throws: a lock left behind is not believed after PEOPLE_LOCK_MS. */
+async function dropPeopleLock(env, lock) {
+  if (!lock) return;
+  try { if ((await env.KILN.get(lock.key, 'json'))?.mark === lock.mark) await env.KILN.delete(lock.key); } catch { /* it runs out by itself */ }
+}
+
+/** Run `fn` (a read, change and write of the People list filed under `home`) holding that list's lock. */
+async function withPeopleLock(env, home, fn) {
+  const lock = await takePeopleLock(env, home);
+  try { return await fn(); } finally { await dropPeopleLock(env, lock); }
+}
+
 /** The name a repository's people are filed under: `repo` itself, unless the
  *  same repository already has a list under another of its names. Writes go
  *  there too, so one repository never ends up with two lists. */
@@ -3367,9 +3411,12 @@ async function savePerson(env, repo, { email, name, role, days, paths, keys, fea
     if (mode === 'suggest' || mode === 'review') person.mode = mode;
   }
   const home = await peopleHome(env, repo);
-  const people = (await getPeople(env, home)).filter(p => p.email !== addr);
-  people.push(person);
-  await env.KILN.put(`people:${home}`, JSON.stringify(people));
+  // Read, change and write back under the list's lock, so a removal made at the same moment is not undone.
+  await withPeopleLock(env, home, async () => {
+    const people = (await getPeople(env, home)).filter(p => p.email !== addr);
+    people.push(person);
+    await env.KILN.put(`people:${home}`, JSON.stringify(people));
+  });
   // Purge this person's live editor sessions so a scope/role/feature change
   // takes effect immediately — the frozen `paths` in an old esess would
   // otherwise keep their previous access until it expired (up to 360 days).
@@ -3417,9 +3464,13 @@ async function dropPerson(env, repo, email) {
 async function takePersonOff(env, repo, email) {
   const addr = String(email || '').trim().toLowerCase();
   const home = await peopleHome(env, repo);
-  const had = await getPeople(env, home);
-  const people = had.filter(p => p.email !== addr);
-  await env.KILN.put(`people:${home}`, JSON.stringify(people));
+  // Read, change and write back under the list's lock, so a save made at the same moment does not put them back.
+  let had = [], people = [];
+  await withPeopleLock(env, home, async () => {
+    had = await getPeople(env, home);
+    people = had.filter(p => p.email !== addr);
+    await env.KILN.put(`people:${home}`, JSON.stringify(people));
+  });
   // Under each name the repository has sessions for (the one asked with, the
   // one its list is filed under when that differs, and any a move after a
   // rename has not finished with).
