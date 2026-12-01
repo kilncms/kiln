@@ -186,6 +186,9 @@ A few things to know:
 - What waits is kept in this one browser. Another device, another browser or a
   private window does not have it, and clearing the browser's data removes it. To
   carry work from one device to another, use **Save as draft** on each page.
+- Waiting edits are lost when a private window is closed or when the browser clears
+  this site's stored data, which some browsers do by themselves after a while, so
+  publish what matters rather than leave it waiting.
 - In History, each page the change touched lists it as "Published with 29 other
   pages". Bringing back an earlier version is still done page by page.
 - There is no ten-second Undo after publishing several pages together. Use History
