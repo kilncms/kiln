@@ -58,7 +58,8 @@ test('sign-in by email: each wrong code is counted, then the code that was tried
   assert.deepEqual(rows(w.env), [row('wrong_code', '')]);
   for (let i = 0; i < 4; i++) await w.post('/email/code', { req, code: wrong });
   assert.deepEqual(rows(w.env), [row('rate_limited', 'code_tries'), row('wrong_code', '', { count: 5 })]);
-  const kept = JSON.stringify(w.env.kiln_cloud.db.prepare('SELECT * FROM security_log').all());
+  // The words a row holds (its times and count are numbers, and a time can end in the very digits of a code).
+  const kept = JSON.stringify(w.env.kiln_cloud.db.prepare('SELECT kind, account_id, site_id, detail FROM security_log').all());
   assert.ok(!kept.includes(ADA) && !kept.includes(wrong) && !kept.includes(REPO), kept);
 });
 
