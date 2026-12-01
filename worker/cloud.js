@@ -2711,10 +2711,10 @@ export async function handleCloud(request, env, url, path, tools = {}) {
       const yearly = new Set((years.results || []).map(y => y.id));
       for (const r of rows) if (yearly.has(r.id)) r.yearly = true;
     } catch { /* no billing_period column yet */ }
-    // Each site's own facts, as stored: `billing_period` ('month' or 'year', as Stripe last said), `paid_until`
-    // (the end of the period paid for, as Stripe last said it) from migration 0016, and `last_publish` (when a
-    // change was last published through Kiln) from 0020. Each is null where it is not known, and on a database
-    // a migration has not reached.
+    // Each site's own facts, as stored: `paid_until` (the end of the period paid for, as Stripe last said it)
+    // from migration 0016, and `last_publish` (when a change was last published through Kiln) from 0020. Each
+    // is null where it is not known, and on a database a migration has not reached. The period itself is told
+    // by `yearly` above and is not sent again: `billing_period` stays the service's own.
     const facts = {};
     for (const columns of ['billing_period, paid_until, last_publish', 'billing_period, paid_until']) {
       try {
@@ -2724,15 +2724,15 @@ export async function handleCloud(request, env, url, path, tools = {}) {
       } catch { /* a column not on this database yet: ask for fewer */ }
     }
     for (const r of rows) {
-      r.billing_period = facts[r.id]?.billing_period ?? null;
       r.paid_until = facts[r.id]?.paid_until ?? null;
       r.last_publish = facts[r.id]?.last_publish ?? null;
     }
     // `price`: what the site pays, or would pay, on its plan by its period: { cents, period }, a yearly price as
-    // its own figure (period 'year'). From the prices Stripe holds for this service (knownPrices, kept an hour);
-    // null where billing is off or the price is not known.
-    const prices = rows.length ? await knownPrices(env).catch(() => []) : [];
-    for (const r of rows) r.price = sitePrice(prices, r.plan, r.billing_period);
+    // its own figure (period 'year'). From the prices Stripe holds for this service, as kept (knownPrices: Stripe
+    // is read after the answer when the copy is old, never while the dashboard waits); null where billing is off
+    // or the price is not known yet.
+    const prices = rows.length ? await knownPrices(env, { later: tools.later }).catch(() => []) : [];
+    for (const r of rows) r.price = sitePrice(prices, r.plan, facts[r.id]?.billing_period);
     // Which Kiln editor each site has (`editor_build`) and which one is released
     // (`editor_latest`), so the dashboard can offer an update without reading a
     // repository (update.js). Either is null when it is not known.
