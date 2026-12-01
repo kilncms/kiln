@@ -101,6 +101,7 @@ import { VIA_KILN } from './prepare.js';
 import { keepsReady, keptStands } from './keeps.js';
 import { bringOn } from './bring.js';
 import { sweepBrings, sweepRegistrations, sweepRenewals, notePublish } from './cloud.js';
+import { billingOn, keepPricesFresh } from './billing.js';
 import { customerMailOn, sendMail, mailAddress, signInLinkMail } from './mail.js';
 import { githubTrouble, googleTrouble, troubleBody, troubleLog, githubSilent, GITHUB_DID_NOT_ANSWER, STALE_SIGN_IN, HALF_A_SIGN_IN, UNCONFIRMED_GOOGLE } from './signin-trouble.js';
 import { applyEdits, indexHtml, readValues, pageFileCandidates, safeUrl } from '../src/engine.js';
@@ -147,6 +148,9 @@ export default {
     // After the schedules: that pass is what files scheduled publishes under a
     // repository's new name, and a move can only finish once it has.
     await cronJob('moves', () => continueMoves(env));
+    // The copy of the prices the dashboard is told (billing.js): read again from Stripe once it is an hour old,
+    // so /cloud/me has no price only when Stripe cannot be read. Nothing is read where billing is off.
+    if (billingOn(env)) await cronJob('prices', () => keepPricesFresh(env));
     // Hosted sites: finish a copy that could not be made at once, and notice a
     // repository that moved without a notice from GitHub (hosted.js). Before
     // that, the owner of a paid site whose plan has ended is told when the site
@@ -257,7 +261,7 @@ async function routeRequest(request, env, ctx) {
       // `pkcs1`: a GitHub App's private key as GitHub hands it out, rewrapped for the signer (keeps.js, for the app that makes repositories).
       // `later`: work that goes on after the answer is sent (a copied site put on Kiln's hosting, bring.js). Absent where nothing can wait.
       const later = ctx && typeof ctx.waitUntil === 'function' ? (work) => ctx.waitUntil(work) : null;
-      const r = await handleCloud(request, env, url, path, { installationToken, lookToken, readBody: readBodyCapped, editorSession: keptEditorSession, page: html, pkcs1: (pem) => bufToB64(pkcs1PemToPkcs8Der(pem)), later });
+      const r = await handleCloud(request, env, url, path, { installationToken, lookToken, readBody: readBodyCapped, editorSession: keptEditorSession, people: { list: getPeople, save: savePerson, drop: dropPerson, pushAnswer }, page: html, pkcs1: (pem) => bufToB64(pkcs1PemToPkcs8Der(pem)), later });
       if (r) return await cors(env, request, r);
     }
 
@@ -1273,19 +1277,38 @@ async function requirePush(request, repo, env) {
   const asking = await askingToken(request, env, repo);
   if (!asking) return false;
   if (asking.kept) return keptMayChange(request, env, repo, asking.owner.sess);
-  const auth = asking.token;
+  const { answer } = await pushAnswer(env, repo, asking.token);
+  if (answer === 'ended' && asking.owner) { await endOwnerSession(env, request, asking.owner); return false; }
+  if (answer === 'no') { pushDenied.add(request); return false; }
+  if (answer === 'changed') { pushRefusal.set(request, REPO_CHANGED); return false; }
+  return answer === 'yes';
+}
+
+/**
+ * requirePush's question to GitHub, asked with a person's own GitHub token:
+ * may they push to `repo`? One of
+ *   'yes'      they may, and the name is still the repository it was (admitRepo)
+ *   'no'       GitHub answered, and they may not
+ *   'changed'  they may, but the name is now another repository than the one
+ *              whose things are stored under it (KLR-08)
+ *   'ended'    GitHub turned the token down (401)
+ *   'failed'   GitHub answered with any other refusal or failure; `status` is its status
+ * A fetch that throws is not caught: the caller decides. The editor's People
+ * routes ask it through requirePush, the dashboard's through cloud.js.
+ */
+async function pushAnswer(env, repo, token) {
   const res = await fetch(`${GH}/repos/${repo}`, {
-    headers: { Authorization: `Bearer ${auth}`, Accept: 'application/vnd.github+json', 'User-Agent': UA },
+    headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'User-Agent': UA },
   });
-  if (res.status === 401 && asking.owner) { await endOwnerSession(env, request, asking.owner); return false; }
-  if (!res.ok) return false;
+  if (res.status === 401) return { answer: 'ended', status: 401 };
+  if (!res.ok) return { answer: 'failed', status: res.status };
   const info = await res.json();
-  if (!info.permissions?.push) { pushDenied.add(request); return false; }
+  if (!info.permissions?.push) return { answer: 'no', status: res.status };
   if (env && Number.isInteger(info.id)) {
     const seen = { id: info.id, name: typeof info.full_name === 'string' ? info.full_name : repo };
-    if (!(await admitRepo(env, repo, seen))) { pushRefusal.set(request, REPO_CHANGED); return false; }
+    if (!(await admitRepo(env, repo, seen))) return { answer: 'changed', status: res.status };
   }
-  return true;
+  return { answer: 'yes', status: res.status };
 }
 
 // Why requirePush said no, when the reason is worth telling the person asking.
@@ -3229,8 +3252,19 @@ function writeGrantNeeded(who, path, { adds = false, branch } = {}) {
 }
 
 async function peopleUpsert(request, env) {
-  const { repo, email, name, role, days, paths, keys, features, mode } = await request.json().catch(() => ({}));
+  const body = await request.json().catch(() => ({}));
+  const { repo } = body;
   if (!(await requirePush(request, repo, env))) return forbidden(request, env, repo);
+  return savePerson(env, repo, body);
+}
+
+/**
+ * Add one person to a repository's People, or change what they may do: the
+ * one piece of code behind the editor's POST /admin/people and the dashboard's
+ * POST /cloud/sites/people. The caller has already decided the asker may
+ * change this repository's People. Answers { ok, person } or a 400.
+ */
+async function savePerson(env, repo, { email, name, role, days, paths, keys, features, mode } = {}) {
   const addr = String(email || '').trim().toLowerCase();
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(addr)) return json({ error: 'bad email' }, 400);
   if (!['editor', 'member'].includes(role)) return json({ error: 'bad role' }, 400);
@@ -3287,6 +3321,16 @@ async function purgeEditorSessions(env, repo, addr) {
 async function peopleRemove(request, env) {
   const { repo, email } = await request.json().catch(() => ({}));
   if (!(await requirePush(request, repo, env))) return forbidden(request, env, repo);
+  return dropPerson(env, repo, email);
+}
+
+/**
+ * Take one person off a repository's People, end their sessions and drop the
+ * changes they had set to publish later: the one piece of code behind the
+ * editor's POST /admin/people/remove and the dashboard's POST
+ * /cloud/sites/people/remove. The caller has already decided the asker may.
+ */
+async function dropPerson(env, repo, email) {
   const addr = String(email || '').trim().toLowerCase();
   const home = await peopleHome(env, repo);
   const people = (await getPeople(env, home)).filter(p => p.email !== addr);

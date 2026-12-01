@@ -30,6 +30,9 @@
  *   GET  /cloud/sites/domain/records → the domain's records as a file, for an owner who moves the domain away
  *   GET  /cloud/sites/files?site= → GitHub's short-lived link to a zip of a kept site's files, once the site has been paid for
  *   GET  /cloud/sites/changes?site= → the last ten commits on the site's branch: when, who, whether Kiln made it, the address; nothing kept
+ *   GET  /cloud/sites/people?site= → who may edit the site and what each may do (the editor's People list)
+ *   POST /cloud/sites/people        { id, email, role?, days?, paths?, keys?, features?, mode? } → invite one person, or change what they may do
+ *   POST /cloud/sites/people/remove { id, email } → take one person off
  *   GET  /cloud/portal?site=     → "Manage billing": Stripe's Billing Portal for the customer the site's subscription belongs to
  *   POST /cloud/webhook/stripe   → Stripe webhook (signed) → set site status (billing.js has the Stripe calls)
  *   GET  /admin/cloud/overview   → (owner only) accounts, sites (with the editor build each runs), MRR
@@ -956,11 +959,104 @@ async function changesLimited(env, accountId) {
  * Kiln wrote it for someone, `url` its address on GitHub. No email address,
  * no GitHub account, no message.
  */
-export function publicChange(c) {
+export function publicChange(c, { bot = null, kept = false } = {}) {
   const name = String(c?.commit?.author?.name || '');
   const at = Date.parse(c?.commit?.committer?.date || c?.commit?.author?.date || '');
-  const url = typeof c?.html_url === 'string' && c.html_url.startsWith('https://github.com/') ? c.html_url : null;
-  return { at: Number.isFinite(at) ? at : null, author: name.replace(MADE_IN_KILN, '') || null, kiln: MADE_IN_KILN.test(name), url };
+  // A site whose files Kiln keeps: the address would point into Kiln's own repository, which its owner cannot open.
+  const url = !kept && typeof c?.html_url === 'string' && c.html_url.startsWith('https://github.com/') ? c.html_url : null;
+  // Made by Kiln's GitHub App itself, with no person's name (the editor kept current on a hosted site, update.js):
+  // GitHub files the commit under the App's own account, whose name it gives exactly as `bot` (appBot).
+  const byApp = typeof bot === 'string' && bot !== '' && c?.author?.login === bot;
+  return { at: Number.isFinite(at) ? at : null, author: name.replace(MADE_IN_KILN, '') || null, kiln: MADE_IN_KILN.test(name) || byApp, url };
+}
+
+/**
+ * The name GitHub gives the account of the App this service holds the keys of:
+ * its slug with "[bot]" after it, as GitHub reports a commit the App made with
+ * no author named. Null when the slug is not known for sure.
+ */
+export function appBot(c) {
+  const slug = c && typeof c.slug === 'string' && /^[a-z0-9][a-z0-9-]*$/i.test(c.slug) ? c.slug : null;
+  return slug ? `${slug}[bot]` : null;
+}
+
+// ─── People (GET/POST /cloud/sites/people, POST /cloud/sites/people/remove) ──
+
+const PEOPLE_TOO_OFTEN = 'You have looked at or changed this site\'s people a lot in the last minute. Wait a minute, then try again.';
+const PEOPLE_NOT_ASKED = 'GitHub could not be asked just now whether you can still change this site\'s repository, so its people are not shown or changed. Try again in a minute.';
+const PEOPLE_REPO_CHANGED = 'That repository name now belongs to a different repository than the one this site\'s people were added to, so they are not shown or changed here. Write to hello@kilncms.com.';
+/** What the dashboard may set on a person. Anything else in the body is not read. */
+const PERSON_FIELDS = ['name', 'role', 'days', 'paths', 'keys', 'features', 'mode'];
+
+/**
+ * The People routes' own count for each account, as changesLimited counts:
+ * RL_LOOK (10 a minute as shipped) under a key of its own, or RL where
+ * RL_LOOK is not bound. A refusal goes in the security log with the account.
+ * True when the ask is refused.
+ */
+async function peopleLimited(env, accountId) {
+  const limiter = env.RL_LOOK || env.RL;
+  if (!limiter) return false;
+  const { success } = await limiter.limit({ key: `people:${accountId}` });
+  if (success) return false;
+  await noteSecurity(env, { kind: 'rate_limited', account_id: accountId, detail: 'people' });
+  return true;
+}
+
+/**
+ * One person on a site's People as the dashboard is shown them: the fields the
+ * editor's People panel shows, and nothing else that may be stored with them.
+ * `features` null: never chosen, so the editor's default tools.
+ */
+export function publicPerson(p) {
+  const list = (v) => (Array.isArray(v) ? v.map(String) : null);
+  const days = Number(p?.days);
+  return {
+    email: String(p?.email || ''),
+    name: String(p?.name || '') || null,
+    role: p?.role === 'member' ? 'member' : 'editor',
+    days: Number.isFinite(days) ? days : null,
+    paths: list(p?.paths) || [''],
+    keys: list(p?.keys) || [],
+    features: list(p?.features),
+    mode: p?.mode === 'suggest' || p?.mode === 'review' ? p.mode : null,
+  };
+}
+
+/**
+ * The site a People route names, and whether the asker may see and change its
+ * People. First the count (peopleLimited), then every site route's check
+ * (ownedSite: signed in, the site row is this account's, and the same words
+ * for "not yours" and "does not exist"). Then, for a site in its owner's
+ * GitHub repository, GitHub is asked again with the person's own token
+ * whether they can still push to it, as the editor's People route asks it
+ * (index.js pushAnswer), and with no shortcut for a repository under their
+ * own name: refused when GitHub says no and when it cannot be asked. A site
+ * whose files Kiln keeps belongs to the account on its row, and GitHub is
+ * not asked. Answers { site, body } or { response }.
+ */
+async function peopleSite(request, env, url, sess, tools, { needAccess }) {
+  if (sess && await peopleLimited(env, sess.account_id)) {
+    return { response: json({ error: PEOPLE_TOO_OFTEN, code: 'too_often', retry_after: 60 }, 429, { 'Retry-After': '60' }) };
+  }
+  const asked = await ownedSite(request, env, url, sess, {}, { needToken: false, needAccess });
+  if (asked.response) return asked;
+  const { site, body } = asked;
+  if (site.kept) return { site, body };
+  let said = null;
+  try { said = await tools.people.pushAnswer(env, site.repo, sess.gh); } catch { said = null; }
+  if (said && said.answer === 'yes') return { site, body };
+  if (said && said.answer === 'changed') return { response: json({ error: PEOPLE_REPO_CHANGED, code: 'repo_changed' }, 403) };
+  if (said && said.answer === 'no') {
+    await noteSecurity(env, { kind: 'cross_account', account_id: sess.account_id, site_id: site.id, detail: 'people' });   // the security log (security-log.js)
+    return { response: json({ error: NOT_YOUR_REPO, code: 'not_yours' }, 403) };
+  }
+  if (!said || githubSilent({ status: said.status, headers: new Headers() })) {
+    console.warn(JSON.stringify({ evt: 'people_not_asked', status: said ? said.status : 0 }));
+    return { response: json({ error: PEOPLE_NOT_ASKED, code: 'github' }, 503) };
+  }
+  // GitHub answered with another refusal (the repository is not one this person can see): not theirs.
+  return { response: json({ error: NOT_YOUR_REPO, code: 'not_yours' }, 403) };
 }
 
 /** The whole free days a site would have, counted from `began` as the dashboard counts them (part of a day is a day): all of them when `began` is null, 0 when they are over. */
@@ -3650,7 +3746,55 @@ export async function handleCloud(request, env, url, path, tools = {}) {
       console.warn(JSON.stringify({ evt: 'changes_failed', repo: site.repo, status: res ? res.status : 0 }));
       return json({ error: CHANGES_NOT_NOW, code: 'github' }, 502);
     }
-    return json({ ok: true, changes: list.slice(0, CHANGES_SHOWN).map(publicChange) }, 200, { 'Cache-Control': 'no-store' });
+    let bot = null;
+    try { bot = appBot(await creds(env)); } catch { bot = null; }
+    return json({ ok: true, changes: list.slice(0, CHANGES_SHOWN).map(c => publicChange(c, { bot, kept: !!site.kept })) }, 200, { 'Cache-Control': 'no-store' });
+  }
+
+  // People: who may edit a site, from the dashboard. The editor's own People list and its own code to add,
+  // change and remove a person (index.js getPeople, savePerson, dropPerson, handed over as tools.people), for
+  // the account that owns the site row, and for a site in its owner's GitHub repository only while GitHub says
+  // that person can still push to it (peopleSite). Nothing is kept here that the editor's People does not keep.
+  if (path === '/cloud/sites/people' && request.method === 'GET' && tools.people) {
+    // Seeing who has access stays open on a site whose plan has ended.
+    const asked = await peopleSite(request, env, url, sess, tools, { needAccess: false });
+    if (asked.response) return asked.response;
+    const people = await tools.people.list(env, asked.site.repo);
+    return json({ ok: true, people: (Array.isArray(people) ? people : []).map(publicPerson) }, 200, { 'Cache-Control': 'no-store' });
+  }
+
+  // Invite one person (by default an editor with the editor's default tools), or change what one may do.
+  // A field left out keeps what the person had, or the editor's default for someone new.
+  if (path === '/cloud/sites/people' && request.method === 'POST' && tools.people) {
+    const asked = await peopleSite(request, env, url, sess, tools, { needAccess: true });
+    if (asked.response) return asked.response;
+    const { site, body } = asked;
+    const email = String(body.email || '').trim().toLowerCase();
+    const had = email ? (await tools.people.list(env, site.repo)).find(p => p && p.email === email) : null;
+    const given = {};
+    for (const k of PERSON_FIELDS) if (body[k] !== undefined) given[k] = body[k];
+    const res = await tools.people.save(env, site.repo, { role: 'editor', ...(had || {}), ...given, email });
+    const out = await res.json().catch(() => ({}));
+    if (!res.ok || !out.ok) {
+      return json(out.error === 'bad role'
+        ? { error: 'A person on a site is an editor or a member.', code: 'bad_role' }
+        : { error: 'That does not look like an email address.', code: 'bad_email' }, 400);
+    }
+    // Counted as the editor counts an invite (feature-use.js): a count, never who.
+    if (featuresOn(env)) await noteFeature(env, { feature: out.person.role === 'member' ? 'invite_member' : 'invite_editor', repo: site.repo });
+    return json({ ok: true, person: publicPerson(out.person) }, 200, { 'Cache-Control': 'no-store' });
+  }
+
+  // Take one person off: their sessions end, and changes they had set to publish later are dropped.
+  // Open on a site whose plan has ended: taking access away is always the owner's to do.
+  if (path === '/cloud/sites/people/remove' && request.method === 'POST' && tools.people) {
+    const asked = await peopleSite(request, env, url, sess, tools, { needAccess: false });
+    if (asked.response) return asked.response;
+    const { site, body } = asked;
+    const email = String(body.email || '').trim().toLowerCase();
+    if (!email.includes('@')) return json({ error: 'That does not look like an email address.', code: 'bad_email' }, 400);
+    await tools.people.drop(env, site.repo, email);
+    return json({ ok: true }, 200, { 'Cache-Control': 'no-store' });
   }
 
   // Open the editor of a site whose files Kiln keeps. Its owner has no GitHub

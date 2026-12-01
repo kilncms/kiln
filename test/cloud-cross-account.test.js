@@ -26,6 +26,7 @@ const SITE_ROUTES = [
   ['GET', '/cloud/sites/mail'], ['POST', '/cloud/sites/mail'],
   ['GET', '/cloud/sites/files'],
   ['GET', '/cloud/sites/changes'],
+  ['GET', '/cloud/sites/people'], ['POST', '/cloud/sites/people'], ['POST', '/cloud/sites/people/remove'],
   ['POST', '/cloud/sites/editor'],
   ['POST', '/cloud/sites/remove'],
   ['GET', '/cloud/sites/update'], ['POST', '/cloud/sites/update'],
@@ -55,6 +56,9 @@ function world(extra = {}) {
   addSite(env, { id: 'site-ada', repo: 'ada/club', origin: 'https://club.example', plan: 'managed', status: 'active', stripe_subscription_id: 'sub_ada', prepared_at: 5, firstpass_at: 6 });
   addSite(env, { id: 'kept-ada', repo: 'kiln-sites/ada-kept', origin: 'https://ada-kept.example', plan: 'managed', status: 'trialing', kept: 1 });
   try { env.kiln_cloud.exec("UPDATE sites SET stripe_customer_id = 'cus_ada' WHERE id = 'site-ada'"); } catch { /* an older column set */ }
+  // Each site's People, as the editor keeps them: an address of the first account's that no answer to anyone else may hold.
+  kv.map.set('people:ada/club', JSON.stringify([{ email: 'pat@club.example', name: 'Pat', role: 'editor', days: 30, paths: [''] }]));
+  kv.map.set('people:kiln-sites/ada-kept', JSON.stringify([{ email: 'kim@ada-kept.example', name: 'Kim', role: 'editor', days: 30, paths: [''] }]));
   // Three other people, one for each way of signing in.
   addAccount(env, { id: 'acct-eve', github_login: 'eve', email: 'eve@example.com' });
   kv.map.set('csess:tok-eve', JSON.stringify({ account_id: 'acct-eve', login: 'eve', uid: 202, gh: 'gho_eve' }));
@@ -123,7 +127,7 @@ test('the same questions from the site\'s own account get past the check: the re
       if (!/not on this account|no such site|no_such_site/i.test(r.text)) through.push(path);
     }
   });
-  for (const path of ['/cloud/sites/hosting', '/cloud/sites/domain', '/cloud/sites/mail', '/cloud/sites/check', '/cloud/sites/update', '/cloud/portal', '/cloud/sites/changes']) {
+  for (const path of ['/cloud/sites/hosting', '/cloud/sites/domain', '/cloud/sites/mail', '/cloud/sites/check', '/cloud/sites/update', '/cloud/portal', '/cloud/sites/changes', '/cloud/sites/people']) {
     assert.ok(through.includes(path), `${path} let its own account past (got past: ${through.join(', ')})`);
   }
 });

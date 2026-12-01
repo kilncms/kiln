@@ -305,6 +305,20 @@ export async function knownPrices(env, { later = null, now = Date.now() } = {}) 
   return same ? kept.prices : [];
 }
 
+/**
+ * The five-minute job's part: read the prices again from Stripe when the kept
+ * copy is missing or as old as knownPrices would read it again, and wait for
+ * that read. So the dashboard is told no price only when Stripe cannot be
+ * read. Nothing is read where billing is off; never throws.
+ */
+export async function keepPricesFresh(env, { now = Date.now() } = {}) {
+  let read = null;
+  try {
+    await knownPrices(env, { later: (p) => { read = p; }, now });
+    if (read) await read;
+  } catch { /* the next run tries again */ }
+}
+
 /** knownPrices' read: each price from Stripe (the prices only, as the admin's store line reads them), kept in KV with the moment it was read. */
 async function readPrices(env, want, ids, now) {
   const prices = (await Promise.all(want.map(async ([plan, period, id]) => {
