@@ -653,6 +653,27 @@ export async function builtKind({ token, repo, entries }) {
   return { tool, hasFile: paths.includes(BUILD_FILE) };
 }
 
+/**
+ * Whether Kiln's hosting would take a repository as it stands, read only (GET
+ * /cloud/sites/look): deploySite's first checks, without its writes. { can:
+ * true, needs_build_file } for a site it would put up: a site Astro builds needs
+ * the build file first, and `add_url` is where to add it. { can: false, code,
+ * sentence } for one it would not, and `can: null` when GitHub did not answer.
+ */
+export async function hostingLook({ token, repo }) {
+  const no = (code, can = false) => ({ can, code, sentence: hostingSentence(code, { repo }) });
+  const tree = await readTree({ token, repo });
+  if (tree.state === 'github') return no('github', null);
+  if (tree.state !== 'ok') return no(tree.state);
+  const kind = await builtKind({ token, repo, entries: tree.entries });
+  if (kind && kind.refuse) return kind.refuse === 'github' ? no('github', null) : no(kind.refuse);
+  if (kind) return kind.hasFile ? { can: true, needs_build_file: false } : { can: true, needs_build_file: true, add_url: addUrl({ repo, branch: tree.branch, tool: kind.tool }), sentence: hostingSentence('needs_build_file') };
+  const files = publishedFiles(tree.entries).files;
+  if (!files.some(f => f.path === '/index.html')) return no('no_home');
+  if (files.length > LIMITS.files) return no('too_big');
+  return { can: true, needs_build_file: false };
+}
+
 /** The source commit a commit of the built branch says it was built from, or null when its message does not say. */
 export async function builtFrom({ token, repo, head }) {
   try {

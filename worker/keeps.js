@@ -79,6 +79,28 @@ const STATUS = { your_limit: 429, not_set_up: 409, bad_name: 400, busy: 409, one
 export const keepSentence = (code) => SENTENCES[code] || SENTENCES.not_started;
 const refusal = (code) => ({ ok: false, code, status: STATUS[code] || 502, error: keepSentence(code) });
 
+/**
+ * What startKept would answer before it makes anything, read only (GET
+ * /cloud/sites/look): the refusal, or { ok: true, since } with when the
+ * account's free days began (null when they would begin with this site). It
+ * takes no lock, counts no start and writes nothing. The name is asked about
+ * by the start itself.
+ */
+export async function keptLook(env, { accountId, now = Date.now() } = {}) {
+  if (!keepsReady(env)) return refusal('not_set_up');
+  const mine = (await env.kiln_cloud.prepare('SELECT id, status, kept FROM sites WHERE account_id = ?').bind(accountId).all())?.results || [];
+  if (mine.some(s => s.kept && s.status !== 'active')) return refusal('one_unpaid');
+  const paying = mine.some(s => s.status === 'active');
+  const most = paying ? STARTS_A_WEEK_PAYING : STARTS_A_WEEK;
+  let week;
+  try { week = await env.kiln_cloud.prepare('SELECT COUNT(*) AS n, MIN(at) AS at FROM kept_starts WHERE account_id = ? AND at > ?').bind(accountId, now - WEEK).first(); }
+  catch { return refusal('not_set_up'); }   // a database the table has not reached (migration 0009)
+  if (Number(week && week.n) >= most) return { ok: false, code: 'your_limit', status: STATUS.your_limit, error: ownLimitSentence(most, Number(week.at) + WEEK - now) };
+  const first = paying ? null : await env.kiln_cloud.prepare('SELECT MIN(at) AS at FROM kept_starts WHERE account_id = ? AND site_id IS NOT NULL').bind(accountId).first();
+  if ((Number(await env.KILN.get(`keepstarts:${Math.floor(now / 3600000)}`)) || 0) >= STARTS_AN_HOUR) return refusal('too_many');
+  return { ok: true, since: Number(first && first.at) || null };
+}
+
 /** "3 days", "5 hours": how long from now, rounded up so that it is never too short. */
 function howLong(ms) {
   const hours = Math.max(1, Math.ceil(ms / 3600000));

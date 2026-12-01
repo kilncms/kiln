@@ -126,6 +126,13 @@ type = "ratelimit"
 namespace_id = "1005"
 simple = { limit = 5, period = 60 }    # 5 sign-in emails per 60s per IP
 
+# RL_LOOK: how many looks before adding (GET /cloud/sites/look) one account may ask for in a minute.
+[[unsafe.bindings]]
+name = "RL_LOOK"
+type = "ratelimit"
+namespace_id = "1007"
+simple = { limit = 10, period = 60 }   # 10 looks per 60s per account
+
 # ─────────────────────────────────────────────────────────────────────────────
 # STAGING (kiln-auth-staging.erikkwilder.workers.dev)
 #
@@ -238,6 +245,13 @@ type = "ratelimit"
 namespace_id = "1006"
 simple = { limit = 5, period = 60 }
 
+# RL_LOOK: how many looks before adding (GET /cloud/sites/look) one account may ask for in a minute.
+[[env.staging.unsafe.bindings]]
+name = "RL_LOOK"
+type = "ratelimit"
+namespace_id = "1008"
+simple = { limit = 10, period = 60 }   # 10 looks per 60s per account
+
 # Cloudflare's record of this upload (id, tag, time), shown by /healthz.
 [env.staging.version_metadata]
 binding = "CF_VERSION_METADATA"
@@ -346,6 +360,13 @@ name = "RL_MAIL"
 type = "ratelimit"
 namespace_id = "1005"
 simple = { limit = 5, period = 60 }
+
+# RL_LOOK: how many looks before adding (GET /cloud/sites/look) one account may ask for in a minute.
+[[env.production.unsafe.bindings]]
+name = "RL_LOOK"
+type = "ratelimit"
+namespace_id = "1007"
+simple = { limit = 10, period = 60 }   # 10 looks per 60s per account
 
 [env.production.version_metadata]
 binding = "CF_VERSION_METADATA"
