@@ -119,6 +119,29 @@ test("a message from Stripe with a wrong signature is an alert, once an hour, an
   assert.deepEqual(subjects(mail), ['Kiln alert: a message from Stripe was refused']);
 });
 
+test("a bare request to Stripe's address is refused and is no alert, and a refused message never uses up the hour of payments failing", { skip: d1Skip }, async () => {
+  const { env, mail, kv } = world();
+  const bare = (headers = {}) => worker.fetch(new Request('https://worker.example/cloud/webhook/stripe', { method: 'POST', headers, body: '{}' }), env);
+  const old = Math.floor(Date.now() / 1000) - 3600;
+  await hushed(() => quiet(async () => {
+    assert.equal((await bare()).status, 400, 'no signature at all: what the release check sends');
+    assert.equal((await bare({ 'Stripe-Signature': 'nonsense' })).status, 400);
+    assert.equal((await bare({ 'Stripe-Signature': `t=${old},v1=${'a'.repeat(64)}` })).status, 400, 'an old timestamp');
+    assert.equal((await bare({ 'Stripe-Signature': `t=${old + 3600},v1=abc` })).status, 400, 'no signature of the right length');
+  }));
+  assert.deepEqual(mail, [], 'none of these has the shape of a message Stripe sends now');
+  assert.equal(kv.map.has('alert:stripe_refused'), false);
+  assert.equal(kv.map.has('alert:payments'), false);
+  // One with the shape is an alert under its own kind; two failed payments right after are still theirs.
+  await hushed(() => quiet(async () => {
+    assert.equal((await stripeEvent(env, 'invoice.paid', {}, { secret: 'wrong' })).status, 400);
+    assert.equal((await failedPayment(env, 'site-1', 'sub_club')).status, 200);
+    assert.equal((await failedPayment(env, 'site-2', 'sub_cafe')).status, 200);
+  }));
+  assert.deepEqual(subjects(alerted(mail)), ['Kiln alert: a message from Stripe was refused', 'Kiln alert: payments failing, 2 in 24 hours']);
+  assert.equal(kv.map.has('alert:stripe_refused'), true);
+});
+
 test('a burst: more than 100 refusals of one kind in an hour, or 30 wrong codes', { skip: d1Skip }, async () => {
   const now = Date.now();
   const burst = async (kind, n, { at = now - MINUTE } = {}) => {
