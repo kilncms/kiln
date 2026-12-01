@@ -4,6 +4,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { priorFacts, carried, keepWaiting, factsSha, changedUnder, reviewed } from '../src/editor/before.js';
+import { pageRecord } from '../src/editor/saved-edits.js';
+import { planSet } from '../src/editor/publish-set.js';
 
 const main = readFileSync(new URL('../src/editor/main.js', import.meta.url), 'utf8');
 const OLD = 'a'.repeat(40), NEW = 'b'.repeat(40);
@@ -93,4 +95,22 @@ test('the editor keeps and uses these facts in both publish paths', () => {
   const confirm = between('async function confirmOverwrites(', '\n}\n');
   assert.ok(confirm.includes('changedUnder({') && confirm.includes('prior: priorHere()'), 'a one-page publish compares the same way');
   assert.ok(confirm.includes('state.before = reviewed(priorHere()'), '"Reload & review" keeps what was shown');
+});
+
+test('an edit put back from a copy with no file version keeps none, so a set still asks about someone else\'s words', async () => {
+  // A copy has no version after a publish whose read-back failed. The edit in it still rests on "Old".
+  const kept = { ts: 1, edits: { headline: { html: 'Mine' } }, more: { headline: { was: 'Old' } }, page: { path: 'a.html' } };
+  const prior = priorFacts(kept);
+  assert.equal(prior.sha, null);
+  const sha = factsSha(prior, 'a.html', NEW);
+  assert.equal(sha, null, 'this newer reading\'s version is not written beside what the older copy said');
+  assert.equal(factsSha({ ...prior, more: {} }, 'a.html', NEW), NEW, 'with no edit resting on the copy, this reading\'s version');
+
+  // The copy as the page writes it again, and the set that publishes it: the file holds someone else's words now.
+  const copy = pageRecord({ ts: 2, edits: kept.edits }, { page: { path: 'a.html', sha }, more: prior.more });
+  assert.equal(copy.page.sha, undefined);
+  const text = '<!doctype html>\n<html><body><h1 data-cms="headline">Theirs</h1></body></html>';
+  const plan = await planSet({ copies: [copy], files: new Map([['a.html', NEW]]), read: async () => text });
+  assert.deepEqual(plan.conflicts.map(c => [c.key, c.was, c.theirs, c.mine]), [['headline', 'Old', 'Theirs', 'Mine']]);
+  assert.deepEqual(plan.files, [], 'nothing is written over them without the question');
 });
