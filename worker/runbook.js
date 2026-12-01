@@ -405,6 +405,21 @@ npx wrangler secret list --env production</pre>
         <li>No row, and the domain is still listed in the hosting account: the zone was left from an earlier set-up. Read section 09 before you delete any zone.</li>
         <li>If two people claim one domain, the one who can change its name servers owns it. Ask each to show that.</li>
       </ol>
+
+      <h3 class="sub">An account its owner asks you to delete</h3>
+      <p>The dashboard has no button for this. The privacy page says the activity record is kept with the account and removed with it, and nothing removes it by itself: these steps do.</p>
+      <ol class="steps">
+        <li>Make sure they are who they say (the top of this section). Find the account and how many sites it still has:</li>
+      </ol>
+      <pre>npx wrangler d1 execute kiln-cloud --env production --remote --command "SELECT id, github_login, email, (SELECT COUNT(*) FROM sites WHERE account_id = accounts.id) AS sites FROM accounts WHERE email = 'THEIR_ADDRESS' OR github_login = 'THEIR_LOGIN';"</pre>
+      <ol class="steps">
+        <li>If it has sites, ask them to remove each one on its own page first: that ends its subscription and takes a site Kiln hosts down. Do not delete an account that still has a site.</li>
+        <li>With no site left, delete its lines of the activity record, then the account. The second statement does nothing while a site remains:</li>
+      </ol>
+      <pre>npx wrangler d1 execute kiln-cloud --env production --remote --command "DELETE FROM activity WHERE account_id = 'ACCOUNT_ID'; DELETE FROM accounts WHERE id = 'ACCOUNT_ID' AND NOT EXISTS (SELECT 1 FROM sites WHERE account_id = 'ACCOUNT_ID');"</pre>
+      <ol class="steps">
+        <li>Read both back (<code>SELECT COUNT(*) FROM activity WHERE account_id = 'ACCOUNT_ID';</code> and the first command again): no line and no row. Lines of the security log that name the account go by themselves after 90 days. The free-day marks of section 06 stay (a site's address, and GitHub's numbers for the repository and the account, each with a time): they are what stops free days being taken twice. Clear one only if the person asks for that as well, with hand job 2 there.</li>
+      </ol>
     </section>
 
     <section id="s6">
