@@ -6,6 +6,22 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.13.7] - 2026-12-01
+
+### Fixed
+
+- **The operator's alert for "a refused reach into another account" no longer
+  goes off for ordinary refusals.** The security log wrote such a line for
+  every refused request to People and access or the API tokens, including one
+  with no sign-in at all or one GitHub did not answer, so anyone could set the
+  alert off by naming a site's repository. The line is now written only when
+  GitHub answered that the signed-in person cannot change the repository, and
+  the alert is sent only for a refusal to someone signed in.
+- Hiding a line of "Needs you" on the operator's page no longer writes a line
+  in that person's activity record: it changes nothing on their account.
+- The sentence about the free days left on a later site says "Subscribe
+  before they end", now that a site's page has no row.
+
 ## [0.13.6] - 2026-11-30
 
 ### Fixed
