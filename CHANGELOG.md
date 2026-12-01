@@ -6,6 +6,32 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-01
+
+### Added
+
+- **More facts for Kiln's operator**, for the admin page's redesign. The
+  operator's overview now gives the released editor version, the plan prices,
+  and for each site where it is served and whether it is up, its domain and
+  its state, and the way it was added; and how many Needs-you lines are
+  hidden and until when. `GET /admin/cloud/site?site=` gives one site's
+  people (a count and roles, never names or addresses), its recent commits,
+  its hosting and domain, and what Kiln did when it first put the site up.
+  `GET /admin/cloud/payments` gives the latest payments and the failed ones,
+  and with `?account=` what one customer has paid so far (saying so when the
+  total is not the whole story). Each payment carries nine fields and nothing
+  of a card or a billing address. All of it is for the operator only: anyone
+  else is refused with nothing of any customer in the answer, and a refusal is
+  written in the security log.
+
+### Changed
+
+- The look before adding a repository says nothing about free days when
+  GitHub did not give the repository's number, instead of seven: the days are
+  then counted when the site is added.
+- The operator's overview reads the released editor's version once, however
+  many sites there are.
+
 ## [0.15.1] - 2026-12-01
 
 ### Fixed
