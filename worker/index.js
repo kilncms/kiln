@@ -261,7 +261,7 @@ async function routeRequest(request, env, ctx) {
       // `pkcs1`: a GitHub App's private key as GitHub hands it out, rewrapped for the signer (keeps.js, for the app that makes repositories).
       // `later`: work that goes on after the answer is sent (a copied site put on Kiln's hosting, bring.js). Absent where nothing can wait.
       const later = ctx && typeof ctx.waitUntil === 'function' ? (work) => ctx.waitUntil(work) : null;
-      const r = await handleCloud(request, env, url, path, { installationToken, lookToken, readBody: readBodyCapped, editorSession: keptEditorSession, people: { list: getPeople, save: savePerson, drop: dropPerson, pushAnswer }, page: html, pkcs1: (pem) => bufToB64(pkcs1PemToPkcs8Der(pem)), later });
+      const r = await handleCloud(request, env, url, path, { installationToken, lookToken, readBody: readBodyCapped, editorSession: keptEditorSession, people: { list: getPeople, save: savePerson, drop: takePersonOff, pushAnswer, name: peopleName, admit: admitRepo }, page: html, pkcs1: (pem) => bufToB64(pkcs1PemToPkcs8Der(pem)), later });
       if (r) return await cors(env, request, r);
     }
 
@@ -1292,23 +1292,31 @@ async function requirePush(request, repo, env) {
  *   'changed'  they may, but the name is now another repository than the one
  *              whose things are stored under it (KLR-08)
  *   'ended'    GitHub turned the token down (401)
- *   'failed'   GitHub answered with any other refusal or failure; `status` is its status
+ *   'failed'   GitHub answered with any other refusal or failure; `status` is its
+ *              status and `headers` its headers (a refusal for GitHub's own rate
+ *              limit is told by them: signin-trouble.js githubSilent)
+ * A 'yes' carries `seen`, GitHub's word on the repository ({ id, name }), when
+ * GitHub sent its id. With `admit: false` the name is not put on record here
+ * and 'changed' is never answered: the caller settles which name the
+ * repository's things are filed under first, and admits that one itself (the
+ * dashboard's People, cloud.js peopleSite, with peopleName below).
  * A fetch that throws is not caught: the caller decides. The editor's People
  * routes ask it through requirePush, the dashboard's through cloud.js.
  */
-async function pushAnswer(env, repo, token) {
+async function pushAnswer(env, repo, token, { admit = true } = {}) {
   const res = await fetch(`${GH}/repos/${repo}`, {
     headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'User-Agent': UA },
   });
   if (res.status === 401) return { answer: 'ended', status: 401 };
-  if (!res.ok) return { answer: 'failed', status: res.status };
+  if (!res.ok) return { answer: 'failed', status: res.status, headers: res.headers };
   const info = await res.json();
   if (!info.permissions?.push) return { answer: 'no', status: res.status };
+  let seen = null;
   if (env && Number.isInteger(info.id)) {
-    const seen = { id: info.id, name: typeof info.full_name === 'string' ? info.full_name : repo };
-    if (!(await admitRepo(env, repo, seen))) return { answer: 'changed', status: res.status };
+    seen = { id: info.id, name: typeof info.full_name === 'string' ? info.full_name : repo };
+    if (admit && !(await admitRepo(env, repo, seen))) return { answer: 'changed', status: res.status };
   }
-  return { answer: 'yes', status: res.status };
+  return { answer: 'yes', status: res.status, seen };
 }
 
 // Why requirePush said no, when the reason is worth telling the person asking.
@@ -3211,6 +3219,74 @@ async function peopleHome(env, repo) {
   return rec ? rec.name : repo;
 }
 
+/**
+ * The spelling of `repo` the dashboard hands getPeople, savePerson and
+ * takePersonOff, so that it reads and writes the very list the editor reads.
+ * The editor asks by the name in the site's kiln-config.js, which may differ
+ * in letter case from the name on the dashboard's site row. It reads
+ * `people:<its name>` when that list exists, and otherwise follows the
+ * repository's record (`rid:<id>`, written by the first sign-in or push check
+ * that saw the repository) to the name its things are filed under, which it
+ * does from any spelling of that name. So, among the spellings that differ
+ * from `repo` only in letter case (the record's, the row's, GitHub's, all
+ * lower case):
+ *   - the one a list is filed under;
+ *   - with no record yet, lists under every spelling are looked for by key,
+ *     letter case aside (a list made before repository records began, whose
+ *     owner has not opened the editor since, may be under any of them);
+ *   - with no list at all, the record's name, which the editor follows, or
+ *     else `repo`, which the caller then puts on record (admitRepo).
+ * `seen` is GitHub's word on the repository ({ id, name }), or null.
+ * Answers { name }, or { refused: 'two_lists' } when lists are filed under two
+ * spellings and which one the editor reads cannot be told, or
+ * { refused: 'not_now' } when KV could not be read. Reads only.
+ */
+async function peopleName(env, repo, seen) {
+  try {
+    const lower = String(repo).toLowerCase();
+    const same = (n) => typeof n === 'string' && n.toLowerCase() === lower;
+    const rec = seen && Number.isInteger(seen.id) ? await env.KILN.get(`rid:${seen.id}`, 'json') : null;
+    const filed = rec && typeof rec.name === 'string' ? rec.name : null;
+    const found = new Set();
+    for (const n of new Set([filed, repo, seen && seen.name, lower].filter(same))) {
+      if (await env.KILN.get(`people:${n}`)) found.add(n);
+    }
+    if (!filed) {
+      // Nothing on record yet (so this runs once a repository: the caller then puts it on record).
+      const other = await peopleSpellings(env.KILN, repo);
+      if (!other) return { refused: 'not_now' };
+      for (const n of other) found.add(n);
+    }
+    if (found.size > 1) return { refused: 'two_lists' };
+    if (found.size === 1) return { name: [...found][0] };
+    return { name: filed && same(filed) ? filed : repo };
+  } catch (err) {
+    console.error('people name not settled', String(err && err.message || err));
+    return { refused: 'not_now' };
+  }
+}
+
+// How many pages of keys peopleSpellings reads for one first letter before it gives up.
+const PEOPLE_SPELLING_PAGES = 10;
+
+/** The names People lists are filed under that are `repo` in another letter case: KV keys are
+ *  matched exactly, so the keys that begin with either case of its first letter are read.
+ *  null when there were more than PEOPLE_SPELLING_PAGES pages of them. */
+async function peopleSpellings(kv, repo) {
+  const want = `people:${repo}`.toLowerCase();
+  const out = [];
+  for (const prefix of new Set([`people:${repo[0].toLowerCase()}`, `people:${repo[0].toUpperCase()}`])) {
+    let cursor, pages = 0;
+    do {
+      if (++pages > PEOPLE_SPELLING_PAGES) return null;
+      const page = await kv.list({ prefix, cursor });
+      for (const k of page.keys) if (k.name.toLowerCase() === want) out.push(k.name.slice('people:'.length));
+      cursor = page.list_complete ? null : page.cursor;
+    } while (cursor);
+  }
+  return out;
+}
+
 async function peopleList(request, env, url) {
   const repo = url.searchParams.get('repo') || '';
   if (!(await requirePush(request, repo, env))) return forbidden(request, env, repo);
@@ -3329,11 +3405,20 @@ async function peopleRemove(request, env) {
  * changes they had set to publish later: the one piece of code behind the
  * editor's POST /admin/people/remove and the dashboard's POST
  * /cloud/sites/people/remove. The caller has already decided the asker may.
+ * The editor's answer is always { ok: true }; the dashboard's code calls
+ * takePersonOff, which says whether the person was on the list.
  */
 async function dropPerson(env, repo, email) {
+  await takePersonOff(env, repo, email);
+  return json({ ok: true });
+}
+
+/** dropPerson's work. Answers { removed }: whether `email` was on the list. */
+async function takePersonOff(env, repo, email) {
   const addr = String(email || '').trim().toLowerCase();
   const home = await peopleHome(env, repo);
-  const people = (await getPeople(env, home)).filter(p => p.email !== addr);
+  const had = await getPeople(env, home);
+  const people = had.filter(p => p.email !== addr);
   await env.KILN.put(`people:${home}`, JSON.stringify(people));
   // Under each name the repository has sessions for (the one asked with, the
   // one its list is filed under when that differs, and any a move after a
@@ -3354,7 +3439,7 @@ async function dropPerson(env, repo, email) {
     }
     scur = page.list_complete ? null : page.cursor;
   } while (scur);
-  return json({ ok: true });
+  return { removed: people.length !== had.length };
 }
 
 // ─── Google sign-in ──────────────────────────────────────────────────────────
