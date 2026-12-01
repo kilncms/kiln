@@ -263,9 +263,34 @@ export function savedSourceWas(saved) {
 const BY_MAX = 200;
 
 /**
+ * The mark a person's kept copies carry: a short one-way number made from
+ * their role and name, never the name itself. A copy stays in the browser
+ * after its maker signs out, for up to 30 days, and the next person at that
+ * browser can read what the browser holds; the mark tells whose a copy is
+ * without saying who. The same role and name always give the same mark
+ * (capitals and outer spaces aside); two people share one only by accident,
+ * about once in nine thousand million million. '' when the name is not known.
+ */
+export function personMark(role, name) {
+  const who = String(name || '').trim().toLowerCase();
+  if (!who) return '';
+  const s = `${role === 'editor' ? 'editor' : 'owner'}:${who}`;
+  let h1 = 0xdeadbeef ^ s.length, h2 = 0x41c6ce57 ^ s.length;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 2654435761);
+    h2 = Math.imul(h2 ^ c, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return `p${(4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36)}`;
+}
+
+/**
  * Who made a saved copy, as the editor wrote it beside the page facts (main.js
- * signedInAs), or '' when the copy does not say: one made before names were
- * kept, or with nobody known to be signed in.
+ * signedInAs: a mark of the person, personMark above, never their name), or ''
+ * when the copy does not say: one made before marks were kept, or with nobody
+ * known to be signed in.
  */
 export function savedBy(saved) {
   const by = saved && typeof saved === 'object' && typeof saved.by === 'string' ? saved.by.trim() : '';

@@ -66,9 +66,9 @@ test('the editor counts, lists and publishes only the signed-in person\'s copies
   // The Publish button's count, the sheet and "Publish all" all read the other pages through otherWaiting.
   assert.ok(between('function otherWaiting()', '\n}\n').includes("waitingPages(localStorage, cfg.repo, { keep: keptFor(way()), me: signedInAs(), except:"));
   for (const fn of ['function setGroups()', 'function setEntries()']) assert.ok(between(fn, '\n}\n').includes('otherWaiting()'), fn);
-  // The name: the owner's login or address, or the name an invited editor's sign-in carries; none in the demo.
+  // The mark: made from the owner's login or address, or the name an invited editor's sign-in carries; none in the demo.
   const who = between('function signedInAs()', '\n}\n');
-  assert.ok(who.includes("cfg.sandbox ? '' : String(state.user || '').trim()") && who.includes("`${mode === 'editor' ? 'editor' : 'owner'}:${name}`"));
+  assert.ok(who.includes("return cfg.sandbox ? '' : personMark(mode === 'editor' ? 'editor' : 'owner', state.user);"));
   // Written beside the page facts, also for a page whose file is not known.
   const facts = between('function pageFacts(record)', '\n}\n');
   assert.ok(facts.includes('if (!state.page?.path) return { by: signedInAs() };') && facts.includes('by: signedInAs(),'));
@@ -78,4 +78,18 @@ test('the editor counts, lists and publishes only the signed-in person\'s copies
   assert.ok(offer.includes('if (back && mine) { restoreSaved(saved, kept, true, false, prior); return; }'));
   assert.ok(offer.includes("if (mine && way() === 'together' && saved.count) { restoreSaved(saved, kept, false, true, prior); return; }"));
   assert.ok(offer.indexOf('if (mine && way()') < offer.indexOf('<h3>Pick up where you left off?</h3>'), 'the question, in the words it always had');
+});
+
+test('a kept copy carries a one-way mark of its maker, never the name', () => {
+  const { personMark, copyIsMine } = saved;
+  const ada = personMark('owner', 'Ada'), club = personMark('owner', 'ada@club.example');
+  assert.match(ada, /^p[0-9a-z]{6,12}$/);
+  for (const [mark, name] of [[ada, 'ada'], [club, 'club'], [club, '@']]) assert.ok(!mark.toLowerCase().includes(name), 'the name is not in the mark');
+  assert.equal(personMark('owner', ' ADA '), ada, 'capitals and outer spaces aside, the same person has the same mark');
+  assert.notEqual(personMark('editor', 'Ada'), ada, 'an invited editor of the same name is somebody else');
+  assert.notEqual(personMark('owner', 'Adb'), ada);
+  for (const nobody of ['', '   ', null, undefined]) assert.equal(personMark('owner', nobody), '', 'nobody known: no mark');
+  // The mark is what copyIsMine compares, so a copy is still told apart by person.
+  assert.equal(copyIsMine({ by: ada }, ada), true);
+  assert.equal(copyIsMine({ by: ada }, personMark('owner', 'Bo')), false);
 });
