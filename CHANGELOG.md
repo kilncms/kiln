@@ -6,6 +6,20 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.16.1] - 2026-12-01
+
+### Added
+
+- The operator's overview sends the activity record's newest lines (the last
+  90 days, at most 200, newest first), so the admin page's What happened and
+  its funnel can read them. For the operator only; nothing new is kept.
+
+### Fixed
+
+- Taking someone off a site's People and changing someone's rights at the
+  same moment, from the editor or the dashboard, no longer lets one undo the
+  other: the list is read and written under a short lock.
+
 ## [0.16.0] - 2026-12-01
 
 ### Added
