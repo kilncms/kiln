@@ -119,7 +119,7 @@ test('the editor proves the copy before it skips the question, and one page at a
 test('coming back: put back without the question, by the same steps as "Restore edits"', () => {
   const offer = between('function offerPendingRestore()', '\n}\n');
   // With what the edits were made against (before.js) carried along as the fifth argument.
-  assert.ok(offer.indexOf("if (way() === 'together' && saved.count) { restoreSaved(saved, kept, false, true, prior); return; }") > offer.indexOf('if (back)'));
+  assert.ok(offer.indexOf("if (mine && way() === 'together' && saved.count) { restoreSaved(saved, kept, false, true, prior); return; }") > offer.indexOf('if (back && mine)'));
   assert.ok(offer.indexOf("restoreSaved(saved, kept, false, true, prior)") < offer.indexOf('<h3>Pick up where you left off?</h3>'));
   assert.equal(backLine(2), 'Your 2 waiting edits on this page are back. Not published yet.');
   assert.equal(backLine(1), 'Your waiting edit on this page is back. Not published yet.');
