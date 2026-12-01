@@ -40,6 +40,7 @@ const items = [
   ['worker/firstpass.js', 'worker/firstpass.js'],           // ditto — the first pass at what can be edited (uses src/autotag.js)
   ['worker/sitecheck.js', 'worker/sitecheck.js'],           // ditto — the "Check this site" checklist
   ['worker/activity.js', 'worker/activity.js'],
+  ['worker/alerts.js', 'worker/alerts.js'],                 // ditto — the operator's alerts (switched off until ALERTS is "on")
   ['worker/daily-check.js', 'worker/daily-check.js'],       // ditto — the daily site check (switched off until SITE_CHECK_DAILY is "on")             // ditto — the activity record (switched off until ACTIVITY_RECORD is "on")
   ['worker/daily-totals.js', 'worker/daily-totals.js'],     // ditto — the daily totals (switched off until DAILY_TOTALS is "on")
   ['worker/security-log.js', 'worker/security-log.js'],     // ditto — the security log (switched off until SECURITY_LOG is "on")

@@ -95,6 +95,7 @@ import { totalsOn, runDailyTotals } from './daily-totals.js';
 import { securityOn, noteSecurity, pruneSecurityLog } from './security-log.js';
 import { problemsOn, noteProblem, notePublishFailed, pruneProblems, refusedAfterRetries, refusedAtDoor } from './problems.js';
 import { featuresOn, noteFeature, pruneFeatureUse } from './feature-use.js';
+import { alertsOn, alertSecurity, alertPublishes } from './alerts.js';
 import { handleGithubWebhook, sweepHosting, previewDecided } from './hosted.js';
 import { VIA_KILN } from './prepare.js';
 import { keepsReady, keptStands } from './keeps.js';
@@ -173,6 +174,9 @@ export default {
     if (totalsOn(env)) await cronJob('totals', () => runDailyTotals(env));
     // The security log (security-log.js): rows older than 90 days go. It is not called while SECURITY_LOG is off.
     if (securityOn(env)) await cronJob('security', () => pruneSecurityLog(env));
+    // The operator's alerts from that log (alerts.js): a burst of refusals, or a reach into another account, in
+    // the last hour. It is not called while ALERTS or SECURITY_LOG is off.
+    if (alertsOn(env) && securityOn(env)) await cronJob('alerts', () => alertSecurity(env));
     // The problem tally (problems.js): rows older than 400 days, and those of sites no longer on Kiln, go. It is
     // not called while PROBLEM_TALLY is off.
     if (problemsOn(env)) await cronJob('problems', () => pruneProblems(env));
@@ -405,13 +409,13 @@ async function cronAgeSeconds(env, now = Date.now()) {
   } catch { return null; }
 }
 
-/** Run one scheduled job, and say in one structured line how it went. Never throws. */
 /**
  * A change GitHub did not take (problems.js), for the site of `repo`, by the
- * door it came through. Nothing is noted while PROBLEM_TALLY is off.
+ * door it came through. Nothing is noted while PROBLEM_TALLY is off; once it is
+ * written, three within an hour are an alert to the operator (alerts.js).
  */
 async function publishNotTaken(env, repo, via) {
-  await notePublishFailed(env, repo, via);
+  if (await notePublishFailed(env, repo, via)) await alertPublishes(env);   // three within an hour (alerts.js)
 }
 
 /**
@@ -433,6 +437,7 @@ async function used(request, env, feature, answer) {
   return res;
 }
 
+/** Run one scheduled job, and say in one structured line how it went. Never throws. */
 async function cronJob(job, fn) {
   const t0 = Date.now();
   try {
