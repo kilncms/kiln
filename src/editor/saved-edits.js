@@ -309,6 +309,18 @@ export function copyIsMine(saved, me) {
   return !by || !who || by.toLowerCase() === who.toLowerCase();
 }
 
+/**
+ * Whether the copy kept for a page goes when nothing is waiting on that page
+ * now. The person's own copy does, as it always did. A copy another person
+ * made in this browser stays: opening their page, or closing the question
+ * about their edits without an answer, is not "Discard them".
+ */
+export function emptyPageClears(stored, me) {
+  let saved = stored;
+  if (typeof stored === 'string') { try { saved = JSON.parse(stored); } catch { return true; } }
+  return copyIsMine(saved, me);
+}
+
 export function pageRecord(record, { page, more, sourceWas, by } = {}) {
   if (!record || (!Object.keys(record.edits || {}).length && !Object.keys(record.source || {}).length)) return record;
   const out = { ...record };

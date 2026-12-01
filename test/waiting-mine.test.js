@@ -93,3 +93,21 @@ test('a kept copy carries a one-way mark of its maker, never the name', () => {
   assert.equal(copyIsMine({ by: ada }, ada), true);
   assert.equal(copyIsMine({ by: ada }, personMark('owner', 'Bo')), false);
 });
+
+
+test('with nothing waiting on a page, a copy another person made there stays; the person\'s own goes as before', () => {
+  const copy = (by) => JSON.stringify({ ts: NOW, edits: { title: { html: 'Hers' } }, n: 1, ...(by ? { by } : {}) });
+  const ada = saved.personMark('editor', 'Ada'), ben = saved.personMark('editor', 'Ben');
+  // Ben opened Ada's page and was asked about her edits. He has not answered, and nothing of his waits there.
+  assert.equal(saved.emptyPageClears(copy(ada), ben), false);
+  // Her own copy goes once nothing of hers waits on the page: published, dropped or undone.
+  assert.equal(saved.emptyPageClears(copy(ada), ada), true);
+  // A copy from before marks were kept, and a browser with nobody known to be signed in: as before.
+  assert.equal(saved.emptyPageClears(copy(''), ben), true);
+  assert.equal(saved.emptyPageClears(copy(ada), ''), true);
+  assert.equal(saved.emptyPageClears(null, ben), true);
+  assert.equal(saved.emptyPageClears('not a copy', ben), true);
+  // The editor asks this before it removes the copy of a page with nothing waiting.
+  const save = between('function savePendingToStorage()', '\nfunction ');
+  assert.ok(save.includes('if (!record) { if (emptyPageClears(localStorage.getItem(pendingStorageKey()), signedInAs())) localStorage.removeItem(pendingStorageKey()); return; }'), 'savePendingToStorage removes a copy with nothing waiting only when emptyPageClears says so');
+});
