@@ -223,7 +223,7 @@ test('limit: all three environments bind the three limiters, and the guide to th
     assert.equal(toml.split(`name = "${name}"`).length - 1, 3, `${name} at the top level, in staging and in production`);
   }
   for (const head of ['[[unsafe.bindings]]', '[[env.staging.unsafe.bindings]]', '[[env.production.unsafe.bindings]]']) {
-    assert.equal(toml.split(head).length - 1, 3, head);
+    assert.equal(toml.split(head).length - 1, 4, head);
   }
   // The counts as shipped: 100 a minute for one address, 120 for one signed-in person, 5 sign-in emails a minute from one address.
   const shipped = [...toml.matchAll(/name = "(RL|RL_ROOMY|RL_MAIL)"[\s\S]*?simple = \{ limit = (\d+), period = (\d+) \}/g)]
@@ -233,14 +233,21 @@ test('limit: all three environments bind the three limiters, and the guide to th
     'RL_MAIL 5 in 60s', 'RL_MAIL 5 in 60s', 'RL_MAIL 5 in 60s',
     'RL_ROOMY 120 in 60s', 'RL_ROOMY 120 in 60s', 'RL_ROOMY 120 in 60s',
   ]);
-  // Each limiter has its own number in each environment, as Cloudflare requires within one worker: the three
+  // Each limiter has its own number in each environment, as Cloudflare requires within one worker: the four
   // bindings of each environment are read by their own heading, so production's are checked as the others are.
+  // A number is shared by every worker of a Cloudflare account that uses it, counts included, so the test
+  // service and production never share one, and both use numbers of Kiln's own (71xx), not the usual 1001 on.
+  const idsOf = {};
   for (const head of ['[[unsafe.bindings]]', '[[env.staging.unsafe.bindings]]', '[[env.production.unsafe.bindings]]']) {
     const ids = toml.split(`\n${head}\n`).slice(1).map(block => (block.match(/namespace_id = "(\d+)"/) || [])[1]);
-    assert.equal(ids.length, 3, head);
+    assert.equal(ids.length, 4, head);
     assert.ok(ids.every(Boolean), `${head}: every limiter has a number (${ids})`);
-    assert.equal(new Set(ids).size, 3, `${head}: no number twice (${ids})`);
+    assert.equal(new Set(ids).size, 4, `${head}: no number twice (${ids})`);
+    idsOf[head] = ids;
   }
+  const deployed = [...idsOf['[[env.staging.unsafe.bindings]]'], ...idsOf['[[env.production.unsafe.bindings]]']];
+  assert.equal(new Set(deployed).size, 8, `staging and production share no number (${deployed})`);
+  assert.ok(deployed.every(id => /^71\d\d$/.test(id)), `staging and production use Kiln's own numbers (${deployed})`);
   const guide = readFileSync(new URL('../ENVIRONMENTS.md', import.meta.url), 'utf8');
   assert.match(guide, /^\| `RL` \|/m);
   assert.match(guide, /^\| `RL_ROOMY` \|/m);
