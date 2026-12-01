@@ -8,6 +8,7 @@ import {
   overText, blockedText, setDoneText, holdBack, withoutKeys, copyPath, canJoinSet, firstPages, sentKeys, setClears, setDropped,
 } from '../src/editor/set-sheet.js';
 import { readFileSync } from 'node:fs';
+import * as sheetAll from '../src/editor/set-sheet.js';
 import { setCommitMessage, setCommitLine, editCommitMessage } from '../src/editor/firstrun.js';
 import { planSet } from '../src/editor/publish-set.js';
 
@@ -177,4 +178,33 @@ test('what a set clears: the parts published, those dropped for theirs or for a 
   assert.ok(after.includes('const clear = setClears(res);'), 'afterSet clears by the one rule');
   assert.ok(after.includes('res.dropped.filter(d => setDropped(d, res.left) && d.path === state.page.path)'), 'and the open page shows the words the file holds');
   assert.ok(!after.includes("d.reason === 'theirs'"), 'no second rule of its own');
+});
+
+test('a shared part that takes a set over the limit is said as that, and the way on is the pages without it', async () => {
+  assert.equal(sheetAll.sharedOverText({ what: 'files', count: 37, max: 20 }, true),
+    'Kiln publishes 20 pages at a time for an invited editor, and a part shared across pages would change 37. Publish that part from its own page with “Only this page”.');
+  assert.equal(sheetAll.sharedOverText({ what: 'files', count: 104, max: 100 }, false),
+    'Kiln publishes 100 pages at a time, and a part shared across pages would change 104. Publish that part from its own page with “Only this page”.');
+
+  // 25 pages carry the shared part; the set holds two pages, and one of them changed it.
+  const html = (i) => `<!doctype html>\n<html><body><p data-cms="tagline">Old words</p><h1 data-cms="title">Title ${i}</h1></body></html>`;
+  const texts = Object.fromEntries(Array.from({ length: 25 }, (_, i) => [`p${i}.html`, html(i)]));
+  const files = new Map(Object.keys(texts).map(p => [p, SHA]));
+  const entries = [
+    { path: 'p0.html', copy: { ts: 2, edits: { tagline: { html: 'New words' } }, more: { tagline: { was: 'Old words', shared: true } }, page: { path: 'p0.html', sha: SHA } } },
+    { path: 'p1.html', copy: { ts: 1, edits: { title: { html: 'New title' } }, more: { title: { was: 'Title 1' } }, page: { path: 'p1.html', sha: SHA } } },
+  ];
+  const plan = (list) => planSet({ copies: list.map(e => e.copy), files, read: async (p) => texts[p], maxFiles: EDITOR_SET_PAGES_MAX });
+  assert.deepEqual((await plan(entries)).over, { what: 'files', count: 25, max: 20 });
+  assert.deepEqual((await plan(entries.slice(0, 1))).over, { what: 'files', count: 25, max: 20 }, 'fewer pages change nothing: the offer that was made before');
+  const withShared = sheetAll.sharedPagePaths(entries);
+  assert.deepEqual(withShared, ['p0.html']);
+  const rest = await plan(entries.filter(e => !withShared.includes(e.path)));
+  assert.deepEqual([rest.ok, rest.files.map(f => f.path)], [true, ['p1.html']], 'the other pages can go');
+  assert.deepEqual(sheetAll.sharedPagePaths([{ path: 'x.html', copy: { edits: { a: { html: 'b' } } } }, null]), []);
+
+  const main = readFileSync(new URL('../src/editor/main.js', import.meta.url), 'utf8');
+  const run = main.slice(main.indexOf('async function runSet('), main.indexOf('async function afterSet('));
+  assert.ok(run.includes("if (res.over.what === 'files') {") && run.includes("ui.stop(sharedOverText(res.over, mode === 'editor'),"));
+  assert.ok(run.includes("{ label: 'Publish the other pages', run: (n, u) => runSet(n, u, answers, [...skip, ...withShared], max) }"));
 });
