@@ -159,10 +159,11 @@ test('a burst: more than 100 refusals of one kind in an hour, or 30 wrong codes'
   assert.ok(codes[0].text.includes('30 sign-in codes typed wrong'));
 });
 
-test('a reach into another account is an alert from the five-minute run; the admin routes refused with no account are not', { skip: d1Skip }, async () => {
+test('a reach into another account is an alert from the five-minute run; a refusal with no account behind it is not', { skip: d1Skip }, async () => {
   const { env, mail } = world();
   const run = () => hushed(() => quiet(() => worker.scheduled({ cron: '*/5 * * * *', scheduledTime: Date.now() }, env)));
   await noteSecurity(env, { kind: 'cross_account', detail: 'admin' });
+  await noteSecurity(env, { kind: 'cross_account', repo: 'ada/club', detail: 'origin_repo' });   // a crafted sign-in link: anyone's to send
   await run();
   assert.deepEqual(alerted(mail), []);
   await noteSecurity(env, { kind: 'cross_account', account_id: 'acct-uma', site_id: 'site-1', detail: 'site' });
