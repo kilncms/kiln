@@ -16,6 +16,7 @@
  *   alertSecurity       a burst of refused requests, or a reach into another account, in the last hour
  *                       (SECURITY_LOG; the five-minute schedule)
  *   alertPublishes      three publishes failed within an hour (PROBLEM_TALLY)
+ *   alertTest           the operator's own test, asked for by hand: one alert marked TEST, by the same way
  */
 
 import { notifyOwner } from './cloud.js';   // cloud.js imports this file too: only functions cross, and they are called later
@@ -146,6 +147,32 @@ export async function alertSecurity(env, { now = Date.now() } = {}) {
     ], { now });
   }
   return { ran: true };
+}
+
+export const TEST_ASK = 'alert:test:ask';
+
+/**
+ * The operator's test of the alerts. An alert that has never arrived is not
+ * known to arrive, and every real one would read as an alarm, so there is this
+ * one: when the key "alert:test:ask" is in the store, put there by hand (the
+ * runbook, section 04, has the command; only someone with the Cloudflare
+ * account can), the five-minute run sends one alert marked TEST through the
+ * same sendAlert and the same mail as a real one, and removes the key. Like
+ * the others it is sent at most once an hour. It throws when the store cannot
+ * be read; the schedule's cronJob says so.
+ */
+export async function alertTest(env, { now = Date.now() } = {}) {
+  if (!alertsOn(env)) return { ran: false };
+  if (!(await env.KILN.get(TEST_ASK))) return { ran: true, asked: false };
+  await env.KILN.delete(TEST_ASK);
+  const sent = await sendAlert(env, 'test', 'TEST, no action needed', [
+    `What happened. Nothing. You asked Kiln to send a test of its alerts (${when(now)}).`,
+    '',
+    'What it affects. Nothing. It shows that an alert from this service reaches you.',
+    '',
+    'First thing to do. Nothing, if this reached your inbox and your phone told you. If it was filed away or marked as spam, make a mail rule for subjects that start "Kiln alert:" so that a real one is seen.',
+  ], { now });
+  return { ran: true, asked: true, sent };
 }
 
 const counted = new WeakMap();   // KV → the failed publishes this isolate counted, which KV may not show yet
