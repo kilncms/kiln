@@ -65,6 +65,7 @@ import { totalsOn, totalsPage } from './daily-totals.js';
 import { securityOn, noteSecurity, securityPage } from './security-log.js';
 import { problemsOn, noteProblem, forgetProblems, problemsPage } from './problems.js';
 import { featuresOn, noteFeature, forgetFeatureUse, featuresPage } from './feature-use.js';
+import { alertPayments, alertStripeRefused } from './alerts.js';   // alerts.js imports notifyOwner from here
 import { hostingOn, hostingSentence, membersGateOn, previewPattern, serviceAddress } from './hosting.js';
 import { keepsReady, inKeepOrg, keepSentence, keptSite, keptIds, keptNames, keptRemovedNote, keptStandsKey, startKept, freeDaysSentence, keptFilesLink, keptFilesName } from './keeps.js';
 import { bringOn, bringIn, bringAgain, copyOf, copiesForAccount, copyAnswered, sweepCopies, MOST_ANSWER } from './bring.js';
@@ -3895,6 +3896,7 @@ async function stripeWebhook(request, env) {
   if (!(await verifyStripeSignature(request.headers.get('Stripe-Signature'), bodyText, env.STRIPE_WEBHOOK_SECRET))) {
     console.warn(JSON.stringify({ evt: 'webhook_rejected', provider: 'stripe', reason: env.STRIPE_WEBHOOK_SECRET ? 'bad or old signature' : 'no webhook secret configured', bytes: bodyText.length }));
     await noteSecurity(env, { kind: 'bad_signature', detail: 'stripe' });   // the security log (security-log.js)
+    await alertStripeRefused(env);   // the operator's alerts (alerts.js)
     return json({ error: 'bad signature' }, 400);
   }
   let evt;
@@ -4053,6 +4055,7 @@ async function stripePaymentFailed(env, inv, at) {
     `Status: past_due, access until ${new Date(applied.until).toISOString()} unless a later charge goes through`,
     `Billing: Stripe, subscription ${subId}`,
   ]);
+  await alertPayments(env);   // two or more within a day (alerts.js)
   return {};
 }
 

@@ -59,6 +59,12 @@ PROBLEM_TALLY = "off"
 # times each feature was used in a week, counts only. Off until the privacy
 # page says so. While it is anything but "on", nothing is written or read.
 FEATURE_USE = "off"
+# The operator's alerts (worker/alerts.js): an email to the operator, "Kiln
+# alert: ...", when payments fail together, Stripe's messages are refused,
+# refused requests come in a burst or reach into another account (these three
+# kinds of recording above), or publishes fail. Each works only while its
+# recording is on. While this is anything but "on", nothing is sent or read.
+ALERTS = "off"
 
 # AI assist (optional, bring-your-own-key): store your Anthropic API key as a
 # SECRET — never a [vars] entry — with `npx wrangler secret put AI_API_KEY`.
@@ -187,6 +193,12 @@ PROBLEM_TALLY = "on"
 # times each feature was used in a week, counts only. Off until the privacy
 # page says so. While it is anything but "on", nothing is written or read.
 FEATURE_USE = "on"
+# The operator's alerts (worker/alerts.js): an email to the operator, "Kiln
+# alert: ...", when payments fail together, Stripe's messages are refused,
+# refused requests come in a burst or reach into another account (these three
+# kinds of recording above), or publishes fail. Each works only while its
+# recording is on. While this is anything but "on", nothing is sent or read.
+ALERTS = "off"
 # Campaign tags (cloud.js /cloud/account/came-from): on since the privacy page says so ("Which ad or post brought you").
 CAMPAIGN_TAGS = "on"
 
@@ -291,6 +303,12 @@ PROBLEM_TALLY = "on"
 # times each feature was used in a week, counts only. Off until the privacy
 # page says so. While it is anything but "on", nothing is written or read.
 FEATURE_USE = "on"
+# The operator's alerts (worker/alerts.js): an email to the operator, "Kiln
+# alert: ...", when payments fail together, Stripe's messages are refused,
+# refused requests come in a burst or reach into another account (these three
+# kinds of recording above), or publishes fail. Each works only while its
+# recording is on. While this is anything but "on", nothing is sent or read.
+ALERTS = "off"
 # Campaign tags (cloud.js /cloud/account/came-from): on since the privacy page says so ("Which ad or post brought you").
 CAMPAIGN_TAGS = "on"
 
