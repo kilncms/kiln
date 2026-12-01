@@ -1151,8 +1151,11 @@ async function lookAtRepo(env, { sess, repo, origin, tools = {}, worker, now = D
       } catch { prepare = { state: 'github', sentence: prepareSentence('github', { repo }) }; }
       if (hostingOn(env)) { try { hosting = await hostingLook({ token, repo }); } catch { hosting = { can: null, code: 'github', sentence: hostingSentence('github') }; } }
     }
+    // Without the repository's number its mark could not be read, so the days are not known unless they are over
+    // already: the look then names no number (null), and the add, which waits for the number, decides.
+    const unknown = !repoId && !clock.over;
     return { ok: true, look: 'repo', repo, origin: o, add: { ok: true }, already_added: already, prepare, hosting,
-      free_days: clock.over ? 0 : daysLeft(clock.began, now), free_days_sentence: clock.sentence };
+      free_days: clock.over ? 0 : unknown ? null : daysLeft(clock.began, now), free_days_sentence: unknown ? null : clock.sentence };
   } finally {
     // The look is done with the token, however it ended: a new one goes back to GitHub; a kept one, which others share, is left alone.
     if (got && typeof got.handBack === 'function') { try { await got.handBack(); } catch { /* it ends within the hour on its own */ } }
