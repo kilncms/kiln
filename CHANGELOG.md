@@ -6,6 +6,34 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.13.3] - 2026-11-30
+
+### Security
+
+- **Publishing several pages at once (0.11.0 to 0.13.2): a crafted branch
+  name got past the checks.** The two routes that publish or put back several
+  files in one commit put the branch's name into the path of a GitHub address
+  without refusing `..`, so a signed-in editor could name one branch and reach
+  another: an editor limited to some sections of a page could put the whole
+  page back to another version on the live branch, and a tag could be moved
+  forward by one commit. Both routes now refuse a branch whose name has an
+  empty part or a part that begins with a dot, as git does. The routes for one
+  page were never affected. If you run Kiln yourself on 0.11.0 or later,
+  update the service (`kiln update --worker`).
+
+### Fixed
+
+- The security log, the problem tally and feature use (all off unless
+  switched on) no longer let one request wait on a write another request
+  began; a request that ended early could have left later requests for the
+  same row unanswered.
+- A dispute on a charge that matches no site on record still alerts the
+  operator.
+- The daily site check also asks a paid site that is set to end, and takes
+  two sites a run.
+- The runbook has the steps for deleting an account, which remove its lines
+  of the activity record with it.
+
 ## [0.13.2] - 2026-11-30
 
 ### Added
