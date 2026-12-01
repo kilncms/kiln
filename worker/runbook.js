@@ -284,6 +284,7 @@ npx wrangler secret list --env production</pre>
           <tr><td><code>problems</code></td><td>Deletes problem tally rows older than 400 days, and those of removed sites. Runs only while <code>PROBLEM_TALLY</code> is on.</td><td>Nothing.</td></tr>
           <tr><td><code>features</code></td><td>Deletes feature use rows older than 400 days, and those of removed sites. Runs only while <code>FEATURE_USE</code> is on.</td><td>Nothing.</td></tr>
           <tr><td><code>alerts</code></td><td>Reads the last hour of the security log for a burst of refused requests or a reach into another account. Runs only while <code>ALERTS</code> and <code>SECURITY_LOG</code> are on.</td><td>You: "Kiln alert: many refused requests in the last hour" and "Kiln alert: a refused reach into another account", each at most once an hour.</td></tr>
+          <tr><td><code>alert_test</code></td><td>Sends the operator's test alert when the key <code>alert:test:ask</code> is in the store (section 04), and removes the key. Runs only while <code>ALERTS</code> is on.</td><td>You: "Kiln alert: TEST, no action needed", only when you asked for it.</td></tr>
         </tbody>
       </table></div>
       <h3 class="sub">Every minute</h3>
@@ -320,6 +321,23 @@ npx wrangler secret list --env production</pre>
         </tbody>
       </table></div>
       <p>When the set-up of a domain is put away you get "Kiln: the set-up of DOMAIN was put away", with the reason (section 09 says what each one means). The customer gets an email, and the logs get a line <code>domain_put_away</code>. Nothing is needed from you unless they write.</p>
+
+      <h3 class="sub">Alerts: the few that cannot wait</h3>
+      <p>While <code>ALERTS</code> is on, Kiln also sends a note whose subject starts <strong>Kiln alert:</strong> for the things below, each at most once an hour. Each says what happened, what it affects and the first thing to do. Make one mail rule for that start of the subject, so these reach your inbox and your phone tells you.</p>
+      <div class="tw"><table>
+        <thead><tr><th>Subject</th><th>What set it off</th></tr></thead>
+        <tbody>
+          <tr><td>Kiln alert: payments failing, N in 24 hours</td><td>Two or more payments did not go through within a day.</td></tr>
+          <tr><td>Kiln alert: a message from Stripe was refused</td><td>A message with the shape of one Stripe sends had a wrong signature: the signing secret here may not be the endpoint's.</td></tr>
+          <tr><td>Kiln alert: many refused requests in the last hour</td><td>More than 100 refusals of one kind, or 30 wrong sign-in codes, in an hour.</td></tr>
+          <tr><td>Kiln alert: a refused reach into another account</td><td>A request for a site or account that is not the asker's was refused.</td></tr>
+          <tr><td>Kiln alert: publishing is failing, N in an hour</td><td>GitHub did not take three publishes within an hour.</td></tr>
+          <tr><td>Kiln alert: a payment was disputed</td><td>A customer disputed a charge with their bank. This one is sent whether <code>ALERTS</code> is on or not.</td></tr>
+          <tr><td>Kiln alert: TEST, no action needed</td><td>You asked for a test (below).</td></tr>
+        </tbody>
+      </table></div>
+      <p><strong>To send yourself a test alert</strong>, put this key in the store. Within five minutes the note "Kiln alert: TEST, no action needed" arrives by the same way as a real one, and the key removes itself. At most one an hour.</p>
+      <pre>npx wrangler kv key put "alert:test:ask" 1 --binding KILN --env production --remote</pre>
     </section>
 
     <section id="s5">

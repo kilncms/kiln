@@ -95,7 +95,7 @@ import { totalsOn, runDailyTotals } from './daily-totals.js';
 import { securityOn, noteSecurity, pruneSecurityLog } from './security-log.js';
 import { problemsOn, noteProblem, notePublishFailed, pruneProblems, refusedAfterRetries, refusedAtDoor } from './problems.js';
 import { featuresOn, noteFeature, pruneFeatureUse } from './feature-use.js';
-import { alertsOn, alertSecurity, alertPublishes } from './alerts.js';
+import { alertsOn, alertSecurity, alertPublishes, alertTest } from './alerts.js';
 import { handleGithubWebhook, sweepHosting, previewDecided } from './hosted.js';
 import { VIA_KILN } from './prepare.js';
 import { keepsReady, keptStands } from './keeps.js';
@@ -177,6 +177,8 @@ export default {
     // The operator's alerts from that log (alerts.js): a burst of refusals, or a reach into another account, in
     // the last hour. It is not called while ALERTS or SECURITY_LOG is off.
     if (alertsOn(env) && securityOn(env)) await cronJob('alerts', () => alertSecurity(env));
+    // The operator's test of the alerts, when asked for by hand with a key in the store (alerts.js alertTest).
+    if (alertsOn(env)) await cronJob('alert_test', () => alertTest(env));
     // The problem tally (problems.js): rows older than 400 days, and those of sites no longer on Kiln, go. It is
     // not called while PROBLEM_TALLY is off.
     if (problemsOn(env)) await cronJob('problems', () => pruneProblems(env));

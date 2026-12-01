@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import worker from '../worker/index.js';
-import { sendAlert, alertPayments, alertStripeRefused, alertSecurity, alertPublishes } from '../worker/alerts.js';
+import { sendAlert, alertPayments, alertStripeRefused, alertSecurity, alertPublishes, alertTest, TEST_ASK } from '../worker/alerts.js';
 import { noteSecurity } from '../worker/security-log.js';
 import { fakeKV, withFetch, editorEnv, call, jsonRes, b64, REPO, ORIGIN } from './worker-harness.js';
 import { cloudEnv, addSite, addAccount, d1Skip } from './d1-fake.js';
@@ -197,4 +197,38 @@ test('the third publish GitHub does not take within an hour is an alert naming t
   assert.ok(mail[0].text.includes(`- ${REPO} (editor): 3 times today, last `), mail[0].text);
   // An hour on, the earlier failures no longer count.
   assert.equal(await alertPublishes(env, { now: Date.now() + 2 * HOUR }), false);
+});
+
+
+test("the operator's test: asked for with a key in the store, the five-minute run sends one alert marked TEST by the same way, and removes the key", async () => {
+  const kv = fakeKV(), box = mailbox();
+  const env = { KILN: kv, ALERTS: 'on', ...box.env };
+  assert.deepEqual(await alertTest(env), { ran: true, asked: false });
+  assert.deepEqual(box.mail, [], 'not asked for: nothing is sent');
+  kv.map.set(TEST_ASK, '1');
+  const t0 = Date.now();
+  assert.deepEqual(await alertTest(env, { now: t0 }), { ran: true, asked: true, sent: true });
+  assert.deepEqual(subjects(box.mail), ['Kiln alert: TEST, no action needed']);
+  for (const part of ['What happened. Nothing.', 'What it affects. Nothing.', 'First thing to do. Nothing', 'Kiln alert:']) assert.ok(box.mail[0].text.includes(part), part);
+  assert.equal(kv.map.has(TEST_ASK), false, 'the key is removed, so it is sent once');
+  assert.equal(kv.map.get('alert:test'), String(t0), 'the same hourly mark as any alert');
+  // Asked again within the hour: the key goes, and no second mail.
+  kv.map.set(TEST_ASK, '1');
+  assert.deepEqual(await alertTest(env, { now: t0 + 10 * MINUTE }), { ran: true, asked: true, sent: false });
+  assert.equal(box.mail.length, 1);
+  assert.equal(kv.map.has(TEST_ASK), false);
+  // Switched off, the store is not even read.
+  const never = { get: async () => { throw new Error('read'); }, put: async () => { throw new Error('written'); }, delete: async () => { throw new Error('deleted'); } };
+  for (const ALERTS of [undefined, 'off', 'ON']) assert.deepEqual(await alertTest({ KILN: never, ALERTS, ...mailbox().env }), { ran: false });
+});
+
+test("the five-minute run sends the operator's test when it is asked for, and only then", { skip: d1Skip }, async () => {
+  const { env, mail, kv } = world();
+  await quiet(async () => { await worker.scheduled({ cron: '*/5 * * * *', scheduledTime: Date.now() }, env); });
+  assert.deepEqual(alerted(mail), []);
+  kv.map.set(TEST_ASK, '1');
+  await quiet(async () => { await worker.scheduled({ cron: '*/5 * * * *', scheduledTime: Date.now() }, env); });
+  assert.deepEqual(subjects(alerted(mail)), ['Kiln alert: TEST, no action needed']);
+  await quiet(async () => { await worker.scheduled({ cron: '*/5 * * * *', scheduledTime: Date.now() }, env); });
+  assert.equal(alerted(mail).length, 1);
 });
