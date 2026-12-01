@@ -65,7 +65,7 @@ import { keepFile, forgetFiles, keptFiles as keptFilesFor, filesToRestore, siteA
 import { openImagePicker, chooseSiteImage, clearImageCache, imagePickerCss } from './image-picker.js';
 import { openPublishSheet, openSetSheet, publishSheetCss, previewOff, setPreviewOff, noteMessage, listChanges, countChanges, plainText,
   imageSources, linkProblems, itemWarnings } from './publish-sheet.js';
-import { draftRecord, readDraft, draftHolds, TYPED, openBoxEdit, openListEdit, pageRecord, savedMore, copyIsMine } from './saved-edits.js';
+import { draftRecord, readDraft, draftHolds, TYPED, openBoxEdit, openListEdit, pageRecord, savedMore, copyIsMine, personMark } from './saved-edits.js';
 import { priorFacts, carried, keepWaiting, factsSha, changedUnder, reviewed } from './before.js';
 import { TYPING_PAUSE, afterLastKey } from './typing-counts.js';
 import { wayOf, onLoadFailure, endedNotice, notStartedNotice, signInUrl, readFailure, whatSurvives, publishEnded, publishRefused, publishTrouble, readRefused, editsAsText, backAfterSignIn } from './sign-in-ended.js';
@@ -3960,13 +3960,14 @@ function publishTogether() {
 
 /**
  * The signed-in person, as the edits they leave waiting are marked
- * (saved-edits.js copyIsMine): the owner's login or address, or the name an
- * invited editor's sign-in carries (the browser is given no address for
- * them). '' when it is not known, and in the demo.
+ * (saved-edits.js copyIsMine): a one-way mark (personMark) of the owner's
+ * login or address, or of the name an invited editor's sign-in carries (the
+ * browser is given no address for them), never the name itself, since the
+ * copies outlast the sign-in in this browser. '' when it is not known, and in
+ * the demo.
  */
 function signedInAs() {
-  const name = cfg.sandbox ? '' : String(state.user || '').trim();
-  return name ? `${mode === 'editor' ? 'editor' : 'owner'}:${name}` : '';
+  return cfg.sandbox ? '' : personMark(mode === 'editor' ? 'editor' : 'owner', state.user);
 }
 
 /** The other pages of this site with this person's edits waiting in this browser. */
