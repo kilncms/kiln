@@ -19,7 +19,7 @@ import {
   makeGh, getFile, resolvePageFile, editFile, putFile, putBinaryFile, commitFiles, deployState,
 } from '../github.js';
 import { publishSet, setStepText, setConflictText, SET_FILES_MAX } from './publish-set.js';
-import { waitingPages, dropPage, keptFor, wayNow, wayOffered, setWay, WAYS, togetherLabel, leaveIsSafe, backLine, NO_ROOM_TEXT } from './waiting.js';
+import { waitingPages, dropPage, keptFor, wayNow, wayOffered, setWay, WAYS, togetherLabel, leaveIsSafe, backLine, NO_ROOM_TEXT, wayShowsWaiting } from './waiting.js';
 import { EDITOR_SET_PAGES_MAX, waitingItemLabel, editedAgo, setLabel, dropPageCopy, HELD_TEXT, PICTURE_GONE_TEXT, OWN_PUBLISH_TEXT, editorLimitText, firstPagesLabel,
   overText, blockedText, setDoneText, holdBack, withoutKeys, copyPath, canJoinSet, firstPages, sentKeys, OTHER_TAB_TEXT, noticeValues, otherTabClears, setSeen,
   setDeployName, setGoingLine, SET_DONE_STAYS, setTheirsOrMine, setClears, setDropped, sharedOverText, sharedPagePaths } from './set-sheet.js';
@@ -8904,13 +8904,22 @@ function settingsPanel() {
     setPreviewOff(localStorage, m.querySelector('#kiln-set-nopreview').checked);
     // The way of working takes effect at once: the Publish button and the menu follow it.
     const wayPicked = m.querySelector('input[name="kiln-way"]:checked');
-    if (wayPicked && wayOffered(wayWho())) { setWay(localStorage, wayPicked.value); refreshPublishButton(); }
+    // Chosen "Several pages together" with edits waiting on other pages: the sheet of them opens once, below.
+    let showWaiting = false;
+    if (wayPicked && wayOffered(wayWho())) {
+      const was = way();
+      setWay(localStorage, wayPicked.value);
+      refreshPublishButton();
+      showWaiting = wayShowsWaiting(was, way(), otherWaiting().length);
+    }
     localStorage.setItem('kiln_ui_mode', newUi);
     const google = isAdmin ? m.querySelector('#kiln-set-google').checked : (cfg.auth?.google !== false);
     const siteChanged = isAdmin && google !== (cfg.auth?.google !== false);
     if (!siteChanged) {
       status.textContent = uiChanged ? 'Saved. Reloading to apply your editor layout…' : 'Saved.';
       if (uiChanged) setTimeout(() => location.reload(), 600);
+      // What waits on other pages is shown in place of these settings, with each page's age, before Publish sends it.
+      else if (showWaiting) openWaitingSheet();
       return;
     }
     status.textContent = 'Saving the site settings…';
@@ -8927,6 +8936,7 @@ function settingsPanel() {
       journalAdd({ type: 'compare', target: '/assets/kiln-config.js', expect: djb2(result.text), desc: 'Site settings', sha: result.commit?.sha });
       status.textContent = 'Saved ✓ Everyone gets it once the site has rebuilt, in about a minute.' + (uiChanged ? ' Reloading…' : '');
       if (uiChanged) setTimeout(() => location.reload(), 1500);
+      else if (showWaiting) openWaitingSheet();
     } catch (err) { status.textContent = stopped(err, 'saved') || notDone('The settings were not saved.', err); }
   };
 }

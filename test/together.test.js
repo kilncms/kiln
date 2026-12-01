@@ -57,7 +57,7 @@ test('the two options are written like the others in Settings: a name and one fu
   assert.ok(settings.includes('<h4>Your editor (this browser)</h4>'));
   assert.ok(settings.indexOf('Your editor (this browser)') < settings.indexOf('name="kiln-way"'), 'the choice sits under "Your editor (this browser)"');
   assert.ok(settings.includes('${wayOffered(wayWho()) ?'), 'shown only where it is offered');
-  assert.ok(settings.includes('setWay(localStorage, wayPicked.value); refreshPublishButton();'), 'takes effect at once, with no reload');
+  assert.match(settings, /setWay\(localStorage, wayPicked\.value\);\s*refreshPublishButton\(\);/, 'takes effect at once, with no reload');
 });
 
 test('the Publish label counts everything a set would send, and reads as today for this page alone', () => {

@@ -156,6 +156,17 @@ export function wayOffered({ sandbox = false, suggest = false, review = false } 
   return !sandbox && !suggest && !review;
 }
 
+/**
+ * Whether a change of the way of working opens the sheet of what is waiting:
+ * once, when "Several pages together" is chosen (`was` → `now`) with edits
+ * waiting on other pages. Those may be up to 30 days old, some kept from
+ * before the change, so they are seen, each with its age, before the Publish
+ * button counts them. Nothing is published by the change itself.
+ */
+export function wayShowsWaiting(was, now, waiting) {
+  return was !== 'together' && now === 'together' && Number(waiting) > 0;
+}
+
 /** The way of working that applies: what this browser chose, where the choice is offered; else 'one'. */
 export function wayNow(storage, who = {}) {
   return wayOffered(who) ? readWay(storage) : 'one';
