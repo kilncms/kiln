@@ -6,6 +6,45 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-01
+
+### Added
+
+- **A look before adding a site.** `GET /cloud/sites/look` answers, for a
+  signed-in dashboard session, what adding a GitHub repository (`?repo=`) or
+  copying a site in (`?origin=`) would answer: the same refusal and words as
+  adding, whether Kiln's hosting would take the site and whether it needs the
+  Astro build file, and the free days it would get. It writes nothing: no
+  row, no stored key, no first sighting for the free days, no email. A site
+  already on Kiln is said to be added, never whose. Each account may look ten
+  times a minute (`RL_LOOK`), and a refused look is written in the security
+  log with the account. `/cloud/me` says `looks: true`. The dashboard does not
+  use it yet: the add-a-site wizard will, to refuse an address before the
+  free days start.
+
+### Fixed
+
+- **Words typed in one tab are no longer lost when another tab publishes.**
+  Another tab's "published" notice now carries the words it sent, and a tab
+  stops showing a part as waiting only when its own words are the ones that
+  went; words typed since stay waiting. **Publish all** reads what is waiting
+  again when pressed, and if anything changed since the list was shown it
+  redraws the list and sends nothing until the next press.
+- Choosing **Several pages together** in Settings while edits wait on other
+  pages opens the list of them once, with each page's age, so nothing older
+  counts on the Publish button without having been shown. It also opens after
+  the same Save reloads the editor.
+- The editors' and site owners' guides say that waiting edits are lost when a
+  private window is closed or the browser clears the site's stored data.
+
+### Changed
+
+- The test service's and production's rate limits have numbers of their own.
+  A number is shared, counts included, by every worker in a Cloudflare
+  account that uses it, and other workers in the same account used the ones
+  Kiln had. For a self-hosted Kiln: give each limiter a number no other
+  worker in your account uses.
+
 ## [0.13.7] - 2026-12-01
 
 ### Fixed
