@@ -104,7 +104,7 @@ export function freeDaysSentence({ since, days, now = Date.now() } = {}) {
   // Counted as the site's row in the dashboard counts them: part of a day is a day, and the last day is "less than one".
   const whole = Math.ceil(left / DAY);
   const much = whole >= 2 ? `${whole} free days` : 'less than one free day';
-  return `Your free days began with the first site you started here, so this site has ${much} left. Subscribe on the site's row before they end to keep editing it.`;
+  return `Your free days began with the first site you started here, so this site has ${much} left. Subscribe before they end to keep editing it.`;
 }
 
 /** What the person calls the site, tidied: 2 to 60 characters, or null. */
