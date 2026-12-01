@@ -64,7 +64,7 @@ import { startSignIn, startedHere, signInOver, STARTED_ELSEWHERE } from './signi
 import { customerMailOn, mailAddress, addressSql, accountAddress, sendOnce, siteAddedMail, siteStartedMail, trialEndingMail, trialEndedMail, editingStoppedMail, hostingEndingMail, domainNameServersMail, domainLiveMail, domainReminderMail, domainPutAwayMail, domainMovedMail, forwardOnMail, forwardWaitingMail, trialEndsAt, TRIAL_NOTICE_DAYS } from './mail.js';
 import { planPrepare, applyPrepare, publicPlan, prepareSentence, PrepareError, SETUP_COMMAND, readPages, VIA_KILN, astroAfter, ASTRO_GUIDE, gh } from './prepare.js';
 import { planFirstPass, applyFirstPass, publicFirstPass, firstPassSentence, astroAfterSentences } from './firstpass.js';
-import { planUpdate, applyUpdate, publicUpdate, updateSentence, editorStanding, rememberLatest, noteRepoBuild, UPDATE_COMMAND } from './update.js';
+import { planUpdate, applyUpdate, publicUpdate, updateSentence, editorStanding, latestStamp, rememberLatest, noteRepoBuild, UPDATE_COMMAND } from './update.js';
 import { checkSite, editingOffLine, domainWaitingLine } from './sitecheck.js';
 import { noteActivity, notePublished, noteSiteRemoved, forgetActivity, activityOn, activityPage } from './activity.js';
 import { dailyCheckOn, latestChecks } from './daily-check.js';
@@ -4045,7 +4045,9 @@ export async function handleCloud(request, env, url, path, tools = {}) {
       // nothing that was answered before depends on it.
       // For the operator's pages (each only added): the released editor, the month figure of each price
       // from the kept copy (knownPrices), and for each site where it is served, its own domain and the way it was added.
-      const editorLatest = (await editorStanding(env, rows.map(r => r.repo).filter(Boolean), env.KILN_RELEASE_BASE).catch(() => ({ latest: null }))).latest ?? null;
+      // The released editor is read once for the whole answer, and only when some site's editor is known from the
+      // records read above: nothing more is read for each site, however many there are.
+      const editorLatest = rows.some(r => r.editor_build) ? (await latestStamp(env, env.KILN_RELEASE_BASE).catch(() => null)) ?? null : null;
       const prices = monthFigures(await knownPrices(env, { later: tools.later }).catch(() => []));
       await siteSummaries(env, rows);
       let people = {};

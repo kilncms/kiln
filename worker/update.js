@@ -317,7 +317,7 @@ export async function noteRepoBuild(env, repo, build) {
  * is believed only that long by its own time as well: the store may hand
  * back a value for a while after it was due to go.
  */
-async function latestStamp(env, releaseBase) {
+export async function latestStamp(env, releaseBase) {
   try {
     const had = await env.KILN.get(LATEST_KEY, 'json');
     if (had && 'stamp' in had) {
