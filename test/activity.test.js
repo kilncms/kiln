@@ -98,7 +98,8 @@ test('a line keeps a few named words and numbers, never sentences, tokens, marku
   } finally { console.warn = was; }
   assert.equal(warned.length, 2);
   assert.ok(warned.every(w => JSON.parse(w).evt === 'activity_not_written'));
-  assert.equal(ACTIVITY_KINDS.length, 21);   // with subscription_ending, the sign that a customer is leaving, and refund, dispute_opened, dispute_closed
+  assert.equal(ACTIVITY_KINDS.length, 20);   // with subscription_ending, the sign that a customer is leaving, and refund, dispute_opened, dispute_closed
+  assert.ok(!ACTIVITY_KINDS.includes('operator_line_hidden'));   // the operator's own notes about a person are not kept on the person's record
 });
 
 /** What the operator's and the customer's routes answer, in one world: compared below with the record off and on. */
@@ -141,9 +142,10 @@ test('switched on, each writer leaves one line of its kind and "by", and a remov
   const kinds = lines(env).map(r => [r.kind, r.by, r.account_id, r.site_id, r.detail]);
   // A removed site's earlier lines stay with the account (the privacy page: kept with your account and
   // removed with it); one more line says it was removed.
-  assert.deepEqual(kinds.filter(k => k[1] !== 'person' || k[0] === 'site_removed').filter(k => ['operator_line_hidden', 'free_days_ended', 'email_sent', 'site_removed'].includes(k[0])), [
-    ['operator_line_hidden', 'operator', 'acct-uma', 'site-3', { line: 'trial_ended' }],
-    ['operator_line_hidden', 'operator', 'acct-uma', 'site-3', { line: 'trial_ended', undo: true }],
+  // Hiding a line of "Needs you" and showing it again are the operator's own notes, not something done to
+  // the account (the privacy page's activity record row), so they leave no line.
+  assert.deepEqual(kinds.filter(k => k[0] === 'operator_line_hidden'), []);
+  assert.deepEqual(kinds.filter(k => k[1] !== 'person' || k[0] === 'site_removed').filter(k => ['free_days_ended', 'email_sent', 'site_removed'].includes(k[0])), [
     ['free_days_ended', 'kiln', 'acct-uma', 'site-3', null],
     ['email_sent', 'kiln', 'acct-uma', 'site-3', { mail: 'trial-ended' }],
     ['site_removed', 'operator', 'acct-uma', 'site-2', null],
