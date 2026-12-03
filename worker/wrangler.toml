@@ -66,6 +66,29 @@ FEATURE_USE = "off"
 # While it is anything but "on", nothing is written or read, and its routes
 # answer that nothing is recorded.
 CUSTOMER_CARD = "off"
+# What a customer is asked, and what Kiln records by itself (worker/engage.js,
+# migration 0029). Seven settings, each "off" until the privacy page says what
+# it keeps. While one is anything but "on", its piece
+# writes and reads nothing, and its routes answer that nothing was recorded.
+# Three questions on a person's first visit, before their first site.
+FIRST_QUESTIONS = "off"
+# Asking an account that has no address for one, and confirming it by a link
+# sent to it. Works only while Kiln can write to customers.
+ADDRESS_CONFIRM = "off"
+# Why a person stopped: the question after free days end, "ask for 7 more
+# days", and the reason given to Stripe on cancelling. Needs CUSTOMER_CARD.
+LEAVING_QUESTIONS = "off"
+# The page of Kiln's a person landed on and the site that sent them, kept on a
+# new account once. Needs CAMPAIGN_TAGS.
+CAME_FROM_PAGES = "off"
+# The days a site's editor was opened, and a count of its publishes.
+EDITOR_DAYS = "off"
+# "Send me your site's link": a person asks the operator to set their site
+# up. Needs CUSTOMER_CARD, OPERATOR_NAME and the copying of sites.
+SET_UP_FOR_ME = "off"
+# The operator copies a site in for a person, or runs a copy again. Needs the
+# copying of sites.
+OPERATOR_COPY = "off"
 # What the operator hears about customers (worker/owner-alerts.js): one email
 # to the operator, "Kiln: ...", when somebody subscribes, publishes a first
 # change during the free days, sets a subscription to end, or a payment fails,
@@ -232,6 +255,29 @@ OWNER_ALERTS = "on"
 ALERTS = "on"
 # Campaign tags (cloud.js /cloud/account/came-from): on since the privacy page says so ("Which ad or post brought you").
 CAMPAIGN_TAGS = "on"
+# What a customer is asked, and what Kiln records by itself (worker/engage.js,
+# migration 0029). Seven settings. On staging each goes "on" when its piece is
+# built. While one is anything but "on", its piece writes and reads nothing,
+# and its routes answer that nothing was recorded.
+# Three questions on a person's first visit, before their first site.
+FIRST_QUESTIONS = "off"
+# Asking an account that has no address for one, and confirming it by a link
+# sent to it. Works only while Kiln can write to customers.
+ADDRESS_CONFIRM = "off"
+# Why a person stopped: the question after free days end, "ask for 7 more
+# days", and the reason given to Stripe on cancelling. Needs CUSTOMER_CARD.
+LEAVING_QUESTIONS = "off"
+# The page of Kiln's a person landed on and the site that sent them, kept on a
+# new account once. Needs CAMPAIGN_TAGS.
+CAME_FROM_PAGES = "off"
+# The days a site's editor was opened, and a count of its publishes.
+EDITOR_DAYS = "off"
+# "Send me your site's link": a person asks the operator to set their site
+# up. Needs CUSTOMER_CARD, OPERATOR_NAME and the copying of sites.
+SET_UP_FOR_ME = "off"
+# The operator copies a site in for a person, or runs a copy again. Needs the
+# copying of sites.
+OPERATOR_COPY = "off"
 
 [[env.staging.kv_namespaces]]
 binding = "KILN"
@@ -358,6 +404,29 @@ OWNER_ALERTS = "on"
 ALERTS = "on"
 # Campaign tags (cloud.js /cloud/account/came-from): on since the privacy page says so ("Which ad or post brought you").
 CAMPAIGN_TAGS = "on"
+# What a customer is asked, and what Kiln records by itself (worker/engage.js,
+# migration 0029). Seven settings, each "off" until the privacy page says what
+# it keeps. While one is anything but "on", its piece
+# writes and reads nothing, and its routes answer that nothing was recorded.
+# Three questions on a person's first visit, before their first site.
+FIRST_QUESTIONS = "off"
+# Asking an account that has no address for one, and confirming it by a link
+# sent to it. Works only while Kiln can write to customers.
+ADDRESS_CONFIRM = "off"
+# Why a person stopped: the question after free days end, "ask for 7 more
+# days", and the reason given to Stripe on cancelling. Needs CUSTOMER_CARD.
+LEAVING_QUESTIONS = "off"
+# The page of Kiln's a person landed on and the site that sent them, kept on a
+# new account once. Needs CAMPAIGN_TAGS.
+CAME_FROM_PAGES = "off"
+# The days a site's editor was opened, and a count of its publishes.
+EDITOR_DAYS = "off"
+# "Send me your site's link": a person asks the operator to set their site
+# up. Needs CUSTOMER_CARD, OPERATOR_NAME and the copying of sites.
+SET_UP_FOR_ME = "off"
+# The operator copies a site in for a person, or runs a copy again. Needs the
+# copying of sites.
+OPERATOR_COPY = "off"
 
 [[env.production.kv_namespaces]]
 binding = "KILN"
