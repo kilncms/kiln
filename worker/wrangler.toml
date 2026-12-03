@@ -269,9 +269,9 @@ ADDRESS_CONFIRM = "off"
 LEAVING_QUESTIONS = "off"
 # The page of Kiln's a person landed on and the site that sent them, kept on a
 # new account once. Needs CAMPAIGN_TAGS.
-CAME_FROM_PAGES = "off"
+CAME_FROM_PAGES = "on"
 # The days a site's editor was opened, and a count of its publishes.
-EDITOR_DAYS = "off"
+EDITOR_DAYS = "on"
 # "Send me your site's link": a person asks the operator to set their site
 # up. Needs CUSTOMER_CARD, OPERATOR_NAME and the copying of sites.
 SET_UP_FOR_ME = "off"
