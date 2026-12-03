@@ -210,14 +210,21 @@ function properties(words) {
  * only when there is no smtp.mailfrom) is that domain or one under it, or a
  * DKIM pass whose header.d (header.i only when there is no header.d) is. A
  * property is read from the property itself and refused when its value holds
- * a quote.
+ * a quote. A field with a quote or a backslash anywhere in it, or with two
+ * dmarc or two spf results, passes nothing: that is text the sender added.
  */
 export function authPassed(headers, fromDomain) {
   const no = { any: false, dmarc: false };
-  const parts = resultParts(field(headers, 'authentication-results'));
+  const v = String(field(headers, 'authentication-results') || '');
+  // Cloudflare's own text holds no quote and no backslash: one there came from the sender (the envelope sender it copies in).
+  if (/["\\]/.test(v)) return no;
+  const parts = resultParts(v);
   if (!parts) return no;
   const [id, ...results] = parts;
   if (String(id[0] || '').toLowerCase() !== AUTHSERV) return no;
+  // Cloudflare writes one dmarc result and one spf result: a second of either is text the sender added.
+  const many = (method) => results.filter(ws => String(ws[0] || '').toLowerCase().startsWith(`${method}=`)).length > 1;
+  if (many('dmarc') || many('spf')) return no;
   const passed = (method) => results.filter(ws => String(ws[0] || '').toLowerCase() === `${method}=pass`).map(properties);
   const either = (p, a, b) => (p.has(a) ? p.get(a) : p.get(b));   // a property that is there decides, even when refused
   const domain = String(fromDomain || '').toLowerCase();
@@ -420,6 +427,9 @@ export async function keepReply(message, env, { now = Date.now() } = {}) {
   if (m.report) return skip('report');
   const from = fromAddress(field(m.headers, 'from'));
   if (!from) return skip('from');
+  // The envelope sender is the one text a sender chooses that Cloudflare copies into its field (the SPF comment and
+  // smtp.mailfrom). An honest one has no quote, bracket, ";", backslash or space; one that has could close the comment.
+  if (/["();\\\s]/.test(String(message.from ?? ''))) return skip('authentication');
   // Recorded on any one of SPF, DKIM or DMARC passing for the sender's domain; more days only on DMARC (below).
   const auth = authPassed(m.headers, from.split('@')[1]);
   if (!auth.any) return skip('authentication');

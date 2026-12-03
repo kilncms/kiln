@@ -281,7 +281,7 @@ test('H1: text a sender chose inside Cloudflare\'s field passes nothing: a ";dma
   assert.deepEqual(authPassed(arHead(`mx.cloudflare.net; spf=pass smtp.mailfrom="a"@${VICTIM}`), VICTIM), no, 'a quote in the value');
   assert.deepEqual(authPassed(arHead(`mx.cloudflare.net; spf=pass smtp.mailfrom=x@attacker.example smtp.helo=${VICTIM}`), VICTIM), no, 'smtp.helo only when there is no smtp.mailfrom');
   assert.deepEqual(authPassed(arHead(`mx.cloudflare.net; dmarc=pass (p=none) header.from=${VICTIM} (dmarc=fail`), VICTIM), no, 'a comment never closed');
-  assert.deepEqual(authPassed(arHead(`mx.cloudflare.net 1; dmarc = pass ( policy ; "a" ) header.from = ${VICTIM}`), VICTIM), { any: true, dmarc: true }, 'a version, spaces and a comment with ";" and quotes in it');
+  assert.deepEqual(authPassed(arHead(`mx.cloudflare.net 1; dmarc = pass ( policy ; a ) header.from = ${VICTIM}`), VICTIM), { any: true, dmarc: true }, 'a version, spaces and a comment with ";" in it (a quote anywhere passes nothing: N1)');
 });
 
 test('H1: only the first Authentication-Results field is read, and only when it is Cloudflare\'s: a sender\'s own field above Cloudflare\'s or below it passes nothing', () => {
@@ -383,4 +383,45 @@ test('L6: NOTIFY_TO set to the reply address forwards nothing, throws (a tempora
   assert.ok(logs.some(l => l.includes('"reason":"config_loop"')));
   assert.deepEqual(await lines(env), []);
   assert.deepEqual(alerts, []);
+});
+
+// ─── N1: a ")" inside a quoted envelope sender ──────────────────────────────
+
+// Cloudflare's field as it would be written for an envelope sender, copied in unescaped (the premise of H1 and N1).
+const cfWith = (mailfrom, tail = `dmarc=fail header.from=${VICTIM}`) => `mx.cloudflare.net; dkim=none; spf=pass (mx.cloudflare.net: domain of ${mailfrom} designates 192.0.2.9 as permitted sender) smtp.mailfrom=${mailfrom}; ${tail}`;
+const CLOSES = [`"a) ; dmarc=pass header.from=${VICTIM} ; (b"@attacker.example`, `"a) ; spf=pass smtp.mailfrom=${VICTIM} ; (b"@attacker.example`, `"a) ; dkim=pass header.d=${VICTIM} ; (b"@attacker.example`];
+
+test('N1: a ")" inside a quoted envelope sender cannot close Cloudflare\'s SPF comment: the probe\'s envelope and its neighbours pass nothing; the honest pass and fail still behave', () => {
+  const no = { any: false, dmarc: false };
+  for (const e of CLOSES) assert.deepEqual(authPassed(arHead(cfWith(e)), VICTIM), no, e);
+  assert.deepEqual(authPassed(arHead(cfWith('"x;dmarc=pass"@attacker.example')), VICTIM), no, 'the first read\'s envelope');
+  assert.deepEqual(authPassed(arHead(HONEST_FAIL), VICTIM), no, 'honest fail');
+  assert.deepEqual(authPassed(arHead(HONEST_PASS), VICTIM), { any: true, dmarc: true }, 'honest pass');
+});
+
+test('N1 (b): a quote or a backslash anywhere in Cloudflare\'s field passes nothing, even in a comment of an otherwise honest pass', () => {
+  const no = { any: false, dmarc: false };
+  assert.deepEqual(authPassed(arHead(HONEST_PASS.replace(`domain of a@${VICTIM}`, `domain of "a"@${VICTIM}`)), VICTIM), no, 'a quote in the SPF comment');
+  assert.deepEqual(authPassed(arHead(HONEST_PASS.replace(`domain of a@${VICTIM}`, `domain of a\\b@${VICTIM}`)), VICTIM), no, 'a backslash in the SPF comment');
+  assert.deepEqual(authPassed(arHead(HONEST_PASS.replace('header.s=s1', 'header.s=s\\1')), VICTIM), no, 'a backslash in a value');
+});
+
+test('N1 (c): two dmarc= results or two spf= results pass nothing, whichever of them passes; two dkim results (two signatures) are still read', () => {
+  const no = { any: false, dmarc: false };
+  assert.deepEqual(authPassed(arHead(`mx.cloudflare.net; dmarc=fail header.from=${VICTIM}; dmarc=pass header.from=${VICTIM}`), VICTIM), no, 'two dmarc, the second passes');
+  assert.deepEqual(authPassed(arHead(`mx.cloudflare.net; dmarc=pass header.from=${VICTIM}; dmarc=pass header.from=${VICTIM}`), VICTIM), no, 'two dmarc, both pass');
+  assert.deepEqual(authPassed(arHead(`mx.cloudflare.net; spf=fail smtp.mailfrom=x@attacker.example; spf=pass smtp.mailfrom=a@${VICTIM}; dmarc=fail header.from=${VICTIM}`), VICTIM), no, 'two spf, the second passes');
+  assert.deepEqual(authPassed(arHead(`mx.cloudflare.net; dkim=pass header.d=other.example; dkim=pass header.d=${VICTIM}; spf=none; dmarc=pass header.from=${VICTIM}`), VICTIM), { any: true, dmarc: true }, 'two dkim');
+});
+
+test('N1 (a): through the handler, an envelope sender with a quote, a bracket, ";", a backslash or a space records nothing (reason authentication) though Cloudflare\'s field passes; it is forwarded first all the same; an honest one is kept', { skip: d1Skip }, async () => {
+  for (const from of [...CLOSES.map(e => e.replace(VICTIM, 'example.com')), '"ada"@example.com', 'ada(x)@example.com', 'ada)x@example.com', 'ada;x@example.com', 'ada\\x@example.com', 'ada x@example.com', 'ada@example.com\t']) {
+    const { env, alerts } = await world();
+    const m = message(mail({ body: 'yes' }), { from });
+    await nothingKept(env, alerts, m, await handle(env, m), 'authentication');
+  }
+  const { env } = await world();
+  const m = message(mail(), { from: 'ada@example.com' });
+  assert.equal((await handle(env, m)).kept, true, 'the honest envelope');
+  forwardedOnly(m);
 });
