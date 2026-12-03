@@ -260,7 +260,7 @@ CAMPAIGN_TAGS = "on"
 # built. While one is anything but "on", its piece writes and reads nothing,
 # and its routes answer that nothing was recorded.
 # Three questions on a person's first visit, before their first site.
-FIRST_QUESTIONS = "off"
+FIRST_QUESTIONS = "on"
 # Asking an account that has no address for one, and confirming it by a link
 # sent to it. Works only while Kiln can write to customers.
 ADDRESS_CONFIRM = "off"
