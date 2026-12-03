@@ -5276,15 +5276,18 @@ export function buildCustomers(accounts, rows, { now = Date.now(), asking = null
     const off = leftOff(a.id);
     const counted = !operator && !off;
     if (counted) for (let i = 0; i <= reached; i++) funnel[FUNNEL_KEYS[i]]++;
-    // The operator's own accounts are nobody the operator has to write to, and neither is an account left off the list.
-    if (counted) {
+    // The operator's own accounts are nobody the operator has to write to, and neither is an account left off the
+    // list, but for one thing: a payment that failed. That line is made whatever the account's mark says. The mark
+    // can be older than the subscription, and a customer whose card failed is written to whoever else they are.
+    if (!operator) {
       const paying = (s) => (s.status === 'active' || s.status === 'past_due') && !!subscriptionOf(s);
-      lines.push(...needsFor({
+      const theirs = needsFor({
         id: a.id, who, address, login, since: Number(a.created_at) || 0, last_seen: a.last_seen ?? null, site_now: a.site_now ?? null,
         had_site: !!past?.get(a.id), taken_off: past?.get(a.id)?.taken_off || null,
         sites: sites.map((s, i) => ({ ...s, added: Number(own[i].created_at) || 0, editor_seen: own[i].editor_seen || null, paying: paying(own[i]), sub_started: paying(own[i]) ? Number(starts?.[s.id]) || null : null })),
       }, { now, timeZone, card: cardBy.get(a.id) || null, at: newestBy.get(a.id) || {}, recorded: !!card,
-        asks: card?.asks ? { days: card.asks.days.get(a.id) || [], setup: card.asks.setup.get(a.id) || null, given: card.asks.given } : null }));
+        asks: card?.asks ? { days: card.asks.days.get(a.id) || [], setup: card.asks.setup.get(a.id) || null, given: card.asks.given } : null });
+      lines.push(...(off ? theirs.filter(l => l.kind === 'payment_failed') : theirs));
     }
     return {
       id: a.id, who,
