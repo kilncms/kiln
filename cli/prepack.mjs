@@ -50,6 +50,7 @@ const items = [
   ['worker/operator-copy.js', 'worker/operator-copy.js'],   // imported by worker/cloud.js: the operator copies a site in for a person, or runs a copy again (only while OPERATOR_COPY is "on")
   ['worker/alerts.js', 'worker/alerts.js'],                 // ditto — the operator's alerts (switched off until ALERTS is "on")
   ['worker/owner-alerts.js', 'worker/owner-alerts.js'],     // imported by worker/cloud.js and worker/index.js: what the operator hears about customers, as it happens and once a morning (switched off until OWNER_ALERTS is "on")
+  ['worker/past-sites.js', 'worker/past-sites.js'],         // imported by worker/cloud.js and worker/operator-write.js: what is known of the sites an account no longer has
   ['worker/daily-check.js', 'worker/daily-check.js'],       // ditto — the daily site check (switched off until SITE_CHECK_DAILY is "on")             // ditto — the activity record (switched off until ACTIVITY_RECORD is "on")
   ['worker/daily-totals.js', 'worker/daily-totals.js'],     // ditto — the daily totals (switched off until DAILY_TOTALS is "on")
   ['worker/security-log.js', 'worker/security-log.js'],     // ditto — the security log (switched off until SECURITY_LOG is "on")

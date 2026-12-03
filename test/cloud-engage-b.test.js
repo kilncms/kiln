@@ -28,13 +28,14 @@ const file0029 = () => schemaFiles()[AT];
 /** One row, as a plain object. */
 const got = (d1, sql) => ({ ...d1.row(sql) });
 
-test('migration 0029: nine columns on accounts, two on sites, one on conversions, and the table of editor days', { skip: d1Skip }, () => {
+test('migration 0029: nine columns on accounts, two on sites, one on conversions, two on the customer\'s card, and the table of editor days', { skip: d1Skip }, () => {
   assert.ok(AT > 0, 'the file is there');
   const before = fakeD1(BEFORE), after = fakeD1(WITH);
   const added = (table) => columns(after, table).filter(c => !columns(before, table).includes(c));
   assert.deepEqual(added('accounts'), ['site_now', 'editors', 'heard', 'welcomed_at', 'email_pending', 'email_pending_at', 'email_confirmed_at', 'landing_page', 'referrer']);
   assert.deepEqual(added('sites'), ['publishes', 'first_publish']);
   assert.deepEqual(added('conversions'), ['by_operator']);
+  assert.deepEqual(added('customer_card'), ['off_list', 'same_as']);   // why an account is left off the operator's list, and the person's other account
   assert.deepEqual(columns(before, 'editor_days'), []);
   assert.deepEqual(columns(after, 'editor_days'), ['site_id', 'day', 'at']);
   // One row for a site and a day, however often its editor was opened that day.
@@ -151,7 +152,7 @@ test('the lists the pieces share hold what the plan names, and nothing else was 
     ['wants_days', 'Asked for 7 more days', 'more_days_given'],
     ['follow_up_due', 'Follow-up due', 'blank'],
   ]);
-  assert.equal(NEEDS.length, 14);
+  assert.equal(NEEDS.length, 15);
   assert.deepEqual([...ALWAYS], ['payment_failed', 'wants_setup', 'wants_days', 'follow_up_due', 'say_thanks']);
   for (const [, , draft] of NEEDS) assert.ok(DRAFT_KINDS.includes(draft), draft);
   for (const key of ['wants_days:acct-1:site-1:1764700000000', 'wants_setup:acct-1:-:1764700000000']) assert.match(key, NEED_KEY_RE);

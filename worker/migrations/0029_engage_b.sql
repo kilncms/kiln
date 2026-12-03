@@ -14,6 +14,10 @@
 --                nothing else (EDITOR_DAYS). Kept 400 days. A site's rows go
 --                when the site is removed.
 --   conversions  whether the operator started a copy (OPERATOR_COPY).
+--   customer_card  why the operator leaves an account off "Write to these
+--                people today", and the person's other account. These two
+--                belong to the card (0028) and its setting, CUSTOMER_CARD;
+--                they go with the card.
 --
 -- The operator's log about a person (0028) is not changed, and takes more
 -- values: `kind` also wants_setup and wants_days (what the person asked the
@@ -65,6 +69,12 @@ CREATE TABLE IF NOT EXISTS editor_days (
 
 -- 1 when the operator started this try at copying a site in.
 ALTER TABLE conversions ADD COLUMN by_operator INTEGER;
+
+-- An account the operator leaves off the list: mine | same_person. Empty for
+-- everybody else. With same_person, the id of the account the person stays
+-- on the list with.
+ALTER TABLE customer_card ADD COLUMN off_list TEXT;
+ALTER TABLE customer_card ADD COLUMN same_as TEXT;
 
 -- The publishes there already were: each site's `published` lines of the
 -- activity record (0022), counted, with the moment of the first. A site with

@@ -188,7 +188,7 @@ export function withAnswers(customers, rows = []) {
   const listed = customers.map(c => {
     const r = by.get(c.id);
     const said = r ? { site_now: r.site_now || null, editors: r.editors || null, heard: r.heard || null, at: r.welcomed_at ?? null } : null;
-    if (said && !c.operator) {
+    if (said && !c.operator && !c.off_list) {
       if (said.site_now in site_now_counts) site_now_counts[said.site_now]++;
       if (said.editors in editors_counts) editors_counts[said.editors]++;
       if (said.heard) heard.push({ account_id: c.id, who: c.who, text: said.heard, at: said.at, campaign: c.came_from?.campaign || null, landing: c.came_from?.landing || null, referrer: c.came_from?.referrer || null });

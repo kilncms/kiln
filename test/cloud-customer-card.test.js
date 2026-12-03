@@ -141,7 +141,7 @@ test('customer card: a cell a spreadsheet would run is made text, quotes are dou
   const rows = readCsv(file);
   assert.deepEqual(rows[0], [...CSV_COLUMNS]);
   assert.equal(rows.length, 2);
-  assert.deepEqual(rows[1], ['\'@ada', 'ada@example.com', '2026-11-01', '', 'paying', 'ada/club (active); Shop, "the" one (canceled)', 'news', '', '\'=launch', '\'+1 for the club', 'Chose something else', 'said "no"', '\'-call', '2026-12-10', '2026-11-04 replied', '2026-11-02 note: =first note | 2026-11-03 call | 2026-11-04 replied: a | b']);
+  assert.deepEqual(rows[1], ['\'@ada', 'ada@example.com', '2026-11-01', '', 'paying', 'ada/club (active); Shop, "the" one (canceled)', 'news', '', '\'=launch', '\'+1 for the club', 'Chose something else', 'said "no"', '\'-call', '2026-12-10', '2026-11-04 replied', '', '2026-11-02 note: =first note | 2026-11-03 call | 2026-11-04 replied: a | b']);   // the empty cell: nobody here is left off the list
   for (const cell of rows.flat()) assert.doesNotMatch(cell, /^[=+\-@\t\r\n]/, cell);
   // Every cell of every row is quoted, the empty ones and the heading too.
   for (const line of file.split('\r\n').filter(Boolean)) assert.match(line, /^"(?:[^"]|"")*"(?:,"(?:[^"]|"")*")*$/, line);
@@ -506,8 +506,8 @@ test('customer card: what a person asked for is a line of its own, from the oper
     // The file's log carries it like any line, and it can be removed like any line.
     const rows = readCsv((await get(env, '/admin/cloud/customers.csv')).text);
     const today = dayIn(Date.now(), 'UTC');
-    assert.equal(rows.find(r => r[0] === '\'@ada')[15], `${dayIn(Date.now() - 5000, 'UTC')} asked: A way to add a form`);
-    assert.equal(rows.find(r => r[0] === '\'@ben-example')[15], `${today} replied: ${HOSTILE} | ${today} asked: ${HOSTILE}`);
+    assert.equal(rows.find(r => r[0] === '\'@ada')[16], `${dayIn(Date.now() - 5000, 'UTC')} asked: A way to add a form`);
+    assert.equal(rows.find(r => r[0] === '\'@ben-example')[16], `${today} replied: ${HOSTILE} | ${today} asked: ${HOSTILE}`);
     assert.deepEqual((await post(env, '/admin/cloud/customer/log/remove', { id })).body, { ok: true });
     assert.deepEqual((await get(env, '/admin/cloud/overview')).body.reasons.asked.map(x => x.account_id), ['acct-1']);
     assert.equal((await told({ id })).status, 400, 'a line that is gone cannot be told');
@@ -585,10 +585,10 @@ test('customer card: the customers as a file: one row a customer, the operator\'
     assert.deepEqual(rows.slice(1).map(x => x[0]), ['\'@ben-example', '\'@ada'], 'newest customer first');
     const today = dayIn(Date.now(), 'UTC');
     const [ben, ada] = rows.slice(1);
-    assert.deepEqual(ben, ['\'@ben-example', 'ben@example.com', dayIn(Date.now() - 4 * DAY, 'UTC'), dayIn(Date.now() - DAY, 'UTC'), 'added a site', 'ben-example/shop (trialing)', 'news', '', 'launch', '', '', '', '', '', '', '']);
+    assert.deepEqual(ben, ['\'@ben-example', 'ben@example.com', dayIn(Date.now() - 4 * DAY, 'UTC'), dayIn(Date.now() - DAY, 'UTC'), 'added a site', 'ben-example/shop (trialing)', 'news', '', 'launch', '', '', '', '', '', '', '', '']);
     assert.deepEqual(ada.slice(0, 2), ['\'@ada', 'ada@example.com']);
     assert.deepEqual(ada.slice(4, 15), ['added a site', 'ada/club (active)', '', '', '', '\'=HYPERLINK("http://evil.example","x")', 'Price', 'She said "no", twice', '\'+1 call', '2026-12-10', `${today} call`]);
-    assert.equal(ada[15], [`${today} came_for: =HYPERLINK("http://evil.example","x")`, `${today} left_reason: price: She said "no", twice`, `${today} note: -5 off? second line`, `${today} replied: @mention, with a comma`, `${today} call`].join(' | '));
+    assert.equal(ada[16], [`${today} came_for: =HYPERLINK("http://evil.example","x")`, `${today} left_reason: price: She said "no", twice`, `${today} note: -5 off? second line`, `${today} replied: @mention, with a comma`, `${today} call`].join(' | '));
     for (const cell of rows.flat()) assert.doesNotMatch(cell, /^[=+\-@\t\r\n]/, cell);
     assert.ok(r.text.includes('"\'=HYPERLINK(""http://evil.example"",""x"")"'), 'as the file holds it');
   });

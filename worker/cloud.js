@@ -57,7 +57,7 @@
  *   GET  /admin/cloud/payments   → (owner only) the latest and the failed payments from Stripe, or ?account= what one customer has paid; nothing kept
  *   GET  /admin/cloud/activity   → (owner only) the activity record, newest first (activity.js): ?account= or ?site=, limit, before
  *   GET  /admin/cloud/customer   → (owner only) ?account=: the card the operator keeps about a person and the newest lines of their log (customer-card.js; only while CUSTOMER_CARD is "on")
- *   POST /admin/cloud/customer/card → (owner only) {account_id, came_for?, left_reason?, left_note?, next_step?, next_step_on?}: set, clear (null) or leave each field of the card
+ *   POST /admin/cloud/customer/card → (owner only) {account_id, came_for?, left_reason?, left_note?, next_step?, next_step_on?, off_list?, same_as?}: set, clear (null) or leave each field of the card; off_list (mine | same_person, with same_as the person's other account) leaves the account off the list and out of the counts
  *   POST /admin/cloud/customer/log  → (owner only) {account_id, kind: note|replied|call|asked, text?, site_id?, save_as?, reason?}: one line of the log
  *   POST /admin/cloud/customer/log/remove → (owner only) {id}: one line of the log goes
  *   POST /admin/cloud/customer/log/told → (owner only) {id, told?}: the person was told about what they asked for (told: false takes it back)
@@ -90,7 +90,8 @@ import { planUpdate, applyUpdate, publicUpdate, updateSentence, editorStanding, 
 import { checkSite, editingOffLine, domainWaitingLine } from './sitecheck.js';
 import { noteActivity, notePublished, noteSiteRemoved, forgetActivity, activityOn, activityPage, recentActivity, subscriptionStarts } from './activity.js';
 import { cardOn, customerPage, saveCard, addLog, removeLine, markTold, noteFreeDays, cardFacts, withCards, csvFacts, customersCsv, operatorTimeZone, dayIn, LEFT_REASONS } from './customer-card.js';
-import { NEED_KEY_RE, NEEDS_HIDE_DAYS, carriedKey, needsFor, needsInOrder } from './needs.js';
+import { NEED_KEY_RE, NEEDS_HIDE_DAYS, carriedKey, needsFor, needsInOrder, foldNeeds } from './needs.js';
+import { pastSites } from './past-sites.js';
 import { saveWelcome, welcomeFor, overviewAnswers, readAnswers, withAnswers, CSV_ANSWERS } from './first-answers.js';
 import { saidStopped, askedMoreDays, askedSetUp, stoppedFor, setUpFor, asksFacts, cancelWhy } from './asks.js';
 import { writeSetup, writePage, writeNote } from './operator-write.js';
@@ -4218,7 +4219,6 @@ export async function handleCloud(request, env, url, path, tools = {}) {
       // fixed monthly figures.
       const price = (p, period) => monthlyPrice(store, p, period);
       const mrr = active.reduce((m, s) => m + price(s.plan, s.billing_period), 0);
-      const insights = buildInsights(rows, accounts.n, price);
       // Who the customers are, where each one stopped and who needs a word from the operator (buildCustomers).
       // It is read after everything the answer already had and left out whole when it cannot be read, so
       // nothing that was answered before depends on it.
@@ -4232,6 +4232,9 @@ export async function handleCloud(request, env, url, path, tools = {}) {
       // The card the operator keeps about each person (customer-card.js), read first: who was written to and
       // when decides who is on the list. Only while CUSTOMER_CARD is on, and done without when its tables cannot be read.
       const facts = await cardFactsOrNone(env);
+      // An account the operator left off the list (the card's `off_list`) is in none of Insights' counts.
+      const leftOff = new Set((facts?.cards || []).filter(c => c.off_list === 'mine' || c.off_list === 'same_person').map(c => c.account_id));
+      const insights = buildInsights(leftOff.size ? rows.filter(r => !leftOff.has(r.account_id)) : rows, accounts.n - leftOff.size, price);
       let people = {};
       // The same reading the morning summary lists from (peopleNow), so the page and that mail name the same people.
       try { people = await peopleNow(env, rows, { asking: sess.account_id, facts }); }
@@ -4928,9 +4931,10 @@ async function cardFactsOrNone(env) {
  * siteSummaries; `asking` is the operator's own account.
  */
 async function peopleNow(env, rows, { asking = null, facts = null } = {}) {
-  const people = buildCustomers(await customerAccounts(env), rows, { asking, card: facts, starts: await subscriptionStarts(env), timeZone: operatorTimeZone(env) });
+  const people = buildCustomers(await customerAccounts(env), rows, { asking, card: facts, starts: await subscriptionStarts(env), timeZone: operatorTimeZone(env), past: await pastSites(env) });
   const sorted = await sortHidden(env, people.needs_you);
-  people.needs_you = sorted.shown;
+  // One person, one place: folded after the hidden lines are out, so a hidden line folds nothing and is not folded in.
+  people.needs_you = foldNeeds(sorted.shown);
   people.needs_hidden = { count: sorted.hidden.length, lines: sorted.hidden };
   return people;
 }
@@ -5197,7 +5201,12 @@ async function operatorPayments(env, { account = null } = {}) {
  * email to try the dashboard), is listed like any other with `operator: true`,
  * but is never in `needs_you` and is not counted in `funnel`: neither is about
  * a customer. Each line of `needs_you` has a `key` (kind, account, site) that
- * the operator can hide it by (POST /admin/cloud/needs/hide). Nothing here is
+ * the operator can hide it by (POST /admin/cloud/needs/hide). An account the
+ * operator left off the list (the card's `off_list`: his own, or another
+ * login of a person who stays on it) is listed with `off_list`: { reason,
+ * same_as, same_as_who }, and like the operator's own it is never in
+ * `needs_you` and not counted in `funnel`; the account it is the same person
+ * as has `also_signs_in_as`: [{ account_id, who }]. Nothing here is
  * a token or an id at Stripe or GitHub. `paying` means a subscription that is
  * running or whose last charge failed: a site the operator set to active by
  * hand has no subscription and is not counted.
@@ -5206,11 +5215,23 @@ async function operatorPayments(env, { account = null } = {}) {
  * here: `card`, what the operator keeps about each person (customer-card.js
  * cardFacts; null when nothing is kept), `starts`, when each site's
  * subscription began ({ site id: ms }, from the activity record), and
- * `timeZone`, the one the operator's days are counted in.
+ * `timeZone`, the one the operator's days are counted in. `past` is what is
+ * known of the sites an account no longer has (past-sites.js; a Map, or null
+ * when nothing is known): it tells an account that never had a site from one
+ * that took its site off.
  */
-export function buildCustomers(accounts, rows, { now = Date.now(), asking = null, card = null, starts = null, timeZone = undefined } = {}) {
+export function buildCustomers(accounts, rows, { now = Date.now(), asking = null, card = null, starts = null, timeZone = undefined, past = null } = {}) {
   const opAddress = String((asking && accounts.find(a => a.id === asking)?.email) || '').toLowerCase() || null;
   const cardBy = new Map((card?.cards || []).map(c => [c.account_id, c]));
+  // The accounts the operator left off the list, and for each account the others left off as the same person.
+  const leftOff = (id) => { const c = cardBy.get(id); return c && (c.off_list === 'mine' || c.off_list === 'same_person') ? c : null; };
+  const whoBy = new Map(accounts.map(a => [a.id, a.github_login ? `@${a.github_login}` : a.name || a.email || 'no name']));
+  const alsoBy = new Map();
+  for (const c of card?.cards || []) {
+    if (c.off_list !== 'same_person' || !whoBy.has(c.account_id) || !whoBy.has(c.same_as)) continue;
+    if (!alsoBy.has(c.same_as)) alsoBy.set(c.same_as, []);
+    alsoBy.get(c.same_as).push({ account_id: c.account_id, who: whoBy.get(c.account_id) });
+  }
   const newestBy = new Map();
   for (const n of card?.newest || []) { if (!newestBy.has(n.account_id)) newestBy.set(n.account_id, {}); newestBy.get(n.account_id)[n.kind] = Number(n.at) || null; }
   const lines = [];
@@ -5252,12 +5273,15 @@ export function buildCustomers(accounts, rows, { now = Date.now(), asking = null
     if (sites.some(s => s.set_up !== 'not started')) reached = 2;
     if (sites.some(s => s.last_publish)) reached = 3;
     if (own.some(s => (s.status === 'active' || s.status === 'past_due') && subscriptionOf(s))) reached = 4;
-    if (!operator) for (let i = 0; i <= reached; i++) funnel[FUNNEL_KEYS[i]]++;
-    // The operator's own accounts are nobody the operator has to write to.
-    if (!operator) {
+    const off = leftOff(a.id);
+    const counted = !operator && !off;
+    if (counted) for (let i = 0; i <= reached; i++) funnel[FUNNEL_KEYS[i]]++;
+    // The operator's own accounts are nobody the operator has to write to, and neither is an account left off the list.
+    if (counted) {
       const paying = (s) => (s.status === 'active' || s.status === 'past_due') && !!subscriptionOf(s);
       lines.push(...needsFor({
         id: a.id, who, address, login, since: Number(a.created_at) || 0, last_seen: a.last_seen ?? null, site_now: a.site_now ?? null,
+        had_site: !!past?.get(a.id), taken_off: past?.get(a.id)?.taken_off || null,
         sites: sites.map((s, i) => ({ ...s, added: Number(own[i].created_at) || 0, editor_seen: own[i].editor_seen || null, paying: paying(own[i]), sub_started: paying(own[i]) ? Number(starts?.[s.id]) || null : null })),
       }, { now, timeZone, card: cardBy.get(a.id) || null, at: newestBy.get(a.id) || {}, recorded: !!card,
         asks: card?.asks ? { days: card.asks.days.get(a.id) || [], setup: card.asks.setup.get(a.id) || null, given: card.asks.given } : null }));
@@ -5272,6 +5296,8 @@ export function buildCustomers(accounts, rows, { now = Date.now(), asking = null
       last_seen: a.last_seen ?? null,
       stage: STAGES[reached],
       operator,
+      ...(off ? { off_list: { reason: off.off_list, ...(off.off_list === 'same_person' ? { same_as: off.same_as || null, same_as_who: whoBy.get(off.same_as) || null } : {}) } } : {}),
+      ...(alsoBy.has(a.id) ? { also_signs_in_as: alsoBy.get(a.id) } : {}),
       // `landing` and `referrer` are there only while CAME_FROM_PAGES is on (customerAccounts asks for them then).
       came_from: a.utm_source || a.utm_medium || a.utm_campaign || a.landing_page || a.referrer ? {
         source: a.utm_source || null, medium: a.utm_medium || null, campaign: a.utm_campaign || null,
