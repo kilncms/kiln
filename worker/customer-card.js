@@ -375,6 +375,36 @@ export async function noteFreeDays(env, siteId, { days = 7, now = Date.now() } =
   }
 }
 
+/**
+ * Why they left, in the person's own answer (asks.js): given on the dashboard
+ * (`via: 'screen'`) or on Stripe's cancel page (`via: 'stripe'`). It replaces
+ * what the card said, the operator's pick included. `line` is the log line
+ * this answer already has, which is then rewritten in place (a tap, then the
+ * note); else a line is added. Answers the line's id. Throws what the
+ * database throws: the caller decides what that means.
+ */
+export async function saidWhy(env, { account_id, site_id = null, reason, note = null, via, line = null, now = Date.now() } = {}) {
+  if (!REASON_CODES.includes(reason)) throw new Error('not a reason on the list');
+  if (!LOG_VIA.left_reason.includes(via)) throw new Error('not a way a reason comes');
+  if (typeof account_id !== 'string' || !account_id) throw new Error('a reason with no account');
+  const kept = note === null || note === undefined || note === '' ? null : cut(String(note), LEFT_NOTE_MAX);
+  const db = env.kiln_cloud;
+  await db.prepare(`INSERT INTO customer_card (account_id, left_reason, left_note, updated_at) VALUES (?, ?, ?, ?)
+    ON CONFLICT(account_id) DO UPDATE SET left_reason = excluded.left_reason, left_note = excluded.left_note, updated_at = excluded.updated_at`)
+    .bind(account_id, reason, kept, now).run();
+  const text = kept ? `${reason}: ${kept}` : reason;
+  if (line) {
+    const r = await db.prepare('UPDATE customer_log SET text = ? WHERE id = ? AND account_id = ? AND kind = \'left_reason\' AND "by" = \'person\'').bind(text, line, account_id).run();
+    if (r?.meta?.changes) return line;
+  }
+  return (await addLine(env, { account_id, site_id, kind: 'left_reason', text, by: 'person', via, at: now }))?.id ?? null;
+}
+
+/** The card no longer says why they left (they came back before the end). The log keeps its lines. */
+export async function unsayWhy(env, account, { now = Date.now() } = {}) {
+  await env.kiln_cloud.prepare('UPDATE customer_card SET left_reason = NULL, left_note = NULL, updated_at = ? WHERE account_id = ?').bind(now, account).run();
+}
+
 /** Every card, for each account the moment of its newest line of each kind, and the newest ASKED_MAX things people asked for. Throws when a table cannot be read. */
 export async function cardFacts(env) {
   const db = env.kiln_cloud;
