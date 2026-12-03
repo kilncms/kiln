@@ -1,0 +1,53 @@
+/**
+ * What a customer is asked, and what Kiln records by itself (migration 0029):
+ * the seven settings that turn its pieces on, each read here and nowhere
+ * else, and the answers a route gives while its piece is off or the database
+ * is not ready. Nothing here reads or writes anything.
+ *
+ *   FIRST_QUESTIONS    three questions on a person's first visit, before their first site
+ *   ADDRESS_CONFIRM    asking an account that has no address for one, and confirming it by its own link
+ *   LEAVING_QUESTIONS  why a person stopped: the question after free days end, "ask for 7 more days",
+ *                      and the reason given to Stripe on cancelling
+ *   CAME_FROM_PAGES    the page of Kiln's a person landed on and the site that sent them
+ *   EDITOR_DAYS        the days a site's editor was opened, and a count of its publishes
+ *   SET_UP_FOR_ME      "send me your site's link": a person asks the operator to set their site up
+ *   OPERATOR_COPY      the operator copies a site in for a person, or runs a copy again
+ *
+ * Each is on only when its setting is exactly "on", there is a database, and
+ * what it stands on is there too (said at each below). While one is off its
+ * piece writes and reads nothing: a customer's route answers OFF, an
+ * operator's route NOT_RECORDING, and /cloud/me leaves the piece's field out.
+ * On a database migration 0029 has not reached, a customer's route answers
+ * NOT_READY. A page says "saved" or "sent" only when `recorded` is true.
+ */
+import { customerMailOn, operatorFirst } from './mail.js';
+import { cardOn } from './customer-card.js';
+import { bringOn } from './bring.js';
+
+/** The seven settings, in the order above. */
+export const ENGAGE_SWITCHES = Object.freeze(['FIRST_QUESTIONS', 'ADDRESS_CONFIRM', 'LEAVING_QUESTIONS', 'CAME_FROM_PAGES', 'EDITOR_DAYS', 'SET_UP_FOR_ME', 'OPERATOR_COPY']);
+
+const set = (env, name) => String(env?.[name] || '').trim() === 'on' && !!env?.kiln_cloud;
+
+export const firstQuestionsOn = (env) => set(env, 'FIRST_QUESTIONS');
+/** Needs customer mail: the link that confirms an address is sent to it. */
+export const addressConfirmOn = (env) => set(env, 'ADDRESS_CONFIRM') && customerMailOn(env);
+/** Needs the customer card: the answers are lines of its log and fields of the card. */
+export const leavingQuestionsOn = (env) => set(env, 'LEAVING_QUESTIONS') && cardOn(env);
+/** Needs the campaign tags: the page and the sending site arrive with them, on the same route. */
+export const cameFromPagesOn = (env) => set(env, 'CAME_FROM_PAGES') && String(env?.CAMPAIGN_TAGS || '').trim() === 'on';
+export const editorDaysOn = (env) => set(env, 'EDITOR_DAYS');
+/** Needs the customer card (the request is a line of its log), the operator's name (the page says who will do it) and the copying of sites. */
+export const setUpForMeOn = (env) => set(env, 'SET_UP_FOR_ME') && cardOn(env) && !!operatorFirst(env) && bringOn(env);
+/** Needs the copying of sites. */
+export const operatorCopyOn = (env) => set(env, 'OPERATOR_COPY') && bringOn(env);
+
+/** A customer's route while its piece is off: nothing was read or written. */
+export const OFF = Object.freeze({ ok: true, recorded: false, reason: 'off' });
+/** A customer's route on a database migration 0029 has not reached. */
+export const NOT_READY = Object.freeze({ ok: true, recorded: false, reason: 'not_ready' });
+/** An operator's route while its piece is off. */
+export const NOT_RECORDING = Object.freeze({ ok: true, recording: false });
+
+/** True for the error a database gives when migration 0029 has not reached it: a column or a table it does not have. */
+export const notReady = (e) => /no such (column|table)/i.test(String(e?.message || e));
