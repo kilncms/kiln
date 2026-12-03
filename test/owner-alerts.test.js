@@ -108,9 +108,9 @@ test('subscribed: said once, whichever of Stripe\'s two notices comes first and 
   club(env);
   const paid = event('checkout.session.completed', checkout());
   await deliver(env, paid);
-  assert.deepEqual(subjects(mail), ['Kiln: @ben-example subscribed (cloud, Rowing Club)']);
+  assert.deepEqual(subjects(mail), ['Kiln: @ben-example subscribed (Kiln Cloud, Rowing Club)']);
   const said = body(alerts(mail)[0]);
-  assert.match(said[0], /^@ben-example now pays for Rowing Club: the cloud plan/);
+  assert.match(said[0], /^@ben-example now pays for Rowing Club: Kiln Cloud\b(?! \+)/);
   assert.equal(said.at(-1), `Write and say thank you while it is fresh: ${ADMIN}`, 'the last line says what to do and gives the admin page');
   assert.deepEqual(marks(kv), ['oalert:subscribed:site-1:sub_1']);
   assert.ok(Math.abs(kv.expires.get('oalert:subscribed:site-1:sub_1') - (Date.now() / 1000 + 400 * 86400)) < 120, 'the mark is kept 400 days');
@@ -131,7 +131,7 @@ test('subscribed: said once, whichever of Stripe\'s two notices comes first and 
   const other = shop();
   club(other.env);
   await deliver(other.env, event('customer.subscription.created', subscription()));
-  assert.deepEqual(subjects(other.mail), ['Kiln: @ben-example subscribed (cloud, Rowing Club)']);
+  assert.deepEqual(subjects(other.mail), ['Kiln: @ben-example subscribed (Kiln Cloud, Rowing Club)']);
   await deliver(other.env, event('checkout.session.completed', checkout()));
   assert.equal(alerts(other.mail).length, 1, 'once');
   // The technical note is still sent, as before.
