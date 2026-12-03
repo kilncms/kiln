@@ -6,6 +6,24 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.18.1] - 2026-12-03
+
+Six of the seven pieces that came switched off in 0.18.0 are now on for Kiln
+Cloud, the service we run. A service you host yourself is not changed by
+this: each setting is off there until you set it to "on" yourself.
+
+### Changed
+
+- **On for Kiln Cloud** (`[env.production.vars]` in `worker/wrangler.toml`):
+  `EDITOR_DAYS`, `CAME_FROM_PAGES`, `FIRST_QUESTIONS`, `LEAVING_QUESTIONS`,
+  `SET_UP_FOR_ME` and `ADDRESS_CONFIRM`. The 0.18.0 entry below says what
+  each one does and what it keeps. Our privacy page lists every item, with
+  why it is kept and for how long.
+- **Still off:** `OPERATOR_COPY`, the operator copying a site in for a
+  customer.
+- The top of the file (`[vars]`), which a service you host yourself starts
+  from, still has all seven off.
+
 ## [0.18.0] - 2026-12-03
 
 This release is for whoever runs a Kiln service. People who edit a site see
