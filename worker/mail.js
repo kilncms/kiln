@@ -1,7 +1,7 @@
 /**
  * The few emails Kiln Cloud writes to a customer.
  *
- *   site added       what to do next, and the day the free trial ends
+ *   site added       the one next step first, and the day the free trial ends
  *   trial ends soon  two days before that day
  *   trial ended      editing is off, and what turns it back on
  *   editing stopped  a site Kiln hosts, when its paid plan has ended: the day
@@ -127,17 +127,40 @@ const staysRegistered = ({ name, until }) => `${name} stays registered until ${d
 
 const whyLine = (host) => `You are getting this because ${host} was added to Kiln Cloud with this email address. Reply to this email to reach a person.`;
 
-/** Sent once when a site is added. `endsAt`: when its free trial runs out (ms). */
-export function siteAddedMail({ origin, plan, endsAt, dashboard }) {
+// ── The operator's own lines (the customer plan, 2026-12) ──
+// A welcome mail asks one question in the operator's name, and the "ends soon" mail offers one more week for a
+// reply. Both only where the service has an operator's name (OPERATOR_NAME): a reply to either is work for a
+// person, and a service somebody runs themselves, with no such person, reads as before.
+const firstWord = (v) => String(v || '').replace(/[\s\u0000-\u001f]+/g, ' ').trim().split(' ')[0].slice(0, 40) || null;
+/** The first word of the operator's name ("Ada" of "Ada Lovelace"), or null when the service has none. */
+export const operatorFirst = (env) => firstWord(env && env.OPERATOR_NAME);
+/** The one question a welcome mail asks, and who asks it. [] when the service has no operator's name. */
+const whatBroughtYou = (operator) => (firstWord(operator)
+  ? ['One question, if you have a second: what made you try Kiln today? Just reply, it comes straight to me.', firstWord(operator)]
+  : []);
+const MORE_TIME = 'Need more time? Reply to this email and we add a week, once.';
+const THE_REST = 'The rest, when you need it:';
+const ONE_CHANGE = 'Click any outlined words or picture, change them, and press Publish.';
+
+/**
+ * Sent once when a site is added. `endsAt`: when its free trial runs out (ms).
+ * The one next step comes first: a site in its owner's repository is set up
+ * from the dashboard (Kiln adds itself, then marks what can be edited) before
+ * anything on it can be changed. `operator`: the operator's name, when the
+ * service has one.
+ */
+export function siteAddedMail({ origin, plan, endsAt, dashboard, operator = null }) {
   const host = hostOf(origin), day = dayWords(endsAt);
   return message(`${host} is on Kiln: what to do next`, [
     'Hello,',
-    `${host} is added to Kiln, and its free trial runs until ${day}. No card is needed for the trial.`,
-    `To edit the site, open ${String(origin).replace(/\/+$/, '')}/kiln and sign in with GitHub. Click any outlined words or picture, change them, and press Publish.`,
-    'To let someone else edit, open the Kiln menu on your site and choose People & access. They sign in with Google, or with a link sent to their email, and need no GitHub account.',
-    `To keep editing after ${day}, press Subscribe on the site's row in your dashboard. ${planOf(plan)} is ${priceOf(plan)} a month for the site, and you can cancel any time.`,
+    `${host} is added to Kiln. The next step is to finish the set-up on the site's row in your dashboard. Kiln adds itself to the site and marks what can be edited, each as one change in your own repository.`,
     dashboard,
-    'The guide for site owners covers the rest:',
+    `Then try one change: open ${String(origin).replace(/\/+$/, '')}/kiln and sign in with GitHub. ${ONE_CHANGE}`,
+    `The free trial runs until ${day}. No card is needed for the trial. To keep editing after ${day}, press Subscribe on the site's row in your dashboard. ${planOf(plan)} is ${priceOf(plan)} a month for the site, and you can cancel any time.`,
+    ...whatBroughtYou(operator),
+    THE_REST,
+    'To let someone else edit, open the Kiln menu on your site and choose People & access. They sign in with Google, or with a link sent to their email, and need no GitHub account.',
+    'The guide for site owners:',
     'https://kilncms.com/owners',
   ], whyLine(host));
 }
@@ -162,18 +185,19 @@ const daysOver = (endsAt) => Number(endsAt) <= Date.now();
  * site's name as its owner typed it. `address`: its temporary address.
  * `endsAt`: when its free trial runs out (ms).
  */
-export function siteStartedMail({ name, address, endsAt, dashboard }) {
+export function siteStartedMail({ name, address, endsAt, dashboard, operator = null }) {
   const site = String(name || '').replace(/[\s\u0000-\u001f]+/g, ' ').trim() || 'Your new site';
   const day = dayWords(endsAt), at = String(address).replace(/\/+$/, '');
   return message(`${site} is started on Kiln: what to do next`, [
     'Hello,',
-    `${site} is started. Kiln made its files and keeps them for you, so there is nothing to install and nothing to store.`,
-    `Its temporary address is ${at}. The site is up there about a minute after your dashboard has put it on Kiln's hosting. If the site's row in your dashboard has a button that says Put it on Kiln's hosting, press it.`,
-    'To edit the site, open your dashboard and press Open the editor on the site\'s row. There is no password. Click any outlined words or picture, change them, and press Publish.',
-    ...keptFreeDays(day, daysOver(endsAt)),
-    'To use a domain of your own for the site, add it from the same row in your dashboard and follow the steps there.',
-    'Your dashboard:',
+    `${site} is started. Try one change now: open your dashboard and press Open the editor on the site's row. There is no password. ${ONE_CHANGE}`,
     dashboard,
+    ...keptFreeDays(day, daysOver(endsAt)),
+    ...whatBroughtYou(operator),
+    THE_REST,
+    'Kiln made the site\'s files and keeps them for you, so there is nothing to install and nothing to store.',
+    `Its temporary address is ${at}. The site is up there about a minute after your dashboard has put it on Kiln's hosting. If the site's row in your dashboard has a button that says Put it on Kiln's hosting, press it.`,
+    'To use a domain of your own for the site, add it from the same row in your dashboard and follow the steps there.',
   ], `You are getting this because ${site} was started on Kiln Cloud with this email address. Reply to this email to reach a person.`);
 }
 
@@ -190,20 +214,22 @@ const bareAddress = (address) => String(address || '').replace(/^https?:\/\//i, 
  * `from`: the old site's address. `pages`: how many pages were copied.
  * `endsAt`: when its free trial runs out (ms).
  */
-export function siteCopiedMail({ name, address, up = false, from, pages, endsAt, dashboard }) {
+export function siteCopiedMail({ name, address, up = false, from, pages, endsAt, dashboard, operator = null }) {
   const site = String(name || '').replace(/[\s\u0000-\u001f]+/g, ' ').trim() || 'Your site';
   const day = dayWords(endsAt), at = String(address).replace(/\/+$/, '');
   return message('Your site is copied', [
     'Hello,',
-    `Kiln copied ${pagesWords(Number(pages) || 0)} from ${bareAddress(from)} into a new site called ${site}. Kiln keeps its files for you, so there is nothing to install and nothing to store. Your old site was only read, and nothing on it was changed.`,
+    `Kiln copied ${pagesWords(Number(pages) || 0)} from ${bareAddress(from)} into a new site called ${site}. Your old site was only read, and nothing on it was changed.`,
     up
       ? `The copy is up at its temporary address, ${at}. Open that address to see your site.`
       : `The copy is not up yet. Open your dashboard and press Put it on Kiln's hosting on the site's row. The site is then up at its temporary address, ${at}, about a minute later.`,
-    "Some things did not come across: shops and carts, forms that posted to the old site, logins and members' areas. The report on the site's row in your dashboard lists what to check.",
-    'To edit the site, open your dashboard and press Open the editor on the site\'s row. There is no password. Click any outlined words or picture, change them, and press Publish.',
-    ...keptFreeDays(day, daysOver(endsAt)),
-    'Your dashboard:',
+    `Then try one change: open your dashboard and press Open the editor on the site's row. There is no password. ${ONE_CHANGE}`,
     dashboard,
+    ...keptFreeDays(day, daysOver(endsAt)),
+    ...whatBroughtYou(operator),
+    THE_REST,
+    'Kiln keeps the copy\'s files for you, so there is nothing to install and nothing to store.',
+    "Some things did not come across: shops and carts, forms that posted to the old site, logins and members' areas. The report on the site's row in your dashboard lists what to check.",
   ], `You are getting this because a copy of ${bareAddress(from)} was asked for on Kiln Cloud with this email address. Reply to this email to reach a person.`);
 }
 
@@ -227,20 +253,31 @@ export function copyFailedMail({ address, why, next, again = true, dashboard }) 
   ], `You are getting this because a copy of ${shown} was asked for on Kiln Cloud with this email address. Reply to this email to reach a person.`);
 }
 
-export function trialEndingMail({ origin, plan, endsAt, dashboard, kept = false, domain = null }) {
+export function trialEndingMail({ origin, plan, endsAt, dashboard, kept = false, domain = null, published = null, operator = null }) {
   const host = hostOf(origin), day = dayWords(endsAt);
+  const subscribe = `press Subscribe on the site's row in your dashboard before then. ${planOf(plan)} is ${priceOf(plan)} a month for the site, and you can cancel any time.`;
+  // `published`: whether a change has been published through Kiln (true or false), or null where that is not known.
+  const editor = kept
+    ? 'open your dashboard and press Open the editor on the site\'s row'
+    : `open ${String(origin).replace(/\/+$/, '')}/kiln and sign in`;
+  const did = published === true
+    ? [`You have already published changes to it with Kiln. To keep editing after ${day}, ${subscribe}`]
+    : published === false
+      ? [`You have not published a change with Kiln yet. It takes a minute to try: ${editor}. ${ONE_CHANGE}`, `To keep editing after ${day}, ${subscribe}`]
+      : [`To keep editing after that, ${subscribe}`];
   return message(`The Kiln free trial for ${host} ends on ${day}`, [
     'Hello,',
     `The free trial for ${host} ends on ${day}.`,
-    `To keep editing after that, press Subscribe on the site's row in your dashboard before then. ${planOf(plan)} is ${priceOf(plan)} a month for the site, and you can cancel any time.`,
+    ...did,
     dashboard,
+    ...(firstWord(operator) ? [MORE_TIME] : []),
     `If you do nothing, editing switches off on ${day}. Your site, its files and everything already published stay exactly as they are, and subscribing later turns editing back on.`,
     ...(plan === 'managed' ? [hostedAfterTrial(kept), ...(domain ? [liveAtDomain(domain)] : [])] : []),
   ], whyLine(host));
 }
 
 /** Sent once, when a free trial has run out and nobody subscribed. */
-export function trialEndedMail({ origin, plan, dashboard, kept = false, domain = null }) {
+export function trialEndedMail({ origin, plan, dashboard, kept = false, domain = null, operator = null }) {
   const host = hostOf(origin);
   return message(`The Kiln free trial for ${host} has ended`, [
     'Hello,',
@@ -249,7 +286,9 @@ export function trialEndedMail({ origin, plan, dashboard, kept = false, domain =
     ...(plan === 'managed' ? [hostedAfterTrial(kept), ...(domain ? [liveAtDomain(domain)] : [])] : []),
     `To turn editing back on, press Subscribe on the site's row in your dashboard. ${planOf(plan)} is ${priceOf(plan)} a month for the site. Editing comes back as soon as the payment is confirmed.`,
     dashboard,
-    'If Kiln was not right for the site, there is nothing to cancel and nothing to remove. We would be glad to hear what was missing: reply to this email.',
+    ...(firstWord(operator)
+      ? ['If Kiln was not right for the site, there is nothing to cancel and nothing to remove.', 'What made you stop? Just reply. I read every answer.', firstWord(operator)]
+      : ['If Kiln was not right for the site, there is nothing to cancel and nothing to remove. We would be glad to hear what was missing: reply to this email.']),
   ], whyLine(host));
 }
 
