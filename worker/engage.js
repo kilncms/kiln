@@ -11,6 +11,9 @@
  *   CAME_FROM_PAGES    the page of Kiln's a person landed on and the site that sent them
  *   EDITOR_DAYS        the days a site's editor was opened, and a count of its publishes
  *   SET_UP_FOR_ME      "send me your site's link": a person asks the operator to set their site up
+ *                      (SET_UP_AUTOMATIC "on": the copy starts at once instead, as the person's own
+ *                      copy button would start it, and only what could not start or failed goes to the
+ *                      operator; a setting of this piece, not a switch of its own)
  *   OPERATOR_COPY      the operator copies a site in for a person, or runs a copy again
  *   AUTO_NOTES         Kiln sends each customer the note their stage calls for, by itself (auto-notes.js, migration 0030)
  *
@@ -40,6 +43,11 @@ export const cameFromPagesOn = (env) => set(env, 'CAME_FROM_PAGES') && String(en
 export const editorDaysOn = (env) => set(env, 'EDITOR_DAYS');
 /** Needs the customer card (the request is a line of its log), the operator's name (the page says who will do it) and the copying of sites. */
 export const setUpForMeOn = (env) => set(env, 'SET_UP_FOR_ME') && cardOn(env) && !!operatorFirst(env) && bringOn(env);
+/**
+ * "Set it up for me" copies the site in at once (asks.js askedSetUp): the same start as the person's own copy
+ * button, with the same checks, limits and free days. Off, the ask is a line for the operator, as before.
+ */
+export const setUpAutomaticOn = (env) => setUpForMeOn(env) && String(env?.SET_UP_AUTOMATIC || '').trim() === 'on';
 /** Needs the copying of sites. */
 export const operatorCopyOn = (env) => set(env, 'OPERATOR_COPY') && bringOn(env);
 /** Needs the customer card (each note is a line of its log), customer mail (the sender) and the operator's name (the notes are signed with it). */

@@ -86,6 +86,9 @@ EDITOR_DAYS = "off"
 # "Send me your site's link": a person asks the operator to set their site
 # up. Needs CUSTOMER_CARD, OPERATOR_NAME and the copying of sites.
 SET_UP_FOR_ME = "off"
+# "on": that ask starts the copy at once, as the person's own copy button
+# would, and only what could not start or failed goes to the operator.
+SET_UP_AUTOMATIC = "off"
 # The operator copies a site in for a person, or runs a copy again. Needs the
 # copying of sites.
 OPERATOR_COPY = "off"
@@ -280,6 +283,9 @@ EDITOR_DAYS = "on"
 # "Send me your site's link": a person asks the operator to set their site
 # up. Needs CUSTOMER_CARD, OPERATOR_NAME and the copying of sites.
 SET_UP_FOR_ME = "on"
+# "on": that ask starts the copy at once, as the person's own copy button
+# would, and only what could not start or failed goes to the operator.
+SET_UP_AUTOMATIC = "on"
 # The operator copies a site in for a person, or runs a copy again. Needs the
 # copying of sites.
 OPERATOR_COPY = "on"
@@ -431,6 +437,9 @@ EDITOR_DAYS = "on"
 # "Send me your site's link": a person asks the operator to set their site
 # up. Needs CUSTOMER_CARD, OPERATOR_NAME and the copying of sites.
 SET_UP_FOR_ME = "on"
+# "on": that ask starts the copy at once, as the person's own copy button
+# would, and only what could not start or failed goes to the operator.
+SET_UP_AUTOMATIC = "off"
 # The operator copies a site in for a person, or runs a copy again. Needs the
 # copying of sites.
 OPERATOR_COPY = "on"

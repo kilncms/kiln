@@ -43,7 +43,8 @@
  *                                first site (first-answers.js); only while FIRST_QUESTIONS is "on"
  *   POST /cloud/sites/stopped   → {site, reason, note?}: why they stopped, for a site whose free days ran out (asks.js)
  *   POST /cloud/sites/more-days → {site}: asks the operator for 7 more free days. Gives none.
- *   POST /cloud/account/set-up  → {address, mine: true}: asks the operator to set their site up. Copies nothing.
+ *   POST /cloud/account/set-up  → {address, mine: true}: asks the operator to set their site up. Copies nothing, or, with
+ *                                 SET_UP_AUTOMATIC on, starts the copy as /cloud/sites/bring would (asks.js).
  *   POST /cloud/account         → {email}: the address Kiln writes to; "" or null takes it away. While
  *                                  ADDRESS_CONFIRM is "on" a typed address waits, used for nothing, until the
  *                                  link sent to it is opened and Confirm pressed (address.js)
@@ -98,7 +99,7 @@ import { NEED_KEY_RE, NEEDS_HIDE_DAYS, carriedKey, needsFor, needsInOrder, foldN
 import { pastSites } from './past-sites.js';
 import { autoMoreDays } from './auto-notes.js';
 import { saveWelcome, welcomeFor, overviewAnswers, readAnswers, withAnswers, CSV_ANSWERS } from './first-answers.js';
-import { saidStopped, askedMoreDays, askedSetUp, stoppedFor, setUpFor, asksFacts, cancelWhy } from './asks.js';
+import { saidStopped, askedMoreDays, askedSetUp, setUpCopyFailed, stoppedFor, setUpFor, asksFacts, cancelWhy } from './asks.js';
 import { writeSetup, writePage, writeNote } from './operator-write.js';
 import { dailyCheckOn, latestChecks } from './daily-check.js';
 import { totalsOn, totalsPage } from './daily-totals.js';
@@ -2782,7 +2783,8 @@ async function listedSite(request, env, url, tools, id) {
 
 /** The five-minute job's step for sites being brought in (bring.js): a copy whose job has said nothing for half an hour is given up on. Never throws. */
 export function sweepBrings(env, { now = Date.now() } = {}) {
-  return sweepCopies(env, { now, dashboard: env.CLOUD_DASHBOARD || 'https://app.kilncms.com', note: (subject, lines) => notifyOwner(env, subject, lines) });
+  return sweepCopies(env, { now, dashboard: env.CLOUD_DASHBOARD || 'https://app.kilncms.com', note: (subject, lines) => notifyOwner(env, subject, lines),
+    failed: (row, reason) => setUpCopyFailed(env, row, reason, { now }) });
 }
 
 export async function handleCloud(request, env, url, path, tools = {}) {
@@ -3173,8 +3175,27 @@ export async function handleCloud(request, env, url, path, tools = {}) {
   // their account once, in the first hour after it was made, so the operator can read the funnel per campaign.
   // First-party: the dashboard sends what it found in its own address, and nothing else is asked or kept. Off
   // unless the service's CAMPAIGN_TAGS setting is "on", which waits for the privacy page to say so.
+  // Bring my site in for the signed-in person (bring.js), as their own copy button starts it: /cloud/sites/bring,
+  // and "set it up for me" while it copies by itself (SET_UP_AUTOMATIC). { out, site, more }: bringIn's answer,
+  // the site as the dashboard lists it, and `free_days` when the site got none of its own.
+  async function bringFor(sess, { address, name, mine }) {
+    let since = null;   // as for a site that is started: when its free days began, if with an earlier site
+    const out = await bringIn(env, {
+      accountId: sess.account_id, address, name, mine, worker: selfOrigin(url, env), dashboard: dash, by: signedInAs(sess), sign: appJwt, pkcs1: tools.pkcs1 || null,
+      register: ({ id, repo, origin, name, since: began }) => { since = began; return registerSite(env, { id, accountId: sess.account_id, repo, origin, plan: 'managed', kept: true, name, since: began, way: 'copied' }); },
+      forget: async (id) => { const out = await env.kiln_cloud.prepare('DELETE FROM sites WHERE id = ? AND account_id = ? AND kept = 1').bind(id, sess.account_id).run(); await forgetActivity(env, { site_id: id }); await forgetProblems(env, id); await forgetFeatureUse(env, id); return out; },
+      note: (subject, lines) => notifyOwner(env, subject, lines),
+    });
+    if (!out.site) return { out };
+    const site = await listedSite(request, env, url, tools, out.site.id) || { ...out.site, kept: true, bring: out.bring };
+    const freeDays = freeDaysSentence({ since, days: TRIAL_GRACE_DAYS });
+    return { out, site, more: freeDays ? { free_days: freeDays } : {} };
+  }
+
   // What a person asks or answers from the dashboard (asks.js). None of the three changes a site, gives a day,
-  // starts a copy or writes to the person: each makes a line for the operator and tells the operator once.
+  // or writes to the person: each makes a line for the operator and tells the operator once. The one exception:
+  // "set it up for me" while SET_UP_AUTOMATIC is on starts the copy as the person's own button does (bringFor),
+  // and makes a line only when it could not.
   if ((path === '/cloud/sites/stopped' || path === '/cloud/sites/more-days' || path === '/cloud/account/set-up') && request.method === 'POST') {
     if (!sess) return json({ error: 'not signed in' }, 401);
     const asked = await request.json().catch(() => ({}));
@@ -3182,7 +3203,8 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     const out = path === '/cloud/sites/stopped' ? await saidStopped(env, sess.account_id, asked, { endedAt: ended })
       : path === '/cloud/sites/more-days' ? await askedMoreDays(env, sess.account_id, asked, { endedAt: ended,
         autoGrant: (site) => autoMoreDays(env, sess.account_id, site.id, { now: Date.now(), grant: (id) => moreFreeDays(env, id, { always: true }), origin: selfOrigin(url, env), trialDays: TRIAL_GRACE_DAYS }) })
-        : await askedSetUp(env, sess.account_id, asked, { worker: selfOrigin(url, env), dashboard: env.CLOUD_DASHBOARD || 'https://app.kilncms.com' });
+        : await askedSetUp(env, sess.account_id, asked, { worker: selfOrigin(url, env), dashboard: env.CLOUD_DASHBOARD || 'https://app.kilncms.com',
+          copy: (address) => bringFor(sess, { address, name: null, mine: true }) });
     return json(out.body, out.status);
   }
 
@@ -3353,18 +3375,9 @@ export async function handleCloud(request, env, url, path, tools = {}) {
   if (path === '/cloud/sites/bring' && request.method === 'POST') {
     if (!sess) return json({ error: 'not signed in' }, 401);
     const { address, name, mine } = await request.json().catch(() => ({}));
-    let since = null;   // as for a site that is started: when its free days began, if with an earlier site
-    const out = await bringIn(env, {
-      accountId: sess.account_id, address, name, mine, worker: selfOrigin(url, env), dashboard: dash, by: signedInAs(sess), sign: appJwt, pkcs1: tools.pkcs1 || null,
-      register: ({ id, repo, origin, name, since: began }) => { since = began; return registerSite(env, { id, accountId: sess.account_id, repo, origin, plan: 'managed', kept: true, name, since: began, way: 'copied' }); },
-      forget: async (id) => { const out = await env.kiln_cloud.prepare('DELETE FROM sites WHERE id = ? AND account_id = ? AND kept = 1').bind(id, sess.account_id).run(); await forgetActivity(env, { site_id: id }); await forgetProblems(env, id); await forgetFeatureUse(env, id); return out; },
-      note: (subject, lines) => notifyOwner(env, subject, lines),
-    });
+    const { out, site, more } = await bringFor(sess, { address, name, mine });
     if (!out.site) return json({ error: out.error, code: out.code }, out.status);
-    const site = await listedSite(request, env, url, tools, out.site.id) || { ...out.site, kept: true, bring: out.bring };
     // The site is made either way. When its job could not be started, the answer says so and still carries the site.
-    const freeDays = freeDaysSentence({ since, days: TRIAL_GRACE_DAYS });
-    const more = freeDays ? { free_days: freeDays } : {};
     return out.ok ? json({ ok: true, site, ...more }) : json({ error: out.error, code: out.code, site, ...more }, out.status);
   }
   // How a site's copy stands, with the report of what was left out.
@@ -3393,6 +3406,7 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     const out = await copyAnswered(env, {
       body: read.text || '', signature: request.headers.get('X-Kiln-Signature'), worker: selfOrigin(url, env), dashboard: dash,
       trialDays: TRIAL_GRACE_DAYS, sign: appJwt, pkcs1: tools.pkcs1 || null, note: (subject, lines) => notifyOwner(env, subject, lines),
+      failed: (row, reason) => setUpCopyFailed(env, row, reason),
       // A copy that worked goes up on Kiln's hosting by itself, before the job has its answer.
       host: (site) => hostCopied(env, tools, { id: site.id, accountId: site.account_id, worker: selfOrigin(url, env) }),
       // The job waits for its answer while the site is put up, which takes about half a minute. Work handed on to

@@ -360,13 +360,15 @@ export async function alertWantsDays(env, site, { end, given = false } = {}) {
 }
 
 /** Somebody sent their site's address and asked to have it set up: once for that ask (`line`, the number of its log line). Nothing was copied. */
-export async function alertWantsSetup(env, accountId, { line, address } = {}) {
+export async function alertWantsSetup(env, accountId, { line, address, why = null } = {}) {
   if (!ownerAlertsOn(env) || !accountId || !line) return false;
   try {
     const who = await whoIs(env, accountId);
     if (!who) return false;
-    return await once(env, 'wants_setup', [accountId, line], `Kiln: ${who} asked to be set up (${address})`, [
-      `${who} sent ${address} from the dashboard and asked to have it set up. Nothing was copied and no site was made.`,
+    // `why`: the ask was to copy the site in by itself (SET_UP_AUTOMATIC) and could not, for this reason (asks.js setUpWhy).
+    return await once(env, 'wants_setup', [accountId, line], `Kiln: ${who} asked to be set up (${address})${why ? ' and it did not copy by itself' : ''}`, [
+      why ? `${who} sent ${address} from the dashboard and asked to have it set up. It did not copy by itself: ${why}. They were told so, and that you will write to them.`
+        : `${who} sent ${address} from the dashboard and asked to have it set up. Nothing was copied and no site was made.`,
       '',
       `Copy it in for them, or write to them: ${adminPage(env)}`,
     ]);

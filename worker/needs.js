@@ -235,8 +235,10 @@ export function needsFor(p, { now = Date.now(), timeZone, card = null, at = {}, 
   // To be set up: for a month, until a site is added to the account or the operator writes or calls.
   const sent = Number(asks?.setup?.at) || 0;
   if (sent && sent <= now && now - sent < NEEDS_SETUP_DAYS * DAY && !sites.some(s => (Number(s.added) || 0) > sent) && wroteOrCalled <= sent) {
-    add('wants_setup', null, sent, `Sent ${asks.setup.address} on ${dayOf(sent)} and asked to have it set up: copy it in for them${way ? `, or ${way}` : ''}.`,
-      { when: sent, extra: { asked_at: sent, site_address: asks.setup.address } });
+    // `why_text`: it was to copy by itself (SET_UP_AUTOMATIC) and could not, for this reason (asks.js setUpWhy).
+    const why = asks.setup.why_text ? `; it did not copy by itself, because ${asks.setup.why_text}` : '';
+    add('wants_setup', null, sent, `Sent ${asks.setup.address} on ${dayOf(sent)} and asked to have it set up${why}: copy it in for them${way ? `, or ${way}` : ''}.`,
+      { when: sent, extra: { asked_at: sent, site_address: asks.setup.address, ...(asks.setup.why ? { setup_why: asks.setup.why } : {}) } });
   }
 
   const due = recorded && card && isDay(card.next_step_on) && card.next_step_on <= dayIn(now, zone) ? card.next_step_on : null;
