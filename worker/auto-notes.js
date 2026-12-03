@@ -309,7 +309,9 @@ async function deliver(env, accountId, due, { now, origin, settings, invited = n
     if (n.key === 'invite' && (!['few', 'someone_else'].includes(who.said?.editors) || !invited || (await invited(site)) !== false)) continue;
     const words = wordsFor(n.key, noteFacts(env, who, site || who.sites.find(s => s.status !== 'canceled') || who.sites[0] || null, { trialDays, dashboard }), settings?.[n.key]);
     if (!words) continue;
-    return send(env, who, n, words, { now, origin, token: acct.notes_token, exempt });
+    const r = await send(env, who, n, words, { now, origin, token: acct.notes_token, exempt });
+    if (r.reason === 'already') continue;   // this one went before: the next that is due may go
+    return r;
   }
   return why('nothing_fits');
 }
