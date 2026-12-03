@@ -347,7 +347,7 @@ test('every note, filled for the sample person with a name and without: nothing 
   }
   assert.match(FOOTER, /^You're getting this because you have a Kiln account\. Stop these notes:$/);
   const own = previewNote(env, 'come_back', { subject: 'Kiln changed', text: '{hi}\n\nWant another week? Reply.\n\n{operator}' });
-  assert.equal(own.text.split(`\n\n${FOOTER} `)[0], 'Hi Ada!\n\nWant another week? Reply.\n\nOlive');
+  assert.equal(own.text.split(`\n\n${FOOTER} `)[0], 'Hi Ada!\n\nWant another week? Reply.\n\nOlive Example');   // {operator} on a line of its own is the signature: the full name
 });
 
 test('seven more days on the first ask, once for a site and only once, with the note; a second ask is the operator\'s', { skip: d1Skip }, async () => {

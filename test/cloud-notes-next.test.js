@@ -1,0 +1,211 @@
+// The notes, next: Kiln's words as a template (`raw`), the words without the
+// footer (`body`), one pause for every automatic note, and four small things
+// (blank letters in names, the mail log's paging, a waiting next note, the
+// paid-up day). Every clock is given, but for the routes, which read the real one.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import worker from '../worker/index.js';
+import { fakeKV, withFetch } from './worker-harness.js';
+import { cloudEnv, addAccount, d1Skip } from './d1-fake.js';
+import { runAutoNotes, saveNoteSetting, previewNote, rawNote, sendAsked, AUTO_KEYS, FOOTER } from '../worker/auto-notes.js';
+import { previewOf } from '../worker/auto-notes-admin.js';
+import { answering, addLine } from '../worker/customer-card.js';
+import { autoNotesPeople } from '../worker/cloud.js';
+import { morningSummary } from '../worker/owner-alerts.js';
+import { plainName, draftFor, noteFacts } from '../worker/operator-write.js';
+
+const HOUR = 3600e3, DAY = 86400e3;
+const T0 = Date.UTC(2026, 11, 7, 12, 0);   // a Monday, 12:00 in UTC: inside the hours
+const OP = 'op-token', OWNER = 'owner@example.com', TOKEN = 'B'.repeat(32);
+const quiet = (fn) => withFetch(async () => undefined, fn);
+
+async function world({ mode = 'on' } = {}) {
+  const sent = [], owner = [], kv = fakeKV();
+  const env = cloudEnv(kv, {
+    CLOUD_ADMIN: 'operator', CLOUD_ADMIN_ID: '4242',
+    CUSTOMER_CARD: 'on', AUTO_NOTES: mode, ACTIVITY_RECORD: 'on', FIRST_QUESTIONS: 'on', LEAVING_QUESTIONS: 'on',
+    NOTIFY: { send: async (m) => { (m.to === OWNER ? owner : sent).push(m); } }, NOTIFY_TO: OWNER, OWNER_ALERTS: 'on',
+    CUSTOMER_MAIL_FROM: 'hello@example.com', CUSTOMER_MAIL_REPLY_TO: 'hello@example.com', OPERATOR_NAME: 'Olive Example', OPERATOR_TIMEZONE: 'UTC',
+    HOSTING_SERVICE_URL: 'https://kiln.example', CLOUD_DASHBOARD: 'https://app.example',
+  });
+  env.kiln_cloud.exec('DELETE FROM accounts');
+  addAccount(env, { id: 'acct-op', github_login: 'operator', github_id: 4242, email: 'op@example.com', created_at: T0 - 400 * DAY });
+  kv.map.set(`csess:${OP}`, JSON.stringify({ account_id: 'acct-op', login: 'operator', uid: 4242, gh: 'gho_op' }));
+  kv.map.set('csess:google', JSON.stringify({ account_id: 'acct-op', login: null, uid: 4242, gh: null, google: { sub: 'g-1', email: 'op@example.com', name: 'Op' } }));
+  kv.map.set('csess:email', JSON.stringify({ account_id: 'acct-op', login: null, uid: 4242, gh: null, byEmail: { email: 'op@example.com' } }));
+  kv.map.set('csess:cust', JSON.stringify({ account_id: 'acct-ben', login: 'ben-example', uid: 77, gh: 'gho_ben' }));
+  await run(env, T0 - 60 * DAY);   // the switch-on day, long before anybody here signed up
+  return { env, kv, sent, owner, db: env.kiln_cloud };
+}
+const run = (env, now) => quiet(() => runAutoNotes(env, { now, people: () => autoNotesPeople(env, { now }), invited: async () => false }));
+const person = (env, id, name, created_at) => { addAccount(env, { id, github_login: id, email: `${id}@example.com`, name, created_at }); env.kiln_cloud.exec(`UPDATE accounts SET notes_token = ? WHERE id = '${id}'`, (id + TOKEN).slice(0, 32)); };
+async function ask(env, method, path, { token = OP, body } = {}) {
+  const headers = token ? { Authorization: `Bearer ${token}` } : {};
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  const res = await quiet(() => worker.fetch(new Request(`https://worker.example${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) }), env));
+  const text = await res.text();
+  let json = null; try { json = JSON.parse(text); } catch { json = null; }
+  return { status: res.status, body: json, text };
+}
+const marks = (db) => db.row("SELECT COUNT(*) AS n FROM gates WHERE key GLOB 'auto*'").n;
+
+// ─── 1. raw ─────────────────────────────────────────────────────────────────
+
+test('raw: Kiln\'s words as a template; saved unchanged it passes the save\'s checks and reads exactly as Kiln\'s words for the sample person', { skip: d1Skip }, async () => {
+  const { env } = await world();
+  const page = await ask(env, 'GET', '/admin/cloud/notes');
+  assert.equal(page.status, 200);
+  const raws = Object.fromEntries(page.body.notes.map(n => [n.key, n.raw]));
+  assert.deepEqual(Object.keys(raws), AUTO_KEYS);
+  assert.deepEqual(AUTO_KEYS.filter(k => raws[k] === null), ['come_back']);
+  for (const key of AUTO_KEYS.filter(k => raws[k])) {
+    const raw = raws[key];
+    assert.deepEqual(raw, rawNote(key), key);
+    assert.match(raw.text, /^\{hi\}[!,]?/, key);
+    assert.match(raw.text, /\n\n\{operator\}\nKiln$/, `${key}: signed`);
+    assert.doesNotMatch(raw.subject + raw.text, /Ada|Olive|example|Stop these notes|\[/, key);
+    const before = page.body.notes.find(n => n.key === key).kiln;
+    const saved = await ask(env, 'POST', '/admin/cloud/notes/save', { body: { key, subject: raw.subject, text: raw.text } });
+    assert.equal(saved.status, 200, `${key}: ${saved.text}`);
+    assert.deepEqual(saved.body.note.own, raw, key);
+    const p = await ask(env, 'POST', '/admin/cloud/notes/preview', { body: { key } });
+    // more_days_given: Kiln's words name the day when it is known, a template cannot, so its raw is the case with no day.
+    if (key === 'more_days_given') {
+      const noDay = { first: 'Ada', site_label: 'ada.example.com', dashboard: 'https://app.kilncms.com', editors: 'few' };
+      assert.deepEqual(previewNote(env, key, raw, noDay), previewNote(env, key, null, noDay), key);
+    } else {
+      assert.deepEqual({ subject: p.body.subject, text: p.body.body }, before, key);
+    }
+    await ask(env, 'POST', '/admin/cloud/notes/save', { body: { key, reset: true } });
+  }
+  assert.match(raws.no_site_last.text, /^\{hi\},\n/);
+  assert.match(raws.hello.text, /This is \{operator\}, the founder of Kiln/);
+});
+
+// ─── 2. body ────────────────────────────────────────────────────────────────
+
+test('preview body: text is body and the footer; sending body as the words puts out the same mail as sending nothing', { skip: d1Skip }, async () => {
+  const { env } = await world();
+  const sample = await ask(env, 'POST', '/admin/cloud/notes/preview', { body: { key: 'hello' } });
+  assert.equal(sample.body.text, `${sample.body.body}\n\n${FOOTER} https://kiln.example/notes/stop?t=…`);
+  assert.ok(sample.body.text.endsWith('https://kiln.example/notes/stop?t=…'));
+  assert.doesNotMatch(sample.body.body, /Stop these notes/);
+  const mails = [];
+  for (const words of [false, true]) {
+    const w = await world();
+    for (const k of AUTO_KEYS) await saveNoteSetting(w.env, k, { mode: k === 'hello' ? 'ask' : 'off' }, { now: 1 });
+    person(w.env, 'acct-ben', 'Ben Example', T0 - 2 * HOUR);
+    const p = await previewOf(w.env, { key: 'hello', account_id: 'acct-ben' }, { dashboard: 'https://app.example' });
+    assert.equal(p.text, `${p.body}\n\n${FOOTER} https://kiln.example/notes/stop?t=…`);
+    assert.doesNotMatch(p.body, /Stop these notes/);
+    const body = { key: 'hello', account_id: 'acct-ben', send_id: 'press-000000000001', ...(words ? { subject: p.subject, text: p.body } : {}) };
+    const r = await quiet(() => answering(() => sendAsked(w.env, body, { now: T0, people: () => autoNotesPeople(w.env, { now: T0 }), origin: 'https://kiln.example', invited: async () => false, dashboard: 'https://app.example' })));
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(w.sent.length, 1);
+    mails.push(w.sent[0]);
+  }
+  assert.deepEqual(mails[1], mails[0]);
+});
+
+// ─── 3. One pause ───────────────────────────────────────────────────────────
+
+test('pause-all: a run with three people due sends nothing and takes no mark; Resume sends them on the next run; GET notes, the overview and the 8:00 mail say so', { skip: d1Skip }, async () => {
+  const { env, db, sent, owner } = await world();
+  for (const id of ['acct-a', 'acct-b', 'acct-c']) person(env, id, `${id.slice(5).toUpperCase()} Person`, T0 - 2 * HOUR);
+  let r = await ask(env, 'POST', '/admin/cloud/notes/pause-all', { body: { paused: true } });
+  assert.equal(r.status, 200);
+  assert.equal(r.body.paused, true);
+  assert.ok(r.body.paused_at > 0);
+  const at = r.body.paused_at;
+  r = await ask(env, 'POST', '/admin/cloud/notes/pause-all', { body: { paused: true } });
+  assert.equal(r.body.paused_at, at, 'pausing again keeps the first moment');
+  const out = await run(env, T0);
+  assert.equal(out.reason, 'paused');
+  assert.equal(sent.length, 0);
+  assert.equal(marks(db), 0, 'no once mark, rest or cap taken');
+  assert.equal(db.row("SELECT COUNT(*) AS n FROM customer_log WHERE kind = 'note'").n, 0, 'no line per person');
+  const page = await ask(env, 'GET', '/admin/cloud/notes');
+  assert.deepEqual([page.body.paused, page.body.paused_at], [true, at]);
+  assert.equal((await ask(env, 'GET', '/admin/cloud/overview')).body.notes_paused, true);
+  r = await ask(env, 'POST', '/admin/cloud/notes/pause-all', { body: { paused: false } });
+  assert.deepEqual(r.body, { ok: true, paused: false, paused_at: null });
+  assert.equal((await ask(env, 'GET', '/admin/cloud/overview')).body.notes_paused, undefined);
+  await run(env, T0 + 5 * 60e3);
+  assert.deepEqual(sent.map(m => m.to).sort(), ['acct-a@example.com', 'acct-b@example.com', 'acct-c@example.com']);
+  // The next morning, paused again: the 8:00 mail says so on its first line.
+  await ask(env, 'POST', '/admin/cloud/notes/pause-all', { body: { paused: true } });
+  const m = await quiet(() => morningSummary(env, { now: Date.UTC(2026, 11, 8, 8, 5) }));
+  assert.equal(m.sent, true, JSON.stringify(m));
+  const last = owner.at(-1), said = typeof last.raw === 'string' ? last.raw : String(last.text ?? '');
+  assert.match(said, /\r?\n\r?\nNotes are paused\.\r?\n/, 'the first line of the mail');
+});
+
+test('pause-all: refused for signed out, a customer, and Google or email sessions with the operator\'s GitHub id; a bad body; 503 not_ready without the table, which reads as not paused', { skip: d1Skip }, async () => {
+  const { env, db, sent } = await world();
+  for (const token of [null, 'cust', 'google', 'email', 'nobody']) {
+    const r = await ask(env, 'POST', '/admin/cloud/notes/pause-all', { token, body: { paused: true } });
+    assert.equal(r.status, 403, String(token));
+    assert.deepEqual(r.body, { error: 'forbidden' }, String(token));
+  }
+  assert.equal(db.row('SELECT COUNT(*) AS n FROM auto_notes_paused').n, 0);
+  for (const body of [{}, { paused: 'yes' }, { paused: 1 }, []]) {
+    const r = await ask(env, 'POST', '/admin/cloud/notes/pause-all', { body });
+    assert.deepEqual([r.status, r.body.code], [400, 'bad_request'], JSON.stringify(body));
+  }
+  db.exec('DROP TABLE auto_notes_paused');
+  const r = await ask(env, 'POST', '/admin/cloud/notes/pause-all', { body: { paused: true } });
+  assert.deepEqual([r.status, r.body.code], [503, 'not_ready']);
+  const page = await ask(env, 'GET', '/admin/cloud/notes');
+  assert.deepEqual([page.status, page.body.paused, page.body.paused_at], [200, false, null]);
+  person(env, 'acct-a', 'Ann Person', T0 - 2 * HOUR);
+  await run(env, T0);
+  assert.equal(sent.length, 1, 'not paused: the note goes');
+});
+
+// ─── 4. Small things ────────────────────────────────────────────────────────
+
+test('plainName drops the blank letters U+2800 and U+3164', () => {
+  assert.equal(plainName('Ad\u2800a\u3164'), 'Ada');
+  assert.equal(plainName('\u2800\u3164 \u3164'), '');
+});
+
+test('mail log: two lines with one `at` across a page edge are both shown, with next_before and next_before_id', { skip: d1Skip }, async () => {
+  const { env } = await world();
+  person(env, 'acct-ben', 'Ben Example', T0 - 10 * DAY);
+  const at = Date.now() - HOUR;
+  for (const k of ['hello', 'no_site', 'no_site_last']) await addLine(env, { account_id: 'acct-ben', kind: 'wrote', text: `S ${k}\n\nwords`, by: 'kiln', via: 'auto', send_key: `auto:${k}:acct-ben:-`, at });
+  const one = await ask(env, 'GET', '/admin/cloud/mail?limit=2');
+  assert.equal(one.body.mail.length, 2);
+  assert.equal(one.body.next_before, at);
+  assert.equal(one.body.next_before_id, one.body.mail[1].id);
+  const two = await ask(env, 'GET', `/admin/cloud/mail?limit=2&before=${one.body.next_before}&before_id=${one.body.next_before_id}`);
+  assert.equal(two.body.mail.length, 1);
+  assert.deepEqual([two.body.next_before, two.body.next_before_id], [null, null]);
+  assert.equal(new Set([...one.body.mail, ...two.body.mail].map(l => l.id)).size, 3, 'no line skipped');
+  assert.equal((await ask(env, 'GET', `/admin/cloud/mail?before=${at}`)).body.mail.length, 0, 'before alone: older than that moment, as before');
+  for (const q of ['before_id=5', `before=${at}&before_id=x`]) assert.deepEqual([(await ask(env, 'GET', `/admin/cloud/mail?${q}`)).status, (await ask(env, 'GET', `/admin/cloud/mail?${q}`)).body.code], [400, 'bad_before'], q);
+});
+
+test('next_note names a note that will wait for the operator, with waits: true', { skip: d1Skip }, async () => {
+  for (const mode of ['ask', 'auto']) {
+    const { env } = await world();
+    for (const k of AUTO_KEYS) await saveNoteSetting(env, k, { mode: k === 'hello' ? mode : 'off' }, { now: 1 });
+    person(env, 'acct-ben', 'Ben Example', Date.now() - 10 * 60e3);
+    const c = (await ask(env, 'GET', '/admin/cloud/overview')).body.customers.find(x => x.id === 'acct-ben');
+    assert.equal(c.next_note?.key, 'hello', mode);
+    assert.equal(c.next_note.waits, mode === 'ask' ? true : undefined, mode);
+  }
+});
+
+test('cancel_why says the paid-up day when the site has one, and the end of the billing period when it does not', () => {
+  const words = (f) => draftFor('cancel_why', { first: 'Ada', site_label: 'shop', operator: 'Olive', operator_name: 'Olive Example', auto: true, ...f }).text;
+  assert.match(words({ paid_until: 'Friday, January 8' }), /You're paid up until Friday, January 8, and everything stays exactly as it is until then\./);
+  assert.match(words({}), /You're paid up until the end of your billing period, and everything/);
+  const env = { OPERATOR_NAME: 'Olive Example' };
+  const site = { id: 's1', name: 'Shop', status: 'canceled', access_until: Date.UTC(2027, 0, 8, 15), created_at: Date.UTC(2026, 10, 1) };
+  const who = { name: 'Ada Example', sites: [site] };
+  const f = noteFacts(env, who, site, { trialDays: 7, dashboard: 'https://app.example' });
+  assert.match(f.paid_until, /January 8/);
+  assert.equal(noteFacts(env, who, { ...site, status: 'active' }, { trialDays: 7, dashboard: 'https://app.example' }).paid_until, null);
+  assert.equal(noteFacts(env, who, { ...site, access_until: null }, { trialDays: 7, dashboard: 'https://app.example' }).paid_until, null);
+});
