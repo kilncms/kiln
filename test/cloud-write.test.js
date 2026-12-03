@@ -108,7 +108,7 @@ test('write: the draft for a person is filled from their account and site, with 
     assert.deepEqual(body, {
       ok: true, recording: true, to: 'ben@example.com', login: 'ben-example', can_send: true, from: 'Olive Operator <cloud@example.com>', reply_to: 'hello@example.com',
       kind: 'trial_ending',
-      kinds: [{ kind: 'blank', label: 'A note from scratch' }, { kind: 'say_hello', label: 'Say hello' }, { kind: 'not_published', label: 'Try one change' }, { kind: 'trial_ending', label: 'Trial ends soon' }, { kind: 'check_in', label: 'How is it going?' }],
+      kinds: [{ kind: 'blank', label: 'A blank note' }, { kind: 'say_hello', label: 'Say hello' }, { kind: 'not_published', label: 'Try one change' }, { kind: 'trial_ending', label: 'Trial ending' }, { kind: 'check_in', label: 'Check in' }],
       ...draftFor('trial_ending', facts), facts, site_id: 'site-ben',
     });
     assert.equal(body.subject, 'Need more time?');
@@ -288,6 +288,7 @@ test('write: a note with something missing or wrong is refused in a plain senten
       [{ account_id: 'nobody' }, 400, 'no_such_account'], [{ account_id: undefined }, 400, 'no_such_account'], [{ account_id: ['acct-ben'] }, 400, 'no_such_account'],
       [{ site_id: 'site-1' }, 400, 'not_their_site'], [{ site_id: 'no-such-site' }, 400, 'not_their_site'],
       [{ about_log_id: 999 }, 400, 'bad_line'], [{ about_log_id: 'x' }, 400, 'bad_line'],
+      [{ clear_next_step: 'yes' }, 400, 'bad_clear_next_step'], [{ clear_next_step: 1 }, 400, 'bad_clear_next_step'],
       [{ account_id: 'acct-eve', site_id: undefined }, 400, 'no_address'],
     ]) {
       const r = await write(env, over);
@@ -354,6 +355,47 @@ test('write: a note about something the person asked for marks it told, and only
     // The overview's list of what people asked for says so.
     const asked = (await call(env, 'GET', '/admin/cloud/overview')).body.reasons.asked;
     assert.deepEqual(asked.map(a => [a.account_id, a.told_at]), [['acct-1', null], ['acct-ben', r.body.told.told_at]]);
+  });
+});
+
+test('write: a note that was the next step clears it from the card, sent or logged, and the follow-up leaves the list; a failed send leaves it', { skip: d1Skip }, async () => {
+  const { env, sent, notify } = world();
+  const seed = () => env.kiln_cloud.exec('INSERT INTO customer_card (account_id, came_for, next_step, next_step_on, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(account_id) DO UPDATE SET next_step = excluded.next_step, next_step_on = excluded.next_step_on', 'acct-ben', 'a shop for my club', 'send the link', '2026-01-05', 5);
+  const card = () => ({ ...env.kiln_cloud.row('SELECT came_for, next_step, next_step_on FROM customer_card WHERE account_id = ?', 'acct-ben') });
+  const due = async () => (await call(env, 'GET', '/admin/cloud/overview')).body.needs_you.filter(n => n.account_id === 'acct-ben').map(n => n.kind);
+  seed();
+  await quiet(async () => {
+    assert.deepEqual(await due(), ['follow_up_due', 'trial_ending']);
+    // Without the word, a note leaves the next step alone: the follow-up stays on the list.
+    assert.equal((await write(env, { kind: 'blank', via: 'mail' })).body.next_step_cleared, undefined);
+    assert.deepEqual(card(), { came_for: 'a shop for my club', next_step: 'send the link', next_step_on: '2026-01-05' });
+    assert.deepEqual(await due(), ['follow_up_due']);
+    // `false` is the same as not saying it.
+    assert.equal((await write(env, { kind: 'blank', via: 'mail', send_id: sendId(2), clear_next_step: false })).status, 200);
+    assert.equal(card().next_step, 'send the link');
+    // A send that fails clears nothing.
+    notify.fail = true;
+    assert.equal((await write(env, { kind: 'blank', send_id: sendId(3), clear_next_step: true })).status, 502);
+    assert.deepEqual(card(), { came_for: 'a shop for my club', next_step: 'send the link', next_step_on: '2026-01-05' });
+    // Sent from Kiln with the word: the step and its day go, the rest of the card stays, and the line leaves.
+    notify.fail = false;
+    const done = await write(env, { kind: 'blank', send_id: sendId(3), clear_next_step: true });
+    assert.deepEqual([done.status, done.body.sent, done.body.next_step_cleared], [200, true, true]);
+    assert.equal(sent.length, 1);
+    assert.deepEqual(card(), { came_for: 'a shop for my club', next_step: null, next_step_on: null });
+    assert.deepEqual(await due(), []);
+    // Logged as sent from the operator's own mail: the same.
+    seed();
+    assert.deepEqual(await due(), ['follow_up_due']);
+    const logged = await write(env, { kind: 'blank', via: 'mail', send_id: sendId(4), clear_next_step: true });
+    assert.deepEqual([logged.status, logged.body.sent, logged.body.next_step_cleared], [200, false, true]);
+    assert.deepEqual(card(), { came_for: 'a shop for my club', next_step: null, next_step_on: null });
+    assert.deepEqual(await due(), []);
+    // A person with no card: there is nothing to clear, and the note is logged all the same.
+    const eve = await write(env, { account_id: 'acct-eve', site_id: undefined, kind: 'blank', via: 'mail', send_id: sendId(5), clear_next_step: true });
+    assert.deepEqual([eve.status, eve.body.next_step_cleared], [200, true]);
+    assert.equal(env.kiln_cloud.row('SELECT COUNT(*) n FROM customer_card').n, 1);
+    assert.equal(sent.length, 1);
   });
 });
 

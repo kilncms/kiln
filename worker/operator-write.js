@@ -29,7 +29,7 @@
 import { mailAddress, addressSql, dayWords, trialEndsAt } from './mail.js';
 import { noteActivity } from './activity.js';
 import { subscriptionOf } from './billing.js';
-import { Refusal, answering, chars, lineId, cardOn, addLine, sentBefore, wroteFromKilnAfter, dropLine, askedLine, hasAsked, tellAsked, cardFieldsOf } from './customer-card.js';
+import { Refusal, answering, chars, lineId, cardOn, addLine, sentBefore, wroteFromKilnAfter, dropLine, askedLine, hasAsked, tellAsked, clearNextStep, cardFieldsOf } from './customer-card.js';
 
 export const SUBJECT_MAX = 200;
 export const NOTE_MAX = 5000;
@@ -40,20 +40,20 @@ const WORDS_MAX = 280;
 
 /** Every draft, in the order the compose dialog lists them, with the few words it puts on each. */
 export const DRAFTS = Object.freeze([
-  ['blank', 'A note from scratch'],
+  ['blank', 'A blank note'],
   ['say_hello', 'Say hello'],
-  ['not_set_up', 'Offer to connect their site'],
-  ['stuck_setup', 'Offer to finish the set-up'],
+  ['not_set_up', 'Not set up yet'],
+  ['stuck_setup', 'Stuck in set-up'],
   ['not_published', 'Try one change'],
-  ['first_publish', 'Their change is live'],
-  ['trial_ending', 'Trial ends soon'],
-  ['trial_ended', 'Trial ended: what stopped you?'],
-  ['come_back', 'Come back, it is fixed'],
-  ['check_in', 'How is it going?'],
+  ['first_publish', 'First change is live'],
+  ['trial_ending', 'Trial ending'],
+  ['trial_ended', 'Trial ended: what stopped you'],
+  ['come_back', 'Come back, with a reason'],
+  ['check_in', 'Check in'],
   ['payment_failed', 'Payment failed'],
   ['thank_you_paid', 'Thank you for subscribing'],
-  ['paid_month', 'A month in: one question'],
-  ['its_live', 'What they asked for is live'],
+  ['paid_month', 'A month in'],
+  ['its_live', 'What you asked for is live'],
 ].map(Object.freeze));
 export const DRAFT_KINDS = Object.freeze(DRAFTS.map(([kind]) => kind));
 
@@ -251,9 +251,13 @@ export function writePage(env, params, { trialDays = 7, dashboard = '' } = {}) {
 const ALREADY = () => new Refusal('That note was already sent.', 'already_sent', 409);
 
 /**
- * POST /admin/cloud/write: { account_id, site_id?, kind, subject, text, send_id, via, about_log_id? }.
+ * POST /admin/cloud/write: { account_id, site_id?, kind, subject, text, send_id, via, about_log_id?, clear_next_step? }.
  * via "kiln": one plain-text email to the account's address, then the two
- * lines. via "mail": the operator sent it themselves; the two lines only.
+ * lines. via "mail": the operator sent it themselves, or reached the person
+ * some other way; the two lines only, and no address is needed.
+ * `about_log_id`: the note tells the person about something they asked for,
+ * and its line is marked told. `clear_next_step: true`: the note was the
+ * next step on the person's card, which is cleared with its day.
  * Everything is checked before anything is written or sent, in this order:
  * the request, the ten seconds, the line (the database takes a `send_id`
  * once), the send, the activity line. A send that fails takes the line away
@@ -276,6 +280,7 @@ export function writeNote(env, body, { now = Date.now() } = {}) {
     if (typeof b.send_id !== 'string' || !SEND_ID_RE.test(b.send_id)) throw new Refusal('This note has no number of its own. Close it, open it again and send it from there.', 'bad_send_id');
     const about = b.about_log_id === undefined || b.about_log_id === null || b.about_log_id === '' ? null : await askedLine(env, who.id, lineId(b.about_log_id));
     if (!about && !(b.about_log_id === undefined || b.about_log_id === null || b.about_log_id === '')) throw new Refusal('That is not something this person asked for.', 'bad_line');
+    if (b.clear_next_step !== undefined && typeof b.clear_next_step !== 'boolean') throw new Refusal('Whether the next step is done is true or false.', 'bad_clear_next_step');
     const fromKiln = b.via === 'kiln';
     const mail = sender(env);
     if (fromKiln && !who.address) throw new Refusal('Kiln has no address for this person, so nothing can be sent from here.', 'no_address');
@@ -302,6 +307,8 @@ export function writeNote(env, body, { now = Date.now() } = {}) {
     await noteActivity(env, { account_id: who.id, site_id: site ? site.id : null, kind: 'operator_wrote', by: 'operator', detail: { mail: 'personal', way: b.via }, at: now });
     let told = null;
     if (about) { try { told = await tellAsked(env, who.id, about.id, now); } catch (e) { console.warn(JSON.stringify({ evt: 'customer_log_not_written', detail: String(e?.message || e).slice(0, 160) })); } }
-    return { ok: true, sent: fromKiln, line, ...(told ? { told } : {}) };
+    let cleared = false;
+    if (b.clear_next_step === true) { try { await clearNextStep(env, who.id, now); cleared = true; } catch (e) { console.warn(JSON.stringify({ evt: 'customer_card_not_written', detail: String(e?.message || e).slice(0, 160) })); } }
+    return { ok: true, sent: fromKiln, line, ...(told ? { told } : {}), ...(cleared ? { next_step_cleared: true } : {}) };
   });
 }
