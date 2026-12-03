@@ -59,7 +59,13 @@ export const CONTACT_KINDS = Object.freeze(['wrote', 'replied', 'call']);
  * own mail. Why a person left was said by the person on the dashboard's screen, or to Stripe on cancelling
  * (a reason the operator filled in has none). A line of any other kind has none.
  */
-export const LOG_VIA = Object.freeze({ wrote: Object.freeze(['kiln', 'mail', 'auto']), replied: Object.freeze(['mail']), left_reason: Object.freeze(['screen', 'stripe']) });
+/**
+ * `wants_setup` with a `via`: the ask that was to copy the site in by itself (SET_UP_AUTOMATIC) and could not, and
+ * why: a refusal of the start (bring.js, keeps.js) or the reason the copy failed (bring.js copyTrouble).
+ */
+export const SETUP_VIA = Object.freeze(['not_now', 'copied_often', 'one_unpaid', 'your_limit', 'too_many', 'no_job', 'not_started', 'half_made', 'not_set_up', 'bad_name',
+  'unreachable', 'blank', 'nothing', 'tool', 'no_answer']);
+export const LOG_VIA = Object.freeze({ wrote: Object.freeze(['kiln', 'mail', 'auto']), replied: Object.freeze(['mail']), left_reason: Object.freeze(['screen', 'stripe']), wants_setup: SETUP_VIA });
 export const TEXT_MAX = 2000;
 /** A line that says the operator wrote keeps the whole note: its subject (200 at most), a blank line, its text (5,000 at most). */
 export const WROTE_MAX = 200 + 2 + 5000;

@@ -4,7 +4,8 @@
  *
  *   POST /cloud/sites/stopped     { site, reason, note? }   why they stopped, for a site whose free days ran out
  *   POST /cloud/sites/more-days   { site }                  asks the operator for 7 more free days
- *   POST /cloud/account/set-up    { address, mine: true }   asks the operator to set their site up
+ *   POST /cloud/account/set-up    { address, mine: true }   asks the operator to set their site up, or, with
+ *                                                           SET_UP_AUTOMATIC on, starts the copy at once
  *
  * None of the three changes a site, gives a day, starts a copy or writes to
  * the person. Each keeps what was said on the person's card and in their log
@@ -19,10 +20,10 @@
  * Stripe signed (the caller checked that), from whichever notice carries it,
  * and keeps it once for that subscription. It never throws.
  */
-import { leavingQuestionsOn, setUpForMeOn, OFF, NOT_READY, notReady } from './engage.js';
-import { cardOn, addLine, addLineUnless, chars, saidWhy, unsayWhy, cardFieldsOf, LEFT_REASONS, LEFT_NOTE_MAX } from './customer-card.js';
+import { leavingQuestionsOn, setUpForMeOn, setUpAutomaticOn, OFF, NOT_READY, notReady } from './engage.js';
+import { cardOn, addLine, addLineUnless, chars, saidWhy, unsayWhy, cardFieldsOf, LEFT_REASONS, LEFT_NOTE_MAX, SETUP_VIA } from './customer-card.js';
 import { noteActivity } from './activity.js';
-import { cleanAddress, ownAddresses, bringSentence } from './bring.js';
+import { cleanAddress, ownAddresses, bringSentence, copiesForAccount, copyTrouble } from './bring.js';
 import { alertSaidWhy, alertWantsDays, alertWantsSetup } from './owner-alerts.js';
 import { take } from './gates.js';
 
@@ -159,13 +160,87 @@ export async function askedMoreDays(env, accountId, body, { endedAt, now = Date.
   } catch (e) { return fell('more_days', e); }
 }
 
+// ─── Set it up for me ─────────────────────────────────────────────────────────
+
 /**
- * POST /cloud/account/set-up. Starts no copy and makes no site: one line for
- * the operator's list. The address is checked as a copy's would be (bring.js),
- * with bring's own sentences; `worker` and `dashboard` are this service's own
- * addresses, which nobody can ask to have set up.
+ * What the person reads when "set it up for me" copies by itself
+ * (SET_UP_AUTOMATIC): first person plural, and nobody named.
  */
-export async function askedSetUp(env, accountId, body, { worker = '', dashboard = '', now = Date.now() } = {}) {
+export const SETUP_SAID = Object.freeze({
+  started: 'We are copying your site in now. We will email you when it is ready, usually in a few minutes.',
+  copying: 'We are already copying this site in for you. We will email you when it is ready, usually in a few minutes.',
+  copied: 'This site is already copied in for you. Open it from your list of sites.',
+  failed: 'We tried to copy this site in and it did not work. We have passed it on, and we will write to you about setting it up.',
+  busy: 'We are already starting a site for you. Give it a minute, then reload this page.',
+  passed: 'We have passed your request on, and we will write to you about setting it up.',
+  often: 'That was sent many times today. Try again tomorrow.',
+});
+/** Why the copy did not start, as the person reads it; `SETUP_SAID.passed` follows when the operator was asked. */
+const COULD_NOT = Object.freeze({
+  not_now: 'You copied this site here in the last 30 days, so we cannot copy it again by ourselves.',
+  copied_often: 'This site has been copied here several times in the last 30 days, so we cannot copy it by ourselves.',
+  one_unpaid: 'You already have a site here that is not paid for, so we cannot start another one by ourselves.',
+  your_limit: 'You have started as many new sites this week as we allow, so we cannot copy this one by ourselves.',
+  too_many: 'We have started a lot of new sites in the last hour, so we could not copy yours just now.',
+  no_job: 'We made your site, and we could not start copying into it just now.',
+});
+export const setUpRefusal = (code) => COULD_NOT[code] || 'We could not start copying your site just now.';
+
+/** Why it did not go by itself, as the operator reads it (the alert and the operator's list), by the line's `via`. */
+export function setUpWhy(code) {
+  const said = {
+    not_now: 'this account copied the same site in the last 30 days',
+    copied_often: 'the same site was copied 3 times in 30 days by accounts that pay for nothing',
+    one_unpaid: 'they already have a site that is not paid for',
+    your_limit: 'they have started as many sites this week as an account may',
+    too_many: 'the service started as many new sites in the last hour as it may',
+    no_job: 'the site was made and its copy job could not be started',
+    not_started: 'the copy could not be started', half_made: 'the copy could not be started', not_set_up: 'the copy could not be started', bad_name: 'the copy could not be started',
+  }[code];
+  if (said) return said;
+  return SETUP_VIA.includes(code) ? `the copy failed: ${copyTrouble(code).why}` : null;
+}
+
+const setUpKey = (siteId) => `setupcopy:${siteId}`;
+const SETUP_MARK_SECONDS = 2 * 86400;   // a copy answers or is given up on in 30 minutes; the mark outlives both
+/** The same address asked by the same account in the last 30 days. */
+const SAME = 'account_id = ? AND kind = \'wants_setup\' AND text = ? AND at > ?';
+
+/**
+ * A copy of this address already on this account from the last 30 days (a site
+ * that is still there): { site_id, bring }, or null.
+ */
+async function copyHeld(env, accountId, address, now) {
+  const row = await env.kiln_cloud.prepare('SELECT c.site_id FROM conversions c JOIN sites s ON s.id = c.site_id AND s.account_id = c.account_id WHERE c.account_id = ? AND c.address = ? AND c.created_at > ? ORDER BY c.created_at DESC LIMIT 1')
+    .bind(accountId, address, now - SETUP_AGAIN_DAYS * DAY).first();
+  if (!row) return null;
+  return { site_id: row.site_id, bring: (await copiesForAccount(env, accountId, { now }))[row.site_id] || null };
+}
+
+/**
+ * POST /cloud/account/set-up. The address is checked as a copy's would be
+ * (bring.js), with bring's own sentences; `worker` and `dashboard` are this
+ * service's own addresses, which nobody can ask to have set up.
+ *
+ * SET_UP_AUTOMATIC off: starts no copy and makes no site, one line for the
+ * operator's list. Answers { ok, recorded, asked_at, address }.
+ *
+ * SET_UP_AUTOMATIC on, with `copy` (cloud.js: the person's own copy button,
+ * `/cloud/sites/bring`, with that address and the tick, nothing else):
+ *   · it started: no line and no alert. The site is marked so that its copy,
+ *     if it fails, goes to the operator once (setUpCopyFailed). Answers
+ *     { ok: true, started: true, address, message, site, free_days? }, `site`
+ *     as the copy button gives it, its `bring` the copy's progress.
+ *   · `busy` (a start for this account is under way): refused, 409, no line.
+ *   · the account already holds a copy of this address (a second press, or
+ *     thirty at once): { ok: true, started: false, reason: 'already', address,
+ *     message, site_id, bring }, no line.
+ *   · any other refusal: the person reads why at once, and one line goes to
+ *     the operator with the reason in its `via`, and one alert that says why.
+ *     Answers today's line answer with { started: false, why, message } and,
+ *     when the site was made and its job could not start, `site`.
+ */
+export async function askedSetUp(env, accountId, body, { worker = '', dashboard = '', now = Date.now(), copy = null } = {}) {
   if (!setUpForMeOn(env)) return answer(OFF);
   try {
     const b = objectOf(body);
@@ -173,22 +248,67 @@ export async function askedSetUp(env, accountId, body, { worker = '', dashboard 
     const at = cleanAddress(b.address, ownAddresses(env, [worker, dashboard]));
     if (!at.ok) return refuse(400, at.code, at.error);
     const db = env.kiln_cloud;
+    let why = null, made = null;
+    if (setUpAutomaticOn(env) && typeof copy === 'function') {
+      const got = await copy(at.address) || {};
+      const out = got.out || {};
+      if (out.ok) {
+        try { await env.KILN.put(setUpKey(out.site.id), JSON.stringify({ account: accountId, address: at.address, at: now }), { expirationTtl: SETUP_MARK_SECONDS }); } catch (e) { failed('set_up_mark', e); }
+        return answer({ ok: true, started: true, address: at.address, message: SETUP_SAID.started, site: got.site, ...(got.more || {}) });
+      }
+      if (out.code === 'busy') return refuse(409, 'busy', SETUP_SAID.busy);
+      const held = out.site ? null : await copyHeld(env, accountId, at.address, now);
+      if (held) {
+        const state = held.bring?.state;
+        const message = state === 'done' ? SETUP_SAID.copied : state === 'failed' ? SETUP_SAID.failed : SETUP_SAID.copying;
+        return answer({ ok: true, started: false, reason: 'already', address: at.address, message, site_id: held.site_id, bring: held.bring });
+      }
+      why = SETUP_VIA.includes(out.code) ? out.code : 'not_started';
+      made = got.site || null;
+    }
+    const refused = why ? { started: false, why, message: `${setUpRefusal(why)} ${SETUP_SAID.passed}`, ...(made ? { site: made } : {}) } : {};
     // One statement writes the line only when this address was not sent in the last 30 days and the last day has
     // fewer than three asks. Asks that arrive at the same moment cannot each read a count the others have not
     // written to yet: the database checks and writes for each in turn.
-    const SAME = 'account_id = ? AND kind = \'wants_setup\' AND text = ? AND at > ?';
     const same = [accountId, at.address, now - SETUP_AGAIN_DAYS * DAY];
-    const line = await addLineUnless(env, { account_id: accountId, kind: 'wants_setup', text: at.address, by: 'person', at: now },
+    const line = await addLineUnless(env, { account_id: accountId, kind: 'wants_setup', text: at.address, by: 'person', via: why, at: now },
       `NOT EXISTS (SELECT 1 FROM customer_log WHERE ${SAME}) AND (SELECT COUNT(*) FROM customer_log WHERE account_id = ? AND kind = 'wants_setup' AND at > ?) < ?`,
       [...same, accountId, now - DAY, SETUP_A_DAY]);
     if (!line) {
       const before = await db.prepare(`SELECT id, at FROM customer_log WHERE ${SAME} ORDER BY at DESC, id DESC LIMIT 1`).bind(...same).first();
-      return before ? answer({ ok: true, recorded: false, reason: 'already', asked_at: before.at }) : OFTEN();
+      if (before) return answer({ ok: true, recorded: false, reason: 'already', asked_at: before.at, ...refused });
+      const often = OFTEN();
+      return why ? { status: often.status, body: { ...often.body, started: false, why, message: `${setUpRefusal(why)} ${SETUP_SAID.often}` } } : often;
     }
     await noteActivity(env, { account_id: accountId, kind: 'asked_operator', by: 'person', detail: { step: 'set_up' } });
-    await alertWantsSetup(env, accountId, { line: line?.id, address: at.address });
-    return answer({ ok: true, recorded: true, asked_at: line?.at ?? now, address: at.address });
+    await alertWantsSetup(env, accountId, { line: line?.id, address: at.address, why: why ? setUpWhy(why) : null });
+    return answer({ ok: true, recorded: true, asked_at: line?.at ?? now, address: at.address, ...refused });
   } catch (e) { return fell('set_up', e); }
+}
+
+/**
+ * A copy has failed (bring.js copyAnswered and sweepCopies, for a try the
+ * person started). When "set it up for me" started it by itself, the operator
+ * is asked once: one `wants_setup` line with the reason in its `via`, and one
+ * alert. The mark is taken first, and the line is written only while this
+ * address has none from the last 30 days, so a second failure, the 30-minute
+ * sweep and the job's late answer add nothing. True when the line was written.
+ * Never throws.
+ */
+export async function setUpCopyFailed(env, row, reason, { now = Date.now() } = {}) {
+  try {
+    if (!env?.KILN || !env?.kiln_cloud || !row?.site_id || !row.account_id || !cardOn(env)) return false;
+    const key = setUpKey(row.site_id);
+    const mark = await env.KILN.get(key);
+    if (!mark) return false;
+    await env.KILN.delete(key);
+    const why = SETUP_VIA.includes(reason) ? reason : 'tool';
+    const line = await addLineUnless(env, { account_id: row.account_id, site_id: row.site_id, kind: 'wants_setup', text: row.address, by: 'person', via: why, at: now },
+      `NOT EXISTS (SELECT 1 FROM customer_log WHERE ${SAME})`, [row.account_id, row.address, now - SETUP_AGAIN_DAYS * DAY]);
+    if (!line) return false;
+    await alertWantsSetup(env, row.account_id, { line: line.id, address: row.address, why: setUpWhy(why) });
+    return true;
+  } catch (e) { failed('set_up_failed', e); return false; }
 }
 
 /**
@@ -218,13 +338,18 @@ export async function stoppedFor(env, accountId, sites, { endedAt, now = Date.no
   } catch (e) { if (!notReady(e)) failed('stopped_read', e); return null; }
 }
 
-/** `set_up` on /cloud/me: null while the piece is off, else { on, asked_at, address } from the newest ask of the last 30 days. */
+/**
+ * `set_up` on /cloud/me: null while the piece is off, else { on, asked_at, address } from the newest ask of the last
+ * 30 days. With SET_UP_AUTOMATIC on it also says `automatic: true` (the box copies at once) and `why`: the reason
+ * that ask went to the operator instead (a line's `via`), or null.
+ */
 export async function setUpFor(env, accountId, { now = Date.now() } = {}) {
   if (!setUpForMeOn(env)) return null;
   try {
-    const line = await env.kiln_cloud.prepare('SELECT at, text FROM customer_log WHERE account_id = ? AND kind = \'wants_setup\' AND at > ? ORDER BY at DESC, id DESC LIMIT 1')
+    const line = await env.kiln_cloud.prepare('SELECT at, text, via FROM customer_log WHERE account_id = ? AND kind = \'wants_setup\' AND at > ? ORDER BY at DESC, id DESC LIMIT 1')
       .bind(accountId, now - SETUP_AGAIN_DAYS * DAY).first();
-    return { on: true, asked_at: line ? Number(line.at) : null, address: line?.text || null };
+    const out = { on: true, asked_at: line ? Number(line.at) : null, address: line?.text || null };
+    return setUpAutomaticOn(env) ? { ...out, automatic: true, why: line?.via || null } : out;
   } catch (e) { if (!notReady(e)) failed('set_up_read', e); return { on: false, asked_at: null, address: null }; }
 }
 
@@ -239,12 +364,12 @@ export async function asksFacts(env, { now = Date.now() } = {}) {
   if (!cardOn(env)) return null;
   try {
     const db = env.kiln_cloud;
-    const rows = (await db.prepare('SELECT account_id, site_id, kind, at, text FROM customer_log WHERE kind IN (\'wants_days\', \'wants_setup\') AND at > ? ORDER BY at DESC, id DESC LIMIT 2000')
+    const rows = (await db.prepare('SELECT account_id, site_id, kind, at, text, via FROM customer_log WHERE kind IN (\'wants_days\', \'wants_setup\') AND at > ? ORDER BY at DESC, id DESC LIMIT 2000')
       .bind(now - LIST_DAYS * DAY).all())?.results || [];
     const gave = (await db.prepare('SELECT site_id, MAX(at) AS at FROM customer_log WHERE kind = \'note\' AND "by" = \'kiln\' AND site_id IS NOT NULL AND text LIKE \'Gave % more free days for %\' GROUP BY site_id').all())?.results || [];
     const days = new Map(), setup = new Map(), given = new Map(gave.map(g => [g.site_id, Number(g.at) || 0]));
     for (const r of rows) {
-      if (r.kind === 'wants_setup') { if (!setup.has(r.account_id)) setup.set(r.account_id, { at: Number(r.at), address: r.text || '' }); continue; }
+      if (r.kind === 'wants_setup') { if (!setup.has(r.account_id)) setup.set(r.account_id, { at: Number(r.at), address: r.text || '', why: r.via || null, why_text: r.via ? setUpWhy(r.via) : null }); continue; }
       if (!r.site_id) continue;
       const list = days.get(r.account_id) || [];
       if (!list.some(d => d.site_id === r.site_id)) list.push({ site_id: r.site_id, at: Number(r.at) });

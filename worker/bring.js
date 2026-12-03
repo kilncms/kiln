@@ -549,6 +549,16 @@ async function tellOwner(env, row, { site, state, reason, pages = 0, dashboard, 
 }
 
 /**
+ * `failed(row, reason)`, the caller's, for a person's try that failed: "set it
+ * up for me" asks the operator when it started the copy (asks.js
+ * setUpCopyFailed). Not for a try the operator started. Never throws.
+ */
+async function copyFailed(failed, row, reason) {
+  if (typeof failed !== 'function' || byOperator(row)) return;
+  try { await failed(row, reason); } catch { /* the copy's failure is told as before */ }
+}
+
+/**
  * What follows a copy that worked: the site is put on Kiln's hosting, and then
  * its owner is written to. A site that could not be put up changes nothing
  * about the copy, which stays done: the mail says which button puts it up, and
@@ -603,7 +613,7 @@ async function putUpAndTell(env, row, { site, pages, dashboard, trialDays, host,
  * `already: true` and changes nothing.
  */
 export async function copyAnswered(env, { body, signature, worker, dashboard = '', trialDays = 7, sign, pkcs1 = null, note = async () => {}, host = null, later = null,
-  hostWait = HOST_SECONDS * 1000, now = Date.now() } = {}) {
+  hostWait = HOST_SECONDS * 1000, now = Date.now(), failed = null } = {}) {
   const size = typeof body === 'string' ? body.length : (body ? body.byteLength : 0);
   if (size > MOST_ANSWER) return { status: 413, body: { error: 'too large' } };
   if (!(await signedRight(convertSecret(env), body || '', signature))) return { status: 401, body: { error: 'bad signature' } };
@@ -645,6 +655,7 @@ export async function copyAnswered(env, { body, signature, worker, dashboard = '
     const work = putUpAndTell(env, row, { site, pages, dashboard, trialDays, host, note, wait: waits ? hostWait : 0 });
     if (waits) later(work); else await work;
   } else if (site) await tellOwner(env, row, { site, state, reason, pages, dashboard, trialDays });
+  if (site && state === 'failed') await copyFailed(failed, row, reason);
   if (reason === 'tool') {
     try { await note(`Kiln's copy of ${row.address} stopped`, [`Job: ${job}`, `Repository: ${site.repo}`, `What the job said: ${String(said.reason || 'nothing').replace(/\s+/g, ' ').slice(0, 300)}`, `Try: ${row.tries} of ${MOST_TRIES}`,
       ...(byOperator(row) ? [STARTED_BY_OPERATOR] : [])]); }
@@ -684,7 +695,7 @@ async function publishedMeanwhile(env, row, site, note) {
  * failed with `no_answer`, its owner gets the mail, and the operator is told.
  * Ten at most in one run. Never throws.
  */
-export async function sweepCopies(env, { now = Date.now(), note = async () => {}, dashboard = '' } = {}) {
+export async function sweepCopies(env, { now = Date.now(), note = async () => {}, dashboard = '', failed = null } = {}) {
   const out = { failed: 0 };
   if (!env || !env.kiln_cloud || !convertSecret(env)) return out;
   try {
@@ -696,6 +707,7 @@ export async function sweepCopies(env, { now = Date.now(), note = async () => {}
         out.failed++;
         const site = await ownSite(env, row.account_id, row.site_id);
         if (site) await tellOwner(env, row, { site, state: 'failed', reason: 'no_answer', dashboard });
+        if (site) await copyFailed(failed, row, 'no_answer');
         try {
           await note(`Kiln's copy of ${row.address} gave no answer in ${COPY_MINUTES} minutes`, [`Job: ${row.id}`, `Repository: ${site ? site.repo : 'the site was removed'}`,
             `Try: ${row.tries} of ${MOST_TRIES}`, byOperator(row) ? `Look for the job's run in ${convertRepo(env)} on GitHub. ${STARTED_BY_OPERATOR}`
