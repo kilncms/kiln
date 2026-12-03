@@ -28,7 +28,8 @@
  *   POST /google/claim     {code} → member session exchange
  *   GET  /email/login      ?origin=&return_to=&repo= → the page that asks an invited person for their address
  *   POST /email/login      → a sign-in link and code sent to an address on the site's list
- *   GET  /email/open       ?t= → the page the emailed link opens, with a Sign in button
+ *   GET  /email/open       ?t= → the page the emailed link opens, with a Sign in button (for a link that
+ *                           confirms an address, address.js, a Confirm button: that link signs nobody in)
  *   POST /email/open, /email/code → the sign-in, by the link or by the code
  *   POST /members/check    {sid, origin} → is this member sign-in still on the list
  *   ANY  /gh/*             session + path-scoped GitHub API proxy (editors)
@@ -105,6 +106,7 @@ import { bringOn } from './bring.js';
 import { sweepBrings, sweepRegistrations, sweepRenewals, notePublish } from './cloud.js';
 import { billingOn, keepPricesFresh } from './billing.js';
 import { customerMailOn, sendMail, mailAddress, signInLinkMail } from './mail.js';
+import { EMAIL_LINKS_PER_DAY, addressLinkOpen, confirmAddress, addressPages, prunePendingAddresses } from './address.js';
 import { githubTrouble, googleTrouble, troubleBody, troubleLog, githubSilent, GITHUB_DID_NOT_ANSWER, STALE_SIGN_IN, HALF_A_SIGN_IN, UNCONFIRMED_GOOGLE } from './signin-trouble.js';
 import { applyEdits, indexHtml, readValues, pageFileCandidates, safeUrl } from '../src/engine.js';
 import { checkDocumentWrite, checkNewPageWrite, templatePathsFor, checkFragment, checkFragmentWrite, isHtmlPath } from './sanitize-guard.js';
@@ -195,6 +197,9 @@ export default {
     // on Kiln, go. It runs wherever there is a database, also after EDITOR_DAYS was turned off again, so that
     // nothing is kept longer because the recording stopped.
     if (env.kiln_cloud) await cronJob('editor_days', () => pruneEditorDays(env));
+    // An address a person typed and never confirmed (address.js) is cleared after 30 days, whatever
+    // ADDRESS_CONFIRM says now.
+    if (env.kiln_cloud) await cronJob('address_pending', () => prunePendingAddresses(env));
     // The operator's morning list (owner-alerts.js): who to write to today, once a day, at the first run inside
     // the morning hours of the operator's time zone. It is not called while OWNER_ALERTS is off.
     if (ownerAlertsOn(env)) await cronJob('owner_summary', () => morningSummary(env));
@@ -3736,7 +3741,7 @@ const EMAIL_LINKS_PER_ADDRESS = 3;   // in any 15 minutes, counted for every add
 // about one in 25,000 a day. Past the eighth a link is still sent, with no code: the count is kept for an
 // address whoever asks, so refusing outright would let a stranger who knows an address keep its owner from
 // signing in for a day with eight requests. The link itself cannot be guessed, and only the inbox sees it.
-const EMAIL_LINKS_PER_DAY = 8;
+// The number is EMAIL_LINKS_PER_DAY of address.js: a link that confirms an address is counted with these.
 
 const randomHex = (bytes) => [...crypto.getRandomValues(new Uint8Array(bytes))].map(b => b.toString(16).padStart(2, '0')).join('');
 /** Six digits, each of the million equally likely. */
@@ -3916,6 +3921,11 @@ async function emailLoginSend(request, url, env) {
 async function emailOpenPage(url, env) {
   const token = url.searchParams.get('t') || '';
   const rec = /^[a-f0-9]{64}$/.test(token) ? await env.KILN.get(`elink:${await sha256Hex(token)}`, 'json') : null;
+  // A link that confirms an address (address.js) signs nobody in: its page has one Confirm button. The record
+  // says which kind a link is.
+  if (rec ? rec.for === 'address' : url.searchParams.get('for') === 'address') {
+    return privatePage(addressLinkOpen(env, rec) ? html(addressPages.ask(rec, token)) : html(addressPages.gone(dashboardPlace(env).dash), 410));
+  }
   // `for` in the address only picks the words of the page for a link that no longer works.
   if (!rec || !(rec.exp > Date.now())) return privatePage(html(linkGone(url.searchParams.get('for') === 'dashboard' ? dashboardPlace(env) : null), 410));
   return privatePage(html(`<h1>${rec.for ? 'Sign in to your Kiln dashboard' : `Sign in to ${esc(siteWords(rec.origin))}`}</h1>
@@ -3929,19 +3939,37 @@ async function emailOpenPage(url, env) {
 async function emailOpenFinish(request, env) {
   const form = await request.formData().catch(() => null);
   const token = String((form && form.get('t')) || '');
-  const gone = () => privatePage(html(linkGone(form && form.get('for') === 'dashboard' ? dashboardPlace(env) : null), 410));
+  const gone = () => privatePage(html(form && form.get('for') === 'address' ? addressPages.gone(dashboardPlace(env).dash) : linkGone(form && form.get('for') === 'dashboard' ? dashboardPlace(env) : null), 410));
   if (!/^[a-f0-9]{64}$/.test(token)) return gone();
   const key = `elink:${await sha256Hex(token)}`;
   const rec = await env.KILN.get(key, 'json');
   if (!rec) return gone();
+  if (rec.for === 'address') return addressOpenFinish(env, key, rec);   // confirms an address; signs nobody in
   await env.KILN.delete(key);
   if (rec.req) await env.KILN.delete(`ecode:${rec.req}`);   // the code in the same email goes with it
   if (!(rec.exp > Date.now())) return gone();
   return emailSignedIn(env, rec);
 }
 
+/**
+ * POST /email/open for a link that confirms an address (address.js). Nobody is signed in and nothing is set in
+ * the browser: the answer is a page that says what happened. Any answer uses the link up, except the database's
+ * trouble of the moment, after which the same link still works.
+ */
+async function addressOpenFinish(env, key, rec) {
+  const dash = dashboardPlace(env).dash;
+  const out = await confirmAddress(env, rec);
+  if (out !== 'try_again') await env.KILN.delete(key);
+  if (out === 'confirmed') return privatePage(html(addressPages.done(rec, dash)));
+  if (out === 'not_newest') return privatePage(html(addressPages.notNewest(dash), 409));
+  if (out === 'try_again') return privatePage(html(addressPages.tryAgain(), 503));
+  return privatePage(html(addressPages.gone(dash), 410));
+}
+
 /** Where a sign-in by email ends once the address is known to be the person's: the dashboard's, or the site's. */
 function emailSignedIn(env, rec) {
+  // A record that confirms an address is never a sign-in, however it got here.
+  if (rec.for === 'address') return privatePage(html(addressPages.gone(dashboardPlace(env).dash), 410));
   if (rec.for === 'dashboard') return emailDashboardSignIn(env, { email: rec.email }, { page: html });
   return signInAtSite(env, { origin: rec.origin, returnTo: rec.returnTo, repo: rec.repo }, { email: rec.email });
 }
