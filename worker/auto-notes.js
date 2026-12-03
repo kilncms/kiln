@@ -202,6 +202,8 @@ export function wordsFor(key, facts = {}, setting = null) {
 
 /** The footer line every note ends with. */
 export const footer = (link) => `${FOOTER} ${link}`;
+/** What stands for the stop link wherever a note is kept or logged: the card, customers.csv, log lines. Only the mail itself carries the token. */
+export const STOP_LINK_SAID = '(stop link)';
 
 const SAMPLE = Object.freeze({ first: 'Ada', site_label: 'ada.example.com', dashboard: 'https://app.kilncms.com', day: 'Friday, December 12', editors: 'few' });
 /**
@@ -341,26 +343,26 @@ async function send(env, who, n, words, { now, origin, token, exempt }) {
   }
   const once = `auto:${n.key}:${who.id}:${n.site_id || '-'}`;
   if (!await take(db, once, { until: now + FAR, now })) { await back(); return why('already'); }
-  const link = `${origin}/notes/stop?t=${await tokenFor(env, who.id, token)}`;
+  const tok = await tokenFor(env, who.id, token);
+  const link = `${origin}/notes/stop?t=${tok}`;
+  const unlinked = (x) => String(x).split(tok).join(STOP_LINK_SAID);
   const text = `${words.text}\n\n${footer(link)}`;
   const subject = String(words.subject).replace(/[\r\n]+/g, ' ').trim();
   // RFC 8058: a mail program's own unsubscribe button posts List-Unsubscribe=One-Click to the stop link,
   // which stops the notes (stopNotes). Cloudflare takes these only with an HTTPS link.
   const headers = /^https:\/\/[^\s<>]+$/.test(link) ? { 'List-Unsubscribe': `<${link}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' } : null;
   let line;
-  try { line = await addLine(env, { account_id: who.id, site_id: n.site_id, kind: 'wrote', text: `${subject}\n\n${text}`, by: 'kiln', via: 'auto', send_key: once, at: now }); }
+  try { line = await addLine(env, { account_id: who.id, site_id: n.site_id, kind: 'wrote', text: `${subject}\n\n${words.text}\n\n${footer(STOP_LINK_SAID)}`, by: 'kiln', via: 'auto', send_key: once, at: now }); }
   catch (e) { await giveBack(db, once).catch(() => {}); await back(); throw e; }
   const mail = from(env);
   try {
     await env.NOTIFY.send({ to: who.address, from: { email: mail.email, name: mail.name }, replyTo: mail.replyTo, subject, text, ...(headers ? { headers } : {}) });
   } catch (e) {
-    console.warn(JSON.stringify({ evt: 'auto_note_not_sent', note: n.key, err: String(e?.message || e).slice(0, 200) }));
+    console.warn(JSON.stringify({ evt: 'auto_note_not_sent', note: n.key, err: unlinked(e?.message || e).slice(0, 200) }));
     try { await dropLine(env, line.id); } catch { /* the line stays: the operator sees a note that did not go */ }
     await back();
-    // Rule 6: once more on the next run, then the operator is told and the note is given up.
-    if (await take(db, `autofail:${once}`, { until: now + FAR, now })) await giveBack(db, once);
-    else await alertAutoNotes(env, 'gave_up', [n.key, who.id, n.site_id || '-'], 'Kiln: an automatic note could not be sent', [`The automatic note "${n.key}" failed twice for one person and is given up. Their card has no line for it; write to them yourself if it matters.`]);
-    return why('send_failed');
+    await giveBack(db, once).catch(() => {});   // rule 6 (runAutoNotes): the run ends here and the note is tried again
+    return why('send_failed', { failed: once, key: n.key, account: who.id, site: n.site_id || '-' });
   }
   await noteActivity(env, { account_id: who.id, site_id: n.site_id, kind: 'operator_wrote', by: 'kiln', detail: { mail: 'auto', step: n.key }, at: now });
   return { sent: true, key: n.key, site_id: n.site_id, line: line?.id ?? null };
@@ -382,7 +384,12 @@ export async function runAutoNotes(env, { now, people, invited = null, trialDays
   const world = typeof people === 'function' ? await people() : people;
   if (!world?.origin) return { ran: true, sent: 0, reason: 'no_origin' };
   const out = { ran: true, sent: 0, notes: [] };
-  for (const entry of world.people || []) {
+  // Rule 6: whoever had a note fail in the last day goes last, so one address that always fails holds nobody back.
+  let failedBefore = new Set();
+  try { failedBefore = new Set(((await env.kiln_cloud.prepare("SELECT key FROM gates WHERE key LIKE 'autofailed:%' AND until > ? AND n > 0").bind(now).all())?.results || []).map(r => String(r.key).slice('autofailed:'.length))); } catch { /* the usual order */ }
+  const everyone = (world.people || []).slice().sort((a, b) => Number(failedBefore.has(a?.p?.id)) - Number(failedBefore.has(b?.p?.id)));
+  let failed = null;
+  for (const entry of everyone) {
     if (entry.operator || entry.off_list || !entry.p?.id) continue;
     const joined = Number(entry.p.since) || 0;
     const due = notesDue(entry, { now, ending: world.ending || {} })
@@ -391,8 +398,31 @@ export async function runAutoNotes(env, { now, people, invited = null, trialDays
     const r = await deliver(env, entry.p.id, due, { now, origin: world.origin, settings, invited, trialDays });
     if (r.sent) { out.sent++; out.notes.push(r.key); }
     if (r.capped === 'hour') break;
+    if (r.reason === 'send_failed') { failed = r; break; }   // the cause may be one that fails every send
   }
+  if (failed) { out.failed = failed.key; await sendFailed(env, failed, out.sent, now); }
   return out;
+}
+
+/**
+ * Rule 6, after a send that failed: the run has ended and the note's once mark
+ * is free again, so the note is tried in the next run. The person goes last in
+ * the runs of the next day. The note is given up only when it failed in two
+ * runs in each of which some other note went (a cause that fails every send
+ * gives nothing up), with its own alert; otherwise the operator gets one alert
+ * for the run, and at most one an hour.
+ */
+async function sendFailed(env, f, othersSent, now) {
+  const db = env.kiln_cloud;
+  try {
+    await take(db, `autofailed:${f.account}`, { until: now + DAY, now });
+    if (othersSent > 0 && !await take(db, `autofail:${f.failed}`, { until: now + FAR, now })) {
+      await take(db, f.failed, { until: now + FAR, now });
+      await alertAutoNotes(env, 'gave_up', [f.key, f.account, f.site], 'Kiln: an automatic note could not be sent', [`The automatic note "${f.key}" failed for one person in two runs in which other notes went, so it is given up. Their card has no line for it; write to them yourself if it matters.`]);
+      return;
+    }
+  } catch (e) { console.warn(JSON.stringify({ evt: 'auto_note_fail_not_kept', err: String(e?.message || e).slice(0, 160) })); }
+  await alertAutoNotes(env, 'send_failed', [Math.floor(now / HOUR)], 'Kiln: automatic notes could not be sent', [`Kiln could not send the automatic note "${f.key}" and stopped this run. Nothing is lost: it and the notes after it are tried again in the next run. If this keeps happening, the mail binding or the sending domain may be refusing every note.`]);
 }
 
 /**
@@ -408,6 +438,11 @@ export async function autoMoreDays(env, accountId, siteId, { now, grant, origin 
   const key = `autodays:${siteId}`;
   try { if (!await take(db, key, { until: now + FAR, now })) return { given: false, reason: 'second' }; }
   catch (e) { if (notReady(e)) return { given: false }; throw e; }
+  // Once per site counts the operator's days too: a site they already gave days to (customer-card.js writes the
+  // line) gets none by itself. A card that cannot be read counts as given.
+  let gave = true;
+  try { gave = !!(await db.prepare('SELECT 1 AS x FROM customer_log WHERE site_id = ? AND kind = \'note\' AND "by" = \'kiln\' AND text LIKE \'Gave % more free days for %\' LIMIT 1').bind(siteId).first()); } catch { gave = true; }
+  if (gave) { await giveBack(db, key).catch(() => {}); return { given: false, reason: 'operator_gave' }; }
   let r = null;
   try { r = await grant(siteId); } catch { r = null; }
   if (!r || r.status !== 200) { await giveBack(db, key).catch(() => {}); return { given: false, reason: 'not_given' }; }
@@ -454,7 +489,7 @@ export async function stopNotes(request, env, { now } = {}) {
   if (!TOKEN_RE.test(t) || !env.kiln_cloud) return nope();
   let row;
   try {
-    row = await env.kiln_cloud.prepare('UPDATE accounts SET notes_stopped_at = ?, notes_stopped_by = \'person\' WHERE notes_token = ? AND notes_stopped_at IS NULL RETURNING id').bind(Number(now) || 0, t).first();
+    row = await env.kiln_cloud.prepare('UPDATE accounts SET notes_stopped_at = ?, notes_stopped_by = \'person\' WHERE notes_token = ? AND (notes_stopped_at IS NULL OR notes_stopped_by <> \'person\') RETURNING id').bind(Number(now) || 0, t).first();
     if (!row && !(await env.kiln_cloud.prepare('SELECT 1 AS x FROM accounts WHERE notes_token = ?').bind(t).first())) return nope();
   } catch (e) { if (notReady(e)) return nope(); throw e; }
   if (row && cardOn(env)) {

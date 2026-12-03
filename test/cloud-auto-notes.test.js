@@ -219,14 +219,14 @@ test('rule 5: between 9:00 and 18:00 in the operator\'s time zone; a note due ou
   assert.equal(sent.length, 1);
 });
 
-test('rule 6: 30 runs at once send each due note once; a failed send is tried once more, then given up and the operator told', { skip: d1Skip }, async () => {
+test('rule 6: 30 runs at once send each due note once; a failed send ends the run and is tried again; it is given up only after failing in two runs in which other notes went', { skip: d1Skip }, async () => {
   const { env, sent, d1 } = await world();
   person(env, { created_at: T0 - 2 * HOUR });
   addAccount(env, { id: 'acct-ben', github_login: 'ben-example', email: 'ben@example.com', created_at: T0 - 2 * HOUR });
   await Promise.all(Array.from({ length: 30 }, () => run(env, T0)));
   assert.deepEqual(sent.map(m => m.to).sort(), ['ada@example.com', 'ben@example.com']);
   assert.equal(d1.row("SELECT COUNT(*) AS n FROM customer_log WHERE kind = 'wrote'").n, 2);
-  // Failing twice.
+  // Failing twice with nobody else due: one alert, nothing given up, sent once the binding works.
   const b = await world();
   await only(b.env, 'hello');
   person(b.env, { created_at: T0 - 2 * HOUR });
@@ -237,7 +237,23 @@ test('rule 6: 30 runs at once send each due note once; a failed send is tried on
   assert.equal(b.alerts.filter(m => /could not be sent/.test(m.subject)).length, 1);
   b.env.NOTIFY.send = async (m) => { b.sent.push(m); };
   await run(b.env, T0 + 10 * MIN);
-  assert.equal(b.sent.filter(m => m.to === 'ada@example.com').length, 0);   // given up
+  assert.equal(b.sent.filter(m => m.to === 'ada@example.com').length, 1);   // not given up
+  // One address that always fails while others go: it goes last after its first failure, and is given up after two runs with other notes.
+  const d = await world();
+  await only(d.env, 'hello');
+  person(d.env, { created_at: T0 - 2 * HOUR });
+  for (const who of ['ben', 'cy']) addAccount(d.env, { id: `acct-${who}`, github_login: who, email: `${who}@example.com`, created_at: T0 - 2 * HOUR });
+  d.env.NOTIFY.send = async (m) => { if (m.to === 'owner@example.com') d.alerts.push(alertOf(m)); else if (m.to === 'ada@example.com') throw new Error('refused'); else d.sent.push(m); };
+  for (let k = 0; k < 3; k++) await run(d.env, T0 + k * 5 * MIN);
+  assert.deepEqual(d.sent.map(m => m.to).sort(), ['ben@example.com', 'cy@example.com']);
+  assert.equal(d.alerts.filter(m => /gave|given up/i.test(m.subject) || m.subject === 'Kiln: an automatic note could not be sent').length, 0, 'one run with others: not given up yet');
+  addAccount(d.env, { id: 'acct-dee', github_login: 'dee', email: 'dee@example.com', created_at: T0 - HOUR });
+  await run(d.env, T0 + 20 * MIN);
+  assert.ok(d.sent.some(m => m.to === 'dee@example.com'));
+  assert.equal(d.alerts.filter(m => m.subject === 'Kiln: an automatic note could not be sent').length, 1, 'given up, and the operator told');
+  d.env.NOTIFY.send = async (m) => { d.sent.push(m); };
+  await run(d.env, T0 + 25 * MIN);
+  assert.equal(d.sent.filter(m => m.to === 'ada@example.com').length, 0, 'given up for good');
   // Failing once: sent on the next run.
   const c = await world();
   await only(c.env, 'hello');
@@ -355,4 +371,39 @@ test('notesDue is a function of what it is given: the same facts and moment give
   assert.deepEqual(notesDue(entry, { now: T0 }), [{ key: 'hello', site_id: null, base: T0 - HOUR, due: T0 }]);
   assert.deepEqual(notesDue(entry, { now: T0 - 1 }), []);
   assert.deepEqual(notesDue(entry, { now: T0 + 3 * DAY - HOUR }).map(n => n.key), ['no_site']);   // hello's window closed
+});
+
+// ─── The security read's findings ───────────────────────────────────────────
+
+test('L1: a binding that fails every send, 12 people due: each run stops at the first failure, one alert, no note given up; once it works, all 12 go', { skip: d1Skip }, async () => {
+  const { env, sent, alerts } = await world();
+  await only(env, 'hello');
+  for (let i = 1; i <= 12; i++) addAccount(env, { id: `acct-${i}`, github_login: `p${i}`, email: `p${i}@example.com`, name: `P ${i}`, created_at: T0 - HOUR });
+  let failing = true, tries = 0;
+  env.NOTIFY = { send: async (m) => { if (m.to === 'owner@example.com') { alerts.push(alertOf(m)); return; } tries++; if (failing) throw new Error('the binding refused it'); sent.push(m); } };
+  for (let k = 0; k < 6; k++) {
+    const r = await run(env, T0 + k * 5 * MIN);
+    assert.equal(r.sent, 0);
+    assert.equal(r.failed, 'hello');
+  }
+  assert.equal(tries, 6, 'one try a run');
+  assert.deepEqual(alerts.map(a => a.subject), ['Kiln: automatic notes could not be sent'], 'one alert');
+  assert.deepEqual((await env.kiln_cloud.prepare("SELECT key FROM gates WHERE key LIKE 'auto:hello:%' AND n > 0").all()).results, [], 'no once mark held: nothing given up');
+  assert.equal((await env.kiln_cloud.prepare("SELECT COUNT(*) AS n FROM customer_log WHERE kind = 'wrote'").first()).n, 0);
+  failing = false;
+  const r = await run(env, T0 + 40 * MIN);
+  assert.equal(r.sent, 12);
+  assert.equal(new Set(sent.map(m => m.to)).size, 12, 'no note lost');
+});
+
+test('L4: no automatic days for a site the operator already gave days to', { skip: d1Skip }, async () => {
+  const { env } = await world();
+  person(env);
+  site(env, { status: 'canceled', created_at: T0 - 9 * DAY });
+  line(env, 'note', T0 - 20 * DAY, { site_id: 'site-ada', text: 'Gave 7 more free days for site-ada', by: 'kiln' });
+  let calls = 0;
+  const r = await autoMoreDays(env, 'acct-ada', 'site-ada', { now: T0, grant: async () => { calls++; return { status: 200, body: {} }; }, origin: 'https://kiln.example' });
+  assert.deepEqual(r, { given: false, reason: 'operator_gave' });
+  assert.equal(calls, 0);
+  assert.equal(Number((await env.kiln_cloud.prepare("SELECT n FROM gates WHERE key = 'autodays:site-ada'").first())?.n || 0), 0, 'the once mark is given back');
 });
