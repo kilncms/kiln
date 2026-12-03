@@ -13,6 +13,9 @@
 --   editor_days  one row for each day a site's editor was opened, and
 --                nothing else (EDITOR_DAYS). Kept 400 days. A site's rows go
 --                when the site is removed.
+--   gates        marks and counts for the caps on what a person can send in
+--                a day, and for telling the operator of a thing once. Ids,
+--                days and hashes only; each row goes after its day.
 --   conversions  whether the operator started a copy (OPERATOR_COPY).
 --   customer_card  why the operator leaves an account off "Write to these
 --                people today", and the person's other account. These two
@@ -65,6 +68,18 @@ CREATE TABLE IF NOT EXISTS editor_days (
   day TEXT NOT NULL,          -- YYYY-MM-DD in OPERATOR_TIMEZONE
   at INTEGER NOT NULL,        -- ms: the first time that day
   PRIMARY KEY (site_id, day)
+);
+
+-- Marks and counts that have to hold when requests arrive at the same moment
+-- (worker/gates.js): how many emails with a link an account asked for today,
+-- how many asks it sent, and that the operator was told of a thing once. A
+-- key is a word, then ids, days and hashes: never an address or a name. `n`
+-- is how many were taken in the window that ends at `until` (ms). Rows go a
+-- day after their window ended.
+CREATE TABLE IF NOT EXISTS gates (
+  key TEXT PRIMARY KEY,
+  n INTEGER NOT NULL,
+  until INTEGER NOT NULL
 );
 
 -- 1 when the operator started this try at copying a site in.

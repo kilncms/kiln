@@ -82,7 +82,9 @@ const activity = (env) => env.kiln_cloud.db.prepare('SELECT * FROM activity').al
 const trial = (env) => { const created_at = Date.now() - DAY; addSite(env, { id: 'site-1', account_id: 'acct-ben', repo: 'ben-example/club', origin: 'https://club.example', name: 'Rowing Club', status: 'trialing', created_at }); return created_at; };
 const reminders = async (env, from) => { for (let h = 0; h <= 240; h += 6) await remindEndingTrials(env, from + h * 3600e3); };
 /** The ten minutes between two emails to one address have passed. */
-const later = (kv) => { for (const k of keys(kv, 'addrsent:')) kv.map.delete(k); };
+const later = (env) => { env.kiln_cloud.exec("DELETE FROM gates WHERE key LIKE 'addr-again:%'"); };
+/** How many of a kind of count or mark the database holds (gates.js): 'addr-asks' the day's emails of an account, 'addr-again' the ten minutes of an address. */
+const held = (env, kind) => Number(env.kiln_cloud.row('SELECT COALESCE(SUM(n), 0) AS n FROM gates WHERE key LIKE ?', `${kind}:%`).n);
 
 // ─── The mail and the pages (no database) ─────────────────────────────────────
 
@@ -214,12 +216,12 @@ test('B9 only the newest request counts: an earlier link is refused as not the n
 
   // Changing the address in use goes through the link too, and until then the old one stays in use.
   assert.deepEqual(await give(env, BEN), refused(429, 'just_sent'), 'the first email to this address was minutes ago');
-  later(kv);
+  later(env);
   assert.deepEqual(await give(env, BEN), { status: 200, body: { ok: true, pending: BEN, email: 'ben2@example.com' } });
   assert.equal(await accountAddress(env, 'acct-ben'), 'ben2@example.com');
   assert.deepEqual((await me(env)).address, { ask: false, pending: BEN, confirmed: true });
   // The same address sent again: the earlier of its two links no longer confirms.
-  later(kv);
+  later(env);
   await new Promise(r => setTimeout(r, 3));
   await give(env, BEN);
   const [older, newer] = sent.slice(-2).map(tokenOf);
@@ -228,7 +230,7 @@ test('B9 only the newest request counts: an earlier link is refused as not the n
   assert.equal((await press(env, newer)).status, 200);
   assert.deepEqual([acct(env).email, acct(env).email_pending], [BEN, null]);
   // Giving the address already in use sends nothing, and one that was waiting to replace it waits no longer.
-  later(kv);
+  later(env);
   await give(env, 'ben3@example.com');
   const dropped = tokenOf(sent.at(-1)), mails = sent.length;
   assert.deepEqual(await give(env, 'BEN@example.com'), { status: 200, body: { ok: true, email: BEN, pending: null } });
@@ -280,7 +282,7 @@ test('B10 an account that Google or an email sign-in gave its address is not ask
   assert.deepEqual(sent.map(m => m.to), [1, 2, 3, 4, 5].map(i => `ben${i}@example.com`));
   assert.equal(acct(env).email_pending, 'ben5@example.com');
   assert.equal(keys(kv, 'elink:').length, 5, 'no link was made for the sixth');
-  later(kv);
+  later(env);
   assert.deepEqual(await give(env, 'ben1@example.com'), refused(429, 'asked_often'), 'not for an address it wrote to before either');
   // The count is the account's own and the day's: another account goes on, and so does this one tomorrow.
   assert.equal((await give(env, 'ada2@example.com', 'tok')).status, 200);
@@ -292,7 +294,7 @@ test('the form cannot write to one address again and again: once in ten minutes 
   assert.equal((await give(env, BEN)).status, 200);
   for (const same of [BEN, 'BEN@Example.com', ` ${BEN} `]) assert.deepEqual(await give(env, same), refused(429, 'just_sent'), same);
   assert.equal(sent.length, 1);
-  assert.deepEqual(JSON.parse(kv.map.get(keys(kv, 'addrasks:')[0])), { n: 1 }, 'an email that was not sent is not counted');
+  assert.equal(held(env, 'addr-asks'), 1, 'an email that was not sent is not counted');
   const now = Date.now();
   assert.equal((await askAddress(env, 'acct-ben', BEN, { origin: SELF, now: now + 10 * 60e3 - 2000 })).status, 429);
   assert.equal((await askAddress(env, 'acct-ben', BEN, { origin: SELF, now: now + 10 * 60e3 + 2000 })).status, 200);
@@ -314,8 +316,8 @@ test('an email that cannot be sent keeps nothing and is not counted; a count tha
   const { env, kv, sent, mail } = world();
   mail.down = true;
   for (let i = 0; i < 7; i++) assert.deepEqual(await hushed(() => give(env, BEN)), refused(503, 'not_sent'));
-  assert.deepEqual([sent.length, acct(env), keys(kv, 'elink:'), keys(kv, 'addrsent:')], [0, NOTHING, [], []]);
-  assert.deepEqual(JSON.parse(kv.map.get(keys(kv, 'addrasks:')[0])), { n: 0 });
+  assert.deepEqual([sent.length, acct(env), keys(kv, 'elink:'), held(env, 'addr-again')], [0, NOTHING, [], 0]);
+  assert.equal(held(env, 'addr-asks'), 0);
   mail.down = false;
   assert.equal((await give(env, BEN)).status, 200, 'the seven that did not go took nothing from the day');
   assert.equal(JSON.parse(kv.map.get(`ecountday:${sha(BEN)}`)).n, 1);

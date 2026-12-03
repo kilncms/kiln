@@ -20,10 +20,11 @@
  * and keeps it once for that subscription. It never throws.
  */
 import { leavingQuestionsOn, setUpForMeOn, OFF, NOT_READY, notReady } from './engage.js';
-import { cardOn, addLine, chars, saidWhy, unsayWhy, cardFieldsOf, LEFT_REASONS, LEFT_NOTE_MAX } from './customer-card.js';
+import { cardOn, addLine, addLineUnless, chars, saidWhy, unsayWhy, cardFieldsOf, LEFT_REASONS, LEFT_NOTE_MAX } from './customer-card.js';
 import { noteActivity } from './activity.js';
 import { cleanAddress, ownAddresses, bringSentence } from './bring.js';
 import { alertSaidWhy, alertWantsDays, alertWantsSetup } from './owner-alerts.js';
+import { take } from './gates.js';
 
 const DAY = 86400 * 1000;
 /** The six answers the dashboard offers to "What stopped you?". */
@@ -70,16 +71,14 @@ async function ownSite(env, account, id) {
   return env.kiln_cloud.prepare('SELECT * FROM sites WHERE id = ? AND account_id = ?').bind(id, account).first();
 }
 
-/** True when the account has sent `most` of this kind today already; else counts this one. A store that cannot count stops nobody. */
+/**
+ * True when the account has sent `most` of this kind today already; else
+ * counts this one. One statement checks and counts (gates.js), so a burst
+ * cannot get past the count. A database that cannot count throws, and the
+ * route then records nothing.
+ */
 async function often(env, kind, account, most, now) {
-  if (!env.KILN) return false;
-  const key = `asks:${kind}:${account}:${new Date(now).toISOString().slice(0, 10)}`;
-  try {
-    const n = Number(await env.KILN.get(key)) || 0;
-    if (n >= most) return true;
-    await env.KILN.put(key, String(n + 1), { expirationTtl: 2 * 86400 });
-  } catch { /* not counted */ }
-  return false;
+  return !(await take(env.kiln_cloud, `asks:${kind}:${account}:${new Date(now).toISOString().slice(0, 10)}`, { most, until: now + 2 * DAY, now }));
 }
 
 /** A `left_reason` line's text is "code" or "code: their note". */
@@ -125,7 +124,7 @@ export async function saidStopped(env, accountId, body, { endedAt, now = Date.no
     if (typeof reason !== 'string' || !STOPPED_REASONS.includes(reason)) return refuse(400, 'bad_reason', 'That is not one of the answers on the list.');
     if (note === undefined) note = was.note;   // a second tap keeps the note they sent
     if (await often(env, 'stopped', accountId, ASKS_A_DAY, now)) return OFTEN();
-    await saidWhy(env, { account_id: accountId, site_id: site.id, reason, note, via: 'screen', line: before?.id ?? null, now });
+    await saidWhy(env, { account_id: accountId, site_id: site.id, reason, note, via: 'screen', line: before?.id ?? null, since: ended, now });
     if (was.reason !== reason) await noteActivity(env, { account_id: accountId, site_id: site.id, kind: 'said_why', by: 'person', detail: { reason, way: 'screen' } });
     await alertSaidWhy(env, site, { end: ended, label: LABEL[reason] || reason, note });
     return answer({ ok: true, recorded: true });
@@ -143,7 +142,11 @@ export async function askedMoreDays(env, accountId, body, { endedAt, now = Date.
     const before = await askedDays(env, accountId, site.id, ended);
     if (before) return answer({ ok: true, recorded: false, reason: 'already', asked_at: before.at });
     if (await often(env, 'days', accountId, ASKS_A_DAY, now)) return OFTEN();
-    const line = await addLine(env, { account_id: accountId, site_id: site.id, kind: 'wants_days', by: 'person', at: now });
+    // The line is written only when this end of the days has none yet, checked and written in one statement, so
+    // asks that arrive at the same moment make one line and tell the operator once.
+    const line = await addLineUnless(env, { account_id: accountId, site_id: site.id, kind: 'wants_days', by: 'person', at: now },
+      'NOT EXISTS (SELECT 1 FROM customer_log WHERE account_id = ? AND site_id = ? AND kind = \'wants_days\' AND at >= ?)', [accountId, site.id, ended]);
+    if (!line) return answer({ ok: true, recorded: false, reason: 'already', asked_at: (await askedDays(env, accountId, site.id, ended))?.at ?? now });
     await noteActivity(env, { account_id: accountId, site_id: site.id, kind: 'asked_operator', by: 'person', detail: { step: 'more_days' } });
     await alertWantsDays(env, site, { end: ended });
     return answer({ ok: true, recorded: true, asked_at: line?.at ?? now });
@@ -164,12 +167,18 @@ export async function askedSetUp(env, accountId, body, { worker = '', dashboard 
     const at = cleanAddress(b.address, ownAddresses(env, [worker, dashboard]));
     if (!at.ok) return refuse(400, at.code, at.error);
     const db = env.kiln_cloud;
-    const same = await db.prepare('SELECT id, at FROM customer_log WHERE account_id = ? AND kind = \'wants_setup\' AND text = ? AND at > ? ORDER BY at DESC, id DESC LIMIT 1')
-      .bind(accountId, at.address, now - SETUP_AGAIN_DAYS * DAY).first();
-    if (same) return answer({ ok: true, recorded: false, reason: 'already', asked_at: same.at });
-    const today = await db.prepare('SELECT COUNT(*) AS n FROM customer_log WHERE account_id = ? AND kind = \'wants_setup\' AND at > ?').bind(accountId, now - DAY).first();
-    if (Number(today?.n) >= SETUP_A_DAY) return OFTEN();
-    const line = await addLine(env, { account_id: accountId, kind: 'wants_setup', text: at.address, by: 'person', at: now });
+    // One statement writes the line only when this address was not sent in the last 30 days and the last day has
+    // fewer than three asks. Asks that arrive at the same moment cannot each read a count the others have not
+    // written to yet: the database checks and writes for each in turn.
+    const SAME = 'account_id = ? AND kind = \'wants_setup\' AND text = ? AND at > ?';
+    const same = [accountId, at.address, now - SETUP_AGAIN_DAYS * DAY];
+    const line = await addLineUnless(env, { account_id: accountId, kind: 'wants_setup', text: at.address, by: 'person', at: now },
+      `NOT EXISTS (SELECT 1 FROM customer_log WHERE ${SAME}) AND (SELECT COUNT(*) FROM customer_log WHERE account_id = ? AND kind = 'wants_setup' AND at > ?) < ?`,
+      [...same, accountId, now - DAY, SETUP_A_DAY]);
+    if (!line) {
+      const before = await db.prepare(`SELECT id, at FROM customer_log WHERE ${SAME} ORDER BY at DESC, id DESC LIMIT 1`).bind(...same).first();
+      return before ? answer({ ok: true, recorded: false, reason: 'already', asked_at: before.at }) : OFTEN();
+    }
     await noteActivity(env, { account_id: accountId, kind: 'asked_operator', by: 'person', detail: { step: 'set_up' } });
     await alertWantsSetup(env, accountId, { line: line?.id, address: at.address });
     return answer({ ok: true, recorded: true, asked_at: line?.at ?? now, address: at.address });
