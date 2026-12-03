@@ -87,10 +87,11 @@ const READERS = {
   EDITOR_DAYS: [engage.editorDaysOn, []],
   SET_UP_FOR_ME: [engage.setUpForMeOn, ['CUSTOMER_CARD', 'OPERATOR_NAME', 'CONVERT_SECRET', 'KEEP_ORG']],
   OPERATOR_COPY: [engage.operatorCopyOn, ['CONVERT_SECRET', 'KEEP_ORG']],
+  AUTO_NOTES: [engage.autoNotesOn, ['CUSTOMER_CARD', 'NOTIFY', 'CUSTOMER_MAIL_FROM', 'OPERATOR_NAME']],
 };
 
-test('the seven settings: each is on only when it is exactly "on", there is a database and what it stands on is there, and none turns another on', () => {
-  assert.deepEqual([...engage.ENGAGE_SWITCHES], ['FIRST_QUESTIONS', 'ADDRESS_CONFIRM', 'LEAVING_QUESTIONS', 'CAME_FROM_PAGES', 'EDITOR_DAYS', 'SET_UP_FOR_ME', 'OPERATOR_COPY']);
+test('the eight settings: each is on only when it is exactly "on", there is a database and what it stands on is there, and none turns another on', () => {
+  assert.deepEqual([...engage.ENGAGE_SWITCHES], ['FIRST_QUESTIONS', 'ADDRESS_CONFIRM', 'LEAVING_QUESTIONS', 'CAME_FROM_PAGES', 'EDITOR_DAYS', 'SET_UP_FOR_ME', 'OPERATOR_COPY', 'AUTO_NOTES']);
   assert.deepEqual(Object.keys(READERS), [...engage.ENGAGE_SWITCHES]);
   for (const [name, [isOn, needs]] of Object.entries(READERS)) {
     assert.equal(isOn({ ...STANDING, [name]: 'on' }), true, `${name} on`);
@@ -102,7 +103,7 @@ test('the seven settings: each is on only when it is exactly "on", there is a da
   }
 });
 
-test('the seven settings: off in the configuration, said in each environment, and written down', () => {
+test('the eight settings: off in the configuration, said in each environment, and written down', () => {
   const toml = read('worker/wrangler.toml');
   const section = (head) => {
     const at = toml.indexOf(`\n${head}\n`);

@@ -12,6 +12,7 @@
  *   EDITOR_DAYS        the days a site's editor was opened, and a count of its publishes
  *   SET_UP_FOR_ME      "send me your site's link": a person asks the operator to set their site up
  *   OPERATOR_COPY      the operator copies a site in for a person, or runs a copy again
+ *   AUTO_NOTES         Kiln sends each customer the note their stage calls for, by itself (auto-notes.js, migration 0030)
  *
  * Each is on only when its setting is exactly "on", there is a database, and
  * what it stands on is there too (said at each below). While one is off its
@@ -24,8 +25,8 @@ import { customerMailOn, operatorFirst } from './mail.js';
 import { cardOn } from './customer-card.js';
 import { bringOn } from './bring.js';
 
-/** The seven settings, in the order above. */
-export const ENGAGE_SWITCHES = Object.freeze(['FIRST_QUESTIONS', 'ADDRESS_CONFIRM', 'LEAVING_QUESTIONS', 'CAME_FROM_PAGES', 'EDITOR_DAYS', 'SET_UP_FOR_ME', 'OPERATOR_COPY']);
+/** The eight settings, in the order above. */
+export const ENGAGE_SWITCHES = Object.freeze(['FIRST_QUESTIONS', 'ADDRESS_CONFIRM', 'LEAVING_QUESTIONS', 'CAME_FROM_PAGES', 'EDITOR_DAYS', 'SET_UP_FOR_ME', 'OPERATOR_COPY', 'AUTO_NOTES']);
 
 const set = (env, name) => String(env?.[name] || '').trim() === 'on' && !!env?.kiln_cloud;
 
@@ -41,6 +42,8 @@ export const editorDaysOn = (env) => set(env, 'EDITOR_DAYS');
 export const setUpForMeOn = (env) => set(env, 'SET_UP_FOR_ME') && cardOn(env) && !!operatorFirst(env) && bringOn(env);
 /** Needs the copying of sites. */
 export const operatorCopyOn = (env) => set(env, 'OPERATOR_COPY') && bringOn(env);
+/** Needs the customer card (each note is a line of its log), customer mail (the sender) and the operator's name (the notes are signed with it). */
+export const autoNotesOn = (env) => set(env, 'AUTO_NOTES') && cardOn(env) && customerMailOn(env) && !!operatorFirst(env);
 
 /** A customer's route while its piece is off: nothing was read or written. */
 export const OFF = Object.freeze({ ok: true, recorded: false, reason: 'off' });

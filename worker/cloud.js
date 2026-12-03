@@ -92,6 +92,7 @@ import { noteActivity, notePublished, noteSiteRemoved, forgetActivity, activityO
 import { cardOn, customerPage, saveCard, addLog, removeLine, markTold, noteFreeDays, cardFacts, withCards, csvFacts, customersCsv, operatorTimeZone, dayIn, LEFT_REASONS } from './customer-card.js';
 import { NEED_KEY_RE, NEEDS_HIDE_DAYS, carriedKey, needsFor, needsInOrder, foldNeeds } from './needs.js';
 import { pastSites } from './past-sites.js';
+import { autoMoreDays } from './auto-notes.js';
 import { saveWelcome, welcomeFor, overviewAnswers, readAnswers, withAnswers, CSV_ANSWERS } from './first-answers.js';
 import { saidStopped, askedMoreDays, askedSetUp, stoppedFor, setUpFor, asksFacts, cancelWhy } from './asks.js';
 import { writeSetup, writePage, writeNote } from './operator-write.js';
@@ -3174,7 +3175,8 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     const asked = await request.json().catch(() => ({}));
     const ended = (s) => freeDaysEndedAt(s);
     const out = path === '/cloud/sites/stopped' ? await saidStopped(env, sess.account_id, asked, { endedAt: ended })
-      : path === '/cloud/sites/more-days' ? await askedMoreDays(env, sess.account_id, asked, { endedAt: ended })
+      : path === '/cloud/sites/more-days' ? await askedMoreDays(env, sess.account_id, asked, { endedAt: ended,
+        autoGrant: (site) => autoMoreDays(env, sess.account_id, site.id, { now: Date.now(), grant: (id) => moreFreeDays(env, id, { always: true }), origin: selfOrigin(url, env), trialDays: TRIAL_GRACE_DAYS }) })
         : await askedSetUp(env, sess.account_id, asked, { worker: selfOrigin(url, env), dashboard: env.CLOUD_DASHBOARD || 'https://app.kilncms.com' });
     return json(out.body, out.status);
   }
@@ -4989,6 +4991,27 @@ export async function needsYouToday(env) {
   return (await peopleNow(env, rows, { asking: await operatorAccountId(env), facts: await cardFactsOrNone(env) })).needs_you;
 }
 
+/**
+ * What the automatic notes (auto-notes.js) look at, read outside any request:
+ * every account as buildCustomers sees it (`people`, each { p, at, asks,
+ * operator, off_list }), when each site's subscription was last set to end
+ * (`ending`, from the activity record, empty while it is not kept), and the
+ * service's own address for the stop link (`origin`, null when none is set:
+ * then no note goes). Throws when the customers cannot be read.
+ */
+export async function autoNotesPeople(env, { now = Date.now() } = {}) {
+  const rows = await operatorSiteRows(env);
+  await siteSummaries(env, rows);
+  const collect = [];
+  buildCustomers(await customerAccounts(env), rows, { now, asking: await operatorAccountId(env), card: await cardFactsOrNone(env), starts: await subscriptionStarts(env), timeZone: operatorTimeZone(env), past: await pastSites(env), collect });
+  const ending = {};
+  try {
+    const r = await env.kiln_cloud.prepare("SELECT site_id, MAX(at) AS at FROM activity WHERE kind = 'subscription_ending' AND site_id IS NOT NULL GROUP BY site_id").all();
+    for (const e of r?.results || []) ending[e.site_id] = Number(e.at) || 0;
+  } catch { /* no record kept: no note about a cancel */ }
+  return { people: collect, ending, origin: serviceAddress(env) || null };
+}
+
 // ─── The operator's facts (GET /admin/cloud/overview, /admin/cloud/site, /admin/cloud/payments) ──
 
 /**
@@ -5244,7 +5267,7 @@ async function operatorPayments(env, { account = null } = {}) {
  * when nothing is known): it tells an account that never had a site from one
  * that took its site off.
  */
-export function buildCustomers(accounts, rows, { now = Date.now(), asking = null, card = null, starts = null, timeZone = undefined, past = null } = {}) {
+export function buildCustomers(accounts, rows, { now = Date.now(), asking = null, card = null, starts = null, timeZone = undefined, past = null, collect = null } = {}) {
   const opAddress = String((asking && accounts.find(a => a.id === asking)?.email) || '').toLowerCase() || null;
   const cardBy = new Map((card?.cards || []).map(c => [c.account_id, c]));
   // The accounts the operator left off the list, and for each account the others left off as the same person.
@@ -5303,15 +5326,23 @@ export function buildCustomers(accounts, rows, { now = Date.now(), asking = null
     // The operator's own accounts are nobody the operator has to write to, and neither is an account left off the
     // list, but for one thing: a payment that failed. That line is made whatever the account's mark says. The mark
     // can be older than the subscription, and a customer whose card failed is written to whoever else they are.
-    if (!operator) {
+    if (!operator || collect) {
       const paying = (s) => (s.status === 'active' || s.status === 'past_due') && !!subscriptionOf(s);
-      const theirs = needsFor({
+      const input = {
         id: a.id, who, address, login, since: Number(a.created_at) || 0, last_seen: a.last_seen ?? null, site_now: a.site_now ?? null,
         had_site: !!past?.get(a.id), taken_off: past?.get(a.id)?.taken_off || null,
-        sites: sites.map((s, i) => ({ ...s, added: Number(own[i].created_at) || 0, editor_seen: own[i].editor_seen || null, paying: paying(own[i]), sub_started: paying(own[i]) ? Number(starts?.[s.id]) || null : null })),
-      }, { now, timeZone, card: cardBy.get(a.id) || null, at: newestBy.get(a.id) || {}, recorded: !!card,
-        asks: card?.asks ? { days: card.asks.days.get(a.id) || [], setup: card.asks.setup.get(a.id) || null, given: card.asks.given } : null });
-      lines.push(...(off ? theirs.filter(l => l.kind === 'payment_failed') : theirs));
+        sites: sites.map((s, i) => ({ ...s, added: Number(own[i].created_at) || 0, editor_seen: own[i].editor_seen || null, paying: paying(own[i]), sub_started: paying(own[i]) ? Number(starts?.[s.id]) || null : null,
+          // When the site could first be edited, where that is known (the automatic notes count a day from it).
+          ready_at: Number(own[i].firstpass_at) || (own[i].kept ? Number(own[i].created_at) || null : null) })),
+      };
+      const ctx = { now, timeZone, card: cardBy.get(a.id) || null, at: newestBy.get(a.id) || {}, recorded: !!card,
+        asks: card?.asks ? { days: card.asks.days.get(a.id) || [], setup: card.asks.setup.get(a.id) || null, given: card.asks.given } : null };
+      // The automatic notes (auto-notes.js) stand on the same facts the list is drawn from.
+      if (collect) collect.push({ p: input, at: ctx.at, asks: ctx.asks, operator, off_list: !!off });
+      if (!operator) {
+        const theirs = needsFor(input, ctx);
+        lines.push(...(off ? theirs.filter(l => l.kind === 'payment_failed') : theirs));
+      }
     }
     return {
       id: a.id, who,

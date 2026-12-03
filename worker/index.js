@@ -89,6 +89,9 @@ const UA = 'kiln-auth-worker';
 // step with package.json "version" when cutting a release.
 const WORKER_VERSION = '0.18.2';
 
+import { runAutoNotes, stopNotesPage, stopNotes } from './auto-notes.js';
+import { autoNotesOn } from './engage.js';
+import { autoNotesPeople } from './cloud.js';
 import { startedHere, signInOver, STARTED_ELSEWHERE } from './signin-trouble.js';
 import { handleCloud, selfOrigin, googleDashboardSignIn, emailDashboardSignIn, keptOwnerAtSite, keptOwnerAddress, expireStaleTrials, cloudSiteForOrigin, cloudOriginStanding, repoPlanEnded, userCanPush, userPushAnswer, ghWithNewToken, siteHasAccess, hostingDownAt, hostingEndReason, hostingEndedNote, noticeEndingHosting, sweepDomains, sweepForwards, markPrepared, markFirstPass } from './cloud.js';
 import { dailyCheckOn, runDailySiteChecks } from './daily-check.js';
@@ -204,6 +207,12 @@ export default {
     if (env.kiln_cloud) await cronJob('address_pending', () => prunePendingAddresses(env));
     // The marks and counts of gates.js go a day after their window ended.
     if (env.kiln_cloud) await cronJob('gates', () => pruneGates(env));
+    // The automatic notes (auto-notes.js): the note each customer's stage calls for, by itself. Nothing while AUTO_NOTES is off.
+    if (autoNotesOn(env)) {
+      const now = Date.now();
+      await cronJob('auto_notes', () => runAutoNotes(env, { now, people: () => autoNotesPeople(env, { now }),
+        invited: async (site) => (site?.repo ? (await getPeople(env, site.repo)).some(p => p && p.email) : null) }));
+    }
     // The operator's morning list (owner-alerts.js): who to write to today, once a day, at the first run inside
     // the morning hours of the operator's time zone. It is not called while OWNER_ALERTS is off.
     if (ownerAlertsOn(env)) await cronJob('owner_summary', () => morningSummary(env));
@@ -415,6 +424,9 @@ async function routeRequest(request, env, ctx) {
     if (path === '/email/login' && request.method === 'POST') return (await rateLimited(request, env)) || emailLoginSend(request, url, env);
     if (path === '/email/open' && request.method === 'GET') return (await rateLimited(request, env)) || emailOpenPage(url, env);
     if (path === '/email/open' && request.method === 'POST') return (await rateLimited(request, env)) || emailOpenFinish(request, env);
+    // The link at the foot of every automatic note (auto-notes.js): the page reads and changes nothing, the press stops them.
+    if (path === '/notes/stop' && request.method === 'GET') return (await rateLimited(request, env)) || stopNotesPage(url);
+    if (path === '/notes/stop' && request.method === 'POST') return (await rateLimited(request, env)) || stopNotes(request, env, { now: Date.now() });
     if (path === '/email/code' && request.method === 'POST') return (await rateLimited(request, env)) || emailCodeFinish(request, env);
     // The commit proxy runs on the shared App installation token: it is counted
     // for each session (workLimited), so one editor can't exhaust the owner's

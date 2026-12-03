@@ -14,6 +14,7 @@ request is answered is the operator's promise to make, in the privacy policy.
 | A Cloud site: repository, address, plan, subscription id, and (only while `EDITOR_DAYS` is on) how many changes were published and when the first was | D1 `sites` | When the site is removed |
 | The days a Cloud site's editor was opened, one row a day and nothing else (only while `EDITOR_DAYS` is on) | D1 `editor_days` | After 400 days, and when the site is removed |
 | The operator's card and log about a Cloud customer (only while `CUSTOMER_CARD` is on): the operator's notes, what the operator wrote to the person and what the person answered, calls, what they came for, why they left, what they asked for and when they were told about it, and the next step with its day | D1 `customer_card`, `customer_log` | Never: removed with the account, by hand (below) |
+| The automatic notes (only while `AUTO_NOTES` is on): each note sent is a line of the card's log; the stop link's token, when the person stopped the notes and a pause the operator set are on the account's row; marks that each note went once, ids only | D1 `customer_log`, `accounts`, `gates` | With the account, by hand (below); the marks with it too |
 | The people invited to a site: email, name, role, folders | KV `people:<owner/repo>` | Never |
 | An editor's or member's sign-in | KV `esess:…`, `msess:…` | After the days the owner chose; never when that is 0 |
 | The owner's GitHub sign-in (a refresh token) | KV `sid:…` | 180 days after its last use |
@@ -67,7 +68,8 @@ There is no button for this yet: the operator does it.
    account_id = '<id>'); DELETE FROM editor_days WHERE site_id NOT IN
    (SELECT id FROM sites);
    DELETE FROM customer_log WHERE account_id = '<id>'; DELETE FROM
-   customer_card WHERE account_id = '<id>'; DELETE FROM accounts WHERE id =
+   customer_card WHERE account_id = '<id>'; DELETE FROM gates WHERE key GLOB
+   'auto*:<id>:*'; DELETE FROM accounts WHERE id =
    '<id>'; UPDATE customer_card SET off_list = NULL, same_as = NULL WHERE
    same_as = '<id>'"`.
    The last statement is for an account the operator left off the list as
