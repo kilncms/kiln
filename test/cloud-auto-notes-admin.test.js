@@ -185,7 +185,7 @@ test('GET /admin/cloud/notes: every note in order with its keys, Kiln\'s words, 
   assert.deepEqual(r.body.places, ['{hi}', '{site}', '{dashboard}', '{operator}']);
   assert.equal(r.body.next_within_days, 7);
   assert.deepEqual(r.body.notes.map(n => n.key), AUTO_KEYS);
-  for (const n of r.body.notes) assert.deepEqual(Object.keys(n), ['key', 'label', 'when', 'about_site', 'on', 'kiln', 'own', 'counts', 'next_thing', 'next_words'], n.key);
+  for (const n of r.body.notes) assert.deepEqual(Object.keys(n), ['key', 'label', 'when', 'about_site', 'mode', 'on', 'kiln', 'own', 'counts', 'next_thing', 'next_words'], n.key);
   const by = Object.fromEntries(r.body.notes.map(n => [n.key, n]));
   assert.deepEqual(by.hello.counts, { sent: 3, answered: 1, next: 1 });
   assert.deepEqual(by.try_one_change.counts, { sent: 0, answered: 0, next: 0 });
@@ -202,9 +202,9 @@ test('POST /admin/cloud/notes/save: on and off, the operator\'s words used by th
   await only(env, 'hello');
   const save = (body) => ask(env, 'POST', '/admin/cloud/notes/save', { body });
   let r = await save({ key: 'hello', on: false });
-  assert.deepEqual([r.status, r.body], [200, { ok: true, note: { key: 'hello', label: 'Hello', on: false, own: null } }]);
+  assert.deepEqual([r.status, r.body], [200, { ok: true, note: { key: 'hello', label: 'Hello', mode: 'off', on: false, own: null } }]);
   r = await save({ key: 'hello', on: true, subject: 'A hello in my words', text: '{hi}\n\nMy own words, "quoted" & plain.' });
-  assert.deepEqual(r.body.note, { key: 'hello', label: 'Hello', on: true, own: { subject: 'A hello in my words', text: '{hi}\n\nMy own words, "quoted" & plain.' } });
+  assert.deepEqual(r.body.note, { key: 'hello', label: 'Hello', mode: 'auto', on: true, own: { subject: 'A hello in my words', text: '{hi}\n\nMy own words, "quoted" & plain.' } });
   // Refused, each with its sentence, and nothing changes.
   const before = JSON.stringify(await noteSettings(env));
   for (const [body, code, says] of [
@@ -232,7 +232,7 @@ test('POST /admin/cloud/notes/save: on and off, the operator\'s words used by th
   assert.ok(sent[0].text.includes(`https://kiln.example/notes/stop?t=${token}`));
   // reset: Kiln's words back.
   r = await save({ key: 'hello', reset: true });
-  assert.deepEqual(r.body.note, { key: 'hello', label: 'Hello', on: true, own: null });
+  assert.deepEqual(r.body.note, { key: 'hello', label: 'Hello', mode: 'auto', on: true, own: null });
   assert.equal((await save({ key: 'hello', reset: true, subject: 'x', text: 'y' })).status, 400);
 });
 

@@ -73,7 +73,7 @@ const DRAFT = Object.fromEntries(NEEDS.map(([kind, , draft]) => [kind, draft]));
 /** These show beside whatever else a person has a line for. */
 export const ALWAYS = ['payment_failed', 'wants_setup', 'wants_days', 'follow_up_due', 'say_thanks'];
 /** These are never folded into a follow-up that is due (foldNeeds). */
-const NEVER_FOLDED = ['payment_failed'];
+const NEVER_FOLDED = ['payment_failed', 'note_ready'];   // a note waiting for the Send keeps its own line and buttons
 /** What a follow-up line keeps of the one line folded into it, so what the page offers for that line is still offered. */
 const FOLDED_KEEPS = ['more_days', 'record_why', 'asked_at', 'site_address', 'site_name'];
 /** These show once for each site they are so for. */
@@ -104,7 +104,8 @@ export const NEEDS_HIDE_DAYS = 30;       // a line the operator hid stays hidden
  * occurrence only.
  */
 export const needKey = (kind, accountId, siteId, when = null) => `${kind}:${accountId}:${siteId || '-'}${Number(when) > 0 ? `:${Math.floor(Number(when))}` : ''}`;
-export const NEED_KEY_RE = new RegExp(`^(${NEEDS.map(([kind]) => kind).join('|')}):[\\w-]{1,80}:[\\w-]{1,80}(:\\d{1,16})?$`);
+// A note waiting for the operator's Send (auto-notes-admin.js noteReadyLines) is a line too: note_ready:<account>:<site or ->:<note>.
+export const NEED_KEY_RE = new RegExp(`^(?:(${NEEDS.map(([kind]) => kind).join('|')}):[\\w-]{1,80}:[\\w-]{1,80}(:\\d{1,16})?|note_ready:[\\w-]{1,80}:[\\w-]{1,80}:[a-z_]{1,40})$`);
 
 /**
  * Two kinds were renamed: "Trial ending, no address" is now part of
