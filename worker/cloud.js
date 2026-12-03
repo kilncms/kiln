@@ -46,6 +46,9 @@
  *   POST /cloud/account/set-up  → {address, mine: true}: asks the operator to set their site up. Copies nothing.
  *   POST /cloud/account/came-from → {source, medium, campaign}: the campaign tags of the link the person
  *                                  followed, kept on a new account once (only while CAMPAIGN_TAGS is "on")
+ *                                  and, while CAME_FROM_PAGES is "on" too, {landing, referrer}: the page of
+ *                                  Kiln's they landed on and the site that sent them (its host only), kept
+ *                                  the same way; the answer then has `pages`
  *   POST /admin/cloud/needs/hide → (owner only) {key}: hide one line of `needs_you` for 30 days; {key, undo: true} shows it again
  *   GET  /admin/cloud/site       → (owner only) ?site=: how many may edit it and in which roles, its recent commits, its hosting and domain, what Kiln did to put it up
  *   GET  /admin/cloud/payments   → (owner only) the latest and the failed payments from Stripe, or ?account= what one customer has paid; nothing kept
@@ -91,6 +94,8 @@ import { totalsOn, totalsPage } from './daily-totals.js';
 import { securityOn, noteSecurity, securityPage } from './security-log.js';
 import { problemsOn, noteProblem, forgetProblems, problemsPage } from './problems.js';
 import { featuresOn, noteFeature, forgetFeatureUse, featuresPage } from './feature-use.js';
+import { cameFromPagesOn, editorDaysOn, notReady } from './engage.js';
+import { countPublish, forgetEditorDays, editorDaysBySite } from './editor-days.js';
 import { alertPayments, alertStripeRefused } from './alerts.js';   // alerts.js imports notifyOwner from here
 import { ownerAlertsOn, alertSubscribed, alertCancelling, alertSaidWhyCancelled, alertPaymentFailed, neverPublished, alertFirstPublish } from './owner-alerts.js';   // owner-alerts.js imports notifyOwner and needsYouToday from here
 import { hostingOn, hostingSentence, hostingLook, membersGateOn, previewPattern, serviceAddress } from './hosting.js';
@@ -2323,6 +2328,42 @@ export function campaignTags(body) {
   const tags = { source: one('source'), medium: one('medium'), campaign: one('campaign') };
   return tags.source || tags.medium || tags.campaign ? tags : null;
 }
+
+/**
+ * The page of Kiln's a person landed on and the site that sent them, as a
+ * dashboard sent them ({landing, referrer}). Both come from a browser and
+ * are trusted for nothing, so each has to have a strict shape, and one that
+ * has not is left out while the other is still kept:
+ *
+ *   landing   a host and a path, such as kilncms.com/pricing. Everything from
+ *             the first ? or # on is cut off before anything else, so a query
+ *             or a fragment is never kept. The host is lower-cased: letters,
+ *             digits, dots and hyphens, at most 80. The path is at most 120 of
+ *             letters, digits and . _ ~ % / -. A path that is only "/" is the
+ *             host alone. An address with a scheme in front is left out.
+ *   referrer  a host name only, such as news.example.com, at most 100.
+ *             Whatever arrives is reduced to its host: no scheme, no name or
+ *             password, no port, no path, no query, no fragment.
+ *
+ * Null when neither is left. Nothing else of the request is kept.
+ */
+const LANDING_PATH = /^\/[A-Za-z0-9._~%/-]{0,119}$/;
+const plainHost = (v, max) => (v && v.length <= max && /^[a-z0-9.-]+$/.test(v) && v.split('.').every(part => part && !part.startsWith('-') && !part.endsWith('-')) ? v : null);
+export function cameFromPages(body) {
+  const text = (k) => { const v = body && typeof body === 'object' && !Array.isArray(body) ? body[k] : null; return typeof v === 'string' && v.length <= 2000 ? v.trim() : ''; };
+  let landing = null, referrer = null;
+  const page = text('landing').split(/[?#]/)[0];
+  if (page) {
+    const cut = page.indexOf('/');
+    const host = plainHost((cut < 0 ? page : page.slice(0, cut)).toLowerCase(), 80), path = cut < 0 || page.slice(cut) === '/' ? '' : page.slice(cut);
+    if (host && (!path || LANDING_PATH.test(path))) landing = host + path;
+  }
+  const from = text('referrer').toLowerCase();
+  if (from) referrer = plainHost(from.replace(/^[a-z][a-z0-9+.-]*:\/\//, '').split(/[/?#]/)[0].replace(/^.*@/, '').replace(/:\d*$/, ''), 100);
+  return landing || referrer ? { landing, referrer } : null;
+}
+/** The two columns the customers' download gains while CAME_FROM_PAGES is on (customer-card.js customersCsv, `extra`). */
+export const CSV_CAME_FROM_PAGES = Object.freeze({ after: 'Came from: campaign', columns: Object.freeze(['Landed on', 'Sent by']), cells: (c) => [c.came_from?.landing, c.came_from?.referrer] });
 export async function noteSeen(env, accountId, { now = Date.now(), olderThan = 0 } = {}) {
   try {
     if (!env.kiln_cloud || !accountId) return;
@@ -2337,10 +2378,18 @@ export async function noteSeen(env, accountId, { now = Date.now(), olderThan = 0
  * site's branch. At most one write a minute for a repository, by the same
  * comparison in the statement as `noteSeen`. A repository that is no Cloud
  * site matches no row. Never throws, so it cannot fail the save it follows.
+ *
+ * While EDITOR_DAYS is on, each call also adds one to the site's count of
+ * publishes and keeps the moment of the first (editor-days.js countPublish).
+ * That statement is started first and waited for last, beside the rest and
+ * with its own catch: it adds no step to wait for, and when it cannot be
+ * written the publish, its moment, the activity record and the operator's
+ * alert are what they would have been.
  */
 const PUBLISH_EVERY = 60 * 1000;
 export async function notePublish(env, repo, { now = Date.now(), by = null, scheduled = false } = {}) {
   let first = [];
+  const counted = countPublish(env, repo, { now });   // never rejects
   try {
     if (!env.kiln_cloud || typeof repo !== 'string' || !repo) return;
     // For the operator's alert (owner-alerts.js): the sites on free days that had no publish before this one,
@@ -2353,6 +2402,7 @@ export async function notePublish(env, repo, { now = Date.now(), by = null, sche
   await notePublished(env, repo, { by, scheduled, at: now });
   await noteFeature(env, { feature: 'publish', repo, at: now });   // feature use (feature-use.js)
   await alertFirstPublish(env, first);   // the first change on a site in its free days, said to the operator once (owner-alerts.js)
+  await counted;
 }
 
 async function preparedTimes(env, accountId) {
@@ -2930,7 +2980,9 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     // is null where it is not known, and on a database a migration has not reached. The period itself is told
     // by `yearly` above and is not sent again: `billing_period` stays the service's own.
     const facts = {};
-    for (const columns of ['billing_period, paid_until, last_publish', 'billing_period, paid_until']) {
+    // `publishes` (how many changes were published on the site, 0029) is asked for and sent only while EDITOR_DAYS is on.
+    const counting = editorDaysOn(env);
+    for (const columns of [...(counting ? ['billing_period, paid_until, last_publish, publishes'] : []), 'billing_period, paid_until, last_publish', 'billing_period, paid_until']) {
       try {
         const got = await env.kiln_cloud.prepare(`SELECT id, ${columns} FROM sites WHERE account_id = ?`).bind(sess.account_id).all();
         for (const f of got.results || []) facts[f.id] = f;
@@ -2940,6 +2992,7 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     for (const r of rows) {
       r.paid_until = facts[r.id]?.paid_until ?? null;
       r.last_publish = facts[r.id]?.last_publish ?? null;
+      if (counting && facts[r.id] && 'publishes' in facts[r.id]) r.publishes = Number(facts[r.id].publishes) || 0;
     }
     // `price`: what the site pays, or would pay, on its plan by its period: { cents, period }, a yearly price as
     // its own figure (period 'year'). From the prices Stripe holds for this service, as kept (knownPrices: Stripe
@@ -3098,19 +3151,43 @@ export async function handleCloud(request, env, url, path, tools = {}) {
   if (path === '/cloud/account/came-from' && request.method === 'POST') {
     if (!sess) return json({ error: 'not signed in' }, 401);
     if (String(env.CAMPAIGN_TAGS || '').trim() !== 'on') return json({ ok: true, recorded: false, reason: 'off' });
-    const tags = campaignTags(await request.json().catch(() => ({})));
-    if (!tags) return json({ ok: true, recorded: false, reason: 'none' });
-    try {
-      const r = await env.kiln_cloud.prepare(
-        'UPDATE accounts SET utm_source = ?, utm_medium = ?, utm_campaign = ? WHERE id = ? AND utm_source IS NULL AND utm_medium IS NULL AND utm_campaign IS NULL AND created_at > ?',
-      ).bind(tags.source, tags.medium, tags.campaign, sess.account_id, Date.now() - CAME_FROM_WINDOW_MS).run();
-      return json({ ok: true, recorded: !!(r && r.meta && r.meta.changes) });
-    } catch (e) {
-      // Migration 0021 has not reached this database: there is nowhere to keep the tags, and asking again will not help.
-      if (/utm_/.test(String((e && e.message) || e))) return json({ ok: true, recorded: false, reason: 'not_ready' });
-      // Anything else is the database's trouble of the moment: the dashboard keeps the tags and sends them on its next load.
-      return json({ error: 'The tags could not be kept just now.', code: 'try_again' }, 503);
+    const sent = await request.json().catch(() => ({}));
+    const tags = campaignTags(sent);
+    // The page of Kiln's they landed on and the site that sent them (cameFromPages), only while CAME_FROM_PAGES is
+    // on too. Off, the two are not looked at, and the answer is what it was: it has no `pages`. On, `pages` says
+    // whether the two were written just now. Like the tags they are written once, in the account's first hour,
+    // and never changed after: the statement itself asks for both to be empty and the account to be that new.
+    const withPages = cameFromPagesOn(env), pages = withPages ? cameFromPages(sent) : null;
+    const answer = (out, wrote = false) => json(withPages ? { ...out, pages: wrote } : out);
+    if (!tags && !pages) return answer({ ok: true, recorded: false, reason: 'none' });
+    const since = Date.now() - CAME_FROM_WINDOW_MS;
+    const TRY_AGAIN = [{ error: 'The tags could not be kept just now.', code: 'try_again' }, 503];
+    let recorded = false, wrote = false;
+    if (tags) {
+      try {
+        const r = await env.kiln_cloud.prepare(
+          'UPDATE accounts SET utm_source = ?, utm_medium = ?, utm_campaign = ? WHERE id = ? AND utm_source IS NULL AND utm_medium IS NULL AND utm_campaign IS NULL AND created_at > ?',
+        ).bind(tags.source, tags.medium, tags.campaign, sess.account_id, since).run();
+        recorded = !!(r && r.meta && r.meta.changes);
+      } catch (e) {
+        // Migration 0021 has not reached this database: there is nowhere to keep the tags, and asking again will not help.
+        if (/utm_/.test(String((e && e.message) || e))) return answer({ ok: true, recorded: false, reason: 'not_ready' });
+        // Anything else is the database's trouble of the moment: the dashboard keeps the tags and sends them on its next load.
+        return json(...TRY_AGAIN);
+      }
     }
+    if (pages) {
+      try {
+        const r = await env.kiln_cloud.prepare(
+          'UPDATE accounts SET landing_page = ?, referrer = ? WHERE id = ? AND landing_page IS NULL AND referrer IS NULL AND created_at > ?',
+        ).bind(pages.landing, pages.referrer, sess.account_id, since).run();
+        wrote = !!(r && r.meta && r.meta.changes);
+      } catch (e) {
+        // Migration 0029 has not reached this database: the tags' answer stands and the two are not kept.
+        if (!notReady(e)) return json(...TRY_AGAIN);
+      }
+    }
+    return answer({ ok: true, recorded }, wrote);
   }
 
   // What a new person says on their first visit, before their first site: where their site is now, who will
@@ -3967,6 +4044,7 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     await env.kiln_cloud.prepare('DELETE FROM sites WHERE id = ? AND account_id = ?').bind(site.id, sess.account_id).run();
     await noteSiteRemoved(env, { account_id: sess.account_id, site_id: site.id, by: 'person' });
     await forgetProblems(env, site.id); await forgetFeatureUse(env, site.id);   // the problem tally and feature use go with the site
+    await forgetEditorDays(env, site.id);   // and so do the days its editor was opened
     // Its owner's editing session ends with it, at once and not a minute later (keptStands).
     if (kept && site.repo) { try { await env.KILN.delete(keptStandsKey(sess.account_id, site.repo)); } catch { /* it is forgotten within the minute anyway */ } }
     if (site.repo) await env.KILN.put(`cloudgone:${String(site.repo).toLowerCase()}`, JSON.stringify({ at: Date.now() }));
@@ -4248,10 +4326,11 @@ export async function handleCloud(request, env, url, path, tools = {}) {
       try {
         const { customers } = buildCustomers(await customerAccounts(env), await operatorSiteRows(env), { asking: sess.account_id });
         const timeZone = operatorTimeZone(env);
-        // Three more columns while FIRST_QUESTIONS is on: what each person said on their first visit.
+        // Two more columns while CAME_FROM_PAGES is on (they sit with the other came-from columns), and three more while
+        // FIRST_QUESTIONS is on: what each person said on their first visit.
         const answered = await readAnswers(env);
         const listed = answered ? withAnswers(customers, answered).customers : customers;
-        return new Response(customersCsv(listed, await csvFacts(env), { timeZone, extra: answered ? [CSV_ANSWERS] : [] }), { headers: { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="kiln-customers-${dayIn(Date.now(), timeZone)}.csv"`, 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex', 'Access-Control-Expose-Headers': 'Content-Disposition' } });
+        return new Response(customersCsv(listed, await csvFacts(env), { timeZone, extra: [...(cameFromPagesOn(env) ? [CSV_CAME_FROM_PAGES] : []), ...(answered ? [CSV_ANSWERS] : [])] }), { headers: { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="kiln-customers-${dayIn(Date.now(), timeZone)}.csv"`, 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex', 'Access-Control-Expose-Headers': 'Content-Disposition' } });
       } catch (e) { console.warn(JSON.stringify({ evt: 'customer_card_failed', detail: String(e?.message || e).slice(0, 160) })); return json({ error: 'The customers could not be read just now.', code: 'card_not_available' }, 503); }
     }
     if (path === '/admin/cloud/grant' && request.method === 'POST') {
@@ -4301,6 +4380,7 @@ export async function handleCloud(request, env, url, path, tools = {}) {
       await env.kiln_cloud.prepare('DELETE FROM sites WHERE id = ?').bind(site.id).run();
       await noteSiteRemoved(env, { account_id: site.account_id, site_id: site.id, by: 'operator' });
       await forgetProblems(env, site.id); await forgetFeatureUse(env, site.id);   // the problem tally and feature use go with the site
+      await forgetEditorDays(env, site.id);   // and so do the days its editor was opened
       // What the owner's own Remove does after the row is gone: their editing session ends, the site is marked as gone,
       // and for a site Kiln kept the files of, the operator gets the note that names the day its repository may be deleted.
       if (kept && site.repo) { try { await env.KILN.delete(keptStandsKey(site.account_id, site.repo)); } catch { /* it is forgotten within the minute anyway */ } }
@@ -4721,6 +4801,8 @@ function buildInsights(rows, accountCount, price) {
 async function customerAccounts(env) {
   const address = await addressSql(env);
   const asked = [
+    // The page landed on and the site that sent them (0029) are read only while CAME_FROM_PAGES is on.
+    ...(cameFromPagesOn(env) ? ['a.name, a.google_sub, a.signin_email, a.linked_at, a.last_seen, a.utm_source, a.utm_medium, a.utm_campaign, a.landing_page, a.referrer'] : []),
     'a.name, a.google_sub, a.signin_email, a.linked_at, a.last_seen, a.utm_source, a.utm_medium, a.utm_campaign',
     'a.name, a.google_sub, a.signin_email, a.linked_at, a.last_seen',
     'a.name, a.google_sub, a.signin_email, a.linked_at',
@@ -4852,6 +4934,10 @@ async function operatorSiteRows(env) {
     r.editor_seen = eb?.at || null;
     r.who = r.github_login || r.email || null;   // an account that signed in with Google has no login: its address stands for it
   }
+  // The days each site's editor was opened (editor-days.js), only while EDITOR_DAYS is on: off, or where the
+  // table cannot be read, no row gets the three fields and the overview says nothing about them.
+  const opened = await editorDaysBySite(env);
+  if (opened) for (const r of rows) { const d = opened.get(r.id); r.editor_days = d?.days || 0; r.editor_first = d?.first || null; r.editor_last = d?.last || null; }
   return rows;
 }
 
@@ -5112,6 +5198,10 @@ export function buildCustomers(accounts, rows, { now = Date.now(), asking = null
       access_until: s.access_until ?? null,
       set_up: siteSetUp(s),
       last_publish: s.last_publish ?? null,
+      // What Kiln records by itself (editor-days.js), there only while EDITOR_DAYS is on (operatorSiteRows): on how
+      // many of the last 30 days the editor was opened, the first moment and the last day on record, how many
+      // changes were published and the moment of the first.
+      ...(s.editor_days === undefined ? {} : { editor_days: s.editor_days, editor_first: s.editor_first ?? null, editor_last: s.editor_last ?? null, publishes: Number(s.publishes) || 0, first_publish: s.first_publish ?? null }),
     }));
     let reached = sites.length ? 1 : 0;
     if (sites.some(s => s.set_up !== 'not started')) reached = 2;
@@ -5137,7 +5227,11 @@ export function buildCustomers(accounts, rows, { now = Date.now(), asking = null
       last_seen: a.last_seen ?? null,
       stage: STAGES[reached],
       operator,
-      came_from: a.utm_source || a.utm_medium || a.utm_campaign ? { source: a.utm_source || null, medium: a.utm_medium || null, campaign: a.utm_campaign || null } : null,
+      // `landing` and `referrer` are there only while CAME_FROM_PAGES is on (customerAccounts asks for them then).
+      came_from: a.utm_source || a.utm_medium || a.utm_campaign || a.landing_page || a.referrer ? {
+        source: a.utm_source || null, medium: a.utm_medium || null, campaign: a.utm_campaign || null,
+        ...(a.landing_page === undefined ? {} : { landing: a.landing_page || null, referrer: a.referrer || null }),
+      } : null,
       sites,
     };
   });

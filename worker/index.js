@@ -95,6 +95,7 @@ import { totalsOn, runDailyTotals } from './daily-totals.js';
 import { securityOn, noteSecurity, pruneSecurityLog } from './security-log.js';
 import { problemsOn, noteProblem, notePublishFailed, pruneProblems, refusedAfterRetries, refusedAtDoor } from './problems.js';
 import { featuresOn, noteFeature, pruneFeatureUse } from './feature-use.js';
+import { noteEditorDay, pruneEditorDays } from './editor-days.js';
 import { alertsOn, alertSecurity, alertPublishes, alertTest } from './alerts.js';
 import { ownerAlertsOn, morningSummary } from './owner-alerts.js';
 import { handleGithubWebhook, sweepHosting, previewDecided } from './hosted.js';
@@ -190,6 +191,10 @@ export default {
     // Feature use (feature-use.js): weeks older than 400 days, and the rows of sites no longer on Kiln, go. It is
     // not called while FEATURE_USE is off.
     if (featuresOn(env)) await cronJob('features', () => pruneFeatureUse(env));
+    // The days a site's editor was opened (editor-days.js): days older than 400 days, and those of sites no longer
+    // on Kiln, go. It runs wherever there is a database, also after EDITOR_DAYS was turned off again, so that
+    // nothing is kept longer because the recording stopped.
+    if (env.kiln_cloud) await cronJob('editor_days', () => pruneEditorDays(env));
     // The operator's morning list (owner-alerts.js): who to write to today, once a day, at the first run inside
     // the morning hours of the operator's time zone. It is not called while OWNER_ALERTS is off.
     if (ownerAlertsOn(env)) await cronJob('owner_summary', () => morningSummary(env));
@@ -1725,14 +1730,21 @@ const PRESENCE_TTL_S = 390;
  * is, kept per repository as `ebuild:<repo>` { build, at }. Written when the
  * build changes, and otherwise at most once a day, so a day of editing costs
  * one write. The operator's overview shows it beside each site.
+ *
+ * While EDITOR_DAYS is on, the same moment also says that the site's editor
+ * was opened today (editor-days.js): the site and the day, never who opened
+ * it or what they did. The record then holds `day`, the last day that was
+ * written, so the database is asked once a day for a site and never read
+ * here. A day that could not be written is tried again at the next ping.
  */
 const EDITOR_BUILD_REFRESH_MS = 24 * 3600 * 1000;
 async function noteEditorBuild(env, repo, build, now = Date.now()) {
   if (typeof build !== 'string' || !/^[\w.-]{1,40}$/.test(build)) return;
   let had = null;
   try { had = await env.KILN.get(`ebuild:${repo}`, 'json'); } catch { /* treat as absent */ }
-  if (had && had.build === build && now - (had.at || 0) < EDITOR_BUILD_REFRESH_MS) return;
-  try { await env.KILN.put(`ebuild:${repo}`, JSON.stringify({ build, at: now })); } catch { /* the ping still answers */ }
+  const day = await noteEditorDay(env, repo, { now, had: had?.day });   // null while EDITOR_DAYS is off, and when the day could not be kept
+  if (had && had.build === build && now - (had.at || 0) < EDITOR_BUILD_REFRESH_MS && (!day || day === had.day)) return;
+  try { await env.KILN.put(`ebuild:${repo}`, JSON.stringify({ build, at: now, ...(day ? { day } : {}) })); } catch { /* the ping still answers */ }
 }
 
 async function presencePing(request, env) {
