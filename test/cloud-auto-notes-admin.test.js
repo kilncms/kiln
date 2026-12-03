@@ -227,7 +227,7 @@ test('POST /admin/cloud/notes/save: on and off, the operator\'s words used by th
   await run(env, T0);
   assert.equal(sent.length, 1);
   assert.equal(sent[0].subject, 'A hello in my words');
-  assert.match(sent[0].text, /^Hi Ada,\n\nMy own words, "quoted" & plain\.\n\n/);
+  assert.match(sent[0].text, /^Hi Ada!\n\nMy own words, "quoted" & plain\.\n\n/);
   const token = (await db.prepare('SELECT notes_token FROM accounts WHERE id = ?').bind('acct-ada').first()).notes_token;
   assert.ok(sent[0].text.includes(`https://kiln.example/notes/stop?t=${token}`));
   // reset: Kiln's words back.
@@ -253,7 +253,7 @@ test('POST /admin/cloud/notes/preview: for a real account and for the sample per
   assert.equal(/Ada/.test(r.body.text), false, 'that person\'s facts, not the sample\'s');
   r = await preview({ key: 'try_one_change', account_id: 'acct-ben', subject: 'Mine', text: '{hi}\n\nTry {site} today.' });
   assert.equal(r.body.subject, 'Mine');
-  assert.match(r.body.text, /^Hi Ben,\n\nTry Rowing Club today\./);
+  assert.match(r.body.text, /^Hi Ben!\n\nTry Rowing Club today\./);
   r = await preview({ key: 'hello', subject: 'S', text: 'Hi {foo}' });
   assert.deepEqual([r.status, r.body.code], [400, 'bad_place']);
   r = await preview({ key: 'hello', account_id: 'acct-nobody' });

@@ -198,7 +198,7 @@ test('try to the operator\'s own inbox: the sample person, a stop link that stop
     assert.deepEqual(m.from, { email: 'hello@example.com', name: 'Olive Example' });
     assert.equal(m.replyTo, 'hello@example.com');
     const link = `https://kiln.example/notes/stop?t=${TRY_TOKEN}`;
-    assert.ok(m.text.endsWith(`To stop them: ${link}`), m.text.slice(-120));
+    assert.ok(m.text.endsWith(`Stop these notes: ${link}`), m.text.slice(-120));
     assert.match(m.text, /Ada/);
     assert.deepEqual(m.headers, { 'List-Unsubscribe': `<${link}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' });
     assert.equal(tablesButTries(env), before, `${mode}: nothing written`);
@@ -271,7 +271,7 @@ test('try: not_mine for a real account or nobody, no_address, stopped, words che
   assert.equal(tables(env), before, 'a refusal takes no place in the hour and writes nothing');
   const words = await tryIt(env, { key: 'come_back', account_id: 'acct-ada', subject: 'Kiln changed', text: '{hi}\n\nWant another week? Reply.' });
   assert.equal(words.status, 200, words.text);
-  assert.equal(sent[0].text.split('\n')[0], 'Hi Ada,');
+  assert.equal(sent[0].text.split('\n')[0], 'Hi Ada!');
 });
 
 test(`try: ${TRY_HOUR_MOST} an hour for the whole service, 31 presses at once`, { skip: d1Skip }, async () => {

@@ -561,9 +561,9 @@ test('the drafts: "7 more days added" and "your site is copied in" exist, the li
   assert.deepEqual(NEEDS.find(([kind]) => kind === 'wants_days'), ['wants_days', 'Asked for 7 more days', 'more_days_given']);
   for (const kind of ['more_days_given', 'copied_for_you']) assert.ok(DRAFT_KINDS.includes(kind), kind);
   for (const [, , draft] of NEEDS) assert.ok(DRAFT_KINDS.includes(draft), draft);
-  assert.deepEqual(draftFor('more_days_given', { first: 'Ben', site_label: 'Rowing Club', day: 'December 10', operator: 'Ada' }), { subject: '7 more days for Rowing Club',
-    text: 'Hi Ben,\n\nI\'ve added 7 more days for Rowing Club. Editing is back on until December 10.\n\nIf something got in your way the first time, reply and tell me. I read every reply.\n\nAda' });
-  assert.equal(draftFor('more_days_given', {}).text, 'Hi,\n\nI\'ve added 7 more days for your site. Editing is back on.\n\nIf something got in your way the first time, reply and tell me. I read every reply.');
+  assert.deepEqual(draftFor('more_days_given', { first: 'Ben', site_label: 'Rowing Club', day: 'December 10', operator: 'Ada' }), { subject: 'Done! You have another week',
+    text: 'Hi Ben!\n\nYou asked for more time, and you\'ve got it: Rowing Club is back on its free trial until December 10, and editing is on again.\n\nIf I can help with anything while you\'re trying it, just reply.\n\nAda\nKiln' });
+  assert.equal(draftFor('more_days_given', {}).text, 'Hi there!\n\nYou asked for more time, and you\'ve got it: your site is back on its free trial for another week, and editing is on again.\n\nIf I can help with anything while you\'re trying it, just reply.');
   assert.deepEqual(draftFor('copied_for_you', { first: 'Ben', site_label: 'Rowing Club', copied_from: 'https://example.com/', dashboard: DASH, operator: 'Ada' }), { subject: 'Your site is in Kiln',
     text: `Hi Ben,\n\nI've copied https://example.com/ into Kiln for you. It is on your dashboard: ${DASH}\n\nOpen it, click any outlined words, change them and press Publish. If anything came across wrong, reply and tell me.\n\nAda` });
   const ASK = 'You said someone else will edit the site. Is anything waiting on them?';
@@ -571,13 +571,17 @@ test('the drafts: "7 more days added" and "your site is copied in" exist, the li
     const paragraphs = draftFor(kind, { first: 'Ben', site_label: 'Rowing Club', editors: 'someone_else', operator: 'Ada' }).text.split('\n\n');
     const asks = ['say_hello', 'not_set_up', 'check_in'].includes(kind);
     assert.equal(paragraphs.includes(ASK), asks, kind);
-    if (asks) assert.deepEqual(paragraphs.slice(-2), [ASK, 'Ada'], 'it ends the body, above the name');
+    if (asks) assert.deepEqual(paragraphs.slice(-2), [ASK, 'Ada\nKiln'], 'it ends the body, above the name');
+    // A note that goes by itself keeps to its own words: the question is the compose dialog's.
+    assert.ok(!draftFor(kind, { site_label: 'Rowing Club', editors: 'someone_else', auto: true }).text.includes(ASK), kind);
     for (const editors of ['me', 'few', undefined]) assert.ok(!draftFor(kind, { editors }).text.includes(ASK), kind);
   }
   const opened = draftFor('not_published', { first: 'Ben', site_label: 'Rowing Club', editor_days: 2, dashboard: DASH }).text.split('\n\n');
   assert.equal(opened[1], 'I can see the editor was opened on Rowing Club, and nothing was published. Where did it get stuck? One line is plenty.');
-  assert.equal(opened.at(-1), 'If anything looks wrong, reply and tell me what you see.');
-  for (const editor_days of [0, undefined, null]) assert.match(draftFor('not_published', { site_label: 'Rowing Club', editor_days }).text.split('\n\n')[1], /^Rowing Club is in Kiln\. The quickest way/);
+  assert.equal(opened.at(-1), 'If anything looks odd, tell me what you see and I\'ll sort it out.');
+  for (const editor_days of [0, undefined, null]) assert.match(draftFor('not_published', { site_label: 'Rowing Club', editor_days }).text.split('\n\n')[1], /^Rowing Club is all set up in Kiln, which is the hard part done\. Nice!$/);
+  // The automatic note says the same to everybody, whether or not the editor was opened.
+  assert.match(draftFor('not_published', { site_label: 'Rowing Club', editor_days: 2, auto: true }).text.split('\n\n')[1], /^Rowing Club is all set up in Kiln/);
 });
 
 test('the compose page: its facts carry what the person said at first sign-in and the editor\'s days only while those pieces are on', { skip: d1Skip }, async () => {
@@ -592,7 +596,7 @@ test('the compose page: its facts carry what the person said at first sign-in an
   const stuck = await get(on.env, '/admin/cloud/write?account=acct-ben&site=site-1&kind=not_published', 'tok');
   assert.ok(JSON.stringify(stuck).includes('I can see the editor was opened on Rowing Club, and nothing was published.'));
   const days = await get(on.env, '/admin/cloud/write?account=acct-ben&site=site-1&kind=more_days_given', 'tok');
-  assert.ok(JSON.stringify(days).includes('7 more days for Rowing Club'));
+  assert.ok(JSON.stringify(days).includes('Rowing Club is back on its free trial'));
   // Both off: the facts are what they were, whatever the columns hold.
   const off = world();
   club(off.env);

@@ -71,9 +71,9 @@ test('the table: fifteen notes, fourteen with a moment, come_back off by default
   assert.deepEqual(Object.keys(ROWS), AUTO_KEYS.filter(k => k !== 'more_days_given'));
   for (const [key, draft] of AUTO_NOTES) assert.ok(DRAFT_KINDS.includes(draft), `${key}: ${draft}`);
   assert.deepEqual([...ONBOARDING], ['hello', 'no_site', 'no_site_last', 'finish_setup', 'try_one_change']);
-  // The three new drafts, in the spec's words.
-  assert.match(draftFor('no_site_last', {}).text, /Still want to try Kiln on your site\? Reply with its address and it is set up for you\.\n\nIf not, no need to answer: this is the last note about it\./);
-  assert.match(draftFor('cancel_why', {}).text, /What made you cancel\? One line is plenty\. I read every answer\./);
+  // The three new drafts, in the words on the operator's page.
+  assert.match(draftFor('no_site_last', {}).text, /^Hi there,\n\nLast note from me on this, I promise! If you'd still like to try Kiln on your site, reply with its address and I'll take care of the setup\./);
+  assert.match(draftFor('cancel_why', {}).text, /Would you tell me what made you cancel\? One line is plenty\. I'd much rather hear the hard truth than guess\./);
   assert.match(draftFor('invite', { site_label: 'club.example' }).text, /People & access/);
 });
 
@@ -121,13 +121,13 @@ test('rule 1: one note in 48 hours; a note due meanwhile goes when the rest ends
   const S = T0 - 2 * HOUR;
   person(env, { created_at: S });
   await run(env, S + HOUR + MIN);              // hello
-  assert.deepEqual(keys(sent), ['Question']);
+  assert.deepEqual(keys(sent), ['Welcome to Kiln! Quick question']);
   await run(env, S + 25 * HOUR);              // no_site is due, but the rest holds it
   assert.equal(sent.length, 1);
   await run(env, S + HOUR + MIN + 48 * HOUR - MIN);
   assert.equal(sent.length, 1);
   await run(env, S + HOUR + MIN + 48 * HOUR + MIN);
-  assert.deepEqual(keys(sent), ['Question', 'Want me to connect it?']);
+  assert.deepEqual(keys(sent), ['Welcome to Kiln! Quick question', 'Want a hand getting your site in?']);
   // A note held until its window closed is dropped: here the person added a site meanwhile.
   const b = await world();
   await only(b.env, 'finish_setup');
@@ -313,16 +313,41 @@ test('the words: the operator\'s own where saved, checked as plain text within l
   person(env, { created_at: T0 - 2 * HOUR });
   await run(env, T0);
   assert.equal(sent[0].subject, 'Welcome');
-  assert.match(sent[0].text, /^Hi Ada,\n\nGlad you are here\. Olive\n\n/);
+  assert.match(sent[0].text, /^Hi Ada!\n\nGlad you are here\. Olive\n\n/);
   for (const [w, code] of [[{ subject: 'a\nb', text: 'x' }, 'too_long'], [{ subject: 'S', text: 'x'.repeat(2001) }, 'too_long'], [{ subject: 'S', text: 'Fill [this]' }, 'brackets'],
     [{ subject: 'S', text: 'Hi {name}' }, 'bad_place'], [{ subject: 'S', text: 'a\u0007b' }, 'not_plain'], [{ subject: 'S', text: '' }, 'half'], [{ subject: 1, text: 'x' }, 'not_text']]) {
     assert.throws(() => checkWords(w), (e) => e.code === code, JSON.stringify(w));
   }
   assert.deepEqual(checkWords({ subject: '', text: '' }), { subject: null, text: null });   // back to Kiln's words
   const p = previewNote(env, 'cancel_why');
-  assert.match(p.text, /What made you cancel\?[\s\S]*Olive\n\nYou get these notes because you have a Kiln account\. To stop them: /);
+  assert.match(p.text, /what made you cancel\?[\s\S]*\nOlive[^\n]*\nKiln\n\nYou're getting this because you have a Kiln account\. Stop these notes: /);
   assert.equal(previewNote(env, 'come_back'), null);
   assert.equal(previewNote(env, 'nope'), null);
+});
+
+test('every note, filled for the sample person with a name and without: nothing left to fill, the greeting, the signature, the footer and stop link, plain text within the limits', () => {
+  const env = { OPERATOR_NAME: 'Olive Example' };
+  const NAMELESS = { site_label: 'ada.example.com', dashboard: 'https://app.kilncms.com', day: 'Friday, December 12', editors: 'few' };
+  for (const key of AUTO_KEYS) {
+    for (const [sample, hi] of [[undefined, /^Hi Ada[!,]\n\n/], [NAMELESS, /^Hi there[!,]\n\n/]]) {
+      const p = previewNote(env, key, null, sample);
+      // come_back has parts only a person can fill: it waits for the operator's own words, and goes with them.
+      if (key === 'come_back') { assert.equal(p, null); continue; }
+      assert.ok(p, key);
+      assert.equal(/\{[^{}\n]*\}|\[[^\]\n]*\]|undefined|null/.test(`${p.subject}\n${p.text}`), false, `${key}: nothing left to fill`);
+      assert.match(p.text, hi, `${key}: the greeting`);
+      const [words, foot, ...rest] = p.text.split(`\n\n${FOOTER} `);
+      assert.equal(rest.length, 0, key);
+      assert.ok(words.endsWith('\n\nOlive Example\nKiln'), `${key}: signed with the operator's name, and Kiln below it`);
+      assert.match(foot, /^https:\/\/kiln\.example\/notes\/stop\?t=\S+$/, `${key}: the stop link ends the note`);
+      // Plain text within the limits a note is held to (exclamation marks are part of the voice), and no line longer than a mail line may be.
+      assert.deepEqual(checkWords(p), { subject: p.subject, text: p.text }, key);
+      for (const line of p.text.split('\n')) assert.ok(line.length <= 998, `${key}: ${line.slice(0, 40)}`);
+    }
+  }
+  assert.match(FOOTER, /^You're getting this because you have a Kiln account\. Stop these notes:$/);
+  const own = previewNote(env, 'come_back', { subject: 'Kiln changed', text: '{hi}\n\nWant another week? Reply.\n\n{operator}' });
+  assert.equal(own.text.split(`\n\n${FOOTER} `)[0], 'Hi Ada!\n\nWant another week? Reply.\n\nOlive');
 });
 
 test('seven more days on the first ask, once for a site and only once, with the note; a second ask is the operator\'s', { skip: d1Skip }, async () => {
@@ -334,7 +359,7 @@ test('seven more days on the first ask, once for a site and only once, with the 
   const answers = await Promise.all(Array.from({ length: 30 }, ask));
   assert.equal(answers.filter(a => a.given).length, 1);
   assert.deepEqual(given, ['site-ada']);
-  assert.deepEqual(keys(sent), ['7 more days for ada/club']);
+  assert.deepEqual(keys(sent), ['Done! You have another week']);
   assert.equal((await ask()).given, false);
   // Through the dashboard's ask: the line, the days, and the operator told that they were given.
   const b = await world();
