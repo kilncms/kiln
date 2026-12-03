@@ -6,6 +6,47 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.19.1] - 2026-12-03
+
+This release is for whoever runs a Kiln service. People who edit a site see
+no change. The operator's page of automatic notes gets what it needs to
+start from Kiln's own words, to show the words without the footer, and to
+pause every note at once. Everything that was switched off stays off.
+
+### Added
+
+- **One pause for every automatic note.** `POST /admin/cloud/notes/pause-all`
+  with `{ "paused": true }` stops every automatic note until it is sent
+  again with `false`. While paused, nothing goes by itself and nothing is
+  marked as sent, so a note that is still due goes after the pause. Notes
+  that wait for the operator still wait, and his own Send and a try still
+  work. The page of notes, the overview and the morning mail say the notes
+  are paused. Apply migration 0031 first; a database without it reads as
+  not paused.
+- **Kiln's own words as a starting point.** Each note on
+  `GET /admin/cloud/notes` carries `raw`: its words with `{hi}`, `{site}`,
+  `{dashboard}` and `{operator}` left to fill, which can be saved as they
+  are and read exactly as Kiln's own.
+- **The words without the footer.** The preview also answers `body`, the
+  same words without the footer and the stop link.
+
+### Changed
+
+- `{hi},` with a comma greets "Hi Ada," and `{operator}` on a line of its
+  own is the operator's full name, as Kiln's own notes are signed.
+- The note after a cancellation says the day the site is paid up until,
+  when it is known.
+- A customer's next note on the overview says when it will wait for the
+  operator (`waits: true`).
+- Staging reads replies, at an address of its own. Production is unchanged.
+
+### Fixed
+
+- The mail log no longer skips a line when two lines share one moment: ask
+  for the next page with `next_before` and `next_before_id`.
+- Names lose two more blank letters (U+2800 and U+3164) before they are put
+  in a note.
+
 ## [0.19.0] - 2026-12-03
 
 This release is for whoever runs a Kiln service. People who edit a site see
