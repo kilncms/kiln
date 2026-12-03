@@ -1,0 +1,259 @@
+/**
+ * Replies coming back into Kiln (worker/replies-in.js, the `email` handler):
+ * every message is forwarded unchanged to the operator first; only a person's
+ * own answer, from the address of exactly one account, that passed DMARC as
+ * Cloudflare checked it, becomes a `replied` line with the new words only;
+ * "more time" gives the days once; the operator is told once. Messages are
+ * built here as raw RFC 822 text, the way the handler gets them.
+ */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { fakeKV, withFetch } from './worker-harness.js';
+import { cloudEnv, addSite, addAccount, d1Skip } from './d1-fake.js';
+import { emailIn, newWords, htmlText, asksMoreTime, fromAddress, dmarcPassed, automatic, parseMessage, REPLY_RAW_MAX } from '../worker/replies-in.js';
+import worker from '../worker/index.js';
+
+const DAY = 86400e3;
+const T0 = Date.UTC(2026, 11, 7, 12, 0);
+const CRLF = '\r\n';
+const AR = 'Authentication-Results: mx.cloudflare.net; dkim=pass header.d=example.com header.s=s1 header.b=abc; spf=pass (mx.cloudflare.net: domain of ada@example.com designates 192.0.2.1 as permitted sender) smtp.mailfrom=ada@example.com; dmarc=pass header.from=example.com';
+const quiet = (fn) => withFetch(async () => undefined, fn);
+
+/** One message as raw text: the headers given, then the body. */
+function mail({ from = 'Ada Lovelace <ada@example.com>', subject = 'Re: Your free days end tomorrow', id = '<CAF1abc@mail.example.com>', auth = AR, extra = [], type = 'text/plain; charset="UTF-8"', encoding = '7bit', body = 'Thanks, I will publish today.' } = {}) {
+  return [auth || null, `From: ${from}`, 'To: Olive Example <hello@example.com>', `Subject: ${subject}`, 'Date: Mon, 7 Dec 2026 12:00:00 +0000', id && `Message-ID: ${id}`, 'MIME-Version: 1.0', ...extra, `Content-Type: ${type}`, `Content-Transfer-Encoding: ${encoding}`, '', body].filter(x => x !== null && x !== undefined).join(CRLF);
+}
+/** The message object Email Routing gives the handler, with what was done to it kept. */
+function message(raw, { to = 'hello@example.com', from = 'ada@example.com', size = null, forwardFails = false, rawFails = false } = {}) {
+  const bytes = new TextEncoder().encode(raw);
+  const m = { from, to, rawSize: size ?? bytes.length, headers: new Headers(), forwarded: [], rejected: [], replied: [], reads: 0 };
+  Object.defineProperty(m, 'raw', { get() { m.reads++; if (rawFails) throw new Error('stream broke'); return new Response(bytes).body; } });
+  m.forward = async (rcpt, headers) => { if (forwardFails) throw new Error('forward failed'); m.forwarded.push({ rcpt, headers }); };
+  m.setReject = (why) => { m.rejected.push(why); };
+  m.reply = async (x) => { m.replied.push(x); };
+  return m;
+}
+
+async function world({ on = true, extra = {} } = {}) {
+  const alerts = [], sent = [];
+  const env = cloudEnv(fakeKV(), {
+    CUSTOMER_CARD: 'on', REPLIES_IN: on ? 'on' : 'off', AUTO_NOTES: 'on', OWNER_ALERTS: 'on',
+    NOTIFY: { send: async (m) => { if (m.to === 'owner@example.com') alerts.push(String(m.raw || '')); else sent.push(m); } }, NOTIFY_TO: 'owner@example.com',
+    CUSTOMER_MAIL_FROM: 'hello@example.com', CUSTOMER_MAIL_REPLY_TO: 'hello@example.com', OPERATOR_NAME: 'Olive Example', OPERATOR_TIMEZONE: 'UTC',
+    HOSTING_SERVICE_URL: 'https://kiln.example', CLOUD_DASHBOARD: 'https://app.example', ...extra,
+  });
+  env.kiln_cloud.exec('DELETE FROM accounts');
+  addAccount(env, { id: 'acct-ada', github_login: 'ada', email: 'ada@example.com', name: 'Ada Lovelace', created_at: T0 - 10 * DAY });
+  return { env, alerts, sent };
+}
+const lines = async (env) => (await env.kiln_cloud.prepare("SELECT account_id, kind, text, \"by\", via FROM customer_log WHERE kind = 'replied' ORDER BY id").all()).results.map(r => ({ ...r }));
+const handle = (env, m, now = T0) => quiet(() => emailIn(m, env, {}, { now }));
+const subjectOf = (raw) => (raw.match(/^Subject: (.*)$/m) || [])[1] || '';
+
+/** The message was forwarded once to the operator, unchanged, and nothing was rejected or answered. */
+function forwardedOnly(m) {
+  assert.deepEqual(m.forwarded.map(f => f.rcpt), ['owner@example.com']);
+  assert.equal(m.forwarded[0].headers, undefined, 'forwarded as it came');
+  assert.deepEqual(m.rejected, []);
+  assert.deepEqual(m.replied, []);
+}
+async function nothingKept(env, alerts, m, r, reason) {
+  forwardedOnly(m);
+  assert.equal(r.kept, false);
+  if (reason) assert.equal(r.reason, reason);
+  assert.deepEqual(await lines(env), []);
+  assert.deepEqual(alerts, []);
+}
+
+// ─── The words ──────────────────────────────────────────────────────────────
+
+const GMAIL = ['Sounds good, I will try it tonight.', '', 'On Mon, Dec 7, 2026 at 9:00 AM Olive Example <', 'hello@example.com> wrote:', '', '> Hi Ada,', '>', '> Your free days end tomorrow.', ''].join(CRLF);
+const APPLE = ['Will do', '', 'Sent from my iPhone', '', '> On Dec 7, 2026, at 09:00, Olive Example <hello@example.com> wrote:', '> ', '> Hi Ada,'].join(CRLF);
+const OUTLOOK = ['Thank you!', '', '________________________________', 'From: Olive Example <hello@example.com>', 'Sent: Monday, December 7, 2026 9:00 AM', 'To: Ada Lovelace <ada@example.com>', 'Subject: Your free days end tomorrow', '', 'Hi Ada,'].join(CRLF);
+const OUTLOOK_OLD = ['Got it.', '', '-----Original Message-----', 'From: Olive Example', 'Sent: Monday', 'Hi Ada,'].join(CRLF);
+const SIGNED = ['Yes, the club page.', '', '-- ', 'Ada Lovelace', 'Example Club'].join(CRLF);
+
+test('the new words: quoted history from Gmail, Apple Mail and Outlook, signatures and mobile footers are cut; lines starting with ">" are left out; 2,000 characters at most', () => {
+  assert.equal(newWords(GMAIL), 'Sounds good, I will try it tonight.');
+  assert.equal(newWords(APPLE), 'Will do');
+  assert.equal(newWords(OUTLOOK), 'Thank you!');
+  assert.equal(newWords(OUTLOOK_OLD), 'Got it.');
+  assert.equal(newWords(SIGNED), 'Yes, the club page.');
+  assert.equal(newWords('Line one\n> quoted\nLine two\n\n\n\nLine three\nGet Outlook for iOS'), 'Line one\nLine two\n\nLine three');
+  assert.equal(newWords('On Monday I can publish the page.\nIt has two photos.'), 'On Monday I can publish the page.\nIt has two photos.', 'a line that only starts with "On" stays');
+  assert.equal(Array.from(newWords('é'.repeat(2500))).length, 2000);
+  assert.equal(newWords('> all quoted\n> nothing new'), '');
+});
+
+test('an HTML part: the text above the quoted message, tags gone, entities read', () => {
+  const html = '<html><head><style>p{color:red}</style></head><body><div dir="ltr">Can I add a <b>second</b> page?<br>Thanks &amp; best &lt;3</div><br><div class="gmail_quote gmail_quote_container"><div dir="ltr" class="gmail_attr">On Mon, Dec 7, 2026 at 9:00 AM Olive Example wrote:<br></div><blockquote class="gmail_quote">Hi Ada</blockquote></div></body></html>';
+  assert.equal(newWords(htmlText(html)), 'Can I add a second page?\nThanks & best <3');
+  assert.equal(htmlText('<div>Yes</div><div id="appendonsend"></div><hr><b>From:</b> Olive'), 'Yes');
+  assert.equal(htmlText('<p>Hi&nbsp;there &#233;&#x21;</p><script>alert(1)</script>'), 'Hi there é!');
+});
+
+test('"more time": only the short list, case and punctuation aside, nothing else in it', () => {
+  for (const yes of ['more', 'More time', 'more time please', 'More time, please!', 'Yes please.', 'YES', '  yes!!  ']) assert.equal(asksMoreTime(yes), true, yes);
+  for (const no of ['no', 'more time please, and can you help with the logo?', 'yes, but not now', 'please', 'more days', '']) assert.equal(asksMoreTime(no), false, no);
+});
+
+test('the From, the authentication Cloudflare reports, and what makes a message automatic', () => {
+  assert.equal(fromAddress('Ada Lovelace <Ada@Example.com>'), 'ada@example.com');
+  assert.equal(fromAddress('"Lovelace, Ada" <ada@example.com>'), 'ada@example.com');
+  assert.equal(fromAddress('ada@example.com (Ada)'), 'ada@example.com');
+  assert.equal(fromAddress('"<x@example.com>" <ada@example.com>'), null, 'two addresses: nobody');
+  assert.equal(fromAddress('ada@example.com, ben@example.com'), null);
+  assert.equal(fromAddress('not an address'), null);
+  const h = (raw) => parseMessage(raw).headers;
+  assert.equal(dmarcPassed(h(mail()), 'example.com'), true);
+  assert.equal(dmarcPassed(h(mail({ auth: AR.replace('dmarc=pass', 'dmarc=fail') })), 'example.com'), false);
+  assert.equal(dmarcPassed(h(mail({ auth: AR.replace('dmarc=pass', 'dmarc=none') })), 'example.com'), false);
+  assert.equal(dmarcPassed(h(mail({ auth: AR.replace('mx.cloudflare.net;', 'mx.example.com;') })), 'example.com'), false, 'another server\'s field');
+  assert.equal(dmarcPassed(h(mail({ auth: AR.replace('header.from=example.com', 'header.from=example.org') })), 'example.com'), false, 'passed for another domain');
+  assert.equal(dmarcPassed(h(mail({ auth: 'X-Note: none' })), 'example.com'), false, 'no field');
+  // A field the sender wrote below Cloudflare's is never read.
+  assert.equal(dmarcPassed(h(mail({ auth: `${AR.replace('dmarc=pass', 'dmarc=fail')}${CRLF}${AR}` })), 'example.com'), false);
+  assert.equal(automatic(h(mail()), 'ada@example.com'), null);
+  assert.equal(automatic(h(mail()), ''), 'null_sender');
+  assert.equal(automatic(h(mail({ extra: ['Return-Path: <>'] })), 'ada@example.com'), 'null_sender');
+  assert.equal(automatic(h(mail({ extra: ['Auto-Submitted: auto-replied'] })), 'ada@example.com'), 'auto_submitted');
+  assert.equal(automatic(h(mail({ extra: ['Auto-Submitted: no'] })), 'ada@example.com'), null);
+  assert.equal(automatic(h(mail({ extra: ['Precedence: bulk'] })), 'ada@example.com'), 'precedence');
+  assert.equal(automatic(h(mail({ extra: ['X-Autoreply: yes'] })), 'ada@example.com'), 'autoreply');
+  assert.equal(automatic(h(mail({ extra: ['List-Id: <club.example.com>'] })), 'ada@example.com'), 'list');
+  assert.equal(automatic(h(mail({ subject: 'Automatic reply: Your free days end tomorrow' })), 'ada@example.com'), 'subject');
+  assert.equal(automatic(h(mail({ subject: '=?utf-8?Q?Out_of_Office=3A_Re=3A_Your_free_days?=' })), 'ada@example.com'), 'subject');
+});
+
+// ─── The handler ────────────────────────────────────────────────────────────
+
+test('a plain reply: forwarded unchanged, one replied line with the words (by the person, by mail), one alert; the worker exports the handler', { skip: d1Skip }, async () => {
+  const { env, alerts } = await world();
+  assert.equal(typeof worker.email, 'function');
+  const m = message(mail());
+  await quiet(() => worker.email(m, env, {}));
+  forwardedOnly(m);
+  assert.deepEqual(await lines(env), [{ account_id: 'acct-ada', kind: 'replied', text: 'Thanks, I will publish today.', by: 'person', via: 'mail' }]);
+  assert.equal(alerts.length, 1);
+  assert.equal(subjectOf(alerts[0]), 'Kiln: @ada replied');
+  assert.match(alerts[0], /Thanks, I will publish today\./);
+  assert.match(alerts[0], /https:\/\/app\.example\/admin/);
+});
+
+test('an HTML-only reply, a Gmail reply in two parts, an Apple Mail reply in quoted-printable, an Outlook reply and a signed one: the new words only', { skip: d1Skip }, async () => {
+  const { env } = await world();
+  const B = 'b1';
+  const cases = [
+    mail({ id: '<h1@example.com>', type: 'text/html; charset=utf-8', body: '<div>Looks great!</div><blockquote>On Mon, Olive wrote: Hi</blockquote>' }),
+    mail({ id: '<g1@example.com>', type: `multipart/alternative; boundary="${B}"`, body: [`--${B}`, 'Content-Type: text/plain; charset="UTF-8"', '', GMAIL, `--${B}`, 'Content-Type: text/html; charset="UTF-8"', '', '<div>ignored when there is a plain part</div>', `--${B}--`, ''].join(CRLF) }),
+    mail({ id: '<a1@example.com>', encoding: 'quoted-printable', body: APPLE.replace('Will do', 'Will do =E2=80=94 caf=C3=A9 first').replace('<hello@example.com> wrote:', '<hello@exampl=\r\ne.com> wrote:') }),
+    mail({ id: '<o1@example.com>', body: OUTLOOK }),
+    mail({ id: '<s1@example.com>', body: SIGNED }),
+  ];
+  for (const raw of cases) forwardedOnly((await (async () => { const m = message(raw); await handle(env, m); return m; })()));
+  assert.deepEqual((await lines(env)).map(l => l.text), ['Looks great!', 'Sounds good, I will try it tonight.', 'Will do — café first', 'Thank you!', 'Yes, the club page.']);
+});
+
+test('forwarded and nothing else: an attachment, an unknown sender, two accounts with one address, a bounce, an out-of-office reply, a list, failed authentication, another address, no Message-ID, too big', { skip: d1Skip }, async () => {
+  const B = 'mixed1';
+  const withFile = mail({ type: `multipart/mixed; boundary="${B}"`, body: [`--${B}`, 'Content-Type: text/plain', '', 'Here is the logo.', `--${B}`, 'Content-Type: application/pdf; name="logo.pdf"', 'Content-Disposition: attachment; filename="logo.pdf"', 'Content-Transfer-Encoding: base64', '', 'JVBERi0xLjQK', `--${B}--`].join(CRLF) });
+  const bounce = mail({ from: 'Mail Delivery Subsystem <mailer-daemon@example.net>', subject: 'Delivery Status Notification (Failure)', type: 'multipart/report; report-type=delivery-status; boundary="r1"', body: ['--r1', 'Content-Type: text/plain', '', 'Address not found', '--r1--'].join(CRLF) });
+  const cases = [
+    ['attachment', message(withFile)],
+    ['sender', message(mail({ from: 'Ben <ben-example@example.com>', auth: AR }), { from: 'ben-example@example.com' })],
+    ['null_sender', message(bounce, { from: '' })],
+    ['auto_submitted', message(mail({ subject: 'Automatic reply: Your free days end tomorrow', extra: ['Auto-Submitted: auto-replied', 'X-Auto-Response-Suppress: All'], body: 'I am away until Monday.' }))],
+    ['subject', message(mail({ subject: 'Out of Office: Re: Your free days end tomorrow', body: 'I am out of the office.' }))],
+    ['list', message(mail({ extra: ['List-Id: Club news <news.example.com>', 'List-Unsubscribe: <mailto:leave@example.com>'] }))],
+    ['authentication', message(mail({ auth: AR.replace('dmarc=pass', 'dmarc=fail') }))],
+    ['authentication', message(mail({ auth: '' }))],
+    ['not_reply_address', message(mail(), { to: 'other@example.com' })],
+    ['message_id', message(mail({ id: null }))],
+    ['size', message(mail(), { size: REPLY_RAW_MAX + 1 })],
+  ];
+  for (const [reason, m] of cases) {
+    const { env, alerts } = await world();
+    const r = await handle(env, m);
+    await nothingKept(env, alerts, m, r, reason);
+    if (reason === 'size' || reason === 'not_reply_address') assert.equal(m.reads, 0, `${reason}: not read`);
+  }
+  const { env, alerts } = await world();
+  addAccount(env, { id: 'acct-ada2', github_login: 'ada2', email: 'ada@example.com', created_at: T0 - DAY });
+  const m = message(mail());
+  await nothingKept(env, alerts, m, await handle(env, m), 'sender');
+});
+
+test('an error half way: still forwarded, nothing thrown, nothing kept; a forward that fails is thrown (the sender tries again) and nothing is read', { skip: d1Skip }, async () => {
+  {
+    const { env, alerts } = await world();
+    const m = message(mail(), { rawFails: true });
+    const r = await handle(env, m);
+    await nothingKept(env, alerts, m, r, 'error');
+  }
+  {
+    const { env, alerts } = await world();
+    const prepare = env.kiln_cloud.prepare.bind(env.kiln_cloud);
+    env.kiln_cloud.prepare = (sql) => { if (/FROM accounts a/.test(sql)) throw new Error('database away'); return prepare(sql); };
+    const m = message(mail());
+    await nothingKept(env, alerts, m, await handle(env, m), 'error');
+  }
+  {
+    const { env, alerts } = await world();
+    const m = message(mail(), { forwardFails: true });
+    await assert.rejects(handle(env, m), /forward failed/);
+    assert.equal(m.reads, 0);
+    assert.deepEqual(m.rejected, []);
+    assert.deepEqual(await lines(env), []);
+    assert.deepEqual(alerts, []);
+  }
+  {
+    const { env } = await world({ extra: { NOTIFY_TO: '' } });
+    const m = message(mail());
+    await assert.rejects(handle(env, m), /NOTIFY_TO/);
+    assert.deepEqual(m.rejected, []);
+    assert.deepEqual(await lines(env), []);
+  }
+});
+
+test('the same Message-ID twice: one line and one alert, both times forwarded', { skip: d1Skip }, async () => {
+  const { env, alerts } = await world();
+  const a = message(mail()), b = message(mail({ body: 'Thanks, I will publish today. (sent again)' }));
+  assert.equal((await handle(env, a)).kept, true);
+  const r = await handle(env, b, T0 + 60e3);
+  assert.equal(r.reason, 'seen');
+  forwardedOnly(a); forwardedOnly(b);
+  assert.equal((await lines(env)).length, 1);
+  assert.equal(alerts.length, 1);
+});
+
+test('"more time" gives seven days once for the site the last note was about; a second ask gives nothing and the operator is told', { skip: d1Skip }, async () => {
+  const { env, alerts } = await world();
+  addSite(env, { id: 'site-ada', account_id: 'acct-ada', status: 'trialing', created_at: T0 - 8 * DAY });
+  env.kiln_cloud.exec("INSERT INTO customer_log (account_id, site_id, at, kind, text, \"by\", via) VALUES ('acct-ada', 'site-ada', ?, 'wrote', 'Your free days ended', 'kiln', 'auto')", T0 - DAY);
+  const first = await handle(env, message(mail({ id: '<m1@example.com>', body: 'More time, please!' })));
+  assert.equal(first.kept, true);
+  assert.equal(first.days, true);
+  const second = await handle(env, message(mail({ id: '<m2@example.com>', body: 'more' })), T0 + DAY);
+  assert.equal(second.kept, true);
+  assert.equal(second.days, false);
+  assert.equal((await lines(env)).length, 2);
+  assert.equal(alerts.length, 2);
+  assert.match(alerts[0], /Kiln gave 7 more free days/);
+  assert.match(alerts[1], /Nothing was added/);
+  // Words that ask for more and something else give nothing.
+  const third = await handle(env, message(mail({ id: '<m3@example.com>', body: 'More time please, and can you look at my logo?' })), T0 + 2 * DAY);
+  assert.equal(third.days, null);
+});
+
+test('the switch off: forwarded, nothing read, nothing written', { skip: d1Skip }, async () => {
+  const { env, alerts } = await world({ on: false });
+  const m = message(mail());
+  const r = await handle(env, m);
+  assert.deepEqual(r, { kept: false, reason: 'off' });
+  forwardedOnly(m);
+  assert.equal(m.reads, 0);
+  assert.deepEqual(await lines(env), []);
+  assert.deepEqual(alerts, []);
+  const gates = (await env.kiln_cloud.prepare("SELECT key FROM gates WHERE key LIKE 'reply:%'").all()).results;
+  assert.deepEqual(gates, []);
+});
