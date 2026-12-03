@@ -4155,7 +4155,7 @@ export async function handleCloud(request, env, url, path, tools = {}) {
       try {
         const { customers } = buildCustomers(await customerAccounts(env), await operatorSiteRows(env), { asking: sess.account_id });
         const timeZone = operatorTimeZone(env);
-        return new Response(customersCsv(customers, await csvFacts(env), { timeZone }), { headers: { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="kiln-customers-${dayIn(Date.now(), timeZone)}.csv"`, 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex' } });
+        return new Response(customersCsv(customers, await csvFacts(env), { timeZone }), { headers: { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="kiln-customers-${dayIn(Date.now(), timeZone)}.csv"`, 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex', 'Access-Control-Expose-Headers': 'Content-Disposition' } });
       } catch (e) { console.warn(JSON.stringify({ evt: 'customer_card_failed', detail: String(e?.message || e).slice(0, 160) })); return json({ error: 'The customers could not be read just now.', code: 'card_not_available' }, 503); }
     }
     if (path === '/admin/cloud/grant' && request.method === 'POST') {

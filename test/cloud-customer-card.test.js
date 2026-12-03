@@ -498,6 +498,7 @@ test('customer card: the customers as a file: one row a customer, the operator\'
     assert.equal(r.headers.get('Content-Type'), 'text/csv; charset=utf-8');
     assert.equal(r.headers.get('Content-Disposition'), `attachment; filename="kiln-customers-${dayIn(Date.now(), 'UTC')}.csv"`);
     assert.equal(r.headers.get('Cache-Control'), 'no-store');
+    assert.equal(r.headers.get('Access-Control-Expose-Headers'), 'Content-Disposition', 'the admin page, on another address, may read the file\'s name');
     assert.equal(tables(env), before, 'reading the file keeps nothing');
     assert.equal(r.text.includes('OPERATOR-ONLY'), false);
     for (const own of ['op@example.com', '@operator', 'Op Erator']) assert.equal(r.text.includes(own), false, own);
