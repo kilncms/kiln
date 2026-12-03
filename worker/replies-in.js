@@ -17,8 +17,10 @@
  * it is small; it has a Message-ID. Then the person's new words (quoted
  * history and signature cut, at most 2,000 characters, kept as text) become a
  * `replied` line on the account's card, which pauses the automatic notes
- * (auto-notes.js, rule 2); words that only ask for more time get the seven
- * days once (autoMoreDays); the operator is told once. Any doubt, any error:
+ * (auto-notes.js, rule 2); words that only ask for more time (or a bare "yes"
+ * to the newest thing sent, when that offered time) get the seven days once,
+ * for a site with no subscription whose free days ended or end within two days
+ * (autoMoreDays); the operator is told once. Any doubt, any error:
  * the forward has happened and nothing else does.
  */
 import { repliesInOn } from './engage.js';
@@ -150,7 +152,7 @@ export function fromAddress(v) {
  * FIRST Authentication-Results field is read (Email Routing puts its own at
  * the top; one a sender wrote is below it), and only when its authserv-id is
  * Cloudflare's. No field, another id, no dmarc result, anything but pass, or
- * a header.from that is another domain: not passed.
+ * a header.from that is missing or another domain: not passed.
  */
 export function dmarcPassed(headers, fromDomain) {
   return authPassed(headers, fromDomain).dmarc;
@@ -160,23 +162,68 @@ export function dmarcPassed(headers, fromDomain) {
 const aligned = (d, fromDomain) => { const a = String(d || '').toLowerCase().replace(/^.*@/, '').replace(/\.$/, ''), f = String(fromDomain || '').toLowerCase(); return !!a && !!f && (a === f || a.endsWith(`.${f}`)); };
 
 /**
- * What Cloudflare's own check passed for the From's domain, read from the
- * FIRST Authentication-Results field only, and only when its authserv-id is
- * Cloudflare's: { any, dmarc }. `any` is a pass of SPF (smtp.mailfrom, or
- * smtp.helo, of that domain), DKIM (header.d, or header.i, of that domain) or
- * DMARC (header.from that domain, or none named); `dmarc` is DMARC alone.
+ * An Authentication-Results value as its parts, split at ";" outside quoted
+ * strings, each part a list of words split at spaces outside quoted strings.
+ * Comments ("(...)", nested, quotes inside them included) are left out first,
+ * so text a sender chose that Cloudflare copied into a comment (the envelope
+ * sender in the SPF comment) is never read. Spaces around "=" are closed up.
+ * Null when a quoted string or a comment is never closed.
+ */
+export function resultParts(v) {
+  const s = String(v || ''), parts = [];
+  let words = [], w = '', depth = 0, quoted = false;
+  const end = () => { if (w) words.push(w); w = ''; };
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (depth) { if (c === '\\') i++; else if (c === '(') depth++; else if (c === ')') depth--; continue; }
+    if (quoted) { w += c; if (c === '\\' && i + 1 < s.length) w += s[++i]; else if (c === '"') quoted = false; continue; }
+    if (c === '"') { quoted = true; w += c; }
+    else if (c === '(') { end(); depth = 1; }
+    else if (c === ';') { end(); parts.push(words); words = []; }
+    else if (c === ' ' || c === '\t' || c === '\r' || c === '\n') end();
+    else w += c;
+  }
+  if (quoted || depth) return null;
+  end(); parts.push(words);
+  return parts.map(ws => ws.reduce((out, x) => { const n = out.length; if (n && (out[n - 1].endsWith('=') || x.startsWith('='))) out[n - 1] += x; else out.push(x); return out; }, []));
+}
+
+/** A result's properties (the words after "method=result") by name in lower case. A value with a quote in it, an empty one, or a name given twice is refused: null. */
+function properties(words) {
+  const p = new Map();
+  for (const x of words.slice(1)) {
+    const i = x.indexOf('=');
+    if (i <= 0) continue;
+    const name = x.slice(0, i).toLowerCase(), value = x.slice(i + 1);
+    p.set(name, p.has(name) || !value || value.includes('"') ? null : value);
+  }
+  return p;
+}
+
+/**
+ * What Cloudflare's own check passed for the From's domain: { any, dmarc }.
+ * Only the FIRST Authentication-Results field of the message is read, and only
+ * when its authserv-id is AUTHSERV: a message whose first such field is anyone
+ * else's passes nothing. Comments are left out and ";" splits only outside
+ * quotes (resultParts). `dmarc` is a dmarc=pass whose header.from is the From's
+ * domain itself. `any` is that, or an SPF pass whose smtp.mailfrom (smtp.helo
+ * only when there is no smtp.mailfrom) is that domain or one under it, or a
+ * DKIM pass whose header.d (header.i only when there is no header.d) is. A
+ * property is read from the property itself and refused when its value holds
+ * a quote.
  */
 export function authPassed(headers, fromDomain) {
   const no = { any: false, dmarc: false };
-  const v = field(headers, 'authentication-results');
-  if (!v) return no;
-  const [id, ...results] = v.split(';').map(s => s.trim());
-  if ((id.split(/\s+/)[0] || '').toLowerCase() !== AUTHSERV) return no;
-  const prop = (s, name) => (new RegExp(`\\b${name.replace('.', '\\.')}\\s*=\\s*([^\\s;()]+)`, 'i').exec(s) || [])[1] || null;
-  const passed = (method) => results.filter(s => new RegExp(`^${method}\\s*=\\s*pass\\b`, 'i').test(s));
-  const dmarc = passed('dmarc').some(s => { const f = prop(s, 'header.from'); return !f || f.toLowerCase() === String(fromDomain || '').toLowerCase(); });
-  const spf = passed('spf').some(s => aligned(prop(s, 'smtp.mailfrom') || prop(s, 'smtp.helo'), fromDomain));
-  const dkim = passed('dkim').some(s => aligned(prop(s, 'header.d') || prop(s, 'header.i'), fromDomain));
+  const parts = resultParts(field(headers, 'authentication-results'));
+  if (!parts) return no;
+  const [id, ...results] = parts;
+  if (String(id[0] || '').toLowerCase() !== AUTHSERV) return no;
+  const passed = (method) => results.filter(ws => String(ws[0] || '').toLowerCase() === `${method}=pass`).map(properties);
+  const either = (p, a, b) => (p.has(a) ? p.get(a) : p.get(b));   // a property that is there decides, even when refused
+  const domain = String(fromDomain || '').toLowerCase();
+  const dmarc = !!domain && passed('dmarc').some(p => String(p.get('header.from') || '').toLowerCase() === domain);
+  const spf = passed('spf').some(p => aligned(either(p, 'smtp.mailfrom', 'smtp.helo'), fromDomain));
+  const dkim = passed('dkim').some(p => aligned(either(p, 'header.d', 'header.i'), fromDomain));
   return { any: dmarc || spf || dkim, dmarc };
 }
 
@@ -227,15 +274,78 @@ export function newWords(text) {
   return Array.from(words).slice(0, TEXT_MAX).join('').trim();
 }
 
-const HTML_QUOTE = /<blockquote\b|<div\b[^>]*\bclass\s*=\s*["']?[^"'>]*\b(gmail_quote|gmail_attr|yahoo_quoted|moz-cite-prefix)\b|<div\b[^>]*\bid\s*=\s*["']?(appendonsend|divRplyFwdMsg|mail-editor-reference-message-container)\b|<hr\b/i;
+export const HTML_MOST = 32 * 1024;   // a reply's own words come first; the rest of a long HTML part is not read
+const QUOTE_DIV = ['gmail_quote', 'gmail_attr', 'yahoo_quoted', 'moz-cite-prefix', 'appendonsend', 'divrplyfwdmsg', 'mail-editor-reference-message-container'];
+const TAG_MOST = 1024;   // how much of a <div ...> is looked at for the markers above
 const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
 
-/** An HTML part's text, cut where the quoted message begins. */
+// Everything below finds what it cuts with indexOf on a copy in lower case (ASCII only, so every index is the
+// same in both): no pattern that can go back over the text, so the time grows with the length and no faster.
+const lower = (s) => s.replace(/[A-Z]+/g, m => m.toLowerCase());
+const wordChar = (c) => !!c && /[a-z0-9_]/.test(c);
+const hasWord = (s, w) => { for (let i = s.indexOf(w); i >= 0; i = s.indexOf(w, i + 1)) if (!wordChar(s[i - 1]) && !wordChar(s[i + w.length])) return true; return false; };
+/** Where a tag `name` next opens in `low` at or after `from` ("<name" and then not a letter), or -1. */
+function openTag(low, name, from) {
+  for (let i = low.indexOf(`<${name}`, from); i >= 0; i = low.indexOf(`<${name}`, i + 1)) if (!wordChar(low[i + name.length + 1])) return i;
+  return -1;
+}
+/** Just after the `</name ...>` that closes what opened at `at`, or -1 when nothing closes it. */
+function closeTag(low, name, at) {
+  for (let k = low.indexOf(`</${name}`, at); k >= 0; k = low.indexOf(`</${name}`, k + 1)) {
+    if (wordChar(low[k + name.length + 2])) continue;
+    const gt = low.indexOf('>', k);
+    return gt < 0 ? -1 : gt + 1;
+  }
+  return -1;
+}
+/** `s` without each stretch from where `open` finds one to where `close` says it ends; one never closed runs to the end. */
+function drop(s, open, close) {
+  const low = lower(s);
+  let out = '', at = 0;
+  for (let i = open(low, at); i >= 0; i = open(low, at)) {
+    out += s.slice(at, i);
+    const j = close(low, i);
+    if (j < 0) return out;
+    at = j;
+  }
+  return out + s.slice(at);
+}
+/** Where the quoted message begins: a <blockquote>, an <hr>, or a <div> whose tag names one of QUOTE_DIV. -1 when none. */
+function quoteAt(low) {
+  let at = -1;
+  const keep = (i) => { if (i >= 0 && (at < 0 || i < at)) at = i; };
+  keep(openTag(low, 'blockquote', 0));
+  keep(openTag(low, 'hr', 0));
+  for (let i = openTag(low, 'div', 0); i >= 0 && (at < 0 || i < at); i = openTag(low, 'div', i + 1)) {
+    let tag = low.slice(i, i + TAG_MOST);
+    const gt = tag.indexOf('>');
+    if (gt >= 0) tag = tag.slice(0, gt);
+    if (QUOTE_DIV.some(w => hasWord(tag, w))) { keep(i); break; }
+  }
+  return at;
+}
+/** `s` without its tags. A "<" that no ">" follows is text, as is everything after it. */
+function withoutTags(s) {
+  let out = '', at = 0;
+  for (let i = s.indexOf('<'); i >= 0; i = s.indexOf('<', at)) {
+    const j = s.indexOf('>', i);
+    if (j < 0) break;
+    out += s.slice(at, i);
+    at = j + 1;
+  }
+  return out + s.slice(at);
+}
+
+/** An HTML part's text, cut where the quoted message begins. Only the first HTML_MOST characters are read. */
 export function htmlText(html) {
-  let s = String(html || '').replace(/<!--[\s\S]*?-->/g, '').replace(/<(head|style|script|title)\b[\s\S]*?<\/\1\s*>/gi, '');
-  const q = s.search(HTML_QUOTE);
+  let s = String(html || '').slice(0, HTML_MOST);
+  s = drop(s, (low, at) => low.indexOf('<!--', at), (low, i) => { const k = low.indexOf('-->', i + 4); return k < 0 ? -1 : k + 3; });
+  // The head goes when it is closed (a head never closed is left: the words may follow it); style, script and title always.
+  { const low = lower(s), h = openTag(low, 'head', 0), e = h >= 0 ? closeTag(low, 'head', h) : -1; if (e > 0) s = s.slice(0, h) + s.slice(e); }
+  for (const name of ['style', 'script', 'title']) s = drop(s, (low, at) => openTag(low, name, at), (low, i) => closeTag(low, name, i));
+  const q = quoteAt(lower(s));
   if (q >= 0) s = s.slice(0, q);
-  s = s.replace(/\s+/g, ' ').replace(/<br\s*\/?>/gi, '\n').replace(/<\/(p|div|li|tr|h[1-6]|table)\s*>/gi, '\n').replace(/<[^>]*>/g, '');
+  s = withoutTags(s.replace(/\s+/g, ' ').replace(/<br\s*\/?>/gi, '\n').replace(/<\/(p|div|li|tr|h[1-6]|table)\s*>/gi, '\n'));
   s = s.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (all, e) => {
     if (e[0] === '#') { const n = e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10); try { return String.fromCodePoint(n); } catch { return all; } }
     return ENTITIES[e.toLowerCase()] ?? all;
@@ -243,9 +353,18 @@ export function htmlText(html) {
   return s.split('\n').map(l => l.trim()).join('\n').replace(/\n{3,}/g, '\n\n').trim();
 }
 
-const MORE_TIME = new Set(['more', 'more time', 'more time please', 'yes please', 'yes']);
-/** Whether the words are only a request for more time (case, punctuation and spacing aside), and nothing else. */
-export const asksMoreTime = (words) => MORE_TIME.has(String(words || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim());
+const MORE_TIME = new Set(['more', 'more time', 'more time please']);
+const PLAIN_YES = new Set(['yes', 'yes please', 'yes pls', 'yes plz', 'yes thanks', 'yes thank you', 'yes please thanks', 'yes please thank you', 'yeah', 'yeah please', 'yep', 'yup', 'please do']);
+const plainWords = (words) => String(words || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+/** Whether the words are only a plain ask for more time (case, punctuation and spacing aside), and nothing else. */
+export const asksMoreTime = (words) => MORE_TIME.has(plainWords(words));
+/** Whether the words are only a "yes" (yes, yes please and the like). That asks for time only as the answer to an offer of it. */
+export const saysYes = (words) => PLAIN_YES.has(plainWords(words));
+/** Words of a note that offer more time. */
+const OFFERS_TIME = /\bmore (free )?(time|days)\b|\b(7|seven) (more|extra) (free )?days\b/i;
+/** Kiln's own mails to a person, as sendOnce marks them (mail.js `mail:<kind>:<site>`, the moment each went), and whether each offers more time. */
+const SENT_MAILS = [['added', false], ['started', false], ['trial-soon', true], ['trial-ended', true]];
+export const SOON_DAYS = 2;   // days by reply only for free days that ended, or end within this many days
 
 // ─── Keeping it ─────────────────────────────────────────────────────────────
 
@@ -261,13 +380,28 @@ async function oneAccount(env, address) {
   return rows.length === 1 ? rows[0].id : null;
 }
 
-/** The site the newest note to them was about, else their only site. */
-async function siteAskedAbout(env, accountId) {
+/**
+ * The newest thing the service sent this person: the newest `wrote` line on
+ * their card (a note, automatic or the operator's) or the newest of Kiln's own
+ * mails to them (sendOnce's marks hold the moment each went), whichever is
+ * newer. { site, offers, only }: the site it was about when that is one of
+ * theirs; whether it carried the offer of more time (the trial-ending and
+ * trial-ended mails do; a note does when its words offer it, never the note
+ * that said days were given); and their only site, if they have one.
+ */
+async function newestSent(env, accountId) {
   const db = env.kiln_cloud;
-  const last = await db.prepare("SELECT l.site_id AS id FROM customer_log l JOIN sites s ON s.id = l.site_id AND s.account_id = l.account_id WHERE l.account_id = ? AND l.kind = 'wrote' ORDER BY l.at DESC, l.id DESC LIMIT 1").bind(accountId).first();
-  if (last?.id) return last.id;
-  const rows = (await db.prepare('SELECT id FROM sites WHERE account_id = ? LIMIT 2').bind(accountId).all())?.results || [];
-  return rows.length === 1 ? rows[0].id : null;
+  const sites = ((await db.prepare('SELECT id FROM sites WHERE account_id = ? LIMIT 50').bind(accountId).all())?.results || []).map(r => r.id);
+  const w = await db.prepare("SELECT site_id, at, text, send_key FROM customer_log WHERE account_id = ? AND kind = 'wrote' ORDER BY at DESC, id DESC LIMIT 1").bind(accountId).first();
+  let best = w ? { at: Number(w.at) || 0, site: sites.includes(w.site_id) ? w.site_id : null, offers: OFFERS_TIME.test(String(w.text || '')) && !String(w.send_key || '').startsWith('auto:more_days_given:') } : null;
+  for (const id of sites) {
+    for (const [kind, offers] of SENT_MAILS) {
+      let at = 0;
+      try { at = Number(await env.KILN?.get(`mail:${kind}:${id}`)) || 0; } catch { at = 0; }
+      if (at && (!best || at > best.at)) best = { at, site: id, offers };
+    }
+  }
+  return { site: best?.site || null, offers: !!best?.offers, only: sites.length === 1 ? sites[0] : null };
 }
 
 const skip = (reason) => ({ kept: false, reason });
@@ -292,19 +426,25 @@ export async function keepReply(message, env, { now = Date.now() } = {}) {
   if (m.attachment) return skip('attachment');
   const id = String(field(m.headers, 'message-id') || '').trim();
   if (!/^<?[^\s<>]+@[^\s<>]+>?$/.test(id)) return skip('message_id');
-  const words = newWords(m.plain !== null ? m.plain : htmlText(m.html));
-  if (!words) return skip('no_words');
+  // Whose it is comes before any words are read, so mail from somebody with no account costs nothing more.
   const account = await oneAccount(env, from);
   if (!account) return skip('sender');
+  const words = newWords(m.plain !== null ? m.plain : htmlText(m.html));
+  if (!words) return skip('no_words');
   const seen = await digest(id.replace(/^<|>$/g, '').toLowerCase());
   if (!await take(env.kiln_cloud, `reply:${seen}`, { until: now + SEEN_DAYS * 86400e3, now })) return skip('seen');
   const line = await addLine(env, { account_id: account, kind: 'replied', text: words, by: 'person', via: 'mail', at: now });
+  // Days by reply only for a plain ask for time, or a bare "yes" when the newest thing sent to them offered time;
+  // only on DMARC; and only for a site with no subscription whose free days ended or end within SOON_DAYS
+  // (moreFreeDays `within`). Anything else is a reply like any other: recorded, the operator told, nothing given.
   let days = null;
-  if (asksMoreTime(words) && !auth.dmarc) days = { given: false, reason: 'not_dmarc' };
-  else if (asksMoreTime(words)) {
-    const site = await siteAskedAbout(env, account);
-    days = site
-      ? await autoMoreDays(env, account, site, { now, grant: (s) => moreFreeDays(env, s, { always: true, now }), origin: serviceAddress(env) || null })
+  const ask = asksMoreTime(words), yes = !ask && saysYes(words);
+  const last = ask || yes ? await newestSent(env, account) : null;
+  if (ask || (yes && last.offers)) {
+    const site = last.site || last.only;
+    if (!auth.dmarc) days = { given: false, reason: 'not_dmarc' };
+    else days = site
+      ? await autoMoreDays(env, account, site, { now, grant: (s) => moreFreeDays(env, s, { always: true, within: SOON_DAYS * 86400e3, now }), origin: serviceAddress(env) || null })
       : { given: false, reason: 'no_site' };
   }
   await alertReplied(env, account, { id: seen, words, days });
@@ -321,6 +461,10 @@ const say = (what) => { try { console.log(JSON.stringify({ evt: 'reply_in', ...w
 export async function emailIn(message, env, ctx, { now = Date.now() } = {}) {
   const to = String(env?.NOTIFY_TO || '').trim();
   if (!to) throw new Error('replies: NOTIFY_TO is not set, so the message cannot be forwarded');
+  // Forwarding to the address the mail came to would hand it straight back here. Nothing is forwarded; the error
+  // gives the sender a temporary answer (never a bounce), so the message comes again once the setting is fixed.
+  const self = [env?.CUSTOMER_MAIL_REPLY_TO, message?.to].map(a => String(a || '').trim().toLowerCase()).filter(Boolean);
+  if (self.includes(to.toLowerCase())) { say({ kept: false, reason: 'config_loop' }); throw new Error('replies: NOTIFY_TO is the reply address itself, so forwarding would loop'); }
   await message.forward(to);
   if (!repliesInOn(env)) return { kept: false, reason: 'off' };
   let r;
