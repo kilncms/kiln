@@ -467,14 +467,14 @@ test('removing the account removes the answers: they are on its row and nowhere 
   });
 });
 
-test('the piece is packed with the service, on for staging only, and asks engage.js whether it is on', () => {
+test('the piece is packed with the service, off unless a service sets it, on for Kiln Cloud and its staging, and asks engage.js whether it is on', () => {
   assert.match(read('cli/prepack.mjs'), /\['worker\/first-answers\.js', 'worker\/first-answers\.js'\]/);
   assert.match(read('cli/index.mjs'), /'first-answers\.js'/);
   const toml = read('worker/wrangler.toml');
   const section = (head) => { const rest = toml.slice(toml.indexOf(`\n${head}\n`) + head.length + 2), end = rest.search(/^\[/m); return end < 0 ? rest : rest.slice(0, end); };
   assert.match(section('[vars]'), /^FIRST_QUESTIONS = "off"$/m);
   assert.match(section('[env.staging.vars]'), /^FIRST_QUESTIONS = "on"$/m);
-  assert.match(section('[env.production.vars]'), /^FIRST_QUESTIONS = "off"$/m);
+  assert.match(section('[env.production.vars]'), /^FIRST_QUESTIONS = "on"$/m);
   const piece = read('worker/first-answers.js');
   assert.ok(!/env\??\.FIRST_QUESTIONS/.test(piece), 'the setting is read in engage.js only');
   assert.match(piece, /import \{[^}]*firstQuestionsOn[^}]*\} from '\.\/engage\.js'/);

@@ -409,21 +409,21 @@ CAMPAIGN_TAGS = "on"
 # it keeps. While one is anything but "on", its piece
 # writes and reads nothing, and its routes answer that nothing was recorded.
 # Three questions on a person's first visit, before their first site.
-FIRST_QUESTIONS = "off"
+FIRST_QUESTIONS = "on"
 # Asking an account that has no address for one, and confirming it by a link
 # sent to it. Works only while Kiln can write to customers.
-ADDRESS_CONFIRM = "off"
+ADDRESS_CONFIRM = "on"
 # Why a person stopped: the question after free days end, "ask for 7 more
 # days", and the reason given to Stripe on cancelling. Needs CUSTOMER_CARD.
-LEAVING_QUESTIONS = "off"
+LEAVING_QUESTIONS = "on"
 # The page of Kiln's a person landed on and the site that sent them, kept on a
 # new account once. Needs CAMPAIGN_TAGS.
-CAME_FROM_PAGES = "off"
+CAME_FROM_PAGES = "on"
 # The days a site's editor was opened, and a count of its publishes.
-EDITOR_DAYS = "off"
+EDITOR_DAYS = "on"
 # "Send me your site's link": a person asks the operator to set their site
 # up. Needs CUSTOMER_CARD, OPERATOR_NAME and the copying of sites.
-SET_UP_FOR_ME = "off"
+SET_UP_FOR_ME = "on"
 # The operator copies a site in for a person, or runs a copy again. Needs the
 # copying of sites.
 OPERATOR_COPY = "off"
