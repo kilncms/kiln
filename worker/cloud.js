@@ -5353,6 +5353,8 @@ async function operatorPayments(env, { account = null } = {}) {
  * and the site rows the overview already read:
  *   customers  one entry for an account, newest first, with its sites
  *   needs_you  the few things only the operator can do something about
+ *              (and, while AUTO_NOTES is on, a `note_ready` line for each note in `ask`
+ *              that waits for the operator's Send: auto-notes-admin.js noteReadyLines)
  *   funnel     how many accounts reached at least each stage
  * `asking` is the operator's own account. It, and any other account Kiln
  * writes to at the same address (the operator signing in with Google or by

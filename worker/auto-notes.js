@@ -798,10 +798,17 @@ export async function sendAsked(env, body, { now = Date.now(), people, origin = 
   const site = n.site_id ? who.sites.find(s => s.id === n.site_id) : null;
   if (n.site_id && !site) throw notReadyNow('gone');
   const own = edited?.subject ? edited : !given ? settings[key] : null;
-  const words = wordsFor(key, noteFacts(env, who, site || who.sites.find(s => s.status !== 'canceled') || who.sites[0] || null, { trialDays, dashboard }), own);
+  // The same facts the job fills a note from (deliver), so the two cannot differ.
+  const words = wordsFor(key, noteFacts(env, who, site || who.sites.find(s => s.status !== 'canceled') || who.sites[0] || null, { trialDays, dashboard: env.CLOUD_DASHBOARD || dashboard }), own);
   if (!words) throw new Refusal('Kiln\'s words for this note have a part in square brackets that only a person can fill: write your own words for it.', 'brackets');
   const token = (await env.kiln_cloud.prepare('SELECT notes_token FROM accounts WHERE id = ?').bind(account_id).first())?.notes_token || null;
-  const r = await send(env, who, n, words, { now, origin, token, exempt: false, approved: true });
+  // One press at a time for one note: a press that comes while another is sending it is the same press (send's caps are taken
+  // before its once mark, so thirty presses at once must not fill the hour's places while they find the mark taken).
+  const db = env.kiln_cloud, press = `autoask:${onceKey(key, account_id, n.site_id)}`;
+  if (!await take(db, press, { until: now + MIN, now })) throw new Refusal('That note is being sent already.', 'already_sent', 409);
+  let r;
+  try { r = await send(env, who, n, words, { now, origin, token, exempt: false, approved: true }); }
+  finally { await giveBack(db, press).catch(() => {}); }
   if (r.sent) return { ok: true, key, account_id, site_id: n.site_id || null, subject: String(words.subject).replace(/[\r\n]+/g, ' ').trim(), line: r.line };
   if (r.reason === 'cap_hour' || r.reason === 'cap_week') throw new Refusal(r.reason === 'cap_hour' ? `Kiln sent ${AUTO_HOUR_MOST} automatic notes this hour. Send this one in the next hour.` : `They had ${AUTO_WEEK_MOST} automatic notes this week. This one can go when the week is over.`, 'too_many', 429);
   if (r.reason === 'send_failed') throw new Refusal('The mail binding did not take the note. Nothing was sent; it still waits for your Send.', 'not_sent', 502);
