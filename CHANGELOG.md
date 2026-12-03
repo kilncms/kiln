@@ -6,6 +6,108 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-03
+
+This release is for whoever runs a Kiln service. People who edit a site see
+no change. Seven new pieces arrive switched off, each behind its own setting,
+so a service you host yourself works as before after the update. What changes
+at once is the operator's "Write to these people today" list, and a few
+faults a security review found.
+
+### Added
+
+Each of these is off unless its setting is exactly "on". While one is off its
+routes answer `{ ok: true, recorded: false, reason: "off" }` (a customer's)
+or `{ ok: true, recording: false }` (the operator's) before anything is read
+or written, and `/cloud/me` leaves its field out. Each keeps something about
+a person: if other people sign up to your service, say so on your privacy
+page before you switch one on.
+
+- **`FIRST_QUESTIONS`: three questions on a first visit.** Before their first
+  site a person can say where their site is now, who will edit it and how
+  they heard of Kiln (`POST /cloud/account/welcome`, `welcome` on
+  `/cloud/me`). The operator reads the answers on the admin overview and in
+  the customers' download.
+- **`ADDRESS_CONFIRM`: an address is used only once it is confirmed.** An
+  address a person types waits until they open a link sent to it and press
+  Confirm. The link signs nobody in. One email to an address in ten minutes,
+  five a day from an account, eight a day to an address; an address nobody
+  confirmed is cleared after 30 days. Needs customer mail.
+- **`LEAVING_QUESTIONS`: why a person stopped.** After a site's free days end
+  the dashboard can ask what stopped them (`POST /cloud/sites/stopped`) and
+  take an ask for 7 more days (`POST /cloud/sites/more-days`, which gives no
+  days by itself), and the reason a customer gives on Stripe's cancel page is
+  kept on their card. Each tells the operator once. Needs `CUSTOMER_CARD`.
+- **`CAME_FROM_PAGES`: where a person came from.** The page of your own site
+  they landed on (host and path, no query) and the host that sent them, kept
+  once, in the account's first hour. Needs `CAMPAIGN_TAGS`.
+- **`EDITOR_DAYS`: is the editor used.** One row for each day a site's editor
+  was opened (kept 400 days, gone with the site) and a count of the site's
+  publishes with the moment of the first. Only the operator reads them.
+- **`SET_UP_FOR_ME`: "set my site up for me".** A person sends the address of
+  their site and asks the operator to copy it in
+  (`POST /cloud/account/set-up`). It starts no copy: it is one line on the
+  operator's list. Needs `CUSTOMER_CARD`, `OPERATOR_NAME` and the copying of
+  sites.
+- **`OPERATOR_COPY`: the operator copies a site in for a person**
+  (`POST /admin/cloud/customer/copy`) or runs a copy again
+  (`POST /admin/cloud/site/recopy`). A redo over changes the person has
+  published is refused unless the operator asks for it by name, and ten
+  copies an hour can be started this way. Needs the copying of sites.
+- **`run_by` on `/cloud/me`**: the first name in `OPERATOR_NAME`, or null,
+  for pages that say who will answer.
+
+### Changed
+
+For a service with `CUSTOMER_CARD` on, the list of people to write to today
+reads differently from this release on:
+
+- **"Not set up" is only for an account that never had a site.** A person who
+  took their last site off gets a line of their own, "Took their site off
+  Kiln", for thirty days or until the operator writes or calls, with a draft
+  that asks what made them take it off.
+- **An account can be left off the list**: the operator's own second account,
+  or another login of a person who is already on it (`off_list` and `same_as`
+  on `POST /admin/cloud/customer/card`). A failed payment on such an account
+  still shows.
+- **A line about free days that are ending says the day**: "Trial ends
+  today", "Trial ends tomorrow", "Trial ends on Friday".
+- **Every day in the list and in the morning summary is the operator's day**
+  (`OPERATOR_TIMEZONE`). They were UTC days.
+- **One person, one place.** Where a follow-up is due, the person's other
+  lines are folded into it (`also` and `folded` on the line). A failed
+  payment is never folded.
+- The customers' download has one more column, "Left off the list".
+- `POST /cloud/account`, the routes under it and `POST /cloud/sites` are
+  counted on the limiter the other dashboard routes use.
+- The five-minute job logs three more lines: `editor_days`, `address_pending`
+  and `gates`.
+
+### Security
+
+Update the service to get these.
+
+- **An operator alert that is due once is sent once.** The mark that says an
+  alert went was read and then written, so the same event arriving many
+  times in the same moment could send as many emails. The mark is now taken
+  in the database in one step.
+- **The caps on what one account can send in a day hold when requests arrive
+  together.** Every count the new routes keep is taken the same way, one
+  statement that checks and writes.
+- **A new address is never shown as confirmed.** Every place that sets an
+  account's address at once also clears the mark an earlier address earned.
+- **A site's name loses the invisible characters that turn text around**, and
+  keeps the joiners that scripts and emoji are written with.
+
+### Upgrading
+
+Database migration `0029` adds the columns and the two tables (`editor_days`,
+`gates`) these pieces write. Apply it before the new service; `npm run
+deploy:prod` does so. A service on a database it has not reached works as
+before and keeps none of this. On the day you switch `EDITOR_DAYS` on, run
+the migration's last two statements again so that publishes made in between
+are counted.
+
 ## [0.17.0] - 2026-12-03
 
 This release is for whoever runs a Kiln service. People who edit a site see no
