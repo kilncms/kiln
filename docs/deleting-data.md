@@ -9,9 +9,10 @@ request is answered is the operator's promise to make, in the privacy policy.
 
 | What | Where | Gone by itself |
 |---|---|---|
-| A Kiln Cloud account: GitHub login, public email, when it was last at the dashboard, and (only while `CAMPAIGN_TAGS` is on) the campaign tags of the link it was made from | D1 `accounts` | Never |
+| A Kiln Cloud account: GitHub login, public email, when it was last at the dashboard, (only while `CAMPAIGN_TAGS` is on) the campaign tags of the link it was made from, (only while `CAME_FROM_PAGES` is on) the page of Kiln's it landed on and the site that sent it, (only while `FIRST_QUESTIONS` is on) what a new person answered on their first visit: where their site is now, who will edit it and how they heard of Kiln, and (only while `ADDRESS_CONFIRM` is on) an address they gave and have not confirmed yet | D1 `accounts` | Never |
 | How many sign-in links were asked for an address: a scrambled copy (SHA-256) of the address and a count | KV `ecount:…`, `ecountday:…` | 15 minutes; a day |
-| A Cloud site: repository, address, plan, subscription id | D1 `sites` | When the site is removed |
+| A Cloud site: repository, address, plan, subscription id, and (only while `EDITOR_DAYS` is on) how many changes were published and when the first was | D1 `sites` | When the site is removed |
+| The days a Cloud site's editor was opened, one row a day and nothing else (only while `EDITOR_DAYS` is on) | D1 `editor_days` | After 400 days, and when the site is removed |
 | The operator's card and log about a Cloud customer (only while `CUSTOMER_CARD` is on): the operator's notes, what the operator wrote to the person and what the person answered, calls, what they came for, why they left, what they asked for and when they were told about it, and the next step with its day | D1 `customer_card`, `customer_log` | Never: removed with the account, by hand (below) |
 | The people invited to a site: email, name, role, folders | KV `people:<owner/repo>` | Never |
 | An editor's or member's sign-in | KV `esess:…`, `msess:…` | After the days the owner chose; never when that is 0 |
@@ -57,11 +58,15 @@ There is no button for this yet: the operator does it.
 1. In the admin dashboard, remove each of their sites (**Remove** cancels the
    subscription first, and refuses if it can't).
 2. Delete the account row, and with it the card and the log the operator
-   kept about the person (from `worker/`, with the production config; find
+   kept about the person and what is left of the days their sites' editors
+   were opened (from `worker/`, with the production config; find
    the account's id first with `SELECT id FROM accounts WHERE github_login =
    '<login>'`):
    `npx wrangler d1 execute kiln_cloud --remote --command
-   "DELETE FROM customer_log WHERE account_id = '<id>'; DELETE FROM
+   "DELETE FROM editor_days WHERE site_id IN (SELECT id FROM sites WHERE
+   account_id = '<id>'); DELETE FROM editor_days WHERE site_id NOT IN
+   (SELECT id FROM sites);
+   DELETE FROM customer_log WHERE account_id = '<id>'; DELETE FROM
    customer_card WHERE account_id = '<id>'; DELETE FROM accounts WHERE id =
    '<id>'"`.
 3. For each repository the sites had, delete the KV entries that name it:
