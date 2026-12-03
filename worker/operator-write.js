@@ -251,6 +251,15 @@ export function writePage(env, params, { trialDays = 7, dashboard = '' } = {}) {
 
 const ALREADY = () => new Refusal('That note was already sent.', 'already_sent', 409);
 
+/** The line of a note that did not go is taken away again, tried twice. False when it is still there. */
+async function takeBack(env, id) {
+  for (let tries = 0; tries < 2; tries++) {
+    try { await dropLine(env, id); return true; }
+    catch (gone) { if (tries) console.warn(JSON.stringify({ evt: 'operator_note_line_kept', detail: String(gone?.message || gone).slice(0, 160) })); }
+  }
+  return false;
+}
+
 /**
  * POST /admin/cloud/write: { account_id, site_id?, kind, subject, text, send_id, via, about_log_id?, clear_next_step? }.
  * via "kiln": one plain-text email to the account's address, then the two
@@ -261,8 +270,9 @@ const ALREADY = () => new Refusal('That note was already sent.', 'already_sent',
  * next step on the person's card, which is cleared with its day.
  * Everything is checked before anything is written or sent, in this order:
  * the request, the ten seconds, the line (the database takes a `send_id`
- * once), the send, the activity line. A send that fails takes the line away
- * again and answers 502.
+ * once), the send, the activity line. Anything that fails between the line
+ * and a send that worked takes the line away again and answers 502; the log
+ * keeps the whole note, subject and text.
  */
 export function writeNote(env, body, { now = Date.now() } = {}) {
   return answering(async () => {
@@ -294,13 +304,18 @@ export function writeNote(env, body, { now = Date.now() } = {}) {
     catch (e) { if (await sentBefore(env, b.send_id)) throw ALREADY(); throw e; }   // the same press, twice at once
 
     if (fromKiln) {
-      // Two different notes to one person in the same moment: the one written first stands.
-      if (await wroteFromKilnAfter(env, who.id, now - SEND_GAP_MS, { before: line.id })) { await dropLine(env, line.id); throw ALREADY(); }
+      // From the line to a send that worked, whatever goes wrong takes the line away again:
+      // nothing is recorded as sent that did not go.
+      let earlier = null, failed = null;
       try {
-        await env.NOTIFY.send({ to: who.address, from: { email: mail.email, name: mail.name }, replyTo: mail.replyTo, subject, text });
-      } catch (e) {
-        console.warn(JSON.stringify({ evt: 'operator_note_not_sent', err: String(e?.message || e).slice(0, 200) }));
-        try { await dropLine(env, line.id); } catch (gone) { console.warn(JSON.stringify({ evt: 'operator_note_line_kept', detail: String(gone?.message || gone).slice(0, 160) })); }
+        // Two different notes to one person in the same moment: the one written first stands.
+        earlier = await wroteFromKilnAfter(env, who.id, now - SEND_GAP_MS, { before: line.id });
+        if (!earlier) await env.NOTIFY.send({ to: who.address, from: { email: mail.email, name: mail.name }, replyTo: mail.replyTo, subject, text });
+      } catch (e) { failed = e; }
+      if (earlier || failed) {
+        if (failed) console.warn(JSON.stringify({ evt: 'operator_note_not_sent', err: String(failed?.message || failed).slice(0, 200) }));
+        if (!await takeBack(env, line.id)) throw new Refusal('Kiln could not take back the line that says this note went. Remove that line from the person\'s log, then try again.', 'line_kept', 500);
+        if (earlier) throw ALREADY();
         throw new Refusal('The note could not be sent just now. Nothing went out and nothing was logged. Try again in a minute, or send it from your own mail.', 'send_failed', 502);
       }
     }
