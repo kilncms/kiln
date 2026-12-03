@@ -59,7 +59,7 @@ export const CONTACT_KINDS = Object.freeze(['wrote', 'replied', 'call']);
  * own mail. Why a person left was said by the person on the dashboard's screen, or to Stripe on cancelling
  * (a reason the operator filled in has none). A line of any other kind has none.
  */
-export const LOG_VIA = Object.freeze({ wrote: Object.freeze(['kiln', 'mail', 'auto']), left_reason: Object.freeze(['screen', 'stripe']) });
+export const LOG_VIA = Object.freeze({ wrote: Object.freeze(['kiln', 'mail', 'auto']), replied: Object.freeze(['mail']), left_reason: Object.freeze(['screen', 'stripe']) });
 export const TEXT_MAX = 2000;
 /** A line that says the operator wrote keeps the whole note: its subject (200 at most), a blank line, its text (5,000 at most). */
 export const WROTE_MAX = 200 + 2 + 5000;
