@@ -44,6 +44,7 @@ const items = [
   ['worker/needs.js', 'worker/needs.js'],                   // imported by worker/cloud.js: whom the operator would do well to write to today
   ['worker/operator-write.js', 'worker/operator-write.js'], // imported by worker/cloud.js: a note from the operator to one person, its drafts and its one send (only while CUSTOMER_CARD is "on")
   ['worker/alerts.js', 'worker/alerts.js'],                 // ditto — the operator's alerts (switched off until ALERTS is "on")
+  ['worker/owner-alerts.js', 'worker/owner-alerts.js'],     // imported by worker/cloud.js and worker/index.js: what the operator hears about customers, as it happens and once a morning (switched off until OWNER_ALERTS is "on")
   ['worker/daily-check.js', 'worker/daily-check.js'],       // ditto — the daily site check (switched off until SITE_CHECK_DAILY is "on")             // ditto — the activity record (switched off until ACTIVITY_RECORD is "on")
   ['worker/daily-totals.js', 'worker/daily-totals.js'],     // ditto — the daily totals (switched off until DAILY_TOTALS is "on")
   ['worker/security-log.js', 'worker/security-log.js'],     // ditto — the security log (switched off until SECURITY_LOG is "on")
