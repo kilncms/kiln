@@ -57,9 +57,10 @@ test('a site whose free days are over gets seven full days from this moment, and
     assert.equal(kv.map.has('mail:trial-soon:site-1'), false);
     assert.equal(kv.map.has('mail:trial-ended:site-1'), false);
     assert.equal(kv.map.has('mail:trial-soon:other'), true);
-    // The operator's page: the line is gone, and the site says when its days end.
+    // The operator's page: the line about the end is gone, and the site says when its days end. What is left
+    // says only that this person, with free days again, has not been seen for a while.
     const after = await overview(env);
-    assert.deepEqual(after.needs_you, []);
+    assert.deepEqual(after.needs_you.map(n => n.kind), ['trial_quiet']);
     const site = after.customers.find(c => c.id === 'acct-uma').sites[0];
     assert.equal(site.status, 'trialing');
     assert.equal(site.trial_ends, said.trial_ends);

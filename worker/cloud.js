@@ -51,6 +51,8 @@
  *   POST /admin/cloud/customer/log/remove → (owner only) {id}: one line of the log goes
  *   POST /admin/cloud/customer/log/told → (owner only) {id, told?}: the person was told about what they asked for (told: false takes it back)
  *   GET  /admin/cloud/customers.csv → (owner only) the customers with their cards and logs as a file, the operator's own accounts left out
+ *   GET  /admin/cloud/write      → (owner only) ?account=&site=&kind=&about=: the draft of a note to one person, and whether it can be sent from here (operator-write.js)
+ *   POST /admin/cloud/write      → (owner only) {account_id, site_id?, kind, subject, text, send_id, via: kiln|mail, about_log_id?}: ONE note from the operator to that account's address, sent once and logged; via mail only logs it
  *   GET  /admin/cloud/checks     → (owner only) the latest daily check of each site (daily-check.js)
  *   GET  /admin/cloud/totals     → (owner only) one line of totals a day for all of Kiln, newest first, up to 400 (daily-totals.js): ?limit=
  *   GET  /admin/cloud/security   → (owner only) the refusals of the last days by kind and hour (security-log.js): ?days= (7, at most 90)
@@ -73,8 +75,10 @@ import { planPrepare, applyPrepare, publicPlan, prepareSentence, PrepareError, S
 import { planFirstPass, applyFirstPass, publicFirstPass, firstPassSentence, astroAfterSentences } from './firstpass.js';
 import { planUpdate, applyUpdate, publicUpdate, updateSentence, editorStanding, latestStamp, rememberLatest, noteRepoBuild, UPDATE_COMMAND } from './update.js';
 import { checkSite, editingOffLine, domainWaitingLine } from './sitecheck.js';
-import { noteActivity, notePublished, noteSiteRemoved, forgetActivity, activityOn, activityPage, recentActivity } from './activity.js';
+import { noteActivity, notePublished, noteSiteRemoved, forgetActivity, activityOn, activityPage, recentActivity, subscriptionStarts } from './activity.js';
 import { cardOn, customerPage, saveCard, addLog, removeLine, markTold, noteFreeDays, cardFacts, withCards, csvFacts, customersCsv, operatorTimeZone, dayIn, LEFT_REASONS } from './customer-card.js';
+import { NEED_KEY_RE, NEEDS_HIDE_DAYS, carriedKey, needsFor, needsInOrder } from './needs.js';
+import { writeSetup, writePage, writeNote } from './operator-write.js';
 import { dailyCheckOn, latestChecks } from './daily-check.js';
 import { totalsOn, totalsPage } from './daily-totals.js';
 import { securityOn, noteSecurity, securityPage } from './security-log.js';
@@ -4050,9 +4054,16 @@ export async function handleCloud(request, env, url, path, tools = {}) {
       const editorLatest = rows.some(r => r.editor_build) ? (await latestStamp(env, env.KILN_RELEASE_BASE).catch(() => null)) ?? null : null;
       const prices = monthFigures(await knownPrices(env, { later: tools.later }).catch(() => []));
       await siteSummaries(env, rows);
+      // The card the operator keeps about each person (customer-card.js), read first: who was written to and
+      // when decides who is on the list. Only while CUSTOMER_CARD is on, and done without when its tables cannot be read.
+      let facts = null;
+      if (cardOn(env)) {
+        try { facts = await cardFacts(env); }
+        catch (e) { console.warn(JSON.stringify({ evt: 'customer_card_not_read', detail: String(e?.message || e).slice(0, 160) })); }
+      }
       let people = {};
       try {
-        people = buildCustomers(await customerAccounts(env), rows, { asking: sess.account_id });
+        people = buildCustomers(await customerAccounts(env), rows, { asking: sess.account_id, card: facts, starts: await subscriptionStarts(env), timeZone: operatorTimeZone(env) });
         const sorted = await sortHidden(env, people.needs_you);
         people.needs_you = sorted.shown;
         // How many lines the operator hid are still so, each with its kind and the day it comes back.
@@ -4060,14 +4071,15 @@ export async function handleCloud(request, env, url, path, tools = {}) {
       }
       // `customers_not_read` lets the admin page say so: without it a failed read looks the same as an older service.
       catch (e) { console.warn(JSON.stringify({ evt: 'cloud_customers_not_read', detail: String(e?.message || e).slice(0, 160) })); people = { customers_not_read: true }; }
-      // The card the operator keeps about each person (customer-card.js), and what people said they came for
-      // and left for. Only added, only while CUSTOMER_CARD is on, and left out when its tables cannot be read,
-      // so the customers are answered as before. `left_reasons` is the list of reasons with their words.
+      // Each customer's card, and what people said they came for, left for and asked for. Only added, and left
+      // out when the tables could not be read, so the customers are answered as before. `left_reasons` is the
+      // list of reasons with their words.
       if (cardOn(env) && Array.isArray(people.customers)) {
         people.left_reasons = LEFT_REASONS;
-        try { Object.assign(people, withCards(people.customers, await cardFacts(env))); }
-        catch (e) { console.warn(JSON.stringify({ evt: 'customer_card_not_read', detail: String(e?.message || e).slice(0, 160) })); }
+        if (facts) Object.assign(people, withCards(people.customers, facts));
       }
+      // Whether a note can be sent from here, and as whom (operator-write.js).
+      people.write = writeSetup(env);
       // The activity record's newest lines (activity.js recentActivity: the last 90 days, at most 200), for the
       // admin's What happened and the funnel's dates. Only added, only while the record is on, and left out when
       // it cannot be read, so the admin goes on with the dates it already has. It reads what is kept and keeps nothing.
@@ -4137,13 +4149,17 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     }
     // The card the operator keeps about a person, and the log of notes, replies, calls and what they asked for (customer-card.js,
     // the only writer of both tables). While CUSTOMER_CARD is anything but "on", each answers that nothing is
-    // recorded and neither reads nor writes. None of them sends anything to anyone.
+    // recorded and neither reads nor writes. None of them sends anything to anyone, but for POST /admin/cloud/write,
+    // which sends the one note the operator wrote to the one person it is for.
     const cardRoute = {
       'GET /admin/cloud/customer': () => customerPage(env, url.searchParams.get('account')),
       'POST /admin/cloud/customer/card': async () => saveCard(env, await request.json().catch(() => null)),
       'POST /admin/cloud/customer/log': async () => addLog(env, await request.json().catch(() => null)),
       'POST /admin/cloud/customer/log/remove': async () => removeLine(env, await request.json().catch(() => null)),
       'POST /admin/cloud/customer/log/told': async () => markTold(env, await request.json().catch(() => null)),
+      // A note from the operator to one person: the draft, then the one send (or the word that it went from the operator's own mail).
+      'GET /admin/cloud/write': () => writePage(env, url.searchParams, { trialDays: TRIAL_GRACE_DAYS, dashboard: env.CLOUD_DASHBOARD || 'https://app.kilncms.com' }),
+      'POST /admin/cloud/write': async () => writeNote(env, await request.json().catch(() => null)),
     }[`${request.method} ${path}`];
     if (cardRoute) {
       if (!cardOn(env)) return json({ ok: true, recording: false });
@@ -4184,7 +4200,8 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     if (path === '/admin/cloud/needs/hide' && request.method === 'POST') {
       const { key, undo } = await request.json().catch(() => ({}));
       if (typeof key !== 'string' || !NEED_KEY_RE.test(key)) return json({ error: 'That is not a line of Needs you.' }, 400);
-      if (undo === true) { await env.KILN.delete(`nhide:${key}`); return json({ ok: true, hidden: false }); }
+      // A line hidden under a kind's earlier name is shown again too (carriedKey).
+      if (undo === true) { await env.KILN.delete(`nhide:${key}`); if (carriedKey(key)) await env.KILN.delete(`nhide:${carriedKey(key)}`); return json({ ok: true, hidden: false }); }
       const until = Date.now() + NEEDS_HIDE_DAYS * 86400 * 1000;
       // Kept only here, for the operator: hiding a line changes nothing on the person's account, so their
       // activity record (the privacy page names what it holds) gets no line for it.
@@ -4646,21 +4663,6 @@ function siteSetUp(s) {
 // The furthest an account got, in order. Each one counts as having reached every stage before it.
 const STAGES = ['signed up', 'added a site', 'set up', 'published', 'paying'];
 const FUNNEL_KEYS = ['signed_up', 'added_site', 'set_up', 'published', 'paying'];
-// What the operator is told needs them, most urgent first, with the few words the admin page puts on each.
-const NEEDS = [['trial_no_address', 'Trial ending, no address'], ['payment_failed', 'Payment failed'], ['trial_ended', 'Trial ended, not subscribed'], ['stuck_setup', 'Stuck in set-up'], ['no_site', 'No site yet']];
-const NEEDS_TRIAL_DAYS = 3;     // a trial that ends within this many days
-const NEEDS_AFTER_DAYS = 2;     // a site or an account is left alone for its first two days
-const NEEDS_UNTIL_DAYS = 30;    // an account with no site is no longer news after a month
-const NEEDS_ENDED_DAYS = 7;     // free days that ran out with nobody subscribing are news for a week
-const NEEDS_HIDE_DAYS = 30;     // a line the operator hid stays hidden this long, and comes back if it is still so then
-/**
- * What a line of `needs_you` is known and hidden by: its kind, the account, and the site or "-". A line
- * about a day (free days that end or ended, the day editing stops after a failed charge) carries that day
- * too, so hiding it hides this occurrence only: the next failed charge, or the end of days given later,
- * is a new line.
- */
-const needKey = (kind, accountId, siteId, when = null) => `${kind}:${accountId}:${siteId || '-'}${Number(when) > 0 ? `:${Math.floor(Number(when))}` : ''}`;
-const NEED_KEY_RE = /^(trial_no_address|trial_ended|payment_failed|stuck_setup|no_site):[\w-]{1,80}:[\w-]{1,80}(:\d{1,16})?$/;
 /**
  * `needs_you` without the lines the operator hid (KV `nhide:<key>`, written by
  * POST /admin/cloud/needs/hide). Each is read by its own key, not listed, so a
@@ -4680,7 +4682,8 @@ async function withoutHidden(env, list) {
 async function sortHidden(env, list) {
   if (!Array.isArray(list) || !list.length) return { shown: list || [], hidden: [] };
   const read = await Promise.all(list.map(async (n) => {
-    try { return { n, mark: await env.KILN.get(`nhide:${n.key}`) }; } catch { return { n, mark: null }; }
+    // A line hidden under its kind's earlier name stays hidden (carriedKey).
+    try { const old = carriedKey(n.key); return { n, mark: (await env.KILN.get(`nhide:${n.key}`)) || (old ? await env.KILN.get(`nhide:${old}`) : null) }; } catch { return { n, mark: null }; }
   }));
   const until = (mark) => { try { const t = Number(JSON.parse(mark)?.until); return t > 0 ? t : null; } catch { return null; } };
   const hidden = read.filter(r => r.mark).map(r => ({ kind: r.n.kind, until: until(r.mark) }))
@@ -4924,17 +4927,22 @@ async function operatorPayments(env, { account = null } = {}) {
  * a token or an id at Stripe or GitHub. `paying` means a subscription that is
  * running or whose last charge failed: a site the operator set to active by
  * hand has no subscription and is not counted.
+ *
+ * Who is in `needs_you`, and why, is needs.js. It reads three things given
+ * here: `card`, what the operator keeps about each person (customer-card.js
+ * cardFacts; null when nothing is kept), `starts`, when each site's
+ * subscription began ({ site id: ms }, from the activity record), and
+ * `timeZone`, the one the operator's days are counted in.
  */
-export function buildCustomers(accounts, rows, { now = Date.now(), asking = null } = {}) {
-  const day = 86400 * 1000;
+export function buildCustomers(accounts, rows, { now = Date.now(), asking = null, card = null, starts = null, timeZone = undefined } = {}) {
   const opAddress = String((asking && accounts.find(a => a.id === asking)?.email) || '').toLowerCase() || null;
-  const dayOf = (t) => new Date(Number(t)).toLocaleDateString('en-US', { month: 'long', day: 'numeric', timeZone: 'UTC' });
-  const daysAgo = (t) => { const n = Math.floor((now - Number(t)) / day); return n === 1 ? '1 day ago' : `${n} days ago`; };
+  const cardBy = new Map((card?.cards || []).map(c => [c.account_id, c]));
+  const newestBy = new Map();
+  for (const n of card?.newest || []) { if (!newestBy.has(n.account_id)) newestBy.set(n.account_id, {}); newestBy.get(n.account_id)[n.kind] = Number(n.at) || null; }
+  const lines = [];
   const host = (origin) => { try { return new URL(origin).host; } catch { return null; } };
   const byAccount = new Map();
   for (const s of rows) { if (!byAccount.has(s.account_id)) byAccount.set(s.account_id, []); byAccount.get(s.account_id).push(s); }
-  const needs = Object.fromEntries(NEEDS.map(([kind]) => [kind, []]));
-  const labels = Object.fromEntries(NEEDS);
   const funnel = Object.fromEntries(FUNNEL_KEYS.map(k => [k, 0]));
   const customers = accounts.map(a => {
     const address = a.email || null;
@@ -4945,10 +4953,6 @@ export function buildCustomers(accounts, rows, { now = Date.now(), asking = null
     const operator = a.id === asking || (confirmed && !!opAddress && !!address && address.toLowerCase() === opAddress);
     const login = a.github_login || null;
     const who = login ? `@${login}` : a.name || address || 'no name';
-    // How each sentence ends: what the operator can do, given how this person can be reached.
-    const reach = (then, alone) => address ? `write to them at ${address}${then}`
-      : login ? `Kiln has no address for them, so reach them on GitHub as @${login}${then}`
-        : `Kiln has no address for them and they have no GitHub login, so ${alone}`;
     const own = byAccount.get(a.id) || [];
     const sites = own.map(s => ({
       id: s.id,
@@ -4972,27 +4976,12 @@ export function buildCustomers(accounts, rows, { now = Date.now(), asking = null
     if (own.some(s => (s.status === 'active' || s.status === 'past_due') && subscriptionOf(s))) reached = 4;
     if (!operator) for (let i = 0; i <= reached; i++) funnel[FUNNEL_KEYS[i]]++;
     // The operator's own accounts are nobody the operator has to write to.
-    // `when`: the day the line is about, where it has one (it goes into the key). `more_days`: the operator can give this site seven more free days from the line.
-    const need = (kind, site, at, detail, { when = null, more_days = false } = {}) => operator ? null : needs[kind].push({ at, row: { kind, account_id: a.id, site_id: site ? site.id : null, key: needKey(kind, a.id, site ? site.id : null, when), who, label: labels[kind], detail, ...(more_days ? { more_days: true } : {}) } });
-    sites.forEach((s, i) => {
-      const added = Number(own[i].created_at) || 0;
-      if (s.trial_ends && !address && s.trial_ends > now && s.trial_ends - now <= NEEDS_TRIAL_DAYS * day) {
-        need('trial_no_address', s, s.trial_ends, `The free days of ${s.label} end on ${dayOf(s.trial_ends)} and Kiln's reminder cannot reach this person: ${reach(', or give the site seven more free days', 'all you can do is give the site seven more free days')}.`, { when: s.trial_ends, more_days: true });
-      }
-      if (s.trial_ended && s.trial_ended <= now && now - s.trial_ended < NEEDS_ENDED_DAYS * day) {
-        need('trial_ended', s, -s.trial_ended, `The free days of ${s.label} ended on ${dayOf(s.trial_ended)} and nobody subscribed, so editing is off: ${reach(' and ask what held them back, or give the site seven more free days', 'all you can do is give the site seven more free days')}.`, { when: s.trial_ended, more_days: true });
-      }
-      if (s.status === 'past_due') {
-        need('payment_failed', s, s.access_until || Infinity, `The last charge for ${s.label} did not go through${s.access_until ? ` and editing stops on ${dayOf(s.access_until)} unless a later one does` : ''}: ${reach(', or look at the subscription in Stripe', 'look at the subscription in Stripe')}.`, { when: s.access_until });
-      }
-      if (s.status !== 'canceled' && s.set_up !== 'ready to edit' && added && now - added > NEEDS_AFTER_DAYS * day) {
-        const where = s.set_up === 'kiln added' ? 'Kiln is in its repository, but nothing is marked for editing yet' : 'Kiln is not in its repository yet';
-        need('stuck_setup', s, added, `${s.label} was added ${daysAgo(added)} and ${where}: ${reach(' and offer to help', 'there is nobody to write to')}.`);
-      }
-    });
-    const since = Number(a.created_at) || 0;
-    if (!sites.length && since && now - since > NEEDS_AFTER_DAYS * day && now - since < NEEDS_UNTIL_DAYS * day) {
-      need('no_site', null, -since, `Signed up ${daysAgo(since)} and has not added a site: ${reach(' and ask what stopped them', 'there is nobody to write to')}.`);
+    if (!operator) {
+      const paying = (s) => (s.status === 'active' || s.status === 'past_due') && !!subscriptionOf(s);
+      lines.push(...needsFor({
+        id: a.id, who, address, login, since: Number(a.created_at) || 0, last_seen: a.last_seen ?? null,
+        sites: sites.map((s, i) => ({ ...s, added: Number(own[i].created_at) || 0, editor_seen: own[i].editor_seen || null, paying: paying(own[i]), sub_started: paying(own[i]) ? Number(starts?.[s.id]) || null : null })),
+      }, { now, timeZone, card: cardBy.get(a.id) || null, at: newestBy.get(a.id) || {}, recorded: !!card }));
     }
     return {
       id: a.id, who,
@@ -5008,9 +4997,7 @@ export function buildCustomers(accounts, rows, { now = Date.now(), asking = null
       sites,
     };
   });
-  // Within a kind: the trial that ends soonest, the access that stops soonest, the trial that ended last, the site stuck longest, the newest sign-up.
-  const needs_you = NEEDS.flatMap(([kind]) => needs[kind].sort((x, y) => x.at - y.at).map(n => n.row));
-  return { customers, needs_you, funnel };
+  return { customers, needs_you: needsInOrder(lines), funnel };
 }
 
 // What register.js is handed from here: how the operator is written to, and what "up on Kiln's hosting" means.
