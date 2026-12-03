@@ -114,15 +114,18 @@ test('customer card: a day is a real day written YYYY-MM-DD, and a moment falls 
 });
 
 test('customer card: a cell a spreadsheet would run is made text, quotes are doubled, and rows end with CRLF', () => {
-  assert.equal(csvCell('plain words'), 'plain words');
-  assert.equal(csvCell(null), ''); assert.equal(csvCell(undefined), ''); assert.equal(csvCell(0), '0');
-  for (const formula of ['=1+1', '+1', '-1', '@SUM(A1)', '\tx']) assert.equal(csvCell(formula), `'${formula}`, formula);
+  assert.equal(csvCell('plain words'), '"plain words"');
+  assert.equal(csvCell(null), '""'); assert.equal(csvCell(undefined), '""'); assert.equal(csvCell(0), '"0"');
+  for (const formula of ['=1+1', '+1', '-1', '@SUM(A1)', '\tx']) assert.equal(csvCell(formula), `"'${formula}"`, formula);
   assert.equal(csvCell('=HYPERLINK("http://evil.example","x")'), '"\'=HYPERLINK(""http://evil.example"",""x"")"');
   assert.equal(csvCell('\r=1+1'), '"\'\r=1+1"');
   assert.equal(csvCell('a, b'), '"a, b"');
   assert.equal(csvCell('said "no"'), '"said ""no"""');
   assert.equal(csvCell('two\nlines'), '"two\nlines"');
-  assert.equal(csvCell('1-2=3 @ +'), '1-2=3 @ +', 'only the first character matters');
+  assert.equal(csvCell('1-2=3 @ +'), '"1-2=3 @ +"', 'only the first character matters');
+  // Where a spreadsheet splits on semicolons or tabs, a quoted cell still stays one cell.
+  assert.equal(csvCell('a;=HYPERLINK("http://evil.example")'), '"a;=HYPERLINK(""http://evil.example"")"');
+  assert.equal(csvCell('a\t=1+1'), '"a\t=1+1"');
   const customers = [
     { id: 'a', who: '@ada', address: 'ada@example.com', created_at: Date.UTC(2026, 10, 1, 12), last_seen: null, stage: 'paying', operator: false, came_from: { source: 'news', medium: null, campaign: '=launch' }, sites: [{ label: 'ada/club', status: 'active' }, { label: 'Shop, "the" one', status: 'canceled' }] },
     { id: 'op', who: '@operator', address: 'op@example.com', created_at: 5, last_seen: 5, stage: 'signed up', operator: true, came_from: null, sites: [] },
@@ -140,6 +143,9 @@ test('customer card: a cell a spreadsheet would run is made text, quotes are dou
   assert.equal(rows.length, 2);
   assert.deepEqual(rows[1], ['\'@ada', 'ada@example.com', '2026-11-01', '', 'paying', 'ada/club (active); Shop, "the" one (canceled)', 'news', '', '\'=launch', '\'+1 for the club', 'Chose something else', 'said "no"', '\'-call', '2026-12-10', '2026-11-04 replied', '2026-11-02 note: =first note | 2026-11-03 call | 2026-11-04 replied: a | b']);
   for (const cell of rows.flat()) assert.doesNotMatch(cell, /^[=+\-@\t\r\n]/, cell);
+  // Every cell of every row is quoted, the empty ones and the heading too.
+  for (const line of file.split('\r\n').filter(Boolean)) assert.match(line, /^"(?:[^"]|"")*"(?:,"(?:[^"]|"")*")*$/, line);
+  assert.equal(file.split('\r\n')[0], CSV_COLUMNS.map(c => `"${c}"`).join(','));
 });
 
 test('customer card: the overview\'s cards and reasons leave the operator\'s own accounts out of every list and count', () => {

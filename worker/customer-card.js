@@ -416,13 +416,13 @@ export async function csvFacts(env) {
 /**
  * One cell of the download. A cell a spreadsheet would read as a formula
  * (it begins with = + - @, a tab or a line break) gets a leading ' so it is
- * read as text. A cell with a quote, a comma or a line break is quoted, its
- * quotes doubled.
+ * read as text. Every cell is quoted, its quotes doubled, so no separator a
+ * spreadsheet uses (a comma, a semicolon, a tab) can split one cell in two.
  */
 export function csvCell(v) {
   let s = v === null || v === undefined ? '' : String(v);
   if (/^[=+\-@\t\r\n]/.test(s)) s = `'${s}`;
-  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  return `"${s.replace(/"/g, '""')}"`;
 }
 
 export const CSV_COLUMNS = Object.freeze(['Who', 'Address', 'Signed up', 'Last seen', 'Stage', 'Sites', 'Came from: source', 'Came from: medium', 'Came from: campaign', 'Came for', 'Why they left', 'Left note', 'Next step', 'Next step day', 'Last contact', 'Log']);
