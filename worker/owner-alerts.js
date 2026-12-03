@@ -284,12 +284,19 @@ export async function alertSaidWhy(env, site, { end, label, note = null } = {}) 
 }
 
 /** Seven more free days asked for from the dashboard: once for that end of the days. No days were given. */
-export async function alertWantsDays(env, site, { end } = {}) {
+export async function alertWantsDays(env, site, { end, given = false } = {}) {
   if (!ownerAlertsOn(env) || !site?.id) return false;
   try {
     const p = await about(env, site.id);
     if (!p) return false;
-    return await once(env, 'wants_days', [site.id, Number(end) > 0 ? Math.floor(Number(end)) : 'no-day'], `Kiln: ${p.who} asked for 7 more days for ${p.label}`, [
+    const ids = [site.id, Number(end) > 0 ? Math.floor(Number(end)) : 'no-day'];
+    // The first ask for a site, while the automatic notes are on: Kiln gave the days and told them (auto-notes.js autoMoreDays).
+    if (given) return await once(env, 'wants_days', ids, `Kiln: ${p.who} was given 7 more days for ${p.label}`, [
+      `${p.who} asked from the dashboard for 7 more free days for ${p.label}. It was the first ask for this site, so Kiln gave the days at once and wrote to them.`,
+      '',
+      `Their card: ${adminPage(env)}`,
+    ]);
+    return await once(env, 'wants_days', ids, `Kiln: ${p.who} asked for 7 more days for ${p.label}`, [
       `${p.who} asked from the dashboard for 7 more free days for ${p.label}. Nothing was added: the days are yours to give.`,
       '',
       `Give them with "7 more days" on the list, or write to them: ${adminPage(env)}`,
@@ -328,4 +335,9 @@ export async function alertSaidWhyCancelled(env, site, { subId, label, note = nu
       `Their answer is on their card: ${adminPage(env)}`,
     ]);
   } catch (e) { notSent('said_why', e); return false; }
+}
+
+/** The automatic notes (auto-notes.js): a cap that held notes back, or a note given up, told once for `ids`. Never throws. */
+export async function alertAutoNotes(env, what, ids, subject, lines) {
+  try { return await once(env, `auto_${what}`, ids, subject, lines); } catch (e) { notSent(`auto_${what}`, e); return false; }
 }

@@ -135,7 +135,7 @@ export async function saidStopped(env, accountId, body, { endedAt, now = Date.no
 }
 
 /** POST /cloud/sites/more-days. Gives no days: one line for the operator's list, once for each end of the site's free days. */
-export async function askedMoreDays(env, accountId, body, { endedAt, now = Date.now() } = {}) {
+export async function askedMoreDays(env, accountId, body, { endedAt, now = Date.now(), autoGrant = null } = {}) {
   if (!leavingQuestionsOn(env)) return answer(OFF);
   try {
     const site = await ownSite(env, accountId, objectOf(body).site);
@@ -151,8 +151,11 @@ export async function askedMoreDays(env, accountId, body, { endedAt, now = Date.
       'NOT EXISTS (SELECT 1 FROM customer_log WHERE account_id = ? AND site_id = ? AND kind = \'wants_days\' AND at >= ?)', [accountId, site.id, ended]);
     if (!line) return answer({ ok: true, recorded: false, reason: 'already', asked_at: (await askedDays(env, accountId, site.id, ended))?.at ?? now });
     await noteActivity(env, { account_id: accountId, site_id: site.id, kind: 'asked_operator', by: 'person', detail: { step: 'more_days' } });
-    await alertWantsDays(env, site, { end: ended });
-    return answer({ ok: true, recorded: true, asked_at: line?.at ?? now });
+    // While the automatic notes are on, the first ask for a site is answered at once (auto-notes.js autoMoreDays).
+    let auto = null;
+    if (autoGrant) { try { auto = await autoGrant(site); } catch (e) { failed('more_days_auto', e); } }
+    await alertWantsDays(env, site, { end: ended, given: !!auto?.given });
+    return answer({ ok: true, recorded: true, asked_at: line?.at ?? now, ...(auto?.given ? { given: true, trial_ends: auto.trial_ends } : {}) });
   } catch (e) { return fell('more_days', e); }
 }
 

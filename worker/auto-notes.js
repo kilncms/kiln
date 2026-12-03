@@ -1,0 +1,452 @@
+/**
+ * The automatic notes: Kiln writes to each customer by itself, at the moment
+ * their stage calls for it, once, in the operator's name. The operator sends
+ * nothing; a reply comes back to them.
+ *
+ * Who is at which stage is the operator's list (needs.js), drawn from the
+ * same facts (cloud.js autoNotesPeople hands them over as buildCustomers
+ * makes them). What differs is the moment: each note goes a set time after
+ * the thing its stage counts from (AUTO_NOTES below), and is dropped when it
+ * was not sent within its window. The words are the operator's drafts
+ * (operator-write.js draftFor), or the operator's own words for that note
+ * (the `auto_notes` table, migration 0030), with one footer line and the
+ * link that stops them.
+ *
+ * The rules, each held here:
+ *   1. one automatic note to a person in 48 hours, counting Kiln's mails about
+ *      their site being added, their free days ending and ended;
+ *   2. a person who answered (a reply, a note or call the operator logged, an
+ *      answer on the trial-ended card or an ask for more days) gets no note
+ *      for 7 days, and the note of the stage they answered in is never sent;
+ *   3. a person who pressed the stop link gets none, ever;
+ *   4. never to an account left off the list, with no address Kiln may write
+ *      to, of the operator's, or, for the notes about getting started, that
+ *      signed up before the notes first ran;
+ *   5. only between 9:00 and 18:00 in OPERATOR_TIMEZONE;
+ *   6. each note once for an account (for a site, where it is about one): a
+ *      mark taken in one statement before the send; a send that fails gives
+ *      it back once, and the second failure tells the operator;
+ *   7. at most 20 notes an hour across the service and 3 a week to a person:
+ *      over that nothing goes and the operator is told once;
+ *   8. every note is a `wrote` line on the card (via 'auto', its key) and an
+ *      activity line that names the note, never its words;
+ *   9. nothing at all while AUTO_NOTES is off (engage.js), and each note on or
+ *      off by the operator's setting (come_back is off until they turn it on).
+ *
+ * Every rule takes `now`; nothing here reads the clock itself.
+ */
+import { autoNotesOn, notReady } from './engage.js';
+import { take, giveBack } from './gates.js';
+import { addLine, dropLine, cardOn, operatorTimeZone, chars, Refusal } from './customer-card.js';
+import { draftFor, notePerson, noteFacts, SUBJECT_MAX } from './operator-write.js';
+import { mailAddress, operatorFirst } from './mail.js';
+import { noteActivity } from './activity.js';
+import { alertAutoNotes } from './owner-alerts.js';
+import { NEEDS_HELLO_DAYS, NEEDS_UNTIL_DAYS, NEEDS_ENDED_DAYS, NEEDS_THANKS_DAYS, NEEDS_MONTH_TO_DAYS, NEEDS_TAKEN_OFF_DAYS } from './needs.js';
+
+const MIN = 60e3, HOUR = 3600e3, DAY = 86400e3;
+/** How long a mark that a note went is kept: for good, as far as anyone here can tell. */
+const FAR = 3650 * DAY;
+
+/**
+ * Each note: its key, the draft its words come from, whether it is about a
+ * site, and the few words the operator's page puts on it. `more_days_given`
+ * answers an ask (autoMoreDays) and has no moment of its own.
+ */
+export const AUTO_NOTES = Object.freeze([
+  ['hello', 'say_hello', false, 'An hour after sign-up, with no site yet'],
+  ['no_site', 'not_set_up', false, 'A day after sign-up, still no site'],
+  ['no_site_last', 'no_site_last', false, 'Four days after sign-up, still no site: the last note about it'],
+  ['finish_setup', 'stuck_setup', true, 'A day after a site was added whose set-up is not finished'],
+  ['try_one_change', 'not_published', true, 'A day after a site could be edited, with nothing published'],
+  ['first_publish', 'first_publish', true, '20 minutes after the first change published on free days'],
+  ['invite', 'invite', true, 'Day 4 of the free days: how to let someone else edit'],
+  ['what_stopped_you', 'trial_ended', true, 'Two days after free days ended unpaid, with no answer on the card'],
+  ['thank_you', 'thank_you_paid', true, 'An hour after the first payment'],
+  ['month_in', 'paid_month', true, 'After 30 days of paying'],
+  ['quiet_paying', 'check_in', false, 'Paying and not seen for 45 days'],
+  ['cancel_why', 'cancel_why', true, 'An hour after a subscription was set to end with no reason given'],
+  ['took_site_off', 'site_taken_off', false, 'A day after they removed their last site'],
+  ['come_back', 'come_back', true, '30 days after free days ended unpaid, never answered'],
+  ['more_days_given', 'more_days_given', true, 'Right after Kiln gave 7 more days on the first ask'],
+].map(Object.freeze));
+export const AUTO_KEYS = Object.freeze(AUTO_NOTES.map(([key]) => key));
+const DRAFT_OF = Object.fromEntries(AUTO_NOTES.map(([key, draft]) => [key, draft]));
+const ABOUT_SITE = Object.fromEntries(AUTO_NOTES.map(([key, , site]) => [key, site]));
+/** Off until the operator turns it on. */
+export const OFF_BY_DEFAULT = Object.freeze(['come_back']);
+/** The notes about getting started: never to somebody who signed up before the notes first ran. */
+export const ONBOARDING = Object.freeze(['hello', 'no_site', 'no_site_last', 'finish_setup', 'try_one_change']);
+
+export const AUTO_REST_HOURS = 48;   // rule 1
+export const AUTO_PAUSE_DAYS = 7;    // rule 2
+export const AUTO_FROM_HOUR = 9;     // rule 5: from 9:00 ...
+export const AUTO_TO_HOUR = 18;      // ... to 18:00
+export const AUTO_HOUR_MOST = 20;    // rule 7
+export const AUTO_WEEK_MOST = 3;
+export const AUTO_TEXT_MAX = 2000;   // the operator's own words for a note
+export const FOOTER = 'You get these notes because you have a Kiln account. To stop them:';
+/** Kiln's own mails that count toward rule 1: the KV marks sendOnce writes (mail.js), for each of the person's sites. */
+const SERVICE_MAILS = ['added', 'started', 'trial-soon', 'trial-ended'];
+
+// ─── When each note is due ──────────────────────────────────────────────────
+
+/**
+ * The notes due for one person at `now`: each whose condition holds, whose
+ * moment has come and whose window has not closed, as { key, site_id, base,
+ * due }. `base` is the moment the stage counts from (rule 2 cancels the note
+ * when the person answered after it). `entry` is what autoNotesPeople gives
+ * for one account: `p` as needsFor reads it, `at` the newest line of each
+ * kind on their card, `asks` what they asked from the dashboard. `ending`:
+ * for each site, the moment its subscription was set to end.
+ * "Day N" is N days after the start.
+ */
+export function notesDue(entry, { now, ending = {} } = {}) {
+  const p = entry?.p || {};
+  const at = entry?.at || {};
+  const out = [];
+  const add = (key, site, base, due, until) => { if (base > 0 && now >= due && now < until) out.push({ key, site_id: site ? site.id : null, base, due }); };
+  const since = Number(p.since) || 0;
+  const sites = p.sites || [];
+  const hadSite = !!p.had_site || !!p.taken_off;
+  const answeredFor = (site, from) => (Number(at.left_reason) || 0) >= from
+    || (entry?.asks?.days || []).some(a => a.site_id === site.id && Number(a.at) >= from);
+
+  if (!sites.length && since) {
+    add('hello', null, since, since + HOUR, since + NEEDS_HELLO_DAYS * DAY);
+    if (!hadSite) {
+      add('no_site', null, since, since + DAY, since + 4 * DAY);
+      add('no_site_last', null, since, since + 4 * DAY, since + NEEDS_UNTIL_DAYS * DAY);
+    }
+  }
+  const off = !sites.length ? Number(p.taken_off?.at) || 0 : 0;
+  if (off) add('took_site_off', null, off, off + DAY, off + NEEDS_TAKEN_OFF_DAYS * DAY);
+
+  for (const s of sites) {
+    const added = Number(s.added) || 0;
+    const open = s.status !== 'canceled';
+    if (open && added && s.set_up !== 'ready to edit') add('finish_setup', s, added, added + DAY, added + NEEDS_UNTIL_DAYS * DAY);
+    if (open && s.set_up === 'ready to edit' && !s.last_publish) {
+      const ready = Number(s.ready_at) || added;
+      add('try_one_change', s, ready, ready + DAY, ready + NEEDS_UNTIL_DAYS * DAY);
+    }
+    const first = Number(s.first_publish) || Number(s.last_publish) || 0;
+    const free = Number(s.trial_ends) > now;
+    if (free && first) add('first_publish', s, first, first + 20 * MIN, Math.min(first + 2 * DAY, Number(s.trial_ends)));
+    if (free && s.last_publish && added) add('invite', s, added, added + 4 * DAY, Number(s.trial_ends));
+    const ended = Number(s.trial_ended) || 0;
+    if (ended && !answeredFor(s, ended)) add('what_stopped_you', s, ended, ended + 2 * DAY, ended + NEEDS_ENDED_DAYS * DAY);
+    if (ended && !answeredFor(s, ended) && (Number(at.replied) || 0) < ended) add('come_back', s, ended, ended + 30 * DAY, ended + 37 * DAY);
+    const began = Number(s.sub_started) || 0;
+    if (s.paying && s.status === 'active' && began) {
+      add('thank_you', s, began, began + HOUR, began + NEEDS_THANKS_DAYS * DAY);
+      add('month_in', s, began, began + 30 * DAY, began + NEEDS_MONTH_TO_DAYS * DAY);
+    }
+    const end = Number(ending[s.id]) || 0;
+    if (end && s.status === 'canceled' && Number(s.access_until) > now && (Number(at.left_reason) || 0) < end) add('cancel_why', s, end, end + HOUR, end + 7 * DAY);
+  }
+  const seen = Math.max(Number(p.last_seen) || 0, ...sites.map(s => Math.max(Number(s.last_publish) || 0, Number(s.editor_seen) || 0))) || since;
+  if (sites.some(s => s.paying) && seen) add('quiet_paying', null, seen, seen + 45 * DAY, Infinity);
+  return out.sort((x, y) => AUTO_KEYS.indexOf(x.key) - AUTO_KEYS.indexOf(y.key));
+}
+
+/** The hour of a moment in a time zone, 0 to 23. A zone nobody knows is read as UTC. */
+export function hourIn(ms, timeZone) {
+  const say = (zone) => Number(new Intl.DateTimeFormat('en-US', { hour: 'numeric', hourCycle: 'h23', timeZone: zone }).format(new Date(ms))) % 24;
+  try { return say(timeZone || 'UTC'); } catch { return say('UTC'); }
+}
+/** Rule 5. */
+export const inHours = (ms, timeZone) => { const h = hourIn(ms, timeZone); return h >= AUTO_FROM_HOUR && h < AUTO_TO_HOUR; };
+
+// ─── The words ──────────────────────────────────────────────────────────────
+
+/** What the operator's own words may name, each filled for the person. */
+export const PLACES = Object.freeze(['hi', 'site', 'dashboard', 'operator']);
+const fill = (s, f) => String(s).replace(/\{(\w+)\}/g, (all, name) => ({
+  hi: f.first ? `Hi ${f.first},` : 'Hi,', site: f.site_label || 'your site', dashboard: f.dashboard || 'your dashboard', operator: f.operator || '',
+}[name] ?? all));
+
+/**
+ * The operator's own words for a note, checked: { subject, text } with both
+ * given, or both empty for Kiln's own. Plain text: one line of subject, no
+ * control characters, nothing in square brackets (nobody is there to fill
+ * it), and of the curly names only PLACES. Throws a Refusal.
+ */
+export function checkWords({ subject = null, text = null } = {}) {
+  if ((subject === null || subject === '') && (text === null || text === '')) return { subject: null, text: null };
+  if (typeof subject !== 'string' || typeof text !== 'string') throw new Refusal('A note\'s subject and words are text.', 'not_text');
+  const s = subject.trim(), t = text.replace(/\r\n?/g, '\n').trim();
+  if (!s || !t) throw new Refusal('A note needs a subject and words, or neither for Kiln\'s own.', 'half');
+  if (/[\n]/.test(s) || chars(s) > SUBJECT_MAX) throw new Refusal(`The subject is one line of at most ${SUBJECT_MAX} characters.`, 'too_long');
+  if (chars(t) > AUTO_TEXT_MAX) throw new Refusal(`A note can be at most ${AUTO_TEXT_MAX.toLocaleString('en-US')} characters.`, 'too_long');
+  if (/[\u0000-\u0008\u000b-\u001f\u007f]/.test(s + t)) throw new Refusal('A note is plain text.', 'not_plain');
+  if (/\[[^\]\n]*\]/.test(s + t)) throw new Refusal('Nobody fills in square brackets in a note Kiln sends by itself.', 'brackets');
+  const unknown = [...(s + t).matchAll(/\{(\w*)\}/g)].map(m => m[1]).filter(n => !PLACES.includes(n));
+  if (unknown.length) throw new Refusal(`A note can name only ${PLACES.map(n => `{${n}}`).join(', ')}.`, 'bad_place');
+  return { subject: s, text: t };
+}
+
+/**
+ * The words of one note for one person: the operator's own where they saved
+ * some (`setting`), else Kiln's draft. Null when they have a part only a
+ * person can fill: such a note is not sent.
+ */
+export function wordsFor(key, facts = {}, setting = null) {
+  const own = setting?.subject && setting?.text ? { subject: fill(setting.subject, facts), text: fill(setting.text, facts) } : null;
+  const w = own || draftFor(DRAFT_OF[key], facts);
+  if (!w || !w.subject || !w.text || /\[[^\]\n]*\]/.test(`${w.subject}\n${w.text}`)) return null;
+  return w;
+}
+
+/** The footer line every note ends with. */
+export const footer = (link) => `${FOOTER} ${link}`;
+
+const SAMPLE = Object.freeze({ first: 'Ada', site_label: 'ada.example.com', dashboard: 'https://app.kilncms.com', day: 'Friday, December 12', editors: 'few' });
+/**
+ * What a note would say to a sample person, with the operator's words given
+ * or Kiln's: { subject, text } with the footer, or null when it could not go.
+ */
+export function previewNote(env, key, words = null, sample = SAMPLE) {
+  if (!AUTO_KEYS.includes(key)) return null;
+  const mine = words ? checkWords(words) : { subject: null, text: null };
+  const w = wordsFor(key, { ...sample, operator: operatorFirst(env) || null }, mine);
+  return w ? { subject: w.subject, text: `${w.text}\n\n${footer('https://kiln.example/notes/stop?t=…')}` } : null;
+}
+
+// ─── The operator's settings (migration 0030) ───────────────────────────────
+
+/** Each note's setting: { on, subject, text }, Kiln's defaults where no row says otherwise. Throws what the database throws. */
+export async function noteSettings(env) {
+  const rows = (await env.kiln_cloud.prepare('SELECT key, state, subject, text FROM auto_notes').all())?.results || [];
+  const by = new Map(rows.map(r => [r.key, r]));
+  return Object.fromEntries(AUTO_KEYS.map(key => {
+    const r = by.get(key);
+    return [key, { on: r?.state ? r.state === 'on' : !OFF_BY_DEFAULT.includes(key), subject: r?.subject || null, text: r?.text || null }];
+  }));
+}
+
+/** Saves one note's setting: `on`, and the operator's words (both empty: back to Kiln's). For the operator's page. */
+export async function saveNoteSetting(env, key, { on, subject = null, text = null } = {}, { now } = {}) {
+  if (!AUTO_KEYS.includes(key)) throw new Refusal('That is not one of the notes.', 'bad_key');
+  if (typeof on !== 'boolean') throw new Refusal('A note is on or off.', 'bad_state');
+  const w = checkWords({ subject, text });
+  await env.kiln_cloud.prepare('INSERT INTO auto_notes (key, state, subject, text, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(key) DO UPDATE SET state = excluded.state, subject = excluded.subject, text = excluded.text, updated_at = excluded.updated_at')
+    .bind(key, on ? 'on' : 'off', w.subject, w.text, Number(now) || 0).run();
+  return { key, on, ...w };
+}
+
+/** The moment the notes first ran (rule 4), written the first time they run. */
+async function switchedOnAt(env, now) {
+  await env.kiln_cloud.prepare('INSERT OR IGNORE INTO auto_notes_since (id, at) VALUES (1, ?)').bind(now).run();
+  return Number((await env.kiln_cloud.prepare('SELECT at FROM auto_notes_since WHERE id = 1').first())?.at) || now;
+}
+
+// ─── Sending ────────────────────────────────────────────────────────────────
+
+/** Rule 2: the newest answer of a person, or 0. */
+const CONTACT = `SELECT MAX(at) AS at FROM customer_log WHERE account_id = ? AND (kind IN ('replied', 'call', 'wants_days')
+  OR (kind = 'wrote' AND "by" = 'operator') OR (kind = 'left_reason' AND "by" = 'person'))`;
+
+/** Rule 1: an automatic note or one of Kiln's mails about their site in the last 48 hours. */
+async function resting(env, accountId, siteIds, now) {
+  const from = now - AUTO_REST_HOURS * HOUR;
+  if (await env.kiln_cloud.prepare('SELECT 1 AS x FROM customer_log WHERE account_id = ? AND kind = \'wrote\' AND via = \'auto\' AND at > ? LIMIT 1').bind(accountId, from).first()) return true;
+  for (const id of siteIds) {
+    for (const m of SERVICE_MAILS) {
+      let v = 0;
+      try { v = Number(await env.KILN?.get(`mail:${m}:${id}`)) || 0; } catch { v = 0; }
+      if (v > from) return true;
+    }
+  }
+  return false;
+}
+
+function newToken() {
+  const b = crypto.getRandomValues(new Uint8Array(24));
+  return btoa(String.fromCharCode(...b)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+/** The account's stop token, made the first time it is needed. */
+async function tokenFor(env, accountId, have) {
+  if (have) return have;
+  await env.kiln_cloud.prepare('UPDATE accounts SET notes_token = ? WHERE id = ? AND notes_token IS NULL').bind(newToken(), accountId).run();
+  return (await env.kiln_cloud.prepare('SELECT notes_token FROM accounts WHERE id = ?').bind(accountId).first())?.notes_token || null;
+}
+
+/** From the operator's name at CUSTOMER_MAIL_FROM, replies to CUSTOMER_MAIL_REPLY_TO. */
+function from(env) {
+  const email = mailAddress(env?.CUSTOMER_MAIL_FROM);
+  const name = String(env?.OPERATOR_NAME || '').replace(/[\r\n<>"]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80) || 'Kiln';
+  return { email, name, replyTo: mailAddress(env?.CUSTOMER_MAIL_REPLY_TO) || email };
+}
+
+const why = (reason, more = {}) => ({ sent: false, reason, ...more });
+
+/**
+ * One note at most to one account: the first of `due` that may go. `exempt`
+ * (a note that answers what the person just did) skips rules 1, 2 and 5;
+ * stop, the caps and once still hold.
+ */
+async function deliver(env, accountId, due, { now, origin, settings, invited = null, trialDays = 7, exempt = false }) {
+  const db = env.kiln_cloud;
+  const acct = await db.prepare('SELECT notes_token, notes_stopped_at, notes_paused_until FROM accounts WHERE id = ?').bind(accountId).first();
+  if (!acct) return why('no_account');
+  if (acct.notes_stopped_at) return why('stopped');
+  let live = due;
+  if (!exempt) {
+    if (Number(acct.notes_paused_until) > now) return why('paused');
+    const contact = Number((await db.prepare(CONTACT).bind(accountId).first())?.at) || 0;
+    if (contact && now - contact < AUTO_PAUSE_DAYS * DAY) return why('paused');
+    live = due.filter(n => !(contact && contact >= n.base));
+    if (!live.length) return why('answered');
+  }
+  const who = await notePerson(env, accountId);
+  if (!who.address) return why('no_address');
+  if (!exempt && await resting(env, accountId, who.sites.map(s => s.id), now)) return why('resting');
+  const dashboard = env.CLOUD_DASHBOARD || 'https://app.kilncms.com';
+  for (const n of live) {
+    const site = n.site_id ? who.sites.find(s => s.id === n.site_id) : null;
+    if (n.site_id && !site) continue;
+    if (n.key === 'invite' && (!['few', 'someone_else'].includes(who.said?.editors) || !invited || (await invited(site)) !== false)) continue;
+    const words = wordsFor(n.key, noteFacts(env, who, site || who.sites.find(s => s.status !== 'canceled') || who.sites[0] || null, { trialDays, dashboard }), settings?.[n.key]);
+    if (!words) continue;
+    return send(env, who, n, words, { now, origin, token: acct.notes_token, exempt });
+  }
+  return why('nothing_fits');
+}
+
+async function send(env, who, n, words, { now, origin, token, exempt }) {
+  const db = env.kiln_cloud;
+  const taken = [];
+  const back = async () => { for (const k of taken.reverse()) await giveBack(db, k).catch(() => {}); };
+  const hour = Math.floor(now / HOUR);
+  if (!await take(db, `autohour:${hour}`, { most: AUTO_HOUR_MOST, until: (hour + 1) * HOUR, now })) {
+    await alertAutoNotes(env, 'cap_hour', [hour], `Kiln: ${AUTO_HOUR_MOST} automatic notes this hour`, [`Kiln sent ${AUTO_HOUR_MOST} automatic notes in one hour and held the rest back. They go in the next hour if they still fit.`]);
+    return why('cap_hour', { capped: 'hour' });
+  }
+  taken.push(`autohour:${hour}`);
+  if (!await take(db, `autoweek:${who.id}`, { most: AUTO_WEEK_MOST, until: now + 7 * DAY, now })) {
+    await back();
+    await alertAutoNotes(env, 'cap_week', [who.id, Math.floor(now / (7 * DAY))], 'Kiln: a person reached 3 automatic notes this week', [`One person had ${AUTO_WEEK_MOST} automatic notes this week, so Kiln held the next one back. Their card shows which.`]);
+    return why('cap_week');
+  }
+  taken.push(`autoweek:${who.id}`);
+  if (!exempt) {
+    if (!await take(db, `autorest:${who.id}`, { until: now + AUTO_REST_HOURS * HOUR, now })) { await back(); return why('resting'); }
+    taken.push(`autorest:${who.id}`);
+  }
+  const once = `auto:${n.key}:${who.id}:${n.site_id || '-'}`;
+  if (!await take(db, once, { until: now + FAR, now })) { await back(); return why('already'); }
+  const link = `${origin}/notes/stop?t=${await tokenFor(env, who.id, token)}`;
+  const text = `${words.text}\n\n${footer(link)}`;
+  const subject = String(words.subject).replace(/[\r\n]+/g, ' ').trim();
+  let line;
+  try { line = await addLine(env, { account_id: who.id, site_id: n.site_id, kind: 'wrote', text: `${subject}\n\n${text}`, by: 'kiln', via: 'auto', send_key: once, at: now }); }
+  catch (e) { await giveBack(db, once).catch(() => {}); await back(); throw e; }
+  const mail = from(env);
+  try {
+    await env.NOTIFY.send({ to: who.address, from: { email: mail.email, name: mail.name }, replyTo: mail.replyTo, subject, text });
+  } catch (e) {
+    console.warn(JSON.stringify({ evt: 'auto_note_not_sent', note: n.key, err: String(e?.message || e).slice(0, 200) }));
+    try { await dropLine(env, line.id); } catch { /* the line stays: the operator sees a note that did not go */ }
+    await back();
+    // Rule 6: once more on the next run, then the operator is told and the note is given up.
+    if (await take(db, `autofail:${once}`, { until: now + FAR, now })) await giveBack(db, once);
+    else await alertAutoNotes(env, 'gave_up', [n.key, who.id, n.site_id || '-'], 'Kiln: an automatic note could not be sent', [`The automatic note "${n.key}" failed twice for one person and is given up. Their card has no line for it; write to them yourself if it matters.`]);
+    return why('send_failed');
+  }
+  await noteActivity(env, { account_id: who.id, site_id: n.site_id, kind: 'operator_wrote', by: 'kiln', detail: { mail: 'auto', step: n.key }, at: now });
+  return { sent: true, key: n.key, site_id: n.site_id, line: line?.id ?? null };
+}
+
+/**
+ * The five-minute job. `people` gives what autoNotesPeople (cloud.js) gives:
+ * { people, ending, origin }. `invited(site)` answers whether anybody was let
+ * in to edit a site (true, false, or null when it cannot tell: then the
+ * invite note is not sent). Writes nothing while AUTO_NOTES is off.
+ */
+export async function runAutoNotes(env, { now, people, invited = null, trialDays = 7 } = {}) {
+  if (!autoNotesOn(env)) return { ran: false, reason: 'off' };
+  if (!(Number(now) > 0)) throw new Error('runAutoNotes needs the moment it runs at');
+  let since, settings;
+  try { since = await switchedOnAt(env, now); settings = await noteSettings(env); }
+  catch (e) { if (notReady(e)) return { ran: false, reason: 'not_ready' }; throw e; }
+  if (!inHours(now, operatorTimeZone(env))) return { ran: true, sent: 0, reason: 'hours' };
+  const world = typeof people === 'function' ? await people() : people;
+  if (!world?.origin) return { ran: true, sent: 0, reason: 'no_origin' };
+  const out = { ran: true, sent: 0, notes: [] };
+  for (const entry of world.people || []) {
+    if (entry.operator || entry.off_list || !entry.p?.id) continue;
+    const joined = Number(entry.p.since) || 0;
+    const due = notesDue(entry, { now, ending: world.ending || {} })
+      .filter(n => settings[n.key]?.on && !(ONBOARDING.includes(n.key) && joined < since));
+    if (!due.length) continue;
+    const r = await deliver(env, entry.p.id, due, { now, origin: world.origin, settings, invited, trialDays });
+    if (r.sent) { out.sent++; out.notes.push(r.key); }
+    if (r.capped === 'hour') break;
+  }
+  return out;
+}
+
+/**
+ * The first ask for more days for a site, from the trial-ended card or a reply
+ * that asks for more time: seven more days at once, once for the site, and
+ * the note that says so. `grant(siteId)` gives the days (cloud.js
+ * moreFreeDays) and answers its { status, body }. A second ask is the
+ * operator's, as before: { given: false }.
+ */
+export async function autoMoreDays(env, accountId, siteId, { now, grant, origin = null, trialDays = 7 } = {}) {
+  if (!autoNotesOn(env) || !siteId || typeof grant !== 'function') return { given: false };
+  const db = env.kiln_cloud;
+  const key = `autodays:${siteId}`;
+  try { if (!await take(db, key, { until: now + FAR, now })) return { given: false, reason: 'second' }; }
+  catch (e) { if (notReady(e)) return { given: false }; throw e; }
+  let r = null;
+  try { r = await grant(siteId); } catch { r = null; }
+  if (!r || r.status !== 200) { await giveBack(db, key).catch(() => {}); return { given: false, reason: 'not_given' }; }
+  let note = null;
+  try {
+    const settings = await noteSettings(env);
+    if (settings.more_days_given.on && origin) note = await deliver(env, accountId, [{ key: 'more_days_given', site_id: siteId, base: now, due: now }], { now, origin, settings, trialDays, exempt: true });
+  } catch (e) { console.warn(JSON.stringify({ evt: 'auto_note_not_sent', note: 'more_days_given', err: String(e?.message || e).slice(0, 200) })); }
+  return { given: true, trial_ends: r.body?.trial_ends ?? null, note: !!note?.sent };
+}
+
+// ─── The stop link ──────────────────────────────────────────────────────────
+
+const TOKEN_RE = /^[A-Za-z0-9_-]{32}$/;
+const PAGE_HEADERS = {
+  'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Robots-Tag': 'noindex',
+  'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+};
+const page = (title, body, status = 200) => new Response(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title>
+<style>body{font:17px/1.5 system-ui,sans-serif;margin:0;padding:48px 16px;background:#fbfaf7;color:#1d1b16}main{max-width:460px;margin:auto}h1{font-size:24px;margin:0 0 12px}button{font:inherit;padding:10px 18px;border:0;border-radius:8px;background:#1d1b16;color:#fff;cursor:pointer}</style></head>
+<body><main>${body}</main></body></html>`, { status, headers: PAGE_HEADERS });
+
+/**
+ * GET /notes/stop?t=: the page with one button. It reads and changes nothing,
+ * so it says nothing about any account.
+ */
+export function stopNotesPage(url) {
+  const t = String(url.searchParams.get('t') || '');
+  if (!TOKEN_RE.test(t)) return page('This link does not work', '<h1>This link does not work</h1><p>Reply to any note from Kiln and ask, and the notes stop.</p>', 404);
+  return page('Stop these notes?', `<h1>Stop these notes?</h1><p>Kiln will not send you notes like this again. Mail about your free days, your payments and your site still comes.</p>
+<form method="post" action="/notes/stop"><input type="hidden" name="t" value="${t}"><button type="submit">Stop the notes</button></form>`);
+}
+
+/** POST /notes/stop: the press. The same page whether it stopped them now or before; a token nobody holds stops nothing. */
+export async function stopNotes(request, env, { now } = {}) {
+  let t = '';
+  try { t = String((await request.formData()).get('t') || ''); } catch { t = ''; }
+  const nope = () => page('This link does not work', '<h1>This link does not work</h1><p>Reply to any note from Kiln and ask, and the notes stop.</p>', 404);
+  if (!TOKEN_RE.test(t) || !env.kiln_cloud) return nope();
+  let row;
+  try {
+    row = await env.kiln_cloud.prepare('UPDATE accounts SET notes_stopped_at = ? WHERE notes_token = ? AND notes_stopped_at IS NULL RETURNING id').bind(Number(now) || 0, t).first();
+    if (!row && !(await env.kiln_cloud.prepare('SELECT 1 AS x FROM accounts WHERE notes_token = ?').bind(t).first())) return nope();
+  } catch (e) { if (notReady(e)) return nope(); throw e; }
+  if (row && cardOn(env)) {
+    try { await addLine(env, { account_id: row.id, kind: 'note', text: 'Stopped Kiln\'s automatic notes, from the link in a note', by: 'person', at: now }); }
+    catch (e) { console.warn(JSON.stringify({ evt: 'customer_log_not_written', detail: String(e?.message || e).slice(0, 160) })); }
+  }
+  return page('Stopped', '<h1>Stopped</h1><p>Kiln will not send you these notes again. Mail about your free days, your payments and your site still comes.</p>');
+}

@@ -45,13 +45,16 @@ export const DRAFTS = Object.freeze([
   ['blank', 'A blank note'],
   ['say_hello', 'Say hello'],
   ['not_set_up', 'Not set up yet'],
+  ['no_site_last', 'Still want to try Kiln?'],
   ['copied_for_you', 'Your site is copied in'],
   ['stuck_setup', 'Stuck in set-up'],
   ['not_published', 'Try one change'],
   ['first_publish', 'First change is live'],
+  ['invite', 'Let someone else edit'],
   ['trial_ending', 'Trial ending'],
   ['trial_ended', 'Trial ended: what stopped you'],
   ['site_taken_off', 'Took their site off: why'],
+  ['cancel_why', 'Cancelled: why'],
   ['more_days_given', '7 more days added'],
   ['come_back', 'Come back, with a reason'],
   ['check_in', 'Check in'],
@@ -98,6 +101,9 @@ export function draftFor(kind, facts = {}) {
     not_set_up: () => ['Want me to connect it?', [hi,
       'Your site isn\'t in Kiln yet. That step trips people up.',
       'Reply with your site\'s address or GitHub repository and I\'ll set it up for you.']],
+    no_site_last: () => ['Still want to try Kiln?', [hi,
+      'Still want to try Kiln on your site? Reply with its address and it is set up for you.',
+      'If not, no need to answer: this is the last note about it.']],
     stuck_setup: () => ['Want me to finish the set-up?', [hi,
       `${Site} is added to Kiln, but the set-up isn't finished, so nothing can be edited yet. That step trips people up.`,
       'Reply and I\'ll finish it for you.']],
@@ -110,6 +116,12 @@ export function draftFor(kind, facts = {}) {
       `Nice. Your change is live on ${site}.`,
       f.hosted ? `The next step is putting ${site} on your own domain. Reply and I'll walk you through it.`
         : 'Most people next swap a picture or fix the footer. Anything you couldn\'t change? Reply and tell me.']],
+    invite: () => ['Letting someone else edit', [hi,
+      `You said other people will edit ${site} too. To let them in, open ${site} on your dashboard and choose People & access: ${dashboard}`,
+      'Add each person there. They sign in on their own and can edit, and you can take them off again at any time.',
+      'If anything gets in the way, reply and tell me.']],
+    cancel_why: () => ['Quick question', [hi,
+      'What made you cancel? One line is plenty. I read every answer.']],
     trial_ending: () => (f.published
       ? ['2 days left on your trial', [hi,
         `You've published changes with Kiln. Your trial ends ${f.day ? `on ${f.day}` : 'soon'}.`,
@@ -380,3 +392,6 @@ export function writeNote(env, body, { now = Date.now() } = {}) {
     return { ok: true, sent: fromKiln, line, ...(told ? { told } : {}), ...(cleared ? { next_step_cleared: true } : {}) };
   });
 }
+
+/** For the automatic notes (auto-notes.js): the same person and the same facts a draft is filled from here. */
+export { person as notePerson, factsFor as noteFacts };

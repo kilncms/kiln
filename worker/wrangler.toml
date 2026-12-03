@@ -89,6 +89,7 @@ SET_UP_FOR_ME = "off"
 # The operator copies a site in for a person, or runs a copy again. Needs the
 # copying of sites.
 OPERATOR_COPY = "off"
+AUTO_NOTES = "off"
 # What the operator hears about customers (worker/owner-alerts.js): one email
 # to the operator, "Kiln: ...", when somebody subscribes, publishes a first
 # change during the free days, sets a subscription to end, or a payment fails,
@@ -278,6 +279,7 @@ SET_UP_FOR_ME = "on"
 # The operator copies a site in for a person, or runs a copy again. Needs the
 # copying of sites.
 OPERATOR_COPY = "on"
+AUTO_NOTES = "off"
 
 [[env.staging.kv_namespaces]]
 binding = "KILN"
@@ -427,6 +429,7 @@ SET_UP_FOR_ME = "on"
 # The operator copies a site in for a person, or runs a copy again. Needs the
 # copying of sites.
 OPERATOR_COPY = "on"
+AUTO_NOTES = "off"
 
 [[env.production.kv_namespaces]]
 binding = "KILN"
