@@ -94,10 +94,14 @@ If anything looks wrong, reply and tell me what you see.${end}`);
 });
 
 test('drafts: first_publish, for a site on GitHub and for one Kiln hosts', () => {
-  fourWays('first_publish', 'Your change is live', (hi, end) => `Nice. Your change is live on Rowing Club.
+  fourWays('first_publish', 'Your change is live', (hi, end) => `${hi}
+
+Nice. Your change is live on Rowing Club.
 
 Most people next swap a picture or fix the footer. Anything you couldn't change? Reply and tell me.${end}`);
-  fourWays('first_publish', 'Your change is live', (hi, end) => `Nice. Your change is live on Rowing Club.
+  fourWays('first_publish', 'Your change is live', (hi, end) => `${hi}
+
+Nice. Your change is live on Rowing Club.
 
 The next step is putting Rowing Club on your own domain. Reply and I'll walk you through it.${end}`, { hosted: true });
 });

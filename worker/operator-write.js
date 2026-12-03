@@ -100,7 +100,7 @@ export function draftFor(kind, facts = {}) {
       `${Site} is in Kiln. The quickest way to know if Kiln is for you: open it, click any heading, change a word, press Publish.`,
       ...(f.editor_link || f.dashboard ? [f.editor_link || f.dashboard] : []),
       'If anything looks wrong, reply and tell me what you see.']],
-    first_publish: () => ['Your change is live', [
+    first_publish: () => ['Your change is live', [hi,
       `Nice. Your change is live on ${site}.`,
       f.hosted ? `The next step is putting ${site} on your own domain. Reply and I'll walk you through it.`
         : 'Most people next swap a picture or fix the footer. Anything you couldn\'t change? Reply and tell me.']],
