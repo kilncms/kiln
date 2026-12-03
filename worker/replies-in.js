@@ -206,12 +206,15 @@ function properties(words) {
  * when its authserv-id is AUTHSERV: a message whose first such field is anyone
  * else's passes nothing. Comments are left out and ";" splits only outside
  * quotes (resultParts). `dmarc` is a dmarc=pass whose header.from is the From's
- * domain itself. `any` is that, or an SPF pass whose smtp.mailfrom (smtp.helo
- * only when there is no smtp.mailfrom) is that domain or one under it, or a
- * DKIM pass whose header.d (header.i only when there is no header.d) is. A
- * property is read from the property itself and refused when its value holds
- * a quote. A field with a quote or a backslash anywhere in it, or with two
- * dmarc or two spf results, passes nothing: that is text the sender added.
+ * domain itself. `any` is that, or an SPF pass whose smtp.mailfrom is that
+ * domain or one under it, or a DKIM pass whose header.d (header.i only when
+ * there is no header.d) is. Cloudflare writes two SPF results, one for the
+ * HELO name (smtp.helo) and one for the envelope sender (smtp.mailfrom): only
+ * a result that names smtp.mailfrom is ever counted, and a smtp.helo result
+ * never is, whatever it says. A property is read from the property itself and
+ * refused when its value holds a quote. A field with a quote or a backslash
+ * anywhere in it, with two dmarc results, or with two spf results that both
+ * name smtp.mailfrom, passes nothing: that is text the sender added.
  */
 export function authPassed(headers, fromDomain) {
   const no = { any: false, dmarc: false };
@@ -222,14 +225,17 @@ export function authPassed(headers, fromDomain) {
   if (!parts) return no;
   const [id, ...results] = parts;
   if (String(id[0] || '').toLowerCase() !== AUTHSERV) return no;
-  // Cloudflare writes one dmarc result and one spf result: a second of either is text the sender added.
-  const many = (method) => results.filter(ws => String(ws[0] || '').toLowerCase().startsWith(`${method}=`)).length > 1;
-  if (many('dmarc') || many('spf')) return no;
+  const named = (method) => results.filter(ws => String(ws[0] || '').toLowerCase().startsWith(`${method}=`));
+  // Cloudflare writes one dmarc result: a second is text the sender added.
+  if (named('dmarc').length > 1) return no;
+  // Cloudflare writes one spf result for the HELO name and one for the envelope sender: a second for the envelope sender is text the sender added.
+  if (named('spf').filter(ws => properties(ws).has('smtp.mailfrom')).length > 1) return no;
   const passed = (method) => results.filter(ws => String(ws[0] || '').toLowerCase() === `${method}=pass`).map(properties);
   const either = (p, a, b) => (p.has(a) ? p.get(a) : p.get(b));   // a property that is there decides, even when refused
   const domain = String(fromDomain || '').toLowerCase();
   const dmarc = !!domain && passed('dmarc').some(p => String(p.get('header.from') || '').toLowerCase() === domain);
-  const spf = passed('spf').some(p => aligned(either(p, 'smtp.mailfrom', 'smtp.helo'), fromDomain));
+  // Only the envelope sender's result counts for SPF; a smtp.helo result never does.
+  const spf = passed('spf').some(p => aligned(p.get('smtp.mailfrom'), fromDomain));
   const dkim = passed('dkim').some(p => aligned(either(p, 'header.d', 'header.i'), fromDomain));
   return { any: dmarc || spf || dkim, dmarc };
 }
