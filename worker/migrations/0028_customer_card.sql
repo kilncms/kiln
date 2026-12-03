@@ -20,7 +20,7 @@ CREATE TABLE IF NOT EXISTS customer_log (
   site_id TEXT,              -- the site a line is about, when it is about one
   at INTEGER NOT NULL,       -- ms
   kind TEXT NOT NULL,        -- note | wrote | replied | call | came_for | left_reason | asked
-  text TEXT,                 -- at most 2,000 characters; shown as text only, everywhere
+  text TEXT,                 -- at most 2,000 characters (a note the operator wrote: all of it, 5,202 at most); shown as text only, everywhere
   "by" TEXT NOT NULL,        -- operator | person | kiln
   via TEXT,                  -- wrote: 'kiln' (sent from Kiln) or 'mail' (the operator's own mail)
   send_key TEXT,             -- wrote via kiln: the compose dialog's id, so one press sends once

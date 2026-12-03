@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import worker from '../worker/index.js';
 import { fakeKV, withFetch } from './worker-harness.js';
 import { cloudEnv, addSite, addAccount, d1Skip } from './d1-fake.js';
-import { addLine } from '../worker/customer-card.js';
+import { addLine, TEXT_MAX, WROTE_MAX } from '../worker/customer-card.js';
 import { dayWords } from '../worker/mail.js';
 import { draftFor, writeSetup, writeNote, NOTE_MAX, SUBJECT_MAX } from '../worker/operator-write.js';
 
@@ -378,7 +378,7 @@ test('write: a note with something missing or wrong is refused in a plain senten
   }
 });
 
-test('write: the note is sent exactly as typed up to 5,000 characters, and the log keeps its first 2,000', { skip: d1Skip }, async () => {
+test('write: the note is sent exactly as typed up to 5,000 characters, and the log keeps all of it', { skip: d1Skip }, async () => {
   const { env, sent } = world();
   await quiet(async () => {
     const text = `  ${HOSTILE}\r\n\ttabs and  spaces stay \u{1F600}\n${'é'.repeat(NOTE_MAX)}`.slice(0, NOTE_MAX);
@@ -387,8 +387,18 @@ test('write: the note is sent exactly as typed up to 5,000 characters, and the l
     assert.equal(r.status, 200);
     assert.equal(sent[0].text, text, 'not trimmed, not escaped, not cut');
     assert.equal(sent[0].subject, subject.trim());
-    assert.equal(Array.from(lines(env)[0].text).length, 2000);
-    assert.equal(lines(env)[0].text, Array.from(`${subject.trim()}\n\n${text}`).slice(0, 2000).join(''));
+    assert.equal(lines(env)[0].text, `${subject.trim()}\n\n${text}`, 'the log holds the subject and the whole note that went');
+    assert.equal(r.body.line.text, `${subject.trim()}\n\n${text}`);
+    // The longest note the route takes, under the longest subject: still whole, and that is the most a line holds.
+    assert.equal(WROTE_MAX, SUBJECT_MAX + 2 + NOTE_MAX);
+    const longest = { subject: 'S'.repeat(SUBJECT_MAX), text: 'é'.repeat(NOTE_MAX) };
+    assert.equal((await write(env, { ...longest, via: 'mail', send_id: sendId(2) })).status, 200);
+    assert.equal(lines(env)[1].text, `${longest.subject}\n\n${longest.text}`);
+    assert.equal(Array.from(lines(env)[1].text).length, WROTE_MAX);
+    // Every other kind of line is still cut at 2,000.
+    const note = await addLine(env, { account_id: 'acct-ben', kind: 'note', text: 'n'.repeat(TEXT_MAX + 1000), by: 'operator' });
+    assert.equal(note.text.length, TEXT_MAX);
+    assert.equal((await call(env, 'POST', '/admin/cloud/customer/log', { body: { account_id: 'acct-ben', kind: 'wrote', text: 'w'.repeat(TEXT_MAX + 1) } })).status, 400, 'a line typed by hand is at most 2,000, whatever its kind');
   });
 });
 

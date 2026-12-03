@@ -53,6 +53,8 @@ export const LOG_BY = Object.freeze(['operator', 'person', 'kiln']);
 /** A line of one of these is contact with the person. */
 export const CONTACT_KINDS = Object.freeze(['wrote', 'replied', 'call']);
 export const TEXT_MAX = 2000;
+/** A line that says the operator wrote keeps the whole note: its subject (200 at most), a blank line, its text (5,000 at most). */
+export const WROTE_MAX = 200 + 2 + 5000;
 export const CAME_FOR_MAX = 280;
 export const LEFT_NOTE_MAX = 280;
 export const NEXT_STEP_MAX = 120;
@@ -153,7 +155,8 @@ export function lineId(v) {
 }
 
 /**
- * One line of the log. The text is kept as typed, cut to TEXT_MAX. `via` and
+ * One line of the log. The text is kept as typed, cut to TEXT_MAX (a note
+ * the operator wrote: to WROTE_MAX, so the log holds all that was sent). `via` and
  * `send_key` are for a line that says the operator wrote to the person: a
  * second line with the same `send_key` is refused by the database. Throws
  * when the line cannot be written.
@@ -162,7 +165,7 @@ export async function addLine(env, { account_id, site_id = null, kind, text = nu
   if (!LOG_KINDS.includes(kind)) throw new Error('not a kind of line');
   if (!LOG_BY.includes(by)) throw new Error('not one of those who write a line');
   if (typeof account_id !== 'string' || !account_id) throw new Error('a line with no account');
-  const kept = text === null || text === undefined || text === '' ? null : cut(String(text), TEXT_MAX);
+  const kept = text === null || text === undefined || text === '' ? null : cut(String(text), kind === 'wrote' ? WROTE_MAX : TEXT_MAX);
   return env.kiln_cloud.prepare(`INSERT INTO customer_log (account_id, site_id, at, kind, text, "by", via, send_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING ${LINE_COLUMNS}`)
     .bind(account_id, site_id || null, Number(at) || Date.now(), kind, kept, by, via || null, send_key || null).first();
 }
