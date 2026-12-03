@@ -423,6 +423,74 @@ test('rescue: looksBlank knows an empty shell from a short real page', async () 
   assert.equal(looksBlank('<html><body><div></div><script type="application/ld+json">{"a":1}</script></body></html>'), false, 'structured data is not a script that draws');
 });
 
+// The shape of a real site built with Vite and hosted on Netlify (names made
+// up): copies of its two forms sit in a hidden box so the host registers them
+// at build time, and everything a visitor sees is drawn by the script.
+const HIDDEN_FORMS_BOX = '<!-- Hidden static forms so Netlify registers them at build time -->\n'
+  + '<div style="display:none" aria-hidden="true">\n'
+  + '<form name="contact" method="POST" data-netlify="true" netlify-honeypot="bot-field"><input type="hidden" name="form-name" value="contact" />'
+  + '<p><label>Don\'t fill this out if you\'re human: <input name="bot-field" /></label></p>'
+  + '<input type="text" name="name" /><input type="email" name="email" /><input type="tel" name="phone" /><textarea name="message"></textarea></form>\n'
+  + '<form name="careers" method="POST" data-netlify="true" enctype="multipart/form-data"><input type="hidden" name="form-name" value="careers" />'
+  + '<input type="text" name="full-name" /><input type="email" name="email" /><select name="role"><option value="">Pick a role</option><option>Technician</option></select><input type="file" name="resume" /><textarea name="note"></textarea></form>\n'
+  + '</div>\n';
+const VITE_HEAD = '<head><meta charset="UTF-8" /><title>Example Repairs | Phones and laptops fixed the same day</title>'
+  + '<meta name="description" content="Phones, tablets and laptops repaired while you wait." />'
+  + '<script type="application/ld+json">{"@context":"https://schema.org","@type":"LocalBusiness","name":"Example Repairs","telephone":"+1-555-0100"}</script>'
+  + '<script type="module" crossorigin src="/assets/index-Dq3x9.js"></script><link rel="stylesheet" crossorigin href="/assets/index-B7k2.css"></head>';
+const NETLIFY_VITE_SHELL = `<!doctype html><html lang="en">${VITE_HEAD}<body>\n${HIDDEN_FORMS_BOX}<div id="root"></div>\n`
+  + '<script>if ("serviceWorker" in navigator) { window.addEventListener("load", function () { navigator.serviceWorker.register("/sw.js"); }); }</script></body></html>';
+
+test('rescue: looksBlank does not count what a visitor never sees', async () => {
+  const { looksBlank } = await import('../cli/rescue.mjs');
+  const page = (body, script = '<script type="module" src="/assets/index-abc.js"></script>') => `<!doctype html><html><head><title>t</title>${script}</head><body>${body}</body></html>`;
+  assert.equal(looksBlank(NETLIFY_VITE_SHELL), true, 'hidden copies of the forms, an empty root and a script: blank');
+  // Netlify's own documented way: the forms carry the hidden attribute
+  const netlifyForms = '<form name="contact" netlify netlify-honeypot="bot-field" hidden><input type="text" name="name" /><input type="email" name="email" /><textarea name="message"></textarea></form>'
+    + '<form name="newsletter" netlify hidden><label>Email <input type="email" name="email" /></label><button>Join</button></form>';
+  assert.equal(looksBlank(page(`${netlifyForms}<div id="app"></div>`)), true, 'forms with the hidden attribute');
+  assert.equal(looksBlank(page(`<div id="root"></div>${netlifyForms}`)), true, 'after the root, too');
+  // a page with words a visitor reads is real, hidden forms or not
+  assert.equal(looksBlank(page(`${HIDDEN_FORMS_BOX}<div id="root"><main><h1>Phones fixed the same day</h1><p>Bring it in before noon and take it home tonight.</p></main></div>`)), false, 'real words beside the hidden forms');
+  assert.equal(looksBlank(page(`${HIDDEN_FORMS_BOX}<h1>Thanks!</h1>`)), false, 'a "Thanks!" page with hidden forms is still a page');
+  assert.equal(looksBlank(page('<h1>Thanks!</h1>')), false, 'a "Thanks!" page is still a page');
+  assert.equal(looksBlank(page(`${HIDDEN_FORMS_BOX}<div><img src="/soon.jpg" alt=""></div>`)), false, 'a picture is still a page');
+  // each kind of unseen part, and everything inside it
+  for (const [hide, what] of [['hidden', 'the hidden attribute'], ['hidden="until-found"', 'hidden until found'], ['aria-hidden="true"', 'aria-hidden'],
+    ['style="display: none;"', 'display:none'], ['style="color:red;DISPLAY:NONE !important"', 'display:none after another rule'], ['style="visibility:hidden"', 'visibility:hidden'],
+    ['class="sr-only"', 'a screen-reader-only class'], ['class="skip visually-hidden"', 'visually-hidden'], ['class="screen-reader-text"', 'screen-reader-text']]) {
+    assert.equal(looksBlank(page(`<section ${hide}><h2>Contact</h2><p>Write to us and we answer within a day, every day.</p><a href="#main">Skip to the content</a></section><div id="root"></div>`)), true, what);
+  }
+  assert.equal(looksBlank(page('<div id="root"></div><input type="hidden" name="csrf" value="a-long-token-with-many-letters-in-it">')), true, 'a hidden input');
+  assert.equal(looksBlank(page('<section aria-hidden="false"><h2>Opening hours</h2></section><div id="root"></div>')), false, 'aria-hidden="false" is seen');
+  assert.equal(looksBlank(page('<p style="display:block">Opening hours</p><div id="root"></div>')), false, 'a style that shows it');
+  assert.equal(looksBlank(page('<p class="hidden-on-print">Opening hours</p>')), false, 'a class that only looks like a hiding one');
+  // elements that hold no words are not a page either: a script fills them in
+  assert.equal(looksBlank(page('<div id="root"><nav></nav><main><h1></h1><p></p><ul><li><a href="/"></a></li></ul></main></div>')), true, 'empty headings, paragraphs and links');
+  assert.equal(looksBlank(page('<form><input name="q" placeholder="Search the shop"></form><div id="root"></div>')), false, 'a search box with words in it is something to see');
+  assert.equal(looksBlank(page('<div id="root"></div>', '')), false, 'no script: nothing would ever fill it in');
+});
+
+test('rescue: a JavaScript-built site with hidden copies of its forms is called blank, so the copy is made in a browser instead', async (t) => {
+  const s = await tableSite(t, { '/': ['text/html', NETLIFY_VITE_SHELL], '/assets/index-B7k2.css': ['text/css', 'body{margin:0}'] });
+  const r = await rescueRun([s.url, `--out=${s.out}`, '--delay=0', '--menu-shim']);
+  assert.equal(r.code, 1, r.stdout);
+  // the copying service reads these exact words to open the pages in a browser
+  assert.match(r.stdout, /The one page read from \S+ is blank\. This site draws its pages with JavaScript, so a plain copy of it is an empty page\. Nothing was written\./);
+  assert.ok(r.stdout.includes(`rescue ${s.url} --render`), r.stdout);
+  const { existsSync } = await import('node:fs');
+  assert.ok(!existsSync(path.join(s.out, 'index.html')), 'the empty page is not written');
+});
+
+test('rescue: a page with real words and hidden copies of its forms is copied as before', async (t) => {
+  const page = `<!doctype html><html lang="en">${VITE_HEAD}<body>\n${HIDDEN_FORMS_BOX}<div id="root"><main><h1>Phones fixed the same day</h1><p>Bring it in before noon and take it home tonight.</p><a href="/about">About us</a></main></div></body></html>`;
+  const s = await tableSite(t, { '/': ['text/html', page], '/about': ['text/html', REAL('About')], '/assets/index-B7k2.css': ['text/css', 'body{margin:0}'] });
+  const r = await rescueRun([s.url, `--out=${s.out}`, '--delay=0']);
+  assert.equal(r.code, 0, r.stdout);
+  assert.doesNotMatch(r.stdout, /blank/);
+  assert.match(readFileSync(path.join(s.out, 'index.html'), 'utf8'), /<h1 data-cms="[^"]+">Phones fixed the same day<\/h1>/);
+});
+
 test('rescue: a site drawn by JavaScript is not called copied: blank pages are left out, the real ones come across, and the command to use is given', async (t) => {
   const files = { '/': ['text/html', SHELL], '/browse': ['text/html', SHELL], '/events/one': ['text/html', SHELL],
     '/privacy': ['text/html', REAL('Privacy')], '/terms': ['text/html', REAL('Terms')], '/s.css': ['text/css', 'body{margin:0}'] };
