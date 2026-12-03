@@ -341,3 +341,21 @@ export async function alertSaidWhyCancelled(env, site, { subId, label, note = nu
 export async function alertAutoNotes(env, what, ids, subject, lines) {
   try { return await once(env, `auto_${what}`, ids, subject, lines); } catch (e) { notSent(`auto_${what}`, e); return false; }
 }
+
+/**
+ * A person answered by mail (replies-in.js): once for that message (`id`, the
+ * digest of its Message-ID), with their new words and what Kiln did about a
+ * request for more time. The message itself is already in the operator's inbox.
+ */
+export async function alertReplied(env, accountId, { id, words, days = null } = {}) {
+  if (!ownerAlertsOn(env) || !accountId || !id) return false;
+  try {
+    const who = await whoIs(env, accountId);
+    if (!who) return false;
+    const lines = [`${who} replied:`, '', ...String(words || '').split('\n'), ''];
+    if (days?.given) lines.push('They asked for more time. It was the first ask for this site, so Kiln gave 7 more free days at once and wrote to them.', '');
+    else if (days) lines.push('They asked for more time. Nothing was added (not the first ask, or no site Kiln could give days to): the days are yours to give.', '');
+    lines.push(`Their mail is in your inbox as it came. Answer them, or see their card: ${adminPage(env)}`);
+    return await once(env, 'replied', [id], `Kiln: ${who} replied`, lines);
+  } catch (e) { notSent('replied', e); return false; }
+}

@@ -90,6 +90,10 @@ SET_UP_FOR_ME = "off"
 # copying of sites.
 OPERATOR_COPY = "off"
 AUTO_NOTES = "off"
+# Replies to the reply address come back into Kiln (worker/replies-in.js). The
+# email handler always forwards each message to NOTIFY_TO first; off, it does
+# nothing else. It gets mail only once an Email Routing rule sends the address here.
+REPLIES_IN = "off"
 # What the operator hears about customers (worker/owner-alerts.js): one email
 # to the operator, "Kiln: ...", when somebody subscribes, publishes a first
 # change during the free days, sets a subscription to end, or a payment fails,
@@ -280,6 +284,7 @@ SET_UP_FOR_ME = "on"
 # copying of sites.
 OPERATOR_COPY = "on"
 AUTO_NOTES = "off"
+REPLIES_IN = "off"
 
 [[env.staging.kv_namespaces]]
 binding = "KILN"
@@ -430,6 +435,10 @@ SET_UP_FOR_ME = "on"
 # copying of sites.
 OPERATOR_COPY = "on"
 AUTO_NOTES = "off"
+# Replies to the reply address come back into Kiln (worker/replies-in.js). The
+# email handler always forwards each message to NOTIFY_TO first; off, it does
+# nothing else. It gets mail only once an Email Routing rule sends the address here.
+REPLIES_IN = "off"
 
 [[env.production.kv_namespaces]]
 binding = "KILN"

@@ -118,6 +118,7 @@ import { checkDocumentWrite, checkNewPageWrite, templatePathsFor, checkFragment,
 import { keyInScope, hasSectionLimit, checkSectionWrite, strictUtf8FromB64, scheduledKeyRefusal, SECTION_REFUSALS } from './section-scope.js';
 import { adapterIds, getAdapter } from '../src/adapters/index.js';
 import { sourceModeRefusal, validateSourceRequest, refuseSourcePath, typedEditProblems, changedSinceRead, markdownProblems, picturesToCheck, duplicateCandidates, entryRequest, ENTRY_EXISTS, SOURCE_FILE_GONE, validateSourceSet, validateRevertSet, planSourceSet, SET_HEAD_MOVED, SET_NOTHING_APPLIED } from './source.js';
+import { emailIn } from './replies-in.js';
 import { uploadProblem, editorFileKind, isUploadKind, base64Bytes, base64Head, UPLOAD_MAX_BYTES, FILE_MESSAGES } from '../src/file-policy.js';
 
 // UTF-8-safe base64 (GitHub content is base64; edits re-applied at cron time).
@@ -220,6 +221,12 @@ export default {
     // outside watcher that reads it. It names no one, so it needs no setting.
     await noteHeartbeat(env);
   },
+  // Mail an Email Routing rule hands to this worker (replies-in.js): forwarded to the
+  // operator first, always; read for a reply only while REPLIES_IN is "on".
+  async email(message, env, ctx) {
+    await emailIn(message, env, ctx);
+  },
+
   async fetch(request, env, ctx) {
     // Plain http is never answered: it is sent to the same address over https, a sign-in and a form
     // included (308 keeps a POST a POST), so no code, token or callback travels unencrypted. HSTS

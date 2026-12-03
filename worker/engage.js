@@ -26,7 +26,7 @@ import { cardOn } from './customer-card.js';
 import { bringOn } from './bring.js';
 
 /** The eight settings, in the order above. */
-export const ENGAGE_SWITCHES = Object.freeze(['FIRST_QUESTIONS', 'ADDRESS_CONFIRM', 'LEAVING_QUESTIONS', 'CAME_FROM_PAGES', 'EDITOR_DAYS', 'SET_UP_FOR_ME', 'OPERATOR_COPY', 'AUTO_NOTES']);
+export const ENGAGE_SWITCHES = Object.freeze(['FIRST_QUESTIONS', 'ADDRESS_CONFIRM', 'LEAVING_QUESTIONS', 'CAME_FROM_PAGES', 'EDITOR_DAYS', 'SET_UP_FOR_ME', 'OPERATOR_COPY', 'AUTO_NOTES', 'REPLIES_IN']);
 
 const set = (env, name) => String(env?.[name] || '').trim() === 'on' && !!env?.kiln_cloud;
 
@@ -44,6 +44,8 @@ export const setUpForMeOn = (env) => set(env, 'SET_UP_FOR_ME') && cardOn(env) &&
 export const operatorCopyOn = (env) => set(env, 'OPERATOR_COPY') && bringOn(env);
 /** Needs the customer card (each note is a line of its log), customer mail (the sender) and the operator's name (the notes are signed with it). */
 export const autoNotesOn = (env) => set(env, 'AUTO_NOTES') && cardOn(env) && customerMailOn(env) && !!operatorFirst(env);
+/** Replies coming back into Kiln (replies-in.js): needs the customer card (a reply is a line of its log). Off, the email handler only forwards. */
+export const repliesInOn = (env) => set(env, 'REPLIES_IN') && cardOn(env);
 
 /** A customer's route while its piece is off: nothing was read or written. */
 export const OFF = Object.freeze({ ok: true, recorded: false, reason: 'off' });
