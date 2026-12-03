@@ -190,7 +190,7 @@ test('B3: 200 characters of their own words are kept whole, and hostile text is 
   const { env } = world({ CUSTOMER_CARD: 'on' });
   const whole = 'é'.repeat(100) + '🙂'.repeat(100);   // 200 characters, more than 200 bytes and more than 200 UTF-16 units
   assert.equal(Array.from(whole).length, HEARD_MAX);
-  const HOSTILE = ['<script>alert(1)</script>', '<img src=x onerror=alert(1)>', '"><b>bold</b>', "'; DROP TABLE accounts; --", '=HYPERLINK("https://example.com","x")', '+1+1', '@SUM(A1)', '-2', 'a, b; c\td "quoted"'];
+  const HOSTILE = ['<script>alert(1)</script>', '<img src=x onerror=alert(1)>', '"><b>bold</b>', "'; DROP TABLE accounts; --", '=HYPERLINK("https://example.com","x")', '+1+1', '@SUM(A1)', '-2', 'a, b; c d "quoted"'];
   await quiet(async () => {
     for (const text of [whole, ...HOSTILE]) {
       assert.equal((await (await post(env, { heard: text })).json()).recorded, true, text);

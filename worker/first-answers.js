@@ -63,13 +63,16 @@ function choice(body, key) {
   return v;
 }
 
-/** Their own words: trimmed, each line break made one space, at most HEARD_MAX characters. */
+/**
+ * Their own words, as one line: trimmed, with every line break, tab and other control character, and the characters
+ * that turn the direction of the text after them, made one space. At most HEARD_MAX characters.
+ */
 function words(body) {
   if (!has(body, 'heard')) return undefined;
   const v = body.heard;
   if (v === null) return null;
   if (typeof v !== 'string') throw new Refusal('How you heard about Kiln has to be text.', 'not_text');
-  const text = v.replace(/\s*[\r\n\u2028\u2029]+\s*/g, ' ').trim();
+  const text = v.replace(/[\u0000-\u001f\u007f\u2028\u2029\u202a-\u202e\u2066-\u2069]+/g, ' ').replace(/\s+/g, ' ').trim();
   if (!text) return null;
   if (chars(text) > HEARD_MAX) throw new Refusal(`How you heard about Kiln can be at most ${HEARD_MAX} characters.`, 'too_long');
   return text;

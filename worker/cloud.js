@@ -2357,6 +2357,7 @@ export function campaignTags(body) {
  * Null when neither is left. Nothing else of the request is kept.
  */
 const LANDING_PATH = /^\/[A-Za-z0-9._~%/-]{0,119}$/;
+const KILN_PAGE = /(^|\.)kilncms\.com$/;   // the landing page is one of Kiln's own: kilncms.com or a name under it
 const plainHost = (v, max) => (v && v.length <= max && /^[a-z0-9.-]+$/.test(v) && v.split('.').every(part => part && !part.startsWith('-') && !part.endsWith('-')) ? v : null);
 export function cameFromPages(body) {
   const text = (k) => { const v = body && typeof body === 'object' && !Array.isArray(body) ? body[k] : null; return typeof v === 'string' && v.length <= 2000 ? v.trim() : ''; };
@@ -2365,7 +2366,7 @@ export function cameFromPages(body) {
   if (page) {
     const cut = page.indexOf('/');
     const host = plainHost((cut < 0 ? page : page.slice(0, cut)).toLowerCase(), 80), path = cut < 0 || page.slice(cut) === '/' ? '' : page.slice(cut);
-    if (host && (!path || LANDING_PATH.test(path))) landing = host + path;
+    if (host && KILN_PAGE.test(host) && (!path || LANDING_PATH.test(path))) landing = host + path;
   }
   const from = text('referrer').toLowerCase();
   if (from) referrer = plainHost(from.replace(/^[a-z][a-z0-9+.-]*:\/\//, '').split(/[/?#]/)[0].replace(/^.*@/, '').replace(/:\d*$/, ''), 100);

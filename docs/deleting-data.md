@@ -68,7 +68,11 @@ There is no button for this yet: the operator does it.
    (SELECT id FROM sites);
    DELETE FROM customer_log WHERE account_id = '<id>'; DELETE FROM
    customer_card WHERE account_id = '<id>'; DELETE FROM accounts WHERE id =
-   '<id>'"`.
+   '<id>'; UPDATE customer_card SET off_list = NULL, same_as = NULL WHERE
+   same_as = '<id>'"`.
+   The last statement is for an account the operator left off the list as
+   another login of this person: with this account gone, that one is the
+   person, and is back on the list.
 3. For each repository the sites had, delete the KV entries that name it:
    `people:<repo>`, `ebuild:<repo>`, every `cmt:<repo>:…`, every `sug:<repo>:…`, and the `sched:`,
    `atok:`, `esess:` and `msess:` entries whose value names the repository

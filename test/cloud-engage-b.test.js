@@ -209,7 +209,7 @@ test('an account deleted by hand: the runbook\'s command leaves no row of 0029 b
   opened();
   const command = RUNBOOK_HTML.match(/--command "(DELETE FROM activity[^"]*editor_days[^"]*)"/)[1];
   assert.ok(command.includes(" DELETE FROM editor_days WHERE site_id IN (SELECT id FROM sites WHERE account_id = 'ACCOUNT_ID'); DELETE FROM editor_days WHERE site_id NOT IN (SELECT id FROM sites); "));
-  assert.ok(command.endsWith("DELETE FROM accounts WHERE id = 'ACCOUNT_ID' AND NOT EXISTS (SELECT 1 FROM sites WHERE account_id = 'ACCOUNT_ID');"));
+  assert.ok(command.endsWith("DELETE FROM accounts WHERE id = 'ACCOUNT_ID' AND NOT EXISTS (SELECT 1 FROM sites WHERE account_id = 'ACCOUNT_ID'); UPDATE customer_card SET off_list = NULL, same_as = NULL WHERE same_as = 'ACCOUNT_ID' AND NOT EXISTS (SELECT 1 FROM accounts WHERE id = 'ACCOUNT_ID');"));
   const run = () => d1.db.exec(command.replaceAll('ACCOUNT_ID', 'acct-1'));
   // While a site remains: its days go, and the account and its sites stay.
   run();
