@@ -117,11 +117,14 @@ const subjectOf = (raw) => ((/^Subject: (.*(?:\r\n .*)*)$/m.exec(raw) || [])[1] 
 const alerts = (w) => w.notes.map(subjectOf).filter(s => s.startsWith('Kiln: '));
 const ADDRESS = /^https:\/\/example\.com\/?$/;
 
-test('the setting: on only with "set it up for me" on and exactly "on"', () => {
+test('the setting: on only with "set it up for me" on and exactly "on"', { skip: d1Skip }, () => {
   const env = world().env;
   assert.equal(setUpAutomaticOn(env), true);
   for (const value of [undefined, 'off', 'ON', '', 'yes', 'true']) assert.equal(setUpAutomaticOn({ ...env, SET_UP_AUTOMATIC: value }), false, String(value));
   assert.equal(setUpAutomaticOn({ ...env, SET_UP_FOR_ME: 'off' }), false);
+});
+
+test('the words: first person plural, nobody named, and a reason for every code a line may carry', () => {
   // The words: first person plural, nobody named, never the service as the one doing things.
   const words = [...Object.values(SETUP_SAID), ...SETUP_VIA.map(setUpRefusal)];
   for (const s of words) { assert.doesNotMatch(s, /\bKiln\b|Ada|operator/, s); assert.match(s, /\b(We|we|You|This|That)\b/, s); }
