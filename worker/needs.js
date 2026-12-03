@@ -45,7 +45,7 @@ const DAY = 86400 * 1000;
 export const NEEDS = Object.freeze([
   ['payment_failed', 'Payment failed', 'payment_failed'],
   ['wants_setup', 'Asked to be set up', 'blank'],
-  ['wants_days', 'Asked for 7 more days', 'blank'],
+  ['wants_days', 'Asked for 7 more days', 'more_days_given'],
   ['follow_up_due', 'Follow-up due', 'blank'],
   ['say_thanks', 'Just subscribed', 'thank_you_paid'],
   ['trial_ending', 'Trial ends in 2 days', 'trial_ending'],
@@ -78,6 +78,7 @@ export const NEEDS_THANKS_DAYS = 7;      // a new subscription is thanked for wi
 export const NEEDS_MONTH_FROM_DAYS = 30; // "a month in" is asked between these two
 export const NEEDS_MONTH_TO_DAYS = 45;
 export const NEEDS_MONTH_REST_DAYS = 21; // and only when nothing was said either way for three weeks
+export const NEEDS_SETUP_DAYS = 30;      // an ask to be set up is on the list for a month
 export const NEEDS_HIDE_DAYS = 30;       // a line the operator hid stays hidden this long, and comes back if it is still so then
 
 /**
@@ -102,6 +103,9 @@ export function carriedKey(key) {
   return RETIRED[kind] ? `${RETIRED[kind]}${String(key).slice(kind.length)}` : null;
 }
 
+/** "Their site is …", from what a person said at their first sign-in (`site_now`). */
+const SITE_NOW = new Map([['github', 'in a GitHub repository'], ['files', 'files on their computer or a server'], ['builder', 'on a site builder'], ['ai', 'made with an AI tool'], ['builder_or_ai', 'on a site builder or made with an AI tool']]);
+
 const dayOf = (t) => new Date(Number(t)).toLocaleDateString('en-US', { month: 'long', day: 'numeric', timeZone: 'UTC' });
 /** "December 3" for a day written 2026-12-03. */
 const dayOfDate = (day) => { const [y, m, d] = day.split('-').map(Number); return dayOf(Date.UTC(y, m - 1, d)); };
@@ -115,9 +119,15 @@ const dayOfDate = (day) => { const [y, m, d] = day.split('-').map(Number); retur
  * `paying` (a subscription that runs or whose last charge failed) and
  * `sub_started` (when that subscription began, where the activity record
  * says). `card` is the person's card or null, `at` their newest line of each
- * kind, `recorded` whether a card and a log are kept at all.
+ * kind, `recorded` whether a card and a log are kept at all. `asks` is what
+ * the person asked for from the dashboard (asks.js asksFacts): `days`, their
+ * newest ask for more days for each site as { site_id, at }, `setup`, their
+ * newest ask to be set up as { at, address } or null, and `given`, when each
+ * site was last given free days. `p.site_now` is what they said at their
+ * first sign-in, where they did, and a site's `editor_days` the days its
+ * editor was opened in the last 30, where that is counted.
  */
-export function needsFor(p, { now = Date.now(), timeZone, card = null, at = {}, recorded = false } = {}) {
+export function needsFor(p, { now = Date.now(), timeZone, card = null, at = {}, recorded = false, asks = null } = {}) {
   const lines = [];
   const daysAgo = (t) => { const n = Math.floor((now - Number(t)) / DAY); return n <= 0 ? 'today' : n === 1 ? '1 day ago' : `${n} days ago`; };
   // How each sentence ends: what the operator can do, given how this person can be reached.
@@ -126,9 +136,9 @@ export function needsFor(p, { now = Date.now(), timeZone, card = null, at = {}, 
       : `Kiln has no address for them and they have no GitHub login, so ${alone}`;
   const nobody = 'there is nobody to write to';
   // `when`: the day or moment the line is about, where it has one (it goes into the key).
-  const add = (kind, site, order, detail, { when = null, more_days = false, record_why = false } = {}) => lines.push({ kind, at: order, row: {
+  const add = (kind, site, order, detail, { when = null, more_days = false, record_why = false, extra = null } = {}) => lines.push({ kind, at: order, row: {
     kind, account_id: p.id, site_id: site ? site.id : null, key: needKey(kind, p.id, site ? site.id : null, when), who: p.who, label: LABEL[kind], detail, draft: DRAFT[kind],
-    ...(more_days ? { more_days: true } : {}), ...(record_why ? { record_why: true } : {}),
+    ...(more_days ? { more_days: true } : {}), ...(record_why ? { record_why: true } : {}), ...(extra || {}),
   } });
   const wroteOrCalled = Math.max(Number(at.wrote) || 0, Number(at.call) || 0);
   const contact = Math.max(wroteOrCalled, Number(at.replied) || 0);
@@ -162,12 +172,37 @@ export function needsFor(p, { now = Date.now(), timeZone, card = null, at = {}, 
       add('stuck_setup', s, added, `${s.label} was added ${daysAgo(added)} and ${where}: ${reach(' and offer to help', nobody)}.`);
     }
     if (!resting && waited && s.set_up === 'ready to edit' && !s.last_publish) {
-      add('not_published', s, added, `${s.label} was added ${daysAgo(added)} and can be edited, but no change has been published: ${reach(' and suggest one small change', nobody)}.`);
+      // Where the days an editor was opened are counted, the sentence says whether it ever was.
+      const opened = typeof s.editor_days === 'number' ? s.editor_days : null;
+      const never = opened === 0 && !s.editor_first && !s.editor_seen;
+      add('not_published', s, added, never ? `${s.label} was added ${daysAgo(added)} and can be edited, but the editor has never been opened: ${reach(' and show them where to start', nobody)}.`
+        : opened ? `${s.label} was added ${daysAgo(added)}. The editor was opened on ${opened === 1 ? '1 day' : `${opened} days`}${s.editor_seen ? `, last on ${dayOf(s.editor_seen)}` : ''}, and no change has been published: ${reach(' and ask where it got stuck', nobody)}.`
+          : `${s.label} was added ${daysAgo(added)} and can be edited, but no change has been published: ${reach(' and suggest one small change', nobody)}.`);
     }
     const months = now - began;
     if (s.paying && s.status === 'active' && began && months >= NEEDS_MONTH_FROM_DAYS * DAY && months <= NEEDS_MONTH_TO_DAYS * DAY && now - contact >= NEEDS_MONTH_REST_DAYS * DAY) {
       add('paid_month', s, began, `Has paid for ${s.label} for a month, since ${dayOf(began)}: ${reach(' and ask what could be better', nobody)}.`, { when: began });
     }
+  }
+
+  // What the person asked for from the dashboard (asks.js). Nothing was given or started by the ask itself.
+  // More days for a site: until the days are given (the site is on free days again), somebody subscribes, or the
+  // operator writes or calls. The oldest ask comes first.
+  const way = p.address ? `write to them at ${p.address}` : p.login ? `reach them on GitHub as @${p.login}` : null;
+  const givenAt = (id) => Number(asks?.given instanceof Map ? asks.given.get(id) : asks?.given?.[id]) || 0;
+  for (const a of asks?.days || []) {
+    const s = sites.find(x => x.id === a.site_id);
+    const asked = Number(a.at) || 0;
+    if (!s || !asked || !s.trial_ended || asked < s.trial_ended || wroteOrCalled > asked) continue;
+    const before = givenAt(s.id);
+    add('wants_days', s, asked, `Asked for 7 more free days for ${s.label} on ${dayOf(asked)}: give them with 7 more days${way ? `, or ${way}` : ''}.${before && before < asked ? ` They were given 7 more days on ${dayOf(before)} already.` : ''}`,
+      { when: asked, more_days: true, extra: { asked_at: asked } });
+  }
+  // To be set up: for a month, until a site is added to the account or the operator writes or calls.
+  const sent = Number(asks?.setup?.at) || 0;
+  if (sent && sent <= now && now - sent < NEEDS_SETUP_DAYS * DAY && !sites.some(s => (Number(s.added) || 0) > sent) && wroteOrCalled <= sent) {
+    add('wants_setup', null, sent, `Sent ${asks.setup.address} on ${dayOf(sent)} and asked to have it set up: copy it in for them${way ? `, or ${way}` : ''}.`,
+      { when: sent, extra: { asked_at: sent, site_address: asks.setup.address } });
   }
 
   const due = recorded && card && isDay(card.next_step_on) && card.next_step_on <= dayIn(now, timeZone) ? card.next_step_on : null;
@@ -178,7 +213,8 @@ export function needsFor(p, { now = Date.now(), timeZone, card = null, at = {}, 
     add('say_hello', null, -since, `Signed up ${daysAgo(since)} and has not heard from you yet: ${reach(' and say hello', nobody)}.`);
   }
   if (!resting && !sites.length && since && now - since > NEEDS_NO_SITE_HOURS * 3600 * 1000 && now - since < NEEDS_UNTIL_DAYS * DAY) {
-    add('not_set_up', null, -since, `Signed up ${daysAgo(since)} and has not added a site: ${reach(' and ask what stopped them', nobody)}.`);
+    const theirs = p.site_now === 'none' ? ' They said they do not have a site yet.' : SITE_NOW.has(p.site_now) ? ` They said their site is ${SITE_NOW.get(p.site_now)}.` : '';
+    add('not_set_up', null, -since, `Signed up ${daysAgo(since)} and has not added a site: ${reach(' and ask what stopped them', nobody)}.${theirs}`);
   }
   const onFreeDays = sites.find(s => s.trial_ends && s.trial_ends > now);
   if (!resting && onFreeDays && seen && now - seen >= NEEDS_QUIET_DAYS * DAY) {
