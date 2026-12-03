@@ -129,10 +129,14 @@ export function freeDaysSentence({ since, days, now = Date.now() } = {}) {
   return `Your free days began with the first site you started here, so this site has ${much} left. Subscribe before they end to keep editing it.`;
 }
 
-/** What the person calls the site, tidied: 2 to 60 characters, or null. */
+/**
+ * What the person calls the site, tidied: 2 to 60 characters, or null. Characters nobody sees that change how the
+ * text after them reads are taken out: the zero-width space, and the marks and overrides that turn the direction
+ * of text. The zero-width joiners stay: some scripts and many emoji are written with them.
+ */
 export function cleanName(name) {
   if (typeof name !== 'string') return null;
-  const n = name.replace(/[\u0000-\u001f\u007f\s]+/g, ' ').trim();
+  const n = name.replace(/[\u200b\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, '').replace(/[\u0000-\u001f\u007f\s]+/g, ' ').trim();
   const length = [...n].length;
   return length >= 2 && length <= 60 ? n : null;
 }

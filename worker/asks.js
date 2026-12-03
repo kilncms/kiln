@@ -111,6 +111,9 @@ export async function saidStopped(env, accountId, body, { endedAt, now = Date.no
     if (!site) return NO_SITE();
     const ended = Number(endedAt(site)) || 0;
     if (!ended || ended > now) return NOT_ENDED();
+    // The question is asked for 90 days after the end (stoppedFor). An answer that comes later is not taken: it
+    // would rewrite the card long after anybody asked, and the operator is told of an end's answer only once.
+    if (now - ended > STOPPED_ASK_DAYS * DAY) return refuse(409, 'not_asked', 'This question is no longer open for this site.');
     let note;
     if (b.note !== undefined && b.note !== null) {
       if (typeof b.note !== 'string') return refuse(400, 'not_text', 'The note has to be text.');
