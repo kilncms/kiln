@@ -1,0 +1,224 @@
+/**
+ * What the operator hears about customers: four things as they happen, and
+ * one list a morning. Each is a short mail to the operator (notifyOwner in
+ * cloud.js, which writes only to the operator's own address), with a subject
+ * that starts "Kiln: " and a last line that says what to do and gives the
+ * admin page. Nothing here is ever addressed to a customer.
+ *
+ * They are switched off until the service's OWNER_ALERTS setting is exactly
+ * "on". Each is sent once: a mark in KV ("oalert:<kind>:<ids>", kept 400
+ * days) is written BEFORE the send, so a notice that arrives twice, or two
+ * requests at the same moment, cannot both send. A send that fails is not
+ * tried again: the mark stands, and notifyOwner leaves a log line. Where the
+ * mark cannot be read or written, nothing is sent. None of these throws, so
+ * none can fail the request or the job it follows.
+ *
+ *   alertSubscribed      a site began to be paid for                mark: site, subscription
+ *   alertFirstPublish    the first change published on a site that
+ *                        is on free days (neverPublished finds it)  mark: site
+ *   alertCancelling      a subscription was set to end with its
+ *                        period (not when that is undone)           mark: site, subscription, the day it is paid until
+ *   alertPaymentFailed   a charge did not go through                mark: site, the invoice (or the moment, without one)
+ *   morningSummary       the "write to these people today" list of the admin page, without the lines the
+ *                        operator hid; in the five-minute job, at the first run from OPERATOR_SUMMARY_HOUR
+ *                        (8 unless set) and before 12:00 in OPERATOR_TIMEZONE; an empty list sends nothing
+ *                                                                   mark: the day
+ *
+ * The technical notes ("Kiln billing: …", "New Kiln site: …") are apart from
+ * these and stay as they are.
+ */
+
+import { notifyOwner, needsYouToday } from './cloud.js';   // cloud.js imports this file too: only functions cross, and they are called later
+import { operatorTimeZone, dayIn } from './customer-card.js';
+import { subscriptionOf } from './billing.js';
+
+const MARK_DAYS = 400;
+const SUMMARY_HOUR = 8;       // unless OPERATOR_SUMMARY_HOUR says another
+const SUMMARY_BEFORE = 12;    // no summary from noon on: a morning missed is not made up in the afternoon
+const SUMMARY_MAX = 30;       // lines in one mail
+
+export const ownerAlertsOn = (env) => String(env?.OWNER_ALERTS || '').trim() === 'on' && !!env?.KILN;
+
+/** The admin page, where every alert sends the operator. */
+const adminPage = (env) => `${String(env.CLOUD_DASHBOARD || 'https://app.kilncms.com').replace(/\/+$/, '')}/admin`;
+
+function notSent(kind, e) {
+  try { console.warn(JSON.stringify({ evt: 'owner_alert_not_sent', kind: String(kind || '').slice(0, 40), detail: String(e?.message || e).slice(0, 160) })); } catch { /* never */ }
+}
+
+/**
+ * One alert, unless it was sent before. The mark is written first; `ids` are
+ * what makes this happening itself and no other. True when it went to
+ * notifyOwner.
+ */
+async function once(env, kind, ids, subject, lines) {
+  if (!ownerAlertsOn(env) || !env.NOTIFY || !env.NOTIFY_TO) return false;   // nothing could be sent, so nothing is marked
+  const key = `oalert:${kind}:${ids.map(v => String(v)).join(':')}`;
+  try {
+    if (await env.KILN.get(key)) return false;
+    await env.KILN.put(key, String(Date.now()), { expirationTtl: MARK_DAYS * 86400 });
+  } catch (e) { notSent(kind, e); return false; }
+  await notifyOwner(env, subject, lines);
+  return true;
+}
+
+/** "December 3", in the operator's time zone. */
+function dayWords(ms, env) {
+  const say = (timeZone) => new Date(Number(ms)).toLocaleDateString('en-US', { month: 'long', day: 'numeric', timeZone });
+  try { return say(operatorTimeZone(env)); } catch { return say('UTC'); }
+}
+
+/**
+ * The site and its person as the admin page names them (buildCustomers in
+ * cloud.js): the site by its name, its repository or its address, the person
+ * by the GitHub login, the name or the address. Null when the site is gone.
+ */
+async function about(env, siteId) {
+  const db = env.kiln_cloud;
+  const site = await db.prepare('SELECT * FROM sites WHERE id = ?').bind(String(siteId)).first();
+  if (!site) return null;
+  // `name` came to accounts with a later migration: a database it has not reached is read without it.
+  let a = null;
+  try { a = await db.prepare('SELECT github_login, name, email FROM accounts WHERE id = ?').bind(site.account_id).first(); }
+  catch { try { a = await db.prepare('SELECT github_login, email FROM accounts WHERE id = ?').bind(site.account_id).first(); } catch { a = null; } }
+  let host = null;
+  try { host = new URL(site.origin).host; } catch { /* no address to name it by */ }
+  return {
+    site,
+    label: site.name || site.repo || host || site.id,
+    who: a?.github_login ? `@${a.github_login}` : a?.name || a?.email || 'no name',
+  };
+}
+
+/**
+ * A site began to be paid for. Stripe says so in two notices (the checkout
+ * that was paid, the subscription that became active), in either order: the
+ * subscription's id is in both, so it is what the mark is kept by.
+ */
+export async function alertSubscribed(env, site, { subId, plan = null, period = null } = {}) {
+  if (!ownerAlertsOn(env) || !site?.id || !subId) return false;
+  try {
+    const p = await about(env, site.id);
+    if (!p) return false;
+    const paidFor = plan || p.site.plan || site.plan || 'plan not known';
+    return await once(env, 'subscribed', [site.id, subId], `Kiln: ${p.who} subscribed (${paidFor}, ${p.label})`, [
+      `${p.who} now pays for ${p.label}: the ${paidFor} plan${period === 'yearly' ? ', by the year' : period === 'monthly' ? ', by the month' : ''}.`,
+      '',
+      `Write and say thank you while it is fresh: ${adminPage(env)}`,
+    ]);
+  } catch (e) { notSent('subscribed', e); return false; }
+}
+
+/**
+ * The sites of a repository that have never had a change published through
+ * Kiln and are in their free days, read BEFORE the publish is written down
+ * (notePublish in cloud.js). Nothing is read while the alerts are off.
+ */
+export async function neverPublished(env, repo) {
+  if (!ownerAlertsOn(env) || !env.kiln_cloud || !repo) return [];
+  try { return (await env.kiln_cloud.prepare("SELECT id FROM sites WHERE lower(repo) = lower(?) AND last_publish IS NULL AND status = 'trialing'").bind(repo).all())?.results || []; }
+  catch { return []; }
+}
+
+/**
+ * The first change was published on a site in its free days: `sites` is what
+ * neverPublished found before the publish. A site that is paid for, or whose
+ * free days are over, is not said.
+ */
+export async function alertFirstPublish(env, sites) {
+  if (!ownerAlertsOn(env) || !Array.isArray(sites) || !sites.length) return 0;
+  let sent = 0;
+  for (const s of sites) {
+    try {
+      const p = await about(env, s.id);
+      if (!p || p.site.status !== 'trialing' || subscriptionOf(p.site)) continue;
+      if (await once(env, 'first_publish', [s.id], `Kiln: first change published on ${p.label} (on free days)`, [
+        `${p.who} published a first change on ${p.label}. The site is on free days and nobody pays for it yet.`,
+        '',
+        `A good moment to write and ask how it is going: ${adminPage(env)}`,
+      ])) sent++;
+    } catch (e) { notSent('first_publish', e); }
+  }
+  return sent;
+}
+
+/**
+ * A subscription was set to end with the period that is paid for. `until` is
+ * the end of that period (ms). Set back and set to end again within the same
+ * period, it is said once.
+ */
+export async function alertCancelling(env, site, { subId, until } = {}) {
+  if (!ownerAlertsOn(env) || !site?.id || !subId) return false;
+  try {
+    const p = await about(env, site.id);
+    if (!p) return false;
+    const end = Number(until) > 0 ? Number(until) : null;
+    const day = end ? dayWords(end, env) : null;
+    return await once(env, 'cancelling', [site.id, subId, end ?? 'no-day'], `Kiln: ${p.who} is cancelling ${p.label}${day ? ` (paid until ${day})` : ''}`, [
+      `${p.who} set the subscription for ${p.label} to end.${day ? ` It is paid until ${day}, and editing stops then.` : ''}`,
+      '',
+      `Write and ask why, and keep the answer on their card: ${adminPage(env)}`,
+    ]);
+  } catch (e) { notSent('cancelling', e); return false; }
+}
+
+/**
+ * A charge did not go through. `invoice` is Stripe's id for it; where a
+ * notice carries none, the moment of the notice (`at`) stands in. `until` is
+ * the day editing stops unless a later charge goes through (ms).
+ */
+export async function alertPaymentFailed(env, site, { invoice = null, at = null, until = null } = {}) {
+  if (!ownerAlertsOn(env) || !site?.id) return false;
+  try {
+    const p = await about(env, site.id);
+    if (!p) return false;
+    const id = invoice ? String(invoice) : `at-${Number(at) || Date.now()}`;
+    return await once(env, 'payment_failed', [site.id, id], `Kiln: a payment failed for ${p.label}`, [
+      `The last charge for ${p.label} (${p.who}) did not go through.${Number(until) > 0 ? ` Editing stops on ${dayWords(until, env)} unless a later one does.` : ''}`,
+      'Stripe tries the charge again by itself.',
+      '',
+      `Look at the subscription in Stripe, or write to them: ${adminPage(env)}`,
+    ]);
+  } catch (e) { notSent('payment_failed', e); return false; }
+}
+
+/** The hour of the day (0 to 23) in a time zone; UTC where the zone is not one. */
+function hourIn(ms, timeZone) {
+  const read = (zone) => Number(new Intl.DateTimeFormat('en-US', { timeZone: zone, hour: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(Number(ms))).find(x => x.type === 'hour')?.value);
+  try { return read(timeZone); } catch { return read('UTC'); }
+}
+
+/** The hour the summary goes from: OPERATOR_SUMMARY_HOUR when it is a whole hour of the morning, else 8. */
+export function summaryHour(env) {
+  const said = String(env?.OPERATOR_SUMMARY_HOUR ?? '').trim();
+  const n = Number(said);
+  return said !== '' && Number.isInteger(n) && n >= 0 && n < SUMMARY_BEFORE ? n : SUMMARY_HOUR;
+}
+
+/**
+ * The morning's list, once a day: who to write to today, as the admin page
+ * lists them (needsYouToday in cloud.js), the hidden lines left out. Run by
+ * the five-minute job; it sends at the first run inside the morning hours.
+ * The list is read before the day is marked, so a list that could not be read
+ * is tried again at the next run. An empty list sends nothing, and the day is
+ * marked all the same.
+ */
+export async function morningSummary(env, { now = Date.now() } = {}) {
+  if (!ownerAlertsOn(env) || !env.kiln_cloud || !env.NOTIFY || !env.NOTIFY_TO) return { sent: false, why: 'off' };
+  const zone = operatorTimeZone(env);
+  const hour = hourIn(now, zone);
+  if (!(hour >= summaryHour(env) && hour < SUMMARY_BEFORE)) return { sent: false, why: 'not the hour' };
+  const key = `oalert:summary:${dayIn(now, zone)}`;
+  if (await env.KILN.get(key)) return { sent: false, why: 'sent today' };
+  const list = (await needsYouToday(env)) || [];
+  await env.KILN.put(key, String(now), { expirationTtl: MARK_DAYS * 86400 });
+  if (!list.length) return { sent: false, why: 'nobody' };
+  const people = new Set(list.map(n => n.account_id)).size;
+  await notifyOwner(env, `Kiln: ${people} ${people === 1 ? 'person' : 'people'} to write to today`, [
+    ...list.slice(0, SUMMARY_MAX).map(n => `- ${n.label}: ${n.who}. ${n.detail}`),
+    ...(list.length > SUMMARY_MAX ? [`- and ${list.length - SUMMARY_MAX} more`] : []),
+    '',
+    `Write to them from the admin page: ${adminPage(env)}`,
+  ]);
+  return { sent: true, people, lines: list.length };
+}

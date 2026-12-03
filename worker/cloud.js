@@ -85,6 +85,7 @@ import { securityOn, noteSecurity, securityPage } from './security-log.js';
 import { problemsOn, noteProblem, forgetProblems, problemsPage } from './problems.js';
 import { featuresOn, noteFeature, forgetFeatureUse, featuresPage } from './feature-use.js';
 import { alertPayments, alertStripeRefused } from './alerts.js';   // alerts.js imports notifyOwner from here
+import { ownerAlertsOn, alertSubscribed, alertCancelling, alertPaymentFailed, neverPublished, alertFirstPublish } from './owner-alerts.js';   // owner-alerts.js imports notifyOwner and needsYouToday from here
 import { hostingOn, hostingSentence, hostingLook, membersGateOn, previewPattern, serviceAddress } from './hosting.js';
 import { keepsReady, inKeepOrg, keepSentence, keptSite, keptIds, keptNames, keptRemovedNote, keptStandsKey, startKept, freeDaysSentence, keptFilesLink, keptFilesName } from './keeps.js';
 import { bringOn, bringIn, bringLook, bringAgain, copyOf, copiesForAccount, copyAnswered, sweepCopies, MOST_ANSWER } from './bring.js';
@@ -2299,14 +2300,19 @@ export async function noteSeen(env, accountId, { now = Date.now(), olderThan = 0
  */
 const PUBLISH_EVERY = 60 * 1000;
 export async function notePublish(env, repo, { now = Date.now(), by = null, scheduled = false } = {}) {
+  let first = [];
   try {
     if (!env.kiln_cloud || typeof repo !== 'string' || !repo) return;
+    // For the operator's alert (owner-alerts.js): the sites on free days that had no publish before this one,
+    // read before the moment is written. Nothing is read while those alerts are off.
+    first = await neverPublished(env, repo);
     await env.kiln_cloud.prepare('UPDATE sites SET last_publish = ? WHERE lower(repo) = lower(?) AND (last_publish IS NULL OR last_publish <= ?)').bind(now, repo, now - PUBLISH_EVERY).run();
-  } catch { /* the save went through all the same */ }
+  } catch { first = []; /* the save went through all the same */ }
   // The activity record (activity.js): every publish, the site and who published it (`by`: person for the
   // owner, editor for an invited editor), never what changed. It writes nothing while it is off.
   await notePublished(env, repo, { by, scheduled, at: now });
   await noteFeature(env, { feature: 'publish', repo, at: now });   // feature use (feature-use.js)
+  await alertFirstPublish(env, first);   // the first change on a site in its free days, said to the operator once (owner-alerts.js)
 }
 
 async function preparedTimes(env, accountId) {
@@ -4059,19 +4065,10 @@ export async function handleCloud(request, env, url, path, tools = {}) {
       await siteSummaries(env, rows);
       // The card the operator keeps about each person (customer-card.js), read first: who was written to and
       // when decides who is on the list. Only while CUSTOMER_CARD is on, and done without when its tables cannot be read.
-      let facts = null;
-      if (cardOn(env)) {
-        try { facts = await cardFacts(env); }
-        catch (e) { console.warn(JSON.stringify({ evt: 'customer_card_not_read', detail: String(e?.message || e).slice(0, 160) })); }
-      }
+      const facts = await cardFactsOrNone(env);
       let people = {};
-      try {
-        people = buildCustomers(await customerAccounts(env), rows, { asking: sess.account_id, card: facts, starts: await subscriptionStarts(env), timeZone: operatorTimeZone(env) });
-        const sorted = await sortHidden(env, people.needs_you);
-        people.needs_you = sorted.shown;
-        // How many lines the operator hid are still so, each with its kind and the day it comes back.
-        people.needs_hidden = { count: sorted.hidden.length, lines: sorted.hidden };
-      }
+      // The same reading the morning summary lists from (peopleNow), so the page and that mail name the same people.
+      try { people = await peopleNow(env, rows, { asking: sess.account_id, facts }); }
       // `customers_not_read` lets the admin page say so: without it a failed read looks the same as an older service.
       catch (e) { console.warn(JSON.stringify({ evt: 'cloud_customers_not_read', detail: String(e?.message || e).slice(0, 160) })); people = { customers_not_read: true }; }
       // Each customer's card, and what people said they came for, left for and asked for. Only added, and left
@@ -4419,10 +4416,11 @@ async function applyStripeState(env, { site, subId, state, at, end = null }) {
 
 // A Checkout Session was paid: the site, its customer and its subscription are tied together, and the site is active.
 // The activity record (activity.js): how a site's payment stood before a notice from Stripe changes it,
-// read only while the record is on. `paid_until` arrives with migration 0016; without it a renewal is
-// told only by a charge that went through after one failed.
+// read only while the record is on, or the operator's alerts (owner-alerts.js), which are told by the same
+// change. `paid_until` arrives with migration 0016; without it a renewal is told only by a charge that went
+// through after one failed.
 async function paidBefore(env, siteId) {
-  if (!activityOn(env)) return null;
+  if (!activityOn(env) && !ownerAlertsOn(env)) return null;
   try { return await env.kiln_cloud.prepare('SELECT status, stripe_subscription_id AS sub, paid_until FROM sites WHERE id = ?').bind(siteId).first(); }
   catch { try { return await env.kiln_cloud.prepare('SELECT status, stripe_subscription_id AS sub FROM sites WHERE id = ?').bind(siteId).first(); } catch { return null; } }
 }
@@ -4443,7 +4441,10 @@ async function stripeCheckoutDone(env, s, at) {
   const was = await paidBefore(env, site.id);   // for the activity record, below
   const applied = await applyStripeState(env, { site, subId, state: STRIPE_STATE.active, at });
   // The activity record (activity.js): a subscription that started, unless this site was already paid by it.
-  if (applied && was && !(was.status === 'active' && was.sub === subId)) await noteActivity(env, { account_id: site.account_id, site_id: site.id, kind: 'subscription_started', by: 'stripe', detail: { plan: site.plan } });
+  if (applied && was && !(was.status === 'active' && was.sub === subId)) {
+    await noteActivity(env, { account_id: site.account_id, site_id: site.id, kind: 'subscription_started', by: 'stripe', detail: { plan: site.plan } });
+    await alertSubscribed(env, site, { subId });   // said to the operator once (owner-alerts.js)
+  }
   return applied ? {} : { ignored: 'older than the last change' };
 }
 
@@ -4494,6 +4495,9 @@ async function stripeSubscriptionChanged(env, type, sub, at) {
     : was.sub !== subId || !['active', 'past_due'].includes(was.status) ? 'subscription_started'
     : was.status === 'past_due' || (Number(was.paid_until) > 0 && Number(periodEndOf(sub)) > Number(was.paid_until)) ? 'subscription_renewed' : null;
   if (paidKind) await noteActivity(env, { account_id: site.account_id, site_id: site.id, kind: paidKind, by: 'stripe', detail: { plan: paidPlan || site.plan, period } });
+  // Said to the operator once each (owner-alerts.js): a subscription that started, and one set to end (not one set back).
+  if (paidKind === 'subscription_started') await alertSubscribed(env, site, { subId, plan: paidPlan || site.plan, period });
+  if (ending) await alertCancelling(env, site, { subId, until: end });
   await notifyOwner(env, `Kiln billing: ${type} → ${state.status}`, [
     `Site: ${site.repo || site.id} (${site.origin || 'origin unknown'})`,
     `Status: ${state.status}${applied.until ? `, access until ${new Date(applied.until).toISOString()}` : ''}`,
@@ -4512,6 +4516,7 @@ async function stripePaymentFailed(env, inv, at) {
   const applied = await applyStripeState(env, { site, subId, state: STRIPE_STATE.past_due, at });
   if (!applied) return { ignored: 'older than the last change' };
   await noteActivity(env, { account_id: site.account_id, site_id: site.id, kind: 'payment_failed', by: 'stripe' });
+  await alertPaymentFailed(env, site, { invoice: idOf(inv), at, until: applied.until });   // said to the operator once for this invoice (owner-alerts.js)
   await notifyOwner(env, 'Kiln billing: invoice.payment_failed → past_due', [
     `Site: ${site.repo || site.id} (${site.origin || 'origin unknown'})`,
     `Status: past_due, access until ${new Date(applied.until).toISOString()} unless a later charge goes through`,
@@ -4692,6 +4697,58 @@ async function sortHidden(env, list) {
   const hidden = read.filter(r => r.mark).map(r => ({ kind: r.n.kind, until: until(r.mark) }))
     .sort((a, b) => (a.until ?? Infinity) - (b.until ?? Infinity));
   return { shown: read.filter(r => !r.mark).map(r => r.n), hidden };
+}
+
+/**
+ * The cards the operator keeps (cardFacts in customer-card.js), or null: while
+ * CUSTOMER_CARD is off, and when its tables cannot be read (one log line).
+ */
+async function cardFactsOrNone(env) {
+  if (!cardOn(env)) return null;
+  try { return await cardFacts(env); }
+  catch (e) { console.warn(JSON.stringify({ evt: 'customer_card_not_read', detail: String(e?.message || e).slice(0, 160) })); return null; }
+}
+
+/**
+ * Who the customers are and who needs a word from the operator (buildCustomers),
+ * with the lines the operator hid taken out of `needs_you` and counted in
+ * `needs_hidden` (each with its kind and the day it comes back). The overview
+ * answers this and the morning summary lists from it (needsYouToday), so the
+ * two cannot name different people. `rows` are operatorSiteRows after
+ * siteSummaries; `asking` is the operator's own account.
+ */
+async function peopleNow(env, rows, { asking = null, facts = null } = {}) {
+  const people = buildCustomers(await customerAccounts(env), rows, { asking, card: facts, starts: await subscriptionStarts(env), timeZone: operatorTimeZone(env) });
+  const sorted = await sortHidden(env, people.needs_you);
+  people.needs_you = sorted.shown;
+  people.needs_hidden = { count: sorted.hidden.length, lines: sorted.hidden };
+  return people;
+}
+
+/**
+ * The operator's own account, found without a session (the five-minute job
+ * has none): by the GitHub id the service is set up with (CLOUD_ADMIN_ID),
+ * or by the login (CLOUD_ADMIN) only when no id is configured, as
+ * isCloudAdmin compares them. Null when no account is that person's yet.
+ */
+async function operatorAccountId(env) {
+  const id = String(env.CLOUD_ADMIN_ID || '').trim();
+  try {
+    if (id) return /^\d+$/.test(id) ? (await env.kiln_cloud.prepare('SELECT id FROM accounts WHERE github_id = ?').bind(Number(id)).first())?.id ?? null : null;
+    if (env.CLOUD_ADMIN) return (await env.kiln_cloud.prepare('SELECT id FROM accounts WHERE github_login = ?').bind(String(env.CLOUD_ADMIN)).first())?.id ?? null;
+  } catch { /* an account that cannot be found is nobody's */ }
+  return null;
+}
+
+/**
+ * "Write to these people today" as the admin page shows it at this moment,
+ * hidden lines left out, read outside any request: the morning summary's list
+ * (owner-alerts.js). It throws when the customers cannot be read.
+ */
+export async function needsYouToday(env) {
+  const rows = await operatorSiteRows(env);
+  await siteSummaries(env, rows);
+  return (await peopleNow(env, rows, { asking: await operatorAccountId(env), facts: await cardFactsOrNone(env) })).needs_you;
 }
 
 // ─── The operator's facts (GET /admin/cloud/overview, /admin/cloud/site, /admin/cloud/payments) ──
