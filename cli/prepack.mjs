@@ -41,6 +41,7 @@ const items = [
   ['worker/sitecheck.js', 'worker/sitecheck.js'],           // ditto — the "Check this site" checklist
   ['worker/activity.js', 'worker/activity.js'],
   ['worker/customer-card.js', 'worker/customer-card.js'],   // imported by worker/cloud.js: the card and log the operator keeps about a customer (switched off until CUSTOMER_CARD is "on")
+  ['worker/asks.js', 'worker/asks.js'],                     // what a customer asks or answers from the dashboard, and what they told Stripe on cancelling
   ['worker/engage.js', 'worker/engage.js'],                 // the seven settings of what a customer is asked and what Kiln records by itself (each "off" until it is set "on")
   ['worker/needs.js', 'worker/needs.js'],                   // imported by worker/cloud.js: whom the operator would do well to write to today
   ['worker/operator-write.js', 'worker/operator-write.js'], // imported by worker/cloud.js: a note from the operator to one person, its drafts and its one send (only while CUSTOMER_CARD is "on")
