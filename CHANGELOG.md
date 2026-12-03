@@ -6,6 +6,37 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.19.2] - 2026-12-03
+
+This release is for whoever runs a Kiln service. People who edit a site see
+no change. The check on replies by mail now reads Cloudflare's results as
+Cloudflare really writes them, and on Kiln Cloud two settings change:
+"set it up for me" copies by itself, and the automatic notes go to the
+operator's own test accounts only. Replies by mail stay off.
+
+### Fixed
+
+- **The reply check reads Cloudflare's two SPF results.** Cloudflare writes
+  one SPF result for the name the sending server gave (`smtp.helo`) and one
+  for the envelope sender (`smtp.mailfrom`). The check took the second as
+  text the sender had added, so it would have refused every honest reply.
+  Now only the result for the envelope sender counts, a `smtp.helo` result
+  never does, and a field with two results for the envelope sender, or two
+  DMARC results, still passes nothing.
+
+### Changed
+
+- **For Kiln Cloud, "set it up for me" now copies by itself.**
+  Production's `SET_UP_AUTOMATIC` is `on`: a person's "Have us set it up for
+  you" starts the copy at once, with the same checks, limits and mails as
+  their own copy button. Only an ask that could not start, or whose copy
+  failed, goes to the operator's list, with the reason.
+- **For Kiln Cloud, the automatic notes are on for the operator's own test
+  accounts only.** Production's `AUTO_NOTES` is `mine`: the notes go only
+  to the accounts the operator has marked as his own on their card, and
+  nobody else is written to. Before marking an account that way, make sure
+  its inbox is one the operator controls.
+
 ## [0.19.1] - 2026-12-03
 
 This release is for whoever runs a Kiln service. People who edit a site see
