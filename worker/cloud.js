@@ -2372,6 +2372,18 @@ export function cameFromPages(body) {
   return landing || referrer ? { landing, referrer } : null;
 }
 /** The two columns the customers' download gains while CAME_FROM_PAGES is on (customer-card.js customersCsv, `extra`). */
+/**
+ * Writes the address Kiln uses for an account at once, with no link sent to confirm it: the account page and the
+ * add-a-site form while ADDRESS_CONFIRM is off, and the address a customer gave Stripe when paying. The mark that
+ * an address was confirmed by its own link (address.js) goes with every such write: it was the earlier address's,
+ * never this one's. `only`: something the account's row has to meet as well, in words fixed where this is called.
+ */
+async function setAddressNow(env, accountId, email, only = '') {
+  const write = (set) => env.kiln_cloud.prepare(`UPDATE accounts SET ${set} WHERE id = ?${only ? ` AND (${only})` : ''}`).bind(email, accountId).run();
+  try { return await write('email = ?, email_confirmed_at = NULL'); }
+  catch (e) { if (!notReady(e)) throw e; return write('email = ?'); }   // a database migration 0029 has not reached keeps no such mark
+}
+
 export const CSV_CAME_FROM_PAGES = Object.freeze({ after: 'Came from: campaign', columns: Object.freeze(['Landed on', 'Sent by']), cells: (c) => [c.came_from?.landing, c.came_from?.referrer] });
 export async function noteSeen(env, accountId, { now = Date.now(), olderThan = 0 } = {}) {
   try {
@@ -3146,7 +3158,7 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     }
     const clean = email === '' || email === null ? null : mailAddress(email);
     if (email !== '' && email !== null && !clean) return json({ error: 'That does not look like an email address. Please check it and try again.' }, 400);
-    await env.kiln_cloud.prepare('UPDATE accounts SET email = ? WHERE id = ?').bind(clean, sess.account_id).run();
+    await setAddressNow(env, sess.account_id, clean);
     return json({ ok: true, email: clean });
   }
 
@@ -3250,8 +3262,19 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     if (!repoId) return json({ error: REPO_NUMBER_LATER, code: 'try_again' }, 503);
     const days = await freeDayClock(env, { accountId: sess.account_id, origin: o, repoId, ghId: githubNumber(sess) });
     const site = await registerSite(env, { accountId: sess.account_id, repo, origin: o, plan, days, way: 'github' });
-    // An address given with the form becomes the account's address for notices.
-    if (mailAddress(email)) { try { await env.kiln_cloud.prepare('UPDATE accounts SET email = ? WHERE id = ?').bind(mailAddress(email), sess.account_id).run(); } catch { /* the site is added either way */ } }
+    // An address given with the form becomes the account's address for notices. While ADDRESS_CONFIRM is on it is
+    // treated as one typed on the account page (address.js): it waits, one link goes to it under the same counts,
+    // and it is used for nothing until Confirm is pressed there, so the mail about this site goes to the address in
+    // use, if there is one. An account whose address Google or an email sign-in gave keeps that one.
+    if (mailAddress(email)) {
+      try {
+        if (!addressConfirmOn(env)) await setAddressNow(env, sess.account_id, mailAddress(email));
+        else {
+          const began = await env.kiln_cloud.prepare('SELECT google_sub, signin_email FROM accounts WHERE id = ?').bind(sess.account_id).first();
+          if (began && !began.google_sub && !began.signin_email) await askAddress(env, sess.account_id, email, { origin: selfOrigin(url, env) });
+        }
+      } catch { /* the site is added either way */ }
+    }
     const to = await accountEmail(env, sess.account_id);
     const checkout = await startCheckout(env, site, { email: to, accountId: sess.account_id });
     // The mail about the free trial is for a site that has one.
@@ -4634,7 +4657,7 @@ async function stripeCheckoutDone(env, s, at) {
   await keepStripeCustomer(env, site, customer);
   // The address the customer gave when paying, kept for notices when the account has none.
   const email = mailAddress((s.customer_details && s.customer_details.email) || s.customer_email);
-  if (email) { try { await env.kiln_cloud.prepare("UPDATE accounts SET email = ? WHERE id = ? AND (email IS NULL OR email = '')").bind(email, site.account_id).run(); } catch { /* not worth failing a billing event for */ } }
+  if (email) { try { await setAddressNow(env, site.account_id, email, "email IS NULL OR email = ''"); } catch { /* not worth failing a billing event for */ } }
   if (s.payment_status !== 'paid' && s.payment_status !== 'no_payment_required') {
     await env.kiln_cloud.prepare('UPDATE sites SET stripe_subscription_id = ? WHERE id = ?').bind(subId, site.id).run();
     return { waiting: 'payment not complete yet' };

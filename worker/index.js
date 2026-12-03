@@ -266,12 +266,13 @@ async function routeRequest(request, env, ctx) {
       // What the dashboard does to a site's repository reads every page from
       // GitHub (and the checklist visits the site itself), so one address cannot
       // ask for it over and over: the same limit as the sign-in routes.
+      // Adding a site is counted too: it asks GitHub, and an address typed with it is sent a link to confirm.
       // The route the copying job answers on takes no sign-in (the answer is signed instead), so a stranger could
       // hammer it: it is counted for the address like the others.
       // So is the look at which repositories Kiln's app can reach: each look asks GitHub.
       // And so are the two steps of connecting GitHub to an account that a dashboard asks for (/cloud/link/start
       // and /cloud/link/finish): the first makes a code, and the second is where a key could be guessed at.
-      if (path.startsWith('/cloud/sites/') || path === '/cloud/convert/done' || path === '/cloud/github' || path.startsWith('/cloud/link/')) {
+      if (path.startsWith('/cloud/sites/') || (path === '/cloud/sites' && request.method === 'POST') || path === '/cloud/convert/done' || path === '/cloud/github' || path.startsWith('/cloud/link/')) {
         const limited = await rateLimited(request, env);
         if (limited) return limited;
       }
