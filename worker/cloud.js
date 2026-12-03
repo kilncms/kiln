@@ -44,6 +44,9 @@
  *   POST /cloud/sites/stopped   → {site, reason, note?}: why they stopped, for a site whose free days ran out (asks.js)
  *   POST /cloud/sites/more-days → {site}: asks the operator for 7 more free days. Gives none.
  *   POST /cloud/account/set-up  → {address, mine: true}: asks the operator to set their site up. Copies nothing.
+ *   POST /cloud/account         → {email}: the address Kiln writes to; "" or null takes it away. While
+ *                                  ADDRESS_CONFIRM is "on" a typed address waits, used for nothing, until the
+ *                                  link sent to it is opened and Confirm pressed (address.js)
  *   POST /cloud/account/came-from → {source, medium, campaign}: the campaign tags of the link the person
  *                                  followed, kept on a new account once (only while CAMPAIGN_TAGS is "on")
  *                                  and, while CAME_FROM_PAGES is "on" too, {landing, referrer}: the page of
@@ -94,7 +97,8 @@ import { totalsOn, totalsPage } from './daily-totals.js';
 import { securityOn, noteSecurity, securityPage } from './security-log.js';
 import { problemsOn, noteProblem, forgetProblems, problemsPage } from './problems.js';
 import { featuresOn, noteFeature, forgetFeatureUse, featuresPage } from './feature-use.js';
-import { cameFromPagesOn, editorDaysOn, firstQuestionsOn, notReady } from './engage.js';
+import { addressConfirmOn, cameFromPagesOn, editorDaysOn, firstQuestionsOn, notReady } from './engage.js';
+import { askAddress, addressFor, withAddressStates } from './address.js';
 import { countPublish, forgetEditorDays, editorDaysBySite } from './editor-days.js';
 import { alertPayments, alertStripeRefused } from './alerts.js';   // alerts.js imports notifyOwner from here
 import { ownerAlertsOn, alertSubscribed, alertCancelling, alertSaidWhyCancelled, alertPaymentFailed, neverPublished, alertFirstPublish } from './owner-alerts.js';   // owner-alerts.js imports notifyOwner and needsYouToday from here
@@ -3050,7 +3054,10 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     // `welcome`: whether to ask this person the three first questions, and the choices they made (first-answers.js).
     // Left out while FIRST_QUESTIONS is off, so the dashboard draws as it did.
     const welcome = await welcomeFor(env, sess.account_id, { sites: rows.length });
-    return json({ account, operator: isCloudAdmin(sess, env), run_by: operatorFirst(env) || null, ...(welcome ? { welcome } : {}), ...(setUp ? { set_up: setUp } : {}), sites: rows, billing: billingOn(env), mail: customerMailOn(env), prepare: can, firstpass: can, editor_latest: editors.latest, hosting: can && hostingOn(env), domains, forwarding, keeps: can && keepsReady(env), brings: can && bringOn(env), looks: true, registers, ...(billingOn(env) && yearlyOn(env) ? { yearly: true } : {}), ...(cloudYearlyOn(env) ? { yearly_cloud: true } : {}) });
+    // `address`: whether to ask this person for an address, the one waiting for its link, and whether the one in
+    // use is confirmed (address.js). Left out while ADDRESS_CONFIRM is off.
+    const address = await addressFor(env, sess.account_id);
+    return json({ account, operator: isCloudAdmin(sess, env), run_by: operatorFirst(env) || null, ...(welcome ? { welcome } : {}), ...(address ? { address } : {}), ...(setUp ? { set_up: setUp } : {}), sites: rows, billing: billingOn(env), mail: customerMailOn(env), prepare: can, firstpass: can, editor_latest: editors.latest, hosting: can && hostingOn(env), domains, forwarding, keeps: can && keepsReady(env), brings: can && bringOn(env), looks: true, registers, ...(billingOn(env) && yearlyOn(env) ? { yearly: true } : {}), ...(cloudYearlyOn(env) ? { yearly_cloud: true } : {}) });
   }
 
   // Which repositories Kiln's GitHub App can reach for the person signed in:
@@ -3126,6 +3133,12 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     catch { try { began = await env.kiln_cloud.prepare('SELECT google_sub FROM accounts WHERE id = ?').bind(sess.account_id).first(); } catch { began = null; } }
     if (began && (began.google_sub || began.signin_email)) return json({ error: LINKED_ADDRESS, code: 'google_address' }, 403);
     const { email } = await request.json().catch(() => ({}));
+    // While ADDRESS_CONFIRM is on, a typed address waits until its own link is opened and Confirm pressed there
+    // (address.js), and is used for nothing before. Off, the address is set at once, as below.
+    if (addressConfirmOn(env)) {
+      const out = await askAddress(env, sess.account_id, email, { origin: selfOrigin(url, env) });
+      return json(out.body, out.status);
+    }
     const clean = email === '' || email === null ? null : mailAddress(email);
     if (email !== '' && email !== null && !clean) return json({ error: 'That does not look like an email address. Please check it and try again.' }, 400);
     await env.kiln_cloud.prepare('UPDATE accounts SET email = ? WHERE id = ?').bind(clean, sess.account_id).run();
@@ -4231,6 +4244,8 @@ export async function handleCloud(request, env, url, path, tools = {}) {
       // words (`first_answers`), and in `reasons` their own words and a count of each choice. Only added, only
       // while FIRST_QUESTIONS is on, and left out when the answers cannot be read.
       Object.assign(people, await overviewAnswers(env, people));
+      // While ADDRESS_CONFIRM is on, each customer's `address_state` and `address_pending` (address.js).
+      people.customers = await withAddressStates(env, people.customers);
       // Whether a note can be sent from here, and as whom (operator-write.js).
       people.write = writeSetup(env);
       // The activity record's newest lines (activity.js recentActivity: the last 90 days, at most 200), for the

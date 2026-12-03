@@ -263,7 +263,7 @@ CAMPAIGN_TAGS = "on"
 FIRST_QUESTIONS = "on"
 # Asking an account that has no address for one, and confirming it by a link
 # sent to it. Works only while Kiln can write to customers.
-ADDRESS_CONFIRM = "off"
+ADDRESS_CONFIRM = "on"
 # Why a person stopped: the question after free days end, "ask for 7 more
 # days", and the reason given to Stripe on cancelling. Needs CUSTOMER_CARD.
 LEAVING_QUESTIONS = "on"

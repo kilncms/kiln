@@ -535,7 +535,18 @@ export function domainMovedMail({ name, tempUrl, dashboard }) {
  * read, such as example.com. `link`: the page that signs them in. `code`: the
  * six digits they can type instead, in the window that asked.
  */
-export function signInLinkMail({ site, link, code, dashboard = false }) {
+export function signInLinkMail({ site, link, code, dashboard = false, confirm = false, hours = 24 }) {
+  // `confirm`: not a sign-in. Someone signed in to Kiln typed this address as the one to write to (address.js), and
+  // it is used for nothing until the link is opened and Confirm pressed there. No code: there is no window to type one in.
+  if (confirm) {
+    return message('Confirm your email address for Kiln', [
+      'Hello,',
+      'Someone signed in to Kiln asked us to write to this address about their own sites. If that was you, open this link and press Confirm:',
+      link,
+      `The link works once, for ${hours} hours. Until you confirm, Kiln sends nothing else here.`,
+      'If it was not you, ignore this email. Nothing changes without the link.',
+    ], 'You are getting this because this address was typed into a Kiln account.');
+  }
   const name = String(site || '').replace(/[\s\u0000-\u001f]+/g, ' ').trim() || 'your site';
   // `code` null: an address asked for many times in a day gets the link alone (index.js, EMAIL_LINKS_PER_DAY).
   const lines = (to) => (code ? [
