@@ -6,6 +6,75 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-03
+
+This release is for whoever runs a Kiln service. People who edit a site see no
+change but the wording of two emails. Everything new is switched off until
+its setting is "on", so a service you host yourself works as before after the
+update.
+
+### Added
+
+- **A customer card and log for the operator** (setting `CUSTOMER_CARD`, off
+  unless "on"; database migration `0028`). For each account the operator can
+  keep a few facts (what the person came for, why they left, the next step
+  and its day) and a dated log: notes, calls, what the operator wrote, what
+  the person answered and what they asked for, with when they were told it
+  was done. The admin routes are under `/admin/cloud/customer`, and
+  `/admin/cloud/customers.csv` downloads every customer with their card and
+  log for a spreadsheet. Only the operator can read or write any of it. While
+  the setting is off nothing is read or written. If you switch it on for a
+  service other people sign up to, say so on your privacy page first.
+- **"Write to these people today."** The admin overview lists the people
+  worth a note today (signed up and stuck, free days ending, a first change
+  published, a payment that failed and so on), one line a person, each with
+  a draft. `GET /admin/cloud/write` answers the draft and
+  `POST /admin/cloud/write` sends it as one plain-text email to the
+  account's own address, or only logs it when the operator sent it from
+  their own mail. One press sends once: the same note again, or a second
+  note to the same person within ten seconds, is refused, and a note that
+  could not be sent leaves no line saying it went. The note goes from
+  `OPERATOR_MAIL_FROM` (else `CUSTOMER_MAIL_FROM`) under the name in
+  `OPERATOR_NAME`.
+- **What the operator hears about customers** (setting `OWNER_ALERTS`, off
+  unless "on"): one short email to the operator's own address when somebody
+  subscribes, publishes a first change during the free days, sets a
+  subscription to end, or a payment fails, and one list a morning of the
+  people to write to that day. The list goes at the first five-minute run
+  from `OPERATOR_SUMMARY_HOUR` (8 unless set) and before 12:00 in
+  `OPERATOR_TIMEZONE` (America/New_York unless set). Each is sent once, and
+  none is ever addressed to a customer.
+- `OPERATOR_NAME`: the name of the person who runs the service. Its first
+  word signs the personal line in the customer emails and the operator's
+  notes. Unset, the emails carry no personal line and a draft no signature.
+- `kiln update --worker` and the packed worker carry the new files.
+
+### Changed
+
+- **The emails a customer gets say the one next step first.** The welcome
+  email and the reminder two days before the free days end are rewritten:
+  the reminder is worded by what the person has done so far (published a
+  change or not), and where the service has an operator's name the email
+  asks one question and makes one offer in that person's name.
+- The operator's "subscribed" email names the plan as customers read it.
+
+### Fixed
+
+- A note to the operator whose subject has letters outside ASCII (a site
+  called "Zoë's Café", or the arrow in the billing notes) now carries the
+  subject encoded the standard way for a mail header (RFC 2047), so it
+  arrives readable in every mail program.
+
+### Upgrading a service you host
+
+- Apply the database migrations before you deploy the new worker:
+  `npx wrangler d1 migrations apply <your database> --env <your environment> --remote`.
+  Migration `0028` adds two tables, `customer_log` and `customer_card`, and
+  changes nothing that exists. A worker on a database without them works as
+  before and keeps no card.
+- The card and the log are about a person and are removed with the account:
+  `docs/deleting-data.md` has the two extra statements for a removal by hand.
+
 ## [0.16.2] - 2026-12-02
 
 ### Fixed
