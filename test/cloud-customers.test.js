@@ -26,7 +26,7 @@ test('a customer is answered whole: who they are, how they sign in, their addres
     [site({ name: 'Rowing Club', kept: 1, plan: 'managed', status: 'active', stripe_subscription_id: 'sub_secret', billing_period: 'year', paid_until: NOW + 300 * DAY, last_publish: NOW - 60, stripe_customer_id: 'cus_secret' })],
   );
   assert.deepEqual(out.customers, [{
-    id: 'a1', who: '@ada', signs_in: ['github', 'google'], linked: true, address: 'ada@example.com',
+    id: 'a1', who: '@ada', name: null, signs_in: ['github', 'google'], linked: true, address: 'ada@example.com',
     created_at: NOW - 10 * DAY, last_seen: NOW - 3600, stage: 'paying', operator: false, came_from: null,
     sites: [{
       id: 's1', label: 'Rowing Club', origin: 'https://club.example', plan: 'managed', status: 'active', kept: true,

@@ -59,6 +59,12 @@ PROBLEM_TALLY = "off"
 # times each feature was used in a week, counts only. Off until the privacy
 # page says so. While it is anything but "on", nothing is written or read.
 FEATURE_USE = "off"
+# The customer card (worker/customer-card.js, migration 0028): the card and the
+# log the operator keeps about a customer: notes, what the operator wrote and
+# what the person answered, what they came for, why they left, the next step.
+# While it is anything but "on", nothing is written or read, and its routes
+# answer that nothing is recorded.
+CUSTOMER_CARD = "off"
 # The operator's alerts (worker/alerts.js): an email to the operator, "Kiln
 # alert: ...", when payments fail together, Stripe's messages are refused,
 # refused requests come in a burst or reach into another account (these three
@@ -200,6 +206,12 @@ PROBLEM_TALLY = "on"
 # times each feature was used in a week, counts only. Off until the privacy
 # page says so. While it is anything but "on", nothing is written or read.
 FEATURE_USE = "on"
+# The customer card (worker/customer-card.js, migration 0028): the card and the
+# log the operator keeps about a customer: notes, what the operator wrote and
+# what the person answered, what they came for, why they left, the next step.
+# While it is anything but "on", nothing is written or read, and its routes
+# answer that nothing is recorded.
+CUSTOMER_CARD = "on"
 # The operator's alerts (worker/alerts.js): an email to the operator, "Kiln
 # alert: ...", when payments fail together, Stripe's messages are refused,
 # refused requests come in a burst or reach into another account (these three
@@ -317,6 +329,12 @@ PROBLEM_TALLY = "on"
 # times each feature was used in a week, counts only. Off until the privacy
 # page says so. While it is anything but "on", nothing is written or read.
 FEATURE_USE = "on"
+# The customer card (worker/customer-card.js, migration 0028): the card and the
+# log the operator keeps about a customer: notes, what the operator wrote and
+# what the person answered, what they came for, why they left, the next step.
+# While it is anything but "on", nothing is written or read, and its routes
+# answer that nothing is recorded.
+CUSTOMER_CARD = "on"
 # The operator's alerts (worker/alerts.js): an email to the operator, "Kiln
 # alert: ...", when payments fail together, Stripe's messages are refused,
 # refused requests come in a burst or reach into another account (these three
