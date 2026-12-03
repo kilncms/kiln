@@ -601,3 +601,25 @@ test('the compose page: its facts carry what the person said at first sign-in an
   for (const key of ['site_now', 'editors', 'editor_days', 'publishes', 'copied_from']) assert.equal(key in plain.facts, false, key);
   assert.ok(!JSON.stringify(plain).includes('someone else will edit'));
 });
+
+test('the operator\'s list repeats where a person with no site said their site is, read from their account by the overview: only while the first questions are on, and a database before 0029 still answers', { skip: d1Skip }, async () => {
+  const base = 'Signed up 3 days ago and has not added a site: write to them at ben@example.com and ask what stopped them.';
+  /** ben signed up three days ago, has no site, and said (or did not say) where his site is. */
+  const detail = async (extra, site_now, change = "UPDATE accounts SET created_at = ?, site_now = ? WHERE id = 'acct-ben'") => {
+    const { env } = world(extra);
+    env.kiln_cloud.db.prepare(change).run(...[Date.now() - 3 * DAY - 60e3, site_now].slice(0, change.split('?').length - 1));
+    const found = await listed(env, 'not_set_up');
+    assert.equal(found.length, 1);
+    return found[0].detail;
+  };
+  assert.equal(await detail({ FIRST_QUESTIONS: 'on' }, 'builder'), `${base} They said their site is on a site builder.`);
+  assert.equal(await detail({ FIRST_QUESTIONS: 'on' }, 'none'), `${base} They said they do not have a site yet.`);
+  assert.equal(await detail({ FIRST_QUESTIONS: 'on', CAMPAIGN_TAGS: 'on', CAME_FROM_PAGES: 'on' }, 'github'), `${base} They said their site is in a GitHub repository.`, 'with the pages read in the same statement');
+  assert.equal(await detail({ FIRST_QUESTIONS: 'on' }, null), base, 'someone who said nothing: no sentence');
+  // Off: what is on the account is not read, and the line is what it was.
+  assert.equal(await detail({}, 'builder'), base);
+  assert.equal(await detail({ FIRST_QUESTIONS: 'off' }, 'builder'), base);
+  // On over a database that migration 0029 has not reached: the list is drawn without the sentence.
+  const before = { d1: { upTo: schemaFiles().findIndex(f => /0029_engage_b\.sql$/.test(f)) } };
+  assert.equal(await detail({ FIRST_QUESTIONS: 'on', ...before }, null, "UPDATE accounts SET created_at = ? WHERE id = 'acct-ben'"), base);
+});
