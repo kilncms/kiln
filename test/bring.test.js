@@ -743,13 +743,14 @@ test('the mail for a copy that worked: how many pages, that the site is up and w
   assert.equal(mail.subject, 'Your site is copied');
   assert.deepEqual(mail.text.split('\n\n'), [
     'Hello,',
-    'Kiln copied 25 pages from www.oakbakery.com into a new site called Oak Bakery. Kiln keeps its files for you, so there is nothing to install and nothing to store. Your old site was only read, and nothing on it was changed.',
+    'Kiln copied 25 pages from www.oakbakery.com into a new site called Oak Bakery. Your old site was only read, and nothing on it was changed.',
     'The copy is up at its temporary address, https://oak-bakery-1a2b3c4d.kiln-sites.workers.dev. Open that address to see your site.',
-    "Some things did not come across: shops and carts, forms that posted to the old site, logins and members' areas. The report on the site's row in your dashboard lists what to check.",
-    "To edit the site, open your dashboard and press Open the editor on the site's row. There is no password. Click any outlined words or picture, change them, and press Publish.",
-    ...free,
-    'Your dashboard:',
+    "Then try one change: open your dashboard and press Open the editor on the site's row. There is no password. Click any outlined words or picture, change them, and press Publish.",
     'https://app.example',
+    ...free,
+    'The rest, when you need it:',
+    "Kiln keeps the copy's files for you, so there is nothing to install and nothing to store.",
+    "Some things did not come across: shops and carts, forms that posted to the old site, logins and members' areas. The report on the site's row in your dashboard lists what to check.",
     'Kiln\nYou are getting this because a copy of www.oakbakery.com was asked for on Kiln Cloud with this email address. Reply to this email to reach a person.\n',
   ]);
   assert.match(siteCopiedMail({ name: 'Oak Bakery', address: 'https://a.example', from: 'https://b.example.org', pages: 1, endsAt, dashboard: 'https://app.example' }).text, /Kiln copied 1 page from b\.example\.org /);

@@ -13,7 +13,7 @@ import assert from 'node:assert/strict';
 import { generateKeyPairSync } from 'node:crypto';
 import worker from '../worker/index.js';
 import { expireStaleTrials, remindEndingTrials, noticeEndingHosting, hostingDownAt, hostingEndsAt } from '../worker/cloud.js';
-import { mailAddress, dayWords, siteAddedMail, trialEndingMail, trialEndedMail, editingStoppedMail, hostingEndingMail, sendMail, customerMailOn } from '../worker/mail.js';
+import { mailAddress, dayWords, siteAddedMail, siteStartedMail, siteCopiedMail, trialEndingMail, trialEndedMail, editingStoppedMail, hostingEndingMail, sendMail, customerMailOn, operatorFirst } from '../worker/mail.js';
 import { fakeKV, withFetch, jsonRes } from './worker-harness.js';
 import { cloudEnv, addSite, d1Skip } from './d1-fake.js';
 
@@ -45,6 +45,98 @@ test('the words: each message names the site, the day and the way out, in plain 
     assert.match(m.html, new RegExp(`<a href="${DASH}"`));
     assert.match(m.text, /You are getting this because rosasbakery\.example was added to Kiln Cloud/);
     assert.equal(/[—–]|!/.test(m.text), false, m.subject);
+  }
+});
+
+// ── The one next step first, and the operator's own lines ──
+
+const paragraphs = (m) => m.text.split('\n\n');
+const QUESTION = 'One question, if you have a second: what made you try Kiln today? Just reply, it comes straight to me.';
+const REST = 'The rest, when you need it:';
+
+test('a welcome mail leads with the one next step, and every fact the longer mail gave is still in it', () => {
+  const ends = Date.UTC(2026, 10, 17, 15);
+  const added = siteAddedMail({ origin: 'https://rosasbakery.example/', plan: 'cloud', endsAt: ends, dashboard: DASH });
+  const p = paragraphs(added);
+  assert.equal(p[1], "rosasbakery.example is added to Kiln. The next step is to finish the set-up on the site's row in your dashboard. Kiln adds itself to the site and marks what can be edited, each as one change in your own repository.");
+  assert.equal(p[2], DASH, 'the dashboard comes straight after the step that is done there');
+  assert.equal(p[3], 'Then try one change: open https://rosasbakery.example/kiln and sign in with GitHub. Click any outlined words or picture, change them, and press Publish.');
+  // the facts the mail has always stated
+  for (const fact of [
+    'The free trial runs until Tuesday, November 17. No card is needed for the trial.',
+    "To keep editing after Tuesday, November 17, press Subscribe on the site's row in your dashboard.",
+    'Kiln Cloud is $4.99 a month for the site, and you can cancel any time.',
+    'To let someone else edit, open the Kiln menu on your site and choose People & access. They sign in with Google, or with a link sent to their email, and need no GitHub account.',
+    'https://kilncms.com/owners',
+    'Reply to this email to reach a person.',
+  ]) assert.ok(added.text.includes(fact), fact);
+  assert.ok(p.indexOf(REST) > 3 && p.indexOf(REST) < p.findIndex(x => x.startsWith('To let someone else edit')), 'what is not the next step sits under "the rest"');
+  assert.ok(added.html.includes('<a href="https://kilncms.com/owners"') && added.html.includes(`<a href="${DASH}"`));
+});
+
+test('the welcome mails ask one question in the operator\'s name, and only on a service that has one', () => {
+  const ends = Date.UTC(2026, 10, 17, 15);
+  const make = (operator) => [
+    siteAddedMail({ origin: 'https://rosasbakery.example', plan: 'cloud', endsAt: ends, dashboard: DASH, operator }),
+    siteStartedMail({ name: 'Oak Bakery', address: 'https://oak-1.example', endsAt: ends, dashboard: DASH, operator }),
+    siteCopiedMail({ name: 'Oak Bakery', address: 'https://oak-1.example', up: true, from: 'https://oak.example', pages: 3, endsAt: ends, dashboard: DASH, operator }),
+  ];
+  for (const m of make('Ada Lovelace')) {
+    const p = paragraphs(m), q = p.indexOf(QUESTION);
+    assert.ok(q > 0, m.subject);
+    assert.equal(p[q + 1], 'Ada', 'signed with the first name alone');
+    assert.equal(p[q + 2], REST, 'asked before the rest');
+    assert.equal(/[—–]|!/.test(m.text), false);
+  }
+  for (const operator of [null, undefined, '', '   ']) for (const m of make(operator)) {
+    assert.equal(m.text.includes('what made you try Kiln'), false, 'a service nobody answers for asks nothing');
+    assert.equal(/undefined|null\b/.test(m.text), false);
+  }
+  // a name cannot carry markup or a second line into a mail
+  const odd = siteAddedMail({ origin: 'https://x.example', plan: 'cloud', endsAt: ends, dashboard: DASH, operator: '<b>Ada</b>\nBcc: x@example.com' });
+  assert.doesNotMatch(odd.html, /<b>Ada/);
+  assert.doesNotMatch(odd.text, /Bcc:/);
+  assert.equal(operatorFirst({ OPERATOR_NAME: '  Ada   Lovelace ' }), 'Ada');
+  assert.equal(operatorFirst({}), null);
+  assert.equal(operatorFirst(null), null);
+});
+
+test('the mail two days before the end speaks to what the person has done, and offers a week more only where someone answers', () => {
+  const about = { origin: 'https://rosasbakery.example', plan: 'cloud', endsAt: Date.UTC(2026, 10, 17, 15), dashboard: DASH };
+  const KEEP = "press Subscribe on the site's row in your dashboard before then. Kiln Cloud is $4.99 a month for the site, and you can cancel any time.";
+  const did = trialEndingMail({ ...about, published: true });
+  assert.ok(did.text.includes(`You have already published changes to it with Kiln. To keep editing after Tuesday, November 17, ${KEEP}`));
+  const not = trialEndingMail({ ...about, published: false });
+  assert.ok(not.text.includes('You have not published a change with Kiln yet. It takes a minute to try: open https://rosasbakery.example/kiln and sign in. Click any outlined words or picture, change them, and press Publish.'));
+  assert.ok(not.text.includes(`To keep editing after Tuesday, November 17, ${KEEP}`));
+  // a site Kiln keeps the files of is edited from the dashboard, and its owner has never seen a repository
+  const kept = trialEndingMail({ ...about, plan: 'managed', kept: true, published: false });
+  assert.ok(kept.text.includes("It takes a minute to try: open your dashboard and press Open the editor on the site's row."));
+  assert.equal(/\/kiln and sign in|GitHub|repositor/.test(kept.text), false);
+  // where it is not known whether they published, the mail says neither, as it always did
+  const unknown = trialEndingMail(about);
+  assert.ok(unknown.text.includes(`To keep editing after that, ${KEEP}`));
+  assert.equal(/published a change|You have already published/.test(unknown.text), false);
+  // the offer
+  const OFFER = 'Need more time? Reply to this email and we add a week, once.';
+  for (const m of [did, not, kept, unknown]) {
+    assert.equal(m.text.includes(OFFER), false, 'no offer where nobody would answer it');
+    assert.ok(m.text.includes('If you do nothing, editing switches off on Tuesday, November 17. Your site, its files and everything already published stay exactly as they are, and subscribing later turns editing back on.'));
+  }
+  const offered = paragraphs(trialEndingMail({ ...about, published: false, operator: 'Ada Lovelace' }));
+  assert.equal(offered[offered.indexOf(DASH) + 1], OFFER, 'the offer sits straight after the dashboard');
+});
+
+test('the mail when a trial has ended asks what made the person stop, in the operator\'s name where there is one', () => {
+  const about = { origin: 'https://rosasbakery.example', plan: 'cloud', dashboard: DASH };
+  const asked = paragraphs(trialEndedMail({ ...about, operator: 'Ada Lovelace' }));
+  assert.deepEqual(asked.slice(-4, -1), ['If Kiln was not right for the site, there is nothing to cancel and nothing to remove.', 'What made you stop? Just reply. I read every answer.', 'Ada']);
+  const plain = trialEndedMail(about).text;
+  assert.ok(plain.includes('If Kiln was not right for the site, there is nothing to cancel and nothing to remove. We would be glad to hear what was missing: reply to this email.'));
+  assert.equal(plain.includes('What made you stop?'), false);
+  for (const text of [asked.join('\n\n'), plain]) {
+    assert.ok(text.includes('Your site, its files and everything already published are untouched. Nothing was charged, and nothing will be.'));
+    assert.ok(text.includes("To turn editing back on, press Subscribe on the site's row in your dashboard. Kiln Cloud is $4.99 a month for the site. Editing comes back as soon as the payment is confirmed."));
   }
 });
 
@@ -108,10 +200,26 @@ test('two days before a trial ends its owner is told, once, and only for a trial
   assert.equal(mail.out.length, 1);
   assert.equal(mail.out[0].to, 'ada@example.com');
   assert.match(mail.out[0].subject, /^The Kiln free trial for soon\.example ends on /);
+  assert.match(mail.out[0].text, /You have not published a change with Kiln yet\./, 'the site has no publish on record');
+  assert.doesNotMatch(mail.out[0].text, /Need more time\?/, 'this service has no operator to answer');
   // five minutes later, and the next day: not again
   assert.equal(await remindEndingTrials(env, now + 5 * 60e3), 0);
   assert.equal(await remindEndingTrials(env, now + DAY), 0);
   assert.equal(mail.out.length, 1);
+});
+
+test('the reminder knows who has published a change, and carries the operator\'s offer on a service that has an operator', { skip: d1Skip }, async () => {
+  const mail = box();
+  const env = cloud(mail, { OPERATOR_NAME: 'Ada Lovelace' });
+  const now = Date.now();
+  addSite(env, { id: 'busy', origin: 'https://busy.example', status: 'trialing', created_at: now - 5.2 * DAY });
+  addSite(env, { id: 'idle', origin: 'https://idle.example', status: 'trialing', created_at: now - 5.3 * DAY });
+  env.kiln_cloud.exec('UPDATE sites SET last_publish = ? WHERE id = ?', now - DAY, 'busy');
+  assert.equal(await remindEndingTrials(env, now), 2);
+  const of = (host) => mail.out.find(m => m.subject.includes(host)).text;
+  assert.match(of('busy.example'), /You have already published changes to it with Kiln\./);
+  assert.match(of('idle.example'), /You have not published a change with Kiln yet\./);
+  for (const host of ['busy.example', 'idle.example']) assert.match(of(host), /Need more time\? Reply to this email and we add a week, once\./);
 });
 
 test('an account with no address is skipped, and gets the reminder once it has given one', { skip: d1Skip }, async () => {

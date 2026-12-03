@@ -70,7 +70,7 @@ import { RUNBOOK_HTML } from './runbook.js';
 import { billingOn, providerName, subscriptionOf, subscriptionProvider, subscriptionSql, stripeYearlyOn, stripeCloudYearlyOn, stripeCheckout, stripePortal, stripeCancel, stripeCall, verifyStripeSignature, stripeSignatureShaped, stripeStoreMode, monthlyPrice, planForPrice, periodForPrice, knownPrices, sitePrice } from './billing.js';
 import { troubleBody, forDashboard, githubSilent, UNCONFIRMED_GOOGLE, DASHBOARD_SIGN_IN_STOPPED, ACCOUNT_NOT_READY, NO_GOOGLE_SIGN_IN, EMAIL_ACCOUNT_NOT_READY, TWO_ACCOUNTS } from './signin-trouble.js';
 import { startSignIn, startedHere, signInOver, STARTED_ELSEWHERE } from './signin-trouble.js';
-import { customerMailOn, mailAddress, addressSql, accountAddress, sendOnce, siteAddedMail, siteStartedMail, trialEndingMail, trialEndedMail, editingStoppedMail, hostingEndingMail, domainNameServersMail, domainLiveMail, domainReminderMail, domainPutAwayMail, domainMovedMail, forwardOnMail, forwardWaitingMail, trialEndsAt, TRIAL_NOTICE_DAYS } from './mail.js';
+import { customerMailOn, mailAddress, addressSql, accountAddress, sendOnce, operatorFirst, siteAddedMail, siteStartedMail, trialEndingMail, trialEndedMail, editingStoppedMail, hostingEndingMail, domainNameServersMail, domainLiveMail, domainReminderMail, domainPutAwayMail, domainMovedMail, forwardOnMail, forwardWaitingMail, trialEndsAt, TRIAL_NOTICE_DAYS } from './mail.js';
 import { planPrepare, applyPrepare, publicPlan, prepareSentence, PrepareError, SETUP_COMMAND, readPages, VIA_KILN, astroAfter, ASTRO_GUIDE, gh } from './prepare.js';
 import { planFirstPass, applyFirstPass, publicFirstPass, firstPassSentence, astroAfterSentences } from './firstpass.js';
 import { planUpdate, applyUpdate, publicUpdate, updateSentence, editorStanding, latestStamp, rememberLatest, noteRepoBuild, UPDATE_COMMAND } from './update.js';
@@ -2142,10 +2142,13 @@ export async function remindEndingTrials(env, now = Date.now()) {
        WHERE s.status = 'trialing' AND ${await subscriptionSql(env, 's.')} IS NULL AND s.created_at <= ? AND s.created_at > ?
        ORDER BY s.created_at LIMIT ${MAILS_PER_RUN}`
     ).bind(now - (TRIAL_GRACE_DAYS - TRIAL_NOTICE_DAYS) * day, now - TRIAL_GRACE_DAYS * day).all();
-    const rows = await ask(LEAVING_COLUMNS, LEAVING_JOIN).catch(() => ask('', ''));
+    // `last_publish` says whether the person has published a change yet, which the mail speaks to; a database
+    // without the column is asked without it, and the mail then says neither.
+    const rows = await ask(`${LEAVING_COLUMNS}, s.last_publish, 1 AS knows_publish`, LEAVING_JOIN).catch(() => ask(LEAVING_COLUMNS, LEAVING_JOIN)).catch(() => ask('', ''));
     for (const r of rows?.results || []) {
       if (!mailAddress(r.email)) continue;
-      const res = await sendOnce(env, `trial-soon:${r.id}`, r.email, trialEndingMail({ origin: r.origin, plan: r.plan, kept: !!r.kept, domain: r.domain || null, endsAt: trialEndsAt(r.created_at, TRIAL_GRACE_DAYS), dashboard: env.CLOUD_DASHBOARD || 'https://app.kilncms.com' }));
+      const res = await sendOnce(env, `trial-soon:${r.id}`, r.email, trialEndingMail({ origin: r.origin, plan: r.plan, kept: !!r.kept, domain: r.domain || null, endsAt: trialEndsAt(r.created_at, TRIAL_GRACE_DAYS), dashboard: env.CLOUD_DASHBOARD || 'https://app.kilncms.com',
+        published: r.knows_publish ? !!r.last_publish : null, operator: operatorFirst(env) }));
       if (res.ok) sent++;
     }
   } catch (e) {
@@ -2180,7 +2183,7 @@ export async function expireStaleTrials(env) {
     await notifyOwner(env, `Kiln: ${rows.length} trial${rows.length === 1 ? '' : 's'} expired unpaid`, rows.map(r => `${r.repo} (${r.origin})`));
     // The owner of each is told too, once: the trial used to end in silence.
     for (const r of rows.slice(0, MAILS_PER_RUN)) {
-      if (r.id && mailAddress(r.email)) await sendOnce(env, `trial-ended:${r.id}`, r.email, trialEndedMail({ origin: r.origin, plan: r.plan, kept: !!r.kept, domain: r.domain || null, dashboard: env.CLOUD_DASHBOARD || 'https://app.kilncms.com' }));
+      if (r.id && mailAddress(r.email)) await sendOnce(env, `trial-ended:${r.id}`, r.email, trialEndedMail({ origin: r.origin, plan: r.plan, kept: !!r.kept, domain: r.domain || null, dashboard: env.CLOUD_DASHBOARD || 'https://app.kilncms.com', operator: operatorFirst(env) }));
     }
   }
 }
@@ -3080,7 +3083,7 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     const to = await accountEmail(env, sess.account_id);
     const checkout = await startCheckout(env, site, { email: to, accountId: sess.account_id });
     // The mail about the free trial is for a site that has one.
-    if (site.status === 'trialing') await sendOnce(env, `added:${site.id}`, to, siteAddedMail({ origin: site.origin, plan: site.plan, endsAt: trialEndsAt(site.created_at, TRIAL_GRACE_DAYS), dashboard: dash }));
+    if (site.status === 'trialing') await sendOnce(env, `added:${site.id}`, to, siteAddedMail({ origin: site.origin, plan: site.plan, endsAt: trialEndsAt(site.created_at, TRIAL_GRACE_DAYS), dashboard: dash, operator: operatorFirst(env) }));
     await notifyOwner(env, `New Kiln site: ${site.repo}`, [
       `Plan: ${site.plan} (${site.status === 'trialing' ? 'trialing' : 'its free days were already over'})`,
       `Origin: ${site.origin}`,
@@ -3133,7 +3136,7 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     // all three). The site is started whether or not the mail goes.
     try {
       const to = await accountEmail(env, sess.account_id);
-      await sendOnce(env, `started:${out.site.id}`, to, siteStartedMail({ name: typed || name, address: out.site.origin, endsAt: trialEndsAt(out.site.created_at, TRIAL_GRACE_DAYS), dashboard: dash }));
+      await sendOnce(env, `started:${out.site.id}`, to, siteStartedMail({ name: typed || name, address: out.site.origin, endsAt: trialEndsAt(out.site.created_at, TRIAL_GRACE_DAYS), dashboard: dash, operator: operatorFirst(env) }));
     } catch { /* a mail that could not go is not a reason to fail the start */ }
     const site = await listedSite(request, env, url, tools, out.site.id);
     // `free_days`: one sentence for the dashboard to show when this site got no free days of its own.
