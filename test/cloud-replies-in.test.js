@@ -406,12 +406,46 @@ test('N1 (b): a quote or a backslash anywhere in Cloudflare\'s field passes noth
   assert.deepEqual(authPassed(arHead(HONEST_PASS.replace('header.s=s1', 'header.s=s\\1')), VICTIM), no, 'a backslash in a value');
 });
 
-test('N1 (c): two dmarc= results or two spf= results pass nothing, whichever of them passes; two dkim results (two signatures) are still read', () => {
+test('N1 (c): two dmarc= results or two spf= results that both name smtp.mailfrom pass nothing, whichever of them passes; two dkim results (two signatures) are still read', () => {
   const no = { any: false, dmarc: false };
   assert.deepEqual(authPassed(arHead(`mx.cloudflare.net; dmarc=fail header.from=${VICTIM}; dmarc=pass header.from=${VICTIM}`), VICTIM), no, 'two dmarc, the second passes');
   assert.deepEqual(authPassed(arHead(`mx.cloudflare.net; dmarc=pass header.from=${VICTIM}; dmarc=pass header.from=${VICTIM}`), VICTIM), no, 'two dmarc, both pass');
   assert.deepEqual(authPassed(arHead(`mx.cloudflare.net; spf=fail smtp.mailfrom=x@attacker.example; spf=pass smtp.mailfrom=a@${VICTIM}; dmarc=fail header.from=${VICTIM}`), VICTIM), no, 'two spf, the second passes');
   assert.deepEqual(authPassed(arHead(`mx.cloudflare.net; dkim=pass header.d=other.example; dkim=pass header.d=${VICTIM}; spf=none; dmarc=pass header.from=${VICTIM}`), VICTIM), { any: true, dmarc: true }, 'two dkim');
+});
+
+// ─── Cloudflare's real field: one SPF result for the HELO, one for the envelope sender ───
+
+// Word for word as Cloudflare wrote it on a message from Kiln's own sender to the staging reply address (folded as it came).
+const CF_REAL = [
+  'mx.cloudflare.net;',
+  '\tdkim=pass header.d=kilncms.com header.s=cf-bounce header.b=B+dPvOJs;',
+  '\tdkim=pass header.d=cloudflare-smtp.net header.s=cf2024-1 header.b=b01GYu6o;',
+  '\tdmarc=pass header.from=kilncms.com policy.dmarc=reject;',
+  '\tspf=none (mx.cloudflare.net: no SPF records found for postmaster@bg-jc.cloudflare-smtp.net) smtp.helo=bg-jc.cloudflare-smtp.net;',
+  '\tspf=pass (mx.cloudflare.net: domain of b1aujw4q7eps7efo5ur4if5fmxs6pak4cepaukndlkmduupsickq@cf-bounce.kilncms.com designates 104.30.16.92 as permitted sender) smtp.mailfrom=b1aujw4q7eps7efo5ur4if5fmxs6pak4cepaukndlkmduupsickq@cf-bounce.kilncms.com;',
+  '\tarc=none smtp.remote-ip=104.30.16.92',
+].join(CRLF);
+
+test('Cloudflare\'s real field, with its two SPF results (smtp.helo and smtp.mailfrom), passes for its From domain and for no other', () => {
+  assert.deepEqual(authPassed(arHead(CF_REAL), 'kilncms.com'), { any: true, dmarc: true }, 'its own From domain');
+  assert.deepEqual(authPassed(arHead(CF_REAL), VICTIM), { any: false, dmarc: false }, 'another domain');
+  // DMARC failed: no days by reply. `any` still reads the DKIM and SPF passes that align with kilncms.com, as it always has.
+  assert.deepEqual(authPassed(arHead(CF_REAL.replace('dmarc=pass', 'dmarc=fail')), 'kilncms.com'), { any: true, dmarc: false }, 'the same field with dmarc=fail');
+  const allFail = CF_REAL.replace('dmarc=pass', 'dmarc=fail').replace(/dkim=pass/g, 'dkim=fail').replace('spf=pass', 'spf=fail');
+  assert.deepEqual(authPassed(arHead(allFail), 'kilncms.com'), { any: false, dmarc: false }, 'the same field with everything failed');
+});
+
+test('SPF counts only the smtp.mailfrom result: a passing smtp.helo never counts; two smtp.mailfrom results, or two dmarc results, pass nothing', () => {
+  const no = { any: false, dmarc: false };
+  assert.deepEqual(authPassed(arHead(`mx.cloudflare.net; dkim=none; spf=pass smtp.helo=mail.${VICTIM}; spf=fail smtp.mailfrom=a@${VICTIM}; dmarc=fail header.from=${VICTIM}`), VICTIM), no, 'a passing smtp.helo, a failing smtp.mailfrom');
+  assert.deepEqual(authPassed(arHead(`mx.cloudflare.net; dkim=none; spf=fail smtp.mailfrom=a@${VICTIM}; spf=pass smtp.helo=mail.${VICTIM}; dmarc=fail header.from=${VICTIM}`), VICTIM), no, 'the same, the other way round');
+  assert.deepEqual(authPassed(arHead(`mx.cloudflare.net; dkim=none; spf=pass smtp.helo=${VICTIM}; dmarc=fail header.from=${VICTIM}`), VICTIM), no, 'a passing smtp.helo alone');
+  assert.deepEqual(authPassed(arHead(`mx.cloudflare.net; dkim=none; spf=none smtp.helo=mail.${VICTIM}; spf=pass smtp.mailfrom=a@${VICTIM}; dmarc=fail header.from=${VICTIM}`), VICTIM), { any: true, dmarc: false }, 'an smtp.helo result beside a passing smtp.mailfrom (the honest shape)');
+  assert.deepEqual(authPassed(arHead(`mx.cloudflare.net; dkim=none; spf=pass smtp.mailfrom=a@${VICTIM}; spf=pass smtp.mailfrom=b@${VICTIM}; dmarc=pass header.from=${VICTIM}`), VICTIM), no, 'two smtp.mailfrom results, both pass');
+  assert.deepEqual(authPassed(arHead(`mx.cloudflare.net; dkim=none; spf=none smtp.helo=x.attacker.example; spf=pass smtp.mailfrom=x@attacker.example; spf=pass smtp.helo=y.attacker.example smtp.mailfrom=a@${VICTIM}; dmarc=fail header.from=${VICTIM}`), VICTIM), no, 'a second smtp.mailfrom hidden beside a smtp.helo');
+  assert.deepEqual(authPassed(arHead(CF_REAL.replace('policy.dmarc=reject;', `policy.dmarc=reject;${CRLF}\tdmarc=pass header.from=${VICTIM};`)), 'kilncms.com'), no, 'the real field with a second dmarc result');
+  assert.deepEqual(authPassed(arHead(CF_REAL.replace('arc=none', `spf=pass smtp.mailfrom=a@${VICTIM}; arc=none`)), VICTIM), no, 'the real field with a second smtp.mailfrom result');
 });
 
 test('N1 (a): through the handler, an envelope sender with a quote, a bracket, ";", a backslash or a space records nothing (reason authentication) though Cloudflare\'s field passes; it is forwarded first all the same; an honest one is kept', { skip: d1Skip }, async () => {
