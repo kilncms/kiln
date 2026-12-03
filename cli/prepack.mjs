@@ -51,6 +51,7 @@ const items = [
   ['worker/security-log.js', 'worker/security-log.js'],     // ditto — the security log (switched off until SECURITY_LOG is "on")
   ['worker/problems.js', 'worker/problems.js'],             // ditto — the problem tally (switched off until PROBLEM_TALLY is "on")
   ['worker/feature-use.js', 'worker/feature-use.js'],       // ditto — feature use (switched off until FEATURE_USE is "on")
+  ['worker/editor-days.js', 'worker/editor-days.js'],       // ditto — the days an editor was opened (switched off until EDITOR_DAYS is "on")
   ['worker/section-scope.js', 'worker/section-scope.js'],   // ditto — section limits on page writes
   ['worker/source.js', 'worker/source.js'],                 // ditto — source-mode endpoints
   ['worker/lookafter.js', 'worker/lookafter.js'],           // imported by worker/cloud.js and worker/hosted.js: a hosted site gets Kiln, a character set, a first pass and a current editor by itself
