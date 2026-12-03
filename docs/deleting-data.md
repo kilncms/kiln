@@ -68,19 +68,45 @@ There is no button for this yet: the operator does it.
    account_id = '<id>'); DELETE FROM editor_days WHERE site_id NOT IN
    (SELECT id FROM sites);
    DELETE FROM customer_log WHERE account_id = '<id>'; DELETE FROM
-   customer_card WHERE account_id = '<id>'; DELETE FROM gates WHERE key GLOB
-   'auto*:<id>:*'; DELETE FROM accounts WHERE id =
+   customer_card WHERE account_id = '<id>'; DELETE FROM activity WHERE
+   account_id = '<id>'; DELETE FROM kept_starts WHERE account_id = '<id>';
+   DELETE FROM conversions WHERE account_id = '<id>'; DELETE FROM
+   security_log WHERE account_id = '<id>'; DELETE FROM gates WHERE key GLOB
+   'auto*:<id>:*' OR key GLOB 'auto*:<id>' OR key GLOB 'asks:*:<id>:*';
+   DELETE FROM accounts WHERE id =
    '<id>'; UPDATE customer_card SET off_list = NULL, same_as = NULL WHERE
    same_as = '<id>'"`.
    The last statement is for an account the operator left off the list as
    another login of this person: with this account gone, that one is the
-   person, and is back on the list.
-3. For each repository the sites had, delete the KV entries that name it:
+   person, and is back on the list. `gates` holds the marks of the automatic
+   notes (`auto:<note>:<id>:<site>`, `autofail:auto:…`, `autorest:<id>`,
+   `autoweek:<id>`) and of what the person asked from the dashboard
+   (`asks:<kind>:<id>:<day>`): ids and times only. The stop link's token, the
+   stop and the pause of the automatic notes are columns of the account's row
+   and go with it. `registrations` (domains Kiln registered for them) has the
+   account's id too: delete its rows (`DELETE FROM registrations WHERE
+   account_id = '<id>'`) once no domain of theirs is still being handed over.
+   Read each table back with `SELECT COUNT(*) … WHERE account_id = '<id>'`.
+3. Delete the KV entries written under the account's id. List each prefix
+   (`npx wrangler kv key list --binding KILN --remote --prefix <prefix>`) and
+   delete what it lists (`npx wrangler kv key delete --binding KILN --remote
+   <key>`): `brought:<id>:` (sites they brought in), `keptup:<id>:` and
+   `keeplock:<id>` (kept sites), `welcomen:<id>:` (first-visit answers asked),
+   `cgh:<id>` (GitHub repositories they made, also `cgh:<id>:…`), `cghn:<id>:`
+   and `linkn:<id>:` (counts, two hours), `changes:<id>`, `look:<id>`,
+   `people:<id>`, `regsearch:d:<id>` and `regsearch:h:<id>` (domain searches),
+   `addr-again:<id>:` and `addr-asks:<id>:` (address confirmations). Two kinds
+   hold the id inside the key or the value, not at the front: list `nhide:`
+   and delete the keys with `:<id>:` in them (lines of "Needs you" the
+   operator hid, 30 days), and list `csess:` and delete each dashboard sign-in
+   whose value has `"account_id":"<id>"` (30 days). The automatic notes keep
+   nothing in KV; a reply's mark (`reply:<hash>` in `gates`) holds no person.
+4. For each repository the sites had, delete the KV entries that name it:
    `people:<repo>`, `ebuild:<repo>`, every `cmt:<repo>:…`, every `sug:<repo>:…`, and the `sched:`,
    `atok:`, `esess:` and `msess:` entries whose value names the repository
    (`npx wrangler kv key list --binding KILN --remote --prefix <prefix>`, then
    `npx wrangler kv key delete --binding KILN --remote <key>`).
-4. The marks that count the free days hold nothing but a time:
+5. The marks that count the free days hold nothing but a time:
    `firstseen:<site address>`, `firstseen:repo:<GitHub's number for the
    repository>`, `firstseen:gh:<GitHub's number for the account>` and
    `firstseen:domain:<domain>`. They are what stops free days from being
@@ -88,12 +114,12 @@ There is no button for this yet: the operator does it.
    domain have free days once more. Delete them when the person asks for
    everything to go. `copied:<address>`, which counts how often an old site
    was copied in, goes by itself 30 days after the last copy.
-5. Ask them to uninstall the Kiln GitHub App from their repositories. Until
-   they do, an API token or a schedule left in KV could still commit, so step 3
+7. Ask them to uninstall the Kiln GitHub App from their repositories. Until
+   they do, an API token or a schedule left in KV could still commit, so step 4
    comes before telling them it is done.
-6. In Stripe, delete the customer if they ask for their billing record
+8. In Stripe, delete the customer if they ask for their billing record
    to go too.
-7. The daily backups still hold the data until they roll over (14 days). Say so
+9. The daily backups still hold the data until they roll over (14 days). Say so
    in the answer.
 
 ## A site's owner leaves Kiln but keeps their site
