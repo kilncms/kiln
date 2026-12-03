@@ -61,7 +61,7 @@
 import { autoNotesMode, notReady } from './engage.js';
 import { take, giveBack } from './gates.js';
 import { addLine, dropLine, cardOn, operatorTimeZone, chars, Refusal } from './customer-card.js';
-import { draftFor, notePerson, noteFacts, SUBJECT_MAX } from './operator-write.js';
+import { draftFor, notePerson, noteFacts, operatorName, SUBJECT_MAX } from './operator-write.js';
 import { mailAddress, operatorFirst, customerMailOn } from './mail.js';
 import { noteActivity } from './activity.js';
 import { alertAutoNotes } from './owner-alerts.js';
@@ -117,7 +117,7 @@ export const AUTO_TO_HOUR = 18;      // ... to 18:00
 export const AUTO_HOUR_MOST = 20;    // rule 7
 export const AUTO_WEEK_MOST = 3;
 export const AUTO_TEXT_MAX = 2000;   // the operator's own words for a note
-export const FOOTER = 'You get these notes because you have a Kiln account. To stop them:';
+export const FOOTER = 'You\'re getting this because you have a Kiln account. Stop these notes:';
 /** Kiln's own mails that count toward rule 1: the KV marks sendOnce writes (mail.js), for each of the person's sites. */
 const SERVICE_MAILS = ['added', 'started', 'trial-soon', 'trial-ended'];
 
@@ -196,7 +196,7 @@ export const inHours = (ms, timeZone) => { const h = hourIn(ms, timeZone); retur
 /** What the operator's own words may name, each filled for the person. */
 export const PLACES = Object.freeze(['hi', 'site', 'dashboard', 'operator']);
 const fill = (s, f) => String(s).replace(/\{(\w+)\}/g, (all, name) => ({
-  hi: f.first ? `Hi ${f.first},` : 'Hi,', site: f.site_label || 'your site', dashboard: f.dashboard || 'your dashboard', operator: f.operator || '',
+  hi: f.first ? `Hi ${f.first}!` : 'Hi there!', site: f.site_label || 'your site', dashboard: f.dashboard || 'your dashboard', operator: f.operator || '',
 }[name] ?? all));
 
 /**
@@ -227,7 +227,7 @@ export function checkWords({ subject = null, text = null } = {}) {
  */
 export function wordsFor(key, facts = {}, setting = null) {
   const own = setting?.subject && setting?.text ? { subject: fill(setting.subject, facts), text: fill(setting.text, facts) } : null;
-  const w = own || draftFor(DRAFT_OF[key], facts);
+  const w = own || draftFor(DRAFT_OF[key], { ...facts, auto: true });
   if (!w || !w.subject || !w.text || /\[[^\]\n]*\]/.test(`${w.subject}\n${w.text}`)) return null;
   return w;
 }
@@ -245,7 +245,7 @@ const SAMPLE = Object.freeze({ first: 'Ada', site_label: 'ada.example.com', dash
 export function previewNote(env, key, words = null, sample = SAMPLE) {
   if (!AUTO_KEYS.includes(key)) return null;
   const mine = words ? checkWords(words) : { subject: null, text: null };
-  const w = wordsFor(key, { ...sample, operator: operatorFirst(env) || null }, mine);
+  const w = wordsFor(key, { ...sample, operator: operatorFirst(env) || null, operator_name: operatorName(env) || null }, mine);
   return w ? { subject: w.subject, text: `${w.text}\n\n${footer('https://kiln.example/notes/stop?t=…')}` } : null;
 }
 
@@ -620,7 +620,7 @@ export async function tryNote(env, body, { now = Date.now(), origin = null, tria
   if (account_id === undefined || account_id === null) {
     to = mailAddress(env.NOTIFY_TO);
     if (!to) throw new Refusal('There is no address of yours to send the try to (NOTIFY_TO).', 'no_address');
-    facts = { ...SAMPLE, operator: operatorFirst(env) || null };
+    facts = { ...SAMPLE, operator: operatorFirst(env) || null, operator_name: operatorName(env) || null };
     token = TRY_TOKEN;
   } else {
     if (!await isMine(env, account_id)) throw new Refusal(NOT_MINE, 'not_mine', 403);

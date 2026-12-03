@@ -104,7 +104,7 @@ test('write: the draft for a person is filled from their account and site, with 
   await quiet(async () => {
     const { status, body } = await draft(env, 'account=acct-ben&site=site-ben&kind=trial_ending');
     assert.equal(status, 200);
-    const facts = { first: 'Ben', operator: 'Olive', site_label: 'ben-example/shop', site_origin: 'https://shop.example', editor_link: 'https://shop.example/kiln', day: dayWords(benSite.created_at + 7 * DAY), stops_day: null, price: '$4.99', dashboard: 'https://app.example', published: false, hosted: false, told: null, asked: null };
+    const facts = { first: 'Ben', operator: 'Olive', operator_name: 'Olive Operator', site_label: 'ben-example/shop', site_origin: 'https://shop.example', editor_link: 'https://shop.example/kiln', day: dayWords(benSite.created_at + 7 * DAY), stops_day: null, price: '$4.99', dashboard: 'https://app.example', published: false, hosted: false, told: null, asked: null };
     assert.deepEqual(body, {
       ok: true, recording: true, to: 'ben@example.com', login: 'ben-example', can_send: true, from: 'Olive Operator <cloud@example.com>', reply_to: 'hello@example.com',
       kind: 'trial_ending',
@@ -134,11 +134,11 @@ test('write: the draft for a person is filled from their account and site, with 
     assert.equal(withNote.text.includes('a shop for my club'), false);
     env.kiln_cloud.exec('DELETE FROM customer_card WHERE account_id = ?', 'acct-ben');
     // The first-publish note greets like every other.
-    assert.match((await draft(env, 'account=acct-ben&kind=first_publish')).body.text, /^Hi Ben,\n\nNice\. Your change is live on ben-example\/shop\./);
+    assert.match((await draft(env, 'account=acct-ben&kind=first_publish')).body.text, /^Hi Ben!\n\nI just saw your first change go live on ben-example\/shop\./);
     // A person with no name is greeted without one; a site Kiln keeps is opened from the dashboard.
     const ada = (await draft(env, 'account=acct-1&kind=not_published')).body;
     assert.equal(ada.to, 'ada@example.com');
-    assert.match(ada.text, /^Hi,\n\nada\/club is in Kiln\./);
+    assert.match(ada.text, /^Hi there!\n\nada\/club is all set up in Kiln, which is the hard part done\./);
     assert.equal(ada.facts.editor_link, 'https://app.example');
     assert.deepEqual([ada.facts.published, ada.facts.hosted, ada.facts.first], [true, true, null]);
     assert.deepEqual(ada.kinds.map(k => k.kind), ['blank', 'say_hello', 'not_published', 'first_publish', 'check_in']);
@@ -146,7 +146,7 @@ test('write: the draft for a person is filled from their account and site, with 
     const eve = (await draft(env, 'account=acct-eve&kind=not_set_up')).body;
     assert.deepEqual([eve.to, eve.login, eve.can_send, eve.site_id], [null, 'eve-example', false, null]);
     assert.deepEqual(eve.kinds.map(k => k.kind), ['blank', 'say_hello', 'not_set_up', 'check_in']);
-    assert.equal(eve.subject, 'Want me to connect it?');
+    assert.equal(eve.subject, 'Want a hand getting your site in?');
     // What they asked for goes into "it's live", in their words, and only when it is theirs.
     const theirs = await addLine(env, { account_id: 'acct-ben', kind: 'asked', text: `Can I edit the footer? ${HOSTILE}`, by: 'person', at: now });
     const adas = await addLine(env, { account_id: 'acct-1', kind: 'asked', text: 'A darker theme', by: 'person', at: now });
@@ -170,7 +170,7 @@ test('write: the draft for a person is filled from their account and site, with 
   const bare = world({ OPERATOR_NAME: undefined, NOTIFY: undefined });
   await quiet(async () => {
     const { body } = await draft(bare.env, 'account=acct-ben&kind=say_hello');
-    assert.equal(body.text, 'Hi Ben,\n\nI built Kiln, and I read every reply.\n\nWhat made you sign up today, and what\'s the first thing you want to change on your site?\n\nIf you send me your site\'s link, I\'ll set it up in Kiln for you.');
+    assert.equal(body.text, 'Hi Ben!\n\nThanks so much for signing up for Kiln!\n\nI\'m curious what brought you here. What\'s the site you have in mind, and what would you love to be able to change on it yourself?\n\nIf you\'d rather skip the setup, just reply with your site\'s address and I\'ll get it into Kiln for you. Happy to do it.');
     assert.deepEqual([body.to, body.can_send, body.from, body.reply_to], ['ben@example.com', false, null, null]);
   });
   assert.equal(sent.length, 0, 'reading a draft sends nothing');
