@@ -69,11 +69,11 @@ const oneLine = (v) => String(v ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').r
 /**
  * Text a person typed (a name, a site's name) as plain letters on one line, for filling into a note, a draft or
  * the operator's alerts: control characters (C0 and C1) become a space; zero-width characters (U+200B to U+200F,
- * U+2060 to U+2064, U+FEFF) and the ones that change the direction of text (U+202A to U+202E, U+2066 to U+2069)
+ * U+2060 to U+2064, U+FEFF, and the blanks U+2800 and U+3164 that show as nothing) and the ones that change the direction of text (U+202A to U+202E, U+2066 to U+2069)
  * are taken out; runs of whitespace become one space. What is stored is not changed.
  */
 export function plainName(v) {
-  return String(v ?? '').replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ').replace(/[\u200b-\u200f\u2060-\u2064\ufeff\u202a-\u202e\u2066-\u2069]+/g, '').replace(/\s+/g, ' ').trim();
+  return String(v ?? '').replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ').replace(/[\u200b-\u200f\u2060-\u2064\ufeff\u202a-\u202e\u2066-\u2069\u2800\u3164]+/g, '').replace(/\s+/g, ' ').trim();
 }
 const cutTo = (s, max) => (chars(s) > max ? Array.from(s).slice(0, max).join('') : s);
 /** The first word of a name, or nothing: an address or a handle is not a name to greet by. */
@@ -96,7 +96,7 @@ export const VOICED = Object.freeze(['say_hello', 'not_set_up', 'no_site_last', 
 
 /**
  * One draft: { subject, text }, or null for a kind that is not a draft.
- * `facts`: { first, operator, operator_name, site_label, editor_link, day,
+ * `facts`: { first, operator, operator_name, site_label, editor_link, day, paid_until,
  * stops_day, price, dashboard, published, hosted, told, asked, removed_site,
  * auto }. `first` is the person's first name, `operator` the operator's first
  * name and `operator_name` their full name (the note is unsigned without
@@ -149,7 +149,7 @@ export function draftFor(kind, facts = {}) {
       `You mentioned other people will be editing ${site}, so here's how to let them in: open the Kiln menu on your site and choose People & access. They sign in with Google or a link sent to their email. No GitHub account, no passwords to hand out.`,
       'Shout if you\'d like me to add them for you.']],
     cancel_why: () => ['Sorry to see you go', [heyQuiet,
-      `I saw that you cancelled Kiln for ${site}. You're paid up until the end of your billing period, and everything stays exactly as it is until then.`,
+      `I saw that you cancelled Kiln for ${site}. You're paid up until ${f.paid_until || 'the end of your billing period'}, and everything stays exactly as it is until then.`,
       'Would you tell me what made you cancel? One line is plenty. I\'d much rather hear the hard truth than guess.',
       'Thank you for being a customer. It meant a lot.']],
     trial_ending: () => (f.published
@@ -281,6 +281,8 @@ function factsFor(env, who, site, { trialDays, dashboard, told = null, asked = n
     editor_link: site ? (site.kept || !origin ? dashboard : `${origin}/kiln`) : null,
     day: freeDaysEnd ? dayWords(freeDaysEnd) : null,
     stops_day: site?.status === 'past_due' && Number(site.access_until) ? dayWords(Number(site.access_until)) : null,
+    // The last day a cancelled site is paid for (its `access_until`), for the note that asks why they cancelled.
+    paid_until: site?.status === 'canceled' && Number(site.access_until) ? dayWords(Number(site.access_until)) : null,
     price: site?.plan === 'managed' ? '$14.99' : '$4.99',
     dashboard,
     published: !!site?.last_publish,

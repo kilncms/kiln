@@ -185,7 +185,7 @@ test('GET /admin/cloud/notes: every note in order with its keys, Kiln\'s words, 
   assert.deepEqual(r.body.places, ['{hi}', '{site}', '{dashboard}', '{operator}']);
   assert.equal(r.body.next_within_days, 7);
   assert.deepEqual(r.body.notes.map(n => n.key), AUTO_KEYS);
-  for (const n of r.body.notes) assert.deepEqual(Object.keys(n), ['key', 'label', 'when', 'about_site', 'mode', 'on', 'kiln', 'own', 'counts', 'next_thing', 'next_words'], n.key);
+  for (const n of r.body.notes) assert.deepEqual(Object.keys(n), ['key', 'label', 'when', 'about_site', 'mode', 'on', 'kiln', 'raw', 'own', 'counts', 'next_thing', 'next_words'], n.key);
   const by = Object.fromEntries(r.body.notes.map(n => [n.key, n]));
   assert.deepEqual(by.hello.counts, { sent: 3, answered: 1, next: 1 });
   assert.deepEqual(by.try_one_change.counts, { sent: 0, answered: 0, next: 0 });

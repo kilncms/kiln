@@ -53,6 +53,17 @@
  * notes first ran (rule 4) is not written then, so the day the setting becomes
  * "on" stays the day the people already here are counted from.
  *
+ * One pause for everything (pauseAll, POST /admin/cloud/notes/pause-all, the
+ * `auto_notes_paused` table of migration 0031): while it is on, the job sends
+ * nothing and takes no mark, and the note that answers an ask for more days
+ * does not go (the days still do). A note whose moment passes during the
+ * pause goes after Resume only while its condition and window still hold.
+ * Notes in `ask` still wait on the operator's list, and his Send and Try, and
+ * the replies, go on. A database without the table reads as not paused.
+ *
+ * rawNote gives Kiln's own words of a note as a template the operator could
+ * save unchanged ({hi}, {site}, {dashboard}, {operator}; no footer).
+ *
  * tryNote sends one note now, as the job would, to the operator's own inbox or
  * to one of his "mine" accounts, for the operator to read (the admin page's Try).
  *
@@ -195,7 +206,12 @@ export const inHours = (ms, timeZone) => { const h = hourIn(ms, timeZone); retur
 
 /** What the operator's own words may name, each filled for the person. */
 export const PLACES = Object.freeze(['hi', 'site', 'dashboard', 'operator']);
-const fill = (s, f) => String(s).replace(/\{(\w+)\}/g, (all, name) => ({
+// `{hi},` greets the quieter way ("Hi Ada," / "Hi there,"). `{operator}` on a line of its own is a signature: the
+// operator's full name, as Kiln's own notes are signed; anywhere else it is their first name.
+const fill = (s, f) => String(s)
+  .replace(/\{hi\},/g, () => (f.first ? `Hi ${f.first},` : 'Hi there,'))
+  .replace(/^\{operator\}$/gm, () => f.operator_name || f.operator || '')
+  .replace(/\{(\w+)\}/g, (all, name) => ({
   hi: f.first ? `Hi ${f.first}!` : 'Hi there!', site: f.site_label || 'your site', dashboard: f.dashboard || 'your dashboard', operator: f.operator || '',
 }[name] ?? all));
 
@@ -226,7 +242,9 @@ export function checkWords({ subject = null, text = null } = {}) {
  * person can fill: such a note is not sent.
  */
 export function wordsFor(key, facts = {}, setting = null) {
-  const own = setting?.subject && setting?.text ? { subject: fill(setting.subject, facts), text: fill(setting.text, facts) } : null;
+  // In the note about a site they took off, {site} is that site, as Kiln's own words name it.
+  const placed = key === 'took_site_off' ? { ...facts, site_label: facts.removed_site || null } : facts;
+  const own = setting?.subject && setting?.text ? { subject: fill(setting.subject, placed), text: fill(setting.text, placed) } : null;
   const w = own || draftFor(DRAFT_OF[key], { ...facts, auto: true });
   if (!w || !w.subject || !w.text || /\[[^\]\n]*\]/.test(`${w.subject}\n${w.text}`)) return null;
   return w;
@@ -240,13 +258,41 @@ export const STOP_LINK_SAID = '(stop link)';
 const SAMPLE = Object.freeze({ first: 'Ada', site_label: 'ada.example.com', dashboard: 'https://app.kilncms.com', day: 'Friday, December 12', editors: 'few' });
 /**
  * What a note would say to a sample person, with the operator's words given
- * or Kiln's: { subject, text } with the footer, or null when it could not go.
+ * or Kiln's: { subject, text, body }, `text` with the footer and `body` the
+ * same words without it, or null when it could not go.
  */
 export function previewNote(env, key, words = null, sample = SAMPLE) {
   if (!AUTO_KEYS.includes(key)) return null;
   const mine = words ? checkWords(words) : { subject: null, text: null };
   const w = wordsFor(key, { ...sample, operator: operatorFirst(env) || null, operator_name: operatorName(env) || null }, mine);
-  return w ? { subject: w.subject, text: `${w.text}\n\n${footer('https://kiln.example/notes/stop?t=…')}` } : null;
+  return w ? { subject: w.subject, text: `${w.text}\n\n${footer('https://kiln.example/notes/stop?t=…')}`, body: w.text } : null;
+}
+
+/**
+ * Kiln's own words of one note as a template the operator could save
+ * unchanged: { subject, text }, or null where no honest one exists (come_back:
+ * its words have parts only a person can fill). The greeting is {hi} ({hi},
+ * for the quieter "Hi Ada,"), the site's name {site}, the dashboard or site
+ * link {dashboard}, the operator's first name {operator}, and the signature's
+ * name {operator} on a line of its own (filled with the full name); no footer.
+ * Saved and filled, it reads exactly as Kiln's words do, for a person with a
+ * name and a site, from an operator with a name. Where Kiln's words turn on a
+ * fact a template cannot carry, it is the version for the commonest case:
+ * first_publish for a site whose files are on GitHub (not one Kiln hosts);
+ * try_one_change with the dashboard as the link (Kiln's words give a site on
+ * GitHub its own /kiln link); cancel_why and more_days_given without the day
+ * ("the end of your billing period", "for another week").
+ */
+const MARK = Object.freeze({ first: '\uE000', site: '\uE001', dashboard: '\uE002', operator: '\uE003', operator_name: '\uE004' });
+export function rawNote(key) {
+  if (!AUTO_KEYS.includes(key)) return null;
+  const d = draftFor(DRAFT_OF[key], { first: MARK.first, site_label: MARK.site, removed_site: MARK.site, dashboard: MARK.dashboard, operator: MARK.operator, operator_name: MARK.operator_name, auto: true });
+  if (!d) return null;
+  const put = (s) => String(s).split(`Hi ${MARK.first}!`).join('{hi}').split(`Hi ${MARK.first},`).join('{hi},')
+    .split(MARK.site).join('{site}').split(MARK.dashboard).join('{dashboard}').split(MARK.operator_name).join('{operator}').split(MARK.operator).join('{operator}');
+  const w = { subject: put(d.subject), text: put(d.text) };
+  if (/[\uE000-\uE004]/.test(w.subject + w.text)) return null;
+  try { return checkWords(w); } catch { return null; }
 }
 
 // ─── The operator's settings (migration 0030) ───────────────────────────────
@@ -281,6 +327,25 @@ export async function saveNoteSetting(env, key, { on, mode, subject = null, text
 async function switchedOnAt(env, now) {
   await env.kiln_cloud.prepare('INSERT OR IGNORE INTO auto_notes_since (id, at) VALUES (1, ?)').bind(now).run();
   return Number((await env.kiln_cloud.prepare('SELECT at FROM auto_notes_since WHERE id = 1').first())?.at) || now;
+}
+
+/** The one pause (migration 0031): { paused, paused_at }. A database without its table reads as not paused. */
+export async function notesPaused(env) {
+  try {
+    const r = await env.kiln_cloud.prepare('SELECT at FROM auto_notes_paused WHERE id = 1').first();
+    return r ? { paused: true, paused_at: Number(r.at) || 0 } : { paused: false, paused_at: null };
+  } catch (e) { if (notReady(e)) return { paused: false, paused_at: null }; throw e; }
+}
+
+/** POST /admin/cloud/notes/pause-all: { paused: true | false }. Pausing again keeps the first moment. Answers { ok, paused, paused_at }. */
+export async function pauseAll(env, body, { now = Date.now() } = {}) {
+  if (!body || typeof body !== 'object' || Array.isArray(body) || typeof body.paused !== 'boolean') throw new Refusal('Send { paused: true } or { paused: false }.', 'bad_request');
+  const db = env.kiln_cloud;
+  try {
+    if (body.paused) await db.prepare('INSERT OR IGNORE INTO auto_notes_paused (id, at) VALUES (1, ?)').bind(Number(now) || 0).run();
+    else await db.prepare('DELETE FROM auto_notes_paused WHERE id = 1').run();
+  } catch (e) { if (notReady(e)) throw new Refusal('The pause is not set up on this database yet (migration 0031).', 'not_ready', 503); throw e; }
+  return { ok: true, ...(await notesPaused(env)) };
 }
 
 // ─── Sending ────────────────────────────────────────────────────────────────
@@ -441,6 +506,8 @@ export async function runAutoNotes(env, { now, people, invited = null, trialDays
   let since, settings;
   try { settings = await noteSettings(env); since = mine ? 0 : await switchedOnAt(env, now); }
   catch (e) { if (notReady(e)) return { ran: false, reason: 'not_ready' }; throw e; }
+  // The operator's one pause: nothing goes and no mark is taken; what is still due when it ends goes then.
+  if ((await notesPaused(env)).paused) return { ran: true, sent: 0, reason: 'paused' };
   if (!inHours(now, operatorTimeZone(env))) return { ran: true, sent: 0, reason: 'hours' };
   const world = typeof people === 'function' ? await people() : people;
   if (!world?.origin) return { ran: true, sent: 0, reason: 'no_origin' };
@@ -522,7 +589,7 @@ export async function autoMoreDays(env, accountId, siteId, { now, grant, origin 
   let note = null;
   try {
     const settings = await noteSettings(env);
-    if (settings.more_days_given.on && origin) note = await deliver(env, accountId, [{ key: 'more_days_given', site_id: siteId, base: now, due: now }], { now, origin, settings, trialDays, exempt: true });
+    if (settings.more_days_given.on && origin && !(await notesPaused(env)).paused) note = await deliver(env, accountId, [{ key: 'more_days_given', site_id: siteId, base: now, due: now }], { now, origin, settings, trialDays, exempt: true });
   } catch (e) { console.warn(JSON.stringify({ evt: 'auto_note_not_sent', note: 'more_days_given', err: String(e?.message || e).slice(0, 200) })); }
   return { given: true, trial_ends: r.body?.trial_ends ?? null, note: !!note?.sent };
 }

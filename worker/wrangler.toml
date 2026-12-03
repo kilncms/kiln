@@ -290,7 +290,12 @@ SET_UP_AUTOMATIC = "on"
 # copying of sites.
 OPERATOR_COPY = "on"
 AUTO_NOTES = "off"
-REPLIES_IN = "off"
+# Staging reads replies, for the proofs: a reply to its own address below
+# becomes a line on the card. Production's stays off.
+REPLIES_IN = "on"
+# Staging's own reply address: the replies handler reads it, and staging's
+# notes carry it as their Reply-To. Production's stays hello@kilncms.com.
+CUSTOMER_MAIL_REPLY_TO = "staging-replies@kilncms.com"
 
 [[env.staging.kv_namespaces]]
 binding = "KILN"

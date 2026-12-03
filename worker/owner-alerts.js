@@ -36,7 +36,8 @@ import { operatorTimeZone, dayIn } from './customer-card.js';
 import { subscriptionOf } from './billing.js';
 import { planOf } from './mail.js';   // the plan by the name customers read, never its code
 import { take } from './gates.js';
-import { notReady, autoNotesOn } from './engage.js';
+import { notReady, autoNotesOn, autoNotesMode } from './engage.js';
+import { notesPaused } from './auto-notes.js';
 import { NOTE_LABELS, DID_WORDS } from './auto-notes-admin.js';
 import { plainName } from './operator-write.js';   // names, site names and words in an alert: plain letters on one line, as in the notes
 
@@ -271,7 +272,8 @@ export async function morningSummary(env, { now = Date.now() } = {}) {
   const weekSays = !!week && (week.signups.length || week.sent || week.paid?.length || week.left.length);
   if (!list.length && !replies.length && !waiting.length && !sent.length && !weekSays) return { sent: false, why: 'nobody' };
   const people = new Set(list.map(n => n.account_id)).size;
-  const lines = [];
+  // The operator's one pause (auto-notes.js pauseAll) is said first, while it is on.
+  const lines = autoNotesMode(env) !== 'off' && (await notesPaused(env)).paused ? ['Notes are paused.', ''] : [];
   if (replies.length) {
     lines.push(`Replies waiting for you (${replies.length}):`);
     for (const r of replies.slice(0, SUMMARY_MAX)) lines.push(`- ${oneLine(r.who, 80)}, ${whenWords(r.at, env)}${r.answered ? `, to "${oneLine(r.answered.key ? r.answered.label : r.answered.subject || r.answered.label, 80)}"` : ''}${r.count > 1 ? ` (${r.count} replies)` : ''}: "${oneLine(r.words)}"`);

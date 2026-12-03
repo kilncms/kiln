@@ -20,7 +20,7 @@
  * Reads only, but for saveNote and customerAuto. None of it sends anything.
  */
 
-import { AUTO_NOTES, AUTO_KEYS, AUTO_PAUSE_DAYS, ONBOARDING, PLACES, CONTACT, NOTE_MODES, AUTO_VIA_SQL, APPROVED_VIA, notesDue, noteSettings, saveNoteSetting, checkWords, wordsFor, previewNote, footer, notesWaiting } from './auto-notes.js';
+import { AUTO_NOTES, AUTO_KEYS, AUTO_PAUSE_DAYS, ONBOARDING, PLACES, CONTACT, NOTE_MODES, AUTO_VIA_SQL, APPROVED_VIA, notesDue, noteSettings, saveNoteSetting, checkWords, wordsFor, previewNote, rawNote, notesPaused, footer, notesWaiting } from './auto-notes.js';
 import { autoNotesOn, autoNotesMode } from './engage.js';
 import { addLine, cardOn, operatorTimeZone, dayIn, Refusal, LEFT_REASONS } from './customer-card.js';
 import { notePerson, noteFacts } from './operator-write.js';
@@ -220,25 +220,28 @@ export async function autoOverview(env, { now, customers, entries = [], rows = [
   }
   const from = yesterdayStart(now, timeZone);
   const replies = await repliesWaiting(env, { now, whoBy }), sent = await kilnSent(env, { from, rows, whoBy });
-  if (!mineOnly) return { replies_waiting: replies, kiln_sent: sent };
+  const paused = (await notesPaused(env)).paused ? { notes_paused: true } : {};   // the one pause (pauseAll)
+  if (!mineOnly) return { replies_waiting: replies, kiln_sent: sent, ...paused };
   const theirs = (list) => list.filter(r => mineIds.has(r.account_id)).map(r => ({ ...r, mine: true }));
-  return { replies_waiting: theirs(replies), kiln_sent: theirs(sent) };
+  return { replies_waiting: theirs(replies), kiln_sent: theirs(sent), ...paused };
 }
 
 /**
  * The next automatic note one person would get, as far as can be told now:
- * { key, label, site_id, at }, or null. `at` is its moment, or the end of a
+ * { key, label, site_id, at } (+ `waits: true` for a note in `ask`, which
+ * waits for the operator's Send), or null. `at` is its moment, or the end of a
  * pause; the 48-hour rest, the hours and the caps can still move it later.
  */
 export function nextNote(entry, { now, ending = {}, settings, since, taken = new Set(), contact = 0, paused = 0 }) {
   const joined = Number(entry.p?.since) || 0;
   let best = null;
   for (const n of notesDue(entry, { now, ending, upcoming: true })) {
-    if (!settings[n.key]?.on || (ONBOARDING.includes(n.key) && joined < since)) continue;
+    const mode = settings[n.key]?.mode || (settings[n.key]?.on ? 'auto' : 'off');
+    if ((mode !== 'auto' && mode !== 'ask') || (ONBOARDING.includes(n.key) && joined < since)) continue;
     if (taken.has(`auto:${n.key}:${entry.p.id}:${n.site_id || '-'}`) || (contact && contact >= n.base)) continue;
     const at = Math.max(n.due, paused || 0);
     if (at >= n.until) continue;
-    if (!best || at < best.at) best = { key: n.key, label: NOTE_LABELS[n.key], site_id: n.site_id, at };
+    if (!best || at < best.at) best = { key: n.key, label: NOTE_LABELS[n.key], site_id: n.site_id, at, ...(mode === 'ask' ? { waits: true } : {}) };
   }
   return best;
 }
@@ -259,8 +262,10 @@ export async function notesPage(env, { rows = [] } = {}) {
     if (answeredIn(F, s.account_id, at, to)) c.answered++;
     if (didNext(key, didBetween(F, s.account_id, at, to))) c.next++;
   }
+  const pause = await notesPaused(env);
   return {
     auto_notes: autoNotesMode(env),
+    paused: pause.paused, paused_at: pause.paused_at,
     places: PLACES.map(n => `{${n}}`),
     next_within_days: NEXT_WITHIN_DAYS,
     notes: AUTO_KEYS.map(key => {
@@ -269,7 +274,8 @@ export async function notesPage(env, { rows = [] } = {}) {
       const thing = NEXT_THING[key];
       return {
         key, label: NOTE_LABELS[key], when: `${noteRow(key)[3]}.`, about_site: !!noteRow(key)[2], mode: s.mode, on: s.on,
-        kiln: kiln ? { subject: kiln.subject, text: kiln.text.slice(0, kiln.text.lastIndexOf('\n\n')) } : null,
+        kiln: kiln ? { subject: kiln.subject, text: kiln.body } : null,
+        raw: rawNote(key),
         own: s.subject && s.text ? { subject: s.subject, text: s.text } : null,
         counts: { ...counts[key], next: thing === 'paid' && !activityOn(env) ? null : counts[key].next },
         next_thing: thing, next_words: DID_WORDS[thing],
@@ -310,14 +316,14 @@ export async function previewOf(env, body, { trialDays = 7, dashboard = 'https:/
   const sample = 'https://kiln.example/notes/stop?t=…';
   if (account_id === undefined || account_id === null) {
     const w = previewNote(env, key, own);
-    return { key, sample: true, can_send: !!w, ...(w || { subject: null, text: null }) };
+    return { key, sample: true, can_send: !!w, ...(w || { subject: null, text: null, body: null }) };
   }
   if (typeof account_id !== 'string' || !account_id || account_id.length > 120) throw new Refusal('There is no such account.', 'no_account', 404);
   let who;
   try { who = await notePerson(env, account_id); } catch (e) { if (e instanceof Refusal) throw new Refusal('There is no such account.', 'no_account', 404); throw e; }
   const site = who.sites.find(s => s.status !== 'canceled') || who.sites[0] || null;
   const w = wordsFor(key, noteFacts(env, who, site, { trialDays, dashboard }), own);
-  return { key, sample: false, account_id, address: !!who.address, can_send: !!w && !!who.address, ...(w ? { subject: w.subject, text: `${w.text}\n\n${footer(sample)}` } : { subject: null, text: null }) };
+  return { key, sample: false, account_id, address: !!who.address, can_send: !!w && !!who.address, ...(w ? { subject: w.subject, text: `${w.text}\n\n${footer(sample)}`, body: w.text } : { subject: null, text: null, body: null }) };
 }
 
 // ─── One customer ───────────────────────────────────────────────────────────
@@ -421,21 +427,27 @@ export const MAIL_LOG_MOST = 200;
  * site_id, site, subject, text } (+ `try: true` on a try). For a `wrote` line
  * `subject` is its first line and `text` the rest; a reply has no subject
  * (null) and `text` is its words. All plain text, as kept.
- * Answers { mail, next_before } (`next_before`: the `before` of the next page, or null).
+ * Answers { mail, next_before, next_before_id }: the `before` and `before_id`
+ * of the next page (the `at` and `id` of this page's last line), or null.
+ * `before` alone is every line older than that moment; with `before_id`, also
+ * the lines of that same moment with a smaller id, so no line is skipped
+ * where two share one `at`.
  */
 export async function mailLog(env, query, { customers = [], rows = [], leftOut = [] } = {}) {
   const q = query instanceof URLSearchParams ? query : new URLSearchParams();
-  const limitSaid = q.get('limit'), beforeSaid = q.get('before'), account = q.get('account'), mine = q.get('mine');
+  const limitSaid = q.get('limit'), beforeSaid = q.get('before'), beforeIdSaid = q.get('before_id'), account = q.get('account'), mine = q.get('mine');
   if (limitSaid !== null && !/^\d{1,6}$/.test(limitSaid)) throw new Refusal('limit is a whole number.', 'bad_limit');
   if (beforeSaid !== null && !/^\d{1,16}$/.test(beforeSaid)) throw new Refusal('before is a moment (an at of the log).', 'bad_before');
+  if (beforeIdSaid !== null && (beforeSaid === null || !/^\d{1,16}$/.test(beforeIdSaid))) throw new Refusal('before_id goes with before: the at and id of the last line of a page.', 'bad_before');
   if (account !== null && (!account || account.length > 120)) throw new Refusal('There is no such account.', 'no_account', 404);
   if (mine !== null && mine !== '1' && mine !== '0') throw new Refusal('mine is 1 or left out.', 'bad_request');
   const limit = Math.min(Math.max(limitSaid === null ? MAIL_LOG_LIMIT : Number(limitSaid), 1), MAIL_LOG_MOST);
   const before = beforeSaid === null ? null : Number(beforeSaid);
+  const beforeId = beforeIdSaid === null ? null : Number(beforeIdSaid);
   const out = mine === '1' ? [] : leftOut;
   const got = await all(env.kiln_cloud.prepare(`SELECT id, account_id, site_id, at, kind, text, "by", via, send_key FROM customer_log
-    WHERE kind IN ('wrote', 'replied') AND (?1 IS NULL OR at < ?1) AND (?2 IS NULL OR account_id = ?2) AND account_id NOT IN (SELECT value FROM json_each(?3))
-    ORDER BY at DESC, id DESC LIMIT ?4`).bind(before, account, JSON.stringify(out), limit + 1));
+    WHERE kind IN ('wrote', 'replied') AND (?1 IS NULL OR at < ?1 OR (?5 IS NOT NULL AND at = ?1 AND id < ?5)) AND (?2 IS NULL OR account_id = ?2) AND account_id NOT IN (SELECT value FROM json_each(?3))
+    ORDER BY at DESC, id DESC LIMIT ?4`).bind(before, account, JSON.stringify(out), limit + 1, beforeId));
   const whoBy = new Map(customers.map(c => [c.id, c.who]));
   const label = new Map(rows.map(r => [r.id, r.name || r.repo || r.origin || r.id]));
   const mail = got.slice(0, limit).map(l => {
@@ -452,5 +464,6 @@ export async function mailLog(env, query, { customers = [], rows = [], leftOut =
       ...(l.via === 'try' ? { try: true } : {}),
     };
   });
-  return { mail, next_before: got.length > limit ? mail[mail.length - 1].at : null };
+  const last = got.length > limit ? mail[mail.length - 1] : null;
+  return { mail, next_before: last ? last.at : null, next_before_id: last ? last.id : null };
 }
