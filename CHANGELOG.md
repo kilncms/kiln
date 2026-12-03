@@ -6,6 +6,18 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.18.2] - 2026-12-03
+
+The last of the seven pieces that came switched off in 0.18.0 is now on for
+Kiln Cloud, the service we run. A service you host yourself is not changed
+by this: the setting is off there until you set it to "on" yourself.
+
+### Changed
+
+- **On for Kiln Cloud** (`[env.production.vars]` in `worker/wrangler.toml`):
+  `OPERATOR_COPY`, the operator copying a site in for a person or running a
+  copy again. The 0.18.0 entry below says what it does and what it refuses.
+
 ## [0.18.1] - 2026-12-03
 
 Six of the seven pieces that came switched off in 0.18.0 are now on for Kiln
