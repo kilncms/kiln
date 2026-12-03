@@ -2264,7 +2264,7 @@ export async function expireStaleTrials(env) {
  * is removed and added once more (freeDayClock) are left as they are; the
  * mark of the site's own domain moves with the days.
  */
-export async function moreFreeDays(env, siteId, { always = false, now = Date.now() } = {}) {
+export async function moreFreeDays(env, siteId, { always = false, within = null, now = Date.now() } = {}) {
   const span = TRIAL_GRACE_DAYS * 86400 * 1000;
   const paidBy = await subscriptionSql(env);
   const s = await env.kiln_cloud.prepare(`SELECT id, status, created_at, ${paidBy} AS subscription_id FROM sites WHERE id = ?`).bind(String(siteId || '')).first();
@@ -2273,6 +2273,8 @@ export async function moreFreeDays(env, siteId, { always = false, now = Date.now
   const ends = Number(s.created_at) + span;
   const over = !(ends > now);
   if (!always && !over) return null;
+  // `within` (days asked for by reply): only free days that ended, or end within that many ms, get more.
+  if (within !== null && !over && ends - now > within) return { status: 409, body: { error: 'Those free days do not end soon, so nothing was added.', code: 'not_ending' } };
   const from = over ? now : ends;   // the new `created_at`: the days now end seven days after it
   await withAccessUntil(
     () => env.kiln_cloud.prepare(`UPDATE sites SET status = 'trialing', created_at = ?, access_until = NULL WHERE id = ? AND ${paidBy} IS NULL`).bind(from, s.id).run(),
