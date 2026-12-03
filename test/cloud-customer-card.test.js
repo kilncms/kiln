@@ -172,15 +172,15 @@ test('customer card: the overview\'s cards and reasons leave the operator\'s own
   assert.equal(customers[0].card, undefined, 'what it was given is left as it was');
   assert.deepEqual(out.reasons.came_for, [{ account_id: 'b', who: 'Ben Example', text: HOSTILE, at: 70, campaign: null }, { account_id: 'a', who: '@ada', text: 'the club page', at: 40, campaign: 'launch' }]);
   assert.deepEqual(out.reasons.left, [{ account_id: 'b', who: 'Ben Example', reason: 'price', note: 'too much', at: 80 }]);
-  assert.deepEqual(out.reasons.left_counts, { price: 1, missing_feature: 0, too_hard_to_set_up: 0, not_now: 0, chose_other: 0, got_what_i_needed: 0, no_answer: 0, other: 0 });
+  assert.deepEqual(out.reasons.left_counts, { price: 1, missing_feature: 0, too_hard_to_set_up: 0, not_now: 0, chose_other: 0, got_what_i_needed: 0, no_answer: 0, something_broke: 0, other: 0 });
   // What people asked for: newest first, each with when they were told; neither the operator's own nor an account that is no customer's.
   assert.deepEqual(out.reasons.asked, [{ id: 3, account_id: 'a', who: '@ada', text: 'A way to add a form', at: 98, told_at: null }, { id: 2, account_id: 'b', who: 'Ben Example', text: HOSTILE, at: 98, told_at: 120 }]);
   assert.deepEqual(out.customers[0].card.last_contact_kind, 'replied', 'what they asked for is not contact by itself');
-  assert.deepEqual(withCards(customers, { cards: [], newest: [] }).reasons, { came_for: [], left: [], left_counts: { price: 0, missing_feature: 0, too_hard_to_set_up: 0, not_now: 0, chose_other: 0, got_what_i_needed: 0, no_answer: 0, other: 0 }, asked: [] });
+  assert.deepEqual(withCards(customers, { cards: [], newest: [] }).reasons, { came_for: [], left: [], left_counts: { price: 0, missing_feature: 0, too_hard_to_set_up: 0, not_now: 0, chose_other: 0, got_what_i_needed: 0, no_answer: 0, something_broke: 0, other: 0 }, asked: [] });
 });
 
-test('customer card: the reasons a person left are the eight on the list, each with its words', () => {
-  assert.deepEqual(LEFT_REASONS.map(r => [r.code, r.label]), [['price', 'Price'], ['missing_feature', 'Missing something they needed'], ['too_hard_to_set_up', 'Too hard to set up'], ['not_now', 'Not now'], ['chose_other', 'Chose something else'], ['got_what_i_needed', 'Got what they needed'], ['no_answer', 'No answer'], ['other', 'Other']]);
+test('customer card: the reasons a person left are the nine on the list, each with its words', () => {
+  assert.deepEqual(LEFT_REASONS.map(r => [r.code, r.label]), [['price', 'Price'], ['missing_feature', 'Missing something they needed'], ['too_hard_to_set_up', 'Too hard to set up'], ['not_now', 'Not now'], ['chose_other', 'Chose something else'], ['got_what_i_needed', 'Got what they needed'], ['no_answer', 'No answer'], ['something_broke', 'Something broke or was confusing'], ['other', 'Other']]);
 });
 
 // ─── Who may ask (A3) ────────────────────────────────────────────────────────
@@ -549,7 +549,7 @@ test('customer card: the overview gives each customer a card and a name, lists w
     assert.deepEqual(o.reasons.came_for.map(x => [x.account_id, x.who, x.text, x.campaign]), [['acct-ben', '@ben-example', 'A shop', 'launch'], ['acct-1', '@ada', 'The club page', null]]);
     assert.ok(o.reasons.came_for.every(x => x.at > 0));
     assert.deepEqual(o.reasons.left.map(x => [x.account_id, x.who, x.reason, x.note]), [['acct-1', '@ada', 'price', HOSTILE]]);
-    assert.deepEqual(o.reasons.left_counts, { price: 1, missing_feature: 0, too_hard_to_set_up: 0, not_now: 0, chose_other: 0, got_what_i_needed: 0, no_answer: 0, other: 0 });
+    assert.deepEqual(o.reasons.left_counts, { price: 1, missing_feature: 0, too_hard_to_set_up: 0, not_now: 0, chose_other: 0, got_what_i_needed: 0, no_answer: 0, something_broke: 0, other: 0 });
     assert.equal(JSON.stringify(o.reasons).includes('OPERATOR-ONLY'), false);
     assert.deepEqual(o.left_reasons, LEFT_REASONS.map(x => ({ ...x })));
     // Everything the overview answered before is still there.

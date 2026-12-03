@@ -41,17 +41,25 @@ export const LEFT_REASONS = Object.freeze([
   { code: 'chose_other', label: 'Chose something else' },
   { code: 'got_what_i_needed', label: 'Got what they needed' },
   { code: 'no_answer', label: 'No answer' },
+  { code: 'something_broke', label: 'Something broke or was confusing' },
   { code: 'other', label: 'Other' },
 ].map(Object.freeze));
 const REASON_CODES = LEFT_REASONS.map(r => r.code);
 const REASON_LABEL = Object.fromEntries(LEFT_REASONS.map(r => [r.code, r.label]));
 
-export const LOG_KINDS = Object.freeze(['note', 'wrote', 'replied', 'call', 'came_for', 'left_reason', 'asked']);
+/** The kinds of line. `wants_setup` and `wants_days` are what a person asked the operator for from the dashboard: to have their site set up, and 7 more free days. */
+export const LOG_KINDS = Object.freeze(['note', 'wrote', 'replied', 'call', 'came_for', 'left_reason', 'asked', 'wants_setup', 'wants_days']);
 /** The kinds POST /admin/cloud/customer/log may add. The others are written by what they record. */
 export const ADD_KINDS = Object.freeze(['note', 'replied', 'call', 'asked']);
 export const LOG_BY = Object.freeze(['operator', 'person', 'kiln']);
 /** A line of one of these is contact with the person. */
 export const CONTACT_KINDS = Object.freeze(['wrote', 'replied', 'call']);
+/**
+ * What `via` may say, by the kind of line. A note the operator wrote went from Kiln or from the operator's
+ * own mail. Why a person left was said by the person on the dashboard's screen, or to Stripe on cancelling
+ * (a reason the operator filled in has none). A line of any other kind has none.
+ */
+export const LOG_VIA = Object.freeze({ wrote: Object.freeze(['kiln', 'mail']), left_reason: Object.freeze(['screen', 'stripe']) });
 export const TEXT_MAX = 2000;
 /** A line that says the operator wrote keeps the whole note: its subject (200 at most), a blank line, its text (5,000 at most). */
 export const WROTE_MAX = 200 + 2 + 5000;
@@ -156,14 +164,15 @@ export function lineId(v) {
 
 /**
  * One line of the log. The text is kept as typed, cut to TEXT_MAX (a note
- * the operator wrote: to WROTE_MAX, so the log holds all that was sent). `via` and
- * `send_key` are for a line that says the operator wrote to the person: a
- * second line with the same `send_key` is refused by the database. Throws
- * when the line cannot be written.
+ * the operator wrote: to WROTE_MAX, so the log holds all that was sent). `via` is
+ * one of LOG_VIA's for the kind, or nothing. `send_key` is for a line that says
+ * the operator wrote to the person: a second line with the same `send_key` is
+ * refused by the database. Throws when the line cannot be written.
  */
 export async function addLine(env, { account_id, site_id = null, kind, text = null, by, via = null, send_key = null, at = Date.now() } = {}) {
   if (!LOG_KINDS.includes(kind)) throw new Error('not a kind of line');
   if (!LOG_BY.includes(by)) throw new Error('not one of those who write a line');
+  if (via && !(LOG_VIA[kind] || []).includes(via)) throw new Error('not a way a line of that kind comes');
   if (typeof account_id !== 'string' || !account_id) throw new Error('a line with no account');
   const kept = text === null || text === undefined || text === '' ? null : cut(String(text), kind === 'wrote' ? WROTE_MAX : TEXT_MAX);
   return env.kiln_cloud.prepare(`INSERT INTO customer_log (account_id, site_id, at, kind, text, "by", via, send_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING ${LINE_COLUMNS}`)

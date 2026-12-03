@@ -34,6 +34,12 @@ export const ACTIVITY_KINDS = Object.freeze([
   // The operator wrote to the person, from Kiln or from the operator's own mail (detail: mail "personal",
   // way "kiln" or "mail"). Never what was written: that is in the operator's log about the person (customer-card.js).
   'operator_wrote',
+  // What a customer is asked, and what the operator does for them (migration 0029). The person confirmed
+  // an address by its own link (no detail). The person said why they stopped (detail: reason, one of the
+  // codes of customer-card.js, and way "screen" or "stripe"). The person asked the operator for something
+  // (detail: step "set_up" or "more_days"). The operator copied a site in for the person (detail: way
+  // "new" or "again"). Never what anyone typed: that is in the operator's log about the person.
+  'address_confirmed', 'said_why', 'asked_operator', 'operator_copied',
 ]);
 
 /** person: the account holder. editor: an invited editor. kiln: the service on its own. */
