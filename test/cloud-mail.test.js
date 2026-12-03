@@ -188,6 +188,42 @@ test('adding a site writes to the owner once, from the Kiln address, with replie
   assert.equal(env2.kiln_cloud.row('SELECT COUNT(*) n FROM sites').n, 0);
 });
 
+const githubSays = async (url) => {
+  if (url === 'https://api.github.com/repos/ada/club/installation') return jsonRes({ id: 1 });
+  if (url === 'https://api.github.com/repos/ada/club') return jsonRes({ id: 4242 });
+};
+const addressOf = (env) => { const a = env.kiln_cloud.row('SELECT email, email_pending, email_confirmed_at FROM accounts'); return [a.email, a.email_pending, a.email_confirmed_at]; };
+
+test('while a typed address has to be confirmed, the add-a-site form sets none: the address waits, one link goes to it, the site is added, and the mail about the site goes to the address in use', { skip: d1Skip }, async () => {
+  const mail = box();
+  const env = cloud(mail);
+  env.ADDRESS_CONFIRM = 'on';
+  env.KILN.map.set('app:creds', JSON.stringify({ app_id: 1, slug: 'kiln-cms', client_id: 'cid', client_secret: 'sec', pk8: APP_KEY }));
+  env.kiln_cloud.exec('UPDATE accounts SET email = ?, email_confirmed_at = ?', 'ada@example.com', 5);
+  await withFetch(githubSays, async () => {
+    const res = await post(env, '/cloud/sites', { repo: 'ada/club', origin: 'https://club.example', plan: 'cloud', email: 'stranger@example.org' });
+    assert.equal(res.status, 200, JSON.stringify(await res.clone().json()));
+    assert.deepEqual(addressOf(env), ['ada@example.com', 'stranger@example.org', 5]);
+    assert.equal(env.kiln_cloud.row('SELECT COUNT(*) n FROM sites').n, 1);
+    const toStranger = mail.out.filter(m => m && m.to === 'stranger@example.org');
+    assert.deepEqual(toStranger.map(m => /^Confirm /.test(m.subject)), [true], 'the link to confirm, and nothing else');
+    assert.equal(mail.out.filter(m => m && m.to === 'ada@example.com' && /is on Kiln/.test(m.subject)).length, 1);
+  });
+});
+
+test('an address written at once is never left marked as confirmed: the account page and the add-a-site form while nothing has to be confirmed', { skip: d1Skip }, async () => {
+  const env = cloud(box());
+  env.KILN.map.set('app:creds', JSON.stringify({ app_id: 1, slug: 'kiln-cms', client_id: 'cid', client_secret: 'sec', pk8: APP_KEY }));
+  env.kiln_cloud.exec('UPDATE accounts SET email = ?, email_confirmed_at = ?', 'old@example.com', 5);
+  assert.equal((await post(env, '/cloud/account', { email: 'new@example.com' })).status, 200);
+  assert.deepEqual(addressOf(env), ['new@example.com', null, null]);
+  env.kiln_cloud.exec('UPDATE accounts SET email_confirmed_at = 5');
+  await withFetch(githubSays, async () => {
+    assert.equal((await post(env, '/cloud/sites', { repo: 'ada/club', origin: 'https://club.example', plan: 'cloud', email: 'newer@example.com' })).status, 200);
+  });
+  assert.deepEqual(addressOf(env), ['newer@example.com', null, null]);
+});
+
 test('two days before a trial ends its owner is told, once, and only for a trial nobody has subscribed for', { skip: d1Skip }, async () => {
   const mail = box();
   const env = cloud(mail);
