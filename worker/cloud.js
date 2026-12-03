@@ -8,7 +8,7 @@
  *   (index.js /email/*, for=dashboard) → sign-in with a link or a code sent to any address, for a person with
  *                                  no GitHub account; index.js hands the confirmed address to emailDashboardSignIn
  *   GET  /cloud/callback         → upsert account, set session cookie, → dashboard
- *   GET  /cloud/me               → { account, sites }
+ *   GET  /cloud/me               → { account, sites, run_by }
  *   POST /cloud/sites            → register a site (verify repo install) → checkout URL
  *   GET  /cloud/sites/prepare    → what adding Kiln to the site's repository would change
  *   POST /cloud/sites/prepare    → add Kiln to the repository (prepare.js), in one commit
@@ -2969,7 +2969,8 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     // without hosting. Each is absent where it cannot.
     // `looks`: GET /cloud/sites/look answers here: what adding a repository or copying a site in would answer, read only.
     // `operator`: whether this person runs the service, so the dashboard shows its Admin link without asking the admin page.
-    return json({ account, operator: isCloudAdmin(sess, env), sites: rows, billing: billingOn(env), mail: customerMailOn(env), prepare: can, firstpass: can, editor_latest: editors.latest, hosting: can && hostingOn(env), domains, forwarding, keeps: can && keepsReady(env), brings: can && bringOn(env), looks: true, registers, ...(billingOn(env) && yearlyOn(env) ? { yearly: true } : {}), ...(cloudYearlyOn(env) ? { yearly_cloud: true } : {}) });
+    // `run_by`: the first name of the person who runs this Kiln, for the pages that say who will answer. Null when OPERATOR_NAME is not set.
+    return json({ account, operator: isCloudAdmin(sess, env), run_by: operatorFirst(env) || null, sites: rows, billing: billingOn(env), mail: customerMailOn(env), prepare: can, firstpass: can, editor_latest: editors.latest, hosting: can && hostingOn(env), domains, forwarding, keeps: can && keepsReady(env), brings: can && bringOn(env), looks: true, registers, ...(billingOn(env) && yearlyOn(env) ? { yearly: true } : {}), ...(cloudYearlyOn(env) ? { yearly_cloud: true } : {}) });
   }
 
   // Which repositories Kiln's GitHub App can reach for the person signed in:
