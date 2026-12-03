@@ -149,18 +149,22 @@ export async function alertFirstPublish(env, sites) {
  * the end of that period (ms). Set back and set to end again within the same
  * period, it is said once.
  */
-export async function alertCancelling(env, site, { subId, until } = {}) {
+export async function alertCancelling(env, site, { subId, until, told = null } = {}) {
   if (!ownerAlertsOn(env) || !site?.id || !subId) return false;
   try {
     const p = await about(env, site.id);
     if (!p) return false;
     const end = Number(until) > 0 ? Number(until) : null;
     const day = end ? dayWords(end, env) : null;
-    return await once(env, 'cancelling', [site.id, subId, end ?? 'no-day'], `Kiln: ${p.who} is cancelling ${p.label}${day ? ` (paid until ${day})` : ''}`, [
+    const sent = await once(env, 'cancelling', [site.id, subId, end ?? 'no-day'], `Kiln: ${p.who} is cancelling ${p.label}${day ? ` (paid until ${day})` : ''}`, [
       `${p.who} set the subscription for ${p.label} to end.${day ? ` It is paid until ${day}, and editing stops then.` : ''}`,
+      ...(told?.label ? [`They told Stripe: ${told.label}.${told.note ? ` ${told.note}` : ''}`] : []),
       '',
-      `Write and ask why, and keep the answer on their card: ${adminPage(env)}`,
+      told?.label ? `Their answer is on their card: ${adminPage(env)}` : `Write and ask why, and keep the answer on their card: ${adminPage(env)}`,
     ]);
+    // The reason went with this alert, so it is not said again by itself (alertSaidWhyCancelled).
+    if (sent && told?.label) await env.KILN.put(`oalert:said_why:${site.id}:${subId}`, String(Date.now()), { expirationTtl: MARK_DAYS * 86400 });
+    return sent;
   } catch (e) { notSent('cancelling', e); return false; }
 }
 
@@ -223,4 +227,81 @@ export async function morningSummary(env, { now = Date.now() } = {}) {
     `Write to them from the admin page: ${adminPage(env)}`,
   ]);
   return { sent: true, people, lines: list.length };
+}
+
+/** The person an account is, as the admin page names them. */
+async function whoIs(env, accountId) {
+  let a = null;
+  try { a = await env.kiln_cloud.prepare('SELECT github_login, name, email FROM accounts WHERE id = ?').bind(String(accountId)).first(); }
+  catch { try { a = await env.kiln_cloud.prepare('SELECT github_login, email FROM accounts WHERE id = ?').bind(String(accountId)).first(); } catch { a = null; } }
+  return a ? (a.github_login ? `@${a.github_login}` : a.name || a.email || 'no name') : null;
+}
+
+/**
+ * What a person asked or answered from the dashboard (asks.js), and what they
+ * told Stripe when cancelling. Each goes to the operator only, once for its
+ * happening. What the person wrote is in the body as plain text.
+ *
+ * Why they stopped, answered on the dashboard after a site's free days ran
+ * out: once for that end of the days (`end`, ms), however often they answer.
+ */
+export async function alertSaidWhy(env, site, { end, label, note = null } = {}) {
+  if (!ownerAlertsOn(env) || !site?.id) return false;
+  try {
+    const p = await about(env, site.id);
+    if (!p) return false;
+    return await once(env, 'said_why', [site.id, Number(end) > 0 ? Math.floor(Number(end)) : 'no-day'], `Kiln: ${p.who} said why they stopped (${label})`, [
+      `${p.who} was asked on the dashboard what stopped them when the free days of ${p.label} ran out. They answered: ${label}.`,
+      ...(note ? [`They wrote: ${note}`] : []),
+      '',
+      `The answer is on their card. Write back while it is fresh: ${adminPage(env)}`,
+    ]);
+  } catch (e) { notSent('said_why', e); return false; }
+}
+
+/** Seven more free days asked for from the dashboard: once for that end of the days. No days were given. */
+export async function alertWantsDays(env, site, { end } = {}) {
+  if (!ownerAlertsOn(env) || !site?.id) return false;
+  try {
+    const p = await about(env, site.id);
+    if (!p) return false;
+    return await once(env, 'wants_days', [site.id, Number(end) > 0 ? Math.floor(Number(end)) : 'no-day'], `Kiln: ${p.who} asked for 7 more days for ${p.label}`, [
+      `${p.who} asked from the dashboard for 7 more free days for ${p.label}. Nothing was added: the days are yours to give.`,
+      '',
+      `Give them with "7 more days" on the list, or write to them: ${adminPage(env)}`,
+    ]);
+  } catch (e) { notSent('wants_days', e); return false; }
+}
+
+/** Somebody sent their site's address and asked to have it set up: once for that ask (`line`, the number of its log line). Nothing was copied. */
+export async function alertWantsSetup(env, accountId, { line, address } = {}) {
+  if (!ownerAlertsOn(env) || !accountId || !line) return false;
+  try {
+    const who = await whoIs(env, accountId);
+    if (!who) return false;
+    return await once(env, 'wants_setup', [accountId, line], `Kiln: ${who} asked to be set up (${address})`, [
+      `${who} sent ${address} from the dashboard and asked to have it set up. Nothing was copied and no site was made.`,
+      '',
+      `Copy it in for them, or write to them: ${adminPage(env)}`,
+    ]);
+  } catch (e) { notSent('wants_setup', e); return false; }
+}
+
+/**
+ * What they told Stripe on its cancel page, when it came after the "is
+ * cancelling" alert had gone (alertCancelling carries it when it comes with
+ * the cancel, and writes this same mark): once for the subscription.
+ */
+export async function alertSaidWhyCancelled(env, site, { subId, label, note = null } = {}) {
+  if (!ownerAlertsOn(env) || !site?.id || !subId) return false;
+  try {
+    const p = await about(env, site.id);
+    if (!p) return false;
+    return await once(env, 'said_why', [site.id, subId], `Kiln: ${p.who} said why they cancelled (${label})`, [
+      `${p.who} told Stripe why they are cancelling ${p.label}: ${label}.`,
+      ...(note ? [`They wrote: ${note}`] : []),
+      '',
+      `Their answer is on their card: ${adminPage(env)}`,
+    ]);
+  } catch (e) { notSent('said_why', e); return false; }
 }
