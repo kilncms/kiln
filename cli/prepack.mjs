@@ -47,6 +47,7 @@ const items = [
   ['worker/engage.js', 'worker/engage.js'],                 // the seven settings of what a customer is asked and what Kiln records by itself (each "off" until it is set "on")
   ['worker/needs.js', 'worker/needs.js'],                   // imported by worker/cloud.js: whom the operator would do well to write to today
   ['worker/operator-write.js', 'worker/operator-write.js'], // imported by worker/cloud.js: a note from the operator to one person, its drafts and its one send (only while CUSTOMER_CARD is "on")
+  ['worker/operator-copy.js', 'worker/operator-copy.js'],   // imported by worker/cloud.js: the operator copies a site in for a person, or runs a copy again (only while OPERATOR_COPY is "on")
   ['worker/alerts.js', 'worker/alerts.js'],                 // ditto — the operator's alerts (switched off until ALERTS is "on")
   ['worker/owner-alerts.js', 'worker/owner-alerts.js'],     // imported by worker/cloud.js and worker/index.js: what the operator hears about customers, as it happens and once a morning (switched off until OWNER_ALERTS is "on")
   ['worker/daily-check.js', 'worker/daily-check.js'],       // ditto — the daily site check (switched off until SITE_CHECK_DAILY is "on")             // ditto — the activity record (switched off until ACTIVITY_RECORD is "on")
