@@ -6,6 +6,73 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-03
+
+This release is for whoever runs a Kiln service. People who edit a site see
+no change. Kiln can now write to a person by itself at each stage, read their
+replies back onto their card, and copy a site in when a person asks it to.
+All three arrive switched off, on Kiln Cloud, the service we run, as on a
+service you host yourself: nothing is sent, read or copied by itself until
+the operator sets a setting to "on".
+
+### Added
+
+- **`AUTO_NOTES`: notes to a person at each stage.** Kiln writes to a person
+  once, in the operator's name, when their stage calls for it (a set time
+  after their site was added, their free days ending, and so on), with the
+  operator's own draft words. Each note is `auto` (it goes by itself), `ask`
+  (it waits on the operator's list for Send or Skip) or `off`. Every note is
+  a line on the person's card. "mine" sends the notes only to the accounts
+  the operator marked as his own, to try them with nobody real written to.
+- **The operator's page of notes.** Each note with its state and the
+  operator's own words for it (`GET /admin/cloud/notes`, saved with
+  `POST /admin/cloud/notes/save`, shown with a preview that sends nothing);
+  a try
+  that sends one note now to the operator's own inbox, or to one of his own
+  accounts, whatever the setting says (`POST /admin/cloud/notes/try`); and
+  one mail log of every note and reply (`GET /admin/cloud/mail`). The
+  morning mail leads with replies and what Kiln sent. Only the operator can
+  use these routes; they answer while the setting is off.
+- **`REPLIES_IN`: replies read back onto a person's card.** The worker can
+  take mail sent to the reply address. It always forwards each message to
+  the operator first. With the setting on, a person's own answer from their
+  account's address, passing the checks Cloudflare made on the sender, is
+  kept on their card with the new words only, and the operator is told once.
+  The worker gets no mail until an Email Routing rule sends the address to
+  it; this release makes none.
+- **`SET_UP_AUTOMATIC`: "set it up for me" can copy by itself.** With it on,
+  a person's ask starts the copy at once, as their own copy button would,
+  with its checks, limits, free days and mails. Only a copy that could not
+  start or that failed goes to the operator's list, with the reason.
+- **Migration `0030_auto_notes.sql`**: five columns on `accounts` (the stop
+  link's token, a stop, a pause, who stopped, the operator's Resume) and two
+  tables (`auto_notes`, the operator's setting for each note, and
+  `auto_notes_since`, one row). Columns and tables only; no row is changed.
+
+### How the notes keep people safe
+
+- One automatic note to a person in 48 hours, at most 3 a week to a person
+  and 20 an hour across the service, and only between 9:00 and 18:00 in the
+  operator's time zone. Each note goes to a person once.
+- A stop link in every note, with the one-press unsubscribe that mail
+  programs show. A person who stopped the notes gets none again, and the
+  operator's Resume cannot undo their stop.
+- A person who answered gets no note for 7 days.
+- Never to an account left off the list, or with no address Kiln may write
+  to, and the notes about getting started never go to people who signed up
+  before the notes first ran.
+- A reply is kept only when the sender's checks pass for the From address's
+  own domain; free days by reply need the strictest check, only for a site
+  with no subscription whose free days end within two days or have ended,
+  and only once.
+
+### For Kiln Cloud
+
+- In `[env.production.vars]` of `worker/wrangler.toml`, `AUTO_NOTES`,
+  `REPLIES_IN` and `SET_UP_AUTOMATIC` are "off". The top of the file
+  (`[vars]`), which a service you host yourself starts from, has all three
+  off too.
+
 ## [0.18.2] - 2026-12-03
 
 The last of the seven pieces that came switched off in 0.18.0 is now on for
