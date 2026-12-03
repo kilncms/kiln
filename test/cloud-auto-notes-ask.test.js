@@ -100,7 +100,7 @@ test('Send: the mail equals the job\'s for the same person, field by field; the 
     // The draft the operator sees for that person: the preview with their account, their real facts.
     const seen = await ask(b.env, 'POST', '/admin/cloud/notes/preview', { body: { key, account_id: 'acct-ben' } });
     assert.deepEqual([seen.status, seen.body.sample, seen.body.can_send, seen.body.subject], [200, false, true, a.sent[0].subject]);
-    assert.equal(seen.body.text.replace(/To stop them: .*$/, ''), a.sent[0].text.replace(/To stop them: .*$/, ''));
+    assert.equal(seen.body.text.replace(/Stop these notes: .*$/, ''), a.sent[0].text.replace(/Stop these notes: .*$/, ''));
     const r = await press(b.env, { key, account_id: 'acct-ben', ...(site ? { site_id: site } : {}) });
     assert.equal(r.status, 200, JSON.stringify(r.body));
     assert.deepEqual(r.body, { ok: true, key, account_id: 'acct-ben', site_id: site, subject: a.sent[0].subject, line: r.body.line });
@@ -125,8 +125,8 @@ test('Send: edited words go out filled and are stored; a second press with the s
   const r = await press(env, body);
   assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.equal(sent[0].subject, 'Welcome, from me');
-  assert.ok(sent[0].text.startsWith('Hi Ben,\n\nMy own words for https://app.example.\n\nYou get these notes because you have a Kiln account. To stop them: https://kiln.example/notes/stop?t='), sent[0].text);
-  assert.equal(wrote(db)[0].text, 'Welcome, from me\n\nHi Ben,\n\nMy own words for https://app.example.\n\nYou get these notes because you have a Kiln account. To stop them: (stop link)');
+  assert.ok(sent[0].text.startsWith("Hi Ben!\n\nMy own words for https://app.example.\n\nYou're getting this because you have a Kiln account. Stop these notes: https://kiln.example/notes/stop?t="), sent[0].text);
+  assert.equal(wrote(db)[0].text, "Welcome, from me\n\nHi Ben!\n\nMy own words for https://app.example.\n\nYou're getting this because you have a Kiln account. Stop these notes: (stop link)");
   assert.equal((await noteSettings(env)).hello.subject, null, 'the saved words are not changed by a Send');
   for (const again of [body, { ...body, send_id: 'press-000000000002' }]) {
     const r2 = await press(env, again);
