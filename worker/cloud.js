@@ -41,6 +41,9 @@
  *                                  record is on, `activity`: its newest lines (last 90 days, at most 200)
  *   POST /cloud/account/welcome → {site_now?, editors?, heard?, done?}: what a new person says before their
  *                                first site (first-answers.js); only while FIRST_QUESTIONS is "on"
+ *   POST /cloud/sites/stopped   → {site, reason, note?}: why they stopped, for a site whose free days ran out (asks.js)
+ *   POST /cloud/sites/more-days → {site}: asks the operator for 7 more free days. Gives none.
+ *   POST /cloud/account/set-up  → {address, mine: true}: asks the operator to set their site up. Copies nothing.
  *   POST /cloud/account/came-from → {source, medium, campaign}: the campaign tags of the link the person
  *                                  followed, kept on a new account once (only while CAMPAIGN_TAGS is "on")
  *   POST /admin/cloud/needs/hide → (owner only) {key}: hide one line of `needs_you` for 30 days; {key, undo: true} shows it again
@@ -81,6 +84,7 @@ import { noteActivity, notePublished, noteSiteRemoved, forgetActivity, activityO
 import { cardOn, customerPage, saveCard, addLog, removeLine, markTold, noteFreeDays, cardFacts, withCards, csvFacts, customersCsv, operatorTimeZone, dayIn, LEFT_REASONS } from './customer-card.js';
 import { NEED_KEY_RE, NEEDS_HIDE_DAYS, carriedKey, needsFor, needsInOrder } from './needs.js';
 import { saveWelcome, welcomeFor, overviewAnswers, readAnswers, withAnswers, CSV_ANSWERS } from './first-answers.js';
+import { saidStopped, askedMoreDays, askedSetUp, stoppedFor, setUpFor, asksFacts, cancelWhy } from './asks.js';
 import { writeSetup, writePage, writeNote } from './operator-write.js';
 import { dailyCheckOn, latestChecks } from './daily-check.js';
 import { totalsOn, totalsPage } from './daily-totals.js';
@@ -88,7 +92,7 @@ import { securityOn, noteSecurity, securityPage } from './security-log.js';
 import { problemsOn, noteProblem, forgetProblems, problemsPage } from './problems.js';
 import { featuresOn, noteFeature, forgetFeatureUse, featuresPage } from './feature-use.js';
 import { alertPayments, alertStripeRefused } from './alerts.js';   // alerts.js imports notifyOwner from here
-import { ownerAlertsOn, alertSubscribed, alertCancelling, alertPaymentFailed, neverPublished, alertFirstPublish } from './owner-alerts.js';   // owner-alerts.js imports notifyOwner and needsYouToday from here
+import { ownerAlertsOn, alertSubscribed, alertCancelling, alertSaidWhyCancelled, alertPaymentFailed, neverPublished, alertFirstPublish } from './owner-alerts.js';   // owner-alerts.js imports notifyOwner and needsYouToday from here
 import { hostingOn, hostingSentence, hostingLook, membersGateOn, previewPattern, serviceAddress } from './hosting.js';
 import { keepsReady, inKeepOrg, keepSentence, keptSite, keptIds, keptNames, keptRemovedNote, keptStandsKey, startKept, freeDaysSentence, keptFilesLink, keptFilesName } from './keeps.js';
 import { bringOn, bringIn, bringLook, bringAgain, copyOf, copiesForAccount, copyAnswered, sweepCopies, MOST_ANSWER } from './bring.js';
@@ -1498,6 +1502,17 @@ export function hostingEndsAt(site, now = Date.now()) {
 }
 /** Why a hosted site comes down when hostingEndsAt says it does: the word kept on its record (hosting.js has the sentence). */
 export const hostingEndReason = (site) => (subscriptionOf(site) ? 'plan_ended' : 'trial_ended');
+/**
+ * When a site's free days ran out with nobody ever subscribing for it (ms),
+ * or null: the overview's `trial_ended`, and also so in the minutes before
+ * expireStaleTrials closes the site. `sub` is its subscription, where the
+ * row was read with one under another name.
+ */
+const freeDaysEndedAt = (s, sub = subscriptionOf(s), now = Date.now()) => {
+  if (!s || sub || Number(s.access_until) || !Number(s.created_at)) return null;
+  const end = trialEndsAt(s.created_at, TRIAL_GRACE_DAYS);
+  return s.status === 'canceled' || (s.status === 'trialing' && end <= now) ? end : null;
+};
 /** The key of the last notice for one ending of a paid hosted site (mail.js sendOnce keeps `mail:<key>` with the time it went). */
 const lastNoticeKey = (site) => `hosting-ending:${site.id}:${site.access_until}`;
 
@@ -2897,6 +2912,12 @@ export async function handleCloud(request, env, url, path, tools = {}) {
       subscribed: !!sub,
       trial_ends: r.status === 'trialing' && !sub && Number(r.created_at) ? Number(r.created_at) + TRIAL_GRACE_DAYS * 86400 * 1000 : null,
     }));
+    // `stopped` on each site: whether to ask what stopped them after its free days ran out, what they answered and
+    // when they asked for more days. `set_up`: whether they can ask to have their site set up, and when they did.
+    // Each is left off while its piece is off (asks.js).
+    const stoppedBy = await stoppedFor(env, sess.account_id, sites.results || [], { endedAt: (s) => freeDaysEndedAt(s, s.subscription_id, now), now });
+    if (stoppedBy) for (const r of rows) r.stopped = stoppedBy[r.id] || { ask: false, reason: null, days_asked_at: null, ended_at: null };
+    const setUp = await setUpFor(env, sess.account_id, { now });
     // `yearly: true` on a site paid by the year, so its row does not say it renews each month. A database
     // that migration 0016 has not reached has no yearly sites.
     try {
@@ -2976,7 +2997,7 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     // `welcome`: whether to ask this person the three first questions, and the choices they made (first-answers.js).
     // Left out while FIRST_QUESTIONS is off, so the dashboard draws as it did.
     const welcome = await welcomeFor(env, sess.account_id, { sites: rows.length });
-    return json({ account, operator: isCloudAdmin(sess, env), run_by: operatorFirst(env) || null, ...(welcome ? { welcome } : {}), sites: rows, billing: billingOn(env), mail: customerMailOn(env), prepare: can, firstpass: can, editor_latest: editors.latest, hosting: can && hostingOn(env), domains, forwarding, keeps: can && keepsReady(env), brings: can && bringOn(env), looks: true, registers, ...(billingOn(env) && yearlyOn(env) ? { yearly: true } : {}), ...(cloudYearlyOn(env) ? { yearly_cloud: true } : {}) });
+    return json({ account, operator: isCloudAdmin(sess, env), run_by: operatorFirst(env) || null, ...(welcome ? { welcome } : {}), ...(setUp ? { set_up: setUp } : {}), sites: rows, billing: billingOn(env), mail: customerMailOn(env), prepare: can, firstpass: can, editor_latest: editors.latest, hosting: can && hostingOn(env), domains, forwarding, keeps: can && keepsReady(env), brings: can && bringOn(env), looks: true, registers, ...(billingOn(env) && yearlyOn(env) ? { yearly: true } : {}), ...(cloudYearlyOn(env) ? { yearly_cloud: true } : {}) });
   }
 
   // Which repositories Kiln's GitHub App can reach for the person signed in:
@@ -3062,6 +3083,18 @@ export async function handleCloud(request, env, url, path, tools = {}) {
   // their account once, in the first hour after it was made, so the operator can read the funnel per campaign.
   // First-party: the dashboard sends what it found in its own address, and nothing else is asked or kept. Off
   // unless the service's CAMPAIGN_TAGS setting is "on", which waits for the privacy page to say so.
+  // What a person asks or answers from the dashboard (asks.js). None of the three changes a site, gives a day,
+  // starts a copy or writes to the person: each makes a line for the operator and tells the operator once.
+  if ((path === '/cloud/sites/stopped' || path === '/cloud/sites/more-days' || path === '/cloud/account/set-up') && request.method === 'POST') {
+    if (!sess) return json({ error: 'not signed in' }, 401);
+    const asked = await request.json().catch(() => ({}));
+    const ended = (s) => freeDaysEndedAt(s);
+    const out = path === '/cloud/sites/stopped' ? await saidStopped(env, sess.account_id, asked, { endedAt: ended })
+      : path === '/cloud/sites/more-days' ? await askedMoreDays(env, sess.account_id, asked, { endedAt: ended })
+        : await askedSetUp(env, sess.account_id, asked, { worker: selfOrigin(url, env), dashboard: env.CLOUD_DASHBOARD || 'https://app.kilncms.com' });
+    return json(out.body, out.status);
+  }
+
   if (path === '/cloud/account/came-from' && request.method === 'POST') {
     if (!sess) return json({ error: 'not signed in' }, 401);
     if (String(env.CAMPAIGN_TAGS || '').trim() !== 'on') return json({ ok: true, recorded: false, reason: 'off' });
@@ -4542,7 +4575,12 @@ async function stripeSubscriptionChanged(env, type, sub, at) {
   if (paidKind) await noteActivity(env, { account_id: site.account_id, site_id: site.id, kind: paidKind, by: 'stripe', detail: { plan: paidPlan || site.plan, period } });
   // Said to the operator once each (owner-alerts.js): a subscription that started, and one set to end (not one set back).
   if (paidKind === 'subscription_started') await alertSubscribed(env, site, { subId, plan: paidPlan || site.plan, period });
-  if (ending) await alertCancelling(env, site, { subId, until: end });
+  // What they told Stripe on its cancel page (asks.js), from whichever notice carries it: kept once for the
+  // subscription. It never throws and comes after every change above, so it cannot hold up or undo one.
+  const why = await cancelWhy(env, site, sub, { subId, ending: type === 'customer.subscription.deleted' || state.access === 'until' || state.access === 'no',
+    resumed: type !== 'customer.subscription.deleted' && state.access === 'yes' && state.status === 'active' });
+  if (ending) await alertCancelling(env, site, { subId, until: end, told: why });
+  if (why?.fresh) await alertSaidWhyCancelled(env, site, { subId, label: why.label, note: why.note });
   await notifyOwner(env, `Kiln billing: ${type} → ${state.status}`, [
     `Site: ${site.repo || site.id} (${site.origin || 'origin unknown'})`,
     `Status: ${state.status}${applied.until ? `, access until ${new Date(applied.until).toISOString()}` : ''}`,
@@ -4750,7 +4788,7 @@ async function sortHidden(env, list) {
  */
 async function cardFactsOrNone(env) {
   if (!cardOn(env)) return null;
-  try { return await cardFacts(env); }
+  try { return { ...(await cardFacts(env)), asks: await asksFacts(env) }; }   // `asks`: what people asked for from the dashboard (asks.js), or null
   catch (e) { console.warn(JSON.stringify({ evt: 'customer_card_not_read', detail: String(e?.message || e).slice(0, 160) })); return null; }
 }
 
@@ -5084,9 +5122,10 @@ export function buildCustomers(accounts, rows, { now = Date.now(), asking = null
     if (!operator) {
       const paying = (s) => (s.status === 'active' || s.status === 'past_due') && !!subscriptionOf(s);
       lines.push(...needsFor({
-        id: a.id, who, address, login, since: Number(a.created_at) || 0, last_seen: a.last_seen ?? null,
+        id: a.id, who, address, login, since: Number(a.created_at) || 0, last_seen: a.last_seen ?? null, site_now: a.site_now ?? null,
         sites: sites.map((s, i) => ({ ...s, added: Number(own[i].created_at) || 0, editor_seen: own[i].editor_seen || null, paying: paying(own[i]), sub_started: paying(own[i]) ? Number(starts?.[s.id]) || null : null })),
-      }, { now, timeZone, card: cardBy.get(a.id) || null, at: newestBy.get(a.id) || {}, recorded: !!card }));
+      }, { now, timeZone, card: cardBy.get(a.id) || null, at: newestBy.get(a.id) || {}, recorded: !!card,
+        asks: card?.asks ? { days: card.asks.days.get(a.id) || [], setup: card.asks.setup.get(a.id) || null, given: card.asks.given } : null }));
     }
     return {
       id: a.id, who,
