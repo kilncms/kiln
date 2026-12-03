@@ -421,3 +421,22 @@ else document.getElementById('root').innerHTML = '<main><h1>' + (p === '/' ? 'Th
     await new Promise(r => { other.closeAllConnections?.(); other.close(r); });
   }
 });
+
+test('render: a page that shows nothing even in a browser is blank: the run ends 1, says so plainly, and does not offer --render again', { skip: SKIP }, async (t) => {
+  const dir = mkdtempSync(path.join(TMP, 'still-blank-'));
+  writeFileSync(path.join(dir, 'index.html'), shell(`<div style="display:none" aria-hidden="true"><form name="contact" netlify><p><label>Name <input name="name"></label></p></form></div>
+<div id="root"></div><script src="/app.js"></script>`));
+  writeFileSync(path.join(dir, 'app.js'), `// waits for something that never comes, so nothing is ever drawn
+window.addEventListener('never', () => { document.getElementById('root').innerHTML = '<h1>Too late</h1>'; });`);
+  const site = await serve(dir);
+  t.after(() => site.close());
+  const out = path.join(dir, 'copy');
+  const r = await run(['rescue', site.url, `--out=${out}`, '--render', '--delay=0']);
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /blank: nothing showed on this page, even in a browser/);
+  assert.match(r.out, /The one page read from \S+ is still blank once opened in a browser: no words and no pictures showed on it\. Nothing was written\./);
+  assert.match(r.out, /asks for a password, shows a coming soon page, waits for a click/);
+  assert.doesNotMatch(r.out, /--render --out|Run this instead/, 'the same command is not offered again');
+  assert.ok(!existsSync(path.join(out, 'index.html')), 'the empty page is not written');
+});
+

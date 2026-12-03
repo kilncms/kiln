@@ -708,33 +708,71 @@ export function looksLikeErrorPage(html) {
 }
 
 /**
- * True when a page, as the server sends it, has nothing on it to read: it
- * loads a script, and its body holds no words to speak of and nothing but
- * empty wrappers (the `<div id="root"></div>` of a site drawn by JavaScript).
- * A heading, a paragraph, a link, a picture or a form makes it a real page,
- * however short, so a "Thanks!" page is never called blank.
+ * What a visitor sees in a page's body: its words, whether a heading, a
+ * paragraph, a link, a form or another element that is more than an empty
+ * wrapper holds them, and whether it shows a picture, a video or a frame.
+ * Parts a visitor never sees count for nothing, and nor does anything inside
+ * them: scripts and styles, the `hidden` attribute, aria-hidden="true", an
+ * inline display:none or visibility:hidden, a hidden input, and the usual
+ * screen-reader-only classes. Sites drawn by JavaScript on Netlify keep copies
+ * of their forms in such a hidden box so the host finds them at build time.
  */
 const BLANK_WRAPPERS = new Set(['div', 'span', 'main', 'section', 'article', 'header', 'footer', 'link', 'meta', 'br']);
 const BLANK_UNSEEN = new Set(['script', 'style', 'noscript', 'template', 'svg']);
-export function looksBlank(html) {
-  const doc = parse(String(html));
-  let body = null, scripts = 0;
-  walkTree(doc, n => {
-    if (n.tagName === 'body' && !body) body = n;
-    if (n.tagName === 'script' && !(getAttr(n, 'type') || '').toLowerCase().includes('json')) scripts++;
-  });
-  if (!body || !scripts) return false;
-  let text = '', real = false;
+const SEEN_MEDIA = new Set(['img', 'picture', 'video', 'audio', 'iframe', 'object', 'embed']);
+const UNSEEN_CLASS = /(?:^|\s)(?:sr-only|visually-hidden|screen-reader-text)(?:\s|$)/i;
+function unseenNode(n) {
+  if (BLANK_UNSEEN.has(n.tagName) || getAttr(n, 'hidden') !== undefined) return true;
+  if (String(getAttr(n, 'aria-hidden') || '').trim().toLowerCase() === 'true') return true;
+  const style = String(getAttr(n, 'style') || '').toLowerCase();
+  if (/(?:^|;)\s*display\s*:\s*none\b/.test(style) || /(?:^|;)\s*visibility\s*:\s*hidden\b/.test(style)) return true;
+  if (n.tagName === 'input' && String(getAttr(n, 'type') || '').trim().toLowerCase() === 'hidden') return true;
+  return UNSEEN_CLASS.test(String(getAttr(n, 'class') || ''));
+}
+export function seenContent(body) {
+  let text = '', real = false, media = false;
   (function walk(n) {
     for (const c of n.childNodes || []) {
-      if (real) return;
       if (c.nodeName === '#text') { text += c.value; continue; }
-      if (!c.tagName || BLANK_UNSEEN.has(c.tagName)) continue;
-      if (!BLANK_WRAPPERS.has(c.tagName)) { real = true; return; }
+      if (!c.tagName || unseenNode(c)) continue;
+      if (SEEN_MEDIA.has(c.tagName) || (c.tagName === 'input' && String(getAttr(c, 'type') || '').toLowerCase() === 'image')) media = true;
+      if (c.tagName === 'input') text += ` ${getAttr(c, 'value') || ''} ${getAttr(c, 'placeholder') || ''} `;
+      if (!BLANK_WRAPPERS.has(c.tagName)) real = true;
       walk(c);
     }
   })(body);
-  return !real && text.replace(/\s+/g, ' ').trim().length < 20;
+  return { words: text.replace(/\s+/g, ' ').trim(), real, media };
+}
+const bodyOf = (doc) => { let body = null; walkTree(doc, n => { if (n.tagName === 'body' && !body) body = n; }); return body; };
+
+/**
+ * True when a page, as the server sends it, has nothing on it to read: it
+ * loads a script, and what a visitor would see of its body is no words at all,
+ * or a few words in nothing but empty wrappers (the `<div id="root"></div>` of
+ * a site drawn by JavaScript, perhaps with "Loading..." in it). A picture, or
+ * a heading, a paragraph, a link or a form with words in it, makes it a real
+ * page however short, so a "Thanks!" page is never called blank.
+ */
+export function looksBlank(html) {
+  const doc = parse(String(html));
+  let scripts = 0;
+  walkTree(doc, n => { if (n.tagName === 'script' && !(getAttr(n, 'type') || '').toLowerCase().includes('json')) scripts++; });
+  const body = bodyOf(doc);
+  if (!body || !scripts) return false;
+  const seen = seenContent(body);
+  if (seen.media) return false;
+  return !seen.words || (!seen.real && seen.words.length < 20);
+}
+
+/**
+ * True when a page as a browser drew it (--render) still shows nothing: no
+ * words and no picture. Copying it would make an empty page.
+ */
+export function drawnBlank(html) {
+  const body = bodyOf(parse(String(html)));
+  if (!body) return true;
+  const seen = seenContent(body);
+  return !seen.media && !seen.words;
 }
 
 export const RENDER_NEEDS = 'It needs two things: Chrome, Edge, Brave or Chromium on this computer, and the playwright-core package in the folder you run the command in (npm install playwright-core, which is small and downloads no browser).';
@@ -779,11 +817,23 @@ export function elsewhereOf(failedPages, tried, args = {}) {
  * ids are the blank pages, read is how many pages were read in all, and drawn
  * says the site as a whole is drawn by JavaScript. [] when no page was blank.
  */
+/** 'The one page', 'All 3 pages' or '2 of the 5 pages', for the sentences about blank pages. */
+const pagesRead = (n, read) => (n === read ? (n === 1 ? 'The one page' : `All ${n} pages`) : `${n} of the ${read} pages`);
+const DRAWN_BLANK_WHY = 'A page stays blank in a browser when the site asks for a password, shows a coming soon page, waits for a click before it draws anything, or did not finish drawing in time.';
 export function blankLines(b) {
   if (!b?.ids?.length) return [];
   const n = b.ids.length, kept = b.read - n;
   const L = [b.drawn ? '## This copy is not finished' : '## Blank pages left out', ''];
-  L.push(`${n === b.read ? `All ${n}` : `${n} of the ${b.read}`} pages read ${n === 1 ? 'is' : 'are'} blank. This site draws ${n === 1 && !b.drawn ? 'that page' : 'its pages'} with JavaScript: the server sends a page with no words on it, and a script fills it in once it is open in a browser. A plain copy of such a page is an empty page, so ${n === 1 ? 'it was' : 'they were'} left out of this folder.${kept ? ` The ${kept === 1 ? 'one page that has' : `${kept} pages that have`} words on ${kept === 1 ? 'it was' : 'them were'} copied.` : ''}`, '');
+  if (b.rendered) {
+    L.push(`${pagesRead(n, b.read)} read ${n === 1 ? 'is' : 'are'} still blank once opened in a browser: no words and no pictures showed on ${n === 1 ? 'it' : 'them'}, so ${n === 1 ? 'it was' : 'they were'} left out of this folder.${kept ? ` The ${kept === 1 ? 'one page that has' : `${kept} pages that have`} words on ${kept === 1 ? 'it was' : 'them were'} copied.` : ''}`, '');
+    L.push(`${DRAWN_BLANK_WHY}`, '');
+    L.push(n === 1 ? 'The blank page:' : 'The blank pages:', '');
+    for (const id of b.ids.slice(0, 20)) L.push(`- ${id}`);
+    if (n > 20) L.push(`- and ${n - 20} more`);
+    L.push('');
+    return L;
+  }
+  L.push(`${pagesRead(n, b.read)} read ${n === 1 ? 'is' : 'are'} blank. This site draws ${n === 1 && !b.drawn ? 'that page' : 'its pages'} with JavaScript: the server sends a page with no words on it, and a script fills it in once it is open in a browser. A plain copy of such a page is an empty page, so ${n === 1 ? 'it was' : 'they were'} left out of this folder.${kept ? ` The ${kept === 1 ? 'one page that has' : `${kept} pages that have`} words on ${kept === 1 ? 'it was' : 'them were'} copied.` : ''}`, '');
   L.push('To copy the pages as they look once they are drawn, run the rescue again with `--render`, from the same folder you ran it in:', '', '```', b.command, '```', '');
   L.push(`\`--render\` opens each page in a browser and saves what it shows. ${RENDER_NEEDS}`, '');
   L.push(n === 1 ? 'The blank page:' : 'The blank pages:', '');
@@ -1419,9 +1469,10 @@ export async function rescueCmd(startUrl, args = {}) {
       }
       if (folder) info(`${origin}${folder}/ is a site in a folder of its own: copying what is under ${folder}/, with its home page at the top of the copy`);
     }
-    // a plain request to a site drawn by JavaScript gets the empty shell
-    const blank = !renderer && looksBlank(html);
-    if (blank) console.log('         blank: nothing is on this page until its JavaScript runs');
+    // a plain request to a site drawn by JavaScript gets the empty shell; a
+    // page that shows nothing even once a browser has drawn it is blank too
+    const blank = renderer ? drawnBlank(html) : looksBlank(html);
+    if (blank) console.log(renderer ? '         blank: nothing showed on this page, even in a browser' : '         blank: nothing is on this page until its JavaScript runs');
     pages.set(id, { html, url: landedUrl, rendered, blank });
     const found = [...refs.pages];
     // addresses the app moved to by script, and (after the first page) the sitemap
@@ -1450,14 +1501,17 @@ export async function rescueCmd(startUrl, args = {}) {
   const blankIds = [...pages].filter(([, p]) => p.blank).map(([id]) => id);
   const read = pages.size;
   for (const id of blankIds) pages.delete(id);
-  const blank = { ids: blankIds, read, drawn: blankIds.length > 0 && (blankIds.includes(startId) || blankIds.length * 2 >= read), command: renderCommand(startUrl, args) };
+  const blank = { ids: blankIds, read, drawn: blankIds.length > 0 && (blankIds.includes(startId) || blankIds.length * 2 >= read), command: renderCommand(startUrl, args), rendered: !!renderer };
   const sayBlank = () => {
     if (!blankIds.length) return;
     const n = blankIds.length;
-    const what = `${n === read ? `All ${n}` : `${n} of the ${read}`} pages read from ${origin} ${n === 1 ? 'is' : 'are'} blank. This site draws ${n === 1 && !blank.drawn ? 'that page' : 'its pages'} with JavaScript, so a plain copy of ${n === 1 ? 'it is an empty page' : 'them is empty pages'}.`;
+    const what = blank.rendered
+      ? `${pagesRead(n, read)} read from ${origin} ${n === 1 ? 'is' : 'are'} still blank once opened in a browser: no words and no pictures showed on ${n === 1 ? 'it' : 'them'}.`
+      : `${pagesRead(n, read)} read from ${origin} ${n === 1 ? 'is' : 'are'} blank. This site draws ${n === 1 && !blank.drawn ? 'that page' : 'its pages'} with JavaScript, so a plain copy of ${n === 1 ? 'it is an empty page' : 'them is empty pages'}.`;
     const kept = pages.size ? ` ${n === 1 ? 'It was' : 'They were'} left out, and the ${pages.size === 1 ? 'one page that has' : `${pages.size} pages that have`} words on ${pages.size === 1 ? 'it was' : 'them were'} ${dry ? 'read' : 'copied'}.` : ' Nothing was written.';
     console.log('');
     (blank.drawn ? fail : warn)(what + kept + (blank.drawn && pages.size ? ' This copy is not finished: do not put it online as it is.' : ''));
+    if (blank.rendered) { info(DRAWN_BLANK_WHY); return; }
     info('Run this instead. It opens each page in a browser and saves it as it looks once it is drawn:');
     console.log(`\n      ${blank.command}\n`);
     info(RENDER_NEEDS);
