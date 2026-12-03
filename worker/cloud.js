@@ -94,7 +94,7 @@ import { totalsOn, totalsPage } from './daily-totals.js';
 import { securityOn, noteSecurity, securityPage } from './security-log.js';
 import { problemsOn, noteProblem, forgetProblems, problemsPage } from './problems.js';
 import { featuresOn, noteFeature, forgetFeatureUse, featuresPage } from './feature-use.js';
-import { cameFromPagesOn, editorDaysOn, notReady } from './engage.js';
+import { cameFromPagesOn, editorDaysOn, firstQuestionsOn, notReady } from './engage.js';
 import { countPublish, forgetEditorDays, editorDaysBySite } from './editor-days.js';
 import { alertPayments, alertStripeRefused } from './alerts.js';   // alerts.js imports notifyOwner from here
 import { ownerAlertsOn, alertSubscribed, alertCancelling, alertSaidWhyCancelled, alertPaymentFailed, neverPublished, alertFirstPublish } from './owner-alerts.js';   // owner-alerts.js imports notifyOwner and needsYouToday from here
@@ -4795,15 +4795,20 @@ function buildInsights(rows, accountCount, price) {
 /**
  * Every account, newest first, with the address Kiln may write to (mail.js,
  * addressSql). Each column that arrived with a later migration is asked for,
- * then done without: the campaign tags (0021), `last_seen` (0020), `linked_at`
- * (0019), `signin_email` (0018), `name` and `google_sub` (0008).
+ * then done without: what 0029 added (`later` below), the campaign tags
+ * (0021), `last_seen` (0020), `linked_at` (0019), `signin_email` (0018), `name`
+ * and `google_sub` (0008).
  */
 async function customerAccounts(env) {
   const address = await addressSql(env);
+  // Of migration 0029, each read only while its own setting is on: the page landed on and the site that sent them
+  // (CAME_FROM_PAGES), and where the person said their site is (FIRST_QUESTIONS), which the operator's list repeats
+  // for someone who has added no site (needs.js).
+  const later = [...(cameFromPagesOn(env) ? ['a.landing_page', 'a.referrer'] : []), ...(firstQuestionsOn(env) ? ['a.site_now'] : [])];
+  const tagged = 'a.name, a.google_sub, a.signin_email, a.linked_at, a.last_seen, a.utm_source, a.utm_medium, a.utm_campaign';
   const asked = [
-    // The page landed on and the site that sent them (0029) are read only while CAME_FROM_PAGES is on.
-    ...(cameFromPagesOn(env) ? ['a.name, a.google_sub, a.signin_email, a.linked_at, a.last_seen, a.utm_source, a.utm_medium, a.utm_campaign, a.landing_page, a.referrer'] : []),
-    'a.name, a.google_sub, a.signin_email, a.linked_at, a.last_seen, a.utm_source, a.utm_medium, a.utm_campaign',
+    ...(later.length ? [`${tagged}, ${later.join(', ')}`] : []),
+    tagged,
     'a.name, a.google_sub, a.signin_email, a.linked_at, a.last_seen',
     'a.name, a.google_sub, a.signin_email, a.linked_at',
     'a.name, a.google_sub, a.signin_email',
