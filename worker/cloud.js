@@ -68,9 +68,15 @@
  *   POST /admin/cloud/customer/copy → (owner only) {account_id, address, name?, theirs: true}: copies the site at that address into that person's account, as their own "Bring my site in" would (operator-copy.js)
  *   POST /admin/cloud/site/recopy   → (owner only) {account_id, site_id, over_edits?: true}: runs the copy of one of their copied sites again; refused when they have published to it, unless over_edits is true
  *   GET  /admin/cloud/notes      → (owner only) every automatic note: setting, Kiln's words, the operator's own, sent/answered/next-thing counts (auto-notes-admin.js)
- *   POST /admin/cloud/notes/save → (owner only) {key, on?, subject?, text?, reset?}: one note on or off, the operator's own words, or Kiln's back
+ *   POST /admin/cloud/notes/save → (owner only) {key, mode?, on?, subject?, text?, reset?}: one note auto (goes by itself), ask (waits for the
+ *                                  operator's Send) or off (`on` true = auto, false = off), the operator's own words, or Kiln's back
  *   POST /admin/cloud/notes/preview → (owner only) {key, subject?, text?, account_id?}: the note as it would read, for that person or a sample one; sends nothing
  *   POST /admin/cloud/notes/try → (owner only) {key, account_id?, subject?, text?}: sends one note now, exactly as the five-minute job would, whatever AUTO_NOTES says
+ *   POST /admin/cloud/notes/send → (owner only) {key, account_id, site_id?, send_id, subject?, text?}: sends a note in `ask` that waits for that
+ *                                  person (a `note_ready` line of `needs_you`) now, with the operator's words if given; once, counted as an
+ *                                  automatic note (via 'approved'); 409 not_ready_now when it no longer waits, 409 already_sent on a second press
+ *   POST /admin/cloud/notes/skip → (owner only) {key, account_id, site_id?}: that note never goes to that person; its line leaves the list
+ *   GET  /admin/cloud/mail       → (owner only) ?limit=&before=&account=&mine=1: every note written to a customer and every reply, newest first
  *        and ignoring the hours, the rest and the once mark: with no account to the operator's own inbox (NOTIFY_TO) for the sample person, with a stop link that
  *        stops nothing; with one, only to an account left off the list as "mine" (else 403 not_mine), with its own facts and stop link and a `wrote` line via 'try'.
  *        30 an hour for the service (429 too_many). Answers {ok, key, to: 'operator'|'account', subject}, never an address
@@ -101,7 +107,7 @@ import { noteActivity, notePublished, noteSiteRemoved, forgetActivity, activityO
 import { cardOn, customerPage, saveCard, addLog, removeLine, markTold, noteFreeDays, cardFacts, withCards, csvFacts, customersCsv, operatorTimeZone, dayIn, LEFT_REASONS, answering } from './customer-card.js';
 import { NEED_KEY_RE, NEEDS_HIDE_DAYS, carriedKey, needsFor, needsInOrder, foldNeeds } from './needs.js';
 import { pastSites } from './past-sites.js';
-import { autoMoreDays, tryNote } from './auto-notes.js';
+import { autoMoreDays, tryNote, sendAsked, skipNote } from './auto-notes.js';
 import { saveWelcome, welcomeFor, overviewAnswers, readAnswers, withAnswers, CSV_ANSWERS } from './first-answers.js';
 import { saidStopped, askedMoreDays, askedSetUp, setUpCopyFailed, stoppedFor, setUpFor, asksFacts, cancelWhy } from './asks.js';
 import { writeSetup, writePage, writeNote } from './operator-write.js';
@@ -111,7 +117,7 @@ import { securityOn, noteSecurity, securityPage } from './security-log.js';
 import { problemsOn, noteProblem, forgetProblems, problemsPage } from './problems.js';
 import { featuresOn, noteFeature, forgetFeatureUse, featuresPage } from './feature-use.js';
 import { addressConfirmOn, cameFromPagesOn, editorDaysOn, firstQuestionsOn, notReady, autoNotesOn, autoNotesMode } from './engage.js';
-import { autoOverview, withoutAutomatic, notesPage, saveNote, previewOf, customerAuto, weekFacts, repliesWaiting, kilnSent, yesterdayStart } from './auto-notes-admin.js';
+import { autoOverview, withoutAutomatic, notesPage, saveNote, previewOf, customerAuto, weekFacts, repliesWaiting, kilnSent, yesterdayStart, noteReadyLines, mailLog } from './auto-notes-admin.js';
 import { askAddress, addressFor, withAddressStates } from './address.js';
 import { countPublish, forgetEditorDays, editorDaysBySite } from './editor-days.js';
 import { alertPayments, alertStripeRefused } from './alerts.js';   // alerts.js imports notifyOwner from here
@@ -4433,6 +4439,15 @@ export async function handleCloud(request, env, url, path, tools = {}) {
       'POST /admin/cloud/customer/auto': async () => answering(async () => customerAuto(env, await request.json().catch(() => null))),
       // One note now, as the job would send it, to the operator's inbox or one of his own "mine" accounts (auto-notes.js tryNote).
       'POST /admin/cloud/notes/try': async () => answering(async () => tryNote(env, await request.json().catch(() => null), { now: Date.now(), origin: serviceAddress(env) || null, trialDays: TRIAL_GRACE_DAYS, dashboard: env.CLOUD_DASHBOARD || 'https://app.kilncms.com' })),
+      // A note in `ask` that waits for the operator: sent now with their words, or skipped for good (auto-notes.js sendAsked, skipNote).
+      'POST /admin/cloud/notes/send': async () => { const now = Date.now(); return answering(async () => sendAsked(env, await request.json().catch(() => null), { now, people: () => autoNotesPeople(env, { now }), origin: serviceAddress(env) || null, invited: invitedOf(env), trialDays: TRIAL_GRACE_DAYS, dashboard: env.CLOUD_DASHBOARD || 'https://app.kilncms.com' })); },
+      'POST /admin/cloud/notes/skip': async () => { const now = Date.now(); return answering(async () => skipNote(env, await request.json().catch(() => null), { now, people: () => autoNotesPeople(env, { now }), invited: invitedOf(env) })); },
+      // Every note written to a customer and every reply, newest first, whatever AUTO_NOTES says (auto-notes-admin.js mailLog).
+      'GET /admin/cloud/mail': async () => answering(async () => {
+        const rows = await operatorSiteRows(env);
+        const { customers } = buildCustomers(await customerAccounts(env), rows, { asking: sess.account_id, card: await cardFactsOrNone(env) });
+        return mailLog(env, url.searchParams, { customers, rows, leftOut: customers.filter(c => c.operator || c.off_list).map(c => c.id) });
+      }),
     }[`${request.method} ${path}`];
     if (notesRoute) {
       try { const said = await notesRoute(); return json(said.body, said.status); }
@@ -5010,10 +5025,14 @@ async function cardFactsOrNone(env) {
  * two cannot name different people. `rows` are operatorSiteRows after
  * siteSummaries; `asking` is the operator's own account.
  */
-async function peopleNow(env, rows, { asking = null, facts = null, collect = null } = {}) {
-  const people = buildCustomers(await customerAccounts(env), rows, { asking, card: facts, starts: await subscriptionStarts(env), timeZone: operatorTimeZone(env), past: await pastSites(env), collect });
-  // While AUTO_NOTES is on, a line an automatic note that is on covers is Kiln's to write, not the operator's (auto-notes-admin.js).
-  const sorted = await sortHidden(env, await withoutAutomatic(env, people.needs_you));
+async function peopleNow(env, rows, { asking = null, facts = null, collect = null, now = Date.now() } = {}) {
+  const waits = autoNotesMode(env) !== 'off';
+  const entries = collect || (waits ? [] : null);
+  const people = buildCustomers(await customerAccounts(env), rows, { asking, card: facts, starts: await subscriptionStarts(env), timeZone: operatorTimeZone(env), past: await pastSites(env), collect: entries });
+  // While AUTO_NOTES is on, a line an automatic note in auto or ask covers is Kiln's to write, not the operator's (auto-notes-admin.js);
+  // a note in ask that is due is a `note_ready` line instead, waiting for the operator's Send (on, or "mine" for the operator's own accounts).
+  const ready = waits ? await noteReadyLines(env, { now, entries, customers: people.customers || [], rows, ending: await endingBySite(env), invited: invitedOf(env) }) : [];
+  const sorted = await sortHidden(env, [...await withoutAutomatic(env, people.needs_you), ...ready]);
   // One person, one place: folded after the hidden lines are out, so a hidden line folds nothing and is not folded in.
   people.needs_you = foldNeeds(sorted.shown);
   people.needs_hidden = { count: sorted.hidden.length, lines: sorted.hidden };
@@ -5063,6 +5082,14 @@ export async function autoNotesPeople(env, { now = Date.now() } = {}) {
 }
 
 /** When each site's subscription was last set to end, from the activity record; empty while it is not kept. */
+/** Whether anybody was let in to edit a site (the invite note), as the five-minute job reads it: the editor's People list in KV. Null when it cannot tell. */
+function invitedOf(env) {
+  return async (site) => {
+    if (!site?.repo) return null;
+    try { const list = await env.KILN.get(`people:${site.repo}`, 'json'); return (Array.isArray(list) ? list : []).some(p => p && p.email); } catch { return null; }
+  };
+}
+
 async function endingBySite(env) {
   const ending = {};
   try {
@@ -5075,21 +5102,25 @@ async function endingBySite(env) {
 /**
  * The morning mail's facts (owner-alerts.js morningSummary), read outside any
  * request: "Write to these people today" as needsYouToday, and while
- * AUTO_NOTES is on, the replies waiting, what Kiln sent yesterday with what
+ * AUTO_NOTES is on, the replies waiting, the notes waiting for the operator's
+ * Send (`waiting`, the `note_ready` lines), what Kiln sent yesterday with what
  * each person did after, and on `week` the last seven days. Throws when the
  * customers cannot be read.
  */
 export async function morningFacts(env, { now = Date.now(), week = false } = {}) {
   const rows = await operatorSiteRows(env);
   await siteSummaries(env, rows);
-  const people = await peopleNow(env, rows, { asking: await operatorAccountId(env), facts: await cardFactsOrNone(env) });
-  if (!autoNotesOn(env)) return { needs: people.needs_you };
+  const people = await peopleNow(env, rows, { asking: await operatorAccountId(env), facts: await cardFactsOrNone(env), now });
+  // The notes waiting for the operator's Send are their own section of the mail, and only while AUTO_NOTES is on ("mine" stays on the admin page).
+  const waiting = people.needs_you.filter(n => n.kind === 'note_ready');
+  const needs = people.needs_you.filter(n => n.kind !== 'note_ready');
+  if (!autoNotesOn(env)) return { needs };
   const whoBy = new Map((people.customers || []).map(c => [c.id, c.who]));
   const timeZone = operatorTimeZone(env);
   const from = yesterdayStart(now, timeZone), today = dayIn(now, timeZone);
   const replies = await repliesWaiting(env, { now, whoBy });
   const sent = (await kilnSent(env, { from, rows, whoBy })).filter(s => dayIn(s.at, timeZone) !== today);
-  return { needs: people.needs_you, replies, sent, ...(week ? { week: await weekFacts(env, { now, customers: people.customers || [], rows }) } : {}) };
+  return { needs, waiting, replies, sent, ...(week ? { week: await weekFacts(env, { now, customers: people.customers || [], rows }) } : {}) };
 }
 
 // ─── The operator's facts (GET /admin/cloud/overview, /admin/cloud/site, /admin/cloud/payments) ──

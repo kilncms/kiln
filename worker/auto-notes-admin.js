@@ -7,6 +7,8 @@
  *   autoOverview     the overview's `replies_waiting`, `kiln_sent`, and on each
  *                    customer `auto` (on, stopped or paused) and `next_note`
  *   withoutAutomatic "Write to these people" without the lines a note covers
+ *   noteReadyLines   the `note_ready` lines: notes in `ask` waiting for the Send
+ *   mailLog          GET  /admin/cloud/mail: every note written and every reply, newest first
  *   notesPage        GET  /admin/cloud/notes: every note, its words, its counts
  *   saveNote         POST /admin/cloud/notes/save
  *   previewOf        POST /admin/cloud/notes/preview (sends nothing)
@@ -18,7 +20,7 @@
  * Reads only, but for saveNote and customerAuto. None of it sends anything.
  */
 
-import { AUTO_NOTES, AUTO_KEYS, AUTO_PAUSE_DAYS, ONBOARDING, PLACES, CONTACT, notesDue, noteSettings, saveNoteSetting, checkWords, wordsFor, previewNote, footer } from './auto-notes.js';
+import { AUTO_NOTES, AUTO_KEYS, AUTO_PAUSE_DAYS, ONBOARDING, PLACES, CONTACT, NOTE_MODES, AUTO_VIA_SQL, APPROVED_VIA, notesDue, noteSettings, saveNoteSetting, checkWords, wordsFor, previewNote, footer, notesWaiting } from './auto-notes.js';
 import { autoNotesOn, autoNotesMode } from './engage.js';
 import { addLine, cardOn, operatorTimeZone, dayIn, Refusal, LEFT_REASONS } from './customer-card.js';
 import { notePerson, noteFacts } from './operator-write.js';
@@ -67,7 +69,7 @@ export const COVERED_BY = Object.freeze({
   site_taken_off: ['took_site_off'], trial_ending: [],
 });
 
-/** The lines of `needs_you` the operator still writes by hand while AUTO_NOTES is on: those no note that is on covers. */
+/** The lines of `needs_you` the operator still writes by hand while AUTO_NOTES is on: those no note in `auto` or `ask` covers (a note in `ask` has its own `note_ready` line). */
 export async function withoutAutomatic(env, lines) {
   if (!autoNotesOn(env) || !Array.isArray(lines)) return lines;
   let settings;
@@ -75,7 +77,7 @@ export async function withoutAutomatic(env, lines) {
   return lines.filter(l => {
     const keys = COVERED_BY[l.kind];
     if (!keys) return true;
-    return keys.length ? !keys.some(k => settings[k]?.on) : false;
+    return keys.length ? !keys.some(k => settings[k]?.mode !== 'off') : false;
   });
 }
 
@@ -155,7 +157,7 @@ export async function repliesWaiting(env, { now, whoBy = new Map() } = {}) {
   for (const r of replies) {
     if (out.has(r.account_id)) { out.get(r.account_id).count++; continue; }
     const note = await db.prepare('SELECT site_id, at, text, "by", via, send_key FROM customer_log WHERE account_id = ? AND kind = \'wrote\' AND at <= ? ORDER BY at DESC, id DESC LIMIT 1').bind(r.account_id, r.at).first();
-    const key = note?.via === 'auto' || note?.via === 'try' ? keyOf(note.send_key) : null;
+    const key = ['auto', APPROVED_VIA, 'try'].includes(note?.via) ? keyOf(note.send_key) : null;
     out.set(r.account_id, {
       account_id: r.account_id, who: whoBy.get(r.account_id) || 'no name', line_id: r.id, words: String(r.text || ''), at: Number(r.at) || 0, via: r.via || null, count: 1,
       answered: note ? { key, label: key ? NOTE_LABELS[key] : 'A note from you', subject: subjectOf(note.text), at: Number(note.at) || 0, site_id: note.site_id || null } : null,
@@ -166,7 +168,7 @@ export async function repliesWaiting(env, { now, whoBy = new Map() } = {}) {
 
 /** The automatic notes sent since `from`, newest first, each with what the person did after it. */
 export async function kilnSent(env, { from, rows, whoBy = new Map(), facts = null } = {}) {
-  const sent = await all(env.kiln_cloud.prepare("SELECT id, account_id, site_id, at, send_key FROM customer_log WHERE kind = 'wrote' AND via = 'auto' AND at >= ? ORDER BY at DESC, id DESC").bind(from));
+  const sent = await all(env.kiln_cloud.prepare(`SELECT id, account_id, site_id, at, send_key FROM customer_log WHERE kind = 'wrote' AND ${AUTO_VIA_SQL} AND at >= ? ORDER BY at DESC, id DESC`).bind(from));
   if (!sent.length) return [];
   const F = facts || await afterFacts(env, rows, Math.min(...sent.map(s => Number(s.at) || 0)));
   const label = new Map(rows.map(r => [r.id, r.name || r.repo || r.origin || r.id]));
@@ -204,7 +206,7 @@ export async function autoOverview(env, { now, customers, entries = [], rows = [
   const contacts = new Map((await all(db.prepare(CONTACT.replace('SELECT MAX(at) AS at FROM customer_log WHERE account_id = ? AND', 'SELECT account_id, MAX(at) AS at FROM customer_log WHERE') + ' GROUP BY account_id'))).map(r => [r.account_id, Number(r.at) || 0]));
   let taken;
   try { taken = new Set((await all(db.prepare("SELECT key FROM gates WHERE key GLOB 'auto:*'"))).map(r => r.key)); }
-  catch { taken = new Set((await all(db.prepare("SELECT send_key AS key FROM customer_log WHERE kind = 'wrote' AND via = 'auto'"))).map(r => r.key)); }
+  catch { taken = new Set((await all(db.prepare(`SELECT send_key AS key FROM customer_log WHERE kind = 'wrote' AND ${AUTO_VIA_SQL}`))).map(r => r.key)); }
   const entryBy = new Map(entries.map(e => [e.p?.id, e]));
   for (const c of customers) {
     if (mineOnly && !mineIds.has(c.id)) continue;
@@ -246,7 +248,7 @@ export function nextNote(entry, { now, ending = {}, settings, since, taken = new
 /** GET /admin/cloud/notes: every note with its setting, Kiln's words on a sample person, the operator's own, and three counts. */
 export async function notesPage(env, { rows = [] } = {}) {
   const settings = await noteSettings(env);
-  const sent = await all(env.kiln_cloud.prepare("SELECT account_id, site_id, at, send_key FROM customer_log WHERE kind = 'wrote' AND via = 'auto' ORDER BY at"));
+  const sent = await all(env.kiln_cloud.prepare(`SELECT account_id, site_id, at, send_key FROM customer_log WHERE kind = 'wrote' AND ${AUTO_VIA_SQL} ORDER BY at`));
   const F = sent.length ? await afterFacts(env, rows, Number(sent[0].at) || 0) : null;
   const counts = Object.fromEntries(AUTO_KEYS.map(k => [k, { sent: 0, answered: 0, next: 0 }]));
   for (const s of sent) {
@@ -266,7 +268,7 @@ export async function notesPage(env, { rows = [] } = {}) {
       const kiln = previewNote(env, key);
       const thing = NEXT_THING[key];
       return {
-        key, label: NOTE_LABELS[key], when: `${noteRow(key)[3]}.`, about_site: !!noteRow(key)[2], on: s.on,
+        key, label: NOTE_LABELS[key], when: `${noteRow(key)[3]}.`, about_site: !!noteRow(key)[2], mode: s.mode, on: s.on,
         kiln: kiln ? { subject: kiln.subject, text: kiln.text.slice(0, kiln.text.lastIndexOf('\n\n')) } : null,
         own: s.subject && s.text ? { subject: s.subject, text: s.text } : null,
         counts: { ...counts[key], next: thing === 'paid' && !activityOn(env) ? null : counts[key].next },
@@ -278,20 +280,22 @@ export async function notesPage(env, { rows = [] } = {}) {
 
 const isKey = (k) => typeof k === 'string' && AUTO_KEYS.includes(k);
 
-/** POST /admin/cloud/notes/save: { key, on?, subject?, text?, reset? }. What is not given stays as it was. */
+/** POST /admin/cloud/notes/save: { key, mode?, on?, subject?, text?, reset? }. `mode` is auto, ask or off; `on` true is auto, false off (both given: they agree). What is not given stays as it was. */
 export async function saveNote(env, body, { now = Date.now() } = {}) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Refusal('Send the note\'s key and what changes.', 'bad_request');
-  const { key, on, subject, text, reset } = body;
+  const { key, on, mode, subject, text, reset } = body;
   if (!isKey(key)) throw new Refusal('That is not one of the notes.', 'bad_key');
   if (on !== undefined && typeof on !== 'boolean') throw new Refusal('A note is on (true) or off (false).', 'bad_state');
+  if (mode !== undefined && !NOTE_MODES.includes(mode)) throw new Refusal('A note is auto, ask or off.', 'bad_state');
+  if (mode !== undefined && on !== undefined && (mode === 'auto') !== on) throw new Refusal('on and mode say different things.', 'bad_state');
   if (reset !== undefined && reset !== true) throw new Refusal('reset is true or left out.', 'bad_request');
   if (reset && (subject !== undefined || text !== undefined)) throw new Refusal('Either Kiln\'s words back, or your own: not both at once.', 'bad_request');
   const was = (await noteSettings(env))[key];
   const words = reset ? { subject: null, text: null }
     : subject !== undefined || text !== undefined ? { subject: subject ?? null, text: text ?? null }
       : { subject: was.subject, text: was.text };
-  const saved = await saveNoteSetting(env, key, { on: on ?? was.on, ...words }, { now });
-  return { ok: true, note: { key, label: NOTE_LABELS[key], on: saved.on, own: saved.subject && saved.text ? { subject: saved.subject, text: saved.text } : null } };
+  const saved = await saveNoteSetting(env, key, { mode: mode ?? (on === undefined ? was.mode : on ? 'auto' : 'off'), ...words }, { now });
+  return { ok: true, note: { key, label: NOTE_LABELS[key], mode: saved.mode, on: saved.on, own: saved.subject && saved.text ? { subject: saved.subject, text: saved.text } : null } };
 }
 
 /** POST /admin/cloud/notes/preview: { key, subject?, text?, account_id? }. The note as it would read, footer and all. Sends nothing, keeps nothing. */
@@ -367,7 +371,7 @@ export async function weekFacts(env, { now, customers = [], rows = [] } = {}) {
   const whoBy = new Map(customers.map(c => [c.id, c.who]));
   const counted = customers.filter(c => !c.operator && !c.off_list);
   const signups = counted.filter(c => Number(c.created_at) >= from).map(c => ({ who: c.who, stage: c.stage }));
-  const sent = await all(db.prepare("SELECT account_id, at FROM customer_log WHERE kind = 'wrote' AND via = 'auto' AND at >= ?").bind(from));
+  const sent = await all(db.prepare(`SELECT account_id, at FROM customer_log WHERE kind = 'wrote' AND ${AUTO_VIA_SQL} AND at >= ?`).bind(from));
   const F = await afterFacts(env, rows, from);
   const answered = sent.filter(s => answeredIn(F, s.account_id, Number(s.at) || 0, now)).length;
   const label = new Map(rows.map(r => [r.id, r.name || r.repo || r.origin || r.id]));
@@ -376,4 +380,77 @@ export async function weekFacts(env, { now, customers = [], rows = [] } = {}) {
   const left = (await all(db.prepare("SELECT account_id, text FROM customer_log WHERE kind = 'left_reason' AND at >= ? ORDER BY at")
     .bind(from))).map(l => ({ who: whoBy.get(l.account_id) || 'no name', why: reasons[String(l.text || '').trim()] || 'Other' }));
   return { signups, sent: sent.length, answered, paid: activityOn(env) ? paid : null, left };
+}
+
+// ─── Notes waiting for the operator's Send ──────────────────────────────────
+
+/**
+ * The `note_ready` lines of the operator's list (cloud.js peopleNow puts them
+ * in `needs_you`): one for each note in `ask` that waits for the Send
+ * (auto-notes.js notesWaiting), oldest first:
+ * { kind: 'note_ready', key, note, label, account_id, who, site_id, site, since }.
+ * `key` is the line's own (hidden and shown again as every line is, by
+ * POST /admin/cloud/needs/hide): note_ready:<account>:<site or ->:<note>.
+ * `note` is the note's key (what Send and Skip take), `since` its moment.
+ * Empty when they cannot be read (one log line).
+ */
+export async function noteReadyLines(env, { now, entries = [], customers = [], rows = [], ending = {}, invited = null } = {}) {
+  let waiting;
+  try { waiting = await notesWaiting(env, entries, { now, ending, invited }); }
+  catch (e) { console.warn(JSON.stringify({ evt: 'notes_waiting_not_read', detail: String(e?.message || e).slice(0, 160) })); return []; }
+  const whoBy = new Map(customers.map(c => [c.id, c.who]));
+  const label = new Map(rows.map(r => [r.id, r.name || r.repo || r.origin || r.id]));
+  return waiting.sort((a, b) => a.due - b.due).map(w => ({
+    kind: 'note_ready', key: `note_ready:${w.account_id}:${w.site_id || '-'}:${w.key}`, note: w.key, label: NOTE_LABELS[w.key],
+    account_id: w.account_id, who: whoBy.get(w.account_id) || 'no name', site_id: w.site_id || null, site: w.site_id ? label.get(w.site_id) || null : null, since: w.due,
+  }));
+}
+
+// ─── The mail log ───────────────────────────────────────────────────────────
+
+export const MAIL_LOG_LIMIT = 50;
+export const MAIL_LOG_MOST = 200;
+
+/**
+ * GET /admin/cloud/mail?limit=&before=&account=&mine=1: every `wrote` line
+ * (the operator's own notes, Kiln's automatic ones, approved ones and tries)
+ * and every `replied` line, newest first, `limit` (50; 200 at most) at a time,
+ * older than `before` (an `at`) when given. The operator's own accounts and
+ * the accounts left off the list (`left_out`, their ids) are left out unless
+ * `mine=1`. Each: { id, at, account_id, who, kind, via, by, key, label,
+ * site_id, site, subject, text } (+ `try: true` on a try). For a `wrote` line
+ * `subject` is its first line and `text` the rest; a reply has no subject
+ * (null) and `text` is its words. All plain text, as kept.
+ * Answers { mail, next_before } (`next_before`: the `before` of the next page, or null).
+ */
+export async function mailLog(env, query, { customers = [], rows = [], leftOut = [] } = {}) {
+  const q = query instanceof URLSearchParams ? query : new URLSearchParams();
+  const limitSaid = q.get('limit'), beforeSaid = q.get('before'), account = q.get('account'), mine = q.get('mine');
+  if (limitSaid !== null && !/^\d{1,6}$/.test(limitSaid)) throw new Refusal('limit is a whole number.', 'bad_limit');
+  if (beforeSaid !== null && !/^\d{1,16}$/.test(beforeSaid)) throw new Refusal('before is a moment (an at of the log).', 'bad_before');
+  if (account !== null && (!account || account.length > 120)) throw new Refusal('There is no such account.', 'no_account', 404);
+  if (mine !== null && mine !== '1' && mine !== '0') throw new Refusal('mine is 1 or left out.', 'bad_request');
+  const limit = Math.min(Math.max(limitSaid === null ? MAIL_LOG_LIMIT : Number(limitSaid), 1), MAIL_LOG_MOST);
+  const before = beforeSaid === null ? null : Number(beforeSaid);
+  const out = mine === '1' ? [] : leftOut;
+  const got = await all(env.kiln_cloud.prepare(`SELECT id, account_id, site_id, at, kind, text, "by", via, send_key FROM customer_log
+    WHERE kind IN ('wrote', 'replied') AND (?1 IS NULL OR at < ?1) AND (?2 IS NULL OR account_id = ?2) AND account_id NOT IN (SELECT value FROM json_each(?3))
+    ORDER BY at DESC, id DESC LIMIT ?4`).bind(before, account, JSON.stringify(out), limit + 1));
+  const whoBy = new Map(customers.map(c => [c.id, c.who]));
+  const label = new Map(rows.map(r => [r.id, r.name || r.repo || r.origin || r.id]));
+  const mail = got.slice(0, limit).map(l => {
+    const whole = String(l.text || '');
+    const wrote = l.kind === 'wrote';
+    const cut = whole.indexOf('\n');
+    const key = wrote && ['auto', APPROVED_VIA, 'try'].includes(l.via) ? keyOf(l.send_key) : null;
+    return {
+      id: l.id, at: Number(l.at) || 0, account_id: l.account_id, who: whoBy.get(l.account_id) || 'no name', kind: l.kind, via: l.via || null, by: l.by || null,
+      key, label: key ? NOTE_LABELS[key] : wrote ? (l.by === 'operator' ? 'A note from you' : 'A note') : 'A reply',
+      site_id: l.site_id || null, site: l.site_id ? label.get(l.site_id) || null : null,
+      subject: wrote ? (cut < 0 ? whole : whole.slice(0, cut)) : null,
+      text: wrote ? (cut < 0 ? '' : whole.slice(cut + 1).replace(/^\n+/, '')) : whole,
+      ...(l.via === 'try' ? { try: true } : {}),
+    };
+  });
+  return { mail, next_before: got.length > limit ? mail[mail.length - 1].at : null };
 }

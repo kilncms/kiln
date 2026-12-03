@@ -20,7 +20,8 @@
  *                        period (not when that is undone)           mark: site, subscription, the day it is paid until
  *   alertPaymentFailed   a charge did not go through                mark: site, the invoice (or the moment, without one)
  *   morningSummary       the "write to these people today" list of the admin page, without the lines the
- *                        operator hid; while AUTO_NOTES is on it leads with the replies waiting, then what
+ *                        operator hid; while AUTO_NOTES is on it leads with the replies waiting, the notes waiting
+ *                        for the operator's Send ("Waiting for your Send (n)", counted in the subject), then what
  *                        Kiln sent yesterday and what each person did after, and on Monday adds the week;
  *                        in the five-minute job, at the first run from OPERATOR_SUMMARY_HOUR (8 unless
  *                        set) and before 12:00 in OPERATOR_TIMEZONE; nothing to say sends nothing
@@ -264,16 +265,23 @@ export async function morningSummary(env, { now = Date.now() } = {}) {
   const monday = autoNotesOn(env) && isMonday(now, env);
   const facts = (await morningFacts(env, { now, week: monday })) || {};
   const list = facts.needs || [];
-  const replies = facts.replies || [], sent = facts.sent || [], week = facts.week || null;
+  const replies = facts.replies || [], sent = facts.sent || [], week = facts.week || null, waiting = facts.waiting || [];
   if (!(await mark(env, key, now))) return { sent: false, why: 'sent today' };   // another run of the same minute wrote it first
   const weekSays = !!week && (week.signups.length || week.sent || week.paid?.length || week.left.length);
-  if (!list.length && !replies.length && !sent.length && !weekSays) return { sent: false, why: 'nobody' };
+  if (!list.length && !replies.length && !waiting.length && !sent.length && !weekSays) return { sent: false, why: 'nobody' };
   const people = new Set(list.map(n => n.account_id)).size;
   const lines = [];
   if (replies.length) {
     lines.push(`Replies waiting for you (${replies.length}):`);
     for (const r of replies.slice(0, SUMMARY_MAX)) lines.push(`- ${oneLine(r.who, 80)}, ${whenWords(r.at, env)}${r.answered ? `, to "${oneLine(r.answered.key ? r.answered.label : r.answered.subject || r.answered.label, 80)}"` : ''}${r.count > 1 ? ` (${r.count} replies)` : ''}: "${oneLine(r.words)}"`);
     if (replies.length > SUMMARY_MAX) lines.push(`- and ${replies.length - SUMMARY_MAX} more`);
+    lines.push('');
+  }
+  if (waiting.length) {
+    // Notes in `ask`: Kiln wrote them and waits for the operator's Send on the admin page.
+    lines.push(`Waiting for your Send (${waiting.length}):`);
+    for (const w of waiting.slice(0, SUMMARY_MAX)) lines.push(`- ${NOTE_LABELS[w.note] || w.label} to ${oneLine(w.who, 80)}${w.site ? ` (${oneLine(w.site, 80)})` : ''}, since ${whenWords(w.since, env)}`);
+    if (waiting.length > SUMMARY_MAX) lines.push(`- and ${waiting.length - SUMMARY_MAX} more`);
     lines.push('');
   }
   if (sent.length) {
@@ -283,7 +291,7 @@ export async function morningSummary(env, { now = Date.now() } = {}) {
     lines.push('');
   }
   if (list.length) {
-    if (replies.length || sent.length || weekSays) lines.push(`Write to these people today (${people}):`);
+    if (replies.length || waiting.length || sent.length || weekSays) lines.push(`Write to these people today (${people}):`);
     // A person whose other lines were folded into a follow-up that is due (needs.js foldNeeds) is one line here too.
     lines.push(...list.slice(0, SUMMARY_MAX).map(n => `- ${n.label}${n.also?.length ? ` (also: ${n.also.join(', ')})` : ''}: ${n.who}. ${n.detail}`));
     if (list.length > SUMMARY_MAX) lines.push(`- and ${list.length - SUMMARY_MAX} more`);
@@ -297,15 +305,16 @@ export async function morningSummary(env, { now = Date.now() } = {}) {
     lines.push(`- Why people left: ${week.left.length ? week.left.map(l => `${oneLine(l.who, 80)}: ${l.why}`).join('; ') : 'nobody said'}`);
     lines.push('');
   }
-  lines.push(list.length ? `Write to them from the admin page: ${adminPage(env)}` : `The admin page: ${adminPage(env)}`);
+  lines.push(list.length || waiting.length ? `Write to them from the admin page: ${adminPage(env)}` : `The admin page: ${adminPage(env)}`);
   const parts = [
     replies.length && plural(replies.length, 'reply', 'replies') + ' waiting',
+    waiting.length && `${plural(waiting.length, 'note', 'notes')} waiting for your Send`,
     list.length && `${plural(people, 'person', 'people')} to write to today`,
-    !replies.length && !list.length && sent.length && `${plural(sent.length, 'note', 'notes')} sent yesterday`,
+    !replies.length && !waiting.length && !list.length && sent.length && `${plural(sent.length, 'note', 'notes')} sent yesterday`,
   ].filter(Boolean);
   const subject = weekSays ? `Kiln: your week${parts.length ? `, ${parts.join(', ')}` : ''}` : `Kiln: ${parts.join(', ')}`;
   await notifyOwner(env, subject, lines);
-  return { sent: true, people, lines: list.length, ...(autoNotesOn(env) ? { replies: replies.length, kiln_sent: sent.length, week: !!weekSays } : {}) };
+  return { sent: true, people, lines: list.length, ...(autoNotesOn(env) ? { replies: replies.length, waiting: waiting.length, kiln_sent: sent.length, week: !!weekSays } : {}) };
 }
 
 /** The person an account is, as the admin page names them. */

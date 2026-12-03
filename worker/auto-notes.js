@@ -30,8 +30,21 @@
  *      over that nothing goes and the operator is told once;
  *   8. every note is a `wrote` line on the card (via 'auto', its key) and an
  *      activity line that names the note, never its words;
- *   9. nothing at all while AUTO_NOTES is off (engage.js), and each note on or
- *      off by the operator's setting (come_back is off until they turn it on).
+ *   9. nothing at all while AUTO_NOTES is off (engage.js), and each note in
+ *      one of three states by the operator's setting: `auto` (goes by itself),
+ *      `ask` (waits for the operator's Send) or `off` (come_back is off until
+ *      they turn it on).
+ *
+ * A note in `ask` is never sent by the job. At the moment the job would send
+ * it (every rule above but the hours and the caps), notesWaiting names the
+ * person, and the operator's list shows a `note_ready` line (auto-notes-admin.js
+ * noteReadyLines). sendAsked (POST /admin/cloud/notes/send) sends it then, with
+ * the operator's words if they changed them, through the same noteMail, taking
+ * the same once mark, rest and caps; its `wrote` line is by 'kiln' with via
+ * 'approved' (APPROVED_VIA): every count, What Kiln sent and rule 1 read it as
+ * an automatic note, and rule 2's pause does not follow it (that is for the
+ * operator's own notes). skipNote (POST /admin/cloud/notes/skip) takes the once
+ * mark with no mail, so the note never goes to that person.
  *
  * AUTO_NOTES "mine" (engage.js autoNotesMode) tries all of this on production
  * with nobody real written to: the job looks only at the accounts the operator
@@ -52,6 +65,7 @@ import { draftFor, notePerson, noteFacts, SUBJECT_MAX } from './operator-write.j
 import { mailAddress, operatorFirst, customerMailOn } from './mail.js';
 import { noteActivity } from './activity.js';
 import { alertAutoNotes } from './owner-alerts.js';
+import { NOTE_LABELS as NOTE_LABEL_OF } from './auto-notes-admin.js';   // read when a note is skipped, not when this file loads
 import { NEEDS_HELLO_DAYS, NEEDS_UNTIL_DAYS, NEEDS_ENDED_DAYS, NEEDS_THANKS_DAYS, NEEDS_MONTH_TO_DAYS, NEEDS_TAKEN_OFF_DAYS } from './needs.js';
 
 const MIN = 60e3, HOUR = 3600e3, DAY = 86400e3;
@@ -85,6 +99,14 @@ const DRAFT_OF = Object.fromEntries(AUTO_NOTES.map(([key, draft]) => [key, draft
 const ABOUT_SITE = Object.fromEntries(AUTO_NOTES.map(([key, , site]) => [key, site]));
 /** Off until the operator turns it on. */
 export const OFF_BY_DEFAULT = Object.freeze(['come_back']);
+/** The three states of a note. The database keeps 'on' for `auto`, so a row saved before `ask` existed reads the same. */
+export const NOTE_MODES = Object.freeze(['auto', 'ask', 'off']);
+/** The `via` of a note the operator sent with their Send: an automatic note they approved. */
+export const APPROVED_VIA = 'approved';
+/** The `via`s of every automatic note, sent by itself or approved: what the counts, What Kiln sent and rule 1 read. */
+export const AUTO_VIAS = Object.freeze(['auto', APPROVED_VIA]);
+const AUTO_VIA_SQL = `via IN (${AUTO_VIAS.map(v => `'${v}'`).join(', ')})`;
+export { AUTO_VIA_SQL };
 /** The notes about getting started: never to somebody who signed up before the notes first ran. */
 export const ONBOARDING = Object.freeze(['hello', 'no_site', 'no_site_last', 'finish_setup', 'try_one_change']);
 
@@ -229,24 +251,30 @@ export function previewNote(env, key, words = null, sample = SAMPLE) {
 
 // ─── The operator's settings (migration 0030) ───────────────────────────────
 
-/** Each note's setting: { on, subject, text }, Kiln's defaults where no row says otherwise. Throws what the database throws. */
+/**
+ * Each note's setting: { mode, on, subject, text }, Kiln's defaults where no
+ * row says otherwise. `mode` is auto, ask or off; `on` is true only for auto
+ * (what every reader before `ask` read). Throws what the database throws.
+ */
 export async function noteSettings(env) {
   const rows = (await env.kiln_cloud.prepare('SELECT key, state, subject, text FROM auto_notes').all())?.results || [];
   const by = new Map(rows.map(r => [r.key, r]));
   return Object.fromEntries(AUTO_KEYS.map(key => {
     const r = by.get(key);
-    return [key, { on: r?.state ? r.state === 'on' : !OFF_BY_DEFAULT.includes(key), subject: r?.subject || null, text: r?.text || null }];
+    const mode = !r?.state ? (OFF_BY_DEFAULT.includes(key) ? 'off' : 'auto') : r.state === 'on' ? 'auto' : r.state === 'ask' ? 'ask' : 'off';
+    return [key, { mode, on: mode === 'auto', subject: r?.subject || null, text: r?.text || null }];
   }));
 }
 
-/** Saves one note's setting: `on`, and the operator's words (both empty: back to Kiln's). For the operator's page. */
-export async function saveNoteSetting(env, key, { on, subject = null, text = null } = {}, { now } = {}) {
+/** Saves one note's setting: `mode` (or `on`: true is auto, false off), and the operator's words (both empty: back to Kiln's). For the operator's page. */
+export async function saveNoteSetting(env, key, { on, mode, subject = null, text = null } = {}, { now } = {}) {
   if (!AUTO_KEYS.includes(key)) throw new Refusal('That is not one of the notes.', 'bad_key');
-  if (typeof on !== 'boolean') throw new Refusal('A note is on or off.', 'bad_state');
+  const m = mode !== undefined ? mode : on === true ? 'auto' : on === false ? 'off' : null;
+  if (!NOTE_MODES.includes(m) || (on !== undefined && typeof on !== 'boolean')) throw new Refusal('A note is auto, ask or off.', 'bad_state');
   const w = checkWords({ subject, text });
   await env.kiln_cloud.prepare('INSERT INTO auto_notes (key, state, subject, text, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(key) DO UPDATE SET state = excluded.state, subject = excluded.subject, text = excluded.text, updated_at = excluded.updated_at')
-    .bind(key, on ? 'on' : 'off', w.subject, w.text, Number(now) || 0).run();
-  return { key, on, ...w };
+    .bind(key, m === 'auto' ? 'on' : m, w.subject, w.text, Number(now) || 0).run();
+  return { key, mode: m, on: m === 'auto', ...w };
 }
 
 /** The moment the notes first ran (rule 4), written the first time they run. */
@@ -261,10 +289,10 @@ async function switchedOnAt(env, now) {
 export const CONTACT = `SELECT MAX(at) AS at FROM customer_log WHERE account_id = ? AND (kind IN ('replied', 'call', 'wants_days')
   OR (kind = 'wrote' AND "by" = 'operator') OR (kind = 'left_reason' AND "by" = 'person'))`;
 
-/** Rule 1: an automatic note or one of Kiln's mails about their site in the last 48 hours. */
+/** Rule 1: an automatic note (sent by itself or approved) or one of Kiln's mails about their site in the last 48 hours. */
 async function resting(env, accountId, siteIds, now) {
   const from = now - AUTO_REST_HOURS * HOUR;
-  if (await env.kiln_cloud.prepare('SELECT 1 AS x FROM customer_log WHERE account_id = ? AND kind = \'wrote\' AND via = \'auto\' AND at > ? LIMIT 1').bind(accountId, from).first()) return true;
+  if (await env.kiln_cloud.prepare(`SELECT 1 AS x FROM customer_log WHERE account_id = ? AND kind = 'wrote' AND ${AUTO_VIA_SQL} AND at > ? LIMIT 1`).bind(accountId, from).first()) return true;
   for (const id of siteIds) {
     for (const m of SERVICE_MAILS) {
       let v = 0;
@@ -348,18 +376,26 @@ async function deliver(env, accountId, due, { now, origin, settings, invited = n
   return why('nothing_fits');
 }
 
-async function send(env, who, n, words, { now, origin, token, exempt }) {
+/**
+ * One note to one person, past every check but the caps, the rest and once.
+ * `approved`: the operator pressed Send on a note in `ask` (sendAsked): the
+ * line's via is APPROVED_VIA and a cap answers the operator instead of
+ * alerting them.
+ */
+async function send(env, who, n, words, { now, origin, token, exempt, approved = false }) {
   const db = env.kiln_cloud;
   const taken = [];
   const back = async () => { for (const k of taken.reverse()) await giveBack(db, k).catch(() => {}); };
   const hour = Math.floor(now / HOUR);
   if (!await take(db, `autohour:${hour}`, { most: AUTO_HOUR_MOST, until: (hour + 1) * HOUR, now })) {
+    if (approved) return why('cap_hour', { capped: 'hour' });
     await alertAutoNotes(env, 'cap_hour', [hour], `Kiln: ${AUTO_HOUR_MOST} automatic notes this hour`, [`Kiln sent ${AUTO_HOUR_MOST} automatic notes in one hour and held the rest back. They go in the next hour if they still fit.`]);
     return why('cap_hour', { capped: 'hour' });
   }
   taken.push(`autohour:${hour}`);
   if (!await take(db, `autoweek:${who.id}`, { most: AUTO_WEEK_MOST, until: now + 7 * DAY, now })) {
     await back();
+    if (approved) return why('cap_week');
     await alertAutoNotes(env, 'cap_week', [who.id, Math.floor(now / (7 * DAY))], 'Kiln: a person reached 3 automatic notes this week', [`One person had ${AUTO_WEEK_MOST} automatic notes this week, so Kiln held the next one back. Their card shows which.`]);
     return why('cap_week');
   }
@@ -375,7 +411,7 @@ async function send(env, who, n, words, { now, origin, token, exempt }) {
   const unlinked = (x) => String(x).split(tok).join(STOP_LINK_SAID);
   const mail = noteMail(env, who.address, words, link);
   let line;
-  try { line = await addLine(env, { account_id: who.id, site_id: n.site_id, kind: 'wrote', text: keptText(mail.subject, words.text), by: 'kiln', via: 'auto', send_key: once, at: now }); }
+  try { line = await addLine(env, { account_id: who.id, site_id: n.site_id, kind: 'wrote', text: keptText(mail.subject, words.text), by: 'kiln', via: approved ? APPROVED_VIA : 'auto', send_key: once, at: now }); }
   catch (e) { await giveBack(db, once).catch(() => {}); await back(); throw e; }
   try {
     await env.NOTIFY.send(mail);
@@ -615,4 +651,177 @@ export async function tryNote(env, body, { now = Date.now(), origin = null, tria
     }
     return { ok: true, key, to: who ? 'account' : 'operator', subject: mail.subject };
   } catch (e) { if (!(e instanceof Refusal) || e.code === 'not_sent') await giveBack(db, place).catch(() => {}); throw e; }
+}
+
+// ─── Notes in `ask`: waiting for the operator's Send ────────────────────────
+
+/** A once mark that is held: the note went to that person (or for that site), or the operator skipped it. */
+async function onceHeld(env, key, now) {
+  return !!await env.kiln_cloud.prepare('SELECT 1 AS x FROM gates WHERE key = ? AND n > 0 AND until > ?').bind(key, now).first();
+}
+const onceKey = (key, accountId, siteId) => `auto:${key}:${accountId}:${siteId || '-'}`;
+
+/**
+ * Of one person's `due` notes, those the job would send now if they were in
+ * `auto`, but for the hours and the caps: { ready, why }. `why` says what
+ * holds them all back: stopped, paused, answered (rule 2), already (sent or
+ * skipped), resting (rule 1), no_account.
+ */
+async function stillDue(env, accountId, due, { now, siteIds = [] }) {
+  const db = env.kiln_cloud;
+  const acct = await db.prepare('SELECT notes_stopped_at, notes_paused_until, notes_resumed_at FROM accounts WHERE id = ?').bind(accountId).first();
+  if (!acct) return { ready: [], why: 'no_account' };
+  if (acct.notes_stopped_at) return { ready: [], why: 'stopped' };
+  if (Number(acct.notes_paused_until) > now) return { ready: [], why: 'paused' };
+  const contact = Number((await db.prepare(CONTACT).bind(accountId).first())?.at) || 0;
+  if (contact && contact > (Number(acct.notes_resumed_at) || 0) && now - contact < AUTO_PAUSE_DAYS * DAY) return { ready: [], why: 'paused' };
+  let live = due.filter(n => !(contact && contact >= n.base));
+  if (!live.length) return { ready: [], why: 'answered' };
+  const held = await Promise.all(live.map(n => onceHeld(env, onceKey(n.key, accountId, n.site_id), now)));
+  live = live.filter((n, i) => !held[i]);
+  if (!live.length) return { ready: [], why: 'already' };
+  if (await resting(env, accountId, siteIds, now)) return { ready: [], why: 'resting' };
+  return { ready: live, why: null };
+}
+
+/**
+ * The notes in `ask` that wait for the operator's Send at `now`, from what
+ * autoNotesPeople gives (`entries`): [{ key, account_id, site_id, base, due }],
+ * at most one a person and note (a site, for a note about one). A note is here
+ * while the job would send it if it were in `auto` (its condition and window,
+ * stop, pause, an answer, once, the 48-hour rest, rule 4's switch-on day),
+ * whatever the hours and the caps; and only while AUTO_NOTES is "on" (or
+ * "mine", for the operator's own "mine" accounts). The invite note needs
+ * `invited(site)` as the job has it; without it, it is never here.
+ */
+export async function notesWaiting(env, entries, { now, ending = {}, settings = null, invited = null } = {}) {
+  const mode = autoNotesMode(env);
+  if (mode === 'off' || !Array.isArray(entries) || !entries.length) return [];
+  const set = settings || await noteSettings(env);
+  if (!AUTO_KEYS.some(k => set[k]?.mode === 'ask')) return [];
+  const mine = mode === 'mine';
+  const since = mine ? 0 : Number((await env.kiln_cloud.prepare('SELECT at FROM auto_notes_since WHERE id = 1').first())?.at) || now;
+  const out = [];
+  for (const entry of entries) {
+    if (entry?.operator || !entry?.p?.id || (mine ? entry.mine !== true : entry.off_list)) continue;
+    const joined = Number(entry.p.since) || 0;
+    const due = notesDue(entry, { now, ending }).filter(n => set[n.key]?.mode === 'ask' && !(ONBOARDING.includes(n.key) && joined < since));
+    if (!due.length) continue;
+    const { ready } = await stillDue(env, entry.p.id, due, { now, siteIds: (entry.p.sites || []).map(s => s.id) });
+    for (const n of ready) {
+      if (n.key === 'invite' && !await invitable(env, entry.p.id, n.site_id, invited)) continue;
+      out.push({ key: n.key, account_id: entry.p.id, site_id: n.site_id, base: n.base, due: n.due });
+    }
+  }
+  return out;
+}
+
+/** The invite note's own condition, as deliver checks it: they said others would edit, and nobody was let in yet. */
+async function invitable(env, accountId, siteId, invited) {
+  if (!invited) return false;
+  try {
+    const who = await notePerson(env, accountId);
+    const site = who.sites.find(s => s.id === siteId);
+    return !!site && ['few', 'someone_else'].includes(who.said?.editors) && (await invited(site)) === false;
+  } catch { return false; }
+}
+
+const NOT_READY_NOW = {
+  off: 'Kiln\'s automatic notes are off, so no note waits for your Send.',
+  not_ask: 'This note is not one that waits for your Send any more (its setting changed).',
+  gone: 'This note is not due to them any more: what it was about has changed, or its time has passed.',
+  paused: 'Their notes are paused, so this one waits.',
+  answered: 'They answered since, so this note is not sent.',
+  already: 'This note went to them already, or you skipped it.',
+  resting: 'They had a note from Kiln in the last 48 hours. This one can go when that rest is over.',
+};
+const notReadyNow = (why) => new Refusal(NOT_READY_NOW[why] || NOT_READY_NOW.gone, 'not_ready_now', 409);
+const SEND_ID_RE = /^[A-Za-z0-9_-]{16,64}$/;
+
+/** The body of a Send or a Skip, checked, and the note found waiting for that person: { key, account_id, site_id, n, entry }. */
+async function waitingOne(env, b, { now, people, invited, quiet = false }) {
+  if (!b || typeof b !== 'object' || Array.isArray(b)) throw new Refusal('Send the note\'s key and the account.', 'bad_request');
+  const { key, account_id, site_id } = b;
+  if (typeof key !== 'string' || !AUTO_KEYS.includes(key)) throw new Refusal('That is not one of the notes.', 'bad_key');
+  if (typeof account_id !== 'string' || !account_id || account_id.length > 120) throw new Refusal('There is no such account.', 'no_account', 404);
+  if (!(site_id === undefined || site_id === null || (typeof site_id === 'string' && site_id && site_id.length <= 120))) throw new Refusal('That is not a site.', 'bad_request');
+  if (autoNotesMode(env) === 'off') throw notReadyNow('off');
+  const settings = await noteSettings(env);   // before migration 0030 this throws, and the route answers not_ready
+  if (settings[key].mode !== 'ask') throw notReadyNow('not_ask');
+  const acct = await env.kiln_cloud.prepare('SELECT id, notes_stopped_at FROM accounts WHERE id = ?').bind(account_id).first();
+  if (!acct) throw new Refusal('There is no such account.', 'no_account', 404);
+  if (acct.notes_stopped_at) throw new Refusal('They stopped Kiln\'s notes, so this one does not go.', 'stopped', 409);
+  const world = typeof people === 'function' ? await people() : people;
+  const entries = (world?.people || []).filter(e => e?.p?.id === account_id);
+  const waiting = await notesWaiting(env, entries, { now, ending: world?.ending || {}, settings, invited });
+  const n = waiting.find(w => w.key === key && (w.site_id || null) === (site_id || null));
+  if (!n) {
+    // Say why, as far as can be told: the once mark first (a double press lands here), then the pause and the rest.
+    if (await onceHeld(env, onceKey(key, account_id, site_id), now)) throw notReadyNow('already');
+    const entry = entries[0];
+    const due = entry ? notesDue(entry, { now, ending: world?.ending || {} }).filter(d => d.key === key && (d.site_id || null) === (site_id || null)) : [];
+    const said = due.length ? (await stillDue(env, account_id, due, { now, siteIds: (entry.p.sites || []).map(s => s.id) })).why : null;
+    throw notReadyNow(said && said !== 'no_account' ? said : 'gone');
+  }
+  return { key, account_id, site_id: n.site_id, n, settings };
+}
+
+/**
+ * POST /admin/cloud/notes/send, behind the operator's gate (cloud.js):
+ * { key, account_id, site_id?, send_id, subject?, text? }. One note in `ask`
+ * that waits for this person, sent now through noteMail as the job would send
+ * it (same From, Reply-To, footer and stop headers), whatever the hours, with
+ * the operator's words if given (checked as a save checks them; both empty =
+ * Kiln's own, as the preview and the try read them), else the saved ones, else Kiln's. It takes the note's once mark, the 48-hour rest and
+ * the hour and week caps as an automatic note does, and writes the job's
+ * `wrote` line by 'kiln' with via 'approved'; rule 2's pause does not follow.
+ * `send_id` is the press: a second press, at once or later, finds the once
+ * mark taken and sends nothing (409 already_sent).
+ * Answers { ok, key, account_id, site_id, subject, line }; never an address.
+ */
+export async function sendAsked(env, body, { now = Date.now(), people, origin = null, invited = null, trialDays = 7, dashboard = 'https://app.kilncms.com' } = {}) {
+  const b = body && typeof body === 'object' && !Array.isArray(body) ? body : null;
+  if (b && (typeof b.send_id !== 'string' || !SEND_ID_RE.test(b.send_id))) throw new Refusal('This note has no number of its own. Close it, open it again and send it from there.', 'bad_send_id');
+  const given = b && (b.subject !== undefined || b.text !== undefined);
+  const edited = given ? checkWords({ subject: b.subject ?? null, text: b.text ?? null }) : null;
+  let found;
+  try { found = await waitingOne(env, b, { now, people, invited }); }
+  catch (e) {
+    // A press that already sent it: the same answer as the operator's own notes give a second press.
+    if (e?.code === 'not_ready_now' && b && await env.kiln_cloud.prepare(`SELECT 1 AS x FROM customer_log WHERE send_key = ? AND via = '${APPROVED_VIA}'`).bind(onceKey(b.key, b.account_id, b.site_id)).first()) throw new Refusal('That note was already sent.', 'already_sent', 409);
+    throw e;
+  }
+  const { key, account_id, n, settings } = found;
+  if (!customerMailOn(env) || !origin) throw new Refusal('This service cannot send a note: it has no mail binding, sender address or address of its own for the stop link.', 'no_mail', 503);
+  const who = await notePerson(env, account_id);
+  if (!who.address) throw new Refusal('Kiln has no address for this person, so nothing can be sent.', 'no_address');
+  const site = n.site_id ? who.sites.find(s => s.id === n.site_id) : null;
+  if (n.site_id && !site) throw notReadyNow('gone');
+  const own = edited?.subject ? edited : !given ? settings[key] : null;
+  const words = wordsFor(key, noteFacts(env, who, site || who.sites.find(s => s.status !== 'canceled') || who.sites[0] || null, { trialDays, dashboard }), own);
+  if (!words) throw new Refusal('Kiln\'s words for this note have a part in square brackets that only a person can fill: write your own words for it.', 'brackets');
+  const token = (await env.kiln_cloud.prepare('SELECT notes_token FROM accounts WHERE id = ?').bind(account_id).first())?.notes_token || null;
+  const r = await send(env, who, n, words, { now, origin, token, exempt: false, approved: true });
+  if (r.sent) return { ok: true, key, account_id, site_id: n.site_id || null, subject: String(words.subject).replace(/[\r\n]+/g, ' ').trim(), line: r.line };
+  if (r.reason === 'cap_hour' || r.reason === 'cap_week') throw new Refusal(r.reason === 'cap_hour' ? `Kiln sent ${AUTO_HOUR_MOST} automatic notes this hour. Send this one in the next hour.` : `They had ${AUTO_WEEK_MOST} automatic notes this week. This one can go when the week is over.`, 'too_many', 429);
+  if (r.reason === 'send_failed') throw new Refusal('The mail binding did not take the note. Nothing was sent; it still waits for your Send.', 'not_sent', 502);
+  if (r.reason === 'already' && await env.kiln_cloud.prepare(`SELECT 1 AS x FROM customer_log WHERE send_key = ? AND via = '${APPROVED_VIA}'`).bind(onceKey(key, account_id, n.site_id)).first()) throw new Refusal('That note was already sent.', 'already_sent', 409);
+  throw notReadyNow(r.reason === 'resting' ? 'resting' : r.reason === 'already' ? 'already' : 'gone');
+}
+
+/**
+ * POST /admin/cloud/notes/skip, behind the operator's gate: { key, account_id,
+ * site_id? }. The note in `ask` waiting for this person will never go to them:
+ * its once mark is taken with no mail, the line leaves the list, and a `note`
+ * line by the operator says so (a `note` line is not an answer: no pause).
+ * Answers { ok, key, account_id, site_id }.
+ */
+export async function skipNote(env, body, { now = Date.now(), people, invited = null } = {}) {
+  const { key, account_id, n } = await waitingOne(env, body, { now, people, invited });
+  if (!await take(env.kiln_cloud, onceKey(key, account_id, n.site_id), { until: now + FAR, now })) throw notReadyNow('already');
+  if (cardOn(env)) {
+    try { await addLine(env, { account_id, site_id: n.site_id, kind: 'note', text: `Skipped Kiln's note "${NOTE_LABEL_OF[key] || key}": it will not go to them`, by: 'operator', at: now }); }
+    catch (e) { console.warn(JSON.stringify({ evt: 'customer_log_not_written', detail: String(e?.message || e).slice(0, 160) })); }
+  }
+  return { ok: true, key, account_id, site_id: n.site_id || null };
 }
