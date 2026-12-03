@@ -6,6 +6,29 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.16.2] - 2026-12-02
+
+### Fixed
+
+- **A site built with JavaScript is no longer copied as an empty page when it
+  keeps hidden copies of its forms.** Netlify finds the forms of a site drawn
+  by JavaScript (built with React or Vite, for example) in
+  copies written into the page inside a hidden box. `kiln rescue` counted
+  those hidden forms as words on the page, so it copied the empty page the
+  server sends instead of saying the site is drawn by JavaScript, and the
+  copy was never made in a browser. Now only what a visitor sees counts:
+  anything with the `hidden` attribute, `aria-hidden="true"`, an inline
+  `display:none` or `visibility:hidden`, a hidden input or a
+  screen-reader-only class, and everything inside it, is left out. A page
+  whose visible parts hold no words at all is blank too. A picture, or a
+  short page such as "Thanks!", is still a page.
+- With `--render`, a page that still shows no words and no pictures once the
+  browser has drawn it is left out as blank, and when the site as a whole is
+  blank the run ends with an error that says so and why it can happen (a
+  password, a coming soon page, a page that waits for a click), instead of
+  passing an empty page as a copy. Kiln's copying service then tells the
+  site's owner the pages came out blank, as it already does for that case.
+
 ## [0.16.1] - 2026-12-01
 
 ### Added
