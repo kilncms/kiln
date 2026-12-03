@@ -83,7 +83,7 @@ const SENTENCES = {
   busy: 'Kiln is already starting the copy. Give it a minute, then reload this page.',
 };
 const STATUS = { not_set_up: 409, not_mine: 400, no_address: 400, bad_address: 400, not_web: 400, has_login: 400, not_public: 400, bad_port: 400, kiln_own: 400, bad_name: 400,
-  not_now: 429, copied_often: 429, no_job: 502, no_such_site: 404, no_copy: 404, copied: 409, still_copying: 409, no_more_tries: 409, busy: 409 };
+  not_now: 429, copied_often: 429, no_job: 502, no_such_site: 404, no_copy: 404, copied: 409, still_copying: 409, no_more_tries: 409, busy: 409, edited_since: 409 };
 
 export const bringSentence = (code) => SENTENCES[code] || SENTENCES.no_job;
 const refusal = (code) => ({ ok: false, code, status: STATUS[code] || 502, error: bringSentence(code) });
@@ -210,6 +210,43 @@ async function lastCopy(env, siteId) {
   catch { return null; }
 }
 
+/** The newest try for a site that finished, or null: the copy its files are, whatever was tried after it. */
+async function lastDone(env, siteId) {
+  try { return await env.kiln_cloud.prepare("SELECT * FROM conversions WHERE site_id = ? AND state = 'done' ORDER BY tries DESC, created_at DESC LIMIT 1").bind(siteId).first() || null; }
+  catch { return null; }
+}
+
+/** A try the operator started for a person (operator-copy.js), marked on its row (migration 0029). */
+const byOperator = (row) => Number(row && row.by_operator) === 1;
+
+/**
+ * What a person has published to a site from the editor: { publishes,
+ * last_publish }. Putting a copied site up after its copy counts as neither
+ * (cloud.js notePublish is called for saves from the editor alone). `publishes`
+ * is counted while EDITOR_DAYS is on; `last_publish` is always written, at
+ * most once a minute. null on a database migration 0029 has not reached.
+ */
+export async function publishedOn(env, siteId) {
+  try {
+    const r = await env.kiln_cloud.prepare('SELECT publishes, last_publish FROM sites WHERE id = ?').bind(siteId).first();
+    return { publishes: Number(r && r.publishes) || 0, last_publish: Number(r && r.last_publish) || null };
+  } catch { return null; }
+}
+
+/**
+ * What the operator reads before a copy is run again over a site its owner
+ * has published to. The copying job takes every file out of the repository
+ * and puts the new copy in their place, as one more commit: nothing is
+ * merged, and the earlier files stay in the repository's history.
+ */
+export function editedSentence({ publishes = 0 } = {}, address = '') {
+  const n = Number(publishes) || 0;
+  const what = n > 1 ? `${n} changes` : n === 1 ? '1 change' : 'changes';
+  return `They have published ${what} on this site. A redo takes every page and file out of the site and puts a fresh copy of ${address} in their place, so what they changed or added goes too.`;
+}
+// What a site's counts were when the operator's redo started, kept two days: copyAnswered says so when more was published while it ran.
+const redoKey = (job) => `recopy:${job}`;
+
 async function ownSite(env, accountId, id) {
   if (!id) return null;
   try { return await env.kiln_cloud.prepare('SELECT id, account_id, repo, origin, name, created_at FROM sites WHERE id = ? AND account_id = ? AND kept = 1').bind(String(id), accountId).first() || null; }
@@ -265,7 +302,14 @@ export async function copiesForAccount(env, accountId, { now = Date.now() } = {}
   try {
     const rows = await env.kiln_cloud.prepare(
       'SELECT site_id, address, state, reason, pages, rendered, tries, asked_at, done_at FROM conversions WHERE account_id = ? ORDER BY tries DESC, created_at DESC').bind(accountId).all();
-    for (const r of rows?.results || []) if (!out[r.site_id]) out[r.site_id] = shownCopy(r, { now });
+    const newest = {}, done = {};
+    for (const r of rows?.results || []) {
+      if (!newest[r.site_id]) newest[r.site_id] = r;
+      if (r.state === 'done' && !done[r.site_id]) done[r.site_id] = r;
+    }
+    // A try that failed after one that finished (the operator's redo) changed nothing in the site's files:
+    // the site still is its last finished copy, and that is the one its owner is shown.
+    for (const [id, r] of Object.entries(newest)) out[id] = shownCopy(r.state === 'failed' && done[id] ? done[id] : r, { now });
   } catch { /* a database migration 0009 has not reached: no site was brought in */ }
   return out;
 }
@@ -274,7 +318,9 @@ export async function copiesForAccount(env, accountId, { now = Date.now() } = {}
 export async function copyOf(env, { accountId, id, now = Date.now() } = {}) {
   const site = await ownSite(env, accountId, id);
   if (!site) return refusal('no_such_site');
-  return { ok: true, bring: shownCopy(await lastCopy(env, site.id), { now, report: true }) };
+  let row = await lastCopy(env, site.id);
+  if (row && row.state === 'failed') row = await lastDone(env, site.id) || row;   // as copiesForAccount: a failed redo leaves the finished copy standing
+  return { ok: true, bring: shownCopy(row, { now, report: true }) };
 }
 
 // ─── Starting the job ─────────────────────────────────────────────────────────
@@ -309,8 +355,11 @@ async function startJob(env, { job, address, repo, worker, sign, pkcs1, note, no
   return false;
 }
 
-const writeRow = (env, { job, siteId, accountId, address, branch, tries, now }) => env.kiln_cloud.prepare(
-  'INSERT INTO conversions (id, site_id, account_id, address, branch, state, tries, asked_at, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)')
+// A try the operator started says so on its row (`by_operator`, migration 0029). A person's own try names no such
+// column, so it is written the same on a database that migration has not reached.
+const writeRow = (env, { job, siteId, accountId, address, branch, tries, now, operator = false }) => env.kiln_cloud.prepare(operator
+  ? 'INSERT INTO conversions (id, site_id, account_id, address, branch, state, tries, asked_at, created_at, updated_at, by_operator) VALUES (?,?,?,?,?,?,?,?,?,?,1)'
+  : 'INSERT INTO conversions (id, site_id, account_id, address, branch, state, tries, asked_at, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)')
   .bind(job, siteId, accountId, address, branch || 'main', 'copying', tries, now, now, now).run();
 
 /**
@@ -322,13 +371,21 @@ const writeRow = (env, { job, siteId, accountId, address, branch, tries, now }) 
  *   worker                this service's address: the job answers there
  *   dashboard             the dashboard's address, which is not a site to copy
  *   by, sign, pkcs1, register, forget, note   as startKept takes them
+ *   operator              true when the operator runs the copy for the person
+ *                         (operator-copy.js). The copy is then not held to the
+ *                         two limits on free copies (one of a site in 30 days
+ *                         for an account, three of a site between the accounts
+ *                         that pay for nothing); both marks are still written,
+ *                         and its row says who started it. Everything else is
+ *                         the same: the tick, the address, the name, and all
+ *                         that startKept counts.
  *
  * Answers { ok: true, site, bring }, or { ok: false, code, status, error }.
  * When the site was made and the job could not be started, the refusal also
  * carries `site` and `bring`: the site stays, and its owner can try again.
  */
 export async function bringIn(env, { accountId, address, name, mine, worker, dashboard = '', by = '', sign, pkcs1 = null, register, forget = async () => {},
-  note = async () => {}, now = Date.now() } = {}) {
+  note = async () => {}, now = Date.now(), operator = false } = {}) {
   if (!bringOn(env)) return refusal('not_set_up');
   if (mine !== true) return refusal('not_mine');
   const at = cleanAddress(address, ownAddresses(env, [worker, dashboard]));
@@ -346,16 +403,20 @@ export async function bringIn(env, { accountId, address, name, mine, worker, das
     mayStart: async () => {
       // The table the copy is written down in, before anything is made.
       try { await env.kiln_cloud.prepare('SELECT id FROM conversions LIMIT 1').first(); } catch { return refusal('not_set_up'); }
+      // The operator's copy is marked on its row, so the column is looked for before anything is made (migration 0029).
+      if (operator) { try { await env.kiln_cloud.prepare('SELECT by_operator FROM conversions LIMIT 1').first(); } catch { return refusal('not_set_up'); } }
       // One free copy of a site in 30 days for an account, so that it cannot copy the same site again and again.
       // The mark holds that account alone: whoever else asks for the site is not held by it, and what one
       // account may start over time is counted in startKept. An account that pays for a site is not held to it.
       paid = await hasPaidSite(env, accountId);
       if (paid) return null;
+      // The operator copying a site in for a person is held to neither of the two. The marks are written below all the same.
+      if (operator) return null;
       if (await env.KILN.get(broughtKey(accountId, at.source))) return refusal('not_now');
       // And across all accounts that pay for nothing: the same old site is copied three times in 30 days at most.
       return (await copiedTimes(env, at.source, now)).length >= MOST_COPIES_OF_ONE ? refusal('copied_often') : null;
     },
-    onMade: ({ id, branch }) => writeRow(env, { job, siteId: id, accountId, address: at.address, branch, tries: 1, now }),
+    onMade: ({ id, branch }) => writeRow(env, { job, siteId: id, accountId, address: at.address, branch, tries: 1, now, operator }),
   });
   if (!out.ok) return out;
   if (!paid) { try { await env.KILN.put(broughtKey(accountId, at.source), String(now), { expirationTtl: BROUGHT_DAYS * 86400 }); } catch { /* the copy goes on */ } }
@@ -365,17 +426,38 @@ export async function bringIn(env, { accountId, address, name, mine, worker, das
   return started ? { ok: true, site: out.site, bring } : { ...refusal('no_job'), site: out.site, bring };
 }
 
-/** POST /cloud/sites/bring/again: one more try for a copy that failed, or that has said nothing for 30 minutes. */
-export async function bringAgain(env, { accountId, id, worker, sign, pkcs1 = null, note = async () => {}, now = Date.now() } = {}) {
+/**
+ * POST /cloud/sites/bring/again: one more try for a copy that failed, or that
+ * has said nothing for 30 minutes.
+ *
+ * A person's own try is for a site that was never copied: once any try of the
+ * site has finished, theirs is refused (`copied`), whatever was tried after
+ * it, because a new copy takes the place of every file of the site.
+ *
+ * `operator`: the operator runs the copy again for the person
+ * (operator-copy.js). A finished copy can then be run again, and the three
+ * tries do not hold. What still holds: the site is a copied site of that
+ * account, no try is under way, and one start at a time. When the person has
+ * published to the site, the redo is refused (`edited_since`, with the counts)
+ * unless `overEdits` is true: nothing is merged, the new copy replaces
+ * everything. The answer of a redo that started carries `replaces`.
+ */
+export async function bringAgain(env, { accountId, id, worker, sign, pkcs1 = null, note = async () => {}, now = Date.now(), operator = false, overEdits = false } = {}) {
   if (!bringOn(env)) return refusal('not_set_up');
   const site = await ownSite(env, accountId, id);
   if (!site) return refusal('no_such_site');
   const last = await lastCopy(env, site.id);
   if (!last) return refusal('no_copy');
-  if (last.state === 'done') return refusal('copied');
+  if (!operator && (last.state === 'done' || await lastDone(env, site.id))) return refusal('copied');
   const late = stale(last, now);
   if (last.state === 'copying' && !late) return refusal('still_copying');
-  if (Number(last.tries) >= MOST_TRIES) return refusal('no_more_tries');
+  if (!operator && Number(last.tries) >= MOST_TRIES) return refusal('no_more_tries');
+  let had = null;
+  if (operator) {
+    had = await publishedOn(env, site.id);
+    if (!had) return refusal('not_set_up');   // a database migration 0029 has not reached
+    if ((had.publishes > 0 || had.last_publish) && overEdits !== true) return { ...refusal('edited_since'), error: editedSentence(had, last.address), ...had, address: last.address };
+  }
   const lock = `bringlock:${site.id}`;
   if (await env.KILN.get(lock)) return refusal('busy');
   await env.KILN.put(lock, '1', { expirationTtl: LOCK_S });
@@ -383,10 +465,13 @@ export async function bringAgain(env, { accountId, id, worker, sign, pkcs1 = nul
     // The try that said nothing is given up on first, so its answer, if it ever comes, changes nothing.
     if (late) await env.kiln_cloud.prepare("UPDATE conversions SET state = 'failed', reason = 'no_answer', done_at = ?, updated_at = ? WHERE id = ? AND state = 'copying'").bind(now, now, last.id).run();
     const job = newJob();
-    await writeRow(env, { job, siteId: site.id, accountId, address: last.address, branch: last.branch, tries: Number(last.tries) + 1, now });
+    await writeRow(env, { job, siteId: site.id, accountId, address: last.address, branch: last.branch, tries: Number(last.tries) + 1, now, operator });
+    if (operator) { try { await env.KILN.put(redoKey(job), JSON.stringify(had), { expirationTtl: 2 * 86400 }); } catch { /* the redo goes on */ } }
     const started = await startJob(env, { job, address: last.address, repo: site.repo, worker, sign, pkcs1, note, now });
     const bring = shownCopy(await lastCopy(env, site.id), { now });
-    return started ? { ok: true, site: site.id, bring } : { ...refusal('no_job'), site: site.id, bring };
+    // What a redo that works puts a new copy in place of: every file, and with them whatever was published.
+    const more = operator ? { replaces: { everything: true, ...had, address: last.address } } : {};
+    return started ? { ok: true, site: site.id, bring, ...more } : { ...refusal('no_job'), site: site.id, bring };
   } catch (e) {
     console.warn(JSON.stringify({ evt: 'bring_again_failed', site: site.id, detail: String((e && e.message) || e).slice(0, 300) }));
     return refusal('no_job');
@@ -455,6 +540,8 @@ async function tellOwner(env, row, { site, state, reason, pages = 0, dashboard, 
       // `up`: the site is on Kiln's hosting already, at `address`. Otherwise the mail says which button puts it up.
       await sendOnce(env, `copied:${row.id}`, to, siteCopiedMail({ name: site.name, address: (up && address) || site.origin, up, from: row.address, pages, endsAt: trialEndsAt(site.created_at, trialDays), dashboard, operator: operatorFirst(env) }), { site_id: site?.id });
     } else {
+      // A try the operator started: when it fails its owner is not written to. The operator is (copyAnswered, sweepCopies).
+      if (byOperator(row)) return;
       const again = Number(row.tries) < MOST_TRIES;
       await sendOnce(env, `copyfailed:${row.id}`, to, copyFailedMail({ address: row.address, ...copyTrouble(reason, { again }), again, dashboard }), { site_id: site?.id });
     }
@@ -552,16 +639,42 @@ export async function copyAnswered(env, { body, signature, worker, dashboard = '
   const took = await env.kiln_cloud.prepare("UPDATE conversions SET state = ?, reason = ?, pages = ?, rendered = ?, report = ?, done_at = ?, updated_at = ? WHERE id = ? AND state = 'copying'")
     .bind(state, reason, pages, rendered, cutReport(said.report), now, now, job).run();
   if (!changed(took)) return { status: 200, body: { ok: true, already: true } };
+  if (site && state === 'done' && byOperator(row)) await publishedMeanwhile(env, row, site, note);
   if (site && state === 'done' && typeof host === 'function') {
     const waits = typeof later === 'function';
     const work = putUpAndTell(env, row, { site, pages, dashboard, trialDays, host, note, wait: waits ? hostWait : 0 });
     if (waits) later(work); else await work;
   } else if (site) await tellOwner(env, row, { site, state, reason, pages, dashboard, trialDays });
   if (reason === 'tool') {
-    try { await note(`Kiln's copy of ${row.address} stopped`, [`Job: ${job}`, `Repository: ${site.repo}`, `What the job said: ${String(said.reason || 'nothing').replace(/\s+/g, ' ').slice(0, 300)}`, `Try: ${row.tries} of ${MOST_TRIES}`]); }
+    try { await note(`Kiln's copy of ${row.address} stopped`, [`Job: ${job}`, `Repository: ${site.repo}`, `What the job said: ${String(said.reason || 'nothing').replace(/\s+/g, ' ').slice(0, 300)}`, `Try: ${row.tries} of ${MOST_TRIES}`,
+      ...(byOperator(row) ? [STARTED_BY_OPERATOR] : [])]); }
+    catch { /* the row says it */ }
+  } else if (state === 'failed' && byOperator(row)) {
+    // Its owner got no mail (tellOwner), so the operator is told of every try of theirs that did not work, whatever the reason.
+    try { await note(`The copy of ${row.address} that you started did not work`, [`Job: ${job}`, `Repository: ${site ? site.repo : 'the site was removed'}`, `Why: ${reason}`, `Try: ${row.tries}`, STARTED_BY_OPERATOR]); }
     catch { /* the row says it */ }
   }
   return { status: 200, body: { ok: true, state } };
+}
+
+const STARTED_BY_OPERATOR = 'You started this copy, so its owner was not written to. A copy that did not work changes nothing in the repository.';
+
+/**
+ * After the operator's redo finished: when the site was published to while the
+ * job ran, the operator is told, because the new copy took the place of that
+ * too and nobody was asked. Never throws.
+ */
+async function publishedMeanwhile(env, row, site, note) {
+  try {
+    const was = JSON.parse((await env.KILN.get(redoKey(row.id))) || 'null');
+    if (!was) return;
+    const is = await publishedOn(env, site.id);
+    if (!is || !(is.publishes > (Number(was.publishes) || 0) || (Number(is.last_publish) || 0) > (Number(was.last_publish) || 0))) return;
+    await note(`${site.repo} was published to while its copy was being run again`, [`Job: ${row.id}`,
+      `Changes published when the redo started: ${Number(was.publishes) || 0}. Now: ${is.publishes}.`,
+      'The new copy took the place of every file, so what was published in between is not on the site any more.',
+      `It is still in the history of ${site.repo}, before the commit that says "Your site, copied from ${row.address}".`]);
+  } catch { /* the copy is done either way */ }
 }
 
 // ─── The five-minute job ──────────────────────────────────────────────────────
@@ -585,7 +698,8 @@ export async function sweepCopies(env, { now = Date.now(), note = async () => {}
         if (site) await tellOwner(env, row, { site, state: 'failed', reason: 'no_answer', dashboard });
         try {
           await note(`Kiln's copy of ${row.address} gave no answer in ${COPY_MINUTES} minutes`, [`Job: ${row.id}`, `Repository: ${site ? site.repo : 'the site was removed'}`,
-            `Try: ${row.tries} of ${MOST_TRIES}`, `Look for the job's run in ${convertRepo(env)} on GitHub. The site's owner was told and can press Try again while a try is left.`]);
+            `Try: ${row.tries} of ${MOST_TRIES}`, byOperator(row) ? `Look for the job's run in ${convertRepo(env)} on GitHub. ${STARTED_BY_OPERATOR}`
+              : `Look for the job's run in ${convertRepo(env)} on GitHub. The site's owner was told and can press Try again while a try is left.`]);
         } catch { /* the row says it */ }
       } catch (e) { console.warn(JSON.stringify({ evt: 'bring_sweep_row_failed', job: row.id, detail: String((e && e.message) || e).slice(0, 300) })); }
     }
