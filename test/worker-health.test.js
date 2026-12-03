@@ -105,20 +105,21 @@ test('KLR-09 cron: each job runs on its own and leaves one structured line; a fa
       kiln_cloud: { prepare: () => ({ bind: () => ({ run: async () => { trialsRan++; return {}; } }) }) },
     };
     await worker.scheduled({}, env);
-    assert.equal(trialsRan, 3, 'the second job ran, and so did the last two, which ask the database too');
+    assert.equal(trialsRan, 4, 'the second job ran, and so did the last three, which ask the database too');
     const parsed = lines.map(([level, l]) => ({ level, ...JSON.parse(l) }));
-    assert.equal(parsed.length, 6);
+    assert.equal(parsed.length, 7);
     // (The third job, which carries a renamed repository's things over, lists KV too.
     // The fourth, hosted sites, has nothing to do on a service that hosts none.
     // The fifth removes old editor days wherever there is a database, whatever EDITOR_DAYS says.
-    // The sixth clears an address that waited 30 days for its link, whatever ADDRESS_CONFIRM says.)
-    assert.deepEqual(parsed.map(p => [p.level, p.evt, p.job, p.ok]), [['error', 'cron', 'schedules', false], ['log', 'cron', 'trials', true], ['error', 'cron', 'moves', false], ['log', 'cron', 'hosting', true], ['log', 'cron', 'editor_days', true], ['log', 'cron', 'address_pending', true]]);
+    // The sixth clears an address that waited 30 days for its link, whatever ADDRESS_CONFIRM says.
+    // The seventh removes the marks and counts whose window ended (gates.js).)
+    assert.deepEqual(parsed.map(p => [p.level, p.evt, p.job, p.ok]), [['error', 'cron', 'schedules', false], ['log', 'cron', 'trials', true], ['error', 'cron', 'moves', false], ['log', 'cron', 'hosting', true], ['log', 'cron', 'editor_days', true], ['log', 'cron', 'address_pending', true], ['log', 'cron', 'gates', true]]);
     assert.match(parsed[0].error, /KV list exploded/);
     assert.equal(typeof parsed[1].ms, 'number');
     // Both fail: still no throw (an unhandled error in a cron is invisible).
     lines.length = 0;
     await worker.scheduled({}, { KILN: env.KILN, kiln_cloud: { prepare: () => { throw new Error('D1 down'); } } });
-    assert.deepEqual(lines.map(([level]) => level), ['error', 'error', 'error', 'log', 'error', 'error']);
+    assert.deepEqual(lines.map(([level]) => level), ['error', 'error', 'error', 'log', 'error', 'error', 'error']);
   } finally { console.log = real.log; console.error = real.error; }
 });
 

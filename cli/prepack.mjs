@@ -42,6 +42,7 @@ const items = [
   ['worker/activity.js', 'worker/activity.js'],
   ['worker/customer-card.js', 'worker/customer-card.js'],   // imported by worker/cloud.js: the card and log the operator keeps about a customer (switched off until CUSTOMER_CARD is "on")
   ['worker/address.js', 'worker/address.js'],               // an address a person gives waits until its own link confirms it (only while ADDRESS_CONFIRM is "on")
+  ['worker/gates.js', 'worker/gates.js'],                   // ditto: marks and counts that hold when requests arrive together (owner-alerts.js imports it)
   ['worker/first-answers.js', 'worker/first-answers.js'],   // what a new person says before their first site (only while FIRST_QUESTIONS is "on")
   ['worker/asks.js', 'worker/asks.js'],                     // what a customer asks or answers from the dashboard, and what they told Stripe on cancelling
   ['worker/engage.js', 'worker/engage.js'],                 // the seven settings of what a customer is asked and what Kiln records by itself (each "off" until it is set "on")

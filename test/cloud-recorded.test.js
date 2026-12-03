@@ -96,8 +96,8 @@ test('a value that is too long or has another shape is left out, and the other o
   // As long as it may be, and one character more.
   assert.equal(cameFromPages({ landing: `kilncms.com/${'a'.repeat(119)}` }).landing.length, 131);
   none({ landing: `kilncms.com/${'a'.repeat(120)}` }, 'a path of 121');
-  assert.equal(cameFromPages({ landing: `${'a'.repeat(76)}.com/x` }).landing.length, 82);
-  none({ landing: `${'a'.repeat(77)}.com/x` }, 'a host of 81');
+  assert.equal(cameFromPages({ landing: `${'a'.repeat(68)}.kilncms.com/x` }).landing.length, 82);
+  none({ landing: `${'a'.repeat(69)}.kilncms.com/x` }, 'a host of 81');
   assert.equal(cameFromPages({ referrer: `${'a'.repeat(96)}.com` }).referrer.length, 100);
   none({ referrer: `${'a'.repeat(97)}.com` }, 'a host of 101');
   none({ landing: `kilncms.com/${'a/'.repeat(1000)}`, referrer: `https://news.example.com/${'a'.repeat(2000)}` }, 'more than 2000 characters are not looked at');
