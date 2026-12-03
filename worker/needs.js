@@ -21,11 +21,14 @@
  *   paid_month      a subscription a month old, and no word either way for three weeks
  *   paying_quiet    paying and not seen for thirty days
  *
- * A failed payment, a follow-up that is due and a new subscription always
- * show. Of the others a person gets one line: free days that end or ended
- * (one line for each such site), or else the first of the rest in the order
- * above. A person the operator was in contact with in the last three days is
- * left alone by the kinds that are only a nudge ("resting").
+ * A failed payment, a follow-up that is due and a new subscription show
+ * beside whatever else is so. Of the others a person gets one line: free
+ * days that end or ended (one line for each such site), or else the first of
+ * the rest in the order above. A person the operator was in contact with in
+ * the last three days is left alone by the kinds that are only a nudge
+ * ("resting"), and a failed payment the operator wrote or called about in
+ * the last three days does not come straight back: it returns after that if
+ * the charge has still not gone through.
  *
  * `at` in what the card facts give is, for one account, the moment of its
  * newest line of each kind in the operator's log (customer-card.js cardFacts).
@@ -53,7 +56,7 @@ export const NEEDS = Object.freeze([
 ].map(Object.freeze));
 const LABEL = Object.fromEntries(NEEDS.map(([kind, label]) => [kind, label]));
 const DRAFT = Object.fromEntries(NEEDS.map(([kind, , draft]) => [kind, draft]));
-/** These show whatever else a person has a line for. */
+/** These show beside whatever else a person has a line for. */
 const ALWAYS = ['payment_failed', 'follow_up_due', 'say_thanks'];
 /** These show once for each site they are so for. */
 const EVERY_SITE = ['trial_ending', 'trial_ended'];
@@ -126,6 +129,8 @@ export function needsFor(p, { now = Date.now(), timeZone, card = null, at = {}, 
   const wroteOrCalled = Math.max(Number(at.wrote) || 0, Number(at.call) || 0);
   const contact = Math.max(wroteOrCalled, Number(at.replied) || 0);
   const resting = contact > 0 && now - contact < NEEDS_REST_DAYS * DAY;
+  // A line the operator has just written or called about does not come straight back.
+  const justWritten = wroteOrCalled > 0 && now - wroteOrCalled < NEEDS_REST_DAYS * DAY;
   const since = Number(p.since) || 0;
   const sites = p.sites || [];
   // When the person was last seen doing anything: at the dashboard, publishing, or with an editor open. Else the day they signed up.
@@ -134,7 +139,7 @@ export function needsFor(p, { now = Date.now(), timeZone, card = null, at = {}, 
   for (const s of sites) {
     const added = Number(s.added) || 0;
     const began = Number(s.sub_started) || 0;
-    if (s.status === 'past_due') {
+    if (s.status === 'past_due' && !justWritten) {
       add('payment_failed', s, s.access_until || Infinity, `The last charge for ${s.label} did not go through${s.access_until ? ` and editing stops on ${dayOf(s.access_until)} unless a later one does` : ''}: ${reach(', or look at the subscription in Stripe', 'look at the subscription in Stripe')}.`, { when: s.access_until });
     }
     if (s.paying && s.status === 'active' && began && began <= now && now - began < NEEDS_THANKS_DAYS * DAY && wroteOrCalled < began) {

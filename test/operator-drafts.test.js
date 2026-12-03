@@ -26,8 +26,8 @@ function fourWays(kind, subject, words, facts = {}) {
 
 test('drafts: there are fourteen, each with the words the compose dialog lists it by, and anything else is no draft', () => {
   assert.deepEqual(DRAFT_KINDS, ['blank', 'say_hello', 'not_set_up', 'stuck_setup', 'not_published', 'first_publish', 'trial_ending', 'trial_ended', 'come_back', 'check_in', 'payment_failed', 'thank_you_paid', 'paid_month', 'its_live']);
-  for (const [kind, label] of DRAFTS) {
-    assert.ok(label && typeof label === 'string', kind);
+  assert.deepEqual(DRAFTS.map(d => d[1]), ['A blank note', 'Say hello', 'Not set up yet', 'Stuck in set-up', 'Try one change', 'First change is live', 'Trial ending', 'Trial ended: what stopped you', 'Come back, with a reason', 'Check in', 'Payment failed', 'Thank you for subscribing', 'A month in', 'What you asked for is live']);
+  for (const [kind] of DRAFTS) {
     const d = draftFor(kind, { ...FACTS, first: 'Ben', operator: 'Olive' });
     assert.equal(typeof d.subject, 'string');
     assert.equal(/\r|<[a-z]/i.test(d.subject + d.text), false, `${kind} is plain text`);

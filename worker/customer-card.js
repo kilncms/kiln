@@ -22,7 +22,7 @@
  *   removeLine     one line goes; the card stays (POST /admin/cloud/customer/log/remove)
  *   markTold       the person was told about what they asked for, or was not after all (POST /admin/cloud/customer/log/told)
  *   addLine        one line, for the routes here and for a note that was written to the person
- *   sentBefore, wroteFromKilnAfter, dropLine, askedLine, hasAsked, tellAsked, cardFieldsOf
+ *   sentBefore, wroteFromKilnAfter, dropLine, askedLine, hasAsked, tellAsked, clearNextStep, cardFieldsOf
  *                  what a note from the operator needs (operator-write.js): one press sends once, a line
  *                  whose send failed goes again, and what a person asked for is marked told
  *   noteFreeDays   the line that says the operator gave a site more free days
@@ -175,6 +175,11 @@ async function cardRow(env, account) {
 }
 /** The card's fields for one account, each null when it has none. */
 export const cardFieldsOf = cardRow;
+
+/** The next step on a person's card and its day are done with: both are cleared, the rest of the card stays. */
+export async function clearNextStep(env, account, now = Date.now()) {
+  await env.kiln_cloud.prepare('UPDATE customer_card SET next_step = NULL, next_step_on = NULL, updated_at = ? WHERE account_id = ?').bind(now, account).run();
+}
 
 /** The line a note was logged under, by the compose dialog's id, or null: one press sends once. */
 export async function sentBefore(env, sendKey) {

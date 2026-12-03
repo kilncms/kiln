@@ -53,8 +53,13 @@ test('needs: someone nothing is due for has no line, and the kinds are the twelv
   for (const [, , draft] of NEEDS) assert.ok(DRAFT_KINDS.includes(draft), `${draft} is a draft the compose dialog has`);
 });
 
-test('needs: payment_failed is a site whose last charge failed, and it shows beside whatever else is so', () => {
+test('needs: payment_failed is a site whose last charge failed; it shows beside whatever else is so, and rests for three days after the operator wrote or called', () => {
   assert.deepEqual(one({}, [paid({ status: 'past_due', access_until: NOW + 2 * DAY })]), ['payment_failed']);
+  const failed = (newest) => one({}, [paid({ status: 'past_due' })], { card: kept(newest) });
+  assert.deepEqual(failed({ wrote: NOW - 3 * DAY + 1 }), [], 'written to a moment less than three days ago: it does not come straight back');
+  assert.deepEqual(failed({ call: NOW - HOUR }), [], 'or called');
+  assert.deepEqual(failed({ wrote: NOW - 3 * DAY }), ['payment_failed'], 'three days to the millisecond, and the charge has still not gone through');
+  assert.deepEqual(failed({ replied: NOW - HOUR, note: NOW - HOUR }), ['payment_failed'], 'their reply, or a note of the operator\'s own, does not rest it');
   assert.deepEqual(one({}, [paid({ status: 'active' })]), [], 'a charge that went through');
   const [row] = view([account()], [paid({ id: 's9', status: 'past_due', access_until: NOW + 2 * DAY })]).needs_you;
   assert.deepEqual(row, {
@@ -380,7 +385,11 @@ test('needs, through the service: each kind shows for its person with its draft,
     // Once the operator has written (a line of the log), the lines that wait for a word from them leave.
     for (const id of ['st', 'te', 'td', 'sh', 'ns', 'ss', 'np', 'tq', 'pm', 'pq']) await addLine(env, { account_id: `acct-${id}`, kind: 'wrote', text: 'Hello', by: 'operator', via: 'mail' });
     const after = await ask(env, '/admin/cloud/overview');
-    assert.deepEqual(after.needs_you.map(n => n.kind), ['payment_failed', 'follow_up_due'], 'what is left is not answered by a note alone');
+    assert.deepEqual(after.needs_you.map(n => n.kind), ['payment_failed', 'follow_up_due'], 'the two that were not written to');
+    // A failed charge the operator has just written about rests too; a follow-up stays until its step is done.
+    await addLine(env, { account_id: 'acct-pf', kind: 'wrote', text: 'About the card', by: 'operator', via: 'kiln' });
+    await addLine(env, { account_id: 'acct-fu', kind: 'wrote', text: 'The link', by: 'operator', via: 'kiln' });
+    assert.deepEqual((await ask(env, '/admin/cloud/overview')).needs_you.map(n => n.kind), ['follow_up_due']);
     assert.equal(after.customers.find(c => c.id === 'acct-te').card.written, true);
   });
 });
