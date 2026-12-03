@@ -46,7 +46,7 @@ const gone = (ago, more = {}) => new Map([['a1', { had_site: true, taken_off: { 
 
 // ── 1. Not set up, or took their site off ───────────────────────────────────
 
-test('1. somebody who took their site off Kiln is not "not set up": they are asked why, for thirty days, and not while resting', () => {
+test('1. somebody who took their site off Kiln is not "not set up": they are asked why, for thirty days, until the operator has written or called since', () => {
   const ben = account({ created_at: NOW - 6 * DAY, email: 'ben@example.com' });
   // What was wrong: with nothing known of the site that is gone, the account read as one that never got set up.
   assert.deepEqual(kinds(view([ben], [])), ['not_set_up']);
@@ -62,9 +62,15 @@ test('1. somebody who took their site off Kiln is not "not set up": they are ask
   // For thirty days after the removal, and then no line at all: "not set up" does not come back.
   assert.deepEqual(kinds(view([ben], [], { past: gone(NEEDS_TAKEN_OFF_DAYS * DAY - 1) })), ['site_taken_off']);
   assert.deepEqual(kinds(view([ben], [], { past: gone(NEEDS_TAKEN_OFF_DAYS * DAY) })), []);
-  // Not while resting: in contact a day ago, left alone; three days on, the line is back.
+  // Once the operator has written or called since the removal the line is gone, and three days on it has not come back.
   assert.deepEqual(kinds(view([ben], [], { past: gone(5 * DAY), card: kept({ wrote: NOW - DAY }) })), []);
-  assert.deepEqual(kinds(view([ben], [], { past: gone(5 * DAY), card: kept({ wrote: NOW - 3 * DAY }) })), ['site_taken_off']);
+  assert.deepEqual(kinds(view([ben], [], { past: gone(5 * DAY), card: kept({ wrote: NOW - 3 * DAY }) })), []);
+  assert.deepEqual(kinds(view([ben], [], { past: gone(5 * DAY), card: kept({ call: NOW - 4 * DAY }) })), []);
+  // Writing before the removal, however lately, was not about the removal: the line is there, with no three days' rest.
+  assert.deepEqual(kinds(view([ben], [], { past: gone(5 * DAY), card: kept({ wrote: NOW - 5 * DAY - HOUR }) })), ['site_taken_off']);
+  assert.deepEqual(kinds(view([ben], [], { past: gone(2 * DAY), card: kept({ wrote: NOW - 2 * DAY - HOUR }) })), ['site_taken_off']);
+  // A reply of theirs is not the operator writing or calling.
+  assert.deepEqual(kinds(view([ben], [], { past: gone(5 * DAY), card: kept({ replied: NOW - DAY }) })), ['site_taken_off']);
   // A site the operator removed, or one known only by a row that outlived it: had a site, and nothing to ask about.
   assert.deepEqual(kinds(view([ben], [], { past: new Map([['a1', { had_site: true, taken_off: null }]]) })), []);
   // Somebody who removed one site and still has another is not asked.

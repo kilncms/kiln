@@ -15,7 +15,7 @@
  *   say_thanks      a subscription began in the last week and the operator has not written since
  *   trial_ending    free days end within two days and the operator has not written since they came that close
  *   trial_ended     free days ran out in the last week, nobody subscribed, and the operator has not written since
- *   site_taken_off  the person removed their last site in the last thirty days
+ *   site_taken_off  the person removed their last site in the last thirty days, and the operator has not written or called since
  *   say_hello       signed up in the last three days and never written to
  *   not_set_up      no site a day after signing up, for an account that has never had one
  *   stuck_setup     a site added more than two days ago that cannot be edited yet
@@ -247,8 +247,10 @@ export function needsFor(p, { now = Date.now(), timeZone, card = null, at = {}, 
     add('say_hello', null, -since, `Signed up ${daysAgo(since)} and has not heard from you yet: ${reach(' and say hello', nobody)}.`);
   }
   // Somebody who removed their last site is asked why, for a month. They are not somebody who never got set up.
+  // Once the operator has written or called since the removal the line is gone, as the one for free days that
+  // ended is: it does not come back when three days have passed.
   const off = !sites.length ? Number(p.taken_off?.at) || 0 : 0;
-  if (!resting && off && off <= now && now - off < NEEDS_TAKEN_OFF_DAYS * DAY) {
+  if (off && off <= now && now - off < NEEDS_TAKEN_OFF_DAYS * DAY && wroteOrCalled < off) {
     const name = p.taken_off.name || null;
     add('site_taken_off', null, -off, `Took ${name || 'their site'} off Kiln on ${dayOf(off)}: ${reach(' and ask what made them take it off', nobody)}.`, { when: off, extra: name ? { site_name: name } : null });
   }
