@@ -97,6 +97,10 @@ test('Send: the mail equals the job\'s for the same person, field by field; the 
     const a = await world(); await modes(a.env, { [key]: 'auto' }); setUp(a.env); await run(a.env, T0);
     const b = await world(); await modes(b.env, { [key]: 'ask' }); setUp(b.env);
     assert.deepEqual(await waitingAt(b.env, T0), [[key, 'acct-ben', site]]);
+    // The draft the operator sees for that person: the preview with their account, their real facts.
+    const seen = await ask(b.env, 'POST', '/admin/cloud/notes/preview', { body: { key, account_id: 'acct-ben' } });
+    assert.deepEqual([seen.status, seen.body.sample, seen.body.can_send, seen.body.subject], [200, false, true, a.sent[0].subject]);
+    assert.equal(seen.body.text.replace(/To stop them: .*$/, ''), a.sent[0].text.replace(/To stop them: .*$/, ''));
     const r = await press(b.env, { key, account_id: 'acct-ben', ...(site ? { site_id: site } : {}) });
     assert.equal(r.status, 200, JSON.stringify(r.body));
     assert.deepEqual(r.body, { ok: true, key, account_id: 'acct-ben', site_id: site, subject: a.sent[0].subject, line: r.body.line });
