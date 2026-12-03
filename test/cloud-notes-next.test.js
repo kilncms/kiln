@@ -162,6 +162,23 @@ test('pause-all: refused for signed out, a customer, and Google or email session
   assert.equal(sent.length, 1, 'not paused: the note goes');
 });
 
+test('pause-all pressed while a run is sending: the run stops before its next send; the notes not sent keep their once marks free and go after Resume', { skip: d1Skip }, async () => {
+  const { env, db, sent } = await world();
+  for (const id of ['acct-a', 'acct-b', 'acct-c']) person(env, id, `${id.slice(5).toUpperCase()} Person`, T0 - 2 * HOUR);
+  const send = env.NOTIFY.send;
+  env.NOTIFY.send = async (m) => { await send(m); if (sent.length === 1) db.exec('INSERT OR IGNORE INTO auto_notes_paused (id, at) VALUES (1, 1)'); };
+  const out = await run(env, T0);
+  assert.equal(sent.length, 1, 'one mail, then the pause');
+  assert.deepEqual([out.sent, out.reason], [1, 'paused']);
+  const once = db.db.prepare("SELECT key FROM gates WHERE key GLOB 'auto:*'").all().map(g => g.key);
+  assert.equal(once.length, 1, 'only the note that went is marked');
+  const first = sent[0].to.split('@')[0];
+  assert.ok(once[0].includes(`:${first}:`), once[0]);
+  db.exec('DELETE FROM auto_notes_paused');
+  await run(env, T0 + 5 * 60e3);
+  assert.deepEqual(sent.map(m => m.to).sort(), ['acct-a@example.com', 'acct-b@example.com', 'acct-c@example.com']);
+});
+
 test('the operator\'s own words are filled in one pass: a first name that is the text of a place comes back as plain text', () => {
   const facts = (first) => ({ first, site_label: 'their.site', dashboard: 'https://app.example', operator: 'Olive', operator_name: 'Olive Example' });
   const own = { subject: 'A question', text: '{hi}, a question about {site}.\n\n{operator}\nKiln' };

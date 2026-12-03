@@ -46,6 +46,9 @@ pause every note at once. Everything that was switched off stays off.
   for the next page with `next_before` and `next_before_id`.
 - Names lose two more blank letters (U+2800 and U+3164) before they are put
   in a note.
+- A first name that looks like a place, such as `{operator}`, now stays as
+  it was typed in the operator's own words, and pressing pause stops a run
+  that is already sending before its next note.
 
 ## [0.19.0] - 2026-12-03
 
