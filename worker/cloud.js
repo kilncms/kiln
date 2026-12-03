@@ -45,6 +45,11 @@
  *   GET  /admin/cloud/site       → (owner only) ?site=: how many may edit it and in which roles, its recent commits, its hosting and domain, what Kiln did to put it up
  *   GET  /admin/cloud/payments   → (owner only) the latest and the failed payments from Stripe, or ?account= what one customer has paid; nothing kept
  *   GET  /admin/cloud/activity   → (owner only) the activity record, newest first (activity.js): ?account= or ?site=, limit, before
+ *   GET  /admin/cloud/customer   → (owner only) ?account=: the card the operator keeps about a person and the newest lines of their log (customer-card.js; only while CUSTOMER_CARD is "on")
+ *   POST /admin/cloud/customer/card → (owner only) {account_id, came_for?, left_reason?, left_note?, next_step?, next_step_on?}: set, clear (null) or leave each field of the card
+ *   POST /admin/cloud/customer/log  → (owner only) {account_id, kind: note|replied|call, text?, site_id?, save_as?, reason?}: one line of the log
+ *   POST /admin/cloud/customer/log/remove → (owner only) {id}: one line of the log goes
+ *   GET  /admin/cloud/customers.csv → (owner only) the customers with their cards and logs as a file, the operator's own accounts left out
  *   GET  /admin/cloud/checks     → (owner only) the latest daily check of each site (daily-check.js)
  *   GET  /admin/cloud/totals     → (owner only) one line of totals a day for all of Kiln, newest first, up to 400 (daily-totals.js): ?limit=
  *   GET  /admin/cloud/security   → (owner only) the refusals of the last days by kind and hour (security-log.js): ?days= (7, at most 90)
@@ -68,6 +73,7 @@ import { planFirstPass, applyFirstPass, publicFirstPass, firstPassSentence, astr
 import { planUpdate, applyUpdate, publicUpdate, updateSentence, editorStanding, latestStamp, rememberLatest, noteRepoBuild, UPDATE_COMMAND } from './update.js';
 import { checkSite, editingOffLine, domainWaitingLine } from './sitecheck.js';
 import { noteActivity, notePublished, noteSiteRemoved, forgetActivity, activityOn, activityPage, recentActivity } from './activity.js';
+import { cardOn, customerPage, saveCard, addLog, removeLine, noteFreeDays, cardFacts, withCards, csvFacts, customersCsv, operatorTimeZone, dayIn, LEFT_REASONS } from './customer-card.js';
 import { dailyCheckOn, latestChecks } from './daily-check.js';
 import { totalsOn, totalsPage } from './daily-totals.js';
 import { securityOn, noteSecurity, securityPage } from './security-log.js';
@@ -2217,6 +2223,7 @@ export async function moreFreeDays(env, siteId, { always = false, now = Date.now
   // "Your free days end soon" and "your free days have ended" are sent once for a site (sendOnce): for the new end they may go again.
   for (const note of ['trial-soon', 'trial-ended']) { try { await env.KILN.delete(`mail:${note}:${s.id}`); } catch { /* the note then stays sent, and nothing else is lost */ } }
   await noteActivity(env, { site_id: s.id, kind: 'free_days_given', by: 'operator', detail: { days: TRIAL_GRACE_DAYS } });
+  await noteFreeDays(env, s.id, { days: TRIAL_GRACE_DAYS, now });   // the person's log says so too (customer-card.js; only while CUSTOMER_CARD is on)
   return { status: 200, body: { ok: true, status: 'trialing', trial_ends: from + span, days: TRIAL_GRACE_DAYS } };
 }
 
@@ -4023,16 +4030,7 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     }
     if (path === '/admin/cloud/overview') {
       const accounts = await env.kiln_cloud.prepare('SELECT COUNT(*) n FROM accounts').first();
-      const sites = await env.kiln_cloud.prepare('SELECT s.*, a.github_login, a.email FROM sites s JOIN accounts a ON a.id = s.account_id ORDER BY s.created_at DESC').all();
-      const rows = sites.results || [];
-      // Which editor each site runs, from what its editors' sessions say (KLR-18; index.js noteEditorBuild).
-      for (const r of rows) {
-        let eb = null;
-        try { eb = r.repo ? await env.KILN.get(`ebuild:${r.repo}`, 'json') : null; } catch { eb = null; }
-        r.editor_build = eb?.build || null;
-        r.editor_seen = eb?.at || null;
-        r.who = r.github_login || r.email || null;   // an account that signed in with Google has no login: its address stands for it
-      }
+      const rows = await operatorSiteRows(env);
       const active = rows.filter(s => s.status === 'active');
       const store = await storeMode(env);
       // What a site brings in a month: the price Stripe holds where it was read
@@ -4061,6 +4059,14 @@ export async function handleCloud(request, env, url, path, tools = {}) {
       }
       // `customers_not_read` lets the admin page say so: without it a failed read looks the same as an older service.
       catch (e) { console.warn(JSON.stringify({ evt: 'cloud_customers_not_read', detail: String(e?.message || e).slice(0, 160) })); people = { customers_not_read: true }; }
+      // The card the operator keeps about each person (customer-card.js), and what people said they came for
+      // and left for. Only added, only while CUSTOMER_CARD is on, and left out when its tables cannot be read,
+      // so the customers are answered as before. `left_reasons` is the list of reasons with their words.
+      if (cardOn(env) && Array.isArray(people.customers)) {
+        people.left_reasons = LEFT_REASONS;
+        try { Object.assign(people, withCards(people.customers, await cardFacts(env))); }
+        catch (e) { console.warn(JSON.stringify({ evt: 'customer_card_not_read', detail: String(e?.message || e).slice(0, 160) })); }
+      }
       // The activity record's newest lines (activity.js recentActivity: the last 90 days, at most 200), for the
       // admin's What happened and the funnel's dates. Only added, only while the record is on, and left out when
       // it cannot be read, so the admin goes on with the dates it already has. It reads what is kept and keeps nothing.
@@ -4127,6 +4133,30 @@ export async function handleCloud(request, env, url, path, tools = {}) {
       const q = url.searchParams;
       try { return json({ ok: true, recording: true, ...(await activityPage(env, { account: q.get('account'), site: q.get('site'), limit: q.get('limit'), before: q.get('before') })) }); }
       catch (e) { console.warn(JSON.stringify({ evt: 'activity_not_read', detail: String(e?.message || e).slice(0, 160) })); return json({ ok: true, recording: true, activity: [], next: null, not_read: true }); }
+    }
+    // The card the operator keeps about a person, and the log of notes, replies and calls (customer-card.js,
+    // the only writer of both tables). While CUSTOMER_CARD is anything but "on", each answers that nothing is
+    // recorded and neither reads nor writes. None of them sends anything to anyone.
+    const cardRoute = {
+      'GET /admin/cloud/customer': () => customerPage(env, url.searchParams.get('account')),
+      'POST /admin/cloud/customer/card': async () => saveCard(env, await request.json().catch(() => null)),
+      'POST /admin/cloud/customer/log': async () => addLog(env, await request.json().catch(() => null)),
+      'POST /admin/cloud/customer/log/remove': async () => removeLine(env, await request.json().catch(() => null)),
+    }[`${request.method} ${path}`];
+    if (cardRoute) {
+      if (!cardOn(env)) return json({ ok: true, recording: false });
+      try { const said = await cardRoute(); return json(said.body, said.status); }
+      catch (e) { console.warn(JSON.stringify({ evt: 'customer_card_failed', detail: String(e?.message || e).slice(0, 160) })); return json({ error: 'The customer card could not be read or saved just now.', code: 'card_not_available' }, 503); }
+    }
+    // The customers as a file for a spreadsheet: one row a customer with the card and every line of the log,
+    // the operator's own accounts left out (customersCsv). Read when asked; nothing is kept.
+    if (path === '/admin/cloud/customers.csv' && request.method === 'GET') {
+      if (!cardOn(env)) return json({ ok: true, recording: false });
+      try {
+        const { customers } = buildCustomers(await customerAccounts(env), await operatorSiteRows(env), { asking: sess.account_id });
+        const timeZone = operatorTimeZone(env);
+        return new Response(customersCsv(customers, await csvFacts(env), { timeZone }), { headers: { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="kiln-customers-${dayIn(Date.now(), timeZone)}.csv"`, 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex' } });
+      } catch (e) { console.warn(JSON.stringify({ evt: 'customer_card_failed', detail: String(e?.message || e).slice(0, 160) })); return json({ error: 'The customers could not be read just now.', code: 'card_not_available' }, 503); }
     }
     if (path === '/admin/cloud/grant' && request.method === 'POST') {
       const { site_id, status, more_days } = await request.json().catch(() => ({}));
@@ -4659,6 +4689,25 @@ async function sortHidden(env, list) {
 // ─── The operator's facts (GET /admin/cloud/overview, /admin/cloud/site, /admin/cloud/payments) ──
 
 /**
+ * Every site with its account's login and address, newest first, as the
+ * overview and the customers' download read them: each with the editor it
+ * runs and when an editor was last open on it.
+ */
+async function operatorSiteRows(env) {
+  const sites = await env.kiln_cloud.prepare('SELECT s.*, a.github_login, a.email FROM sites s JOIN accounts a ON a.id = s.account_id ORDER BY s.created_at DESC').all();
+  const rows = sites.results || [];
+  // Which editor each site runs, from what its editors' sessions say (KLR-18; index.js noteEditorBuild).
+  for (const r of rows) {
+    let eb = null;
+    try { eb = r.repo ? await env.KILN.get(`ebuild:${r.repo}`, 'json') : null; } catch { eb = null; }
+    r.editor_build = eb?.build || null;
+    r.editor_seen = eb?.at || null;
+    r.who = r.github_login || r.email || null;   // an account that signed in with Google has no login: its address stands for it
+  }
+  return rows;
+}
+
+/**
  * The month figure of each price this service sells, from the kept copy
  * (knownPrices): [{ plan, period, cents, interval, month }], `month` in
  * dollars a month (a yearly price counts as a twelfth of it). Product prices
@@ -4945,6 +4994,7 @@ export function buildCustomers(accounts, rows, { now = Date.now(), asking = null
     }
     return {
       id: a.id, who,
+      name: a.name || null,
       signs_in: [login && 'github', a.google_sub && 'google', a.signin_email && 'email'].filter(Boolean),
       linked: !!a.linked_at,
       address,
