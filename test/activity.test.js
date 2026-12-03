@@ -98,7 +98,7 @@ test('a line keeps a few named words and numbers, never sentences, tokens, marku
   } finally { console.warn = was; }
   assert.equal(warned.length, 2);
   assert.ok(warned.every(w => JSON.parse(w).evt === 'activity_not_written'));
-  assert.equal(ACTIVITY_KINDS.length, 20);   // with subscription_ending, the sign that a customer is leaving, and refund, dispute_opened, dispute_closed
+  assert.equal(ACTIVITY_KINDS.length, 21);   // with subscription_ending, the sign that a customer is leaving, refund, dispute_opened, dispute_closed, and operator_wrote
   assert.ok(!ACTIVITY_KINDS.includes('operator_line_hidden'));   // the operator's own notes about a person are not kept on the person's record
 });
 

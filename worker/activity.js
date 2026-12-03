@@ -30,6 +30,9 @@ export const ACTIVITY_KINDS = Object.freeze([
   // Heard from Stripe (cloud.js stripeChargeEvent): a charge refunded, a payment disputed, a dispute
   // closed. A closed dispute's outcome is the one detail; never the amount, the card or the reason given.
   'refund', 'dispute_opened', 'dispute_closed',
+  // The operator wrote to the person, from Kiln or from the operator's own mail (detail: mail "personal",
+  // way "kiln" or "mail"). Never what was written: that is in the operator's log about the person (customer-card.js).
+  'operator_wrote',
 ]);
 
 /** person: the account holder. editor: an invited editor. kiln: the service on its own. */
