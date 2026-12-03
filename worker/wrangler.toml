@@ -426,7 +426,7 @@ EDITOR_DAYS = "on"
 SET_UP_FOR_ME = "on"
 # The operator copies a site in for a person, or runs a copy again. Needs the
 # copying of sites.
-OPERATOR_COPY = "off"
+OPERATOR_COPY = "on"
 
 [[env.production.kv_namespaces]]
 binding = "KILN"
