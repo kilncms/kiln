@@ -266,7 +266,7 @@ FIRST_QUESTIONS = "off"
 ADDRESS_CONFIRM = "off"
 # Why a person stopped: the question after free days end, "ask for 7 more
 # days", and the reason given to Stripe on cancelling. Needs CUSTOMER_CARD.
-LEAVING_QUESTIONS = "off"
+LEAVING_QUESTIONS = "on"
 # The page of Kiln's a person landed on and the site that sent them, kept on a
 # new account once. Needs CAMPAIGN_TAGS.
 CAME_FROM_PAGES = "off"
@@ -274,7 +274,7 @@ CAME_FROM_PAGES = "off"
 EDITOR_DAYS = "off"
 # "Send me your site's link": a person asks the operator to set their site
 # up. Needs CUSTOMER_CARD, OPERATOR_NAME and the copying of sites.
-SET_UP_FOR_ME = "off"
+SET_UP_FOR_ME = "on"
 # The operator copies a site in for a person, or runs a copy again. Needs the
 # copying of sites.
 OPERATOR_COPY = "off"
