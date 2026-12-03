@@ -207,13 +207,15 @@ export const inHours = (ms, timeZone) => { const h = hourIn(ms, timeZone); retur
 /** What the operator's own words may name, each filled for the person. */
 export const PLACES = Object.freeze(['hi', 'site', 'dashboard', 'operator']);
 // `{hi},` greets the quieter way ("Hi Ada," / "Hi there,"). `{operator}` on a line of its own is a signature: the
-// operator's full name, as Kiln's own notes are signed; anywhere else it is their first name.
-const fill = (s, f) => String(s)
-  .replace(/\{hi\},/g, () => (f.first ? `Hi ${f.first},` : 'Hi there,'))
-  .replace(/^\{operator\}$/gm, () => f.operator_name || f.operator || '')
-  .replace(/\{(\w+)\}/g, (all, name) => ({
-  hi: f.first ? `Hi ${f.first}!` : 'Hi there!', site: f.site_label || 'your site', dashboard: f.dashboard || 'your dashboard', operator: f.operator || '',
-}[name] ?? all));
+// operator's full name, as Kiln's own notes are signed; anywhere else it is their first name. One pass over the words,
+// so what is filled in (a person's first name may be the text "{operator}") is never read again.
+const fill = (s, f) => String(s).replace(/\{hi\},|^\{operator\}$|\{(\w+)\}/gm, (all, name) => {
+  if (all === '{hi},') return f.first ? `Hi ${f.first},` : 'Hi there,';
+  if (name === undefined) return f.operator_name || f.operator || '';
+  return {
+    hi: f.first ? `Hi ${f.first}!` : 'Hi there!', site: f.site_label || 'your site', dashboard: f.dashboard || 'your dashboard', operator: f.operator || '',
+  }[name] ?? all;
+});
 
 /**
  * The operator's own words for a note, checked: { subject, text } with both

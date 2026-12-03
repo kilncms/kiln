@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import worker from '../worker/index.js';
 import { fakeKV, withFetch } from './worker-harness.js';
 import { cloudEnv, addAccount, d1Skip } from './d1-fake.js';
-import { runAutoNotes, saveNoteSetting, previewNote, rawNote, sendAsked, AUTO_KEYS, FOOTER } from '../worker/auto-notes.js';
+import { runAutoNotes, saveNoteSetting, previewNote, rawNote, sendAsked, wordsFor, AUTO_KEYS, FOOTER } from '../worker/auto-notes.js';
 import { previewOf } from '../worker/auto-notes-admin.js';
 import { answering, addLine } from '../worker/customer-card.js';
 import { autoNotesPeople } from '../worker/cloud.js';
@@ -160,6 +160,18 @@ test('pause-all: refused for signed out, a customer, and Google or email session
   person(env, 'acct-a', 'Ann Person', T0 - 2 * HOUR);
   await run(env, T0);
   assert.equal(sent.length, 1, 'not paused: the note goes');
+});
+
+test('the operator\'s own words are filled in one pass: a first name that is the text of a place comes back as plain text', () => {
+  const facts = (first) => ({ first, site_label: 'their.site', dashboard: 'https://app.example', operator: 'Olive', operator_name: 'Olive Example' });
+  const own = { subject: 'A question', text: '{hi}, a question about {site}.\n\n{operator}\nKiln' };
+  const plain = { subject: 'Hello', text: '{hi} This is {operator}. Your dashboard: {dashboard}' };
+  for (const name of ['{operator}', '{dashboard}', '{site}', '{hi}']) {
+    assert.equal(wordsFor('no_site_last', facts(name), own).text, `Hi ${name}, a question about their.site.\n\nOlive Example\nKiln`, name);
+    assert.equal(wordsFor('hello', facts(name), plain).text, `Hi ${name}! This is Olive. Your dashboard: https://app.example`, name);
+  }
+  assert.equal(wordsFor('no_site_last', facts(null), own).text, 'Hi there, a question about their.site.\n\nOlive Example\nKiln');
+  assert.equal(wordsFor('no_site_last', facts('Ada'), { subject: 'A', text: 'P.S. {operator} here\n{operator}' }).text, 'P.S. Olive here\nOlive Example');
 });
 
 // ─── 4. Small things ────────────────────────────────────────────────────────
