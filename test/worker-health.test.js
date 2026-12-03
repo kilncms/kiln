@@ -118,7 +118,7 @@ test('KLR-09 cron: each job runs on its own and leaves one structured line; a fa
     // Both fail: still no throw (an unhandled error in a cron is invisible).
     lines.length = 0;
     await worker.scheduled({}, { KILN: env.KILN, kiln_cloud: { prepare: () => { throw new Error('D1 down'); } } });
-    assert.deepEqual(lines.map(([level]) => level), ['error', 'error', 'error', 'log', 'error']);
+    assert.deepEqual(lines.map(([level]) => level), ['error', 'error', 'error', 'log', 'error', 'error']);
   } finally { console.log = real.log; console.error = real.error; }
 });
 
