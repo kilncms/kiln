@@ -101,11 +101,12 @@ const SERVICE_MAILS = ['added', 'started', 'trial-soon', 'trial-ended'];
  * for each site, the moment its subscription was set to end.
  * "Day N" is N days after the start.
  */
-export function notesDue(entry, { now, ending = {} } = {}) {
+export function notesDue(entry, { now, ending = {}, upcoming = false } = {}) {
   const p = entry?.p || {};
   const at = entry?.at || {};
   const out = [];
-  const add = (key, site, base, due, until) => { if (base > 0 && now >= due && now < until) out.push({ key, site_id: site ? site.id : null, base, due }); };
+  // `upcoming` (the operator's page): also the notes whose moment is still to come, each with the end of its window.
+  const add = (key, site, base, due, until) => { if (base > 0 && (upcoming || now >= due) && now < until) out.push({ key, site_id: site ? site.id : null, base, due, ...(upcoming ? { until } : {}) }); };
   const since = Number(p.since) || 0;
   const sites = p.sites || [];
   const hadSite = !!p.had_site || !!p.taken_off;
@@ -181,8 +182,9 @@ export function checkWords({ subject = null, text = null } = {}) {
   if (chars(t) > AUTO_TEXT_MAX) throw new Refusal(`A note can be at most ${AUTO_TEXT_MAX.toLocaleString('en-US')} characters.`, 'too_long');
   if (/[\u0000-\u0008\u000b-\u001f\u007f]/.test(s + t)) throw new Refusal('A note is plain text.', 'not_plain');
   if (/\[[^\]\n]*\]/.test(s + t)) throw new Refusal('Nobody fills in square brackets in a note Kiln sends by itself.', 'brackets');
-  const unknown = [...(s + t).matchAll(/\{(\w*)\}/g)].map(m => m[1]).filter(n => !PLACES.includes(n));
-  if (unknown.length) throw new Refusal(`A note can name only ${PLACES.map(n => `{${n}}`).join(', ')}.`, 'bad_place');
+  if (/<\/?[a-z][^<>]*>/i.test(s + t)) throw new Refusal('A note is plain text: no HTML tags.', 'not_plain');
+  const unknown = [...new Set([...(s + t).matchAll(/\{([^{}\n]*)\}/g)].map(m => m[1]).filter(n => !PLACES.includes(n)))];
+  if (unknown.length) throw new Refusal(`Kiln cannot fill ${unknown.map(n => `{${n.slice(0, 40)}}`).join(', ')}: a note can name only ${PLACES.map(n => `{${n}}`).join(', ')}.`, 'bad_place');
   return { subject: s, text: t };
 }
 
@@ -244,7 +246,7 @@ async function switchedOnAt(env, now) {
 // ─── Sending ────────────────────────────────────────────────────────────────
 
 /** Rule 2: the newest answer of a person, or 0. */
-const CONTACT = `SELECT MAX(at) AS at FROM customer_log WHERE account_id = ? AND (kind IN ('replied', 'call', 'wants_days')
+export const CONTACT = `SELECT MAX(at) AS at FROM customer_log WHERE account_id = ? AND (kind IN ('replied', 'call', 'wants_days')
   OR (kind = 'wrote' AND "by" = 'operator') OR (kind = 'left_reason' AND "by" = 'person'))`;
 
 /** Rule 1: an automatic note or one of Kiln's mails about their site in the last 48 hours. */
@@ -443,7 +445,7 @@ export async function stopNotes(request, env, { now } = {}) {
   if (!TOKEN_RE.test(t) || !env.kiln_cloud) return nope();
   let row;
   try {
-    row = await env.kiln_cloud.prepare('UPDATE accounts SET notes_stopped_at = ? WHERE notes_token = ? AND notes_stopped_at IS NULL RETURNING id').bind(Number(now) || 0, t).first();
+    row = await env.kiln_cloud.prepare('UPDATE accounts SET notes_stopped_at = ?, notes_stopped_by = \'person\' WHERE notes_token = ? AND notes_stopped_at IS NULL RETURNING id').bind(Number(now) || 0, t).first();
     if (!row && !(await env.kiln_cloud.prepare('SELECT 1 AS x FROM accounts WHERE notes_token = ?').bind(t).first())) return nope();
   } catch (e) { if (notReady(e)) return nope(); throw e; }
   if (row && cardOn(env)) {

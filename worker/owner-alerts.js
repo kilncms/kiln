@@ -20,20 +20,23 @@
  *                        period (not when that is undone)           mark: site, subscription, the day it is paid until
  *   alertPaymentFailed   a charge did not go through                mark: site, the invoice (or the moment, without one)
  *   morningSummary       the "write to these people today" list of the admin page, without the lines the
- *                        operator hid; in the five-minute job, at the first run from OPERATOR_SUMMARY_HOUR
- *                        (8 unless set) and before 12:00 in OPERATOR_TIMEZONE; an empty list sends nothing
+ *                        operator hid; while AUTO_NOTES is on it leads with the replies waiting, then what
+ *                        Kiln sent yesterday and what each person did after, and on Monday adds the week;
+ *                        in the five-minute job, at the first run from OPERATOR_SUMMARY_HOUR (8 unless
+ *                        set) and before 12:00 in OPERATOR_TIMEZONE; nothing to say sends nothing
  *                                                                   mark: the day
  *
  * The technical notes ("Kiln billing: …", "New Kiln site: …") are apart from
  * these and stay as they are.
  */
 
-import { notifyOwner, needsYouToday } from './cloud.js';   // cloud.js imports this file too: only functions cross, and they are called later
+import { notifyOwner, morningFacts } from './cloud.js';   // cloud.js imports this file too: only functions cross, and they are called later
 import { operatorTimeZone, dayIn } from './customer-card.js';
 import { subscriptionOf } from './billing.js';
 import { planOf } from './mail.js';   // the plan by the name customers read, never its code
 import { take } from './gates.js';
-import { notReady } from './engage.js';
+import { notReady, autoNotesOn } from './engage.js';
+import { NOTE_LABELS, DID_WORDS } from './auto-notes-admin.js';
 
 const MARK_DAYS = 400;
 const SUMMARY_HOUR = 8;       // unless OPERATOR_SUMMARY_HOUR says another
@@ -222,15 +225,34 @@ export function summaryHour(env) {
   return said !== '' && Number.isInteger(n) && n >= 0 && n < SUMMARY_BEFORE ? n : SUMMARY_HOUR;
 }
 
+/** A person's words on one line of a plain-text mail: no line breaks, no control characters, cut short. */
+const oneLine = (v, most = 300) => { const t = String(v || '').replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, ' ').replace(/\s+/g, ' ').trim(); return Array.from(t).length > most ? `${Array.from(t).slice(0, most - 1).join('')}…` : t; };
+/** "Dec 3, 14:05" in the operator's time zone. */
+function whenWords(ms, env) {
+  const say = (timeZone) => new Date(Number(ms)).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone });
+  try { return say(operatorTimeZone(env)); } catch { return say('UTC'); }
+}
+const STAGE_WORDS = { 'signed up': 'signed up, no site yet' };   // the stages (cloud.js STAGES) are words already
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+/** Monday in the operator's time zone. */
+function isMonday(ms, env) {
+  const say = (timeZone) => new Date(Number(ms)).toLocaleDateString('en-US', { weekday: 'long', timeZone });
+  try { return say(operatorTimeZone(env)) === 'Monday'; } catch { return say('UTC') === 'Monday'; }
+}
+
 /**
- * The morning's list, once a day: who to write to today, as the admin page
- * lists them (needsYouToday in cloud.js), the hidden lines left out, a
- * person with a follow-up due as one line, and nobody the operator left off
- * the list. Every day in it is the operator's (OPERATOR_TIMEZONE). Run by
- * the five-minute job; it sends at the first run inside the morning hours.
- * The list is read before the day is marked, so a list that could not be read
- * is tried again at the next run. An empty list sends nothing, and the day is
- * marked all the same.
+ * The morning mail, once a day. While AUTO_NOTES is on it leads with the
+ * replies waiting for the operator, then what Kiln sent yesterday and what
+ * each person did after it, then who to write to today; on Monday it adds the
+ * last seven days (sign-ups and where each is, notes sent and answered, who
+ * began to pay, why people left). While it is off it is the list alone, as
+ * before. The list is the admin page's (morningFacts in cloud.js): the hidden
+ * lines left out, a person with a follow-up due as one line, nobody the
+ * operator left off the list. Every day in it is the operator's
+ * (OPERATOR_TIMEZONE). Run by the five-minute job; it sends at the first run
+ * inside the morning hours. The facts are read before the day is marked, so
+ * facts that could not be read are tried again at the next run. Nothing to
+ * say sends nothing, and the day is marked all the same.
  */
 export async function morningSummary(env, { now = Date.now() } = {}) {
   if (!ownerAlertsOn(env) || !env.kiln_cloud || !env.NOTIFY || !env.NOTIFY_TO) return { sent: false, why: 'off' };
@@ -239,18 +261,51 @@ export async function morningSummary(env, { now = Date.now() } = {}) {
   if (!(hour >= summaryHour(env) && hour < SUMMARY_BEFORE)) return { sent: false, why: 'not the hour' };
   const key = `oalert:summary:${dayIn(now, zone)}`;
   if (await env.KILN.get(key)) return { sent: false, why: 'sent today' };
-  const list = (await needsYouToday(env)) || [];
+  const monday = autoNotesOn(env) && isMonday(now, env);
+  const facts = (await morningFacts(env, { now, week: monday })) || {};
+  const list = facts.needs || [];
+  const replies = facts.replies || [], sent = facts.sent || [], week = facts.week || null;
   if (!(await mark(env, key, now))) return { sent: false, why: 'sent today' };   // another run of the same minute wrote it first
-  if (!list.length) return { sent: false, why: 'nobody' };
+  const weekSays = !!week && (week.signups.length || week.sent || week.paid?.length || week.left.length);
+  if (!list.length && !replies.length && !sent.length && !weekSays) return { sent: false, why: 'nobody' };
   const people = new Set(list.map(n => n.account_id)).size;
-  await notifyOwner(env, `Kiln: ${people} ${people === 1 ? 'person' : 'people'} to write to today`, [
+  const lines = [];
+  if (replies.length) {
+    lines.push(`Replies waiting for you (${replies.length}):`);
+    for (const r of replies.slice(0, SUMMARY_MAX)) lines.push(`- ${oneLine(r.who, 80)}, ${whenWords(r.at, env)}${r.answered ? `, to "${oneLine(r.answered.key ? r.answered.label : r.answered.subject || r.answered.label, 80)}"` : ''}${r.count > 1 ? ` (${r.count} replies)` : ''}: "${oneLine(r.words)}"`);
+    if (replies.length > SUMMARY_MAX) lines.push(`- and ${replies.length - SUMMARY_MAX} more`);
+    lines.push('');
+  }
+  if (sent.length) {
+    lines.push(`What Kiln sent yesterday (${sent.length}):`);
+    for (const n of sent.slice(0, SUMMARY_MAX)) lines.push(`- ${NOTE_LABELS[n.key] || n.label} to ${oneLine(n.who, 80)}${n.site ? ` (${oneLine(n.site, 80)})` : ''}: ${n.after.length ? `then ${n.after.map(d => DID_WORDS[d] || d).join(', ')}` : 'nothing yet'}`);
+    if (sent.length > SUMMARY_MAX) lines.push(`- and ${sent.length - SUMMARY_MAX} more`);
+    lines.push('');
+  }
+  if (list.length) {
+    if (replies.length || sent.length || weekSays) lines.push(`Write to these people today (${people}):`);
     // A person whose other lines were folded into a follow-up that is due (needs.js foldNeeds) is one line here too.
-    ...list.slice(0, SUMMARY_MAX).map(n => `- ${n.label}${n.also?.length ? ` (also: ${n.also.join(', ')})` : ''}: ${n.who}. ${n.detail}`),
-    ...(list.length > SUMMARY_MAX ? [`- and ${list.length - SUMMARY_MAX} more`] : []),
-    '',
-    `Write to them from the admin page: ${adminPage(env)}`,
-  ]);
-  return { sent: true, people, lines: list.length };
+    lines.push(...list.slice(0, SUMMARY_MAX).map(n => `- ${n.label}${n.also?.length ? ` (also: ${n.also.join(', ')})` : ''}: ${n.who}. ${n.detail}`));
+    if (list.length > SUMMARY_MAX) lines.push(`- and ${list.length - SUMMARY_MAX} more`);
+    lines.push('');
+  }
+  if (weekSays) {
+    lines.push('The last seven days:');
+    lines.push(`- Sign-ups: ${week.signups.length}${week.signups.length ? ` (${week.signups.slice(0, SUMMARY_MAX).map(p => `${oneLine(p.who, 80)}: ${STAGE_WORDS[p.stage] || p.stage}`).join('; ')})` : ''}`);
+    lines.push(`- Automatic notes sent: ${week.sent}, answered: ${week.answered}`);
+    lines.push(`- Began to pay: ${week.paid === null ? 'not known (the activity record is off)' : week.paid.length ? week.paid.map(p => `${oneLine(p.who, 80)}${p.site ? ` (${oneLine(p.site, 80)})` : ''}`).join(', ') : 'nobody'}`);
+    lines.push(`- Why people left: ${week.left.length ? week.left.map(l => `${oneLine(l.who, 80)}: ${l.why}`).join('; ') : 'nobody said'}`);
+    lines.push('');
+  }
+  lines.push(list.length ? `Write to them from the admin page: ${adminPage(env)}` : `The admin page: ${adminPage(env)}`);
+  const parts = [
+    replies.length && plural(replies.length, 'reply', 'replies') + ' waiting',
+    list.length && `${plural(people, 'person', 'people')} to write to today`,
+    !replies.length && !list.length && sent.length && `${plural(sent.length, 'note', 'notes')} sent yesterday`,
+  ].filter(Boolean);
+  const subject = weekSays ? `Kiln: your week${parts.length ? `, ${parts.join(', ')}` : ''}` : `Kiln: ${parts.join(', ')}`;
+  await notifyOwner(env, subject, lines);
+  return { sent: true, people, lines: list.length, ...(autoNotesOn(env) ? { replies: replies.length, kiln_sent: sent.length, week: !!weekSays } : {}) };
 }
 
 /** The person an account is, as the admin page names them. */

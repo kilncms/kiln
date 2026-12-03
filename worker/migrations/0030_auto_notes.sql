@@ -4,8 +4,9 @@
 --
 --   accounts          the stop link's token (an unguessable word bound to the
 --                     account, made the first time a note goes), when the
---                     person stopped the notes from it, and a pause the
---                     operator set. All three go with the account's row.
+--                     person stopped the notes from it (and who stopped
+--                     them: the person, or the operator when asked), and a
+--                     pause the operator set. All go with the account's row.
 --   auto_notes        the operator's setting for each note: on or off, and
 --                     their own words (empty: Kiln's). No person's data.
 --   auto_notes_since  the moment the notes first ran, one row: the people who
@@ -23,6 +24,7 @@
 ALTER TABLE accounts ADD COLUMN notes_token TEXT;
 ALTER TABLE accounts ADD COLUMN notes_stopped_at INTEGER;
 ALTER TABLE accounts ADD COLUMN notes_paused_until INTEGER;
+ALTER TABLE accounts ADD COLUMN notes_stopped_by TEXT;   -- 'person' (the link) or 'operator' (the admin page, when the person asked)
 CREATE UNIQUE INDEX IF NOT EXISTS accounts_notes_token ON accounts (notes_token) WHERE notes_token IS NOT NULL;
 
 -- One row for a note the operator changed: state 'on' or 'off', and their

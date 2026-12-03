@@ -165,7 +165,7 @@ test('forwarded and nothing else: an attachment, an unknown sender, two accounts
     ['auto_submitted', message(mail({ subject: 'Automatic reply: Your free days end tomorrow', extra: ['Auto-Submitted: auto-replied', 'X-Auto-Response-Suppress: All'], body: 'I am away until Monday.' }))],
     ['subject', message(mail({ subject: 'Out of Office: Re: Your free days end tomorrow', body: 'I am out of the office.' }))],
     ['list', message(mail({ extra: ['List-Id: Club news <news.example.com>', 'List-Unsubscribe: <mailto:leave@example.com>'] }))],
-    ['authentication', message(mail({ auth: AR.replace('dmarc=pass', 'dmarc=fail') }))],
+    ['authentication', message(mail({ auth: AR.replace(/=pass/g, '=fail') }))],
     ['authentication', message(mail({ auth: '' }))],
     ['not_reply_address', message(mail(), { to: 'other@example.com' })],
     ['message_id', message(mail({ id: null }))],
