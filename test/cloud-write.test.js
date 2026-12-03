@@ -455,7 +455,8 @@ test('write: a note that was the next step clears it from the card, sent or logg
   const due = async () => (await call(env, 'GET', '/admin/cloud/overview')).body.needs_you.filter(n => n.account_id === 'acct-ben').map(n => n.kind);
   seed();
   await quiet(async () => {
-    assert.deepEqual(await due(), ['follow_up_due', 'trial_ending']);
+    // One person, one place: his free days that are ending are folded into the follow-up that is due (needs.js foldNeeds).
+    assert.deepEqual(await due(), ['follow_up_due']);
     // Without the word, a note leaves the next step alone: the follow-up stays on the list.
     assert.equal((await write(env, { kind: 'blank', via: 'mail' })).body.next_step_cleared, undefined);
     assert.deepEqual(card(), { came_for: 'a shop for my club', next_step: 'send the link', next_step_on: '2026-01-05' });

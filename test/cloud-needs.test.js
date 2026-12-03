@@ -34,7 +34,7 @@ const paid = (over = {}) => site({ stripe_subscription_id: 'sub_secret_1', ...ov
 const onFreeDays = (endsIn, over = {}) => site({ status: 'trialing', created_at: NOW - 7 * DAY + endsIn, ...over });
 const ended = (ago, over = {}) => site({ status: 'canceled', created_at: NOW - 7 * DAY - ago, ...over });
 
-test('needs: someone nothing is due for has no line, and the kinds are the fourteen in their order, each with its words and its draft', () => {
+test('needs: someone nothing is due for has no line, and the kinds are the fifteen in their order, each with its words and its draft', () => {
   assert.deepEqual(one(), []);
   assert.deepEqual(NEEDS.map(n => [...n]), [
     ['payment_failed', 'Payment failed', 'payment_failed'],
@@ -42,8 +42,9 @@ test('needs: someone nothing is due for has no line, and the kinds are the fourt
     ['wants_days', 'Asked for 7 more days', 'more_days_given'],
     ['follow_up_due', 'Follow-up due', 'blank'],
     ['say_thanks', 'Just subscribed', 'thank_you_paid'],
-    ['trial_ending', 'Trial ends in 2 days', 'trial_ending'],
+    ['trial_ending', 'Trial ends soon', 'trial_ending'],   // a line says the day instead (cloud-needs-s6.test.js)
     ['trial_ended', 'Trial ended, not subscribed', 'trial_ended'],
+    ['site_taken_off', 'Took their site off Kiln', 'site_taken_off'],
     ['say_hello', 'Say hello', 'say_hello'],
     ['not_set_up', 'Not set up after a day', 'not_set_up'],
     ['stuck_setup', 'Stuck in set-up', 'stuck_setup'],
@@ -120,7 +121,7 @@ test('needs: trial_ending is free days that end within two days, with no note or
   assert.deepEqual(ending(DAY, { wrote: NOW - DAY - 1 }), ['trial_ending'], 'a note from before that is about something else');
   assert.deepEqual(ending(DAY, { replied: NOW }), ['trial_ending'], 'their reply does not take the line away');
   const [row] = view([account()], [onFreeDays(2 * DAY, { id: 's9', name: 'Rowing Club' })]).needs_you;
-  assert.deepEqual(row, { kind: 'trial_ending', account_id: 'a1', site_id: 's9', key: `trial_ending:a1:s9:${NOW + 2 * DAY}`, who: 'ada@example.com', label: 'Trial ends in 2 days', draft: 'trial_ending', more_days: true, detail: 'The free days of Rowing Club end on December 5 and nobody has subscribed: write to them at ada@example.com, or give the site seven more free days.' });
+  assert.deepEqual(row, { kind: 'trial_ending', account_id: 'a1', site_id: 's9', key: `trial_ending:a1:s9:${NOW + 2 * DAY}`, who: 'ada@example.com', label: 'Trial ends on Saturday', draft: 'trial_ending', more_days: true, detail: 'The free days of Rowing Club end on December 5 and nobody has subscribed: write to them at ada@example.com, or give the site seven more free days.' });
   // Nobody Kiln's own reminder can reach.
   const [login] = view([account({ email: null, github_login: 'ada' })], [onFreeDays(2 * DAY, { name: 'Rowing Club' })]).needs_you;
   assert.equal(login.detail, 'The free days of Rowing Club end on December 5 and Kiln\'s reminder cannot reach this person: Kiln has no address for them, so reach them on GitHub as @ada, or give the site seven more free days.');

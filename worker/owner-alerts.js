@@ -203,7 +203,9 @@ export function summaryHour(env) {
 
 /**
  * The morning's list, once a day: who to write to today, as the admin page
- * lists them (needsYouToday in cloud.js), the hidden lines left out. Run by
+ * lists them (needsYouToday in cloud.js), the hidden lines left out, a
+ * person with a follow-up due as one line, and nobody the operator left off
+ * the list. Every day in it is the operator's (OPERATOR_TIMEZONE). Run by
  * the five-minute job; it sends at the first run inside the morning hours.
  * The list is read before the day is marked, so a list that could not be read
  * is tried again at the next run. An empty list sends nothing, and the day is
@@ -221,7 +223,8 @@ export async function morningSummary(env, { now = Date.now() } = {}) {
   if (!list.length) return { sent: false, why: 'nobody' };
   const people = new Set(list.map(n => n.account_id)).size;
   await notifyOwner(env, `Kiln: ${people} ${people === 1 ? 'person' : 'people'} to write to today`, [
-    ...list.slice(0, SUMMARY_MAX).map(n => `- ${n.label}: ${n.who}. ${n.detail}`),
+    // A person whose other lines were folded into a follow-up that is due (needs.js foldNeeds) is one line here too.
+    ...list.slice(0, SUMMARY_MAX).map(n => `- ${n.label}${n.also?.length ? ` (also: ${n.also.join(', ')})` : ''}: ${n.who}. ${n.detail}`),
     ...(list.length > SUMMARY_MAX ? [`- and ${list.length - SUMMARY_MAX} more`] : []),
     '',
     `Write to them from the admin page: ${adminPage(env)}`,

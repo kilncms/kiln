@@ -71,6 +71,15 @@ export const LOG_PAGE_MAX = 200;
 /** The most things people asked for that the overview carries, newest first. */
 export const ASKED_MAX = 500;
 const CARD_FIELDS = ['came_for', 'left_reason', 'left_note', 'next_step', 'next_step_on'];
+/**
+ * Why an account is left off "Write to these people today": it is the
+ * operator's own (`mine`), or another login of a person who stays on the
+ * list (`same_person`, with the id of that person's other account in
+ * `same_as`). Such an account gets no line, and is in no count of the
+ * funnel, the reasons or Insights. It is kept on the card (`off_list`,
+ * `same_as`: migration 0029), set and undone by saveCard.
+ */
+export const OFF_LIST = Object.freeze(['mine', 'same_person']);
 const DEFAULT_TIME_ZONE = 'America/New_York';
 
 export const cardOn = (env) => String(env?.CUSTOMER_CARD || '').trim() === 'on' && !!env?.kiln_cloud;
@@ -182,8 +191,25 @@ export async function addLine(env, { account_id, site_id = null, kind, text = nu
 const NO_CARD = Object.freeze({ came_for: null, left_reason: null, left_note: null, next_step: null, next_step_on: null });
 const fieldsOf = (row) => Object.fromEntries(CARD_FIELDS.map(k => [k, row?.[k] ?? null]));
 
+/** `off_list` and `same_as` of a card's row: there only for an account that is left off the list. */
+const offOf = (row) => (OFF_LIST.includes(row?.off_list) ? { off_list: row.off_list, ...(row.off_list === 'same_person' ? { same_as: row.same_as ?? null } : {}) } : {});
+
+/**
+ * Cards as the table holds them. The two columns of "leave off my list" came
+ * with migration 0029: a database it has not reached is read without them,
+ * and nobody is left off. Throws when the table cannot be read at all.
+ */
+async function cardRows(env, where = '', binds = []) {
+  const ask = async (columns) => {
+    const st = env.kiln_cloud.prepare(`SELECT account_id, ${columns.join(', ')}, updated_at FROM customer_card${where}`);
+    return (await (binds.length ? st.bind(...binds) : st).all())?.results || [];
+  };
+  try { return await ask([...CARD_FIELDS, 'off_list', 'same_as']); } catch { return ask(CARD_FIELDS); }
+}
+
 async function cardRow(env, account) {
-  return fieldsOf(await env.kiln_cloud.prepare(`SELECT ${CARD_FIELDS.join(', ')} FROM customer_card WHERE account_id = ?`).bind(account).first());
+  const row = (await cardRows(env, ' WHERE account_id = ?', [account]))[0] || null;
+  return { ...fieldsOf(row), ...offOf(row) };
 }
 /** The card's fields for one account, each null when it has none. */
 export const cardFieldsOf = cardRow;
@@ -234,13 +260,84 @@ export async function tellAsked(env, account, id, now = Date.now()) {
   return { ...line, told_at };
 }
 
-/** The card as the customer's page reads it: its fields, the last contact and whether the operator ever wrote. */
+/** An account as the admin page names it (buildCustomers in cloud.js), or null when there is none. */
+async function whoOf(env, account) {
+  const db = env.kiln_cloud;
+  let a = null;
+  // `name` came to accounts with a later migration: a database it has not reached is read without it.
+  try { a = await db.prepare('SELECT github_login, name, email FROM accounts WHERE id = ?').bind(String(account)).first(); }
+  catch { try { a = await db.prepare('SELECT github_login, email FROM accounts WHERE id = ?').bind(String(account)).first(); } catch { a = null; } }
+  return a ? (a.github_login ? `@${a.github_login}` : a.name || a.email || 'no name') : null;
+}
+
+/** The accounts left off the list as the same person as this one: [{ account_id, who }]. */
+async function signsInAlso(env, account) {
+  let rows = [];
+  try { rows = (await env.kiln_cloud.prepare('SELECT account_id FROM customer_card WHERE off_list = \'same_person\' AND same_as = ? ORDER BY account_id').bind(account).all())?.results || []; }
+  catch { rows = []; }   // a database migration 0029 has not reached: nobody is left off
+  const out = [];
+  for (const r of rows) { const who = await whoOf(env, r.account_id); if (who) out.push({ account_id: r.account_id, who }); }
+  return out;
+}
+
+/**
+ * `off_list` as a request asks for it: undefined when it was not sent (it is
+ * left as it is), null to put the account back on the list, else
+ * { reason, same_as }. `same_person` names the person's other account, which
+ * has to be another account that is itself on the list.
+ */
+async function offListOf(env, b, account) {
+  const other = has(b, 'same_as') && b.same_as !== undefined && b.same_as !== null && b.same_as !== '' ? b.same_as : null;
+  if (!has(b, 'off_list') || b.off_list === undefined) {
+    if (other !== null) throw new Refusal('Say why this account is left off the list: the other account goes with "same_person".', 'no_reason');
+    return undefined;
+  }
+  if (b.off_list === null || b.off_list === '') {
+    if (other !== null) throw new Refusal('Only an account left off as the same person names another account.', 'not_same_person');
+    return null;
+  }
+  if (typeof b.off_list !== 'string' || !OFF_LIST.includes(b.off_list)) throw new Refusal('An account is left off the list as "mine" or as "same_person".', 'bad_off_list');
+  if (b.off_list === 'mine') {
+    if (other !== null) throw new Refusal('Only an account left off as the same person names another account.', 'not_same_person');
+    return { reason: 'mine', same_as: null };
+  }
+  if (typeof other !== 'string' || other.length > 120) throw new Refusal('Say which other account this person signs in with.', 'no_other_account');
+  if (other === account) throw new Refusal('That is this same account. Pick the person\'s other account.', 'same_account');
+  if (!(await env.kiln_cloud.prepare('SELECT id FROM accounts WHERE id = ?').bind(other).first())) throw new Refusal('There is no such other account.', 'no_other_account');
+  if ((await cardRow(env, other)).off_list) throw new Refusal('That account is itself left off the list. Pick the account this person stays on the list with.', 'other_off_list');
+  return { reason: 'same_person', same_as: other };
+}
+
+/** Leave an account off the list, or put it back (`off` null). The rest of the card stays. */
+async function setOffList(env, account, off, now) {
+  try {
+    await env.kiln_cloud.prepare(`INSERT INTO customer_card (account_id, off_list, same_as, updated_at) VALUES (?, ?, ?, ?)
+      ON CONFLICT(account_id) DO UPDATE SET off_list = excluded.off_list, same_as = excluded.same_as, updated_at = excluded.updated_at`)
+      .bind(account, off ? off.reason : null, off ? off.same_as : null, now).run();
+  } catch {
+    // The two columns came with migration 0029.
+    throw new Refusal('Leaving an account off the list needs a change to the database that this service has not had yet.', 'off_list_not_available', 503);
+  }
+}
+
+/**
+ * The card as the customer's page reads it: its fields, the last contact and
+ * whether the operator ever wrote. For an account left off the list,
+ * `off_list` says why, and with `same_person`, `same_as` and `same_as_who`
+ * say which account the person stays on the list with. That other account's
+ * card has `also_signs_in_as`: [{ account_id, who }].
+ */
 async function cardOf(env, account) {
   const db = env.kiln_cloud;
   const marks = CONTACT_KINDS.map(() => '?').join(', ');
   const last = await db.prepare(`SELECT at, kind, via FROM customer_log WHERE account_id = ? AND kind IN (${marks}) ORDER BY at DESC, id DESC LIMIT 1`).bind(account, ...CONTACT_KINDS).first();
   const wrote = await db.prepare('SELECT id FROM customer_log WHERE account_id = ? AND kind = \'wrote\' LIMIT 1').bind(account).first();
-  return { ...(await cardRow(env, account)), last_contact: last ? { at: last.at, kind: last.kind, via: last.via ?? null } : null, written: !!wrote };
+  const card = await cardRow(env, account);
+  const others = await signsInAlso(env, account);
+  return {
+    ...card, ...(card.same_as ? { same_as_who: await whoOf(env, card.same_as) } : {}), ...(others.length ? { also_signs_in_as: others } : {}),
+    last_contact: last ? { at: last.at, kind: last.kind, via: last.via ?? null } : null, written: !!wrote,
+  };
 }
 
 /**
@@ -274,7 +371,13 @@ export function customerPage(env, accountId) {
   });
 }
 
-/** POST /admin/cloud/customer/card: { account_id, came_for?, left_reason?, left_note?, next_step?, next_step_on? }. */
+/**
+ * POST /admin/cloud/customer/card: { account_id, came_for?, left_reason?,
+ * left_note?, next_step?, next_step_on?, off_list?, same_as? }. `off_list`
+ * leaves the account off "Write to these people today": "mine", or
+ * "same_person" with `same_as`, the id of the person's other account; null
+ * puts the account back. Everything is checked before anything is written.
+ */
 export function saveCard(env, body, { now = Date.now() } = {}) {
   return answering(async () => {
     const b = objectOf(body);
@@ -288,6 +391,8 @@ export function saveCard(env, body, { now = Date.now() } = {}) {
       next_step: field(b, 'next_step', NEXT_STEP_MAX, 'The next step'),
       next_step_on: day,
     };
+    const off = await offListOf(env, b, account);
+    if (off !== undefined) await setOffList(env, account, off, now);
     return { ok: true, card: await applyCard(env, account, set, { by: 'operator', now }) };
   });
 }
@@ -408,7 +513,7 @@ export async function unsayWhy(env, account, { now = Date.now() } = {}) {
 /** Every card, for each account the moment of its newest line of each kind, and the newest ASKED_MAX things people asked for. Throws when a table cannot be read. */
 export async function cardFacts(env) {
   const db = env.kiln_cloud;
-  const cards = (await db.prepare(`SELECT account_id, ${CARD_FIELDS.join(', ')}, updated_at FROM customer_card`).all())?.results || [];
+  const cards = await cardRows(env);
   const newest = (await db.prepare('SELECT account_id, kind, MAX(at) AS at FROM customer_log GROUP BY account_id, kind').all())?.results || [];
   const asked = (await db.prepare('SELECT id, account_id, text, at, told_at FROM customer_log WHERE kind = \'asked\' ORDER BY at DESC, id DESC LIMIT ?').bind(ASKED_MAX).all())?.results || [];
   return { cards, newest, asked };
@@ -418,8 +523,9 @@ export async function cardFacts(env) {
  * The overview's customers, each with its `card`, and `reasons`: what people
  * said they came for, why they left and what they asked for (each with when
  * they were told about it, once they were), newest first, with a count for
- * each reason. The operator's own accounts keep their card but are in no list
- * and no count. `customers` are buildCustomers' (cloud.js); nothing is read here.
+ * each reason. The operator's own accounts, and the accounts the operator
+ * left off the list (`off_list` on the card), keep their card but are in no
+ * list and no count. `customers` are buildCustomers' (cloud.js); nothing is read here.
  */
 export function withCards(customers, { cards = [], newest = [], asked = [] } = {}) {
   const cardBy = new Map(cards.map(c => [c.account_id, c]));
@@ -431,8 +537,8 @@ export function withCards(customers, { cards = [], newest = [], asked = [] } = {
     const row = cardBy.get(c.id) || null;
     const at = atBy.get(c.id) || {};
     const contact = CONTACT_KINDS.filter(k => at[k]).sort((x, y) => at[y] - at[x])[0] || null;
-    const card = { ...(row ? fieldsOf(row) : NO_CARD), last_contact_at: contact ? at[contact] : null, last_contact_kind: contact, written: !!at.wrote };
-    if (!c.operator) {
+    const card = { ...(row ? fieldsOf(row) : NO_CARD), ...offOf(row), last_contact_at: contact ? at[contact] : null, last_contact_kind: contact, written: !!at.wrote };
+    if (!c.operator && !card.off_list) {
       if (card.came_for) came_for.push({ account_id: c.id, who: c.who, text: card.came_for, at: at.came_for ?? row?.updated_at ?? null, campaign: c.came_from?.campaign || null });
       if (card.left_reason) {
         left.push({ account_id: c.id, who: c.who, reason: card.left_reason, note: card.left_note, at: at.left_reason ?? row?.updated_at ?? null });
@@ -442,7 +548,7 @@ export function withCards(customers, { cards = [], newest = [], asked = [] } = {
     return { ...c, card };
   });
   const newestFirst = (x, y) => (Number(y.at) || 0) - (Number(x.at) || 0) || (Number(y.id) || 0) - (Number(x.id) || 0);
-  const whoBy = new Map(customers.filter(c => !c.operator).map(c => [c.id, c.who]));
+  const whoBy = new Map(customers.filter(c => !c.operator && !offOf(cardBy.get(c.id)).off_list).map(c => [c.id, c.who]));
   const askedFor = asked.filter(l => whoBy.has(l.account_id)).map(l => ({ id: l.id, account_id: l.account_id, who: whoBy.get(l.account_id), text: l.text ?? null, at: l.at, told_at: l.told_at ?? null }));
   return { customers: listed, reasons: { came_for: came_for.sort(newestFirst), left: left.sort(newestFirst), left_counts, asked: askedFor.sort(newestFirst) } };
 }
@@ -450,7 +556,7 @@ export function withCards(customers, { cards = [], newest = [], asked = [] } = {
 /** Every card and every line, oldest line first, for the download. Throws when a table cannot be read. */
 export async function csvFacts(env) {
   const db = env.kiln_cloud;
-  const cards = (await db.prepare(`SELECT account_id, ${CARD_FIELDS.join(', ')}, updated_at FROM customer_card`).all())?.results || [];
+  const cards = await cardRows(env);
   const lines = (await db.prepare('SELECT account_id, at, kind, text FROM customer_log ORDER BY at, id').all())?.results || [];
   return { cards, lines };
 }
@@ -467,11 +573,13 @@ export function csvCell(v) {
   return `"${s.replace(/"/g, '""')}"`;
 }
 
-export const CSV_COLUMNS = Object.freeze(['Who', 'Address', 'Signed up', 'Last seen', 'Stage', 'Sites', 'Came from: source', 'Came from: medium', 'Came from: campaign', 'Came for', 'Why they left', 'Left note', 'Next step', 'Next step day', 'Last contact', 'Log']);
+export const CSV_COLUMNS = Object.freeze(['Who', 'Address', 'Signed up', 'Last seen', 'Stage', 'Sites', 'Came from: source', 'Came from: medium', 'Came from: campaign', 'Came for', 'Why they left', 'Left note', 'Next step', 'Next step day', 'Last contact', 'Left off the list', 'Log']);
 
 /**
  * The download: one row a customer, never the operator's own accounts, in
  * the order of CSV_COLUMNS, rows ended with CRLF. Days are the operator's.
+ * An account the operator left off the list is a row like any other, and
+ * "Left off the list" says why.
  * The last cell is every line of the person's log, oldest first, each as
  * "YYYY-MM-DD kind: text" with " | " between. `extra` is the columns another
  * piece adds while it is on: each `{ after, columns, cells(customer) }` goes
@@ -484,8 +592,11 @@ export function customersCsv(customers, { cards = [], lines = [] } = {}, { timeZ
   const cardBy = new Map(cards.map(c => [c.account_id, c]));
   const linesBy = new Map();
   for (const l of lines) { if (!linesBy.has(l.account_id)) linesBy.set(l.account_id, []); linesBy.get(l.account_id).push(l); }
+  const whoBy = new Map(customers.map(c => [c.id, c.who]));
   const rows = customers.filter(c => !c.operator).map(c => {
     const card = fieldsOf(cardBy.get(c.id));
+    const off = offOf(cardBy.get(c.id));
+    const leftOff = off.off_list === 'mine' ? 'The operator\'s own account' : off.off_list === 'same_person' ? `Same person as ${whoBy.get(off.same_as) || 'another account'}` : '';
     // Oldest first; lines of the same moment stay in the order they were given (the order they were written in).
     const log = [...(linesBy.get(c.id) || [])].sort((x, y) => Number(x.at) - Number(y.at));
     const contact = log.filter(l => CONTACT_KINDS.includes(l.kind)).pop() || null;
@@ -496,6 +607,7 @@ export function customersCsv(customers, { cards = [], lines = [] } = {}, { timeZ
       card.came_for, card.left_reason ? (REASON_LABEL[card.left_reason] || card.left_reason) : '', card.left_note,
       card.next_step, card.next_step_on,
       contact ? `${day(contact.at)} ${contact.kind}` : '',
+      leftOff,
       log.map(l => { const text = oneLine(l.text); return `${day(l.at)} ${l.kind}${text ? `: ${text}` : ''}`; }).join(' | '),
     ], g => g.cells(c));
   });

@@ -350,3 +350,30 @@ test('the five-minute job sends the morning list, once, and not while the switch
   await run(off.env);
   assert.deepEqual([subjects(off.mail), marks(off.kv)], [[], []]);
 });
+
+test('the morning list: a person with a follow-up due is one line that says what else is so, a failed payment stays its own line, and an account left off the list is nobody', { skip: d1Skip }, async () => {
+  const { env, mail } = morning({ CUSTOMER_CARD: 'on' });
+  const now = Date.now();
+  // cy: free days that end within two days, and a next step that is due. ben, whose payment failed, has one due too.
+  addAccount(env, { id: 'acct-cy', github_login: 'cy-example', email: 'cy@example.com', created_at: now - 61 * DAY, last_seen: now - HOUR });   // older than ben, so listed after him
+  addSite(env, { id: 'site-cy', account_id: 'acct-cy', repo: 'cy-example/shop', origin: 'https://shop.example', name: 'Corner Shop', status: 'trialing', created_at: now - 7 * DAY + 5 * HOUR, kept: 1, last_publish: now - DAY });
+  for (const id of ['acct-cy', 'acct-ben']) env.kiln_cloud.exec('INSERT INTO customer_card (account_id, next_step, next_step_on, updated_at) VALUES (?, ?, ?, ?)', id, 'ask about the menu', '2026-01-01', 1);
+  // The operator's test sign-up from another address: somebody to say hello to, until it is left off the list.
+  addAccount(env, { id: 'acct-test', email: 'op@example.org', created_at: now - 2 * DAY });
+  assert.ok((await needsYouToday(env)).some(n => n.account_id === 'acct-test'));
+  env.kiln_cloud.exec('INSERT INTO customer_card (account_id, off_list, updated_at) VALUES (?, ?, ?)', 'acct-test', 'mine', 1);
+
+  const list = await needsYouToday(env);
+  assert.deepEqual(list.map(n => [n.kind, n.account_id, n.also?.length]), [['payment_failed', 'acct-ben', undefined], ['follow_up_due', 'acct-ben', undefined], ['follow_up_due', 'acct-cy', 1]]);
+  assert.deepEqual(await morningSummary(env, at('2026-12-02T13:00:00Z')), { sent: true, people: 2, lines: 3 });
+  assert.deepEqual(subjects(mail), ['Kiln: 2 people to write to today']);
+  const said = body(mail.out[0]);
+  assert.deepEqual(said.slice(0, 3), [
+    `- Payment failed: @ben-example. ${list[0].detail}`,
+    `- Follow-up due: @ben-example. ${list[1].detail}`,
+    `- Follow-up due (also: ${list[2].also[0]}): @cy-example. ${list[2].detail}`,
+  ]);
+  assert.match(list[2].also[0], /^Trial ends (today|tomorrow)$/);
+  assert.equal(said.some(l => /Corner Shop end on/.test(l)), false, 'the folded line is not said a second time');
+  assert.equal(said.some(l => /op@example\.org/.test(l)), false, 'and the account left off the list is not in it');
+});

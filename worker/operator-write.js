@@ -27,6 +27,7 @@
  * The drafts are pure functions: `draftFor(kind, facts)`.
  */
 import { mailAddress, addressSql, dayWords, trialEndsAt } from './mail.js';
+import { pastSites } from './past-sites.js';
 import { noteActivity } from './activity.js';
 import { subscriptionOf } from './billing.js';
 import { firstQuestionsOn, editorDaysOn, operatorCopyOn } from './engage.js';
@@ -50,6 +51,7 @@ export const DRAFTS = Object.freeze([
   ['first_publish', 'First change is live'],
   ['trial_ending', 'Trial ending'],
   ['trial_ended', 'Trial ended: what stopped you'],
+  ['site_taken_off', 'Took their site off: why'],
   ['more_days_given', '7 more days added'],
   ['come_back', 'Come back, with a reason'],
   ['check_in', 'Check in'],
@@ -73,7 +75,7 @@ const operatorName = (env) => cutTo(oneLine(String(env?.OPERATOR_NAME || '').rep
 /**
  * One draft: { subject, text }, or null for a kind that is not a draft.
  * `facts`: { first, operator, site_label, editor_link, day, stops_day, price,
- * dashboard, published, hosted, told, asked }. `first` is the person's first
+ * dashboard, published, hosted, told, asked, removed_site }. `first` is the person's first
  * name (the greeting is "Hi," without one), `operator` the operator's (the
  * note is signed with it, and unsigned without one). Parts only the operator
  * can fill stay in square brackets.
@@ -120,6 +122,8 @@ export function draftFor(kind, facts = {}) {
       `Your Kiln trial for ${site} ended${f.day ? ` on ${f.day}` : ''}. I can see you ${f.published ? 'published changes' : 'added the site'}.`,
       ['What stopped you from keeping it? A number is plenty:', '1. I didn\'t get it set up', '2. It couldn\'t do something I needed (what?)', `3. Not worth ${price} a month to me`, '4. I got what I needed and was done', '5. Bad timing', '6. Something else'].join('\n'),
       'If you just need more time, reply "more" and I\'ll add 7 days.']],
+    site_taken_off: () => ['Quick question about Kiln', [hi,
+      `I saw ${f.removed_site || 'your site'} came off Kiln. What made you take it off? One line is plenty, and it helps me a lot.`]],
     more_days_given: () => [`7 more days for ${site}`, [hi,
       `I've added 7 more days for ${site}. Editing is back on${f.day ? ` until ${f.day}` : ''}.`,
       'If something got in your way the first time, reply and tell me. I read every reply.']],
@@ -202,7 +206,9 @@ async function person(env, id) {
       for (const r of made?.results || []) copied[r.site_id] = r.address;
     } catch { copied = null; }
   }
-  return { id: row.id, login: row.github_login || null, name: row.name || null, address: mailAddress(row.email), sites, said, opened, copied };
+  // What is known of sites this account no longer has (past-sites.js): null for one that has never had a site.
+  const past = (await pastSites(env, { account })).get(account) || null;
+  return { id: row.id, login: row.github_login || null, name: row.name || null, address: mailAddress(row.email), sites, said, opened, copied, past };
 }
 
 /** The site a note is about: the one named, which has to be this account's, else their newest that is not closed, else their newest. */
@@ -235,13 +241,17 @@ function factsFor(env, who, site, { trialDays, dashboard, told = null, asked = n
     ...(who.said ? { site_now: who.said.site_now, editors: who.said.editors } : {}),
     ...(who.opened ? { editor_days: site ? who.opened[site.id] || 0 : 0, publishes: Number(site?.publishes) || 0 } : {}),
     ...(site && who.copied?.[site.id] ? { copied_from: who.copied[site.id] } : {}),
+    // The name of the last site the person took off Kiln, where it is known, for somebody who has none left.
+    ...(!who.sites.length && who.past?.taken_off?.name ? { removed_site: who.past.taken_off.name } : {}),
   };
 }
 
 /** The drafts that make sense for this person and site, and always the one asked for. */
 function kindsFor(who, site, { kind, asked }) {
   const on = new Set(['blank', 'say_hello', 'check_in', kind]);
-  if (!who.sites.length) on.add('not_set_up');
+  // "Not set up yet" is for somebody who has never had a site; somebody who took theirs off is asked why instead.
+  if (!who.sites.length && !who.past) on.add('not_set_up');
+  if (!who.sites.length && who.past?.taken_off) on.add('site_taken_off');
   if (asked) on.add('its_live');
   if (site && who.copied?.[site.id]) on.add('copied_for_you');   // the operator copied this site in for them
   if (site) {
