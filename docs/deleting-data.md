@@ -72,7 +72,8 @@ There is no button for this yet: the operator does it.
    account_id = '<id>'; DELETE FROM kept_starts WHERE account_id = '<id>';
    DELETE FROM conversions WHERE account_id = '<id>'; DELETE FROM
    security_log WHERE account_id = '<id>'; DELETE FROM gates WHERE key GLOB
-   'auto*:<id>:*' OR key GLOB 'auto*:<id>' OR key GLOB 'asks:*:<id>:*';
+   'auto*:<id>:*' OR key GLOB 'auto*:<id>' OR key GLOB 'asks:*:<id>:*' OR
+   key GLOB 'oalert:auto_*:<id>:*' OR key GLOB 'oalert:auto_*:<id>';
    DELETE FROM accounts WHERE id =
    '<id>'; UPDATE customer_card SET off_list = NULL, same_as = NULL WHERE
    same_as = '<id>'"`.
@@ -100,7 +101,9 @@ There is no button for this yet: the operator does it.
    and delete the keys with `:<id>:` in them (lines of "Needs you" the
    operator hid, 30 days), and list `csess:` and delete each dashboard sign-in
    whose value has `"account_id":"<id>"` (30 days). The automatic notes keep
-   nothing in KV; a reply's mark (`reply:<hash>` in `gates`) holds no person.
+   nothing in KV but the operator's alert marks: list `oalert:auto_` and
+   delete the keys with `:<id>` in them (they are in `gates` too, removed
+   above). A reply's mark (`reply:<hash>` in `gates`) holds no person.
    Set it up for me keeps `setupcopy:<site>` for each site the account had
    (the account's id and the address copied from; it goes by itself two days
    after the copy): delete it for each of their sites.
