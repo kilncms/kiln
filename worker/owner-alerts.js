@@ -31,6 +31,7 @@
 import { notifyOwner, needsYouToday } from './cloud.js';   // cloud.js imports this file too: only functions cross, and they are called later
 import { operatorTimeZone, dayIn } from './customer-card.js';
 import { subscriptionOf } from './billing.js';
+import { planOf } from './mail.js';   // the plan by the name customers read, never its code
 
 const MARK_DAYS = 400;
 const SUMMARY_HOUR = 8;       // unless OPERATOR_SUMMARY_HOUR says another
@@ -100,9 +101,10 @@ export async function alertSubscribed(env, site, { subId, plan = null, period = 
   try {
     const p = await about(env, site.id);
     if (!p) return false;
-    const paidFor = plan || p.site.plan || site.plan || 'plan not known';
+    const code = plan || p.site.plan || site.plan || null;
+    const paidFor = code ? planOf(code) : 'plan not known';
     return await once(env, 'subscribed', [site.id, subId], `Kiln: ${p.who} subscribed (${paidFor}, ${p.label})`, [
-      `${p.who} now pays for ${p.label}: the ${paidFor} plan${period === 'yearly' ? ', by the year' : period === 'monthly' ? ', by the month' : ''}.`,
+      `${p.who} now pays for ${p.label}: ${paidFor}${period === 'yearly' ? ', by the year' : period === 'monthly' ? ', by the month' : ''}.`,
       '',
       `Write and say thank you while it is fresh: ${adminPage(env)}`,
     ]);
