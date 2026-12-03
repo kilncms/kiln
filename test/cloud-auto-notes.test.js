@@ -337,7 +337,7 @@ test('migration 0030, the by-hand delete, and the worker\'s file lists', { skip:
   assert.ok(AT > 0);
   const before = fakeD1({ upTo: AT }), after = fakeD1({ upTo: AT + 1 });
   const cols = (d1, t) => d1.db.prepare(`PRAGMA table_info(${t})`).all().map(c => c.name);
-  assert.deepEqual(cols(after, 'accounts').filter(c => !cols(before, 'accounts').includes(c)), ['notes_token', 'notes_stopped_at', 'notes_paused_until', 'notes_stopped_by']);
+  assert.deepEqual(cols(after, 'accounts').filter(c => !cols(before, 'accounts').includes(c)), ['notes_token', 'notes_stopped_at', 'notes_paused_until', 'notes_stopped_by', 'notes_resumed_at']);
   assert.deepEqual(cols(after, 'auto_notes'), ['key', 'state', 'subject', 'text', 'updated_at']);
   assert.throws(() => after.db.exec(readFileSync(schemaFiles()[AT], 'utf8')), /duplicate column name: notes_token/);
   const command = RUNBOOK_HTML.match(/--command "(DELETE FROM activity[^"]*)"/)[1];

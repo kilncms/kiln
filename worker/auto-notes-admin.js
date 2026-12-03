@@ -180,7 +180,7 @@ export async function kilnSent(env, { from, rows, whoBy = new Map(), facts = nul
 function stateOf(a, contact, now) {
   if (a?.notes_stopped_at) return { state: 'stopped', by: a.notes_stopped_by === 'operator' ? 'operator' : 'person', at: Number(a.notes_stopped_at) || 0 };
   const mine = Number(a?.notes_paused_until) || 0;
-  const answer = contact ? contact + AUTO_PAUSE_DAYS * DAY : 0;
+  const answer = contact && contact > (Number(a?.notes_resumed_at) || 0) ? contact + AUTO_PAUSE_DAYS * DAY : 0;   // Resume lifts the pause of an earlier answer
   if (mine > now && mine >= answer) return { state: 'paused', until: mine, by: 'operator' };
   if (answer > now) return { state: 'paused', until: answer, by: 'answer' };
   return { state: 'on' };
@@ -197,7 +197,7 @@ export async function autoOverview(env, { now, customers, entries = [], rows = [
   const whoBy = new Map(customers.map(c => [c.id, c.who]));
   const settings = await noteSettings(env);
   const since = Number((await db.prepare('SELECT at FROM auto_notes_since WHERE id = 1').first())?.at) || now;
-  const accounts = new Map((await all(db.prepare('SELECT id, notes_stopped_at, notes_stopped_by, notes_paused_until FROM accounts'))).map(a => [a.id, a]));
+  const accounts = new Map((await all(db.prepare('SELECT id, notes_stopped_at, notes_stopped_by, notes_paused_until, notes_resumed_at FROM accounts'))).map(a => [a.id, a]));
   const contacts = new Map((await all(db.prepare(CONTACT.replace('SELECT MAX(at) AS at FROM customer_log WHERE account_id = ? AND', 'SELECT account_id, MAX(at) AS at FROM customer_log WHERE') + ' GROUP BY account_id'))).map(r => [r.account_id, Number(r.at) || 0]));
   let taken;
   try { taken = new Set((await all(db.prepare("SELECT key FROM gates WHERE key GLOB 'auto:*'"))).map(r => r.key)); }
@@ -321,7 +321,7 @@ export async function customerAuto(env, body, { now = Date.now() } = {}) {
   if (pause_days !== undefined && !(Number.isInteger(pause_days) && pause_days >= 1 && pause_days <= PAUSE_DAYS_MOST)) throw new Refusal(`A pause is a whole number of days from 1 to ${PAUSE_DAYS_MOST}.`, 'bad_days');
   if (typeof account_id !== 'string' || !account_id || account_id.length > 120) throw new Refusal('There is no such account.', 'no_account', 404);
   const db = env.kiln_cloud;
-  const a = await db.prepare('SELECT id, notes_stopped_at, notes_stopped_by, notes_paused_until FROM accounts WHERE id = ?').bind(account_id).first();
+  const a = await db.prepare('SELECT id, notes_stopped_at, notes_stopped_by, notes_paused_until, notes_resumed_at FROM accounts WHERE id = ?').bind(account_id).first();
   if (!a) throw new Refusal('There is no such account.', 'no_account', 404);
   let said;
   if (pause_days !== undefined) {
@@ -329,8 +329,10 @@ export async function customerAuto(env, body, { now = Date.now() } = {}) {
     await db.prepare('UPDATE accounts SET notes_paused_until = ? WHERE id = ?').bind(until, account_id).run();
     said = `Paused Kiln's automatic notes for ${pause_days} ${pause_days === 1 ? 'day' : 'days'}`;
   } else if (resume) {
-    await db.prepare('UPDATE accounts SET notes_paused_until = NULL, notes_stopped_at = NULL, notes_stopped_by = NULL WHERE id = ?').bind(account_id).run();
-    said = a.notes_stopped_at ? 'Turned Kiln\'s automatic notes back on (they asked)' : 'Resumed Kiln\'s automatic notes';
+    // Resume lifts every pause, the operator's and the one after an answer, and a stop the operator made. Never a stop the person made.
+    if (a.notes_stopped_at && a.notes_stopped_by !== 'operator') throw new Refusal('They stopped the notes themselves, from the link in a note. Resume does not turn them back on.', 'stopped_by_person', 409);
+    await db.prepare('UPDATE accounts SET notes_paused_until = NULL, notes_stopped_at = NULL, notes_stopped_by = NULL, notes_resumed_at = ? WHERE id = ?').bind(now, account_id).run();
+    said = a.notes_stopped_at ? 'Turned Kiln\'s automatic notes back on' : 'Resumed Kiln\'s automatic notes';
   } else {
     await db.prepare('UPDATE accounts SET notes_stopped_at = ?, notes_stopped_by = \'operator\' WHERE id = ? AND notes_stopped_at IS NULL').bind(now, account_id).run();
     said = 'Stopped Kiln\'s automatic notes for them';
@@ -339,7 +341,7 @@ export async function customerAuto(env, body, { now = Date.now() } = {}) {
     try { await addLine(env, { account_id, kind: 'note', text: said, by: 'operator', at: now }); }
     catch (e) { console.warn(JSON.stringify({ evt: 'customer_log_not_written', detail: String(e?.message || e).slice(0, 160) })); }
   }
-  const after = await db.prepare('SELECT id, notes_stopped_at, notes_stopped_by, notes_paused_until FROM accounts WHERE id = ?').bind(account_id).first();
+  const after = await db.prepare('SELECT id, notes_stopped_at, notes_stopped_by, notes_paused_until, notes_resumed_at FROM accounts WHERE id = ?').bind(account_id).first();
   const contact = Number((await db.prepare(CONTACT).bind(account_id).first())?.at) || 0;
   return { ok: true, account_id, auto: stateOf(after, contact, now) };
 }

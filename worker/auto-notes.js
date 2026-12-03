@@ -290,14 +290,15 @@ const why = (reason, more = {}) => ({ sent: false, reason, ...more });
  */
 async function deliver(env, accountId, due, { now, origin, settings, invited = null, trialDays = 7, exempt = false }) {
   const db = env.kiln_cloud;
-  const acct = await db.prepare('SELECT notes_token, notes_stopped_at, notes_paused_until FROM accounts WHERE id = ?').bind(accountId).first();
+  const acct = await db.prepare('SELECT notes_token, notes_stopped_at, notes_paused_until, notes_resumed_at FROM accounts WHERE id = ?').bind(accountId).first();
   if (!acct) return why('no_account');
   if (acct.notes_stopped_at) return why('stopped');
   let live = due;
   if (!exempt) {
     if (Number(acct.notes_paused_until) > now) return why('paused');
     const contact = Number((await db.prepare(CONTACT).bind(accountId).first())?.at) || 0;
-    if (contact && now - contact < AUTO_PAUSE_DAYS * DAY) return why('paused');
+    // The operator's Resume lifts the pause of an answer before it (the notes that answer covered stay answered).
+    if (contact && contact > (Number(acct.notes_resumed_at) || 0) && now - contact < AUTO_PAUSE_DAYS * DAY) return why('paused');
     live = due.filter(n => !(contact && contact >= n.base));
     if (!live.length) return why('answered');
   }
