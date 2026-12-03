@@ -29,6 +29,7 @@
 import { mailAddress, addressSql, dayWords, trialEndsAt } from './mail.js';
 import { noteActivity } from './activity.js';
 import { subscriptionOf } from './billing.js';
+import { firstQuestionsOn, editorDaysOn, operatorCopyOn } from './engage.js';
 import { Refusal, answering, chars, lineId, cardOn, addLine, sentBefore, wroteFromKilnAfter, dropLine, askedLine, hasAsked, tellAsked, clearNextStep, cardFieldsOf } from './customer-card.js';
 
 export const SUBJECT_MAX = 200;
@@ -43,11 +44,13 @@ export const DRAFTS = Object.freeze([
   ['blank', 'A blank note'],
   ['say_hello', 'Say hello'],
   ['not_set_up', 'Not set up yet'],
+  ['copied_for_you', 'Your site is copied in'],
   ['stuck_setup', 'Stuck in set-up'],
   ['not_published', 'Try one change'],
   ['first_publish', 'First change is live'],
   ['trial_ending', 'Trial ending'],
   ['trial_ended', 'Trial ended: what stopped you'],
+  ['more_days_given', '7 more days added'],
   ['come_back', 'Come back, with a reason'],
   ['check_in', 'Check in'],
   ['payment_failed', 'Payment failed'],
@@ -97,7 +100,8 @@ export function draftFor(kind, facts = {}) {
       `${Site} is added to Kiln, but the set-up isn't finished, so nothing can be edited yet. That step trips people up.`,
       'Reply and I\'ll finish it for you.']],
     not_published: () => ['Try one change', [hi,
-      `${Site} is in Kiln. The quickest way to know if Kiln is for you: open it, click any heading, change a word, press Publish.`,
+      Number(f.editor_days) > 0 ? `I can see the editor was opened on ${site}, and nothing was published. Where did it get stuck? One line is plenty.`
+        : `${Site} is in Kiln. The quickest way to know if Kiln is for you: open it, click any heading, change a word, press Publish.`,
       ...(f.editor_link || f.dashboard ? [f.editor_link || f.dashboard] : []),
       'If anything looks wrong, reply and tell me what you see.']],
     first_publish: () => ['Your change is live', [hi,
@@ -116,6 +120,12 @@ export function draftFor(kind, facts = {}) {
       `Your Kiln trial for ${site} ended${f.day ? ` on ${f.day}` : ''}. I can see you ${f.published ? 'published changes' : 'added the site'}.`,
       ['What stopped you from keeping it? A number is plenty:', '1. I didn\'t get it set up', '2. It couldn\'t do something I needed (what?)', `3. Not worth ${price} a month to me`, '4. I got what I needed and was done', '5. Bad timing', '6. Something else'].join('\n'),
       'If you just need more time, reply "more" and I\'ll add 7 days.']],
+    more_days_given: () => [`7 more days for ${site}`, [hi,
+      `I've added 7 more days for ${site}. Editing is back on${f.day ? ` until ${f.day}` : ''}.`,
+      'If something got in your way the first time, reply and tell me. I read every reply.']],
+    copied_for_you: () => ['Your site is in Kiln', [hi,
+      `I've copied ${f.copied_from || site} into Kiln for you. It is on your dashboard: ${dashboard}`,
+      'Open it, click any outlined words, change them and press Publish. If anything came across wrong, reply and tell me.']],
     come_back: () => ['You were right about [the thing]', [hi,
       `When your Kiln trial ended, you told me ${said(f.told, '[what they told you]')}. I've fixed that: [what changed].`,
       `If you'd like to try again, reply and I'll turn your trial back on for 7 days. Sign in at ${dashboard} and it's all where you left it.`,
@@ -138,7 +148,9 @@ export function draftFor(kind, facts = {}) {
       'Thanks for asking. It made Kiln better.']],
   }[kind];
   const [subject, paragraphs] = made();
-  return { subject, text: [...paragraphs, ...(f.operator ? [f.operator] : [])].join('\n\n') };
+  // Somebody who said another person will edit the site is asked about that person, in the notes about getting going.
+  const more = f.editors === 'someone_else' && ['say_hello', 'not_set_up', 'check_in'].includes(kind) ? ['You said someone else will edit the site. Is anything waiting on them?'] : [];
+  return { subject, text: [...paragraphs, ...more, ...(f.operator ? [f.operator] : [])].join('\n\n') };
 }
 
 /** How a note goes out from here: { ok, email, name, replyTo, from }. `ok` is false when it cannot. */
@@ -168,7 +180,29 @@ async function person(env, id) {
   catch { row = await env.kiln_cloud.prepare(`SELECT a.id, a.github_login, NULL AS name, ${address} FROM accounts a WHERE a.id = ?`).bind(account).first(); }
   if (!row) throw new Refusal('There is no such account.', 'no_such_account');
   const sites = (await env.kiln_cloud.prepare('SELECT * FROM sites WHERE account_id = ? ORDER BY created_at DESC, id').bind(account).all())?.results || [];
-  return { id: row.id, login: row.github_login || null, name: row.name || null, address: mailAddress(row.email), sites };
+  // What the person said at their first sign-in, the days each site's editor was opened in the last 30, and the
+  // addresses the operator copied in for them. Each is read only while its piece is on (engage.js), and is
+  // null on a database the piece has not reached.
+  const db = env.kiln_cloud;
+  let said = null, opened = null, copied = null;
+  if (firstQuestionsOn(env)) {
+    try { const a = await db.prepare('SELECT site_now, editors FROM accounts WHERE id = ?').bind(account).first(); said = { site_now: a?.site_now || null, editors: a?.editors || null }; } catch { said = null; }
+  }
+  if (editorDaysOn(env)) {
+    try {
+      opened = {};
+      const days = await db.prepare('SELECT site_id, COUNT(*) AS n FROM editor_days WHERE at > ? AND site_id IN (SELECT id FROM sites WHERE account_id = ?) GROUP BY site_id').bind(Date.now() - 30 * 86400 * 1000, account).all();
+      for (const r of days?.results || []) opened[r.site_id] = Number(r.n) || 0;
+    } catch { opened = null; }
+  }
+  if (operatorCopyOn(env)) {
+    try {
+      copied = {};
+      const made = await db.prepare('SELECT site_id, address FROM conversions WHERE account_id = ? AND by_operator = 1 ORDER BY created_at').bind(account).all();
+      for (const r of made?.results || []) copied[r.site_id] = r.address;
+    } catch { copied = null; }
+  }
+  return { id: row.id, login: row.github_login || null, name: row.name || null, address: mailAddress(row.email), sites, said, opened, copied };
 }
 
 /** The site a note is about: the one named, which has to be this account's, else their newest that is not closed, else their newest. */
@@ -197,6 +231,10 @@ function factsFor(env, who, site, { trialDays, dashboard, told = null, asked = n
     published: !!site?.last_publish,
     hosted: !!(site && (site.kept || site.plan === 'managed')),
     told, asked,
+    // Each of these is there only while its piece is on: what they said at first sign-in, the editor's days and the publishes, a copy the operator made.
+    ...(who.said ? { site_now: who.said.site_now, editors: who.said.editors } : {}),
+    ...(who.opened ? { editor_days: site ? who.opened[site.id] || 0 : 0, publishes: Number(site?.publishes) || 0 } : {}),
+    ...(site && who.copied?.[site.id] ? { copied_from: who.copied[site.id] } : {}),
   };
 }
 
@@ -205,6 +243,7 @@ function kindsFor(who, site, { kind, asked }) {
   const on = new Set(['blank', 'say_hello', 'check_in', kind]);
   if (!who.sites.length) on.add('not_set_up');
   if (asked) on.add('its_live');
+  if (site && who.copied?.[site.id]) on.add('copied_for_you');   // the operator copied this site in for them
   if (site) {
     const paidFor = !!subscriptionOf(site);
     const open = site.status !== 'canceled';

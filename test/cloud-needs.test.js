@@ -39,7 +39,7 @@ test('needs: someone nothing is due for has no line, and the kinds are the fourt
   assert.deepEqual(NEEDS.map(n => [...n]), [
     ['payment_failed', 'Payment failed', 'payment_failed'],
     ['wants_setup', 'Asked to be set up', 'blank'],
-    ['wants_days', 'Asked for 7 more days', 'blank'],
+    ['wants_days', 'Asked for 7 more days', 'more_days_given'],
     ['follow_up_due', 'Follow-up due', 'blank'],
     ['say_thanks', 'Just subscribed', 'thank_you_paid'],
     ['trial_ending', 'Trial ends in 2 days', 'trial_ending'],

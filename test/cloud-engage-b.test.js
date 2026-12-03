@@ -148,7 +148,7 @@ test('the lists the pieces share hold what the plan names, and nothing else was 
   assert.deepEqual(NEEDS.slice(0, 4).map(n => [...n]), [
     ['payment_failed', 'Payment failed', 'payment_failed'],
     ['wants_setup', 'Asked to be set up', 'blank'],
-    ['wants_days', 'Asked for 7 more days', 'blank'],
+    ['wants_days', 'Asked for 7 more days', 'more_days_given'],
     ['follow_up_due', 'Follow-up due', 'blank'],
   ]);
   assert.equal(NEEDS.length, 14);
