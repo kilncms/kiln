@@ -252,6 +252,66 @@ test('write: a send that fails leaves no line and no activity, says so, and the 
   });
 });
 
+/** The database refuses each statement `match` picks, `times` times (always, when not given). Returns what mends it. */
+function breakDatabase(env, match, times = Infinity) {
+  const real = env.kiln_cloud.prepare;
+  let left = times;
+  env.kiln_cloud.prepare = function (sql) { if (left > 0 && match.test(sql)) { left--; throw new Error('D1_ERROR: the database is away'); } return real.call(this, sql); };
+  return () => { env.kiln_cloud.prepare = real; };
+}
+const SECOND_LOOK = /kind = 'wrote' AND via = 'kiln' AND at > \? AND id < \?/;
+const TAKE_AWAY = /^DELETE FROM customer_log WHERE id = \?/;
+
+test('write: the database failing between the line and the send takes the line away: nothing is sent or logged, and the same press works after', { skip: d1Skip }, async () => {
+  const { env, sent } = world();
+  const quietly = console.warn; console.warn = () => {};
+  try {
+    await quiet(async () => {
+      const mend = breakDatabase(env, SECOND_LOOK);
+      const failed = await write(env);
+      assert.deepEqual([failed.status, failed.body.code], [502, 'send_failed']);
+      assert.match(failed.body.error, /Nothing went out and nothing was logged/);
+      assert.equal(sent.length, 0);
+      assert.deepEqual(lines(env), [], 'no line says a note went that did not');
+      assert.deepEqual(wrote(env), []);
+      mend();
+      // The same press, with the same number: it is not "already sent".
+      assert.equal((await write(env)).status, 200);
+      assert.equal(sent.length, 1);
+      assert.deepEqual(lines(env).map(l => [l.kind, l.via]), [['wrote', 'kiln']]);
+      assert.equal(wrote(env).length, 1);
+    });
+  } finally { console.warn = quietly; }
+});
+
+test('write: taking the line away is tried twice; when it cannot be taken away, the answer says the line is still there and nothing went out', { skip: d1Skip }, async () => {
+  const quietly = console.warn; console.warn = () => {};
+  try {
+    await quiet(async () => {
+      // The first try to remove the line fails, the second works: as any failed send.
+      const once = world();
+      once.notify.fail = true;
+      breakDatabase(once.env, TAKE_AWAY, 1);
+      const failed = await write(once.env);
+      assert.deepEqual([failed.status, failed.body.code], [502, 'send_failed']);
+      assert.deepEqual(lines(once.env), []);
+      assert.deepEqual(wrote(once.env), []);
+      // It never works: the answer does not say "nothing was logged".
+      const never = world();
+      never.notify.fail = true;
+      const mend = breakDatabase(never.env, TAKE_AWAY);
+      const kept = await write(never.env);
+      assert.deepEqual([kept.status, kept.body.code], [500, 'line_kept']);
+      assert.match(kept.body.error, /could not take back the line/);
+      assert.doesNotMatch(kept.body.error, /nothing was logged/i);
+      assert.equal(never.sent.length, 0);
+      assert.deepEqual(lines(never.env).map(l => l.kind), ['wrote'], 'the line is there, as the answer says');
+      assert.deepEqual(wrote(never.env), [], 'and no activity line says a note went');
+      mend();
+    });
+  } finally { console.warn = quietly; }
+});
+
 test('write: "I sent it" from the operator\'s own mail sends nothing and logs the same two lines', { skip: d1Skip }, async () => {
   const { env, sent } = world();
   await quiet(async () => {
