@@ -471,6 +471,19 @@ test('rescue: looksBlank does not count what a visitor never sees', async () => 
   assert.equal(looksBlank(page('<div id="root"></div>', '')), false, 'no script: nothing would ever fill it in');
 });
 
+test('rescue: drawnBlank and the report on pages still blank once a browser has drawn them', async () => {
+  const { drawnBlank, blankLines } = await import('../cli/rescue.mjs');
+  assert.equal(drawnBlank('<html><body><div id="root"></div><div style="display:none"><form><label>Name <input></label></form></div></body></html>'), true);
+  assert.equal(drawnBlank('<html><body><div id="root"><h1>Hi</h1></div></body></html>'), false, 'one word is a page once drawn');
+  assert.equal(drawnBlank('<html><body><div id="root"><img src="/a.png"></div></body></html>'), false, 'a picture is a page');
+  assert.equal(drawnBlank('<html><body><div id="root" aria-hidden="true"><h1>Fresh bread</h1></div><div role="dialog"></div></body></html>'), false, 'a page a dialog marked aria-hidden is still seen');
+  const L = blankLines({ ids: ['/app'], read: 3, drawn: false, command: 'x --render', rendered: true }).join('\n');
+  assert.match(L, /## Blank pages left out\n\n1 of the 3 pages read is still blank once opened in a browser: no words and no pictures showed on it, so it was left out of this folder\. The 2 pages that have words on them were copied\./);
+  assert.match(L, /asks for a password/);
+  assert.match(L, /The blank page:\n\n- \/app/);
+  assert.doesNotMatch(L, /--render/, 'the same command is not offered again');
+});
+
 test('rescue: a JavaScript-built site with hidden copies of its forms is called blank, so the copy is made in a browser instead', async (t) => {
   const s = await tableSite(t, { '/': ['text/html', NETLIFY_VITE_SHELL], '/assets/index-B7k2.css': ['text/css', 'body{margin:0}'] });
   const r = await rescueRun([s.url, `--out=${s.out}`, '--delay=0', '--menu-shim']);

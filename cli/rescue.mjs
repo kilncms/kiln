@@ -721,20 +721,24 @@ const BLANK_WRAPPERS = new Set(['div', 'span', 'main', 'section', 'article', 'he
 const BLANK_UNSEEN = new Set(['script', 'style', 'noscript', 'template', 'svg']);
 const SEEN_MEDIA = new Set(['img', 'picture', 'video', 'audio', 'iframe', 'object', 'embed']);
 const UNSEEN_CLASS = /(?:^|\s)(?:sr-only|visually-hidden|screen-reader-text)(?:\s|$)/i;
-function unseenNode(n) {
+function unseenNode(n, ariaHidden) {
   if (BLANK_UNSEEN.has(n.tagName) || getAttr(n, 'hidden') !== undefined) return true;
-  if (String(getAttr(n, 'aria-hidden') || '').trim().toLowerCase() === 'true') return true;
+  if (ariaHidden && String(getAttr(n, 'aria-hidden') || '').trim().toLowerCase() === 'true') return true;
   const style = String(getAttr(n, 'style') || '').toLowerCase();
   if (/(?:^|;)\s*display\s*:\s*none\b/.test(style) || /(?:^|;)\s*visibility\s*:\s*hidden\b/.test(style)) return true;
   if (n.tagName === 'input' && String(getAttr(n, 'type') || '').trim().toLowerCase() === 'hidden') return true;
   return UNSEEN_CLASS.test(String(getAttr(n, 'class') || ''));
 }
-export function seenContent(body) {
+// aria-hidden="true" hides from screen readers, not from the eye. As the
+// server sends a page it marks boxes nobody sees (the hidden forms); in a page
+// a browser has drawn it can sit on the whole page while a dialog is open, so
+// there it is not counted as hidden (opts.ariaHidden false).
+export function seenContent(body, { ariaHidden = true } = {}) {
   let text = '', real = false, media = false;
   (function walk(n) {
     for (const c of n.childNodes || []) {
       if (c.nodeName === '#text') { text += c.value; continue; }
-      if (!c.tagName || unseenNode(c)) continue;
+      if (!c.tagName || unseenNode(c, ariaHidden)) continue;
       if (SEEN_MEDIA.has(c.tagName) || (c.tagName === 'input' && String(getAttr(c, 'type') || '').toLowerCase() === 'image')) media = true;
       if (c.tagName === 'input') text += ` ${getAttr(c, 'value') || ''} ${getAttr(c, 'placeholder') || ''} `;
       if (!BLANK_WRAPPERS.has(c.tagName)) real = true;
@@ -771,7 +775,7 @@ export function looksBlank(html) {
 export function drawnBlank(html) {
   const body = bodyOf(parse(String(html)));
   if (!body) return true;
-  const seen = seenContent(body);
+  const seen = seenContent(body, { ariaHidden: false });
   return !seen.media && !seen.words;
 }
 
@@ -812,14 +816,15 @@ export function elsewhereOf(failedPages, tried, args = {}) {
     sentence: `${count} of the ${tried} addresses tried have moved to ${host}, so most of this site lives there now. To copy those pages, run the rescue on that address: ${command}` };
 }
 
-/**
- * The report section about blank pages. b: { ids, read, drawn, command }, where
- * ids are the blank pages, read is how many pages were read in all, and drawn
- * says the site as a whole is drawn by JavaScript. [] when no page was blank.
- */
 /** 'The one page', 'All 3 pages' or '2 of the 5 pages', for the sentences about blank pages. */
 const pagesRead = (n, read) => (n === read ? (n === 1 ? 'The one page' : `All ${n} pages`) : `${n} of the ${read} pages`);
 const DRAWN_BLANK_WHY = 'A page stays blank in a browser when the site asks for a password, shows a coming soon page, waits for a click before it draws anything, or did not finish drawing in time.';
+
+/**
+ * The report section about blank pages. b: { ids, read, drawn, command, rendered }, where
+ * ids are the blank pages, read is how many pages were read in all, and drawn
+ * says the site as a whole is drawn by JavaScript. [] when no page was blank.
+ */
 export function blankLines(b) {
   if (!b?.ids?.length) return [];
   const n = b.ids.length, kept = b.read - n;
