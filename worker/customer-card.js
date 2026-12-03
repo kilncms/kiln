@@ -443,9 +443,12 @@ export const CSV_COLUMNS = Object.freeze(['Who', 'Address', 'Signed up', 'Last s
  * The download: one row a customer, never the operator's own accounts, in
  * the order of CSV_COLUMNS, rows ended with CRLF. Days are the operator's.
  * The last cell is every line of the person's log, oldest first, each as
- * "YYYY-MM-DD kind: text" with " | " between.
+ * "YYYY-MM-DD kind: text" with " | " between. `extra` is the columns another
+ * piece adds while it is on: each `{ after, columns, cells(customer) }` goes
+ * right after the column it names, in the order given.
  */
-export function customersCsv(customers, { cards = [], lines = [] } = {}, { timeZone = DEFAULT_TIME_ZONE } = {}) {
+export function customersCsv(customers, { cards = [], lines = [] } = {}, { timeZone = DEFAULT_TIME_ZONE, extra = [] } = {}) {
+  const withExtra = (cells, pick) => (extra.length ? cells.flatMap((cell, i) => [cell, ...extra.filter(g => g.after === CSV_COLUMNS[i]).flatMap(pick)]) : cells);
   const day = (ms) => (Number(ms) > 0 ? dayIn(ms, timeZone) : '');
   const oneLine = (text) => String(text ?? '').replace(/\s+/g, ' ').trim();
   const cardBy = new Map(cards.map(c => [c.account_id, c]));
@@ -456,7 +459,7 @@ export function customersCsv(customers, { cards = [], lines = [] } = {}, { timeZ
     // Oldest first; lines of the same moment stay in the order they were given (the order they were written in).
     const log = [...(linesBy.get(c.id) || [])].sort((x, y) => Number(x.at) - Number(y.at));
     const contact = log.filter(l => CONTACT_KINDS.includes(l.kind)).pop() || null;
-    return [
+    return withExtra([
       c.who, c.address, day(c.created_at), day(c.last_seen), c.stage,
       (c.sites || []).map(s => `${s.label} (${s.status})`).join('; '),
       c.came_from?.source, c.came_from?.medium, c.came_from?.campaign,
@@ -464,7 +467,7 @@ export function customersCsv(customers, { cards = [], lines = [] } = {}, { timeZ
       card.next_step, card.next_step_on,
       contact ? `${day(contact.at)} ${contact.kind}` : '',
       log.map(l => { const text = oneLine(l.text); return `${day(l.at)} ${l.kind}${text ? `: ${text}` : ''}`; }).join(' | '),
-    ];
+    ], g => g.cells(c));
   });
-  return [CSV_COLUMNS, ...rows].map(r => r.map(csvCell).join(',')).join('\r\n') + '\r\n';
+  return [withExtra([...CSV_COLUMNS], g => g.columns), ...rows].map(r => r.map(csvCell).join(',')).join('\r\n') + '\r\n';
 }
