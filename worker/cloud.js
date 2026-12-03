@@ -47,8 +47,9 @@
  *   GET  /admin/cloud/activity   → (owner only) the activity record, newest first (activity.js): ?account= or ?site=, limit, before
  *   GET  /admin/cloud/customer   → (owner only) ?account=: the card the operator keeps about a person and the newest lines of their log (customer-card.js; only while CUSTOMER_CARD is "on")
  *   POST /admin/cloud/customer/card → (owner only) {account_id, came_for?, left_reason?, left_note?, next_step?, next_step_on?}: set, clear (null) or leave each field of the card
- *   POST /admin/cloud/customer/log  → (owner only) {account_id, kind: note|replied|call, text?, site_id?, save_as?, reason?}: one line of the log
+ *   POST /admin/cloud/customer/log  → (owner only) {account_id, kind: note|replied|call|asked, text?, site_id?, save_as?, reason?}: one line of the log
  *   POST /admin/cloud/customer/log/remove → (owner only) {id}: one line of the log goes
+ *   POST /admin/cloud/customer/log/told → (owner only) {id, told?}: the person was told about what they asked for (told: false takes it back)
  *   GET  /admin/cloud/customers.csv → (owner only) the customers with their cards and logs as a file, the operator's own accounts left out
  *   GET  /admin/cloud/checks     → (owner only) the latest daily check of each site (daily-check.js)
  *   GET  /admin/cloud/totals     → (owner only) one line of totals a day for all of Kiln, newest first, up to 400 (daily-totals.js): ?limit=
@@ -73,7 +74,7 @@ import { planFirstPass, applyFirstPass, publicFirstPass, firstPassSentence, astr
 import { planUpdate, applyUpdate, publicUpdate, updateSentence, editorStanding, latestStamp, rememberLatest, noteRepoBuild, UPDATE_COMMAND } from './update.js';
 import { checkSite, editingOffLine, domainWaitingLine } from './sitecheck.js';
 import { noteActivity, notePublished, noteSiteRemoved, forgetActivity, activityOn, activityPage, recentActivity } from './activity.js';
-import { cardOn, customerPage, saveCard, addLog, removeLine, noteFreeDays, cardFacts, withCards, csvFacts, customersCsv, operatorTimeZone, dayIn, LEFT_REASONS } from './customer-card.js';
+import { cardOn, customerPage, saveCard, addLog, removeLine, markTold, noteFreeDays, cardFacts, withCards, csvFacts, customersCsv, operatorTimeZone, dayIn, LEFT_REASONS } from './customer-card.js';
 import { dailyCheckOn, latestChecks } from './daily-check.js';
 import { totalsOn, totalsPage } from './daily-totals.js';
 import { securityOn, noteSecurity, securityPage } from './security-log.js';
@@ -4134,7 +4135,7 @@ export async function handleCloud(request, env, url, path, tools = {}) {
       try { return json({ ok: true, recording: true, ...(await activityPage(env, { account: q.get('account'), site: q.get('site'), limit: q.get('limit'), before: q.get('before') })) }); }
       catch (e) { console.warn(JSON.stringify({ evt: 'activity_not_read', detail: String(e?.message || e).slice(0, 160) })); return json({ ok: true, recording: true, activity: [], next: null, not_read: true }); }
     }
-    // The card the operator keeps about a person, and the log of notes, replies and calls (customer-card.js,
+    // The card the operator keeps about a person, and the log of notes, replies, calls and what they asked for (customer-card.js,
     // the only writer of both tables). While CUSTOMER_CARD is anything but "on", each answers that nothing is
     // recorded and neither reads nor writes. None of them sends anything to anyone.
     const cardRoute = {
@@ -4142,6 +4143,7 @@ export async function handleCloud(request, env, url, path, tools = {}) {
       'POST /admin/cloud/customer/card': async () => saveCard(env, await request.json().catch(() => null)),
       'POST /admin/cloud/customer/log': async () => addLog(env, await request.json().catch(() => null)),
       'POST /admin/cloud/customer/log/remove': async () => removeLine(env, await request.json().catch(() => null)),
+      'POST /admin/cloud/customer/log/told': async () => markTold(env, await request.json().catch(() => null)),
     }[`${request.method} ${path}`];
     if (cardRoute) {
       if (!cardOn(env)) return json({ ok: true, recording: false });

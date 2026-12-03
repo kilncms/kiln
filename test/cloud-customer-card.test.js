@@ -1,7 +1,8 @@
 /**
  * The customer card and log (worker/customer-card.js, migration 0028): what
  * the operator keeps about a person. The card (what they came for, why they
- * left, the next step and its day), the log (notes, replies, calls), the
+ * left, the next step and its day), the log (notes, replies, calls, what they
+ * asked for and whether they were told about it), the
  * routes under /admin/cloud/ that read and write them, the customers as a
  * file for a spreadsheet, and what the overview adds. Every route is for the
  * operator only; nothing here sends anything to anyone; with CUSTOMER_CARD
@@ -15,7 +16,7 @@ import { fakeKV, withFetch } from './worker-harness.js';
 import { cloudEnv, addSite, addAccount, d1Skip } from './d1-fake.js';
 import { RUNBOOK_HTML } from '../worker/runbook.js';
 import { ACTIVITY_KINDS, noteActivity } from '../worker/activity.js';
-import { LEFT_REASONS, CSV_COLUMNS, LOG_PAGE_MAX, addLine, cardOn, csvCell, customersCsv, dayIn, isDay, withCards } from '../worker/customer-card.js';
+import { LEFT_REASONS, CSV_COLUMNS, LOG_PAGE_MAX, LOG_KINDS, addLine, cardOn, csvCell, customersCsv, dayIn, isDay, withCards } from '../worker/customer-card.js';
 
 const DAY = 86400 * 1000;
 const OP = 'op-token';
@@ -89,6 +90,7 @@ const ROUTES = [
   ['POST', '/admin/cloud/customer/card', { account_id: 'acct-1', came_for: 'to look around', left_reason: 'price' }],
   ['POST', '/admin/cloud/customer/log', { account_id: 'acct-1', kind: 'replied', text: 'a word', save_as: 'came_for' }],
   ['POST', '/admin/cloud/customer/log/remove', { id: 1 }],
+  ['POST', '/admin/cloud/customer/log/told', { id: 1 }],
   ['GET', '/admin/cloud/customers.csv'],
 ];
 
@@ -153,7 +155,8 @@ test('customer card: the overview\'s cards and reasons leave the operator\'s own
       { account_id: 'b', came_for: HOSTILE, left_reason: 'price', left_note: 'too much', next_step: null, next_step_on: null, updated_at: 70 },
       { account_id: 'op', came_for: 'a test', left_reason: 'price', left_note: null, next_step: null, next_step_on: null, updated_at: 90 },
     ],
-    newest: [{ account_id: 'a', kind: 'came_for', at: 40 }, { account_id: 'a', kind: 'wrote', at: 60 }, { account_id: 'a', kind: 'replied', at: 65 }, { account_id: 'a', kind: 'note', at: 99 }, { account_id: 'b', kind: 'left_reason', at: 80 }, { account_id: 'b', kind: 'call', at: 30 }],
+    newest: [{ account_id: 'a', kind: 'came_for', at: 40 }, { account_id: 'a', kind: 'wrote', at: 60 }, { account_id: 'a', kind: 'replied', at: 65 }, { account_id: 'a', kind: 'note', at: 99 }, { account_id: 'a', kind: 'asked', at: 98 }, { account_id: 'b', kind: 'left_reason', at: 80 }, { account_id: 'b', kind: 'call', at: 30 }],
+    asked: [{ id: 3, account_id: 'a', text: 'A way to add a form', at: 98, told_at: null }, { id: 9, account_id: 'op', text: 'OPERATOR-ONLY', at: 97, told_at: null }, { id: 2, account_id: 'b', text: HOSTILE, at: 98, told_at: 120 }, { id: 1, account_id: 'gone', text: 'nobody\'s', at: 99, told_at: null }],
   });
   assert.deepEqual(out.customers.map(c => c.id), ['a', 'b', 'c', 'op']);
   assert.deepEqual(out.customers[0].card, { came_for: 'the club page', left_reason: null, left_note: null, next_step: 'Write again', next_step_on: '2026-12-10', last_contact_at: 65, last_contact_kind: 'replied', written: true });
@@ -164,6 +167,10 @@ test('customer card: the overview\'s cards and reasons leave the operator\'s own
   assert.deepEqual(out.reasons.came_for, [{ account_id: 'b', who: 'Ben Example', text: HOSTILE, at: 70, campaign: null }, { account_id: 'a', who: '@ada', text: 'the club page', at: 40, campaign: 'launch' }]);
   assert.deepEqual(out.reasons.left, [{ account_id: 'b', who: 'Ben Example', reason: 'price', note: 'too much', at: 80 }]);
   assert.deepEqual(out.reasons.left_counts, { price: 1, missing_feature: 0, too_hard_to_set_up: 0, not_now: 0, chose_other: 0, got_what_i_needed: 0, no_answer: 0, other: 0 });
+  // What people asked for: newest first, each with when they were told; neither the operator's own nor an account that is no customer's.
+  assert.deepEqual(out.reasons.asked, [{ id: 3, account_id: 'a', who: '@ada', text: 'A way to add a form', at: 98, told_at: null }, { id: 2, account_id: 'b', who: 'Ben Example', text: HOSTILE, at: 98, told_at: 120 }]);
+  assert.deepEqual(out.customers[0].card.last_contact_kind, 'replied', 'what they asked for is not contact by itself');
+  assert.deepEqual(withCards(customers, { cards: [], newest: [] }).reasons, { came_for: [], left: [], left_counts: { price: 0, missing_feature: 0, too_hard_to_set_up: 0, not_now: 0, chose_other: 0, got_what_i_needed: 0, no_answer: 0, other: 0 }, asked: [] });
 });
 
 test('customer card: the reasons a person left are the eight on the list, each with its words', () => {
@@ -337,7 +344,7 @@ test('customer card: a note and a call are the operator\'s, a reply is the perso
   await quiet(async () => {
     const note = await log(env, { account_id: 'acct-1', kind: 'note', text: '  Met at the fair  ' });
     assert.equal(note.status, 200);
-    assert.deepEqual({ ...note.body.line, id: 0, at: 0 }, { id: 0, at: 0, kind: 'note', text: 'Met at the fair', by: 'operator', via: null, site_id: null });
+    assert.deepEqual({ ...note.body.line, id: 0, at: 0 }, { id: 0, at: 0, kind: 'note', text: 'Met at the fair', by: 'operator', via: null, site_id: null, told_at: null });
     assert.ok(Number.isInteger(note.body.line.id) && Math.abs(note.body.line.at - Date.now()) < 5000);
     assert.deepEqual(note.body.card, { came_for: null, left_reason: null, left_note: null, next_step: null, next_step_on: null, last_contact: null, written: false }, 'a note is not contact');
 
@@ -369,7 +376,7 @@ test('customer card: a note and a call are the operator\'s, a reply is the perso
     const read = await page(env);
     assert.deepEqual([read.body.card.written, read.body.card.last_contact.kind, read.body.card.last_contact.via], [true, 'wrote', 'mail']);
     assert.deepEqual(read.body.log.map(l => l.kind), ['wrote', 'note', 'replied', 'left_reason', 'replied', 'came_for', 'replied', 'call', 'note'], 'newest first');
-    assert.deepEqual(Object.keys(read.body.log[0]).sort(), ['at', 'by', 'id', 'kind', 'site_id', 'text', 'via']);
+    assert.deepEqual(Object.keys(read.body.log[0]).sort(), ['at', 'by', 'id', 'kind', 'site_id', 'text', 'told_at', 'via']);
     assert.equal((await page(env, 'acct-ben')).body.log.length, 0, 'another account reads none of them');
 
     // The overview says the same of this person.
@@ -388,10 +395,10 @@ test('customer card: a line that is no note, reply or call, has no words, is too
     const refusals = [
       [undefined, 'no_such_account'], [{ kind: 'note', text: 'x' }, 'no_such_account'], [{ account_id: 'acct-nobody', kind: 'note', text: 'x' }, 'no_such_account'],
       [{ account_id: 'acct-1', text: 'x' }, 'bad_kind'], [{ account_id: 'acct-1', kind: 'wrote', text: 'x' }, 'bad_kind'], [{ account_id: 'acct-1', kind: 'came_for', text: 'x' }, 'bad_kind'], [{ account_id: 'acct-1', kind: 'left_reason', text: 'x' }, 'bad_kind'], [{ account_id: 'acct-1', kind: 'email', text: 'x' }, 'bad_kind'],
-      [{ account_id: 'acct-1', kind: 'note' }, 'no_text'], [{ account_id: 'acct-1', kind: 'note', text: '   ' }, 'no_text'], [{ account_id: 'acct-1', kind: 'replied', text: null }, 'no_text'],
+      [{ account_id: 'acct-1', kind: 'note' }, 'no_text'], [{ account_id: 'acct-1', kind: 'asked' }, 'no_text'], [{ account_id: 'acct-1', kind: 'asked', text: ' ' }, 'no_text'], [{ account_id: 'acct-1', kind: 'asked', text: 'x'.repeat(2001) }, 'too_long'], [{ account_id: 'acct-1', kind: 'note', text: '   ' }, 'no_text'], [{ account_id: 'acct-1', kind: 'replied', text: null }, 'no_text'],
       [{ account_id: 'acct-1', kind: 'note', text: 'x'.repeat(2001) }, 'too_long'], [{ account_id: 'acct-1', kind: 'call', text: 'x'.repeat(2001) }, 'too_long'], [{ account_id: 'acct-1', kind: 'note', text: 12 }, 'not_text'],
       [{ account_id: 'acct-1', kind: 'note', text: 'x', site_id: 'site-ben' }, 'not_their_site'], [{ account_id: 'acct-1', kind: 'note', text: 'x', site_id: 'site-nowhere' }, 'not_their_site'], [{ account_id: 'acct-1', kind: 'note', text: 'x', site_id: 4 }, 'not_their_site'],
-      [{ account_id: 'acct-1', kind: 'note', text: 'x', save_as: 'came_for' }, 'bad_save_as'], [{ account_id: 'acct-1', kind: 'call', text: 'x', save_as: 'left_reason', reason: 'price' }, 'bad_save_as'], [{ account_id: 'acct-1', kind: 'replied', text: 'x', save_as: 'next_step' }, 'bad_save_as'],
+      [{ account_id: 'acct-1', kind: 'note', text: 'x', save_as: 'came_for' }, 'bad_save_as'], [{ account_id: 'acct-1', kind: 'note', text: 'x', save_as: 'asked' }, 'bad_save_as'], [{ account_id: 'acct-1', kind: 'asked', text: 'x', save_as: 'asked' }, 'bad_save_as'], [{ account_id: 'acct-1', kind: 'call', text: 'x', save_as: 'left_reason', reason: 'price' }, 'bad_save_as'], [{ account_id: 'acct-1', kind: 'replied', text: 'x', save_as: 'next_step' }, 'bad_save_as'],
       [{ account_id: 'acct-1', kind: 'replied', text: 'x', save_as: 'left_reason' }, 'bad_reason'], [{ account_id: 'acct-1', kind: 'replied', text: 'x', save_as: 'left_reason', reason: 'cheap' }, 'bad_reason'],
       // A reply too long for the card is refused whole: the reply is not kept without it.
       [{ account_id: 'acct-1', kind: 'replied', text: 'x'.repeat(281), save_as: 'came_for' }, 'too_long'], [{ account_id: 'acct-1', kind: 'replied', text: 'x'.repeat(281), save_as: 'left_reason', reason: 'price' }, 'too_long'],
@@ -435,6 +442,69 @@ test('customer card: any line can be removed and the card stays; the page answer
     const many = (await page(env, 'acct-ben')).body.log;
     assert.equal(many.length, LOG_PAGE_MAX);
     assert.deepEqual([many[0].text, many[many.length - 1].text], [`line ${LOG_PAGE_MAX + 4}`, 'line 5']);
+  });
+});
+
+test('customer card: what a person asked for is a line of its own, from the operator or from a reply; it is told and untold; the overview lists it without the operator\'s own accounts; the file carries it', { skip: d1Skip }, async () => {
+  assert.ok(LOG_KINDS.includes('asked'));
+  const { env } = world({ OPERATOR_TIMEZONE: 'UTC' });
+  await quiet(async () => {
+    // Written down by the operator (heard on a call, say): theirs, about one of the person's sites.
+    const heard = await log(env, { account_id: 'acct-1', kind: 'asked', text: '  A way to add a form  ', site_id: 'site-1' });
+    assert.equal(heard.status, 200);
+    assert.deepEqual({ ...heard.body.line, id: 0, at: 0 }, { id: 0, at: 0, kind: 'asked', text: 'A way to add a form', by: 'operator', via: null, site_id: 'site-1', told_at: null });
+    assert.equal('asked' in heard.body, false);
+    assert.equal(heard.body.card.last_contact, null, 'what they asked for is not contact by itself');
+    // From a reply: the reply is kept as a reply, and its words once more as what they asked for, both the person's.
+    const reply = await log(env, { account_id: 'acct-ben', kind: 'replied', text: HOSTILE, save_as: 'asked' });
+    assert.equal(reply.status, 200);
+    assert.deepEqual([reply.body.line.kind, reply.body.line.by, reply.body.line.text], ['replied', 'person', HOSTILE]);
+    assert.deepEqual({ ...reply.body.asked, id: 0, at: 0 }, { id: 0, at: 0, kind: 'asked', text: HOSTILE, by: 'person', via: null, site_id: null, told_at: null });
+    assert.deepEqual(lines(env, 'acct-ben').map(l => [l.kind, l.by]), [['replied', 'person'], ['asked', 'person']]);
+    assert.deepEqual([reply.body.card.came_for, reply.body.card.left_reason, reply.body.card.last_contact.kind], [null, null, 'replied'], 'the card is not touched');
+    assert.equal(count(env, 'customer_card'), 0);
+    // The operator's own accounts can have such lines too; they are in no list.
+    await log(env, { account_id: 'acct-op', kind: 'asked', text: 'OPERATOR-ONLY' });
+    await log(env, { account_id: 'acct-op2', kind: 'replied', text: 'OPERATOR-ONLY', save_as: 'asked' });
+    env.kiln_cloud.exec("UPDATE customer_log SET at = at - 5000 WHERE account_id = 'acct-1'");
+
+    // Told: the line says when; told again, the first time stays; told: false takes it back.
+    const told = (body, token) => post(env, '/admin/cloud/customer/log/told', body, token);
+    const id = reply.body.asked.id;
+    const one = await told({ id });
+    assert.equal(one.status, 200);
+    assert.deepEqual({ ...one.body.line, told_at: 0 }, { ...reply.body.asked, told_at: 0 });
+    assert.ok(Math.abs(one.body.line.told_at - Date.now()) < 5000);
+    env.kiln_cloud.exec('UPDATE customer_log SET told_at = 777 WHERE id = ?', id);
+    assert.equal((await told({ id: String(id), told: true })).body.line.told_at, 777, 'the first time stays');
+    const o = (await get(env, '/admin/cloud/overview')).body;
+    assert.deepEqual(o.reasons.asked.map(x => [x.account_id, x.who, x.text, x.told_at]), [['acct-ben', '@ben-example', HOSTILE, 777], ['acct-1', '@ada', 'A way to add a form', null]]);
+    assert.deepEqual(Object.keys(o.reasons.asked[0]).sort(), ['account_id', 'at', 'id', 'text', 'told_at', 'who']);
+    assert.equal(o.reasons.asked[0].id, id);
+    assert.equal(JSON.stringify(o.reasons).includes('OPERATOR-ONLY'), false);
+    assert.equal((await page(env, 'acct-ben')).body.log.find(l => l.kind === 'asked').told_at, 777);
+    assert.deepEqual((await told({ id, told: false })).body.line.told_at, null);
+    assert.equal(env.kiln_cloud.row('SELECT told_at FROM customer_log WHERE id = ?', id).told_at, null);
+
+    // Only a line of what a person asked for can be told; anything else is refused and nothing changes.
+    const before = tables(env);
+    const replied = reply.body.line.id;
+    for (const [body, code] of [[undefined, 'bad_line'], [{}, 'bad_line'], [{ id: 'abc' }, 'bad_line'], [{ id: 0 }, 'bad_line'], [{ id: -3 }, 'bad_line'], [{ id: 1.5 }, 'bad_line'], [{ id: 99999 }, 'bad_line'], [{ id: replied }, 'bad_line'], [{ id, told: 'yes' }, 'bad_told'], [{ id, told: 1 }, 'bad_told'], [{ id, told: null }, 'bad_told']]) {
+      const r = await told(body);
+      assert.equal(r.status, 400, JSON.stringify(body));
+      assert.equal(r.body.code, code, JSON.stringify(body));
+      assert.match(r.body.error, /^[A-Z][^<>{}]+\.$/, 'a plain sentence');
+      assert.equal(tables(env), before, JSON.stringify(body));
+    }
+
+    // The file's log carries it like any line, and it can be removed like any line.
+    const rows = readCsv((await get(env, '/admin/cloud/customers.csv')).text);
+    const today = dayIn(Date.now(), 'UTC');
+    assert.equal(rows.find(r => r[0] === '\'@ada')[15], `${dayIn(Date.now() - 5000, 'UTC')} asked: A way to add a form`);
+    assert.equal(rows.find(r => r[0] === '\'@ben-example')[15], `${today} replied: ${HOSTILE} | ${today} asked: ${HOSTILE}`);
+    assert.deepEqual((await post(env, '/admin/cloud/customer/log/remove', { id })).body, { ok: true });
+    assert.deepEqual((await get(env, '/admin/cloud/overview')).body.reasons.asked.map(x => x.account_id), ['acct-1']);
+    assert.equal((await told({ id })).status, 400, 'a line that is gone cannot be told');
   });
 });
 
