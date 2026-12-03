@@ -222,9 +222,10 @@ function kindsFor(who, site, { kind, asked }) {
 }
 
 /**
- * GET /admin/cloud/write?account=&site=&kind=&about=: the draft of one note.
+ * GET /admin/cloud/write?account=&site=&kind=&about_log_id=: the draft of one note.
  * `to` is the account's address, or null when Kiln has none (then nothing
- * can be sent, only logged). `about` is the number of something they asked
+ * can be sent, only logged). `about_log_id` (the name the send takes too;
+ * `about` is read as the same thing) is the number of something they asked
  * for: its words go into the draft.
  */
 export function writePage(env, params, { trialDays = 7, dashboard = '' } = {}) {
@@ -233,7 +234,7 @@ export function writePage(env, params, { trialDays = 7, dashboard = '' } = {}) {
     const kind = params.get('kind') || 'blank';
     if (!DRAFT_KINDS.includes(kind)) throw new Refusal('That is not one of the notes.', 'bad_kind');
     const site = siteFor(who, params.get('site'));
-    const about = params.get('about');
+    const about = params.get('about_log_id') || params.get('about');
     const line = about ? await askedLine(env, who.id, lineId(about)) : null;
     if (about && !line) throw new Refusal('That is not something this person asked for.', 'bad_line');
     const card = await cardFieldsOf(env, who.id);

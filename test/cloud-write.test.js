@@ -137,6 +137,10 @@ test('write: the draft for a person is filled from their account and site, with 
     const live = (await draft(env, `account=acct-ben&kind=its_live&about=${theirs.id}`)).body;
     assert.equal(live.text.includes(`You asked: "Can I edit the footer? ${HOSTILE}". It's live now: [what changed, in a sentence].`), true, 'their words as they wrote them, as text');
     assert.ok((await draft(env, 'account=acct-ben')).body.kinds.some(k => k.kind === 'its_live'), 'someone who asked for something can be told it is live');
+    // The draft takes the line under the name the send takes it by, `about_log_id`, and the older `about` still works.
+    const byName = (await draft(env, `account=acct-ben&kind=its_live&about_log_id=${theirs.id}`)).body;
+    assert.deepEqual([byName.subject, byName.text], [live.subject, live.text], 'about_log_id gives the same draft as about');
+    assert.deepEqual([(await draft(env, `account=acct-ben&kind=its_live&about_log_id=${adas.id}`)).body.code, (await draft(env, 'account=acct-ben&kind=its_live&about_log_id=x')).body.code], ['bad_line', 'bad_line'], 'somebody else\'s line, or no line, is refused under the new name too');
     for (const [query, code] of [
       [`account=acct-ben&kind=its_live&about=${adas.id}`, 'bad_line'], ['account=acct-ben&kind=its_live&about=999', 'bad_line'], ['account=acct-ben&kind=its_live&about=x', 'bad_line'],
       ['account=acct-ben&site=site-1', 'not_their_site'], ['account=acct-ben&kind=newsletter', 'bad_kind'], ['account=nobody', 'no_such_account'], ['kind=blank', 'no_such_account'],
