@@ -528,6 +528,9 @@ export async function runAutoNotes(env, { now, people, invited = null, trialDays
   const queue = everyone.map(entry => ({ entry, due: dueFor(entry) })).filter(q => q.due.length);
   let failed = null;
   for (const { entry, due } of queue) {
+    // The pause is read again before each send, so pressing Pause stops a run that is already sending.
+    // A read that fails stops the run too: the next run tries again.
+    if ((await notesPaused(env).catch(() => ({ paused: true }))).paused) { out.reason = 'paused'; break; }
     const r = await deliver(env, entry.p.id, due, { now, origin: world.origin, settings, invited, trialDays });
     if (r.sent) { out.sent++; out.notes.push(r.key); }
     if (r.capped === 'hour') break;
