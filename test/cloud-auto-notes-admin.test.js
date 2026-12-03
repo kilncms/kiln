@@ -13,7 +13,7 @@ import assert from 'node:assert/strict';
 import worker from '../worker/index.js';
 import { fakeKV, withFetch } from './worker-harness.js';
 import { cloudEnv, addSite, addAccount, d1Skip } from './d1-fake.js';
-import { runAutoNotes, saveNoteSetting, noteSettings, AUTO_KEYS } from '../worker/auto-notes.js';
+import { runAutoNotes, saveNoteSetting, noteSettings, stopNotes, AUTO_KEYS, STOP_LINK_SAID } from '../worker/auto-notes.js';
 import { customerAuto, yesterdayStart } from '../worker/auto-notes-admin.js';
 import { autoNotesPeople } from '../worker/cloud.js';
 import { morningSummary } from '../worker/owner-alerts.js';
@@ -522,4 +522,37 @@ test('the by-hand delete removes every row and mark the notes wrote for the acco
   assert.equal(db.db.prepare("SELECT COUNT(*) AS n FROM customer_log WHERE account_id = 'acct-ada'").get().n, 0);
   assert.equal(db.db.prepare("SELECT COUNT(*) AS n FROM accounts WHERE id = 'acct-ada'").get().n, 0, 'the token, stop, pause and Resume columns go with the row');
   assert.ok(db.db.prepare("SELECT COUNT(*) AS n FROM customer_log WHERE account_id = 'acct-ben'").get().n > 0);
+});
+
+// ─── The security read's findings ───────────────────────────────────────────
+
+test('L2: the stop link is kept nowhere but the mail: the card line and customers.csv say "(stop link)", never the token', { skip: d1Skip }, async () => {
+  const { env, sent, db } = await world();
+  await only(env, 'hello');
+  ada(env, { created_at: T0 - HOUR });
+  await run(env, T0);
+  assert.equal(sent.length, 1);
+  const tok = (await db.prepare("SELECT notes_token FROM accounts WHERE id = 'acct-ada'").first()).notes_token;
+  assert.match(tok, /^[A-Za-z0-9_-]{32}$/);
+  assert.ok(sent[0].text.includes(`/notes/stop?t=${tok}`), 'the mail carries the link');
+  const card = (await db.prepare("SELECT text FROM customer_log WHERE kind = 'wrote' AND account_id = 'acct-ada'").first()).text;
+  assert.ok(card.endsWith(STOP_LINK_SAID));
+  assert.ok(!card.includes(tok));
+  const csv = await ask(env, 'GET', '/admin/cloud/customers.csv');
+  assert.equal(csv.status, 200);
+  assert.ok(csv.text.includes(STOP_LINK_SAID), 'the note is in the file');
+  assert.ok(!csv.text.includes(tok), 'the token is not');
+});
+
+test('L3: a person\'s own press after the operator\'s stop is recorded as theirs, and Resume then refuses', { skip: d1Skip }, async () => {
+  const { env, db } = await world();
+  ada(env);
+  const tok = 'Ab_-'.repeat(8);
+  db.exec("UPDATE accounts SET notes_token = ? WHERE id = 'acct-ada'", tok);
+  await customerAuto(env, { account_id: 'acct-ada', stop: true }, { now: T0 });
+  assert.equal((await db.prepare("SELECT notes_stopped_by AS b FROM accounts WHERE id = 'acct-ada'").first()).b, 'operator');
+  const res = await stopNotes(new Request('https://worker.example/notes/stop', { method: 'POST', body: new URLSearchParams({ t: tok }) }), env, { now: T0 + MIN });
+  assert.equal(res.status, 200);
+  assert.equal((await db.prepare("SELECT notes_stopped_by AS b FROM accounts WHERE id = 'acct-ada'").first()).b, 'person');
+  await assert.rejects(customerAuto(env, { account_id: 'acct-ada', resume: true }, { now: T0 + 2 * MIN }), (e) => e.code === 'stopped_by_person');
 });
