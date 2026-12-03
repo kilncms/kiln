@@ -47,8 +47,9 @@ const items = [
   ['worker/asks.js', 'worker/asks.js'],                     // what a customer asks or answers from the dashboard, and what they told Stripe on cancelling
   ['worker/engage.js', 'worker/engage.js'],                 // the eight settings of what a customer is asked and what Kiln records by itself (each "off" until it is set "on")
   ['worker/needs.js', 'worker/needs.js'],                   // imported by worker/cloud.js: whom the operator would do well to write to today
-  ['worker/auto-notes.js', 'worker/auto-notes.js'],
-  ['worker/replies-in.js', 'worker/replies-in.js'],         // imported by worker/index.js: the email handler (forwards always; reads only while REPLIES_IN is "on")         // imported by worker/cloud.js and worker/index.js: the automatic notes (only while AUTO_NOTES is "on")
+  ['worker/auto-notes.js', 'worker/auto-notes.js'],         // imported by worker/cloud.js and worker/index.js: the automatic notes (only while AUTO_NOTES is "on")
+  ['worker/auto-notes-admin.js', 'worker/auto-notes-admin.js'], // imported by worker/cloud.js: the operator's side of the automatic notes (the overview's additions, the notes page, pause, resume or stop)
+  ['worker/replies-in.js', 'worker/replies-in.js'],         // imported by worker/index.js: the email handler (forwards always; reads only while REPLIES_IN is "on")
   ['worker/operator-write.js', 'worker/operator-write.js'], // imported by worker/cloud.js: a note from the operator to one person, its drafts and its one send (only while CUSTOMER_CARD is "on")
   ['worker/operator-copy.js', 'worker/operator-copy.js'],   // imported by worker/cloud.js: the operator copies a site in for a person, or runs a copy again (only while OPERATOR_COPY is "on")
   ['worker/alerts.js', 'worker/alerts.js'],                 // ditto — the operator's alerts (switched off until ALERTS is "on")
