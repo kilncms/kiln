@@ -64,6 +64,8 @@
  *   GET  /admin/cloud/customers.csv → (owner only) the customers with their cards and logs as a file, the operator's own accounts left out
  *   GET  /admin/cloud/write      → (owner only) ?account=&site=&kind=&about=: the draft of a note to one person, and whether it can be sent from here (operator-write.js)
  *   POST /admin/cloud/write      → (owner only) {account_id, site_id?, kind, subject, text, send_id, via: kiln|mail, about_log_id?}: ONE note from the operator to that account's address, sent once and logged; via mail only logs it
+ *   POST /admin/cloud/customer/copy → (owner only) {account_id, address, name?, theirs: true}: copies the site at that address into that person's account, as their own "Bring my site in" would (operator-copy.js)
+ *   POST /admin/cloud/site/recopy   → (owner only) {account_id, site_id, over_edits?: true}: runs the copy of one of their copied sites again; refused when they have published to it, unless over_edits is true
  *   GET  /admin/cloud/checks     → (owner only) the latest daily check of each site (daily-check.js)
  *   GET  /admin/cloud/totals     → (owner only) one line of totals a day for all of Kiln, newest first, up to 400 (daily-totals.js): ?limit=
  *   GET  /admin/cloud/security   → (owner only) the refusals of the last days by kind and hour (security-log.js): ?days= (7, at most 90)
@@ -105,6 +107,7 @@ import { ownerAlertsOn, alertSubscribed, alertCancelling, alertSaidWhyCancelled,
 import { hostingOn, hostingSentence, hostingLook, membersGateOn, previewPattern, serviceAddress } from './hosting.js';
 import { keepsReady, inKeepOrg, keepSentence, keptSite, keptIds, keptNames, keptRemovedNote, keptStandsKey, startKept, freeDaysSentence, keptFilesLink, keptFilesName } from './keeps.js';
 import { bringOn, bringIn, bringLook, bringAgain, copyOf, copiesForAccount, copyAnswered, sweepCopies, MOST_ANSWER } from './bring.js';
+import { operatorCopy, operatorRecopy, withCopies, canOperatorCopy } from './operator-copy.js';
 import { hostingRow, hostingForAccount, publicHosting, publishSite, forgetHosting, siteForHostingAddress, lookAgain } from './hosted.js';
 import { lookAfter, lookedAfter, careOwed, planCharset, applyCharset, charsetSentence, publicCharset } from './lookafter.js';
 import {
@@ -1196,7 +1199,7 @@ async function lookAtRepo(env, { sess, repo, origin, tools = {}, worker, now = D
  * it. `kept` marks a site whose files Kiln keeps (keeps.js), which is the only
  * caller that names an `id`.
  */
-async function registerSite(env, { id = uuid(), accountId, repo, origin, plan, kept = false, name = null, since = null, days = null, way = null }) {
+async function registerSite(env, { id = uuid(), accountId, repo, origin, plan, kept = false, name = null, since = null, days = null, way = null, by = 'person' }) {
   // Fair use: the free days are counted from the first time this address was
   // added, so removing a site and adding it again cannot start them again.
   // `days` is the clock of a site in a person's own repository, which counts
@@ -1220,8 +1223,9 @@ async function registerSite(env, { id = uuid(), accountId, repo, origin, plan, k
       .bind(site.id, site.account_id, site.repo, site.origin, site.plan, site.status, site.created_at).run();
   }
   await env.KILN.delete(`cloudgone:${String(site.repo).toLowerCase()}`);
-  // The activity record (activity.js): which way the site came to Kiln.
-  await noteActivity(env, { account_id: site.account_id, site_id: site.id, kind: 'site_added', by: 'person', detail: { way: way || (kept ? 'starter' : 'github') } });
+  // The activity record (activity.js): which way the site came to Kiln, and who added it: the person, or the operator
+  // copying a site in for them (operator-copy.js).
+  await noteActivity(env, { account_id: site.account_id, site_id: site.id, kind: 'site_added', by: by === 'operator' ? 'operator' : 'person', detail: { way: way || (kept ? 'starter' : 'github') } });
   return site;
 }
 
@@ -4256,7 +4260,7 @@ export async function handleCloud(request, env, url, path, tools = {}) {
         try { recent = await recentActivity(env); }
         catch (e) { console.warn(JSON.stringify({ evt: 'activity_not_read', detail: String(e?.message || e).slice(0, 160) })); recent = null; }
       }
-      return json({ accounts: accounts.n, sites: rows, active: active.length, mrr: Number(mrr.toFixed(2)), store, insights, ...people, editor_latest: editorLatest, prices, ...(recent ? { activity: recent } : {}) });
+      return json({ accounts: accounts.n, sites: rows, active: active.length, mrr: Number(mrr.toFixed(2)), store, insights, ...people, operator_copy: canOperatorCopy(env), editor_latest: editorLatest, prices, ...(recent ? { activity: recent } : {}) });
     }
     // One site, for the operator's site page: how many people may edit it and in which roles (never who), its
     // recent commits (readChanges), where it is served and its own domain, and what Kiln did when it first put
@@ -4315,12 +4319,33 @@ export async function handleCloud(request, env, url, path, tools = {}) {
       try { return json({ ok: true, recording: true, ...(await activityPage(env, { account: q.get('account'), site: q.get('site'), limit: q.get('limit'), before: q.get('before') })) }); }
       catch (e) { console.warn(JSON.stringify({ evt: 'activity_not_read', detail: String(e?.message || e).slice(0, 160) })); return json({ ok: true, recording: true, activity: [], next: null, not_read: true }); }
     }
+    // Two things the operator does for a person (operator-copy.js): copy a site in for them from the address they gave,
+    // on their account, and run the copy of one of their copied sites again. While OPERATOR_COPY is anything but "on",
+    // or the copying of sites is not set up, both answer that nothing is recorded, and read, make and start nothing.
+    // The only mail that follows is the one any copy sends its owner when it is done.
+    if (request.method === 'POST' && (path === '/admin/cloud/customer/copy' || path === '/admin/cloud/site/recopy')) {
+      try {
+        const asked = await request.json().catch(() => null);
+        const hands = { worker: selfOrigin(url, env), dashboard: dash, sign: appJwt, pkcs1: tools.pkcs1 || null, note: (subject, lines) => notifyOwner(env, subject, lines) };
+        const said = path === '/admin/cloud/site/recopy' ? await operatorRecopy(env, asked, hands) : await operatorCopy(env, asked, {
+          ...hands,
+          // The site's row is the one the person's own press would write, with the same free days. Its line says the operator added it.
+          register: ({ id, repo, origin, name, since, accountId }) => registerSite(env, { id, accountId, repo, origin, plan: 'managed', kept: true, name, since, way: 'copied', by: 'operator' }),
+          forget: async (id, accountId) => { const out = await env.kiln_cloud.prepare('DELETE FROM sites WHERE id = ? AND account_id = ? AND kept = 1').bind(id, accountId).run(); await forgetActivity(env, { site_id: id }); await forgetProblems(env, id); await forgetFeatureUse(env, id); return out; },
+        });
+        return json(said.body, said.status);
+      } catch (e) {
+        console.warn(JSON.stringify({ evt: 'operator_copy_failed', detail: String(e?.message || e).slice(0, 160) }));
+        return json({ error: 'The copy could not be started just now. Look at the account again before trying once more.', code: 'not_available' }, 503);
+      }
+    }
     // The card the operator keeps about a person, and the log of notes, replies, calls and what they asked for (customer-card.js,
     // the only writer of both tables). While CUSTOMER_CARD is anything but "on", each answers that nothing is
     // recorded and neither reads nor writes. None of them sends anything to anyone, but for POST /admin/cloud/write,
     // which sends the one note the operator wrote to the one person it is for.
     const cardRoute = {
-      'GET /admin/cloud/customer': () => customerPage(env, url.searchParams.get('account')),
+      // While the operator's two copy actions are on, the page also says how each copied site's copy stands (`copies`) and that a copy can be started (`can`).
+      'GET /admin/cloud/customer': async () => withCopies(env, await customerPage(env, url.searchParams.get('account')), url.searchParams.get('account')),
       'POST /admin/cloud/customer/card': async () => saveCard(env, await request.json().catch(() => null)),
       'POST /admin/cloud/customer/log': async () => addLog(env, await request.json().catch(() => null)),
       'POST /admin/cloud/customer/log/remove': async () => removeLine(env, await request.json().catch(() => null)),
