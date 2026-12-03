@@ -9,6 +9,8 @@
  * The kinds, in the order of the list:
  *
  *   payment_failed  a site's last charge failed
+ *   wants_setup     the person asked from the dashboard to have their site set up
+ *   wants_days      the person asked from the dashboard for 7 more free days
  *   follow_up_due   the next step the operator set on the person's card is due
  *   say_thanks      a subscription began in the last week and the operator has not written since
  *   trial_ending    free days end within two days and the operator has not written since they came that close
@@ -21,8 +23,8 @@
  *   paid_month      a subscription a month old, and no word either way for three weeks
  *   paying_quiet    paying and not seen for thirty days
  *
- * A failed payment, a follow-up that is due and a new subscription show
- * beside whatever else is so. Of the others a person gets one line: free
+ * A failed payment, something the person asked for, a follow-up that is due
+ * and a new subscription show beside whatever else is so. Of the others a person gets one line: free
  * days that end or ended (one line for each such site), or else the first of
  * the rest in the order above. A person the operator was in contact with in
  * the last three days is left alone by the kinds that are only a nudge
@@ -42,6 +44,8 @@ const DAY = 86400 * 1000;
 /** Each kind with the few words the admin page puts on it and the draft its Write button opens. */
 export const NEEDS = Object.freeze([
   ['payment_failed', 'Payment failed', 'payment_failed'],
+  ['wants_setup', 'Asked to be set up', 'blank'],
+  ['wants_days', 'Asked for 7 more days', 'blank'],
   ['follow_up_due', 'Follow-up due', 'blank'],
   ['say_thanks', 'Just subscribed', 'thank_you_paid'],
   ['trial_ending', 'Trial ends in 2 days', 'trial_ending'],
@@ -57,7 +61,7 @@ export const NEEDS = Object.freeze([
 const LABEL = Object.fromEntries(NEEDS.map(([kind, label]) => [kind, label]));
 const DRAFT = Object.fromEntries(NEEDS.map(([kind, , draft]) => [kind, draft]));
 /** These show beside whatever else a person has a line for. */
-const ALWAYS = ['payment_failed', 'follow_up_due', 'say_thanks'];
+export const ALWAYS = ['payment_failed', 'wants_setup', 'wants_days', 'follow_up_due', 'say_thanks'];
 /** These show once for each site they are so for. */
 const EVERY_SITE = ['trial_ending', 'trial_ended'];
 

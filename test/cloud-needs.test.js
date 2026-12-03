@@ -34,10 +34,12 @@ const paid = (over = {}) => site({ stripe_subscription_id: 'sub_secret_1', ...ov
 const onFreeDays = (endsIn, over = {}) => site({ status: 'trialing', created_at: NOW - 7 * DAY + endsIn, ...over });
 const ended = (ago, over = {}) => site({ status: 'canceled', created_at: NOW - 7 * DAY - ago, ...over });
 
-test('needs: someone nothing is due for has no line, and the kinds are the twelve in their order, each with its words and its draft', () => {
+test('needs: someone nothing is due for has no line, and the kinds are the fourteen in their order, each with its words and its draft', () => {
   assert.deepEqual(one(), []);
   assert.deepEqual(NEEDS.map(n => [...n]), [
     ['payment_failed', 'Payment failed', 'payment_failed'],
+    ['wants_setup', 'Asked to be set up', 'blank'],
+    ['wants_days', 'Asked for 7 more days', 'blank'],
     ['follow_up_due', 'Follow-up due', 'blank'],
     ['say_thanks', 'Just subscribed', 'thank_you_paid'],
     ['trial_ending', 'Trial ends in 2 days', 'trial_ending'],
