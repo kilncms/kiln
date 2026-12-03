@@ -20,6 +20,7 @@
  *   forgetActivity   the lines of an account or a site go
  *   activityPage     newest first, for the operator
  *   recentActivity   the newest lines, capped, for the operator's overview
+ *   subscriptionStarts  when each site's subscription began, for the operator's list of people to write to
  */
 
 export const ACTIVITY_KINDS = Object.freeze([
@@ -176,4 +177,22 @@ export async function recentActivity(env, { now = Date.now() } = {}) {
   const rows = (await env.kiln_cloud.prepare('SELECT id, at, account_id, site_id, kind, "by", detail FROM activity WHERE at >= ? ORDER BY id DESC LIMIT ?')
     .bind(since, RECENT_MAX).all())?.results || [];
   return rows.map(lineOf);
+}
+
+
+/**
+ * When each site's subscription began: { site id: ms }, from the newest line
+ * that says a subscription started for it. For the operator's list of people
+ * to write to (needs.js). Empty while the record is off or cannot be read.
+ * Never throws.
+ */
+export async function subscriptionStarts(env) {
+  if (!activityOn(env)) return {};
+  try {
+    const rows = (await env.kiln_cloud.prepare('SELECT site_id, MAX(at) AS at FROM activity WHERE kind = \'subscription_started\' AND site_id IS NOT NULL GROUP BY site_id').all())?.results || [];
+    return Object.fromEntries(rows.map(r => [r.site_id, Number(r.at) || null]));
+  } catch (e) {
+    try { console.warn(JSON.stringify({ evt: 'activity_not_read', detail: String(e?.message || e).slice(0, 160) })); } catch { /* never */ }
+    return {};
+  }
 }

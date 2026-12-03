@@ -22,6 +22,9 @@
  *   removeLine     one line goes; the card stays (POST /admin/cloud/customer/log/remove)
  *   markTold       the person was told about what they asked for, or was not after all (POST /admin/cloud/customer/log/told)
  *   addLine        one line, for the routes here and for a note that was written to the person
+ *   sentBefore, wroteFromKilnAfter, dropLine, askedLine, hasAsked, tellAsked, cardFieldsOf
+ *                  what a note from the operator needs (operator-write.js): one press sends once, a line
+ *                  whose send failed goes again, and what a person asked for is marked told
  *   noteFreeDays   the line that says the operator gave a site more free days
  *   cardFacts      every card, each account's newest line of each kind and what people asked for, for the overview
  *   withCards      the overview's customers with their cards, the reasons people gave and what they asked for
@@ -64,17 +67,18 @@ export const cardOn = (env) => String(env?.CUSTOMER_CARD || '').trim() === 'on' 
 /** The time zone the operator's days are counted in. */
 export const operatorTimeZone = (env) => String(env?.OPERATOR_TIMEZONE || '').trim() || DEFAULT_TIME_ZONE;
 
-class Refusal extends Error {
-  constructor(message, code) { super(message); this.code = code; }
+/** What a route refuses, in a plain sentence to show. 400 unless it says otherwise. */
+export class Refusal extends Error {
+  constructor(message, code, status = 400) { super(message); this.code = code; this.status = status; }
 }
-const refused = (e) => ({ status: 400, body: { error: e.message, code: e.code } });
+const refused = (e) => ({ status: e.status || 400, body: { error: e.message, code: e.code } });
 /** Run a route's work; what it refuses becomes the 400 it answers with. Anything else is thrown on. */
-async function answering(work) {
+export async function answering(work) {
   try { return { status: 200, body: await work() }; }
   catch (e) { if (e instanceof Refusal) return refused(e); throw e; }
 }
 
-const chars = (s) => Array.from(s).length;
+export const chars = (s) => Array.from(s).length;
 const cut = (s, max) => (chars(s) > max ? Array.from(s).slice(0, max).join('') : s);
 const objectOf = (body) => (body && typeof body === 'object' && !Array.isArray(body) ? body : {});
 const has = (body, key) => Object.prototype.hasOwnProperty.call(body, key);
@@ -142,7 +146,7 @@ const siteLabel = (s) => s.name || s.repo || SITE_HOST(s.origin) || s.id;
 const LINE_COLUMNS = 'id, at, kind, text, "by", via, site_id, told_at';
 
 /** The number a line is known by, as a request names it: a whole number above zero, or digits in a string. */
-function lineId(v) {
+export function lineId(v) {
   const id = typeof v === 'number' || (typeof v === 'string' && /^\d{1,15}$/.test(v)) ? Number(v) : NaN;
   if (!Number.isSafeInteger(id) || id <= 0) throw new Refusal('That is not a line of the log.', 'bad_line');
   return id;
@@ -168,6 +172,49 @@ const fieldsOf = (row) => Object.fromEntries(CARD_FIELDS.map(k => [k, row?.[k] ?
 
 async function cardRow(env, account) {
   return fieldsOf(await env.kiln_cloud.prepare(`SELECT ${CARD_FIELDS.join(', ')} FROM customer_card WHERE account_id = ?`).bind(account).first());
+}
+/** The card's fields for one account, each null when it has none. */
+export const cardFieldsOf = cardRow;
+
+/** The line a note was logged under, by the compose dialog's id, or null: one press sends once. */
+export async function sentBefore(env, sendKey) {
+  return (await env.kiln_cloud.prepare('SELECT id FROM customer_log WHERE send_key = ? LIMIT 1').bind(sendKey).first()) || null;
+}
+
+/**
+ * A line that says the operator wrote to this account from Kiln after `since`, or null. `before`: only
+ * lines written ahead of that line, so of two notes sent in the same moment the first one stands.
+ */
+export async function wroteFromKilnAfter(env, account, since, { before = null } = {}) {
+  const sql = `SELECT id FROM customer_log WHERE account_id = ? AND kind = 'wrote' AND via = 'kiln' AND at > ?${before ? ' AND id < ?' : ''} LIMIT 1`;
+  return (await env.kiln_cloud.prepare(sql).bind(account, Number(since), ...(before ? [before] : [])).first()) || null;
+}
+
+/** One line goes, by its number: the line of a note that could not be sent after all. */
+export async function dropLine(env, id) {
+  await env.kiln_cloud.prepare('DELETE FROM customer_log WHERE id = ?').bind(id).run();
+}
+
+/** Something this account asked for, by its number, or null: another account's line is not this account's. */
+export async function askedLine(env, account, id) {
+  return (await env.kiln_cloud.prepare(`SELECT ${LINE_COLUMNS} FROM customer_log WHERE id = ? AND account_id = ? AND kind = 'asked'`).bind(id, account).first()) || null;
+}
+
+/** Has this account asked for anything? */
+export async function hasAsked(env, account) {
+  return !!(await env.kiln_cloud.prepare('SELECT id FROM customer_log WHERE account_id = ? AND kind = \'asked\' LIMIT 1').bind(account).first());
+}
+
+/**
+ * The person was told about something they asked for: its line says when. Only a line of this account's
+ * is marked; told before, the first time stays. Answers the line, or null when it is not theirs.
+ */
+export async function tellAsked(env, account, id, now = Date.now()) {
+  const line = await askedLine(env, account, id);
+  if (!line) return null;
+  const told_at = Number(line.told_at) || now;
+  await env.kiln_cloud.prepare('UPDATE customer_log SET told_at = ? WHERE id = ? AND account_id = ? AND kind = \'asked\'').bind(told_at, id, account).run();
+  return { ...line, told_at };
 }
 
 /** The card as the customer's page reads it: its fields, the last contact and whether the operator ever wrote. */
