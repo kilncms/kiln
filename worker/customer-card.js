@@ -65,7 +65,7 @@ export const CONTACT_KINDS = Object.freeze(['wrote', 'replied', 'call']);
  */
 export const SETUP_VIA = Object.freeze(['not_now', 'copied_often', 'one_unpaid', 'your_limit', 'too_many', 'no_job', 'not_started', 'half_made', 'not_set_up', 'bad_name',
   'unreachable', 'blank', 'nothing', 'tool', 'no_answer']);
-export const LOG_VIA = Object.freeze({ wrote: Object.freeze(['kiln', 'mail', 'auto']), replied: Object.freeze(['mail']), left_reason: Object.freeze(['screen', 'stripe']), wants_setup: SETUP_VIA });
+export const LOG_VIA = Object.freeze({ wrote: Object.freeze(['kiln', 'mail', 'auto', 'try']), replied: Object.freeze(['mail']), left_reason: Object.freeze(['screen', 'stripe']), wants_setup: SETUP_VIA });
 export const TEXT_MAX = 2000;
 /** A line that says the operator wrote keeps the whole note: its subject (200 at most), a blank line, its text (5,000 at most). */
 export const WROTE_MAX = 200 + 2 + 5000;
