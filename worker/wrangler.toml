@@ -444,11 +444,13 @@ EDITOR_DAYS = "on"
 SET_UP_FOR_ME = "on"
 # "on": that ask starts the copy at once, as the person's own copy button
 # would, and only what could not start or failed goes to the operator.
-SET_UP_AUTOMATIC = "off"
+SET_UP_AUTOMATIC = "on"
 # The operator copies a site in for a person, or runs a copy again. Needs the
 # copying of sites.
 OPERATOR_COPY = "on"
-AUTO_NOTES = "off"
+# "mine": the automatic notes go only to the accounts the operator left off
+# the list as his own (the card's off list); nobody else is written to.
+AUTO_NOTES = "mine"
 # Replies to the reply address come back into Kiln (worker/replies-in.js). The
 # email handler always forwards each message to NOTIFY_TO first; off, it does
 # nothing else. It gets mail only once an Email Routing rule sends the address here.
