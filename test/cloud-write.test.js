@@ -119,6 +119,8 @@ test('write: the draft for a person is filled from their account and site, with 
     assert.deepEqual([plain.kind, plain.site_id, plain.subject, plain.text], ['blank', 'site-ben', '', 'Hi Ben,\n\n\n\nOlive']);
     // The draft the list asked for is always among the ones to pick from.
     assert.ok((await draft(env, 'account=acct-ben&kind=come_back')).body.kinds.some(k => k.kind === 'come_back'));
+    // The first-publish note greets like every other.
+    assert.match((await draft(env, 'account=acct-ben&kind=first_publish')).body.text, /^Hi Ben,\n\nNice\. Your change is live on ben-example\/shop\./);
     // A person with no name is greeted without one; a site Kiln keeps is opened from the dashboard.
     const ada = (await draft(env, 'account=acct-1&kind=not_published')).body;
     assert.equal(ada.to, 'ada@example.com');
