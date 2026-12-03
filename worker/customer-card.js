@@ -2,7 +2,8 @@
  * The customer card and log: what the operator keeps about a person in order
  * to write to them well (migration 0028). The log (`customer_log`) is one
  * dated line for each note, each time the operator wrote or the person
- * answered, a call, and what the person said they came for or left for. The
+ * answered, a call, what the person said they came for or left for, and what
+ * they asked for (with when the operator told them about it). The
  * card (`customer_card`) is the few facts read first: what they came for, why
  * they left, and the next step with its day. When a person was last in
  * contact is not kept: it is the newest wrote, replied or call line.
@@ -17,12 +18,13 @@
  *
  *   customerPage   one account's card and its newest lines (GET /admin/cloud/customer)
  *   saveCard       the card's fields set, cleared or left (POST /admin/cloud/customer/card)
- *   addLog         a note, a reply or a call (POST /admin/cloud/customer/log)
+ *   addLog         a note, a reply, a call or something they asked for (POST /admin/cloud/customer/log)
  *   removeLine     one line goes; the card stays (POST /admin/cloud/customer/log/remove)
+ *   markTold       the person was told about what they asked for, or was not after all (POST /admin/cloud/customer/log/told)
  *   addLine        one line, for the routes here and for a note that was written to the person
  *   noteFreeDays   the line that says the operator gave a site more free days
- *   cardFacts      every card and each account's newest line of each kind, for the overview
- *   withCards      the overview's customers with their cards, and the reasons people gave
+ *   cardFacts      every card, each account's newest line of each kind and what people asked for, for the overview
+ *   withCards      the overview's customers with their cards, the reasons people gave and what they asked for
  *   csvFacts       every card and every line, for the download
  *   customersCsv   the download itself
  */
@@ -41,9 +43,9 @@ export const LEFT_REASONS = Object.freeze([
 const REASON_CODES = LEFT_REASONS.map(r => r.code);
 const REASON_LABEL = Object.fromEntries(LEFT_REASONS.map(r => [r.code, r.label]));
 
-export const LOG_KINDS = Object.freeze(['note', 'wrote', 'replied', 'call', 'came_for', 'left_reason']);
+export const LOG_KINDS = Object.freeze(['note', 'wrote', 'replied', 'call', 'came_for', 'left_reason', 'asked']);
 /** The kinds POST /admin/cloud/customer/log may add. The others are written by what they record. */
-export const ADD_KINDS = Object.freeze(['note', 'replied', 'call']);
+export const ADD_KINDS = Object.freeze(['note', 'replied', 'call', 'asked']);
 export const LOG_BY = Object.freeze(['operator', 'person', 'kiln']);
 /** A line of one of these is contact with the person. */
 export const CONTACT_KINDS = Object.freeze(['wrote', 'replied', 'call']);
@@ -53,6 +55,8 @@ export const LEFT_NOTE_MAX = 280;
 export const NEXT_STEP_MAX = 120;
 /** The most lines GET /admin/cloud/customer answers with. */
 export const LOG_PAGE_MAX = 200;
+/** The most things people asked for that the overview carries, newest first. */
+export const ASKED_MAX = 500;
 const CARD_FIELDS = ['came_for', 'left_reason', 'left_note', 'next_step', 'next_step_on'];
 const DEFAULT_TIME_ZONE = 'America/New_York';
 
@@ -135,7 +139,14 @@ const SITE_HOST = (origin) => { try { return new URL(origin).host; } catch { ret
 /** What the operator's pages call a site: its name, its repository, or where it answers. */
 const siteLabel = (s) => s.name || s.repo || SITE_HOST(s.origin) || s.id;
 
-const LINE_COLUMNS = 'id, at, kind, text, "by", via, site_id';
+const LINE_COLUMNS = 'id, at, kind, text, "by", via, site_id, told_at';
+
+/** The number a line is known by, as a request names it: a whole number above zero, or digits in a string. */
+function lineId(v) {
+  const id = typeof v === 'number' || (typeof v === 'string' && /^\d{1,15}$/.test(v)) ? Number(v) : NaN;
+  if (!Number.isSafeInteger(id) || id <= 0) throw new Refusal('That is not a line of the log.', 'bad_line');
+  return id;
+}
 
 /**
  * One line of the log. The text is kept as typed, cut to TEXT_MAX. `via` and
@@ -219,23 +230,26 @@ export function saveCard(env, body, { now = Date.now() } = {}) {
 
 /**
  * POST /admin/cloud/customer/log: { account_id, kind, text?, site_id?, save_as?, reason? }.
- * A note and a call are the operator's; a reply is the person's own words.
- * A reply saved as why they came or why they left also sets the card, which
- * writes its own line as saveCard does. Everything is checked before
- * anything is written.
+ * A note, a call and something they asked for are written down by the
+ * operator; a reply is the person's own words. A reply saved as why they
+ * came or why they left also sets the card, which writes its own line as
+ * saveCard does; a reply saved as something they asked for is also written
+ * as a line of that kind, in their words (the answer's `asked`). Everything
+ * is checked before anything is written.
  */
 export function addLog(env, body, { now = Date.now() } = {}) {
   return answering(async () => {
     const b = objectOf(body);
     const account = await knownAccount(env, b.account_id);
-    if (!ADD_KINDS.includes(b.kind)) throw new Refusal('A line added here is a note, a reply or a call.', 'bad_kind');
+    if (!ADD_KINDS.includes(b.kind)) throw new Refusal('A line added here is a note, a reply, a call or something they asked for.', 'bad_kind');
     const text = field(b, 'text', TEXT_MAX, 'A line') ?? null;
-    if (!text && b.kind !== 'call') throw new Refusal(b.kind === 'replied' ? 'Paste what they wrote first.' : 'Write the note first.', 'no_text');
+    if (!text && b.kind !== 'call') throw new Refusal(b.kind === 'replied' ? 'Paste what they wrote first.' : b.kind === 'asked' ? 'Write what they asked for first.' : 'Write the note first.', 'no_text');
     const site = await siteOf(env, account, b.site_id);
-    let set = null;
+    let set = null, alsoAsked = false;
     if (b.save_as !== undefined && b.save_as !== null && b.save_as !== '') {
-      if (b.kind !== 'replied') throw new Refusal('Only a reply can be saved as why they came or why they left.', 'bad_save_as');
-      if (b.save_as === 'came_for') {
+      if (b.kind !== 'replied') throw new Refusal('Only a reply can be saved as why they came, why they left or something they asked for.', 'bad_save_as');
+      if (b.save_as === 'asked') alsoAsked = true;
+      else if (b.save_as === 'came_for') {
         if (chars(text) > CAME_FOR_MAX) throw new Refusal(`What they came for can be at most ${CAME_FOR_MAX} characters. Paste the line that says it.`, 'too_long');
         set = { came_for: text };
       } else if (b.save_as === 'left_reason') {
@@ -243,22 +257,39 @@ export function addLog(env, body, { now = Date.now() } = {}) {
         if (!reason) throw new Refusal('Pick the reason they left from the list.', 'bad_reason');
         if (chars(text) > LEFT_NOTE_MAX) throw new Refusal(`The note on why they left can be at most ${LEFT_NOTE_MAX} characters. Paste the line that says it.`, 'too_long');
         set = { left_reason: reason, left_note: text };
-      } else throw new Refusal('A reply is saved as why they came or as why they left.', 'bad_save_as');
+      } else throw new Refusal('A reply is saved as why they came, as why they left or as something they asked for.', 'bad_save_as');
     }
     const line = await addLine(env, { account_id: account, site_id: site, kind: b.kind, text, by: b.kind === 'replied' ? 'person' : 'operator', at: now });
+    const asked = alsoAsked ? await addLine(env, { account_id: account, site_id: site, kind: 'asked', text, by: 'person', at: now }) : null;
     const card = set ? await applyCard(env, account, set, { by: 'person', now, site_id: site }) : await cardOf(env, account);
-    return { ok: true, line, card };
+    return { ok: true, line, card, ...(asked ? { asked } : {}) };
   });
 }
 
 /** POST /admin/cloud/customer/log/remove: { id }. Any line; the card's fields stay as they are. */
 export function removeLine(env, body) {
   return answering(async () => {
-    const v = objectOf(body).id;
-    const id = typeof v === 'number' || (typeof v === 'string' && /^\d{1,15}$/.test(v)) ? Number(v) : NaN;
-    if (!Number.isSafeInteger(id) || id <= 0) throw new Refusal('That is not a line of the log.', 'bad_line');
+    const id = lineId(objectOf(body).id);
     await env.kiln_cloud.prepare('DELETE FROM customer_log WHERE id = ?').bind(id).run();
     return { ok: true };
+  });
+}
+
+/**
+ * POST /admin/cloud/customer/log/told: { id, told? }. The operator has written to the person about
+ * something they asked for: its line says when. `told: false` takes that back. Told twice, the first
+ * time stays. Only a line of what a person asked for can be told.
+ */
+export function markTold(env, body, { now = Date.now() } = {}) {
+  return answering(async () => {
+    const b = objectOf(body);
+    const id = lineId(b.id);
+    if (has(b, 'told') && b.told !== undefined && typeof b.told !== 'boolean') throw new Refusal('Whether they were told is true or false.', 'bad_told');
+    const line = await env.kiln_cloud.prepare(`SELECT ${LINE_COLUMNS} FROM customer_log WHERE id = ? AND kind = 'asked'`).bind(id).first();
+    if (!line) throw new Refusal('That is not something a person asked for.', 'bad_line');
+    const told_at = b.told === false ? null : (Number(line.told_at) || now);
+    await env.kiln_cloud.prepare('UPDATE customer_log SET told_at = ? WHERE id = ? AND kind = \'asked\'').bind(told_at, id).run();
+    return { ok: true, line: { ...line, told_at } };
   });
 }
 
@@ -280,21 +311,23 @@ export async function noteFreeDays(env, siteId, { days = 7, now = Date.now() } =
   }
 }
 
-/** Every card, and for each account the moment of its newest line of each kind. Throws when a table cannot be read. */
+/** Every card, for each account the moment of its newest line of each kind, and the newest ASKED_MAX things people asked for. Throws when a table cannot be read. */
 export async function cardFacts(env) {
   const db = env.kiln_cloud;
   const cards = (await db.prepare(`SELECT account_id, ${CARD_FIELDS.join(', ')}, updated_at FROM customer_card`).all())?.results || [];
   const newest = (await db.prepare('SELECT account_id, kind, MAX(at) AS at FROM customer_log GROUP BY account_id, kind').all())?.results || [];
-  return { cards, newest };
+  const asked = (await db.prepare('SELECT id, account_id, text, at, told_at FROM customer_log WHERE kind = \'asked\' ORDER BY at DESC, id DESC LIMIT ?').bind(ASKED_MAX).all())?.results || [];
+  return { cards, newest, asked };
 }
 
 /**
  * The overview's customers, each with its `card`, and `reasons`: what people
- * said they came for and why they left, newest first, with a count for each
- * reason. The operator's own accounts keep their card but are in no list and
- * no count. `customers` are buildCustomers' (cloud.js); nothing is read here.
+ * said they came for, why they left and what they asked for (each with when
+ * they were told about it, once they were), newest first, with a count for
+ * each reason. The operator's own accounts keep their card but are in no list
+ * and no count. `customers` are buildCustomers' (cloud.js); nothing is read here.
  */
-export function withCards(customers, { cards = [], newest = [] } = {}) {
+export function withCards(customers, { cards = [], newest = [], asked = [] } = {}) {
   const cardBy = new Map(cards.map(c => [c.account_id, c]));
   const atBy = new Map();
   for (const n of newest) { if (!atBy.has(n.account_id)) atBy.set(n.account_id, {}); atBy.get(n.account_id)[n.kind] = Number(n.at) || null; }
@@ -314,8 +347,10 @@ export function withCards(customers, { cards = [], newest = [] } = {}) {
     }
     return { ...c, card };
   });
-  const newestFirst = (x, y) => (Number(y.at) || 0) - (Number(x.at) || 0);
-  return { customers: listed, reasons: { came_for: came_for.sort(newestFirst), left: left.sort(newestFirst), left_counts } };
+  const newestFirst = (x, y) => (Number(y.at) || 0) - (Number(x.at) || 0) || (Number(y.id) || 0) - (Number(x.id) || 0);
+  const whoBy = new Map(customers.filter(c => !c.operator).map(c => [c.id, c.who]));
+  const askedFor = asked.filter(l => whoBy.has(l.account_id)).map(l => ({ id: l.id, account_id: l.account_id, who: whoBy.get(l.account_id), text: l.text ?? null, at: l.at, told_at: l.told_at ?? null }));
+  return { customers: listed, reasons: { came_for: came_for.sort(newestFirst), left: left.sort(newestFirst), left_counts, asked: askedFor.sort(newestFirst) } };
 }
 
 /** Every card and every line, oldest line first, for the download. Throws when a table cannot be read. */

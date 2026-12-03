@@ -425,7 +425,7 @@ npx wrangler secret list --env production</pre>
       </ol>
 
       <h3 class="sub">An account its owner asks you to delete</h3>
-      <p>The dashboard has no button for this. The privacy page says the activity record is kept with the account and removed with it, and so are the card and the log you keep about the person (<code>customer_card</code>, <code>customer_log</code>: your notes, what you wrote and what they answered). Nothing removes them by itself: these steps do.</p>
+      <p>The dashboard has no button for this. The privacy page says the activity record is kept with the account and removed with it, and so are the card and the log you keep about the person (<code>customer_card</code>, <code>customer_log</code>: your notes, what you wrote, what they answered and what they asked for). Nothing removes them by itself: these steps do.</p>
       <ol class="steps">
         <li>Make sure they are who they say (the top of this section). Find the account and how many sites it still has:</li>
       </ol>

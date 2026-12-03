@@ -12,7 +12,7 @@ request is answered is the operator's promise to make, in the privacy policy.
 | A Kiln Cloud account: GitHub login, public email, when it was last at the dashboard, and (only while `CAMPAIGN_TAGS` is on) the campaign tags of the link it was made from | D1 `accounts` | Never |
 | How many sign-in links were asked for an address: a scrambled copy (SHA-256) of the address and a count | KV `ecount:…`, `ecountday:…` | 15 minutes; a day |
 | A Cloud site: repository, address, plan, subscription id | D1 `sites` | When the site is removed |
-| The operator's card and log about a Cloud customer (only while `CUSTOMER_CARD` is on): the operator's notes, what the operator wrote to the person and what the person answered, calls, what they came for, why they left, and the next step with its day | D1 `customer_card`, `customer_log` | Never: removed with the account, by hand (below) |
+| The operator's card and log about a Cloud customer (only while `CUSTOMER_CARD` is on): the operator's notes, what the operator wrote to the person and what the person answered, calls, what they came for, why they left, what they asked for and when they were told about it, and the next step with its day | D1 `customer_card`, `customer_log` | Never: removed with the account, by hand (below) |
 | The people invited to a site: email, name, role, folders | KV `people:<owner/repo>` | Never |
 | An editor's or member's sign-in | KV `esess:…`, `msess:…` | After the days the owner chose; never when that is 0 |
 | The owner's GitHub sign-in (a refresh token) | KV `sid:…` | 180 days after its last use |

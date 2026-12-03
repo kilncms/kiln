@@ -1,8 +1,9 @@
 -- The customer card and log (worker/customer-card.js): what the operator
 -- keeps about a person in order to write to them well. The log is one dated
 -- line for each note the operator made, each time the operator wrote to the
--- person or the person answered, a call, and what the person said they came
--- for or left for. The card is the few facts the operator reads first: what
+-- person or the person answered, a call, what the person said they came for
+-- or left for, and what they asked for (with when the operator told them
+-- about it, once that is so). The card is the few facts the operator reads first: what
 -- they came for, why they left, and the next step with its day. Written only
 -- while the service's CUSTOMER_CARD setting is "on".
 --
@@ -18,11 +19,12 @@ CREATE TABLE IF NOT EXISTS customer_log (
   account_id TEXT NOT NULL,
   site_id TEXT,              -- the site a line is about, when it is about one
   at INTEGER NOT NULL,       -- ms
-  kind TEXT NOT NULL,        -- note | wrote | replied | call | came_for | left_reason
+  kind TEXT NOT NULL,        -- note | wrote | replied | call | came_for | left_reason | asked
   text TEXT,                 -- at most 2,000 characters; shown as text only, everywhere
   "by" TEXT NOT NULL,        -- operator | person | kiln
   via TEXT,                  -- wrote: 'kiln' (sent from Kiln) or 'mail' (the operator's own mail)
-  send_key TEXT              -- wrote via kiln: the compose dialog's id, so one press sends once
+  send_key TEXT,             -- wrote via kiln: the compose dialog's id, so one press sends once
+  told_at INTEGER            -- asked: when the operator wrote to the person about what they asked for (ms); empty until then
 );
 CREATE INDEX IF NOT EXISTS customer_log_account_at ON customer_log (account_id, at);
 CREATE UNIQUE INDEX IF NOT EXISTS customer_log_send_key ON customer_log (send_key) WHERE send_key IS NOT NULL;

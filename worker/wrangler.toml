@@ -61,7 +61,8 @@ PROBLEM_TALLY = "off"
 FEATURE_USE = "off"
 # The customer card (worker/customer-card.js, migration 0028): the card and the
 # log the operator keeps about a customer: notes, what the operator wrote and
-# what the person answered, what they came for, why they left, the next step.
+# what the person answered, what they came for, why they left, what they asked
+# for, the next step.
 # While it is anything but "on", nothing is written or read, and its routes
 # answer that nothing is recorded.
 CUSTOMER_CARD = "off"
@@ -208,7 +209,8 @@ PROBLEM_TALLY = "on"
 FEATURE_USE = "on"
 # The customer card (worker/customer-card.js, migration 0028): the card and the
 # log the operator keeps about a customer: notes, what the operator wrote and
-# what the person answered, what they came for, why they left, the next step.
+# what the person answered, what they came for, why they left, what they asked
+# for, the next step.
 # While it is anything but "on", nothing is written or read, and its routes
 # answer that nothing is recorded.
 CUSTOMER_CARD = "on"
@@ -331,7 +333,8 @@ PROBLEM_TALLY = "on"
 FEATURE_USE = "on"
 # The customer card (worker/customer-card.js, migration 0028): the card and the
 # log the operator keeps about a customer: notes, what the operator wrote and
-# what the person answered, what they came for, why they left, the next step.
+# what the person answered, what they came for, why they left, what they asked
+# for, the next step.
 # While it is anything but "on", nothing is written or read, and its routes
 # answer that nothing is recorded.
 CUSTOMER_CARD = "on"
