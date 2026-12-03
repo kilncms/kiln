@@ -50,7 +50,9 @@ const mailbox = ({ fail = 0, onSend = null } = {}) => {
     out.push({ to: m.to, raw: String(m.raw || '') });
   } } };
 };
-const subject = (m) => (/^Subject: (.*)$/m.exec(m.raw) || [])[1] || '';
+/** A message's Subject as a mail program shows it: a header with letters outside ASCII is encoded (RFC 2047), one word to a line. */
+const subject = (m) => ((/^Subject: (.*(?:\r\n .*)*)$/m.exec(m.raw) || [])[1] || '').split('\r\n ')
+  .map(w => { const e = /^=\?UTF-8\?B\?(.*)\?=$/.exec(w); return e ? Buffer.from(e[1], 'base64').toString('utf8') : w; }).join('');
 const body = (m) => m.raw.split('\r\n\r\n').slice(1).join('\r\n\r\n').trimEnd().split('\r\n');
 /** The operator's alerts among what went: their subjects start "Kiln: " (the technical notes start "Kiln billing: "). */
 const alerts = (mail, list = mail.out) => list.filter(m => subject(m).startsWith('Kiln: '));
