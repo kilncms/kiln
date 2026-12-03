@@ -8,7 +8,7 @@
  *   (index.js /email/*, for=dashboard) → sign-in with a link or a code sent to any address, for a person with
  *                                  no GitHub account; index.js hands the confirmed address to emailDashboardSignIn
  *   GET  /cloud/callback         → upsert account, set session cookie, → dashboard
- *   GET  /cloud/me               → { account, sites, run_by }
+ *   GET  /cloud/me               → { account, sites, run_by, welcome? }
  *   POST /cloud/sites            → register a site (verify repo install) → checkout URL
  *   GET  /cloud/sites/prepare    → what adding Kiln to the site's repository would change
  *   POST /cloud/sites/prepare    → add Kiln to the repository (prepare.js), in one commit
@@ -39,6 +39,8 @@
  *                                  and `customers`, `needs_you`, `funnel`: who has an account, how far each
  *                                  one got, and what needs the operator (buildCustomers); while the activity
  *                                  record is on, `activity`: its newest lines (last 90 days, at most 200)
+ *   POST /cloud/account/welcome → {site_now?, editors?, heard?, done?}: what a new person says before their
+ *                                first site (first-answers.js); only while FIRST_QUESTIONS is "on"
  *   POST /cloud/account/came-from → {source, medium, campaign}: the campaign tags of the link the person
  *                                  followed, kept on a new account once (only while CAMPAIGN_TAGS is "on")
  *   POST /admin/cloud/needs/hide → (owner only) {key}: hide one line of `needs_you` for 30 days; {key, undo: true} shows it again
@@ -78,6 +80,7 @@ import { checkSite, editingOffLine, domainWaitingLine } from './sitecheck.js';
 import { noteActivity, notePublished, noteSiteRemoved, forgetActivity, activityOn, activityPage, recentActivity, subscriptionStarts } from './activity.js';
 import { cardOn, customerPage, saveCard, addLog, removeLine, markTold, noteFreeDays, cardFacts, withCards, csvFacts, customersCsv, operatorTimeZone, dayIn, LEFT_REASONS } from './customer-card.js';
 import { NEED_KEY_RE, NEEDS_HIDE_DAYS, carriedKey, needsFor, needsInOrder } from './needs.js';
+import { saveWelcome, welcomeFor, overviewAnswers, readAnswers, withAnswers, CSV_ANSWERS } from './first-answers.js';
 import { writeSetup, writePage, writeNote } from './operator-write.js';
 import { dailyCheckOn, latestChecks } from './daily-check.js';
 import { totalsOn, totalsPage } from './daily-totals.js';
@@ -2970,7 +2973,10 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     // `looks`: GET /cloud/sites/look answers here: what adding a repository or copying a site in would answer, read only.
     // `operator`: whether this person runs the service, so the dashboard shows its Admin link without asking the admin page.
     // `run_by`: the first name of the person who runs this Kiln, for the pages that say who will answer. Null when OPERATOR_NAME is not set.
-    return json({ account, operator: isCloudAdmin(sess, env), run_by: operatorFirst(env) || null, sites: rows, billing: billingOn(env), mail: customerMailOn(env), prepare: can, firstpass: can, editor_latest: editors.latest, hosting: can && hostingOn(env), domains, forwarding, keeps: can && keepsReady(env), brings: can && bringOn(env), looks: true, registers, ...(billingOn(env) && yearlyOn(env) ? { yearly: true } : {}), ...(cloudYearlyOn(env) ? { yearly_cloud: true } : {}) });
+    // `welcome`: whether to ask this person the three first questions, and the choices they made (first-answers.js).
+    // Left out while FIRST_QUESTIONS is off, so the dashboard draws as it did.
+    const welcome = await welcomeFor(env, sess.account_id, { sites: rows.length });
+    return json({ account, operator: isCloudAdmin(sess, env), run_by: operatorFirst(env) || null, ...(welcome ? { welcome } : {}), sites: rows, billing: billingOn(env), mail: customerMailOn(env), prepare: can, firstpass: can, editor_latest: editors.latest, hosting: can && hostingOn(env), domains, forwarding, keeps: can && keepsReady(env), brings: can && bringOn(env), looks: true, registers, ...(billingOn(env) && yearlyOn(env) ? { yearly: true } : {}), ...(cloudYearlyOn(env) ? { yearly_cloud: true } : {}) });
   }
 
   // Which repositories Kiln's GitHub App can reach for the person signed in:
@@ -3072,6 +3078,15 @@ export async function handleCloud(request, env, url, path, tools = {}) {
       // Anything else is the database's trouble of the moment: the dashboard keeps the tags and sends them on its next load.
       return json({ error: 'The tags could not be kept just now.', code: 'try_again' }, 503);
     }
+  }
+
+  // What a new person says on their first visit, before their first site: where their site is now, who will
+  // edit it and how they heard of Kiln (first-answers.js). Only ever the signed-in account's own answers:
+  // nothing in the body says whose they are. Off unless the service's FIRST_QUESTIONS setting is "on".
+  if (path === '/cloud/account/welcome' && request.method === 'POST') {
+    if (!sess) return json({ error: 'not signed in' }, 401);
+    const said = await saveWelcome(env, sess.account_id, await request.json().catch(() => ({})));
+    return json(said.body, said.status);
   }
 
   if (path === '/cloud/sites' && request.method === 'POST') {
@@ -4101,6 +4116,10 @@ export async function handleCloud(request, env, url, path, tools = {}) {
         people.left_reasons = LEFT_REASONS;
         if (facts) Object.assign(people, withCards(people.customers, facts));
       }
+      // What people said on their first visit (first-answers.js): `said` on each customer, the choices with their
+      // words (`first_answers`), and in `reasons` their own words and a count of each choice. Only added, only
+      // while FIRST_QUESTIONS is on, and left out when the answers cannot be read.
+      Object.assign(people, await overviewAnswers(env, people));
       // Whether a note can be sent from here, and as whom (operator-write.js).
       people.write = writeSetup(env);
       // The activity record's newest lines (activity.js recentActivity: the last 90 days, at most 200), for the
@@ -4196,7 +4215,10 @@ export async function handleCloud(request, env, url, path, tools = {}) {
       try {
         const { customers } = buildCustomers(await customerAccounts(env), await operatorSiteRows(env), { asking: sess.account_id });
         const timeZone = operatorTimeZone(env);
-        return new Response(customersCsv(customers, await csvFacts(env), { timeZone }), { headers: { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="kiln-customers-${dayIn(Date.now(), timeZone)}.csv"`, 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex', 'Access-Control-Expose-Headers': 'Content-Disposition' } });
+        // Three more columns while FIRST_QUESTIONS is on: what each person said on their first visit.
+        const answered = await readAnswers(env);
+        const listed = answered ? withAnswers(customers, answered).customers : customers;
+        return new Response(customersCsv(listed, await csvFacts(env), { timeZone, extra: answered ? [CSV_ANSWERS] : [] }), { headers: { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="kiln-customers-${dayIn(Date.now(), timeZone)}.csv"`, 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex', 'Access-Control-Expose-Headers': 'Content-Disposition' } });
       } catch (e) { console.warn(JSON.stringify({ evt: 'customer_card_failed', detail: String(e?.message || e).slice(0, 160) })); return json({ error: 'The customers could not be read just now.', code: 'card_not_available' }, 503); }
     }
     if (path === '/admin/cloud/grant' && request.method === 'POST') {
