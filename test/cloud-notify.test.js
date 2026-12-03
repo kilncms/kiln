@@ -9,7 +9,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import worker from '../worker/index.js';
-import { notifyOwner } from '../worker/cloud.js';
+import { notifyOwner, mailSubject } from '../worker/cloud.js';
 import { fakeKV } from './worker-harness.js';
 import { cloudEnv, addSite, d1Skip } from './d1-fake.js';
 
@@ -45,6 +45,36 @@ test('notifyOwner: a subject with line breaks cannot smuggle headers', async () 
   assert.ok(!/^Bcc:/m.test(sent[0].raw), 'no injected header line');
 });
 
+/** What a mail program shows for a Subject header: its encoded words decoded and joined (RFC 2047). */
+const shown = (header) => header.split('\r\n ').map(w => { const m = /^=\?UTF-8\?B\?([A-Za-z0-9+/=]+)\?=$/.exec(w); assert.ok(m, `an encoded word: ${w}`); return Buffer.from(m[1], 'base64'); })
+  .map(b => new TextDecoder('utf-8', { fatal: true }).decode(b)).join('');
+
+/** The Subject of a raw message as a mail program shows it: the header with its continuation lines, decoded when it is encoded. */
+const subjectOf = (raw) => { const h = /\r\nSubject: (.*(?:\r\n .*)*)\r\n/.exec(raw)[1]; return h.startsWith('=?UTF-8?B?') ? shown(h) : h; };
+
+test('notifyOwner: a subject with letters outside ASCII is encoded the standard way for a mail header, in whole characters, and reads back the same', async () => {
+  const sent = [];
+  const env = { NOTIFY: { send: async (m) => sent.push(m) }, NOTIFY_TO: 'o@e.c' };
+  const subject = 'Kiln: first publish on free days: Zoë\'s Café';
+  await notifyOwner(env, subject, ['Site: Zoë\'s Café']);
+  const head = sent[0].raw.split('\r\n\r\n')[0];
+  assert.equal(/[^\x00-\x7f]/.test(head), false, 'the headers are ASCII only');
+  assert.match(head, /\r\nSubject: =\?UTF-8\?B\?[A-Za-z0-9+/=]+\?=(\r\n =\?UTF-8\?B\?[A-Za-z0-9+/=]+\?=)*\r\nDate: /);
+  assert.equal(shown(mailSubject(subject)), subject);
+  assert.ok(sent[0].raw.includes('\r\n\r\nSite: Zoë\'s Café\r\n'), 'the text is as written: the body is declared UTF-8');
+  // Plain ASCII is left exactly as it was.
+  assert.equal(mailSubject('New Kiln site: a/b'), 'New Kiln site: a/b');
+  // A long one: every encoded word is at most 75 characters, no character is cut in two, at most 180 characters are kept.
+  const long = 'Café Zoë 日本語 🎉 '.repeat(30);
+  const words = mailSubject(long).split('\r\n ');
+  assert.ok(words.length > 1 && words.every(w => w.length <= 75), 'each word fits a header line');
+  assert.equal(shown(mailSubject(long)), Array.from(long).slice(0, 180).join(''));
+  // Line breaks still cannot add a header, encoded or not.
+  assert.equal(shown(mailSubject('Zoë\r\nBcc: evil@x')), 'Zoë Bcc: evil@x');
+  await notifyOwner(env, 'Zoë\r\nBcc: evil@x', ['body']);
+  assert.ok(!/^Bcc:/m.test(sent[1].raw), 'no injected header line');
+});
+
 test('billing webhook: an applied event notifies the operator, an ignored one does not', { skip: d1Skip }, async () => {
   const env = cloudEnv(fakeKV());
   addSite(env, { status: 'trialing' });
@@ -52,7 +82,8 @@ test('billing webhook: an applied event notifies the operator, an ignored one do
   const res = await hook(env, { type: 'customer.subscription.created', status: 'active' });
   assert.equal(res.status, 200);
   assert.equal(sent.length, 1);
-  assert.match(sent[0].raw, /customer\.subscription\.created/);
+  assert.equal(subjectOf(sent[0].raw), 'Kiln billing: customer.subscription.created → active', 'the arrow is outside ASCII: the header carries it encoded, and it reads the same');
+  assert.equal(/[^\x00-\x7f]/.test(sent[0].raw.split('\r\n\r\n')[0]), false);
   assert.match(sent[0].raw, /Status: active/);
   await hook(env, { type: 'invoice.paid', status: 'paid' });   // a kind of event this service does not act on
   assert.equal(sent.length, 1, 'ignored events say nothing');

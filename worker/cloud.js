@@ -1259,6 +1259,28 @@ export function yearlyOn(env) { return billingOn(env) && stripeYearlyOn(env); }
 export function cloudYearlyOn(env) { return billingOn(env) && stripeCloudYearlyOn(env); }
 
 /**
+ * A Subject for a message built as raw text: one line of at most 180
+ * characters. Plain ASCII goes as it is. Anything else (a site called
+ * "Zoë's Café") is written the standard way for a mail header (RFC 2047:
+ * UTF-8 in base64 "encoded words", each at most 75 characters and holding
+ * whole characters, one to a line), since a header may carry ASCII only.
+ */
+export function mailSubject(subject) {
+  const line = Array.from(String(subject).replace(/[\r\n]+/g, ' ')).slice(0, 180).join('');
+  if (/^[\x20-\x7e]*$/.test(line)) return line;
+  const bytes = new TextEncoder();
+  const words = [];
+  let word = [];
+  for (const ch of line) {
+    const b = bytes.encode(ch);
+    if (word.length + b.length > 45) { words.push(word); word = []; }   // 45 bytes are 60 base64 characters: 72 with the marks
+    word.push(...b);
+  }
+  if (word.length) words.push(word);
+  return words.map(w => `=?UTF-8?B?${btoa(String.fromCharCode(...w))}?=`).join('\r\n ');
+}
+
+/**
  * One short mail to the operator (a new site, a billing change) through the
  * send_email binding. Production-only wiring: without the NOTIFY binding and
  * the NOTIFY_TO secret (a verified Email Routing destination) this does
@@ -1273,7 +1295,7 @@ export async function notifyOwner(env, subject, lines) {
     const raw = [
       `From: Kiln <${from}>`,
       `To: <${env.NOTIFY_TO}>`,
-      `Subject: ${String(subject).replace(/[\r\n]+/g, ' ').slice(0, 180)}`,
+      `Subject: ${mailSubject(subject)}`,
       `Date: ${new Date().toUTCString()}`,
       `Message-ID: <${uuid()}@kilncms.com>`,
       'MIME-Version: 1.0',
