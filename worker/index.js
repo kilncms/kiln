@@ -107,6 +107,8 @@ import { sweepBrings, sweepRegistrations, sweepRenewals, notePublish } from './c
 import { billingOn, keepPricesFresh } from './billing.js';
 import { customerMailOn, sendMail, mailAddress, signInLinkMail } from './mail.js';
 import { EMAIL_LINKS_PER_DAY, addressLinkOpen, confirmAddress, addressPages, prunePendingAddresses } from './address.js';
+import { addressConfirmOn } from './engage.js';
+import { pruneGates } from './gates.js';
 import { githubTrouble, googleTrouble, troubleBody, troubleLog, githubSilent, GITHUB_DID_NOT_ANSWER, STALE_SIGN_IN, HALF_A_SIGN_IN, UNCONFIRMED_GOOGLE } from './signin-trouble.js';
 import { applyEdits, indexHtml, readValues, pageFileCandidates, safeUrl } from '../src/engine.js';
 import { checkDocumentWrite, checkNewPageWrite, templatePathsFor, checkFragment, checkFragmentWrite, isHtmlPath } from './sanitize-guard.js';
@@ -200,6 +202,8 @@ export default {
     // An address a person typed and never confirmed (address.js) is cleared after 30 days, whatever
     // ADDRESS_CONFIRM says now.
     if (env.kiln_cloud) await cronJob('address_pending', () => prunePendingAddresses(env));
+    // The marks and counts of gates.js go a day after their window ended.
+    if (env.kiln_cloud) await cronJob('gates', () => pruneGates(env));
     // The operator's morning list (owner-alerts.js): who to write to today, once a day, at the first run inside
     // the morning hours of the operator's time zone. It is not called while OWNER_ALERTS is off.
     if (ownerAlertsOn(env)) await cronJob('owner_summary', () => morningSummary(env));
@@ -270,6 +274,19 @@ async function routeRequest(request, env, ctx) {
       if (path.startsWith('/cloud/sites/') || path === '/cloud/convert/done' || path === '/cloud/github' || path.startsWith('/cloud/link/')) {
         const limited = await rateLimited(request, env);
         if (limited) return limited;
+      }
+      // What a person sends about their own account is counted the same way: an address, the first answers, where
+      // they came from, an ask to be set up. Each writes to the database, and two of them have the operator or a
+      // typed address written to.
+      if (request.method === 'POST' && (path === '/cloud/account' || path.startsWith('/cloud/account/'))) {
+        const limited = await rateLimited(request, env);
+        if (limited) return limited;
+        // While a typed address is sent a link to confirm it, giving one sends mail. That is also counted as the
+        // sign-in links are (RL_MAIL, a minute at a time), so one machine cannot have Kiln write to address after address.
+        if (path === '/cloud/account' && addressConfirmOn(env) && env.RL_MAIL) {
+          const { success } = await env.RL_MAIL.limit({ key: addressOf(request) });
+          if (!success) return tooOften(env, request, { limit: 'address' });
+        }
       }
       // The dashboard's routes get the App's token for a repository from here (cloud.js cannot import this file).
       // `pkcs1`: a GitHub App's private key as GitHub hands it out, rewrapped for the signer (keeps.js, for the app that makes repositories).

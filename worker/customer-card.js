@@ -178,14 +178,30 @@ export function lineId(v) {
  * the operator wrote to the person: a second line with the same `send_key` is
  * refused by the database. Throws when the line cannot be written.
  */
-export async function addLine(env, { account_id, site_id = null, kind, text = null, by, via = null, send_key = null, at = Date.now() } = {}) {
+function lineValues({ account_id, site_id = null, kind, text = null, by, via = null, send_key = null, at = Date.now() } = {}) {
   if (!LOG_KINDS.includes(kind)) throw new Error('not a kind of line');
   if (!LOG_BY.includes(by)) throw new Error('not one of those who write a line');
   if (via && !(LOG_VIA[kind] || []).includes(via)) throw new Error('not a way a line of that kind comes');
   if (typeof account_id !== 'string' || !account_id) throw new Error('a line with no account');
   const kept = text === null || text === undefined || text === '' ? null : cut(String(text), kind === 'wrote' ? WROTE_MAX : TEXT_MAX);
+  return [account_id, site_id || null, Number(at) || Date.now(), kind, kept, by, via || null, send_key || null];
+}
+export async function addLine(env, line) {
   return env.kiln_cloud.prepare(`INSERT INTO customer_log (account_id, site_id, at, kind, text, "by", via, send_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING ${LINE_COLUMNS}`)
-    .bind(account_id, site_id || null, Number(at) || Date.now(), kind, kept, by, via || null, send_key || null).first();
+    .bind(...lineValues(line)).first();
+}
+
+/**
+ * A line that is written only while `unless` holds, checked and written in
+ * one statement, so requests that arrive at the same moment write one line
+ * between them and not one each. `unless` is a condition over the log as it
+ * is ("NOT EXISTS (SELECT 1 FROM customer_log WHERE ...)"): words fixed in
+ * the code that calls this, with `values` for its question marks. Answers the
+ * line, or null when the condition did not hold and nothing was written.
+ */
+export async function addLineUnless(env, line, unless, values = []) {
+  return env.kiln_cloud.prepare(`INSERT INTO customer_log (account_id, site_id, at, kind, text, "by", via, send_key) SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE ${unless} RETURNING ${LINE_COLUMNS}`)
+    .bind(...lineValues(line), ...values).first();
 }
 
 const NO_CARD = Object.freeze({ came_for: null, left_reason: null, left_note: null, next_step: null, next_step_on: null });
@@ -485,10 +501,14 @@ export async function noteFreeDays(env, siteId, { days = 7, now = Date.now() } =
  * (`via: 'screen'`) or on Stripe's cancel page (`via: 'stripe'`). It replaces
  * what the card said, the operator's pick included. `line` is the log line
  * this answer already has, which is then rewritten in place (a tap, then the
- * note); else a line is added. Answers the line's id. Throws what the
- * database throws: the caller decides what that means.
+ * note); else a line is added. With `since` (ms) the answer is one line for
+ * all that came from that moment on: the line is added only when there is
+ * none of this person's for the site since then, in one statement, and an
+ * answer that finds one rewrites it. So answers that arrive at the same
+ * moment make one line. Answers the line's id. Throws what the database
+ * throws: the caller decides what that means.
  */
-export async function saidWhy(env, { account_id, site_id = null, reason, note = null, via, line = null, now = Date.now() } = {}) {
+export async function saidWhy(env, { account_id, site_id = null, reason, note = null, via, line = null, since = null, now = Date.now() } = {}) {
   if (!REASON_CODES.includes(reason)) throw new Error('not a reason on the list');
   if (!LOG_VIA.left_reason.includes(via)) throw new Error('not a way a reason comes');
   if (typeof account_id !== 'string' || !account_id) throw new Error('a reason with no account');
@@ -498,11 +518,20 @@ export async function saidWhy(env, { account_id, site_id = null, reason, note = 
     ON CONFLICT(account_id) DO UPDATE SET left_reason = excluded.left_reason, left_note = excluded.left_note, updated_at = excluded.updated_at`)
     .bind(account_id, reason, kept, now).run();
   const text = kept ? `${reason}: ${kept}` : reason;
+  const rewrite = (id) => db.prepare('UPDATE customer_log SET text = ? WHERE id = ? AND account_id = ? AND kind = \'left_reason\' AND "by" = \'person\'').bind(text, id, account_id).run();
   if (line) {
-    const r = await db.prepare('UPDATE customer_log SET text = ? WHERE id = ? AND account_id = ? AND kind = \'left_reason\' AND "by" = \'person\'').bind(text, line, account_id).run();
+    const r = await rewrite(line);
     if (r?.meta?.changes) return line;
   }
-  return (await addLine(env, { account_id, site_id, kind: 'left_reason', text, by: 'person', via, at: now }))?.id ?? null;
+  const added = { account_id, site_id, kind: 'left_reason', text, by: 'person', via, at: now };
+  if (since === null || since === undefined) return (await addLine(env, added))?.id ?? null;
+  const THEIRS = 'account_id = ? AND site_id = ? AND kind = \'left_reason\' AND "by" = \'person\' AND via = ? AND at >= ?';
+  const theirs = [account_id, site_id, via, Number(since)];
+  const first = await addLineUnless(env, added, `NOT EXISTS (SELECT 1 FROM customer_log WHERE ${THEIRS})`, theirs);
+  if (first) return first.id;
+  const there = await db.prepare(`SELECT id FROM customer_log WHERE ${THEIRS} ORDER BY at DESC, id DESC LIMIT 1`).bind(...theirs).first();
+  if (there) await rewrite(there.id);
+  return there?.id ?? null;
 }
 
 /** The card no longer says why they left (they came back before the end). The log keeps its lines. */

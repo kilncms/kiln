@@ -32,6 +32,8 @@ import { notifyOwner, needsYouToday } from './cloud.js';   // cloud.js imports t
 import { operatorTimeZone, dayIn } from './customer-card.js';
 import { subscriptionOf } from './billing.js';
 import { planOf } from './mail.js';   // the plan by the name customers read, never its code
+import { take } from './gates.js';
+import { notReady } from './engage.js';
 
 const MARK_DAYS = 400;
 const SUMMARY_HOUR = 8;       // unless OPERATOR_SUMMARY_HOUR says another
@@ -48,6 +50,25 @@ function notSent(kind, e) {
 }
 
 /**
+ * Writes an alert's mark and answers whether this call was the one that wrote
+ * it. In the database it is one statement that checks and writes (gates.js),
+ * so the same alert asked for twice at the same moment is sent once. The
+ * key-value store keeps a copy: that is where the marks were before, and all
+ * a database that migration 0029 has not reached can keep.
+ */
+async function mark(env, key, now = Date.now()) {
+  if (env.kiln_cloud) {
+    try {
+      const mine = await take(env.kiln_cloud, key, { until: now + MARK_DAYS * 86400e3, now });
+      if (mine) await env.KILN.put(key, String(now), { expirationTtl: MARK_DAYS * 86400 }).catch(() => {});
+      return mine;
+    } catch (e) { if (!notReady(e)) throw e; }
+  }
+  await env.KILN.put(key, String(now), { expirationTtl: MARK_DAYS * 86400 });
+  return true;
+}
+
+/**
  * One alert, unless it was sent before. The mark is written first; `ids` are
  * what makes this happening itself and no other. True when it went to
  * notifyOwner.
@@ -56,8 +77,8 @@ async function once(env, kind, ids, subject, lines) {
   if (!ownerAlertsOn(env) || !env.NOTIFY || !env.NOTIFY_TO) return false;   // nothing could be sent, so nothing is marked
   const key = `oalert:${kind}:${ids.map(v => String(v)).join(':')}`;
   try {
-    if (await env.KILN.get(key)) return false;
-    await env.KILN.put(key, String(Date.now()), { expirationTtl: MARK_DAYS * 86400 });
+    if (await env.KILN.get(key)) return false;   // marked in the key-value store, as every alert before the marks moved was
+    if (!(await mark(env, key))) return false;
   } catch (e) { notSent(kind, e); return false; }
   await notifyOwner(env, subject, lines);
   return true;
@@ -219,7 +240,7 @@ export async function morningSummary(env, { now = Date.now() } = {}) {
   const key = `oalert:summary:${dayIn(now, zone)}`;
   if (await env.KILN.get(key)) return { sent: false, why: 'sent today' };
   const list = (await needsYouToday(env)) || [];
-  await env.KILN.put(key, String(now), { expirationTtl: MARK_DAYS * 86400 });
+  if (!(await mark(env, key, now))) return { sent: false, why: 'sent today' };   // another run of the same minute wrote it first
   if (!list.length) return { sent: false, why: 'nobody' };
   const people = new Set(list.map(n => n.account_id)).size;
   await notifyOwner(env, `Kiln: ${people} ${people === 1 ? 'person' : 'people'} to write to today`, [

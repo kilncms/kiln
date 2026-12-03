@@ -37,6 +37,7 @@
 import { addressConfirmOn, notReady, NOT_READY } from './engage.js';
 import { accountAddress, addressSql, mailAddress, sendMail, signInLinkMail } from './mail.js';
 import { noteActivity } from './activity.js';
+import { take, giveBack } from './gates.js';
 
 const DAY = 86400e3;
 /** How long the link in the email works. It makes no session, so it may live longer than a sign-in link. */
@@ -129,28 +130,37 @@ export async function askAddress(env, accountId, sent, { origin, now = Date.now(
     }
   } catch { return refuse(503, 'try_again'); }
 
-  // The counts. They are read and written before anything is sent, and a count that cannot be read or written
-  // sends nothing: these are what keep the form from writing to a stranger again and again.
+  // The counts. Each is taken before anything is sent, and each is one statement that checks and writes together
+  // (gates.js), so requests that arrive at the same moment cannot all read the old count. A count that cannot be
+  // taken sends nothing: these are what keep the form from writing to a stranger again and again.
   const scrambled = await sha256Hex(clean.toLowerCase());
-  const askedKey = `addrasks:${accountId}:${new Date(now).toISOString().slice(0, 10)}`;
-  const againKey = `addrsent:${accountId}:${scrambled}`;
+  const againKey = `addr-again:${accountId}:${scrambled}`;
+  const askedKey = `addr-asks:${accountId}:${new Date(now).toISOString().slice(0, 10)}`;
+  const linksKey = `addr-links:${scrambled}`;
   const dayKey = `ecountday:${scrambled}`;
   const token = hex(crypto.getRandomValues(new Uint8Array(32)));
   const linkKey = `elink:${await sha256Hex(token)}`;
   const ttl = (until) => ({ expirationTtl: Math.max(60, Math.ceil((until - now) / 1000)) });
-  let asked, today;
+  const taken = [];
+  const back = async () => { for (const key of taken.splice(0)) await giveBack(db, key).catch(() => {}); };
+  let today;
   try {
-    const [again, was, wasToday] = await Promise.all([kv.get(againKey, 'json'), kv.get(askedKey, 'json'), kv.get(dayKey, 'json')]);
-    if (again && again.until > now) return refuse(429, 'just_sent');
-    asked = Number(was && was.n) || 0;
+    if (!(await take(db, againKey, { until: now + ADDRESS_AGAIN_MINUTES * 60e3, now }))) return refuse(429, 'just_sent');
+    taken.push(againKey);
+    for (const [key, most, until] of [[askedKey, ADDRESS_ASKS_PER_DAY, now + 2 * DAY], [linksKey, EMAIL_LINKS_PER_DAY, now + DAY]]) {
+      if (!(await take(db, key, { most, until, now }))) { await back(); return refuse(429, 'asked_often'); }
+      taken.push(key);
+    }
+    // The sign-in links keep their own count of an address's day in the key-value store (index.js). A link to
+    // confirm is not sent past that count either, and is counted there, so that the sign-in links see these too.
+    const wasToday = await kv.get(dayKey, 'json');
     today = wasToday && wasToday.until > now ? wasToday : { n: 0, until: now + DAY };
-    if (asked >= ADDRESS_ASKS_PER_DAY || today.n >= EMAIL_LINKS_PER_DAY) return refuse(429, 'asked_often');
+    if (today.n >= EMAIL_LINKS_PER_DAY) { await back(); return refuse(429, 'asked_often'); }
     await Promise.all([
-      kv.put(askedKey, JSON.stringify({ n: asked + 1 }), { expirationTtl: 2 * 86400 }),
       kv.put(dayKey, JSON.stringify({ n: today.n + 1, until: today.until }), ttl(today.until)),
       kv.put(linkKey, JSON.stringify({ for: 'address', account_id: accountId, email: clean, at: now, exp: now + ADDRESS_LINK_HOURS * 3600e3 }), { expirationTtl: ADDRESS_LINK_HOURS * 3600 }),
     ]);
-  } catch { return refuse(503, 'not_sent'); }
+  } catch { await back(); return refuse(503, 'not_sent'); }
 
   const base = String(origin || '').replace(/\/+$/, '');
   const went = await sendMail(env, clean, signInLinkMail({ confirm: true, hours: ADDRESS_LINK_HOURS, link: `${base}/email/open?t=${token}&for=address` }));
@@ -159,14 +169,16 @@ export async function askAddress(env, accountId, sent, { origin, now = Date.now(
     try { await db.prepare('UPDATE accounts SET email_pending = ?, email_pending_at = ? WHERE id = ?').bind(clean, now, accountId).run(); kept = true; } catch { kept = false; }
   }
   if (!kept) {
-    // Nothing is kept: the link's record goes, and an email that did not leave is not counted.
+    // Nothing is kept: the link's record goes, and an email that did not leave is not counted. One that left and
+    // could not be kept stays counted, and only the ten minutes' wait is given back so the person can try again.
     await kv.delete(linkKey).catch(() => {});
-    if (!(went && went.ok)) {
-      await Promise.all([kv.put(askedKey, JSON.stringify({ n: asked }), { expirationTtl: 2 * 86400 }), kv.put(dayKey, JSON.stringify(today), ttl(today.until))]).catch(() => {});
+    if (went && went.ok) await giveBack(db, againKey).catch(() => {});
+    else {
+      await back();
+      await kv.put(dayKey, JSON.stringify(today), ttl(today.until)).catch(() => {});
     }
     return refuse(503, 'not_sent');
   }
-  await kv.put(againKey, JSON.stringify({ until: now + ADDRESS_AGAIN_MINUTES * 60e3 }), { expirationTtl: ADDRESS_AGAIN_MINUTES * 60 }).catch(() => {});
   return { status: 200, body: { ok: true, pending: clean, email: row.email || null } };
 }
 
