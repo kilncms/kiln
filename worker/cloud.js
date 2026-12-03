@@ -39,8 +39,11 @@
  *                                  and `customers`, `needs_you`, `funnel`: who has an account, how far each
  *                                  one got, and what needs the operator (buildCustomers); while the activity
  *                                  record is on, `activity`: its newest lines (last 90 days, at most 200)
- *   POST /cloud/account/came-from → {source, medium, campaign, landing, referrer}: the campaign tags of the link the person
+ *   POST /cloud/account/came-from → {source, medium, campaign}: the campaign tags of the link the person
  *                                  followed, kept on a new account once (only while CAMPAIGN_TAGS is "on")
+ *                                  and, while CAME_FROM_PAGES is "on" too, {landing, referrer}: the page of
+ *                                  Kiln's they landed on and the site that sent them (its host only), kept
+ *                                  the same way; the answer then has `pages`
  *   POST /admin/cloud/needs/hide → (owner only) {key}: hide one line of `needs_you` for 30 days; {key, undo: true} shows it again
  *   GET  /admin/cloud/site       → (owner only) ?site=: how many may edit it and in which roles, its recent commits, its hosting and domain, what Kiln did to put it up
  *   GET  /admin/cloud/payments   → (owner only) the latest and the failed payments from Stripe, or ?account= what one customer has paid; nothing kept
