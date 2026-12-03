@@ -101,6 +101,9 @@ There is no button for this yet: the operator does it.
    operator hid, 30 days), and list `csess:` and delete each dashboard sign-in
    whose value has `"account_id":"<id>"` (30 days). The automatic notes keep
    nothing in KV; a reply's mark (`reply:<hash>` in `gates`) holds no person.
+   Set it up for me keeps `setupcopy:<site>` for each site the account had
+   (the account's id and the address copied from; it goes by itself two days
+   after the copy): delete it for each of their sites.
 4. For each repository the sites had, delete the KV entries that name it:
    `people:<repo>`, `ebuild:<repo>`, every `cmt:<repo>:…`, every `sug:<repo>:…`, and the `sched:`,
    `atok:`, `esess:` and `msess:` entries whose value names the repository
