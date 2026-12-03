@@ -254,7 +254,7 @@ test('a person brings a site in: an empty private repository, the site\'s row, t
   const [copy] = copies(w.env);
   assert.match(copy.id, /^[0-9a-f]{32}$/);
   assert.deepEqual({ ...copy, id: 0, asked_at: 0, created_at: 0, updated_at: 0 },
-    { id: 0, site_id: site.id, account_id: 'acct-g', address: 'https://www.oakbakery.com', branch: 'main', state: 'copying', reason: null, pages: null, rendered: null, report: null, tries: 1, asked_at: 0, done_at: null, created_at: 0, updated_at: 0 });
+    { id: 0, site_id: site.id, account_id: 'acct-g', address: 'https://www.oakbakery.com', branch: 'main', state: 'copying', reason: null, pages: null, rendered: null, report: null, tries: 1, asked_at: 0, done_at: null, created_at: 0, updated_at: 0, by_operator: null });
 
   // the job
   assert.deepEqual(w.hub.jobs, [{ ref: 'main', inputs: { job: copy.id, address: 'https://www.oakbakery.com', repo, back: 'https://worker.example/cloud/convert/done', pages: '200' } }]);
