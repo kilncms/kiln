@@ -119,6 +119,20 @@ test('write: the draft for a person is filled from their account and site, with 
     assert.deepEqual([plain.kind, plain.site_id, plain.subject, plain.text], ['blank', 'site-ben', '', 'Hi Ben,\n\n\n\nOlive']);
     // The draft the list asked for is always among the ones to pick from.
     assert.ok((await draft(env, 'account=acct-ben&kind=come_back')).body.kinds.some(k => k.kind === 'come_back'));
+    // "Come back" quotes only what the person said on leaving. What they came for was said on another day: it is never
+    // quoted as said on leaving, and with no leaving note the square brackets stay for the operator to fill.
+    const card = (cameFor, leftNote) => env.kiln_cloud.exec('INSERT INTO customer_card (account_id, came_for, left_note, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(account_id) DO UPDATE SET came_for = excluded.came_for, left_note = excluded.left_note', 'acct-ben', cameFor, leftNote, now);
+    card('a shop for my club', null);
+    const noNote = (await draft(env, 'account=acct-ben&kind=come_back')).body;
+    assert.equal(noNote.facts.told, null);
+    assert.match(noNote.text, /^Hi Ben,\n\nWhen your Kiln trial ended, you told me "\[what they told you\]"\. I've fixed that: \[what changed\]\./);
+    assert.equal(noNote.text.includes('a shop for my club'), false, 'what they came for is not quoted as said on leaving');
+    card('a shop for my club', 'I could not change the menu');
+    const withNote = (await draft(env, 'account=acct-ben&kind=come_back')).body;
+    assert.equal(withNote.facts.told, 'I could not change the menu');
+    assert.match(withNote.text, /you told me "I could not change the menu"\. I've fixed that/);
+    assert.equal(withNote.text.includes('a shop for my club'), false);
+    env.kiln_cloud.exec('DELETE FROM customer_card WHERE account_id = ?', 'acct-ben');
     // The first-publish note greets like every other.
     assert.match((await draft(env, 'account=acct-ben&kind=first_publish')).body.text, /^Hi Ben,\n\nNice\. Your change is live on ben-example\/shop\./);
     // A person with no name is greeted without one; a site Kiln keeps is opened from the dashboard.

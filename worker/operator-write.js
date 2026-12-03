@@ -226,7 +226,10 @@ function kindsFor(who, site, { kind, asked }) {
  * `to` is the account's address, or null when Kiln has none (then nothing
  * can be sent, only logged). `about_log_id` (the name the send takes too;
  * `about` is read as the same thing) is the number of something they asked
- * for: its words go into the draft.
+ * for: its words go into the draft. What the person said on leaving (the
+ * card's left_note) is the only thing a draft quotes as said on leaving:
+ * what they came for was said on another day, and with no leaving note the
+ * draft keeps its square brackets for the operator to fill.
  */
 export function writePage(env, params, { trialDays = 7, dashboard = '' } = {}) {
   return answering(async () => {
@@ -238,7 +241,7 @@ export function writePage(env, params, { trialDays = 7, dashboard = '' } = {}) {
     const line = about ? await askedLine(env, who.id, lineId(about)) : null;
     if (about && !line) throw new Refusal('That is not something this person asked for.', 'bad_line');
     const card = await cardFieldsOf(env, who.id);
-    const facts = factsFor(env, who, site, { trialDays, dashboard, told: card.left_note || card.came_for || null, asked: line?.text || null });
+    const facts = factsFor(env, who, site, { trialDays, dashboard, told: card.left_note || null, asked: line?.text || null });
     const mail = sender(env);
     return {
       ok: true, recording: true, to: who.address, login: who.login, can_send: mail.ok && !!who.address,
