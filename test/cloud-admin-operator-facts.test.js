@@ -119,7 +119,7 @@ test('overview adds the released editor, the month figure of each price, each si
     { plan: 'cloud', period: 'month', cents: 499, interval: 'month' }, { plan: 'cloud', period: 'year', cents: 4999, interval: 'year' }, { plan: 'managed', period: 'month', cents: 1499, interval: 'month' }] }));
   kv.map.set('ebuild:ada/club', JSON.stringify({ build: '0.15.0', at: 1 }));
   kv.map.set('elatest', JSON.stringify({ stamp: '0.15.1', at: Date.now() }));
-  // Two lines of Needs you (accounts with no site yet), one of them hidden by the operator.
+  // Two lines of Needs you (accounts with no site yet), one of them hidden by the operator when its kind was still called no_site: it stays hidden.
   addAccount(env, { id: 'acct-new', github_login: 'newbie', created_at: Date.now() - 5 * DAY });
   addAccount(env, { id: 'acct-new2', github_login: 'newbie2', created_at: Date.now() - 6 * DAY });
   const until = Date.now() + 20 * DAY;
@@ -140,9 +140,9 @@ test('overview adds the released editor, the month figure of each price, each si
   assert.equal(site('site-1').domain_summary, null);
   assert.deepEqual({ ...site('site-2').hosting_summary, deployed_at: 'x' }, { served_at: 'https://ada-start.kiln.site', state: 'live', up: true, deployed_at: 'x', built: false });
   assert.deepEqual(site('site-2').domain_summary, { name: 'bakery.example', state: 'live', live_at: 5 });
-  assert.deepEqual(r.body.needs_hidden, { count: 1, lines: [{ kind: 'no_site', until }] });
-  assert.ok(r.body.needs_you.some(n => n.key === 'no_site:acct-new2:-'));
-  assert.equal(r.body.needs_you.some(n => n.key === 'no_site:acct-new:-'), false);
+  assert.deepEqual(r.body.needs_hidden, { count: 1, lines: [{ kind: 'not_set_up', until }] });
+  assert.ok(r.body.needs_you.some(n => n.key === 'not_set_up:acct-new2:-'));
+  assert.equal(r.body.needs_you.some(n => n.account_id === 'acct-new'), false);
   // Every field the overview had is still there as it was.
   for (const k of ['accounts', 'sites', 'active', 'mrr', 'store', 'insights', 'customers', 'needs_you', 'funnel']) assert.ok(k in r.body, k);
   assert.equal(site('site-1').editor_build, '0.15.0');

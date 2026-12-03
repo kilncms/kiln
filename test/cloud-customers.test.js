@@ -101,91 +101,7 @@ test('customers come newest first, in the order the accounts were read', () => {
   assert.deepEqual(out.customers.map(c => c.id), ['new', 'old']);
 });
 
-// ─── what needs the operator ─────────────────────────────────────────────────
-
-test('needs you: a trial that ends within three days for an account Kiln cannot write to', () => {
-  const ending = (createdAgo, acct = {}, s = {}) => kinds(view([account(acct)], [site({ created_at: NOW - createdAgo, kept: 1, ...s })]));
-  assert.deepEqual(ending(4 * DAY), ['trial_no_address'], 'three days left, to the millisecond');
-  assert.deepEqual(ending(4 * DAY - 1), [], 'a moment more than three days left');
-  assert.deepEqual(ending(6 * DAY), ['trial_no_address']);
-  assert.deepEqual(ending(7 * DAY), [], 'the free days are over: there is nothing left to warn of');
-  assert.deepEqual(ending(5 * DAY, { email: 'a@example.com' }), [], 'Kiln\'s own reminder reaches them');
-  assert.deepEqual(ending(5 * DAY, {}, { stripe_subscription_id: 'sub_1' }), [], 'someone subscribed');
-  const [row] = view([account({ github_login: 'ada' })], [site({ id: 's9', created_at: NOW - 5 * DAY, kept: 1, name: 'Rowing Club' })]).needs_you;
-  assert.deepEqual({ ...row, detail: '' }, { kind: 'trial_no_address', account_id: 'a1', site_id: 's9', key: `trial_no_address:a1:s9:${NOW + 2 * DAY}`, who: '@ada', label: 'Trial ending, no address', detail: '', more_days: true });
-  assert.equal(row.detail, 'The free days of Rowing Club end on November 26 and Kiln\'s reminder cannot reach this person: Kiln has no address for them, so reach them on GitHub as @ada, or give the site seven more free days.');
-  const [bare] = view([account({ name: 'Eve Park' })], [site({ created_at: NOW - 5 * DAY, kept: 1 })]).needs_you;
-  assert.match(bare.detail, /Kiln has no address for them and they have no GitHub login, so all you can do is give the site seven more free days\.$/);
-});
-
-test('needs you: free days that ran out in the last week with nobody subscribing', () => {
-  const ended = (endedAgo, acct = {}, s = {}) => kinds(view([account(acct)], [site({ status: 'canceled', created_at: NOW - 7 * DAY - endedAgo, kept: 1, ...s })]));
-  assert.deepEqual(ended(0), ['trial_ended'], 'the moment they ended');
-  assert.deepEqual(ended(6 * DAY), ['trial_ended']);
-  assert.deepEqual(ended(7 * DAY), [], 'after a week it is no longer news');
-  assert.deepEqual(ended(DAY, { email: 'a@example.com' }), ['trial_ended'], 'with an address too: Kiln\'s own note went, and a word from a person may do more');
-  assert.deepEqual(ended(DAY, {}, { stripe_subscription_id: 'sub_1' }), [], 'a plan that ended is not free days that ran out');
-  assert.deepEqual(ended(DAY, {}, { access_until: NOW - 5 }), [], 'nor is a site that had a day from a plan');
-  assert.deepEqual(ended(DAY, {}, { status: 'trialing' }), [], 'a site still on its days has not ended');
-  const [row] = view([account({ email: 'a@example.com' })], [site({ id: 's9', status: 'canceled', created_at: NOW - 8 * DAY, kept: 1, name: 'Rowing Club' })]).needs_you;
-  assert.deepEqual({ ...row, detail: '' }, { kind: 'trial_ended', account_id: 'a1', site_id: 's9', key: `trial_ended:a1:s9:${NOW - DAY}`, who: 'a@example.com', label: 'Trial ended, not subscribed', detail: '', more_days: true });
-  assert.equal(row.detail, 'The free days of Rowing Club ended on November 23 and nobody subscribed, so editing is off: write to them at a@example.com and ask what held them back, or give the site seven more free days.');
-  // The site says when its days ended, for the page.
-  const s = view([account()], [site({ status: 'canceled', created_at: NOW - 8 * DAY })]).customers[0].sites[0];
-  assert.equal(s.trial_ended, NOW - DAY);
-  assert.equal(s.trial_ends, null);
-  // The newest ending first.
-  const two = view([account({ id: 'a1' }), account({ id: 'a2' })], [site({ id: 'older', account_id: 'a1', status: 'canceled', created_at: NOW - 12 * DAY, kept: 1 }), site({ id: 'newer', account_id: 'a2', status: 'canceled', created_at: NOW - 8 * DAY, kept: 1 })]);
-  assert.deepEqual(two.needs_you.map(x => x.site_id), ['newer', 'older']);
-});
-
-test('needs you: a payment that failed', () => {
-  const out = view([account({ email: 'a@example.com' })], [site({ status: 'past_due', kept: 1, stripe_subscription_id: 'sub_1', access_until: NOW + 2 * DAY })]);
-  assert.deepEqual(kinds(out), ['payment_failed']);
-  assert.equal(out.needs_you[0].detail, 'The last charge for ada/club did not go through and editing stops on November 26 unless a later one does: write to them at a@example.com, or look at the subscription in Stripe.');
-  assert.equal(out.needs_you[0].label, 'Payment failed');
-});
-
-test('needs you: a site added more than two days ago that is not ready to edit', () => {
-  const stuck = (s) => kinds(view([account({ email: 'a@example.com' })], [site(s)]));
-  assert.deepEqual(stuck({ created_at: NOW - 2 * DAY }), [], 'two days to the millisecond is still its first two days');
-  assert.deepEqual(stuck({ created_at: NOW - 2 * DAY - 1 }), ['stuck_setup']);
-  assert.deepEqual(stuck({ created_at: NOW - 5 * DAY, prepared_at: 5 }), ['stuck_setup'], 'Kiln is added, nothing is marked');
-  assert.deepEqual(stuck({ created_at: NOW - 5 * DAY, prepared_at: 5, firstpass_at: 6 }), []);
-  assert.deepEqual(stuck({ created_at: NOW - 5 * DAY, kept: 1 }), []);
-  assert.deepEqual(stuck({ created_at: NOW - 5 * DAY, prepared_at: 5, editor_seen: NOW - DAY }), [], 'someone is editing it: nothing is marked by a first pass, and it is not stuck');
-  assert.deepEqual(stuck({ created_at: NOW - 40 * DAY, status: 'canceled' }), [], 'a site that ended is not waiting for anything');
-  const [row] = view([account({ email: 'a@example.com' })], [site({ created_at: NOW - 5 * DAY, prepared_at: 5 })]).needs_you;
-  assert.equal(row.detail, 'ada/club was added 5 days ago and Kiln is in its repository, but nothing is marked for editing yet: write to them at a@example.com and offer to help.');
-  assert.equal(row.site_id, 's1');
-});
-
-test('needs you: someone who signed up between two and thirty days ago and has no site', () => {
-  const lone = (ago, over = {}, more = {}) => kinds(view([account({ created_at: NOW - ago, ...over })], [], more));
-  assert.deepEqual(lone(2 * DAY), []);
-  assert.deepEqual(lone(2 * DAY + 1), ['no_site']);
-  assert.deepEqual(lone(30 * DAY - 1), ['no_site']);
-  assert.deepEqual(lone(30 * DAY), [], 'after a month it is no longer news');
-  assert.deepEqual(lone(5 * DAY, {}, { asking: 'a1' }), [], 'the operator is not told to write to themself');
-  const [row] = view([account({ created_at: NOW - 4 * DAY, name: 'Eve Park' })], []).needs_you;
-  assert.deepEqual(row, { kind: 'no_site', account_id: 'a1', site_id: null, key: 'no_site:a1:-', who: 'Eve Park', label: 'No site yet', detail: 'Signed up 4 days ago and has not added a site: Kiln has no address for them and they have no GitHub login, so there is nobody to write to.' });
-  const [written] = view([account({ created_at: NOW - 4 * DAY, email: 'eve@example.com' })], []).needs_you;
-  assert.equal(written.detail, 'Signed up 4 days ago and has not added a site: write to them at eve@example.com and ask what stopped them.');
-});
-
-test('needs you is in order: the most urgent kind first, and the most pressing of each kind first', () => {
-  const out = view(
-    [account({ id: 'lone', created_at: NOW - 5 * DAY }), account({ id: 'lone2', created_at: NOW - 3 * DAY }), account({ id: 'a1' }), account({ id: 'a2', email: 'b@example.com' })],
-    [
-      site({ id: 'stuck', account_id: 'a2', created_at: NOW - 9 * DAY, status: 'active' }),
-      site({ id: 'failed', account_id: 'a2', status: 'past_due', kept: 1 }),
-      site({ id: 'late', account_id: 'a1', created_at: NOW - 5 * DAY, kept: 1 }),
-      site({ id: 'soon', account_id: 'a1', created_at: NOW - 6 * DAY, kept: 1 }),
-    ],
-  );
-  assert.deepEqual(out.needs_you.map(n => n.site_id || n.account_id), ['soon', 'late', 'failed', 'stuck', 'lone2', 'lone']);
-  for (const n of out.needs_you) assert.equal(n.detail.includes('—'), false);
-});
+// ─── what needs the operator (each kind and its conditions: test/cloud-needs.test.js) ──
 
 test('the operator\'s own accounts: marked, never in needs you, not counted in the funnel', () => {
   const op = account({ id: 'op', github_login: 'ada', email: 'ada@example.com', created_at: NOW - 40 * DAY });
@@ -216,20 +132,6 @@ test('the operator\'s own accounts: marked, never in needs you, not counted in t
   const bare = view([account({ id: 'op', github_login: 'ada' }), account({ id: 'x', created_at: NOW - 5 * DAY })], [], { asking: 'op' });
   assert.deepEqual(bare.customers.map(c => c.operator), [true, false]);
   assert.deepEqual(bare.needs_you.map(n => n.account_id), ['x']);
-});
-
-test('each line of needs you has a key: its kind, the account, and the site or "-"', () => {
-  const out = view([account({ id: 'a1', created_at: NOW - 5 * DAY }), account({ id: 'a2', created_at: NOW - 5 * DAY, email: 'b@example.com' })],
-    [site({ id: 's9', account_id: 'a2', status: 'past_due', kept: 1 })]);
-  assert.deepEqual(out.needs_you.map(n => n.key).sort(), ['no_site:a1:-', 'payment_failed:a2:s9']);
-});
-
-test('a line about a day carries that day in its key, so hiding it hides this occurrence and not the next', () => {
-  const failed = (until) => view([account({ email: 'b@example.com' })], [site({ id: 's9', status: 'past_due', kept: 1, stripe_subscription_id: 'sub_1', access_until: until })]).needs_you[0].key;
-  assert.equal(failed(NOW + 2 * DAY), `payment_failed:a1:s9:${NOW + 2 * DAY}`);
-  assert.notEqual(failed(NOW + 2 * DAY), failed(NOW + 32 * DAY), 'next month\'s failed charge is a new line');
-  const ending = (created) => view([account()], [site({ id: 's9', created_at: created, kept: 1 })]).needs_you[0].key;
-  assert.notEqual(ending(NOW - 5 * DAY), ending(NOW - 6 * DAY), 'free days given later end on another day');
 });
 
 // ─── the service ─────────────────────────────────────────────────────────────
@@ -273,7 +175,8 @@ test('the overview answers customers, needs_you and funnel beside everything it 
     assert.equal(by['acct-1'].operator, true, 'the operator is listed, and marked as the operator');
     assert.equal(by['acct-2'].operator, false);
     assert.deepEqual(o.funnel, { signed_up: 2, added_site: 1, set_up: 1, published: 0, paying: 0 }, 'the funnel counts customers: the operator\'s own paying site is not one');
-    assert.deepEqual(o.needs_you.map(n => [n.kind, n.account_id]), [['no_site', 'acct-2']]);
+    assert.deepEqual(o.needs_you.map(n => [n.kind, n.account_id]), [['trial_ending', 'acct-3'], ['not_set_up', 'acct-2']]);
+    assert.deepEqual(o.write, { send: false, from: null, name: null }, 'nothing is set up for sending a note from here');
     assert.equal(/gho_x|sub_live_1|csess|"gh"|stripe_customer_id":"cus/.test(JSON.stringify({ c: o.customers, n: o.needs_you, f: o.funnel })), false, 'no token and no id at Stripe in the new part');
     // Anyone else is refused, as before.
     assert.equal((await ask(env, '/admin/cloud/overview', 'other')).status, 403);
@@ -291,32 +194,32 @@ test('the operator hides a line of needs you for thirty days, and only the opera
   const post = (body, token = 'tok') => worker.fetch(new Request('https://worker.example/admin/cloud/needs/hide', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(body) }), env);
   const needs = async () => (await (await ask(env, '/admin/cloud/overview')).json()).needs_you.map(n => n.key);
   await quiet(async () => {
-    assert.deepEqual(await needs(), ['no_site:acct-2:-', 'no_site:acct-3:-']);
-    const res = await post({ key: 'no_site:acct-2:-' });
+    assert.deepEqual(await needs(), ['not_set_up:acct-2:-', 'not_set_up:acct-3:-']);
+    const res = await post({ key: 'not_set_up:acct-2:-' });
     assert.equal(res.status, 200);
     const said = await res.json();
     assert.equal(said.ok, true);
     assert.ok(Math.abs(said.until - (now + 30 * DAY)) < 60 * 1000, 'for thirty days');
-    assert.equal(kv.expires.get('nhide:no_site:acct-2:-') - Math.floor(Date.now() / 1000) > 29 * 86400, true, 'and KV lets it go by itself then');
-    assert.deepEqual(await needs(), ['no_site:acct-3:-'], 'hidden at once, on the very next load');
+    assert.equal(kv.expires.get('nhide:not_set_up:acct-2:-') - Math.floor(Date.now() / 1000) > 29 * 86400, true, 'and KV lets it go by itself then');
+    assert.deepEqual(await needs(), ['not_set_up:acct-3:-'], 'hidden at once, on the very next load');
     // Undo shows it again at once.
-    const undone = await post({ key: 'no_site:acct-2:-', undo: true });
+    const undone = await post({ key: 'not_set_up:acct-2:-', undo: true });
     assert.equal(undone.status, 200);
     assert.deepEqual(await undone.json(), { ok: true, hidden: false });
-    assert.deepEqual(await needs(), ['no_site:acct-2:-', 'no_site:acct-3:-']);
-    assert.equal((await post({ key: 'no_site:acct-2:-' })).status, 200, 'and hidden again');
-    assert.deepEqual(await needs(), ['no_site:acct-3:-']);
+    assert.deepEqual(await needs(), ['not_set_up:acct-2:-', 'not_set_up:acct-3:-']);
+    assert.equal((await post({ key: 'not_set_up:acct-2:-' })).status, 200, 'and hidden again');
+    assert.deepEqual(await needs(), ['not_set_up:acct-3:-']);
     // What is not a line of needs you is refused, and nothing is written.
-    for (const key of ['', 'no_site', 'other:acct-2:-', 'no_site:acct 2:-', 'no_site:acct-2:-:x', 42]) {
+    for (const key of ['', 'not_set_up', 'other:acct-2:-', 'not_set_up:acct 2:-', 'not_set_up:acct-2:-:x', 'no_site:acct-2:-', 'trial_no_address:acct-2:site-1:5', 42]) {   // the last two are kinds that are no longer made
       assert.equal((await post({ key })).status, 400, String(key));
     }
     assert.equal([...kv.map.keys()].filter(k => k.startsWith('nhide:')).length, 1);
     // Anyone else is refused.
     kv.map.set('csess:other', JSON.stringify({ account_id: 'acct-2', login: 'eve', gh: 'gho_y' }));
-    assert.equal((await post({ key: 'no_site:acct-3:-' }, 'other')).status, 403);
-    assert.equal((await post({ key: 'no_site:acct-2:-', undo: true }, 'other')).status, 403, 'nor can anyone else show one again');
-    assert.equal((await post({ key: 'no_site:acct-3:-' }, null)).status, 403);
-    assert.deepEqual(await needs(), ['no_site:acct-3:-']);
+    assert.equal((await post({ key: 'not_set_up:acct-3:-' }, 'other')).status, 403);
+    assert.equal((await post({ key: 'not_set_up:acct-2:-', undo: true }, 'other')).status, 403, 'nor can anyone else show one again');
+    assert.equal((await post({ key: 'not_set_up:acct-3:-' }, null)).status, 403);
+    assert.deepEqual(await needs(), ['not_set_up:acct-3:-']);
   });
 });
 
