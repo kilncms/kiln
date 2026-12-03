@@ -66,6 +66,14 @@ FEATURE_USE = "off"
 # While it is anything but "on", nothing is written or read, and its routes
 # answer that nothing is recorded.
 CUSTOMER_CARD = "off"
+# What the operator hears about customers (worker/owner-alerts.js): one email
+# to the operator, "Kiln: ...", when somebody subscribes, publishes a first
+# change during the free days, sets a subscription to end, or a payment fails,
+# and one list a morning of the people to write to that day (from
+# OPERATOR_SUMMARY_HOUR, 8 unless set, and before 12:00 in OPERATOR_TIMEZONE).
+# Each is sent once, and only to the operator's own address (NOTIFY_TO).
+# While it is anything but "on", none is sent and nothing is read for them.
+OWNER_ALERTS = "off"
 # The operator's alerts (worker/alerts.js): an email to the operator, "Kiln
 # alert: ...", when payments fail together, Stripe's messages are refused,
 # refused requests come in a burst or reach into another account (these three
@@ -214,6 +222,8 @@ FEATURE_USE = "on"
 # While it is anything but "on", nothing is written or read, and its routes
 # answer that nothing is recorded.
 CUSTOMER_CARD = "on"
+# What the operator hears about customers (worker/owner-alerts.js).
+OWNER_ALERTS = "on"
 # The operator's alerts (worker/alerts.js): an email to the operator, "Kiln
 # alert: ...", when payments fail together, Stripe's messages are refused,
 # refused requests come in a burst or reach into another account (these three
@@ -338,6 +348,8 @@ FEATURE_USE = "on"
 # While it is anything but "on", nothing is written or read, and its routes
 # answer that nothing is recorded.
 CUSTOMER_CARD = "on"
+# What the operator hears about customers (worker/owner-alerts.js).
+OWNER_ALERTS = "on"
 # The operator's alerts (worker/alerts.js): an email to the operator, "Kiln
 # alert: ...", when payments fail together, Stripe's messages are refused,
 # refused requests come in a burst or reach into another account (these three

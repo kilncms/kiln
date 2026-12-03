@@ -96,6 +96,7 @@ import { securityOn, noteSecurity, pruneSecurityLog } from './security-log.js';
 import { problemsOn, noteProblem, notePublishFailed, pruneProblems, refusedAfterRetries, refusedAtDoor } from './problems.js';
 import { featuresOn, noteFeature, pruneFeatureUse } from './feature-use.js';
 import { alertsOn, alertSecurity, alertPublishes, alertTest } from './alerts.js';
+import { ownerAlertsOn, morningSummary } from './owner-alerts.js';
 import { handleGithubWebhook, sweepHosting, previewDecided } from './hosted.js';
 import { VIA_KILN } from './prepare.js';
 import { keepsReady, keptStands } from './keeps.js';
@@ -189,6 +190,9 @@ export default {
     // Feature use (feature-use.js): weeks older than 400 days, and the rows of sites no longer on Kiln, go. It is
     // not called while FEATURE_USE is off.
     if (featuresOn(env)) await cronJob('features', () => pruneFeatureUse(env));
+    // The operator's morning list (owner-alerts.js): who to write to today, once a day, at the first run inside
+    // the morning hours of the operator's time zone. It is not called while OWNER_ALERTS is off.
+    if (ownerAlertsOn(env)) await cronJob('owner_summary', () => morningSummary(env));
     // The schedule's heartbeat, last: when this run ended, for /healthz?deep=1 (`cron_age_s`) and the
     // outside watcher that reads it. It names no one, so it needs no setting.
     await noteHeartbeat(env);
