@@ -24,9 +24,9 @@ function fourWays(kind, subject, words, facts = {}) {
   }
 }
 
-test('drafts: there are seventeen, each with the words the compose dialog lists it by, and anything else is no draft', () => {
-  assert.deepEqual(DRAFT_KINDS, ['blank', 'say_hello', 'not_set_up', 'copied_for_you', 'stuck_setup', 'not_published', 'first_publish', 'trial_ending', 'trial_ended', 'site_taken_off', 'more_days_given', 'come_back', 'check_in', 'payment_failed', 'thank_you_paid', 'paid_month', 'its_live']);
-  assert.deepEqual(DRAFTS.map(d => d[1]), ['A blank note', 'Say hello', 'Not set up yet', 'Your site is copied in', 'Stuck in set-up', 'Try one change', 'First change is live', 'Trial ending', 'Trial ended: what stopped you', 'Took their site off: why', '7 more days added', 'Come back, with a reason', 'Check in', 'Payment failed', 'Thank you for subscribing', 'A month in', 'What you asked for is live']);
+test('drafts: there are twenty, each with the words the compose dialog lists it by, and anything else is no draft', () => {
+  assert.deepEqual(DRAFT_KINDS, ['blank', 'say_hello', 'not_set_up', 'no_site_last', 'copied_for_you', 'stuck_setup', 'not_published', 'first_publish', 'invite', 'trial_ending', 'trial_ended', 'site_taken_off', 'cancel_why', 'more_days_given', 'come_back', 'check_in', 'payment_failed', 'thank_you_paid', 'paid_month', 'its_live']);
+  assert.deepEqual(DRAFTS.map(d => d[1]), ['A blank note', 'Say hello', 'Not set up yet', 'Still want to try Kiln?', 'Your site is copied in', 'Stuck in set-up', 'Try one change', 'First change is live', 'Let someone else edit', 'Trial ending', 'Trial ended: what stopped you', 'Took their site off: why', 'Cancelled: why', '7 more days added', 'Come back, with a reason', 'Check in', 'Payment failed', 'Thank you for subscribing', 'A month in', 'What you asked for is live']);
   for (const [kind] of DRAFTS) {
     const d = draftFor(kind, { ...FACTS, first: 'Ben', operator: 'Olive' });
     assert.equal(typeof d.subject, 'string');
