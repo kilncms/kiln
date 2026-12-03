@@ -140,7 +140,7 @@ test('the lists the pieces share hold what the plan names, and nothing else was 
   assert.deepEqual([...LOG_KINDS], ['note', 'wrote', 'replied', 'call', 'came_for', 'left_reason', 'asked', 'wants_setup', 'wants_days']);
   // What a person asked for is not contact with them, and the operator cannot add it by hand.
   for (const kind of ['wants_setup', 'wants_days']) assert.ok(!CONTACT_KINDS.includes(kind) && !ADD_KINDS.includes(kind), kind);
-  assert.deepEqual(LOG_VIA, { wrote: ['kiln', 'mail'], left_reason: ['screen', 'stripe'] });
+  assert.deepEqual(LOG_VIA, { wrote: ['kiln', 'mail', 'auto'], left_reason: ['screen', 'stripe'] });
   assert.deepEqual(LEFT_REASONS.map(r => r.code), ['price', 'missing_feature', 'too_hard_to_set_up', 'not_now', 'chose_other', 'got_what_i_needed', 'no_answer', 'something_broke', 'other']);
   assert.equal(LEFT_REASONS.find(r => r.code === 'something_broke').label, 'Something broke or was confusing');
   assert.deepEqual(ACTIVITY_KINDS.slice(-4), ['address_confirmed', 'said_why', 'asked_operator', 'operator_copied']);
