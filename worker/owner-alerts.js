@@ -38,6 +38,7 @@ import { planOf } from './mail.js';   // the plan by the name customers read, ne
 import { take } from './gates.js';
 import { notReady, autoNotesOn } from './engage.js';
 import { NOTE_LABELS, DID_WORDS } from './auto-notes-admin.js';
+import { plainName } from './operator-write.js';   // names, site names and words in an alert: plain letters on one line, as in the notes
 
 const MARK_DAYS = 400;
 const SUMMARY_HOUR = 8;       // unless OPERATOR_SUMMARY_HOUR says another
@@ -227,7 +228,7 @@ export function summaryHour(env) {
 }
 
 /** A person's words on one line of a plain-text mail: no line breaks, no control characters, cut short. */
-const oneLine = (v, most = 300) => { const t = String(v || '').replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, ' ').replace(/\s+/g, ' ').trim(); return Array.from(t).length > most ? `${Array.from(t).slice(0, most - 1).join('')}…` : t; };
+const oneLine = (v, most = 300) => { const t = plainName(v || ''); return Array.from(t).length > most ? `${Array.from(t).slice(0, most - 1).join('')}…` : t; };
 /** "Dec 3, 14:05" in the operator's time zone. */
 function whenWords(ms, env) {
   const say = (timeZone) => new Date(Number(ms)).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone });

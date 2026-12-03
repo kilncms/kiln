@@ -13,7 +13,7 @@ import { fakeD1, cloudEnv, addSite, addAccount, schemaFiles, d1Skip } from './d1
 import { runAutoNotes, autoMoreDays, notesDue, saveNoteSetting, noteSettings, checkWords, previewNote, wordsFor, stopNotesPage, stopNotes, inHours, AUTO_NOTES, AUTO_KEYS, ONBOARDING, FOOTER } from '../worker/auto-notes.js';
 import { autoNotesPeople } from '../worker/cloud.js';
 import { askedMoreDays } from '../worker/asks.js';
-import { draftFor, DRAFT_KINDS } from '../worker/operator-write.js';
+import { draftFor, DRAFT_KINDS, firstName, noteFacts, plainName } from '../worker/operator-write.js';
 import { RUNBOOK_HTML } from '../worker/runbook.js';
 
 const MIN = 60e3, HOUR = 3600e3, DAY = 86400e3;
@@ -382,13 +382,16 @@ test('migration 0030, the by-hand delete, and the worker\'s file lists', { skip:
   assert.deepEqual(cols(after, 'auto_notes'), ['key', 'state', 'subject', 'text', 'updated_at']);
   assert.throws(() => after.db.exec(readFileSync(schemaFiles()[AT], 'utf8')), /duplicate column name: notes_token/);
   const command = RUNBOOK_HTML.match(/--command "(DELETE FROM activity[^"]*)"/)[1];
-  after.exec("INSERT INTO gates (key, n, until) VALUES ('auto:hello:acct-1:-', 1, 9), ('autofail:auto:hello:acct-1:-', 1, 9), ('auto:hello:acct-2:-', 1, 9)");
+  after.exec("INSERT INTO gates (key, n, until) VALUES ('auto:hello:acct-1:-', 1, 9), ('autofail:auto:hello:acct-1:-', 1, 9), ('auto:hello:acct-2:-', 1, 9), ('oalert:auto_send_failed_one:auto:hello:acct-1:-:2026-12-07', 1, 9), ('oalert:auto_gave_up:auto:hello:acct-1:-', 1, 9), ('oalert:auto_send_failed_one:auto:hello:acct-2:-:2026-12-07', 1, 9)");
   after.db.exec(command.replaceAll('ACCOUNT_ID', 'acct-1'));
-  assert.deepEqual(after.db.prepare('SELECT key FROM gates').all().map(r => r.key), ['auto:hello:acct-2:-']);
+  assert.deepEqual(after.db.prepare('SELECT key FROM gates ORDER BY key').all().map(r => r.key), ['auto:hello:acct-2:-', 'oalert:auto_send_failed_one:auto:hello:acct-2:-:2026-12-07'], 'the account\'s alert marks go too (N4)');
   const read = (f) => readFileSync(new URL(`../${f}`, import.meta.url), 'utf8');
   assert.match(read('cli/prepack.mjs'), /'worker\/auto-notes\.js'/);
   assert.match(read('cli/index.mjs'), /'auto-notes\.js'/);
   assert.match(read('docs/deleting-data.md'), /DELETE FROM gates WHERE key GLOB/);
+  assert.match(read('docs/deleting-data.md'), /key GLOB 'oalert:auto_\*:<id>:\*'/);
+  assert.match(RUNBOOK_HTML, /list <code>oalert:auto_<\/code>/);
+  assert.match(read('docs/deleting-data.md'), /list `oalert:auto_`/);
 });
 
 test('notesDue is a function of what it is given: the same facts and moment give the same notes', () => {
@@ -431,4 +434,22 @@ test('L4: no automatic days for a site the operator already gave days to', { ski
   assert.deepEqual(r, { given: false, reason: 'operator_gave' });
   assert.equal(calls, 0);
   assert.equal(Number((await env.kiln_cloud.prepare("SELECT n FROM gates WHERE key = 'autodays:site-ada'").first())?.n || 0), 0, 'the once mark is given back');
+});
+
+test('N3: a first name and a site name are filled in as plain letters on one line: a name of only zero-width characters greets "Hi there!"; a direction override and a line break are taken out; an accent or an apostrophe is unchanged', () => {
+  const env = { OPERATOR_NAME: 'Olive Example' }, opts = { trialDays: 7, dashboard: 'https://app.example' };
+  const facts = (name, siteName = 'Club') => noteFacts(env, { name, sites: [] }, { id: 'site-1', name: siteName }, opts);
+  const said = (f) => wordsFor('hello', f, { subject: 'Hello', text: '{hi} About {site}.' }).text;
+  const zw = '​‌‍‎‏⁠⁤﻿';
+  assert.equal(facts(zw).first, null);
+  assert.equal(said(facts(zw)), 'Hi there! About Club.');
+  assert.match(wordsFor('hello', facts(zw)).text, /Hi there!/);
+  assert.doesNotMatch(wordsFor('hello', facts(zw)).text, /[​-‏⁠-⁤﻿]/);
+  assert.equal(said(facts('‮Ada‬\nLovelace', 'Club‮ Page\r\nTwo⁦\u0085⁩')), 'Hi Ada! About Club Page Two.');
+  assert.equal(plainName('‮Ada‬\nLovelace⁧'), 'Ada Lovelace');
+  assert.equal(firstName('‪Ada\u0085Lovelace'), 'Ada');
+  assert.equal(said(facts("Zoë O'Brien", "Café d'Amélie")), "Hi Zoë! About Café d'Amélie.");
+  for (const same of ["Renée D'Arcy", 'D’Arcy', 'Zoë', 'José']) assert.equal(plainName(same), same, same);
+  assert.equal(firstName('D’Arcy Smith'), 'D’Arcy');
+  assert.equal(facts('Ada', null).site_label, 'site-1', 'no name: the site\'s id, as before');
 });

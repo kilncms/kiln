@@ -66,10 +66,19 @@ export const DRAFTS = Object.freeze([
 export const DRAFT_KINDS = Object.freeze(DRAFTS.map(([kind]) => kind));
 
 const oneLine = (v) => String(v ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
+/**
+ * Text a person typed (a name, a site's name) as plain letters on one line, for filling into a note, a draft or
+ * the operator's alerts: control characters (C0 and C1) become a space; zero-width characters (U+200B to U+200F,
+ * U+2060 to U+2064, U+FEFF) and the ones that change the direction of text (U+202A to U+202E, U+2066 to U+2069)
+ * are taken out; runs of whitespace become one space. What is stored is not changed.
+ */
+export function plainName(v) {
+  return String(v ?? '').replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ').replace(/[\u200b-\u200f\u2060-\u2064\ufeff\u202a-\u202e\u2066-\u2069]+/g, '').replace(/\s+/g, ' ').trim();
+}
 const cutTo = (s, max) => (chars(s) > max ? Array.from(s).slice(0, max).join('') : s);
 /** The first word of a name, or nothing: an address or a handle is not a name to greet by. */
 export function firstName(name) {
-  const first = oneLine(name).split(' ')[0] || '';
+  const first = plainName(name).split(' ')[0] || '';
   return first && !/[@<>]/.test(first) ? cutTo(first, 40) : '';
 }
 /** The operator's name as the service is told it: one line, nothing a mail header could be bent with. */
@@ -266,7 +275,7 @@ function factsFor(env, who, site, { trialDays, dashboard, told = null, asked = n
     first: firstName(who.name) || null,
     operator: firstName(operatorName(env)) || null,
     operator_name: operatorName(env) || null,
-    site_label: site ? site.name || site.repo || SITE_HOST(site.origin) || site.id : null,
+    site_label: site ? plainName(site.name) || site.repo || SITE_HOST(site.origin) || site.id : null,
     site_origin: origin,
     // Where the editor opens: on the site itself when its files are on GitHub, from the dashboard when Kiln keeps them.
     editor_link: site ? (site.kept || !origin ? dashboard : `${origin}/kiln`) : null,
