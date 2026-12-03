@@ -112,6 +112,9 @@ function walk(text, out, depth) {
     for (const p of parts) walk(p, out, depth + 1);
     return;
   }
+  // A picture shown inside the words (a signature logo: an image with a Content-ID, not marked as an attachment) is
+  // passed over: the words are kept, never the picture. A file attached is still an attachment.
+  if (ct.type.startsWith('image/') && !disposition.startsWith('attachment') && field(headers, 'content-id')) { out.inline = (out.inline || 0) + 1; return; }
   if (disposition.startsWith('attachment') || /filename\*?\s*=/.test(disposition) || ct.name) { out.attachment = true; return; }
   if (ct.type === 'text/plain' || ct.type === 'text/html') {
     const words = decode(bodyBytes(body, field(headers, 'content-transfer-encoding')), ct.charset);
@@ -150,14 +153,31 @@ export function fromAddress(v) {
  * a header.from that is another domain: not passed.
  */
 export function dmarcPassed(headers, fromDomain) {
+  return authPassed(headers, fromDomain).dmarc;
+}
+
+/** A domain that is the From's domain or one under it (relaxed alignment). */
+const aligned = (d, fromDomain) => { const a = String(d || '').toLowerCase().replace(/^.*@/, '').replace(/\.$/, ''), f = String(fromDomain || '').toLowerCase(); return !!a && !!f && (a === f || a.endsWith(`.${f}`)); };
+
+/**
+ * What Cloudflare's own check passed for the From's domain, read from the
+ * FIRST Authentication-Results field only, and only when its authserv-id is
+ * Cloudflare's: { any, dmarc }. `any` is a pass of SPF (smtp.mailfrom, or
+ * smtp.helo, of that domain), DKIM (header.d, or header.i, of that domain) or
+ * DMARC (header.from that domain, or none named); `dmarc` is DMARC alone.
+ */
+export function authPassed(headers, fromDomain) {
+  const no = { any: false, dmarc: false };
   const v = field(headers, 'authentication-results');
-  if (!v) return false;
+  if (!v) return no;
   const [id, ...results] = v.split(';').map(s => s.trim());
-  if ((id.split(/\s+/)[0] || '').toLowerCase() !== AUTHSERV) return false;
-  const dmarc = results.find(s => /^dmarc\s*=/i.test(s));
-  if (!dmarc || !/^dmarc\s*=\s*pass\b/i.test(dmarc)) return false;
-  const from = /\bheader\.from\s*=\s*([^\s;()]+)/i.exec(dmarc);
-  return !from || from[1].toLowerCase() === String(fromDomain || '').toLowerCase();
+  if ((id.split(/\s+/)[0] || '').toLowerCase() !== AUTHSERV) return no;
+  const prop = (s, name) => (new RegExp(`\\b${name.replace('.', '\\.')}\\s*=\\s*([^\\s;()]+)`, 'i').exec(s) || [])[1] || null;
+  const passed = (method) => results.filter(s => new RegExp(`^${method}\\s*=\\s*pass\\b`, 'i').test(s));
+  const dmarc = passed('dmarc').some(s => { const f = prop(s, 'header.from'); return !f || f.toLowerCase() === String(fromDomain || '').toLowerCase(); });
+  const spf = passed('spf').some(s => aligned(prop(s, 'smtp.mailfrom') || prop(s, 'smtp.helo'), fromDomain));
+  const dkim = passed('dkim').some(s => aligned(prop(s, 'header.d') || prop(s, 'header.i'), fromDomain));
+  return { any: dmarc || spf || dkim, dmarc };
 }
 
 const AUTO_SUBJECT = /\b(auto[- ]?reply|auto[- ]?response|automatic reply|automatische antwort|réponse automatique|respuesta automática|out of (the )?office|vacation (reply|response)|undeliverable|undelivered mail|delivery status notification|delivery (has )?failed|mail delivery (failed|subsystem)|returned mail|failure notice|message not delivered)/i;
@@ -266,7 +286,9 @@ export async function keepReply(message, env, { now = Date.now() } = {}) {
   if (m.report) return skip('report');
   const from = fromAddress(field(m.headers, 'from'));
   if (!from) return skip('from');
-  if (!dmarcPassed(m.headers, from.split('@')[1])) return skip('authentication');
+  // Recorded on any one of SPF, DKIM or DMARC passing for the sender's domain; more days only on DMARC (below).
+  const auth = authPassed(m.headers, from.split('@')[1]);
+  if (!auth.any) return skip('authentication');
   if (m.attachment) return skip('attachment');
   const id = String(field(m.headers, 'message-id') || '').trim();
   if (!/^<?[^\s<>]+@[^\s<>]+>?$/.test(id)) return skip('message_id');
@@ -278,7 +300,8 @@ export async function keepReply(message, env, { now = Date.now() } = {}) {
   if (!await take(env.kiln_cloud, `reply:${seen}`, { until: now + SEEN_DAYS * 86400e3, now })) return skip('seen');
   const line = await addLine(env, { account_id: account, kind: 'replied', text: words, by: 'person', via: 'mail', at: now });
   let days = null;
-  if (asksMoreTime(words)) {
+  if (asksMoreTime(words) && !auth.dmarc) days = { given: false, reason: 'not_dmarc' };
+  else if (asksMoreTime(words)) {
     const site = await siteAskedAbout(env, account);
     days = site
       ? await autoMoreDays(env, account, site, { now, grant: (s) => moreFreeDays(env, s, { always: true, now }), origin: serviceAddress(env) || null })

@@ -66,6 +66,10 @@
  *   POST /admin/cloud/write      → (owner only) {account_id, site_id?, kind, subject, text, send_id, via: kiln|mail, about_log_id?}: ONE note from the operator to that account's address, sent once and logged; via mail only logs it
  *   POST /admin/cloud/customer/copy → (owner only) {account_id, address, name?, theirs: true}: copies the site at that address into that person's account, as their own "Bring my site in" would (operator-copy.js)
  *   POST /admin/cloud/site/recopy   → (owner only) {account_id, site_id, over_edits?: true}: runs the copy of one of their copied sites again; refused when they have published to it, unless over_edits is true
+ *   GET  /admin/cloud/notes      → (owner only) every automatic note: setting, Kiln's words, the operator's own, sent/answered/next-thing counts (auto-notes-admin.js)
+ *   POST /admin/cloud/notes/save → (owner only) {key, on?, subject?, text?, reset?}: one note on or off, the operator's own words, or Kiln's back
+ *   POST /admin/cloud/notes/preview → (owner only) {key, subject?, text?, account_id?}: the note as it would read, for that person or a sample one; sends nothing
+ *   POST /admin/cloud/customer/auto → (owner only) {account_id, pause_days? | resume: true | stop: true}: the automatic notes for one person
  *   GET  /admin/cloud/checks     → (owner only) the latest daily check of each site (daily-check.js)
  *   GET  /admin/cloud/totals     → (owner only) one line of totals a day for all of Kiln, newest first, up to 400 (daily-totals.js): ?limit=
  *   GET  /admin/cloud/security   → (owner only) the refusals of the last days by kind and hour (security-log.js): ?days= (7, at most 90)
@@ -89,7 +93,7 @@ import { planFirstPass, applyFirstPass, publicFirstPass, firstPassSentence, astr
 import { planUpdate, applyUpdate, publicUpdate, updateSentence, editorStanding, latestStamp, rememberLatest, noteRepoBuild, UPDATE_COMMAND } from './update.js';
 import { checkSite, editingOffLine, domainWaitingLine } from './sitecheck.js';
 import { noteActivity, notePublished, noteSiteRemoved, forgetActivity, activityOn, activityPage, recentActivity, subscriptionStarts } from './activity.js';
-import { cardOn, customerPage, saveCard, addLog, removeLine, markTold, noteFreeDays, cardFacts, withCards, csvFacts, customersCsv, operatorTimeZone, dayIn, LEFT_REASONS } from './customer-card.js';
+import { cardOn, customerPage, saveCard, addLog, removeLine, markTold, noteFreeDays, cardFacts, withCards, csvFacts, customersCsv, operatorTimeZone, dayIn, LEFT_REASONS, answering } from './customer-card.js';
 import { NEED_KEY_RE, NEEDS_HIDE_DAYS, carriedKey, needsFor, needsInOrder, foldNeeds } from './needs.js';
 import { pastSites } from './past-sites.js';
 import { autoMoreDays } from './auto-notes.js';
@@ -101,7 +105,8 @@ import { totalsOn, totalsPage } from './daily-totals.js';
 import { securityOn, noteSecurity, securityPage } from './security-log.js';
 import { problemsOn, noteProblem, forgetProblems, problemsPage } from './problems.js';
 import { featuresOn, noteFeature, forgetFeatureUse, featuresPage } from './feature-use.js';
-import { addressConfirmOn, cameFromPagesOn, editorDaysOn, firstQuestionsOn, notReady } from './engage.js';
+import { addressConfirmOn, cameFromPagesOn, editorDaysOn, firstQuestionsOn, notReady, autoNotesOn } from './engage.js';
+import { autoOverview, withoutAutomatic, notesPage, saveNote, previewOf, customerAuto, weekFacts, repliesWaiting, kilnSent, yesterdayStart } from './auto-notes-admin.js';
 import { askAddress, addressFor, withAddressStates } from './address.js';
 import { countPublish, forgetEditorDays, editorDaysBySite } from './editor-days.js';
 import { alertPayments, alertStripeRefused } from './alerts.js';   // alerts.js imports notifyOwner from here
@@ -4262,8 +4267,10 @@ export async function handleCloud(request, env, url, path, tools = {}) {
       const leftOff = new Set((facts?.cards || []).filter(c => c.off_list === 'mine' || c.off_list === 'same_person').map(c => c.account_id));
       const insights = buildInsights(leftOff.size ? rows.filter(r => !leftOff.has(r.account_id)) : rows, accounts.n - leftOff.size, price);
       let people = {};
+      // While AUTO_NOTES is on, what the automatic notes see of each person is collected on the same reading.
+      const collected = autoNotesOn(env) ? [] : null;
       // The same reading the morning summary lists from (peopleNow), so the page and that mail name the same people.
-      try { people = await peopleNow(env, rows, { asking: sess.account_id, facts }); }
+      try { people = await peopleNow(env, rows, { asking: sess.account_id, facts, collect: collected }); }
       // `customers_not_read` lets the admin page say so: without it a failed read looks the same as an older service.
       catch (e) { console.warn(JSON.stringify({ evt: 'cloud_customers_not_read', detail: String(e?.message || e).slice(0, 160) })); people = { customers_not_read: true }; }
       // Each customer's card, and what people said they came for, left for and asked for. Only added, and left
@@ -4281,6 +4288,12 @@ export async function handleCloud(request, env, url, path, tools = {}) {
       people.customers = await withAddressStates(env, people.customers);
       // Whether a note can be sent from here, and as whom (operator-write.js).
       people.write = writeSetup(env);
+      // While AUTO_NOTES is on (auto-notes-admin.js): `replies_waiting`, `kiln_sent`, and on each customer `auto` and
+      // `next_note`. Absent while it is off; left out, with `auto_notes_not_read`, when its tables cannot be read.
+      if (collected && Array.isArray(people.customers)) {
+        try { Object.assign(people, await autoOverview(env, { now: Date.now(), customers: people.customers, entries: collected, rows, ending: await endingBySite(env) })); }
+        catch (e) { console.warn(JSON.stringify({ evt: 'auto_notes_not_read', detail: String(e?.message || e).slice(0, 160) })); people.auto_notes_not_read = true; }
+      }
       // The activity record's newest lines (activity.js recentActivity: the last 90 days, at most 200), for the
       // admin's What happened and the funnel's dates. Only added, only while the record is on, and left out when
       // it cannot be read, so the admin goes on with the dates it already has. It reads what is kept and keeps nothing.
@@ -4387,6 +4400,24 @@ export async function handleCloud(request, env, url, path, tools = {}) {
       if (!cardOn(env)) return json({ ok: true, recording: false });
       try { const said = await cardRoute(); return json(said.body, said.status); }
       catch (e) { console.warn(JSON.stringify({ evt: 'customer_card_failed', detail: String(e?.message || e).slice(0, 160) })); return json({ error: 'The customer card could not be read or saved just now.', code: 'card_not_available' }, 503); }
+    }
+    // The automatic notes (auto-notes-admin.js): every note with its words and counts, saving the operator's
+    // own words and each note's on/off, a preview that sends nothing, and pausing, resuming or stopping the
+    // notes for one person. They answer whatever AUTO_NOTES says (the words can be ready before it is on);
+    // a database migration 0030 has not reached answers 503 not_ready. Refusals are { error, code }.
+    const notesRoute = {
+      'GET /admin/cloud/notes': async () => ({ status: 200, body: await notesPage(env, { rows: await operatorSiteRows(env) }) }),
+      'POST /admin/cloud/notes/save': async () => answering(async () => saveNote(env, await request.json().catch(() => null))),
+      'POST /admin/cloud/notes/preview': async () => answering(async () => previewOf(env, await request.json().catch(() => null), { trialDays: TRIAL_GRACE_DAYS, dashboard: env.CLOUD_DASHBOARD || 'https://app.kilncms.com' })),
+      'POST /admin/cloud/customer/auto': async () => answering(async () => customerAuto(env, await request.json().catch(() => null))),
+    }[`${request.method} ${path}`];
+    if (notesRoute) {
+      try { const said = await notesRoute(); return json(said.body, said.status); }
+      catch (e) {
+        if (notReady(e)) return json({ error: 'The automatic notes are not set up on this database yet (migration 0030).', code: 'not_ready' }, 503);
+        console.warn(JSON.stringify({ evt: 'auto_notes_route_failed', detail: String(e?.message || e).slice(0, 160) }));
+        return json({ error: 'The automatic notes could not be read or saved just now.', code: 'notes_not_available' }, 503);
+      }
     }
     // The customers as a file for a spreadsheet: one row a customer with the card and every line of the log,
     // the operator's own accounts left out (customersCsv). Read when asked; nothing is kept.
@@ -4956,9 +4987,10 @@ async function cardFactsOrNone(env) {
  * two cannot name different people. `rows` are operatorSiteRows after
  * siteSummaries; `asking` is the operator's own account.
  */
-async function peopleNow(env, rows, { asking = null, facts = null } = {}) {
-  const people = buildCustomers(await customerAccounts(env), rows, { asking, card: facts, starts: await subscriptionStarts(env), timeZone: operatorTimeZone(env), past: await pastSites(env) });
-  const sorted = await sortHidden(env, people.needs_you);
+async function peopleNow(env, rows, { asking = null, facts = null, collect = null } = {}) {
+  const people = buildCustomers(await customerAccounts(env), rows, { asking, card: facts, starts: await subscriptionStarts(env), timeZone: operatorTimeZone(env), past: await pastSites(env), collect });
+  // While AUTO_NOTES is on, a line an automatic note that is on covers is Kiln's to write, not the operator's (auto-notes-admin.js).
+  const sorted = await sortHidden(env, await withoutAutomatic(env, people.needs_you));
   // One person, one place: folded after the hidden lines are out, so a hidden line folds nothing and is not folded in.
   people.needs_you = foldNeeds(sorted.shown);
   people.needs_hidden = { count: sorted.hidden.length, lines: sorted.hidden };
@@ -5004,12 +5036,37 @@ export async function autoNotesPeople(env, { now = Date.now() } = {}) {
   await siteSummaries(env, rows);
   const collect = [];
   buildCustomers(await customerAccounts(env), rows, { now, asking: await operatorAccountId(env), card: await cardFactsOrNone(env), starts: await subscriptionStarts(env), timeZone: operatorTimeZone(env), past: await pastSites(env), collect });
+  return { people: collect, ending: await endingBySite(env), origin: serviceAddress(env) || null };
+}
+
+/** When each site's subscription was last set to end, from the activity record; empty while it is not kept. */
+async function endingBySite(env) {
   const ending = {};
   try {
     const r = await env.kiln_cloud.prepare("SELECT site_id, MAX(at) AS at FROM activity WHERE kind = 'subscription_ending' AND site_id IS NOT NULL GROUP BY site_id").all();
     for (const e of r?.results || []) ending[e.site_id] = Number(e.at) || 0;
   } catch { /* no record kept: no note about a cancel */ }
-  return { people: collect, ending, origin: serviceAddress(env) || null };
+  return ending;
+}
+
+/**
+ * The morning mail's facts (owner-alerts.js morningSummary), read outside any
+ * request: "Write to these people today" as needsYouToday, and while
+ * AUTO_NOTES is on, the replies waiting, what Kiln sent yesterday with what
+ * each person did after, and on `week` the last seven days. Throws when the
+ * customers cannot be read.
+ */
+export async function morningFacts(env, { now = Date.now(), week = false } = {}) {
+  const rows = await operatorSiteRows(env);
+  await siteSummaries(env, rows);
+  const people = await peopleNow(env, rows, { asking: await operatorAccountId(env), facts: await cardFactsOrNone(env) });
+  if (!autoNotesOn(env)) return { needs: people.needs_you };
+  const whoBy = new Map((people.customers || []).map(c => [c.id, c.who]));
+  const timeZone = operatorTimeZone(env);
+  const from = yesterdayStart(now, timeZone), today = dayIn(now, timeZone);
+  const replies = await repliesWaiting(env, { now, whoBy });
+  const sent = (await kilnSent(env, { from, rows, whoBy })).filter(s => dayIn(s.at, timeZone) !== today);
+  return { needs: people.needs_you, replies, sent, ...(week ? { week: await weekFacts(env, { now, customers: people.customers || [], rows }) } : {}) };
 }
 
 // ─── The operator's facts (GET /admin/cloud/overview, /admin/cloud/site, /admin/cloud/payments) ──
