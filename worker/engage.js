@@ -15,7 +15,9 @@
  *                      copy button would start it, and only what could not start or failed goes to the
  *                      operator; a setting of this piece, not a switch of its own)
  *   OPERATOR_COPY      the operator copies a site in for a person, or runs a copy again
- *   AUTO_NOTES         Kiln sends each customer the note their stage calls for, by itself (auto-notes.js, migration 0030)
+ *   AUTO_NOTES         Kiln sends each customer the note their stage calls for, by itself (auto-notes.js, migration 0030);
+ *                      "mine" is a third value: the notes go only to the accounts the operator left off the list as
+ *                      his own (the card's off_list "mine"), each treated as a new person, and to nobody else
  *
  * Each is on only when its setting is exactly "on", there is a database, and
  * what it stands on is there too (said at each below). While one is off its
@@ -50,8 +52,19 @@ export const setUpForMeOn = (env) => set(env, 'SET_UP_FOR_ME') && cardOn(env) &&
 export const setUpAutomaticOn = (env) => setUpForMeOn(env) && String(env?.SET_UP_AUTOMATIC || '').trim() === 'on';
 /** Needs the copying of sites. */
 export const operatorCopyOn = (env) => set(env, 'OPERATOR_COPY') && bringOn(env);
-/** Needs the customer card (each note is a line of its log), customer mail (the sender) and the operator's name (the notes are signed with it). */
-export const autoNotesOn = (env) => set(env, 'AUTO_NOTES') && cardOn(env) && customerMailOn(env) && !!operatorFirst(env);
+/**
+ * The automatic notes: 'on' (everybody the rules allow), 'mine' (only the accounts the operator left off the list
+ * as his own, to try the notes on production with nobody else written to) or 'off'. Any other value is 'off'.
+ * Needs the customer card (each note is a line of its log), customer mail (the sender) and the operator's name
+ * (the notes are signed with it).
+ */
+export const autoNotesMode = (env) => {
+  const v = String(env?.AUTO_NOTES || '').trim();
+  if ((v !== 'on' && v !== 'mine') || !env?.kiln_cloud || !cardOn(env) || !customerMailOn(env) || !operatorFirst(env)) return 'off';
+  return v;
+};
+/** The notes go to everybody the rules allow. Only "on": in "mine" the operator's list and morning mail stay as they are. */
+export const autoNotesOn = (env) => autoNotesMode(env) === 'on';
 /** Replies coming back into Kiln (replies-in.js): needs the customer card (a reply is a line of its log). Off, the email handler only forwards. */
 export const repliesInOn = (env) => set(env, 'REPLIES_IN') && cardOn(env);
 

@@ -33,13 +33,23 @@
  *   9. nothing at all while AUTO_NOTES is off (engage.js), and each note on or
  *      off by the operator's setting (come_back is off until they turn it on).
  *
+ * AUTO_NOTES "mine" (engage.js autoNotesMode) tries all of this on production
+ * with nobody real written to: the job looks only at the accounts the operator
+ * left off the list as his own (the card's off_list "mine"), treats each as a
+ * new person under every rule above, and writes to nobody else. The moment the
+ * notes first ran (rule 4) is not written then, so the day the setting becomes
+ * "on" stays the day the people already here are counted from.
+ *
+ * tryNote sends one note now, as the job would, to the operator's own inbox or
+ * to one of his "mine" accounts, for the operator to read (the admin page's Try).
+ *
  * Every rule takes `now`; nothing here reads the clock itself.
  */
-import { autoNotesOn, notReady } from './engage.js';
+import { autoNotesMode, notReady } from './engage.js';
 import { take, giveBack } from './gates.js';
 import { addLine, dropLine, cardOn, operatorTimeZone, chars, Refusal } from './customer-card.js';
 import { draftFor, notePerson, noteFacts, SUBJECT_MAX } from './operator-write.js';
-import { mailAddress, operatorFirst } from './mail.js';
+import { mailAddress, operatorFirst, customerMailOn } from './mail.js';
 import { noteActivity } from './activity.js';
 import { alertAutoNotes } from './owner-alerts.js';
 import { NEEDS_HELLO_DAYS, NEEDS_UNTIL_DAYS, NEEDS_ENDED_DAYS, NEEDS_THANKS_DAYS, NEEDS_MONTH_TO_DAYS, NEEDS_TAKEN_OFF_DAYS } from './needs.js';
@@ -286,6 +296,23 @@ function from(env) {
 const why = (reason, more = {}) => ({ sent: false, reason, ...more });
 
 /**
+ * The mail of one note as the binding gets it: from the operator's name, the
+ * words, the footer with the stop link, and the one-press stop headers. The
+ * job and a try (tryNote) both send exactly this.
+ */
+function noteMail(env, to, words, link) {
+  const subject = String(words.subject).replace(/[\r\n]+/g, ' ').trim();
+  const text = `${words.text}\n\n${footer(link)}`;
+  // RFC 8058: a mail program's own unsubscribe button posts List-Unsubscribe=One-Click to the stop link,
+  // which stops the notes (stopNotes). Cloudflare takes these only with an HTTPS link.
+  const headers = /^https:\/\/[^\s<>]+$/.test(link) ? { 'List-Unsubscribe': `<${link}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' } : null;
+  const mail = from(env);
+  return { to, from: { email: mail.email, name: mail.name }, replyTo: mail.replyTo, subject, text, ...(headers ? { headers } : {}) };
+}
+/** What the card keeps of a note: the subject, the words and the footer, with the stop link said, never its token. */
+const keptText = (subject, text) => `${subject}\n\n${text}\n\n${footer(STOP_LINK_SAID)}`;
+
+/**
  * One note at most to one account: the first of `due` that may go. `exempt`
  * (a note that answers what the person just did) skips rules 1, 2 and 5;
  * stop, the caps and once still hold.
@@ -346,17 +373,12 @@ async function send(env, who, n, words, { now, origin, token, exempt }) {
   const tok = await tokenFor(env, who.id, token);
   const link = `${origin}/notes/stop?t=${tok}`;
   const unlinked = (x) => String(x).split(tok).join(STOP_LINK_SAID);
-  const text = `${words.text}\n\n${footer(link)}`;
-  const subject = String(words.subject).replace(/[\r\n]+/g, ' ').trim();
-  // RFC 8058: a mail program's own unsubscribe button posts List-Unsubscribe=One-Click to the stop link,
-  // which stops the notes (stopNotes). Cloudflare takes these only with an HTTPS link.
-  const headers = /^https:\/\/[^\s<>]+$/.test(link) ? { 'List-Unsubscribe': `<${link}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' } : null;
+  const mail = noteMail(env, who.address, words, link);
   let line;
-  try { line = await addLine(env, { account_id: who.id, site_id: n.site_id, kind: 'wrote', text: `${subject}\n\n${words.text}\n\n${footer(STOP_LINK_SAID)}`, by: 'kiln', via: 'auto', send_key: once, at: now }); }
+  try { line = await addLine(env, { account_id: who.id, site_id: n.site_id, kind: 'wrote', text: keptText(mail.subject, words.text), by: 'kiln', via: 'auto', send_key: once, at: now }); }
   catch (e) { await giveBack(db, once).catch(() => {}); await back(); throw e; }
-  const mail = from(env);
   try {
-    await env.NOTIFY.send({ to: who.address, from: { email: mail.email, name: mail.name }, replyTo: mail.replyTo, subject, text, ...(headers ? { headers } : {}) });
+    await env.NOTIFY.send(mail);
   } catch (e) {
     console.warn(JSON.stringify({ evt: 'auto_note_not_sent', note: n.key, err: unlinked(e?.message || e).slice(0, 200) }));
     try { await dropLine(env, line.id); } catch { /* the line stays: the operator sees a note that did not go */ }
@@ -375,32 +397,38 @@ async function send(env, who, n, words, { now, origin, token, exempt }) {
  * invite note is not sent). Writes nothing while AUTO_NOTES is off.
  */
 export async function runAutoNotes(env, { now, people, invited = null, trialDays = 7 } = {}) {
-  if (!autoNotesOn(env)) return { ran: false, reason: 'off' };
+  const mode = autoNotesMode(env);
+  if (mode === 'off') return { ran: false, reason: 'off' };
   if (!(Number(now) > 0)) throw new Error('runAutoNotes needs the moment it runs at');
+  // "mine": only the operator's own accounts, each a new person, and the moment the notes first ran is not written.
+  const mine = mode === 'mine';
   let since, settings;
-  try { since = await switchedOnAt(env, now); settings = await noteSettings(env); }
+  try { settings = await noteSettings(env); since = mine ? 0 : await switchedOnAt(env, now); }
   catch (e) { if (notReady(e)) return { ran: false, reason: 'not_ready' }; throw e; }
   if (!inHours(now, operatorTimeZone(env))) return { ran: true, sent: 0, reason: 'hours' };
   const world = typeof people === 'function' ? await people() : people;
   if (!world?.origin) return { ran: true, sent: 0, reason: 'no_origin' };
-  const out = { ran: true, sent: 0, notes: [] };
+  const out = { ran: true, sent: 0, notes: [], ...(mine ? { mine: true } : {}) };
   // Rule 6: whoever had a note fail in the last day goes last, so one address that always fails holds nobody back.
   let failedBefore = new Set();
   try { failedBefore = new Set(((await env.kiln_cloud.prepare("SELECT key FROM gates WHERE key LIKE 'autofailed:%' AND until > ? AND n > 0").bind(now).all())?.results || []).map(r => String(r.key).slice('autofailed:'.length))); } catch { /* the usual order */ }
   const everyone = (world.people || []).slice().sort((a, b) => Number(failedBefore.has(a?.p?.id)) - Number(failedBefore.has(b?.p?.id)));
-  let failed = null;
-  for (const entry of everyone) {
-    if (entry.operator || entry.off_list || !entry.p?.id) continue;
+  // Who may get a note in this mode: "on", everybody not left off the list; "mine", only those left off it as the operator's own.
+  // The operator's own account (the one that passes the operator's gate) never.
+  const dueFor = (entry) => {
+    if (entry.operator || !entry.p?.id || (mine ? entry.mine !== true : entry.off_list)) return [];
     const joined = Number(entry.p.since) || 0;
-    const due = notesDue(entry, { now, ending: world.ending || {} })
-      .filter(n => settings[n.key]?.on && !(ONBOARDING.includes(n.key) && joined < since));
-    if (!due.length) continue;
+    return notesDue(entry, { now, ending: world.ending || {} }).filter(n => settings[n.key]?.on && !(ONBOARDING.includes(n.key) && joined < since));
+  };
+  const queue = everyone.map(entry => ({ entry, due: dueFor(entry) })).filter(q => q.due.length);
+  let failed = null;
+  for (const { entry, due } of queue) {
     const r = await deliver(env, entry.p.id, due, { now, origin: world.origin, settings, invited, trialDays });
     if (r.sent) { out.sent++; out.notes.push(r.key); }
     if (r.capped === 'hour') break;
     if (r.reason === 'send_failed') { failed = r; break; }   // the cause may be one that fails every send
   }
-  if (failed) { out.failed = failed.key; await sendFailed(env, failed, out.sent, now); }
+  if (failed) { out.failed = failed.key; await sendFailed(env, failed, out.sent, now, { alone: queue.length === 1 }); }
   return out;
 }
 
@@ -410,9 +438,11 @@ export async function runAutoNotes(env, { now, people, invited = null, trialDays
  * the runs of the next day. The note is given up only when it failed in two
  * runs in each of which some other note went (a cause that fails every send
  * gives nothing up), with its own alert; otherwise the operator gets one alert
- * for the run, and at most one an hour.
+ * for the run, and at most one an hour. When that person was the only one with
+ * a note due in the run (`alone`: one address that keeps failing while nobody
+ * else is due), the alert is once a day for that note instead.
  */
-async function sendFailed(env, f, othersSent, now) {
+async function sendFailed(env, f, othersSent, now, { alone = false } = {}) {
   const db = env.kiln_cloud;
   try {
     await take(db, `autofailed:${f.account}`, { until: now + DAY, now });
@@ -422,6 +452,10 @@ async function sendFailed(env, f, othersSent, now) {
       return;
     }
   } catch (e) { console.warn(JSON.stringify({ evt: 'auto_note_fail_not_kept', err: String(e?.message || e).slice(0, 160) })); }
+  if (alone) {
+    await alertAutoNotes(env, 'send_failed_one', [f.failed, Math.floor(now / DAY)], 'Kiln: an automatic note could not be sent', [`Kiln could not send the automatic note "${f.key}" to one person, and nobody else had a note due. It is tried again in each run while its moment lasts; you hear about it once a day. If their address is wrong, fix it on their card or write to them yourself.`]);
+    return;
+  }
   await alertAutoNotes(env, 'send_failed', [Math.floor(now / HOUR)], 'Kiln: automatic notes could not be sent', [`Kiln could not send the automatic note "${f.key}" and stopped this run. Nothing is lost: it and the notes after it are tried again in the next run. If this keeps happening, the mail binding or the sending domain may be refusing every note.`]);
 }
 
@@ -433,8 +467,11 @@ async function sendFailed(env, f, othersSent, now) {
  * operator's, as before: { given: false }.
  */
 export async function autoMoreDays(env, accountId, siteId, { now, grant, origin = null, trialDays = 7 } = {}) {
-  if (!autoNotesOn(env) || !siteId || typeof grant !== 'function') return { given: false };
+  const mode = autoNotesMode(env);
+  if (mode === 'off' || !siteId || typeof grant !== 'function') return { given: false };
   const db = env.kiln_cloud;
+  // "mine": only for an account the operator left off the list as his own.
+  if (mode === 'mine' && !(await isMine(env, accountId).catch(() => false))) return { given: false };
   const key = `autodays:${siteId}`;
   try { if (!await take(db, key, { until: now + FAR, now })) return { given: false, reason: 'second' }; }
   catch (e) { if (notReady(e)) return { given: false }; throw e; }
@@ -457,6 +494,7 @@ export async function autoMoreDays(env, accountId, siteId, { now, grant, origin 
 // ─── The stop link ──────────────────────────────────────────────────────────
 
 const TOKEN_RE = /^[A-Za-z0-9_-]{32}$/;
+const TRY_PAGE = () => page('This was a try', '<h1>This was a try</h1><p>This note was a try the operator sent to their own inbox. There is nothing to stop, and nothing was changed.</p>');
 const PAGE_HEADERS = {
   'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Robots-Tag': 'noindex',
   'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
@@ -472,6 +510,7 @@ const page = (title, body, status = 200) => new Response(`<!doctype html><html l
 export function stopNotesPage(url) {
   const t = String(url.searchParams.get('t') || '');
   if (!TOKEN_RE.test(t)) return page('This link does not work', '<h1>This link does not work</h1><p>Reply to any note from Kiln and ask, and the notes stop.</p>', 404);
+  if (t === TRY_TOKEN) return TRY_PAGE();
   return page('Stop these notes?', `<h1>Stop these notes?</h1><p>Kiln will not send you notes like this again. Mail about your free days, your payments and your site still comes.</p>
 <form method="post" action="/notes/stop"><input type="hidden" name="t" value="${t}"><button type="submit">Stop the notes</button></form>`);
 }
@@ -486,6 +525,7 @@ export async function stopNotes(request, env, { now } = {}) {
   try { t = String((await request.formData()).get('t') || ''); } catch { t = ''; }
   if (!t) { try { t = String(new URL(request.url).searchParams.get('t') || ''); } catch { t = ''; } }
   const nope = () => page('This link does not work', '<h1>This link does not work</h1><p>Reply to any note from Kiln and ask, and the notes stop.</p>', 404);
+  if (t === TRY_TOKEN) return TRY_PAGE();   // a try's sample link: reads and changes nothing
   if (!TOKEN_RE.test(t) || !env.kiln_cloud) return nope();
   let row;
   try {
@@ -497,4 +537,82 @@ export async function stopNotes(request, env, { now } = {}) {
     catch (e) { console.warn(JSON.stringify({ evt: 'customer_log_not_written', detail: String(e?.message || e).slice(0, 160) })); }
   }
   return page('Stopped', '<h1>Stopped</h1><p>Kiln will not send you these notes again. Mail about your free days, your payments and your site still comes.</p>');
+}
+
+// ─── A try (POST /admin/cloud/notes/try) ────────────────────────────────────
+
+/** The stop link of a try sent to the operator's own inbox: the stop page says it was a try and changes nothing. No real token can be it (they are random). */
+export const TRY_TOKEN = 'this-was-a-try-nothing-to-stop00';
+/** Tries an hour, for the whole service. */
+export const TRY_HOUR_MOST = 30;
+
+/** Whether the operator left an account off the list as his own (the card's off_list "mine"). */
+async function isMine(env, accountId) {
+  if (typeof accountId !== 'string' || !accountId) return false;
+  return (await env.kiln_cloud.prepare('SELECT off_list FROM customer_card WHERE account_id = ?').bind(accountId).first())?.off_list === 'mine';
+}
+
+const NOT_MINE = 'A try goes only to an account you left off the list as your own ("mine"), or, with no account, to your own inbox.';
+
+/**
+ * POST /admin/cloud/notes/try, behind the operator's gate (cloud.js): one note
+ * now, built and sent exactly as the job sends it (noteMail), whatever
+ * AUTO_NOTES says, ignoring the hours, the rest and the once mark and taking
+ * none of them. Body { key, account_id?, subject?, text? }: the words given
+ * (checked as a save checks them), else the operator's saved ones, else Kiln's.
+ *   · No account: to the operator's inbox (NOTIFY_TO), filled for the preview's
+ *     sample person, with TRY_TOKEN as its stop link. Nothing is written.
+ *   · An account left off the list as "mine": to its address, with its facts
+ *     and its real stop link, and the `wrote` line the job writes, by 'kiln'
+ *     with via 'try' (the timeline shows it; the counts, What Kiln sent and
+ *     rule 1 read only via 'auto'). A stop it pressed holds.
+ * At most TRY_HOUR_MOST an hour for the service (one statement, gates.js).
+ * Answers { ok, key, to: 'operator' | 'account', subject }; never an address.
+ * Throws a Refusal for every answer but that one, and what the database throws.
+ */
+export async function tryNote(env, body, { now = Date.now(), origin = null, trialDays = 7, dashboard = 'https://app.kilncms.com' } = {}) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Refusal('Send the note\'s key.', 'bad_request');
+  const { key, account_id, subject, text } = body;
+  if (typeof key !== 'string' || !AUTO_KEYS.includes(key)) throw new Refusal('That is not one of the notes.', 'bad_key');
+  const given = subject !== undefined || text !== undefined;
+  const words = given ? checkWords({ subject: subject ?? null, text: text ?? null }) : null;
+  const db = env.kiln_cloud;
+  const saved = (await noteSettings(env))[key];   // before migration 0030 this throws, and the route answers not_ready
+  const own = words?.subject ? words : !given && saved.subject && saved.text ? saved : null;
+  if (!customerMailOn(env) || !origin) throw new Refusal('This service cannot send a note: it has no mail binding, sender address or address of its own for the stop link.', 'no_mail', 503);
+  let to, who = null, site = null, facts, token;
+  if (account_id === undefined || account_id === null) {
+    to = mailAddress(env.NOTIFY_TO);
+    if (!to) throw new Refusal('There is no address of yours to send the try to (NOTIFY_TO).', 'no_address');
+    facts = { ...SAMPLE, operator: operatorFirst(env) || null };
+    token = TRY_TOKEN;
+  } else {
+    if (!await isMine(env, account_id)) throw new Refusal(NOT_MINE, 'not_mine', 403);
+    try { who = await notePerson(env, account_id); } catch (e) { if (e instanceof Refusal) throw new Refusal(NOT_MINE, 'not_mine', 403); throw e; }
+    if (!who.address) throw new Refusal('That account has no address Kiln may write to.', 'no_address');
+    const acct = await db.prepare('SELECT notes_token, notes_stopped_at FROM accounts WHERE id = ?').bind(account_id).first();
+    if (acct?.notes_stopped_at) throw new Refusal('That account stopped the notes, so not even a try goes to it.', 'stopped', 409);
+    site = who.sites.find(s => s.status !== 'canceled') || who.sites[0] || null;
+    facts = noteFacts(env, who, site, { trialDays, dashboard });
+    to = who.address;
+    token = acct?.notes_token || null;
+  }
+  const w = wordsFor(key, facts, own);
+  if (!w) throw new Refusal('Kiln\'s words for this note have a part in square brackets that only a person can fill: save your own words for it first.', 'brackets');
+  const hour = Math.floor(now / HOUR);
+  const place = `autotry:${hour}`;
+  if (!await take(db, place, { most: TRY_HOUR_MOST, until: (hour + 1) * HOUR, now })) throw new Refusal(`At most ${TRY_HOUR_MOST} tries an hour. The next hour has room again.`, 'too_many', 429);
+  let line = null;
+  try {
+    if (who) token = await tokenFor(env, who.id, token);
+    const mail = noteMail(env, to, w, `${origin}/notes/stop?t=${token}`);
+    if (who) line = await addLine(env, { account_id: who.id, site_id: ABOUT_SITE[key] && site ? site.id : null, kind: 'wrote', text: keptText(mail.subject, w.text), by: 'kiln', via: 'try', send_key: `try:${key}:${who.id}:${now}:${newToken().slice(0, 8)}`, at: now });
+    try { await env.NOTIFY.send(mail); }
+    catch (e) {
+      console.warn(JSON.stringify({ evt: 'auto_note_try_not_sent', note: key, err: String(e?.message || e).split(token).join(STOP_LINK_SAID).slice(0, 200) }));
+      if (line) { try { await dropLine(env, line.id); } catch { /* the line stays: the card shows a try that did not go */ } }
+      throw new Refusal('The mail binding did not take the note. Nothing was sent.', 'not_sent', 502);
+    }
+    return { ok: true, key, to: who ? 'account' : 'operator', subject: mail.subject };
+  } catch (e) { if (!(e instanceof Refusal) || e.code === 'not_sent') await giveBack(db, place).catch(() => {}); throw e; }
 }

@@ -19,7 +19,7 @@
  */
 
 import { AUTO_NOTES, AUTO_KEYS, AUTO_PAUSE_DAYS, ONBOARDING, PLACES, CONTACT, notesDue, noteSettings, saveNoteSetting, checkWords, wordsFor, previewNote, footer } from './auto-notes.js';
-import { autoNotesOn } from './engage.js';
+import { autoNotesOn, autoNotesMode } from './engage.js';
 import { addLine, cardOn, operatorTimeZone, dayIn, Refusal, LEFT_REASONS } from './customer-card.js';
 import { notePerson, noteFacts } from './operator-write.js';
 import { activityOn } from './activity.js';
@@ -155,7 +155,7 @@ export async function repliesWaiting(env, { now, whoBy = new Map() } = {}) {
   for (const r of replies) {
     if (out.has(r.account_id)) { out.get(r.account_id).count++; continue; }
     const note = await db.prepare('SELECT site_id, at, text, "by", via, send_key FROM customer_log WHERE account_id = ? AND kind = \'wrote\' AND at <= ? ORDER BY at DESC, id DESC LIMIT 1').bind(r.account_id, r.at).first();
-    const key = note?.via === 'auto' ? keyOf(note.send_key) : null;
+    const key = note?.via === 'auto' || note?.via === 'try' ? keyOf(note.send_key) : null;
     out.set(r.account_id, {
       account_id: r.account_id, who: whoBy.get(r.account_id) || 'no name', line_id: r.id, words: String(r.text || ''), at: Number(r.at) || 0, via: r.via || null, count: 1,
       answered: note ? { key, label: key ? NOTE_LABELS[key] : 'A note from you', subject: subjectOf(note.text), at: Number(note.at) || 0, site_id: note.site_id || null } : null,
@@ -187,7 +187,7 @@ function stateOf(a, contact, now) {
 }
 
 /**
- * The overview's additions while AUTO_NOTES is on. `customers` are the
+ * The overview's additions while AUTO_NOTES is on (or "mine": then only for the operator's own "mine" accounts). `customers` are the
  * overview's (each gets `auto` and `next_note`), `entries` what buildCustomers
  * collected for the notes, `rows` operatorSiteRows after siteSummaries.
  */
@@ -196,7 +196,10 @@ export async function autoOverview(env, { now, customers, entries = [], rows = [
   const timeZone = operatorTimeZone(env);
   const whoBy = new Map(customers.map(c => [c.id, c.who]));
   const settings = await noteSettings(env);
-  const since = Number((await db.prepare('SELECT at FROM auto_notes_since WHERE id = 1').first())?.at) || now;
+  // AUTO_NOTES "mine": only the operator's own accounts left off the list as "mine", each a new person, each row `mine: true`.
+  const mineOnly = autoNotesMode(env) === 'mine';
+  const mineIds = new Set(customers.filter(c => !c.operator && c.off_list?.reason === 'mine').map(c => c.id));
+  const since = mineOnly ? 0 : Number((await db.prepare('SELECT at FROM auto_notes_since WHERE id = 1').first())?.at) || now;
   const accounts = new Map((await all(db.prepare('SELECT id, notes_stopped_at, notes_stopped_by, notes_paused_until, notes_resumed_at FROM accounts'))).map(a => [a.id, a]));
   const contacts = new Map((await all(db.prepare(CONTACT.replace('SELECT MAX(at) AS at FROM customer_log WHERE account_id = ? AND', 'SELECT account_id, MAX(at) AS at FROM customer_log WHERE') + ' GROUP BY account_id'))).map(r => [r.account_id, Number(r.at) || 0]));
   let taken;
@@ -204,15 +207,20 @@ export async function autoOverview(env, { now, customers, entries = [], rows = [
   catch { taken = new Set((await all(db.prepare("SELECT send_key AS key FROM customer_log WHERE kind = 'wrote' AND via = 'auto'"))).map(r => r.key)); }
   const entryBy = new Map(entries.map(e => [e.p?.id, e]));
   for (const c of customers) {
+    if (mineOnly && !mineIds.has(c.id)) continue;
     const contact = contacts.get(c.id) || 0;
     const auto = stateOf(accounts.get(c.id), contact, now);
     const e = entryBy.get(c.id);
-    const never = c.operator ? 'operator' : c.off_list ? 'off_list' : null;
+    const never = mineOnly ? null : c.operator ? 'operator' : c.off_list ? 'off_list' : null;
     c.auto = { ...auto, ...(never ? { never } : {}) };
     c.next_note = auto.state === 'stopped' || never || !e ? null : nextNote(e, { now, ending, settings, since, taken, contact, paused: auto.state === 'paused' ? auto.until : 0 });
+    if (mineOnly) c.mine = true;
   }
   const from = yesterdayStart(now, timeZone);
-  return { replies_waiting: await repliesWaiting(env, { now, whoBy }), kiln_sent: await kilnSent(env, { from, rows, whoBy }) };
+  const replies = await repliesWaiting(env, { now, whoBy }), sent = await kilnSent(env, { from, rows, whoBy });
+  if (!mineOnly) return { replies_waiting: replies, kiln_sent: sent };
+  const theirs = (list) => list.filter(r => mineIds.has(r.account_id)).map(r => ({ ...r, mine: true }));
+  return { replies_waiting: theirs(replies), kiln_sent: theirs(sent) };
 }
 
 /**
@@ -250,7 +258,7 @@ export async function notesPage(env, { rows = [] } = {}) {
     if (didNext(key, didBetween(F, s.account_id, at, to))) c.next++;
   }
   return {
-    auto_notes: autoNotesOn(env) ? 'on' : 'off',
+    auto_notes: autoNotesMode(env),
     places: PLACES.map(n => `{${n}}`),
     next_within_days: NEXT_WITHIN_DAYS,
     notes: AUTO_KEYS.map(key => {

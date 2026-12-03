@@ -90,7 +90,7 @@ const UA = 'kiln-auth-worker';
 const WORKER_VERSION = '0.18.2';
 
 import { runAutoNotes, stopNotesPage, stopNotes } from './auto-notes.js';
-import { autoNotesOn } from './engage.js';
+import { autoNotesMode } from './engage.js';
 import { autoNotesPeople } from './cloud.js';
 import { startedHere, signInOver, STARTED_ELSEWHERE } from './signin-trouble.js';
 import { handleCloud, selfOrigin, googleDashboardSignIn, emailDashboardSignIn, keptOwnerAtSite, keptOwnerAddress, expireStaleTrials, cloudSiteForOrigin, cloudOriginStanding, repoPlanEnded, userCanPush, userPushAnswer, ghWithNewToken, siteHasAccess, hostingDownAt, hostingEndReason, hostingEndedNote, noticeEndingHosting, sweepDomains, sweepForwards, markPrepared, markFirstPass } from './cloud.js';
@@ -208,8 +208,9 @@ export default {
     if (env.kiln_cloud) await cronJob('address_pending', () => prunePendingAddresses(env));
     // The marks and counts of gates.js go a day after their window ended.
     if (env.kiln_cloud) await cronJob('gates', () => pruneGates(env));
-    // The automatic notes (auto-notes.js): the note each customer's stage calls for, by itself. Nothing while AUTO_NOTES is off.
-    if (autoNotesOn(env)) {
+    // The automatic notes (auto-notes.js): the note each customer's stage calls for, by itself. Nothing while AUTO_NOTES is off;
+    // only the operator's own accounts left off the list as "mine" while it is "mine".
+    if (autoNotesMode(env) !== 'off') {
       const now = Date.now();
       await cronJob('auto_notes', () => runAutoNotes(env, { now, people: () => autoNotesPeople(env, { now }),
         invited: async (site) => (site?.repo ? (await getPeople(env, site.repo)).some(p => p && p.email) : null) }));
