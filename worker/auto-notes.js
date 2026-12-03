@@ -344,12 +344,15 @@ async function send(env, who, n, words, { now, origin, token, exempt }) {
   const link = `${origin}/notes/stop?t=${await tokenFor(env, who.id, token)}`;
   const text = `${words.text}\n\n${footer(link)}`;
   const subject = String(words.subject).replace(/[\r\n]+/g, ' ').trim();
+  // RFC 8058: a mail program's own unsubscribe button posts List-Unsubscribe=One-Click to the stop link,
+  // which stops the notes (stopNotes). Cloudflare takes these only with an HTTPS link.
+  const headers = /^https:\/\/[^\s<>]+$/.test(link) ? { 'List-Unsubscribe': `<${link}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' } : null;
   let line;
   try { line = await addLine(env, { account_id: who.id, site_id: n.site_id, kind: 'wrote', text: `${subject}\n\n${text}`, by: 'kiln', via: 'auto', send_key: once, at: now }); }
   catch (e) { await giveBack(db, once).catch(() => {}); await back(); throw e; }
   const mail = from(env);
   try {
-    await env.NOTIFY.send({ to: who.address, from: { email: mail.email, name: mail.name }, replyTo: mail.replyTo, subject, text });
+    await env.NOTIFY.send({ to: who.address, from: { email: mail.email, name: mail.name }, replyTo: mail.replyTo, subject, text, ...(headers ? { headers } : {}) });
   } catch (e) {
     console.warn(JSON.stringify({ evt: 'auto_note_not_sent', note: n.key, err: String(e?.message || e).slice(0, 200) }));
     try { await dropLine(env, line.id); } catch { /* the line stays: the operator sees a note that did not go */ }
@@ -438,10 +441,15 @@ export function stopNotesPage(url) {
 <form method="post" action="/notes/stop"><input type="hidden" name="t" value="${t}"><button type="submit">Stop the notes</button></form>`);
 }
 
-/** POST /notes/stop: the press. The same page whether it stopped them now or before; a token nobody holds stops nothing. */
+/**
+ * POST /notes/stop: the press. The same page whether it stopped them now or before; a token nobody holds stops nothing.
+ * The token comes in the form (the page's button) or in the link itself (a mail program's one-press unsubscribe,
+ * RFC 8058, which posts List-Unsubscribe=One-Click to the List-Unsubscribe link).
+ */
 export async function stopNotes(request, env, { now } = {}) {
   let t = '';
   try { t = String((await request.formData()).get('t') || ''); } catch { t = ''; }
+  if (!t) { try { t = String(new URL(request.url).searchParams.get('t') || ''); } catch { t = ''; } }
   const nope = () => page('This link does not work', '<h1>This link does not work</h1><p>Reply to any note from Kiln and ask, and the notes stop.</p>', 404);
   if (!TOKEN_RE.test(t) || !env.kiln_cloud) return nope();
   let row;
