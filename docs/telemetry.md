@@ -55,7 +55,7 @@ Once a week, at a moment each copy picks at random (so they do not all send at o
 { "id": "9c1f4b2a-7d3e-4f60-8a19-0b5e6d7c8f21", "v": "0.19.3", "cmd": "worker-weekly", "sites": "1", "editors": "2-5", "published": true }
 ```
 
-To know whether anything was published, the service keeps the day of the last publish in its own storage (KV key `usage:published`), which removes itself after 7 days.
+To know whether anything was published, the service keeps a marker in its own storage (KV key `usage:published`): the moment a publish last wrote it. A publish writes it at most once a week, however often the site publishes, because Cloudflare's free plan allows only a small number of storage writes a day and they belong to your editors. It removes itself after 8 days.
 
 ## What is never sent
 

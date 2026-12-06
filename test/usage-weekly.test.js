@@ -66,16 +66,38 @@ test('the buckets: 0, 1, 2-5, 6+; editors only, all sites together; published on
   for (let i = 0; i < 9; i++) many[`people:o/s${i}`] = people(1).concat(people(2, 'member'));
   assert.deepEqual(await weeklyCounts({ KILN: fakeKV(many) }), { sites: '6+', editors: '6+', published: false });
   assert.deepEqual(await weeklyCounts({ KILN: fakeKV({ 'people:o/a': people(1), 'ebuild:O/A': { build: 'x' } }) }), { sites: '1', editors: '1', published: false });
-  // A publish keeps the day for 7 days, at most one write a day.
+  // A publish keeps the moment for 8 days.
   const kv = fakeKV();
-  let puts = 0;
-  const put = kv.put.bind(kv);
-  kv.put = async (...a) => { puts++; return put(...a); };
   await markPublished({ KILN: kv }, { now: T0 });
-  await markPublished({ KILN: kv }, { now: T0 + 3600e3 });
-  assert.equal(puts, 1);
-  assert.equal(kv.map.get('usage:published'), '2026-12-07');
+  assert.equal(kv.map.get('usage:published'), new Date(T0).toISOString());
   assert.equal((await weeklyCounts({ KILN: kv })).published, true);
+});
+
+test('the marker: ten publishes in a week make one KV write, a publish 7 days on one more; none when off or on Kiln\'s service', async () => {
+  const counted = (extra = {}) => {
+    const kv = fakeKV();
+    const ops = { get: 0, put: 0 };
+    const env = { ...extra, KILN: { ...kv, map: kv.map,
+      get: async (...a) => { ops.get++; return kv.get(...a); },
+      put: async (k, v, o) => { ops.put++; assert.equal(k, 'usage:published'); assert.equal(o.expirationTtl, 8 * 86400); return kv.put(k, v, o); } } };
+    return { env, ops, kv };
+  };
+  const week = Array.from({ length: 10 }, (_, i) => T0 + Math.floor(i * (WEEK - 3600e3) / 9));   // T0 .. T0 + 6 days 23 hours
+  const { env, ops } = counted();
+  for (const now of week) await markPublished(env, { now });
+  assert.equal(ops.put, 1, 'one write for ten publishes in a week');
+  assert.equal(ops.get, 10, 'one read each');
+  assert.equal((await weeklyCounts(env)).published, true);
+  await markPublished(env, { now: T0 + WEEK });
+  assert.equal(ops.put, 2, 'a publish 7 days after the write writes once more');
+  await markPublished(env, { now: T0 + WEEK + DAY });
+  assert.equal(ops.put, 2);
+  // The switch off, DO_NOT_TRACK, or Kiln's own service: no read, no write.
+  for (const extra of [{ USAGE_PINGS: 'off' }, { DO_NOT_TRACK: '1' }, { kiln_cloud: {} }, { kiln_cloud: {}, USAGE_RECEIVER: 'on' }]) {
+    const c = counted(extra);
+    for (const now of [...week, T0 + WEEK]) await markPublished(c.env, { now });
+    assert.deepEqual(c.ops, { get: 0, put: 0 }, JSON.stringify(Object.keys(extra)));
+  }
 });
 
 test('never where USAGE_PINGS is off, DO_NOT_TRACK is set, or on Kiln\'s own service; nothing is read or written there', async () => {

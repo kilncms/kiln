@@ -292,7 +292,10 @@ export async function usagePage(env, { now = Date.now() } = {}) {
 // on is Kiln's, and sends nothing. Off where USAGE_PINGS is off (0, off, false,
 // no) or DO_NOT_TRACK is set. What it keeps, in its own KV: `usage:weekly`
 // ({ id, next }: its random id and the moment of the next ping) and
-// `usage:published` (the day of the last publish, gone by itself after 7 days).
+// `usage:published` (the moment a publish last wrote it, gone by itself after
+// 8 days). A publish writes that marker at most once in 7 days, so a busy site
+// costs one KV write a week: Cloudflare's free plan allows only a small
+// number of KV writes a day, and they belong to the editors.
 
 export const PING_URL = 'https://auth.kilncms.com/usage/ping';
 export const PING_LIMIT_MS = 1500;
@@ -311,13 +314,21 @@ export function weeklyPingsOn(env) {
 
 export const bucket = (n) => (n <= 0 ? '0' : n === 1 ? '1' : n <= 5 ? '2-5' : '6+');
 
-/** A publish on a self-hosted service: the day, kept 7 days. At most one write a day; never throws. */
+const MARK_EVERY = WEEK;             // a publish rewrites the marker only once it is a week old
+const MARK_KEEP_S = 8 * 86400;       // seconds: the marker goes by itself after this
+
+/**
+ * A publish on a self-hosted service, for the weekly ping's "published this
+ * week". One read; a write only when the marker is missing or at least 7 days
+ * old, so at most one write a week however often the site publishes. Nothing
+ * at all where the weekly ping is off or on Kiln's own service. Never throws.
+ */
 export async function markPublished(env, { now = Date.now() } = {}) {
   try {
     if (!weeklyPingsOn(env)) return;
-    const day = utcDay(now);
-    if (await env.KILN.get('usage:published') === day) return;
-    await env.KILN.put('usage:published', day, { expirationTtl: 7 * 86400 });
+    const at = Date.parse(await env.KILN.get('usage:published') || '');
+    if (Number.isFinite(at) && now - at < MARK_EVERY) return;
+    await env.KILN.put('usage:published', new Date(now).toISOString(), { expirationTtl: MARK_KEEP_S });
   } catch { /* the publish is what matters */ }
 }
 
