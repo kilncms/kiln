@@ -706,7 +706,9 @@ export async function tryNote(env, body, { now = Date.now(), origin = null, tria
     if (!who.address) throw new Refusal('That account has no address Kiln may write to.', 'no_address');
     const acct = await db.prepare('SELECT notes_token, notes_stopped_at FROM accounts WHERE id = ?').bind(account_id).first();
     if (acct?.notes_stopped_at) throw new Refusal('That account stopped the notes, so not even a try goes to it.', 'stopped', 409);
-    site = who.sites.find(s => s.status !== 'canceled') || who.sites[0] || null;
+    // As the job would: cancel_why is about the site whose subscription is set to end, not the first open one.
+    site = (key === 'cancel_why' && who.sites.find(s => s.status === 'canceled' && Number(s.access_until) > now))
+      || who.sites.find(s => s.status !== 'canceled') || who.sites[0] || null;
     facts = noteFacts(env, who, site, { trialDays, dashboard });
     to = who.address;
     token = acct?.notes_token || null;
