@@ -469,11 +469,13 @@ async function session(request, env) {
  * nothing here.
  */
 async function sessionStillFits(env, sess) {
+  // Ways are taken off and moved only while ONE_ACCOUNT is on: with it off, a session is checked as before, for a
+  // join alone, and the account's ways are not read (one read per request, as before the switch).
+  if (!oneAccountOn(env)) return !(await joinedAway(env, sess.account_id));
   let row;
   try { row = env?.kiln_cloud ? await env.kiln_cloud.prepare('SELECT github_id, github_login, google_sub, google_email, signin_email FROM accounts WHERE id = ?').bind(String(sess.account_id || '')).first() : undefined; }
   catch { return true; }
-  // Ways are taken off and moved only while ONE_ACCOUNT is on: with it off, a session is checked as before, for a join alone.
-  if (!row || !oneAccountOn(env)) return !(await joinedAway(env, sess.account_id));
+  if (!row) return !(await joinedAway(env, sess.account_id));
   const low = (x) => String(x || '').trim().toLowerCase();
   if (sess.google) return !!row.google_sub && (!sess.google.sub || String(sess.google.sub) === String(row.google_sub));
   if (sess.byEmail) {
@@ -1032,6 +1034,19 @@ function waysOf(a) {
   if (a.google_sub) ways.push({ kind: 'google', label: a.google_email || 'Google' });
   if (a.signin_email) ways.push({ kind: 'email', label: a.signin_email });
   return ways;
+}
+/**
+ * The way a session came in by, as sessionStillFits judges it: the way whose
+ * removal signs this session out. A Google session's is Google; an emailed
+ * link's is the email way, or Google when the link found the account by its
+ * Google address; a GitHub session's is GitHub.
+ */
+function sessionWay(sess, a) {
+  const low = (x) => String(x || '').trim().toLowerCase();
+  if (sess.google) return 'google';
+  if (sess.byEmail) return a && low(sess.byEmail.email) && low(sess.byEmail.email) === low(a.signin_email) ? 'email' : 'google';
+  if (sess.login || sess.uid != null) return 'github';
+  return null;
 }
 const WAY_COLUMNS = 'id, github_id, github_login, google_sub, google_email, signin_email';
 const wayRow = (env, id) => env.kiln_cloud.prepare(`SELECT ${WAY_COLUMNS} FROM accounts WHERE id = ?`).bind(id).first();
@@ -3578,7 +3593,10 @@ export async function handleCloud(request, env, url, path, tools = {}) {
         const opId = await operatorAccountId(env);
         const w = await wayRow(env, sess.account_id);
         const ways = waysOf(w);
-        account.ways = ways.map(x => ({ ...x, removable: ways.length > 1 && !(x.kind === 'github' && opId === sess.account_id) }));
+        // `this_session` marks the way this very session came in by: taking it off signs this session out at its next
+        // request (sessionStillFits), and the Remove dialog says so first.
+        const mine = sessionWay(sess, w);
+        account.ways = ways.map(x => ({ ...x, removable: ways.length > 1 && !(x.kind === 'github' && opId === sess.account_id), ...(x.kind === mine ? { this_session: true } : {}) }));
         account.join = opId !== sess.account_id && await canJoin(env);
         account.other_account = account.join && await sharesProvedAddress(env, sess.account_id, w, opId);
       } catch { /* a database without these columns: the page shows what it showed before */ }

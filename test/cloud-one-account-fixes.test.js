@@ -139,3 +139,46 @@ test('a session that came in by Google or by email is never the operator, also a
   assert.equal((await adminLook(env, 'tok-linked-g')).status, 403);
   assert.equal((await adminLook(env, 'tok-linked-mail')).status, 403);
 });
+
+test('with the switch off, a signed-in request reads no ways of its account (one read, as before the switch)', { skip: d1Skip }, async () => {
+  const SQL = 'SELECT github_id, github_login, google_sub, google_email, signin_email FROM accounts WHERE id = ?';
+  for (const on of [false, true]) {
+    const env = world(on);
+    addAccount(env, { id: 'c1', github_login: 'gil', github_id: 9, created_at: 1 });
+    signedIn(env, 'tok-c', { account_id: 'c1', login: 'gil', uid: 9, gh: 'ghu_z' });
+    const seen = [];
+    const prepare = env.kiln_cloud.prepare.bind(env.kiln_cloud);
+    env.kiln_cloud.prepare = (sql) => { seen.push(sql); return prepare(sql); };
+    assert.equal(await me(env, 'tok-c'), 200);
+    assert.equal(seen.filter((q) => q === SQL).length, on ? 1 : 0, on ? 'switch on: the ways are read once' : 'switch off: not read at all');
+  }
+});
+
+test("the Account page is told which way this session came in by, and taking that way off signs this session out", { skip: d1Skip }, async () => {
+  const env = world(true);
+  addAccount(env, { id: 'd1', github_login: 'hal', github_id: 11, google_sub: 'g-11', google_email: 'hal@gmail.com', signin_email: 'hal@example.org', created_at: 1 });
+  addAccount(env, { id: 'd2', google_sub: 'g-12', google_email: 'ivy@gmail.com', created_at: 2 });
+  signedIn(env, 'tok-mail', { account_id: 'd1', byEmail: { email: 'Hal@example.org', name: null } });
+  signedIn(env, 'tok-g', { account_id: 'd1', google: { sub: 'g-11', email: 'hal@gmail.com', name: 'H' } });
+  signedIn(env, 'tok-gh', { account_id: 'd1', login: 'hal', uid: 11, gh: 'ghu_h' });
+  signedIn(env, 'tok-gmail', { account_id: 'd2', byEmail: { email: 'ivy@gmail.com', name: null } });
+  const marked = async (token) => {
+    const body = await (await req(env, '/cloud/me', { headers: { Authorization: `Bearer ${token}`, Origin: DASH } })).json();
+    return body.account.ways.filter((w) => w.this_session === true).map((w) => w.kind);
+  };
+  assert.deepEqual(await marked('tok-mail'), ['email']);
+  assert.deepEqual(await marked('tok-g'), ['google']);
+  assert.deepEqual(await marked('tok-gh'), ['github']);
+  assert.deepEqual(await marked('tok-gmail'), ['google'], 'an emailed link that found the account by its Google address came in by Google');
+  // Removing the way this session came in by: the request succeeds, and this session is signed out at its next request.
+  assert.equal((await req(env, '/cloud/ways/remove', as('tok-g', { way: 'google' }))).status, 200);
+  assert.equal(await me(env, 'tok-g'), 401, 'the asking session came in by Google, so it is signed out');
+  assert.equal(await me(env, 'tok-mail'), 200, 'the email session stays');
+  assert.equal(await me(env, 'tok-gh'), 200, 'the GitHub session stays');
+  // With the switch off nothing is marked (no ways at all).
+  const off = world(false);
+  addAccount(off, { id: 'e1', github_login: 'jo', github_id: 12, created_at: 1 });
+  signedIn(off, 'tok-e', { account_id: 'e1', login: 'jo', uid: 12, gh: 'ghu_j' });
+  const b = await (await req(off, '/cloud/me', { headers: { Authorization: 'Bearer tok-e', Origin: DASH } })).json();
+  assert.equal(b.account.ways, undefined);
+});
