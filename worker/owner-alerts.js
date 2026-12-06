@@ -428,3 +428,23 @@ export async function alertReplied(env, accountId, { id, words, days = null } = 
     return await once(env, 'replied', [id], `Kiln: ${who} replied`, lines);
   } catch (e) { notSent('replied', e); return false; }
 }
+
+/**
+ * The box on kilncms.com (prospects.js) used up the emails the whole service
+ * may send in an hour or a day: told once for that window (`until`, when it
+ * ends), with how many asks were refused when this was written. Never throws.
+ */
+export async function alertProspectsLimit(env, { which = 'hour', most, until, refused = 1 } = {}) {
+  const span = which === 'day' ? 'day' : 'hour';
+  const per = span === 'day' ? 'a day' : 'an hour';
+  try {
+    return await once(env, 'prospects_limit', [span, Number(until) || 0], `Kiln: the "Email me" box hit its limit of ${most} emails ${per}`, [
+      `The "Email me how Kiln works" box on kilncms.com has sent ${most} emails ${per}, its limit for the whole service.`,
+      `${plural(refused, 'ask was', 'asks were')} refused so far. Each got the usual "Thanks. Check your email in a minute." but no email, and was not kept.`,
+      `It sends again after ${whenWords(until, env)}. You are told this once each ${span}; the running count of refused asks is "refused" in GET /admin/cloud/prospects.`,
+      '',
+      'If these are not real people asking, turn the box off: PROSPECTS = "off" in production, then release.',
+      adminPage(env),
+    ]);
+  } catch (e) { notSent('prospects_limit', e); return false; }
+}
