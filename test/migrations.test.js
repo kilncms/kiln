@@ -15,7 +15,8 @@ const names = files.map(f => path.basename(f));
 // 0015 was promised to work that never landed; its number stays a gap
 // (0014 and 0017 have landed). `wrangler d1 migrations apply` goes by file
 // name and applies whatever it has not applied, so a gap breaks nothing.
-const PROMISED = [15];
+// 0032 and 0033 are held by work on other branches while 0034 lands first.
+const PROMISED = [15, 32, 33];
 
 test('KLR-24 migrations: numbered 0001, 0002, … with no gap and no repeat, and both environments point at the directory', () => {
   assert.ok(names.length >= 1);

@@ -58,6 +58,7 @@ const items = [
   ['worker/past-sites.js', 'worker/past-sites.js'],         // imported by worker/cloud.js and worker/operator-write.js: what is known of the sites an account no longer has
   ['worker/daily-check.js', 'worker/daily-check.js'],       // ditto — the daily site check (switched off until SITE_CHECK_DAILY is "on")             // ditto — the activity record (switched off until ACTIVITY_RECORD is "on")
   ['worker/daily-totals.js', 'worker/daily-totals.js'],     // ditto — the daily totals (switched off until DAILY_TOTALS is "on")
+  ['worker/usage.js', 'worker/usage.js'],                   // imported by worker/cloud.js and worker/index.js: anonymous usage pings and the daily public numbers (switched off until USAGE_RECEIVER is "on")
   ['worker/security-log.js', 'worker/security-log.js'],     // ditto — the security log (switched off until SECURITY_LOG is "on")
   ['worker/problems.js', 'worker/problems.js'],             // ditto — the problem tally (switched off until PROBLEM_TALLY is "on")
   ['worker/feature-use.js', 'worker/feature-use.js'],       // ditto — feature use (switched off until FEATURE_USE is "on")

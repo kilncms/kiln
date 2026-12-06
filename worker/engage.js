@@ -20,6 +20,8 @@
  *                      his own (the card's off_list "mine"), each treated as a new person, and to nobody else
  *   PROSPECTS          the box on kilncms.com: someone with no account leaves an address and is sent ONE email on how
  *                      Kiln would work for their site (prospects.js, migration 0032); off, POST /prospects/ask answers 404
+ *   USAGE_RECEIVER     anonymous usage pings from copies of Kiln that people run themselves (POST /usage/ping),
+ *                      and the daily public npm and GitHub numbers (usage.js, migration 0033)
  *
  * Each is on only when its setting is exactly "on", there is a database, and
  * what it stands on is there too (said at each below). While one is off its
@@ -33,7 +35,7 @@ import { cardOn } from './customer-card.js';
 import { bringOn } from './bring.js';
 
 /** The eight settings, in the order above. */
-export const ENGAGE_SWITCHES = Object.freeze(['FIRST_QUESTIONS', 'ADDRESS_CONFIRM', 'LEAVING_QUESTIONS', 'CAME_FROM_PAGES', 'EDITOR_DAYS', 'SET_UP_FOR_ME', 'OPERATOR_COPY', 'AUTO_NOTES', 'REPLIES_IN', 'PROSPECTS', 'CARD_EARLY']);
+export const ENGAGE_SWITCHES = Object.freeze(['FIRST_QUESTIONS', 'ADDRESS_CONFIRM', 'LEAVING_QUESTIONS', 'CAME_FROM_PAGES', 'EDITOR_DAYS', 'SET_UP_FOR_ME', 'OPERATOR_COPY', 'AUTO_NOTES', 'REPLIES_IN', 'PROSPECTS', 'CARD_EARLY', 'USAGE_RECEIVER']);
 
 const set = (env, name) => String(env?.[name] || '').trim() === 'on' && !!env?.kiln_cloud;
 
@@ -69,6 +71,8 @@ export const autoNotesMode = (env) => {
 export const autoNotesOn = (env) => autoNotesMode(env) === 'on';
 /** Replies coming back into Kiln (replies-in.js): needs the customer card (a reply is a line of its log). Off, the email handler only forwards. */
 export const repliesInOn = (env) => set(env, 'REPLIES_IN') && cardOn(env);
+/** Usage pings and the daily public numbers (usage.js). Off: POST /usage/ping answers 404 and nothing is fetched. */
+export const usageReceiverOn = (env) => set(env, 'USAGE_RECEIVER');
 
 /**
  * The box on kilncms.com (prospects.js). Needs customer mail (the sender) and the operator's name (the email is signed

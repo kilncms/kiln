@@ -110,7 +110,8 @@ import { sweepBrings, sweepRegistrations, sweepRenewals, notePublish } from './c
 import { billingOn, keepPricesFresh } from './billing.js';
 import { customerMailOn, sendMail, mailAddress, signInLinkMail } from './mail.js';
 import { EMAIL_LINKS_PER_DAY, addressLinkOpen, confirmAddress, addressPages, prunePendingAddresses } from './address.js';
-import { addressConfirmOn } from './engage.js';
+import { addressConfirmOn, usageReceiverOn } from './engage.js';
+import { readPing, receivePing, runPublicNumbers, prunePings, PING_MAX_BYTES } from './usage.js';
 import { pruneGates } from './gates.js';
 import { prospectsAsk, pruneProspects } from './prospects.js';
 import { githubTrouble, googleTrouble, troubleBody, troubleLog, githubSilent, GITHUB_DID_NOT_ANSWER, STALE_SIGN_IN, HALF_A_SIGN_IN, UNCONFIRMED_GOOGLE } from './signin-trouble.js';
@@ -187,6 +188,9 @@ export default {
     // Daily totals (daily-totals.js): one line a day for the whole of Kiln, by the first run after midnight
     // Eastern; later runs that day write nothing. It is not called while DAILY_TOTALS is off.
     if (totalsOn(env)) await cronJob('totals', () => runDailyTotals(env));
+    // The public npm and GitHub numbers (usage.js), each source once a day from 08:00 UTC. It is not called while
+    // USAGE_RECEIVER is off.
+    if (usageReceiverOn(env)) await cronJob('public_numbers', () => runPublicNumbers(env));
     // The security log (security-log.js): rows older than 90 days go. It is not called while SECURITY_LOG is off.
     if (securityOn(env)) await cronJob('security', () => pruneSecurityLog(env));
     // The operator's alerts from that log (alerts.js): a burst of refusals, or a reach into another account, in
@@ -207,6 +211,9 @@ export default {
     // An address a person typed and never confirmed (address.js) is cleared after 30 days, whatever
     // ADDRESS_CONFIRM says now.
     if (env.kiln_cloud) await cronJob('address_pending', () => prunePendingAddresses(env));
+    // Usage pings from copies of Kiln that people run themselves (usage.js): rows older than 400 days go, wherever
+    // there is a database, also after USAGE_RECEIVER was turned off.
+    if (env.kiln_cloud) await cronJob('usage_prune', () => prunePings(env));
     // The marks and counts of gates.js go a day after their window ended.
     if (env.kiln_cloud) await cronJob('gates', () => pruneGates(env));
     // The addresses left in the box on kilncms.com (prospects.js) go after 90 days, whatever PROSPECTS says now.
@@ -284,6 +291,9 @@ async function routeRequest(request, env, ctx) {
     if (path === '/gh/webhook' && request.method === 'POST') {
       return await handleGithubWebhook(request, env, ctx, { installationToken, hasAccess: siteHasAccess });
     }
+    // Anonymous usage from copies of Kiln that people run themselves (usage.js): public, small, no session.
+    // It answers 404 while USAGE_RECEIVER is off.
+    if (path === '/usage/ping') return await usagePing(request, env);
     if (path.startsWith('/cloud/') || path.startsWith('/admin/cloud/')) {
       // What the dashboard does to a site's repository reads every page from
       // GitHub (and the checklist visits the site itself), so one address cannot
@@ -4584,6 +4594,30 @@ const REGULAR_FILE_MODES = ['100644', '100755'];
  * as it streams in — no second full-size copy. Returns { text } or
  * { tooLarge: true }.
  */
+/**
+ * POST /usage/ping (usage.js). The connection is counted in Cloudflare's rate limiter and written nowhere; the body
+ * is at most PING_MAX_BYTES and only its fixed fields are kept. 204 when kept, 404 while the switch is off.
+ */
+async function usagePing(request, env) {
+  const plain = (status, body) => new Response(body === undefined ? null : JSON.stringify(body), { status, headers: { ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), 'Cache-Control': 'no-store' } });
+  if (!usageReceiverOn(env)) return plain(404, { error: 'not found' });
+  if (request.method !== 'POST') return plain(405, { error: 'POST only' });
+  const limiter = env.RL_ROOMY || env.RL;
+  if (limiter) {
+    const { success } = await limiter.limit({ key: `usage:${addressOf(request)}` });
+    if (!success) return tooOften(env, request, { limit: 'usage_address' });
+  }
+  const got = await readBodyCapped(request, PING_MAX_BYTES);
+  if (got.tooLarge) return plain(413, { error: 'too_large' });
+  const read = readPing(got.text);
+  if (read.error) return plain(read.status, { error: read.error });
+  let said;
+  try { said = await receivePing(env, read.ping); }
+  catch (e) { console.warn(JSON.stringify({ evt: 'usage_ping_not_kept', detail: String(e?.message || e).slice(0, 160) })); return plain(503, { error: 'not_kept' }); }
+  if (said.status === 429) return tooOften(env, request, { limit: 'usage_install' });
+  return plain(said.status, said.status === 204 ? undefined : { error: 'not found' });
+}
+
 async function readBodyCapped(request, max) {
   if (Number(request.headers.get('Content-Length') || 0) > max) return { tooLarge: true };
   if (!request.body) return { text: '' };
