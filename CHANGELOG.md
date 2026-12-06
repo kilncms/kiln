@@ -6,6 +6,23 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.19.9] - 2026-12-06
+
+This release is for people who use Kiln Cloud.
+
+### Added
+
+- One Kiln account per person. Signing in with GitHub, with Google, or with a link we email you now reaches the same account when we can be sure the address is yours: a Gmail address Google confirms, or the address our emailed link reached. A Google address we can't be sure of gets an account of its own, as before.
+- Join your own two accounts on the Account page: start there, sign in to the other account in the same browser, and you see what moves before anything changes. Two accounts that both pay can't be joined there; write to us and we'll do it by hand.
+- "Ways to sign in" on the Account page lists GitHub, Google and the email link with the login or address of each. You can add Google or an email link, and remove a way as long as one stays. Removing a way signs out every session that came in by it, and the dialog tells you first when that includes the session you're using.
+- The operator can join two accounts of one person when that person asks in writing from both accounts' own addresses.
+
+### Changed
+
+- When an emailed link reaches an account through its Google address, it adds the email way to that account only when the address is a Gmail address. Otherwise it signs you in and writes nothing, as before.
+- A session that came in with Google or by email is never the operator, even after it connected GitHub.
+- Kiln Cloud turns this on with `ONE_ACCOUNT = "on"`. A copy you run yourself keeps it off unless you set it, and with it off sign-in works exactly as before.
+
 ## [0.19.8] - 2026-12-06
 
 This release is for people who run the open-source version, and for the operator of Kiln Cloud.

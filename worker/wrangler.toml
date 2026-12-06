@@ -490,7 +490,7 @@ USAGE_RECEIVER = "on"
 # kiln_cloud database); this says so in words too.
 USAGE_PINGS = "off"
 # One person, one account (engage.js oneAccountOn): a proved address joins the one account that has it.
-ONE_ACCOUNT = "off"
+ONE_ACCOUNT = "on"
 
 [[env.production.kv_namespaces]]
 binding = "KILN"

@@ -111,7 +111,7 @@ test('a join started and finished by the same person moves everything and the se
   const after = await me(env, 'tok-mail');
   assert.equal(after.status, 200);
   assert.deepEqual(after.body.sites.map(x => x.id), ['site-gh']);
-  assert.deepEqual(after.body.account.ways, [{ kind: 'github', label: '@rosa', removable: true }, { kind: 'email', label: 'rosa@gmail.com', removable: true }]);
+  assert.deepEqual(after.body.account.ways, [{ kind: 'github', label: '@rosa', removable: true }, { kind: 'email', label: 'rosa@gmail.com', removable: true, this_session: true }]);
   assert.equal(JSON.stringify(after.body).includes('ghu_'), false, 'never a token');
   const again = await finish(env, 'tok-mail', key, s.code, true);
   assert.equal(again.status, 410, 'the key works once');
@@ -243,7 +243,7 @@ test('ways to sign in: listed, never the last removed, never GitHub on the opera
   signedIn(env, 'tok-1', { account_id: 'acct-w', login: 'adah', uid: 501, gh: 'ghu_1' });
   signedIn(env, 'tok-1g', { account_id: 'acct-w', google: { sub: 'g-1', email: 'ada@gmail.com' } });
   const listed = (await me(env, 'tok-1')).body.account;
-  assert.deepEqual(listed.ways, [{ kind: 'github', label: '@adah', removable: true }, { kind: 'google', label: 'ada@gmail.com', removable: true }]);
+  assert.deepEqual(listed.ways, [{ kind: 'github', label: '@adah', removable: true, this_session: true }, { kind: 'google', label: 'ada@gmail.com', removable: true }]);
   assert.deepEqual([listed.join, listed.other_account], [true, false]);
   assert.equal((await req(env, '/cloud/ways/remove', as('tok-1', { way: 'email' }))).status, 409, 'a way it does not have');
   const off = await req(env, '/cloud/ways/remove', as('tok-1', { way: 'google' }));
@@ -251,7 +251,7 @@ test('ways to sign in: listed, never the last removed, never GitHub on the opera
   assert.deepEqual((await off.json()).ways, [{ kind: 'github', label: '@adah' }]);
   assert.equal(env.KILN.map.has('csess:tok-1g'), false, 'the Google session is signed out');
   assert.equal(env.KILN.map.has('csess:tok-1'), true, 'the one asking stays');
-  assert.deepEqual((await me(env, 'tok-1')).body.account.ways, [{ kind: 'github', label: '@adah', removable: false }]);
+  assert.deepEqual((await me(env, 'tok-1')).body.account.ways, [{ kind: 'github', label: '@adah', removable: false, this_session: true }]);
   const last = await req(env, '/cloud/ways/remove', as('tok-1', { way: 'github' }));
   assert.equal(last.status, 409);
   assert.deepEqual(await last.json(), { error: 'You need at least one way to sign in, so this one stays.', code: 'last' });
