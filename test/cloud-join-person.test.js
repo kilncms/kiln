@@ -298,3 +298,25 @@ test('ONE_ACCOUNT off: the join and remove routes are not there, and sign-in is 
   const g = await req(env, `/cloud/login/google?join=${code}`);
   assert.equal(JSON.parse(env.KILN.map.get(`gstate:${new URL(g.headers.get('Location')).searchParams.get('state')}`)).join, undefined);
 });
+
+// Review L1 (2026-12-06): the kept account may write to the joined side's Google address after the join, so both
+// addresses are read before it and each hears once; the same address is written to once.
+test('after a join both accounts\' own addresses hear once, read before the join', { skip: d1Skip }, async () => {
+  const env = world();
+  addAccount(env, { id: 'acct-old', signin_email: 'ana@outlook.example', created_at: T });
+  addAccount(env, { id: 'acct-g', google_sub: 'g-ana', google_email: 'ana@gmail.com', created_at: T + 1000 });
+  signedIn(env, 'tok-old', { account_id: 'acct-old', byEmail: { email: 'ana@outlook.example' } });
+  const s = await start(env, 'tok-old');
+  const key = keyOf(await other(env, s.ways, 'google', { sub: 'g-ana', email: 'ana@gmail.com' }));
+  assert.equal((await finish(env, 'tok-old', key, s.code)).status, 200);
+  const out = await (await finish(env, 'tok-old', key, s.code, true)).json();
+  assert.equal(out.kept_here, true);
+  assert.equal(row(env, 'SELECT google_sub FROM accounts WHERE id = ?', 'acct-old').google_sub, 'g-ana', 'the kept account took the Google way');
+  assert.deepEqual(env.sent.map(m => m.to).sort(), ['ana@gmail.com', 'ana@outlook.example']);
+  for (const m of env.sent) assert.equal(m.subject, 'Your two Kiln accounts are now one');
+  // Rosa's two accounts: only one of them has an address, so one email.
+  const env2 = world(); rosa(env2);
+  const s2 = await start(env2, 'tok-mail');
+  await finish(env2, 'tok-mail', keyOf(await other(env2, s2.ways, 'github', { login: 'rosa', id: 777 })), s2.code, true);
+  assert.deepEqual(env2.sent.map(m => m.to), ['rosa@gmail.com']);
+});

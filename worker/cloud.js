@@ -3290,18 +3290,27 @@ async function separateAccount(request, env, page) {
   await env.KILN.delete(`separate:${code}`);   // once
   const id = uuid(), now = Date.now(), db = env.kiln_cloud;
   const google = rec.way === 'google';
+  // Review L2: the way comes off only while another way stays on that account (as /cloud/ways/remove), and the new
+  // account is made only when it came off: the old account then no longer has it and still has another way in.
+  const GH = '(github_id IS NOT NULL OR github_login IS NOT NULL)';
+  const stays = google ? `(${GH} OR signin_email IS NOT NULL)` : `(${GH} OR google_sub IS NOT NULL)`;
+  const cameOff = google ? `(google_sub IS NULL OR google_sub <> ?) AND ${stays}` : `(signin_email IS NULL OR signin_email <> ?) AND ${stays}`;
   try {
     await db.batch(google ? [
-      db.prepare('UPDATE accounts SET google_sub = NULL, google_email = NULL WHERE id = ? AND google_sub = ?').bind(rec.account_id, rec.sub),
-      db.prepare('INSERT INTO accounts (id, github_login, email, name, google_sub, google_email, created_at) VALUES (?,?,?,?,?,?,?)').bind(id, null, rec.email, rec.name || null, rec.sub, rec.email, now),
+      db.prepare(`UPDATE accounts SET google_sub = NULL, google_email = NULL WHERE id = ? AND google_sub = ? AND ${stays}`).bind(rec.account_id, rec.sub),
+      db.prepare(`INSERT INTO accounts (id, github_login, email, name, google_sub, google_email, created_at) SELECT ?,?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM accounts WHERE id = ? AND ${cameOff})`)
+        .bind(id, null, rec.email, rec.name || null, rec.sub, rec.email, now, rec.account_id, rec.sub),
     ] : [
-      db.prepare('UPDATE accounts SET signin_email = NULL WHERE id = ? AND signin_email = ?').bind(rec.account_id, rec.email),
-      db.prepare('INSERT INTO accounts (id, github_login, email, created_at, signin_email) VALUES (?,?,?,?,?)').bind(id, null, rec.email, now, rec.email),
+      db.prepare(`UPDATE accounts SET signin_email = NULL WHERE id = ? AND signin_email = ? AND ${stays}`).bind(rec.account_id, rec.email),
+      db.prepare(`INSERT INTO accounts (id, github_login, email, created_at, signin_email) SELECT ?,?,?,?,? WHERE EXISTS (SELECT 1 FROM accounts WHERE id = ? AND ${cameOff})`)
+        .bind(id, null, rec.email, now, rec.email, rec.account_id, rec.email),
     ]);
   } catch (e) {
     console.warn(JSON.stringify({ evt: 'cloud_separate_not_made', detail: String(e?.message || e).slice(0, 160) }));
     return gone(rec.dash);
   }
+  // Not made (the old account would have had no way in left): nothing changed, and the choice has run out.
+  if (!(await db.prepare('SELECT 1 AS ok FROM accounts WHERE id = ?').bind(id).first().catch(() => null))) return gone(rec.dash);
   await noteActivity(env, { account_id: id, kind: 'signed_up', by: 'person', detail: { way: google ? 'google' : 'email' } });
   await env.KILN.delete(`csess:${rec.sid}`);   // the sign-in to the joined account
   const sid = uuid();
@@ -3558,6 +3567,9 @@ export async function handleCloud(request, env, url, path, tools = {}) {
         this: here, other: there,
       } }, 200, { 'Cache-Control': 'no-store' });
     }
+    // Both addresses, read while each account is still as it was (review L1): after the join the kept account may
+    // write to the joined side's Google address, and its own address would hear nothing.
+    const toKept = await accountAddress(env, kept), toJoined = await accountAddress(env, joined);
     let out;
     try { out = await joinAccounts(env, kept, joined, 'person'); }
     catch (e) {
@@ -3576,7 +3588,9 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     const ways = waysOf(await wayRow(env, kept));
     const tidy = (async () => {
       await afterJoin(env, kept, joined);
-      await sendOnce(env, `joined:${joined}`, await accountAddress(env, kept), accountsJoinedMail({ ways: ways.map(w => w.label && w.kind === 'github' ? `GitHub (${w.label})` : w.kind === 'google' ? `Google (${w.label})` : `a link sent to ${w.label}`), dashboard: dash, operator: operatorFirst(env) }));
+      const mail = accountsJoinedMail({ ways: wayWords(ways), dashboard: dash, operator: operatorFirst(env) });
+      if (toKept) await sendOnce(env, `joined:${joined}`, toKept, mail);
+      if (toJoined && toJoined !== toKept) await sendOnce(env, `joined:${joined}:from`, toJoined, mail);
     })().catch(e => console.warn(JSON.stringify({ evt: 'after_person_join_failed', detail: String(e?.message || e).slice(0, 160) })));
     if (typeof tools.later === 'function') tools.later(tidy); else await tidy;
     return json({ ok: true, kept_here: kept === sess.account_id, ways, ...(token ? { token } : {}) }, 200, { 'Cache-Control': 'no-store' });
