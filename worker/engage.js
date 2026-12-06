@@ -26,7 +26,9 @@
  *                      in time, that matches exactly one account signs in to it and adds the way (cloud.js, joins.js)
  *   OWN_HOST_MOVE      bring your own host (own-host.js, migration 0035): a copy keeps the plan and host chosen in the
  *                      wizard, a kept site may pay the Kiln Cloud price at checkout when its host publishes from GitHub,
- *                      and a kept site paid at that price is marked as waiting for its move; /cloud/me says so
+ *                      and a kept site paid at that price is marked as waiting for its move; /cloud/me says so. A paid
+ *                      one moves into the person's own GitHub (own-move.js, migration 0036). "test" is a third value:
+ *                      on only for the accounts the operator left off the list as his own (his test accounts)
  *
  * Each is on only when its setting is exactly "on", there is a database, and
  * what it stands on is there too (said at each below). While one is off its
@@ -88,8 +90,26 @@ export const prospectsOn = (env) => set(env, 'PROSPECTS') && customerMailOn(env)
 export const cardEarlyOn = (env) => set(env, 'CARD_EARLY');
 /** One person, one account (cloud.js, joins.js): a Google sign-in or an emailed link with a proved address joins the one account that has it. */
 export const oneAccountOn = (env) => set(env, 'ONE_ACCOUNT');
-/** Bring your own host (cloud.js, own-host.js): the chosen plan and host are kept, and $4.99 is sold for a kept site whose host publishes from GitHub. */
-export const ownHostMoveOn = (env) => set(env, 'OWN_HOST_MOVE');
+/**
+ * Bring your own host (cloud.js, own-host.js, own-move.js): the chosen plan and host are kept, $4.99 is sold for a kept
+ * site whose host publishes from GitHub, and a paid one moves into the person's own GitHub. 'on' (everybody), 'test'
+ * (only the accounts the operator left off the list as his own: the card's off_list "mine", his test accounts) or
+ * 'off'. Any other value is 'off'.
+ */
+export const ownHostMoveMode = (env) => {
+  const v = String(env?.OWN_HOST_MOVE || '').trim();
+  return (v === 'on' || v === 'test') && !!env?.kiln_cloud ? v : 'off';
+};
+/** On for everybody. */
+export const ownHostMoveOn = (env) => ownHostMoveMode(env) === 'on';
+/** On for this account: 'on', or 'test' and the account is one of the operator's test accounts. Off reads nothing. */
+export async function ownHostMoveFor(env, accountId) {
+  const mode = ownHostMoveMode(env);
+  if (mode === 'on') return true;
+  if (mode !== 'test' || !accountId) return false;
+  try { return (await env.kiln_cloud.prepare('SELECT off_list FROM customer_card WHERE account_id = ?').bind(String(accountId)).first())?.off_list === 'mine'; }
+  catch { return false; }
+}
 
 /** A customer's route while its piece is off: nothing was read or written. */
 export const OFF = Object.freeze({ ok: true, recorded: false, reason: 'off' });

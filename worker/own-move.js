@@ -1,0 +1,483 @@
+/**
+ * Bring your own host, the move (migration 0036, design v2 "With a host: from payment to live"): a site we keep,
+ * paid at the Kiln Cloud price, moves its files into a repository the person made in their own GitHub account,
+ * and their own host publishes it from there. Only while OWN_HOST_MOVE is on for the site's account
+ * (engage.js ownHostMoveFor); cloud.js gives the routes and everything this file needs to reach GitHub.
+ *
+ * The steps, each stored in `own_moves.step`, each safe to run twice and able to carry on where it stopped:
+ *
+ *   github    the account has no GitHub connected yet (today's connect routes do it)
+ *   repo      waiting for the person to name the empty repository they made on GitHub's form
+ *   install   named; Kiln's app must be on it, the repository must belong to their GitHub account, and it must
+ *             be empty (GitHub's own README, LICENSE or .gitignore at most). Anything else: refused, nothing written
+ *   copying   the kept repository's files go across with Kiln's app: in a repository with no commit, the first
+ *             file by the plain contents call; the rest as one commit. `.github/workflows/` is left out, and
+ *             `assets/kiln-config.js` is written fresh, naming the new repository, without the `preview:` line
+ *   host      copied; waiting for the address their host shows for the site
+ *   checking  that address is looked at until it serves this site (Kiln's script tags, and a settings file that
+ *             names the new repository)
+ *   done      the site's row changed in one statement: kept 0, repo, origin = the host's address, plan 'cloud',
+ *             move_state 'done'. Then invited editors are copied to the new repository's list (`people:<repo>`)
+ *             and the new address and repository are marked for free days
+ *
+ * Until `done` the site's row is exactly what it was, so its temporary address on Kiln's hosting stays up and a
+ * move that stops leaves a working site. The temporary address stays up after `done` too: the 7-day overlap and
+ * the redirect after it are a later piece, counted from `done_at`.
+ *
+ * Nothing here deletes, renames or transfers a repository, writes to the kept repository, or writes anywhere in
+ * the person's repository but its default branch. The only writes into the person's repository are one contents
+ * call (when it has no commit at all) and one commit, both after the empty check passed.
+ */
+import { gh, refPath, kilnConfigFile, withKilnTags } from './prepare.js';
+import { visit, refusedAddress } from './sitecheck.js';
+import { inKeepOrg, KEPT_REPO_DAYS } from './keeps.js';
+import { publishesFromGitHub, OWN_HOSTS, OWN_HOST_SAID } from './own-host.js';
+
+export const CONFIG_FILE = 'assets/kiln-config.js';
+/** What GitHub's own form may put in a new repository. Anything else in it, and the repository is not empty. */
+export const GITHUB_OWN_FILES = Object.freeze(['README.md', 'LICENSE', '.gitignore']);
+export const MOST_FILES = 400;         // as many as a kept site starts with at most (keeps.js)
+export const FILES_A_TURN = 60;        // each file is two requests to GitHub; a run of the service may make about a thousand
+const AT_ONCE = 6;
+export const LOOK_EVERY_MS = 10000;    // the host's address is looked at once in ten seconds at most, whoever asks
+export const STEPS = Object.freeze(['github', 'repo', 'install', 'copying', 'host', 'checking', 'done']);
+const REPO_NAME = /^[\w.-]{1,100}\/[\w.-]{1,100}$/;
+export const FIRST_MESSAGE = "Kiln's settings for this site";
+export const MOVE_MESSAGE = "This site's files, moved from Kiln";
+
+const HOST_NAMES = Object.freeze({ netlify: 'Netlify', cloudflare_pages: 'Cloudflare Pages', vercel: 'Vercel', github_pages: 'GitHub Pages', other_github: 'your host' });
+export const hostName = (host) => HOST_NAMES[host] || 'your host';
+
+/** The words a stop carries. The service gives the facts and these sentences; the dashboard draws them. */
+export const MOVE_SAID = Object.freeze({
+  paid_first: "We move a site's files into your own GitHub once the site has been paid for. Please subscribe on the site's row first.",
+  not_kept: "Only a site we keep the files of moves this way. This site's files are already in a GitHub repository of its own.",
+  not_cloud: 'This site is paid on Kiln Cloud + hosting, where we host it for you. Moving it to a host of your own is not ready yet.',
+  github_host: OWN_HOST_SAID.github_host,
+  needs_github: 'Please connect your GitHub account first, so we can find the repository you made.',
+  bad_repo: 'The repository should look like owner/name, for example ada/oak-bakery.',
+  in_keep_org: 'That is where we keep the site\'s files now. Please make a repository in your own GitHub account.',
+  repo_taken: 'That repository is already used by a site on Kiln. Please make a new, empty one.',
+  not_installed: 'Please add our app on GitHub, choose this repository there, then come back to this page.',
+  not_yours: 'That repository belongs to a different GitHub account than the one connected here. Please make the repository in your own GitHub account.',
+  not_empty: 'This repository already has files in it. Please choose an empty one, so nothing of yours is changed.',
+  too_big: `This site has more than ${MOST_FILES} files, which is more than this move can carry. Please write to hello@kilncms.com and we will help.`,
+  bad_address: 'Please give the full address your host shows for the site, starting with https://.',
+  same_address: 'That is the temporary address where we host the copy. Please give the address your host shows for the site.',
+  address_taken: 'That address is already used by another site on Kiln. Please check the address your host shows.',
+  not_yet: 'Please finish the step before this one first.',
+  started: 'The move has started, so the host can no longer be changed here.',
+  try_again: 'GitHub did not answer just now. Nothing was changed. Please try again in a minute.',
+  changed: 'Your repository changed while we were copying, so we stopped and changed nothing more in it. Your site is still up at its temporary address. Please write to hello@kilncms.com and we will help.',
+  not_found: 'That site is not one of yours.',
+});
+export const copyStopped = (done, all) => `The move stopped while copying (${done} of ${all} files). Your site is still up at its temporary address.`;
+export const notThisOne = (address, host, repo) => `We found a site at ${address}, but not this one yet. Please check that ${hostName(host)} is connected to ${repo}.`;
+
+const STATUS = { paid_first: 403, not_kept: 409, not_cloud: 409, github_host: 409, needs_github: 409, bad_repo: 400, in_keep_org: 400, repo_taken: 409, not_installed: 409,
+  not_yours: 403, not_empty: 409, too_big: 409, bad_address: 400, same_address: 400, address_taken: 409, not_yet: 409, started: 409, try_again: 503, copy_stopped: 502, not_found: 404, bad_host: 400, not_this_one: 409, changed: 409 };
+
+class Stop extends Error {
+  constructor(code, error, extra = {}) { super(code); this.code = code; this.said = error || MOVE_SAID[code] || MOVE_SAID.try_again; this.extra = extra; }
+}
+
+// ─── The stored move ──────────────────────────────────────────────────────────
+
+export async function moveRow(env, siteId) {
+  try { return await env.kiln_cloud.prepare('SELECT * FROM own_moves WHERE site_id = ?').bind(String(siteId)).first() || null; }
+  catch { return null; }
+}
+async function save(env, j, fields, now) {
+  const keys = Object.keys(fields);
+  await env.kiln_cloud.prepare(`UPDATE own_moves SET ${keys.map(k => `${k} = ?`).join(', ')}, updated_at = ? WHERE site_id = ?`)
+    .bind(...keys.map(k => fields[k]), now, j.site_id).run();
+  Object.assign(j, fields, { updated_at: now });
+  return j;
+}
+
+/** Where the move of one site stands, as the dashboard draws it. */
+export function moveFacts(site, j) {
+  return {
+    step: site.move_state === 'done' ? 'done' : j ? j.step : site.move_state === 'waiting' ? 'start' : null,
+    stop: j?.stop || null,
+    host: site.own_host || null,
+    repo: j?.repo || null,
+    branch: j?.branch || null,
+    files: { done: Number(j?.files_done) || 0, all: Number(j?.files_all) || 0 },
+    address: j?.host_origin || null,
+    temporary: site.move_state === 'done' ? null : site.origin || null,
+    done_at: j?.done_at ?? null,
+  };
+}
+
+// ─── Checks before any step ───────────────────────────────────────────────────
+
+/** Null, or the code that stops a move of this site before anything is read: the site must be kept, on Kiln Cloud, paid, with a host that publishes from GitHub. */
+export function moveRefusal(site, { paid }) {
+  if (!site) return 'not_found';
+  if (Number(site.kept) !== 1 && site.move_state !== 'done') return 'not_kept';
+  if (!paid) return 'paid_first';
+  if (site.plan !== 'cloud' || !['waiting', 'done'].includes(site.move_state)) return 'not_cloud';
+  if (!publishesFromGitHub(site.own_host)) return 'github_host';
+  return null;
+}
+
+const answer = (status, body) => ({ status, body });
+const facts = (site, j, more = {}) => answer(200, { ok: true, ...more, move: moveFacts(site, j) });
+const stopped = (site, j, s) => answer(STATUS[s.code] || 409, { error: s.said, code: s.code, ...s.extra, move: moveFacts(site, j) });
+
+// ─── GitHub ───────────────────────────────────────────────────────────────────
+
+async function ask(token, method, path, body) {
+  let r;
+  try { r = await gh(token, method, path, body); } catch { throw new Stop('try_again'); }
+  return r;
+}
+async function okJson(r, status = null) {
+  if (!(status ? r.status === status : r.ok)) throw new Stop('try_again', null, { github: r.status });
+  return r.json();
+}
+/** The commit at the tip of a branch, or null when the repository has no commit at all (GitHub answers 409, or 404 for the branch). */
+async function headOf(token, repo, branch) {
+  const r = await ask(token, 'GET', `/repos/${repo}/git/ref/heads/${refPath(branch)}`);
+  if (r.status === 404 || r.status === 409) return null;
+  return (await okJson(r))?.object?.sha || null;
+}
+/** Every entry of a commit's tree: [{ path, mode, type, sha }]. */
+async function treeOf(token, repo, sha) {
+  const t = await okJson(await ask(token, 'GET', `/repos/${repo}/git/trees/${sha}?recursive=1`));
+  return { entries: Array.isArray(t.tree) ? t.tree : [], truncated: !!t.truncated };
+}
+const b64 = (text) => { const bytes = new TextEncoder().encode(text); let s = ''; for (const b of bytes) s += String.fromCharCode(b); return btoa(s); };
+/** Git's own name for a file's content: the same sha GitHub gives the blob, so a file already there is known by it. */
+export async function gitBlobSha(text) {
+  const body = new TextEncoder().encode(text);
+  const head = new TextEncoder().encode(`blob ${body.length}\0`);
+  const all = new Uint8Array(head.length + body.length); all.set(head); all.set(body, head.length);
+  return [...new Uint8Array(await crypto.subtle.digest('SHA-1', all))].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+const githubOwn = (e) => e.type === 'blob' && GITHUB_OWN_FILES.includes(e.path);
+const sameEntry = (want, e) => want && want.sha === e.sha && want.mode === e.mode;
+
+// ─── The steps ────────────────────────────────────────────────────────────────
+
+/**
+ * Starts the move, or answers where it stands. ctx: { site, account, paid, now }.
+ * Writes one row of own_moves the first time; never touches the site's row.
+ */
+export async function moveStart(env, ctx) {
+  const { site, account, now = Date.now() } = ctx;
+  const no = moveRefusal(site, ctx);
+  if (no) return stopped(site, null, new Stop(no));
+  let j = await moveRow(env, site.id);
+  if (!j && site.move_state !== 'done') {
+    const step = account?.github_id ? 'repo' : 'github';
+    await env.kiln_cloud.prepare('INSERT OR IGNORE INTO own_moves (site_id, account_id, step, started_at, updated_at) VALUES (?, ?, ?, ?, ?)').bind(site.id, site.account_id, step, now, now).run();
+    j = await moveRow(env, site.id);
+  }
+  return facts(site, j);
+}
+
+/** The repository the person made. ctx as moveStart, plus { appToken, installUrl, canPush }. Then its checks run at once. */
+export async function moveNameRepo(env, ctx, name) {
+  const { site, now = Date.now() } = ctx;
+  const no = moveRefusal(site, ctx);
+  if (no) return stopped(site, null, new Stop(no));
+  const j = await moveRow(env, site.id);
+  if (!j) return stopped(site, j, new Stop('not_yet'));
+  // A repository may be named again only while nothing has been written into the one named before.
+  const free = ['github', 'repo', 'install'].includes(j.step) || (j.step === 'copying' && !j.first_commit && !j.copy_commit);
+  if (!free) return stopped(site, j, new Stop('started'));
+  const repo = typeof name === 'string' ? name.trim().replace(/^https:\/\/github\.com\//i, '').replace(/\.git$/i, '').replace(/\/+$/, '') : '';
+  if (!REPO_NAME.test(repo) || repo.includes('..')) return stopped(site, j, new Stop('bad_repo'));
+  if (inKeepOrg(env, repo)) return stopped(site, j, new Stop('in_keep_org'));
+  if (!ctx.account?.github_id) { await save(env, j, { step: 'github', stop: 'needs_github' }, now); return stopped(site, j, new Stop('needs_github')); }
+  if (await repoTaken(env, repo, site.id)) return stopped(site, j, new Stop('repo_taken'));
+  await save(env, j, { step: 'install', stop: null, repo, repo_id: null, branch: null, checked_head: null, source_sha: null, files_done: 0, files_all: 0, first_commit: null, copy_commit: null }, now);
+  return moveGo(env, ctx);
+}
+
+/** Another site uses the repository, or another site's move has named it. */
+async function repoTaken(env, repo, siteId) {
+  return !!(await env.kiln_cloud.prepare('SELECT id FROM sites WHERE lower(repo) = lower(?) AND id <> ?').bind(repo, siteId).first())
+    || !!(await env.kiln_cloud.prepare('SELECT site_id FROM own_moves WHERE lower(repo) = lower(?) AND site_id <> ?').bind(repo, siteId).first());
+}
+
+/**
+ * Carries on with whatever the move's step needs: the GitHub connection, the repository's checks, one turn of the
+ * copy, one look at the host's address, or the last touches after the row changed. Safe to call at any time.
+ * ctx: { site, account, paid, now, sess, worker, appToken, keepToken, installUrl, canPush, freeDays, note }.
+ */
+export async function moveGo(env, ctx) {
+  const { site, now = Date.now() } = ctx;
+  const no = moveRefusal(site, ctx);
+  if (no) return stopped(site, null, new Stop(no));
+  const j = await moveRow(env, site.id);
+  if (!j) return stopped(site, j, new Stop('not_yet'));
+  try {
+    if (j.step === 'github') {
+      if (ctx.account?.github_id) await save(env, j, { step: 'repo', stop: null }, now);
+      else throw new Stop('needs_github');
+    } else if (j.step === 'install') {
+      await repoChecks(env, ctx, j);
+      if (j.step === 'copying') await copyTurn(env, ctx, j);
+    } else if (j.step === 'copying') {
+      await copyTurn(env, ctx, j);
+    } else if (j.step === 'checking') {
+      await look(env, ctx, j);
+    } else if (j.step === 'done') {
+      await afterDone(env, ctx, j, { first: false });
+    }
+    return facts(site, j);
+  } catch (e) {
+    if (!(e instanceof Stop)) throw e;
+    if (e.code !== 'try_again' || j.step === 'copying') { try { await save(env, j, { stop: e.code }, now); } catch { /* the answer still says it */ } }
+    return stopped(site, j, e);
+  }
+}
+
+/** The address their host shows for the site. Then it is looked at once. */
+export async function moveGiveHost(env, ctx, address) {
+  const { site, now = Date.now() } = ctx;
+  const no = moveRefusal(site, ctx);
+  if (no) return stopped(site, null, new Stop(no));
+  const j = await moveRow(env, site.id);
+  if (!j || !['host', 'checking'].includes(j.step) || !j.copy_commit) return stopped(site, j, new Stop('not_yet'));
+  let origin;
+  try {
+    const u = new URL(String(address || '').trim());
+    if (u.protocol !== 'https:' || u.username || u.password || refusedAddress(u.href)) throw new Error('refused');
+    origin = u.origin;
+  } catch { return stopped(site, j, new Stop('bad_address')); }
+  if (sameHost(origin, site.origin) || await hostingAddress(env, site.id, origin)) return stopped(site, j, new Stop('same_address'));
+  if (await env.kiln_cloud.prepare('SELECT id FROM sites WHERE lower(origin) = lower(?) AND id <> ?').bind(origin, site.id).first()) return stopped(site, j, new Stop('address_taken'));
+  await save(env, j, { step: 'checking', stop: null, host_origin: origin, seen_at: null }, now);
+  return moveGo(env, ctx);
+}
+
+const sameHost = (a, b) => { try { return new URL(a).host.toLowerCase() === new URL(b).host.toLowerCase(); } catch { return false; } };
+async function hostingAddress(env, siteId, origin) {
+  try {
+    const h = await env.kiln_cloud.prepare('SELECT url FROM hosting WHERE site_id = ?').bind(siteId).first();
+    return !!(h && h.url && sameHost(h.url, origin));
+  } catch { return false; }
+}
+
+/** Kiln's app on the repository, the repository the person's own, and empty. On a pass the step is `copying`. */
+async function repoChecks(env, ctx, j) {
+  const { now = Date.now() } = ctx;
+  const token = await ctx.appToken(j.repo).catch(() => null);
+  if (!token) throw new Stop('not_installed', null, { install_url: await ctx.installUrl() });
+  const r = await ask(token, 'GET', `/repos/${j.repo}`);
+  if (r.status === 404) throw new Stop('not_installed', null, { install_url: await ctx.installUrl() });
+  const about = await okJson(r);
+  const repo = typeof about.full_name === 'string' && REPO_NAME.test(about.full_name) ? about.full_name : j.repo;
+  if (inKeepOrg(env, repo)) throw new Stop('in_keep_org');
+  if (repo !== j.repo && await repoTaken(env, repo, j.site_id)) throw new Stop('repo_taken');
+  // Whose it is: GitHub's number for the owner, which a renamed login cannot fake, against the account's own.
+  // An organisation's repository only when the person's own GitHub sign-in can push to it.
+  const ownerId = about.owner && about.owner.id;
+  const theirs = (ownerId != null && String(ownerId) === String(ctx.account.github_id))
+    || (about.owner?.type === 'Organization' && ctx.canPush && await ctx.canPush(repo));
+  if (!theirs) throw new Stop('not_yours');
+  if (about.archived) throw new Stop('not_empty');
+  const branch = typeof about.default_branch === 'string' && about.default_branch ? about.default_branch : 'main';
+  const head = await headOf(token, repo, branch);
+  if (head) {
+    const t = await treeOf(token, repo, head);
+    if (t.truncated || t.entries.some(e => e.type !== 'tree' && !githubOwn(e)) || t.entries.some(e => e.type === 'tree')) throw new Stop('not_empty');
+  }
+  await save(env, j, { step: 'copying', stop: null, repo, repo_id: Number.isInteger(about.id) ? about.id : null, branch, checked_head: head }, now);
+}
+
+/** The files of the kept repository at the pinned commit, as they go across: no workflow, no settings file (written fresh). */
+async function sourceFiles(keep, from, sha) {
+  const t = await treeOf(keep, from, sha);
+  if (t.truncated) throw new Stop('too_big');
+  const files = t.entries.filter(e => e.type === 'blob' && (e.mode === '100644' || e.mode === '100755') && e.path !== CONFIG_FILE && !e.path.startsWith('.github/workflows/'))
+    .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  if (files.length > MOST_FILES) throw new Stop('too_big');
+  return files;
+}
+
+/**
+ * One turn of the copy (at most FILES_A_TURN files). Safe to cut off anywhere: the files are blobs until the one
+ * commit, a blob is named by its content, and a repository that already holds exactly the copy gets no new commit.
+ */
+async function copyTurn(env, ctx, j) {
+  const { site, now = Date.now() } = ctx;
+  const from = site.repo;
+  if (!inKeepOrg(env, from)) throw new Stop('not_kept');
+  const keep = await ctx.keepToken().catch(() => null);
+  if (!keep) throw new Stop('try_again');
+  if (!j.source_sha) {
+    const about = await okJson(await ask(keep, 'GET', `/repos/${from}`));
+    const sha = await headOf(keep, from, about.default_branch || 'main');
+    if (!sha) throw new Stop('try_again');
+    await save(env, j, { source_sha: sha, files_done: 0 }, now);
+  }
+  const files = await sourceFiles(keep, from, j.source_sha);
+  const config = kilnConfigFile({ repo: j.repo, branch: j.branch, worker: ctx.worker, siteName: site.name || '' });
+  const configSha = await gitBlobSha(config);
+  const want = new Map(files.map(f => [f.path, { mode: f.mode, sha: f.sha }]));
+  want.set(CONFIG_FILE, { mode: '100644', sha: configSha });
+
+  const token = await ctx.appToken(j.repo).catch(() => null);
+  if (!token) { await save(env, j, { step: 'install' }, now); throw new Stop('not_installed', null, { install_url: await ctx.installUrl() }); }
+  let head = await headOf(token, j.repo, j.branch);
+  let there = head ? (await treeOf(token, j.repo, head)) : { entries: [], truncated: false };
+  // Only what was there when it was found empty, or what this move wrote, may be there now.
+  const ours = head && [j.checked_head, j.first_commit, j.copy_commit].includes(head);
+  if (head && !ours && (there.truncated || there.entries.some(e => e.type === 'tree' ? false : !(githubOwn(e) || sameEntry(want.get(e.path), e))))) {
+    // Nothing of this move in it yet: the person names another repository. Once something of ours is there, the move stops where it is.
+    if (j.first_commit || j.copy_commit) throw new Stop('changed');
+    await save(env, j, { step: 'repo' }, now);
+    throw new Stop('not_empty');
+  }
+  const blobs = there.entries.filter(e => e.type === 'blob');
+  const complete = head && [...want].every(([p, w]) => blobs.some(e => e.path === p && sameEntry(w, e)))
+    && blobs.every(e => want.has(e.path) || githubOwn(e));
+  if (complete) {
+    await save(env, j, { step: j.host_origin ? 'checking' : 'host', stop: null, copy_commit: head, files_done: files.length, files_all: files.length }, now);
+    return;
+  }
+  if (j.files_all !== files.length) await save(env, j, { files_all: files.length }, now);
+
+  // A repository with no commit at all takes no blob: its first file goes by the plain contents call.
+  if (!head) {
+    const put = await ask(token, 'PUT', `/repos/${j.repo}/contents/${CONFIG_FILE}`, { message: FIRST_MESSAGE, content: b64(config), branch: j.branch });
+    const made = await okJson(put, 201);
+    head = made?.commit?.sha || null;
+    if (!head) throw new Stop('try_again');
+    await save(env, j, { first_commit: head }, now);
+    there = await treeOf(token, j.repo, head);
+  }
+
+  // The files, a few at a time; how far it got is kept after each few, so a cut-off copy carries on from there.
+  const has = (f) => there.entries.some(e => e.path === f.path && sameEntry(f, e));
+  let at = Math.min(Number(j.files_done) || 0, files.length);
+  const until = Math.min(files.length, at + FILES_A_TURN);
+  while (at < until) {
+    const part = files.slice(at, Math.min(until, at + AT_ONCE));
+    const done = await Promise.all(part.map(f => has(f) ? true : copyBlob(keep, from, token, j.repo, f).catch(() => false)));
+    const lead = done.indexOf(false) === -1 ? done.length : done.indexOf(false);
+    at += lead;
+    await save(env, j, { files_done: at }, now);
+    if (lead < done.length) throw new Stop('copy_stopped', copyStopped(at, files.length));
+  }
+  if (at < files.length) return;   // more turns to go: the dashboard carries on
+
+  // Every file is there as a blob: one tree with the whole copy (and GitHub's own files the copy has none of), one commit.
+  const entries = [...want].map(([path, w]) => ({ path, mode: w.mode, type: 'blob', sha: w.sha }));
+  for (const e of blobs) if (githubOwn(e) && !want.has(e.path)) entries.push({ path: e.path, mode: e.mode, type: 'blob', sha: e.sha });
+  const config64 = await ask(token, 'POST', `/repos/${j.repo}/git/blobs`, { content: b64(config), encoding: 'base64' });
+  if ((await okJson(config64, 201))?.sha !== configSha) throw new Stop('copy_stopped', copyStopped(at, files.length));
+  const treeRes = await ask(token, 'POST', `/repos/${j.repo}/git/trees`, { tree: entries });
+  if (treeRes.status === 422) { await save(env, j, { files_done: 0 }, now); throw new Stop('copy_stopped', copyStopped(0, files.length)); }
+  const tree = await okJson(treeRes, 201);
+  const commit = await okJson(await ask(token, 'POST', `/repos/${j.repo}/git/commits`, { message: MOVE_MESSAGE, tree: tree.sha, parents: [head] }), 201);
+  const moved = await ask(token, 'PATCH', `/repos/${j.repo}/git/refs/heads/${refPath(j.branch)}`, { sha: commit.sha, force: false });
+  if (!moved.ok) throw new Stop('copy_stopped', copyStopped(at, files.length));
+  await save(env, j, { step: j.host_origin ? 'checking' : 'host', stop: null, copy_commit: commit.sha, files_done: files.length }, now);
+}
+
+/** One file across, checked by its name: GitHub must give the new blob the same sha the kept one has. */
+async function copyBlob(keep, from, token, to, f) {
+  const src = await okJson(await ask(keep, 'GET', `/repos/${from}/git/blobs/${f.sha}`));
+  const content = src.encoding === 'base64' ? String(src.content || '').replace(/\s/g, '') : b64(String(src.content || ''));
+  const made = await okJson(await ask(token, 'POST', `/repos/${to}/git/blobs`, { content, encoding: 'base64' }), 201);
+  if (made?.sha !== f.sha) throw new Stop('copy_stopped');
+  return true;
+}
+
+const repoIn = (text) => { const m = String(text || '').match(/\brepo\s*:\s*(["'`])([^"'`\n]{1,201})\1/); return m ? m[2] : null; };
+
+/** One look at the host's address. When it serves this site, the move finishes. */
+async function look(env, ctx, j) {
+  const { site, now = Date.now() } = ctx;
+  if (!j.seen_at) {
+    const key = `ownmovelook:${site.id}`;
+    const last = Number(await env.KILN.get(key)) || 0;
+    if (now - last < LOOK_EVERY_MS) return;
+    await env.KILN.put(key, String(now), { expirationTtl: 60 });
+    const home = await visit(j.host_origin, { read: true });
+    const tags = home && home.status === 200 && withKilnTags(home.text || '').state === 'already';
+    if (!tags) { await save(env, j, { stop: 'waiting_host' }, now); return; }
+    let named = null;
+    try {
+      const at = new URL('/assets/kiln-config.js', home.url || j.host_origin);
+      if (!refusedAddress(at.href)) { const c = await visit(at.href, { read: true }); if (c && c.status === 200) named = repoIn(c.text); }
+    } catch { named = null; }
+    if (!named || named.toLowerCase() !== String(j.repo).toLowerCase()) throw new Stop('not_this_one', notThisOne(j.host_origin, site.own_host, j.repo));
+    await save(env, j, { seen_at: now, stop: null }, now);
+  }
+  await finish(env, ctx, j);
+}
+
+/**
+ * The last step. An edit saved to the kept repository since the copy is carried across first. Then the site's row
+ * changes in ONE statement, and the move is marked done with it (one batch: both or neither).
+ */
+async function finish(env, ctx, j) {
+  const { site, now = Date.now() } = ctx;
+  const keep = await ctx.keepToken().catch(() => null);
+  if (!keep) throw new Stop('try_again');
+  const about = await okJson(await ask(keep, 'GET', `/repos/${site.repo}`));
+  const tip = await headOf(keep, site.repo, about.default_branch || 'main');
+  if (!tip) throw new Stop('try_again');
+  if (tip !== j.source_sha) {
+    await save(env, j, { step: 'copying', source_sha: tip, files_done: 0, seen_at: null }, now);
+    await copyTurn(env, ctx, j);
+    return;
+  }
+  const from = site.repo;
+  const out = await env.kiln_cloud.batch([
+    env.kiln_cloud.prepare("UPDATE sites SET kept = 0, repo = ?, origin = ?, plan = 'cloud', move_state = 'done' WHERE id = ? AND account_id = ? AND kept = 1 AND move_state = 'waiting' AND repo = ?")
+      .bind(j.repo, j.host_origin, site.id, site.account_id, from),
+    env.kiln_cloud.prepare("UPDATE own_moves SET step = 'done', stop = NULL, done_at = ?, updated_at = ? WHERE site_id = ? AND step = 'checking' AND EXISTS (SELECT 1 FROM sites WHERE id = ? AND move_state = 'done' AND kept = 0 AND repo = ?)")
+      .bind(now, now, site.id, site.id, j.repo),
+  ]);
+  const changed = Number(out?.[0]?.meta?.changes) === 1;
+  const fresh = await moveRow(env, site.id);
+  if (!fresh || fresh.step !== 'done') throw new Stop('try_again');
+  Object.assign(j, fresh);
+  await afterDone(env, { ...ctx, site: { ...site, kept: 0, repo: j.repo, origin: j.host_origin, move_state: 'done' } }, j, { first: changed, from });
+}
+
+/** What follows the row: the editors' list under the new repository's name, the free-day marks, and the operator's note. Each is safe to run again. */
+async function afterDone(env, ctx, j, { first, from = null }) {
+  const old = from || null;
+  if (old) {
+    try {
+      const list = await env.KILN.get(`people:${old}`);
+      if (list !== null && (await env.KILN.get(`people:${j.repo}`)) === null) await env.KILN.put(`people:${j.repo}`, list);
+    } catch (e) { console.warn(JSON.stringify({ evt: 'own_move_people', site: j.site_id, err: String(e?.message || e).slice(0, 200) })); }
+  }
+  try { if (ctx.freeDays) await ctx.freeDays({ origin: j.host_origin, repoId: Number.isInteger(j.repo_id) ? j.repo_id : null, ghId: Number(ctx.account?.github_id) || null }); }
+  catch (e) { console.warn(JSON.stringify({ evt: 'own_move_free_days', site: j.site_id, err: String(e?.message || e).slice(0, 200) })); }
+  if (first && old && ctx.note) {
+    const day = new Date(Number(j.done_at || Date.now()) + KEPT_REPO_DAYS * 86400 * 1000).toISOString().slice(0, 10);
+    try {
+      await ctx.note(`Moved to its own host: ${j.repo}`, [
+        `The site whose files Kiln kept in ${old} has moved to ${j.repo}, and ${hostName(ctx.site.own_host)} publishes it at ${j.host_origin}.`,
+        `Its temporary address on Kiln's hosting is still up. No site uses ${old} now. Kiln did not touch it.`,
+        `It may be removed by hand after ${KEPT_REPO_DAYS} days, which is from ${day}.`,
+      ]);
+    } catch { /* the move is done either way */ }
+  }
+}
+
+/**
+ * D1's "Change host": the host of a site we keep, before its move starts. The same choices as the wizard's;
+ * a site already paid at the Kiln Cloud price can only choose a host that publishes from GitHub.
+ */
+export async function changeOwnHost(env, { site, now = Date.now() }, host) {
+  if (!site) return answer(404, { error: MOVE_SAID.not_found, code: 'not_found' });
+  if (Number(site.kept) !== 1) return answer(409, { error: MOVE_SAID.not_kept, code: 'not_kept' });
+  if (typeof host !== 'string' || !OWN_HOSTS.includes(host)) return answer(400, { error: OWN_HOST_SAID.host, code: 'bad_host' });
+  const j = await moveRow(env, site.id);
+  if (site.move_state === 'done' || (j && !['github', 'repo'].includes(j.step))) return answer(409, { error: MOVE_SAID.started, code: 'started' });
+  if (site.move_state === 'waiting' && !publishesFromGitHub(host)) return answer(400, { error: OWN_HOST_SAID.github_host, code: 'needs_github_host' });
+  await env.kiln_cloud.prepare("UPDATE sites SET own_host = ?, chosen_plan = 'cloud' WHERE id = ? AND account_id = ? AND kept = 1").bind(host, site.id, site.account_id).run();
+  return answer(200, { ok: true, own_host: host, chosen_plan: 'cloud', at: now });
+}

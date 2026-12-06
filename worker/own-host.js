@@ -1,6 +1,6 @@
 /**
  * Bring your own host (migration 0035): the plan a person chose in the wizard for a site we copy in, and the host
- * they will publish it on. Only read while OWN_HOST_MOVE is on (engage.js ownHostMoveOn). Nothing here reads or
+ * they will publish it on. Only read while OWN_HOST_MOVE is on for the account (engage.js ownHostMoveFor). Nothing here reads or
  * writes anything.
  *
  *   chosen_plan  'cloud' (Kiln Cloud, $4.99: their own host) or 'hosting' (Kiln Cloud + hosting, $14.99).
