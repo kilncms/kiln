@@ -6,6 +6,28 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.19.4] - 2026-12-05
+
+This release is for whoever runs a Kiln service. The "Email me how this
+works" box on kilncms.com can now send its one email.
+
+### Added
+
+- `POST /prospects/ask`: someone with no account leaves an email address
+  (and, if they like, their site's address) and gets one plain email on how
+  Kiln would work for their site, from the operator's name at
+  `CUSTOMER_MAIL_FROM`. It is checked with Cloudflare Turnstile (the answer
+  must come from kilncms.com or one of its previews, for the action
+  `prospects`), sends at most one email per address in 30 days, 5 asks an
+  hour per connection, and 5 emails an hour and 20 a day for the whole
+  service; the operator gets one alert when a limit is used up. The email
+  never repeats the site address the visitor typed.
+- `GET /admin/cloud/prospects`: the operator's list of these asks, newest
+  first, with whether the address has signed up since. Rows go after 90 days.
+- Migration `0032_prospects.sql` (a new table only) and the switch
+  `PROSPECTS`, on in production, off elsewhere. It needs the secret
+  `TURNSTILE_SECRET`.
+
 ## [0.19.3] - 2026-12-05
 
 This release is for whoever runs a Kiln service. People who edit a site see
