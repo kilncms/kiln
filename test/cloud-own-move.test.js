@@ -18,10 +18,10 @@ import assert from 'node:assert/strict';
 import { generateKeyPairSync, createHash, createHmac } from 'node:crypto';
 import worker from '../worker/index.js';
 import { ownHostMoveMode, ownHostMoveFor, ownHostMoveOn } from '../worker/engage.js';
-import { gitBlobSha, MOVE_SAID, copyStopped, notThisOne, GITHUB_OWN_FILES, MOVE_MESSAGE, FIRST_MESSAGE, HOSTING_MOVED } from '../worker/own-move.js';
+import { gitBlobSha, MOVE_SAID, copyStopped, notThisOne, GITHUB_OWN_FILES, MOVE_MESSAGE, FIRST_MESSAGE, HOSTING_MOVED, domainOnKiln, domainWaiting } from '../worker/own-move.js';
 import { sweepHosting, pushNotice, publishSite, siteForHostingAddress } from '../worker/hosted.js';
 import { afterMoves, movedPhase, OVERLAP_MS, REDIRECT_MS } from '../worker/own-moved.js';
-import { movedTarget, MOVED_MODULE } from '../worker/hosting.js';
+import { movedTarget, MOVED_MODULE, kilnAddress } from '../worker/hosting.js';
 import { refusedAddress } from '../worker/sitecheck.js';
 import { siteHasAccess, noticeEndingHosting } from '../worker/cloud.js';
 import { keepEditorsCurrent, setPreviews, finishCare } from '../worker/lookafter.js';
@@ -70,7 +70,7 @@ function fakeHub() {
   const hub = { repos: new Map(), writes: [], other: [], blobPosts: 0, failBlobAfter: Infinity, host: null, users: new Map([[7, 'ada']]), cf: [] };
   // Stripe as the move asks it (billing.js stripeMovePaid): every subscription active, its latest invoice paid by
   // one charge of $4.99, unless a test says otherwise. `down` makes Stripe not answer.
-  hub.stripe = { down: false, calls: [], sub: {}, invoice: {}, charge: {}, disputes: {} };
+  hub.stripe = { down: false, calls: [], sub: {}, invoice: {}, invoices: {}, charge: {}, disputes: {} };
   hub.add = (r) => { hub.repos.set(r.full.toLowerCase(), r); return r; };
   const stripe = (u) => {
     hub.stripe.calls.push(`${u.pathname}${u.search}`);
@@ -89,6 +89,7 @@ function fakeHub() {
       return jsonRes({ data: [{ status: 'paid', payment: { type: 'payment_intent', payment_intent: { id: `pi_${id}`, latest_charge: expanded ? ch : ch.id } } }] });
     }
     if (u.pathname === '/v1/disputes') return jsonRes({ data: hub.stripe.disputes[u.searchParams.get('charge')] || [] });
+    if (u.pathname === '/v1/invoices') return jsonRes({ data: hub.stripe.invoices[u.searchParams.get('subscription')] || [], has_more: false });
     return jsonRes({ error: { message: 'Unrecognized request URL' } }, 404);
   };
   hub.handler = async (url, init = {}) => {
@@ -802,10 +803,14 @@ test('paid is asked of Stripe at the start and before the last step: refunded in
   await refusedAtStart((st) => { st.sub.sub_1 = { cancel_at_period_end: true }; }, 'set to end');
   await refusedAtStart((st) => { st.sub.sub_1 = { status: 'past_due' }; }, 'past due at Stripe');
   await refusedAtStart((st) => { st.invoice.sub_1 = { status: 'open' }; }, 'latest invoice not paid');
+  // Review L1: a $0 latest invoice does not hide an earlier refund or dispute: the last invoice that charged is checked.
+  await refusedAtStart((st) => { st.invoice.sub_1 = { amount_paid: 0 }; st.invoices.sub_1 = [{ id: 'in_zero', amount_paid: 0 }, { id: 'in_before', amount_paid: 499 }]; st.charge.before = { refunded: true, amount_refunded: 499 }; }, 'a $0 invoice after a refund in full');
+  await refusedAtStart((st) => { st.invoice.sub_1 = { amount_paid: 0 }; st.invoices.sub_1 = [{ id: 'in_before', amount_paid: 499 }]; st.charge.before = { disputed: true }; st.disputes.ch_before = [{ id: 'dp_1', status: 'lost' }]; }, 'a $0 invoice after a lost dispute');
   await refusedAtStart((st) => { st.sub.sub_1 = { missing: true }; }, 'no such subscription');
   for (const [set, why] of [[(st) => { st.charge.sub_1 = { disputed: true }; st.disputes.ch_sub_1 = [{ id: 'dp_1', status: 'won' }]; }, 'a dispute Kiln won'],
     [(st) => { st.charge.sub_1 = { disputed: true }; st.disputes.ch_sub_1 = [{ id: 'dp_1', status: 'warning_closed' }]; }, 'an inquiry that closed'],
-    [(st) => { st.invoice.sub_1 = { amount_paid: 0 }; }, 'paid in full by a discount']]) {
+    [(st) => { st.invoice.sub_1 = { amount_paid: 0 }; }, 'paid in full by a discount'],
+    [(st) => { st.invoice.sub_1 = { amount_paid: 0 }; st.invoices.sub_1 = [{ id: 'in_before', amount_paid: 499 }]; }, 'a $0 invoice after a charge that stands']]) {
     const x = world('on');
     set(x.hub.stripe);
     assert.equal((await start(x)).status, 200, why);
@@ -999,4 +1004,146 @@ test('switch off: the job reads nothing it can act on, makes no call and changes
   assert.deepEqual(rowsOf(w.env, ['site-1', 'site-2']), before);
   assert.deepEqual(await editorAt(w, 'https://second.kiln-sites.workers.dev', Date.now()), { repo: 'ada/second', status: 'active', access_until: null });
   assert.deepEqual(await editorAt(w, TEMP, Date.now()), { repo: FROM, status: 'active', access_until: null });
+});
+
+// ─── Review fixes (kiln-review-own-host-s3a: M1, M2, L1, L3, L4) ────────────────────────────────────────────────
+
+/** A site that moved at `doneAt`, written straight into the tables, with its hosting row `moved`. */
+function movedRowFor(env, id, { doneAt, redirectAt = null, status = 'active', accessUntil = null }) {
+  addSite(env, { id, plan: 'cloud', status, repo: `ada/${id}`, origin: `https://${id}.netlify.app` });
+  env.kiln_cloud.exec("UPDATE sites SET move_state = 'done', access_until = ? WHERE id = ?", accessUntil, id);
+  env.kiln_cloud.exec("INSERT INTO own_moves (site_id, account_id, step, repo, host_origin, done_at, redirect_at, started_at, updated_at) VALUES (?, 'acct-1', 'done', ?, ?, ?, ?, 1, 1)", id, `ada/${id}`, `https://${id}.netlify.app`, doneAt, redirectAt);
+  env.kiln_cloud.exec("INSERT INTO hosting (site_id, name, url, state, created_at, updated_at) VALUES (?, ?, ?, 'moved', 1, 1)", id, `mv-${id}`, `https://mv-${id}.kiln-sites.workers.dev`);
+}
+/** Every set of rows the job's query handed back, one list of site ids per run. */
+function spyReads(env) {
+  const runs = [], real = env.kiln_cloud.prepare;
+  env.kiln_cloud.prepare = (sql) => {
+    const st = real(sql);
+    if (!/FROM own_moves m JOIN sites/.test(sql)) return st;
+    const wrap = (x) => ({ ...x, bind: (...a) => wrap(x.bind(...a)), all: async () => { const r = await x.all(); runs.push(r.results.map(row => row.site_id)); return r; } });
+    return wrap(st);
+  };
+  return runs;
+}
+const cfDown = (real, match) => async (url, init = {}) => { const u = new URL(url); return u.hostname === 'api.cloudflare.com' && match(u, init) ? jsonRes({ success: false, errors: [{ code: 1, message: 'down' }] }, 500) : real(url, init); };
+const liveDomain = (env, siteId, name, state = 'live') => env.kiln_cloud.exec('INSERT INTO domains (site_id, name, zone_id, state, created_at, updated_at) VALUES (?, ?, ?, ?, 1, 1)', siteId, name, `zone-${siteId}`, state);
+
+test('review M1: of 29 moves only the 4 with something due are read; the 21st move\'s redirect starts on time; a row that keeps failing goes to the back of the line', { skip: d1Skip }, async () => {
+  const w = world('on');
+  const T = Date.now() + 100 * DAY;
+  for (let i = 1; i <= 20; i++) movedRowFor(w.env, `old${i}`, { doneAt: T - (10 + i) * DAY, redirectAt: T - (3 + i) * DAY });   // redirected, waiting for their day 37
+  for (let i = 1; i <= 3; i++) movedRowFor(w.env, `fresh${i}`, { doneAt: T - i * DAY });                                      // in their 7 days
+  movedRowFor(w.env, 'paidleft', { doneAt: T - 2 * DAY, status: 'canceled', accessUntil: T + DAY });                           // cancelled, paid time left: in its 7 days
+  movedRowFor(w.env, 'withdomain', { doneAt: T - 10 * DAY });                                                                  // redirect due, but its own domain is live on Kiln
+  liveDomain(w.env, 'withdomain', 'withdomain.example');
+  movedRowFor(w.env, 'new21', { doneAt: T - 10 * DAY });                                                                       // the 21st: its redirect is due
+  movedRowFor(w.env, 'lapsed', { doneAt: T - 2 * DAY, status: 'canceled', accessUntil: T - DAY });                             // no access: its redirect is due at once
+  movedRowFor(w.env, 'gone1', { doneAt: T - 40 * DAY, redirectAt: T - 33 * DAY });                                              // its take-down is due
+  movedRowFor(w.env, 'failing', { doneAt: T - 45 * DAY, redirectAt: T - 38 * DAY });                                            // its take-down is due; Cloudflare refuses it
+  assert.equal(w.env.kiln_cloud.row('SELECT COUNT(*) n FROM own_moves').n, 29);
+  const runs = spyReads(w.env);
+  const real = w.hub.handler;
+  w.hub.handler = cfDown(real, (u) => u.pathname.includes('mv-failing'));
+  assert.deepEqual(await job(w, T), { redirected: 2, down: 1, failed: 1 });
+  assert.deepEqual(runs[0], ['failing', 'gone1', 'new21', 'lapsed'], 'only the rows with something due, the oldest first');
+  assert.equal(moveRow(w.env, 'new21').redirect_at, T, 'the 21st move is redirected on its day');
+  assert.ok(w.hub.cf.some(c => c.m === 'PUT' && c.path === '/workers/scripts/mv-new21'));
+  assert.ok(w.hub.cf.some(c => c.m === 'PUT' && c.path === '/workers/scripts/mv-lapsed'));
+  assert.ok(w.hub.cf.some(c => c.m === 'DELETE' && c.path === '/workers/scripts/mv-gone1?force=true'));
+  assert.ok(!w.hub.cf.some(c => /mv-(old|fresh|paidleft|withdomain)/.test(c.path)), 'nothing for a row that is not due, nor for the one whose domain is live');
+  assert.equal(moveRow(w.env, 'withdomain').redirect_at, null);
+  assert.equal(moveRow(w.env, 'failing').down_at, null);
+  assert.equal(moveRow(w.env, 'failing').tried_at, T);
+  // Two more moves come due: they go before the failing row, although its day came long before theirs.
+  movedRowFor(w.env, 'late1', { doneAt: T - 9 * DAY });
+  movedRowFor(w.env, 'late2', { doneAt: T - 8 * DAY });
+  assert.deepEqual(await hushed(() => withFetch(w.hub.handler, () => afterMoves(w.env, { hasAccess: siteHasAccess, now: T + 60000, limit: 2 }))), { redirected: 2, down: 0, failed: 0 });
+  assert.deepEqual(runs[1], ['late1', 'late2']);
+  // The domain moved away and Cloudflare answers again: the held row and the failing one are done.
+  w.env.kiln_cloud.exec("UPDATE domains SET state = 'put_away', reason = 'gone' WHERE site_id = 'withdomain'");
+  w.hub.handler = real;
+  assert.deepEqual(await job(w, T + 120000), { redirected: 1, down: 1, failed: 0 });
+  assert.deepEqual(runs[2], ['withdomain', 'failing']);
+  assert.ok(moveRow(w.env, 'failing').down_at);
+  assert.deepEqual(await job(w, T + 180000), { redirected: 0, down: 0, failed: 0 });
+  assert.deepEqual(runs[3], [], 'nothing due, nothing read');
+});
+
+test('review M2: a site whose own domain is on Kiln does not start its move, nor finish it; the job never redirects or takes off a live domain', { skip: d1Skip }, async () => {
+  const w = world('on');
+  liveDomain(w.env, 'site-1', 'oakbakery.example');
+  const r = await start(w);
+  assert.equal(r.status, 409);
+  assert.equal(r.json.code, 'has_domain');
+  assert.equal(r.json.error, domainOnKiln('oakbakery.example', 'netlify'));
+  assert.equal(r.json.error, "Your own domain, oakbakery.example, is connected to Kiln. Please move your domain to Netlify first, using the steps under Moving away on the site's row, then come back here.");
+  assert.equal(moveRow(w.env), null);
+  assert.deepEqual(w.hub.stripe.calls, [], 'Stripe is not asked');
+  w.env.kiln_cloud.exec("UPDATE domains SET state = 'waiting' WHERE site_id = 'site-1'");
+  const waiting = await start(w);
+  assert.equal(waiting.json.code, 'domain_waiting');
+  assert.equal(waiting.json.error, domainWaiting('oakbakery.example'));
+  assert.equal(moveRow(w.env), null);
+  // The domain gone where the site goes: the move starts. A domain connected meanwhile stops it before the row changes.
+  w.env.kiln_cloud.exec("DELETE FROM domains WHERE site_id = 'site-1'");
+  assert.equal((await start(w)).status, 200);
+  await name(w);
+  liveDomain(w.env, 'site-1', 'oakbakery.example');
+  const late = await host(w);
+  assert.equal(late.json.code, 'has_domain');
+  assert.equal(siteRow(w.env).kept, 1, 'the row did not change');
+  assert.equal({ ...w.env.kiln_cloud.db.prepare("SELECT state FROM hosting WHERE site_id = 'site-1'").get() }.state, 'live');
+  w.env.kiln_cloud.exec("DELETE FROM domains WHERE site_id = 'site-1'");
+  lookAgain(w);
+  assert.equal((await go(w)).json.move.step, 'done');
+  // A domain that went live on Kiln after the move: the temporary address is held as it is, at day 7 and at day 37.
+  const doneAt = moveRow(w.env).done_at;
+  liveDomain(w.env, 'site-1', 'oakbakery.example');
+  const cf = w.hub.cf.length;
+  assert.deepEqual(await job(w, doneAt + 8 * DAY), { redirected: 0, down: 0, failed: 0 });
+  assert.deepEqual(await job(w, doneAt + 40 * DAY), { redirected: 0, down: 0, failed: 0 });
+  assert.equal(w.hub.cf.length, cf, 'no call to Cloudflare: not redirected, nothing detached');
+  assert.equal(moveRow(w.env).redirect_at, null);
+  assert.equal({ ...w.env.kiln_cloud.db.prepare("SELECT state FROM domains WHERE site_id = 'site-1'").get() }.state, 'live');
+  assert.equal({ ...w.env.kiln_cloud.db.prepare("SELECT state FROM hosting WHERE site_id = 'site-1'").get() }.state, HOSTING_MOVED);
+});
+
+test('review L3: at the take-down, a domain detach that fails is tried again, and nothing is put away or deleted until it goes through', { skip: d1Skip }, async () => {
+  const w = await movedWorld();
+  liveDomain(w.env, 'site-1', 'oakbakery.example', 'waiting');   // set up, its name servers never came to Kiln
+  const real = w.hub.handler;
+  w.hub.handler = cfDown(real, (u) => u.pathname.includes('/workers/domains'));
+  assert.deepEqual(await job(w, w.doneAt + 38 * DAY), { redirected: 0, down: 0, failed: 1 });
+  assert.equal({ ...w.env.kiln_cloud.db.prepare("SELECT state FROM domains WHERE site_id = 'site-1'").get() }.state, 'waiting', 'not put away');
+  assert.equal(w.env.kiln_cloud.row("SELECT COUNT(*) n FROM hosting WHERE site_id = 'site-1'").n, 1);
+  assert.ok(!w.hub.cf.some(c => c.m === 'DELETE' && c.path.startsWith('/workers/scripts/')), 'the Worker is not deleted');
+  assert.equal(moveRow(w.env).down_at, null);
+  // Cloudflare answers: no names attached, the zone gone. The take-down goes through.
+  w.hub.handler = async (url, init = {}) => { const u = new URL(url); return u.hostname === 'api.cloudflare.com' && /\/workers\/domains|\/zones\//.test(u.pathname) ? jsonRes({ success: false, errors: [{ code: 7003, message: 'not found' }] }, 404) : real(url, init); };
+  assert.deepEqual(await job(w, w.doneAt + 38 * DAY + 60000), { redirected: 0, down: 1, failed: 0 });
+  assert.equal(w.env.kiln_cloud.row("SELECT COUNT(*) n FROM domains WHERE site_id = 'site-1' AND state IN ('live', 'waiting')").n, 0);
+  assert.equal(w.env.kiln_cloud.row("SELECT COUNT(*) n FROM hosting WHERE site_id = 'site-1'").n, 0);
+  assert.ok(moveRow(w.env).down_at);
+});
+
+test('review L4: Kiln\'s own addresses are never the host\'s address, nor where the temporary address sends visitors', { skip: d1Skip }, async () => {
+  const env = { HOSTING_SUBDOMAIN: 'kiln-sites', HOSTING_SERVICE_URL: 'https://kiln-auth.acct-name.workers.dev' };
+  for (const a of ['https://oak-bakery-pv-12345678-main.kiln-sites.workers.dev', 'https://second.kiln-sites.workers.dev/', 'https://kilncms.com', 'https://app.kilncms.com/x', 'https://KILNCMS.COM.', 'https://kiln-auth.acct-name.workers.dev', 'https://other.acct-name.workers.dev']) assert.equal(kilnAddress(env, a), true, a);
+  for (const a of ['https://oak-bakery.netlify.app', 'https://ada.github.io/oak/', 'https://mine.someone.workers.dev', 'https://kilncms.com.evil.example', 'https://notkilncms.com', 'nonsense', '']) assert.equal(kilnAddress(env, a), false, a);
+  // At the host's step.
+  const w = world('on');
+  await start(w); await name(w);
+  for (const a of ['https://oak-bakery-pv-12345678-main.kiln-sites.workers.dev', 'https://kilncms.com']) {
+    const r = await host(w, a);
+    assert.equal(r.status, 400, a);
+    assert.equal(r.json.code, 'kiln_address', a);
+    assert.equal(r.json.error, MOVE_SAID.kiln_address, a);
+  }
+  assert.equal(moveRow(w.env).host_origin, null);
+  // In the job: an address on record that is one of Kiln's own is never redirected to.
+  const m = await movedWorld();
+  m.env.kiln_cloud.exec("UPDATE own_moves SET host_origin = 'https://oak-bakery-pv-1.kiln-sites.workers.dev' WHERE site_id = 'site-1'");
+  assert.deepEqual(await job(m, m.doneAt + 8 * DAY), { redirected: 1, down: 0, failed: 0 });
+  assert.deepEqual(m.hub.cf, [], 'no upload');
 });

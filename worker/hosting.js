@@ -510,6 +510,25 @@ export function movedTarget(address, refused = () => false) {
 }
 
 /**
+ * An address of Kiln's own: kilncms.com and its names, any address on the hosting account's workers.dev name (a
+ * hosted site or a preview of one, `*.kiln-sites.workers.dev`), and the service's own address and its workers.dev
+ * name. A move is never pointed at one, and the temporary address never sends visitors to one (review L4): a
+ * preview or another hosted site goes away with Kiln's hosting.
+ */
+export function kilnAddress(env, address) {
+  let host;
+  try { host = new URL(String(address || '').trim()).hostname.toLowerCase().replace(/\.$/, ''); } catch { return false; }
+  if (!host) return false;
+  const under = (zone) => !!zone && (host === zone || host.endsWith(`.${zone}`));
+  const sub = String(env?.HOSTING_SUBDOMAIN || '').trim().toLowerCase();
+  let service = '';
+  try { service = new URL(String(env?.HOSTING_SERVICE_URL || '')).hostname.toLowerCase(); } catch { service = ''; }
+  // A service on workers.dev: every Worker under the same account name is Kiln's.
+  const serviceZone = /\.workers\.dev$/.test(service) ? service.split('.').slice(-3).join('.') : service;
+  return under('kilncms.com') || under('kiln-sites.workers.dev') || (!!sub && under(`${sub}.workers.dev`)) || under(serviceZone);
+}
+
+/**
  * Replace a site's Worker with the redirect program (MOVED_MODULE): its files are no longer served, and every
  * address answers with a redirect to `target` (movedTarget). Its address stays switched on. Throws a HostingError
  * when Cloudflare does not take it, and the Worker then serves what it served before.
