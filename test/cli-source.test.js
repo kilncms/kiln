@@ -51,7 +51,7 @@ ${mode === 'source' ? "  mode:   'source',\n  adapter: 'astro',\n" : ''}  styles
 function runCli(cwd, argv, input) {
   const r = spawnSync(process.execPath, [CLI, ...argv], {
     cwd, input, encoding: 'utf8', timeout: 90_000,
-    env: { ...process.env, NO_COLOR: '1' },
+    env: { ...process.env, NO_COLOR: '1', KILN_TELEMETRY: '0' },
   });
   assert.equal(r.error, undefined, r.error && r.error.message);
   return r.stdout + r.stderr;
@@ -62,7 +62,7 @@ function runCli(cwd, argv, input) {
  *  ending in ': ') shows up — like a human at the keyboard. */
 function runWizard(cwd, answers) {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [CLI], { cwd, env: { ...process.env, NO_COLOR: '1' } });
+    const child = spawn(process.execPath, [CLI], { cwd, env: { ...process.env, NO_COLOR: '1', KILN_TELEMETRY: '0' } });
     const killer = setTimeout(() => child.kill('SIGKILL'), 60_000);
     killer.unref();
     let out = '';

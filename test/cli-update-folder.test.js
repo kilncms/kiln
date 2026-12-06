@@ -23,7 +23,7 @@ function site(src) {
   const dir = path.join(parent, 'site');
   mkdirSync(dir);
   writeFileSync(path.join(dir, 'index.html'), `<!doctype html><body><h1>Hi</h1><script src="${src}" defer></script></body>\n`);
-  const update = () => spawnSync(process.execPath, [CLI, 'update'], { cwd: dir, encoding: 'utf8', input: '', env: { ...process.env, NO_COLOR: '1' } });
+  const update = () => spawnSync(process.execPath, [CLI, 'update'], { cwd: dir, encoding: 'utf8', input: '', env: { ...process.env, NO_COLOR: '1', KILN_TELEMETRY: '0' } });
   return { parent, dir, update };
 }
 

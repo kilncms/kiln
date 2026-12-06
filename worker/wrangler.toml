@@ -102,6 +102,9 @@ PROSPECTS = "off"
 # Ask for the card after the first published change, nothing charged until the free days end (engage.js cardEarlyOn).
 CARD_EARLY = "off"
 USAGE_RECEIVER = "off"
+# The weekly anonymous ping a self-hosted copy sends (usage.js). Kiln's own service never sends it (it has the
+# kiln_cloud database); this says so in words too.
+USAGE_PINGS = "off"
 # What the operator hears about customers (worker/owner-alerts.js): one email
 # to the operator, "Kiln: ...", when somebody subscribes, publishes a first
 # change during the free days, sets a subscription to end, or a payment fails,
@@ -303,6 +306,9 @@ PROSPECTS = "off"
 # Ask for the card after the first published change, nothing charged until the free days end (engage.js cardEarlyOn).
 CARD_EARLY = "on"
 USAGE_RECEIVER = "off"
+# The weekly anonymous ping a self-hosted copy sends (usage.js). Kiln's own service never sends it (it has the
+# kiln_cloud database); this says so in words too.
+USAGE_PINGS = "off"
 # Staging's own reply address: the replies handler reads it, and staging's
 # notes carry it as their Reply-To. Production's stays hello@kilncms.com.
 CUSTOMER_MAIL_REPLY_TO = "staging-replies@kilncms.com"
@@ -471,6 +477,9 @@ PROSPECTS = "on"
 # Ask for the card after the first published change, nothing charged until the free days end (engage.js cardEarlyOn).
 CARD_EARLY = "on"
 USAGE_RECEIVER = "off"
+# The weekly anonymous ping a self-hosted copy sends (usage.js). Kiln's own service never sends it (it has the
+# kiln_cloud database); this says so in words too.
+USAGE_PINGS = "off"
 
 [[env.production.kv_namespaces]]
 binding = "KILN"

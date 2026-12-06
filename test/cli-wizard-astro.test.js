@@ -48,7 +48,7 @@ function astroSite(extra = {}) {
 /** Run the CLI, giving the next answer each time it stops at a prompt. */
 function run(cwd, args, answers, table = {}) {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, ['--import', STUB, CLI, ...args], { cwd, env: { ...process.env, NO_COLOR: '1', KILN_TEST_FETCH: JSON.stringify(table) } });
+    const child = spawn(process.execPath, ['--import', STUB, CLI, ...args], { cwd, env: { ...process.env, NO_COLOR: '1', KILN_TELEMETRY: '0', KILN_TEST_FETCH: JSON.stringify(table) } });
     const killer = setTimeout(() => child.kill('SIGKILL'), 60_000);
     killer.unref();
     let out = ''; let seen = 0; let i = 0;

@@ -15,6 +15,7 @@
     "rescue.mjs",
     "render.mjs",
     "new.mjs",
+    "telemetry.mjs",
     "prepack.mjs",
     "README.md",
     "LICENSE",

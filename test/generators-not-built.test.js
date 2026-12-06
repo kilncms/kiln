@@ -38,7 +38,7 @@ function site(files) {
 }
 const config = "window.KILN = {\n  repo:   'example/site',\n  branch: 'main',\n  worker: '" + DEAD + "',\n  styles: [],\n};\n";
 const run = (cwd, argv, input) => {
-  const r = spawnSync(process.execPath, [CLI, ...argv], { cwd, input, encoding: 'utf8', timeout: 90_000, env: { ...process.env, NO_COLOR: '1' } });
+  const r = spawnSync(process.execPath, [CLI, ...argv], { cwd, input, encoding: 'utf8', timeout: 90_000, env: { ...process.env, NO_COLOR: '1', KILN_TELEMETRY: '0' } });
   return r.stdout + r.stderr;
 };
 

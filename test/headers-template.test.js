@@ -80,7 +80,7 @@ function scratchSite() {
 /** Answer each prompt as it appears (same driver as cli-source.test.js). */
 function runWizard(cwd, answers) {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [CLI], { cwd, env: { ...process.env, NO_COLOR: '1' } });
+    const child = spawn(process.execPath, [CLI], { cwd, env: { ...process.env, NO_COLOR: '1', KILN_TELEMETRY: '0' } });
     const killer = setTimeout(() => child.kill('SIGKILL'), 60_000);
     killer.unref();
     let out = '';
