@@ -6,6 +6,20 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.19.13] - 2026-12-06
+
+This release is for the operator of Kiln Cloud. Nothing changes for customers: the move to your own host is still on only for the operator's own accounts.
+
+### Added
+
+- After a site has moved to its own host, its temporary address keeps showing the copy for 7 days, then sends every visitor to the same page at the new address for 30 days, then comes down. A site whose paid time is over skips the 7 days. A scheduled job does this, reading only moves with something due, and a move it cannot finish is tried again later without holding up the others (migration 0037).
+- The move asks Stripe whether the payment is real when it starts and again before its last step: an active subscription, a paid invoice that is not fully refunded, and no dispute that is open or lost. If Stripe does not answer, the step waits.
+
+### Changed
+
+- A site whose own domain is connected to Kiln cannot start the move until the domain has moved to the new host, and the job never touches such a site.
+- The move refuses Kiln's own addresses as the new host, refuses a source file over 20 MB before anything is written, and answers "not yours" for a repository of another account before anything else is said about it.
+
 ## [0.19.12] - 2026-12-06
 
 This release is for the operator of Kiln Cloud. Nothing changes for customers: the switch is on only for the operator's own accounts.
