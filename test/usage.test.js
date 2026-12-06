@@ -163,7 +163,7 @@ test('the rate limits: per connection by the limiter, and per install at most 24
 
 test('on a database migration 0033 has not reached, a ping is not kept and nothing breaks', { skip: d1Skip }, async () => {
   const kv = fakeKV();
-  const env = cloudEnv(kv, { USAGE_RECEIVER: 'on', d1: { upTo: schemaFiles().length - 1 } });
+  const env = cloudEnv(kv, { USAGE_RECEIVER: 'on', d1: { upTo: schemaFiles().findIndex(f => /(^|\/)0033_[^/]*$/.test(f)) } });   // every migration before 0033, whatever comes after it
   assert.equal((await ping(env, good())).status, 404);
   assert.deepEqual(await prunePings(env), { ran: false });
   assert.deepEqual((await withAnswers(() => [200, {}], () => runPublicNumbers(env, { now: Date.UTC(2026, 11, 5, 12) }))).out, { ran: false, not_ready: true });
