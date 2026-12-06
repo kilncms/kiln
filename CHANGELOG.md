@@ -6,6 +6,20 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.19.14] - 2026-12-06
+
+This release is for the operator of Kiln Cloud. Nothing changes for customers: the move to your own host is still on only for the operator's own accounts.
+
+### Added
+
+- When someone has paid for Kiln Cloud but has not finished moving their site to their own host, reminder notes go on day 3 and day 10, and a notice on day 14 says when the temporary address will stop. The notice is a service mail that always goes, and the temporary address comes down no sooner than 7 days after it went and never before day 21. The files are kept, and switching to Kiln Cloud + hosting puts the site back up. The reminders start on Ask, so they wait in the admin until the operator lets them go (migrations 0038 and 0039).
+- A note when the move is done, and the copy and trial mails name the chosen host for people who chose one. Everyone else gets the same mails as before.
+- An owner can switch a running subscription between Kiln Cloud and Kiln Cloud + hosting. An upgrade is charged at once and goes through only if the charge does; a downgrade is credited on the next invoice. The admin counts sites that moved and then cancelled within 35 days.
+
+### Changed
+
+- Kiln Cloud cannot be chosen while a site's own domain is live on Kiln, a site that has moved cannot set up a domain on Kiln, and the payment check for a move looks at the charge that paid the current period.
+
 ## [0.19.13] - 2026-12-06
 
 This release is for the operator of Kiln Cloud. Nothing changes for customers: the move to your own host is still on only for the operator's own accounts.
