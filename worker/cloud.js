@@ -99,6 +99,7 @@
  * opened (code `billing_not_configured`) until Stripe's keys are added.
  */
 
+import { prospectsPage } from './prospects.js';
 import { RUNBOOK_HTML } from './runbook.js';
 import { billingOn, providerName, subscriptionOf, subscriptionProvider, subscriptionSql, stripeYearlyOn, stripeCloudYearlyOn, stripeCheckout, stripePortal, stripeCancel, stripeCall, verifyStripeSignature, stripeSignatureShaped, stripeStoreMode, monthlyPrice, planForPrice, periodForPrice, knownPrices, sitePrice } from './billing.js';
 import { troubleBody, forDashboard, githubSilent, UNCONFIRMED_GOOGLE, DASHBOARD_SIGN_IN_STOPPED, ACCOUNT_NOT_READY, NO_GOOGLE_SIGN_IN, EMAIL_ACCOUNT_NOT_READY, TWO_ACCOUNTS } from './signin-trouble.js';
@@ -4387,6 +4388,9 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     }
     // The activity record (activity.js), newest first, for the admin pages: ?account=<id> or ?site=<id> or
     // neither; `limit` up to 200; `before` is the `next` of the page before. Nothing is read while it is off.
+    // Who asked for the one email from the box on kilncms.com (prospects.js), newest first, and whether they signed up
+    // since; `limit` up to 500. Nothing is read while PROSPECTS is off.
+    if (path === '/admin/cloud/prospects' && request.method === 'GET') return json(await prospectsPage(env, { limit: url.searchParams.get('limit') }));
     if (path === '/admin/cloud/activity' && request.method === 'GET') {
       if (!activityOn(env)) return json({ ok: true, recording: false, activity: [], next: null });
       const q = url.searchParams;

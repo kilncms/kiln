@@ -18,6 +18,8 @@
  *   AUTO_NOTES         Kiln sends each customer the note their stage calls for, by itself (auto-notes.js, migration 0030);
  *                      "mine" is a third value: the notes go only to the accounts the operator left off the list as
  *                      his own (the card's off_list "mine"), each treated as a new person, and to nobody else
+ *   PROSPECTS          the box on kilncms.com: someone with no account leaves an address and is sent ONE email on how
+ *                      Kiln would work for their site (prospects.js, migration 0033); off, POST /prospects/ask answers 404
  *
  * Each is on only when its setting is exactly "on", there is a database, and
  * what it stands on is there too (said at each below). While one is off its
@@ -31,7 +33,7 @@ import { cardOn } from './customer-card.js';
 import { bringOn } from './bring.js';
 
 /** The eight settings, in the order above. */
-export const ENGAGE_SWITCHES = Object.freeze(['FIRST_QUESTIONS', 'ADDRESS_CONFIRM', 'LEAVING_QUESTIONS', 'CAME_FROM_PAGES', 'EDITOR_DAYS', 'SET_UP_FOR_ME', 'OPERATOR_COPY', 'AUTO_NOTES', 'REPLIES_IN']);
+export const ENGAGE_SWITCHES = Object.freeze(['FIRST_QUESTIONS', 'ADDRESS_CONFIRM', 'LEAVING_QUESTIONS', 'CAME_FROM_PAGES', 'EDITOR_DAYS', 'SET_UP_FOR_ME', 'OPERATOR_COPY', 'AUTO_NOTES', 'REPLIES_IN', 'PROSPECTS']);
 
 const set = (env, name) => String(env?.[name] || '').trim() === 'on' && !!env?.kiln_cloud;
 
@@ -67,6 +69,12 @@ export const autoNotesMode = (env) => {
 export const autoNotesOn = (env) => autoNotesMode(env) === 'on';
 /** Replies coming back into Kiln (replies-in.js): needs the customer card (a reply is a line of its log). Off, the email handler only forwards. */
 export const repliesInOn = (env) => set(env, 'REPLIES_IN') && cardOn(env);
+
+/**
+ * The box on kilncms.com (prospects.js). Needs customer mail (the sender) and the operator's name (the email is signed
+ * with it); the route also needs the TURNSTILE_SECRET secret, and answers 503 without it.
+ */
+export const prospectsOn = (env) => set(env, 'PROSPECTS') && customerMailOn(env) && !!operatorFirst(env);
 
 /** A customer's route while its piece is off: nothing was read or written. */
 export const OFF = Object.freeze({ ok: true, recorded: false, reason: 'off' });
