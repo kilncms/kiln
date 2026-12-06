@@ -207,6 +207,21 @@ const daysOver = (endsAt) => Number(endsAt) <= Date.now();
  * site's name as its owner typed it. `address`: its temporary address.
  * `endsAt`: when its free trial runs out (ms).
  */
+/**
+ * Sent once to the kept account's address after a person joined two of their accounts (cloud.js,
+ * /cloud/join/finish). `ways`: how they can sign in now, as words ("GitHub (@ada)", "a link sent to a@b.c").
+ */
+export function accountsJoinedMail({ ways = [], dashboard, operator = null }) {
+  const list = ways.length > 1 ? `${ways.slice(0, -1).join(', ')} or ${ways[ways.length - 1]}` : (ways[0] || 'the way you signed in today');
+  return message('Your two Kiln accounts are now one', [
+    operator ? `Hello, this is ${operator} at Kiln.` : 'Hello,',
+    'Your two Kiln accounts are now one account. Your sites, your billing and your settings for our emails from both are all in it.',
+    `You can sign in with ${list}. Each of them opens the same account.`,
+    dashboard,
+    "If you didn't ask for this, reply to this email and we'll sort it out.",
+  ], 'You are getting this because two Kiln accounts were joined into this one by a person signed in to both. Reply to this email to reach a person.');
+}
+
 export function siteStartedMail({ name, address, endsAt, dashboard, operator = null }) {
   const site = String(name || '').replace(/[\s\u0000-\u001f]+/g, ' ').trim() || 'Your new site';
   const day = dayWords(endsAt), at = String(address).replace(/\/+$/, '');
