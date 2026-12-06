@@ -283,3 +283,9 @@ export function mayAddWay(account, way, { adminId } = {}) {
   if (way === 'email') return !account.signin_email;
   return false;
 }
+
+/** Whether an account has billing, by the rule keptAccount goes by (for the preview of a person's join). */
+export async function hasBilling(env, id) {
+  const r = await env.kiln_cloud.prepare(`SELECT ${BILLS('x')} AS bills FROM accounts x WHERE x.id = ?`).bind(id).first();
+  return !!(r && r.bills);
+}

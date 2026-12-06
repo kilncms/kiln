@@ -9,6 +9,9 @@
  *                                  no GitHub account; index.js hands the confirmed address to emailDashboardSignIn
  *   GET  /cloud/callback         → upsert account, set session cookie, → dashboard
  *   GET  /cloud/me               → { account, sites, run_by, welcome? }
+ *   POST /cloud/join/start       → (ONE_ACCOUNT) a code, and the addresses that sign in to the person's other account
+ *   POST /cloud/join/finish      → (ONE_ACCOUNT) the preview of joining that account to this one; with confirm, the join
+ *   POST /cloud/ways/remove      → (ONE_ACCOUNT) take a way to sign in off the account (never the last)
  *   POST /cloud/sites            → register a site (verify repo install) → checkout URL
  *   GET  /cloud/sites/prepare    → what adding Kiln to the site's repository would change
  *   POST /cloud/sites/prepare    → add Kiln to the repository (prepare.js), in one commit
@@ -101,11 +104,11 @@
 
 import { prospectsPage } from './prospects.js';
 import { RUNBOOK_HTML } from './runbook.js';
-import { joinedAway, provedAddress, mayAddWay } from './joins.js';
+import { joinedAway, provedAddress, mayAddWay, keptAccount, joinAccounts, afterJoin, hasBilling } from './joins.js';
 import { billingOn, providerName, subscriptionOf, subscriptionProvider, subscriptionSql, stripeYearlyOn, stripeCloudYearlyOn, stripeCheckout, stripePortal, stripeCancel, stripeRefundInvoice, STRIPE_TRIAL_MIN_MS, stripeCall, verifyStripeSignature, stripeSignatureShaped, stripeStoreMode, monthlyPrice, planForPrice, periodForPrice, knownPrices, sitePrice } from './billing.js';
 import { troubleBody, forDashboard, githubSilent, UNCONFIRMED_GOOGLE, DASHBOARD_SIGN_IN_STOPPED, ACCOUNT_NOT_READY, NO_GOOGLE_SIGN_IN, EMAIL_ACCOUNT_NOT_READY, TWO_ACCOUNTS } from './signin-trouble.js';
 import { startSignIn, startedHere, signInOver, STARTED_ELSEWHERE } from './signin-trouble.js';
-import { customerMailOn, mailAddress, addressSql, accountAddress, sendOnce, operatorFirst, siteAddedMail, siteStartedMail, trialEndingMail, trialEndedMail, editingStoppedMail, hostingEndingMail, domainNameServersMail, domainLiveMail, domainReminderMail, domainPutAwayMail, domainMovedMail, forwardOnMail, forwardWaitingMail, trialEndsAt, TRIAL_NOTICE_DAYS } from './mail.js';
+import { customerMailOn, mailAddress, addressSql, accountAddress, sendOnce, operatorFirst, accountsJoinedMail, siteAddedMail, siteStartedMail, trialEndingMail, trialEndedMail, editingStoppedMail, hostingEndingMail, domainNameServersMail, domainLiveMail, domainReminderMail, domainPutAwayMail, domainMovedMail, forwardOnMail, forwardWaitingMail, trialEndsAt, TRIAL_NOTICE_DAYS } from './mail.js';
 import { planPrepare, applyPrepare, publicPlan, prepareSentence, PrepareError, SETUP_COMMAND, readPages, VIA_KILN, astroAfter, ASTRO_GUIDE, gh } from './prepare.js';
 import { planFirstPass, applyFirstPass, publicFirstPass, firstPassSentence, astroAfterSentences } from './firstpass.js';
 import { planUpdate, applyUpdate, publicUpdate, updateSentence, editorStanding, latestStamp, rememberLatest, noteRepoBuild, UPDATE_COMMAND } from './update.js';
@@ -746,8 +749,8 @@ async function canLink(env) {
 // at the same instant can both be let through, and the count per network
 // address in index.js is the hard stop.
 const LINKS_AN_HOUR = 10;
-async function mayStartLink(env, accountId) {
-  const key = `linkn:${accountId}:${Math.floor(Date.now() / 3600000)}`;
+async function mayStartLink(env, accountId, prefix = 'linkn') {
+  const key = `${prefix}:${accountId}:${Math.floor(Date.now() / 3600000)}`;
   let n = 0;
   try { n = Number(await env.KILN.get(key)) || 0; } catch { n = 0; }
   if (n >= LINKS_AN_HOUR) return false;
@@ -848,6 +851,170 @@ async function linkCameBack(request, env, url, { dash, code, state, linking, pag
   const key = linkCode();
   await env.KILN.put(`linkback:${key}`, JSON.stringify({ account_id: asked.account_id, by: asked.by, code: await fingerprint(linking), login: user.login, uid: user.id, gh: tok.access_token }), { expirationTtl: 600 });
   return back('confirm', key);
+}
+
+// ─── A person joins two Kiln accounts they hold (ONE_ACCOUNT, engage.js) ─────
+//
+// The same shape as connecting GitHub above, and for the same reason:
+//   1. POST /cloud/join/start, signed in to the account that asks. The
+//      dashboard is given a code that works once and for ten minutes
+//      (`join:<code>` in KV), and keeps it.
+//   2. The person signs in to their other account by one of its ways:
+//      /cloud/login?join=<code> (GitHub), /cloud/login/google?join=<code>, or
+//      /email/login?for=dashboard&join=<code> (our link). The code is kept
+//      beside that sign-in's own state and never goes to GitHub or Google.
+//   3. Coming back, the code is taken away first. The other account is found
+//      by that way's own number (GitHub's, Google's), or by its own email way
+//      for our link opened in time, never by an address GitHub or Google
+//      happens to give. The answer is put aside under a new key
+//      (`joinback:<key>`, ten minutes) that goes to this browser alone.
+//      Nobody is signed in and no account changes.
+//   4. POST /cloud/join/finish with the session that asked, the code and the
+//      key answers a preview: which account stays and what moves. The same
+//      with `confirm: true` uses the key up and joins the two (joins.js), then
+//      the kept account is sent one email.
+// Only a person holding the asking session, that dashboard's code, and a
+// browser that signed in to the other account reaches step 4, so nobody joins
+// an account they do not hold. The operator's account is never joined here.
+
+const JOIN_EXPIRED = 'Joining works once and for ten minutes, in the browser you started it in. This time it was used already, or the time ran out. Nothing was changed. Start again from your Account page.';
+const JOIN_TOO_MANY = "You've started joining accounts many times in a short while. Wait an hour, then try again.";
+const JOIN_NOT_READY = "We can't join accounts on this Kiln service yet. Nothing was changed.";
+const JOIN_NOT_NOW = "We couldn't join the accounts just now. Nothing was changed. Try again in a minute.";
+const JOIN_REFUSED = {
+  same: "That's the account you're signed in to now. Sign in to your other Kiln account to join it to this one.",
+  no_account: 'That sign-in has no Kiln account of its own, so there is nothing to join. Nothing was changed.',
+  both_billing: "We can't join two accounts that both pay; write to us and we'll sort it out.",
+  both_github: "Each account signs in with a different GitHub account, so we can't join them here. Write to us and we'll sort it out.",
+  both_google: "Each account signs in with a different Google account, so we can't join them here. Write to us and we'll sort it out.",
+  both_email: "Each account signs in with a link sent to a different address, so we can't join them here. Write to us and we'll sort it out.",
+  operator: "This account can't be joined to another here. Write to us and we'll sort it out.",
+};
+// Taking a way to sign in off an account (/cloud/ways/remove).
+const WAY_LAST = 'You need at least one way to sign in, so this one stays.';
+const WAY_OPERATOR = 'GitHub is how the person who runs this Kiln signs in, so it stays on this account.';
+const WAY_NOT_THERE = "This account doesn't sign in that way, so there was nothing to remove.";
+
+/** Whether the database has account_joins (migration 0034). Without it nothing is joined. */
+async function canJoin(env) {
+  try { await env.kiln_cloud.prepare('SELECT from_id FROM account_joins LIMIT 1').first(); return true; } catch { return false; }
+}
+/** The join code a sign-in's kept state carries (`?join=`), or null. */
+function joinOf(kept) {
+  if (!kept || kept === '1') return null;
+  try { const join = JSON.parse(kept).join; return LINK_CODE.test(String(join || '')) ? join : null; } catch { return null; }
+}
+/** The dashboard's address with `?join=<what>`: how the person is told how the other sign-in went. */
+function joinBack(dash, what) {
+  try { const to = new URL(dash); to.searchParams.set('join', what); return to.toString(); }
+  catch { return `${dash}?join=${what}`; }
+}
+/** Whether `code` is a join still waiting for its other sign-in (checked before the person is sent anywhere). */
+async function joinWaiting(env, code) {
+  return LINK_CODE.test(String(code || '')) && oneAccountOn(env) && !!(await env.KILN.get(`join:${code}`));
+}
+/**
+ * Step 3: the other account's sign-in came back. The code is taken away
+ * before anything else; `find` then answers that account's id (or null, no
+ * account), and throws when the sign-in did not say who the person is.
+ * Answers where the person goes: the dashboard with
+ * `?join=confirm#kc_join=<key>`, `?join=expired` or `?join=failed`.
+ */
+async function joinCameBack(env, dash, code, find) {
+  let asked = null;
+  if (LINK_CODE.test(String(code || ''))) {
+    try { asked = await env.KILN.get(`join:${code}`, 'json'); } catch { asked = null; }
+    await env.KILN.delete(`join:${code}`);
+  }
+  if (!asked || !asked.account_id || !asked.by || !oneAccountOn(env)) return joinBack(dash, 'expired');
+  let other;
+  try { other = (await find()) || null; }
+  catch (e) {
+    console.warn(JSON.stringify({ evt: 'cloud_join_not_finished', stage: 'signin', detail: String(e?.message || e).slice(0, 160) }));
+    return joinBack(dash, 'failed');
+  }
+  const key = linkCode();
+  await env.KILN.put(`joinback:${key}`, JSON.stringify({ account_id: asked.account_id, by: asked.by, code: await fingerprint(code), other }), { expirationTtl: 600 });
+  return `${joinBack(dash, 'confirm')}#kc_join=${key}`;
+}
+/** Step 3 for GitHub: the account is the one holding GitHub's number for the person. Their token is not kept. */
+async function joinGitHubCameBack(request, env, url, { dash, code, state, joining, page }) {
+  await env.KILN.delete(`cstate:${state}`);
+  if (!startedHere(request, url, state)) return page(troubleBody(forDashboard(STARTED_ELSEWHERE), { dashboard: dash }), STARTED_ELSEWHERE.status);
+  const to = await joinCameBack(env, dash, joining, async () => {
+    if (!code) throw new Error(url.searchParams.get('error') || 'no code');
+    const c = await creds(env);
+    const tokRes = await fetch('https://github.com/login/oauth/access_token', {
+      method: 'POST', headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ client_id: c.client_id, client_secret: c.client_secret, code }),
+    });
+    const tok = await tokRes.json().catch(() => ({}));
+    if (!tok.access_token) throw new Error(String(tok.error || tokRes.status));
+    const user = await ghUser(tok.access_token, { fresh: true });
+    if (!user || !(Number.isSafeInteger(user.id) && user.id > 0)) throw new Error('no GitHub number');
+    return (await env.kiln_cloud.prepare('SELECT id FROM accounts WHERE github_id = ?').bind(user.id).first())?.id;
+  });
+  return signInOver(url, Response.redirect(to, 302));
+}
+/** An account's ways to sign in, as the person reads them: never a token or a number. */
+function waysOf(a) {
+  if (!a) return [];
+  const ways = [];
+  if (a.github_id != null || a.github_login) ways.push({ kind: 'github', label: a.github_login ? `@${a.github_login}` : 'GitHub' });
+  if (a.google_sub) ways.push({ kind: 'google', label: a.google_email || 'Google' });
+  if (a.signin_email) ways.push({ kind: 'email', label: a.signin_email });
+  return ways;
+}
+const WAY_COLUMNS = 'id, github_id, github_login, google_sub, google_email, signin_email';
+const wayRow = (env, id) => env.kiln_cloud.prepare(`SELECT ${WAY_COLUMNS} FROM accounts WHERE id = ?`).bind(id).first();
+/**
+ * Whether another account (not the operator's) holds an address this account
+ * has proved: its own email way, a Gmail address Google gave it, or an
+ * address it confirmed with our link. Says yes or no, and nothing about the
+ * other account.
+ */
+async function sharesProvedAddress(env, accountId, row, opId) {
+  const proved = new Set();
+  if (row?.signin_email) proved.add(String(row.signin_email).toLowerCase());
+  if (row?.google_email && provedAddress('google', { email: row.google_email, email_verified: 'true' })) proved.add(String(row.google_email).toLowerCase());
+  try {
+    const own = await env.kiln_cloud.prepare('SELECT email FROM accounts WHERE id = ? AND email_confirmed_at IS NOT NULL').bind(accountId).first();
+    if (own?.email) proved.add(String(own.email).trim().toLowerCase());
+  } catch { /* no email_confirmed_at on this database yet */ }
+  for (const address of proved) {
+    const other = await env.kiln_cloud.prepare('SELECT id FROM accounts WHERE id <> ? AND (signin_email = ? OR lower(google_email) = ?) LIMIT 2').bind(accountId, address, address).all();
+    if ((other.results || []).some(o => o.id !== opId)) return true;
+  }
+  return false;
+}
+/** What one account brings to a join, for the preview: its ways, its sites by name, how many are paid for. */
+async function joinSide(env, id) {
+  const paidBy = await subscriptionSql(env);
+  const sites = (await env.kiln_cloud.prepare(`SELECT repo, origin, ${paidBy} AS subscription_id FROM sites WHERE account_id = ? ORDER BY created_at`).bind(id).all()).results || [];
+  return {
+    ways: waysOf(await wayRow(env, id)),
+    sites: sites.map(s => String(s.repo || s.origin || '').replace(/^https?:\/\//, '').slice(0, 120)),
+    paid_sites: sites.filter(s => s.subscription_id).length,
+    billing: await hasBilling(env, id),
+  };
+}
+/** Signs out every other session of this account that came in by `way`: a way taken off lets nobody in. */
+async function endWaySessions(env, accountId, way, keep) {
+  const kv = env.KILN; let cursor;
+  try {
+    do {
+      const r = await kv.list({ prefix: 'csess:', cursor });
+      for (const k of r.keys || []) {
+        if (k.name === `csess:${keep}`) continue;
+        let s = null;
+        try { s = JSON.parse((await kv.get(k.name)) || 'null'); } catch { s = null; }
+        if (!s || s.account_id !== accountId) continue;
+        const by = way === 'github' ? !!(s.login || s.uid) : way === 'google' ? !!s.google : !!s.byEmail;
+        if (by) await kv.delete(k.name);
+      }
+      cursor = r.list_complete ? undefined : r.cursor;
+    } while (cursor);
+  } catch (e) { console.warn(JSON.stringify({ evt: 'way_sessions_not_ended', detail: String(e?.message || e).slice(0, 160) })); }
 }
 
 /** A dashboard session with no GitHub person behind it: the person signed in with Google, or with a link or a code sent to their address (`byEmail`). It is said of the session, never of the account: an account that connected GitHub has such a session whenever its person signs in by email or with Google, and that session holds no GitHub token. */
@@ -2803,6 +2970,8 @@ export async function googleDashboardSignIn(env, state, { identity = null, page 
   const email = mailAddress(String(info.email || '').toLowerCase());
   if (!sub || !email || String(info.email_verified) !== 'true') return refuse(UNCONFIRMED_GOOGLE);
   const name = String(info.name || '').replace(/[<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, 120) || null;
+  // A person joining their other account (the /cloud/join routes): that account is the one with this Google id. Nobody is signed in.
+  if (state && state.join && oneAccountOn(env)) return Response.redirect(await joinCameBack(env, dash, state.join, async () => (await env.kiln_cloud.prepare('SELECT id FROM accounts WHERE google_sub = ?').bind(sub).first())?.id), 302);
   let account;
   try { account = await googleAccount(env, { sub, email, name, email_verified: info.email_verified, hd: typeof info.hd === 'string' ? info.hd : null }); }
   catch (e) { return refuse(ACCOUNT_NOT_READY, e && e.message); }
@@ -2823,7 +2992,7 @@ export async function googleDashboardSignIn(env, state, { identity = null, page 
  * where a Google one has `google`. Anything that goes wrong is a plain page
  * with the way back to the dashboard.
  */
-export async function emailDashboardSignIn(env, { email, exp } = {}, { page = plainPage } = {}) {
+export async function emailDashboardSignIn(env, { email, exp, join = null } = {}, { page = plainPage } = {}) {
   const dash = env.CLOUD_DASHBOARD || 'https://app.kilncms.com';
   const refuse = async (trouble, detail = '') => {
     console.warn(JSON.stringify({ evt: 'cloud_signin_not_finished', stage: `email_${trouble.code}`, detail: String(detail || '').slice(0, 160) }));
@@ -2835,6 +3004,8 @@ export async function emailDashboardSignIn(env, { email, exp } = {}, { page = pl
   let found;
   // `exp` is when the link or code that brought the person here stops working: it proves the address only before then.
   const proved = !!provedAddress('email', { email: address, byOurLink: Number(exp) > Date.now() });
+  // A person joining their other account (the /cloud/join routes): that account is the one whose email way this address is. Nobody is signed in.
+  if (join && oneAccountOn(env)) return Response.redirect(proved ? await joinCameBack(env, dash, join, async () => (await env.kiln_cloud.prepare('SELECT id FROM accounts WHERE signin_email = ?').bind(address).first())?.id) : joinBack(dash, 'expired'), 302);
   try { found = await emailAccount(env, address, { proved }); }
   catch (e) { return refuse(EMAIL_ACCOUNT_NOT_READY, e && e.message); }
   if (found.twice) return refuse(TWO_ACCOUNTS);
@@ -2953,13 +3124,16 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     // longer good sends the person straight back.
     const link = url.searchParams.get('link');
     if (link !== null && !(LINK_CODE.test(link) && await env.KILN.get(`link:${link}`))) return Response.redirect(linkBack(dash, 'expired'), 302);
+    // `?join=<code>`: a signed-in person is showing that a GitHub account's Kiln account is theirs too (the /cloud/join routes).
+    const join = link === null && oneAccountOn(env) ? url.searchParams.get('join') : null;
+    if (join !== null && !(await joinWaiting(env, join))) return Response.redirect(joinBack(dash, 'expired'), 302);
     const c = await creds(env);
     const nonce = uuid();
-    await env.KILN.put(`cstate:${nonce}`, link === null ? '1' : JSON.stringify({ link }), { expirationTtl: 600 });
+    await env.KILN.put(`cstate:${nonce}`, link !== null ? JSON.stringify({ link }) : join !== null ? JSON.stringify({ join }) : '1', { expirationTtl: 600 });
     const params = new URLSearchParams({ client_id: c.client_id, redirect_uri: `${selfOrigin(url, env)}/cloud/callback`, state: nonce });
     // Connecting: GitHub shows its account picker, so the person chooses which GitHub account joins the Kiln
     // account they are signed in to, and the one the browser happens to be signed in to is never taken unasked.
-    if (link !== null) params.set('prompt', 'select_account');
+    if (link !== null || join !== null) params.set('prompt', 'select_account');
     return startSignIn(url, `https://github.com/login/oauth/authorize?${params}`, nonce);   // with the cookie that ties it to this browser
   }
 
@@ -2972,8 +3146,10 @@ export async function handleCloud(request, env, url, path, tools = {}) {
   if (path === '/cloud/login/google') {
     const page = typeof tools.page === 'function' ? tools.page : plainPage;
     if (!(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET)) return page(troubleBody(NO_GOOGLE_SIGN_IN, { dashboard: dash }), NO_GOOGLE_SIGN_IN.status);
+    const join = oneAccountOn(env) ? url.searchParams.get('join') : null;
+    if (join !== null && !(await joinWaiting(env, join))) return Response.redirect(joinBack(dash, 'expired'), 302);
     const nonce = uuid();
-    await env.KILN.put(`gstate:${nonce}`, JSON.stringify({ for: 'dashboard', dash }), { expirationTtl: 600 });
+    await env.KILN.put(`gstate:${nonce}`, JSON.stringify({ for: 'dashboard', dash, ...(join !== null ? { join } : {}) }), { expirationTtl: 600 });
     const params = new URLSearchParams({
       client_id: env.GOOGLE_CLIENT_ID, redirect_uri: `${selfOrigin(url, env)}/google/callback`, response_type: 'code',
       scope: 'openid email profile', state: nonce, prompt: 'select_account',
@@ -2996,6 +3172,9 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     // A person connecting GitHub to the account they are signed in to is not signing in: that has its own ending.
     const linking = linkOf(kept);
     if (linking) return linkCameBack(request, env, url, { dash, code, state, linking, page: typeof tools.page === 'function' ? tools.page : plainPage });
+    // Nor is a person showing that this GitHub account's Kiln account is theirs too (the /cloud/join routes).
+    const joining = oneAccountOn(env) ? joinOf(kept) : null;
+    if (joining) return joinGitHubCameBack(request, env, url, { dash, code, state, joining, page: typeof tools.page === 'function' ? tools.page : plainPage });
     if (!code || !kept) return notFinished('state');
     await env.KILN.delete(`cstate:${state}`);
     // Only the browser the sign-in was started in may finish it
@@ -3100,6 +3279,102 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     return json({ ok: true, token: sid, login: back.login, connected: out.connected }, 200, { 'Cache-Control': 'no-store' });
   }
 
+  // A person joins another Kiln account they hold to this one (see joinCameBack above). Only while ONE_ACCOUNT is on.
+  if ((path === '/cloud/join/start' || path === '/cloud/join/finish' || path === '/cloud/ways/remove') && request.method === 'POST' && !oneAccountOn(env)) return json({ error: 'not found' }, 404);
+  // Step 1: the code goes to this dashboard alone, with the addresses that sign in to the other account.
+  if (path === '/cloud/join/start' && request.method === 'POST') {
+    if (!sess) return json({ error: 'not signed in' }, 401);
+    if (!(await canJoin(env))) return json({ error: JOIN_NOT_READY, code: 'not_ready' }, 503);
+    if (!(await wayRow(env, sess.account_id))) return json({ error: 'not signed in' }, 401);
+    if ((await operatorAccountId(env)) === sess.account_id) return json({ error: JOIN_REFUSED.operator, code: 'operator' }, 409);
+    if (!(await mayStartLink(env, sess.account_id, 'joinn'))) return json({ error: JOIN_TOO_MANY, code: 'too_many' }, 429);
+    const code = linkCode();
+    await env.KILN.put(`join:${code}`, JSON.stringify({ account_id: sess.account_id, by: await fingerprint(bearer(request)) }), { expirationTtl: 600 });
+    const own = selfOrigin(url, env);
+    return json({ ok: true, code, ways: {
+      github: `${own}/cloud/login?join=${code}`,
+      google: env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET ? `${own}/cloud/login/google?join=${code}` : null,
+      email: `${own}/email/login?for=dashboard&join=${code}`,
+    } }, 200, { 'Cache-Control': 'no-store' });
+  }
+
+  // Step 4: the session that asked, its code, and the key the other sign-in left in this browser. Without
+  // `confirm` it answers the preview and changes nothing; with `confirm: true` the key is used up and the two
+  // accounts are joined. A key that comes with the wrong session or code is used up too.
+  if (path === '/cloud/join/finish' && request.method === 'POST') {
+    if (!sess) return json({ error: 'not signed in' }, 401);
+    const { key, code, confirm } = await request.json().catch(() => ({}));
+    const gone = () => json({ error: JOIN_EXPIRED, code: 'expired' }, 410);
+    if (!LINK_CODE.test(String(key || '')) || !LINK_CODE.test(String(code || ''))) return gone();
+    let back = null;
+    try { back = await env.KILN.get(`joinback:${key}`, 'json'); } catch { back = null; }
+    if (!back) return gone();
+    const asking = bearer(request);
+    const theirs = back.account_id === sess.account_id && back.by === await fingerprint(asking) && back.code === await fingerprint(code);
+    if (!theirs || confirm === true) await env.KILN.delete(`joinback:${key}`);
+    if (!theirs) return gone();
+    if (!(await canJoin(env))) return json({ error: JOIN_NOT_READY, code: 'not_ready' }, 503);
+    const refuse = (why) => json({ error: JOIN_REFUSED[why] || JOIN_EXPIRED, code: JOIN_REFUSED[why] ? why : 'expired' }, JOIN_REFUSED[why] ? 409 : 410);
+    if (!back.other) return refuse('no_account');
+    const opId = await operatorAccountId(env);
+    if (opId && (opId === back.other || opId === sess.account_id)) return refuse('operator');
+    const choice = await keptAccount(env, sess.account_id, back.other, { by: 'person' });
+    if (!choice.ok) return refuse(choice.refused);
+    const { kept, joined } = choice;
+    if (confirm !== true) {
+      const here = await joinSide(env, sess.account_id), there = await joinSide(env, back.other);
+      return json({ ok: true, preview: {
+        stays: kept === sess.account_id ? 'this' : 'other',
+        because: here.billing || there.billing ? 'billing' : 'older',
+        this: here, other: there,
+      } }, 200, { 'Cache-Control': 'no-store' });
+    }
+    let out;
+    try { out = await joinAccounts(env, kept, joined, 'person'); }
+    catch (e) {
+      console.warn(JSON.stringify({ evt: 'cloud_join_not_finished', stage: 'write', detail: String(e?.message || e).slice(0, 160) }));
+      return json({ error: JOIN_NOT_NOW, code: 'not_now' }, 503);
+    }
+    if (!out.ok) return out.refused === 'changed' || out.refused === 'other_stays' ? json({ error: JOIN_NOT_NOW, code: 'not_now' }, 503) : refuse(out.refused);
+    // When the account signed in to now was the one joined, the person goes on in the kept account with a new session.
+    let token = null;
+    if (joined === sess.account_id) {
+      token = uuid();
+      await env.KILN.put(`csess:${token}`, JSON.stringify({ ...sess, account_id: kept }), { expirationTtl: 30 * 24 * 3600 });
+      await env.KILN.delete(`csess:${asking}`);
+    }
+    await noteSeen(env, kept);
+    const ways = waysOf(await wayRow(env, kept));
+    const tidy = (async () => {
+      await afterJoin(env, kept, joined);
+      await sendOnce(env, `joined:${joined}`, await accountAddress(env, kept), accountsJoinedMail({ ways: ways.map(w => w.label && w.kind === 'github' ? `GitHub (${w.label})` : w.kind === 'google' ? `Google (${w.label})` : `a link sent to ${w.label}`), dashboard: dash, operator: operatorFirst(env) }));
+    })().catch(e => console.warn(JSON.stringify({ evt: 'after_person_join_failed', detail: String(e?.message || e).slice(0, 160) })));
+    if (typeof tools.later === 'function') tools.later(tidy); else await tidy;
+    return json({ ok: true, kept_here: kept === sess.account_id, ways, ...(token ? { token } : {}) }, 200, { 'Cache-Control': 'no-store' });
+  }
+
+  // Taking a way to sign in off the account: never the last one, never GitHub on the operator's account.
+  // One statement checks that another way stays, so two removes at once never leave none. Other sessions
+  // that came in that way are signed out; the one asking stays.
+  if (path === '/cloud/ways/remove' && request.method === 'POST') {
+    if (!sess) return json({ error: 'not signed in' }, 401);
+    const { way } = await request.json().catch(() => ({}));
+    const GH = '(github_id IS NOT NULL OR github_login IS NOT NULL)';
+    const has = { github: GH, google: 'google_sub IS NOT NULL', email: 'signin_email IS NOT NULL' };
+    const clear = { github: 'github_id = NULL, github_login = NULL', google: 'google_sub = NULL, google_email = NULL', email: 'signin_email = NULL' };
+    if (!Object.hasOwn(has, String(way || ''))) return json({ error: 'way must be github, google or email', code: 'bad_way' }, 400);
+    if (way === 'github' && (await operatorAccountId(env)) === sess.account_id) return json({ error: WAY_OPERATOR, code: 'operator' }, 409);
+    const others = Object.keys(has).filter(k => k !== way).map(k => has[k]).join(' OR ');
+    const done = await env.kiln_cloud.prepare(`UPDATE accounts SET ${clear[way]} WHERE id = ? AND ${has[way]} AND (${others})`).bind(sess.account_id).run();
+    const row = await wayRow(env, sess.account_id);
+    if (!row) return json({ error: 'not signed in' }, 401);
+    if (!(Number(done?.meta?.changes) > 0)) {
+      return waysOf(row).some(w => w.kind === way) ? json({ error: WAY_LAST, code: 'last' }, 409) : json({ error: WAY_NOT_THERE, code: 'not_there' }, 409);
+    }
+    await endWaySessions(env, sess.account_id, way, bearer(request));
+    return json({ ok: true, ways: waysOf(row) }, 200, { 'Cache-Control': 'no-store' });
+  }
+
   if (path === '/cloud/me') {
     if (!sess) return json({ error: 'not signed in' }, 401);
     await noteSeen(env, sess.account_id, { olderThan: SEEN_EVERY });   // the operator's list says when each person was last here
@@ -3118,6 +3393,19 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     const account = row ? { id: row.id, github_login: row.github_login || null, email: row.email ?? null, name: row.name || null, google: !!row.google_sub, by_email: !!row.signin_email, github_session: !!sess.gh, linked: !!row.linked_at } : null;
     // Such a person is shown the address Kiln writes to: the one Google or the email sign-in confirmed.
     if (account && (account.google || account.by_email)) account.email = await accountEmail(env, sess.account_id);
+    // ONE_ACCOUNT: `ways`, each way to sign in with its login or address (never a token or a number) and whether it
+    // may be taken off; `join`, whether joining another account can be offered; `other_account`, that another
+    // account holds an address this one has proved (nothing more about that account).
+    if (account && oneAccountOn(env)) {
+      try {
+        const opId = await operatorAccountId(env);
+        const w = await wayRow(env, sess.account_id);
+        const ways = waysOf(w);
+        account.ways = ways.map(x => ({ ...x, removable: ways.length > 1 && !(x.kind === 'github' && opId === sess.account_id) }));
+        account.join = opId !== sess.account_id && await canJoin(env);
+        account.other_account = account.join && await sharesProvedAddress(env, sess.account_id, w, opId);
+      } catch { /* a database without these columns: the page shows what it showed before */ }
+    }
     const paidBy = await subscriptionSql(env);
     const sites = await withAccessUntil(
       () => env.kiln_cloud.prepare(`SELECT id, repo, origin, plan, status, access_until, created_at, ${paidBy} AS subscription_id FROM sites WHERE account_id = ? ORDER BY created_at DESC`).bind(sess.account_id).all(),

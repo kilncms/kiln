@@ -3809,9 +3809,9 @@ function sixDigits() {
 }
 const siteWords = (origin) => { try { return new URL(origin).host; } catch { return 'this site'; } };
 const secondsLeft = (exp) => Math.max(60, Math.ceil((exp - Date.now()) / 1000));
-const placeFields = (place) => (place.for ? '<input type="hidden" name="for" value="dashboard">'
+const placeFields = (place) => (place.for ? `<input type="hidden" name="for" value="dashboard">${place.join ? `<input type="hidden" name="join" value="${esc(place.join)}">` : ''}`
   : [['origin', 'origin'], ['return_to', 'returnTo'], ['repo', 'repo']].map(([name, k]) => `<input type="hidden" name="${name}" value="${esc(place[k])}">`).join(''));
-const askAgainLink = (place) => (place.for ? '/email/login?for=dashboard' : `/email/login?${new URLSearchParams({ origin: place.origin, return_to: place.returnTo, repo: place.repo })}`);
+const askAgainLink = (place) => (place.for ? `/email/login?for=dashboard${place.join ? `&join=${place.join}` : ''}` : `/email/login?${new URLSearchParams({ origin: place.origin, return_to: place.returnTo, repo: place.repo })}`);
 const backToSite = (place) => (place.for ? `<p><a href="${esc(place.dash)}">Back to the Kiln dashboard</a></p>` : `<p><a href="${esc(place.origin + place.returnTo)}">Back to the site</a></p>`);
 const dashboardPlace = (env) => ({ for: 'dashboard', dash: env.CLOUD_DASHBOARD || 'https://app.kilncms.com' });
 const FIELD = 'font:inherit;width:100%;box-sizing:border-box;padding:10px 12px;border:1px solid #ccc;border-radius:8px;margin-top:4px';
@@ -3842,7 +3842,9 @@ function privatePage(res) {
  */
 async function emailPlace(env, get) {
   // A sign-in to the dashboard goes back to this service's own setting: nothing in the request can name another place.
-  if (get('for') === 'dashboard') return env.kiln_cloud ? { place: dashboardPlace(env) } : { res: html('<h1>Not found</h1>', 404) };
+  // `join`: the person is showing that the account this address signs in to is theirs too (cloud.js, the /cloud/join routes).
+  const join = /^[0-9a-f]{64}$/.test(String(get('join') || '')) ? String(get('join')) : null;
+  if (get('for') === 'dashboard') return env.kiln_cloud ? { place: { ...dashboardPlace(env), ...(join ? { join } : {}) } } : { res: html('<h1>Not found</h1>', 404) };
   const origin = String(get('origin') || '');
   const returnTo = String(get('return_to') || '/');
   const repo = String(get('repo') || '');
@@ -4026,7 +4028,7 @@ async function addressOpenFinish(env, key, rec) {
 function emailSignedIn(env, rec) {
   // A record that confirms an address is never a sign-in, however it got here.
   if (rec.for === 'address') return privatePage(html(addressPages.gone(dashboardPlace(env).dash), 410));
-  if (rec.for === 'dashboard') return emailDashboardSignIn(env, { email: rec.email, exp: rec.exp }, { page: html });
+  if (rec.for === 'dashboard') return emailDashboardSignIn(env, { email: rec.email, exp: rec.exp, join: rec.join || null }, { page: html });
   return signInAtSite(env, { origin: rec.origin, returnTo: rec.returnTo, repo: rec.repo }, { email: rec.email });
 }
 
