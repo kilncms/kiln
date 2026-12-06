@@ -101,7 +101,11 @@ export async function joinAccounts(env, kept, joined, by, { now = Date.now(), ad
   const NO_GH = `(github_id IS NULL AND COALESCE(github_login, '') = '')`;
   const blank = (c) => `COALESCE(${c}, '') = ''`;
   const stopEarlier = `(${jv('notes_stopped_at')} IS NOT NULL AND (notes_stopped_at IS NULL OR ${jv('notes_stopped_at')} < notes_stopped_at))`;
-  const gateKeys = `(key GLOB 'auto*:' || ?1 || ':*' OR key GLOB 'auto*:' || ?1 OR key GLOB 'asks:*:' || ?1 || ':*' OR key GLOB 'oalert:auto_*:' || ?1 || ':*' OR key GLOB 'oalert:auto_*:' || ?1)`;
+  // D1 refuses a GLOB or LIKE pattern longer than 50 bytes, and an account id is 36, so the id is never part of a
+  // pattern: a short fixed prefix, then the id found with instr (":id:" after the prefix) or at the very end (":id").
+  const mid = (n) => `instr(substr(key, ${n + 1}), ':' || ?1 || ':') > 0`;
+  const end = (n) => `(length(key) >= ${n + 1} + length(?1) AND substr(key, -1 - length(?1)) = ':' || ?1)`;
+  const gateKeys = `((key GLOB 'auto*' AND (${mid(4)} OR ${end(4)})) OR (key GLOB 'asks:*' AND ${mid(5)}) OR (key GLOB 'oalert:auto_*' AND (${mid(12)} OR ${end(12)})))`;
   const cardFields = ['came_for', 'left_reason', 'left_note', 'next_step', 'next_step_on'];
   const other = (c) => `(SELECT ${c} FROM customer_card WHERE account_id = ?2)`;
   const batch = [

@@ -303,3 +303,29 @@ test('a new way joins only an account with none of that kind, and never the oper
   assert.equal(mayAddWay(null, 'google'), false);
   assert.equal(mayAddWay({}, 'fax'), false);
 });
+
+// D1 refuses a GLOB pattern longer than 50 bytes ("LIKE or GLOB pattern too complex"); local SQLite does not, so the
+// fake gets the same limit here, and the join runs with real-length account ids (36 characters, as the service makes).
+function d1GlobLimit(db) {
+  const re = (p) => new RegExp('^' + p.replace(/\[(\^?)([^\]]*)\]|[*?]|[\\^$.|+(){}]/g, (m, neg, set) =>
+    m === '*' ? '[\\s\\S]*' : m === '?' ? '[\\s\\S]' : set !== undefined ? `[${neg}${set.replace(/\\/g, '\\\\')}]` : '\\' + m) + '$');
+  db.function('glob', { deterministic: true }, (p, s) => {
+    if (p == null || s == null) return null;
+    if (Buffer.byteLength(String(p)) > 50) throw new Error('LIKE or GLOB pattern too complex');
+    return re(String(p)).test(String(s)) ? 1 : 0;
+  });
+}
+
+test('the join keeps every GLOB pattern within D1\'s 50 bytes with real-length account ids', { skip: d1Skip }, async () => {
+  const env = world(); const d = env.kiln_cloud; d1GlobLimit(d.db);
+  const UK = '0b6f3c1e-2d4a-4e8b-9c7d-1a2b3c4d5e6f', UJ = '9f8e7d6c-5b4a-4c3d-8e2f-a1b2c3d4e5f6';
+  account(d, UK); account(d, UJ);
+  d.exec(`INSERT INTO gates (key, n, until) VALUES
+    ('auto:hello:${UJ}:-', 1, 900), ('autoweek:${UJ}', 2, 100), ('asks:more_days:${UJ}:2026-12-05', 1, 300),
+    ('oalert:auto_gave_up:auto:hello:${UJ}:-', 1, 300), ('oalert:auto_paused:${UJ}', 1, 300), ('auto:hello:other-acct:-', 1, 300)`);
+  assert.throws(() => d.db.prepare(`SELECT COUNT(*) n FROM gates WHERE key GLOB 'oalert:auto_*:' || ? || ':*'`).get(UJ), /too complex/, 'the limit is in force');
+  assert.deepEqual(await joinAccounts(env, UK, UJ, 'person', { now: T + 1 }), { ok: true, kept: UK, joined: UJ });
+  assert.deepEqual(d.db.prepare('SELECT key FROM gates ORDER BY key').all().map(x => x.key), [
+    `asks:more_days:${UK}:2026-12-05`, 'auto:hello:other-acct:-', `auto:hello:${UK}:-`, `autoweek:${UK}`,
+    `oalert:auto_gave_up:auto:hello:${UK}:-`, `oalert:auto_paused:${UK}`].sort());
+});
