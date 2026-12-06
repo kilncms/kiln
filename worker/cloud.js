@@ -4808,7 +4808,11 @@ async function stripeCheckoutDone(env, s, at) {
   const subId = idOf(s.subscription), customer = idOf(s.customer);
   const site = await stripeSite(env, (s.metadata && s.metadata.site_id) || s.client_reference_id, subId);
   if (!site || !subId) return { ignored: 'no site or no subscription' };
-  const second = await secondSubscription(env, site, subId, s.payment_status === 'paid' ? idOf(s.invoice) : null);
+  // A session with nothing due today: Stripe says `no_payment_required`, or, as it does under Managed Payments,
+  // `paid` with an amount of 0 (it pays the trial's $0 first invoice). Either way nothing was charged.
+  const zero = s.amount_total !== undefined && s.amount_total !== null && Number(s.amount_total) === 0;
+  const nothingDue = s.payment_status === 'no_payment_required' || (s.payment_status === 'paid' && zero);
+  const second = await secondSubscription(env, site, subId, s.payment_status === 'paid' && !zero ? idOf(s.invoice) : null);
   if (second) return second;
   await keepStripeCustomer(env, site, customer);
   // The address the customer gave when paying, kept for notices when the account has none.
@@ -4823,11 +4827,13 @@ async function stripeCheckoutDone(env, s, at) {
   // charge, so the card was taken for a trial to the end of the free days. The site stays `trialing`, now with
   // its subscription, which every free-days job leaves alone (no reminder, no expiry, no note), and Stripe
   // charges on that day. Only Stripe's signed notice gets here: nothing the browser says marks a card.
-  const trial = s.payment_status === 'no_payment_required' && Number(s.metadata && s.metadata.charges_on) > 0;
+  const trial = nothingDue && Number(s.metadata && s.metadata.charges_on) > 0;
   const applied = await applyStripeState(env, { site, subId, state: trial ? STRIPE_STATE.trialing : STRIPE_STATE.active, at });
   if (applied && trial) await keepChargesOn(env, site.id, Number(s.metadata.charges_on));
   // The activity record (activity.js): a subscription that started, unless this site was already paid by it.
-  if (applied && was && !(was.status === 'active' && was.sub === subId)) {
+  // A card taken for the trial is not a subscription paid for yet: that is said once, at the first charge
+  // (stripeSubscriptionChanged, trialing -> active), so the operator's "subscribed" alert waits for real money.
+  if (applied && !trial && was && !(was.status === 'active' && was.sub === subId)) {
     await noteActivity(env, { account_id: site.account_id, site_id: site.id, kind: 'subscription_started', by: 'stripe', detail: { plan: site.plan } });
     await alertSubscribed(env, site, { subId });   // said to the operator once (owner-alerts.js)
   }
