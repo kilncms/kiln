@@ -6,6 +6,16 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.19.17] - 2026-12-06
+
+This release is for people who add a site to Kiln Cloud from GitHub.
+
+### Changed
+
+- The address of a site must be a real web address (with a dot and a known ending); a single word like a host's name, words with spaces or a local address are refused with a plain sentence.
+- The look before a site is added from GitHub now says exactly what adding it will change in the repository: the commits by name, the files added, the pages that get a line, and what the first pass marks, so the page can show it and ask first.
+- The owner of a site can change its address.
+
 ### Fixed
 - The live address of a site added from GitHub must be a web address people can visit: a host name with a dot and an ending of letters. A single word such as "cloudflare" used to be saved as `https://cloudflare`. Adding, the look before adding and the new address change refuse anything else with one sentence (`not_an_address`).
 
