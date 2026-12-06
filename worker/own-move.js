@@ -21,8 +21,11 @@
  *             and the new address and repository are marked for free days
  *
  * Until `done` the site's row is exactly what it was, so its temporary address on Kiln's hosting stays up and a
- * move that stops leaves a working site. The temporary address stays up after `done` too: the 7-day overlap and
- * the redirect after it are a later piece, counted from `done_at`.
+ * move that stops leaves a working site. The temporary address stays up after `done` too, serving the last files
+ * it had: in the same batch as the row, its hosting row is marked `moved`, and every job of Kiln's hosting
+ * (hosted.js, lookafter.js) leaves a `moved` site alone: nothing is published to the temporary address again and
+ * nothing is committed into the person's repository. The 7-day overlap and the redirect after it are a later
+ * piece, counted from `done_at`.
  *
  * Nothing here deletes, renames or transfers a repository, writes to the kept repository, or writes anywhere in
  * the person's repository but its default branch. The only writes into the person's repository are one contents
@@ -39,6 +42,9 @@ export const GITHUB_OWN_FILES = Object.freeze(['README.md', 'LICENSE', '.gitigno
 export const MOST_FILES = 400;         // as many as a kept site starts with at most (keeps.js)
 export const FILES_A_TURN = 60;        // each file is two requests to GitHub; a run of the service may make about a thousand
 const AT_ONCE = 6;
+const BIG_FILE = 8 * 1024 * 1024;   // a file bigger than this goes across alone, so a few big ones are never held at once
+/** The hosting row of a site that moved to its own host (finish): Kiln's hosting jobs leave it alone. */
+export const HOSTING_MOVED = 'moved';
 export const LOOK_EVERY_MS = 10000;    // the host's address is looked at once in ten seconds at most, whoever asks
 export const STEPS = Object.freeze(['github', 'repo', 'install', 'copying', 'host', 'checking', 'done']);
 const REPO_NAME = /^[\w.-]{1,100}\/[\w.-]{1,100}$/;
@@ -185,8 +191,11 @@ export async function moveNameRepo(env, ctx, name) {
   if (no) return stopped(site, null, new Stop(no));
   const j = await moveRow(env, site.id);
   if (!j) return stopped(site, j, new Stop('not_yet'));
-  // A repository may be named again only while nothing has been written into the one named before.
-  const free = ['github', 'repo', 'install'].includes(j.step) || (j.step === 'copying' && !j.first_commit && !j.copy_commit);
+  // A repository may be named again only while nothing has been written into the one named before. One that had no
+  // commit at all may hold Kiln's settings file as soon as the copy reached its first file (`files_all` is set just
+  // before it), even when the answer never came back.
+  const free = ['github', 'repo', 'install'].includes(j.step)
+    || (j.step === 'copying' && !j.first_commit && !j.copy_commit && (j.checked_head || !Number(j.files_all)));
   if (!free) return stopped(site, j, new Stop('started'));
   const repo = typeof name === 'string' ? name.trim().replace(/^https:\/\/github\.com\//i, '').replace(/\.git$/i, '').replace(/\/+$/, '') : '';
   if (!REPO_NAME.test(repo) || repo.includes('..')) return stopped(site, j, new Stop('bad_repo'));
@@ -197,10 +206,14 @@ export async function moveNameRepo(env, ctx, name) {
   return moveGo(env, ctx);
 }
 
-/** Another site uses the repository, or another site's move has named it. */
+/**
+ * Another site uses the repository, or another site's move holds it. A move holds a repository only once its checks
+ * passed (Kiln's app on it, the person's own, empty): a name that was only typed, or refused, holds nothing, so
+ * nobody can keep a repository from its owner by naming it first.
+ */
 async function repoTaken(env, repo, siteId) {
   return !!(await env.kiln_cloud.prepare('SELECT id FROM sites WHERE lower(repo) = lower(?) AND id <> ?').bind(repo, siteId).first())
-    || !!(await env.kiln_cloud.prepare('SELECT site_id FROM own_moves WHERE lower(repo) = lower(?) AND site_id <> ?').bind(repo, siteId).first());
+    || !!(await env.kiln_cloud.prepare("SELECT site_id FROM own_moves WHERE lower(repo) = lower(?) AND site_id <> ? AND step IN ('copying', 'host', 'checking', 'done')").bind(repo, siteId).first());
 }
 
 /**
@@ -231,7 +244,14 @@ export async function moveGo(env, ctx) {
     return facts(site, j);
   } catch (e) {
     if (!(e instanceof Stop)) throw e;
-    if (e.code !== 'try_again' || j.step === 'copying') { try { await save(env, j, { stop: e.code }, now); } catch { /* the answer still says it */ } }
+    // Written only while the move is still at the step that stopped: a second carry-on that lost a race to one that
+    // moved the step on does not leave a stop behind it.
+    if (e.code !== 'try_again' || j.step === 'copying') {
+      try {
+        await env.kiln_cloud.prepare('UPDATE own_moves SET stop = ?, updated_at = ? WHERE site_id = ? AND step = ?').bind(e.code, now, j.site_id, j.step).run();
+        j.stop = e.code;
+      } catch { /* the answer still says it */ }
+    }
     return stopped(site, j, e);
   }
 }
@@ -243,18 +263,32 @@ export async function moveGiveHost(env, ctx, address) {
   if (no) return stopped(site, null, new Stop(no));
   const j = await moveRow(env, site.id);
   if (!j || !['host', 'checking'].includes(j.step) || !j.copy_commit) return stopped(site, j, new Stop('not_yet'));
-  let origin;
+  let origin, where;
   try {
     const u = new URL(String(address || '').trim());
     if (u.protocol !== 'https:' || u.username || u.password || refusedAddress(u.href)) throw new Error('refused');
     origin = u.origin;
+    where = pagesProjectAddress(u, j.repo) || origin;
   } catch { return stopped(site, j, new Stop('bad_address')); }
   if (sameHost(origin, site.origin) || await hostingAddress(env, site.id, origin)) return stopped(site, j, new Stop('same_address'));
   if (await env.kiln_cloud.prepare('SELECT id FROM sites WHERE lower(origin) = lower(?) AND id <> ?').bind(origin, site.id).first()) return stopped(site, j, new Stop('address_taken'));
-  await save(env, j, { step: 'checking', stop: null, host_origin: origin, seen_at: null }, now);
+  await save(env, j, { step: 'checking', stop: null, host_origin: where, seen_at: null }, now);
   return moveGo(env, ctx);
 }
 
+/**
+ * GitHub Pages publishes a project repository under a path of its owner's address (https://ada.github.io/oak/).
+ * Such an address keeps its path, so the look finds the site there; the site's origin stays the bare address.
+ * Any other address is its origin alone.
+ */
+function pagesProjectAddress(u, repo) {
+  const project = String(repo || '').split('/')[1] || '';
+  const first = u.pathname.split('/')[1] || '';
+  if (!/\.github\.io$/i.test(u.hostname) || !project || first.toLowerCase() !== project.toLowerCase()) return null;
+  return `${u.origin}/${project}/`;   // as GitHub spells the repository's name
+}
+/** The origin of the address the move looks at (a GitHub Pages project address carries a path). */
+const originOf = (address) => { try { return new URL(address).origin; } catch { return address; } };
 const sameHost = (a, b) => { try { return new URL(a).host.toLowerCase() === new URL(b).host.toLowerCase(); } catch { return false; } };
 async function hostingAddress(env, siteId, origin) {
   try {
@@ -273,13 +307,14 @@ async function repoChecks(env, ctx, j) {
   const about = await okJson(r);
   const repo = typeof about.full_name === 'string' && REPO_NAME.test(about.full_name) ? about.full_name : j.repo;
   if (inKeepOrg(env, repo)) throw new Stop('in_keep_org');
-  if (repo !== j.repo && await repoTaken(env, repo, j.site_id)) throw new Stop('repo_taken');
   // Whose it is: GitHub's number for the owner, which a renamed login cannot fake, against the account's own.
   // An organisation's repository only when the person's own GitHub sign-in can push to it.
   const ownerId = about.owner && about.owner.id;
   const theirs = (ownerId != null && String(ownerId) === String(ctx.account.github_id))
     || (about.owner?.type === 'Organization' && ctx.canPush && await ctx.canPush(repo));
   if (!theirs) throw new Stop('not_yours');
+  // Asked again as the checks pass (another move of the same person may have passed meanwhile), and only of the owner.
+  if (await repoTaken(env, repo, j.site_id)) throw new Stop('repo_taken');
   if (about.archived) throw new Stop('not_empty');
   const branch = typeof about.default_branch === 'string' && about.default_branch ? about.default_branch : 'main';
   const head = await headOf(token, repo, branch);
@@ -327,7 +362,13 @@ async function copyTurn(env, ctx, j) {
   let head = await headOf(token, j.repo, j.branch);
   let there = head ? (await treeOf(token, j.repo, head)) : { entries: [], truncated: false };
   // Only what was there when it was found empty, or what this move wrote, may be there now.
-  const ours = head && [j.checked_head, j.first_commit, j.copy_commit].includes(head);
+  let ours = head && [j.checked_head, j.first_commit, j.copy_commit].includes(head);
+  // A cut-off right after the first file of a repository that had no commit: Kiln's settings file alone is there and
+  // was never put on record. It is this move's, so the repository can no longer be swapped for another.
+  if (head && !ours && !j.checked_head && !j.first_commit && !j.copy_commit && !there.truncated) {
+    const only = there.entries.filter(e => e.type === 'blob');
+    if (only.length === 1 && only[0].path === CONFIG_FILE && only[0].sha === configSha) { await save(env, j, { first_commit: head }, now); ours = true; }
+  }
   if (head && !ours && (there.truncated || there.entries.some(e => e.type === 'tree' ? false : !(githubOwn(e) || sameEntry(want.get(e.path), e))))) {
     // Nothing of this move in it yet: the person names another repository. Once something of ours is there, the move stops where it is.
     if (j.first_commit || j.copy_commit) throw new Stop('changed');
@@ -349,6 +390,9 @@ async function copyTurn(env, ctx, j) {
     const made = await okJson(put, 201);
     head = made?.commit?.sha || null;
     if (!head) throw new Stop('try_again');
+    // Somebody's commit landed between the look and the file, so the file went on top of it: the repository was not
+    // empty after all. Not put on record, so the next turn finds it not empty and changes nothing more.
+    if (Array.isArray(made.commit.parents) && made.commit.parents.length) throw new Stop('changed');
     await save(env, j, { first_commit: head }, now);
     there = await treeOf(token, j.repo, head);
   }
@@ -357,8 +401,11 @@ async function copyTurn(env, ctx, j) {
   const has = (f) => there.entries.some(e => e.path === f.path && sameEntry(f, e));
   let at = Math.min(Number(j.files_done) || 0, files.length);
   const until = Math.min(files.length, at + FILES_A_TURN);
+  const big = (f) => Number(f.size) > BIG_FILE;
   while (at < until) {
-    const part = files.slice(at, Math.min(until, at + AT_ONCE));
+    let end = at + 1;
+    if (!big(files[at])) while (end < Math.min(until, at + AT_ONCE) && !big(files[end])) end++;
+    const part = files.slice(at, end);
     const done = await Promise.all(part.map(f => has(f) ? true : copyBlob(keep, from, token, j.repo, f).catch(() => false)));
     const lead = done.indexOf(false) === -1 ? done.length : done.indexOf(false);
     at += lead;
@@ -405,7 +452,8 @@ async function look(env, ctx, j) {
     if (!tags) { await save(env, j, { stop: 'waiting_host' }, now); return; }
     let named = null;
     try {
-      const at = new URL('/assets/kiln-config.js', home.url || j.host_origin);
+      // Under the path of a GitHub Pages project address; at the top of any other.
+      const at = j.host_origin.endsWith('/') ? new URL(CONFIG_FILE, j.host_origin) : new URL(`/${CONFIG_FILE}`, home.url || j.host_origin);
       if (!refusedAddress(at.href)) { const c = await visit(at.href, { read: true }); if (c && c.status === 200) named = repoIn(c.text); }
     } catch { named = null; }
     if (!named || named.toLowerCase() !== String(j.repo).toLowerCase()) throw new Stop('not_this_one', notThisOne(j.host_origin, site.own_host, j.repo));
@@ -431,21 +479,37 @@ async function finish(env, ctx, j) {
     return;
   }
   const from = site.repo;
-  const out = await env.kiln_cloud.batch([
-    env.kiln_cloud.prepare("UPDATE sites SET kept = 0, repo = ?, origin = ?, plan = 'cloud', move_state = 'done' WHERE id = ? AND account_id = ? AND kept = 1 AND move_state = 'waiting' AND repo = ?")
-      .bind(j.repo, j.host_origin, site.id, site.account_id, from),
-    env.kiln_cloud.prepare("UPDATE own_moves SET step = 'done', stop = NULL, done_at = ?, updated_at = ? WHERE site_id = ? AND step = 'checking' AND EXISTS (SELECT 1 FROM sites WHERE id = ? AND move_state = 'done' AND kept = 0 AND repo = ?)")
-      .bind(now, now, site.id, site.id, j.repo),
-  ]);
+  const origin = originOf(j.host_origin);
+  // Another site may have taken the address since it was given: said as such, not as a failure of the service.
+  if (await env.kiln_cloud.prepare('SELECT id FROM sites WHERE lower(origin) = lower(?) AND id <> ?').bind(origin, site.id).first()) throw new Stop('address_taken');
+  // The row, its hosting row (marked moved, so Kiln's hosting jobs leave the site and the person's repository alone)
+  // and the move: one batch, all or none.
+  let out;
+  try {
+    out = await env.kiln_cloud.batch([
+      env.kiln_cloud.prepare("UPDATE sites SET kept = 0, repo = ?, origin = ?, plan = 'cloud', move_state = 'done' WHERE id = ? AND account_id = ? AND kept = 1 AND move_state = 'waiting' AND repo = ?")
+        .bind(j.repo, origin, site.id, site.account_id, from),
+      env.kiln_cloud.prepare(`UPDATE hosting SET state = '${HOSTING_MOVED}', reason = NULL, wanted_sha = NULL, updated_at = ? WHERE site_id = ? AND state != 'removing' AND EXISTS (SELECT 1 FROM sites WHERE id = ? AND move_state = 'done' AND kept = 0 AND repo = ?)`)
+        .bind(now, site.id, site.id, j.repo),
+      env.kiln_cloud.prepare("UPDATE own_moves SET step = 'done', stop = NULL, done_at = ?, updated_at = ? WHERE site_id = ? AND step = 'checking' AND EXISTS (SELECT 1 FROM sites WHERE id = ? AND move_state = 'done' AND kept = 0 AND repo = ?)")
+        .bind(now, now, site.id, site.id, j.repo),
+    ]);
+  } catch (e) {
+    if (/UNIQUE/i.test(String(e?.message || e))) throw new Stop('address_taken');
+    throw e;
+  }
   const changed = Number(out?.[0]?.meta?.changes) === 1;
+  // An edit saved to the kept repository between the look at its tip and the batch is only there: the operator hears of it.
+  let late = false;
+  if (changed) { try { const again = await headOf(keep, from, about.default_branch || 'main'); late = !!again && again !== tip; } catch { late = false; } }
   const fresh = await moveRow(env, site.id);
   if (!fresh || fresh.step !== 'done') throw new Stop('try_again');
   Object.assign(j, fresh);
-  await afterDone(env, { ...ctx, site: { ...site, kept: 0, repo: j.repo, origin: j.host_origin, move_state: 'done' } }, j, { first: changed, from });
+  await afterDone(env, { ...ctx, site: { ...site, kept: 0, repo: j.repo, origin, move_state: 'done' } }, j, { first: changed, from, late });
 }
 
 /** What follows the row: the editors' list under the new repository's name, the free-day marks, and the operator's note. Each is safe to run again. */
-async function afterDone(env, ctx, j, { first, from = null }) {
+async function afterDone(env, ctx, j, { first, from = null, late = false }) {
   const old = from || null;
   if (old) {
     try {
@@ -453,7 +517,7 @@ async function afterDone(env, ctx, j, { first, from = null }) {
       if (list !== null && (await env.KILN.get(`people:${j.repo}`)) === null) await env.KILN.put(`people:${j.repo}`, list);
     } catch (e) { console.warn(JSON.stringify({ evt: 'own_move_people', site: j.site_id, err: String(e?.message || e).slice(0, 200) })); }
   }
-  try { if (ctx.freeDays) await ctx.freeDays({ origin: j.host_origin, repoId: Number.isInteger(j.repo_id) ? j.repo_id : null, ghId: Number(ctx.account?.github_id) || null }); }
+  try { if (ctx.freeDays) await ctx.freeDays({ origin: originOf(j.host_origin), repoId: Number.isInteger(j.repo_id) ? j.repo_id : null, ghId: Number(ctx.account?.github_id) || null }); }
   catch (e) { console.warn(JSON.stringify({ evt: 'own_move_free_days', site: j.site_id, err: String(e?.message || e).slice(0, 200) })); }
   if (first && old && ctx.note) {
     const day = new Date(Number(j.done_at || Date.now()) + KEPT_REPO_DAYS * 86400 * 1000).toISOString().slice(0, 10);
@@ -462,6 +526,7 @@ async function afterDone(env, ctx, j, { first, from = null }) {
         `The site whose files Kiln kept in ${old} has moved to ${j.repo}, and ${hostName(ctx.site.own_host)} publishes it at ${j.host_origin}.`,
         `Its temporary address on Kiln's hosting is still up. No site uses ${old} now. Kiln did not touch it.`,
         `It may be removed by hand after ${KEPT_REPO_DAYS} days, which is from ${day}.`,
+        ...(late ? [`An edit was saved to ${old} at the moment the site moved, so it is only there. Please copy it across to ${j.repo} by hand before removing ${old}.`] : []),
       ]);
     } catch { /* the move is done either way */ }
   }

@@ -18,7 +18,9 @@ import assert from 'node:assert/strict';
 import { generateKeyPairSync, createHash, createHmac } from 'node:crypto';
 import worker from '../worker/index.js';
 import { ownHostMoveMode, ownHostMoveFor, ownHostMoveOn } from '../worker/engage.js';
-import { gitBlobSha, MOVE_SAID, copyStopped, notThisOne, GITHUB_OWN_FILES, MOVE_MESSAGE } from '../worker/own-move.js';
+import { gitBlobSha, MOVE_SAID, copyStopped, notThisOne, GITHUB_OWN_FILES, MOVE_MESSAGE, FIRST_MESSAGE, HOSTING_MOVED } from '../worker/own-move.js';
+import { sweepHosting, pushNotice, publishSite } from '../worker/hosted.js';
+import { keepEditorsCurrent, setPreviews, finishCare } from '../worker/lookafter.js';
 import { KILN_TAGS } from '../worker/prepare.js';
 import { fakeKV, withFetch, jsonRes } from './worker-harness.js';
 import { cloudEnv, addSite, addAccount, d1Skip } from './d1-fake.js';
@@ -122,7 +124,7 @@ function fakeHub() {
     if (x && m === 'PUT') {
       if (r.head && r.treeAt(r.head).has(x[1]) && !body.sha) return jsonRes({ message: '"sha" wasn\'t supplied.' }, 422);
       const c = r.write({ [x[1]]: Buffer.from(body.content, 'base64').toString('utf8') }, body.message);
-      return jsonRes({ content: { path: x[1] }, commit: { sha: c } }, 201);
+      return jsonRes({ content: { path: x[1] }, commit: { sha: c, parents: r.commits.get(c).parents.map(sha => ({ sha })) } }, 201);
     }
     hub.other.push(`${m} ${p}`);
     return jsonRes({ message: 'Not Found' }, 404);
@@ -291,7 +293,9 @@ test('every step: start, name the repository, the checks, the copy, the host, th
   assert.equal(w.kv.map.get(`people:${TO}`), w.kv.map.get(`people:${FROM}`), 'the editors come along');
   assert.ok(w.kv.map.get(`people:${FROM}`), 'and the old list stays');
   for (const k of [`firstseen:${HOST}`, 'firstseen:repo:600', 'firstseen:gh:7']) assert.ok(w.kv.map.get(k), k);
-  assert.deepEqual({ ...w.env.kiln_cloud.db.prepare('SELECT * FROM hosting').get() }, hostingBefore, 'the temporary address stays up');
+  const hostingAfter = { ...w.env.kiln_cloud.db.prepare('SELECT * FROM hosting').get() };
+  assert.equal(hostingAfter.state, HOSTING_MOVED, "Kiln's hosting jobs leave the moved site alone");
+  for (const k of ['name', 'url', 'commit_sha', 'files', 'deployed_at']) assert.equal(hostingAfter[k], hostingBefore[k], `the temporary address stays up with its last files (${k})`);
   const said = w.notes.map(decoded).join('\n');
   assert.match(said, /has moved to ada\/oak-bakery, and Netlify publishes it at https:\/\/oak-bakery\.netlify\.app/);
   assert.match(said, /Kiln did not touch it/);
@@ -432,7 +436,7 @@ test('the repository must be the person\'s, with Kiln\'s app on it; names that m
   const v = world('on');
   await start(v);
   addSite(v.env, { id: 'site-9', account_id: 'acct-2', repo: 'ada/used', origin: 'https://used.example' });
-  v.env.kiln_cloud.exec("INSERT INTO own_moves (site_id, account_id, step, repo, started_at, updated_at) VALUES ('site-8', 'acct-1', 'install', 'ada/named', 1, 1)");
+  v.env.kiln_cloud.exec("INSERT INTO own_moves (site_id, account_id, step, repo, started_at, updated_at) VALUES ('site-8', 'acct-1', 'copying', 'ada/named', 1, 1)");
   for (const [repo, code] of [['ada/NAMED', 'repo_taken'], ['nonsense', 'bad_repo'], ['a/b/c', 'bad_repo'], ['../x', 'bad_repo'], [42, 'bad_repo'], [FROM, 'in_keep_org'], ['Ada/Used', 'repo_taken']]) {
     const r = await name(v, repo);
     assert.equal(r.json.code, code, String(repo));
@@ -561,6 +565,175 @@ test('Change host: any of the six before paying, only one that publishes from Gi
   const notKept = world('on');
   addSite(notKept.env, { id: 'site-gh', plan: 'cloud', status: 'active' });
   assert.equal((await change(notKept, 'vercel', 'site-gh')).json.code, 'not_kept');
+});
+
+// ─── The security review's findings ────────────────────────────────────────────
+
+test('a refused repository name holds nothing: its real owner can still move into it, and only a name whose checks passed is taken', { skip: d1Skip }, async () => {
+  const w = world('on');
+  addAccount(w.env, { id: 'acct-2', github_id: 99 });
+  addSite(w.env, { id: 'site-b', account_id: 'acct-2', plan: 'cloud', status: 'active', kept: 1, name: 'Bee', repo: 'kiln-sites/bee', origin: 'https://bee.kiln-sites.workers.dev', stripe_subscription_id: 'sub_b' });
+  w.env.kiln_cloud.exec("UPDATE sites SET own_host = 'netlify', chosen_plan = 'cloud', move_state = 'waiting' WHERE id = 'site-b'");
+  w.kv.map.set('csess:bea-google', JSON.stringify({ account_id: 'acct-2', login: null, uid: null, gh: null, google: { sub: 'g-bea', email: 'bea@example.com', name: 'Bea' } }));
+  w.hub.add(repoOf('kiln-sites/bee', { id: 501, ownerId: 1, ownerType: 'Organization', files: keptFiles(3) }));
+  w.hub.add(repoOf('bea/site', { id: 700, ownerId: 99, files: { 'README.md': '# site' } }));
+  await start(w);
+  const squat = await name(w, 'bea/site');
+  assert.equal(squat.json.code, 'not_yours', 'somebody else\'s repository is refused');
+  assert.deepEqual(writesTo(w, 'bea/site'), []);
+  assert.equal((await start(w, 'site-b', 'bea-google')).status, 200);
+  const mine = await call(w, 'POST', '/cloud/sites/move/repo', { site: 'site-b', repo: 'bea/site' }, 'bea-google');
+  assert.equal(mine.status, 200, mine.text);
+  assert.equal(mine.json.move.step, 'host', 'the owner moves into their own repository');
+  const again = await name(w, 'bea/site');
+  assert.equal(again.json.code, 'repo_taken', 'once the owner\'s checks passed, the name is held');
+  assert.equal(again.calls.length, 0);
+});
+
+test('after the move, Kiln\'s hosting jobs leave the site alone: nothing is published to the temporary address and nothing is written into the person\'s repository', { skip: d1Skip }, async () => {
+  const w = world('on');
+  await start(w);
+  await name(w);
+  assert.equal((await host(w)).json.move.step, 'done');
+  const kept = { ...w.env.kiln_cloud.db.prepare('SELECT * FROM hosting').get() };
+  assert.equal(kept.state, HOSTING_MOVED);
+  // Everything that would make a job act: a commit asked for, a copy that failed long ago, a look that is due, a new commit in the person's repository.
+  w.env.kiln_cloud.exec("UPDATE hosting SET wanted_sha = 'feed', checked_at = 0, updated_at = 0");
+  w.dest.write({ 'page-01.html': '<p>Edited on their own host</p>' }, 'their edit');
+  const writes = w.hub.writes.length, other = w.hub.other.length;
+  const tools = { installationToken: async (env, repo) => `app:${repo}`, hasAccess: () => true };
+  const calls = await hushed(() => withFetch(w.hub.handler, async (seen) => {
+    await sweepHosting(w.env, tools);
+    await sweepHosting(w.env, { ...tools, hasAccess: () => false, endsAt: () => 1 });
+    assert.equal(await pushNotice(w.env, { repo: TO, sha: w.dest.head }, tools), 0, 'a push to the person\'s repository publishes nothing to Kiln\'s hosting');
+    assert.equal((await publishSite(w.env, { site: { id: 'site-1', repo: TO }, token: `app:${TO}` })).state, HOSTING_MOVED, 'nor does a direct publish');
+    const rows = [{ ...kept, id: 'site-1', repo: TO, status: 'active', plan: 'cloud' }];
+    assert.equal((await keepEditorsCurrent(w.env, rows, tools)).updated, 0);
+    assert.equal((await setPreviews(w.env, rows, tools)).added, 0);
+    assert.equal((await finishCare(w.env, rows, tools)).finished, 0);
+    return seen;
+  }));
+  assert.deepEqual(calls.map(c => c.url), [], 'no job asked GitHub or Cloudflare anything');
+  assert.equal(w.hub.writes.length, writes);
+  assert.equal(w.hub.other.length, other);
+  const after = { ...w.env.kiln_cloud.db.prepare('SELECT * FROM hosting').get() };
+  for (const k of ['state', 'name', 'url', 'commit_sha', 'deployed_at']) assert.equal(after[k], kept[k], k);
+  assert.doesNotMatch(w.dest.read('assets/kiln-config.js'), /preview/, 'no preview line is written back');
+});
+
+test('a commit that lands between the look and the first file: the move stops, nothing of the person\'s is dropped, and the repository counts as not empty', { skip: d1Skip }, async () => {
+  const w = world('on', { target: { files: null } });
+  await start(w);
+  const base = w.hub.handler;
+  let raced = false;
+  w.hub.handler = async (url, init = {}) => {
+    if (!raced && init.method === 'PUT' && String(url).includes('/contents/')) { raced = true; w.dest.write({ 'notes.txt': 'mine' }, 'their own commit'); }
+    return base(url, init);
+  };
+  const out = await name(w);
+  assert.equal(out.json.code, 'changed', out.text);
+  assert.equal(moveRow(w.env).first_commit, null, 'not put on record as the move\'s');
+  const again = await go(w);
+  assert.equal(again.json.code, 'not_empty', again.text);
+  assert.equal(moveRow(w.env).step, 'repo');
+  assert.equal(w.dest.read('notes.txt'), 'mine');
+  assert.ok(!w.dest.history().includes(MOVE_MESSAGE), 'no copy commit');
+});
+
+test('cut off right after the first file: that file is the move\'s, so the repository cannot be swapped, and carrying on finishes with one commit', { skip: d1Skip }, async () => {
+  const w = world('on', { target: { files: null } });
+  await start(w);
+  const base = w.hub.handler;
+  let cut = false;
+  w.hub.handler = async (url, init = {}) => {
+    const res = await base(url, init);
+    if (!cut && init.method === 'PUT' && String(url).includes('/contents/')) { cut = true; throw new Error('cut off'); }
+    return res;
+  };
+  const out = await name(w);
+  assert.equal(out.status, 503, out.text);
+  assert.equal(moveRow(w.env).first_commit, null);
+  assert.equal((await name(w, 'ada/other')).json.code, 'started', 'the settings file may be in it: no other repository now');
+  const on = await go(w);
+  assert.equal(on.json.move.step, 'host', on.text);
+  assert.ok(moveRow(w.env).first_commit, 'the lone settings file was taken as the move\'s');
+  assert.deepEqual(w.dest.history(), [MOVE_MESSAGE, FIRST_MESSAGE]);
+  assert.equal(w.dest.paths().length, 15);
+});
+
+test('a GitHub Pages project address keeps its path: the look goes there, the move finishes, and the site\'s origin is the bare address', { skip: d1Skip }, async () => {
+  const PAGES = 'https://ada.github.io';
+  const w = world('on');
+  w.env.kiln_cloud.exec("UPDATE sites SET own_host = 'github_pages'");
+  await start(w);
+  await name(w);
+  const base = w.hub.handler;
+  w.hub.handler = async (url, init = {}) => {
+    const u = new URL(url);
+    if (u.origin !== PAGES) return base(url, init);
+    const under = u.pathname.startsWith('/oak-bakery/') ? u.pathname.slice('/oak-bakery'.length) : null;
+    const page = under && w.dest.read(under === '/' ? 'index.html' : under.slice(1));
+    return page ? new Response(page, { status: 200 }) : new Response('Not found', { status: 404 });
+  };
+  const elsewhere = await host(w, `${PAGES}/about.html`);
+  assert.equal(elsewhere.json.move.address, PAGES, 'a page of the user\'s own site is not a project path');
+  assert.equal(elsewhere.json.move.stop, 'waiting_host');
+  lookAgain(w);
+  const h = await host(w, `${PAGES}/Oak-Bakery/index.html`);
+  assert.equal(h.json.move.step, 'done', h.text);
+  assert.equal(h.json.move.address, `${PAGES}/oak-bakery/`, 'the path as GitHub spells the repository');
+  assert.ok(h.calls.some(c => c.url === `${PAGES}/oak-bakery/assets/kiln-config.js`), 'the settings file is looked for under the path');
+  assert.equal(siteRow(w.env).origin, PAGES);
+  assert.ok(w.kv.map.get(`firstseen:${PAGES}`), 'free days are counted by the origin');
+});
+
+test('an address another site took meanwhile is said as such at the last step, not as a failure of the service', { skip: d1Skip }, async () => {
+  const w = world('on');
+  await start(w);
+  await name(w);
+  const real = w.hub.host;
+  w.hub.host = () => null;
+  assert.equal((await host(w)).json.move.stop, 'waiting_host');
+  addSite(w.env, { id: 'site-q', account_id: 'acct-2', repo: 'ada/q', origin: HOST });
+  w.hub.host = real;
+  lookAgain(w);
+  const out = await go(w);
+  assert.equal(out.status, 409, out.text);
+  assert.equal(out.json.code, 'address_taken');
+  assert.deepEqual(siteRow(w.env), { kept: 1, repo: FROM, origin: TEMP, plan: 'cloud', move_state: 'waiting', own_host: 'netlify' });
+  assert.equal(w.env.kiln_cloud.db.prepare('SELECT state FROM hosting').get().state, 'live');
+});
+
+test('a first payment refunded in full, or disputed, is not paid; a partial refund is, and so is a dispute Kiln won', { skip: d1Skip }, async () => {
+  const w = world('on');
+  w.env.kiln_cloud.exec("UPDATE sites SET stripe_customer_id = 'cus_1' WHERE id = 'site-1'");
+  let n = 0;
+  const notice = (type, object) => hushed(async () => {
+    const body = JSON.stringify({ id: `evt_move_${++n}`, object: 'event', type, created: Math.floor(Date.now() / 1000), data: { object } });
+    const t = Math.floor(Date.now() / 1000);
+    const header = `t=${t},v1=${createHmac('sha256', 'whsec').update(`${t}.${body}`).digest('hex')}`;
+    return (await worker.fetch(new Request('https://worker.example/cloud/webhook/stripe', { method: 'POST', headers: { 'Stripe-Signature': header }, body }), w.env)).status;
+  });
+  const charge = { id: 'ch_1', object: 'charge', customer: 'cus_1', amount: 499, currency: 'usd' };
+  assert.equal(await notice('charge.refunded', { ...charge, refunded: false, amount_refunded: 100 }), 200);
+  assert.equal((await start(w)).status, 200, 'a partial refund leaves it paid');
+  assert.equal(await notice('charge.refunded', { ...charge, refunded: true, amount_refunded: 499 }), 200);
+  const refunded = await name(w);
+  assert.equal(refunded.json.code, 'paid_first');
+  assert.deepEqual(writesTo(w, TO), []);
+
+  const d = world('on');
+  d.env.kiln_cloud.exec("UPDATE sites SET stripe_customer_id = 'cus_1' WHERE id = 'site-1'");
+  const dispute = (type, status) => hushed(async () => {
+    const body = JSON.stringify({ id: `evt_move_d_${++n}`, object: 'event', type, created: Math.floor(Date.now() / 1000), data: { object: { id: 'dp_1', object: 'dispute', charge, status } } });
+    const t = Math.floor(Date.now() / 1000);
+    const header = `t=${t},v1=${createHmac('sha256', 'whsec').update(`${t}.${body}`).digest('hex')}`;
+    return (await worker.fetch(new Request('https://worker.example/cloud/webhook/stripe', { method: 'POST', headers: { 'Stripe-Signature': header }, body }), d.env)).status;
+  });
+  assert.equal(await dispute('charge.dispute.created', 'needs_response'), 200);
+  assert.equal((await start(d)).json.code, 'paid_first');
+  assert.equal(await dispute('charge.dispute.closed', 'won'), 200);
+  assert.equal((await start(d)).status, 200, 'a dispute Kiln won leaves it paid');
 });
 
 // ─── The wait: an edit still reaches the temporary address ─────────────────────

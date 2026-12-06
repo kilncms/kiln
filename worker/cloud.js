@@ -2578,7 +2578,7 @@ export async function noticeEndingHosting(env, now = Date.now()) {
     const ask = async (more, join) => env.kiln_cloud.prepare(
       `SELECT s.id, s.repo, s.origin, s.plan, s.status, s.access_until, s.created_at, ${paidBy} AS subscription_id, h.deployed_at, ${address}${more}
        FROM hosting h JOIN sites s ON s.id = h.site_id LEFT JOIN accounts a ON a.id = s.account_id${join}
-       WHERE ${paidBy} IS NOT NULL AND s.status IN ('canceled','past_due') AND h.state NOT IN ('removing','ended')
+       WHERE ${paidBy} IS NOT NULL AND s.status IN ('canceled','past_due') AND h.state NOT IN ('removing','ended','moved')
        ORDER BY s.access_until`).all();
     rows = (await ask(LEAVING_COLUMNS, LEAVING_JOIN).catch(() => ask('', '')))?.results || [];
   } catch { return out; }   // a database migration 0005 (or 0002) has not reached: nothing to say
@@ -4081,7 +4081,8 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     const ctx = {
       site, account, sess, now: Date.now(), worker: selfOrigin(url, env),
       // Paid: a subscription that has taken money. A card held for free days is not yet a way to carry the site off.
-      paid: billingOn(env) && !!subscriptionOf(site) && site.status === 'active',
+      // A first payment refunded in full, or disputed, is not paid (stripeChargeEvent keeps the mark).
+      paid: billingOn(env) && !!subscriptionOf(site) && site.status === 'active' && !(await env.KILN.get(`${MOVE_PAID_BACK}${site.id}`).catch(() => null)),
       appToken: async (repo) => (tools && typeof tools.installationToken === 'function' ? await tools.installationToken(env, repo) : null),
       keepToken: () => keepToken(env, { sign: appJwt, pkcs1: tools.pkcs1 || null }),
       installUrl: () => installUrlFor(env),
@@ -5684,7 +5685,8 @@ async function stripePaymentFailed(env, inv, at) {
  */
 async function stripeChargeEvent(env, type, obj) {
   const kind = type === 'charge.refunded' ? 'refund' : type === 'charge.dispute.created' ? 'dispute_opened' : 'dispute_closed';
-  if (kind !== 'dispute_opened' && !activityOn(env)) return { ignored: type };
+  const moveWatches = ownHostMoveMode(env) !== 'off';   // the move (own-move.js) does not count money given back as paid
+  if (kind !== 'dispute_opened' && !activityOn(env) && !moveWatches) return { ignored: type };
   const charge = kind === 'refund' ? obj : typeof obj.charge === 'string' ? await stripeChargeOf(env, obj.charge) : obj.charge;
   const found = charge && typeof charge === 'object' ? await chargeSite(env, charge) : null;
   if (!found) {
@@ -5702,6 +5704,7 @@ async function stripeChargeEvent(env, type, obj) {
     return { ignored: 'no site this service knows' };
   }
   const { site, account_id } = found;
+  if (moveWatches && site) await markPaidBack(env, site.id, kind, kind === 'refund' ? charge : obj);
   await noteActivity(env, { account_id, site_id: site ? site.id : null, kind, by: 'stripe', detail: kind === 'dispute_closed' ? { outcome: obj.status } : null });
   if (kind === 'dispute_opened') {
     const due = secondsToMs(obj.evidence_details && obj.evidence_details.due_by);
@@ -5712,6 +5715,20 @@ async function stripeChargeEvent(env, type, obj) {
     ]);
   }
   return {};
+}
+
+/**
+ * The mark that keeps a site from moving to its own host as paid (own-move.js): a charge refunded in full, or a
+ * dispute opened. A dispute the operator won takes the mark away; a refund's mark stays (the operator clears it by
+ * hand if the site is paid for again). Never throws.
+ */
+const MOVE_PAID_BACK = 'movepaidback:';
+async function markPaidBack(env, siteId, kind, obj) {
+  try {
+    if (kind === 'refund' && obj && obj.refunded === true) await env.KILN.put(`${MOVE_PAID_BACK}${siteId}`, 'refund');
+    else if (kind === 'dispute_opened') await env.KILN.put(`${MOVE_PAID_BACK}${siteId}`, 'dispute');
+    else if (kind === 'dispute_closed' && obj && obj.status === 'won' && (await env.KILN.get(`${MOVE_PAID_BACK}${siteId}`)) === 'dispute') await env.KILN.delete(`${MOVE_PAID_BACK}${siteId}`);
+  } catch (e) { console.warn(JSON.stringify({ evt: 'move_paid_back_not_marked', site: siteId, detail: String(e?.message || e).slice(0, 200) })); }
 }
 
 /** A charge, asked of Stripe by its id; null where Stripe has none. It throws when Stripe could not be asked, so the notice is answered 500 and Stripe sends it again. */

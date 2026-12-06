@@ -48,6 +48,9 @@ import { planFirstPass, applyFirstPass, firstPassSentence } from './firstpass.js
 import { planUpdate, applyUpdate, rememberLatest, noteRepoBuild, releasedBuild, knownSince } from './update.js';
 import { noteProblem } from './problems.js';
 
+/** A site that moved to its own host (own-move.js: its hosting row is `moved`) is the person's alone: nothing here writes into its repository. */
+const notMoved = (sites) => (Array.isArray(sites) ? sites : []).filter(s => s && s.state !== 'moved');
+
 const LOCK_S = 300;
 const KEPT_S = 30 * 24 * 3600;
 const DAY_S = 24 * 3600;
@@ -353,7 +356,7 @@ export const owedDue = (note) => note.at + Math.min(OWED_WAIT_MAX_MS, OWED_WAIT_
 export async function finishCare(env, sites, { installationToken, record = {}, now = Date.now() } = {}) {
   let tried = 0, finished = 0;
   try {
-    for (const s of sites.slice(0, UPDATE_SCAN)) {
+    for (const s of notMoved(sites).slice(0, UPDATE_SCAN)) {
       const note = await careOwed(env, s.id);
       if (!note || note.tries >= OWED_TRIES || !note.codes.some(c => PASSING.has(c)) || now < owedDue(note)) continue;
       const token = await installationToken(env, s.repo);
@@ -457,6 +460,7 @@ async function markPreviews(env, siteId, line, now = Date.now()) {
  */
 export async function setPreviews(env, sites, { installationToken, now = Date.now() } = {}) {
   let looked = 0, added = 0;
+  sites = notMoved(sites);
   try {
     if (!sites.length || !previewPattern(env, sites[0])) return { looked, added };
     // With more sites than one run asks about, each run starts further along the list, so every site has its turn.
@@ -518,7 +522,7 @@ export async function keepEditorsCurrent(env, sites, { installationToken, now = 
   let looked = 0, updated = 0;
   try {
     const due = [];
-    for (const s of sites.slice(0, UPDATE_SCAN)) {
+    for (const s of notMoved(sites).slice(0, UPDATE_SCAN)) {
       if (due.length >= UPDATES_A_RUN) break;
       if (!(await env.KILN.get(`hostupd:${s.id}`))) due.push(s);
     }
