@@ -22,7 +22,7 @@ import { domainRow } from '../worker/domain.js';
 import { addInbox, forwardRow, saveForward, ownsInbox, dropOtherAskings, publicForward, mailSentence, MAIL_LIMITS } from '../worker/domain-mail.js';
 import { domainTookHold, sweepForwards, hostingEndedNote } from '../worker/cloud.js';
 import { sweepHosting } from '../worker/hosted.js';
-import { forwardOnMail, forwardWaitingMail, dayWords } from '../worker/mail.js';
+import { forwardOnMail, forwardWaitingMail, dayWords, POSTAL } from '../worker/mail.js';
 
 const N = 'oakbakery.test';
 const HELLO = `hello@${N}`;
@@ -1188,7 +1188,7 @@ test('forwarding mails: "now reaches" says what it does, that it only receives, 
     `The address only receives mail. To answer a message, reply from ${INBOX} as you always do. Your reply is sent from that inbox.`,
     'To send the mail to a different inbox, to change the address, or to stop the forwarding, open your dashboard and use the email line on the site\'s row.',
     'https://app.example',
-    'Kiln\nYou are getting this because oakbakery.test was added to Kiln Cloud with this email address. Reply to this email to reach a person.\n',
+    'Kiln\nYou are getting this because oakbakery.test was added to Kiln Cloud with this email address. Reply to this email to reach a person.\n' + POSTAL + '\n',
   ].join('\n\n'));
   assert.doesNotMatch(mail.text + mail.html, /[—–]|undefined|null/);
   assert.ok(mail.html.includes('<a href="https://app.example"'));
@@ -1205,7 +1205,7 @@ test('forwarding mails: the reminder says whose inbox must press the button, whe
     'If the email is not there, look in the spam folder. To have it sent again, open your dashboard and press "Send it again" on the site\'s row.',
     'https://app.example',
     `If the inbox has not confirmed by ${dayWords(givesUpAt)}, Kiln stops waiting. Nothing of yours is changed by that, and you can ask again from the dashboard any time.`,
-    'Kiln\nYou are getting this because oakbakery.test was added to Kiln Cloud with this email address. Reply to this email to reach a person.\n',
+    'Kiln\nYou are getting this because oakbakery.test was added to Kiln Cloud with this email address. Reply to this email to reach a person.\n' + POSTAL + '\n',
   ].join('\n\n'));
   assert.doesNotMatch(mail.text + mail.html, /[—–]|undefined|null/);
   assert.doesNotMatch(forwardWaitingMail({ address: HELLO, inbox: OTHER, dashboard: 'https://app.example' }).text, /stops waiting/);

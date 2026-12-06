@@ -26,7 +26,7 @@
  *
  * The drafts are pure functions: `draftFor(kind, facts)`.
  */
-import { mailAddress, addressSql, dayWords, trialEndsAt } from './mail.js';
+import { mailAddress, addressSql, dayWords, trialEndsAt, POSTAL } from './mail.js';
 import { pastSites } from './past-sites.js';
 import { noteActivity } from './activity.js';
 import { subscriptionOf } from './billing.js';
@@ -91,6 +91,13 @@ export const operatorName = (env) => cutTo(oneLine(String(env?.OPERATOR_NAME || 
  * operator's full name and "Kiln" on the line below. The other drafts greet
  * "Hi Ada," ("Hi," without a name) and are signed with the operator's first name.
  */
+/** The closing line above the signature of each automatic note (the wording page, third version): for somebody new, at the trial's end, for a paying customer. */
+export const CLOSINGS = Object.freeze({
+  new: 'Thanks again for taking the time to explore Kiln!',
+  trial: 'Thank you for trying Kiln!',
+  paid: 'Thank you for being a Kiln customer!',
+  interest: 'Thank you for your interest in Kiln!',
+});
 export const VOICED = Object.freeze(['say_hello', 'not_set_up', 'no_site_last', 'stuck_setup', 'not_published', 'first_publish', 'invite',
   'trial_ended', 'thank_you_paid', 'paid_month', 'check_in', 'cancel_why', 'site_taken_off', 'more_days_given']);
 
@@ -115,43 +122,44 @@ export function draftFor(kind, facts = {}) {
   const Site = f.site_label || 'Your site';
   const price = f.price || '$4.99';
   const dashboard = f.dashboard || 'your dashboard';
-  const link = f.editor_link || f.dashboard || null;
+  // "Words:" with the account page's link on the next line, or the words with a full stop when there is no link.
+  const toLink = (words) => (f.dashboard ? `${words}:\n${f.dashboard}` : `${words}.`);
+  const { new: NEW, trial: TRIAL, paid: PAID } = CLOSINGS;
   const said = (words, blank) => `"${words ? cutTo(oneLine(words), WORDS_MAX) : blank}"`;
   const made = {
     blank: () => ['', [hi, '']],
-    say_hello: () => ['Welcome to Kiln! Quick question', [hey,
-      me ? `This is ${me}, the founder of Kiln, and I wanted to say thanks for signing up!` : 'Thanks so much for signing up for Kiln!',
-      'I\'m curious what brought you here. What\'s the site you have in mind, and what would you love to be able to change on it yourself?',
-      'If you\'d rather skip the setup, just reply with your site\'s address and I\'ll get it into Kiln for you. Happy to do it.']],
-    not_set_up: () => ['Want a hand getting your site in?', [hey,
-      'I noticed your site isn\'t in Kiln yet. No worries at all, that first step is where most people pause.',
-      'If you send me your site\'s address (or your GitHub repository), I\'ll set it up for you. It usually takes me a few minutes, and then you can start clicking on things and changing them.',
-      'Just hit reply!']],
-    no_site_last: () => ['Still thinking about Kiln?', [heyQuiet,
-      'Last note from me on this, I promise! If you\'d still like to try Kiln on your site, reply with its address and I\'ll take care of the setup.',
-      'And if the timing isn\'t right, no hard feelings at all. Thanks for stopping by!']],
-    stuck_setup: () => [`Almost there with ${site}!`, [hey,
-      `${Site} is in Kiln, but the setup isn't quite finished, so nothing can be edited yet. You're one step away!`,
-      `Open your dashboard and press Finish set-up on the site's row${f.dashboard ? `:\n${f.dashboard}` : '.'}`,
-      'Or just reply and I\'ll finish it for you. Either way works for me.']],
-    not_published: () => [`Try changing one thing on ${site}`, [hey,
+    say_hello: () => ['Welcome to Kiln!', [hey,
+      me ? `This is ${me}, the founder of Kiln. Thank you for signing up!` : 'Thank you for signing up for Kiln!',
+      'I\'d love to hear what you\'re hoping to do with Kiln. Knowing that helps me make sure it works well for you.',
+      toLink('When you\'re ready, the wizard on your Kiln account page will guide you through adding your site'),
+      'If you have any questions along the way, please reply to this email. It comes straight to me.'], NEW],
+    not_set_up: () => ['Adding your site to Kiln', [hey,
+      'I noticed you haven\'t added your site to Kiln yet, so I wanted to make sure you have what you need.',
+      toLink('On your Kiln account page, there\'s a wizard that will guide you through the steps to add your site'),
+      'We\'re also happy to offer free setup. On that page, choose "Have us set it up for you" and enter your site\'s address. We\'ll make a copy of your site\'s pages in Kiln, get it ready for you to edit, and email you as soon as it\'s ready, usually within a few minutes.'], NEW],
+    no_site_last: () => ['Your Kiln account', [heyQuiet,
+      toLink('I wanted to follow up one last time about adding your site to Kiln. If you\'d still like to try it, everything is ready for you on your Kiln account page'),
+      'If now isn\'t the right time, we understand, and I won\'t send more reminders about it. If something about Kiln wasn\'t what you expected, I\'d be grateful to hear what it was.'], CLOSINGS.interest],
+    stuck_setup: () => [`Finishing the set-up of ${site}`, [hey,
+      `I see that you added ${site} to Kiln, but its set-up isn't finished yet, so it can't be edited.`,
+      toLink('To finish, open your Kiln account page and press Finish set-up on the site\'s row'),
+      'If you ran into trouble setting it up, please reply to this email and tell me what you saw. I\'ll help you get it working.'], NEW],
+    not_published: () => [`Making your first change on ${site}`, [hey,
       // In the compose dialog, somebody whose editor was opened is asked where it got stuck instead.
       ...(!f.auto && Number(f.editor_days) > 0 ? [`I can see the editor was opened on ${site}, and nothing was published. Where did it get stuck? One line is plenty.`] : [
-        `${Site} is all set up in Kiln, which is the hard part done. Nice!`,
-        `Now the fun bit: ${link ? 'open the link below' : `open ${site} from your dashboard`}, click on any heading, change a word, and press Publish. That's really all there is to it, and it's the quickest way to see if Kiln is right for you.`]),
-      ...(link ? [link] : []),
-      'If anything looks odd, tell me what you see and I\'ll sort it out.']],
-    first_publish: () => ['Your first change is live!', [hey,
-      `I just saw your first change go live on ${site}. That's great!`,
-      f.hosted ? `When you're ready to put ${site} on your own domain, just reply and I'll walk you through it.`
-        : 'From here, most people swap a photo or tidy up the footer next. And if you ran into anything you couldn\'t change, please tell me. That\'s exactly the kind of thing I want to fix.']],
-    invite: () => [`Want someone else to edit ${site} too?`, [hey,
-      `You mentioned other people will be editing ${site}, so here's how to let them in: open the Kiln menu on your site and choose People & access. They sign in with Google or a link sent to their email. No GitHub account, no passwords to hand out.`,
-      'Shout if you\'d like me to add them for you.']],
-    cancel_why: () => ['Sorry to see you go', [heyQuiet,
-      `I saw that you cancelled Kiln for ${site}. You're paid up until ${f.paid_until || 'the end of your billing period'}, and everything stays exactly as it is until then.`,
-      'Would you tell me what made you cancel? One line is plenty. I\'d much rather hear the hard truth than guess.',
-      'Thank you for being a customer. It meant a lot.']],
+        `${Site} is set up in Kiln and ready to edit.`,
+        toLink(`The best way to see how Kiln works is to make one small change. Open ${site} from your Kiln account page, click on any text on the page, change a word, and press Publish`)]),
+      'If anything doesn\'t look right, or you\'re not sure where to start, please reply and let me know. I\'m glad to help!'], NEW],
+    first_publish: () => ['Your first change is live', [hey,
+      `I saw that your first change on ${site} is live. Thank you for giving Kiln a real try!`,
+      'You can change any text or picture the same way. If you come across something you can\'t change, or anything that doesn\'t work as you\'d expect, please tell me. Those are exactly the things I want to fix.',
+      ...(f.hosted ? [`When you'd like to use your own domain for ${site}, please reply and I'll walk you through it.`] : [])], NEW],
+    invite: () => [`Inviting someone to edit ${site}`, [hey,
+      `When you signed up, you mentioned that other people will be editing ${site}. When you're ready to bring them in, open the Kiln menu on your site and choose People & access. They can sign in with Google or with a link sent to their email, so they don't need a GitHub account.`,
+      'If you\'d like help setting this up, please reply to this email and let me know how I can help.'], NEW],
+    cancel_why: () => ['Your Kiln subscription', [heyQuiet,
+      `I saw that you cancelled your Kiln subscription for ${site}. You're paid up until ${f.paid_until || 'the end of your billing period'}, and everything will keep working until then.`,
+      'Would you tell me what led you to cancel? A short answer is plenty, and it helps me understand what to improve. Please reply to this email whenever you have a minute.'], PAID],
     trial_ending: () => (f.published
       ? ['2 days left on your trial', [hi,
         `You've published changes with Kiln. Your trial ends ${f.day ? `on ${f.day}` : 'soon'}.`,
@@ -160,17 +168,15 @@ export function draftFor(kind, facts = {}) {
       : ['Need more time?', [hi,
         `Your trial ends ${f.day ? `on ${f.day}` : 'soon'}, and it looks like you haven't published a change yet. That's fine.`,
         'If you need more time, reply and I\'ll add a week. If something got in the way, tell me what, and I\'ll help.']]),
-    trial_ended: () => ['Can I ask what happened?', [hey,
-      `${me ? `It's ${me} from Kiln. ` : ''}Your trial for ${site} wrapped up a couple of days ago, and I'm honestly curious what got in the way. Was it the setup? Something Kiln couldn't do? The price? Or just bad timing?`,
-      'Whatever it was, you won\'t hurt my feelings. A one-line answer helps me make Kiln better for the next person.',
-      'And if you simply ran out of time, reply "more time" and I\'ll switch your trial back on for a week.',
-      'Thanks for giving Kiln a try!']],
-    site_taken_off: () => ['Did something go wrong?', [heyQuiet,
-      `I noticed ${f.removed_site || 'your site'} came off Kiln, and I wanted to ask what happened. Did something break, or was it just not the right fit?`,
-      'Either way, thanks for trying it. If there\'s anything I could have done better, I\'d love to know.']],
-    more_days_given: () => ['Done! You have another week', [hey,
-      `You asked for more time, and you've got it: ${site} is back on its free trial ${f.day ? `until ${f.day}` : 'for another week'}, and editing is on again.`,
-      'If I can help with anything while you\'re trying it, just reply.']],
+    trial_ended: () => ['A question about your Kiln trial', [hey,
+      `${me ? `This is ${me} from Kiln. ` : ''}Your free trial for ${site} ended a couple of days ago, and I'd like to understand what didn't work for you. Was it the set-up, something you needed that wasn't there, the price, or simply the timing?`,
+      'Any answer, even a few words, helps me improve Kiln.',
+      'And if you\'d like more time to try it, please reply to this email and I\'ll switch your trial back on for another week.'], TRIAL],
+    site_taken_off: () => [`${f.removed_site || 'Your site'} and Kiln`, [heyQuiet,
+      `Yesterday, ${f.removed_site || 'your site'} was removed from Kiln, and I wanted to ask whether something went wrong. If it did, I'd like to know so I can fix it. Please reply to this email and let me know.`], TRIAL],
+    more_days_given: () => ['Your trial has been extended', [hey,
+      `As you asked, I've switched your free trial for ${site} back on. It now runs ${f.day ? `until ${f.day}` : 'for another week'}, and you can edit your site again.`,
+      'If there\'s anything I can help with while you try it, please reply to this email and let me know.'], NEW],
     copied_for_you: () => ['Your site is in Kiln', [hi,
       `I've copied ${f.copied_from || site} into Kiln for you. It is on your dashboard: ${dashboard}`,
       'Open it, click any outlined words, change them and press Publish. If anything came across wrong, reply and tell me.']],
@@ -178,31 +184,31 @@ export function draftFor(kind, facts = {}) {
       `When your Kiln trial ended, you told me ${said(f.told, '[what they told you]')}. I've fixed that: [what changed].`,
       `If you'd like to try again, reply and I'll turn your trial back on for 7 days. Sign in at ${dashboard} and it's all where you left it.`,
       'Either way, thanks for telling me. It made Kiln better.']],
-    check_in: () => [`Checking in on ${site}`, [hey,
-      `It's been a little while since you were last in Kiln, so I wanted to check in. Is everything working the way you need for ${site}?`,
-      'If something\'s in the way, or there\'s a change you\'ve been meaning to make and haven\'t gotten to, tell me and I\'ll help.']],
+    check_in: () => [`Checking in about ${site}`, [hey,
+      `It's been a while since you were last in Kiln, so I wanted to check that everything is working the way you need for ${site}.`,
+      'If something is getting in the way, or there\'s a change you\'d like help with, please reply to this email and let me know how I can help.'], PAID],
     payment_failed: () => ['Your Kiln payment didn\'t go through', [hi,
       `The last charge for ${site} didn't go through${f.stops_day ? `, and editing stops on ${f.stops_day} unless a later one does` : ''}.`,
       `You can update the card under Manage billing in your dashboard: ${dashboard}`,
       'If something else is going on, reply and tell me.']],
     thank_you_paid: () => ['Thank you!', [hey,
-      `I just saw that you subscribed for ${site}, and I wanted to say thank you. Kiln is a small company and I'm the person behind it, so every single customer genuinely matters to me.`,
-      'If anything is ever slow, confusing or missing, please tell me. You\'ve got a direct line: just reply to any email from Kiln.']],
-    paid_month: () => ['A month in! How\'s it going?', [hey,
-      `You've had ${site} on Kiln for a month now. Thank you for sticking with it!`,
-      'I\'d love to hear one thing: what do you wish Kiln did better? Big or small, I read everything, and a lot of what I build comes straight from notes like yours.']],
+      `I saw that you subscribed to Kiln for ${site}, and I wanted to thank you personally. It means a lot to have you as a customer.`,
+      'If anything is ever confusing, slow, or missing, please reply to any of our emails. They come straight to me.'], PAID],
+    paid_month: () => ['Your first month with Kiln', [hey,
+      `You've been using Kiln for ${site} for a month now, and I have one question, if you have a moment: what's one thing Kiln could do better for you?`,
+      'Your answer comes straight to me and helps decide what I work on next. Please reply to this email whenever you have a minute.'], PAID],
     its_live: () => ['What you asked for is live', [hi,
       `You asked: ${said(f.asked, '[their words]')}. It's live now: [what changed, in a sentence].`,
       '[What they need to do to get it, if anything.]',
       'Thanks for asking. It made Kiln better.']],
   }[kind];
-  const [subject, paragraphs] = made();
+  const [subject, paragraphs, closing = null] = made();
   // In the compose dialog, somebody who said another person will edit the site is asked about that person, in the notes about getting going.
   const more = !f.auto && f.editors === 'someone_else' && ['say_hello', 'not_set_up', 'check_in'].includes(kind) ? ['You said someone else will edit the site. Is anything waiting on them?'] : [];
   const voiced = VOICED.includes(kind);
   const name = voiced ? f.operator_name || f.operator : f.operator;
   const signed = name ? [voiced ? `${name}\nKiln` : name] : [];
-  return { subject, text: [...paragraphs, ...more, ...signed].join('\n\n') };
+  return { subject, text: [...paragraphs, ...more, ...(closing ? [closing] : []), ...signed].join('\n\n') };
 }
 
 /** How a note goes out from here: { ok, email, name, replyTo, from }. `ok` is false when it cannot. */
@@ -413,7 +419,7 @@ export function writeNote(env, body, { now = Date.now() } = {}) {
       try {
         // Two different notes to one person in the same moment: the one written first stands.
         earlier = await wroteFromKilnAfter(env, who.id, now - SEND_GAP_MS, { before: line.id });
-        if (!earlier) await env.NOTIFY.send({ to: who.address, from: { email: mail.email, name: mail.name }, replyTo: mail.replyTo, subject, text });
+        if (!earlier) await env.NOTIFY.send({ to: who.address, from: { email: mail.email, name: mail.name }, replyTo: mail.replyTo, subject, text: `${text}\n\n${POSTAL}` });
       } catch (e) { failed = e; }
       if (earlier || failed) {
         if (failed) console.warn(JSON.stringify({ evt: 'operator_note_not_sent', err: String(failed?.message || failed).slice(0, 200) }));

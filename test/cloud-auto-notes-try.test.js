@@ -13,6 +13,7 @@ import { cloudEnv, addSite, addAccount, schemaFiles, d1Skip } from './d1-fake.js
 import { runAutoNotes, saveNoteSetting, stopNotesPage, stopNotes, AUTO_KEYS, TRY_TOKEN, TRY_HOUR_MOST } from '../worker/auto-notes.js';
 import { autoNotesMode, autoNotesOn } from '../worker/engage.js';
 import { autoNotesPeople } from '../worker/cloud.js';
+import { POSTAL } from '../worker/mail.js';
 
 const MIN = 60e3, HOUR = 3600e3, DAY = 86400e3;
 const T0 = Date.UTC(2026, 11, 7, 12, 0);   // a Monday, 12:00 in UTC: inside the hours
@@ -198,7 +199,7 @@ test('try to the operator\'s own inbox: the sample person, a stop link that stop
     assert.deepEqual(m.from, { email: 'hello@example.com', name: 'Olive Example' });
     assert.equal(m.replyTo, 'hello@example.com');
     const link = `https://kiln.example/notes/stop?t=${TRY_TOKEN}`;
-    assert.ok(m.text.endsWith(`Stop these notes: ${link}`), m.text.slice(-120));
+    assert.ok(m.text.endsWith(`Stop these emails: ${link}\n${POSTAL}`), m.text.slice(-160));
     assert.match(m.text, /Ada/);
     assert.deepEqual(m.headers, { 'List-Unsubscribe': `<${link}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' });
     assert.equal(tablesButTries(env), before, `${mode}: nothing written`);

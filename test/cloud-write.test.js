@@ -11,7 +11,7 @@ import worker from '../worker/index.js';
 import { fakeKV, withFetch } from './worker-harness.js';
 import { cloudEnv, addSite, addAccount, d1Skip } from './d1-fake.js';
 import { addLine, TEXT_MAX, WROTE_MAX } from '../worker/customer-card.js';
-import { dayWords } from '../worker/mail.js';
+import { dayWords, POSTAL } from '../worker/mail.js';
 import { draftFor, writeSetup, writeNote, NOTE_MAX, SUBJECT_MAX } from '../worker/operator-write.js';
 
 const DAY = 86400 * 1000;
@@ -134,11 +134,12 @@ test('write: the draft for a person is filled from their account and site, with 
     assert.equal(withNote.text.includes('a shop for my club'), false);
     env.kiln_cloud.exec('DELETE FROM customer_card WHERE account_id = ?', 'acct-ben');
     // The first-publish note greets like every other.
-    assert.match((await draft(env, 'account=acct-ben&kind=first_publish')).body.text, /^Hi Ben!\n\nI just saw your first change go live on ben-example\/shop\./);
+    assert.match((await draft(env, 'account=acct-ben&kind=first_publish')).body.text, /^Hi Ben!\n\nI saw that your first change on ben-example\/shop is live\./);
     // A person with no name is greeted without one; a site Kiln keeps is opened from the dashboard.
     const ada = (await draft(env, 'account=acct-1&kind=not_published')).body;
     assert.equal(ada.to, 'ada@example.com');
-    assert.match(ada.text, /^Hi there!\n\nada\/club is all set up in Kiln, which is the hard part done\./);
+    assert.match(ada.text, /^Hi there!\n\nada\/club is set up in Kiln and ready to edit\./);
+    assert.match(ada.text, /and press Publish:\nhttps:\/\/app\.example\n\n/);
     assert.equal(ada.facts.editor_link, 'https://app.example');
     assert.deepEqual([ada.facts.published, ada.facts.hosted, ada.facts.first], [true, true, null]);
     assert.deepEqual(ada.kinds.map(k => k.kind), ['blank', 'say_hello', 'not_published', 'first_publish', 'check_in']);
@@ -146,7 +147,7 @@ test('write: the draft for a person is filled from their account and site, with 
     const eve = (await draft(env, 'account=acct-eve&kind=not_set_up')).body;
     assert.deepEqual([eve.to, eve.login, eve.can_send, eve.site_id], [null, 'eve-example', false, null]);
     assert.deepEqual(eve.kinds.map(k => k.kind), ['blank', 'say_hello', 'not_set_up', 'check_in']);
-    assert.equal(eve.subject, 'Want a hand getting your site in?');
+    assert.equal(eve.subject, 'Adding your site to Kiln');
     // What they asked for goes into "it's live", in their words, and only when it is theirs.
     const theirs = await addLine(env, { account_id: 'acct-ben', kind: 'asked', text: `Can I edit the footer? ${HOSTILE}`, by: 'person', at: now });
     const adas = await addLine(env, { account_id: 'acct-1', kind: 'asked', text: 'A darker theme', by: 'person', at: now });
@@ -170,7 +171,7 @@ test('write: the draft for a person is filled from their account and site, with 
   const bare = world({ OPERATOR_NAME: undefined, NOTIFY: undefined });
   await quiet(async () => {
     const { body } = await draft(bare.env, 'account=acct-ben&kind=say_hello');
-    assert.equal(body.text, 'Hi Ben!\n\nThanks so much for signing up for Kiln!\n\nI\'m curious what brought you here. What\'s the site you have in mind, and what would you love to be able to change on it yourself?\n\nIf you\'d rather skip the setup, just reply with your site\'s address and I\'ll get it into Kiln for you. Happy to do it.');
+    assert.equal(body.text, 'Hi Ben!\n\nThank you for signing up for Kiln!\n\nI\'d love to hear what you\'re hoping to do with Kiln. Knowing that helps me make sure it works well for you.\n\nWhen you\'re ready, the wizard on your Kiln account page will guide you through adding your site:\nhttps://app.example\n\nIf you have any questions along the way, please reply to this email. It comes straight to me.\n\nThanks again for taking the time to explore Kiln!');
     assert.deepEqual([body.to, body.can_send, body.from, body.reply_to], ['ben@example.com', false, null, null]);
   });
   assert.equal(sent.length, 0, 'reading a draft sends nothing');
@@ -187,7 +188,7 @@ test('write: Send from Kiln sends exactly one plain-text email to the account\'s
     const { status, body } = await write(env, { text, subject: 'Need more\r\nBcc: other@example.com time?', to: 'other@example.com', address: 'other@example.com', from: 'other@example.com', reply_to: 'other@example.com' });
     assert.equal(status, 200);
     assert.equal(sent.length, 1, 'one message');
-    assert.deepEqual(sent[0], { to: 'ben@example.com', from: { email: 'cloud@example.com', name: 'Olive Operator' }, replyTo: 'hello@example.com', subject: 'Need more Bcc: other@example.com time?', text });
+    assert.deepEqual(sent[0], { to: 'ben@example.com', from: { email: 'cloud@example.com', name: 'Olive Operator' }, replyTo: 'hello@example.com', subject: 'Need more Bcc: other@example.com time?', text: `${text}\n\n${POSTAL}` });
     assert.equal('html' in sent[0], false, 'plain text only');
     assert.deepEqual({ ...body, line: { ...body.line, id: 0, at: 0 } }, { ok: true, sent: true, line: { id: 0, at: 0, kind: 'wrote', text: `Need more Bcc: other@example.com time?\n\n${text}`, by: 'operator', via: 'kiln', site_id: 'site-ben', told_at: null } });
     assert.deepEqual(lines(env), [{ kind: 'wrote', text: `Need more Bcc: other@example.com time?\n\n${text}`, by: 'operator', via: 'kiln', site_id: 'site-ben', send_key: sendId(1), told_at: null }]);
@@ -401,7 +402,7 @@ test('write: the note is sent exactly as typed up to 5,000 characters, and the l
     const subject = `  ${'s'.repeat(SUBJECT_MAX - 2)}é `;
     const r = await write(env, { text, subject });
     assert.equal(r.status, 200);
-    assert.equal(sent[0].text, text, 'not trimmed, not escaped, not cut');
+    assert.equal(sent[0].text, `${text}\n\n${POSTAL}`, 'not trimmed, not escaped, not cut, with the postal line under it');
     assert.equal(sent[0].subject, subject.trim());
     assert.equal(lines(env)[0].text, `${subject.trim()}\n\n${text}`, 'the log holds the subject and the whole note that went');
     assert.equal(r.body.line.text, `${subject.trim()}\n\n${text}`);

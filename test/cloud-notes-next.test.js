@@ -13,6 +13,7 @@ import { answering, addLine } from '../worker/customer-card.js';
 import { autoNotesPeople } from '../worker/cloud.js';
 import { morningSummary } from '../worker/owner-alerts.js';
 import { plainName, draftFor, noteFacts } from '../worker/operator-write.js';
+import { POSTAL } from '../worker/mail.js';
 
 const HOUR = 3600e3, DAY = 86400e3;
 const T0 = Date.UTC(2026, 11, 7, 12, 0);   // a Monday, 12:00 in UTC: inside the hours
@@ -63,7 +64,7 @@ test('raw: Kiln\'s words as a template; saved unchanged it passes the save\'s ch
     assert.deepEqual(raw, rawNote(key), key);
     assert.match(raw.text, /^\{hi\}[!,]?/, key);
     assert.match(raw.text, /\n\n\{operator\}\nKiln$/, `${key}: signed`);
-    assert.doesNotMatch(raw.subject + raw.text, /Ada|Olive|example|Stop these notes|\[/, key);
+    assert.doesNotMatch(raw.subject + raw.text, /Ada|Olive|example|Stop these emails|Wilder Idea|\[/, key);
     const before = page.body.notes.find(n => n.key === key).kiln;
     const saved = await ask(env, 'POST', '/admin/cloud/notes/save', { body: { key, subject: raw.subject, text: raw.text } });
     assert.equal(saved.status, 200, `${key}: ${saved.text}`);
@@ -87,17 +88,17 @@ test('raw: Kiln\'s words as a template; saved unchanged it passes the save\'s ch
 test('preview body: text is body and the footer; sending body as the words puts out the same mail as sending nothing', { skip: d1Skip }, async () => {
   const { env } = await world();
   const sample = await ask(env, 'POST', '/admin/cloud/notes/preview', { body: { key: 'hello' } });
-  assert.equal(sample.body.text, `${sample.body.body}\n\n${FOOTER} https://kiln.example/notes/stop?t=…`);
-  assert.ok(sample.body.text.endsWith('https://kiln.example/notes/stop?t=…'));
-  assert.doesNotMatch(sample.body.body, /Stop these notes/);
+  assert.equal(sample.body.text, `${sample.body.body}\n\n${FOOTER} https://kiln.example/notes/stop?t=…\n${POSTAL}`);
+  assert.ok(sample.body.text.endsWith(`https://kiln.example/notes/stop?t=…\n${POSTAL}`));
+  assert.doesNotMatch(sample.body.body, /Stop these emails|Wilder Idea/);
   const mails = [];
   for (const words of [false, true]) {
     const w = await world();
     for (const k of AUTO_KEYS) await saveNoteSetting(w.env, k, { mode: k === 'hello' ? 'ask' : 'off' }, { now: 1 });
     person(w.env, 'acct-ben', 'Ben Example', T0 - 2 * HOUR);
     const p = await previewOf(w.env, { key: 'hello', account_id: 'acct-ben' }, { dashboard: 'https://app.example' });
-    assert.equal(p.text, `${p.body}\n\n${FOOTER} https://kiln.example/notes/stop?t=…`);
-    assert.doesNotMatch(p.body, /Stop these notes/);
+    assert.equal(p.text, `${p.body}\n\n${FOOTER} https://kiln.example/notes/stop?t=…\n${POSTAL}`);
+    assert.doesNotMatch(p.body, /Stop these emails|Wilder Idea/);
     const body = { key: 'hello', account_id: 'acct-ben', send_id: 'press-000000000001', ...(words ? { subject: p.subject, text: p.body } : {}) };
     const r = await quiet(() => answering(() => sendAsked(w.env, body, { now: T0, people: () => autoNotesPeople(w.env, { now: T0 }), origin: 'https://kiln.example', invited: async () => false, dashboard: 'https://app.example' })));
     assert.equal(r.status, 200, JSON.stringify(r.body));
@@ -228,7 +229,7 @@ test('next_note names a note that will wait for the operator, with waits: true',
 
 test('cancel_why says the paid-up day when the site has one, and the end of the billing period when it does not', () => {
   const words = (f) => draftFor('cancel_why', { first: 'Ada', site_label: 'shop', operator: 'Olive', operator_name: 'Olive Example', auto: true, ...f }).text;
-  assert.match(words({ paid_until: 'Friday, January 8' }), /You're paid up until Friday, January 8, and everything stays exactly as it is until then\./);
+  assert.match(words({ paid_until: 'Friday, January 8' }), /You're paid up until Friday, January 8, and everything will keep working until then\./);
   assert.match(words({}), /You're paid up until the end of your billing period, and everything/);
   const env = { OPERATOR_NAME: 'Olive Example' };
   const site = { id: 's1', name: 'Shop', status: 'canceled', access_until: Date.UTC(2027, 0, 8, 15), created_at: Date.UTC(2026, 10, 1) };
