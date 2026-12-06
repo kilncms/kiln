@@ -119,10 +119,11 @@ import { saidStopped, askedMoreDays, askedSetUp, setUpCopyFailed, stoppedFor, se
 import { writeSetup, writePage, writeNote, firstName, operatorName } from './operator-write.js';
 import { dailyCheckOn, latestChecks } from './daily-check.js';
 import { totalsOn, totalsPage } from './daily-totals.js';
+import { usagePage } from './usage.js';
 import { securityOn, noteSecurity, securityPage } from './security-log.js';
 import { problemsOn, noteProblem, forgetProblems, problemsPage } from './problems.js';
 import { featuresOn, noteFeature, forgetFeatureUse, featuresPage } from './feature-use.js';
-import { addressConfirmOn, cardEarlyOn, cameFromPagesOn, editorDaysOn, firstQuestionsOn, notReady, autoNotesOn, autoNotesMode } from './engage.js';
+import { addressConfirmOn, cardEarlyOn, cameFromPagesOn, editorDaysOn, firstQuestionsOn, notReady, autoNotesOn, autoNotesMode, usageReceiverOn } from './engage.js';
 import { autoOverview, withoutAutomatic, notesPage, saveNote, previewOf, customerAuto, weekFacts, repliesWaiting, kilnSent, yesterdayStart, noteReadyLines, mailLog } from './auto-notes-admin.js';
 import { askAddress, addressFor, withAddressStates } from './address.js';
 import { countPublish, forgetEditorDays, editorDaysBySite } from './editor-days.js';
@@ -4420,6 +4421,13 @@ export async function handleCloud(request, env, url, path, tools = {}) {
       if (!totalsOn(env)) return json({ ok: true, recording: false, totals: [] });
       try { return json({ ok: true, recording: true, totals: await totalsPage(env, { limit: url.searchParams.get('limit') ?? undefined }) }); }
       catch (e) { console.warn(JSON.stringify({ evt: 'daily_totals_not_read', detail: String(e?.message || e).slice(0, 160) })); return json({ ok: true, recording: true, totals: [], not_read: true }); }
+    }
+    // Usage from copies of Kiln that people run themselves, and the public npm and GitHub numbers (usage.js): the
+    // last 90 days of numbers and the week's installs. Nothing is read while USAGE_RECEIVER is off.
+    if (path === '/admin/cloud/usage' && request.method === 'GET') {
+      if (!usageReceiverOn(env)) return json({ ok: true, recording: false });
+      try { return json({ ok: true, recording: true, ...(await usagePage(env)) }); }
+      catch (e) { console.warn(JSON.stringify({ evt: 'usage_not_read', detail: String(e?.message || e).slice(0, 160) })); return json({ ok: true, recording: true, not_read: true }); }
     }
     // The activity record (activity.js), newest first, for the admin pages: ?account=<id> or ?site=<id> or
     // neither; `limit` up to 200; `before` is the `next` of the page before. Nothing is read while it is off.

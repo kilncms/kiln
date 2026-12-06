@@ -112,9 +112,10 @@ test('KLR-09 cron: each job runs on its own and leaves one structured line; a fa
     // The fourth, hosted sites, has nothing to do on a service that hosts none.
     // The fifth removes old editor days wherever there is a database, whatever EDITOR_DAYS says.
     // The sixth clears an address that waited 30 days for its link, whatever ADDRESS_CONFIRM says.
-    // The seventh removes the marks and counts whose window ended (gates.js).
-    // The eighth removes the addresses left in the box on kilncms.com after 90 days (prospects.js).)
-    assert.deepEqual(parsed.map(p => [p.level, p.evt, p.job, p.ok]), [['error', 'cron', 'schedules', false], ['log', 'cron', 'trials', true], ['error', 'cron', 'moves', false], ['log', 'cron', 'hosting', true], ['log', 'cron', 'editor_days', true], ['log', 'cron', 'address_pending', true], ['log', 'cron', 'gates', true], ['log', 'cron', 'prospects', true]]);
+    // The seventh removes the usage pings older than 400 days wherever there is a database (usage.js).
+    // The eighth removes the marks and counts whose window ended (gates.js).
+    // The ninth removes the addresses left in the box on kilncms.com after 90 days (prospects.js).)
+    assert.deepEqual(parsed.map(p => [p.level, p.evt, p.job, p.ok]), [['error', 'cron', 'schedules', false], ['log', 'cron', 'trials', true], ['error', 'cron', 'moves', false], ['log', 'cron', 'hosting', true], ['log', 'cron', 'editor_days', true], ['log', 'cron', 'address_pending', true], ['log', 'cron', 'usage_prune', true], ['log', 'cron', 'gates', true], ['log', 'cron', 'prospects', true]]);
     assert.match(parsed[0].error, /KV list exploded/);
     assert.equal(typeof parsed[1].ms, 'number');
     // Both fail: still no throw (an unhandled error in a cron is invisible).
