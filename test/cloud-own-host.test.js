@@ -147,8 +147,10 @@ test('the words and the lists: six hosts, five publish from GitHub, a plan with 
   }
   assert.equal(checkoutPlan('cloud'), 'cloud'); assert.equal(checkoutPlan('managed'), 'managed'); assert.equal(checkoutPlan('hosting'), 'managed'); assert.equal(checkoutPlan('x'), undefined);
   assert.equal(moveWaitingLine('netlify'), 'Own host: netlify, move waiting');
-  assert.equal(ownHostMoveOn(world(true).env), true);
-  assert.equal(ownHostMoveOn(world(false).env), false);
+  // A plain env, not world(): this test needs no database, so it runs on Node 20 too (world() needs node:sqlite).
+  assert.equal(ownHostMoveOn({ kiln_cloud: {}, OWN_HOST_MOVE: 'on' }), true);
+  assert.equal(ownHostMoveOn({ kiln_cloud: {}, OWN_HOST_MOVE: 'off' }), false);
+  assert.equal(ownHostMoveOn({ kiln_cloud: {} }), false);
 });
 
 test('off: a copy with a plan and a host, sensible or not, answers byte for byte as one without, and keeps nothing', { skip: d1Skip }, async () => {
