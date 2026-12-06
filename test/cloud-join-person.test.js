@@ -140,11 +140,11 @@ test('the account with billing stays, and the person goes on in it; Google and o
   const s2 = await start(env, 'tok-c');
   const k2 = keyOf(await other(env, s2.ways, 'google', { sub: 'g-new', email: 'cy@x.example' }));
   const r2 = await finish(env, 'tok-c', k2, s2.code);
-  assert.equal(r2.status, 409);
-  assert.equal((await r2.json()).code, 'no_account', 'the same address on a new Google id is not the account');
+  assert.equal(r2.status, 200);
+  assert.deepEqual((await r2.json()).add, { kind: 'google', label: 'cy@x.example' }, 'the same address on a new Google id is not the account: it is offered as a way to add (cloud-join-operator.test.js)');
   const s3 = await start(env, 'tok-c');
   const k3 = keyOf(await other(env, s3.ways, 'email', { email: 'max@gmail.com' }));
-  assert.equal((await (await finish(env, 'tok-c', k3, s3.code)).json()).code, 'no_account', "an address that is only another account's Google address is not its email way");
+  assert.equal((await (await finish(env, 'tok-c', k3, s3.code)).json()).add?.kind, 'email', "an address that is only another account's Google address is not its email way: it is offered as a way to add");
 });
 
 test('a join where the second sign-in is a different person is refused', { skip: d1Skip }, async () => {
