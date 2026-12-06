@@ -54,8 +54,10 @@ test('once a week at a random moment, with only the id, the version and the buck
   await weeklyPing(env, { now: mark.next + 3 * WEEK + 5, version: '0.19.3', fetchImpl });
   assert.equal(sent.length, 2);
   assert.equal(JSON.parse(kv.map.get('usage:weekly')).next, mark.next + 4 * WEEK);
-  // Nothing in any ping names a site, a person or an address.
-  const text = JSON.stringify(sent.map(s => s.body));
+  // Nothing in any ping names a site, a person or an address. The id is left out of this scan: it is checked
+  // above (the random UUID kept in the mark), and its hex letters can spell "ada" by chance (about 1 run in 140).
+  for (const s of sent) assert.equal(s.body.id, mark.id);
+  const text = JSON.stringify(sent.map(({ body: { id, ...rest } }) => rest));
   for (const word of ['ada', 'site-', 'example.com', 'Person', '@']) assert.equal(text.includes(word), false, word);
 });
 
