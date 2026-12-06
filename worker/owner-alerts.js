@@ -123,7 +123,7 @@ async function about(env, siteId) {
  * that was paid, the subscription that became active), in either order: the
  * subscription's id is in both, so it is what the mark is kept by.
  */
-export async function alertSubscribed(env, site, { subId, plan = null, period = null } = {}) {
+export async function alertSubscribed(env, site, { subId, plan = null, period = null, moving = null } = {}) {
   if (!ownerAlertsOn(env) || !site?.id || !subId) return false;
   try {
     const p = await about(env, site.id);
@@ -132,6 +132,7 @@ export async function alertSubscribed(env, site, { subId, plan = null, period = 
     const paidFor = code ? planOf(code) : 'plan not known';
     return await once(env, 'subscribed', [site.id, subId], `Kiln: ${p.who} subscribed (${paidFor}, ${p.label})`, [
       `${p.who} now pays for ${p.label}: ${paidFor}${period === 'yearly' ? ', by the year' : period === 'monthly' ? ', by the month' : ''}.`,
+      ...(moving ? [moving] : []),   // OWN_HOST_MOVE: a site we keep, paid at the Kiln Cloud price (cloud.js keptOwnHost)
       '',
       `Write and say thank you while it is fresh: ${adminPage(env)}`,
     ]);
