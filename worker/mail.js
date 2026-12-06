@@ -272,14 +272,14 @@ export function siteCopiedMail({ name, address, up = false, from, pages, endsAt,
     ...(own ? [`It is a copy as of today, so changes made later at ${bareAddress(from)} will not reach it. You chose Kiln Cloud with ${own.host} as your host: when you subscribe, we move the copy into your GitHub and guide you through connecting ${own.host}.`] : []),
     up
       ? `The copy is up at its temporary address, ${at}. Open that address to see your site.`
-      : `The copy is not up yet. Open your dashboard and press Put it on Kiln's hosting on the site's row. The site is then up at its temporary address, ${at}, about a minute later.`,
-    `Then try one change: open your dashboard and press Open the editor on the site's row. There is no password. ${ONE_CHANGE}`,
+      : `The copy is not up yet. Open your Kiln account page and press Put it on Kiln's hosting on the site's row. The site is then up at its temporary address, ${at}, about a minute later.`,
+    `Then try one change: open your Kiln account page and press Open the editor on the site's row. There is no password. ${ONE_CHANGE}`,
     dashboard,
     ...keptFreeDays(day, daysOver(endsAt), own),
     ...whatBroughtYou(operator),
     THE_REST,
     'Kiln keeps the copy\'s files for you, so there is nothing to install and nothing to store.',
-    "Some things did not come across: shops and carts, forms that posted to the old site, logins and members' areas. The report on the site's row in your dashboard lists what to check.",
+    "Some things did not come across: shops and carts, forms that posted to the old site, logins and members' areas. The report on the site's row on your Kiln account page lists what to check.",
   ], `You are getting this because a copy of ${bareAddress(from)} was asked for on Kiln Cloud with this email address. Reply to this email to reach a person.`);
 }
 
