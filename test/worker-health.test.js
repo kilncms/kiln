@@ -105,9 +105,9 @@ test('KLR-09 cron: each job runs on its own and leaves one structured line; a fa
       kiln_cloud: { prepare: () => ({ bind: () => ({ run: async () => { trialsRan++; return {}; } }) }) },
     };
     await worker.scheduled({}, env);
-    assert.equal(trialsRan, 5, 'the second job ran, and so did the last four, which ask the database too');
+    assert.equal(trialsRan, 6, 'the second job ran, and so did the last five, which ask the database too');
     const parsed = lines.map(([level, l]) => ({ level, ...JSON.parse(l) }));
-    assert.equal(parsed.length, 8);
+    assert.equal(parsed.length, 9);
     // (The third job, which carries a renamed repository's things over, lists KV too.
     // The fourth, hosted sites, has nothing to do on a service that hosts none.
     // The fifth removes old editor days wherever there is a database, whatever EDITOR_DAYS says.
@@ -121,7 +121,7 @@ test('KLR-09 cron: each job runs on its own and leaves one structured line; a fa
     // Both fail: still no throw (an unhandled error in a cron is invisible).
     lines.length = 0;
     await worker.scheduled({}, { KILN: env.KILN, kiln_cloud: { prepare: () => { throw new Error('D1 down'); } } });
-    assert.deepEqual(lines.map(([level]) => level), ['error', 'error', 'error', 'log', 'error', 'error', 'error', 'error']);
+    assert.deepEqual(lines.map(([level]) => level), ['error', 'error', 'error', 'log', 'error', 'error', 'error', 'error', 'error']);
   } finally { console.log = real.log; console.error = real.error; }
 });
 

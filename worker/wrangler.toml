@@ -305,7 +305,9 @@ REPLIES_IN = "on"
 PROSPECTS = "off"
 # Ask for the card after the first published change, nothing charged until the free days end (engage.js cardEarlyOn).
 CARD_EARLY = "on"
-USAGE_RECEIVER = "off"
+# Anonymous usage counts from the open-source version (POST /usage/ping, usage.js) and, once a day, the public
+# npm and GitHub numbers; the operator reads them at GET /admin/cloud/usage (the admin's Insights).
+USAGE_RECEIVER = "on"
 # The weekly anonymous ping a self-hosted copy sends (usage.js). Kiln's own service never sends it (it has the
 # kiln_cloud database); this says so in words too.
 USAGE_PINGS = "off"
@@ -476,7 +478,9 @@ REPLIES_IN = "off"
 PROSPECTS = "on"
 # Ask for the card after the first published change, nothing charged until the free days end (engage.js cardEarlyOn).
 CARD_EARLY = "on"
-USAGE_RECEIVER = "off"
+# Anonymous usage counts from the open-source version (POST /usage/ping, usage.js) and, once a day, the public
+# npm and GitHub numbers; the operator reads them at GET /admin/cloud/usage (the admin's Insights).
+USAGE_RECEIVER = "on"
 # The weekly anonymous ping a self-hosted copy sends (usage.js). Kiln's own service never sends it (it has the
 # kiln_cloud database); this says so in words too.
 USAGE_PINGS = "off"
