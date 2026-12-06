@@ -274,3 +274,52 @@ test('M2: a card cancelled during the trial reads as cancelled, open until the t
   assert.equal(row(env).status, 'canceled');
   assert.equal((await me(env))['site-1'].editable, false);
 });
+
+// Stripe's real shape for a trial Checkout (seen in the sandbox under Managed Payments, December 2026): the session is
+// `paid` with an amount of 0, never `no_payment_required`, because Stripe pays the trial's $0 first invoice.
+const cardTakenAsStripeSends = (chargesOn, sub = 'sub_1') => session(sub, { payment_status: 'paid', amount_total: 0, metadata: { site_id: 'site-1', charges_on: String(chargesOn) } });
+
+test('webhook: Stripe\'s real trial session (paid, amount 0) keeps the site trialing with its card and day; "subscribed" waits for the first charge', { skip: d1Skip }, async () => {
+  const mail = mailbox();
+  const env = on({ NOTIFY: mail.binding, NOTIFY_TO: 'op@example.com', OWNER_ALERTS: 'on' });
+  const created = Date.now() - DAY, end = created + 7 * DAY, endS = Math.floor(end / 1000);
+  addSite(env, { status: 'trialing', created_at: created, last_publish: Date.now() });
+  const subscribed = () => toldOperator(mail, / subscribed \(/).length;
+  const calls = await withStripe({}, async () => {
+    assert.equal(await deliver(env, cardTakenAsStripeSends(end)), 200);
+    assert.deepEqual([row(env).status, row(env).stripe_subscription_id, row(env).access_until], ['trialing', 'sub_1', null]);
+    const s = (await me(env))['site-1'];
+    assert.deepEqual([s.card_added, s.card_ask, s.charges_on, s.subscribed, s.editable], [true, false, end, true, true]);
+    assert.equal(await deliver(env, subEvent('customer.subscription.created', 'sub_1', { trial_end: endS })), 200);
+    assert.equal(row(env).status, 'trialing');
+    assert.equal((await me(env))['site-1'].charges_on, endS * 1000);
+  });
+  assert.equal(calls.filter(c => c.url.startsWith(API)).length, 0, 'nothing asked of Stripe: no cancel, no refund');
+  assert.equal(subscribed(), 0, 'a card for the trial is not a subscription paid for yet');
+  // The first charge at the free-days end: now the site is paid for, and the operator hears it once.
+  const paidEnd = endS + 30 * 86400;
+  assert.equal(await deliver(env, subEvent('customer.subscription.updated', 'sub_1', { status: 'active', trial_end: endS, items: { data: [{ current_period_end: paidEnd, price: { id: 'price_cloud' } }] } })), 200);
+  assert.deepEqual([row(env).status, row(env).paid_until], ['active', paidEnd * 1000]);
+  assert.equal(subscribed(), 1);
+});
+
+test('M1: a second trial session in Stripe\'s real shape (paid, amount 0) is cancelled at once and refunds nothing', { skip: d1Skip }, async () => {
+  const mail = mailbox();
+  const env = on({ NOTIFY: mail.binding, NOTIFY_TO: 'op@example.com' });
+  const created = Date.now() - DAY, end = created + 7 * DAY;
+  addSite(env, { status: 'trialing', created_at: created, last_publish: Date.now() });
+  const calls = await withStripe({
+    [`GET ${API}/subscriptions/sub_9`]: { id: 'sub_9', status: 'trialing' },
+    [`DELETE ${API}/subscriptions/sub_9`]: { id: 'sub_9', status: 'canceled', ended_at: nowS() },
+  }, async () => {
+    assert.equal(await deliver(env, cardTakenAsStripeSends(end)), 200);
+    assert.equal(await deliver(env, cardTakenAsStripeSends(end, 'sub_9')), 200);
+  });
+  assert.deepEqual(calls.filter(c => c.method === 'DELETE').map(c => c.url), [`${API}/subscriptions/sub_9`]);
+  assert.equal(calls.some(c => c.url.includes('/refunds') || c.url.includes('/invoice_payments')), false, 'a $0 session charged nothing, so nothing is refunded');
+  assert.deepEqual([row(env).status, row(env).stripe_subscription_id], ['trialing', 'sub_1']);
+  const told = toldOperator(mail, /second subscription/);
+  assert.equal(told.length, 1);
+  assert.doesNotMatch(told[0].raw, /refund/);
+  assert.equal((await me(env))['site-1'].card_added, true);
+});
