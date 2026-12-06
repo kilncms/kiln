@@ -278,3 +278,99 @@ export async function usagePage(env, { now = Date.now() } = {}) {
     },
   };
 }
+
+// ─── The weekly ping from a copy of the service someone runs themselves ─────
+//
+// Once a week, at a moment each copy picks at random within its first week (so
+// that all copies do not ping at once), a self-hosted service tells Kiln its
+// version and three rough counts in buckets: its sites, the people with editor
+// access on them, and whether anything was published in the last 7 days. No
+// name, address, repository or count more exact than a bucket leaves it.
+//
+// Never from Kiln's own service: a worker with the Kiln Cloud database bound
+// (`kiln_cloud`, which the self-hosted setup never writes) or with the receiver
+// on is Kiln's, and sends nothing. Off where USAGE_PINGS is off (0, off, false,
+// no) or DO_NOT_TRACK is set. What it keeps, in its own KV: `usage:weekly`
+// ({ id, next }: its random id and the moment of the next ping) and
+// `usage:published` (the day of the last publish, gone by itself after 7 days).
+
+export const PING_URL = 'https://auth.kilncms.com/usage/ping';
+export const PING_LIMIT_MS = 1500;
+const WEEK = 7 * DAY;
+const PINGS_OFF = new Set(['0', 'off', 'false', 'no']);
+const LIST_PAGES = 5;
+const READ_SITES = 20;
+
+/** True where this copy may send its weekly ping. */
+export function weeklyPingsOn(env) {
+  if (!env || !env.KILN || env.kiln_cloud || usageReceiverOn(env)) return false;
+  if (PINGS_OFF.has(String(env.USAGE_PINGS ?? '').trim().toLowerCase())) return false;
+  const dnt = String(env.DO_NOT_TRACK ?? '').trim().toLowerCase();
+  return !dnt || dnt === '0' || dnt === 'false';
+}
+
+export const bucket = (n) => (n <= 0 ? '0' : n === 1 ? '1' : n <= 5 ? '2-5' : '6+');
+
+/** A publish on a self-hosted service: the day, kept 7 days. At most one write a day; never throws. */
+export async function markPublished(env, { now = Date.now() } = {}) {
+  try {
+    if (!weeklyPingsOn(env)) return;
+    const day = utcDay(now);
+    if (await env.KILN.get('usage:published') === day) return;
+    await env.KILN.put('usage:published', day, { expirationTtl: 7 * 86400 });
+  } catch { /* the publish is what matters */ }
+}
+
+async function keysUnder(kv, prefix) {
+  const names = [];
+  let cursor;
+  for (let i = 0; i < LIST_PAGES; i++) {
+    const page = await kv.list({ prefix, ...(cursor ? { cursor } : {}) });
+    for (const k of page.keys || []) names.push(k.name.slice(prefix.length));
+    if (page.list_complete !== false || !page.cursor) break;
+    cursor = page.cursor;
+  }
+  return names;
+}
+
+/** The three buckets, read from this copy's own KV. */
+export async function weeklyCounts(env) {
+  const withPeople = await keysUnder(env.KILN, 'people:');
+  const sites = new Set([...withPeople, ...await keysUnder(env.KILN, 'ebuild:')].map(r => r.toLowerCase()));
+  let editors = 0;
+  for (const repo of withPeople.slice(0, READ_SITES)) {
+    if (editors >= 6) break;   // the top bucket: no need to read on
+    const list = await env.KILN.get(`people:${repo}`, 'json').catch(() => null);
+    if (Array.isArray(list)) editors += list.filter(p => p && p.role === 'editor').length;
+  }
+  const published = !!(await env.KILN.get('usage:published').catch(() => null));
+  return { sites: bucket(sites.size), editors: bucket(editors), published };
+}
+
+/**
+ * The five-minute schedule's turn: nothing until this copy's moment comes,
+ * then one ping, and the next moment a week on. The moment is moved on before
+ * sending, so a ping that fails is not tried again. Never throws; the send
+ * gives up after 1.5 seconds. `{ ran }` says whether a ping went out.
+ */
+export async function weeklyPing(env, { now = Date.now(), version, fetchImpl = globalThis.fetch, random = Math.random } = {}) {
+  if (!weeklyPingsOn(env)) return { ran: false, off: true };
+  try {
+    const had = await env.KILN.get('usage:weekly', 'json').catch(() => null);
+    const id = had && ID_RE.test(had.id || '') ? had.id : crypto.randomUUID();
+    if (!had || !Number.isFinite(had.next)) {
+      await env.KILN.put('usage:weekly', JSON.stringify({ id, next: now + Math.floor(random() * WEEK) }));
+      return { ran: false, first: true };
+    }
+    if (now < had.next) return { ran: false };
+    const next = had.next + WEEK * Math.max(1, Math.ceil((now - had.next + 1) / WEEK));
+    await env.KILN.put('usage:weekly', JSON.stringify({ id, next }));
+    if (typeof version !== 'string' || !VERSION_RE.test(version)) return { ran: false };
+    const body = { id, v: version, cmd: 'worker-weekly', ...await weeklyCounts(env) };
+    const sent = Promise.resolve()
+      .then(() => fetchImpl(PING_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(PING_LIMIT_MS) }))
+      .then((res) => { try { res?.body?.cancel?.(); } catch { /* nothing to free */ } }, () => {});
+    await Promise.race([sent, new Promise((resolve) => setTimeout(resolve, PING_LIMIT_MS))]);
+    return { ran: true, body };
+  } catch { return { ran: false }; }
+}

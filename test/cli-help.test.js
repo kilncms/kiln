@@ -38,7 +38,7 @@ function site(files = { 'index.html': PAGE, 'about.html': PAGE }) {
 function kiln(cwd, args, { table } = {}) {
   const r = spawnSync(process.execPath, [...(table ? ['--import', STUB] : []), CLI, ...args], {
     cwd, encoding: 'utf8', input: '', timeout: 60_000,
-    env: { ...process.env, NO_COLOR: '1', ...(table ? { KILN_TEST_FETCH: JSON.stringify(table) } : {}) },
+    env: { ...process.env, NO_COLOR: '1', KILN_TELEMETRY: '0', ...(table ? { KILN_TEST_FETCH: JSON.stringify(table) } : {}) },
   });
   return { code: r.status, out: r.stdout, err: r.stderr, all: r.stdout + r.stderr };
 }

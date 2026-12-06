@@ -39,7 +39,7 @@ function doctor({ site = 'abc1234', release, main }) {
     [`${RAW}/main/dist/VERSION`]: stamp(main),
   };
   const r = spawnSync(process.execPath, ['--import', path.join(ROOT, 'test', 'cli-fetch-stub.mjs'), path.join(ROOT, 'cli', 'index.mjs'), 'doctor', '--site', SITE, '--repo', REPO, '--worker', WORKER],
-    { cwd: dir, encoding: 'utf8', input: '', env: { ...process.env, NO_COLOR: '1', KILN_TEST_FETCH: JSON.stringify(table) } });
+    { cwd: dir, encoding: 'utf8', input: '', env: { ...process.env, NO_COLOR: '1', KILN_TELEMETRY: '0', KILN_TEST_FETCH: JSON.stringify(table) } });
   return { out: r.stdout + r.stderr, code: r.status };
 }
 

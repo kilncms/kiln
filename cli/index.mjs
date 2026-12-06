@@ -20,6 +20,7 @@ import { existsSync, readFileSync, writeFileSync, mkdirSync, cpSync, readdirSync
 import { createInterface } from 'node:readline/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import * as telemetry from './telemetry.mjs';
 
 // Kiln relies on global fetch and crypto.getRandomValues (Node 18+) and is only
 // tested on Node 20+. Fail fast with a clear message instead of a confusing
@@ -61,6 +62,25 @@ const warn = (s) => console.log(`  ⚠️  ${s}`);
 const fail = (s) => console.log(`  ❌ ${s}`);
 const hr = (s) => console.log(`\n━━ ${s} ${'━'.repeat(Math.max(2, 56 - s.length))}`);
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+
+// Anonymous usage counts (telemetry.mjs, docs/telemetry.md): `create` and
+// `update` start one note once they know what they are working on, and wait
+// for it only on the way out of a run that worked. The wait is what is left of
+// 1.5 seconds since it started, which after a real run is nothing.
+let usageNote = Promise.resolve();
+const kilnVersion = () => workerVersionIn(path.join(PKG_ROOT, 'worker', 'index.js'));
+function countRun(cmd, adapter) { usageNote = telemetry.start({ cmd, adapter, version: kilnVersion() }); }
+async function leave(code = 0) { await usageNote; process.exit(code); }
+// The self-hosted worker's own weekly count follows the choice made here: off
+// when this computer said off (not merely because it is a CI build).
+function workerPingsWord() {
+  const why = telemetry.whyOff(process.env, telemetry.readState(telemetry.configFile()));
+  return why && why !== 'CI' ? 'off' : 'on';
+}
+const USAGE_PINGS_LINES = (word) => `# Once a week this service sends Kiln an anonymous count: its version and rough
+# numbers of sites and editors, never a name or an address. "off" stops it.
+# Details: ${telemetry.DOCS}
+USAGE_PINGS = "${word}"`;
 
 function sh(cmd, opts = {}) {
   // execSync returns null with stdio:'inherit' — optional-chain so show:true doesn't throw on success
@@ -899,7 +919,7 @@ async function cloudPrep(repo, siteMode = null) {
   if (await yes('Commit and push the Kiln wiring now?', 'y')) {
     commitAndPush(kilnFiles, 'Add Kiln (Cloud)');
   }
-  process.exit(0);
+  await leave(0);
 }
 
 // ─── help ────────────────────────────────────────────────────────────────────
@@ -936,6 +956,7 @@ function helpText() {
                      --max-total-mb <n>  most to copy in all, in MB (250)
                      --render [--browser <path>] [--menu-shim]  for a site drawn by JavaScript
                      --try     also set the copy up to try editing on this computer
+  telemetry <word>  Anonymous usage counts: off, on, or status. ${telemetry.DOCS}
 
   --help, -h       This text. With a command too: nothing is run, nothing is changed.
   --version        The version of this tool.
@@ -1063,6 +1084,7 @@ async function wizard() {
 
   // How is this site built? (SOURCE-MODE-SPEC §7 — detection + mode dialogue)
   const siteMode = await detectSiteMode({ cloud: isCloud });
+  countRun('create', siteMode?.mode === 'source' ? siteMode.adapter : 'html');
 
   // Cloud/Managed: everything past here (worker, app, Pages) is ours to run.
   if (isCloud) return cloudPrep(repo, siteMode);
@@ -1121,6 +1143,11 @@ async function wizard() {
       toml = toml.replace(/^(\s*main\s*=\s*)"index\.js"/m, '$1"worker/index.js"');
       info('updated main → worker/index.js (worker source now lives in worker/)');
     }
+    if (!/^\s*USAGE_PINGS\s*=/m.test(toml)) {
+      const word = workerPingsWord();
+      toml = /^\[vars\]/m.test(toml) ? toml.replace(/^\[vars\]/m, `[vars]\n${USAGE_PINGS_LINES(word)}`) : `${toml}\n[vars]\n${USAGE_PINGS_LINES(word)}\n`;
+      info(`added USAGE_PINGS = "${word}": the worker's weekly anonymous count (${telemetry.DOCS})`);
+    }
     if (!/\[triggers\]/.test(toml)) {
       toml += `\n# Scheduled publishing: commit due posts every 5 minutes.\n[triggers]\ncrons = ["*/5 * * * *"]\n`;
       info('added [triggers] crons — scheduled publishing will now fire');
@@ -1143,6 +1170,8 @@ compatibility_date = "2026-06-01"
 # The wizard replaces this with your real site origin(s) in Step 6.
 [vars]
 ALLOWED_ORIGINS = "http://localhost:8788"
+
+${USAGE_PINGS_LINES(workerPingsWord())}
 
 [[kv_namespaces]]
 binding = "KILN"
@@ -1306,7 +1335,7 @@ crons = ["*/5 * * * *"]
   Annotate  sign in → ✨ Make text/images editable (click sections to tag them),
             or paste KILN_PROMPT.md into your AI to bulk-tag every page
 `);
-  process.exit(0);
+  await leave(0);
 }
 
 // ─── tag: heuristic first-pass auto-tagger ───────────────────────────────────
@@ -1369,6 +1398,7 @@ async function update() {
     if (prefix !== null) break;
   }
   if (prefix === null) { fail('No page here loads kiln.js — run the wizard first (npx github:kilncms/kiln#release).'); process.exit(1); }
+  countRun('update', root === 'public' ? 'astro' : 'html');
   // The folder comes out of the site's own HTML. It is only written to when it
   // is a folder of this site: not another address, and not somewhere above.
   if (/^([a-z][a-z0-9+.-]*:)?\/\//i.test(prefix)) {
@@ -1447,7 +1477,7 @@ async function update() {
     if (gitError === null) ok('pushed — your host will redeploy');
     else { fail(`commit/push didn't complete:\n${gitError}\n  Resolve that, then: git add, git commit and git push the three kiln*.js files in ${dir}/`); process.exit(1); }
   } else info('Commit + push when ready and your host will redeploy.');
-  process.exit(0);
+  await leave(0);
 }
 
 // ─── update --worker (self-hosted) ───────────────────────────────────────────
@@ -1485,6 +1515,7 @@ async function updateWorker(args) {
     return { from, to, state, shown: [workerDir, ...parts].join('/') };
   });
   const todo = plan.filter(f => f.state !== 'same');
+  countRun('update');
   const carried = workerVersionIn(path.join(PKG_ROOT, 'worker', 'index.js')) || 'unknown';
   const here = workerVersionIn(path.join(workerDir, 'worker', 'index.js'));
   info(`${workerDir}/ holds worker ${here || 'code of an unknown version'}; this tool carries worker ${carried}.`);
@@ -1502,7 +1533,7 @@ async function updateWorker(args) {
 `);
     if (!(await yes(`${todo.length === 1 ? 'Replace it' : `Replace these ${todo.length} files`} with the current worker code?`, 'y'))) {
       info('nothing was changed.');
-      process.exit(0);
+      await leave(0);
     }
     for (const f of todo) { mkdirSync(path.dirname(f.to), { recursive: true }); cpSync(f.from, f.to); }
     ok(`${workerDir}/ now holds worker ${carried} (${todo.length} file${todo.length === 1 ? '' : 's'} written)`);
@@ -1515,7 +1546,7 @@ async function updateWorker(args) {
   console.log('');
   if (!(await yes(`Deploy it now? (runs: npx wrangler deploy, in ${workerDir}/)`, 'y'))) {
     info(`not deployed: your running worker is unchanged. When you are ready: cd ${workerDir} && npx wrangler deploy`);
-    process.exit(0);
+    await leave(0);
   }
   const dep = shTry('npx wrangler deploy', { cwd: workerDir });
   if (!dep.ok) {
@@ -1534,7 +1565,7 @@ async function updateWorker(args) {
   } else info('to check it: npx github:kilncms/kiln#release doctor');
   info('Next, the editor on your pages: npx github:kilncms/kiln#release update');
   info('Worker first, then the editor, is the safe order: a current worker still serves an older editor.');
-  process.exit(0);
+  await leave(0);
 }
 
 // ─── add-site (Kiln Cloud) ───────────────────────────────────────────────────
@@ -1597,7 +1628,7 @@ if (wantsHelp || cmd === '--version' || args.version === true) {
 // An option a command does not have is refused by name, not silently ignored:
 // `kiln tag --dry-run` would otherwise rewrite the pages it was asked to preview.
 // (Commands that are not in this table check their own options.)
-const KNOWN_FLAGS = { '': [], doctor: ['site', 'repo', 'worker'], tag: ['dry'], update: ['worker'], 'add-site': [], new: ['from', 'name', 'dry'] };
+const KNOWN_FLAGS = { '': [], doctor: ['site', 'repo', 'worker'], tag: ['dry'], update: ['worker'], 'add-site': [], new: ['from', 'name', 'dry'], telemetry: [] };
 const takes = KNOWN_FLAGS[cmd === undefined ? '' : cmd];
 const unknownFlag = takes && Object.keys(args).find(k => !takes.includes(k));
 if (unknownFlag) {
@@ -1608,6 +1639,7 @@ if (cmd === 'doctor') doctor(args);
 else if (cmd === 'tag') tagCmd(args);
 else if (cmd === 'update') (args.worker ? updateWorker(args) : update());
 else if (cmd === 'add-site') addSiteCloud();
+else if (cmd === 'telemetry') { const r = telemetry.command(positional[0]); console.log(r.text); process.exit(r.code); }
 else if (cmd === 'rescue') import('./rescue.mjs').then(m => m.rescueCmd(positional[0], args));
 else if (cmd === 'new') import('./new.mjs').then(m => m.newCmd(positional[0], args));
 else wizard();

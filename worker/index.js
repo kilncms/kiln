@@ -111,7 +111,7 @@ import { billingOn, keepPricesFresh } from './billing.js';
 import { customerMailOn, sendMail, mailAddress, signInLinkMail } from './mail.js';
 import { EMAIL_LINKS_PER_DAY, addressLinkOpen, confirmAddress, addressPages, prunePendingAddresses } from './address.js';
 import { addressConfirmOn, usageReceiverOn } from './engage.js';
-import { readPing, receivePing, runPublicNumbers, prunePings, PING_MAX_BYTES } from './usage.js';
+import { readPing, receivePing, runPublicNumbers, prunePings, weeklyPing, PING_MAX_BYTES } from './usage.js';
 import { pruneGates } from './gates.js';
 import { prospectsAsk, pruneProspects } from './prospects.js';
 import { githubTrouble, googleTrouble, troubleBody, troubleLog, githubSilent, GITHUB_DID_NOT_ANSWER, STALE_SIGN_IN, HALF_A_SIGN_IN, UNCONFIRMED_GOOGLE } from './signin-trouble.js';
@@ -191,6 +191,9 @@ export default {
     // The public npm and GitHub numbers (usage.js), each source once a day from 08:00 UTC. It is not called while
     // USAGE_RECEIVER is off.
     if (usageReceiverOn(env)) await cronJob('public_numbers', () => runPublicNumbers(env));
+    // A copy of the service someone runs themselves tells Kiln, once a week, its version and rough counts in
+    // buckets (usage.js weeklyPing). Never Kiln's own service (it has the database), never while USAGE_PINGS is off.
+    if (!env.kiln_cloud) await cronJob('usage_weekly', () => weeklyPing(env, { version: WORKER_VERSION }));
     // The security log (security-log.js): rows older than 90 days go. It is not called while SECURITY_LOG is off.
     if (securityOn(env)) await cronJob('security', () => pruneSecurityLog(env));
     // The operator's alerts from that log (alerts.js): a burst of refusals, or a reach into another account, in

@@ -359,7 +359,7 @@ test('rescue: hitting the size limit leaves no broken pictures and says so in RE
   t.after(() => rmSync(path.dirname(out), { recursive: true, force: true }));
   const CLI = fileURLToPath(new URL('../cli/index.mjs', import.meta.url));
   const { code, stdout } = await new Promise((resolve) => {
-    const child = spawn(process.execPath, [CLI, 'rescue', site, `--out=${out}`, '--delay=0', '--no-tag', '--max-total-mb=0.002'], { env: { ...process.env, NO_COLOR: '1' } });
+    const child = spawn(process.execPath, [CLI, 'rescue', site, `--out=${out}`, '--delay=0', '--no-tag', '--max-total-mb=0.002'], { env: { ...process.env, NO_COLOR: '1', KILN_TELEMETRY: '0' } });
     let stdout = '';
     child.stdout.on('data', d => { stdout += d; });
     child.stderr.on('data', d => { stdout += d; });
@@ -402,7 +402,7 @@ async function tableSite(t, files) {
 function rescueRun(args) {
   const CLI = fileURLToPath(new URL('../cli/index.mjs', import.meta.url));
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, [CLI, 'rescue', ...args], { env: { ...process.env, NO_COLOR: '1' } });
+    const child = spawn(process.execPath, [CLI, 'rescue', ...args], { env: { ...process.env, NO_COLOR: '1', KILN_TELEMETRY: '0' } });
     let stdout = '';
     child.stdout.on('data', d => { stdout += d; });
     child.stderr.on('data', d => { stdout += d; });

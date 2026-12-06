@@ -45,7 +45,7 @@ function doctor(table, { repo = REPO } = {}) {
   try {
     const r = spawnSync(process.execPath, ['--import', STUB, CLI, 'doctor', '--site', SITE, '--repo', repo, '--worker', WORKER], {
       cwd, encoding: 'utf8', timeout: 90_000,
-      env: { ...process.env, NO_COLOR: '1', KILN_TEST_FETCH: JSON.stringify(table) },
+      env: { ...process.env, NO_COLOR: '1', KILN_TELEMETRY: '0', KILN_TEST_FETCH: JSON.stringify(table) },
     });
     assert.equal(r.error, undefined, r.error && r.error.message);
     return { out: r.stdout + r.stderr, code: r.status };
@@ -242,7 +242,7 @@ function scratchRepo(scriptSrc) {
 /** Run `kiln update`, answering each prompt as it appears. */
 function runUpdate(cwd, answers) {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [CLI, 'update'], { cwd, env: { ...process.env, NO_COLOR: '1' } });
+    const child = spawn(process.execPath, [CLI, 'update'], { cwd, env: { ...process.env, NO_COLOR: '1', KILN_TELEMETRY: '0' } });
     const killer = setTimeout(() => child.kill('SIGKILL'), 60_000);
     killer.unref();
     let out = '';
@@ -321,7 +321,7 @@ test('doctor without a terminal and without --site stops at once and names the o
     const { code, out, ms } = await new Promise((resolve) => {
       const t0 = Date.now();
       // stdin is a pipe that is never closed: the old prompt waited on it for ever
-      const child = spawn(process.execPath, [CLI, 'doctor'], { cwd: dir, env: { ...process.env, NO_COLOR: '1' }, stdio: ['pipe', 'pipe', 'pipe'] });
+      const child = spawn(process.execPath, [CLI, 'doctor'], { cwd: dir, env: { ...process.env, NO_COLOR: '1', KILN_TELEMETRY: '0' }, stdio: ['pipe', 'pipe', 'pipe'] });
       const killer = setTimeout(() => child.kill('SIGKILL'), 20_000);
       let out = '';
       child.stdout.on('data', d => { out += d; });

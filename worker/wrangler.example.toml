@@ -27,6 +27,11 @@ enabled = true
 # trailing slash. Sign-in from any other address is refused.
 ALLOWED_ORIGINS = "https://example.com"
 
+# Once a week this service sends Kiln an anonymous count: its version and rough
+# numbers of sites and editors, never a name or an address. "off" stops it.
+# What is sent, field by field: docs/telemetry.md in the Kiln repository.
+USAGE_PINGS = "on"
+
 # Storage: the App's credentials, sign-ins, each site's list of people.
 [[kv_namespaces]]
 binding = "KILN"

@@ -119,7 +119,7 @@ import { saidStopped, askedMoreDays, askedSetUp, setUpCopyFailed, stoppedFor, se
 import { writeSetup, writePage, writeNote, firstName, operatorName } from './operator-write.js';
 import { dailyCheckOn, latestChecks } from './daily-check.js';
 import { totalsOn, totalsPage } from './daily-totals.js';
-import { usagePage } from './usage.js';
+import { usagePage, markPublished } from './usage.js';
 import { securityOn, noteSecurity, securityPage } from './security-log.js';
 import { problemsOn, noteProblem, forgetProblems, problemsPage } from './problems.js';
 import { featuresOn, noteFeature, forgetFeatureUse, featuresPage } from './feature-use.js';
@@ -2456,6 +2456,8 @@ const PUBLISH_EVERY = 60 * 1000;
 export async function notePublish(env, repo, { now = Date.now(), by = null, scheduled = false } = {}) {
   let first = [];
   const counted = countPublish(env, repo, { now });   // never rejects
+  // A self-hosted service keeps only the day, for its weekly anonymous ping (usage.js). Never throws.
+  if (!env.kiln_cloud) await markPublished(env, { now });
   try {
     if (!env.kiln_cloud || typeof repo !== 'string' || !repo) return;
     // For the operator's alert (owner-alerts.js): the sites on free days that had no publish before this one,

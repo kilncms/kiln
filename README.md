@@ -46,6 +46,7 @@ Bolt, and for people leaving WordPress, Squarespace or Wix for plain files they 
 - [Quick start](#quick-start)
 - [Marking a page as editable](#marking-a-page-as-editable)
 - [The command-line tool](#the-command-line-tool)
+- [Anonymous usage counts](#anonymous-usage-counts)
 - [Plans](#plans)
 - [Security model](#security-model)
 - [Documentation](#documentation)
@@ -368,6 +369,12 @@ lists every command and option; given with a command too, nothing is run and not
 
 More on each command, the limits of `rescue`, and what freezing an app costs:
 [docs/cli.md](docs/cli.md).
+
+## Anonymous usage counts
+
+Kiln sends us an anonymous count when you install or update it, and a self-hosted sign-in service sends one once a week, so we know how many people use it. The count holds a random id, the version, the command, html or Astro, and your Node version and system type; a self-hosted service sends rough ranges of its sites and editors instead. Nothing about you, your site or your files is in it, and no IP address is stored. Lines are kept for 400 days.
+
+Turn it off with `npx @kilncms/create telemetry off`, `KILN_TELEMETRY=0` or `DO_NOT_TRACK=1`; it is off by itself in CI. For a self-hosted service, set `USAGE_PINGS = "off"` in its `wrangler.toml`. Every field, with an example: [docs/telemetry.md](docs/telemetry.md).
 
 ## Plans
 

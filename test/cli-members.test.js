@@ -63,7 +63,7 @@ function site(gate) {
 
 function run(cwd, args, table, answers = []) {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, ['--import', STUB, CLI, ...args], { cwd, env: { ...process.env, NO_COLOR: '1', KILN_TEST_FETCH: JSON.stringify(table) } });
+    const child = spawn(process.execPath, ['--import', STUB, CLI, ...args], { cwd, env: { ...process.env, NO_COLOR: '1', KILN_TELEMETRY: '0', KILN_TEST_FETCH: JSON.stringify(table) } });
     const killer = setTimeout(() => child.kill('SIGKILL'), 60_000);
     killer.unref();
     let out = ''; let i = 0;

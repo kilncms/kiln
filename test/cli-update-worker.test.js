@@ -57,7 +57,7 @@ function site({ worker = true, files = {}, deployFails = false, headers = true }
   }
   const read = (f) => readFileSync(path.join(dir, f), 'utf8');
   return { dir, read, has: (f) => existsSync(path.join(dir, f)), ran: () => (existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n') : []),
-    env: { ...process.env, NO_COLOR: '1', PATH: `${bin}${path.delimiter}${process.env.PATH}` } };
+    env: { ...process.env, NO_COLOR: '1', KILN_TELEMETRY: '0', PATH: `${bin}${path.delimiter}${process.env.PATH}` } };
 }
 
 /** Run the CLI, giving the next answer each time it stops at a prompt. */
