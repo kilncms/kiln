@@ -15,7 +15,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import worker from '../worker/index.js';
 import { emailDashboardSignIn, isCloudAdmin } from '../worker/cloud.js';
 import { fakeKV, withFetch, jsonRes } from './worker-harness.js';
-import { cloudEnv, addAccount, d1Skip } from './d1-fake.js';
+import { cloudEnv, addAccount, addSite, d1Skip } from './d1-fake.js';
 
 const DASH = 'https://app.example';
 const ADMIN = '42';
@@ -266,4 +266,21 @@ test('"Make a separate account instead" makes a separate account, once', { skip:
   assert.equal(ofAccount(env2, 'goo').signin_email, null);
   assert.equal((await landed(env2, await emailIn(env2, 'rosa@gmail.com'))).account, own, 'the next link lands on the separate account');
   assert.equal((await landed(env2, await googleIn(env2, { sub: 'g-1', email: 'rosa@gmail.com' }))).account, 'goo');
+});
+
+// Review L2 (2026-12-06): "Make a separate account instead" never leaves the joined account with no way in.
+test('"Make a separate account instead" after the other way was removed changes nothing and the choice has run out', { skip: d1Skip }, async () => {
+  const env = world();
+  const g = await landed(env, await googleIn(env, { sub: 'g-9', email: 'gee@gmail.com' }));
+  addSite(env, { id: 'site-gee', account_id: g.account, repo: 'gee/site', origin: 'https://gee.example' });
+  const e = await landed(env, await emailIn(env, 'gee@gmail.com'));   // the link joins: the Google account takes the email way
+  const rm = await worker.fetch(new Request('https://worker.example/cloud/ways/remove', { method: 'POST', headers: { Authorization: `Bearer ${e.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ way: 'google' }) }), env);
+  assert.equal(rm.status, 200);
+  const n = count(env);
+  const sep = await separate(env, e.body);
+  assert.equal(sep.status, 410);
+  assert.match(await sep.text(), /This choice has run out/);
+  assert.equal(count(env), n, 'no account is made');
+  assert.equal(ofAccount(env, g.account).signin_email, 'gee@gmail.com', 'the account with the site keeps its one way in');
+  assert.equal(row(env, 'SELECT account_id FROM sites WHERE id = ?', 'site-gee').account_id, g.account);
 });
