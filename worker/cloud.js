@@ -107,7 +107,7 @@
 import { prospectsPage } from './prospects.js';
 import { RUNBOOK_HTML } from './runbook.js';
 import { joinedAway, provedAddress, mayAddWay, keptAccount, joinAccounts, afterJoin, hasBilling } from './joins.js';
-import { billingOn, providerName, subscriptionOf, subscriptionProvider, subscriptionSql, stripeYearlyOn, stripeCloudYearlyOn, stripeCheckout, stripePortal, stripeCancel, stripeRefundInvoice, STRIPE_TRIAL_MIN_MS, stripeCall, verifyStripeSignature, stripeSignatureShaped, stripeStoreMode, monthlyPrice, planForPrice, periodForPrice, knownPrices, sitePrice } from './billing.js';
+import { billingOn, providerName, subscriptionOf, neverCharged as neverChargedSite, subscriptionProvider, subscriptionSql, stripeYearlyOn, stripeCloudYearlyOn, stripeCheckout, stripePortal, stripeCancel, stripeRefundInvoice, STRIPE_TRIAL_MIN_MS, stripeCall, verifyStripeSignature, stripeSignatureShaped, stripeStoreMode, monthlyPrice, planForPrice, periodForPrice, knownPrices, sitePrice } from './billing.js';
 import { troubleBody, forDashboard, githubSilent, UNCONFIRMED_GOOGLE, DASHBOARD_SIGN_IN_STOPPED, ACCOUNT_NOT_READY, NO_GOOGLE_SIGN_IN, EMAIL_ACCOUNT_NOT_READY, TWO_ACCOUNTS } from './signin-trouble.js';
 import { startSignIn, startedHere, signInOver, STARTED_ELSEWHERE } from './signin-trouble.js';
 import { customerMailOn, mailAddress, addressSql, accountAddress, sendOnce, operatorFirst, accountsJoinedMail, siteAddedMail, siteStartedMail, trialEndingMail, trialEndedMail, editingStoppedMail, hostingEndingMail, domainNameServersMail, domainLiveMail, domainReminderMail, domainPutAwayMail, domainMovedMail, forwardOnMail, forwardWaitingMail, trialEndsAt, TRIAL_NOTICE_DAYS } from './mail.js';
@@ -1963,11 +1963,7 @@ export const hostingEndReason = (site) => (subscriptionOf(site) && !neverCharged
  * paid period is at least a month, so a site that was paid for is not taken
  * for one; a row without the `paid_until` column is judged by the day alone.
  */
-function neverCharged(site) {
-  if (!site || !subscriptionOf(site) || site.status !== 'canceled' || Number(site.paid_until) > 0) return false;
-  const added = Number(site.created_at), until = Number(site.access_until);
-  return added > 0 && until > 0 && until <= added + (TRIAL_GRACE_DAYS + 2) * 86400 * 1000;
-}
+function neverCharged(site) { return neverChargedSite(site, TRIAL_GRACE_DAYS); }
 /**
  * When a site's free days ran out with nobody ever subscribing for it (ms),
  * or null: the overview's `trial_ended`, and also so in the minutes before

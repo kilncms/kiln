@@ -29,7 +29,7 @@
 import { mailAddress, addressSql, dayWords, trialEndsAt, POSTAL } from './mail.js';
 import { pastSites } from './past-sites.js';
 import { noteActivity } from './activity.js';
-import { subscriptionOf } from './billing.js';
+import { subscriptionOf, neverCharged } from './billing.js';
 import { firstQuestionsOn, editorDaysOn, operatorCopyOn } from './engage.js';
 import { Refusal, answering, chars, lineId, cardOn, addLine, sentBefore, wroteFromKilnAfter, dropLine, askedLine, hasAsked, tellAsked, clearNextStep, cardFieldsOf } from './customer-card.js';
 
@@ -104,8 +104,8 @@ export const VOICED = Object.freeze(['say_hello', 'not_set_up', 'no_site_last', 
 /**
  * One draft: { subject, text }, or null for a kind that is not a draft.
  * `facts`: { first, operator, operator_name, site_label, editor_link, day, paid_until,
- * stops_day, price, dashboard, published, hosted, told, asked, removed_site,
- * auto }. `first` is the person's first name, `operator` the operator's first
+ * free_cancel, free_until, stops_day, price, dashboard, published, hosted, told,
+ * asked, removed_site, auto }. `first` is the person's first name, `operator` the operator's first
  * name and `operator_name` their full name (the note is unsigned without
  * either). `auto`: the note goes by itself, so the lines only the compose
  * dialog adds are left out. Parts only the operator can fill stay in square
@@ -158,8 +158,10 @@ export function draftFor(kind, facts = {}) {
       `When you signed up, you mentioned that other people will be editing ${site}. When you're ready to bring them in, open the Kiln menu on your site and choose People & access. They can sign in with Google or with a link sent to their email, so they don't need a GitHub account.`,
       'If you\'d like help setting this up, please reply to this email and let me know how I can help.'], NEW],
     cancel_why: () => ['Your Kiln subscription', [heyQuiet,
-      `I saw that you cancelled your Kiln subscription for ${site}. You're paid up until ${f.paid_until || 'the end of your billing period'}, and everything will keep working until then.`,
-      'Would you tell me what led you to cancel? A short answer is plenty, and it helps me understand what to improve. Please reply to this email whenever you have a minute.'], PAID],
+      f.free_cancel
+        ? `I saw that you cancelled your Kiln subscription for ${site}. No charge was made, and your site will keep working until your free days end${f.free_until ? ` on ${f.free_until}` : ''}.`
+        : `I saw that you cancelled your Kiln subscription for ${site}. You're paid up until ${f.paid_until || 'the end of your billing period'}, and everything will keep working until then.`,
+      'Would you tell me what led you to cancel? A short answer is plenty, and it helps me understand what to improve. Please reply to this email whenever you have a minute.'], f.free_cancel ? TRIAL : PAID],
     trial_ending: () => (f.published
       ? ['2 days left on your trial', [hi,
         `You've published changes with Kiln. Your trial ends ${f.day ? `on ${f.day}` : 'soon'}.`,
@@ -277,6 +279,8 @@ function siteFor(who, id) {
 function factsFor(env, who, site, { trialDays, dashboard, told = null, asked = null }) {
   const freeDaysEnd = site && !subscriptionOf(site) && Number(site.created_at) ? trialEndsAt(site.created_at, trialDays) : null;
   const origin = site?.origin ? String(site.origin).replace(/\/+$/, '') : null;
+  // Cancelled during the free days with a card added early, before any charge: nothing was paid, so no paid-until day.
+  const freeCancel = neverCharged(site, Number(trialDays) || 7);
   return {
     first: firstName(who.name) || null,
     operator: firstName(operatorName(env)) || null,
@@ -288,7 +292,9 @@ function factsFor(env, who, site, { trialDays, dashboard, told = null, asked = n
     day: freeDaysEnd ? dayWords(freeDaysEnd) : null,
     stops_day: site?.status === 'past_due' && Number(site.access_until) ? dayWords(Number(site.access_until)) : null,
     // The last day a cancelled site is paid for (its `access_until`), for the note that asks why they cancelled.
-    paid_until: site?.status === 'canceled' && Number(site.access_until) ? dayWords(Number(site.access_until)) : null,
+    paid_until: !freeCancel && site?.status === 'canceled' && Number(site.access_until) ? dayWords(Number(site.access_until)) : null,
+    // For such a site instead: the day its free days end (its `access_until`), and the note says no charge was made.
+    free_cancel: freeCancel, free_until: freeCancel ? dayWords(Number(site.access_until)) : null,
     price: site?.plan === 'managed' ? '$14.99' : '$4.99',
     dashboard,
     published: !!site?.last_publish,

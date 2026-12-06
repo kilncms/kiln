@@ -227,6 +227,31 @@ test('next_note names a note that will wait for the operator, with waits: true',
   }
 });
 
+test('cancel_why for a cancel during the free days, before any charge: no charge was made, the day the free days end, and the closing for a trial', () => {
+  const words = (f) => draftFor('cancel_why', { first: 'Ada', site_label: 'shop', operator: 'Olive', operator_name: 'Olive Example', auto: true, ...f }).text;
+  const free = words({ free_cancel: true, free_until: 'Friday, December 11' }), paid = words({ paid_until: 'Friday, January 8' });
+  assert.match(free, /I saw that you cancelled your Kiln subscription for shop\. No charge was made, and your site will keep working until your free days end on Friday, December 11\./);
+  assert.match(free, /Thank you for trying Kiln!/);
+  assert.doesNotMatch(free, /paid up|being a Kiln customer/);
+  assert.match(paid, /Thank you for being a Kiln customer!/);
+  assert.doesNotMatch(paid, /No charge was made|trying Kiln/);
+  const rest = (t) => t.split('\n').filter((l) => !/cancelled your Kiln subscription|^Thank you for/.test(l)).join('\n');
+  assert.equal(rest(free), rest(paid), 'everything else in the note is the same');
+  // The facts: the same never-charged test the take-down uses (a subscription, no paid-until day, an end within the free days).
+  const env = { OPERATOR_NAME: 'Olive Example' }, added = Date.UTC(2026, 11, 4, 15), D = 86400000, opts = { trialDays: 7, dashboard: 'https://app.example' };
+  const site = { id: 's1', name: 'Shop', status: 'canceled', subscription_id: 'sub_1', paid_until: null, created_at: added, access_until: added + 7 * D };
+  const who = { name: 'Ada Example', sites: [site] };
+  const f = noteFacts(env, who, site, opts);
+  assert.equal(f.free_cancel, true); assert.match(f.free_until, /December 11/); assert.equal(f.paid_until, null);
+  assert.match(draftFor('cancel_why', { ...f, auto: true }).text, /No charge was made, and your site will keep working until your free days end on [A-Za-z]+, December 11\.[\s\S]*Thank you for trying Kiln!/);
+  // A paid-until day on the row, a month-long end, or no subscription: the paid words, as before.
+  for (const s of [{ ...site, paid_until: added + 7 * D }, { ...site, access_until: added + 37 * D }, { ...site, subscription_id: null }]) {
+    const g = noteFacts(env, { ...who, sites: [s] }, s, opts);
+    assert.equal(g.free_cancel, false); assert.equal(g.free_until, null); assert.ok(g.paid_until);
+    assert.match(draftFor('cancel_why', { ...g, auto: true }).text, /You're paid up until [\s\S]*Thank you for being a Kiln customer!/);
+  }
+});
+
 test('cancel_why says the paid-up day when the site has one, and the end of the billing period when it does not', () => {
   const words = (f) => draftFor('cancel_why', { first: 'Ada', site_label: 'shop', operator: 'Olive', operator_name: 'Olive Example', auto: true, ...f }).text;
   assert.match(words({ paid_until: 'Friday, January 8' }), /You're paid up until Friday, January 8, and everything will keep working until then\./);
