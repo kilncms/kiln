@@ -6,6 +6,33 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.19.5] - 2026-12-05
+
+This release is for whoever runs a Kiln service, and for the people it
+writes to.
+
+### Changed
+
+- The automatic notes and the trial emails now use their final words. Each
+  note opens with the person's first name ("Hi there!" when there is none),
+  ends with one closing line, and is signed with the operator's name with
+  Kiln under it. Links go to the person's Kiln account page. The two "your
+  trial ends in two days" emails and the "your trial has ended" email read
+  the same way and still say the price, the day, and what happens to a site
+  Kiln hosts. The offer of another week stays only where the service has an
+  operator to read the reply, in words the reply check still recognises.
+- The line at the foot of each note now reads "You're receiving this because
+  you have a Kiln account. Stop these emails:" with the stop link.
+- The page that confirms an email address now says: "We write to you about
+  your own site and how it's going. Every note has a link that stops them."
+
+### Added
+
+- Every email Kiln sends to a person ends with the company's postal address:
+  the notes, the trial emails, the welcome and copied-site emails, the
+  sign-in links, notes written by the operator, and the "how Kiln works"
+  email. Alerts to the operator do not carry it.
+
 ## [0.19.4] - 2026-12-05
 
 This release is for whoever runs a Kiln service. The "Email me how this
