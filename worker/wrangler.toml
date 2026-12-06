@@ -460,7 +460,7 @@ AUTO_NOTES = "mine"
 # nothing else. It gets mail only once an Email Routing rule sends the address here.
 REPLIES_IN = "off"
 # The one email from the box on kilncms.com (prospects.js); also needs the TURNSTILE_SECRET secret.
-PROSPECTS = "off"
+PROSPECTS = "on"
 
 [[env.production.kv_namespaces]]
 binding = "KILN"
