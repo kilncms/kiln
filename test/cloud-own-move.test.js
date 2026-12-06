@@ -766,12 +766,13 @@ test('paid is asked of Stripe at the start and before the last step: refunded in
   w.hub.stripe.charge.sub_1 = { amount_refunded: 100 };
   const first = await start(w);
   assert.equal(first.status, 200, 'a partial refund leaves it paid');
-  assert.deepEqual(w.hub.stripe.calls, ['/v1/subscriptions/sub_1?expand[]=latest_invoice', '/v1/invoice_payments?invoice=in_sub_1&expand[]=data.payment.payment_intent.latest_charge&expand[]=data.payment.charge']);
+  // S3a review L9: the subscription's paid invoices are always listed, so every charge of the period paid now is checked.
+  assert.deepEqual(w.hub.stripe.calls, ['/v1/subscriptions/sub_1?expand[]=latest_invoice', '/v1/invoices?subscription=sub_1&status=paid&limit=100', '/v1/invoice_payments?invoice=in_sub_1&expand[]=data.payment.payment_intent.latest_charge&expand[]=data.payment.charge']);
   await start(w); await read(w);
-  assert.equal(w.hub.stripe.calls.length, 2, 'asked once, as the move starts');
+  assert.equal(w.hub.stripe.calls.length, 3, 'asked once, as the move starts');
   // Refunded in full after the start: the copy may go across, but the row never changes.
   await name(w);
-  assert.equal(w.hub.stripe.calls.length, 2, 'the checks and the copy ask Stripe nothing');
+  assert.equal(w.hub.stripe.calls.length, 3, 'the checks and the copy ask Stripe nothing');
   w.hub.stripe.charge.sub_1 = { refunded: true, amount_refunded: 499 };
   const late = await host(w);
   assert.equal(late.status, 403);
@@ -1018,10 +1019,12 @@ function movedRowFor(env, id, { doneAt, redirectAt = null, status = 'active', ac
 /** Every set of rows the job's query handed back, one list of site ids per run. */
 function spyReads(env) {
   const runs = [], real = env.kiln_cloud.prepare;
+  runs.held = [];   // S3a review L7: the read of the rows held for a live domain, kept apart from the job's own read
   env.kiln_cloud.prepare = (sql) => {
     const st = real(sql);
     if (!/FROM own_moves m JOIN sites/.test(sql)) return st;
-    const wrap = (x) => ({ ...x, bind: (...a) => wrap(x.bind(...a)), all: async () => { const r = await x.all(); runs.push(r.results.map(row => row.site_id)); return r; } });
+    const into = /AND EXISTS \(SELECT 1 FROM domains/.test(sql) ? runs.held : runs;
+    const wrap = (x) => ({ ...x, bind: (...a) => wrap(x.bind(...a)), all: async () => { const r = await x.all(); into.push(r.results.map(row => row.site_id)); return r; } });
     return wrap(st);
   };
   return runs;
@@ -1053,6 +1056,9 @@ test('review M1: of 29 moves only the 4 with something due are read; the 21st mo
   assert.ok(w.hub.cf.some(c => c.m === 'DELETE' && c.path === '/workers/scripts/mv-gone1?force=true'));
   assert.ok(!w.hub.cf.some(c => /mv-(old|fresh|paidleft|withdomain)/.test(c.path)), 'nothing for a row that is not due, nor for the one whose domain is live');
   assert.equal(moveRow(w.env, 'withdomain').redirect_at, null);
+  // S3a review L7: the row held for its live domain is named (the log line), at most once a day.
+  assert.deepEqual(runs.held[0], ['withdomain']);
+  assert.equal(moveRow(w.env, 'withdomain').tried_at, T);
   assert.equal(moveRow(w.env, 'failing').down_at, null);
   assert.equal(moveRow(w.env, 'failing').tried_at, T);
   // Two more moves come due: they go before the failing row, although its day came long before theirs.
@@ -1060,14 +1066,29 @@ test('review M1: of 29 moves only the 4 with something due are read; the 21st mo
   movedRowFor(w.env, 'late2', { doneAt: T - 8 * DAY });
   assert.deepEqual(await hushed(() => withFetch(w.hub.handler, () => afterMoves(w.env, { hasAccess: siteHasAccess, now: T + 60000, limit: 2 }))), { redirected: 2, down: 0, failed: 0 });
   assert.deepEqual(runs[1], ['late1', 'late2']);
+  assert.deepEqual(runs.held[1], [], 'named once a day, not every run');
   // The domain moved away and Cloudflare answers again: the held row and the failing one are done.
   w.env.kiln_cloud.exec("UPDATE domains SET state = 'put_away', reason = 'gone' WHERE site_id = 'withdomain'");
   w.hub.handler = real;
   assert.deepEqual(await job(w, T + 120000), { redirected: 1, down: 1, failed: 0 });
-  assert.deepEqual(runs[2], ['withdomain', 'failing']);
+  // Both were tried at T (the held row named by L7's log line), so the older day goes first.
+  assert.deepEqual(runs[2], ['failing', 'withdomain']);
   assert.ok(moveRow(w.env, 'failing').down_at);
   assert.deepEqual(await job(w, T + 180000), { redirected: 0, down: 0, failed: 0 });
   assert.deepEqual(runs[3], [], 'nothing due, nothing read');
+});
+
+test('S3a review L8: a database error in the move\'s domain check stops it with "try again" (503) and writes nothing; only a missing table reads as no domain', { skip: d1Skip }, async () => {
+  const w = world('on');
+  const real = w.env.kiln_cloud.prepare;
+  const failWith = (message) => { w.env.kiln_cloud.prepare = (sql) => { if (/FROM domains WHERE site_id = \? AND state IN/.test(sql)) throw new Error(message); return real(sql); }; };
+  failWith('D1_ERROR: overloaded');
+  const r = await start(w);
+  assert.deepEqual([r.status, r.json.code, r.json.error], [503, 'check_try_again', MOVE_SAID.check_try_again]);
+  assert.equal(moveRow(w.env), null);
+  failWith('D1_ERROR: no such table: domains');
+  assert.equal((await start(w)).status, 200);
+  w.env.kiln_cloud.prepare = real;
 });
 
 test('review M2: a site whose own domain is on Kiln does not start its move, nor finish it; the job never redirects or takes off a live domain', { skip: d1Skip }, async () => {

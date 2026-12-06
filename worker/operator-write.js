@@ -64,7 +64,6 @@ export const DRAFTS = Object.freeze([
   ['paid_month', 'A month in'],
   ['its_live', 'What you asked for is live'],
   ['move_step_left', 'One step left to publish from their host'],
-  ['move_stops', 'Temporary address stops'],
   ['move_done', 'Now published by their host'],
 ].map(Object.freeze));
 export const DRAFT_KINDS = Object.freeze(DRAFTS.map(([kind]) => kind));
@@ -103,7 +102,7 @@ export const CLOSINGS = Object.freeze({
   interest: 'Thank you for your interest in Kiln!',
 });
 export const VOICED = Object.freeze(['say_hello', 'not_set_up', 'no_site_last', 'stuck_setup', 'not_published', 'first_publish', 'invite',
-  'trial_ended', 'thank_you_paid', 'paid_month', 'check_in', 'cancel_why', 'site_taken_off', 'more_days_given', 'move_step_left', 'move_stops', 'move_done']);
+  'trial_ended', 'thank_you_paid', 'paid_month', 'check_in', 'cancel_why', 'site_taken_off', 'more_days_given', 'move_step_left', 'move_done']);
 
 /**
  * One draft: { subject, text }, or null for a kind that is not a draft.
@@ -211,12 +210,6 @@ export function draftFor(kind, facts = {}) {
         `Thank you for subscribing to Kiln Cloud for ${site}. Your site is still up at its temporary address, and there is one step left before ${f.move.host} publishes it from your GitHub: ${f.move.step}.`,
         toLink('The steps on your Kiln account page will guide you through it'),
         'If anything is unclear, please reply to this email and let me know how I can help.'], PAID]),
-    move_stops: () => (!f.move?.stops_day ? [`${Site}'s temporary address stops on [day]`, [hey, '[When and why.]']]
-      : [`${Site}'s temporary address stops on ${f.move.stops_day}`, [hey,
-        `I'm writing because ${site} is on Kiln Cloud, where your own host publishes the site, and the move to your host isn't finished yet. Until it is, we have kept the copy up at its temporary address. That address will stop showing the site on ${f.move.stops_day}.`,
-        toLink(`Nothing is deleted. Your site's files stay ${f.move.files_moved && f.move.repo ? `in your GitHub repository ${f.move.repo}` : 'with us'}, and you can finish connecting your host on your Kiln account page at any time`),
-        'If you would like us to host the site instead, you can switch to Kiln Cloud + hosting there, and we will keep it up.',
-        'Please reply to this email and let me know how I can help.'], PAID]),
     move_done: () => (!f.move?.host || !f.move?.repo || !f.move?.address || !f.move?.until_day ? [`${Site} is now published by [their host]`, [hey, '[Where it is now.]']]
       : [`${Site} is now published by ${f.move.host}`, [hey,
         `Your site has moved. ${Site}'s files are now in your GitHub repository ${f.move.repo}, and ${f.move.host} publishes the site at ${f.move.address}. Each edit you save in Kiln goes to that repository, and ${f.move.host} usually has it on the web within a minute.`,

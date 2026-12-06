@@ -60,6 +60,7 @@ export const hostName = (host) => HOST_NAMES[host] || 'your host';
 
 /** The words a stop carries. The service gives the facts and these sentences; the dashboard draws them. */
 export const MOVE_SAID = Object.freeze({
+  check_try_again: 'We could not check your site just now. Nothing was changed. Please try again in a minute.',
   paid_first: "We move a site's files into your own GitHub once the site has been paid for. Please subscribe on the site's row first.",
   not_kept: "Only a site we keep the files of moves this way. This site's files are already in a GitHub repository of its own.",
   not_cloud: 'This site is paid on Kiln Cloud + hosting, where we host it for you. Moving it to a host of your own is not ready yet.',
@@ -96,7 +97,7 @@ export const copyStopped = (done, all) => `The move stopped while copying (${don
 export const notThisOne = (address, host, repo) => `We found a site at ${address}, but not this one yet. Please check that ${hostName(host)} is connected to ${repo}.`;
 
 const STATUS = { paid_first: 403, not_kept: 409, not_cloud: 409, github_host: 409, needs_github: 409, bad_repo: 400, in_keep_org: 400, repo_taken: 409, not_installed: 409,
-  not_yours: 403, has_domain: 409, domain_waiting: 409, kiln_address: 400, not_empty: 409, too_big: 409, file_too_big: 409, pages_shared: 409, billing_try_again: 503, bad_address: 400, same_address: 400, address_taken: 409, not_yet: 409, started: 409, try_again: 503, copy_stopped: 502, not_found: 404, bad_host: 400, not_this_one: 409, changed: 409 };
+  not_yours: 403, has_domain: 409, domain_waiting: 409, kiln_address: 400, not_empty: 409, too_big: 409, file_too_big: 409, pages_shared: 409, billing_try_again: 503, bad_address: 400, same_address: 400, address_taken: 409, not_yet: 409, started: 409, try_again: 503, copy_stopped: 502, not_found: 404, bad_host: 400, not_this_one: 409, changed: 409, check_try_again: 503 };
 
 class Stop extends Error {
   constructor(code, error, extra = {}) { super(code); this.code = code; this.said = error || MOVE_SAID[code] || MOVE_SAID.try_again; this.extra = extra; }
@@ -150,7 +151,20 @@ const stopped = (site, j, s) => answer(STATUS[s.code] || 409, { error: s.said, c
 /** The site's own domain while it is on Kiln (live, or waiting for its name servers), or null. */
 async function domainOnKilnRow(env, siteId) {
   try { return await env.kiln_cloud.prepare("SELECT name, state FROM domains WHERE site_id = ? AND state IN ('live', 'waiting')").bind(String(siteId)).first() || null; }
-  catch { return null; }   // a database migration 0006 has not reached: no site has a domain
+  catch (e) {
+    // S3a review L8: only a database migration 0006 has not reached (no domains table) means no domain. Any other
+    // error stops the step with "try again": a hiccup is never read as "this site has no domain".
+    if (/no such table/i.test(String(e?.message || e))) return null;
+    throw new Stop('check_try_again');
+  }
+}
+/**
+ * The site's own domain while it is live on Kiln, or null (S3b review M3: the price switch and the payment page refuse
+ * Kiln Cloud while there is one). Throws on a database error, as the move's own check does.
+ */
+export async function liveDomainOnKiln(env, siteId) {
+  const d = await domainOnKilnRow(env, siteId);
+  return d && d.state === 'live' ? d : null;
 }
 /** Throws the stop for a site whose own domain is on Kiln (review M2). Asked as the move starts and before its last step. */
 async function noDomainOnKiln(env, site) {

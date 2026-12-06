@@ -129,11 +129,11 @@ import { usagePage, markPublished } from './usage.js';
 import { securityOn, noteSecurity, securityPage } from './security-log.js';
 import { problemsOn, noteProblem, forgetProblems, problemsPage } from './problems.js';
 import { featuresOn, noteFeature, forgetFeatureUse, featuresPage } from './feature-use.js';
-import { switchPlan, movedThenCancelled } from './own-moved.js';
+import { switchPlan, movedThenCancelled, endMoveWait } from './own-moved.js';
 import { ownHostMailFacts } from './own-host.js';
 import { addressConfirmOn, cardEarlyOn, cameFromPagesOn, editorDaysOn, firstQuestionsOn, notReady, autoNotesOn, autoNotesMode, usageReceiverOn, oneAccountOn, ownHostMoveMode, ownHostMoveFor } from './engage.js';
 import { ownHostPick, checkoutPlan, publishesFromGitHub, moveWaitingLine, OWN_HOST_SAID } from './own-host.js';
-import { moveStart, moveNameRepo, moveGiveHost, moveGo, moveFacts, moveRow, changeOwnHost, MOVE_SAID } from './own-move.js';
+import { moveStart, moveNameRepo, moveGiveHost, moveGo, moveFacts, moveRow, changeOwnHost, MOVE_SAID, liveDomainOnKiln, domainOnKiln } from './own-move.js';
 import { autoOverview, withoutAutomatic, notesPage, saveNote, previewOf, customerAuto, weekFacts, repliesWaiting, kilnSent, yesterdayStart, noteReadyLines, mailLog } from './auto-notes-admin.js';
 import { askAddress, addressFor, withAddressStates } from './address.js';
 import { countPublish, forgetEditorDays, editorDaysBySite } from './editor-days.js';
@@ -2081,7 +2081,10 @@ async function lookAtDomain(env, site, typed) {
   catch { return { name: null, look: nothing(String(typed ?? '').trim().slice(0, 253)), stop: 'not_a_domain' }; }
   const stopped = (stop) => ({ name, look: nothing(name), stop });
   if (!(await domainsAvailable(env))) return stopped('not_set_up');
-  if (!isUp(await hostingRow(env, site.id))) return stopped('not_hosted');
+  const hosted = await hostingRow(env, site.id);
+  // S3a review L7: a site that has moved is published by its own host; its domain belongs there, not on Kiln.
+  if (hosted && hosted.state === 'moved') return stopped('site_moved');
+  if (!isUp(hosted)) return stopped('not_hosted');
   const mine = await domainRow(env, site.id);
   if (mine && (mine.state === 'waiting' || mine.state === 'live')) return stopped('has_one');
   const holder = await domainForName(env, name);
@@ -4991,6 +4994,12 @@ export async function handleCloud(request, env, url, path, tools = {}) {
       if (!want) return json({ error: OWN_HOST_SAID.plan, code: 'bad_plan' }, 400);
       if (Number(site.kept) !== 1) return json({ error: OWN_HOST_SAID.not_kept, code: 'plan_not_offered' }, 400);
       if (want === 'cloud' && !publishesFromGitHub(site.own_host)) return json({ error: OWN_HOST_SAID.github_host, code: 'needs_github_host' }, 400);
+      // S3b review M3: not Kiln Cloud while the site's own domain is live on Kiln (the move would take it down), in the move's words.
+      if (want === 'cloud') {
+        let live = null;
+        try { live = await liveDomainOnKiln(env, site.id); } catch { return json({ error: MOVE_SAID.check_try_again, code: 'check_try_again' }, 503); }
+        if (live) return json({ error: domainOnKiln(live.name, site.own_host), code: 'has_domain', domain: live.name }, 409);
+      }
       sold = { ...site, plan: want };
     }
     const checkout = await startCheckout(env, sold, { email: await accountEmail(env, sess.account_id), period, accountId: sess.account_id });
@@ -5635,6 +5644,14 @@ async function stripeSubscriptionChanged(env, type, sub, at) {
       moveNote = `Own host: ${own.host || 'not given'}; paid at the Kiln Cloud price, and the move could not be marked waiting (${String(e?.message || e).slice(0, 120)}).`;
     }
   } else if (own && own.state === 'waiting') moveNote = moveWaitingLine(own.host);
+  // S3b review H2: the plan became Kiln Cloud + hosting by any path (subscribing again at that price, a price changed in
+  // Stripe, the price switch): a move that waited stops waiting, and a temporary address that came down is put back up
+  // by the five-minute sweep. Only a site we keep whose move waits is touched; off, nothing is read or written.
+  if (paidPlan === 'managed' && state.access !== 'no' && ownHostMoveMode(env) !== 'off') {
+    try {
+      if (await endMoveWait(env, site.id)) moveNote = 'Own host: the plan is now Kiln Cloud + hosting, so the move stopped waiting and the temporary address goes back up.';
+    } catch (e) { console.warn(JSON.stringify({ evt: 'move_wait_not_ended', site: site.id, detail: String(e?.message || e).slice(0, 160) })); }
+  }
   // The activity record (activity.js): a subscription that started, was paid again (a renewal, or a charge
   // that went through after one failed) or ended. Nothing about the card or the amount.
   // A subscription set to end with its period (paid until then, stored as cancelled) is the clearest sign a
@@ -5952,6 +5969,8 @@ async function attachOwnMoves(env, rows) {
   try { done = new Map(((await env.kiln_cloud.prepare("SELECT site_id, done_at FROM own_moves WHERE step = 'done'").all())?.results || []).map(m => [m.site_id, Number(m.done_at) || null])); }
   catch { done = new Map(); }
   for (const r of moving) {
+    // S3b review M1: the reminders are only for a waiting site on the Kiln Cloud price (H2 clears the rest).
+    if (r.move_state === 'waiting' && r.plan !== 'cloud') continue;
     if (!(await ownHostMoveFor(env, r.account_id))) continue;
     r.own_move = { state: r.move_state, waiting_at: Number(r.move_waiting_at) || null, parked_at: Number(r.move_parked_at) || null, done_at: done.get(r.id) || null };
   }
