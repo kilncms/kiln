@@ -158,7 +158,9 @@ test('five emails an hour for the whole service: the sixth answers the same, is 
     assert.equal(told[0].to, 'op@example.com');
     assert.match(told[0].raw, /Subject: Kiln: the "Email me" box hit its limit of 5 emails an hour/);
     assert.match(told[0].raw, /1 ask was refused so far/);
-    assert.ok(!/c6@|c7@/.test(told[0].raw));
+    // The refused addresses are not in the alert. Whole addresses: the alert's random Message-ID (<uuid@kilncms.com>)
+    // ends in "c6@" or "c7@" about 1 time in 128, which is what made this check fail now and then.
+    assert.ok(!/c[67]@bakery-atl\.com/.test(told[0].raw));
     assert.deepEqual((await prospectsPage(env, { now: T0 + 10 })).refused, { hour: 2, day: 0 });
     await ask(env, good('c6@bakery-atl.com'), { now: T0 + HOUR + 100, ip: '192.0.2.99' });
     assert.equal(customerMail(sent).length, 6);
