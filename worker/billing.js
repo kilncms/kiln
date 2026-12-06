@@ -36,6 +36,18 @@ export function subscriptionOf(row) {
   if (!row) return null;
   return row.subscription_id || row.stripe_subscription_id || null;
 }
+/**
+ * A cancelled site whose card was added during the free days and that was
+ * never charged: it has a subscription, no paid-until day, and its access
+ * ends within the free days (plus two days of slack) of when it was added. A
+ * paid period is at least a month, so a site that was paid for is not taken
+ * for one; a row without the `paid_until` column is judged by the day alone.
+ */
+export function neverCharged(site, freeDays = 7) {
+  if (!site || !subscriptionOf(site) || site.status !== 'canceled' || Number(site.paid_until) > 0) return false;
+  const added = Number(site.created_at), until = Number(site.access_until);
+  return added > 0 && until > 0 && until <= added + (freeDays + 2) * 86400 * 1000;
+}
 /** Which company a site's subscription is with: 'stripe', or null when the site has none. */
 export function subscriptionProvider(row) {
   return row && row.stripe_subscription_id ? 'stripe' : null;
