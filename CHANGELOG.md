@@ -6,6 +6,19 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.19.6] - 2026-12-06
+
+This release is for Kiln Cloud's customers.
+
+### Changed
+
+- The notes about a person's own site are on for Kiln Cloud: a few short
+  emails at the moments they help, each sent once, at most one in any two
+  days, between 9:00 and 18:00 Eastern. Every note has a link that stops
+  them for good; stopping them never stops the emails about payments or
+  about a site working. People who had an account before today get none of
+  the getting-started notes.
+
 ## [0.19.5] - 2026-12-05
 
 This release is for whoever runs a Kiln service, and for the people it
