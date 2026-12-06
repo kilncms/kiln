@@ -63,7 +63,7 @@
  *   GET  /admin/cloud/customer   → (owner only) ?account=: the card the operator keeps about a person and the newest lines of their log (customer-card.js; only while CUSTOMER_CARD is "on")
  *   POST /admin/cloud/customer/card → (owner only) {account_id, came_for?, left_reason?, left_note?, next_step?, next_step_on?, off_list?, same_as?}: set, clear (null) or leave each field of the card; off_list (mine | same_person, with same_as the person's other account) leaves the account off the list and out of the counts
  *   GET  /admin/cloud/customer/join → (owner only, ONE_ACCOUNT on) ?a=&b=: the preview of joining two accounts of one person (which stays, each side's ways, sites, billing, notes); refusals in words
- *   POST /admin/cloud/customer/join → (owner only, ONE_ACCOUNT on) {a, b, confirm: true, asked}: joins them, writes a note with `asked` (where the person asked) on the kept account, emails both addresses once
+ *   POST /admin/cloud/customer/join → (owner only, ONE_ACCOUNT on) {a, b, confirm: true, asked, asked_from_a: true, asked_from_b: true}: joins them (the two ticks say the ask came from each account's own address or login, and the operator checked it), writes a note with `asked` (where the person asked) and both on the kept account, emails both addresses once
  *   POST /admin/cloud/customer/log  → (owner only) {account_id, kind: note|replied|call|asked, text?, site_id?, save_as?, reason?}: one line of the log
  *   POST /admin/cloud/customer/log/remove → (owner only) {id}: one line of the log goes
  *   POST /admin/cloud/customer/log/told → (owner only) {id, told?}: the person was told about what they asked for (told: false takes it back)
@@ -448,12 +448,43 @@ async function session(request, env) {
   const raw = await env.KILN.get(`csess:${sid}`);
   if (!raw) return null;
   const sess = JSON.parse(raw);
-  // A sign-in whose account was joined into another (worker/joins.js) is signed out: the next sign-in finds the kept account.
-  if (sess && await joinedAway(env, sess.account_id)) {
+  // Each request reads the session's account once: a sign-in whose account was joined into another (worker/joins.js)
+  // is signed out, and so is one whose own way to sign in was taken off the account (/cloud/ways/remove) or moved
+  // to another account. The KV sweep at removal is a tidy-up only.
+  if (sess && !(await sessionStillFits(env, sess))) {
     try { await env.KILN.delete(`csess:${sid}`); } catch { /* it goes after 30 days anyway */ }
     return null;
   }
   return sess;
+}
+/**
+ * Whether a session still matches its account: a Google session needs the
+ * account's Google id to be its own, a session from an emailed link needs the
+ * address to be the account's email way (or its Google address, as an email
+ * sign-in finds it), and a GitHub session needs the account to still hold a
+ * GitHub way, the same GitHub number when both are known (ONE_ACCOUNT on,
+ * the only time ways are taken off or moved). A session whose account is not
+ * there, or any session with the switch off, is signed out only when its
+ * account was joined away, as before; a database that cannot be read decides
+ * nothing here.
+ */
+async function sessionStillFits(env, sess) {
+  let row;
+  try { row = env?.kiln_cloud ? await env.kiln_cloud.prepare('SELECT github_id, github_login, google_sub, google_email, signin_email FROM accounts WHERE id = ?').bind(String(sess.account_id || '')).first() : undefined; }
+  catch { return true; }
+  // Ways are taken off and moved only while ONE_ACCOUNT is on: with it off, a session is checked as before, for a join alone.
+  if (!row || !oneAccountOn(env)) return !(await joinedAway(env, sess.account_id));
+  const low = (x) => String(x || '').trim().toLowerCase();
+  if (sess.google) return !!row.google_sub && (!sess.google.sub || String(sess.google.sub) === String(row.google_sub));
+  if (sess.byEmail) {
+    const at = low(sess.byEmail.email);
+    return !!at && (at === low(row.signin_email) || (!!row.google_sub && at === low(row.google_email)));
+  }
+  if (sess.login || sess.uid != null) {
+    if (row.github_id == null && !row.github_login) return false;
+    return !(sess.uid != null && row.github_id != null && String(sess.uid) !== String(row.github_id));
+  }
+  return true;
 }
 
 // ─── Accounts + sites (D1) ────────────────────────────────────────────────────
@@ -647,11 +678,17 @@ async function confirmedAccounts(env, email, { one = oneAccountOn(env) } = {}) {
   if (!mailAddress(want)) return [];
   if (one) {
     // ONE_ACCOUNT on (engage.js): every account the address was confirmed for, also one that began with GitHub,
-    // apart from the operator's (github_id = CLOUD_ADMIN_ID): an address reaches that one only as its own
-    // email way (signin_email), and no new way is ever added to it by address.
+    // apart from the operator's (its account id, operatorAccountId: CLOUD_ADMIN_ID, or CLOUD_ADMIN when no id is
+    // set; and github_id = CLOUD_ADMIN_ID): an address reaches that one only as its own email way (signin_email),
+    // and no new way is ever added to it by address. A Google address Google is not the authority for (anything
+    // but Gmail; hd is not kept) proves nothing later, so on that arm an account that began with GitHub stays
+    // out, as with the switch off.
     const admin = String(env.CLOUD_ADMIN_ID || '').trim();
-    const all = await env.kiln_cloud.prepare(`SELECT * FROM accounts WHERE (signin_email = ? OR (google_sub IS NOT NULL AND lower(google_email) = ?))
-        AND (github_id IS NULL OR ? = '' OR CAST(github_id AS TEXT) != ? OR signin_email = ?)`).bind(want, want, admin, admin, want).all();
+    const opId = (await operatorAccountId(env)) || '';
+    const gmail = provedAddress('google', { email: want, email_verified: 'true' }) ? 1 : 0;
+    const all = await reachedWithoutGitHub((noGitHub) => env.kiln_cloud.prepare(`SELECT * FROM accounts WHERE (signin_email = ? OR (google_sub IS NOT NULL AND lower(google_email) = ? AND (? = 1 OR ${noGitHub})))
+        AND (github_id IS NULL OR ? = '' OR CAST(github_id AS TEXT) != ? OR signin_email = ?)
+        AND (? = '' OR id != ? OR signin_email = ?)`).bind(want, want, gmail, admin, admin, want, opId, opId, want).all());
     return (all && all.results) || [];
   }
   const found = await reachedWithoutGitHub((noGitHub) => env.kiln_cloud.prepare(`SELECT * FROM accounts WHERE ${noGitHub}
@@ -673,13 +710,16 @@ async function emailAccount(env, email, { proved = false } = {}) {
   const want = String(email || '').trim().toLowerCase();
   if (!mailAddress(want)) throw new Error('no address');
   // ONE_ACCOUNT on and a link opened in time: the account whose email way is this address comes first; else the one
-  // account whose Google sign-in confirmed it, which takes the address as its email way too (`joined`).
+  // account whose Google sign-in confirmed it. That account takes the address as its email way too (`joined`) only
+  // when its Google address is Gmail, which Google is the authority for; an account found by any other Google
+  // address is signed in to without anything written, as with the switch off.
   const one = proved && oneAccountOn(env);
   let found = await confirmedAccounts(env, want, { one });
   const own = one && found.find(a => a.signin_email === want);
   if (own) return { account: own };
   if (found.length > 1) return { twice: true };
-  if (found.length === 1 && one && mayAddWay(found[0], 'email', { adminId: env.CLOUD_ADMIN_ID })) {
+  if (found.length === 1 && one && provedAddress('google', { email: found[0].google_email, email_verified: 'true' }) === want
+      && mayAddWay(found[0], 'email', { adminId: env.CLOUD_ADMIN_ID, opId: await operatorAccountId(env) })) {
     let joined = false;
     try { joined = !!(await env.kiln_cloud.prepare('UPDATE accounts SET signin_email = ? WHERE id = ? AND signin_email IS NULL').bind(want, found[0].id).run())?.meta?.changes; }
     catch { /* another account took the address as its email way a moment ago: this sign-in still lands here, as before */ }
@@ -915,6 +955,7 @@ const OP_JOIN_REFUSED = {
 };
 const OP_JOIN_NOT_NOW = 'The join did not go through just now. Nothing was changed. Open the customer again and try once more.';
 const OP_JOIN_ASKED = 'Say where they asked: their words, or the date of their email. Nothing was changed.';
+const OP_JOIN_ASKED_FROM = 'Tick both boxes first: the ask came from each account\'s own address or login, and you checked it. Nothing was changed.';
 
 /** Whether the database has account_joins (migration 0034). Without it nothing is joined. */
 async function canJoin(env) {
@@ -1037,7 +1078,7 @@ const wayWords = (ways) => ways.map(w => w.kind === 'github' ? `GitHub (${w.labe
 async function addWayCame(env, accountId, add) {
   const row = await env.kiln_cloud.prepare('SELECT id, github_id, github_login, google_sub, signin_email FROM accounts WHERE id = ?').bind(accountId).first();
   if (!row) return json({ error: 'not signed in' }, 401);
-  if (!mayAddWay(row, add.kind, { adminId: env.CLOUD_ADMIN_ID })) return json({ error: WAY_HAS[add.kind], code: 'has_way' }, 409);
+  if (!mayAddWay(row, add.kind, { adminId: env.CLOUD_ADMIN_ID, opId: await operatorAccountId(env) })) return json({ error: WAY_HAS[add.kind], code: 'has_way' }, 409);
   let done;
   try {
     done = add.kind === 'google'
@@ -1078,13 +1119,16 @@ async function operatorJoin(request, env, url, { dash, later }) {
   if (!choice.ok) return refuse(choice.refused);
   const { kept, joined } = choice;
   if (get) {
-    const side = async (id) => ({ ...(await joinSide(env, id)), ...(await notesSide(env, id)) });
+    const side = async (id) => ({ ...(await joinSide(env, id)), ...(await notesSide(env, id)), who: await askedFrom(env, id) });
     const A = await side(a), B = await side(b);
     return json({ ok: true, stays: kept === a ? 'a' : 'b', kept, joined, because: A.billing || B.billing ? 'billing' : 'older', a: A, b: B }, 200, { 'Cache-Control': 'no-store' });
   }
   if (body?.confirm !== true) return json({ ok: false, error: 'Nothing was changed: the join needs confirm: true.', code: 'confirm' }, 400);
   const asked = String(body?.asked ?? '').replace(/\s+/g, ' ').trim().slice(0, 500);
   if (!asked) return json({ ok: false, error: OP_JOIN_ASKED, code: 'asked' }, 400);
+  // One tick per account in the dialog: the ask came from that account's own address or login, and the operator checked it.
+  if (body?.asked_from_a !== true || body?.asked_from_b !== true) return json({ ok: false, error: OP_JOIN_ASKED_FROM, code: 'asked_from' }, 400);
+  const fromA = await askedFrom(env, a), fromB = await askedFrom(env, b);
   // Both addresses and the joined account's name, read while it is still there.
   const toKept = await accountAddress(env, kept), toJoined = await accountAddress(env, joined);
   const who = waysOf(await wayRow(env, joined))[0]?.label || joined;
@@ -1095,7 +1139,7 @@ async function operatorJoin(request, env, url, { dash, later }) {
     return json({ ok: false, error: OP_JOIN_NOT_NOW, code: 'not_now' }, 503);
   }
   if (!out.ok) return out.refused === 'changed' || out.refused === 'other_stays' ? json({ ok: false, error: OP_JOIN_NOT_NOW, code: 'not_now' }, 503) : refuse(out.refused);
-  try { await addLine(env, { account_id: kept, kind: 'note', text: `Joined ${who} into this account. Where they asked: ${asked}`, by: 'operator' }); }
+  try { await addLine(env, { account_id: kept, kind: 'note', text: `Joined ${who} into this account. Where they asked: ${asked}. Checked that the ask came from ${fromA} and from ${fromB}.`, by: 'operator' }); }
   catch (e) { console.warn(JSON.stringify({ evt: 'join_note_not_written', detail: String(e?.message || e).slice(0, 160) })); }
   const ways = waysOf(await wayRow(env, kept));
   const tidy = (async () => {
@@ -1106,6 +1150,10 @@ async function operatorJoin(request, env, url, { dash, later }) {
   })().catch(e => console.warn(JSON.stringify({ evt: 'after_operator_join_failed', detail: String(e?.message || e).slice(0, 160) })));
   if (typeof later === 'function') later(tidy); else await tidy;
   return json({ ok: true, kept, joined, ways }, 200, { 'Cache-Control': 'no-store' });
+}
+/** Who an account is in the operator's join dialog: the address we write to, else its first way to sign in. */
+async function askedFrom(env, id) {
+  return (await accountAddress(env, id)) || waysOf(await wayRow(env, id))[0]?.label || id;
 }
 /** The customer page's joins (ONE_ACCOUNT on): that a join can be offered, and the accounts joined into this one, from account_joins. */
 async function withJoins(env, said, account) {
@@ -2665,7 +2713,9 @@ export async function moreFreeDays(env, siteId, { always = false, within = null,
  */
 export function isCloudAdmin(sess, env) {
   if (!sess) return false;
-  if (withoutGitHub(sess)) return false;   // the operator is a GitHub person: a Google or email sign-in is never the operator, whatever GitHub account its Kiln account is connected to
+  // The operator is a GitHub person: a session that came in by Google or by email is never the operator, whatever
+  // GitHub account its Kiln account is connected to, also one that connected GitHub since (it then carries a login too).
+  if (withoutGitHub(sess) || sess.google || sess.byEmail) return false;
   const id = String(env.CLOUD_ADMIN_ID || '').trim();
   if (id) return /^\d+$/.test(id) && sess.uid != null && String(sess.uid) === id;
   return !!env.CLOUD_ADMIN && sess.login === env.CLOUD_ADMIN;
@@ -3153,7 +3203,7 @@ async function provedTarget(env, way, claims) {
   const address = provedAddress(way, claims);
   if (!address) return null;
   const found = await confirmedAccounts(env, address, { one: true });
-  return found.length === 1 && mayAddWay(found[0], way, { adminId: env.CLOUD_ADMIN_ID }) ? found[0] : null;
+  return found.length === 1 && mayAddWay(found[0], way, { adminId: env.CLOUD_ADMIN_ID, opId: await operatorAccountId(env) }) ? found[0] : null;
 }
 
 const attrText = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);

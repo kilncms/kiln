@@ -272,10 +272,13 @@ export function provedAddress(way, { email, email_verified, hd, byOurLink } = {}
  * Whether an account may take a new way to sign in of this kind by itself: only
  * when it has none of that kind (a recycled Workspace address arrives with a new
  * Google id and never replaces the old holder's), and never the operator's
- * account (`github_id` = CLOUD_ADMIN_ID), which no automatic join targets.
+ * account, which no automatic join targets: by its account id (`opId`, from
+ * operatorAccountId, which also knows the operator by CLOUD_ADMIN when no id
+ * is set) and by `github_id` = CLOUD_ADMIN_ID.
  */
-export function mayAddWay(account, way, { adminId } = {}) {
+export function mayAddWay(account, way, { adminId, opId } = {}) {
   if (!account) return false;
+  if (opId && account.id === opId) return false;
   const admin = String(adminId ?? '').trim();
   if (admin && account.github_id !== null && account.github_id !== undefined && String(account.github_id) === admin) return false;
   if (way === 'google') return !account.google_sub;

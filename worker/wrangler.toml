@@ -210,6 +210,7 @@ enabled = true
 ALLOWED_ORIGINS = "https://staging.kilncms.com,https://kiln-demo.pages.dev,http://localhost:8788,http://localhost:8787,http://127.0.0.1:8788"
 CLOUD_DASHBOARD = "https://staging-app.kilncms.com"
 CLOUD_ADMIN = "erikkwilder"
+CLOUD_ADMIN_ID = "3237366"     # the same GitHub person as production: the operator is known by number, never by a login that can be renamed
 # Hosting (the Kiln Cloud + hosting plan): the Cloudflare account that holds
 # customers' sites, and nothing else. Sites put up from staging carry "stg-"
 # so they are told apart from real ones. The token is the secret

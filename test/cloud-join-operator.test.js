@@ -104,13 +104,19 @@ test("the operator's join: the preview says which stays, the ask is required, bo
   assert.deepEqual(pv.b.ways, [{ kind: 'email', label: 'rosa@gmail.com' }]);
   assert.deepEqual(pv.b.notes, { stopped_at: null, paused_until: null });
   const before = await snapshot(env);
-  for (const body of [{ a: 'acct-g', b: 'acct-mail', confirm: true }, { a: 'acct-g', b: 'acct-mail', confirm: true, asked: '   ' }, { a: 'acct-g', b: 'acct-mail', asked: 'email of 4 Dec' }]) {
+  for (const body of [{ a: 'acct-g', b: 'acct-mail', confirm: true }, { a: 'acct-g', b: 'acct-mail', confirm: true, asked_from_a: true, asked_from_b: true, asked: '   ' }, { a: 'acct-g', b: 'acct-mail', asked: 'email of 4 Dec' }]) {
     const r = await join(env, body);
     assert.equal(r.status, 400);
     assert.equal((await r.json()).code, body.confirm ? 'asked' : 'confirm');
   }
-  assert.equal(await snapshot(env), before, 'nothing changes without the ask and the confirm');
-  const r = await join(env, { a: 'acct-g', b: 'acct-mail', confirm: true, asked: 'Her email of 4 December: "please make my two logins one"' });
+  for (const ticks of [{}, { asked_from_a: true }, { asked_from_b: true }, { asked_from_a: 'yes', asked_from_b: true }]) {
+    const r = await join(env, { a: 'acct-g', b: 'acct-mail', confirm: true, asked: 'email of 4 Dec', ...ticks });
+    assert.equal(r.status, 400, JSON.stringify(ticks));
+    assert.equal((await r.json()).code, 'asked_from', 'both ticks are needed: the ask came from each account');
+  }
+  assert.equal(typeof pv.a.who, 'string'); assert.ok(pv.a.who && pv.b.who, 'the preview names who each account is, for the ticks');
+  assert.equal(await snapshot(env), before, 'nothing changes without the ask, the two ticks and the confirm');
+  const r = await join(env, { a: 'acct-g', b: 'acct-mail', confirm: true, asked_from_a: true, asked_from_b: true, asked: 'Her email of 4 December: "please make my two logins one"' });
   assert.equal(r.status, 200);
   const done = await r.json();
   assert.equal(done.kept, 'acct-mail');
@@ -120,7 +126,7 @@ test("the operator's join: the preview says which stays, the ask is required, bo
   assert.equal(row(env, "SELECT \"by\" FROM account_joins WHERE from_id = 'acct-g'").by, 'operator');
   const note = row(env, "SELECT kind, text, \"by\" FROM customer_log WHERE account_id = 'acct-mail' AND kind = 'note'");
   assert.equal(note.by, 'operator');
-  assert.match(note.text, /^Joined rosa\.work@gmail\.com into this account\. Where they asked: Her email of 4 December/);
+  assert.match(note.text, /^Joined rosa\.work@gmail\.com into this account\. Where they asked: Her email of 4 December.*\. Checked that the ask came from \S+ and from \S+\.$/);
   assert.deepEqual(env.sent.map(m => m.to).sort(), ['rosa.work@gmail.com', 'rosa@gmail.com']);
   for (const m of env.sent) {
     assert.equal(m.subject, 'Your two Kiln accounts are now one');
@@ -141,9 +147,9 @@ test("the operator's join is refused in words: both with billing, its own accoun
   assert.equal(p.status, 409);
   const said = await p.json();
   assert.equal(said.code, 'both_billing'); assert.match(said.error, /^Both accounts have billing/);
-  assert.equal((await (await join(env, { a: 'acct-g', b: 'acct-mail', confirm: true, asked: 'their email' })).json()).code, 'both_billing');
+  assert.equal((await (await join(env, { a: 'acct-g', b: 'acct-mail', confirm: true, asked_from_a: true, asked_from_b: true, asked: 'their email' })).json()).code, 'both_billing');
   assert.equal((await (await look(env, 'acct-op', 'acct-mail')).json()).code, 'operator');
-  assert.equal((await (await join(env, { a: 'acct-mail', b: 'acct-op', confirm: true, asked: 'x' })).json()).code, 'operator');
+  assert.equal((await (await join(env, { a: 'acct-mail', b: 'acct-op', confirm: true, asked_from_a: true, asked_from_b: true, asked: 'x' })).json()).code, 'operator');
   assert.equal((await (await look(env, 'acct-mail', 'acct-mail')).json()).code, 'same');
   // The operator's Kiln account signed in with Google or a link is not the operator, whatever GitHub id it carries.
   signedIn(env, 'tok-opg', { account_id: 'acct-op', uid: Number(ADMIN), login: null, google: { sub: 'g-op', email: 'op@gmail.com', name: null } });
@@ -152,7 +158,7 @@ test("the operator's join is refused in words: both with billing, its own accoun
   for (const t of ['tok-opg', 'tok-ope', 'tok-rosa']) {
     const h = { Authorization: `Bearer ${t}`, Origin: DASH };
     assert.equal((await look(env, 'acct-g', 'acct-mail', h)).status, 403, t);
-    assert.equal((await join(env, { a: 'acct-g', b: 'acct-mail', confirm: true, asked: 'x' }, h)).status, 403, t);
+    assert.equal((await join(env, { a: 'acct-g', b: 'acct-mail', confirm: true, asked_from_a: true, asked_from_b: true, asked: 'x' }, h)).status, 403, t);
   }
   assert.equal(await snapshot(env), before);
   assert.equal(env.sent.length, 0);
@@ -160,7 +166,7 @@ test("the operator's join is refused in words: both with billing, its own accoun
 
 test("30 of the operator's confirms at once give one join, one note and one email to each address", { skip: d1Skip }, async () => {
   const env = world(); operator(env); twoOfRosa(env);
-  const rs = await Promise.all(Array.from({ length: 30 }, () => join(env, { a: 'acct-mail', b: 'acct-g', confirm: true, asked: 'her email of 4 Dec' })));
+  const rs = await Promise.all(Array.from({ length: 30 }, () => join(env, { a: 'acct-mail', b: 'acct-g', confirm: true, asked_from_a: true, asked_from_b: true, asked: 'her email of 4 Dec' })));
   assert.equal(rs.filter(r => r.status === 200).length, 1);
   assert.equal(count(env, 'account_joins'), 1);
   assert.equal(row(env, "SELECT COUNT(*) n FROM customer_log WHERE kind = 'note'").n, 1);
@@ -170,7 +176,7 @@ test("30 of the operator's confirms at once give one join, one note and one emai
 test("ONE_ACCOUNT off: the operator's join answers 404 and the card has no joins", { skip: d1Skip }, async () => {
   const env = world(false); operator(env); twoOfRosa(env);
   assert.equal((await look(env, 'acct-g', 'acct-mail')).status, 404);
-  assert.equal((await join(env, { a: 'acct-g', b: 'acct-mail', confirm: true, asked: 'x' })).status, 404);
+  assert.equal((await join(env, { a: 'acct-g', b: 'acct-mail', confirm: true, asked_from_a: true, asked_from_b: true, asked: 'x' })).status, 404);
   const card = await (await req(env, '/admin/cloud/customer?account=acct-mail', { headers: OP })).json();
   assert.equal('joins' in card, false);
 });

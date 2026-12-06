@@ -542,7 +542,7 @@ test('what needs a GitHub sign-in is decided by the session, and what needs a co
 
   // The operator is a GitHub sign-in: the same account signed in by email is not the operator.
   assert.equal(isCloudAdmin(sessionOf(e, without), e), false);
-  assert.equal(isCloudAdmin(sessionOf(e, withGitHub), e), true);
+  assert.equal(isCloudAdmin(sessionOf(e, withGitHub), e), false, 'a session that came in by email is never the operator, also after it connected GitHub: the operator signs in with GitHub');
 
   // The address Kiln writes to stays the confirmed one, however the person signed in today.
   assert.deepEqual(await answer(await post(e, '/cloud/account', { email: 'typed@example.com' }, withGitHub)), { status: 403, body: { error: LINKED_ADDRESS, code: 'google_address' } });
