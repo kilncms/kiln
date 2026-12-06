@@ -107,6 +107,8 @@ USAGE_RECEIVER = "off"
 USAGE_PINGS = "off"
 # One person, one account (engage.js oneAccountOn): a proved address joins the one account that has it.
 ONE_ACCOUNT = "off"
+# Bring your own host (engage.js ownHostMoveOn, own-host.js): the plan and host chosen for a copy, and $4.99 for a kept site.
+OWN_HOST_MOVE = "off"
 # What the operator hears about customers (worker/owner-alerts.js): one email
 # to the operator, "Kiln: ...", when somebody subscribes, publishes a first
 # change during the free days, sets a subscription to end, or a payment fails,
@@ -316,6 +318,8 @@ USAGE_RECEIVER = "on"
 USAGE_PINGS = "off"
 # One person, one account (engage.js oneAccountOn): a proved address joins the one account that has it.
 ONE_ACCOUNT = "on"
+# Bring your own host (engage.js ownHostMoveOn, own-host.js): the plan and host chosen for a copy, and $4.99 for a kept site.
+OWN_HOST_MOVE = "on"
 # Staging's own reply address: the replies handler reads it, and staging's
 # notes carry it as their Reply-To. Production's stays hello@kilncms.com.
 CUSTOMER_MAIL_REPLY_TO = "staging-replies@kilncms.com"
@@ -491,6 +495,8 @@ USAGE_RECEIVER = "on"
 USAGE_PINGS = "off"
 # One person, one account (engage.js oneAccountOn): a proved address joins the one account that has it.
 ONE_ACCOUNT = "on"
+# Bring your own host (engage.js ownHostMoveOn, own-host.js): the plan and host chosen for a copy, and $4.99 for a kept site.
+OWN_HOST_MOVE = "off"
 
 [[env.production.kv_namespaces]]
 binding = "KILN"

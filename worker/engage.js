@@ -24,6 +24,9 @@
  *                      and the daily public npm and GitHub numbers (usage.js, migration 0033)
  *   ONE_ACCOUNT        one person, one account: a Google sign-in whose address Google runs, or a link we emailed opened
  *                      in time, that matches exactly one account signs in to it and adds the way (cloud.js, joins.js)
+ *   OWN_HOST_MOVE      bring your own host (own-host.js, migration 0035): a copy keeps the plan and host chosen in the
+ *                      wizard, a kept site may pay the Kiln Cloud price at checkout when its host publishes from GitHub,
+ *                      and a kept site paid at that price is marked as waiting for its move; /cloud/me says so
  *
  * Each is on only when its setting is exactly "on", there is a database, and
  * what it stands on is there too (said at each below). While one is off its
@@ -37,7 +40,7 @@ import { cardOn } from './customer-card.js';
 import { bringOn } from './bring.js';
 
 /** The eight settings, in the order above. */
-export const ENGAGE_SWITCHES = Object.freeze(['FIRST_QUESTIONS', 'ADDRESS_CONFIRM', 'LEAVING_QUESTIONS', 'CAME_FROM_PAGES', 'EDITOR_DAYS', 'SET_UP_FOR_ME', 'OPERATOR_COPY', 'AUTO_NOTES', 'REPLIES_IN', 'PROSPECTS', 'CARD_EARLY', 'USAGE_RECEIVER', 'ONE_ACCOUNT']);
+export const ENGAGE_SWITCHES = Object.freeze(['FIRST_QUESTIONS', 'ADDRESS_CONFIRM', 'LEAVING_QUESTIONS', 'CAME_FROM_PAGES', 'EDITOR_DAYS', 'SET_UP_FOR_ME', 'OPERATOR_COPY', 'AUTO_NOTES', 'REPLIES_IN', 'PROSPECTS', 'CARD_EARLY', 'USAGE_RECEIVER', 'ONE_ACCOUNT', 'OWN_HOST_MOVE']);
 
 const set = (env, name) => String(env?.[name] || '').trim() === 'on' && !!env?.kiln_cloud;
 
@@ -85,6 +88,8 @@ export const prospectsOn = (env) => set(env, 'PROSPECTS') && customerMailOn(env)
 export const cardEarlyOn = (env) => set(env, 'CARD_EARLY');
 /** One person, one account (cloud.js, joins.js): a Google sign-in or an emailed link with a proved address joins the one account that has it. */
 export const oneAccountOn = (env) => set(env, 'ONE_ACCOUNT');
+/** Bring your own host (cloud.js, own-host.js): the chosen plan and host are kept, and $4.99 is sold for a kept site whose host publishes from GitHub. */
+export const ownHostMoveOn = (env) => set(env, 'OWN_HOST_MOVE');
 
 /** A customer's route while its piece is off: nothing was read or written. */
 export const OFF = Object.freeze({ ok: true, recorded: false, reason: 'off' });
