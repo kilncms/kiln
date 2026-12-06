@@ -507,6 +507,19 @@ test('hosting: when a hosted site comes down, in so many words', () => {
   assert.equal(hostingEndsAt({ ...paid, status: 'trialing', access_until: null }, now), null);
   assert.equal(hostingEndReason({ ...paid, status: 'canceled' }), 'plan_ended');
   assert.equal(hostingEndsAt(null, now), null);
+  // a card added on the free days and cancelled before the first charge (CARD_EARLY): as a trial, three days after its end
+  const added = now - 10 * day, trialEnd = added + 7 * day;
+  const card = { stripe_subscription_id: 'sub_1', status: 'canceled', created_at: added, access_until: trialEnd };
+  assert.equal(hostingEndsAt(card, now), trialEnd + 3 * day);
+  assert.equal(hostingEndReason(card), 'trial_ended');
+  assert.equal(hostingEndsAt({ ...card, paid_until: null }, now), trialEnd + 3 * day, 'no paid-until day on record');
+  // ...but never a site that was paid: a paid-until day, or an end past the free days (a paid month is longer)
+  assert.equal(hostingEndsAt({ ...card, paid_until: trialEnd }, now), trialEnd + 30 * day);
+  assert.equal(hostingEndReason({ ...card, paid_until: trialEnd }), 'plan_ended');
+  const month = { ...card, created_at: now - 40 * day, access_until: now - 40 * day + 35 * day };
+  assert.equal(hostingEndsAt(month, now), month.access_until + 30 * day);
+  assert.equal(hostingEndReason(month), 'plan_ended');
+  assert.equal(hostingEndsAt({ ...card, status: 'past_due' }, now), trialEnd + 30 * day, 'a first charge that failed takes the failed-payment path');
 });
 
 test('hosting: a plan that is cancelled and then runs out leaves its day on record, so the site is on its way down and not left up for want of one', { skip: d1Skip }, async () => {
