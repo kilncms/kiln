@@ -59,10 +59,11 @@ async function ask(env, body, opts = {}) {
 const good = (email, more = {}) => ({ email, turnstile: 'good', ...more });
 const words = (site) => [
   'Hello,',
-  `This is Olive, the founder of Kiln. Thank you for asking how Kiln would work for ${site}.`,
-  "Kiln lets you change the words and pictures on your website by clicking on them, right on the page, and publishing when you're ready. If your site was made with a site builder, we copy its pages into Kiln for you. If it lives on GitHub, Kiln works with it where it is.",
+  `This is Olive, the founder of Kiln. Thank you for asking how Kiln would work for ${site}!`,
+  "With Kiln, you change the words and pictures on your website by clicking on them, right on the page, and publishing when you're ready. If your site was made with a site builder, we make a copy of its pages in Kiln for you. If your site's files are on GitHub, Kiln works with them where they are.",
   "To try it, sign up and tell us where your site is now. The first 7 days are free, and we don't ask for a card:\nhttps://app.example/",
-  'If you have a question first, just reply to this email. It comes straight to me.',
+  'If you have a question first, please reply to this email. It comes straight to me.',
+  'Thanks again for your interest in Kiln!',
   'Olive Example\nKiln',
   "You're receiving this because this address was entered on kilncms.com to ask how Kiln works. We won't email you again unless you sign up.",
 ].join('\n\n');

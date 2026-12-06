@@ -100,10 +100,11 @@ export function prospectMail(env) {
   const dash = `${String(env?.CLOUD_DASHBOARD || 'https://app.kilncms.com').replace(/\/+$/, '')}/`;
   const text = [
     'Hello,',
-    `This is ${first}, the founder of Kiln. Thank you for asking how Kiln would work for your site.`,
-    "Kiln lets you change the words and pictures on your website by clicking on them, right on the page, and publishing when you're ready. If your site was made with a site builder, we copy its pages into Kiln for you. If it lives on GitHub, Kiln works with it where it is.",
+    `This is ${first}, the founder of Kiln. Thank you for asking how Kiln would work for your site!`,
+    "With Kiln, you change the words and pictures on your website by clicking on them, right on the page, and publishing when you're ready. If your site was made with a site builder, we make a copy of its pages in Kiln for you. If your site's files are on GitHub, Kiln works with them where they are.",
     `To try it, sign up and tell us where your site is now. The first 7 days are free, and we don't ask for a card:\n${dash}`,
-    'If you have a question first, just reply to this email. It comes straight to me.',
+    'If you have a question first, please reply to this email. It comes straight to me.',
+    'Thanks again for your interest in Kiln!',
     `${full}\nKiln`,
     PROSPECT_FOOTER,
   ].join('\n\n');
