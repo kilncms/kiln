@@ -6,6 +6,17 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.19.15] - 2026-12-06
+
+This release is for the operator of Kiln Cloud. Nothing changes for customers: the move to your own host is still on only for the operator's own accounts.
+
+### Changed
+
+- A site waiting to move to its own host cannot connect a domain to Kiln; the person is asked to connect it at their own host once the move is finished.
+- The temporary address of an unfinished move is marked before it comes down, and only while the site still waits, so a payment for hosting that lands at the same moment always wins.
+- The day-14 notice to someone whose subscription is set to end tells them to resume it before switching to Kiln Cloud + hosting.
+- The move's notes go to the people the move is switched on for; every other note keeps its audience.
+
 ## [0.19.14] - 2026-12-06
 
 This release is for the operator of Kiln Cloud. Nothing changes for customers: the move to your own host is still on only for the operator's own accounts.
