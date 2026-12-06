@@ -22,6 +22,8 @@
  *                      Kiln would work for their site (prospects.js, migration 0032); off, POST /prospects/ask answers 404
  *   USAGE_RECEIVER     anonymous usage pings from copies of Kiln that people run themselves (POST /usage/ping),
  *                      and the daily public npm and GitHub numbers (usage.js, migration 0033)
+ *   ONE_ACCOUNT        one person, one account: a Google sign-in whose address Google runs, or a link we emailed opened
+ *                      in time, that matches exactly one account signs in to it and adds the way (cloud.js, joins.js)
  *
  * Each is on only when its setting is exactly "on", there is a database, and
  * what it stands on is there too (said at each below). While one is off its
@@ -35,7 +37,7 @@ import { cardOn } from './customer-card.js';
 import { bringOn } from './bring.js';
 
 /** The eight settings, in the order above. */
-export const ENGAGE_SWITCHES = Object.freeze(['FIRST_QUESTIONS', 'ADDRESS_CONFIRM', 'LEAVING_QUESTIONS', 'CAME_FROM_PAGES', 'EDITOR_DAYS', 'SET_UP_FOR_ME', 'OPERATOR_COPY', 'AUTO_NOTES', 'REPLIES_IN', 'PROSPECTS', 'CARD_EARLY', 'USAGE_RECEIVER']);
+export const ENGAGE_SWITCHES = Object.freeze(['FIRST_QUESTIONS', 'ADDRESS_CONFIRM', 'LEAVING_QUESTIONS', 'CAME_FROM_PAGES', 'EDITOR_DAYS', 'SET_UP_FOR_ME', 'OPERATOR_COPY', 'AUTO_NOTES', 'REPLIES_IN', 'PROSPECTS', 'CARD_EARLY', 'USAGE_RECEIVER', 'ONE_ACCOUNT']);
 
 const set = (env, name) => String(env?.[name] || '').trim() === 'on' && !!env?.kiln_cloud;
 
@@ -81,6 +83,8 @@ export const usageReceiverOn = (env) => set(env, 'USAGE_RECEIVER');
 export const prospectsOn = (env) => set(env, 'PROSPECTS') && customerMailOn(env) && !!operatorFirst(env);
 /** Ask for the card once a site's first change is published, and charge nothing until its free days end: Checkout asks Stripe for a trial to that day (cloud.js cardEarlyChargesOn, billing.js). Off: Checkout charges at once, as before. */
 export const cardEarlyOn = (env) => set(env, 'CARD_EARLY');
+/** One person, one account (cloud.js, joins.js): a Google sign-in or an emailed link with a proved address joins the one account that has it. */
+export const oneAccountOn = (env) => set(env, 'ONE_ACCOUNT');
 
 /** A customer's route while its piece is off: nothing was read or written. */
 export const OFF = Object.freeze({ ok: true, recorded: false, reason: 'off' });

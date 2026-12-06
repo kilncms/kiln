@@ -92,10 +92,11 @@ const READERS = {
   PROSPECTS: [engage.prospectsOn, ['NOTIFY', 'CUSTOMER_MAIL_FROM', 'OPERATOR_NAME']],
   CARD_EARLY: [engage.cardEarlyOn, []],
   USAGE_RECEIVER: [engage.usageReceiverOn, []],
+  ONE_ACCOUNT: [engage.oneAccountOn, []],
 };
 
-test('the twelve settings: each is on only when it is exactly "on", there is a database and what it stands on is there, and none turns another on', () => {
-  assert.deepEqual([...engage.ENGAGE_SWITCHES], ['FIRST_QUESTIONS', 'ADDRESS_CONFIRM', 'LEAVING_QUESTIONS', 'CAME_FROM_PAGES', 'EDITOR_DAYS', 'SET_UP_FOR_ME', 'OPERATOR_COPY', 'AUTO_NOTES', 'REPLIES_IN', 'PROSPECTS', 'CARD_EARLY', 'USAGE_RECEIVER']);
+test('the thirteen settings: each is on only when it is exactly "on", there is a database and what it stands on is there, and none turns another on', () => {
+  assert.deepEqual([...engage.ENGAGE_SWITCHES], ['FIRST_QUESTIONS', 'ADDRESS_CONFIRM', 'LEAVING_QUESTIONS', 'CAME_FROM_PAGES', 'EDITOR_DAYS', 'SET_UP_FOR_ME', 'OPERATOR_COPY', 'AUTO_NOTES', 'REPLIES_IN', 'PROSPECTS', 'CARD_EARLY', 'USAGE_RECEIVER', 'ONE_ACCOUNT']);
   assert.deepEqual(Object.keys(READERS), [...engage.ENGAGE_SWITCHES]);
   for (const [name, [isOn, needs]] of Object.entries(READERS)) {
     assert.equal(isOn({ ...STANDING, [name]: 'on' }), true, `${name} on`);
