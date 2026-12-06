@@ -87,7 +87,7 @@ const GH = 'https://api.github.com';
 const UA = 'kiln-auth-worker';
 // Reported by /healthz for the editor's capability handshake (§13). Keep in
 // step with package.json "version" when cutting a release.
-const WORKER_VERSION = '0.19.7';
+const WORKER_VERSION = '0.19.8';
 
 import { runAutoNotes, stopNotesPage, stopNotes } from './auto-notes.js';
 import { autoNotesMode } from './engage.js';

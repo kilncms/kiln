@@ -1,6 +1,6 @@
 /**
  * Anonymous usage from copies of Kiln that people install and run themselves,
- * and the public npm and GitHub numbers, one line a day (migration 0034).
+ * and the public npm and GitHub numbers, one line a day (migration 0033).
  *
  * It names no one. A ping carries a random install id the copy made for
  * itself, the Kiln version, the command, the adapter, Node's major version,
@@ -94,7 +94,7 @@ const UPSERT_PING = `INSERT INTO usage_pings (install_id, day, version, command,
 /**
  * Stores a ping that readPing let through. `{ status: 204 }` when kept,
  * `{ status: 429 }` when the install has sent too many today, `{ status: 404 }`
- * while the switch is off or on a database migration 0034 has not reached.
+ * while the switch is off or on a database migration 0033 has not reached.
  * It throws when the database cannot be asked otherwise (index.js answers 503).
  */
 export async function receivePing(env, ping, { now = Date.now() } = {}) {
@@ -111,7 +111,7 @@ export async function receivePing(env, ping, { now = Date.now() } = {}) {
   }
 }
 
-/** Rows older than 400 days go. `{ ran: false }` with no database, or one migration 0034 has not reached. */
+/** Rows older than 400 days go. `{ ran: false }` with no database, or one migration 0033 has not reached. */
 export async function prunePings(env, { now = Date.now() } = {}) {
   if (!env?.kiln_cloud) return { ran: false };
   try {
@@ -192,7 +192,7 @@ export async function runPublicNumbers(env, { now = Date.now() } = {}) {
   if (new Date(now).getUTCHours() < NUMBERS_FROM_HOUR) return { ran: true, due: false };
   const db = env.kiln_cloud;
   const day = utcDay(now);
-  // A database migration 0034 has not reached is asked for nothing, and nothing is fetched for it.
+  // A database migration 0033 has not reached is asked for nothing, and nothing is fetched for it.
   try { await db.prepare('SELECT 1 AS y FROM public_numbers LIMIT 1').first(); }
   catch (e) { if (notReady(e)) return { ran: false, not_ready: true }; throw e; }
   const sources = {};

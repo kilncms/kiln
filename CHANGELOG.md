@@ -6,6 +6,28 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.19.8] - 2026-12-06
+
+This release is for people who run the open-source version, and for the operator of Kiln Cloud.
+
+### Added
+
+- Anonymous usage counts from the open-source version. The install and update
+  commands send one short note when they run: a random install id, the Kiln
+  version, the command, plain HTML or Astro, the Node version and the system
+  type. A copy of the service you run yourself sends one note a week with the
+  same id and rough counts (how many sites and editors, in ranges such as
+  "2-5", and whether anything was published that week). Never a site's
+  address, a name, an email, a file or an IP address. Each is off with one
+  setting: `KILN_TELEMETRY=0` (or the standard `DO_NOT_TRACK=1`) for the
+  commands, `USAGE_PINGS = "off"` in the worker's `wrangler.toml` for the
+  service. `KILN_TELEMETRY_DEBUG=1` prints the note and sends nothing. Every
+  field, with an example, is in `docs/telemetry.md`.
+- Kiln Cloud keeps those counts for 400 days, one row per install a day, and
+  copies the public npm downloads and GitHub stars, forks and open issues once
+  a day. The operator sees open-source use in the admin's Insights, under "The
+  open-source version".
+
 ## [0.19.7] - 2026-12-06
 
 This release is for Kiln Cloud's customers.

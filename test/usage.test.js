@@ -1,6 +1,6 @@
 /**
  * Anonymous usage from copies of Kiln that people run themselves, and the
- * daily public npm and GitHub numbers (worker/usage.js, migration 0034).
+ * daily public npm and GitHub numbers (worker/usage.js, migration 0033).
  * Switched off, the ping route answers 404 and nothing is read, written or
  * fetched. Switched on, a ping keeps only its fixed fields, one row per
  * install per day, and no address anywhere; the connection and the install
@@ -161,7 +161,7 @@ test('the rate limits: per connection by the limiter, and per install at most 24
   assert.deepEqual(await receivePing(b.env, readPing(JSON.stringify(good())).ping, { now: Date.now() + DAY }), { status: 204 });
 });
 
-test('on a database migration 0034 has not reached, a ping is not kept and nothing breaks', { skip: d1Skip }, async () => {
+test('on a database migration 0033 has not reached, a ping is not kept and nothing breaks', { skip: d1Skip }, async () => {
   const kv = fakeKV();
   const env = cloudEnv(kv, { USAGE_RECEIVER: 'on', d1: { upTo: schemaFiles().length - 1 } });
   assert.equal((await ping(env, good())).status, 404);
