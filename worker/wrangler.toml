@@ -495,8 +495,8 @@ USAGE_RECEIVER = "on"
 USAGE_PINGS = "off"
 # One person, one account (engage.js oneAccountOn): a proved address joins the one account that has it.
 ONE_ACCOUNT = "on"
-# Bring your own host (engage.js ownHostMoveOn, own-host.js): the plan and host chosen for a copy, and $4.99 for a kept site.
-OWN_HOST_MOVE = "off"
+# Bring your own host (engage.js ownHostMoveMode, own-host.js, own-move.js): "test" = only the operator's own accounts (card marked mine).
+OWN_HOST_MOVE = "test"
 
 [[env.production.kv_namespaces]]
 binding = "KILN"

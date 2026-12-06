@@ -120,8 +120,9 @@ test('the ten settings: off in the configuration, said in each environment, and 
   const guide = read('ENVIRONMENTS.md');
   for (const name of engage.ENGAGE_SWITCHES) {
     assert.match(section('[vars]'), new RegExp(`^${name} = "off"$`, 'm'), `${name} at the top`);
-    // AUTO_NOTES has a third value, "mine": the notes go only to the operator's own accounts.
-    for (const env of ['staging', 'production']) assert.match(section(`[env.${env}.vars]`), new RegExp(`^${name} = "(on|off${name === 'AUTO_NOTES' ? '|mine' : ''})"$`, 'm'), `${name} in ${env}`);
+    // AUTO_NOTES has a third value, "mine": the notes go only to the operator's own accounts; OWN_HOST_MOVE's "test" is the same idea.
+    const third = { AUTO_NOTES: '|mine', OWN_HOST_MOVE: '|test' }[name] || '';
+    for (const env of ['staging', 'production']) assert.match(section(`[env.${env}.vars]`), new RegExp(`^${name} = "(on|off${third})"$`, 'm'), `${name} in ${env}`);
     assert.match(guide, new RegExp('^\\| `' + name + '` \\| var \\| the switch for ', 'm'), `${name} in ENVIRONMENTS.md`);
     // Read in one place: a piece asks engage.js, never the environment.
     for (const f of ['worker/cloud.js', 'worker/index.js', 'worker/mail.js', 'worker/billing.js']) assert.ok(!read(f).includes(`env.${name}`), `${f} reads ${name} itself`);
