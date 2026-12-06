@@ -237,6 +237,47 @@ export async function stripeRefundInvoice(env, invoiceId) {
 }
 
 /**
+ * Has this subscription taken money that is still Kiln's, as the move to a person's own host counts it
+ * (own-move.js, at the move's start and before its last step)? Asked of Stripe at that moment, so nothing on record
+ * here can be lost, left behind or need clearing by hand: the subscription is active and not set to end, its latest
+ * invoice is paid, and the charge that paid it is not refunded in full and has no dispute but one Kiln won or an
+ * inquiry that closed. An invoice paid in full by a discount (nothing charged) counts as paid: only the operator
+ * makes such a discount. Two calls, and a third only for a charge that was disputed. Answers { state: 'paid' |
+ * 'not_paid' | 'unreachable', why }; never throws.
+ */
+export async function stripeMovePaid(env, subscriptionId) {
+  const id = String(subscriptionId || '');
+  if (!env || !env.STRIPE_SECRET_KEY || !/^sub_[A-Za-z0-9]{1,200}$/.test(id)) return { state: 'not_paid', why: 'no_subscription' };
+  const sub = await stripeCall(env, 'GET', `/subscriptions/${id}?expand[]=latest_invoice`);
+  if (!sub.ok || !sub.body || typeof sub.body !== 'object') return sub.status === 404 ? { state: 'not_paid', why: 'no_subscription' } : { state: 'unreachable' };
+  if (sub.body.status !== 'active' || sub.body.cancel_at_period_end === true || sub.body.cancel_at) return { state: 'not_paid', why: 'subscription' };
+  const inv = sub.body.latest_invoice && typeof sub.body.latest_invoice === 'object' ? sub.body.latest_invoice : null;
+  if (!inv || inv.status !== 'paid' || typeof inv.id !== 'string') return { state: 'not_paid', why: 'invoice' };
+  if (!(Number(inv.amount_paid) > 0)) return { state: 'paid', why: 'nothing_charged' };
+  const list = await stripeCall(env, 'GET', `/invoice_payments?invoice=${encodeURIComponent(inv.id)}&expand[]=data.payment.payment_intent.latest_charge&expand[]=data.payment.charge`);
+  if (!list.ok || !list.body || !Array.isArray(list.body.data)) return { state: 'unreachable' };
+  const charges = list.body.data.filter((p) => p && p.status === 'paid').map(paidCharge);
+  if (!charges.length || charges.some((c) => !c)) return { state: 'not_paid', why: 'no_charge' };
+  for (const c of charges) {
+    if (c.refunded === true || Number(c.amount_refunded) >= Number(c.amount)) return { state: 'not_paid', why: 'refund' };
+    if (c.disputed !== true) continue;
+    const d = await stripeCall(env, 'GET', `/disputes?charge=${encodeURIComponent(c.id)}&limit=10`);
+    if (!d.ok || !d.body || !Array.isArray(d.body.data)) return { state: 'unreachable' };
+    if (!d.body.data.length || d.body.data.some((x) => !(x && DISPUTE_SETTLED.has(x.status)))) return { state: 'not_paid', why: 'dispute' };
+  }
+  return { state: 'paid' };
+}
+/** A dispute that leaves the money with Kiln: won, or an inquiry that closed without becoming a dispute. */
+const DISPUTE_SETTLED = new Set(['won', 'warning_closed']);
+/** The charge behind one of an invoice's payments (expanded), or null when Stripe did not give it. */
+function paidCharge(p) {
+  const pay = (p && p.payment) || {};
+  const c = pay.charge && typeof pay.charge === 'object' ? pay.charge
+    : pay.payment_intent && typeof pay.payment_intent === 'object' && pay.payment_intent.latest_charge && typeof pay.payment_intent.latest_charge === 'object' ? pay.payment_intent.latest_charge : null;
+  return c && typeof c.id === 'string' && Number(c.amount) > 0 ? c : null;
+}
+
+/**
  * Was this request signed by Stripe with our endpoint's secret? The header is
  * `t=<seconds>,v1=<hex>[,v1=<hex>]`; the signature is HMAC-SHA256 of
  * `<t>.<body>`. A timestamp more than five minutes away is refused, so a

@@ -107,7 +107,7 @@
 import { prospectsPage } from './prospects.js';
 import { RUNBOOK_HTML } from './runbook.js';
 import { joinedAway, provedAddress, mayAddWay, keptAccount, joinAccounts, afterJoin, hasBilling } from './joins.js';
-import { billingOn, providerName, subscriptionOf, neverCharged as neverChargedSite, subscriptionProvider, subscriptionSql, stripeYearlyOn, stripeCloudYearlyOn, stripeCheckout, stripePortal, stripeCancel, stripeRefundInvoice, STRIPE_TRIAL_MIN_MS, stripeCall, verifyStripeSignature, stripeSignatureShaped, stripeStoreMode, monthlyPrice, planForPrice, periodForPrice, knownPrices, sitePrice } from './billing.js';
+import { billingOn, providerName, subscriptionOf, neverCharged as neverChargedSite, subscriptionProvider, subscriptionSql, stripeYearlyOn, stripeCloudYearlyOn, stripeCheckout, stripePortal, stripeCancel, stripeRefundInvoice, stripeMovePaid, STRIPE_TRIAL_MIN_MS, stripeCall, verifyStripeSignature, stripeSignatureShaped, stripeStoreMode, monthlyPrice, planForPrice, periodForPrice, knownPrices, sitePrice } from './billing.js';
 import { troubleBody, forDashboard, githubSilent, UNCONFIRMED_GOOGLE, DASHBOARD_SIGN_IN_STOPPED, ACCOUNT_NOT_READY, NO_GOOGLE_SIGN_IN, EMAIL_ACCOUNT_NOT_READY, TWO_ACCOUNTS } from './signin-trouble.js';
 import { startSignIn, startedHere, signInOver, STARTED_ELSEWHERE } from './signin-trouble.js';
 import { customerMailOn, mailAddress, addressSql, accountAddress, sendOnce, operatorFirst, accountsJoinedMail, siteAddedMail, siteStartedMail, trialEndingMail, trialEndedMail, editingStoppedMail, hostingEndingMail, domainNameServersMail, domainLiveMail, domainReminderMail, domainPutAwayMail, domainMovedMail, forwardOnMail, forwardWaitingMail, trialEndsAt, TRIAL_NOTICE_DAYS } from './mail.js';
@@ -1893,7 +1893,7 @@ export async function cloudSiteForOrigin(env, origin, now = Date.now()) {
   // even where it already is the address on record: until the name servers
   // change, what answers there is not this site.
   if (named && !(await ownDomainStillWaits(env, origin))) return named;
-  return siteForHostingAddress(env, origin, (s) => siteHasAccess(s, now));
+  return siteForHostingAddress(env, origin, (s) => siteHasAccess(s, now), now);
 }
 
 /**
@@ -4081,8 +4081,10 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     const ctx = {
       site, account, sess, now: Date.now(), worker: selfOrigin(url, env),
       // Paid: a subscription that has taken money. A card held for free days is not yet a way to carry the site off.
-      // A first payment refunded in full, or disputed, is not paid (stripeChargeEvent keeps the mark).
-      paid: billingOn(env) && !!subscriptionOf(site) && site.status === 'active' && !(await env.KILN.get(`${MOVE_PAID_BACK}${site.id}`).catch(() => null)),
+      // At the move's start and before its last step Stripe itself is asked (billing.js stripeMovePaid): the money
+      // must still be Kiln's, not refunded in full or disputed. Stripe not answering stops the step with "try again".
+      paid: billingOn(env) && !!subscriptionOf(site) && site.status === 'active',
+      paidAtStripe: () => stripeMovePaid(env, subscriptionOf(site)),
       appToken: async (repo) => (tools && typeof tools.installationToken === 'function' ? await tools.installationToken(env, repo) : null),
       keepToken: () => keepToken(env, { sign: appJwt, pkcs1: tools.pkcs1 || null }),
       installUrl: () => installUrlFor(env),
@@ -5685,8 +5687,7 @@ async function stripePaymentFailed(env, inv, at) {
  */
 async function stripeChargeEvent(env, type, obj) {
   const kind = type === 'charge.refunded' ? 'refund' : type === 'charge.dispute.created' ? 'dispute_opened' : 'dispute_closed';
-  const moveWatches = ownHostMoveMode(env) !== 'off';   // the move (own-move.js) does not count money given back as paid
-  if (kind !== 'dispute_opened' && !activityOn(env) && !moveWatches) return { ignored: type };
+  if (kind !== 'dispute_opened' && !activityOn(env)) return { ignored: type };
   const charge = kind === 'refund' ? obj : typeof obj.charge === 'string' ? await stripeChargeOf(env, obj.charge) : obj.charge;
   const found = charge && typeof charge === 'object' ? await chargeSite(env, charge) : null;
   if (!found) {
@@ -5704,7 +5705,6 @@ async function stripeChargeEvent(env, type, obj) {
     return { ignored: 'no site this service knows' };
   }
   const { site, account_id } = found;
-  if (moveWatches && site) await markPaidBack(env, site.id, kind, kind === 'refund' ? charge : obj);
   await noteActivity(env, { account_id, site_id: site ? site.id : null, kind, by: 'stripe', detail: kind === 'dispute_closed' ? { outcome: obj.status } : null });
   if (kind === 'dispute_opened') {
     const due = secondsToMs(obj.evidence_details && obj.evidence_details.due_by);
@@ -5715,20 +5715,6 @@ async function stripeChargeEvent(env, type, obj) {
     ]);
   }
   return {};
-}
-
-/**
- * The mark that keeps a site from moving to its own host as paid (own-move.js): a charge refunded in full, or a
- * dispute opened. A dispute the operator won takes the mark away; a refund's mark stays (the operator clears it by
- * hand if the site is paid for again). Never throws.
- */
-const MOVE_PAID_BACK = 'movepaidback:';
-async function markPaidBack(env, siteId, kind, obj) {
-  try {
-    if (kind === 'refund' && obj && obj.refunded === true) await env.KILN.put(`${MOVE_PAID_BACK}${siteId}`, 'refund');
-    else if (kind === 'dispute_opened') await env.KILN.put(`${MOVE_PAID_BACK}${siteId}`, 'dispute');
-    else if (kind === 'dispute_closed' && obj && obj.status === 'won' && (await env.KILN.get(`${MOVE_PAID_BACK}${siteId}`)) === 'dispute') await env.KILN.delete(`${MOVE_PAID_BACK}${siteId}`);
-  } catch (e) { console.warn(JSON.stringify({ evt: 'move_paid_back_not_marked', site: siteId, detail: String(e?.message || e).slice(0, 200) })); }
 }
 
 /** A charge, asked of Stripe by its id; null where Stripe has none. It throws when Stripe could not be asked, so the notice is answered 500 and Stripe sends it again. */

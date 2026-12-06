@@ -117,6 +117,8 @@ import { prospectsAsk, pruneProspects } from './prospects.js';
 import { githubTrouble, googleTrouble, troubleBody, troubleLog, githubSilent, GITHUB_DID_NOT_ANSWER, STALE_SIGN_IN, HALF_A_SIGN_IN, UNCONFIRMED_GOOGLE } from './signin-trouble.js';
 import { applyEdits, indexHtml, readValues, pageFileCandidates, safeUrl } from '../src/engine.js';
 import { checkDocumentWrite, checkNewPageWrite, templatePathsFor, checkFragment, checkFragmentWrite, isHtmlPath } from './sanitize-guard.js';
+import { afterMoves } from './own-moved.js';
+import { hostingOn } from './hosting.js';
 import { keyInScope, hasSectionLimit, checkSectionWrite, strictUtf8FromB64, scheduledKeyRefusal, SECTION_REFUSALS } from './section-scope.js';
 import { adapterIds, getAdapter } from '../src/adapters/index.js';
 import { sourceModeRefusal, validateSourceRequest, refuseSourcePath, typedEditProblems, changedSinceRead, markdownProblems, picturesToCheck, duplicateCandidates, entryRequest, ENTRY_EXISTS, SOURCE_FILE_GONE, validateSourceSet, validateRevertSet, planSourceSet, SET_HEAD_MOVED, SET_NOTHING_APPLIED } from './source.js';
@@ -183,6 +185,11 @@ export default {
         endsAt: (site) => hostingDownAt(env, site, { deployed: !!site.deployed_at }), ended: (site, reason, domain) => hostingEndedNote(env, site, reason, domain),
         care: { prepared: (id, sha) => markPrepared(env, id, sha, 'kiln'), firstPass: (id, sha) => markFirstPass(env, id, sha, 'kiln') } });
     });
+    // A site that moved to its own host (own-moved.js): its temporary address keeps the copy for 7 days, then sends
+    // visitors to the new address for 30, then comes down. It reads only moves that are done, so a site that has not
+    // moved is never looked at, and it runs wherever Kiln hosts sites, whatever OWN_HOST_MOVE says, so a site that moved still comes down if the
+    // switch is turned off later. One site's failure never stops the others, and it never throws.
+    if (hostingOn(env)) await cronJob('own_moved', () => afterMoves(env, { hasAccess: siteHasAccess }));
     // The daily site check (daily-check.js): a few sites a run, each once a day. It is not called while SITE_CHECK_DAILY is off.
     if (dailyCheckOn(env)) await cronJob('sitechecks', () => runDailySiteChecks(env));
     // Daily totals (daily-totals.js): one line a day for the whole of Kiln, by the first run after midnight

@@ -19,7 +19,11 @@ import { generateKeyPairSync, createHash, createHmac } from 'node:crypto';
 import worker from '../worker/index.js';
 import { ownHostMoveMode, ownHostMoveFor, ownHostMoveOn } from '../worker/engage.js';
 import { gitBlobSha, MOVE_SAID, copyStopped, notThisOne, GITHUB_OWN_FILES, MOVE_MESSAGE, FIRST_MESSAGE, HOSTING_MOVED } from '../worker/own-move.js';
-import { sweepHosting, pushNotice, publishSite } from '../worker/hosted.js';
+import { sweepHosting, pushNotice, publishSite, siteForHostingAddress } from '../worker/hosted.js';
+import { afterMoves, movedPhase, OVERLAP_MS, REDIRECT_MS } from '../worker/own-moved.js';
+import { movedTarget, MOVED_MODULE } from '../worker/hosting.js';
+import { refusedAddress } from '../worker/sitecheck.js';
+import { siteHasAccess, noticeEndingHosting } from '../worker/cloud.js';
 import { keepEditorsCurrent, setPreviews, finishCare } from '../worker/lookafter.js';
 import { KILN_TAGS } from '../worker/prepare.js';
 import { fakeKV, withFetch, jsonRes } from './worker-harness.js';
@@ -63,8 +67,30 @@ function repoOf(full, { id, ownerId = 7, ownerType = 'User', files = null, insta
 
 /** GitHub as the move meets it: the keep app on kiln-sites, Kiln's app per repository, and the host's address. */
 function fakeHub() {
-  const hub = { repos: new Map(), writes: [], other: [], blobPosts: 0, failBlobAfter: Infinity, host: null };
+  const hub = { repos: new Map(), writes: [], other: [], blobPosts: 0, failBlobAfter: Infinity, host: null, users: new Map([[7, 'ada']]), cf: [] };
+  // Stripe as the move asks it (billing.js stripeMovePaid): every subscription active, its latest invoice paid by
+  // one charge of $4.99, unless a test says otherwise. `down` makes Stripe not answer.
+  hub.stripe = { down: false, calls: [], sub: {}, invoice: {}, charge: {}, disputes: {} };
   hub.add = (r) => { hub.repos.set(r.full.toLowerCase(), r); return r; };
+  const stripe = (u) => {
+    hub.stripe.calls.push(`${u.pathname}${u.search}`);
+    if (hub.stripe.down) return jsonRes({ error: { message: 'down' } }, 500);
+    let x = u.pathname.match(/^\/v1\/subscriptions\/(sub_\w+)$/);
+    if (x) {
+      const id = x[1], over = hub.stripe.sub[id] || {};
+      if (over.missing) return jsonRes({ error: { message: 'No such subscription' } }, 404);
+      const inv = { id: `in_${id}`, status: 'paid', amount_paid: 499, ...(hub.stripe.invoice[id] || {}) };
+      return jsonRes({ id, status: 'active', cancel_at_period_end: false, cancel_at: null, ...over, latest_invoice: u.searchParams.get('expand[]') === 'latest_invoice' ? inv : inv.id });
+    }
+    if (u.pathname === '/v1/invoice_payments') {
+      const id = String(u.searchParams.get('invoice') || '').replace(/^in_/, '');
+      const ch = { id: `ch_${id}`, amount: 499, amount_refunded: 0, refunded: false, disputed: false, ...(hub.stripe.charge[id] || {}) };
+      const expanded = u.searchParams.getAll('expand[]').includes('data.payment.payment_intent.latest_charge');
+      return jsonRes({ data: [{ status: 'paid', payment: { type: 'payment_intent', payment_intent: { id: `pi_${id}`, latest_charge: expanded ? ch : ch.id } } }] });
+    }
+    if (u.pathname === '/v1/disputes') return jsonRes({ data: hub.stripe.disputes[u.searchParams.get('charge')] || [] });
+    return jsonRes({ error: { message: 'Unrecognized request URL' } }, 404);
+  };
   hub.handler = async (url, init = {}) => {
     const u = new URL(url);
     const m = init.method || 'GET', auth = (init.headers && (init.headers.Authorization || init.headers.authorization)) || '';
@@ -72,9 +98,18 @@ function fakeHub() {
       const page = hub.host && hub.host(u.origin, u.pathname);
       return page ? new Response(page, { status: 200, headers: { 'Content-Type': u.pathname.endsWith('.js') ? 'text/javascript' : 'text/html' } }) : new Response('Not found', { status: 404 });
     }
+    if (u.hostname === 'api.stripe.com') return stripe(u);
+    if (u.hostname === 'api.cloudflare.com') {
+      const form = init.body && typeof init.body.get === 'function' ? init.body : null;
+      const meta = form && form.get('metadata'), mod = form && form.get('moved.js');
+      hub.cf.push({ m, path: u.pathname.replace(/^\/client\/v4\/accounts\/[^/]+/, '') + u.search, meta: meta ? JSON.parse(meta) : null, module: mod ? await mod.text() : null });
+      return jsonRes({ success: true, result: {} });
+    }
     if (u.hostname !== 'api.github.com') { hub.other.push(url); return jsonRes({}, 500); }
     const p = u.pathname;
     const body = typeof init.body === 'string' ? JSON.parse(init.body) : null;
+    const who = p.match(/^\/user\/(\d+)$/);
+    if (who && m === 'GET') { hub.lookedUpUser = (hub.lookedUpUser || 0) + 1; if (auth !== 'Bearer keep-token') return jsonRes({}, 401); return hub.users.has(Number(who[1])) ? jsonRes({ id: Number(who[1]), login: hub.users.get(Number(who[1])) }) : jsonRes({ message: 'Not Found' }, 404); }
     if (p === '/orgs/kiln-sites/installation' && m === 'GET') return JWT.test(auth) ? jsonRes({ id: 77 }) : jsonRes({}, 401);
     if (p === '/app/installations/77/access_tokens' && m === 'POST') return JWT.test(auth) ? jsonRes({ token: 'keep-token' }, 201) : jsonRes({}, 401);
     let hit = p.match(/^\/repos\/([^/]+\/[^/]+)\/installation$/);
@@ -437,11 +472,29 @@ test('the repository must be the person\'s, with Kiln\'s app on it; names that m
   await start(v);
   addSite(v.env, { id: 'site-9', account_id: 'acct-2', repo: 'ada/used', origin: 'https://used.example' });
   v.env.kiln_cloud.exec("INSERT INTO own_moves (site_id, account_id, step, repo, started_at, updated_at) VALUES ('site-8', 'acct-1', 'copying', 'ada/named', 1, 1)");
-  for (const [repo, code] of [['ada/NAMED', 'repo_taken'], ['nonsense', 'bad_repo'], ['a/b/c', 'bad_repo'], ['../x', 'bad_repo'], [42, 'bad_repo'], [FROM, 'in_keep_org'], ['Ada/Used', 'repo_taken']]) {
+  for (const [repo, code] of [['nonsense', 'bad_repo'], ['a/b/c', 'bad_repo'], ['../x', 'bad_repo'], [42, 'bad_repo'], [FROM, 'in_keep_org']]) {
     const r = await name(v, repo);
     assert.equal(r.json.code, code, String(repo));
     assert.equal(r.calls.length, 0, 'GitHub is not asked');
   }
+  // Whose it is comes first (review L7): a repository of another GitHub account gets one answer, whether it exists,
+  // has Kiln's app on it, or is used by a site on Kiln, and Kiln's app is never asked about it.
+  addSite(v.env, { id: 'site-7', account_id: 'acct-2', repo: 'bob/used', origin: 'https://bob.example' });
+  v.hub.add(repoOf('bob/installed', { id: 710, ownerId: 70, files: { 'README.md': '#' } }));
+  for (const repo of ['bob/used', 'bob/nothing-here', 'bob/installed']) {
+    const r = await name(v, repo);
+    assert.equal(r.json.code, 'not_yours', repo);
+    assert.equal(r.json.error, MOVE_SAID.not_yours, repo);
+    assert.deepEqual(r.calls.map(c => new URL(c.url).pathname).filter(x => x.startsWith('/repos/')), [], `Kiln's app is not asked about ${repo}`);
+  }
+  // A login renamed since it was connected: GitHub's number says whose it is.
+  v.env.kiln_cloud.exec("UPDATE accounts SET github_login = 'ada-old' WHERE id = 'acct-1'");
+  assert.equal((await name(v, 'ada/NAMED')).json.code, 'not_installed', 'still the person\'s, so the next check speaks');
+  v.env.kiln_cloud.exec("UPDATE accounts SET github_login = 'ada' WHERE id = 'acct-1'");
+  // The person's own repository that another site uses, or another move holds: said once it is known to be theirs.
+  for (const full of ['ada/named', 'ada/used']) v.hub.add(repoOf(full, { id: full.length + 800, files: { 'README.md': '#' } }));
+  for (const repo of ['ada/NAMED', 'Ada/Used']) assert.equal((await name(v, repo)).json.code, 'repo_taken', repo);
+  assert.deepEqual(writesTo(v, 'ada/named').concat(writesTo(v, 'ada/used')), []);
 });
 
 test('unpaid, not on Kiln Cloud, a host without GitHub, or somebody else\'s site: refused, and no move is made', { skip: d1Skip }, async () => {
@@ -577,6 +630,7 @@ test('a refused repository name holds nothing: its real owner can still move int
   w.kv.map.set('csess:bea-google', JSON.stringify({ account_id: 'acct-2', login: null, uid: null, gh: null, google: { sub: 'g-bea', email: 'bea@example.com', name: 'Bea' } }));
   w.hub.add(repoOf('kiln-sites/bee', { id: 501, ownerId: 1, ownerType: 'Organization', files: keptFiles(3) }));
   w.hub.add(repoOf('bea/site', { id: 700, ownerId: 99, files: { 'README.md': '# site' } }));
+  w.hub.users.set(99, 'bea');
   await start(w);
   const squat = await name(w, 'bea/site');
   assert.equal(squat.json.code, 'not_yours', 'somebody else\'s repository is refused');
@@ -586,8 +640,9 @@ test('a refused repository name holds nothing: its real owner can still move int
   assert.equal(mine.status, 200, mine.text);
   assert.equal(mine.json.move.step, 'host', 'the owner moves into their own repository');
   const again = await name(w, 'bea/site');
-  assert.equal(again.json.code, 'repo_taken', 'once the owner\'s checks passed, the name is held');
-  assert.equal(again.calls.length, 0);
+  assert.equal(again.json.code, 'not_yours', 'to anybody else it is somebody else\'s, with no hint that a site uses it (review L7)');
+  assert.deepEqual(again.calls.map(c => new URL(c.url).pathname).filter(x => x.startsWith('/repos/')), []);
+  assert.equal(moveRow(w.env, 'site-b').step, 'host', 'and the owner\'s move holds it');
 });
 
 test('after the move, Kiln\'s hosting jobs leave the site alone: nothing is published to the temporary address and nothing is written into the person\'s repository', { skip: d1Skip }, async () => {
@@ -704,36 +759,93 @@ test('an address another site took meanwhile is said as such at the last step, n
   assert.equal(w.env.kiln_cloud.db.prepare('SELECT state FROM hosting').get().state, 'live');
 });
 
-test('a first payment refunded in full, or disputed, is not paid; a partial refund is, and so is a dispute Kiln won', { skip: d1Skip }, async () => {
+test('paid is asked of Stripe at the start and before the last step: refunded in full, disputed, cancelling or unpaid is not paid; Stripe down is "try again"; no mark is kept', { skip: d1Skip }, async () => {
+  // At the start: two calls to Stripe, only on the first press; reading where the move stands asks nothing.
   const w = world('on');
-  w.env.kiln_cloud.exec("UPDATE sites SET stripe_customer_id = 'cus_1' WHERE id = 'site-1'");
-  let n = 0;
-  const notice = (type, object) => hushed(async () => {
-    const body = JSON.stringify({ id: `evt_move_${++n}`, object: 'event', type, created: Math.floor(Date.now() / 1000), data: { object } });
-    const t = Math.floor(Date.now() / 1000);
-    const header = `t=${t},v1=${createHmac('sha256', 'whsec').update(`${t}.${body}`).digest('hex')}`;
-    return (await worker.fetch(new Request('https://worker.example/cloud/webhook/stripe', { method: 'POST', headers: { 'Stripe-Signature': header }, body }), w.env)).status;
-  });
-  const charge = { id: 'ch_1', object: 'charge', customer: 'cus_1', amount: 499, currency: 'usd' };
-  assert.equal(await notice('charge.refunded', { ...charge, refunded: false, amount_refunded: 100 }), 200);
-  assert.equal((await start(w)).status, 200, 'a partial refund leaves it paid');
-  assert.equal(await notice('charge.refunded', { ...charge, refunded: true, amount_refunded: 499 }), 200);
-  const refunded = await name(w);
-  assert.equal(refunded.json.code, 'paid_first');
-  assert.deepEqual(writesTo(w, TO), []);
+  w.hub.stripe.charge.sub_1 = { amount_refunded: 100 };
+  const first = await start(w);
+  assert.equal(first.status, 200, 'a partial refund leaves it paid');
+  assert.deepEqual(w.hub.stripe.calls, ['/v1/subscriptions/sub_1?expand[]=latest_invoice', '/v1/invoice_payments?invoice=in_sub_1&expand[]=data.payment.payment_intent.latest_charge&expand[]=data.payment.charge']);
+  await start(w); await read(w);
+  assert.equal(w.hub.stripe.calls.length, 2, 'asked once, as the move starts');
+  // Refunded in full after the start: the copy may go across, but the row never changes.
+  await name(w);
+  assert.equal(w.hub.stripe.calls.length, 2, 'the checks and the copy ask Stripe nothing');
+  w.hub.stripe.charge.sub_1 = { refunded: true, amount_refunded: 499 };
+  const late = await host(w);
+  assert.equal(late.status, 403);
+  assert.equal(late.json.code, 'paid_first');
+  assert.equal(moveRow(w.env).step, 'checking');
+  assert.equal(siteRow(w.env).kept, 1, 'the row did not change');
+  assert.equal({ ...w.env.kiln_cloud.db.prepare('SELECT state FROM hosting').get() }.state, 'live');
+  // Paid again (the operator's mistake undone at Stripe): nothing to clear here, the move finishes.
+  w.hub.stripe.charge.sub_1 = {};
+  lookAgain(w);
+  assert.equal((await go(w)).json.move.step, 'done');
 
-  const d = world('on');
-  d.env.kiln_cloud.exec("UPDATE sites SET stripe_customer_id = 'cus_1' WHERE id = 'site-1'");
-  const dispute = (type, status) => hushed(async () => {
-    const body = JSON.stringify({ id: `evt_move_d_${++n}`, object: 'event', type, created: Math.floor(Date.now() / 1000), data: { object: { id: 'dp_1', object: 'dispute', charge, status } } });
-    const t = Math.floor(Date.now() / 1000);
-    const header = `t=${t},v1=${createHmac('sha256', 'whsec').update(`${t}.${body}`).digest('hex')}`;
-    return (await worker.fetch(new Request('https://worker.example/cloud/webhook/stripe', { method: 'POST', headers: { 'Stripe-Signature': header }, body }), d.env)).status;
-  });
-  assert.equal(await dispute('charge.dispute.created', 'needs_response'), 200);
-  assert.equal((await start(d)).json.code, 'paid_first');
-  assert.equal(await dispute('charge.dispute.closed', 'won'), 200);
-  assert.equal((await start(d)).status, 200, 'a dispute Kiln won leaves it paid');
+  const refusedAtStart = async (set, why) => {
+    const x = world('on');
+    set(x.hub.stripe);
+    const r = await start(x);
+    assert.equal(r.status, 403, why);
+    assert.equal(r.json.code, 'paid_first', why);
+    assert.equal(r.json.error, MOVE_SAID.paid_first, why);
+    assert.equal(moveRow(x.env), null, why);
+    return x;
+  };
+  await refusedAtStart((st) => { st.charge.sub_1 = { refunded: true, amount_refunded: 499 }; }, 'refunded in full');
+  await refusedAtStart((st) => { st.charge.sub_1 = { disputed: true }; st.disputes.ch_sub_1 = [{ id: 'dp_1', status: 'needs_response' }]; }, 'an open dispute');
+  await refusedAtStart((st) => { st.charge.sub_1 = { disputed: true }; st.disputes.ch_sub_1 = [{ id: 'dp_1', status: 'lost' }]; }, 'a lost dispute');
+  await refusedAtStart((st) => { st.charge.sub_1 = { disputed: true }; st.disputes.ch_sub_1 = [{ id: 'dp_1', status: 'warning_needs_response' }]; }, 'an open inquiry');
+  // Review N2: refunded in full, then disputed, then the dispute won: still refunded, so still not paid.
+  await refusedAtStart((st) => { st.charge.sub_1 = { refunded: true, amount_refunded: 499, disputed: true }; st.disputes.ch_sub_1 = [{ id: 'dp_1', status: 'won' }]; }, 'refunded, then a dispute won');
+  await refusedAtStart((st) => { st.sub.sub_1 = { cancel_at_period_end: true }; }, 'set to end');
+  await refusedAtStart((st) => { st.sub.sub_1 = { status: 'past_due' }; }, 'past due at Stripe');
+  await refusedAtStart((st) => { st.invoice.sub_1 = { status: 'open' }; }, 'latest invoice not paid');
+  await refusedAtStart((st) => { st.sub.sub_1 = { missing: true }; }, 'no such subscription');
+  for (const [set, why] of [[(st) => { st.charge.sub_1 = { disputed: true }; st.disputes.ch_sub_1 = [{ id: 'dp_1', status: 'won' }]; }, 'a dispute Kiln won'],
+    [(st) => { st.charge.sub_1 = { disputed: true }; st.disputes.ch_sub_1 = [{ id: 'dp_1', status: 'warning_closed' }]; }, 'an inquiry that closed'],
+    [(st) => { st.invoice.sub_1 = { amount_paid: 0 }; }, 'paid in full by a discount']]) {
+    const x = world('on');
+    set(x.hub.stripe);
+    assert.equal((await start(x)).status, 200, why);
+  }
+
+  // Review N1: the account's Stripe customer pays for two sites; the subscription is asked, not the customer.
+  const two = world('on');
+  two.env.kiln_cloud.exec("UPDATE sites SET stripe_customer_id = 'cus_1' WHERE id = 'site-1'");
+  addSite(two.env, { id: 'site-2', plan: 'managed', status: 'active', repo: 'ada/second', origin: 'https://second.example', stripe_subscription_id: 'sub_2' });
+  two.env.kiln_cloud.exec("UPDATE sites SET stripe_customer_id = 'cus_1' WHERE id = 'site-2'");
+  two.hub.stripe.charge.sub_1 = { refunded: true, amount_refunded: 499 };
+  assert.equal((await start(two)).json.code, 'paid_first');
+
+  // Stripe not answering: a calm "try again", nothing written, at the start and at the last step.
+  const down = world('on');
+  down.hub.stripe.down = true;
+  const r = await start(down);
+  assert.equal(r.status, 503);
+  assert.equal(r.json.code, 'billing_try_again');
+  assert.equal(r.json.error, MOVE_SAID.billing_try_again);
+  assert.equal(moveRow(down.env), null);
+  down.hub.stripe.down = false;
+  await start(down); await name(down);
+  down.hub.stripe.down = true;
+  const stuck = await host(down);
+  assert.equal(stuck.status, 503);
+  assert.equal(stuck.json.code, 'billing_try_again');
+  assert.equal(siteRow(down.env).kept, 1);
+  down.hub.stripe.down = false;
+  lookAgain(down);
+  assert.equal((await go(down)).json.move.step, 'done');
+
+  // A refund or dispute notice from Stripe leaves no mark behind (nothing to clear by hand).
+  const n = world('on');
+  n.env.kiln_cloud.exec("UPDATE sites SET stripe_customer_id = 'cus_1' WHERE id = 'site-1'");
+  const body = JSON.stringify({ id: 'evt_move_1', object: 'event', type: 'charge.refunded', created: Math.floor(Date.now() / 1000), data: { object: { id: 'ch_1', object: 'charge', customer: 'cus_1', amount: 499, currency: 'usd', refunded: true, amount_refunded: 499 } } });
+  const t = Math.floor(Date.now() / 1000);
+  const header = `t=${t},v1=${createHmac('sha256', 'whsec').update(`${t}.${body}`).digest('hex')}`;
+  assert.equal((await hushed(() => worker.fetch(new Request('https://worker.example/cloud/webhook/stripe', { method: 'POST', headers: { 'Stripe-Signature': header }, body }), n.env))).status, 200);
+  assert.deepEqual([...n.kv.map.keys()].filter(k => k.startsWith('movepaidback:')), []);
 });
 
 // ─── The wait: an edit still reaches the temporary address ─────────────────────
@@ -766,4 +878,125 @@ test('while the move waits, an edit saved to the kept repository still reaches t
     assert.equal(cf.serve(name, '/about.html')?.bytes.toString(), '<!doctype html><h1>About us, edited while waiting</h1>');
     assert.equal(env.kiln_cloud.row("SELECT commit_sha FROM hosting WHERE site_id = 'site1'").commit_sha, gh.head());
   }));
+});
+
+// ─── After the move (own-moved.js, migration 0037): 7 days as it is, 30 days of redirect, then down ─────────────
+
+const DAY = 86400 * 1000;
+/** A world whose site-1 has moved, beside site-2: a hosted site that has not moved, and site-3: one whose plan ended long ago. */
+async function movedWorld() {
+  const w = world('on');
+  await start(w); await name(w);
+  assert.equal((await host(w)).json.move.step, 'done');
+  addSite(w.env, { id: 'site-2', plan: 'managed', status: 'active', repo: 'ada/second', origin: 'https://second.kiln-sites.workers.dev' });
+  addSite(w.env, { id: 'site-3', plan: 'managed', status: 'canceled', repo: 'ada/third', origin: 'https://third.kiln-sites.workers.dev' });
+  w.env.kiln_cloud.exec("UPDATE sites SET access_until = 1 WHERE id = 'site-3'");
+  for (const [id, n] of [['site-2', 'second'], ['site-3', 'third']]) w.env.kiln_cloud.exec("INSERT INTO hosting (site_id, name, url, state, commit_sha, created_at, updated_at) VALUES (?, ?, ?, 'live', 'abc', 1, 1)", id, n, `https://${n}.kiln-sites.workers.dev`);
+  return { ...w, doneAt: moveRow(w.env).done_at };
+}
+const rowsOf = (env, ids = ['site-2', 'site-3']) => ids.map(id => [{ ...env.kiln_cloud.db.prepare('SELECT * FROM sites WHERE id = ?').get(id) }, { ...env.kiln_cloud.db.prepare('SELECT * FROM hosting WHERE site_id = ?').get(id) }]);
+const job = (w, now) => hushed(() => withFetch(w.hub.handler, () => afterMoves(w.env, { hasAccess: siteHasAccess, now })));
+const editorAt = (w, origin, now) => siteForHostingAddress(w.env, origin, (s) => siteHasAccess(s, now), now);
+
+test('after the move: 7 days as it is, then the temporary address sends visitors to the verified address for 30 days, then it comes down; a site that has not moved sees nothing; a rerun changes nothing', { skip: d1Skip }, async () => {
+  const w = await movedWorld();
+  const others = rowsOf(w.env), notes = w.notes.length, writes = w.hub.writes.length;
+  // The overlap: nothing is done, and the editor at the temporary address still answers.
+  assert.deepEqual(await job(w, w.doneAt + 7 * DAY - 1), { redirected: 0, down: 0, failed: 0 });
+  assert.deepEqual(w.hub.cf, []);
+  assert.equal((await editorAt(w, TEMP, w.doneAt + 7 * DAY - 1))?.repo, TO);
+  // Day 7: one upload, the redirect program alone, the verified address as a setting.
+  assert.deepEqual(await job(w, w.doneAt + 7 * DAY), { redirected: 1, down: 0, failed: 0 });
+  assert.equal(w.hub.cf.length, 1);
+  const put = w.hub.cf[0];
+  assert.equal(put.m, 'PUT');
+  assert.equal(put.path, '/workers/scripts/oak-bakery');
+  assert.equal(put.meta.main_module, 'moved.js');
+  assert.deepEqual(put.meta.bindings, [{ type: 'plain_text', name: 'KILN_MOVED_TO', text: `${HOST}/` }]);
+  assert.equal(put.meta.assets, undefined, 'no files: the copy is no longer served');
+  assert.equal(put.module, MOVED_MODULE);
+  assert.ok(moveRow(w.env).redirect_at);
+  assert.equal(await editorAt(w, TEMP, w.doneAt + 7 * DAY), null, 'the editor at the temporary address stops with the overlap');
+  // What the program answers: the same path at the verified address, and never anywhere else.
+  const program = (await import(`data:text/javascript,${encodeURIComponent(put.module)}`)).default;
+  for (const [path, want] of [['/', `${HOST}/`], ['/about.html?x=1', `${HOST}/about.html?x=1`], ['//evil.example/a', `${HOST}/evil.example/a`], ['/\\evil.example', `${HOST}/evil.example`]]) {
+    const res = program.fetch(new Request(`${TEMP}${path}`), { KILN_MOVED_TO: put.meta.bindings[0].text });
+    assert.equal(res.status, 301, path);
+    assert.equal(res.headers.get('location'), want, path);
+    assert.equal(new URL(res.headers.get('location')).origin, HOST, path);
+  }
+  // A rerun changes nothing.
+  const after = moveRow(w.env);
+  assert.deepEqual(await job(w, w.doneAt + 20 * DAY), { redirected: 0, down: 0, failed: 0 });
+  assert.equal(w.hub.cf.length, 1);
+  assert.deepEqual(moveRow(w.env), after);
+  // Day 37: the Worker goes, then the hosting row; the site's row is untouched.
+  assert.deepEqual(await job(w, w.doneAt + 37 * DAY), { redirected: 0, down: 1, failed: 0 });
+  assert.deepEqual(w.hub.cf.slice(1).map(c => `${c.m} ${c.path}`), ['DELETE /workers/scripts/oak-bakery?force=true']);
+  assert.equal(w.env.kiln_cloud.db.prepare("SELECT COUNT(*) n FROM hosting WHERE site_id = 'site-1'").get().n, 0);
+  assert.ok(moveRow(w.env).down_at);
+  assert.deepEqual(siteRow(w.env), { kept: 0, repo: TO, origin: HOST, plan: 'cloud', move_state: 'done', own_host: 'netlify' });
+  assert.deepEqual(await job(w, w.doneAt + 60 * DAY), { redirected: 0, down: 0, failed: 0 });
+  assert.equal(w.hub.cf.length, 2);
+  // Beside it, the hosted site and the ended one that have not moved: not one byte changed, not one call made for them, no email.
+  assert.deepEqual(rowsOf(w.env), others);
+  assert.ok(!w.hub.cf.some(c => /second|third/.test(c.path)));
+  assert.equal(w.notes.length, notes);
+  assert.equal(w.hub.writes.length, writes, 'nothing written into any repository by the job');
+});
+
+test('the redirect target is only ever the verified https address', { skip: d1Skip }, async () => {
+  assert.equal(movedTarget('https://oak-bakery.netlify.app'), 'https://oak-bakery.netlify.app/');
+  assert.equal(movedTarget('https://ada.github.io/oak-bakery/'), 'https://ada.github.io/oak-bakery/');
+  for (const bad of ['http://oak.example', 'https://u:p@oak.example', 'https://oak.example/x', 'https://oak.example/?q=1', 'https://oak.example/#x', 'javascript:alert(1)', 'https://ada.github.io/a/b/', '', null, 'https://127.0.0.1', 'https://localhost']) {
+    assert.equal(movedTarget(bad, refusedAddress), null, String(bad));
+  }
+  // An address on record that is no longer a safe target: never redirected to; the address still comes down at day 37.
+  const w = await movedWorld();
+  w.env.kiln_cloud.exec("UPDATE own_moves SET host_origin = 'http://evil.example' WHERE site_id = 'site-1'");
+  assert.deepEqual(await job(w, w.doneAt + 8 * DAY), { redirected: 1, down: 0, failed: 0 });
+  assert.deepEqual(w.hub.cf, [], 'no upload');
+  assert.deepEqual(await job(w, w.doneAt + 38 * DAY), { redirected: 0, down: 1, failed: 0 });
+  // Cloudflare failing: logged, not marked, tried again next run; the other sites go on.
+  const f = await movedWorld();
+  const real = f.hub.handler;
+  f.hub.handler = async (url, init) => (new URL(url).hostname === 'api.cloudflare.com' ? jsonRes({ success: false, errors: [{ code: 1, message: 'down' }] }, 500) : real(url, init));
+  assert.deepEqual(await job(f, f.doneAt + 8 * DAY), { redirected: 0, down: 0, failed: 1 });
+  assert.equal(moveRow(f.env).redirect_at, null);
+  f.hub.handler = real;
+  assert.deepEqual(await job(f, f.doneAt + 8 * DAY), { redirected: 1, down: 0, failed: 0 });
+});
+
+test('review N4: a moved site whose subscription ends has no overlap left and gets no take-down email from the hosting path', { skip: d1Skip }, async () => {
+  const w = await movedWorld();
+  const notes = w.notes.length;
+  w.env.kiln_cloud.exec("UPDATE sites SET status = 'canceled', access_until = ? WHERE id = 'site-1'", w.doneAt + DAY);
+  // Cancelled with paid time left: as any moved site.
+  assert.equal(movedPhase({ doneAt: w.doneAt, now: w.doneAt + DAY - 1, access: true }), 'overlap');
+  assert.deepEqual(await job(w, w.doneAt + DAY - 1), { redirected: 0, down: 0, failed: 0 });
+  // Its paid time over on day 2: the redirect at once, and the editor there does not answer.
+  assert.deepEqual(await job(w, w.doneAt + 2 * DAY), { redirected: 1, down: 0, failed: 0 });
+  assert.equal(await editorAt(w, TEMP, w.doneAt + 2 * DAY), null);
+  // The hosting path: no "hosting ends" notice, no take-down, no email.
+  await hushed(() => withFetch(w.hub.handler, async () => {
+    await noticeEndingHosting(w.env);
+    await sweepHosting(w.env, { installationToken: async () => 'x', hasAccess: () => false, endsAt: () => 1, ended: () => { throw new Error('no take-down note for a moved site'); } });
+  }));
+  assert.equal(w.notes.length, notes, 'no email');
+  assert.equal({ ...w.env.kiln_cloud.db.prepare("SELECT state FROM hosting WHERE site_id = 'site-1'").get() }.state, HOSTING_MOVED);
+  // Down on day 37, as any moved site: no 30 days of Kiln's hosting after its plan ended.
+  assert.deepEqual(await job(w, w.doneAt + 37 * DAY), { redirected: 0, down: 1, failed: 0 });
+  assert.equal(movedPhase({ doneAt: 0, now: OVERLAP_MS + REDIRECT_MS, access: false }), 'down');
+});
+
+test('switch off: the job reads nothing it can act on, makes no call and changes no row; a site that has not moved answers at its temporary address exactly as before', { skip: d1Skip }, async () => {
+  const w = world('off');
+  addSite(w.env, { id: 'site-2', plan: 'managed', status: 'active', repo: 'ada/second', origin: 'https://second.kiln-sites.workers.dev' });
+  w.env.kiln_cloud.exec("INSERT INTO hosting (site_id, name, url, state, created_at, updated_at) VALUES ('site-2', 'second', 'https://second.kiln-sites.workers.dev', 'live', 1, 1)");
+  const before = rowsOf(w.env, ['site-1', 'site-2']);
+  const calls = await hushed(() => withFetch(w.hub.handler, async (seen) => { assert.deepEqual(await afterMoves(w.env, { hasAccess: siteHasAccess, now: Date.now() + 400 * DAY }), { redirected: 0, down: 0, failed: 0 }); return seen; }));
+  assert.deepEqual(calls, []);
+  assert.deepEqual(rowsOf(w.env, ['site-1', 'site-2']), before);
+  assert.deepEqual(await editorAt(w, 'https://second.kiln-sites.workers.dev', Date.now()), { repo: 'ada/second', status: 'active', access_until: null });
+  assert.deepEqual(await editorAt(w, TEMP, Date.now()), { repo: FROM, status: 'active', access_until: null });
 });

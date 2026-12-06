@@ -601,7 +601,7 @@ export async function sweepHosting(env, { installationToken, hasAccess, endsAt =
   // subscribing puts it back: `deployed_at` is cleared so its address is
   // switched on again then.
   for (const r of rows) {
-    if (r.state === 'removing' || r.state === 'ended' || r.state === MOVED || !r.id || hasAccess(r)) continue;   // a moved site: the move's later piece takes its temporary address down
+    if (r.state === 'removing' || r.state === 'ended' || r.state === MOVED || !r.id || hasAccess(r)) continue;   // a moved site: own-moved.js takes its temporary address down, with no email
     // `endsAt` answers with a time, or with { at, ready }: a site whose owner
     // has not yet had the last notice for a week is not ready to come down.
     const end = await endsAt(r);
@@ -758,11 +758,28 @@ export async function domainComesDown(env, siteId, { reason = 'hosting_ended', r
   return out;
 }
 
-/** The site whose temporary address this is, when it may be edited now. */
-export async function siteForHostingAddress(env, origin, hasAccess) {
+/**
+ * How long a site that moved to its own host keeps its temporary address as it was (own-moved.js): 7 days from the
+ * move. After that the address sends visitors to the new one, and the editor there no longer answers.
+ */
+export const MOVED_OVERLAP_MS = 7 * 86400 * 1000;
+
+/**
+ * The site whose temporary address this is, when it may be edited now. A site that moved to its own host answers
+ * here only during the overlap after its move (own_moves.done_at); a site that has not moved is read as always.
+ */
+export async function siteForHostingAddress(env, origin, hasAccess, now = Date.now()) {
   try {
     const row = await env.kiln_cloud.prepare(
-      `SELECT s.repo, s.status, s.access_until FROM hosting h JOIN sites s ON s.id = h.site_id WHERE h.url = ? AND h.state != 'removing' LIMIT 1`).bind(origin).first();
-    return row && hasAccess(row) ? row : null;
+      `SELECT s.repo, s.status, s.access_until, h.site_id, h.state FROM hosting h JOIN sites s ON s.id = h.site_id WHERE h.url = ? AND h.state != 'removing' LIMIT 1`).bind(origin).first();
+    if (!row || !hasAccess(row)) return null;
+    if (row.state === MOVED && await movedOverlapOver(env, row.site_id, now)) return null;
+    return { repo: row.repo, status: row.status, access_until: row.access_until };
   } catch { return null; }
+}
+async function movedOverlapOver(env, siteId, now) {
+  try {
+    const m = await env.kiln_cloud.prepare('SELECT done_at FROM own_moves WHERE site_id = ?').bind(String(siteId)).first();
+    return !m || !Number(m.done_at) || now >= Number(m.done_at) + MOVED_OVERLAP_MS;
+  } catch { return true; }
 }
