@@ -101,7 +101,7 @@
 
 import { prospectsPage } from './prospects.js';
 import { RUNBOOK_HTML } from './runbook.js';
-import { billingOn, providerName, subscriptionOf, subscriptionProvider, subscriptionSql, stripeYearlyOn, stripeCloudYearlyOn, stripeCheckout, stripePortal, stripeCancel, stripeCall, verifyStripeSignature, stripeSignatureShaped, stripeStoreMode, monthlyPrice, planForPrice, periodForPrice, knownPrices, sitePrice } from './billing.js';
+import { billingOn, providerName, subscriptionOf, subscriptionProvider, subscriptionSql, stripeYearlyOn, stripeCloudYearlyOn, stripeCheckout, stripePortal, stripeCancel, STRIPE_TRIAL_MIN_MS, stripeCall, verifyStripeSignature, stripeSignatureShaped, stripeStoreMode, monthlyPrice, planForPrice, periodForPrice, knownPrices, sitePrice } from './billing.js';
 import { troubleBody, forDashboard, githubSilent, UNCONFIRMED_GOOGLE, DASHBOARD_SIGN_IN_STOPPED, ACCOUNT_NOT_READY, NO_GOOGLE_SIGN_IN, EMAIL_ACCOUNT_NOT_READY, TWO_ACCOUNTS } from './signin-trouble.js';
 import { startSignIn, startedHere, signInOver, STARTED_ELSEWHERE } from './signin-trouble.js';
 import { customerMailOn, mailAddress, addressSql, accountAddress, sendOnce, operatorFirst, siteAddedMail, siteStartedMail, trialEndingMail, trialEndedMail, editingStoppedMail, hostingEndingMail, domainNameServersMail, domainLiveMail, domainReminderMail, domainPutAwayMail, domainMovedMail, forwardOnMail, forwardWaitingMail, trialEndsAt, TRIAL_NOTICE_DAYS } from './mail.js';
@@ -122,7 +122,7 @@ import { totalsOn, totalsPage } from './daily-totals.js';
 import { securityOn, noteSecurity, securityPage } from './security-log.js';
 import { problemsOn, noteProblem, forgetProblems, problemsPage } from './problems.js';
 import { featuresOn, noteFeature, forgetFeatureUse, featuresPage } from './feature-use.js';
-import { addressConfirmOn, cameFromPagesOn, editorDaysOn, firstQuestionsOn, notReady, autoNotesOn, autoNotesMode } from './engage.js';
+import { addressConfirmOn, cardEarlyOn, cameFromPagesOn, editorDaysOn, firstQuestionsOn, notReady, autoNotesOn, autoNotesMode } from './engage.js';
 import { autoOverview, withoutAutomatic, notesPage, saveNote, previewOf, customerAuto, weekFacts, repliesWaiting, kilnSent, yesterdayStart, noteReadyLines, mailLog } from './auto-notes-admin.js';
 import { askAddress, addressFor, withAddressStates } from './address.js';
 import { countPublish, forgetEditorDays, editorDaysBySite } from './editor-days.js';
@@ -1374,7 +1374,24 @@ const accountEmail = (env, accountId) => accountAddress(env, accountId);
  */
 async function startCheckout(env, site, { email = null, period = 'month', accountId = null } = {}) {
   if (!billingOn(env)) return null;
-  return stripeCheckout(env, site, { email, period, customer: await stripeCustomerOf(env, site, accountId) });
+  return stripeCheckout(env, site, { email, period, customer: await stripeCustomerOf(env, site, accountId), chargesOn: cardEarlyChargesOn(env, site, !!subscriptionOf(site)) });
+}
+/**
+ * CARD_EARLY (engage.js): the moment a site's free days end, when a Checkout
+ * started now can take the card and charge first on that day. Only for a site
+ * on its own free days (`trialing`, `sub` false: no subscription) whose end is
+ * at least Stripe's minimum away (billing.js STRIPE_TRIAL_MIN_MS). Null
+ * otherwise, and always null while the switch is off: the charge is at once.
+ */
+function cardEarlyChargesOn(env, site, sub, now = Date.now()) {
+  if (!cardEarlyOn(env) || !site || sub || site.status !== 'trialing' || !(Number(site.created_at) > 0)) return null;
+  const end = Number(site.created_at) + TRIAL_GRACE_DAYS * 86400 * 1000;
+  return end - now >= STRIPE_TRIAL_MIN_MS ? end : null;
+}
+/** The day Stripe will make a card-early site's first charge, as its webhook last said it (KV; the dashboard reads it). */
+async function keepChargesOn(env, siteId, at) {
+  if (!(Number(at) > 0)) return;
+  try { await env.KILN.put(`chargeson:${siteId}`, String(Number(at)), { expirationTtl: 90 * 86400 }); } catch { /* the dashboard falls back to the free days' end */ }
 }
 async function stripeCustomerOf(env, site, accountId = null) {
   if (site && site.stripe_customer_id) return site.stripe_customer_id;
@@ -3043,6 +3060,23 @@ export async function handleCloud(request, env, url, path, tools = {}) {
       r.last_publish = facts[r.id]?.last_publish ?? null;
       if (counting && facts[r.id] && 'publishes' in facts[r.id]) r.publishes = Number(facts[r.id].publishes) || 0;
     }
+    // CARD_EARLY (engage.js), and only while it is on: `charges_on`, the day nothing is charged until (a Checkout
+    // started now takes the card and charges first then; null when the free days end too soon for that) or, once
+    // the card is in, the day of the first charge; `card_added`, a subscription in Stripe's trial (Stripe's webhook
+    // alone sets it); `card_ask`, free days, a change published and no card yet: the dashboard asks for the card.
+    if (cardEarlyOn(env)) for (const r of rows) {
+      if (r.subscribed && r.status === 'trialing') {
+        let kept = null;
+        try { kept = Number(await env.KILN.get(`chargeson:${r.id}`)) || null; } catch { /* the free days' end, below */ }
+        r.card_added = true;
+        r.charges_on = kept || (Number(r.created_at) > 0 ? Number(r.created_at) + TRIAL_GRACE_DAYS * 86400 * 1000 : null);
+        r.card_ask = false;
+      } else {
+        r.card_added = false;
+        r.charges_on = cardEarlyChargesOn(env, r, r.subscribed, now);
+        r.card_ask = !!(r.charges_on && r.last_publish);
+      }
+    }
     // `price`: what the site pays, or would pay, on its plan by its period: { cents, period }, a yearly price as
     // its own figure (period 'year'). From the prices Stripe holds for this service, as kept (knownPrices: Stripe
     // is read after the answer when the copy is old, never while the dashboard waits); null where billing is off
@@ -4620,8 +4654,9 @@ export async function handleCloud(request, env, url, path, tools = {}) {
 //   active               active, 'yes'. Once it is set to end with its period
 //                        (`cancel_at_period_end`, or a `cancel_at` day):
 //                        canceled, 'until' that day
-//   trialing             trialing, 'yes' (Kiln asks Stripe for no trial; kept
-//                        for a subscription the operator makes by hand)
+//   trialing             trialing, 'yes': a card taken early (CARD_EARLY), with
+//                        nothing charged until the site's free days end; or a
+//                        subscription the operator makes by hand
 //   past_due, unpaid,    past_due, 'grace'
 //   paused
 //   canceled             canceled, 'no'. Only this one ends access outright.
@@ -4747,7 +4782,13 @@ async function stripeCheckoutDone(env, s, at) {
     return { waiting: 'payment not complete yet' };
   }
   const was = await paidBefore(env, site.id);   // for the activity record, below
-  const applied = await applyStripeState(env, { site, subId, state: STRIPE_STATE.active, at });
+  // CARD_EARLY: nothing was due today and the session carries the day the service itself set for the first
+  // charge, so the card was taken for a trial to the end of the free days. The site stays `trialing`, now with
+  // its subscription, which every free-days job leaves alone (no reminder, no expiry, no note), and Stripe
+  // charges on that day. Only Stripe's signed notice gets here: nothing the browser says marks a card.
+  const trial = s.payment_status === 'no_payment_required' && Number(s.metadata && s.metadata.charges_on) > 0;
+  const applied = await applyStripeState(env, { site, subId, state: trial ? STRIPE_STATE.trialing : STRIPE_STATE.active, at });
+  if (applied && trial) await keepChargesOn(env, site.id, Number(s.metadata.charges_on));
   // The activity record (activity.js): a subscription that started, unless this site was already paid by it.
   if (applied && was && !(was.status === 'active' && was.sub === subId)) {
     await noteActivity(env, { account_id: site.account_id, site_id: site.id, kind: 'subscription_started', by: 'stripe', detail: { plan: site.plan } });
@@ -4771,6 +4812,8 @@ async function stripeSubscriptionChanged(env, type, sub, at) {
     : state.access === 'no' ? secondsToMs(sub.ended_at) : null;
   const applied = await applyStripeState(env, { site, subId, state, at, end });
   if (!applied) return { ignored: 'older than the last change' };
+  // In Stripe's trial (CARD_EARLY): the day of the first charge, as Stripe has it.
+  if (state.status === 'trialing' && Number(sub.trial_end) > 0) await keepChargesOn(env, site.id, Number(sub.trial_end) * 1000);
   // Paid by the month or by the year, and up to when (migration 0016), from the price that is paid for.
   const price = priceOf(sub);
   const period = periodForPrice(env, price);

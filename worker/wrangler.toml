@@ -99,6 +99,8 @@ AUTO_NOTES = "off"
 REPLIES_IN = "off"
 # The one email from the box on kilncms.com (prospects.js); also needs the TURNSTILE_SECRET secret.
 PROSPECTS = "off"
+# Ask for the card after the first published change, nothing charged until the free days end (engage.js cardEarlyOn).
+CARD_EARLY = "off"
 # What the operator hears about customers (worker/owner-alerts.js): one email
 # to the operator, "Kiln: ...", when somebody subscribes, publishes a first
 # change during the free days, sets a subscription to end, or a payment fails,
@@ -297,6 +299,8 @@ AUTO_NOTES = "off"
 REPLIES_IN = "on"
 # The one email from the box on kilncms.com (prospects.js); also needs the TURNSTILE_SECRET secret.
 PROSPECTS = "off"
+# Ask for the card after the first published change, nothing charged until the free days end (engage.js cardEarlyOn).
+CARD_EARLY = "on"
 # Staging's own reply address: the replies handler reads it, and staging's
 # notes carry it as their Reply-To. Production's stays hello@kilncms.com.
 CUSTOMER_MAIL_REPLY_TO = "staging-replies@kilncms.com"
@@ -462,6 +466,8 @@ AUTO_NOTES = "on"
 REPLIES_IN = "off"
 # The one email from the box on kilncms.com (prospects.js); also needs the TURNSTILE_SECRET secret.
 PROSPECTS = "on"
+# Ask for the card after the first published change, nothing charged until the free days end (engage.js cardEarlyOn).
+CARD_EARLY = "on"
 
 [[env.production.kv_namespaces]]
 binding = "KILN"

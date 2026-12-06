@@ -33,7 +33,7 @@ import { cardOn } from './customer-card.js';
 import { bringOn } from './bring.js';
 
 /** The eight settings, in the order above. */
-export const ENGAGE_SWITCHES = Object.freeze(['FIRST_QUESTIONS', 'ADDRESS_CONFIRM', 'LEAVING_QUESTIONS', 'CAME_FROM_PAGES', 'EDITOR_DAYS', 'SET_UP_FOR_ME', 'OPERATOR_COPY', 'AUTO_NOTES', 'REPLIES_IN', 'PROSPECTS']);
+export const ENGAGE_SWITCHES = Object.freeze(['FIRST_QUESTIONS', 'ADDRESS_CONFIRM', 'LEAVING_QUESTIONS', 'CAME_FROM_PAGES', 'EDITOR_DAYS', 'SET_UP_FOR_ME', 'OPERATOR_COPY', 'AUTO_NOTES', 'REPLIES_IN', 'PROSPECTS', 'CARD_EARLY']);
 
 const set = (env, name) => String(env?.[name] || '').trim() === 'on' && !!env?.kiln_cloud;
 
@@ -75,6 +75,8 @@ export const repliesInOn = (env) => set(env, 'REPLIES_IN') && cardOn(env);
  * with it); the route also needs the TURNSTILE_SECRET secret, and answers 503 without it.
  */
 export const prospectsOn = (env) => set(env, 'PROSPECTS') && customerMailOn(env) && !!operatorFirst(env);
+/** Ask for the card once a site's first change is published, and charge nothing until its free days end: Checkout asks Stripe for a trial to that day (cloud.js cardEarlyChargesOn, billing.js). Off: Checkout charges at once, as before. */
+export const cardEarlyOn = (env) => set(env, 'CARD_EARLY');
 
 /** A customer's route while its piece is off: nothing was read or written. */
 export const OFF = Object.freeze({ ok: true, recorded: false, reason: 'off' });

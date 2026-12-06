@@ -90,10 +90,11 @@ const READERS = {
   AUTO_NOTES: [engage.autoNotesOn, ['CUSTOMER_CARD', 'NOTIFY', 'CUSTOMER_MAIL_FROM', 'OPERATOR_NAME']],
   REPLIES_IN: [engage.repliesInOn, ['CUSTOMER_CARD']],
   PROSPECTS: [engage.prospectsOn, ['NOTIFY', 'CUSTOMER_MAIL_FROM', 'OPERATOR_NAME']],
+  CARD_EARLY: [engage.cardEarlyOn, []],
 };
 
 test('the ten settings: each is on only when it is exactly "on", there is a database and what it stands on is there, and none turns another on', () => {
-  assert.deepEqual([...engage.ENGAGE_SWITCHES], ['FIRST_QUESTIONS', 'ADDRESS_CONFIRM', 'LEAVING_QUESTIONS', 'CAME_FROM_PAGES', 'EDITOR_DAYS', 'SET_UP_FOR_ME', 'OPERATOR_COPY', 'AUTO_NOTES', 'REPLIES_IN', 'PROSPECTS']);
+  assert.deepEqual([...engage.ENGAGE_SWITCHES], ['FIRST_QUESTIONS', 'ADDRESS_CONFIRM', 'LEAVING_QUESTIONS', 'CAME_FROM_PAGES', 'EDITOR_DAYS', 'SET_UP_FOR_ME', 'OPERATOR_COPY', 'AUTO_NOTES', 'REPLIES_IN', 'PROSPECTS', 'CARD_EARLY']);
   assert.deepEqual(Object.keys(READERS), [...engage.ENGAGE_SWITCHES]);
   for (const [name, [isOn, needs]] of Object.entries(READERS)) {
     assert.equal(isOn({ ...STANDING, [name]: 'on' }), true, `${name} on`);
