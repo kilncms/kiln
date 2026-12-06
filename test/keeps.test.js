@@ -460,14 +460,14 @@ test('the welcome mail for a site Kiln keeps: its name, that Kiln keeps its file
   assert.equal(m.subject, 'Oak Bakery is started on Kiln: what to do next');
   assert.equal(m.text, [
     'Hello,',
-    "Oak Bakery is started. Try one change now: open your dashboard and press Open the editor on the site's row. There is no password. Click any outlined words or picture, change them, and press Publish.",
+    "Oak Bakery is started. Try one change now: open your Kiln account page and press Open the editor on the site's row. There is no password. Click any outlined words or picture, change them, and press Publish.",
     'https://app.example',
     "The site is free until Friday, November 20, and no card is needed for that time. To keep it after Friday, November 20, press Subscribe on the site's row. Kiln Cloud + hosting is $14.99 a month for the site, and you can cancel any time.",
-    'If you do not subscribe by Friday, November 20, editing is switched off. The site then stays up at its temporary address for three more days and comes down after that. Kiln keeps its files for 30 days after that, and subscribing in that time puts the site back up.',
+    'If you do not subscribe by Friday, November 20, editing is switched off. The site then stays up at its temporary address for three more days and comes down after that. We keep its files for 30 days after that, and subscribing in that time puts the site back up.',
     'The rest, when you need it:',
-    "Kiln made the site's files and keeps them for you, so there is nothing to install and nothing to store.",
-    "Its temporary address is https://oak-bakery-1a2b3c4d.kiln-sites.workers.dev. The site is up there about a minute after your dashboard has put it on Kiln's hosting. If the site's row in your dashboard has a button that says Put it on Kiln's hosting, press it.",
-    'To use a domain of your own for the site, add it from the same row in your dashboard and follow the steps there.',
+    "We made the site's files and keep them for you, so there is nothing to install and nothing to store.",
+    "Its temporary address is https://oak-bakery-1a2b3c4d.kiln-sites.workers.dev. The site is up there about a minute after it is put on Kiln's hosting. If the site's row on your Kiln account page has a button that says Put it on Kiln's hosting, press it.",
+    'To use a domain of your own for the site, add it from the same row on your Kiln account page and follow the steps there.',
     'Kiln\nYou are getting this because Oak Bakery was started on Kiln Cloud with this email address. Reply to this email to reach a person.\n' + POSTAL + '\n',
   ].join('\n\n'));
   for (const body of [m.subject, m.text, m.html]) assert.equal(/github|repositor|sign in with|—|–|undefined|null\b/i.test(body), false, body);

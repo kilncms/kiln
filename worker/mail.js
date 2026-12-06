@@ -133,9 +133,9 @@ const hostedAfterEnded = (host, kept, downAt) => {
 };
 
 // Where the files of a site are that Kiln keeps the files of, in an email about a site that was paid for.
-const KEPT_FILES = "Kiln keeps your site's files. You can download them from the site's row in your dashboard at any time.";
+const KEPT_FILES = "We keep your site's files. You can download them from the site's row on your Kiln account page at any time.";
 // One more paragraph for a site that is live at a domain of its own: what becomes of the domain, and where the steps for moving are.
-const liveAtDomain = (domain) => `Your site is at ${domain}. When the site comes down, ${domain} stops showing it, and email at ${domain} keeps working. If you would rather move, press Moving away on the site's row in your dashboard for the three steps.`;
+const liveAtDomain = (domain) => `Your site is at ${domain}. When the site comes down, ${domain} stops showing it, and email at ${domain} keeps working. If you would rather move, press Moving away on the site's row on your Kiln account page for the three steps.`;
 
 // One more sentence for a site whose domain Kiln registered (register.js): `registered` is { name, until }, the name and the day its year ends.
 const staysRegistered = ({ name, until }) => `${name} stays registered until ${dateWords(until)}. Reply to this email and we hand it over to you at no charge.`;
@@ -175,10 +175,10 @@ export function siteAddedMail({ origin, plan, endsAt, dashboard, operator = null
   const host = hostOf(origin), day = dayWords(endsAt);
   return message(`${host} is on Kiln: what to do next`, [
     'Hello,',
-    `${host} is added to Kiln. The next step is to finish the set-up on the site's row in your dashboard. Kiln adds itself to the site and marks what can be edited, each as one change in your own repository.`,
+    `${host} is added to Kiln. The next step is to finish the set-up on the site's row on your Kiln account page. We add Kiln to the site and mark what can be edited, each as one change in your own repository.`,
     dashboard,
     `Then try one change: open ${String(origin).replace(/\/+$/, '')}/kiln and sign in with GitHub. ${ONE_CHANGE}`,
-    `The free trial runs until ${day}. No card is needed for the trial. To keep editing after ${day}, press Subscribe on the site's row in your dashboard. ${planOf(plan)} is ${priceOf(plan)} a month for the site, and you can cancel any time.`,
+    `The free trial runs until ${day}. No card is needed for the trial. To keep editing after ${day}, press Subscribe on the site's row on your Kiln account page. ${planOf(plan)} is ${priceOf(plan)} a month for the site, and you can cancel any time.`,
     ...whatBroughtYou(operator),
     THE_REST,
     'To let someone else edit, open the Kiln menu on your site and choose People & access. They sign in with Google, or with a link sent to their email, and need no GitHub account.',
@@ -188,7 +188,7 @@ export function siteAddedMail({ origin, plan, endsAt, dashboard, operator = null
 }
 
 // The same for a site whose files Kiln keeps: it is always on Kiln's hosting, and its owner has no repository of their own.
-const KEPT_AFTER_TRIAL = 'The site then stays up at its temporary address for three more days and comes down after that. Kiln keeps its files for 30 days after that, and subscribing in that time puts the site back up.';
+const KEPT_AFTER_TRIAL = 'The site then stays up at its temporary address for three more days and comes down after that. We keep its files for 30 days after that, and subscribing in that time puts the site back up.';
 
 /** The free days of a site Kiln keeps, in the two paragraphs each of its welcome mails says them in. `day`: when they end, in words. */
 // `own` (S3b): the person chose Kiln Cloud with a host of their own ({ host }), so the price is that plan's.
@@ -239,14 +239,14 @@ export function siteStartedMail({ name, address, endsAt, dashboard, operator = n
   const day = dayWords(endsAt), at = String(address).replace(/\/+$/, '');
   return message(`${site} is started on Kiln: what to do next`, [
     'Hello,',
-    `${site} is started. Try one change now: open your dashboard and press Open the editor on the site's row. There is no password. ${ONE_CHANGE}`,
+    `${site} is started. Try one change now: open your Kiln account page and press Open the editor on the site's row. There is no password. ${ONE_CHANGE}`,
     dashboard,
     ...keptFreeDays(day, daysOver(endsAt)),
     ...whatBroughtYou(operator),
     THE_REST,
-    'Kiln made the site\'s files and keeps them for you, so there is nothing to install and nothing to store.',
-    `Its temporary address is ${at}. The site is up there about a minute after your dashboard has put it on Kiln's hosting. If the site's row in your dashboard has a button that says Put it on Kiln's hosting, press it.`,
-    'To use a domain of your own for the site, add it from the same row in your dashboard and follow the steps there.',
+    'We made the site\'s files and keep them for you, so there is nothing to install and nothing to store.',
+    `Its temporary address is ${at}. The site is up there about a minute after it is put on Kiln's hosting. If the site's row on your Kiln account page has a button that says Put it on Kiln's hosting, press it.`,
+    'To use a domain of your own for the site, add it from the same row on your Kiln account page and follow the steps there.',
   ], `You are getting this because ${site} was started on Kiln Cloud with this email address. Reply to this email to reach a person.`);
 }
 
@@ -267,7 +267,7 @@ export function siteCopiedMail({ name, address, up = false, from, pages, endsAt,
   const day = dayWords(endsAt), at = String(address).replace(/\/+$/, '');
   return message('Your site is copied', [
     'Hello,',
-    `${own ? 'We' : 'Kiln'} copied ${pagesWords(Number(pages) || 0)} from ${bareAddress(from)} into a new site called ${site}. Your old site was only read, and nothing on it was changed.`,
+    `We copied ${pagesWords(Number(pages) || 0)} from ${bareAddress(from)} into a new site called ${site}. Your old site was only read, and nothing on it was changed.`,
     // S3b: Kiln Cloud with a host of their own (ownHostMailFacts): the copy is as of today, and what subscribing does.
     ...(own ? [`It is a copy as of today, so changes made later at ${bareAddress(from)} will not reach it. You chose Kiln Cloud with ${own.host} as your host: when you subscribe, we move the copy into your GitHub and guide you through connecting ${own.host}.`] : []),
     up
@@ -278,7 +278,7 @@ export function siteCopiedMail({ name, address, up = false, from, pages, endsAt,
     ...keptFreeDays(day, daysOver(endsAt), own),
     ...whatBroughtYou(operator),
     THE_REST,
-    'Kiln keeps the copy\'s files for you, so there is nothing to install and nothing to store.',
+    'We keep the copy\'s files for you, so there is nothing to install and nothing to store.',
     "Some things did not come across: shops and carts, forms that posted to the old site, logins and members' areas. The report on the site's row on your Kiln account page lists what to check.",
   ], `You are getting this because a copy of ${bareAddress(from)} was asked for on Kiln Cloud with this email address. Reply to this email to reach a person.`);
 }
@@ -293,12 +293,12 @@ export function copyFailedMail({ address, why, next, again = true, dashboard }) 
   const shown = bareAddress(address);
   return message(`The copy of ${shown} did not work`, [
     'Hello,',
-    `Kiln tried to copy ${shown} and it did not work. ${why}`,
+    `We tried to copy ${shown}, and it did not work. ${why}`,
     next,
     again
-      ? "The Try again button is on the site's row in your dashboard. Nothing was charged for this, and your old site was not changed."
+      ? "The Try again button is on the site's row on your Kiln account page. Nothing was charged for this, and your old site was not changed."
       : 'Nothing was charged for this, and your old site was not changed.',
-    'Your dashboard:',
+    'Your Kiln account page:',
     dashboard,
   ], `You are getting this because a copy of ${shown} was asked for on Kiln Cloud with this email address. Reply to this email to reach a person.`);
 }
@@ -372,8 +372,8 @@ export function trialEndedMail({ origin, plan, dashboard, kept = false, domain =
 // has run out is subscribed for anew; one whose payment failed still exists,
 // so its card is put right under Manage billing (cloud.js: /cloud/checkout).
 const takeUpAgain = (plan, pastDue, before = '') => (pastDue
-  ? `open Manage billing in your dashboard${before} and update the card.`
-  : `press Subscribe on the site's row in your dashboard${before}. ${planOf(plan)} is ${priceOf(plan)} a month for the site.`);
+  ? `open Manage billing on your Kiln account page${before} and update the card.`
+  : `press Subscribe on the site's row on your Kiln account page${before}. ${planOf(plan)} is ${priceOf(plan)} a month for the site.`);
 
 /**
  * Sent once when a site Kiln hosts, and that was paid for, may not be edited
@@ -389,7 +389,7 @@ export function editingStoppedMail({ origin, plan, repo, endsAt, pastDue = false
     pastDue
       ? `The last payment for ${host} has not gone through, so editing through Kiln is switched off for now.`
       : `The Kiln plan for ${host} has ended, so editing through Kiln is switched off for now.`,
-    `Kiln still hosts the site. It stays online at its address until ${day}, and then it comes down.`,
+    `We still host the site. It stays online at its address until ${day}, and then it comes down.`,
     `To turn editing back on and keep the site up, ${takeUpAgain(plan, pastDue)} Editing comes back as soon as the payment is confirmed.`,
     dashboard,
     // With a domain of its own, the last paragraph says how to move, so this one does not say it a second time.
@@ -405,8 +405,8 @@ export function hostingEndingMail({ origin, plan, repo, endsAt, pastDue = false,
   return message(`${host} comes down on ${day}`, [
     'Hello,',
     pastDue
-      ? `Kiln hosts ${host}, and the last payment for it has not gone through. The site comes down on ${day}.`
-      : `Kiln hosts ${host}, and its plan has ended. The site comes down on ${day}.`,
+      ? `We host ${host}, and the last payment for it has not gone through. The site comes down on ${day}.`
+      : `We host ${host}, and its plan has ended. The site comes down on ${day}.`,
     `To keep it up, ${takeUpAgain(plan, pastDue, ' before then')} Editing comes back too, as soon as the payment is confirmed.`,
     dashboard,
     kept
@@ -433,18 +433,18 @@ export function domainNameServersMail({ origin, name, nameServers = [], seller =
   const mail = records.filter(r => r && r.kind === 'mail').length;
   const others = records.length - mail;
   const noMail = 'If the domain has email, do not change the name servers yet: reply to this email, and we will add the records with you first.';
-  const kept = !records.length ? `Kiln found no records to copy for ${name}. ${noMail}`
-    : !mail ? `Kiln copied ${count(others, 'record')} of ${name} and saw none for email. ${noMail} The list is on the site's row in your dashboard.`
-      : `Kiln copied ${count(mail, 'email record')} and ${count(others, 'other record')} of ${name}, so that email and everything else on the domain keep working after the change. Kiln cannot always see every record, so before you change the name servers, compare the list on the site's row in your dashboard with the list at ${at}.`;
+  const kept = !records.length ? `We found no records to copy for ${name}. ${noMail}`
+    : !mail ? `We copied ${count(others, 'record')} of ${name} and saw none for email. ${noMail} The list is on the site's row on your Kiln account page.`
+      : `We copied ${count(mail, 'email record')} and ${count(others, 'other record')} of ${name}, so that email and everything else on the domain keep working after the change. We cannot always see every record, so before you change the name servers, compare the list on the site's row on your Kiln account page with the list at ${at}.`;
   return message(`Two name servers to enter for ${name}`, [
     'Hello,',
-    `Kiln has made everything ready for your site to answer at ${name}. One step is left, and only you can take it: sign in at ${at}, and replace the name servers of ${name} with these two.`,
+    `We have made everything ready for your site to answer at ${name}. One step is left, and only you can take it: sign in at ${at}, and replace the name servers of ${name} with these two.`,
     ...nameServers,
     ...(helpUrl ? [seller?.name ? `The domain was bought at ${seller.name}. This page explains how to change its name servers:` : 'This page explains how to change a domain\'s name servers:', helpUrl] : []),
-    `Until that change takes hold, your site and your email keep working exactly where they are now. It takes from a few minutes to a day. Kiln notices by itself, puts your site at ${name}, and writes to you again when it is live.`,
+    `Until that change takes hold, your site and your email keep working exactly where they are now. It takes from a few minutes to a day. We check for the change ourselves, put your site at ${name}, and write to you again when it is live.`,
     kept,
     dashboard,
-    ...(givesUpAt ? [`If the name servers are not changed by ${dayWords(givesUpAt)}, Kiln puts this set-up away. Nothing of yours is changed by that, and you can start again any time.`] : []),
+    ...(givesUpAt ? [`If the name servers are not changed by ${dayWords(givesUpAt)}, we put this set-up away. Nothing of yours is changed by that, and you can start again any time.`] : []),
   ], whyLine(host));
 }
 
@@ -466,7 +466,7 @@ export function domainLiveMail({ name, address, tempUrl = null, oneAddress = fal
     ...(tempUrl ? ['The temporary address keeps working, so a link you have already shared still opens the site.', trimmed(tempUrl)] : []),
     `Your email and the other records of ${name} are untouched. They answer the way they did before the change.`,
     `To edit the site, open ${at}/kiln and sign in the way you did before. Click any outlined words or picture, change them, and press Publish.`,
-    'The site\'s row in your dashboard shows the domain and the records Kiln keeps for it.',
+    'The site\'s row on your Kiln account page shows the domain and the records we keep for it.',
     dashboard,
   ], whyLine(name));
 }
@@ -481,11 +481,11 @@ export function domainLiveMail({ name, address, tempUrl = null, oneAddress = fal
 export function nameYoursMail({ name, origin = null, runsUntil = null, dashboard }) {
   return message(`${name} is yours`, [
     'Hello,',
-    `${name} is yours. Kiln is putting your site on it now. That usually takes a few minutes and sometimes up to an hour. You will get an email when it is live.`,
+    `${name} is yours. We are putting your site on it now. That usually takes a few minutes and sometimes up to an hour. You will get an email when it is live.`,
     ...(runsUntil ? [`Registered through Kiln until ${dateWords(runsUntil)}. It renews by itself while your yearly plan is paid.`] : []),
     'The name is registered to Wilder Idea LLC, the company behind Kiln, for you to use. It is yours to take with you: when you ask, we hand it over at no charge. The rules for domain names allow that from 60 days after it is registered.',
     'If your plan ends, the name stops renewing and stays registered until the end of its year. Ask us before then and we hand it over to you at no charge.',
-    'The site\'s row in your dashboard shows the name.',
+    'The site\'s row on your Kiln account page shows the name.',
     dashboard,
   ], whyLine(origin ? hostOf(origin) : name));
 }
@@ -523,7 +523,7 @@ export function forwardOnMail({ address, inbox, dashboard }) {
     'Hello,',
     `Mail sent to ${address} now arrives in the inbox ${inbox}. The inbox has confirmed, so there is nothing more for you to do.`,
     `The address only receives mail. To answer a message, reply from ${inbox} as you always do. Your reply is sent from that inbox.`,
-    'To send the mail to a different inbox, to change the address, or to stop the forwarding, open your dashboard and use the email line on the site\'s row.',
+    'To send the mail to a different inbox, to change the address, or to stop the forwarding, open your Kiln account page and use the email line on the site\'s row.',
     dashboard,
   ], whyLine(String(address).split('@')[1]));
 }
@@ -538,12 +538,12 @@ export function forwardOnMail({ address, inbox, dashboard }) {
 export function forwardWaitingMail({ address, inbox, givesUpAt = null, dashboard, keeps = null }) {
   return message(`${address} is waiting for ${inbox} to confirm`, [
     'Hello,',
-    `You asked Kiln to forward ${address} to the inbox ${inbox}. That has not started yet, because the inbox has not confirmed.`,
+    `You asked us to forward ${address} to the inbox ${inbox}. That has not started yet, because the inbox has not confirmed.`,
     ...(keeps ? [`Until it does, mail sent to ${keeps.address} keeps arriving in the inbox ${keeps.inbox}, as it does today.`] : []),
-    `Cloudflare, the company that carries the mail, sent an email to ${inbox}. Whoever reads that inbox needs to open that email and press the button in it. That is the only step. Kiln then switches the forwarding on by itself and writes to you when it has.`,
-    'If the email is not there, look in the spam folder. To have it sent again, open your dashboard and press "Send it again" on the site\'s row.',
+    `Cloudflare, the company that carries the mail, sent an email to ${inbox}. Whoever reads that inbox needs to open that email and press the button in it. That is the only step. We then switch the forwarding on and write to you when it is done.`,
+    'If the email is not there, look in the spam folder. To have it sent again, open your Kiln account page and press "Send it again" on the site\'s row.',
     dashboard,
-    ...(givesUpAt ? [`If the inbox has not confirmed by ${dayWords(givesUpAt)}, Kiln stops waiting. Nothing of yours is changed by that, and you can ask again from the dashboard any time.`] : []),
+    ...(givesUpAt ? [`If the inbox has not confirmed by ${dayWords(givesUpAt)}, we stop waiting. Nothing of yours is changed by that, and you can ask again from your Kiln account page any time.`] : []),
   ], whyLine(String(address).split('@')[1]));
 }
 
@@ -556,12 +556,12 @@ export function domainReminderMail({ origin, name, nameServers = [], seller = nu
   const at = seller?.name || 'the company you bought the domain from';
   return message(`${name} is still waiting for its two name servers`, [
     'Hello,',
-    `Kiln has everything ready for your site to answer at ${name}, and the name servers of ${name} have not been changed yet. That one step is left, and only you can take it: sign in at ${at}, and replace the name servers of ${name} with these two.`,
+    `We have everything ready for your site to answer at ${name}, and the name servers of ${name} have not been changed yet. That one step is left, and only you can take it: sign in at ${at}, and replace the name servers of ${name} with these two.`,
     ...nameServers,
     ...(helpUrl ? [seller?.name ? `The domain was bought at ${seller.name}. This page explains how to change its name servers:` : 'This page explains how to change a domain\'s name servers:', helpUrl] : []),
-    `Until that change takes hold, your site and your email keep working exactly where they are now. Kiln notices the change by itself and writes to you when your site is live at ${name}.`,
-    ...(givesUpAt ? [`If the name servers are not changed by ${dayWords(givesUpAt)}, Kiln puts this set-up away. Nothing of yours is changed by that, and you can start again any time.`] : []),
-    `If you no longer want to use ${name}, you can stop the set-up on the site's row in your dashboard.`,
+    `Until that change takes hold, your site and your email keep working exactly where they are now. We check for the change ourselves and write to you when your site is live at ${name}.`,
+    ...(givesUpAt ? [`If the name servers are not changed by ${dayWords(givesUpAt)}, we put this set-up away. Nothing of yours is changed by that, and you can start again any time.`] : []),
+    `If you no longer want to use ${name}, you can stop the set-up on the site's row on your Kiln account page.`,
     dashboard,
   ], whyLine(hostOf(origin)));
 }
@@ -579,10 +579,10 @@ export function domainPutAwayMail({ origin, name, reason = 'not_changed', waitDa
       : 'because Cloudflare, which runs Kiln\'s hosting, no longer holds it';
   return message(`The set-up for ${name} was put away`, [
     'Hello,',
-    `Kiln put the set-up for ${name} away, ${why}.`,
-    `Kiln changed nothing of yours. ${name}, its email and its other records are where you keep them, and your site is still up at the address it had.`,
+    `We put the set-up for ${name} away, ${why}.`,
+    `We changed nothing of yours. ${name}, its email and its other records are where you keep them, and your site is still up at the address it had.`,
     site,
-    `To start again, open your dashboard and set up ${name} on the site's row. It takes a minute, and Kiln writes to you again with the two name servers to enter.`,
+    `To start again, open your Kiln account page and set up ${name} on the site's row. It takes a minute, and we will write to you again with the two name servers to enter.`,
     dashboard,
   ], whyLine(hostOf(origin)));
 }
@@ -600,7 +600,7 @@ export function domainMovedMail({ name, tempUrl, dashboard }) {
     ...(back ? ['Your site is back at its temporary address, and it is still up there.', back] : []),
     `Nothing was deleted. Your pages and your repository are as they were.${back ? ` To edit the site, open ${back}/kiln and sign in the way you did before.` : ''}`,
     `If email at ${name} has stopped arriving, the company whose name servers the domain uses now needs its email records. Reply to this email and we will help you with that.`,
-    `To bring ${name} back, open your dashboard and set it up again on the site's row. Kiln writes to you again with the two name servers to enter.`,
+    `To bring ${name} back, open your Kiln account page and set it up again on the site's row. We will then write to you again with the two name servers to enter.`,
     dashboard,
   ], whyLine(name));
 }
@@ -619,7 +619,7 @@ export function signInLinkMail({ site, link, code, dashboard = false, confirm = 
       'Hello,',
       'Someone signed in to Kiln asked us to write to this address about their own sites. If that was you, open this link and press Confirm:',
       link,
-      `The link works once, for ${hours} hours. Until you confirm, Kiln sends nothing else here.`,
+      `The link works once, for ${hours} hours. Until you confirm, we send nothing else here.`,
       'If it was not you, ignore this email. Nothing changes without the link.',
     ], 'You are getting this because this address was typed into a Kiln account.');
   }
