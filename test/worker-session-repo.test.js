@@ -235,7 +235,8 @@ test('editor session, takeover: when the name answers as another repository the 
 });
 
 test('editor session, normal: the check is one more KV read; GitHub is asked once in ten minutes, not per request; nothing is refused', async () => {
-  const w = world({ ...met(OLD), ...heard(OLD), ...TOKEN(OLD), [`esess:${SESSION}`]: editorSession(OLD, ID) });
+  // USAGE_PINGS off: this is about the session check; the weekly ping's marker has its own tests (usage-weekly.test.js).
+  const w = world({ ...met(OLD), ...heard(OLD), ...TOKEN(OLD), [`esess:${SESSION}`]: editorSession(OLD, ID) }, { USAGE_PINGS: 'off' });
   await withFetch(github(same()), async (calls) => {
     // A publish of a page: the commit proxy's usual request.
     const put = await putPage(w.env);
@@ -269,7 +270,7 @@ test('editor session, normal: the check is one more KV read; GitHub is asked onc
 });
 
 test('editor session from before ids were carried: it is held to the id on record for its name, never rewritten, never ended', async () => {
-  const w = world({ ...met(OLD), ...heard(OLD), ...TOKEN(OLD), [THREAD]: thread, [`esess:${SESSION}`]: editorSession(OLD) });
+  const w = world({ ...met(OLD), ...heard(OLD), ...TOKEN(OLD), [THREAD]: thread, [`esess:${SESSION}`]: editorSession(OLD) }, { USAGE_PINGS: 'off' });
   const asStored = w.kv.map.get(`esess:${SESSION}`);
   const names = same();
   await quietly(() => withFetch(github(names), async (calls) => {
