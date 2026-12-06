@@ -94,7 +94,7 @@ test('the mail that confirms an address: its own subject and words, the link, no
   for (const line of ['Hello,',
     'Someone signed in to Kiln asked us to write to this address about their own sites. If that was you, open this link and press Confirm:',
     `${SELF}/email/open?t=abc&for=address`,
-    'The link works once, for 24 hours. Until you confirm, Kiln sends nothing else here.',
+    'The link works once, for 24 hours. Until you confirm, we send nothing else here.',
     'If it was not you, ignore this email. Nothing changes without the link.',
     'You are getting this because this address was typed into a Kiln account.']) assert.ok(m.text.includes(line), line);
   assert.ok(!/sign in|code/i.test(m.text.replace('Someone signed in to Kiln', '')), 'nothing about signing in or a code');

@@ -194,7 +194,7 @@ export function draftFor(kind, facts = {}) {
       'If something is getting in the way, or there\'s a change you\'d like help with, please reply to this email and let me know how I can help.'], PAID],
     payment_failed: () => ['Your Kiln payment didn\'t go through', [hi,
       `The last charge for ${site} didn't go through${f.stops_day ? `, and editing stops on ${f.stops_day} unless a later one does` : ''}.`,
-      `You can update the card under Manage billing in your dashboard: ${dashboard}`,
+      `You can update the card under Manage billing on your Kiln account page: ${dashboard}`,
       'If something else is going on, reply and tell me.']],
     thank_you_paid: () => ['Thank you!', [hey,
       `I saw that you subscribed to Kiln for ${site}, and I wanted to thank you personally. It means a lot to have you as a customer.`,

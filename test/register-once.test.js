@@ -335,7 +335,7 @@ test('202 and then "succeeded": the name is on the site as a waiting domain mark
   const mail = w.mails()[0];
   assert.equal(mail.subject, `${N} is yours`);
   assert.equal(mail.to, 'ada@example.com');
-  for (const said of [`${N} is yours. Kiln is putting your site on it now. That usually takes a few minutes and sometimes up to an hour. You will get an email when it is live.`,
+  for (const said of [`${N} is yours. We are putting your site on it now. That usually takes a few minutes and sometimes up to an hour. You will get an email when it is live.`,
     'Registered through Kiln until November 13, 2027. It renews by itself while your yearly plan is paid.',
     'The name is registered to Wilder Idea LLC, the company behind Kiln, for you to use.']) assert.ok(mail.text.includes(said), said);
   assert.deepEqual(w.notes('Kiln registered'), [`Kiln registered ${N}`]);

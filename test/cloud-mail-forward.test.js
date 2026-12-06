@@ -1186,7 +1186,7 @@ test('forwarding mails: "now reaches" says what it does, that it only receives, 
     'Hello,',
     `Mail sent to ${HELLO} now arrives in the inbox ${INBOX}. The inbox has confirmed, so there is nothing more for you to do.`,
     `The address only receives mail. To answer a message, reply from ${INBOX} as you always do. Your reply is sent from that inbox.`,
-    'To send the mail to a different inbox, to change the address, or to stop the forwarding, open your dashboard and use the email line on the site\'s row.',
+    'To send the mail to a different inbox, to change the address, or to stop the forwarding, open your Kiln account page and use the email line on the site\'s row.',
     'https://app.example',
     'Kiln\nYou are getting this because oakbakery.test was added to Kiln Cloud with this email address. Reply to this email to reach a person.\n' + POSTAL + '\n',
   ].join('\n\n'));
@@ -1200,11 +1200,11 @@ test('forwarding mails: the reminder says whose inbox must press the button, whe
   assert.equal(mail.subject, `${HELLO} is waiting for ${OTHER} to confirm`);
   assert.equal(mail.text, [
     'Hello,',
-    `You asked Kiln to forward ${HELLO} to the inbox ${OTHER}. That has not started yet, because the inbox has not confirmed.`,
-    `Cloudflare, the company that carries the mail, sent an email to ${OTHER}. Whoever reads that inbox needs to open that email and press the button in it. That is the only step. Kiln then switches the forwarding on by itself and writes to you when it has.`,
-    'If the email is not there, look in the spam folder. To have it sent again, open your dashboard and press "Send it again" on the site\'s row.',
+    `You asked us to forward ${HELLO} to the inbox ${OTHER}. That has not started yet, because the inbox has not confirmed.`,
+    `Cloudflare, the company that carries the mail, sent an email to ${OTHER}. Whoever reads that inbox needs to open that email and press the button in it. That is the only step. We then switch the forwarding on and write to you when it is done.`,
+    'If the email is not there, look in the spam folder. To have it sent again, open your Kiln account page and press "Send it again" on the site\'s row.',
     'https://app.example',
-    `If the inbox has not confirmed by ${dayWords(givesUpAt)}, Kiln stops waiting. Nothing of yours is changed by that, and you can ask again from the dashboard any time.`,
+    `If the inbox has not confirmed by ${dayWords(givesUpAt)}, we stop waiting. Nothing of yours is changed by that, and you can ask again from your Kiln account page any time.`,
     'Kiln\nYou are getting this because oakbakery.test was added to Kiln Cloud with this email address. Reply to this email to reach a person.\n' + POSTAL + '\n',
   ].join('\n\n'));
   assert.doesNotMatch(mail.text + mail.html, /[—–]|undefined|null/);
