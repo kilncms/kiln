@@ -15,6 +15,7 @@ request is answered is the operator's promise to make, in the privacy policy.
 | The days a Cloud site's editor was opened, one row a day and nothing else (only while `EDITOR_DAYS` is on) | D1 `editor_days` | After 400 days, and when the site is removed |
 | The operator's card and log about a Cloud customer (only while `CUSTOMER_CARD` is on): the operator's notes, what the operator wrote to the person and what the person answered, calls, what they came for, why they left, what they asked for and when they were told about it, and the next step with its day | D1 `customer_card`, `customer_log` | Never: removed with the account, by hand (below) |
 | The automatic notes (only while `AUTO_NOTES` is on, or `mine` for the operator's own accounts): each note sent, and each try the operator sent to one of his own accounts (`via` 'try'), is a line of the card's log; the stop link's token, when the person stopped the notes and a pause the operator set are on the account's row; marks that each note went once, ids only | D1 `customer_log`, `accounts`, `gates` | With the account, by hand (below); the marks with it too |
+| The box on kilncms.com, "Email me how Kiln works" (only while `PROSPECTS` is on): the address someone gave (lower-cased), the site's address if they gave one, when they asked and whether the one email went. Never the connection's address: the hourly count holds a hash of it that changes every day | D1 `prospects`; marks in `gates` (hashes only) | 90 days, by the five-minute job; sooner by hand (below) |
 | The people invited to a site: email, name, role, folders | KV `people:<owner/repo>` | Never |
 | An editor's or member's sign-in | KV `esess:…`, `msess:…` | After the days the owner chose; never when that is 0 |
 | The owner's GitHub sign-in (a refresh token) | KV `sid:…` | 180 days after its last use |
@@ -88,6 +89,9 @@ There is no button for this yet: the operator does it.
    account's id too: delete its rows (`DELETE FROM registrations WHERE
    account_id = '<id>'`) once no domain of theirs is still being handed over.
    Read each table back with `SELECT COUNT(*) … WHERE account_id = '<id>'`.
+   The box on kilncms.com may also hold an address of theirs (`prospects`):
+   `DELETE FROM prospects WHERE email = lower('<address>');` for each address
+   they used.
 3. Delete the KV entries written under the account's id. List each prefix
    (`npx wrangler kv key list --binding KILN --remote --prefix <prefix>`) and
    delete what it lists (`npx wrangler kv key delete --binding KILN --remote
@@ -127,6 +131,13 @@ There is no button for this yet: the operator does it.
    to go too.
 9. The daily backups still hold the data until they roll over (14 days). Say so
    in the answer.
+
+## Someone who used the box on kilncms.com asks to be removed
+
+They have no account. Delete their rows (the address they gave, lower-cased):
+`DELETE FROM prospects WHERE email = lower('<address>');`. The 30-day mark that
+stops a second email is a hash in `gates` and goes by itself a day after its
+30 days end. Nothing else was kept: no second email is ever sent.
 
 ## A site's owner leaves Kiln but keeps their site
 

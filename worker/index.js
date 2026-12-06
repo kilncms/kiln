@@ -112,6 +112,7 @@ import { customerMailOn, sendMail, mailAddress, signInLinkMail } from './mail.js
 import { EMAIL_LINKS_PER_DAY, addressLinkOpen, confirmAddress, addressPages, prunePendingAddresses } from './address.js';
 import { addressConfirmOn } from './engage.js';
 import { pruneGates } from './gates.js';
+import { prospectsAsk, pruneProspects } from './prospects.js';
 import { githubTrouble, googleTrouble, troubleBody, troubleLog, githubSilent, GITHUB_DID_NOT_ANSWER, STALE_SIGN_IN, HALF_A_SIGN_IN, UNCONFIRMED_GOOGLE } from './signin-trouble.js';
 import { applyEdits, indexHtml, readValues, pageFileCandidates, safeUrl } from '../src/engine.js';
 import { checkDocumentWrite, checkNewPageWrite, templatePathsFor, checkFragment, checkFragmentWrite, isHtmlPath } from './sanitize-guard.js';
@@ -208,6 +209,8 @@ export default {
     if (env.kiln_cloud) await cronJob('address_pending', () => prunePendingAddresses(env));
     // The marks and counts of gates.js go a day after their window ended.
     if (env.kiln_cloud) await cronJob('gates', () => pruneGates(env));
+    // The addresses left in the box on kilncms.com (prospects.js) go after 90 days, whatever PROSPECTS says now.
+    if (env.kiln_cloud) await cronJob('prospects', () => pruneProspects(env));
     // The automatic notes (auto-notes.js): the note each customer's stage calls for, by itself. Nothing while AUTO_NOTES is off;
     // only the operator's own accounts left off the list as "mine" while it is "mine".
     if (autoNotesMode(env) !== 'off') {
@@ -273,6 +276,8 @@ async function routeRequest(request, env, ctx) {
   const url = new URL(request.url);
   const path = url.pathname;
   try {
+    // The box on kilncms.com (prospects.js): its own preflight and its own two origins, apart from the editors' CORS.
+    if (path === '/prospects/ask') return await prospectsAsk(request, env);
     if (request.method === 'OPTIONS') return await cors(env, request, new Response(null, { status: 204 }));
     // GitHub tells the App when a repository changes: a hosted site is then
     // published again (hosted.js). Signed by GitHub, so it needs no session.
