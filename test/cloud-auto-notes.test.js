@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fakeKV, withFetch } from './worker-harness.js';
 import { fakeD1, cloudEnv, addSite, addAccount, schemaFiles, d1Skip } from './d1-fake.js';
-import { runAutoNotes, autoMoreDays, notesDue, saveNoteSetting, noteSettings, checkWords, previewNote, wordsFor, stopNotesPage, stopNotes, inHours, AUTO_NOTES, AUTO_KEYS, ONBOARDING, FOOTER } from '../worker/auto-notes.js';
+import { MOVE_NOTES, runAutoNotes, autoMoreDays, notesDue, saveNoteSetting, noteSettings, checkWords, previewNote, wordsFor, stopNotesPage, stopNotes, inHours, AUTO_NOTES, AUTO_KEYS, ONBOARDING, FOOTER } from '../worker/auto-notes.js';
 import { autoNotesPeople } from '../worker/cloud.js';
 import { askedMoreDays } from '../worker/asks.js';
 import { draftFor, DRAFT_KINDS, firstName, noteFacts, plainName } from '../worker/operator-write.js';
@@ -69,9 +69,11 @@ const ROWS = {
   come_back: { at: T0, set: async (env) => { person(env); site(env, { status: 'canceled', created_at: T0 - 37 * DAY }); await saveNoteSetting(env, 'come_back', { on: true, subject: 'Kiln changed', text: '{hi}\n\nKiln changed since your trial. Want another week? Reply and say so.' }, { now: 1 }); }, change: (env) => line(env, 'replied', T0 - 25 * DAY, { text: 'no thanks' }) },
 };
 
-test('the table: fifteen notes, fourteen with a moment, come_back off by default, the five about getting started', () => {
-  assert.equal(AUTO_KEYS.length, 15);
-  assert.deepEqual(Object.keys(ROWS), AUTO_KEYS.filter(k => k !== 'more_days_given'));
+test('the table: nineteen notes, eighteen with a moment, come_back off by default, the four about a move waiting for Send, the five about getting started', () => {
+  assert.equal(AUTO_KEYS.length, 19);
+  // The four about a move to the person's own host (S3b) have their own tests (cloud-own-host-s3b.test.js).
+  assert.deepEqual([...MOVE_NOTES], ['move_step_left', 'move_step_left_again', 'move_stops', 'move_done']);
+  assert.deepEqual(Object.keys(ROWS), AUTO_KEYS.filter(k => k !== 'more_days_given' && !MOVE_NOTES.includes(k)));
   for (const [key, draft] of AUTO_NOTES) assert.ok(DRAFT_KINDS.includes(draft), `${key}: ${draft}`);
   assert.deepEqual([...ONBOARDING], ['hello', 'no_site', 'no_site_last', 'finish_setup', 'try_one_change']);
   // The three new drafts, in the words on the operator's page.
@@ -331,7 +333,8 @@ test('the words: the operator\'s own where saved, checked as plain text within l
 
 test('every note, filled for the sample person with a name and without: nothing left to fill, the greeting, the signature, the footer, stop link and postal line, plain text within the limits', () => {
   const env = { OPERATOR_NAME: 'Olive Example' };
-  const NAMELESS = { site_label: 'ada.example.com', dashboard: 'https://app.kilncms.com', day: 'Friday, December 12', editors: 'few' };
+  const NAMELESS = { site_label: 'ada.example.com', dashboard: 'https://app.kilncms.com', day: 'Friday, December 12', editors: 'few',
+    move: { host: 'Netlify', repo: 'ada/oak-bakery', step: 'connecting Netlify to the repository ada/oak-bakery', files_moved: false, stops_day: 'Sunday, December 27', address: 'oak-bakery.netlify.app', until_day: 'Wednesday, December 16' } };
   for (const key of AUTO_KEYS) {
     for (const [sample, hi] of [[undefined, /^Hi Ada[!,]\n\n/], [NAMELESS, /^Hi there[!,]\n\n/]]) {
       const p = previewNote(env, key, null, sample);

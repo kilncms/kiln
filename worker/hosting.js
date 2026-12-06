@@ -571,6 +571,7 @@ export function hostingSentence(code, { repo = 'the repository', planEnded = nul
     case 'too_big': return `This site has more files than Kiln's hosting takes on by itself. Write to hello@kilncms.com and we will look at it with you.`;
     case 'no_access': return 'The Kiln app is not installed on that repository yet, or it was removed, so Kiln cannot read the site\'s files.';
     case 'not_set_up': return 'Hosting is not switched on for this service yet.';
+    case 'move_unfinished': return 'The move to your own host was not finished within 21 days of subscribing, so the temporary address stopped showing the site. Its files are kept. You can carry on moving it, or switch to Kiln Cloud + hosting to have it back up.';
     case 'trial_ended': return `Kiln took this site down from its hosting because the free days ran out. ${kept ? "Kiln keeps your site's files." : 'Your repository is untouched.'} ${paid ? 'Now that the site is subscribed, press the button to put it up again.' : 'To put the site back, subscribe and then press the button to put it up.'}`;
     case 'plan_ended': return `Kiln took this site down from its hosting because its plan ended${Number(planEnded) ? ` on ${dayWords(Number(planEnded))}` : ''}. ${kept ? "Kiln keeps your site's files." : 'Your repository still has everything.'} ${paid ? 'Now that the site is subscribed again, press the button to put it up.' : 'To put the site back, subscribe again and then press the button to put it up.'}`;
     case 'needs_build_file': return BUILD_SENTENCES.needs_file;

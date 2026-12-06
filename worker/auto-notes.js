@@ -105,12 +105,21 @@ export const AUTO_NOTES = Object.freeze([
   ['took_site_off', 'site_taken_off', false, 'A day after they removed their last site'],
   ['come_back', 'come_back', true, '30 days after free days ended unpaid, never answered'],
   ['more_days_given', 'more_days_given', true, 'Right after Kiln gave 7 more days on the first ask'],
+  // OWN_HOST_MOVE (S3b): a site we keep, paid at the Kiln Cloud price, whose move to the person's own host waits; and the move done.
+  ['move_step_left', 'move_step_left', true, 'Day 3 after paying for Kiln Cloud, with the move to their own host not finished'],
+  ['move_step_left_again', 'move_step_left', true, 'Day 10 after paying for Kiln Cloud, with the move still not finished'],
+  ['move_stops', 'move_stops', true, 'Day 14 after paying for Kiln Cloud, with the move not finished: the temporary address stops on day 21'],
+  ['move_done', 'move_done', true, 'Right after the move to their own host is done'],
 ].map(Object.freeze));
 export const AUTO_KEYS = Object.freeze(AUTO_NOTES.map(([key]) => key));
 const DRAFT_OF = Object.fromEntries(AUTO_NOTES.map(([key, draft]) => [key, draft]));
 const ABOUT_SITE = Object.fromEntries(AUTO_NOTES.map(([key, , site]) => [key, site]));
 /** Off until the operator turns it on. */
 export const OFF_BY_DEFAULT = Object.freeze(['come_back']);
+/** The notes about a move to the person's own host (S3b). Only a site in a move has them due (notesDue). */
+export const MOVE_NOTES = Object.freeze(['move_step_left', 'move_step_left_again', 'move_stops', 'move_done']);
+/** Waiting for the operator's Send until they turn them to auto: new notes whose words the operator has not read yet. */
+export const ASK_BY_DEFAULT = MOVE_NOTES;
 /** The three states of a note. The database keeps 'on' for `auto`, so a row saved before `ask` existed reads the same. */
 export const NOTE_MODES = Object.freeze(['auto', 'ask', 'off']);
 /** The `via` of a note the operator sent with their Send: an automatic note they approved. */
@@ -189,6 +198,18 @@ export function notesDue(entry, { now, ending = {}, upcoming = false } = {}) {
     }
     const end = Number(ending[s.id]) || 0;
     if (end && s.status === 'canceled' && Number(s.access_until) > now && (Number(at.left_reason) || 0) < end) add('cancel_why', s, end, end + HOUR, end + 7 * DAY);
+    // OWN_HOST_MOVE (S3b): `move` is on a site only while it is in a move and the switch is on for the account (cloud.js
+    // attachOwnMoves). Each reminder counts from its own day, so an answer after one does not cancel the next; none goes
+    // once the subscription is set to end, or after the temporary address came down.
+    const mv = s.move;
+    const w = Number(mv?.waiting_at) || 0;
+    if (mv?.state === 'waiting' && w && open && !mv.parked_at) {
+      add('move_step_left', s, w + 3 * DAY, w + 3 * DAY, w + 10 * DAY);
+      add('move_step_left_again', s, w + 10 * DAY, w + 10 * DAY, w + 14 * DAY);
+      add('move_stops', s, w + 14 * DAY, w + 14 * DAY, w + 21 * DAY);
+    }
+    const moved = Number(mv?.done_at) || 0;
+    if (mv?.state === 'done' && moved) add('move_done', s, moved, moved, moved + 7 * DAY);
   }
   const seen = Math.max(Number(p.last_seen) || 0, ...sites.map(s => Math.max(Number(s.last_publish) || 0, Number(s.editor_seen) || 0))) || since;
   if (sites.some(s => s.paying) && seen) add('quiet_paying', null, seen, seen + 45 * DAY, Infinity);
@@ -259,7 +280,9 @@ export const footer = (link) => `${FOOTER} ${link}\n${POSTAL}`;
 /** What stands for the stop link wherever a note is kept or logged: the card, customers.csv, log lines. Only the mail itself carries the token. */
 export const STOP_LINK_SAID = '(stop link)';
 
-const SAMPLE = Object.freeze({ first: 'Ada', site_label: 'ada.example.com', dashboard: 'https://app.kilncms.com', day: 'Friday, December 12', editors: 'few' });
+const SAMPLE = Object.freeze({ first: 'Ada', site_label: 'ada.example.com', dashboard: 'https://app.kilncms.com', day: 'Friday, December 12', editors: 'few',
+  // The notes about a move (S3b): one that waits for its last step, its files already in the person's repository.
+  move: Object.freeze({ host: 'Netlify', repo: 'ada/oak-bakery', step: 'connecting Netlify to the repository ada/oak-bakery', files_moved: true, stops_day: 'Sunday, December 27', address: 'oak-bakery.netlify.app', until_day: 'Wednesday, December 16' }) });
 /**
  * What a note would say to a sample person, with the operator's words given
  * or Kiln's: { subject, text, body }, `text` with the footer and `body` the
@@ -310,7 +333,7 @@ export async function noteSettings(env) {
   const by = new Map(rows.map(r => [r.key, r]));
   return Object.fromEntries(AUTO_KEYS.map(key => {
     const r = by.get(key);
-    const mode = !r?.state ? (OFF_BY_DEFAULT.includes(key) ? 'off' : 'auto') : r.state === 'on' ? 'auto' : r.state === 'ask' ? 'ask' : 'off';
+    const mode = !r?.state ? (OFF_BY_DEFAULT.includes(key) ? 'off' : ASK_BY_DEFAULT.includes(key) ? 'ask' : 'auto') : r.state === 'on' ? 'auto' : r.state === 'ask' ? 'ask' : 'off';
     return [key, { mode, on: mode === 'auto', subject: r?.subject || null, text: r?.text || null }];
   }));
 }

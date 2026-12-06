@@ -129,6 +129,8 @@ import { usagePage, markPublished } from './usage.js';
 import { securityOn, noteSecurity, securityPage } from './security-log.js';
 import { problemsOn, noteProblem, forgetProblems, problemsPage } from './problems.js';
 import { featuresOn, noteFeature, forgetFeatureUse, featuresPage } from './feature-use.js';
+import { switchPlan, movedThenCancelled } from './own-moved.js';
+import { ownHostMailFacts } from './own-host.js';
 import { addressConfirmOn, cardEarlyOn, cameFromPagesOn, editorDaysOn, firstQuestionsOn, notReady, autoNotesOn, autoNotesMode, usageReceiverOn, oneAccountOn, ownHostMoveMode, ownHostMoveFor } from './engage.js';
 import { ownHostPick, checkoutPlan, publishesFromGitHub, moveWaitingLine, OWN_HOST_SAID } from './own-host.js';
 import { moveStart, moveNameRepo, moveGiveHost, moveGo, moveFacts, moveRow, changeOwnHost, MOVE_SAID } from './own-move.js';
@@ -2578,7 +2580,7 @@ export async function noticeEndingHosting(env, now = Date.now()) {
     const ask = async (more, join) => env.kiln_cloud.prepare(
       `SELECT s.id, s.repo, s.origin, s.plan, s.status, s.access_until, s.created_at, ${paidBy} AS subscription_id, h.deployed_at, ${address}${more}
        FROM hosting h JOIN sites s ON s.id = h.site_id LEFT JOIN accounts a ON a.id = s.account_id${join}
-       WHERE ${paidBy} IS NOT NULL AND s.status IN ('canceled','past_due') AND h.state NOT IN ('removing','ended','moved')
+       WHERE ${paidBy} IS NOT NULL AND s.status IN ('canceled','past_due') AND h.state NOT IN ('removing','ended','moved','parked')
        ORDER BY s.access_until`).all();
     rows = (await ask(LEAVING_COLUMNS, LEAVING_JOIN).catch(() => ask('', '')))?.results || [];
   } catch { return out; }   // a database migration 0005 (or 0002) has not reached: nothing to say
@@ -2652,7 +2654,7 @@ export async function remindEndingTrials(env, now = Date.now()) {
     const rows = await ask(`${LEAVING_COLUMNS}, s.last_publish, 1 AS knows_publish`, LEAVING_JOIN).catch(() => ask(LEAVING_COLUMNS, LEAVING_JOIN)).catch(() => ask('', ''));
     for (const r of rows?.results || []) {
       if (!mailAddress(r.email)) continue;
-      const res = await sendOnce(env, `trial-soon:${r.id}`, r.email, trialEndingMail({ origin: r.origin, plan: r.plan, kept: !!r.kept, domain: r.domain || null, endsAt: trialEndsAt(r.created_at, TRIAL_GRACE_DAYS), dashboard: env.CLOUD_DASHBOARD || 'https://app.kilncms.com',
+      const res = await sendOnce(env, `trial-soon:${r.id}`, r.email, trialEndingMail({ origin: r.origin, plan: r.plan, kept: !!r.kept, own: r.kept ? await ownHostMailFacts(env, r.id) : null, domain: r.domain || null, endsAt: trialEndsAt(r.created_at, TRIAL_GRACE_DAYS), dashboard: env.CLOUD_DASHBOARD || 'https://app.kilncms.com',
         published: r.knows_publish ? !!r.last_publish : null, operator: operatorName(env) || null, first: firstName(r.name) || null }));
       if (res.ok) sent++;
     }
@@ -4099,6 +4101,16 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     return json(out.body, out.status);
   }
 
+  // OWN_HOST_MOVE, S3b (own-moved.js switchPlan): POST /cloud/sites/plan {site, plan} changes a running subscription
+  // between Kiln Cloud and Kiln Cloud + hosting at Stripe, by the period it is paid by; Stripe's notice writes the plan.
+  // Only for the signed-in owner, and only while the switch is on for their account: otherwise not read, as before.
+  if (sess && path === '/cloud/sites/plan' && request.method === 'POST' && await ownHostMoveFor(env, sess.account_id)) {
+    const sent = await request.json().catch(() => ({}));
+    const out = await switchPlan(env, { accountId: sess.account_id, siteId: sent && sent.site, plan: sent && sent.plan,
+      installationToken: tools && typeof tools.installationToken === 'function' ? tools.installationToken : null });
+    return json(out.body, out.status);
+  }
+
   // Bring my site in (bring.js): a site Kiln keeps the files of, started empty,
   // and a job outside the service that copies the person's old site into it.
   // The service never reads the address itself.
@@ -5025,6 +5037,8 @@ export async function handleCloud(request, env, url, path, tools = {}) {
       // An account the operator left off the list (the card's `off_list`) is in none of Insights' counts.
       const leftOff = new Set((facts?.cards || []).filter(c => c.off_list === 'mine' || c.off_list === 'same_person').map(c => c.account_id));
       const insights = buildInsights(leftOff.size ? rows.filter(r => !leftOff.has(r.account_id)) : rows, accounts.n - leftOff.size, price);
+      // OWN_HOST_MOVE (S3b): moved to their own host, then cancelled within 35 days. Only while the switch is not off.
+      if (ownHostMoveMode(env) !== 'off') { const moved = await movedThenCancelled(env, { leftOff }); if (moved) insights.moved_then_cancelled = moved; }
       let people = {};
       // While AUTO_NOTES is on (or "mine"), what the automatic notes see of each person is collected on the same reading.
       const collected = autoNotesMode(env) !== 'off' ? [] : null;
@@ -5925,6 +5939,24 @@ export async function autoNotesPeople(env, { now = Date.now() } = {}) {
   return { people: collect, ending: await endingBySite(env), origin: serviceAddress(env) || null };
 }
 
+/**
+ * OWN_HOST_MOVE (S3b): onto each row of a site whose move to its own host is waiting or done, of an account the switch
+ * is on for, `own_move` = { state, waiting_at, parked_at, done_at } (the automatic notes' clock, auto-notes.js notesDue).
+ * Off reads nothing and adds nothing; so does a database without the move's columns.
+ */
+async function attachOwnMoves(env, rows) {
+  if (ownHostMoveMode(env) === 'off') return;
+  const moving = rows.filter(r => r.move_state === 'waiting' || r.move_state === 'done');
+  if (!moving.length) return;
+  let done = new Map();
+  try { done = new Map(((await env.kiln_cloud.prepare("SELECT site_id, done_at FROM own_moves WHERE step = 'done'").all())?.results || []).map(m => [m.site_id, Number(m.done_at) || null])); }
+  catch { done = new Map(); }
+  for (const r of moving) {
+    if (!(await ownHostMoveFor(env, r.account_id))) continue;
+    r.own_move = { state: r.move_state, waiting_at: Number(r.move_waiting_at) || null, parked_at: Number(r.move_parked_at) || null, done_at: done.get(r.id) || null };
+  }
+}
+
 /** When each site's subscription was last set to end, from the activity record; empty while it is not kept. */
 /** Whether anybody was let in to edit a site (the invite note), as the five-minute job reads it: the editor's People list in KV. Null when it cannot tell. */
 function invitedOf(env) {
@@ -5977,6 +6009,7 @@ export async function morningFacts(env, { now = Date.now(), week = false } = {})
 async function operatorSiteRows(env) {
   const sites = await env.kiln_cloud.prepare('SELECT s.*, a.github_login, a.email FROM sites s JOIN accounts a ON a.id = s.account_id ORDER BY s.created_at DESC').all();
   const rows = sites.results || [];
+  await attachOwnMoves(env, rows);
   // Which editor each site runs, from what its editors' sessions say (KLR-18; index.js noteEditorBuild).
   for (const r of rows) {
     let eb = null;
@@ -6290,7 +6323,9 @@ export function buildCustomers(accounts, rows, { now = Date.now(), asking = null
         had_site: !!past?.get(a.id), taken_off: past?.get(a.id)?.taken_off || null,
         sites: sites.map((s, i) => ({ ...s, added: Number(own[i].created_at) || 0, editor_seen: own[i].editor_seen || null, paying: paying(own[i]), sub_started: paying(own[i]) ? Number(starts?.[s.id]) || null : null,
           // When the site could first be edited, where that is known (the automatic notes count a day from it).
-          ready_at: Number(own[i].firstpass_at) || (own[i].kept ? Number(own[i].created_at) || null : null) })),
+          ready_at: Number(own[i].firstpass_at) || (own[i].kept ? Number(own[i].created_at) || null : null),
+          // OWN_HOST_MOVE (S3b): where a move to the person's own host stands, for the automatic notes about it. Only on a site in a move, while the switch is on for the account.
+          ...(own[i].own_move ? { move: own[i].own_move } : {}) })),
       };
       const ctx = { now, timeZone, card: cardBy.get(a.id) || null, at: newestBy.get(a.id) || {}, recorded: !!card,
         asks: card?.asks ? { days: card.asks.days.get(a.id) || [], setup: card.asks.setup.get(a.id) || null, given: card.asks.given } : null };

@@ -49,7 +49,7 @@ import { planUpdate, applyUpdate, rememberLatest, noteRepoBuild, releasedBuild, 
 import { noteProblem } from './problems.js';
 
 /** A site that moved to its own host (own-move.js: its hosting row is `moved`) is the person's alone: nothing here writes into its repository. */
-const notMoved = (sites) => (Array.isArray(sites) ? sites : []).filter(s => s && s.state !== 'moved');
+const notMoved = (sites) => (Array.isArray(sites) ? sites : []).filter(s => s && s.state !== 'moved' && s.state !== 'parked');
 
 const LOCK_S = 300;
 const KEPT_S = 30 * 24 * 3600;

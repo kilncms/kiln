@@ -27,6 +27,7 @@ import { gh, kilnConfigFile } from './prepare.js';
 import { previewPattern } from './hosting.js';
 import { keepsReady, keepOrg, keepToken, forgetKeepToken, cleanName, startKept, keptLook } from './keeps.js';
 import { sendOnce, trialEndsAt, siteCopiedMail, copyFailedMail, accountAddress, operatorFirst } from './mail.js';
+import { ownHostMailFacts } from './own-host.js';
 import { subscriptionSql } from './billing.js';
 import { noteProblem } from './problems.js';
 
@@ -538,7 +539,7 @@ async function tellOwner(env, row, { site, state, reason, pages = 0, dashboard, 
     const to = await ownerEmail(env, row.account_id);
     if (state === 'done') {
       // `up`: the site is on Kiln's hosting already, at `address`. Otherwise the mail says which button puts it up.
-      await sendOnce(env, `copied:${row.id}`, to, siteCopiedMail({ name: site.name, address: (up && address) || site.origin, up, from: row.address, pages, endsAt: trialEndsAt(site.created_at, trialDays), dashboard, operator: operatorFirst(env) }), { site_id: site?.id });
+      await sendOnce(env, `copied:${row.id}`, to, siteCopiedMail({ name: site.name, address: (up && address) || site.origin, up, from: row.address, pages, endsAt: trialEndsAt(site.created_at, trialDays), dashboard, operator: operatorFirst(env), own: site?.id ? await ownHostMailFacts(env, site.id) : null }), { site_id: site?.id });
     } else {
       // A try the operator started: when it fails its owner is not written to. The operator is (copyAnswered, sweepCopies).
       if (byOperator(row)) return;

@@ -4,7 +4,7 @@
 // operator's name ({operator_name} signs, {operator} in "This is {operator}").
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { wordsFor, previewNote, footer, FOOTER, AUTO_KEYS } from '../worker/auto-notes.js';
+import { MOVE_NOTES, wordsFor, previewNote, footer, FOOTER, AUTO_KEYS } from '../worker/auto-notes.js';
 import { CLOSINGS } from '../worker/operator-write.js';
 import { POSTAL, dayWords, dateWords, trialEndingMail, trialEndedMail, siteAddedMail, siteStartedMail, siteCopiedMail, copyFailedMail, signInLinkMail, editingStoppedMail, hostingEndingMail } from '../worker/mail.js';
 import { prospectMail } from '../worker/prospects.js';
@@ -119,13 +119,14 @@ const CLOSING_OF = { no_site_last: CLOSINGS.interest, what_stopped_you: CLOSINGS
 
 test('every automatic note on the page has a key, and come_back alone has no words of Kiln\'s', () => {
   const onPage = PAGE.map(([k]) => k).filter(k => AUTO_KEYS.includes(k));
-  assert.deepEqual([...onPage, 'come_back'].sort(), [...AUTO_KEYS].sort());
+  // The notes about a move (S3b) are on their own page (kiln-own-host-emails); their words are tested in cloud-own-host-s3b.test.js.
+  assert.deepEqual([...onPage, 'come_back', ...MOVE_NOTES].sort(), [...AUTO_KEYS].sort());
   assert.equal(wordsFor('come_back', facts('Ada')), null);
 });
 
 for (const first of ['Ada', null]) {
   test(`each automatic note says the page's words exactly (${first ? 'with' : 'without'} a first name)`, () => {
-    for (const key of AUTO_KEYS.filter(k => k !== 'come_back')) {
+    for (const key of AUTO_KEYS.filter(k => k !== 'come_back' && !MOVE_NOTES.includes(k))) {
       const w = wordsFor(key, facts(first));
       assert.equal(w.subject, filled(page[key].subject, { first }), `${key}: subject`);
       assert.equal(w.text, filled(page[key].body, { first }), `${key}: words`);

@@ -9,11 +9,34 @@
  *   move_state   'waiting': paid at the $4.99 price, the move to their own host not started (S2 adds the rest).
  */
 
+import { ownHostMoveMode, ownHostMoveFor } from './engage.js';
+
 /** The hosts a person can name, in the wizard's order. */
 export const OWN_HOSTS = Object.freeze(['netlify', 'cloudflare_pages', 'vercel', 'github_pages', 'other_github', 'plain']);
 /** The ones that publish from a GitHub repository: every one but a web host that does not use GitHub. */
 export const GITHUB_HOSTS = Object.freeze(OWN_HOSTS.filter(h => h !== 'plain'));
 export const publishesFromGitHub = (host) => GITHUB_HOSTS.includes(String(host || ''));
+/** S3b: days from payment until the temporary address of an unfinished move comes down (own-moved.js), and the days a moved
+ * site's temporary address keeps showing the copy (hosted.js MOVED_OVERLAP_MS): the notes about the move say both. */
+export const MOVE_WAIT_DAYS = 21;
+export const MOVE_OVERLAP_DAYS = 7;
+/** Each host as a sentence names it (the same names as own-move.js hostName, kept here so the mails need nothing heavier). */
+const OWN_HOST_NAMES = Object.freeze({ netlify: 'Netlify', cloudflare_pages: 'Cloudflare Pages', vercel: 'Vercel', github_pages: 'GitHub Pages', other_github: 'your host' });
+export const ownHostName = (host) => OWN_HOST_NAMES[host] || 'your host';
+
+/**
+ * S3b: what Kiln's own mails about a site we keep say of the host chosen for it ("Your site is copied", the trial's
+ * price): { host } when the person chose Kiln Cloud with a host that publishes from GitHub and OWN_HOST_MOVE is on
+ * for their account, else null. Off reads nothing, so every mail is word for word as before.
+ */
+export async function ownHostMailFacts(env, siteId) {
+  if (ownHostMoveMode(env) === 'off' || !siteId) return null;
+  try {
+    const s = await env.kiln_cloud.prepare('SELECT account_id, kept, chosen_plan, own_host FROM sites WHERE id = ?').bind(String(siteId)).first();
+    if (!s || !s.kept || s.chosen_plan !== 'cloud' || !publishesFromGitHub(s.own_host)) return null;
+    return await ownHostMoveFor(env, s.account_id) ? { host: ownHostName(s.own_host) } : null;
+  } catch { return null; }
+}
 
 const PLANS = Object.freeze({ cloud: 'cloud', hosting: 'hosting', managed: 'hosting' });
 /** The words a refusal carries. */
