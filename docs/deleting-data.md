@@ -16,6 +16,7 @@ request is answered is the operator's promise to make, in the privacy policy.
 | The operator's card and log about a Cloud customer (only while `CUSTOMER_CARD` is on): the operator's notes, what the operator wrote to the person and what the person answered, calls, what they came for, why they left, what they asked for and when they were told about it, and the next step with its day | D1 `customer_card`, `customer_log` | Never: removed with the account, by hand (below) |
 | The automatic notes (only while `AUTO_NOTES` is on, or `mine` for the operator's own accounts): each note sent, and each try the operator sent to one of his own accounts (`via` 'try'), is a line of the card's log; the stop link's token, when the person stopped the notes and a pause the operator set are on the account's row; marks that each note went once, ids only | D1 `customer_log`, `accounts`, `gates` | With the account, by hand (below); the marks with it too |
 | The box on kilncms.com, "Email me how Kiln works" (only while `PROSPECTS` is on): the address someone gave (lower-cased), the site's address if they gave one, when they asked and whether the one email went. Never the connection's address: the hourly count holds a hash of it that changes every day | D1 `prospects`; marks in `gates` (hashes only) | 90 days, by the five-minute job; sooner by hand (below) |
+| Two accounts of one person made into one: which account went into which, when, by the person or the operator, and the joined account's row as it was (its ways to sign in, addresses and stop-link token) | D1 `account_joins` | Never: removed with either account, by hand (below) |
 | The people invited to a site: email, name, role, folders | KV `people:<owner/repo>` | Never |
 | An editor's or member's sign-in | KV `esess:…`, `msess:…` | After the days the owner chose; never when that is 0 |
 | The owner's GitHub sign-in (a refresh token) | KV `sid:…` | 180 days after its last use |
@@ -75,6 +76,7 @@ There is no button for this yet: the operator does it.
    security_log WHERE account_id = '<id>'; DELETE FROM gates WHERE key GLOB
    'auto*:<id>:*' OR key GLOB 'auto*:<id>' OR key GLOB 'asks:*:<id>:*' OR
    key GLOB 'oalert:auto_*:<id>:*' OR key GLOB 'oalert:auto_*:<id>';
+   DELETE FROM account_joins WHERE from_id = '<id>' OR into_id = '<id>';
    DELETE FROM accounts WHERE id =
    '<id>'; UPDATE customer_card SET off_list = NULL, same_as = NULL WHERE
    same_as = '<id>'"`.
@@ -85,7 +87,9 @@ There is no button for this yet: the operator does it.
    `autoweek:<id>`) and of what the person asked from the dashboard
    (`asks:<kind>:<id>:<day>`): ids and times only. The stop link's token, the
    stop and the pause of the automatic notes are columns of the account's row
-   and go with it. `registrations` (domains Kiln registered for them) has the
+   and go with it. `account_joins` keeps each join of two of the person's
+   accounts, with the joined account's row as it was: the statement removes
+   the rows on either side. `registrations` (domains Kiln registered for them) has the
    account's id too: delete its rows (`DELETE FROM registrations WHERE
    account_id = '<id>'`) once no domain of theirs is still being handed over.
    Read each table back with `SELECT COUNT(*) … WHERE account_id = '<id>'`.

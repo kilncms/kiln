@@ -387,9 +387,11 @@ test('migration 0030, the by-hand delete, and the worker\'s file lists', { skip:
   assert.deepEqual(cols(after, 'auto_notes'), ['key', 'state', 'subject', 'text', 'updated_at']);
   assert.throws(() => after.db.exec(readFileSync(schemaFiles()[AT], 'utf8')), /duplicate column name: notes_token/);
   const command = RUNBOOK_HTML.match(/--command "(DELETE FROM activity[^"]*)"/)[1];
-  after.exec("INSERT INTO gates (key, n, until) VALUES ('auto:hello:acct-1:-', 1, 9), ('autofail:auto:hello:acct-1:-', 1, 9), ('auto:hello:acct-2:-', 1, 9), ('oalert:auto_send_failed_one:auto:hello:acct-1:-:2026-12-07', 1, 9), ('oalert:auto_gave_up:auto:hello:acct-1:-', 1, 9), ('oalert:auto_send_failed_one:auto:hello:acct-2:-:2026-12-07', 1, 9)");
-  after.db.exec(command.replaceAll('ACCOUNT_ID', 'acct-1'));
-  assert.deepEqual(after.db.prepare('SELECT key FROM gates ORDER BY key').all().map(r => r.key), ['auto:hello:acct-2:-', 'oalert:auto_send_failed_one:auto:hello:acct-2:-:2026-12-07'], 'the account\'s alert marks go too (N4)');
+  // The command as it stands now runs on a database with every migration (a later one added account_joins, 0034).
+  const full = fakeD1();
+  full.exec("INSERT INTO gates (key, n, until) VALUES ('auto:hello:acct-1:-', 1, 9), ('autofail:auto:hello:acct-1:-', 1, 9), ('auto:hello:acct-2:-', 1, 9), ('oalert:auto_send_failed_one:auto:hello:acct-1:-:2026-12-07', 1, 9), ('oalert:auto_gave_up:auto:hello:acct-1:-', 1, 9), ('oalert:auto_send_failed_one:auto:hello:acct-2:-:2026-12-07', 1, 9)");
+  full.db.exec(command.replaceAll('ACCOUNT_ID', 'acct-1'));
+  assert.deepEqual(full.db.prepare('SELECT key FROM gates ORDER BY key').all().map(r => r.key), ['auto:hello:acct-2:-', 'oalert:auto_send_failed_one:auto:hello:acct-2:-:2026-12-07'], 'the account\'s alert marks go too (N4)');
   const read = (f) => readFileSync(new URL(`../${f}`, import.meta.url), 'utf8');
   assert.match(read('cli/prepack.mjs'), /'worker\/auto-notes\.js'/);
   assert.match(read('cli/index.mjs'), /'auto-notes\.js'/);

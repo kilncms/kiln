@@ -15,8 +15,7 @@ const names = files.map(f => path.basename(f));
 // 0015 was promised to work that never landed; its number stays a gap
 // (0014 and 0017 have landed). `wrangler d1 migrations apply` goes by file
 // name and applies whatever it has not applied, so a gap breaks nothing.
-// 0032 is the box on kilncms.com and 0033 the usage counts; 0034 is the next
-// number, kept for the one-account branch (it moves there from 0032).
+// 0032 is the box on kilncms.com, 0033 the usage counts, 0034 the account joins.
 const PROMISED = [15];
 
 test('KLR-24 migrations: numbered 0001, 0002, … with no gap and no repeat, and both environments point at the directory', () => {

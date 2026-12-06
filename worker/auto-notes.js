@@ -76,6 +76,7 @@ import { draftFor, notePerson, noteFacts, operatorName, SUBJECT_MAX } from './op
 import { mailAddress, operatorFirst, customerMailOn, POSTAL } from './mail.js';
 import { noteActivity } from './activity.js';
 import { alertAutoNotes } from './owner-alerts.js';
+import { accountByOldToken } from './joins.js';
 import { NOTE_LABELS as NOTE_LABEL_OF } from './auto-notes-admin.js';   // read when a note is skipped, not when this file loads
 import { NEEDS_HELLO_DAYS, NEEDS_UNTIL_DAYS, NEEDS_ENDED_DAYS, NEEDS_THANKS_DAYS, NEEDS_MONTH_TO_DAYS, NEEDS_TAKEN_OFF_DAYS } from './needs.js';
 
@@ -638,7 +639,12 @@ export async function stopNotes(request, env, { now } = {}) {
   let row;
   try {
     row = await env.kiln_cloud.prepare('UPDATE accounts SET notes_stopped_at = ?, notes_stopped_by = \'person\' WHERE notes_token = ? AND (notes_stopped_at IS NULL OR notes_stopped_by <> \'person\') RETURNING id').bind(Number(now) || 0, t).first();
-    if (!row && !(await env.kiln_cloud.prepare('SELECT 1 AS x FROM accounts WHERE notes_token = ?').bind(t).first())) return nope();
+    if (!row && !(await env.kiln_cloud.prepare('SELECT 1 AS x FROM accounts WHERE notes_token = ?').bind(t).first())) {
+      // The stop link of an account since joined into another (worker/joins.js) stops the account it went into.
+      const into = await accountByOldToken(env, t);
+      if (!into) return nope();
+      row = await env.kiln_cloud.prepare('UPDATE accounts SET notes_stopped_at = ?, notes_stopped_by = \'person\' WHERE id = ? AND (notes_stopped_at IS NULL OR notes_stopped_by <> \'person\') RETURNING id').bind(Number(now) || 0, into).first();
+    }
   } catch (e) { if (notReady(e)) return nope(); throw e; }
   if (row && cardOn(env)) {
     try { await addLine(env, { account_id: row.id, kind: 'note', text: 'Stopped Kiln\'s automatic notes, from the link in a note', by: 'person', at: now }); }
