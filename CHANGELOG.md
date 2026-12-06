@@ -6,6 +6,15 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.19.11] - 2026-12-06
+
+This release is for the operator of Kiln Cloud. Nothing changes for anyone yet: the new switch is off in production.
+
+### Added
+
+- Bring your own host, first piece, behind the switch `OWN_HOST_MOVE` (off in production). A copy of a site started with a plan and a host keeps both on the site (migration 0035: `chosen_plan`, `own_host`, `move_state`). While the switch is on, a site we keep whose host publishes from GitHub can be paid for on Kiln Cloud ($4.99 a month or $49.99 a year); the payment marks the site's move to its own host as waiting and leaves its hosting as it is, and the operator's note and alert name the host. `/cloud/me` then says the switch is on and gives each site's chosen plan, host and move state.
+- With the switch off, every answer is the same as before.
+
 ## [0.19.10] - 2026-12-06
 
 This release is for people who use Kiln Cloud, and for the operator of Kiln Cloud.
