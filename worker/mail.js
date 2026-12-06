@@ -14,8 +14,9 @@
  * A free trial needs no card, so the payment company knows nothing of it and
  * cannot remind anyone: before these, a trial ended in silence and the owner
  * found out when the editor would not start. Each is sent once, to the address
- * on the dashboard account, about that person's own site. Nothing else is
- * ever sent: no news, no offers.
+ * on the dashboard account, about that person's own site. Besides these, the automatic notes
+ * (auto-notes.js) write about the person's own site and how it's going, and
+ * every note has a link that stops them.
  *
  * They go out through Cloudflare's own sending service, by the same
  * `send_email` binding the operator's notes use (NOTIFY), from an address of
@@ -33,6 +34,8 @@ import { noteProblem } from './problems.js';
 
 const DAY = 86400 * 1000;
 export const TRIAL_NOTICE_DAYS = 2;   // "ends soon" goes out this many days before the end
+/** The company's postal address, at the foot of every email Kiln sends to a person: these, the sign-in links, the notes, the "how Kiln works" email. */
+export const POSTAL = 'Kiln, Wilder Idea LLC, 1445 Woodmont Ln NW #603, Atlanta, GA 30318';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -98,24 +101,36 @@ const hostOf = (origin) => { try { return new URL(origin).host; } catch { return
 const priceOf = (plan) => (plan === 'managed' ? '$14.99' : '$4.99');
 export const planOf = (plan) => (plan === 'managed' ? 'Kiln Cloud + hosting' : 'Kiln Cloud');
 
-/** Paragraphs → the plain text and the simple HTML of one message. A line that is only a web address becomes a link. */
-function message(subject, paragraphs, why) {
-  const text = `${paragraphs.join('\n\n')}\n\nKiln\n${why}\n`;
+/**
+ * Paragraphs → the plain text and the simple HTML of one message. A line that is only a web address becomes a link.
+ * `signed`: the last paragraph is the signature (the operator's name, and Kiln under it), so no "Kiln" line is added.
+ * The postal address (POSTAL) is the last line of every message.
+ */
+function message(subject, paragraphs, why, { signed = false } = {}) {
+  const text = `${paragraphs.join('\n\n')}\n\n${signed ? '' : 'Kiln\n'}${why}\n${POSTAL}\n`;
+  const line = (l) => (/^https?:\/\/\S+$/.test(l) ? `<a href="${esc(l)}" style="color:#1d4ed8">${esc(l)}</a>` : esc(l));
   const html = [
     '<div style="font:16px/1.55 -apple-system,BlinkMacSystemFont,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#1d2330;max-width:560px">',
-    ...paragraphs.map(p => (/^https?:\/\/\S+$/.test(p)
-      ? `<p style="margin:0 0 16px"><a href="${esc(p)}" style="color:#1d4ed8">${esc(p)}</a></p>`
-      : `<p style="margin:0 0 16px">${esc(p)}</p>`)),
-    '<p style="margin:24px 0 4px">Kiln</p>',
-    `<p style="margin:0;color:#6b7280;font-size:13px">${esc(why)}</p>`,
+    ...paragraphs.map(p => `<p style="margin:0 0 16px">${String(p).split('\n').map(line).join('<br>')}</p>`),
+    ...(signed ? [] : ['<p style="margin:24px 0 4px">Kiln</p>']),
+    `<p style="margin:${signed ? '24px 0 0' : '0'};color:#6b7280;font-size:13px">${esc(why)}</p>`,
+    `<p style="margin:4px 0 0;color:#6b7280;font-size:13px">${esc(POSTAL)}</p>`,
     '</div>',
   ].join('\n');
   return { subject, text, html };
 }
 
-// What a trial that ends means for a site Kiln hosts (cloud.js: HOSTING_AFTER_TRIAL_DAYS).
+// What the end of the free days means for a site Kiln hosts (cloud.js: HOSTING_AFTER_TRIAL_DAYS, 3 days; KEPT_AFTER_TRIAL, 30 days).
 // `kept`: Kiln keeps the site's files (keeps.js), and its owner has never seen a repository.
-const hostedAfterTrial = (kept) => `If Kiln hosts the site, it stays up at its temporary address for three more days and then comes down. ${kept ? "Kiln keeps your site's files" : 'Your repository keeps every file'}, and subscribing puts the site back up.`;
+const hostedAfterEnding = (host, kept) => `Because we host ${host}, it will stay online for three days after that and then go offline. ${kept ? "We'll keep its files for 30 days in case you come back." : 'Its files stay in your repository, and subscribing puts it back online.'}`;
+// The same once they have ended. `downAt`: when the site goes offline (ms), or null where that is not known.
+const hostedAfterEnded = (host, kept, downAt) => {
+  const down = Number(downAt) > 0 ? Number(downAt) : null;
+  const files = kept
+    ? (down ? `We'll keep its files until ${dateWords(down + 30 * DAY)}, and subscribing before then brings everything back.` : "We'll keep its files for 30 days after that, and subscribing before then brings everything back.")
+    : 'Its files stay in your repository, and subscribing before then brings it back online.';
+  return `${host} will stay ${down ? `online until ${dateWords(down)}` : 'online for three more days'} and then go offline. ${files}`;
+};
 
 // Where the files of a site are that Kiln keeps the files of, in an email about a site that was paid for.
 const KEPT_FILES = "Kiln keeps your site's files. You can download them from the site's row in your dashboard at any time.";
@@ -138,7 +153,14 @@ export const operatorFirst = (env) => firstWord(env && env.OPERATOR_NAME);
 const whatBroughtYou = (operator) => (firstWord(operator)
   ? ['One question, if you have a second: what made you try Kiln today? Just reply, it comes straight to me.', firstWord(operator)]
   : []);
-const MORE_TIME = 'Need more time? Reply to this email and we add a week, once.';
+// The trial emails read as notes from the operator (the wording page, third version): a greeting, a closing line, a signature.
+const TRIAL_THANKS = 'Thank you for trying Kiln!';
+/** "Hi Ada!" ("Hi there!" with no first name); `quiet`: "Hi Ada," / "Hi there,". */
+const greet = (first, quiet = false) => `Hi ${firstWord(first) || 'there'}${quiet ? ',' : '!'}`;
+/** The operator's full name on one line and Kiln under it; Kiln alone when the service has no operator's name. */
+const signature = (operator) => { const n = String(operator || '').replace(/[\s\u0000-\u001f<>"]+/g, ' ').trim().slice(0, 80); return n ? `${n}\nKiln` : 'Kiln'; };
+/** "Words:" with the link on the next line, or the words with a full stop when there is no link. */
+const toLink = (words, link) => (link ? `${words}:\n${link}` : `${words}.`);
 const THE_REST = 'The rest, when you need it:';
 const ONE_CHANGE = 'Click any outlined words or picture, change them, and press Publish.';
 
@@ -201,7 +223,6 @@ export function siteStartedMail({ name, address, endsAt, dashboard, operator = n
   ], `You are getting this because ${site} was started on Kiln Cloud with this email address. Reply to this email to reach a person.`);
 }
 
-/** Sent once, TRIAL_NOTICE_DAYS before the free trial runs out. */
 const pagesWords = (n) => `${n} page${n === 1 ? '' : 's'}`;
 const bareAddress = (address) => String(address || '').replace(/^https?:\/\//i, '').replace(/\/+$/, '') || 'your site';
 
@@ -253,43 +274,46 @@ export function copyFailedMail({ address, why, next, again = true, dashboard }) 
   ], `You are getting this because a copy of ${shown} was asked for on Kiln Cloud with this email address. Reply to this email to reach a person.`);
 }
 
-export function trialEndingMail({ origin, plan, endsAt, dashboard, kept = false, domain = null, published = null, operator = null }) {
-  const host = hostOf(origin), day = dayWords(endsAt);
-  const subscribe = `press Subscribe on the site's row in your dashboard before then. ${planOf(plan)} is ${priceOf(plan)} a month for the site, and you can cancel any time.`;
-  // `published`: whether a change has been published through Kiln (true or false), or null where that is not known.
-  const editor = kept
-    ? 'open your dashboard and press Open the editor on the site\'s row'
-    : `open ${String(origin).replace(/\/+$/, '')}/kiln and sign in`;
-  const did = published === true
-    ? [`You have already published changes to it with Kiln. To keep editing after ${day}, ${subscribe}`]
-    : published === false
-      ? [`You have not published a change with Kiln yet. It takes a minute to try: ${editor}. ${ONE_CHANGE}`, `To keep editing after ${day}, ${subscribe}`]
-      : [`To keep editing after that, ${subscribe}`];
-  return message(`The Kiln free trial for ${host} ends on ${day}`, [
-    'Hello,',
-    `The free trial for ${host} ends on ${day}.`,
-    ...did,
-    dashboard,
-    ...(firstWord(operator) ? [MORE_TIME] : []),
-    `If you do nothing, editing switches off on ${day}. Your site, its files and everything already published stay exactly as they are, and subscribing later turns editing back on.`,
-    ...(plan === 'managed' ? [hostedAfterTrial(kept), ...(domain ? [liveAtDomain(domain)] : [])] : []),
-  ], whyLine(host));
+/**
+ * Sent once, TRIAL_NOTICE_DAYS before the free days end. `published`: whether a change has been published through
+ * Kiln (true or false), or null where that is not known (then the words for somebody who has). `first`: the person's
+ * first name. `operator`: the operator's full name; the offer of another week is made only where there is one, since
+ * a reply asking for it is work for a person (replies-in.js gives the days for a plain ask).
+ */
+export function trialEndingMail({ origin, plan, endsAt, dashboard, kept = false, domain = null, published = null, operator = null, first = null }) {
+  const host = hostOf(origin), day = dayWords(endsAt), person = !!firstWord(operator);
+  const hosted = plan === 'managed' ? ` ${hostedAfterEnding(host, kept)}` : '';
+  const said = published === false
+    ? [
+      `This is a reminder that your free trial for ${host} ends on ${day}. It looks like you haven't had a chance to publish a change yet.`,
+      toLink(`If you'd like to see how Kiln works before then, open ${host} from your Kiln account page, click on any text, change a word, and press Publish. It takes about a minute`, dashboard),
+      `${person ? "If you'd like more time, please reply to this email and I'll add another week. " : ''}If you do nothing, editing will be switched off on ${day}, and your site will stay as it is.${hosted}`,
+    ]
+    : [
+      `This is a reminder that your free trial for ${host} ends on ${day}.`,
+      toLink(`To keep editing, open your Kiln account page and press Subscribe on the site's row. It's ${priceOf(plan)} a month, and you can cancel at any time`, dashboard),
+      `${person ? "If you'd like more time to decide, please reply to this email and I'll add another week. " : ''}If you do nothing, editing will be switched off on ${day}, and your site and everything you've published will stay as they are.${hosted}`,
+    ];
+  return message(`Your Kiln trial for ${host} ends ${day}`, [
+    greet(first), ...said, ...(plan === 'managed' && domain ? [liveAtDomain(domain)] : []), TRIAL_THANKS, signature(operator),
+  ], whyLine(host), { signed: true });
 }
 
-/** Sent once, when a free trial has run out and nobody subscribed. */
-export function trialEndedMail({ origin, plan, dashboard, kept = false, domain = null, operator = null }) {
+/** Sent once, when a free trial has run out and nobody subscribed. `downAt`: when a site Kiln hosts goes offline (ms). */
+export function trialEndedMail({ origin, plan, dashboard, kept = false, domain = null, operator = null, first = null, downAt = null }) {
   const host = hostOf(origin);
-  return message(`The Kiln free trial for ${host} has ended`, [
-    'Hello,',
-    `The free trial for ${host} has ended, so editing through Kiln is switched off for now.`,
-    'Your site, its files and everything already published are untouched. Nothing was charged, and nothing will be.',
-    ...(plan === 'managed' ? [hostedAfterTrial(kept), ...(domain ? [liveAtDomain(domain)] : [])] : []),
-    `To turn editing back on, press Subscribe on the site's row in your dashboard. ${planOf(plan)} is ${priceOf(plan)} a month for the site. Editing comes back as soon as the payment is confirmed.`,
-    dashboard,
-    ...(firstWord(operator)
-      ? ['If Kiln was not right for the site, there is nothing to cancel and nothing to remove.', 'What made you stop? Just reply. I read every answer.', firstWord(operator)]
-      : ['If Kiln was not right for the site, there is nothing to cancel and nothing to remove. We would be glad to hear what was missing: reply to this email.']),
-  ], whyLine(host));
+  const hosted = plan === 'managed' ? ` ${hostedAfterEnded(host, kept, downAt)}` : '';
+  return message(`Your Kiln trial for ${host} has ended`, [
+    greet(first, true),
+    `Your free trial for ${host} has ended, so editing through Kiln is now switched off. Nothing was charged. Your site and everything you published are unchanged.${hosted}`,
+    toLink("If you'd like to continue, open your Kiln account page and press Subscribe on the site's row. Editing will be switched back on right away", dashboard),
+    ...(plan === 'managed' && domain ? [liveAtDomain(domain)] : []),
+    firstWord(operator)
+      ? "If Kiln wasn't the right fit, I'd be grateful to know what was missing. Please reply to this email; I read every answer."
+      : "If Kiln wasn't the right fit, we'd be grateful to know what was missing. Please reply to this email.",
+    TRIAL_THANKS,
+    signature(operator),
+  ], whyLine(host), { signed: true });
 }
 
 // How a plan that has ended is taken up again. A plan that was cancelled and

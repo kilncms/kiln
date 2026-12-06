@@ -16,6 +16,7 @@ import worker from '../worker/index.js';
 import { fakeKV, withFetch } from './worker-harness.js';
 import { cloudEnv, addAccount, d1Skip } from './d1-fake.js';
 import { prospectsAsk, prospectsPage, pruneProspects, connectionGroup, THANKS, PROSPECT_FOOTER } from '../worker/prospects.js';
+import { POSTAL } from '../worker/mail.js';
 
 const HOUR = 3600e3, DAY = 86400e3;
 const T0 = Date.UTC(2026, 11, 7, 15, 0);
@@ -65,7 +66,7 @@ const words = (site) => [
   'If you have a question first, please reply to this email. It comes straight to me.',
   'Thanks again for your interest in Kiln!',
   'Olive Example\nKiln',
-  "You're receiving this because this address was entered on kilncms.com to ask how Kiln works. We won't email you again unless you sign up.",
+  "You're receiving this because this address was entered on kilncms.com to ask how Kiln works. We won't email you again unless you sign up.\n" + POSTAL,
 ].join('\n\n');
 
 test('a good ask sends exactly one plain email with the page\'s words and footer, and keeps a row without the connection', { skip: d1Skip }, async () => {
@@ -86,7 +87,7 @@ test('a good ask sends exactly one plain email with the page\'s words and footer
   assert.equal(m.replyTo, 'hello@example.com');
   assert.equal(m.subject, 'How Kiln works');
   assert.equal(m.text, words('your site'));
-  assert.ok(m.text.endsWith(PROSPECT_FOOTER));
+  assert.ok(m.text.endsWith(`${PROSPECT_FOOTER}\n${POSTAL}`), 'the footer, then the postal line, end the email');
   const row = db.row('SELECT * FROM prospects');
   assert.equal(row.email, 'ada@bakery-atl.com');
   assert.equal(row.site, null);

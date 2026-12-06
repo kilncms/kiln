@@ -18,7 +18,7 @@ import worker from '../worker/index.js';
 import { keepsOn, keepsReady, inKeepOrg, cleanName, siteSlug, keepKey, keepSentence, keptRemovedNote, STARTS_AN_HOUR, STARTS_A_WEEK, STARTS_A_WEEK_PAYING, ownLimitSentence, freeDaysSentence } from '../worker/keeps.js';
 import { siteName, siteAddress } from '../worker/hosting.js';
 import { kilnConfigFile } from '../worker/prepare.js';
-import { siteStartedMail, siteAddedMail } from '../worker/mail.js';
+import { siteStartedMail, siteAddedMail, POSTAL } from '../worker/mail.js';
 import { fakeKV, withFetch, jsonRes } from './worker-harness.js';
 import { cloudEnv, addSite, d1Skip } from './d1-fake.js';
 
@@ -468,7 +468,7 @@ test('the welcome mail for a site Kiln keeps: its name, that Kiln keeps its file
     "Kiln made the site's files and keeps them for you, so there is nothing to install and nothing to store.",
     "Its temporary address is https://oak-bakery-1a2b3c4d.kiln-sites.workers.dev. The site is up there about a minute after your dashboard has put it on Kiln's hosting. If the site's row in your dashboard has a button that says Put it on Kiln's hosting, press it.",
     'To use a domain of your own for the site, add it from the same row in your dashboard and follow the steps there.',
-    'Kiln\nYou are getting this because Oak Bakery was started on Kiln Cloud with this email address. Reply to this email to reach a person.\n',
+    'Kiln\nYou are getting this because Oak Bakery was started on Kiln Cloud with this email address. Reply to this email to reach a person.\n' + POSTAL + '\n',
   ].join('\n\n'));
   for (const body of [m.subject, m.text, m.html]) assert.equal(/github|repositor|sign in with|—|–|undefined|null\b/i.test(body), false, body);
   assert.ok(m.html.includes('<a href="https://app.example"'), 'the dashboard is a link');

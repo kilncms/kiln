@@ -32,7 +32,7 @@
  * of it with a secret that changes every day.
  */
 import { take, giveBack } from './gates.js';
-import { mailAddress, operatorFirst } from './mail.js';
+import { mailAddress, operatorFirst, POSTAL } from './mail.js';
 import { cleanAddress } from './bring.js';
 import { prospectsOn, notReady } from './engage.js';
 import { alertProspectsLimit } from './owner-alerts.js';   // owner-alerts.js imports cloud.js, which imports this file: only functions cross, called later
@@ -106,7 +106,7 @@ export function prospectMail(env) {
     'If you have a question first, please reply to this email. It comes straight to me.',
     'Thanks again for your interest in Kiln!',
     `${full}\nKiln`,
-    PROSPECT_FOOTER,
+    `${PROSPECT_FOOTER}\n${POSTAL}`,
   ].join('\n\n');
   return { subject: PROSPECT_SUBJECT, text };
 }

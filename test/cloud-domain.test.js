@@ -22,7 +22,7 @@ import { domainSentence, domainRow, saveDomain, removeWaitingDomain, domainsRead
 import { domainTookHold, sweepDomains, siteHasAccess, cloudSiteForOrigin, hostingEndedNote, liveDomainLeftNote } from '../worker/cloud.js';
 import { sweepHosting } from '../worker/hosted.js';
 import { publicDomain } from '../worker/domain.js';
-import { domainNameServersMail, domainLiveMail, domainReminderMail, domainPutAwayMail, domainMovedMail, dayWords } from '../worker/mail.js';
+import { domainNameServersMail, domainLiveMail, domainReminderMail, domainPutAwayMail, domainMovedMail, dayWords, POSTAL } from '../worker/mail.js';
 
 const N = 'oakbakery.test';
 const WORKER = 'club-site1';
@@ -611,7 +611,7 @@ test('own domain: the email says which two name servers to enter and where, what
     'Kiln copied 3 email records and 2 other records of oakbakery.test, so that email and everything else on the domain keep working after the change. Kiln cannot always see every record, so before you change the name servers, compare the list on the site\'s row in your dashboard with the list at GoDaddy.',
     'https://app.example',
     'If the name servers are not changed by Monday, December 7, Kiln puts this set-up away. Nothing of yours is changed by that, and you can start again any time.',
-    'Kiln\nYou are getting this because club.example was added to Kiln Cloud with this email address. Reply to this email to reach a person.\n',
+    'Kiln\nYou are getting this because club.example was added to Kiln Cloud with this email address. Reply to this email to reach a person.\n' + POSTAL + '\n',
   ].join('\n\n'));
   assert.ok(mail.html.includes(`<a href="${GODADDY}"`), 'the seller\'s page is a link');
   assert.ok(mail.html.includes('<a href="https://app.example"'));
@@ -637,7 +637,7 @@ test('own domain: the email says which two name servers to enter and where, what
 // ─── The four emails that follow a set-up ─────────────────────────────────────
 
 const TEMP = `https://${WORKER}.kiln-sites.workers.dev`;
-const letter = (paragraphs, host) => `${paragraphs.join('\n\n')}\n\nKiln\nYou are getting this because ${host} was added to Kiln Cloud with this email address. Reply to this email to reach a person.\n`;
+const letter = (paragraphs, host) => `${paragraphs.join('\n\n')}\n\nKiln\nYou are getting this because ${host} was added to Kiln Cloud with this email address. Reply to this email to reach a person.\n${POSTAL}\n`;
 const clean = (...mails) => { for (const m of mails) for (const text of [m.subject, m.text, m.html]) { assert.doesNotMatch(text, /[—–]/); assert.doesNotMatch(text, /undefined|null|\[object/); } };
 
 test('own domain: the "live" email gives the address, says the temporary one keeps working and email is untouched, and how to open the editor', () => {

@@ -14,6 +14,7 @@ import worker from '../worker/index.js';
 import { fakeKV, withFetch } from './worker-harness.js';
 import { cloudEnv, addSite, addAccount, d1Skip } from './d1-fake.js';
 import { runAutoNotes, saveNoteSetting, noteSettings, stopNotes, AUTO_KEYS, STOP_LINK_SAID } from '../worker/auto-notes.js';
+import { POSTAL } from '../worker/mail.js';
 import { customerAuto, yesterdayStart } from '../worker/auto-notes-admin.js';
 import { autoNotesPeople } from '../worker/cloud.js';
 import { morningSummary } from '../worker/owner-alerts.js';
@@ -536,7 +537,7 @@ test('L2: the stop link is kept nowhere but the mail: the card line and customer
   assert.match(tok, /^[A-Za-z0-9_-]{32}$/);
   assert.ok(sent[0].text.includes(`/notes/stop?t=${tok}`), 'the mail carries the link');
   const card = (await db.prepare("SELECT text FROM customer_log WHERE kind = 'wrote' AND account_id = 'acct-ada'").first()).text;
-  assert.ok(card.endsWith(STOP_LINK_SAID));
+  assert.ok(card.endsWith(`${STOP_LINK_SAID}\n${POSTAL}`), 'the stop line says (stop link), then the postal line ends the card');
   assert.ok(!card.includes(tok));
   const csv = await ask(env, 'GET', '/admin/cloud/customers.csv');
   assert.equal(csv.status, 200);

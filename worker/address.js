@@ -211,7 +211,7 @@ export async function confirmAddress(env, rec, { now = Date.now() } = {}) {
 /** What the link's pages say (index.js draws them in the service's own frame). `dash`: the dashboard's address. */
 export const addressPages = Object.freeze({
   ask: (rec, token) => `<h1>Confirm ${esc(rec.email)} for your Kiln account</h1>
-    <p>Press Confirm and Kiln will write to this address about your own sites, such as when their free days are about to end. Never offers.</p>
+    <p>Press Confirm to use this address. We write to you about your own site and how it's going. Every note has a link that stops them.</p>
     <form method="post" action="/email/open"><input type="hidden" name="t" value="${esc(token)}"><input type="hidden" name="for" value="address">
       <p><button class="btn" type="submit">Confirm</button></p>
     </form>`,

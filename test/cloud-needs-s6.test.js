@@ -90,14 +90,14 @@ test('1. an account that has never had a site is still "not set up" after a day,
 
 test('1. the note for somebody who took their site off: its exact words, with the site\'s name and without', () => {
   assert.deepEqual(draftFor('site_taken_off', { first: 'Ben', operator: 'Ada', removed_site: 'example.com' }), {
-    subject: 'Did something go wrong?',
-    text: 'Hi Ben,\n\nI noticed example.com came off Kiln, and I wanted to ask what happened. Did something break, or was it just not the right fit?\n\nEither way, thanks for trying it. If there\'s anything I could have done better, I\'d love to know.\n\nAda\nKiln',
+    subject: 'example.com and Kiln',
+    text: 'Hi Ben,\n\nYesterday, example.com was removed from Kiln, and I wanted to ask whether something went wrong. If it did, I\'d like to know so I can fix it. Please reply to this email and let me know.\n\nThank you for trying Kiln!\n\nAda\nKiln',
   });
   assert.deepEqual(draftFor('site_taken_off', { first: 'Ben', operator: 'Ada' }), {
-    subject: 'Did something go wrong?',
-    text: 'Hi Ben,\n\nI noticed your site came off Kiln, and I wanted to ask what happened. Did something break, or was it just not the right fit?\n\nEither way, thanks for trying it. If there\'s anything I could have done better, I\'d love to know.\n\nAda\nKiln',
+    subject: 'Your site and Kiln',
+    text: 'Hi Ben,\n\nYesterday, your site was removed from Kiln, and I wanted to ask whether something went wrong. If it did, I\'d like to know so I can fix it. Please reply to this email and let me know.\n\nThank you for trying Kiln!\n\nAda\nKiln',
   });
-  assert.equal(draftFor('site_taken_off', {}).text, 'Hi there,\n\nI noticed your site came off Kiln, and I wanted to ask what happened. Did something break, or was it just not the right fit?\n\nEither way, thanks for trying it. If there\'s anything I could have done better, I\'d love to know.');
+  assert.equal(draftFor('site_taken_off', {}).text, 'Hi there,\n\nYesterday, your site was removed from Kiln, and I wanted to ask whether something went wrong. If it did, I\'d like to know so I can fix it. Please reply to this email and let me know.\n\nThank you for trying Kiln!');
   // It never says the site is not in Kiln yet, which is what the wrong line's note said.
   assert.doesNotMatch(draftFor('site_taken_off', {}).text, /isn't in Kiln yet/);
   const order = DRAFTS.map(([kind]) => kind);
@@ -160,8 +160,8 @@ test('1. through the service: a removal on record is enough, whoever never had a
 
   // The note the Write button opens, and the notes offered: "Not set up yet" is not one of them for him.
   let write = (await call(env, 'GET', '/admin/cloud/write?account=acct-ben&kind=site_taken_off')).body;
-  assert.equal(write.text, 'Hi Ben,\n\nI noticed your site came off Kiln, and I wanted to ask what happened. Did something break, or was it just not the right fit?\n\nEither way, thanks for trying it. If there\'s anything I could have done better, I\'d love to know.');
-  assert.equal(write.subject, 'Did something go wrong?');
+  assert.equal(write.text, 'Hi Ben,\n\nYesterday, your site was removed from Kiln, and I wanted to ask whether something went wrong. If it did, I\'d like to know so I can fix it. Please reply to this email and let me know.\n\nThank you for trying Kiln!');
+  assert.equal(write.subject, 'Your site and Kiln');
   const offered = write.kinds.map(k => k.kind);
   assert.deepEqual([offered.includes('site_taken_off'), offered.includes('not_set_up')], [true, false]);
   const eve = (await call(env, 'GET', '/admin/cloud/write?account=acct-eve&kind=blank')).body.kinds.map(k => k.kind);
@@ -172,7 +172,7 @@ test('1. through the service: a removal on record is enough, whoever never had a
   o = await overview(env);
   assert.match(o.needs_you.find(n => n.account_id === 'acct-ben').detail, /^Took example\.com off Kiln on /);
   write = (await call(env, 'GET', '/admin/cloud/write?account=acct-ben&kind=site_taken_off')).body;
-  assert.equal(write.text, 'Hi Ben,\n\nI noticed example.com came off Kiln, and I wanted to ask what happened. Did something break, or was it just not the right fit?\n\nEither way, thanks for trying it. If there\'s anything I could have done better, I\'d love to know.');
+  assert.equal(write.text, 'Hi Ben,\n\nYesterday, example.com was removed from Kiln, and I wanted to ask whether something went wrong. If it did, I\'d like to know so I can fix it. Please reply to this email and let me know.\n\nThank you for trying Kiln!');
 
   // With the activity record off, a removal is not on record: only the kept start still tells.
   assert.deepEqual([...(await pastSites({ ...env, ACTIVITY_RECORD: 'off' })).keys()], ['acct-dee']);

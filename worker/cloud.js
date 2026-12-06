@@ -116,7 +116,7 @@ import { pastSites } from './past-sites.js';
 import { autoMoreDays, tryNote, sendAsked, skipNote, pauseAll } from './auto-notes.js';
 import { saveWelcome, welcomeFor, overviewAnswers, readAnswers, withAnswers, CSV_ANSWERS } from './first-answers.js';
 import { saidStopped, askedMoreDays, askedSetUp, setUpCopyFailed, stoppedFor, setUpFor, asksFacts, cancelWhy } from './asks.js';
-import { writeSetup, writePage, writeNote } from './operator-write.js';
+import { writeSetup, writePage, writeNote, firstName, operatorName } from './operator-write.js';
 import { dailyCheckOn, latestChecks } from './daily-check.js';
 import { totalsOn, totalsPage } from './daily-totals.js';
 import { securityOn, noteSecurity, securityPage } from './security-log.js';
@@ -2216,7 +2216,7 @@ export async function remindEndingTrials(env, now = Date.now()) {
   try {
     const address = await addressSql(env);
     const ask = async (more, join) => env.kiln_cloud.prepare(
-      `SELECT s.id, s.origin, s.plan, s.created_at, ${address}${more} FROM sites s JOIN accounts a ON a.id = s.account_id${join}
+      `SELECT s.id, s.origin, s.plan, s.created_at, a.name AS name, ${address}${more} FROM sites s JOIN accounts a ON a.id = s.account_id${join}
        WHERE s.status = 'trialing' AND ${await subscriptionSql(env, 's.')} IS NULL AND s.created_at <= ? AND s.created_at > ?
        ORDER BY s.created_at LIMIT ${MAILS_PER_RUN}`
     ).bind(now - (TRIAL_GRACE_DAYS - TRIAL_NOTICE_DAYS) * day, now - TRIAL_GRACE_DAYS * day).all();
@@ -2226,7 +2226,7 @@ export async function remindEndingTrials(env, now = Date.now()) {
     for (const r of rows?.results || []) {
       if (!mailAddress(r.email)) continue;
       const res = await sendOnce(env, `trial-soon:${r.id}`, r.email, trialEndingMail({ origin: r.origin, plan: r.plan, kept: !!r.kept, domain: r.domain || null, endsAt: trialEndsAt(r.created_at, TRIAL_GRACE_DAYS), dashboard: env.CLOUD_DASHBOARD || 'https://app.kilncms.com',
-        published: r.knows_publish ? !!r.last_publish : null, operator: operatorFirst(env) }));
+        published: r.knows_publish ? !!r.last_publish : null, operator: operatorName(env) || null, first: firstName(r.name) || null }));
       if (res.ok) sent++;
     }
   } catch (e) {
@@ -2246,7 +2246,7 @@ export async function expireStaleTrials(env) {
   try {
     const address = await addressSql(env);
     const ask = async (more, join) => env.kiln_cloud.prepare(
-      `SELECT s.id, s.repo, s.origin, s.plan, ${address}${more} FROM sites s LEFT JOIN accounts a ON a.id = s.account_id${join}
+      `SELECT s.id, s.repo, s.origin, s.plan, s.created_at, a.name AS name, ${address}${more} FROM sites s LEFT JOIN accounts a ON a.id = s.account_id${join}
        WHERE s.status = 'trialing' AND ${await subscriptionSql(env, 's.')} IS NULL AND s.created_at < ?`
     ).bind(cutoff).all();
     expiring = await ask(LEAVING_COLUMNS, LEAVING_JOIN).catch(() => ask('', ''));
@@ -2261,7 +2261,8 @@ export async function expireStaleTrials(env) {
     await notifyOwner(env, `Kiln: ${rows.length} trial${rows.length === 1 ? '' : 's'} expired unpaid`, rows.map(r => `${r.repo} (${r.origin})`));
     // The owner of each is told too, once: the trial used to end in silence.
     for (const r of rows.slice(0, MAILS_PER_RUN)) {
-      if (r.id && mailAddress(r.email)) await sendOnce(env, `trial-ended:${r.id}`, r.email, trialEndedMail({ origin: r.origin, plan: r.plan, kept: !!r.kept, domain: r.domain || null, dashboard: env.CLOUD_DASHBOARD || 'https://app.kilncms.com', operator: operatorFirst(env) }));
+      if (r.id && mailAddress(r.email)) await sendOnce(env, `trial-ended:${r.id}`, r.email, trialEndedMail({ origin: r.origin, plan: r.plan, kept: !!r.kept, domain: r.domain || null, dashboard: env.CLOUD_DASHBOARD || 'https://app.kilncms.com', operator: operatorName(env) || null, first: firstName(r.name) || null,
+        downAt: Number(r.created_at) ? trialEndsAt(r.created_at, TRIAL_GRACE_DAYS) + HOSTING_AFTER_TRIAL_DAYS * 86400 * 1000 : null }));
     }
   }
 }

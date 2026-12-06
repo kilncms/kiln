@@ -15,6 +15,9 @@ import { autoNotesPeople } from '../worker/cloud.js';
 import { askedMoreDays } from '../worker/asks.js';
 import { draftFor, DRAFT_KINDS, firstName, noteFacts, plainName } from '../worker/operator-write.js';
 import { RUNBOOK_HTML } from '../worker/runbook.js';
+import { POSTAL } from '../worker/mail.js';
+
+const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 const MIN = 60e3, HOUR = 3600e3, DAY = 86400e3;
 const T0 = Date.UTC(2026, 11, 7, 12, 0);   // a Monday, 12:00 in UTC: inside the hours
@@ -72,8 +75,8 @@ test('the table: fifteen notes, fourteen with a moment, come_back off by default
   for (const [key, draft] of AUTO_NOTES) assert.ok(DRAFT_KINDS.includes(draft), `${key}: ${draft}`);
   assert.deepEqual([...ONBOARDING], ['hello', 'no_site', 'no_site_last', 'finish_setup', 'try_one_change']);
   // The three new drafts, in the words on the operator's page.
-  assert.match(draftFor('no_site_last', {}).text, /^Hi there,\n\nLast note from me on this, I promise! If you'd still like to try Kiln on your site, reply with its address and I'll take care of the setup\./);
-  assert.match(draftFor('cancel_why', {}).text, /Would you tell me what made you cancel\? One line is plenty\. I'd much rather hear the hard truth than guess\./);
+  assert.match(draftFor('no_site_last', {}).text, /^Hi there,\n\nI wanted to follow up one last time about adding your site to Kiln\. If you'd still like to try it, everything is ready for you on your Kiln account page\./);
+  assert.match(draftFor('cancel_why', {}).text, /Would you tell me what led you to cancel\? A short answer is plenty, and it helps me understand what to improve\./);
   assert.match(draftFor('invite', { site_label: 'club.example' }).text, /People & access/);
 });
 
@@ -90,7 +93,8 @@ for (const [key, row] of Object.entries(ROWS)) {
         const [m] = sent;
         assert.equal(m.to, 'ada@example.com');
         assert.deepEqual(m.from, { email: 'hello@example.com', name: 'Olive Example' });
-        assert.match(m.text, new RegExp(`\\n\\n${FOOTER} https://kiln\\.example/notes/stop\\?t=[A-Za-z0-9_-]{32}$`));
+        // The stop line, then the postal line, end the note.
+        assert.match(m.text, new RegExp(`\\n\\n${esc(FOOTER)} https://kiln\\.example/notes/stop\\?t=[A-Za-z0-9_-]{32}\\n${esc(POSTAL)}$`));
         assert.ok(!/\[/.test(m.text), 'nothing left in brackets');
         // Rule 8: the card line, via auto with its key; an activity line naming the note and nothing typed.
         const l = d1.row("SELECT kind, \"by\", via, send_key, text FROM customer_log WHERE kind = 'wrote'");
@@ -121,13 +125,13 @@ test('rule 1: one note in 48 hours; a note due meanwhile goes when the rest ends
   const S = T0 - 2 * HOUR;
   person(env, { created_at: S });
   await run(env, S + HOUR + MIN);              // hello
-  assert.deepEqual(keys(sent), ['Welcome to Kiln! Quick question']);
+  assert.deepEqual(keys(sent), ['Welcome to Kiln!']);
   await run(env, S + 25 * HOUR);              // no_site is due, but the rest holds it
   assert.equal(sent.length, 1);
   await run(env, S + HOUR + MIN + 48 * HOUR - MIN);
   assert.equal(sent.length, 1);
   await run(env, S + HOUR + MIN + 48 * HOUR + MIN);
-  assert.deepEqual(keys(sent), ['Welcome to Kiln! Quick question', 'Want a hand getting your site in?']);
+  assert.deepEqual(keys(sent), ['Welcome to Kiln!', 'Adding your site to Kiln']);
   // A note held until its window closed is dropped: here the person added a site meanwhile.
   const b = await world();
   await only(b.env, 'finish_setup');
@@ -162,7 +166,7 @@ test('rule 3: the stop link: the page changes nothing and names nobody, the pres
   await only(env, 'hello', 'no_site');
   person(env, { created_at: T0 - 2 * HOUR });
   await run(env, T0);
-  const t = sent[0].text.match(/t=([A-Za-z0-9_-]{32})$/)[1];
+  const t = sent[0].text.match(new RegExp(`t=([A-Za-z0-9_-]{32})\\n${esc(POSTAL)}$`))[1];
   const got = stopNotesPage(new URL(`https://kiln.example/notes/stop?t=${t}`));
   const html = await got.text();
   assert.equal(got.status, 200);
@@ -320,12 +324,12 @@ test('the words: the operator\'s own where saved, checked as plain text within l
   }
   assert.deepEqual(checkWords({ subject: '', text: '' }), { subject: null, text: null });   // back to Kiln's words
   const p = previewNote(env, 'cancel_why');
-  assert.match(p.text, /what made you cancel\?[\s\S]*\nOlive[^\n]*\nKiln\n\nYou're getting this because you have a Kiln account\. Stop these notes: /);
+  assert.match(p.text, /what led you to cancel\?[\s\S]*\nThank you for being a Kiln customer!\n\nOlive[^\n]*\nKiln\n\nYou're receiving this because you have a Kiln account\. Stop these emails: /);
   assert.equal(previewNote(env, 'come_back'), null);
   assert.equal(previewNote(env, 'nope'), null);
 });
 
-test('every note, filled for the sample person with a name and without: nothing left to fill, the greeting, the signature, the footer and stop link, plain text within the limits', () => {
+test('every note, filled for the sample person with a name and without: nothing left to fill, the greeting, the signature, the footer, stop link and postal line, plain text within the limits', () => {
   const env = { OPERATOR_NAME: 'Olive Example' };
   const NAMELESS = { site_label: 'ada.example.com', dashboard: 'https://app.kilncms.com', day: 'Friday, December 12', editors: 'few' };
   for (const key of AUTO_KEYS) {
@@ -339,13 +343,14 @@ test('every note, filled for the sample person with a name and without: nothing 
       const [words, foot, ...rest] = p.text.split(`\n\n${FOOTER} `);
       assert.equal(rest.length, 0, key);
       assert.ok(words.endsWith('\n\nOlive Example\nKiln'), `${key}: signed with the operator's name, and Kiln below it`);
-      assert.match(foot, /^https:\/\/kiln\.example\/notes\/stop\?t=\S+$/, `${key}: the stop link ends the note`);
+      assert.match(foot, new RegExp(`^https://kiln\\.example/notes/stop\\?t=\\S+\\n${esc(POSTAL)}$`), `${key}: the stop line, then the postal line, end the note`);
       // Plain text within the limits a note is held to (exclamation marks are part of the voice), and no line longer than a mail line may be.
       assert.deepEqual(checkWords(p), { subject: p.subject, text: p.text }, key);
       for (const line of p.text.split('\n')) assert.ok(line.length <= 998, `${key}: ${line.slice(0, 40)}`);
     }
   }
-  assert.match(FOOTER, /^You're getting this because you have a Kiln account\. Stop these notes:$/);
+  assert.match(FOOTER, /^You're receiving this because you have a Kiln account\. Stop these emails:$/);
+  assert.equal(POSTAL, 'Kiln, Wilder Idea LLC, 1445 Woodmont Ln NW #603, Atlanta, GA 30318');
   const own = previewNote(env, 'come_back', { subject: 'Kiln changed', text: '{hi}\n\nWant another week? Reply.\n\n{operator}' });
   assert.equal(own.text.split(`\n\n${FOOTER} `)[0], 'Hi Ada!\n\nWant another week? Reply.\n\nOlive Example');   // {operator} on a line of its own is the signature: the full name
 });
@@ -359,7 +364,7 @@ test('seven more days on the first ask, once for a site and only once, with the 
   const answers = await Promise.all(Array.from({ length: 30 }, ask));
   assert.equal(answers.filter(a => a.given).length, 1);
   assert.deepEqual(given, ['site-ada']);
-  assert.deepEqual(keys(sent), ['Done! You have another week']);
+  assert.deepEqual(keys(sent), ['Your trial has been extended']);
   assert.equal((await ask()).given, false);
   // Through the dashboard's ask: the line, the days, and the operator told that they were given.
   const b = await world();

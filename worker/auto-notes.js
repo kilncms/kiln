@@ -73,7 +73,7 @@ import { autoNotesMode, notReady } from './engage.js';
 import { take, giveBack } from './gates.js';
 import { addLine, dropLine, cardOn, operatorTimeZone, chars, Refusal } from './customer-card.js';
 import { draftFor, notePerson, noteFacts, operatorName, SUBJECT_MAX } from './operator-write.js';
-import { mailAddress, operatorFirst, customerMailOn } from './mail.js';
+import { mailAddress, operatorFirst, customerMailOn, POSTAL } from './mail.js';
 import { noteActivity } from './activity.js';
 import { alertAutoNotes } from './owner-alerts.js';
 import { NOTE_LABELS as NOTE_LABEL_OF } from './auto-notes-admin.js';   // read when a note is skipped, not when this file loads
@@ -128,7 +128,7 @@ export const AUTO_TO_HOUR = 18;      // ... to 18:00
 export const AUTO_HOUR_MOST = 20;    // rule 7
 export const AUTO_WEEK_MOST = 3;
 export const AUTO_TEXT_MAX = 2000;   // the operator's own words for a note
-export const FOOTER = 'You\'re getting this because you have a Kiln account. Stop these notes:';
+export const FOOTER = 'You\'re receiving this because you have a Kiln account. Stop these emails:';
 /** Kiln's own mails that count toward rule 1: the KV marks sendOnce writes (mail.js), for each of the person's sites. */
 const SERVICE_MAILS = ['added', 'started', 'trial-soon', 'trial-ended'];
 
@@ -209,11 +209,12 @@ export const PLACES = Object.freeze(['hi', 'site', 'dashboard', 'operator']);
 // `{hi},` greets the quieter way ("Hi Ada," / "Hi there,"). `{operator}` on a line of its own is a signature: the
 // operator's full name, as Kiln's own notes are signed; anywhere else it is their first name. One pass over the words,
 // so what is filled in (a person's first name may be the text "{operator}") is never read again.
-const fill = (s, f) => String(s).replace(/\{hi\},|^\{operator\}$|\{(\w+)\}/gm, (all, name) => {
+const fill = (s, f) => String(s).replace(/\{hi\},|^\{operator\}$|\{(\w+)\}/gm, (all, name, at, whole) => {
   if (all === '{hi},') return f.first ? `Hi ${f.first},` : 'Hi there,';
   if (name === undefined) return f.operator_name || f.operator || '';
   return {
-    hi: f.first ? `Hi ${f.first}!` : 'Hi there!', site: f.site_label || 'your site', dashboard: f.dashboard || 'your dashboard', operator: f.operator || '',
+    // With no site named, {site} where a sentence starts reads "Your site", as Kiln's own words have it.
+    hi: f.first ? `Hi ${f.first}!` : 'Hi there!', site: f.site_label || (/(?:^|\n|[.!?] )$/.test(whole.slice(0, at)) ? 'Your site' : 'your site'), dashboard: f.dashboard || 'your dashboard', operator: f.operator || '',
   }[name] ?? all;
 });
 
@@ -252,8 +253,8 @@ export function wordsFor(key, facts = {}, setting = null) {
   return w;
 }
 
-/** The footer line every note ends with. */
-export const footer = (link) => `${FOOTER} ${link}`;
+/** The footer every note ends with: the stop line, and the company's postal address under it (mail.js POSTAL). */
+export const footer = (link) => `${FOOTER} ${link}\n${POSTAL}`;
 /** What stands for the stop link wherever a note is kept or logged: the card, customers.csv, log lines. Only the mail itself carries the token. */
 export const STOP_LINK_SAID = '(stop link)';
 
@@ -281,8 +282,7 @@ export function previewNote(env, key, words = null, sample = SAMPLE) {
  * name and a site, from an operator with a name. Where Kiln's words turn on a
  * fact a template cannot carry, it is the version for the commonest case:
  * first_publish for a site whose files are on GitHub (not one Kiln hosts);
- * try_one_change with the dashboard as the link (Kiln's words give a site on
- * GitHub its own /kiln link); cancel_why and more_days_given without the day
+ * cancel_why and more_days_given without the day
  * ("the end of your billing period", "for another week").
  */
 const MARK = Object.freeze({ first: '\uE000', site: '\uE001', dashboard: '\uE002', operator: '\uE003', operator_name: '\uE004' });

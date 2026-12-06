@@ -18,7 +18,7 @@ import { copyAnswered, bringOn, convertRepo, convertWorkflow, cleanAddress, brin
 import { sweepBrings, accountAuthor } from '../worker/cloud.js';
 import { keepSentence } from '../worker/keeps.js';
 import { kilnConfigFile } from '../worker/prepare.js';
-import { siteCopiedMail, copyFailedMail, siteStartedMail } from '../worker/mail.js';
+import { siteCopiedMail, copyFailedMail, siteStartedMail, POSTAL } from '../worker/mail.js';
 import { fakeKV, withFetch, jsonRes } from './worker-harness.js';
 import { cloudEnv, addSite, d1Skip } from './d1-fake.js';
 import { fakeGitHub } from './github-fake.js';
@@ -751,7 +751,7 @@ test('the mail for a copy that worked: how many pages, that the site is up and w
     'The rest, when you need it:',
     "Kiln keeps the copy's files for you, so there is nothing to install and nothing to store.",
     "Some things did not come across: shops and carts, forms that posted to the old site, logins and members' areas. The report on the site's row in your dashboard lists what to check.",
-    'Kiln\nYou are getting this because a copy of www.oakbakery.com was asked for on Kiln Cloud with this email address. Reply to this email to reach a person.\n',
+    'Kiln\nYou are getting this because a copy of www.oakbakery.com was asked for on Kiln Cloud with this email address. Reply to this email to reach a person.\n' + POSTAL + '\n',
   ]);
   assert.match(siteCopiedMail({ name: 'Oak Bakery', address: 'https://a.example', from: 'https://b.example.org', pages: 1, endsAt, dashboard: 'https://app.example' }).text, /Kiln copied 1 page from b\.example\.org /);
   assert.equal(/GitHub|repositor|—|–|undefined/.test(mail.text + mail.html), false);
@@ -775,7 +775,7 @@ test('the mail for a copy that did not work: the reason, what to try, that nothi
     "The Try again button is on the site's row in your dashboard. Nothing was charged for this, and your old site was not changed.",
     'Your dashboard:',
     'https://app.example',
-    'Kiln\nYou are getting this because a copy of www.oakbakery.com was asked for on Kiln Cloud with this email address. Reply to this email to reach a person.\n',
+    'Kiln\nYou are getting this because a copy of www.oakbakery.com was asked for on Kiln Cloud with this email address. Reply to this email to reach a person.\n' + POSTAL + '\n',
   ]);
   const last = copyFailedMail({ address: 'https://www.oakbakery.com/shop', ...copyTrouble('blank', { again: false }), again: false, dashboard: 'https://app.example' });
   assert.equal(last.subject, 'The copy of www.oakbakery.com/shop did not work');

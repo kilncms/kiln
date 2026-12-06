@@ -12,6 +12,7 @@ import { kilnSent } from '../worker/auto-notes-admin.js';
 import { answering } from '../worker/customer-card.js';
 import { autoNotesPeople } from '../worker/cloud.js';
 import { morningSummary } from '../worker/owner-alerts.js';
+import { POSTAL } from '../worker/mail.js';
 
 const HOUR = 3600e3, DAY = 86400e3;
 const T0 = Date.UTC(2026, 11, 7, 12, 0);   // a Monday, 12:00 in UTC: inside the hours
@@ -100,7 +101,8 @@ test('Send: the mail equals the job\'s for the same person, field by field; the 
     // The draft the operator sees for that person: the preview with their account, their real facts.
     const seen = await ask(b.env, 'POST', '/admin/cloud/notes/preview', { body: { key, account_id: 'acct-ben' } });
     assert.deepEqual([seen.status, seen.body.sample, seen.body.can_send, seen.body.subject], [200, false, true, a.sent[0].subject]);
-    assert.equal(seen.body.text.replace(/Stop these notes: .*$/, ''), a.sent[0].text.replace(/Stop these notes: .*$/, ''));
+    // Everything but the stop link's token is the same, the postal line under it included.
+    assert.equal(seen.body.text.replace(/Stop these emails: \S+/, 'Stop these emails: (link)'), a.sent[0].text.replace(/Stop these emails: \S+/, 'Stop these emails: (link)'));
     const r = await press(b.env, { key, account_id: 'acct-ben', ...(site ? { site_id: site } : {}) });
     assert.equal(r.status, 200, JSON.stringify(r.body));
     assert.deepEqual(r.body, { ok: true, key, account_id: 'acct-ben', site_id: site, subject: a.sent[0].subject, line: r.body.line });
@@ -125,8 +127,9 @@ test('Send: edited words go out filled and are stored; a second press with the s
   const r = await press(env, body);
   assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.equal(sent[0].subject, 'Welcome, from me');
-  assert.ok(sent[0].text.startsWith("Hi Ben!\n\nMy own words for https://app.example.\n\nYou're getting this because you have a Kiln account. Stop these notes: https://kiln.example/notes/stop?t="), sent[0].text);
-  assert.equal(wrote(db)[0].text, "Welcome, from me\n\nHi Ben!\n\nMy own words for https://app.example.\n\nYou're getting this because you have a Kiln account. Stop these notes: (stop link)");
+  assert.ok(sent[0].text.startsWith("Hi Ben!\n\nMy own words for https://app.example.\n\nYou're receiving this because you have a Kiln account. Stop these emails: https://kiln.example/notes/stop?t="), sent[0].text);
+  assert.ok(sent[0].text.endsWith(`\n${POSTAL}`), sent[0].text);
+  assert.equal(wrote(db)[0].text, `Welcome, from me\n\nHi Ben!\n\nMy own words for https://app.example.\n\nYou're receiving this because you have a Kiln account. Stop these emails: (stop link)\n${POSTAL}`);
   assert.equal((await noteSettings(env)).hello.subject, null, 'the saved words are not changed by a Send');
   for (const again of [body, { ...body, send_id: 'press-000000000002' }]) {
     const r2 = await press(env, again);

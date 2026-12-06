@@ -63,94 +63,126 @@ test('drafts: blank is a greeting, room to write, and the signature', () => {
 });
 
 test('drafts: say_hello', () => {
-  fourWays('say_hello', 'Welcome to Kiln! Quick question', (hi, end, operator) => `${hi}
+  fourWays('say_hello', 'Welcome to Kiln!', (hi, end, operator) => `${hi}
 
-${operator ? 'This is Olive, the founder of Kiln, and I wanted to say thanks for signing up!' : 'Thanks so much for signing up for Kiln!'}
+${operator ? 'This is Olive, the founder of Kiln. Thank you for signing up!' : 'Thank you for signing up for Kiln!'}
 
-I'm curious what brought you here. What's the site you have in mind, and what would you love to be able to change on it yourself?
+I'd love to hear what you're hoping to do with Kiln. Knowing that helps me make sure it works well for you.
 
-If you'd rather skip the setup, just reply with your site's address and I'll get it into Kiln for you. Happy to do it.${end}`);
+When you're ready, the wizard on your Kiln account page will guide you through adding your site:
+https://app.example
+
+If you have any questions along the way, please reply to this email. It comes straight to me.
+
+Thanks again for taking the time to explore Kiln!${end}`);
 });
 
 test('drafts: not_set_up', () => {
-  fourWays('not_set_up', 'Want a hand getting your site in?', (hi, end) => `${hi}
+  fourWays('not_set_up', 'Adding your site to Kiln', (hi, end) => `${hi}
 
-I noticed your site isn't in Kiln yet. No worries at all, that first step is where most people pause.
+I noticed you haven't added your site to Kiln yet, so I wanted to make sure you have what you need.
 
-If you send me your site's address (or your GitHub repository), I'll set it up for you. It usually takes me a few minutes, and then you can start clicking on things and changing them.
+On your Kiln account page, there's a wizard that will guide you through the steps to add your site:
+https://app.example
 
-Just hit reply!${end}`);
+We're also happy to offer free setup. On that page, choose "Have us set it up for you" and enter your site's address. We'll make a copy of your site's pages in Kiln, get it ready for you to edit, and email you as soon as it's ready, usually within a few minutes.
+
+Thanks again for taking the time to explore Kiln!${end}`);
 });
 
 test('drafts: no_site_last, invite, cancel_why, site_taken_off and more_days_given', () => {
-  fourWays('no_site_last', 'Still thinking about Kiln?', (hi, end) => `${hi}
+  fourWays('no_site_last', 'Your Kiln account', (hi, end) => `${hi}
 
-Last note from me on this, I promise! If you'd still like to try Kiln on your site, reply with its address and I'll take care of the setup.
+I wanted to follow up one last time about adding your site to Kiln. If you'd still like to try it, everything is ready for you on your Kiln account page:
+https://app.example
 
-And if the timing isn't right, no hard feelings at all. Thanks for stopping by!${end}`);
-  fourWays('invite', 'Want someone else to edit Rowing Club too?', (hi, end) => `${hi}
+If now isn't the right time, we understand, and I won't send more reminders about it. If something about Kiln wasn't what you expected, I'd be grateful to hear what it was.
 
-You mentioned other people will be editing Rowing Club, so here's how to let them in: open the Kiln menu on your site and choose People & access. They sign in with Google or a link sent to their email. No GitHub account, no passwords to hand out.
+Thank you for your interest in Kiln!${end}`);
+  fourWays('invite', 'Inviting someone to edit Rowing Club', (hi, end) => `${hi}
 
-Shout if you'd like me to add them for you.${end}`);
-  fourWays('cancel_why', 'Sorry to see you go', (hi, end) => `${hi}
+When you signed up, you mentioned that other people will be editing Rowing Club. When you're ready to bring them in, open the Kiln menu on your site and choose People & access. They can sign in with Google or with a link sent to their email, so they don't need a GitHub account.
 
-I saw that you cancelled Kiln for Rowing Club. You're paid up until the end of your billing period, and everything stays exactly as it is until then.
+If you'd like help setting this up, please reply to this email and let me know how I can help.
 
-Would you tell me what made you cancel? One line is plenty. I'd much rather hear the hard truth than guess.
+Thanks again for taking the time to explore Kiln!${end}`);
+  fourWays('cancel_why', 'Your Kiln subscription', (hi, end) => `${hi}
 
-Thank you for being a customer. It meant a lot.${end}`);
-  fourWays('site_taken_off', 'Did something go wrong?', (hi, end) => `${hi}
+I saw that you cancelled your Kiln subscription for Rowing Club. You're paid up until the end of your billing period, and everything will keep working until then.
 
-I noticed Rowing Club came off Kiln, and I wanted to ask what happened. Did something break, or was it just not the right fit?
+Would you tell me what led you to cancel? A short answer is plenty, and it helps me understand what to improve. Please reply to this email whenever you have a minute.
 
-Either way, thanks for trying it. If there's anything I could have done better, I'd love to know.${end}`, { removed_site: 'Rowing Club' });
-  fourWays('more_days_given', 'Done! You have another week', (hi, end) => `${hi}
+Thank you for being a Kiln customer!${end}`);
+  fourWays('site_taken_off', 'Rowing Club and Kiln', (hi, end) => `${hi}
 
-You asked for more time, and you've got it: Rowing Club is back on its free trial until Thursday, December 10, and editing is on again.
+Yesterday, Rowing Club was removed from Kiln, and I wanted to ask whether something went wrong. If it did, I'd like to know so I can fix it. Please reply to this email and let me know.
 
-If I can help with anything while you're trying it, just reply.${end}`);
-  assert.match(draftFor('more_days_given', {}).text, /^Hi there!\n\nYou asked for more time, and you've got it: your site is back on its free trial for another week, and editing is on again\./);
+Thank you for trying Kiln!${end}`, { removed_site: 'Rowing Club' });
+  // With no site named, the subject and the sentence say "your site", capitalised where it starts the subject.
+  assert.deepEqual(draftFor('site_taken_off', {}), { subject: 'Your site and Kiln', text: 'Hi there,\n\nYesterday, your site was removed from Kiln, and I wanted to ask whether something went wrong. If it did, I\'d like to know so I can fix it. Please reply to this email and let me know.\n\nThank you for trying Kiln!' });
+  fourWays('more_days_given', 'Your trial has been extended', (hi, end) => `${hi}
+
+As you asked, I've switched your free trial for Rowing Club back on. It now runs until Thursday, December 10, and you can edit your site again.
+
+If there's anything I can help with while you try it, please reply to this email and let me know.
+
+Thanks again for taking the time to explore Kiln!${end}`);
+  assert.match(draftFor('more_days_given', {}).text, /^Hi there!\n\nAs you asked, I've switched your free trial for your site back on\. It now runs for another week, and you can edit your site again\./);
 });
 
 test('drafts: stuck_setup', () => {
-  fourWays('stuck_setup', 'Almost there with Rowing Club!', (hi, end) => `${hi}
+  fourWays('stuck_setup', 'Finishing the set-up of Rowing Club', (hi, end) => `${hi}
 
-Rowing Club is in Kiln, but the setup isn't quite finished, so nothing can be edited yet. You're one step away!
+I see that you added Rowing Club to Kiln, but its set-up isn't finished yet, so it can't be edited.
 
-Open your dashboard and press Finish set-up on the site's row:
+To finish, open your Kiln account page and press Finish set-up on the site's row:
 https://app.example
 
-Or just reply and I'll finish it for you. Either way works for me.${end}`);
-  assert.deepEqual(draftFor('stuck_setup', {}), { subject: 'Almost there with your site!', text: 'Hi there!\n\nYour site is in Kiln, but the setup isn\'t quite finished, so nothing can be edited yet. You\'re one step away!\n\nOpen your dashboard and press Finish set-up on the site\'s row.\n\nOr just reply and I\'ll finish it for you. Either way works for me.' });
+If you ran into trouble setting it up, please reply to this email and tell me what you saw. I'll help you get it working.
+
+Thanks again for taking the time to explore Kiln!${end}`);
+  assert.deepEqual(draftFor('stuck_setup', {}), { subject: 'Finishing the set-up of your site', text: 'Hi there!\n\nI see that you added your site to Kiln, but its set-up isn\'t finished yet, so it can\'t be edited.\n\nTo finish, open your Kiln account page and press Finish set-up on the site\'s row.\n\nIf you ran into trouble setting it up, please reply to this email and tell me what you saw. I\'ll help you get it working.\n\nThanks again for taking the time to explore Kiln!' });
 });
 
-test('drafts: not_published, with the link the editor opens at', () => {
-  fourWays('not_published', 'Try changing one thing on Rowing Club', (hi, end) => `${hi}
+test('drafts: not_published, with the account page link (never the editor link)', () => {
+  fourWays('not_published', 'Making your first change on Rowing Club', (hi, end) => `${hi}
 
-Rowing Club is all set up in Kiln, which is the hard part done. Nice!
+Rowing Club is set up in Kiln and ready to edit.
 
-Now the fun bit: open the link below, click on any heading, change a word, and press Publish. That's really all there is to it, and it's the quickest way to see if Kiln is right for you.
+The best way to see how Kiln works is to make one small change. Open Rowing Club from your Kiln account page, click on any text on the page, change a word, and press Publish:
+https://app.example
 
-https://club.example/kiln
+If anything doesn't look right, or you're not sure where to start, please reply and let me know. I'm glad to help!
 
-If anything looks odd, tell me what you see and I'll sort it out.${end}`);
-  // A site Kiln keeps is opened from the dashboard.
-  assert.match(draftFor('not_published', { ...FACTS, editor_link: 'https://app.example' }).text, /if Kiln is right for you\.\n\nhttps:\/\/app\.example\n\nIf anything/);
-  assert.equal(draftFor('not_published', { site_label: 'Rowing Club' }).text, 'Hi there!\n\nRowing Club is all set up in Kiln, which is the hard part done. Nice!\n\nNow the fun bit: open Rowing Club from your dashboard, click on any heading, change a word, and press Publish. That\'s really all there is to it, and it\'s the quickest way to see if Kiln is right for you.\n\nIf anything looks odd, tell me what you see and I\'ll sort it out.');
+Thanks again for taking the time to explore Kiln!${end}`);
+  // The link is always the account page, whatever the editor's address is.
+  for (const editor_link of ['https://club.example/kiln', 'https://app.example']) {
+    const t = draftFor('not_published', { ...FACTS, editor_link }).text;
+    assert.match(t, /and press Publish:\nhttps:\/\/app\.example\n\nIf anything/);
+    assert.equal(t.includes('club.example/kiln'), false);
+  }
+  assert.equal(draftFor('not_published', { site_label: 'Rowing Club' }).text, 'Hi there!\n\nRowing Club is set up in Kiln and ready to edit.\n\nThe best way to see how Kiln works is to make one small change. Open Rowing Club from your Kiln account page, click on any text on the page, change a word, and press Publish.\n\nIf anything doesn\'t look right, or you\'re not sure where to start, please reply and let me know. I\'m glad to help!\n\nThanks again for taking the time to explore Kiln!');
+  // With no site named, the sentence that starts with it says "Your site".
+  assert.match(draftFor('not_published', {}).text, /^Hi there!\n\nYour site is set up in Kiln and ready to edit\.\n\nThe best way to see how Kiln works is to make one small change\. Open your site from/);
 });
 
 test('drafts: first_publish, for a site on GitHub and for one Kiln hosts', () => {
-  fourWays('first_publish', 'Your first change is live!', (hi, end) => `${hi}
+  fourWays('first_publish', 'Your first change is live', (hi, end) => `${hi}
 
-I just saw your first change go live on Rowing Club. That's great!
+I saw that your first change on Rowing Club is live. Thank you for giving Kiln a real try!
 
-From here, most people swap a photo or tidy up the footer next. And if you ran into anything you couldn't change, please tell me. That's exactly the kind of thing I want to fix.${end}`);
-  fourWays('first_publish', 'Your first change is live!', (hi, end) => `${hi}
+You can change any text or picture the same way. If you come across something you can't change, or anything that doesn't work as you'd expect, please tell me. Those are exactly the things I want to fix.
 
-I just saw your first change go live on Rowing Club. That's great!
+Thanks again for taking the time to explore Kiln!${end}`);
+  fourWays('first_publish', 'Your first change is live', (hi, end) => `${hi}
 
-When you're ready to put Rowing Club on your own domain, just reply and I'll walk you through it.${end}`, { hosted: true });
+I saw that your first change on Rowing Club is live. Thank you for giving Kiln a real try!
+
+You can change any text or picture the same way. If you come across something you can't change, or anything that doesn't work as you'd expect, please tell me. Those are exactly the things I want to fix.
+
+When you'd like to use your own domain for Rowing Club, please reply and I'll walk you through it.
+
+Thanks again for taking the time to explore Kiln!${end}`, { hosted: true });
 });
 
 test('drafts: trial_ending, for someone who has published and for someone who has not', () => {
@@ -172,15 +204,15 @@ If you need more time, reply and I'll add a week. If something got in the way, t
 test('drafts: trial_ended, asking what got in the way, with more time offered', () => {
   const words = (hi, end, operator) => `${hi}
 
-${operator ? 'It\'s Olive from Kiln. ' : ''}Your trial for Rowing Club wrapped up a couple of days ago, and I'm honestly curious what got in the way. Was it the setup? Something Kiln couldn't do? The price? Or just bad timing?
+${operator ? 'This is Olive from Kiln. ' : ''}Your free trial for Rowing Club ended a couple of days ago, and I'd like to understand what didn't work for you. Was it the set-up, something you needed that wasn't there, the price, or simply the timing?
 
-Whatever it was, you won't hurt my feelings. A one-line answer helps me make Kiln better for the next person.
+Any answer, even a few words, helps me improve Kiln.
 
-And if you simply ran out of time, reply "more time" and I'll switch your trial back on for a week.
+And if you'd like more time to try it, please reply to this email and I'll switch your trial back on for another week.
 
-Thanks for giving Kiln a try!${end}`;
-  fourWays('trial_ended', 'Can I ask what happened?', words);
-  fourWays('trial_ended', 'Can I ask what happened?', words, { published: true });
+Thank you for trying Kiln!${end}`;
+  fourWays('trial_ended', 'A question about your Kiln trial', words);
+  fourWays('trial_ended', 'A question about your Kiln trial', words, { published: true });
 });
 
 test('drafts: come_back, with their own words and the two parts only the operator can fill', () => {
@@ -195,12 +227,14 @@ Either way, thanks for telling me. It made Kiln better.${end}`);
 });
 
 test('drafts: check_in', () => {
-  fourWays('check_in', 'Checking in on Rowing Club', (hi, end) => `${hi}
+  fourWays('check_in', 'Checking in about Rowing Club', (hi, end) => `${hi}
 
-It's been a little while since you were last in Kiln, so I wanted to check in. Is everything working the way you need for Rowing Club?
+It's been a while since you were last in Kiln, so I wanted to check that everything is working the way you need for Rowing Club.
 
-If something's in the way, or there's a change you've been meaning to make and haven't gotten to, tell me and I'll help.${end}`);
-  assert.equal(draftFor('check_in', {}).subject, 'Checking in on your site');
+If something is getting in the way, or there's a change you'd like help with, please reply to this email and let me know how I can help.
+
+Thank you for being a Kiln customer!${end}`);
+  assert.equal(draftFor('check_in', {}).subject, 'Checking in about your site');
 });
 
 test('drafts: payment_failed, with the day editing stops when there is one', () => {
@@ -223,17 +257,21 @@ If something else is going on, reply and tell me.${end}`, { stops_day: null });
 test('drafts: thank_you_paid', () => {
   fourWays('thank_you_paid', 'Thank you!', (hi, end) => `${hi}
 
-I just saw that you subscribed for Rowing Club, and I wanted to say thank you. Kiln is a small company and I'm the person behind it, so every single customer genuinely matters to me.
+I saw that you subscribed to Kiln for Rowing Club, and I wanted to thank you personally. It means a lot to have you as a customer.
 
-If anything is ever slow, confusing or missing, please tell me. You've got a direct line: just reply to any email from Kiln.${end}`);
+If anything is ever confusing, slow, or missing, please reply to any of our emails. They come straight to me.
+
+Thank you for being a Kiln customer!${end}`);
 });
 
 test('drafts: paid_month', () => {
-  fourWays('paid_month', 'A month in! How\'s it going?', (hi, end) => `${hi}
+  fourWays('paid_month', 'Your first month with Kiln', (hi, end) => `${hi}
 
-You've had Rowing Club on Kiln for a month now. Thank you for sticking with it!
+You've been using Kiln for Rowing Club for a month now, and I have one question, if you have a moment: what's one thing Kiln could do better for you?
 
-I'd love to hear one thing: what do you wish Kiln did better? Big or small, I read everything, and a lot of what I build comes straight from notes like yours.${end}`);
+Your answer comes straight to me and helps decide what I work on next. Please reply to this email whenever you have a minute.
+
+Thank you for being a Kiln customer!${end}`);
 });
 
 test('drafts: its_live, with what they asked for in their words', () => {
