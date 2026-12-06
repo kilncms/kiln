@@ -188,6 +188,14 @@ export function resultParts(v) {
   return parts.map(ws => ws.reduce((out, x) => { const n = out.length; if (n && (out[n - 1].endsWith('=') || x.startsWith('='))) out[n - 1] += x; else out.push(x); return out; }, []));
 }
 
+/**
+ * Cloudflare's quoted connecting address, `smtp.remote-ip="<IPv4 or IPv6>"`, as
+ * a word of its own (after the start, a space or ";", and before the end, a
+ * space or ";"). Its value can hold no quote, backslash, bracket, ";" or space,
+ * so taking it out changes nothing else in the field. The code never reads it.
+ */
+const REMOTE_IP = /(?<=^|[\s;])smtp\.remote-ip="[0-9A-Fa-f:.]+"(?=$|[\s;])/gi;
+
 /** A result's properties (the words after "method=result") by name in lower case. A value with a quote in it, an empty one, or a name given twice is refused: null. */
 function properties(words) {
   const p = new Map();
@@ -214,12 +222,16 @@ function properties(words) {
  * never is, whatever it says. A property is read from the property itself and
  * refused when its value holds a quote. A field with a quote or a backslash
  * anywhere in it, with two dmarc results, or with two spf results that both
- * name smtp.mailfrom, passes nothing: that is text the sender added.
+ * name smtp.mailfrom, passes nothing: that is text the sender added. The one
+ * quoted value Cloudflare writes itself is the connecting address, as in
+ * `arc=pass smtp.remote-ip="2a00:1450::233"` (REMOTE_IP): it is taken out
+ * before that rule, and only when it is a word of its own holding nothing but
+ * the digits, letters a to f, colons and dots of an IP address.
  */
 export function authPassed(headers, fromDomain) {
   const no = { any: false, dmarc: false };
-  const v = String(field(headers, 'authentication-results') || '');
-  // Cloudflare's own text holds no quote and no backslash: one there came from the sender (the envelope sender it copies in).
+  const v = String(field(headers, 'authentication-results') || '').replace(REMOTE_IP, '');
+  // Cloudflare's own text holds no other quote and no backslash: one there came from the sender (the envelope sender it copies in).
   if (/["\\]/.test(v)) return no;
   const parts = resultParts(v);
   if (!parts) return no;

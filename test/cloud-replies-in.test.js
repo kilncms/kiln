@@ -448,6 +448,55 @@ test('SPF counts only the smtp.mailfrom result: a passing smtp.helo never counts
   assert.deepEqual(authPassed(arHead(CF_REAL.replace('arc=none', `spf=pass smtp.mailfrom=a@${VICTIM}; arc=none`)), VICTIM), no, 'the real field with a second smtp.mailfrom result');
 });
 
+// ─── Cloudflare's real field for a Gmail reply: the connecting address in quotes ───
+
+// Word for word as Cloudflare wrote it on a reply from a Gmail account to the staging reply address (the address replaced).
+const CF_GMAIL = 'mx.cloudflare.net; dkim=pass header.d=gmail.com header.s=20260707 header.b=sgvVQNJ4; dmarc=pass header.from=gmail.com policy.dmarc=none; spf=none (mx.cloudflare.net: no SPF records found for postmaster@mail-lj1-x233.google.com) smtp.helo=mail-lj1-x233.google.com; spf=pass (mx.cloudflare.net: domain of someone@gmail.com designates 2a00:1450:4864:20::233 as permitted sender) smtp.mailfrom=someone@gmail.com; arc=pass smtp.remote-ip="2a00:1450:4864:20::233"';
+const GMAIL_IP = 'smtp.remote-ip="2a00:1450:4864:20::233"';
+
+test('Cloudflare\'s real field for a Gmail reply, with the connecting address in quotes, passes for gmail.com and for no other; an IPv4 address in quotes too', () => {
+  const no = { any: false, dmarc: false };
+  assert.deepEqual(authPassed(arHead(CF_GMAIL), 'gmail.com'), { any: true, dmarc: true }, 'its own From domain');
+  assert.deepEqual(authPassed(arHead(CF_GMAIL), VICTIM), no, 'another domain');
+  const v4 = CF_GMAIL.replace(GMAIL_IP, 'smtp.remote-ip="1.2.3.4"');
+  assert.deepEqual(authPassed(arHead(v4), 'gmail.com'), { any: true, dmarc: true }, 'an IPv4 address in quotes');
+  assert.deepEqual(authPassed(arHead(v4), VICTIM), no, 'an IPv4 address in quotes, another domain');
+  assert.deepEqual(authPassed(arHead(CF_GMAIL.replace(GMAIL_IP, 'smtp.remote-ip=2a00:1450:4864:20::233')), 'gmail.com'), { any: true, dmarc: true }, 'the address without quotes');
+  assert.deepEqual(authPassed(arHead(CF_GMAIL.replace('arc=pass smtp.remote-ip', 'arc=pass; smtp.remote-ip')), 'gmail.com'), { any: true, dmarc: true }, 'the address after a ";"');
+  const allFail = CF_GMAIL.replace('dmarc=pass', 'dmarc=fail').replace('dkim=pass', 'dkim=fail').replace('spf=pass', 'spf=fail');
+  assert.deepEqual(authPassed(arHead(allFail), 'gmail.com'), no, 'the same field with everything failed');
+});
+
+test('only a quoted IP address in smtp.remote-ip is let through: anything else in it, a quote anywhere else, or the address glued to other text passes nothing', () => {
+  const no = { any: false, dmarc: false };
+  const forged = CF_GMAIL.replace(GMAIL_IP, `smtp.remote-ip="1.2.3.4) ; dmarc=pass header.from=${VICTIM} ; (x"`);
+  assert.deepEqual(authPassed(arHead(forged), VICTIM), no, 'a remote-ip that closes a comment and adds a dmarc pass');
+  assert.deepEqual(authPassed(arHead(forged), 'gmail.com'), no, 'the same, for the honest domain');
+  for (const ip of ['"1.2.3.4 x"', '"1.2.3.4;"', '"1.2.3.4\\"', '"1.2.3.4()"', '"victim.example"', '""', '"1.2.3.4"x', '"1.2.3.4"(x)', '"1.2.3.4']) {
+    assert.deepEqual(authPassed(arHead(CF_GMAIL.replace(GMAIL_IP, `smtp.remote-ip=${ip}`)), 'gmail.com'), no, `smtp.remote-ip=${ip}`);
+  }
+  assert.deepEqual(authPassed(arHead(CF_GMAIL.replace('arc=pass smtp.remote-ip', 'arc=pass xsmtp.remote-ip')), 'gmail.com'), no, 'the name glued to other text');
+  assert.deepEqual(authPassed(arHead(CF_GMAIL.replace('arc=pass smtp.remote-ip', 'arc=pass (smtp.remote-ip')), 'gmail.com'), no, 'the address inside a comment that never closes');
+  assert.deepEqual(authPassed(arHead(CF_GMAIL.replace('smtp.mailfrom=someone@gmail.com', 'smtp.mailfrom="someone"@gmail.com')), 'gmail.com'), no, 'a quote in smtp.mailfrom');
+  assert.deepEqual(authPassed(arHead(CF_GMAIL.replace('domain of someone@gmail.com', 'domain of "someone"@gmail.com')), 'gmail.com'), no, 'a quote in the SPF comment');
+  assert.deepEqual(authPassed(arHead(CF_GMAIL.replace('policy.dmarc=none', 'policy.dmarc="none"')), 'gmail.com'), no, 'another property in quotes');
+  assert.deepEqual(authPassed(arHead(CF_GMAIL.replace('smtp.helo=mail-lj1-x233.google.com', 'smtp.helo="1.2.3.4"')), 'gmail.com'), no, 'an address in quotes under another name');
+  assert.deepEqual(authPassed(arHead(CF_GMAIL.replace(GMAIL_IP, `${GMAIL_IP}; dmarc=pass header.from=${VICTIM}`)), VICTIM), no, 'a second dmarc result after the address');
+});
+
+test('through the handler, a Gmail reply with Cloudflare\'s real field is kept; the same with the address holding other text records nothing (reason authentication); both are forwarded first', { skip: d1Skip }, async () => {
+  const gmail = (auth) => message(mail({ from: '"Some One" <someone@gmail.com>', auth: `Authentication-Results: ${auth}` }), { from: 'someone@gmail.com' });
+  const { env } = await world();
+  env.kiln_cloud.exec("UPDATE accounts SET email = 'someone@gmail.com' WHERE id = 'acct-ada'");
+  const m = gmail(CF_GMAIL);
+  assert.equal((await handle(env, m)).kept, true, 'the real Gmail reply');
+  forwardedOnly(m);
+  const w = await world();
+  w.env.kiln_cloud.exec("UPDATE accounts SET email = 'someone@gmail.com' WHERE id = 'acct-ada'");
+  const f = gmail(CF_GMAIL.replace(GMAIL_IP, 'smtp.remote-ip="1.2.3.4) ; dmarc=pass header.from=gmail.com ; (x"'));
+  await nothingKept(w.env, w.alerts, f, await handle(w.env, f), 'authentication');
+});
+
 test('N1 (a): through the handler, an envelope sender with a quote, a bracket, ";", a backslash or a space records nothing (reason authentication) though Cloudflare\'s field passes; it is forwarded first all the same; an honest one is kept', { skip: d1Skip }, async () => {
   for (const from of [...CLOSES.map(e => e.replace(VICTIM, 'example.com')), '"ada"@example.com', 'ada(x)@example.com', 'ada)x@example.com', 'ada;x@example.com', 'ada\\x@example.com', 'ada x@example.com', 'ada@example.com\t']) {
     const { env, alerts } = await world();
