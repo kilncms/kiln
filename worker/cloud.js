@@ -2084,6 +2084,13 @@ async function lookAtDomain(env, site, typed) {
   const hosted = await hostingRow(env, site.id);
   // S3a review L7: a site that has moved is published by its own host; its domain belongs there, not on Kiln.
   if (hosted && hosted.state === 'moved') return stopped('site_moved');
+  // S3c (re-check RM1): nor while its move waits on the Kiln Cloud price. A domain live on Kiln would keep the temporary
+  // address up for good (own-moved.js holds it) and the move's last step refuses one; it belongs with their own host.
+  // Read here: the route's site row (ownedSite) does not carry the move. Only a database without the move's column reads as no move.
+  let waiting = null;
+  try { waiting = await env.kiln_cloud.prepare("SELECT 1 AS x FROM sites WHERE id = ? AND move_state = 'waiting' AND plan = 'cloud'").bind(site.id).first(); }
+  catch (e) { if (!/no such column/i.test(String(e?.message || e))) throw e; }
+  if (waiting) return stopped('move_waiting');
   if (!isUp(hosted)) return stopped('not_hosted');
   const mine = await domainRow(env, site.id);
   if (mine && (mine.state === 'waiting' || mine.state === 'live')) return stopped('has_one');

@@ -20,7 +20,7 @@
  * Reads only, but for saveNote and customerAuto. None of it sends anything.
  */
 
-import { AUTO_NOTES, AUTO_KEYS, AUTO_PAUSE_DAYS, ONBOARDING, PLACES, CONTACT, NOTE_MODES, AUTO_VIA_SQL, APPROVED_VIA, notesDue, noteSettings, saveNoteSetting, checkWords, wordsFor, previewNote, rawNote, notesPaused, footer, notesWaiting } from './auto-notes.js';
+import { AUTO_NOTES, AUTO_KEYS, AUTO_PAUSE_DAYS, ONBOARDING, PLACES, CONTACT, NOTE_MODES, AUTO_VIA_SQL, APPROVED_VIA, notesDue, noteSettings, saveNoteSetting, checkWords, wordsFor, previewNote, rawNote, notesPaused, footer, notesWaiting, MOVE_NOTES } from './auto-notes.js';
 import { autoNotesOn, autoNotesMode } from './engage.js';
 import { addLine, cardOn, operatorTimeZone, dayIn, Refusal, LEFT_REASONS } from './customer-card.js';
 import { notePerson, noteFacts } from './operator-write.js';
@@ -216,7 +216,11 @@ export async function autoOverview(env, { now, customers, entries = [], rows = [
     const e = entryBy.get(c.id);
     const never = mineOnly ? null : c.operator ? 'operator' : c.off_list ? 'off_list' : null;
     c.auto = { ...auto, ...(never ? { never } : {}) };
-    c.next_note = auto.state === 'stopped' || never || !e ? null : nextNote(e, { now, ending, settings, since, taken, contact, paused: auto.state === 'paused' ? auto.until : 0 });
+    // S3c: an account left off the list still gets the notes about its move while the move is on for it (auto-notes.js
+    // noteAudience; a site carries `move` only then), so its next note is looked for among those alone.
+    const moving = never === 'off_list' && !!e && (e.p?.sites || []).some(s => s.move);
+    const onlyMove = moving ? Object.fromEntries(Object.entries(settings).map(([k, v]) => [k, MOVE_NOTES.includes(k) ? v : { ...v, mode: 'off', on: false }])) : null;
+    c.next_note = auto.state === 'stopped' || (never && !moving) || !e ? null : nextNote(e, { now, ending, settings: onlyMove || settings, since, taken, contact, paused: auto.state === 'paused' ? auto.until : 0 });
     if (mineOnly) c.mine = true;
   }
   const from = yesterdayStart(now, timeZone);

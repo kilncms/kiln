@@ -69,7 +69,7 @@
  *
  * Every rule takes `now`; nothing here reads the clock itself.
  */
-import { autoNotesMode, notReady } from './engage.js';
+import { autoNotesMode, notReady, ownHostMoveFor } from './engage.js';
 import { take, giveBack } from './gates.js';
 import { addLine, dropLine, cardOn, operatorTimeZone, chars, Refusal } from './customer-card.js';
 import { draftFor, notePerson, noteFacts, operatorName, SUBJECT_MAX } from './operator-write.js';
@@ -518,6 +518,23 @@ async function send(env, who, n, words, { now, origin, token, exempt, approved =
 }
 
 /**
+ * Of the notes `due` to one person (notesDue), those this mode lets go to them. Every note but the move's: "on", anybody
+ * not left off the list; "mine", only an account left off it as the operator's own (`mine`). S3c: the notes about a move
+ * to their own host (MOVE_NOTES) follow the move's audience instead, whatever the account's off-list value: the move
+ * switch on for the account (engage.js ownHostMoveFor; a site carries `move` only then, cloud.js attachOwnMoves). Under
+ * OWN_HOST_MOVE "test" those are the accounts marked mine, which AUTO_NOTES "on" otherwise leaves out. Each note's
+ * Auto/Ask/Off, the hours, the rest, a reply's pause and the stop link hold as for any note. The operator's own account
+ * (the one that passes the operator's gate) gets none.
+ */
+async function noteAudience(env, entry, due, { mine }) {
+  if (entry?.operator || !entry?.p?.id || !due.length) return [];
+  const listed = mine ? entry.mine === true : !entry.off_list;
+  const moveDue = due.some(n => MOVE_NOTES.includes(n.key));
+  const moveOn = moveDue && (await ownHostMoveFor(env, entry.p.id));
+  return due.filter(n => (MOVE_NOTES.includes(n.key) ? moveOn : listed));
+}
+
+/**
  * The five-minute job. `people` gives what autoNotesPeople (cloud.js) gives:
  * { people, ending, origin }. `invited(site)` answers whether anybody was let
  * in to edit a site (true, false, or null when it cannot tell: then the
@@ -542,14 +559,14 @@ export async function runAutoNotes(env, { now, people, invited = null, trialDays
   let failedBefore = new Set();
   try { failedBefore = new Set(((await env.kiln_cloud.prepare("SELECT key FROM gates WHERE key LIKE 'autofailed:%' AND until > ? AND n > 0").bind(now).all())?.results || []).map(r => String(r.key).slice('autofailed:'.length))); } catch { /* the usual order */ }
   const everyone = (world.people || []).slice().sort((a, b) => Number(failedBefore.has(a?.p?.id)) - Number(failedBefore.has(b?.p?.id)));
-  // Who may get a note in this mode: "on", everybody not left off the list; "mine", only those left off it as the operator's own.
-  // The operator's own account (the one that passes the operator's gate) never.
-  const dueFor = (entry) => {
-    if (entry.operator || !entry.p?.id || (mine ? entry.mine !== true : entry.off_list)) return [];
-    const joined = Number(entry.p.since) || 0;
-    return notesDue(entry, { now, ending: world.ending || {} }).filter(n => settings[n.key]?.on && !(ONBOARDING.includes(n.key) && joined < since));
+  // Who may get a note in this mode (noteAudience): "on", everybody not left off the list; "mine", only those left off it as
+  // the operator's own; the notes about a move, whoever the move is on for. The operator's own account never.
+  const dueFor = async (entry) => {
+    const joined = Number(entry.p?.since) || 0;
+    return noteAudience(env, entry, notesDue(entry, { now, ending: world.ending || {} }).filter(n => settings[n.key]?.on && !(ONBOARDING.includes(n.key) && joined < since)), { mine });
   };
-  const queue = everyone.map(entry => ({ entry, due: dueFor(entry) })).filter(q => q.due.length);
+  const queue = [];
+  for (const entry of everyone) { const due = await dueFor(entry); if (due.length) queue.push({ entry, due }); }
   let failed = null;
   for (const { entry, due } of queue) {
     // The pause is read again before each send, so pressing Pause stops a run that is already sending.
@@ -794,7 +811,8 @@ async function stillDue(env, accountId, due, { now, siteIds = [] }) {
  * while the job would send it if it were in `auto` (its condition and window,
  * stop, pause, an answer, once, the 48-hour rest, rule 4's switch-on day),
  * whatever the hours and the caps; and only while AUTO_NOTES is "on" (or
- * "mine", for the operator's own "mine" accounts). The invite note needs
+ * "mine", for the operator's own "mine" accounts; the notes about a move, for
+ * whoever the move is on for: noteAudience). The invite note needs
  * `invited(site)` as the job has it; without it, it is never here.
  */
 export async function notesWaiting(env, entries, { now, ending = {}, settings = null, invited = null } = {}) {
@@ -806,9 +824,10 @@ export async function notesWaiting(env, entries, { now, ending = {}, settings = 
   const since = mine ? 0 : Number((await env.kiln_cloud.prepare('SELECT at FROM auto_notes_since WHERE id = 1').first())?.at) || now;
   const out = [];
   for (const entry of entries) {
-    if (entry?.operator || !entry?.p?.id || (mine ? entry.mine !== true : entry.off_list)) continue;
+    if (entry?.operator || !entry?.p?.id) continue;
     const joined = Number(entry.p.since) || 0;
-    const due = notesDue(entry, { now, ending }).filter(n => set[n.key]?.mode === 'ask' && !(ONBOARDING.includes(n.key) && joined < since));
+    // Who may have each note waiting: as the job sends it (noteAudience; the move's notes follow the move's audience).
+    const due = await noteAudience(env, entry, notesDue(entry, { now, ending }).filter(n => set[n.key]?.mode === 'ask' && !(ONBOARDING.includes(n.key) && joined < since)), { mine });
     if (!due.length) continue;
     const { ready } = await stillDue(env, entry.p.id, due, { now, siteIds: (entry.p.sites || []).map(s => s.id) });
     for (const n of ready) {

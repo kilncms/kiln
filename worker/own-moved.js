@@ -208,7 +208,8 @@ export async function unfinishedMoves(env, { hasAccess = () => true, now = Date.
     // Something due: a clock to start, the notice (day 14), or the take-down (day 21, and 7 days after the notice went).
     // A site the job could not act on goes to the back of the line (`move_tried_at`), so it never holds up the others.
     rows = (await env.kiln_cloud.prepare(
-      `SELECT s.id AS site_id, s.account_id, s.status, s.access_until, s.move_waiting_at, s.move_notice_at, s.own_host, s.name AS site_name, s.origin, h.name, h.state
+      `SELECT s.id AS site_id, s.account_id, s.status, s.access_until, s.move_waiting_at, s.move_notice_at, s.own_host, s.name AS site_name, s.origin, h.name, h.state,
+         h.reason AS hosting_reason, h.deployed_at, h.wanted_sha
        FROM sites s JOIN hosting h ON h.site_id = s.id
        WHERE s.move_state = 'waiting'${mineOnly} AND s.kept = 1 AND s.plan = 'cloud' AND h.state NOT IN ${NOT_PARKABLE}
          AND (s.move_waiting_at IS NULL OR (s.move_waiting_at <= ? AND ${ACCESS_SQL}
@@ -241,12 +242,27 @@ export async function unfinishedMoves(env, { hasAccess = () => true, now = Date.
       }
       // Review H1: the address comes down only 7 days or more after the notice went out, and never before day 21.
       if (now < waitingAt + WAIT_MS || now < toldAt + NOTICE_LEAD_MS) continue;
-      await forgetPreviews(env, r.site_id, 'hosting_ended');
-      await removeSite(env, r.name);
-      await env.kiln_cloud.batch([
-        env.kiln_cloud.prepare(`UPDATE hosting SET state = '${PARKED}', reason = '${PARKED_REASON}', deployed_at = NULL, wanted_sha = NULL, updated_at = ? WHERE site_id = ? AND state NOT IN ${NOT_PARKABLE}`).bind(now, r.site_id),
-        env.kiln_cloud.prepare("UPDATE sites SET move_parked_at = ? WHERE id = ? AND move_state = 'waiting'").bind(now, r.site_id),
+      // S3c (re-check RL1): the row is marked parked first, and only while the site still waits on the Kiln Cloud price, all
+      // in one statement. A hosting-price notice or the price switch (endMoveWait) that lands after the read then finds
+      // either nothing parked and nothing taken down (this write changes nothing, and the address stays up), or the row
+      // parked, which it puts back for the sweep to publish. Only after the mark does the address come down.
+      const marked = await env.kiln_cloud.batch([
+        env.kiln_cloud.prepare(`UPDATE hosting SET state = '${PARKED}', reason = '${PARKED_REASON}', deployed_at = NULL, wanted_sha = NULL, updated_at = ? WHERE site_id = ? AND state NOT IN ${NOT_PARKABLE} AND EXISTS (SELECT 1 FROM sites WHERE id = ? AND move_state = 'waiting' AND plan = 'cloud')`).bind(now, r.site_id, r.site_id),
+        env.kiln_cloud.prepare("UPDATE sites SET move_parked_at = ? WHERE id = ? AND move_state = 'waiting' AND plan = 'cloud'").bind(now, r.site_id),
       ]);
+      if (!(Number(marked?.[0]?.meta?.changes ?? 1) > 0)) { console.warn(JSON.stringify({ evt: 'own_waiting_not_parked', site: r.site_id })); continue; }
+      try {
+        await forgetPreviews(env, r.site_id, 'hosting_ended');
+        await removeSite(env, r.name);
+      } catch (e) {
+        // The address did not come down: the mark is taken back, so the next run tries again (a parked row is not read).
+        // Only this run's own mark: a row endMoveWait has put back since is left as it is.
+        await env.kiln_cloud.batch([
+          env.kiln_cloud.prepare(`UPDATE hosting SET state = ?, reason = ?, deployed_at = ?, wanted_sha = ?, updated_at = ? WHERE site_id = ? AND state = '${PARKED}' AND reason = '${PARKED_REASON}' AND updated_at = ?`).bind(r.state, r.hosting_reason ?? null, r.deployed_at ?? null, r.wanted_sha ?? null, now, r.site_id, now),
+          env.kiln_cloud.prepare('UPDATE sites SET move_parked_at = NULL WHERE id = ? AND move_parked_at = ?').bind(r.site_id, now),
+        ]).catch(() => {});
+        throw e;
+      }
       await noteActivity(env, { site_id: r.site_id, kind: 'hosting_down', by: 'kiln', detail: { reason: PARKED_REASON } });
       console.log(JSON.stringify({ evt: 'own_waiting_parked', site: r.site_id }));
       out.parked++;
@@ -288,7 +304,9 @@ async function moveNotice(env, r, { now, waitingAt }) {
   const facts = moveNoteFacts({ own_host: r.own_host, move_state: 'waiting', move_waiting_at: waitingAt }, m);
   let first = null;
   try { first = firstName((await env.kiln_cloud.prepare('SELECT name FROM accounts WHERE id = ?').bind(r.account_id).first())?.name) || null; } catch { first = null; }
-  const mail = moveStopsMail({ origin: r.origin, site: r.site_name || null, stopsAt: Math.max(waitingAt + WAIT_MS, now + NOTICE_LEAD_MS), filesMoved: facts.files_moved, repo: facts.repo,
+  // S3c (re-check RL2): a subscription set to end (cancelled, still paid up) cannot switch plans (switchPlan's
+  // not_subscribed), so its notice says to resume the subscription first.
+  const mail = moveStopsMail({ origin: r.origin, site: r.site_name || null, stopsAt: Math.max(waitingAt + WAIT_MS, now + NOTICE_LEAD_MS), filesMoved: facts.files_moved, repo: facts.repo, ending: r.status === 'canceled',
     dashboard: env.CLOUD_DASHBOARD || 'https://app.kilncms.com', operator: operatorName(env) || null, first });
   // Keyed by the wait, so a later wait (switched to hosting and back) gets its own notice.
   const sent = await sendOnce(env, `move-stops:${r.site_id}:${waitingAt}`, to, mail, { site_id: r.site_id });
