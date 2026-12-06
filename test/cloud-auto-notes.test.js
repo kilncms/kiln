@@ -69,10 +69,11 @@ const ROWS = {
   come_back: { at: T0, set: async (env) => { person(env); site(env, { status: 'canceled', created_at: T0 - 37 * DAY }); await saveNoteSetting(env, 'come_back', { on: true, subject: 'Kiln changed', text: '{hi}\n\nKiln changed since your trial. Want another week? Reply and say so.' }, { now: 1 }); }, change: (env) => line(env, 'replied', T0 - 25 * DAY, { text: 'no thanks' }) },
 };
 
-test('the table: nineteen notes, eighteen with a moment, come_back off by default, the four about a move waiting for Send, the five about getting started', () => {
-  assert.equal(AUTO_KEYS.length, 19);
-  // The four about a move to the person's own host (S3b) have their own tests (cloud-own-host-s3b.test.js).
-  assert.deepEqual([...MOVE_NOTES], ['move_step_left', 'move_step_left_again', 'move_stops', 'move_done']);
+test('the table: eighteen notes, come_back off by default, the three about a move waiting for Send (the day-14 notice is a service mail), the five about getting started', () => {
+  assert.equal(AUTO_KEYS.length, 18);
+  // The three about a move to the person's own host (S3b) have their own tests (cloud-own-host-s3b.test.js).
+  assert.deepEqual([...MOVE_NOTES], ['move_step_left', 'move_step_left_again', 'move_done']);
+  assert.ok(!AUTO_KEYS.includes('move_stops') && !DRAFT_KINDS.includes('move_stops'), 'S3b review H1: the day-14 notice is not a note');
   assert.deepEqual(Object.keys(ROWS), AUTO_KEYS.filter(k => k !== 'more_days_given' && !MOVE_NOTES.includes(k)));
   for (const [key, draft] of AUTO_NOTES) assert.ok(DRAFT_KINDS.includes(draft), `${key}: ${draft}`);
   assert.deepEqual([...ONBOARDING], ['hello', 'no_site', 'no_site_last', 'finish_setup', 'try_one_change']);

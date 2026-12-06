@@ -106,9 +106,9 @@ export const AUTO_NOTES = Object.freeze([
   ['come_back', 'come_back', true, '30 days after free days ended unpaid, never answered'],
   ['more_days_given', 'more_days_given', true, 'Right after Kiln gave 7 more days on the first ask'],
   // OWN_HOST_MOVE (S3b): a site we keep, paid at the Kiln Cloud price, whose move to the person's own host waits; and the move done.
+  // The day-14 notice that the temporary address stops is a service mail, not one of these (review H1: own-moved.js).
   ['move_step_left', 'move_step_left', true, 'Day 3 after paying for Kiln Cloud, with the move to their own host not finished'],
   ['move_step_left_again', 'move_step_left', true, 'Day 10 after paying for Kiln Cloud, with the move still not finished'],
-  ['move_stops', 'move_stops', true, 'Day 14 after paying for Kiln Cloud, with the move not finished: the temporary address stops on day 21'],
   ['move_done', 'move_done', true, 'Right after the move to their own host is done'],
 ].map(Object.freeze));
 export const AUTO_KEYS = Object.freeze(AUTO_NOTES.map(([key]) => key));
@@ -117,7 +117,7 @@ const ABOUT_SITE = Object.fromEntries(AUTO_NOTES.map(([key, , site]) => [key, si
 /** Off until the operator turns it on. */
 export const OFF_BY_DEFAULT = Object.freeze(['come_back']);
 /** The notes about a move to the person's own host (S3b). Only a site in a move has them due (notesDue). */
-export const MOVE_NOTES = Object.freeze(['move_step_left', 'move_step_left_again', 'move_stops', 'move_done']);
+export const MOVE_NOTES = Object.freeze(['move_step_left', 'move_step_left_again', 'move_done']);
 /** Waiting for the operator's Send until they turn them to auto: new notes whose words the operator has not read yet. */
 export const ASK_BY_DEFAULT = MOVE_NOTES;
 /** The three states of a note. The database keeps 'on' for `auto`, so a row saved before `ask` existed reads the same. */
@@ -200,13 +200,13 @@ export function notesDue(entry, { now, ending = {}, upcoming = false } = {}) {
     if (end && s.status === 'canceled' && Number(s.access_until) > now && (Number(at.left_reason) || 0) < end) add('cancel_why', s, end, end + HOUR, end + 7 * DAY);
     // OWN_HOST_MOVE (S3b): `move` is on a site only while it is in a move and the switch is on for the account (cloud.js
     // attachOwnMoves). Each reminder counts from its own day, so an answer after one does not cancel the next; none goes
-    // once the subscription is set to end, or after the temporary address came down.
+    // once the subscription is set to end, after the temporary address came down, or on any plan but Kiln Cloud (review
+    // M1). The day-14 notice is a service mail (own-moved.js), sent whatever the notes' rules say.
     const mv = s.move;
     const w = Number(mv?.waiting_at) || 0;
-    if (mv?.state === 'waiting' && w && open && !mv.parked_at) {
+    if (mv?.state === 'waiting' && w && open && !mv.parked_at && s.plan === 'cloud') {
       add('move_step_left', s, w + 3 * DAY, w + 3 * DAY, w + 10 * DAY);
       add('move_step_left_again', s, w + 10 * DAY, w + 10 * DAY, w + 14 * DAY);
-      add('move_stops', s, w + 14 * DAY, w + 14 * DAY, w + 21 * DAY);
     }
     const moved = Number(mv?.done_at) || 0;
     if (mv?.state === 'done' && moved) add('move_done', s, moved, moved, moved + 7 * DAY);

@@ -34,6 +34,10 @@ import { ownHostMoveMode, ownHostMoveFor } from './engage.js';
 import { noteActivity } from './activity.js';
 import { billingProvider, subscriptionOf, subscriptionSql, stripePrice, stripeYearlyOn, stripeCloudYearlyOn, stripeChangePrice } from './billing.js';
 import { publishesFromGitHub, MOVE_WAIT_DAYS } from './own-host.js';
+import { liveDomainOnKiln, domainOnKiln } from './own-move.js';
+import { accountAddress, mailAddress, sendOnce, moveStopsMail } from './mail.js';
+import { moveNoteFacts, operatorName, firstName } from './operator-write.js';
+import { notifyOwner } from './cloud.js';   // cloud.js imports this file too: only functions cross, and they are called later
 
 const DAY_MS = 86400 * 1000;
 export const OVERLAP_MS = MOVED_OVERLAP_MS;   // 7 days, one clock with the editor's (hosted.js)
@@ -89,6 +93,21 @@ export async function afterMoves(env, { hasAccess = () => true, now = Date.now()
       .bind(now - OVERLAP_MS - REDIRECT_MS, now - OVERLAP_MS, now, Math.max(1, Math.min(SITES_A_RUN, Number(limit) || SITES_A_RUN))).all())?.results || [];
   } catch { return out; }   // migration 0037 has not reached this database: nothing has moved there
   const tried = (siteId) => env.kiln_cloud.prepare('UPDATE own_moves SET tried_at = ? WHERE site_id = ?').bind(now, siteId).run();
+  // S3a review L7: the rows held for a live domain are left out above, so they are named here instead, each at most once
+  // a day (`tried_at`, which nothing else writes for a held row), so the operator can see a hold that never ends.
+  try {
+    const held = (await env.kiln_cloud.prepare(
+      `SELECT m.site_id FROM own_moves m JOIN sites s ON s.id = m.site_id LEFT JOIN hosting h ON h.site_id = m.site_id
+       WHERE m.step = 'done' AND m.done_at IS NOT NULL AND m.down_at IS NULL AND s.move_state = 'done' AND (h.site_id IS NULL OR h.state = '${MOVED}')
+         AND m.done_at <= ? AND COALESCE(m.tried_at, 0) <= ?
+         AND EXISTS (SELECT 1 FROM domains d WHERE d.site_id = m.site_id AND d.state = '${LIVE_DOMAIN}')
+       ORDER BY COALESCE(m.tried_at, 0), m.done_at LIMIT ?`)
+      .bind(now - OVERLAP_MS, now - DAY_MS, SITES_A_RUN).all())?.results || [];
+    for (const r of held) {
+      console.warn(JSON.stringify({ evt: 'own_moved_domain_held', site: r.site_id }));
+      await tried(r.site_id);
+    }
+  } catch { /* the job itself goes on: the held rows are named on a later run */ }
   // Kiln's own addresses are never a target either (review L4): a preview, another hosted site, kilncms.com.
   const refused = (href) => refusedAddress(href) || kilnAddress(env, href);
   for (const r of rows) {
@@ -156,6 +175,9 @@ export const REMIND_DAYS = Object.freeze([3, 10]);
 export const NOTICE_DAY = 14;
 export const WAIT_DAYS = MOVE_WAIT_DAYS;
 export const WAIT_MS = WAIT_DAYS * DAY_MS;
+/** Review H1: the temporary address comes down only this long, or longer, after the day-14 notice went out. */
+export const NOTICE_LEAD_DAYS = 7;
+export const NOTICE_LEAD_MS = NOTICE_LEAD_DAYS * DAY_MS;
 /** The hosting row's reason while it is parked (hosting.js hostingSentence). */
 export const PARKED_REASON = 'move_unfinished';
 const NOT_PARKABLE = `('removing', '${MOVED}', '${PARKED}', 'ended')`;
@@ -175,33 +197,50 @@ export function waitingWindows(waitingAt) {
  * site's failure is logged and never stops the others. Answers { started, parked, failed }; never throws.
  */
 export async function unfinishedMoves(env, { hasAccess = () => true, now = Date.now(), limit = SITES_A_RUN } = {}) {
-  const out = { started: 0, parked: 0, failed: 0 };
+  const out = { started: 0, told: 0, parked: 0, failed: 0 };
   if (!env?.kiln_cloud || !hostingOn(env) || ownHostMoveMode(env) === 'off') return out;
   let rows = [];
+  // Under "test" only the accounts marked mine on the customer card are read at all (as ownHostMoveFor): the job
+  // neither reads nor writes a row of anyone else.
+  const mineOnly = ownHostMoveMode(env) === 'test'
+    ? " AND EXISTS (SELECT 1 FROM customer_card c WHERE c.account_id = s.account_id AND c.off_list = 'mine')" : '';
   try {
+    // Something due: a clock to start, the notice (day 14), or the take-down (day 21, and 7 days after the notice went).
+    // A site the job could not act on goes to the back of the line (`move_tried_at`), so it never holds up the others.
     rows = (await env.kiln_cloud.prepare(
-      `SELECT s.id AS site_id, s.account_id, s.status, s.access_until, s.move_waiting_at, h.name, h.state
+      `SELECT s.id AS site_id, s.account_id, s.status, s.access_until, s.move_waiting_at, s.move_notice_at, s.own_host, s.name AS site_name, s.origin, h.name, h.state
        FROM sites s JOIN hosting h ON h.site_id = s.id
-       WHERE s.move_state = 'waiting' AND s.kept = 1 AND s.plan = 'cloud' AND h.state NOT IN ${NOT_PARKABLE}
+       WHERE s.move_state = 'waiting'${mineOnly} AND s.kept = 1 AND s.plan = 'cloud' AND h.state NOT IN ${NOT_PARKABLE}
          AND (s.move_waiting_at IS NULL OR (s.move_waiting_at <= ? AND ${ACCESS_SQL}
-           AND NOT EXISTS (SELECT 1 FROM domains d WHERE d.site_id = s.id AND d.state = '${LIVE_DOMAIN}')))
-       ORDER BY COALESCE(s.move_waiting_at, 0), s.id LIMIT ?`)
-      .bind(now - WAIT_MS, now, Math.max(1, Math.min(SITES_A_RUN, Number(limit) || SITES_A_RUN))).all())?.results || [];
-  } catch { return out; }   // migration 0038 has not reached this database: no move waits there
+           AND NOT EXISTS (SELECT 1 FROM domains d WHERE d.site_id = s.id AND d.state = '${LIVE_DOMAIN}')
+           AND (s.move_notice_at IS NULL OR (s.move_notice_at <= ? AND s.move_waiting_at <= ?))))
+       ORDER BY COALESCE(s.move_tried_at, 0), COALESCE(s.move_waiting_at, 0), s.id LIMIT ?`)
+      .bind(now - NOTICE_DAY * DAY_MS, now, now - NOTICE_LEAD_MS, now - WAIT_MS, Math.max(1, Math.min(SITES_A_RUN, Number(limit) || SITES_A_RUN))).all())?.results || [];
+  } catch { return out; }   // migrations 0038 and 0039 have not reached this database: no move waits there
+  const tried = (siteId) => env.kiln_cloud.prepare('UPDATE sites SET move_tried_at = ? WHERE id = ?').bind(now, siteId).run();
   for (const r of rows) {
     try {
-      if (!(await ownHostMoveFor(env, r.account_id))) continue;
-      if (!Number(r.move_waiting_at)) {
+      if (!(await ownHostMoveFor(env, r.account_id))) continue;   // taken off "mine" since the read: left as it is
+      const waitingAt = Number(r.move_waiting_at) || 0;
+      if (!waitingAt) {
         await env.kiln_cloud.prepare("UPDATE sites SET move_waiting_at = ? WHERE id = ? AND move_state = 'waiting' AND move_waiting_at IS NULL").bind(now, r.site_id).run();
         out.started++;
         continue;
       }
-      if (now < Number(r.move_waiting_at) + WAIT_MS || !hasAccess(r, now)) continue;
-      // Read again right before anything comes down: a move that finished, or a domain that went live, since the read.
-      const fresh = await env.kiln_cloud.prepare('SELECT move_state FROM sites WHERE id = ?').bind(r.site_id).first();
+      if (now < waitingAt + NOTICE_DAY * DAY_MS || !hasAccess(r, now)) { await tried(r.site_id); continue; }
+      // Read again right before anything goes out or comes down: a move that finished, or a domain that went live, since the read.
+      const fresh = await env.kiln_cloud.prepare('SELECT move_state, move_notice_at FROM sites WHERE id = ?').bind(r.site_id).first();
       if (fresh?.move_state !== 'waiting') continue;
       const domain = await domainRow(env, r.site_id);
-      if (domain && domain.state === LIVE_DOMAIN) { console.warn(JSON.stringify({ evt: 'own_waiting_domain_held', site: r.site_id })); continue; }
+      if (domain && domain.state === LIVE_DOMAIN) { console.warn(JSON.stringify({ evt: 'own_waiting_domain_held', site: r.site_id })); await tried(r.site_id); continue; }
+      const toldAt = Number(fresh.move_notice_at) || 0;
+      if (!toldAt) {
+        if (await moveNotice(env, r, { now, waitingAt })) out.told++;
+        else await tried(r.site_id);
+        continue;
+      }
+      // Review H1: the address comes down only 7 days or more after the notice went out, and never before day 21.
+      if (now < waitingAt + WAIT_MS || now < toldAt + NOTICE_LEAD_MS) continue;
       await forgetPreviews(env, r.site_id, 'hosting_ended');
       await removeSite(env, r.name);
       await env.kiln_cloud.batch([
@@ -213,10 +252,66 @@ export async function unfinishedMoves(env, { hasAccess = () => true, now = Date.
       out.parked++;
     } catch (e) {
       out.failed++;
+      try { await tried(r.site_id); } catch { /* the log line below is what the operator goes on */ }
       console.warn(JSON.stringify({ evt: 'own_waiting_failed', site: r.site_id, detail: String(e?.detail || e?.message || e).slice(0, 200) }));
     }
   }
   return out;
+}
+
+/**
+ * Review H1: the day-14 notice is a service mail, as the trial-ending mails are (mail.js moveStopsMail, sent once by
+ * sendOnce, with their footer and the postal address, and an activity line on the site). The notes' rules do not hold
+ * it: not Ask, not the stop link, not a reply's pause, not the 48-hour rest. The day it names is the day the address
+ * really comes down: day 21, or 7 days after the notice when it goes later than day 14. With no address on record it
+ * cannot go, so the address never comes down by itself: the operator is told once for that wait. Answers whether the
+ * notice is on record as sent.
+ */
+async function moveNotice(env, r, { now, waitingAt }) {
+  const to = await accountAddress(env, r.account_id);
+  if (!mailAddress(to)) {
+    const mark = `ownwait-noaddress:${r.site_id}:${waitingAt}`;
+    let told = null;
+    try { told = await env.KILN?.get(mark); } catch { told = null; }
+    if (!told) {
+      await notifyOwner(env, 'Kiln: an unfinished move cannot be given notice', [
+        'A site paid at the Kiln Cloud price has not finished its move to its own host, and its account has no email address on record, so the notice that its temporary address stops cannot be sent.',
+        'Its temporary address stays up until you write to them some other way, or until the move is finished or the plan changes.',
+        '', `Site: ${r.site_id}`]);
+      try { await env.KILN?.put(mark, String(now), { expirationTtl: 60 * 86400 }); } catch { /* at worst the operator hears twice */ }
+    }
+    console.warn(JSON.stringify({ evt: 'own_waiting_no_address', site: r.site_id }));
+    return false;
+  }
+  let m = null;
+  try { m = await env.kiln_cloud.prepare('SELECT step, repo, copy_commit FROM own_moves WHERE site_id = ?').bind(r.site_id).first(); } catch { m = null; }
+  const facts = moveNoteFacts({ own_host: r.own_host, move_state: 'waiting', move_waiting_at: waitingAt }, m);
+  let first = null;
+  try { first = firstName((await env.kiln_cloud.prepare('SELECT name FROM accounts WHERE id = ?').bind(r.account_id).first())?.name) || null; } catch { first = null; }
+  const mail = moveStopsMail({ origin: r.origin, site: r.site_name || null, stopsAt: Math.max(waitingAt + WAIT_MS, now + NOTICE_LEAD_MS), filesMoved: facts.files_moved, repo: facts.repo,
+    dashboard: env.CLOUD_DASHBOARD || 'https://app.kilncms.com', operator: operatorName(env) || null, first });
+  // Keyed by the wait, so a later wait (switched to hosting and back) gets its own notice.
+  const sent = await sendOnce(env, `move-stops:${r.site_id}:${waitingAt}`, to, mail, { site_id: r.site_id });
+  if (!sent.ok && sent.reason !== 'already sent') { console.warn(JSON.stringify({ evt: 'own_waiting_notice_not_sent', site: r.site_id, reason: sent.reason || null })); return false; }
+  await env.kiln_cloud.prepare("UPDATE sites SET move_notice_at = ? WHERE id = ? AND move_state = 'waiting' AND move_notice_at IS NULL").bind(now, r.site_id).run();
+  console.log(JSON.stringify({ evt: 'own_waiting_told', site: r.site_id }));
+  return true;
+}
+
+/**
+ * The end of a wait (review H2): the site's plan became Kiln Cloud + hosting, by the price switch or by any other path
+ * Stripe's notice reports (subscribing again at the hosting price, a price changed in Stripe). The move stops waiting,
+ * its clocks are cleared, and a temporary address that came down is marked `failed`, which the five-minute sweep
+ * publishes again from the files we keep (`ended` instead, for switchPlan, which publishes at once). Only a site whose
+ * move waits is touched. Answers whether its address had come down.
+ */
+export async function endMoveWait(env, siteId, { now = Date.now(), parkedTo = 'failed' } = {}) {
+  const parked = (await hostingRow(env, siteId).catch(() => null))?.state === PARKED;
+  const res = await env.kiln_cloud.batch([
+    env.kiln_cloud.prepare("UPDATE sites SET move_state = NULL, chosen_plan = 'hosting', move_waiting_at = NULL, move_parked_at = NULL, move_notice_at = NULL, move_tried_at = NULL WHERE id = ? AND kept = 1 AND move_state = 'waiting'").bind(siteId),
+    env.kiln_cloud.prepare(`UPDATE hosting SET state = ?, reason = NULL, updated_at = ? WHERE site_id = ? AND state = '${PARKED}' AND EXISTS (SELECT 1 FROM sites WHERE id = ? AND move_state IS NULL AND chosen_plan = 'hosting')`).bind(parkedTo, now, siteId, siteId),
+  ]);
+  return parked && Number(res?.[1]?.meta?.changes ?? 1) > 0;
 }
 
 // ─── The price switch on a running subscription (S3b) ───────────────────────────────────────────────────────────────
@@ -231,6 +326,9 @@ export const PLAN_SAID = Object.freeze({
   not_kept: 'Kiln Cloud without hosting is offered here only for a site we keep for you.',
   github_host: "Kiln Cloud needs a host that publishes from GitHub. Please choose your host on the site's row first.",
   billing_try_again: 'We could not reach Stripe just now. Nothing was changed. Please try again in a minute.',
+  moved: 'This site has moved to your own host, which publishes it now, so there is nothing for us to host. Nothing was changed. If you would like us to host it again, please write to hello@kilncms.com.',
+  charge_failed: 'The payment for the change did not go through, so nothing was charged and the plan was not changed. Please check your card under Manage billing on your Kiln account page, then try again.',
+  check_try_again: 'We could not check your site just now. Nothing was changed. Please try again in a minute.',
   refused: 'Stripe did not accept the change, so nothing was changed. Please write to hello@kilncms.com and we will sort it out.',
 });
 const planRefused = (code, status) => ({ status, body: { error: PLAN_SAID[code], code } });
@@ -256,24 +354,32 @@ export async function switchPlan(env, { accountId, siteId, plan, installationTok
   const sub = subscriptionOf(site);
   if (billingProvider(env) !== 'stripe' || !sub || !['active', 'trialing', 'past_due'].includes(site.status)) return planRefused('not_subscribed', 409);
   if (site.plan === want) return planRefused('same', 409);
+  // Review M2: a site that has moved is published by the person's own host; there is nothing for us to host.
+  if (want === 'managed' && site.move_state === 'done') return planRefused('moved', 409);
   if (want === 'cloud' && !site.kept) return planRefused('not_kept', 409);
   if (want === 'cloud' && !publishesFromGitHub(site.own_host)) return planRefused('github_host', 409);
+  // Review M3: not while the site's own domain is live on Kiln (the move would take it down), in the move's words.
+  if (want === 'cloud') {
+    let live = null;
+    try { live = await liveDomainOnKiln(env, site.id); } catch { return planRefused('check_try_again', 503); }
+    if (live) return { status: 409, body: { error: domainOnKiln(live.name, site.own_host), code: 'has_domain', domain: live.name } };
+  }
   const period = site.billing_period === 'year' ? 'year' : 'month';
   if (period === 'year' && !(want === 'managed' ? stripeYearlyOn(env) : stripeCloudYearlyOn(env))) return planRefused('no_price', 409);
   const price = stripePrice(env, want, period);
   if (!price) return planRefused('no_price', 409);
-  const changed = await stripeChangePrice(env, sub, price, want);
+  // Review M4 (Erik's default): moving up to hosting is charged now (Stripe invoices the difference at once, and the
+  // change is made only when that charge goes through); moving down is a credit on the next invoice. In a trial
+  // nothing has been charged yet, so nothing is invoiced now either.
+  const chargeNow = want === 'managed' && site.status !== 'trialing';
+  const changed = await stripeChangePrice(env, sub, price, want, { chargeNow });
   if (!changed.ok) {
     console.warn(JSON.stringify({ evt: 'plan_switch_refused', site: site.id, state: changed.state }));
-    return changed.state === 'billing_unreachable' ? planRefused('billing_try_again', 503) : planRefused('refused', 502);
+    return changed.state === 'billing_unreachable' ? planRefused('billing_try_again', 503) : changed.state === 'charge_failed' ? planRefused('charge_failed', 402) : planRefused('refused', 502);
   }
   let backUp = false;
   if (want === 'managed' && site.kept && site.move_state === 'waiting') {
-    const parked = (await hostingRow(env, site.id).catch(() => null))?.state === PARKED;
-    await env.kiln_cloud.batch([
-      env.kiln_cloud.prepare("UPDATE sites SET move_state = NULL, chosen_plan = 'hosting', move_waiting_at = NULL, move_parked_at = NULL WHERE id = ? AND move_state = 'waiting'").bind(site.id),
-      env.kiln_cloud.prepare(`UPDATE hosting SET state = 'ended', reason = NULL, updated_at = ? WHERE site_id = ? AND state = '${PARKED}'`).bind(now, site.id),
-    ]);
+    const parked = await endMoveWait(env, site.id, { now, parkedTo: 'ended' });
     if (parked) {
       let token = null;
       try { token = typeof installationToken === 'function' ? await installationToken(env, site.repo) : null; } catch { token = null; }

@@ -222,7 +222,7 @@ export async function stripeCancel(env, subscriptionId) {
  * `changed`, `same`, `billing_not_configured`, `subscription_not_found`, `not_running`, `billing_unreachable` or
  * `change_refused`; never throws.
  */
-export async function stripeChangePrice(env, subscriptionId, priceId, plan) {
+export async function stripeChangePrice(env, subscriptionId, priceId, plan, { chargeNow = false } = {}) {
   if (!env.STRIPE_SECRET_KEY) return { ok: false, state: 'billing_not_configured' };
   if (!subscriptionId || !priceId) return { ok: false, state: 'change_refused' };
   const id = encodeURIComponent(subscriptionId);
@@ -233,8 +233,12 @@ export async function stripeChangePrice(env, subscriptionId, priceId, plan) {
   const items = (sub.items && Array.isArray(sub.items.data)) ? sub.items.data : [];
   if (items.length !== 1 || !items[0] || !items[0].id) return { ok: false, state: 'change_refused' };
   if (items[0].price && items[0].price.id === priceId) return { ok: true, state: 'same' };
-  const res = await stripeCall(env, 'POST', `/subscriptions/${id}`, { items: [{ id: items[0].id, price: priceId }], metadata: { plan }, proration_behavior: 'create_prorations' });
-  if (!res.ok) return { ok: false, state: res.status === 0 ? 'billing_unreachable' : 'change_refused' };
+  // `chargeNow` (S3b review M4, a move up to hosting): Stripe invoices the difference at once, and with
+  // `error_if_incomplete` it makes the change only when that charge goes through; a card that is declined (or needs
+  // the person to confirm) answers 402 and nothing is changed. Otherwise the difference waits for the next invoice.
+  const how = chargeNow ? { proration_behavior: 'always_invoice', payment_behavior: 'error_if_incomplete' } : { proration_behavior: 'create_prorations' };
+  const res = await stripeCall(env, 'POST', `/subscriptions/${id}`, { items: [{ id: items[0].id, price: priceId }], metadata: { plan }, ...how });
+  if (!res.ok) return { ok: false, state: res.status === 0 ? 'billing_unreachable' : chargeNow && (res.status === 402 || res.body?.error?.type === 'card_error') ? 'charge_failed' : 'change_refused' };
   return { ok: true, state: 'changed' };
 }
 
@@ -279,26 +283,41 @@ export async function stripeMovePaid(env, subscriptionId) {
   // A $0 latest invoice (a discount, a balance credit, a plan switch) says nothing about the money paid before it
   // (review L1): the subscription's last invoice that charged something is checked instead. Stripe lists the newest
   // first. None at all: nothing was ever charged (an operator's 100% discount), so nothing can be taken back.
-  let charged = inv;
-  if (!(Number(inv.amount_paid) > 0)) {
-    const past = await stripeCall(env, 'GET', `/invoices?subscription=${encodeURIComponent(id)}&status=paid&limit=100`);
-    if (!past.ok || !past.body || !Array.isArray(past.body.data)) return { state: 'unreachable' };
-    charged = past.body.data.find((x) => x && typeof x.id === 'string' && Number(x.amount_paid) > 0) || null;
-    if (!charged) return { state: 'paid', why: 'nothing_charged' };
-  }
-  const list = await stripeCall(env, 'GET', `/invoice_payments?invoice=${encodeURIComponent(charged.id)}&expand[]=data.payment.payment_intent.latest_charge&expand[]=data.payment.charge`);
-  if (!list.ok || !list.body || !Array.isArray(list.body.data)) return { state: 'unreachable' };
-  const charges = list.body.data.filter((p) => p && p.status === 'paid').map(paidCharge);
-  if (!charges.length || charges.some((c) => !c)) return { state: 'not_paid', why: 'no_charge' };
-  for (const c of charges) {
-    if (c.refunded === true || Number(c.amount_refunded) >= Number(c.amount)) return { state: 'not_paid', why: 'refund' };
-    if (c.disputed !== true) continue;
-    const d = await stripeCall(env, 'GET', `/disputes?charge=${encodeURIComponent(c.id)}&limit=10`);
-    if (!d.ok || !d.body || !Array.isArray(d.body.data)) return { state: 'unreachable' };
-    if (!d.body.data.length || d.body.data.some((x) => !(x && DISPUTE_SETTLED.has(x.status)))) return { state: 'not_paid', why: 'dispute' };
+  // S3a review L9: every invoice that charged money in the period paid now is checked, the one that paid the period
+  // (a yearly plan's yearly charge) as well as any later charge in it (a proration from a price switch), so a small
+  // later charge never hides a refund or a dispute of the period's own charge. The period starts at the subscription
+  // item's current_period_start (Stripe's place for it since 2025-03-31.basil; the subscription's own on older
+  // versions); a renewal's invoice is made at that moment, and an hour's slack covers the clocks. A period with no
+  // charge of its own (a $0 renewal: a discount, a balance credit) falls back to the last charge before it (review L1);
+  // none at all: nothing was ever charged (an operator's 100% discount), so nothing can be taken back.
+  const past = await stripeCall(env, 'GET', `/invoices?subscription=${encodeURIComponent(id)}&status=paid&limit=100`);
+  if (!past.ok || !past.body || !Array.isArray(past.body.data)) return { state: 'unreachable' };
+  const paidOnes = past.body.data.filter((x) => x && typeof x.id === 'string' && Number(x.amount_paid) > 0);
+  if (Number(inv.amount_paid) > 0 && !paidOnes.some((x) => x.id === inv.id)) paidOnes.unshift(inv);
+  const item = sub.body.items && Array.isArray(sub.body.items.data) ? sub.body.items.data[0] : null;
+  const periodStart = Number((item && item.current_period_start) ?? sub.body.current_period_start) || 0;
+  let charged = periodStart ? paidOnes.filter((x) => Number(x.created) >= periodStart - 3600) : [];
+  if (!charged.length) charged = paidOnes.slice(0, 1);
+  if (!charged.length) return { state: 'paid', why: 'nothing_charged' };
+  // Newest first: past the limit, the newest ones and the period's first charge (the one that paid it) are checked.
+  if (charged.length > PERIOD_INVOICES_MOST) charged = [...charged.slice(0, PERIOD_INVOICES_MOST - 1), charged[charged.length - 1]];
+  for (const one of charged) {
+    const list = await stripeCall(env, 'GET', `/invoice_payments?invoice=${encodeURIComponent(one.id)}&expand[]=data.payment.payment_intent.latest_charge&expand[]=data.payment.charge`);
+    if (!list.ok || !list.body || !Array.isArray(list.body.data)) return { state: 'unreachable' };
+    const charges = list.body.data.filter((p) => p && p.status === 'paid').map(paidCharge);
+    if (!charges.length || charges.some((c) => !c)) return { state: 'not_paid', why: 'no_charge' };
+    for (const c of charges) {
+      if (c.refunded === true || Number(c.amount_refunded) >= Number(c.amount)) return { state: 'not_paid', why: 'refund' };
+      if (c.disputed !== true) continue;
+      const d = await stripeCall(env, 'GET', `/disputes?charge=${encodeURIComponent(c.id)}&limit=10`);
+      if (!d.ok || !d.body || !Array.isArray(d.body.data)) return { state: 'unreachable' };
+      if (!d.body.data.length || d.body.data.some((x) => !(x && DISPUTE_SETTLED.has(x.status)))) return { state: 'not_paid', why: 'dispute' };
+    }
   }
   return { state: 'paid' };
 }
+/** Charged invoices of one paid period checked at most (a period has one, and a few more only after price switches). */
+const PERIOD_INVOICES_MOST = 10;
 /** A dispute that leaves the money with Kiln: won, or an inquiry that closed without becoming a dispute. */
 const DISPUTE_SETTLED = new Set(['won', 'warning_closed']);
 /** The charge behind one of an invoice's payments (expanded), or null when Stripe did not give it. */

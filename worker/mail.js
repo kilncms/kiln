@@ -328,6 +328,26 @@ export function trialEndingMail({ origin, plan, endsAt, dashboard, kept = false,
   ], whyLine(host), { signed: true });
 }
 
+/**
+ * OWN_HOST_MOVE (S3b review H1): the notice that a site's temporary address stops, because its move to the person's
+ * own host is not finished. A service mail like the trial-ending ones: sent once (own-moved.js, by sendOnce) whatever
+ * the automatic notes' settings, with their footer and the postal address, and no stop link. The words are the ones on
+ * the wording page. `stopsAt`: the moment the address stops (ms). `site`: the site's name (its address when it has
+ * none). `filesMoved` with `repo`: the files are in the person's own repository already.
+ */
+export function moveStopsMail({ origin, site = null, stopsAt, filesMoved = false, repo = null, dashboard = null, operator = null, first = null }) {
+  const host = hostOf(origin), day = dayWords(stopsAt), label = site || host;
+  const link = (words) => (dashboard ? `${words}:\n${dashboard}` : `${words}.`);
+  return message(`${label}'s temporary address stops on ${day}`, [
+    greet(first),
+    `I'm writing because ${label} is on Kiln Cloud, where your own host publishes the site, and the move to your host isn't finished yet. Until it is, we have kept the copy up at its temporary address. That address will stop showing the site on ${day}.`,
+    link(`Nothing is deleted. Your site's files stay ${filesMoved && repo ? `in your GitHub repository ${repo}` : 'with us'}, and you can finish connecting your host on your Kiln account page at any time`),
+    'If you would like us to host the site instead, you can switch to Kiln Cloud + hosting there, and we will keep it up.',
+    'Please reply to this email and let me know how I can help.',
+    'Thank you for being a Kiln customer!', signature(operator),
+  ], whyLine(host), { signed: true });
+}
+
 /** Sent once, when a free trial has run out and nobody subscribed. `downAt`: when a site Kiln hosts goes offline (ms). */
 export function trialEndedMail({ origin, plan, dashboard, kept = false, domain = null, operator = null, first = null, downAt = null }) {
   const host = hostOf(origin);
