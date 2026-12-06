@@ -104,7 +104,7 @@ test('write: the draft for a person is filled from their account and site, with 
   await quiet(async () => {
     const { status, body } = await draft(env, 'account=acct-ben&site=site-ben&kind=trial_ending');
     assert.equal(status, 200);
-    const facts = { first: 'Ben', operator: 'Olive', operator_name: 'Olive Operator', site_label: 'ben-example/shop', site_origin: 'https://shop.example', editor_link: 'https://shop.example/kiln', day: dayWords(benSite.created_at + 7 * DAY), stops_day: null, paid_until: null, price: '$4.99', dashboard: 'https://app.example', published: false, hosted: false, told: null, asked: null };
+    const facts = { first: 'Ben', operator: 'Olive', operator_name: 'Olive Operator', site_label: 'ben-example/shop', site_origin: 'https://shop.example', editor_link: 'https://shop.example/kiln', day: dayWords(benSite.created_at + 7 * DAY), stops_day: null, paid_until: null, free_cancel: false, free_until: null, price: '$4.99', dashboard: 'https://app.example', published: false, hosted: false, told: null, asked: null };
     assert.deepEqual(body, {
       ok: true, recording: true, to: 'ben@example.com', login: 'ben-example', can_send: true, from: 'Olive Operator <cloud@example.com>', reply_to: 'hello@example.com',
       kind: 'trial_ending',
