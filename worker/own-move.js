@@ -36,6 +36,7 @@ import { visit, refusedAddress } from './sitecheck.js';
 import { inKeepOrg, KEPT_REPO_DAYS } from './keeps.js';
 import { publishesFromGitHub, OWN_HOSTS, OWN_HOST_SAID } from './own-host.js';
 import { OVERLAP_MS, REDIRECT_MS } from './own-moved.js';
+import { kilnAddress } from './hosting.js';
 
 export const CONFIG_FILE = 'assets/kiln-config.js';
 /** What GitHub's own form may put in a new repository. Anything else in it, and the repository is not empty. */
@@ -74,6 +75,7 @@ export const MOVE_SAID = Object.freeze({
   file_too_big: 'One of this site\'s files is larger than 20 MB, which is more than this move can carry. Please write to hello@kilncms.com and we will help.',
   bad_address: 'Please give the full address your host shows for the site, starting with https://.',
   same_address: 'That is the temporary address where we host the copy. Please give the address your host shows for the site.',
+  kiln_address: 'That is an address of Kiln\'s own, which goes away with our hosting. Please give the address your host shows for the site.',
   address_taken: 'That address is already used by another site on Kiln. Please check the address your host shows.',
   pages_shared: 'GitHub Pages shows all of your project sites at one address, and another of your sites on Kiln already uses it. Please give this site a domain of its own in its repository\'s Pages settings, then give that address here.',
   not_yet: 'Please finish the step before this one first.',
@@ -83,11 +85,18 @@ export const MOVE_SAID = Object.freeze({
   changed: 'Your repository changed while we were copying, so we stopped and changed nothing more in it. Your site is still up at its temporary address. Please write to hello@kilncms.com and we will help.',
   not_found: 'That site is not one of yours.',
 });
+/**
+ * Review M2: a site whose own domain is on Kiln does not move until the domain has gone where the site goes, or the
+ * domain would stop showing the site when the temporary address comes down. Said in the words of Moving away on the
+ * site's row, where the steps for the domain are.
+ */
+export const domainOnKiln = (domain, host) => `Your own domain, ${domain}, is connected to Kiln. Please move your domain to ${hostName(host)} first, using the steps under Moving away on the site's row, then come back here.`;
+export const domainWaiting = (domain) => `Your own domain, ${domain}, is still being connected to Kiln. Please remove it on the site's row first, then come back here.`;
 export const copyStopped = (done, all) => `The move stopped while copying (${done} of ${all} files). Your site is still up at its temporary address.`;
 export const notThisOne = (address, host, repo) => `We found a site at ${address}, but not this one yet. Please check that ${hostName(host)} is connected to ${repo}.`;
 
 const STATUS = { paid_first: 403, not_kept: 409, not_cloud: 409, github_host: 409, needs_github: 409, bad_repo: 400, in_keep_org: 400, repo_taken: 409, not_installed: 409,
-  not_yours: 403, not_empty: 409, too_big: 409, file_too_big: 409, pages_shared: 409, billing_try_again: 503, bad_address: 400, same_address: 400, address_taken: 409, not_yet: 409, started: 409, try_again: 503, copy_stopped: 502, not_found: 404, bad_host: 400, not_this_one: 409, changed: 409 };
+  not_yours: 403, has_domain: 409, domain_waiting: 409, kiln_address: 400, not_empty: 409, too_big: 409, file_too_big: 409, pages_shared: 409, billing_try_again: 503, bad_address: 400, same_address: 400, address_taken: 409, not_yet: 409, started: 409, try_again: 503, copy_stopped: 502, not_found: 404, bad_host: 400, not_this_one: 409, changed: 409 };
 
 class Stop extends Error {
   constructor(code, error, extra = {}) { super(code); this.code = code; this.said = error || MOVE_SAID[code] || MOVE_SAID.try_again; this.extra = extra; }
@@ -137,6 +146,18 @@ export function moveRefusal(site, { paid }) {
 const answer = (status, body) => ({ status, body });
 const facts = (site, j, more = {}) => answer(200, { ok: true, ...more, move: moveFacts(site, j) });
 const stopped = (site, j, s) => answer(STATUS[s.code] || 409, { error: s.said, code: s.code, ...s.extra, move: moveFacts(site, j) });
+
+/** The site's own domain while it is on Kiln (live, or waiting for its name servers), or null. */
+async function domainOnKilnRow(env, siteId) {
+  try { return await env.kiln_cloud.prepare("SELECT name, state FROM domains WHERE site_id = ? AND state IN ('live', 'waiting')").bind(String(siteId)).first() || null; }
+  catch { return null; }   // a database migration 0006 has not reached: no site has a domain
+}
+/** Throws the stop for a site whose own domain is on Kiln (review M2). Asked as the move starts and before its last step. */
+async function noDomainOnKiln(env, site) {
+  const d = await domainOnKilnRow(env, site.id);
+  if (!d) return;
+  throw d.state === 'live' ? new Stop('has_domain', domainOnKiln(d.name, site.own_host), { domain: d.name }) : new Stop('domain_waiting', domainWaiting(d.name), { domain: d.name });
+}
 
 // ─── GitHub ───────────────────────────────────────────────────────────────────
 
@@ -194,8 +215,9 @@ export async function moveStart(env, ctx) {
   if (no) return stopped(site, null, new Stop(no));
   let j = await moveRow(env, site.id);
   if (!j && site.move_state !== 'done') {
-    // Stripe itself is asked once, as the move starts: the money must still be Kiln's.
-    try { await paidAtStripe(ctx); } catch (e) { if (e instanceof Stop) return stopped(site, null, e); throw e; }
+    // The site's own domain must not be on Kiln (review M2). Then Stripe itself is asked once, as the move starts:
+    // the money must still be Kiln's.
+    try { await noDomainOnKiln(env, site); await paidAtStripe(ctx); } catch (e) { if (e instanceof Stop) return stopped(site, null, e); throw e; }
     const step = account?.github_id ? 'repo' : 'github';
     await env.kiln_cloud.prepare('INSERT OR IGNORE INTO own_moves (site_id, account_id, step, started_at, updated_at) VALUES (?, ?, ?, ?, ?)').bind(site.id, site.account_id, step, now, now).run();
     j = await moveRow(env, site.id);
@@ -290,6 +312,7 @@ export async function moveGiveHost(env, ctx, address) {
     where = pagesProjectAddress(u, j.repo) || origin;
   } catch { return stopped(site, j, new Stop('bad_address')); }
   if (sameHost(origin, site.origin) || await hostingAddress(env, site.id, origin)) return stopped(site, j, new Stop('same_address'));
+  if (kilnAddress(env, where)) return stopped(site, j, new Stop('kiln_address'));
   if (await env.kiln_cloud.prepare('SELECT id FROM sites WHERE lower(origin) = lower(?) AND id <> ?').bind(origin, site.id).first()) return stopped(site, j, new Stop(where !== origin ? 'pages_shared' : 'address_taken'));
   await save(env, j, { step: 'checking', stop: null, host_origin: where, seen_at: null }, now);
   return moveGo(env, ctx);
@@ -521,6 +544,8 @@ async function finish(env, ctx, j) {
   const origin = originOf(j.host_origin);
   // Another site may have taken the address since it was given: said as such, not as a failure of the service.
   if (await env.kiln_cloud.prepare('SELECT id FROM sites WHERE lower(origin) = lower(?) AND id <> ?').bind(origin, site.id).first()) throw new Stop(j.host_origin !== origin && j.host_origin !== `${origin}/` ? 'pages_shared' : 'address_taken');
+  // A domain connected to Kiln since the start stops the move here too (review M2), as it would have at the start.
+  await noDomainOnKiln(env, site);
   // Stripe once more before the row changes: money refunded in full or disputed since the start stops the move here.
   await paidAtStripe(ctx);
   // The row, its hosting row (marked moved, so Kiln's hosting jobs leave the site and the person's repository alone)

@@ -241,8 +241,9 @@ export async function stripeRefundInvoice(env, invoiceId) {
  * (own-move.js, at the move's start and before its last step)? Asked of Stripe at that moment, so nothing on record
  * here can be lost, left behind or need clearing by hand: the subscription is active and not set to end, its latest
  * invoice is paid, and the charge that paid it is not refunded in full and has no dispute but one Kiln won or an
- * inquiry that closed. An invoice paid in full by a discount (nothing charged) counts as paid: only the operator
- * makes such a discount. Two calls, and a third only for a charge that was disputed. Answers { state: 'paid' |
+ * inquiry that closed. A latest invoice of $0 sends the check to the subscription's last invoice that charged
+ * something; with none, nothing was ever charged and it counts as paid. Two calls (three after a $0 invoice), and
+ * one more only for a charge that was disputed. Answers { state: 'paid' |
  * 'not_paid' | 'unreachable', why }; never throws.
  */
 export async function stripeMovePaid(env, subscriptionId) {
@@ -253,8 +254,17 @@ export async function stripeMovePaid(env, subscriptionId) {
   if (sub.body.status !== 'active' || sub.body.cancel_at_period_end === true || sub.body.cancel_at) return { state: 'not_paid', why: 'subscription' };
   const inv = sub.body.latest_invoice && typeof sub.body.latest_invoice === 'object' ? sub.body.latest_invoice : null;
   if (!inv || inv.status !== 'paid' || typeof inv.id !== 'string') return { state: 'not_paid', why: 'invoice' };
-  if (!(Number(inv.amount_paid) > 0)) return { state: 'paid', why: 'nothing_charged' };
-  const list = await stripeCall(env, 'GET', `/invoice_payments?invoice=${encodeURIComponent(inv.id)}&expand[]=data.payment.payment_intent.latest_charge&expand[]=data.payment.charge`);
+  // A $0 latest invoice (a discount, a balance credit, a plan switch) says nothing about the money paid before it
+  // (review L1): the subscription's last invoice that charged something is checked instead. Stripe lists the newest
+  // first. None at all: nothing was ever charged (an operator's 100% discount), so nothing can be taken back.
+  let charged = inv;
+  if (!(Number(inv.amount_paid) > 0)) {
+    const past = await stripeCall(env, 'GET', `/invoices?subscription=${encodeURIComponent(id)}&status=paid&limit=100`);
+    if (!past.ok || !past.body || !Array.isArray(past.body.data)) return { state: 'unreachable' };
+    charged = past.body.data.find((x) => x && typeof x.id === 'string' && Number(x.amount_paid) > 0) || null;
+    if (!charged) return { state: 'paid', why: 'nothing_charged' };
+  }
+  const list = await stripeCall(env, 'GET', `/invoice_payments?invoice=${encodeURIComponent(charged.id)}&expand[]=data.payment.payment_intent.latest_charge&expand[]=data.payment.charge`);
   if (!list.ok || !list.body || !Array.isArray(list.body.data)) return { state: 'unreachable' };
   const charges = list.body.data.filter((p) => p && p.status === 'paid').map(paidCharge);
   if (!charges.length || charges.some((c) => !c)) return { state: 'not_paid', why: 'no_charge' };

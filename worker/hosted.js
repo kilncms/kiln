@@ -730,7 +730,7 @@ export async function forgetHosting(env, siteId) {
  * is true when the domain was live, now or when an earlier try at the same
  * take-down put it away.
  */
-export async function domainComesDown(env, siteId, { reason = 'hosting_ended', removed = false } = {}) {
+export async function domainComesDown(env, siteId, { reason = 'hosting_ended', removed = false, strict = false } = {}) {
   const warn = (evt, row, e) => console.warn(JSON.stringify({ evt, site: siteId, name: row?.name, zone: row?.zone_id, detail: String(e?.detail || e?.message || e).slice(0, 200) }));
   let row = null;
   try { row = await domainRow(env, siteId); } catch { row = null; }
@@ -738,12 +738,13 @@ export async function domainComesDown(env, siteId, { reason = 'hosting_ended', r
   const out = { name: row.name, row, live: row.state === 'live' || (row.state === 'put_away' && row.reason === reason) };
   if (row.state !== 'waiting' && row.state !== 'live') return out;
   // The two names come off the site's Worker first, whatever becomes of the zone.
+  // `strict` (own-moved.js): a step that fails throws before the row is put away, so the caller tries again later.
   try { if (row.zone_id) await detachDomain(env, { zoneId: row.zone_id, name: row.name }); }
-  catch (e) { warn('domain_detach_failed', row, e); }
+  catch (e) { warn('domain_detach_failed', row, e); if (strict) throw e; }
   if (row.state === 'waiting') {
     let gone = true;
     try { if (row.zone_id) gone = (await removeWaitingDomain(env, { zoneId: row.zone_id })).removed; }
-    catch (e) { warn('domain_remove_failed', row, e); }
+    catch (e) { warn('domain_remove_failed', row, e); if (strict) throw e; }
     if (gone) { await forgetDomain(env, siteId); return out; }
     out.live = true;   // the name servers have changed since the last look: the zone may answer for email, so it stays
   }
