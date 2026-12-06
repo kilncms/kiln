@@ -60,6 +60,7 @@ const items = [
   ['worker/daily-check.js', 'worker/daily-check.js'],       // ditto — the daily site check (switched off until SITE_CHECK_DAILY is "on")             // ditto — the activity record (switched off until ACTIVITY_RECORD is "on")
   ['worker/daily-totals.js', 'worker/daily-totals.js'],     // ditto — the daily totals (switched off until DAILY_TOTALS is "on")
   ['worker/own-host.js', 'worker/own-host.js'],             // imported by worker/cloud.js: the plan and host chosen for a copy (switched off until OWN_HOST_MOVE is "on")
+  ['worker/own-move.js', 'worker/own-move.js'],             // imported by worker/cloud.js: a paid copy's move into the person's own GitHub (switched off until OWN_HOST_MOVE is "on")
   ['worker/usage.js', 'worker/usage.js'],                   // imported by worker/cloud.js and worker/index.js: anonymous usage pings and the daily public numbers (switched off until USAGE_RECEIVER is "on")
   ['worker/security-log.js', 'worker/security-log.js'],     // ditto — the security log (switched off until SECURITY_LOG is "on")
   ['worker/problems.js', 'worker/problems.js'],             // ditto — the problem tally (switched off until PROBLEM_TALLY is "on")

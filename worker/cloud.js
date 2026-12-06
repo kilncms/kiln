@@ -129,15 +129,16 @@ import { usagePage, markPublished } from './usage.js';
 import { securityOn, noteSecurity, securityPage } from './security-log.js';
 import { problemsOn, noteProblem, forgetProblems, problemsPage } from './problems.js';
 import { featuresOn, noteFeature, forgetFeatureUse, featuresPage } from './feature-use.js';
-import { addressConfirmOn, cardEarlyOn, cameFromPagesOn, editorDaysOn, firstQuestionsOn, notReady, autoNotesOn, autoNotesMode, usageReceiverOn, oneAccountOn, ownHostMoveOn } from './engage.js';
+import { addressConfirmOn, cardEarlyOn, cameFromPagesOn, editorDaysOn, firstQuestionsOn, notReady, autoNotesOn, autoNotesMode, usageReceiverOn, oneAccountOn, ownHostMoveMode, ownHostMoveFor } from './engage.js';
 import { ownHostPick, checkoutPlan, publishesFromGitHub, moveWaitingLine, OWN_HOST_SAID } from './own-host.js';
+import { moveStart, moveNameRepo, moveGiveHost, moveGo, moveFacts, moveRow, changeOwnHost, MOVE_SAID } from './own-move.js';
 import { autoOverview, withoutAutomatic, notesPage, saveNote, previewOf, customerAuto, weekFacts, repliesWaiting, kilnSent, yesterdayStart, noteReadyLines, mailLog } from './auto-notes-admin.js';
 import { askAddress, addressFor, withAddressStates } from './address.js';
 import { countPublish, forgetEditorDays, editorDaysBySite } from './editor-days.js';
 import { alertPayments, alertStripeRefused } from './alerts.js';   // alerts.js imports notifyOwner from here
 import { ownerAlertsOn, alertSubscribed, alertCancelling, alertSaidWhyCancelled, alertPaymentFailed, neverPublished, alertFirstPublish } from './owner-alerts.js';   // owner-alerts.js imports notifyOwner and needsYouToday from here
 import { hostingOn, hostingSentence, hostingLook, membersGateOn, previewPattern, serviceAddress } from './hosting.js';
-import { keepsReady, inKeepOrg, keepSentence, keptSite, keptIds, keptNames, keptRemovedNote, keptStandsKey, startKept, freeDaysSentence, keptFilesLink, keptFilesName } from './keeps.js';
+import { keepsReady, inKeepOrg, keepSentence, keptSite, keptIds, keptNames, keptRemovedNote, keptStandsKey, startKept, freeDaysSentence, keptFilesLink, keptFilesName, keepToken } from './keeps.js';
 import { bringOn, bringIn, bringLook, bringAgain, copyOf, copiesForAccount, copyAnswered, sweepCopies, MOST_ANSWER } from './bring.js';
 import { operatorCopy, operatorRecopy, withCopies, canOperatorCopy } from './operator-copy.js';
 import { hostingRow, hostingForAccount, publicHosting, publishSite, forgetHosting, siteForHostingAddress, lookAgain } from './hosted.js';
@@ -3678,9 +3679,9 @@ export async function handleCloud(request, env, url, path, tools = {}) {
       r.last_publish = facts[r.id]?.last_publish ?? null;
       if (counting && facts[r.id] && 'publishes' in facts[r.id]) r.publishes = Number(facts[r.id].publishes) || 0;
     }
-    // OWN_HOST_MOVE, and only while it is on: each site's `chosen_plan` and `own_host` from the wizard, and `move_state`
-    // (own-host.js). Null where nothing was chosen, and on a database migration 0035 has not reached.
-    const ownHost = ownHostMoveOn(env);
+    // OWN_HOST_MOVE, and only while it is on for this account: each site's `chosen_plan` and `own_host` from the wizard,
+    // and `move_state` (own-host.js). Null where nothing was chosen, and on a database migration 0035 has not reached.
+    const ownHost = await ownHostMoveFor(env, sess.account_id);
     if (ownHost) {
       const chosen = {};
       try { for (const f of (await env.kiln_cloud.prepare('SELECT id, chosen_plan, own_host, move_state FROM sites WHERE account_id = ?').bind(sess.account_id).all()).results || []) chosen[f.id] = f; }
@@ -3884,7 +3885,7 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     const asked = await request.json().catch(() => ({}));
     // OWN_HOST_MOVE: "set it up for me" may carry the plan and host chosen in the wizard; one that makes no sense is refused.
     let pick = null;
-    if (path === '/cloud/account/set-up' && ownHostMoveOn(env)) { const chose = ownHostPick(asked); if (chose.error) return json({ error: chose.error, code: chose.code }, 400); pick = chose.pick; }
+    if (path === '/cloud/account/set-up' && await ownHostMoveFor(env, sess.account_id)) { const chose = ownHostPick(asked); if (chose.error) return json({ error: chose.error, code: chose.code }, 400); pick = chose.pick; }
     const ended = (s) => freeDaysEndedAt(s);
     const out = path === '/cloud/sites/stopped' ? await saidStopped(env, sess.account_id, asked, { endedAt: ended })
       : path === '/cloud/sites/more-days' ? await askedMoreDays(env, sess.account_id, asked, { endedAt: ended,
@@ -4055,6 +4056,46 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     return json({ ok: true, site: site || { ...out.site, kept: true }, ...(freeDays ? { free_days: freeDays } : {}) });
   }
 
+  // Bring your own host, the move (own-move.js, migration 0036), and the host of a site we keep before its move starts
+  // (the dashboard's "Change host"). Only for the signed-in owner of the site, and only while OWN_HOST_MOVE is on for
+  // their account: otherwise these paths are not read and answer as they always did.
+  //   GET  /cloud/sites/move?site=      where the move stands
+  //   POST /cloud/sites/move            {site} start it (a paid kept site on Kiln Cloud whose host publishes from GitHub)
+  //   POST /cloud/sites/move/repo       {site, repo} the empty repository the person made; its checks run at once
+  //   POST /cloud/sites/move/go         {site} carry on: the next turn of whatever the step needs
+  //   POST /cloud/sites/move/host       {site, address} the address their host shows; it is looked at once
+  //   POST /cloud/sites/own-host        {site, host} change the host before the move starts
+  if (sess && (((path === '/cloud/sites/move') && (request.method === 'GET' || request.method === 'POST'))
+    || (OWN_MOVE_POSTS.has(path) && request.method === 'POST')) && await ownHostMoveFor(env, sess.account_id)) {
+    const sent = request.method === 'POST' ? await request.json().catch(() => ({})) : {};
+    const siteId = String((request.method === 'GET' ? url.searchParams.get('site') : sent && sent.site) || '');
+    let site = null;
+    if (siteId) {
+      try { site = await env.kiln_cloud.prepare(`SELECT id, account_id, repo, origin, name, plan, status, kept, own_host, move_state, ${await subscriptionSql(env)} AS subscription_id FROM sites WHERE id = ? AND account_id = ?`).bind(siteId, sess.account_id).first() || null; }
+      catch { site = null; }
+    }
+    if (!site) return json({ error: MOVE_SAID.not_found, code: 'not_found' }, 404);
+    if (path === '/cloud/sites/move' && request.method === 'GET') return json({ ok: true, move: moveFacts(site, await moveRow(env, site.id)) });
+    if (path === '/cloud/sites/own-host') { const out = await changeOwnHost(env, { site }, sent && sent.host); return json(out.body, out.status); }
+    const account = await env.kiln_cloud.prepare('SELECT github_id, github_login FROM accounts WHERE id = ?').bind(sess.account_id).first().catch(() => null);
+    const ctx = {
+      site, account, sess, now: Date.now(), worker: selfOrigin(url, env),
+      // Paid: a subscription that has taken money. A card held for free days is not yet a way to carry the site off.
+      paid: billingOn(env) && !!subscriptionOf(site) && site.status === 'active',
+      appToken: async (repo) => (tools && typeof tools.installationToken === 'function' ? await tools.installationToken(env, repo) : null),
+      keepToken: () => keepToken(env, { sign: appJwt, pkcs1: tools.pkcs1 || null }),
+      installUrl: () => installUrlFor(env),
+      canPush: async (repo) => !!(sess.gh && githubNumber(sess) !== null && String(githubNumber(sess)) === String(account && account.github_id) && await userCanPush(sess.gh, repo)),
+      freeDays: (o) => freeDayClock(env, { accountId: sess.account_id, ...o }),
+      note: (subject, lines) => notifyOwner(env, subject, lines),
+    };
+    const out = path === '/cloud/sites/move' ? await moveStart(env, ctx)
+      : path === '/cloud/sites/move/repo' ? await moveNameRepo(env, ctx, sent && sent.repo)
+        : path === '/cloud/sites/move/host' ? await moveGiveHost(env, ctx, sent && sent.address)
+          : await moveGo(env, ctx);
+    return json(out.body, out.status);
+  }
+
   // Bring my site in (bring.js): a site Kiln keeps the files of, started empty,
   // and a job outside the service that copies the person's old site into it.
   // The service never reads the address itself.
@@ -4064,7 +4105,7 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     const { address, name, mine } = sent;
     // OWN_HOST_MOVE: the plan and host chosen in the wizard come along; one that makes no sense is refused before anything is made.
     let pick = null;
-    if (ownHostMoveOn(env)) { const chose = ownHostPick(sent); if (chose.error) return json({ error: chose.error, code: chose.code }, 400); pick = chose.pick; }
+    if (await ownHostMoveFor(env, sess.account_id)) { const chose = ownHostPick(sent); if (chose.error) return json({ error: chose.error, code: chose.code }, 400); pick = chose.pick; }
     const { out, site, more } = await bringFor(sess, { address, name, mine, pick });
     if (!out.site) return json({ error: out.error, code: out.code }, out.status);
     // The site is made either way. When its job could not be started, the answer says so and still carries the site.
@@ -4930,7 +4971,7 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     // when the host chosen for it publishes from GitHub. Any other site, or any other plan, is refused. Off, `plan=`
     // is not read: the plan on the row is sold, as it always was.
     let sold = site;
-    if (ownHostMoveOn(env) && url.searchParams.has('plan')) {
+    if (url.searchParams.has('plan') && await ownHostMoveFor(env, sess.account_id)) {
       const want = checkoutPlan(url.searchParams.get('plan'));
       if (!want) return json({ error: OWN_HOST_SAID.plan, code: 'bad_plan' }, 400);
       if (Number(site.kept) !== 1) return json({ error: OWN_HOST_SAID.not_kept, code: 'plan_not_offered' }, 400);
@@ -5383,20 +5424,22 @@ async function stripeWebhook(request, env) {
 }
 
 const SITE_COLUMNS = 'id, account_id, repo, origin, plan, stripe_subscription_id';
+/** The move's routes that take a POST alone (GET /cloud/sites/move reads, POST starts). */
+const OWN_MOVE_POSTS = new Set(['/cloud/sites/move/repo', '/cloud/sites/move/go', '/cloud/sites/move/host', '/cloud/sites/own-host']);
 /**
  * OWN_HOST_MOVE (own-host.js): a site we keep, with the host chosen for it and where its move stands, or null while the
  * switch is off (nothing is read), for a site we do not keep, and on a database migration 0035 has not reached.
  */
 async function keptOwnHost(env, siteId) {
-  if (!ownHostMoveOn(env) || !siteId) return null;
+  if (ownHostMoveMode(env) === 'off' || !siteId) return null;
   try {
-    const r = await env.kiln_cloud.prepare('SELECT own_host, move_state FROM sites WHERE id = ? AND kept = 1').bind(String(siteId)).first();
-    return r ? { host: r.own_host || null, state: r.move_state || null } : null;
+    const r = await env.kiln_cloud.prepare('SELECT account_id, own_host, move_state FROM sites WHERE id = ? AND kept = 1').bind(String(siteId)).first();
+    return r && await ownHostMoveFor(env, r.account_id) ? { host: r.own_host || null, state: r.move_state || null } : null;
   } catch { return null; }
 }
 /** OWN_HOST_MOVE: the plan and host chosen in the wizard, onto a site we keep. Never fails the copy: before 0035 nothing is kept. */
 async function keepOwnHostPick(env, siteId, accountId, pick) {
-  if (!pick || !siteId || !ownHostMoveOn(env)) return;
+  if (!pick || !siteId || !(await ownHostMoveFor(env, accountId))) return;
   try { await env.kiln_cloud.prepare('UPDATE sites SET chosen_plan = ?, own_host = ? WHERE id = ? AND account_id = ? AND kept = 1').bind(pick.chosen_plan, pick.own_host, siteId, accountId).run(); }
   catch (e) { console.warn(JSON.stringify({ evt: 'own_host_not_kept', err: String(e?.message || e).slice(0, 200) })); }
 }
