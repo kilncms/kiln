@@ -170,3 +170,107 @@ test('with a card: a first charge that fails takes the failed-payment path', { s
   const s = (await me(env))['site-1'];
   assert.deepEqual([s.card_added, s.editable], [false, true]);
 });
+
+// The security read (M1, M2): two payment pages finished for one site, and a card cancelled during the trial.
+const stripeRes = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+const withStripe = async (answers, fn) => {
+  const calls = [], was = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    const call = { method: init.method || 'GET', url: String(url), body: init.body ? String(init.body) : '' };
+    calls.push(call);
+    const hit = answers[`${call.method} ${call.url}`];
+    return hit ? stripeRes(hit) : stripeRes({ error: { message: 'not stubbed' } }, 404);
+  };
+  try { await fn(); } finally { globalThis.fetch = was; }
+  return calls;
+};
+const nowS = () => Math.floor(Date.now() / 1000);
+const subEvent = (type, id, extra = {}) => event(type, {
+  id, object: 'subscription', customer: 'cus_1', status: 'trialing', cancel_at_period_end: false, cancel_at: null, ended_at: null, created: nowS(),
+  metadata: { site_id: 'site-1' }, items: { data: [{ current_period_end: nowS() + 5 * 86400, price: { id: 'price_cloud' } }] }, ...extra,
+});
+const session = (sub, extra = {}) => event('checkout.session.completed', {
+  id: `cs_${sub}`, object: 'checkout.session', mode: 'subscription', client_reference_id: 'site-1', customer: 'cus_1', subscription: sub, invoice: `in_${sub}`, ...extra,
+});
+const toldOperator = (mail, re) => mail.out.filter(m => m.to === 'op@example.com' && re.test(m.raw));
+
+test('M1: a second payment page finished in the trial is cancelled at once, free; the first subscription stays (the sessions come first)', { skip: d1Skip }, async () => {
+  const mail = mailbox();
+  const env = on({ NOTIFY: mail.binding, NOTIFY_TO: 'op@example.com' });
+  const created = Date.now() - DAY, end = created + 7 * DAY, endS = Math.floor(end / 1000);
+  addSite(env, { status: 'trialing', created_at: created, last_publish: Date.now() });
+  assert.equal(await deliver(env, cardTaken(end)), 200);
+  const calls = await withStripe({
+    [`GET ${API}/subscriptions/sub_9`]: { id: 'sub_9', status: 'trialing' },
+    [`DELETE ${API}/subscriptions/sub_9`]: { id: 'sub_9', status: 'canceled', ended_at: nowS() },
+  }, async () => {
+    assert.equal(await deliver(env, session('sub_9', { payment_status: 'no_payment_required', metadata: { site_id: 'site-1', charges_on: String(end) } })), 200);
+    // The newcomer's own notices after it: nothing more is cancelled, nothing is recorded.
+    assert.equal(await deliver(env, subEvent('customer.subscription.created', 'sub_9', { trial_end: endS })), 200);
+    assert.equal(await deliver(env, subEvent('customer.subscription.deleted', 'sub_9', { status: 'canceled', ended_at: nowS() })), 200);
+    // The first one's own notice still lands.
+    assert.equal(await deliver(env, subEvent('customer.subscription.updated', 'sub_1', { trial_end: endS })), 200);
+  });
+  assert.deepEqual(calls.filter(c => c.method === 'DELETE').map(c => c.url), [`${API}/subscriptions/sub_9`]);
+  assert.equal(calls.some(c => c.url.includes('/refunds') || c.url.includes('/invoice_payments')), false, 'nothing was charged, so nothing is refunded');
+  assert.deepEqual([row(env).status, row(env).stripe_subscription_id], ['trialing', 'sub_1']);
+  const told = toldOperator(mail, /second subscription/);
+  assert.equal(told.length, 1);
+  assert.match(told[0].raw, /sub_9, cancel: cancelled/);
+  assert.equal((await me(env))['site-1'].card_added, true);
+});
+
+test('M1: the newcomer\'s subscription notice comes first; one charged at once is cancelled and its charge refunded, once', { skip: d1Skip }, async () => {
+  const mail = mailbox();
+  const env = on({ NOTIFY: mail.binding, NOTIFY_TO: 'op@example.com' });
+  addSite(env, { status: 'trialing', created_at: Date.now() - 6 * DAY });
+  assert.equal(await deliver(env, session('sub_2', { payment_status: 'paid', metadata: { site_id: 'site-1' } })), 200);
+  assert.deepEqual([row(env).status, row(env).stripe_subscription_id], ['active', 'sub_2']);
+  const calls = await withStripe({
+    [`GET ${API}/subscriptions/sub_3`]: { id: 'sub_3', status: 'active' },
+    [`DELETE ${API}/subscriptions/sub_3`]: { id: 'sub_3', status: 'canceled', ended_at: nowS() },
+    [`GET ${API}/invoice_payments?invoice=in_sub_3`]: { data: [{ status: 'paid', payment: { type: 'payment_intent', payment_intent: 'pi_3' } }] },
+    [`POST ${API}/refunds`]: { id: 're_3', status: 'succeeded' },
+  }, async () => {
+    assert.equal(await deliver(env, subEvent('customer.subscription.created', 'sub_3', { status: 'active', latest_invoice: 'in_sub_3' })), 200);
+    assert.equal(await deliver(env, session('sub_3', { payment_status: 'paid', metadata: { site_id: 'site-1' } })), 200);
+    assert.equal(await deliver(env, subEvent('customer.subscription.updated', 'sub_3', { status: 'active', latest_invoice: 'in_sub_3' })), 200);
+  });
+  assert.equal(calls.filter(c => c.method === 'DELETE').length, 1);
+  const refunds = calls.filter(c => c.url === `${API}/refunds`);
+  assert.equal(refunds.length, 1);
+  assert.equal(new URLSearchParams(refunds[0].body).get('payment_intent'), 'pi_3');
+  assert.deepEqual([row(env).status, row(env).stripe_subscription_id], ['active', 'sub_2']);
+  const told = toldOperator(mail, /second subscription/);
+  assert.equal(told.length, 1);
+  assert.match(told[0].raw, /refund of its first invoice: refunded/);
+});
+
+test('M1: a subscription that cannot be cancelled is not recorded, and the operator is asked to do it by hand', { skip: d1Skip }, async () => {
+  const mail = mailbox();
+  const env = on({ NOTIFY: mail.binding, NOTIFY_TO: 'op@example.com' });
+  addSite(env, { status: 'trialing', created_at: Date.now() - 6 * DAY });
+  assert.equal(await deliver(env, session('sub_2', { payment_status: 'paid', metadata: { site_id: 'site-1' } })), 200);
+  await withStripe({}, async () => { assert.equal(await deliver(env, subEvent('customer.subscription.created', 'sub_4', { status: 'trialing' })), 200); });
+  assert.equal(row(env).stripe_subscription_id, 'sub_2');
+  assert.match(toldOperator(mail, /could NOT be cancelled/)[0].raw, /by hand in Stripe/);
+});
+
+test('M2: a card cancelled during the trial reads as cancelled, open until the trial end; no "first charge" day, and the operator hears it', { skip: d1Skip }, async () => {
+  const mail = mailbox();
+  const env = on({ NOTIFY: mail.binding, NOTIFY_TO: 'op@example.com', OWNER_ALERTS: 'on' });
+  const created = Date.now() - DAY, end = created + 7 * DAY, endS = Math.floor(end / 1000);
+  addSite(env, { status: 'trialing', created_at: created, last_publish: Date.now() });
+  assert.equal(await deliver(env, cardTaken(end)), 200);
+  const set = { trial_end: endS, cancel_at_period_end: true, cancel_at: endS, items: { data: [{ current_period_end: endS, price: { id: 'price_cloud' } }] } };
+  assert.equal(await deliver(env, subEvent('customer.subscription.updated', 'sub_1', set)), 200);
+  assert.deepEqual([row(env).status, row(env).access_until, row(env).stripe_subscription_id], ['canceled', endS * 1000, 'sub_1']);
+  assert.equal(row(env).paid_until ?? null, null, 'nothing was paid, so no paid-until day');
+  const s = (await me(env))['site-1'];
+  assert.deepEqual([s.card_added, s.card_ask, s.editable], [false, false, true]);
+  assert.equal(toldOperator(mail, /is cancelling/).length, 1, 'the operator\'s existing "set to end" alert');
+  // At the trial end Stripe ends it without a charge, and editing stops.
+  assert.equal(await deliver(env, subEvent('customer.subscription.deleted', 'sub_1', { ...set, status: 'canceled', ended_at: nowS() })), 200);
+  assert.equal(row(env).status, 'canceled');
+  assert.equal((await me(env))['site-1'].editable, false);
+});
