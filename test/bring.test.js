@@ -444,7 +444,7 @@ test('a copy that worked: this site\'s settings are written over the copy\'s own
   const expected = siteCopiedMail({ name: 'Oak Bakery', address: json.site.origin, up: false, from: 'https://www.oakbakery.com', pages: 25, endsAt: sites(w.env)[0].created_at + 7 * 86400e3, dashboard: 'https://app.example' });
   assert.deepEqual({ to: w.sent[0].to, subject: w.sent[0].subject, text: w.sent[0].text }, { to: 'rosa@example.com', subject: 'Your site is copied', text: expected.text });
   // this GitHub and this Cloudflare cannot put a site up: the copy is done all the same, and the mail says which button puts it up
-  assert.ok(w.sent[0].text.includes(`The copy is not up yet. Open your dashboard and press Put it on Kiln's hosting on the site's row. The site is then up at its temporary address, ${json.site.origin}, about a minute later.`));
+  assert.ok(w.sent[0].text.includes(`The copy is not up yet. Open your Kiln account page and press Put it on Kiln's hosting on the site's row. The site is then up at its temporary address, ${json.site.origin}, about a minute later.`));
   assert.equal(w.env.kiln_cloud.row('SELECT COUNT(*) n FROM hosting WHERE site_id = ?', json.site.id).n, 0);
   assert.match(w.notes.at(-1), /What went wrong: \w+: /);
   assert.match(w.notes.at(-1), /The copy is done and stays done\. Its owner was told that Put it on Kiln's hosting on the site's row puts the site up\./);
@@ -525,7 +525,7 @@ test('a site that is slow to go up after the answer: its owner is written to in 
   });
   assert.deepEqual([out.status, out.body, copies(w.env)[0].state], [200, { ok: true, state: 'done' }, 'done']);
   assert.equal(w.sent.length, 1);
-  assert.ok(w.sent[0].text.includes("The copy is not up yet. Open your dashboard and press Put it on Kiln's hosting on the site's row."));
+  assert.ok(w.sent[0].text.includes("The copy is not up yet. Open your Kiln account page and press Put it on Kiln's hosting on the site's row."));
   assert.equal(notes.length, 1);
   assert.match(notes[0], /^Kiln could not put kiln-sites\/oak-bakery-[0-9a-f]{8} on its hosting after its copy\n/);
   assert.match(notes[0], /What went wrong: slow: the site was not up after 0 seconds, and it may still go up/);
@@ -745,12 +745,12 @@ test('the mail for a copy that worked: how many pages, that the site is up and w
     'Hello,',
     'Kiln copied 25 pages from www.oakbakery.com into a new site called Oak Bakery. Your old site was only read, and nothing on it was changed.',
     'The copy is up at its temporary address, https://oak-bakery-1a2b3c4d.kiln-sites.workers.dev. Open that address to see your site.',
-    "Then try one change: open your dashboard and press Open the editor on the site's row. There is no password. Click any outlined words or picture, change them, and press Publish.",
+    "Then try one change: open your Kiln account page and press Open the editor on the site's row. There is no password. Click any outlined words or picture, change them, and press Publish.",
     'https://app.example',
     ...free,
     'The rest, when you need it:',
     "Kiln keeps the copy's files for you, so there is nothing to install and nothing to store.",
-    "Some things did not come across: shops and carts, forms that posted to the old site, logins and members' areas. The report on the site's row in your dashboard lists what to check.",
+    "Some things did not come across: shops and carts, forms that posted to the old site, logins and members' areas. The report on the site's row on your Kiln account page lists what to check.",
     'Kiln\nYou are getting this because a copy of www.oakbakery.com was asked for on Kiln Cloud with this email address. Reply to this email to reach a person.\n' + POSTAL + '\n',
   ]);
   assert.match(siteCopiedMail({ name: 'Oak Bakery', address: 'https://a.example', from: 'https://b.example.org', pages: 1, endsAt, dashboard: 'https://app.example' }).text, /Kiln copied 1 page from b\.example\.org /);
@@ -760,7 +760,7 @@ test('the mail for a copy that worked: how many pages, that the site is up and w
   const notUp = siteCopiedMail({ name: 'Oak Bakery', address: 'https://oak-bakery-1a2b3c4d.kiln-sites.workers.dev/', from: 'https://www.oakbakery.com/', pages: 25, endsAt, dashboard: 'https://app.example' });
   const [was, is] = [mail.text.split('\n\n'), notUp.text.split('\n\n')];
   assert.equal(notUp.subject, 'Your site is copied');
-  assert.equal(is[2], "The copy is not up yet. Open your dashboard and press Put it on Kiln's hosting on the site's row. The site is then up at its temporary address, https://oak-bakery-1a2b3c4d.kiln-sites.workers.dev, about a minute later.");
+  assert.equal(is[2], "The copy is not up yet. Open your Kiln account page and press Put it on Kiln's hosting on the site's row. The site is then up at its temporary address, https://oak-bakery-1a2b3c4d.kiln-sites.workers.dev, about a minute later.");
   assert.deepEqual(is.filter((_, i) => i !== 2), was.filter((_, i) => i !== 2));
   assert.equal(/GitHub|repositor|—|–|undefined/.test(notUp.text + notUp.html), false);
 });
