@@ -298,7 +298,7 @@ test('"Your site is copied" and the trial price: today\'s words without a host o
   const base = { name: 'Oak Bakery', address: 'https://oak.kiln-sites.workers.dev', up: true, from: 'https://oakbakery.wixsite.com/home', pages: 9, endsAt: Date.now() + 5 * DAY, dashboard: 'https://app.example' };
   const today = siteCopiedMail(base);
   assert.deepEqual(siteCopiedMail({ ...base, own: null }), today);
-  assert.match(today.text, /Kiln copied 9 pages from oakbakery\.wixsite\.com\/home/);
+  assert.match(today.text, /We copied 9 pages from oakbakery\.wixsite\.com\/home/);
   assert.match(today.text, /Kiln Cloud \+ hosting is \$14\.99 a month for the site/);
   const own = siteCopiedMail({ ...base, own: { host: 'Netlify' } });
   assert.match(own.text, /We copied 9 pages from oakbakery\.wixsite\.com\/home into a new site called Oak Bakery\./);

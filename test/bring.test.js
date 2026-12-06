@@ -743,17 +743,17 @@ test('the mail for a copy that worked: how many pages, that the site is up and w
   assert.equal(mail.subject, 'Your site is copied');
   assert.deepEqual(mail.text.split('\n\n'), [
     'Hello,',
-    'Kiln copied 25 pages from www.oakbakery.com into a new site called Oak Bakery. Your old site was only read, and nothing on it was changed.',
+    'We copied 25 pages from www.oakbakery.com into a new site called Oak Bakery. Your old site was only read, and nothing on it was changed.',
     'The copy is up at its temporary address, https://oak-bakery-1a2b3c4d.kiln-sites.workers.dev. Open that address to see your site.',
     "Then try one change: open your Kiln account page and press Open the editor on the site's row. There is no password. Click any outlined words or picture, change them, and press Publish.",
     'https://app.example',
     ...free,
     'The rest, when you need it:',
-    "Kiln keeps the copy's files for you, so there is nothing to install and nothing to store.",
+    "We keep the copy's files for you, so there is nothing to install and nothing to store.",
     "Some things did not come across: shops and carts, forms that posted to the old site, logins and members' areas. The report on the site's row on your Kiln account page lists what to check.",
     'Kiln\nYou are getting this because a copy of www.oakbakery.com was asked for on Kiln Cloud with this email address. Reply to this email to reach a person.\n' + POSTAL + '\n',
   ]);
-  assert.match(siteCopiedMail({ name: 'Oak Bakery', address: 'https://a.example', from: 'https://b.example.org', pages: 1, endsAt, dashboard: 'https://app.example' }).text, /Kiln copied 1 page from b\.example\.org /);
+  assert.match(siteCopiedMail({ name: 'Oak Bakery', address: 'https://a.example', from: 'https://b.example.org', pages: 1, endsAt, dashboard: 'https://app.example' }).text, /We copied 1 page from b\.example\.org /);
   assert.equal(/GitHub|repositor|—|–|undefined/.test(mail.text + mail.html), false);
   assert.ok(mail.html.includes('<a href="https://app.example"'));
   // the site could not be put up: the same mail, except for the one paragraph that says which button does it
@@ -770,17 +770,17 @@ test('the mail for a copy that did not work: the reason, what to try, that nothi
   assert.equal(mail.subject, 'The copy of www.oakbakery.com did not work');
   assert.deepEqual(mail.text.split('\n\n'), [
     'Hello,',
-    'Kiln tried to copy www.oakbakery.com and it did not work. The site at that address did not answer, or it refused to be read.',
+    'We tried to copy www.oakbakery.com, and it did not work. The site at that address did not answer, or it refused to be read.',
     'Check that the address is right and that the site opens in a browser, then press Try again.',
-    "The Try again button is on the site's row in your dashboard. Nothing was charged for this, and your old site was not changed.",
-    'Your dashboard:',
+    "The Try again button is on the site's row on your Kiln account page. Nothing was charged for this, and your old site was not changed.",
+    'Your Kiln account page:',
     'https://app.example',
     'Kiln\nYou are getting this because a copy of www.oakbakery.com was asked for on Kiln Cloud with this email address. Reply to this email to reach a person.\n' + POSTAL + '\n',
   ]);
   const last = copyFailedMail({ address: 'https://www.oakbakery.com/shop', ...copyTrouble('blank', { again: false }), again: false, dashboard: 'https://app.example' });
   assert.equal(last.subject, 'The copy of www.oakbakery.com/shop did not work');
   assert.deepEqual(last.text.split('\n\n').slice(1, 4), [
-    'Kiln tried to copy www.oakbakery.com/shop and it did not work. The pages came out blank, even when Kiln opened them in a browser.',
+    'We tried to copy www.oakbakery.com/shop, and it did not work. The pages came out blank, even when Kiln opened them in a browser.',
     'Kiln has tried 3 times. Write to hello@kilncms.com and we will look at it with you.',
     'Nothing was charged for this, and your old site was not changed.',
   ]);

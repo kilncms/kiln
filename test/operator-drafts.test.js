@@ -242,14 +242,14 @@ test('drafts: payment_failed, with the day editing stops when there is one', () 
 
 The last charge for Rowing Club didn't go through, and editing stops on Saturday, December 12 unless a later one does.
 
-You can update the card under Manage billing in your dashboard: https://app.example
+You can update the card under Manage billing on your Kiln account page: https://app.example
 
 If something else is going on, reply and tell me.${end}`);
   fourWays('payment_failed', 'Your Kiln payment didn\'t go through', (hi, end) => `${hi}
 
 The last charge for Rowing Club didn't go through.
 
-You can update the card under Manage billing in your dashboard: https://app.example
+You can update the card under Manage billing on your Kiln account page: https://app.example
 
 If something else is going on, reply and tell me.${end}`, { stops_day: null });
 });

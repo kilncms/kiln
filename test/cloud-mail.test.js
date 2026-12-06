@@ -61,13 +61,13 @@ test('a welcome mail leads with the one next step, and every fact the longer mai
   const ends = Date.UTC(2026, 10, 17, 15);
   const added = siteAddedMail({ origin: 'https://rosasbakery.example/', plan: 'cloud', endsAt: ends, dashboard: DASH });
   const p = paragraphs(added);
-  assert.equal(p[1], "rosasbakery.example is added to Kiln. The next step is to finish the set-up on the site's row in your dashboard. Kiln adds itself to the site and marks what can be edited, each as one change in your own repository.");
+  assert.equal(p[1], "rosasbakery.example is added to Kiln. The next step is to finish the set-up on the site's row on your Kiln account page. We add Kiln to the site and mark what can be edited, each as one change in your own repository.");
   assert.equal(p[2], DASH, 'the dashboard comes straight after the step that is done there');
   assert.equal(p[3], 'Then try one change: open https://rosasbakery.example/kiln and sign in with GitHub. Click any outlined words or picture, change them, and press Publish.');
   // the facts the mail has always stated
   for (const fact of [
     'The free trial runs until Tuesday, November 17. No card is needed for the trial.',
-    "To keep editing after Tuesday, November 17, press Subscribe on the site's row in your dashboard.",
+    "To keep editing after Tuesday, November 17, press Subscribe on the site's row on your Kiln account page.",
     'Kiln Cloud is $4.99 a month for the site, and you can cancel any time.',
     'To let someone else edit, open the Kiln menu on your site and choose People & access. They sign in with Google, or with a link sent to their email, and need no GitHub account.',
     'https://kilncms.com/owners',
@@ -342,19 +342,19 @@ test('the words: a paid site whose plan ended is told the day it comes down, wha
   const stopped = editingStoppedMail(about);
   assert.equal(stopped.subject, 'Editing is off for rosasbakery.example, and the site stays online until Friday, January 15');
   assert.match(stopped.text, /The Kiln plan for rosasbakery\.example has ended, so editing through Kiln is switched off for now\./);
-  assert.match(stopped.text, /Kiln still hosts the site\. It stays online at its address until Friday, January 15, and then it comes down\./);
-  assert.match(stopped.text, /To turn editing back on and keep the site up, press Subscribe on the site's row in your dashboard\. Kiln Cloud \+ hosting is \$14\.99 a month for the site\./);
+  assert.match(stopped.text, /We still host the site\. It stays online at its address until Friday, January 15, and then it comes down\./);
+  assert.match(stopped.text, /To turn editing back on and keep the site up, press Subscribe on the site's row on your Kiln account page\. Kiln Cloud \+ hosting is \$14\.99 a month for the site\./);
   assert.match(stopped.text, /Everything on the site is still in your own GitHub repository \(rosa\/bakery\)\. If you would rather move the site to another host, you can do that at any time\./);
   const soon = hostingEndingMail(about);
   assert.equal(soon.subject, 'rosasbakery.example comes down on Friday, January 15');
-  assert.match(soon.text, /Kiln hosts rosasbakery\.example, and its plan has ended\. The site comes down on Friday, January 15\./);
-  assert.match(soon.text, /To keep it up, press Subscribe on the site's row in your dashboard before then\. Kiln Cloud \+ hosting is \$14\.99 a month/);
+  assert.match(soon.text, /We host rosasbakery\.example, and its plan has ended\. The site comes down on Friday, January 15\./);
+  assert.match(soon.text, /To keep it up, press Subscribe on the site's row on your Kiln account page before then\. Kiln Cloud \+ hosting is \$14\.99 a month/);
   assert.match(soon.text, /Every file stays in your own GitHub repository \(rosa\/bakery\), so you can subscribe later and put the site back up, or move it to another host\./);
   // A payment that failed: the plan is still there, so the card is put right, and nobody is sent to pay twice.
   const failed = [editingStoppedMail({ ...about, pastDue: true }), hostingEndingMail({ ...about, pastDue: true })];
   assert.match(failed[0].text, /The last payment for rosasbakery\.example has not gone through, so editing through Kiln is switched off for now\./);
-  assert.match(failed[0].text, /To turn editing back on and keep the site up, open Manage billing in your dashboard and update the card\./);
-  assert.match(failed[1].text, /To keep it up, open Manage billing in your dashboard before then and update the card\./);
+  assert.match(failed[0].text, /To turn editing back on and keep the site up, open Manage billing on your Kiln account page and update the card\./);
+  assert.match(failed[1].text, /To keep it up, open Manage billing on your Kiln account page before then and update the card\./);
   for (const m of failed) assert.doesNotMatch(m.text, /Subscribe/);
   for (const m of [stopped, soon, ...failed]) {
     assert.match(m.text, new RegExp(`\\n${DASH}\\n`), 'the dashboard is a line of its own');
@@ -410,7 +410,7 @@ test('a paid, hosted site whose plan ended: its owner is told once when editing 
     `Editing is off for club.example, and the site stays online until ${dayWords(again + 30 * DAY)}`,
     `club.example comes down on ${dayWords(again + 30 * DAY + 60e3)}`,
   ]);
-  assert.match(mail.out[2].text, /open Manage billing in your dashboard and update the card/);
+  assert.match(mail.out[2].text, /open Manage billing on your Kiln account page and update the card/);
   assert.equal(mail.out.every(m => /club\.example/.test(m.subject)), true, 'nobody else was written to');
 });
 
@@ -541,8 +541,8 @@ test('a paid, hosted site with no day on record: its owner is not written to, an
 // ─── Leaving: where the files are, and what becomes of a domain of the site's own ───
 import { saveDomain as saveDomainRow } from '../worker/domain.js';
 
-const KEPT_FILES_LINE = "Kiln keeps your site's files. You can download them from the site's row in your dashboard at any time.";
-const atDomain = (d) => `Your site is at ${d}. When the site comes down, ${d} stops showing it, and email at ${d} keeps working. If you would rather move, press Moving away on the site's row in your dashboard for the three steps.`;
+const KEPT_FILES_LINE = "We keep your site's files. You can download them from the site's row on your Kiln account page at any time.";
+const atDomain = (d) => `Your site is at ${d}. When the site comes down, ${d} stops showing it, and email at ${d} keeps working. If you would rather move, press Moving away on the site's row on your Kiln account page for the three steps.`;
 
 test('leaving: both emails about a site coming down say where a kept site\'s files are, and what becomes of a domain of its own', () => {
   const about = { origin: 'https://oakbakery.test', plan: 'managed', repo: 'kiln-sites/oak-bakery-1a2b3c4d', endsAt: Date.UTC(2026, 11, 1), dashboard: DASH };
@@ -594,7 +594,7 @@ test('leaving: the email when editing stops is worded for a kept site that is li
   assert.ok(of('oakbakery.test').includes(atDomain('oakbakery.test')));
   assert.doesNotMatch(of('oakbakery.test'), /kiln-sites|GitHub repository/);
   assert.match(of('club.example'), /your own GitHub repository \(ada\/club\)/);
-  assert.doesNotMatch(of('club.example'), /Your site is at|Kiln keeps your site/);
+  assert.doesNotMatch(of('club.example'), /Your site is at|We keep your site/);
   assert.doesNotMatch(of('waits.example'), /Your site is at/);
 });
 

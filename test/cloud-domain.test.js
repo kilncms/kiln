@@ -267,7 +267,7 @@ test('own domain: the set-up makes everything ready, remembers it as waiting, an
     origin: 'https://club.example', name: N, nameServers: zone.name_servers, seller: { name: 'GoDaddy' }, helpUrl: GODADDY, records: domain.records, givesUpAt: domain.gives_up_at, dashboard: 'https://app.example',
   }).text);
   for (const ns of zone.name_servers) assert.ok(mail.text.includes(`\n\n${ns}\n\n`), ns);
-  assert.match(mail.text, /Kiln copied 3 email records and 1 other record of oakbakery\.test/);
+  assert.match(mail.text, /We copied 3 email records and 1 other record of oakbakery\.test/);
   assert.equal(w.notes().length, 1);
   assert.match(w.notes()[0].raw, /Subject: Kiln is setting up oakbakery\.test for ada\/club/);
   assert.doesNotMatch(w.notes()[0].raw, /[—–]/);
@@ -602,15 +602,15 @@ test('own domain: the email says which two name servers to enter and where, what
   assert.equal(mail.subject, 'Two name servers to enter for oakbakery.test');
   assert.equal(mail.text, [
     'Hello,',
-    'Kiln has made everything ready for your site to answer at oakbakery.test. One step is left, and only you can take it: sign in at GoDaddy, and replace the name servers of oakbakery.test with these two.',
+    'We have made everything ready for your site to answer at oakbakery.test. One step is left, and only you can take it: sign in at GoDaddy, and replace the name servers of oakbakery.test with these two.',
     'ada.ns.cloudflare.com',
     'bob.ns.cloudflare.com',
     'The domain was bought at GoDaddy. This page explains how to change its name servers:',
     GODADDY,
-    'Until that change takes hold, your site and your email keep working exactly where they are now. It takes from a few minutes to a day. Kiln notices by itself, puts your site at oakbakery.test, and writes to you again when it is live.',
-    'Kiln copied 3 email records and 2 other records of oakbakery.test, so that email and everything else on the domain keep working after the change. Kiln cannot always see every record, so before you change the name servers, compare the list on the site\'s row in your dashboard with the list at GoDaddy.',
+    'Until that change takes hold, your site and your email keep working exactly where they are now. It takes from a few minutes to a day. We check for the change ourselves, put your site at oakbakery.test, and write to you again when it is live.',
+    'We copied 3 email records and 2 other records of oakbakery.test, so that email and everything else on the domain keep working after the change. We cannot always see every record, so before you change the name servers, compare the list on the site\'s row on your Kiln account page with the list at GoDaddy.',
     'https://app.example',
-    'If the name servers are not changed by Monday, December 7, Kiln puts this set-up away. Nothing of yours is changed by that, and you can start again any time.',
+    'If the name servers are not changed by Monday, December 7, we put this set-up away. Nothing of yours is changed by that, and you can start again any time.',
     'Kiln\nYou are getting this because club.example was added to Kiln Cloud with this email address. Reply to this email to reach a person.\n' + POSTAL + '\n',
   ].join('\n\n'));
   assert.ok(mail.html.includes(`<a href="${GODADDY}"`), 'the seller\'s page is a link');
@@ -619,15 +619,15 @@ test('own domain: the email says which two name servers to enter and where, what
 
   // One record of each sort, and a seller nobody could name.
   const one = domainNameServersMail({ ...about, seller: null, helpUrl: GENERAL, records: [{ kind: 'mail' }, { kind: 'other' }] }).text;
-  assert.match(one, /Kiln copied 1 email record and 1 other record of oakbakery\.test/);
+  assert.match(one, /We copied 1 email record and 1 other record of oakbakery\.test/);
   assert.match(one, /sign in at the company you bought the domain from, and replace/);
-  assert.match(one, /compare the list on the site's row in your dashboard with the list at the company you bought the domain from\./);
+  assert.match(one, /compare the list on the site's row on your Kiln account page with the list at the company you bought the domain from\./);
   assert.ok(one.includes(`This page explains how to change a domain's name servers:\n\n${GENERAL}\n\n`));
   // No email records among those Kiln kept, and no records at all: the owner is told not to go on if the domain has email.
   const noMail = domainNameServersMail({ ...about, records: [{ kind: 'other' }] }).text;
-  assert.ok(noMail.includes('Kiln copied 1 record of oakbakery.test and saw none for email. If the domain has email, do not change the name servers yet: reply to this email, and we will add the records with you first. The list is on the site\'s row in your dashboard.'));
+  assert.ok(noMail.includes('We copied 1 record of oakbakery.test and saw none for email. If the domain has email, do not change the name servers yet: reply to this email, and we will add the records with you first. The list is on the site\'s row on your Kiln account page.'));
   const empty = domainNameServersMail({ ...about, records: [] }).text;
-  assert.ok(empty.includes('Kiln found no records to copy for oakbakery.test. If the domain has email, do not change the name servers yet: reply to this email, and we will add the records with you first.'));
+  assert.ok(empty.includes('We found no records to copy for oakbakery.test. If the domain has email, do not change the name servers yet: reply to this email, and we will add the records with you first.'));
   for (const text of [mail.text, mail.html, mail.subject, one, noMail, empty]) {
     assert.doesNotMatch(text, /[—–]/);
     assert.doesNotMatch(text, /undefined|null|\[object/);
@@ -653,7 +653,7 @@ test('own domain: the "live" email gives the address, says the temporary one kee
     TEMP,
     'Your email and the other records of oakbakery.test are untouched. They answer the way they did before the change.',
     'To edit the site, open https://oakbakery.test/kiln and sign in the way you did before. Click any outlined words or picture, change them, and press Publish.',
-    'The site\'s row in your dashboard shows the domain and the records Kiln keeps for it.',
+    'The site\'s row on your Kiln account page shows the domain and the records we keep for it.',
     'https://app.example',
   ], N));
   assert.ok(mail.html.includes('<a href="https://oakbakery.test"'));
@@ -674,14 +674,14 @@ test('own domain: the reminder gives the two name servers again, the seller\'s p
   assert.equal(mail.subject, 'oakbakery.test is still waiting for its two name servers');
   assert.equal(mail.text, letter([
     'Hello,',
-    'Kiln has everything ready for your site to answer at oakbakery.test, and the name servers of oakbakery.test have not been changed yet. That one step is left, and only you can take it: sign in at GoDaddy, and replace the name servers of oakbakery.test with these two.',
+    'We have everything ready for your site to answer at oakbakery.test, and the name servers of oakbakery.test have not been changed yet. That one step is left, and only you can take it: sign in at GoDaddy, and replace the name servers of oakbakery.test with these two.',
     'ada1.ns.cloudflare.com',
     'bob1.ns.cloudflare.com',
     'The domain was bought at GoDaddy. This page explains how to change its name servers:',
     GODADDY,
-    'Until that change takes hold, your site and your email keep working exactly where they are now. Kiln notices the change by itself and writes to you when your site is live at oakbakery.test.',
-    `If the name servers are not changed by ${dayWords(givesUpAt)}, Kiln puts this set-up away. Nothing of yours is changed by that, and you can start again any time.`,
-    'If you no longer want to use oakbakery.test, you can stop the set-up on the site\'s row in your dashboard.',
+    'Until that change takes hold, your site and your email keep working exactly where they are now. We check for the change ourselves and write to you when your site is live at oakbakery.test.',
+    `If the name servers are not changed by ${dayWords(givesUpAt)}, we put this set-up away. Nothing of yours is changed by that, and you can start again any time.`,
+    'If you no longer want to use oakbakery.test, you can stop the set-up on the site\'s row on your Kiln account page.',
     'https://app.example',
   ], `${WORKER}.kiln-sites.workers.dev`));
   assert.equal(dayWords(givesUpAt), 'Monday, December 7');
@@ -698,16 +698,16 @@ test('own domain: the "put away" email says why, that nothing of theirs was chan
   assert.equal(mail.subject, 'The set-up for oakbakery.test was put away');
   assert.equal(mail.text, letter([
     'Hello,',
-    'Kiln put the set-up for oakbakery.test away, because the name servers of oakbakery.test were not changed within 25 days.',
-    'Kiln changed nothing of yours. oakbakery.test, its email and its other records are where you keep them, and your site is still up at the address it had.',
+    'We put the set-up for oakbakery.test away, because the name servers of oakbakery.test were not changed within 25 days.',
+    'We changed nothing of yours. oakbakery.test, its email and its other records are where you keep them, and your site is still up at the address it had.',
     TEMP,
-    'To start again, open your dashboard and set up oakbakery.test on the site\'s row. It takes a minute, and Kiln writes to you again with the two name servers to enter.',
+    'To start again, open your Kiln account page and set up oakbakery.test on the site\'s row. It takes a minute, and we will write to you again with the two name servers to enter.',
     'https://app.example',
   ], `${WORKER}.kiln-sites.workers.dev`));
   const moved = domainPutAwayMail({ ...about, reason: 'moved' });
-  assert.ok(moved.text.includes('Kiln put the set-up for oakbakery.test away, because the name servers of oakbakery.test were pointed at Kiln and then pointed somewhere else before your site was live there.'));
+  assert.ok(moved.text.includes('We put the set-up for oakbakery.test away, because the name servers of oakbakery.test were pointed at Kiln and then pointed somewhere else before your site was live there.'));
   const gone = domainPutAwayMail({ ...about, reason: 'gone' });
-  assert.ok(gone.text.includes('Kiln put the set-up for oakbakery.test away, because Cloudflare, which runs Kiln\'s hosting, no longer holds it.'));
+  assert.ok(gone.text.includes('We put the set-up for oakbakery.test away, because Cloudflare, which runs Kiln\'s hosting, no longer holds it.'));
   clean(mail, moved, gone);
   plain(domainSentence('gone', { name: N }));
 });
@@ -722,7 +722,7 @@ test('own domain: the "moved away" email says the site is back at its temporary 
     TEMP,
     `Nothing was deleted. Your pages and your repository are as they were. To edit the site, open ${TEMP}/kiln and sign in the way you did before.`,
     'If email at oakbakery.test has stopped arriving, the company whose name servers the domain uses now needs its email records. Reply to this email and we will help you with that.',
-    'To bring oakbakery.test back, open your dashboard and set it up again on the site\'s row. Kiln writes to you again with the two name servers to enter.',
+    'To bring oakbakery.test back, open your Kiln account page and set it up again on the site\'s row. We will then write to you again with the two name servers to enter.',
     'https://app.example',
   ], N));
   const nowhere = domainMovedMail({ name: N, tempUrl: null, dashboard: 'https://app.example' });
@@ -918,7 +918,7 @@ test('own domain: a set-up that waits gets one reminder after 14 days, and after
     assert.deepEqual([w.mails().length, mail.subject, mail.to], [2, `${N} is still waiting for its two name servers`, 'ada@example.com']);
     assert.ok(mail.text.includes(`\n\n${row.ns1}\n\n${row.ns2}\n\n`));
     assert.ok(mail.text.includes(`\n\n${GODADDY}\n\n`));
-    assert.ok(mail.text.includes(`If the name servers are not changed by ${dayWords(made + LIMITS.waitDays * DAY)}, Kiln puts this set-up away.`));
+    assert.ok(mail.text.includes(`If the name servers are not changed by ${dayWords(made + LIMITS.waitDays * DAY)}, we put this set-up away.`));
     // Reminded once, however long it goes on waiting.
     for (const d of [15, 20, 24]) assert.deepEqual((await sweep(w.env, made + d * DAY)).out, tally({ looked: 1 }));
     assert.equal(w.mails().length, 2);
