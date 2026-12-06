@@ -30,7 +30,8 @@ import { mailAddress, addressSql, dayWords, trialEndsAt, POSTAL } from './mail.j
 import { pastSites } from './past-sites.js';
 import { noteActivity } from './activity.js';
 import { subscriptionOf, neverCharged } from './billing.js';
-import { firstQuestionsOn, editorDaysOn, operatorCopyOn } from './engage.js';
+import { firstQuestionsOn, editorDaysOn, operatorCopyOn, ownHostMoveMode, ownHostMoveFor } from './engage.js';
+import { ownHostName, MOVE_WAIT_DAYS, MOVE_OVERLAP_DAYS } from './own-host.js';
 import { Refusal, answering, chars, lineId, cardOn, addLine, sentBefore, wroteFromKilnAfter, dropLine, askedLine, hasAsked, tellAsked, clearNextStep, cardFieldsOf } from './customer-card.js';
 
 export const SUBJECT_MAX = 200;
@@ -62,6 +63,9 @@ export const DRAFTS = Object.freeze([
   ['thank_you_paid', 'Thank you for subscribing'],
   ['paid_month', 'A month in'],
   ['its_live', 'What you asked for is live'],
+  ['move_step_left', 'One step left to publish from their host'],
+  ['move_stops', 'Temporary address stops'],
+  ['move_done', 'Now published by their host'],
 ].map(Object.freeze));
 export const DRAFT_KINDS = Object.freeze(DRAFTS.map(([kind]) => kind));
 
@@ -99,7 +103,7 @@ export const CLOSINGS = Object.freeze({
   interest: 'Thank you for your interest in Kiln!',
 });
 export const VOICED = Object.freeze(['say_hello', 'not_set_up', 'no_site_last', 'stuck_setup', 'not_published', 'first_publish', 'invite',
-  'trial_ended', 'thank_you_paid', 'paid_month', 'check_in', 'cancel_why', 'site_taken_off', 'more_days_given']);
+  'trial_ended', 'thank_you_paid', 'paid_month', 'check_in', 'cancel_why', 'site_taken_off', 'more_days_given', 'move_step_left', 'move_stops', 'move_done']);
 
 /**
  * One draft: { subject, text }, or null for a kind that is not a draft.
@@ -199,6 +203,26 @@ export function draftFor(kind, facts = {}) {
     paid_month: () => ['Your first month with Kiln', [hey,
       `You've been using Kiln for ${site} for a month now, and I have one question, if you have a moment: what's one thing Kiln could do better for you?`,
       'Your answer comes straight to me and helps decide what I work on next. Please reply to this email whenever you have a minute.'], PAID],
+    // OWN_HOST_MOVE (S3b). `f.move` (person's own_move): the host's name, the repository, the step left, where the files
+    // are, the day the temporary address stops, the host's address and the last day of the overlap. Without it the
+    // words keep parts in square brackets, so the note is never sent and has no template.
+    move_step_left: () => (!f.move?.host || !f.move?.step ? [`One step left to publish ${site} from [their host]`, [hey, '[The step left.]']]
+      : [`One step left to publish ${site} from ${f.move.host}`, [hey,
+        `Thank you for subscribing to Kiln Cloud for ${site}. Your site is still up at its temporary address, and there is one step left before ${f.move.host} publishes it from your GitHub: ${f.move.step}.`,
+        toLink('The steps on your Kiln account page will guide you through it'),
+        'If anything is unclear, please reply to this email and let me know how I can help.'], PAID]),
+    move_stops: () => (!f.move?.stops_day ? [`${Site}'s temporary address stops on [day]`, [hey, '[When and why.]']]
+      : [`${Site}'s temporary address stops on ${f.move.stops_day}`, [hey,
+        `I'm writing because ${site} is on Kiln Cloud, where your own host publishes the site, and the move to your host isn't finished yet. Until it is, we have kept the copy up at its temporary address. That address will stop showing the site on ${f.move.stops_day}.`,
+        toLink(`Nothing is deleted. Your site's files stay ${f.move.files_moved && f.move.repo ? `in your GitHub repository ${f.move.repo}` : 'with us'}, and you can finish connecting your host on your Kiln account page at any time`),
+        'If you would like us to host the site instead, you can switch to Kiln Cloud + hosting there, and we will keep it up.',
+        'Please reply to this email and let me know how I can help.'], PAID]),
+    move_done: () => (!f.move?.host || !f.move?.repo || !f.move?.address || !f.move?.until_day ? [`${Site} is now published by [their host]`, [hey, '[Where it is now.]']]
+      : [`${Site} is now published by ${f.move.host}`, [hey,
+        `Your site has moved. ${Site}'s files are now in your GitHub repository ${f.move.repo}, and ${f.move.host} publishes the site at ${f.move.address}. Each edit you save in Kiln goes to that repository, and ${f.move.host} usually has it on the web within a minute.`,
+        `The temporary address will keep showing the copy until ${f.move.until_day}, and after that it sends visitors to your new address for 30 days.`,
+        'From now on, please sign in to the editor with your GitHub account.',
+        'If anything looks different from what you expect, please reply to this email and let me know how I can help.'], PAID]),
     its_live: () => ['What you asked for is live', [hi,
       `You asked: ${said(f.asked, '[their words]')}. It's live now: [what changed, in a sentence].`,
       '[What they need to do to get it, if anything.]',
@@ -262,9 +286,40 @@ async function person(env, id) {
       for (const r of made?.results || []) copied[r.site_id] = r.address;
     } catch { copied = null; }
   }
+  // OWN_HOST_MOVE (S3b): where a move to the person's own host stands, for the notes about it (moveNoteFacts). Only
+  // while the switch is on for the account and only on a site in a move; off reads nothing.
+  if (ownHostMoveMode(env) !== 'off' && sites.some(s => s.move_state === 'waiting' || s.move_state === 'done') && await ownHostMoveFor(env, account)) {
+    try {
+      const moves = new Map(((await db.prepare('SELECT site_id, step, repo, host_origin, copy_commit, done_at FROM own_moves WHERE account_id = ?').bind(account).all())?.results || []).map(m => [m.site_id, m]));
+      for (const s of sites) if (s.move_state === 'waiting' || s.move_state === 'done') s.own_move = moveNoteFacts(s, moves.get(s.id) || null);
+    } catch { /* no facts: the notes about the move keep their square brackets and do not go */ }
+  }
   // What is known of sites this account no longer has (past-sites.js): null for one that has never had a site.
   const past = (await pastSites(env, { account })).get(account) || null;
   return { id: row.id, login: row.github_login || null, name: row.name || null, address: mailAddress(row.email), sites, said, opened, copied, past };
+}
+
+const MOVE_DAY_MS = 86400 * 1000;
+const bareOrigin = (o) => String(o || '').replace(/^https?:\/\//i, '').replace(/\/+$/, '') || null;
+/** What the notes about a move say (S3b), from the site's row and its own_moves row (null before the move started). */
+export function moveNoteFacts(site, m) {
+  const host = ownHostName(site.own_host);
+  const repo = m?.repo && ['install', 'copying', 'host', 'checking', 'done'].includes(m.step) ? m.repo : null;
+  const there = repo || 'your new repository';
+  const step = !m || m.step === 'github' ? 'connecting your GitHub account, so we can move the site\'s files into it'
+    : m.step === 'repo' ? 'making an empty repository on GitHub for the site\'s files'
+      : m.step === 'install' ? `adding our app to ${there}`
+        : m.step === 'copying' ? `pressing Carry on, so we finish copying the site's files to ${there}`
+          : `connecting ${host} to the repository ${there}`;
+  const waiting = Number(site.move_waiting_at) || 0;
+  const done = Number(m?.done_at) || 0;
+  return {
+    state: site.move_state, host, repo, step,
+    files_moved: !!(m && (m.copy_commit || ['host', 'checking', 'done'].includes(m.step))),
+    stops_day: waiting ? dayWords(waiting + MOVE_WAIT_DAYS * MOVE_DAY_MS) : null,
+    address: site.move_state === 'done' ? bareOrigin(m?.host_origin) : null,
+    until_day: done ? dayWords(done + MOVE_OVERLAP_DAYS * MOVE_DAY_MS) : null,
+  };
 }
 
 /** The site a note is about: the one named, which has to be this account's, else their newest that is not closed, else their newest. */
@@ -304,6 +359,8 @@ function factsFor(env, who, site, { trialDays, dashboard, told = null, asked = n
     ...(who.said ? { site_now: who.said.site_now, editors: who.said.editors } : {}),
     ...(who.opened ? { editor_days: site ? who.opened[site.id] || 0 : 0, publishes: Number(site?.publishes) || 0 } : {}),
     ...(site && who.copied?.[site.id] ? { copied_from: who.copied[site.id] } : {}),
+    // A move to the person's own host (S3b): only on a site in one, while the switch is on for the account.
+    ...(site?.own_move ? { move: site.own_move } : {}),
     // The name of the last site the person took off Kiln, where it is known, for somebody who has none left.
     ...(!who.sites.length && who.past?.taken_off?.name ? { removed_site: who.past.taken_off.name } : {}),
   };

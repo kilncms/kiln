@@ -40,6 +40,7 @@ export const NOTE_LABELS = Object.freeze({
   try_one_change: 'Try one change', first_publish: 'First change published', invite: 'Let someone else edit', what_stopped_you: 'What stopped you',
   thank_you: 'Thank you', month_in: 'A month in', quiet_paying: 'Paying, not seen lately', cancel_why: 'Why they cancelled',
   took_site_off: 'Took their site off', come_back: 'Come back', more_days_given: '7 more days given',
+  move_step_left: 'One step left (day 3)', move_step_left_again: 'One step left (day 10)', move_stops: 'Temporary address stops', move_done: 'Moved to their host',
 });
 // Read when asked, not when this file loads: auto-notes.js and owner-alerts.js import each other through here.
 const noteRow = (key) => AUTO_NOTES.find(([k]) => k === key) || [];
@@ -278,7 +279,8 @@ export async function notesPage(env, { rows = [] } = {}) {
         raw: rawNote(key),
         own: s.subject && s.text ? { subject: s.subject, text: s.text } : null,
         counts: { ...counts[key], next: thing === 'paid' && !activityOn(env) ? null : counts[key].next },
-        next_thing: thing, next_words: DID_WORDS[thing],
+        // The notes about a move (S3b) have no next thing counted yet: both null.
+        next_thing: thing ?? null, next_words: DID_WORDS[thing] ?? null,
       };
     }),
   };

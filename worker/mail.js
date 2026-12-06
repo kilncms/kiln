@@ -191,11 +191,19 @@ export function siteAddedMail({ origin, plan, endsAt, dashboard, operator = null
 const KEPT_AFTER_TRIAL = 'The site then stays up at its temporary address for three more days and comes down after that. Kiln keeps its files for 30 days after that, and subscribing in that time puts the site back up.';
 
 /** The free days of a site Kiln keeps, in the two paragraphs each of its welcome mails says them in. `day`: when they end, in words. */
-const keptFreeDays = (day, over = false) => (over
+// `own` (S3b): the person chose Kiln Cloud with a host of their own ({ host }), so the price is that plan's.
+const ownPrice = (own) => `$4.99 a month on Kiln Cloud, with ${own.host} publishing it`;
+const keptFreeDays = (day, over = false, own = null) => (own ? keptFreeDaysOwn(day, over, own) : over
   // A person's free days begin with the first site they start. A later site started after they ran out has none, and a day in the past is not named.
   ? [`Your free days began with the first site you started here, and they are over. To edit this site and keep it up, press Subscribe on the site's row. ${planOf('managed')} is ${priceOf('managed')} a month for the site, and you can cancel any time.`]
   : [
     `The site is free until ${day}, and no card is needed for that time. To keep it after ${day}, press Subscribe on the site's row. ${planOf('managed')} is ${priceOf('managed')} a month for the site, and you can cancel any time.`,
+    `If you do not subscribe by ${day}, editing is switched off. ${KEPT_AFTER_TRIAL}`,
+  ]);
+const keptFreeDaysOwn = (day, over, own) => (over
+  ? [`Your free days began with the first site you started here, and they are over. To edit this site and keep it, press Subscribe on the site's row. It is ${ownPrice(own)}, and you can cancel any time.`]
+  : [
+    `The site is free until ${day}, and no card is needed for that time. To keep it after ${day}, press Subscribe on the site's row. It is ${ownPrice(own)}, and you can cancel any time.`,
     `If you do not subscribe by ${day}, editing is switched off. ${KEPT_AFTER_TRIAL}`,
   ]);
 const daysOver = (endsAt) => Number(endsAt) <= Date.now();
@@ -254,18 +262,20 @@ const bareAddress = (address) => String(address || '').replace(/^https?:\/\//i, 
  * `from`: the old site's address. `pages`: how many pages were copied.
  * `endsAt`: when its free trial runs out (ms).
  */
-export function siteCopiedMail({ name, address, up = false, from, pages, endsAt, dashboard, operator = null }) {
+export function siteCopiedMail({ name, address, up = false, from, pages, endsAt, dashboard, operator = null, own = null }) {
   const site = String(name || '').replace(/[\s\u0000-\u001f]+/g, ' ').trim() || 'Your site';
   const day = dayWords(endsAt), at = String(address).replace(/\/+$/, '');
   return message('Your site is copied', [
     'Hello,',
-    `Kiln copied ${pagesWords(Number(pages) || 0)} from ${bareAddress(from)} into a new site called ${site}. Your old site was only read, and nothing on it was changed.`,
+    `${own ? 'We' : 'Kiln'} copied ${pagesWords(Number(pages) || 0)} from ${bareAddress(from)} into a new site called ${site}. Your old site was only read, and nothing on it was changed.`,
+    // S3b: Kiln Cloud with a host of their own (ownHostMailFacts): the copy is as of today, and what subscribing does.
+    ...(own ? [`It is a copy as of today, so changes made later at ${bareAddress(from)} will not reach it. You chose Kiln Cloud with ${own.host} as your host: when you subscribe, we move the copy into your GitHub and guide you through connecting ${own.host}.`] : []),
     up
       ? `The copy is up at its temporary address, ${at}. Open that address to see your site.`
       : `The copy is not up yet. Open your dashboard and press Put it on Kiln's hosting on the site's row. The site is then up at its temporary address, ${at}, about a minute later.`,
     `Then try one change: open your dashboard and press Open the editor on the site's row. There is no password. ${ONE_CHANGE}`,
     dashboard,
-    ...keptFreeDays(day, daysOver(endsAt)),
+    ...keptFreeDays(day, daysOver(endsAt), own),
     ...whatBroughtYou(operator),
     THE_REST,
     'Kiln keeps the copy\'s files for you, so there is nothing to install and nothing to store.',
@@ -299,7 +309,7 @@ export function copyFailedMail({ address, why, next, again = true, dashboard }) 
  * first name. `operator`: the operator's full name; the offer of another week is made only where there is one, since
  * a reply asking for it is work for a person (replies-in.js gives the days for a plain ask).
  */
-export function trialEndingMail({ origin, plan, endsAt, dashboard, kept = false, domain = null, published = null, operator = null, first = null }) {
+export function trialEndingMail({ origin, plan, endsAt, dashboard, kept = false, domain = null, published = null, operator = null, first = null, own = null }) {
   const host = hostOf(origin), day = dayWords(endsAt), person = !!firstWord(operator);
   const hosted = plan === 'managed' ? ` ${hostedAfterEnding(host, kept)}` : '';
   const said = published === false
@@ -310,7 +320,7 @@ export function trialEndingMail({ origin, plan, endsAt, dashboard, kept = false,
     ]
     : [
       `This is a reminder that your free trial for ${host} ends on ${day}.`,
-      toLink(`To keep editing, open your Kiln account page and press Subscribe on the site's row. It's ${priceOf(plan)} a month, and you can cancel at any time`, dashboard),
+      toLink(`To keep editing, open your Kiln account page and press Subscribe on the site's row. It's ${kept && own ? ownPrice(own) : `${priceOf(plan)} a month`}, and you can cancel at any time`, dashboard),
       `${person ? "If you'd like more time to decide, please reply to this email and I'll add another week. " : ''}If you do nothing, editing will be switched off on ${day}, and your site and everything you've published will stay as they are.${hosted}`,
     ];
   return message(`Your Kiln trial for ${host} ends ${day}`, [

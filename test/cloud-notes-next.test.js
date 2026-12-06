@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import worker from '../worker/index.js';
 import { fakeKV, withFetch } from './worker-harness.js';
 import { cloudEnv, addAccount, d1Skip } from './d1-fake.js';
-import { runAutoNotes, saveNoteSetting, previewNote, rawNote, sendAsked, wordsFor, AUTO_KEYS, FOOTER } from '../worker/auto-notes.js';
+import { MOVE_NOTES, runAutoNotes, saveNoteSetting, previewNote, rawNote, sendAsked, wordsFor, AUTO_KEYS, FOOTER } from '../worker/auto-notes.js';
 import { previewOf } from '../worker/auto-notes-admin.js';
 import { answering, addLine } from '../worker/customer-card.js';
 import { autoNotesPeople } from '../worker/cloud.js';
@@ -58,7 +58,8 @@ test('raw: Kiln\'s words as a template; saved unchanged it passes the save\'s ch
   assert.equal(page.status, 200);
   const raws = Object.fromEntries(page.body.notes.map(n => [n.key, n.raw]));
   assert.deepEqual(Object.keys(raws), AUTO_KEYS);
-  assert.deepEqual(AUTO_KEYS.filter(k => raws[k] === null), ['come_back']);
+  // The notes about a move (S3b) name the host, the repository and the days, which a template cannot carry: no raw, as come_back.
+  assert.deepEqual(AUTO_KEYS.filter(k => raws[k] === null), ['come_back', ...MOVE_NOTES]);
   for (const key of AUTO_KEYS.filter(k => raws[k])) {
     const raw = raws[key];
     assert.deepEqual(raw, rawNote(key), key);

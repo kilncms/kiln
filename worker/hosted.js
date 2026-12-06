@@ -40,6 +40,9 @@ import { noteActivity } from './activity.js';
 
 /** The hosting row of a site that moved to its own host (own-move.js HOSTING_MOVED): every job here leaves it alone. */
 const MOVED = 'moved';
+/** S3b (own-moved.js unfinishedMoves): a site we keep, paid at the Kiln Cloud price, whose move to its own host was not
+ * finished in 21 days: its temporary address is down and nothing is published there until it is switched to hosting. */
+export const PARKED = 'parked';
 
 const LOCK_S = 300;
 const RETRY_AFTER_MS = 2 * 60 * 1000;        // a failed copy is tried again this long after it failed
@@ -154,7 +157,7 @@ export async function publishSite(env, { site, token, wanted = null, onlyNew = f
   if (!hostingOn(env)) return { state: 'failed', reason: 'not_set_up', error: hostingSentence('not_set_up') };
   let row = await hostingRow(env, site.id);
   // A site that moved to its own host (own-move.js): its temporary address keeps the last files it had, and nothing is copied there again.
-  if (row?.state === MOVED) return publicHosting(row, { repo: site.repo });
+  if (row?.state === MOVED || row?.state === PARKED) return publicHosting(row, { repo: site.repo });
   let backUp = row?.state === 'ended';   // its hosting came down, and this puts it up again (the activity record)
   if (await env.KILN.get(lockKey(site.id))) {
     if (row && wanted && wanted !== row.commit_sha) await save(env, site.id, { wanted_sha: wanted });
@@ -220,7 +223,7 @@ async function hostedSitesOf(env, repo, hasAccess) {
   // `h.built` is of migration 0014: on a database it has not reached, the question is asked again without it.
   const ask = async (more) => env.kiln_cloud.prepare(
     `SELECT s.id, s.repo, s.status, s.access_until, s.plan, h.commit_sha, h.state, h.deployed_at${more} FROM sites s JOIN hosting h ON h.site_id = s.id
-     WHERE lower(s.repo) = lower(?) AND h.state NOT IN ('removing', '${MOVED}')`).bind(String(repo)).all();
+     WHERE lower(s.repo) = lower(?) AND h.state NOT IN ('removing', '${MOVED}', '${PARKED}')`).bind(String(repo)).all();
   const rows = await ask(', h.built').catch(() => ask(''));
   return (rows?.results || []).filter(s => hasAccess(s));
 }
@@ -601,7 +604,7 @@ export async function sweepHosting(env, { installationToken, hasAccess, endsAt =
   // subscribing puts it back: `deployed_at` is cleared so its address is
   // switched on again then.
   for (const r of rows) {
-    if (r.state === 'removing' || r.state === 'ended' || r.state === MOVED || !r.id || hasAccess(r)) continue;   // a moved site: own-moved.js takes its temporary address down, with no email
+    if (r.state === 'removing' || r.state === 'ended' || r.state === MOVED || r.state === PARKED || !r.id || hasAccess(r)) continue;   // a moved site: own-moved.js takes its temporary address down, with no email
     // `endsAt` answers with a time, or with { at, ready }: a site whose owner
     // has not yet had the last notice for a week is not ready to come down.
     const end = await endsAt(r);
@@ -622,7 +625,7 @@ export async function sweepHosting(env, { installationToken, hasAccess, endsAt =
   // Previews that should be gone: those Cloudflare did not take away when their site came down, and the old ones.
   await sweepPreviews(env, now);
   // Not a site that moved to its own host: nothing is published for it, and nothing is committed into its repository.
-  const live = rows.filter(r => r.state !== 'removing' && r.state !== MOVED && r.id && hasAccess(r));
+  const live = rows.filter(r => r.state !== 'removing' && r.state !== MOVED && r.state !== PARKED && r.id && hasAccess(r));
   const owed = live.filter(r => (r.wanted_sha && r.wanted_sha !== r.commit_sha) || ((r.state === 'failed' || r.state === 'starting') && now - Number(r.updated_at) > RETRY_AFTER_MS));
   const done = new Set();
   for (const r of owed.slice(0, SWEEP_PUBLISH)) {
@@ -773,7 +776,7 @@ export async function siteForHostingAddress(env, origin, hasAccess, now = Date.n
   try {
     const row = await env.kiln_cloud.prepare(
       `SELECT s.repo, s.status, s.access_until, h.site_id, h.state FROM hosting h JOIN sites s ON s.id = h.site_id WHERE h.url = ? AND h.state != 'removing' LIMIT 1`).bind(origin).first();
-    if (!row || !hasAccess(row)) return null;
+    if (!row || !hasAccess(row) || row.state === PARKED) return null;
     if (row.state === MOVED && await movedOverlapOver(env, row.site_id, now)) return null;
     return { repo: row.repo, status: row.status, access_until: row.access_until };
   } catch { return null; }

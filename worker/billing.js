@@ -217,6 +217,28 @@ export async function stripeCancel(env, subscriptionId) {
 }
 
 /**
+ * S3b: a running subscription changed to another price (own-moved.js switchPlan): its one item gets `priceId`, with
+ * Stripe's usual proration, and its `metadata.plan` says the plan (Stripe keeps the other keys). Answers { ok, state }:
+ * `changed`, `same`, `billing_not_configured`, `subscription_not_found`, `not_running`, `billing_unreachable` or
+ * `change_refused`; never throws.
+ */
+export async function stripeChangePrice(env, subscriptionId, priceId, plan) {
+  if (!env.STRIPE_SECRET_KEY) return { ok: false, state: 'billing_not_configured' };
+  if (!subscriptionId || !priceId) return { ok: false, state: 'change_refused' };
+  const id = encodeURIComponent(subscriptionId);
+  const cur = await stripeCall(env, 'GET', `/subscriptions/${id}`);
+  if (!cur.ok) return { ok: false, state: cur.status === 404 ? 'subscription_not_found' : cur.status === 0 ? 'billing_unreachable' : 'change_refused' };
+  const sub = cur.body || {};
+  if (!['active', 'trialing', 'past_due'].includes(sub.status)) return { ok: false, state: 'not_running' };
+  const items = (sub.items && Array.isArray(sub.items.data)) ? sub.items.data : [];
+  if (items.length !== 1 || !items[0] || !items[0].id) return { ok: false, state: 'change_refused' };
+  if (items[0].price && items[0].price.id === priceId) return { ok: true, state: 'same' };
+  const res = await stripeCall(env, 'POST', `/subscriptions/${id}`, { items: [{ id: items[0].id, price: priceId }], metadata: { plan }, proration_behavior: 'create_prorations' });
+  if (!res.ok) return { ok: false, state: res.status === 0 ? 'billing_unreachable' : 'change_refused' };
+  return { ok: true, state: 'changed' };
+}
+
+/**
  * Refund what was paid on one invoice (a second subscription for one site, cancelled: cloud.js). Since
  * 2025-03-31.basil an invoice's payments are listed at /invoice_payments. Answers { ok, state }: `none`,
  * `nothing_paid`, `refunded`, `billing_unreachable` or `refund_refused`; never throws.
