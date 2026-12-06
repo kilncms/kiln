@@ -199,6 +199,26 @@ export async function stripeCancel(env, subscriptionId) {
 }
 
 /**
+ * Refund what was paid on one invoice (a second subscription for one site, cancelled: cloud.js). Since
+ * 2025-03-31.basil an invoice's payments are listed at /invoice_payments. Answers { ok, state }: `none`,
+ * `nothing_paid`, `refunded`, `billing_unreachable` or `refund_refused`; never throws.
+ */
+export async function stripeRefundInvoice(env, invoiceId) {
+  if (!invoiceId) return { ok: true, state: 'none' };
+  if (!env.STRIPE_SECRET_KEY) return { ok: false, state: 'billing_not_configured' };
+  const list = await stripeCall(env, 'GET', `/invoice_payments?invoice=${encodeURIComponent(invoiceId)}`);
+  if (!list.ok) return { ok: false, state: list.status === 0 ? 'billing_unreachable' : 'refund_refused' };
+  const intents = ((list.body && list.body.data) || []).filter((p) => p && p.status === 'paid')
+    .map((p) => p.payment && p.payment.payment_intent).map((v) => (typeof v === 'string' ? v : v && v.id)).filter(Boolean);
+  if (!intents.length) return { ok: true, state: 'nothing_paid' };
+  for (const pi of intents) {
+    const r = await stripeCall(env, 'POST', '/refunds', { payment_intent: pi });
+    if (!r.ok && !(r.body && r.body.error && r.body.error.code === 'charge_already_refunded')) return { ok: false, state: r.status === 0 ? 'billing_unreachable' : 'refund_refused' };
+  }
+  return { ok: true, state: 'refunded' };
+}
+
+/**
  * Was this request signed by Stripe with our endpoint's secret? The header is
  * `t=<seconds>,v1=<hex>[,v1=<hex>]`; the signature is HMAC-SHA256 of
  * `<t>.<body>`. A timestamp more than five minutes away is refused, so a

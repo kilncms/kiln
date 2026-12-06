@@ -101,7 +101,7 @@
 
 import { prospectsPage } from './prospects.js';
 import { RUNBOOK_HTML } from './runbook.js';
-import { billingOn, providerName, subscriptionOf, subscriptionProvider, subscriptionSql, stripeYearlyOn, stripeCloudYearlyOn, stripeCheckout, stripePortal, stripeCancel, STRIPE_TRIAL_MIN_MS, stripeCall, verifyStripeSignature, stripeSignatureShaped, stripeStoreMode, monthlyPrice, planForPrice, periodForPrice, knownPrices, sitePrice } from './billing.js';
+import { billingOn, providerName, subscriptionOf, subscriptionProvider, subscriptionSql, stripeYearlyOn, stripeCloudYearlyOn, stripeCheckout, stripePortal, stripeCancel, stripeRefundInvoice, STRIPE_TRIAL_MIN_MS, stripeCall, verifyStripeSignature, stripeSignatureShaped, stripeStoreMode, monthlyPrice, planForPrice, periodForPrice, knownPrices, sitePrice } from './billing.js';
 import { troubleBody, forDashboard, githubSilent, UNCONFIRMED_GOOGLE, DASHBOARD_SIGN_IN_STOPPED, ACCOUNT_NOT_READY, NO_GOOGLE_SIGN_IN, EMAIL_ACCOUNT_NOT_READY, TWO_ACCOUNTS } from './signin-trouble.js';
 import { startSignIn, startedHere, signInOver, STARTED_ELSEWHERE } from './signin-trouble.js';
 import { customerMailOn, mailAddress, addressSql, accountAddress, sendOnce, operatorFirst, siteAddedMail, siteStartedMail, trialEndingMail, trialEndedMail, editingStoppedMail, hostingEndingMail, domainNameServersMail, domainLiveMail, domainReminderMail, domainPutAwayMail, domainMovedMail, forwardOnMail, forwardWaitingMail, trialEndsAt, TRIAL_NOTICE_DAYS } from './mail.js';
@@ -4674,7 +4674,10 @@ const STRIPE_STATE = {
 export function stripeStateFor(sub) {
   const base = sub && Object.prototype.hasOwnProperty.call(STRIPE_STATE, sub.status) ? STRIPE_STATE[sub.status] : null;
   if (!base) return null;
-  if (base.status === 'active' && (sub.cancel_at_period_end || Number(sub.cancel_at))) return { status: 'canceled', access: 'until' };
+  // Set to end: paid (active) or still in Stripe's trial (CARD_EARLY: a card added, then cancelled before the
+  // first charge). Either way the site stays open until that end and is stored as cancelled, so the dashboard says
+  // when it ends, never that a charge is coming.
+  if ((base.status === 'active' || base.status === 'trialing') && (sub.cancel_at_period_end || Number(sub.cancel_at))) return { status: 'canceled', access: 'until' };
   return base;
 }
 const secondsToMs = (v) => (Number(v) > 0 ? Number(v) * 1000 : null);
@@ -4768,11 +4771,45 @@ async function paidBefore(env, siteId) {
   catch { try { return await env.kiln_cloud.prepare('SELECT status, stripe_subscription_id AS sub FROM sites WHERE id = ?').bind(siteId).first(); } catch { return null; } }
 }
 
+/**
+ * Two payment pages open for one site, both finished (two tabs, Subscribe and "Add my card", the page made when
+ * the site was added): Stripe makes two subscriptions, both charging. The one the site already has (paid, or in
+ * Stripe's trial with the day of its first charge kept) stays; the newcomer is cancelled at once, which is free
+ * while it is in its trial, and what it was charged (`invoice`, its first invoice) is refunded. The operator is
+ * told once that it was cancelled, and again only if a refund came later. Answers the webhook's answer, or null
+ * when this subscription is not a second one.
+ */
+async function secondSubscription(env, site, subId, invoice = null) {
+  if (!site.stripe_subscription_id || site.stripe_subscription_id === subId) return null;
+  const cur = await env.kiln_cloud.prepare('SELECT status FROM sites WHERE id = ?').bind(site.id).first();
+  let live = !!cur && cur.status === 'active';
+  if (cur && cur.status === 'trialing') { try { live = !!(await env.KILN.get(`chargeson:${site.id}`)); } catch { live = false; } }
+  if (!live) return null;
+  const doneKey = `dupsub:${subId}`, refundKey = `dupref:${subId}`;
+  const seen = !!(await env.KILN.get(doneKey));
+  const cancel = seen ? null : await stripeCancel(env, subId);
+  const refund = invoice && !(await env.KILN.get(refundKey)) ? await stripeRefundInvoice(env, invoice) : null;
+  if (cancel && cancel.ok) await env.KILN.put(doneKey, '1', { expirationTtl: 30 * 86400 });
+  if (refund && refund.ok) await env.KILN.put(refundKey, '1', { expirationTtl: 30 * 86400 });
+  console.warn(JSON.stringify({ evt: 'second_subscription', site: site.id, cancel: cancel && cancel.state, refund: refund && refund.state }));
+  if (cancel || (refund && refund.state !== 'nothing_paid')) {
+    await notifyOwner(env, `Kiln billing: a second subscription for one site${cancel && cancel.ok ? ' was cancelled' : ' could NOT be cancelled'}`, [
+      `Site: ${site.repo || site.id} (${site.origin || 'origin unknown'})`,
+      `It is paid by ${site.stripe_subscription_id}, which stays. Two payment pages were finished for it.`,
+      `Second subscription: ${subId}, cancel: ${cancel ? cancel.state : 'done before'}${refund ? `, refund of its first invoice: ${refund.state}` : ''}.`,
+      ...((cancel && !cancel.ok) || (refund && !refund.ok) ? ['Please cancel or refund it by hand in Stripe: it may still charge the customer.'] : []),
+    ]);
+  }
+  return { ignored: 'second subscription for this site, cancelled' };
+}
+
 async function stripeCheckoutDone(env, s, at) {
   if (s.mode !== 'subscription') return { ignored: 'not a subscription checkout' };
   const subId = idOf(s.subscription), customer = idOf(s.customer);
   const site = await stripeSite(env, (s.metadata && s.metadata.site_id) || s.client_reference_id, subId);
   if (!site || !subId) return { ignored: 'no site or no subscription' };
+  const second = await secondSubscription(env, site, subId, s.payment_status === 'paid' ? idOf(s.invoice) : null);
+  if (second) return second;
   await keepStripeCustomer(env, site, customer);
   // The address the customer gave when paying, kept for notices when the account has none.
   const email = mailAddress((s.customer_details && s.customer_details.email) || s.customer_email);
@@ -4804,11 +4841,18 @@ async function stripeSubscriptionChanged(env, type, sub, at) {
   if (!site || !subId) return { ignored: 'unknown site' };
   const state = type === 'customer.subscription.deleted' ? STRIPE_STATE.canceled : stripeStateFor(sub);
   if (!state) return { ignored: `status ${sub.status || 'unknown'}` };
+  // A second subscription for a site that has a live one (two payment pages finished) is cancelled, not recorded.
+  // Its first invoice is refunded only while it is new (made in the last two days), never an older one's.
+  if (state.access === 'yes') {
+    const fresh = Number(sub.created) * 1000 > Date.now() - 2 * 86400 * 1000;
+    const second = await secondSubscription(env, site, subId, fresh && sub.status === 'active' ? idOf(sub.latest_invoice) : null);
+    if (second) return second;
+  }
   // A subscription the site has left behind (it was paid again later by another one) cannot end or hold up the one that pays now.
   if (site.stripe_subscription_id && site.stripe_subscription_id !== subId && state.access !== 'yes') return { ignored: 'not the subscription this site is paid by now' };
   const was = await paidBefore(env, site.id);   // as it stood, for the activity record below (read only while it is on)
   await keepStripeCustomer(env, site, idOf(sub.customer));
-  const end = state.access === 'until' ? (secondsToMs(sub.cancel_at) ?? periodEndOf(sub))
+  const end = state.access === 'until' ? (secondsToMs(sub.cancel_at) ?? (sub.status === 'trialing' ? secondsToMs(sub.trial_end) : null) ?? periodEndOf(sub))
     : state.access === 'no' ? secondsToMs(sub.ended_at) : null;
   const applied = await applyStripeState(env, { site, subId, state, at, end });
   if (!applied) return { ignored: 'older than the last change' };
@@ -4818,7 +4862,8 @@ async function stripeSubscriptionChanged(env, type, sub, at) {
   const price = priceOf(sub);
   const period = periodForPrice(env, price);
   if (period) {
-    const paidUntil = state.access === 'yes' && state.status === 'active' ? periodEndOf(sub) : state.access === 'until' ? end : null;
+    // A trial set to end was never paid for: it has no paid-until day.
+    const paidUntil = state.access === 'yes' && state.status === 'active' ? periodEndOf(sub) : state.access === 'until' && sub.status !== 'trialing' ? end : null;
     const set = paidUntil === null ? 'billing_period = ?' : 'billing_period = ?, paid_until = ?';
     await env.kiln_cloud.prepare(`UPDATE sites SET ${set} WHERE id = ?`).bind(...(paidUntil === null ? [period] : [period, paidUntil]), site.id).run();
   }
@@ -4837,7 +4882,7 @@ async function stripeSubscriptionChanged(env, type, sub, at) {
   // that went through after one failed) or ended. Nothing about the card or the amount.
   // A subscription set to end with its period (paid until then, stored as cancelled) is the clearest sign a
   // customer is leaving; set back before the end, it is said again with `undo`.
-  const ending = !!was && type !== 'customer.subscription.deleted' && state.access === 'until' && was.status === 'active' && was.sub === subId;
+  const ending = !!was && type !== 'customer.subscription.deleted' && state.access === 'until' && ['active', 'trialing'].includes(was.status) && was.sub === subId;
   const resumed = !!was && type !== 'customer.subscription.deleted' && state.access === 'yes' && state.status === 'active'
     && was.status === 'canceled' && was.sub === subId && Number(was.paid_until) > Date.now();
   if (ending || resumed) await noteActivity(env, { account_id: site.account_id, site_id: site.id, kind: 'subscription_ending', by: 'stripe', detail: { plan: paidPlan || site.plan, period, ...(resumed ? { undo: true } : {}) } });
