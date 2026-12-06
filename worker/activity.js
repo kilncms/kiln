@@ -34,6 +34,9 @@ export const ACTIVITY_KINDS = Object.freeze([
   // The operator wrote to the person, from Kiln or from the operator's own mail (detail: mail "personal",
   // way "kiln" or "mail"). Never what was written: that is in the operator's log about the person (customer-card.js).
   'operator_wrote',
+  // Two accounts of one person made into one (worker/joins.js, migration 0034), on the kept account; by
+  // person or operator. No detail: which account came in is in account_joins.
+  'accounts_joined',
   // What a customer is asked, and what the operator does for them (migration 0029). The person confirmed
   // an address by its own link (no detail). The person said why they stopped (detail: reason, one of the
   // codes of customer-card.js, and way "screen" or "stripe"). The person asked the operator for something

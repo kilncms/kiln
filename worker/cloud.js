@@ -101,6 +101,7 @@
 
 import { prospectsPage } from './prospects.js';
 import { RUNBOOK_HTML } from './runbook.js';
+import { joinedAway } from './joins.js';
 import { billingOn, providerName, subscriptionOf, subscriptionProvider, subscriptionSql, stripeYearlyOn, stripeCloudYearlyOn, stripeCheckout, stripePortal, stripeCancel, stripeRefundInvoice, STRIPE_TRIAL_MIN_MS, stripeCall, verifyStripeSignature, stripeSignatureShaped, stripeStoreMode, monthlyPrice, planForPrice, periodForPrice, knownPrices, sitePrice } from './billing.js';
 import { troubleBody, forDashboard, githubSilent, UNCONFIRMED_GOOGLE, DASHBOARD_SIGN_IN_STOPPED, ACCOUNT_NOT_READY, NO_GOOGLE_SIGN_IN, EMAIL_ACCOUNT_NOT_READY, TWO_ACCOUNTS } from './signin-trouble.js';
 import { startSignIn, startedHere, signInOver, STARTED_ELSEWHERE } from './signin-trouble.js';
@@ -440,7 +441,14 @@ async function session(request, env) {
   const sid = bearer(request);
   if (!sid) return null;
   const raw = await env.KILN.get(`csess:${sid}`);
-  return raw ? JSON.parse(raw) : null;
+  if (!raw) return null;
+  const sess = JSON.parse(raw);
+  // A sign-in whose account was joined into another (worker/joins.js) is signed out: the next sign-in finds the kept account.
+  if (sess && await joinedAway(env, sess.account_id)) {
+    try { await env.KILN.delete(`csess:${sid}`); } catch { /* it goes after 30 days anyway */ }
+    return null;
+  }
+  return sess;
 }
 
 // ─── Accounts + sites (D1) ────────────────────────────────────────────────────
