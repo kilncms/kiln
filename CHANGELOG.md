@@ -6,6 +6,19 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.19.12] - 2026-12-06
+
+This release is for the operator of Kiln Cloud. Nothing changes for customers: the switch is on only for the operator's own accounts.
+
+### Added
+
+- Bring your own host, the move, behind `OWN_HOST_MOVE` (now `"test"` in production: on only for accounts the operator marked as their own). After a site we keep is paid for on Kiln Cloud, its owner can move it into an empty repository in their own GitHub: name the repository, add Kiln's app to it, and Kiln copies the site's files there in one commit (leaving out workflow files, with a fresh settings file naming the new repository), then checks that the person's host shows the site before the site's record changes in one step. Each step can be run again safely after a stop. Migration 0036 adds a table that records where each move stands.
+- A repository already holding files is refused with nothing written, and so are another person's repository, Kiln's own organisation and a repository another site uses. A refund or an opened dispute on the payment stops the move.
+
+### Changed
+
+- Hosting leaves a moved site alone: no build onto Kiln's hosting, no editor updates written into the new repository, no take-down notices. The temporary address keeps its last files until the later step that winds it down.
+
 ## [0.19.11] - 2026-12-06
 
 This release is for the operator of Kiln Cloud. Nothing changes for anyone yet: the new switch is off in production.
