@@ -6,6 +6,20 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.19.16] - 2026-12-06
+
+This release is for people who use Kiln Cloud.
+
+### Changed
+
+- The "Your site is copied" email points to your Kiln account page instead of "your dashboard".
+- After you join two of your own Kiln accounts, each account's own address gets the confirmation once.
+- "Make a separate account instead" never leaves the other account without a way to sign in; if it would, nothing changes and the page says the choice has run out.
+
+### Fixed
+
+- Two tests that failed now and then because of a random id.
+
 ## [0.19.15] - 2026-12-06
 
 This release is for the operator of Kiln Cloud. Nothing changes for customers: the move to your own host is still on only for the operator's own accounts.
