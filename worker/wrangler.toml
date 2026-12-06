@@ -105,6 +105,8 @@ USAGE_RECEIVER = "off"
 # The weekly anonymous ping a self-hosted copy sends (usage.js). Kiln's own service never sends it (it has the
 # kiln_cloud database); this says so in words too.
 USAGE_PINGS = "off"
+# One person, one account (engage.js oneAccountOn): a proved address joins the one account that has it.
+ONE_ACCOUNT = "off"
 # What the operator hears about customers (worker/owner-alerts.js): one email
 # to the operator, "Kiln: ...", when somebody subscribes, publishes a first
 # change during the free days, sets a subscription to end, or a payment fails,
@@ -311,6 +313,8 @@ USAGE_RECEIVER = "on"
 # The weekly anonymous ping a self-hosted copy sends (usage.js). Kiln's own service never sends it (it has the
 # kiln_cloud database); this says so in words too.
 USAGE_PINGS = "off"
+# One person, one account (engage.js oneAccountOn): a proved address joins the one account that has it.
+ONE_ACCOUNT = "on"
 # Staging's own reply address: the replies handler reads it, and staging's
 # notes carry it as their Reply-To. Production's stays hello@kilncms.com.
 CUSTOMER_MAIL_REPLY_TO = "staging-replies@kilncms.com"
@@ -484,6 +488,8 @@ USAGE_RECEIVER = "on"
 # The weekly anonymous ping a self-hosted copy sends (usage.js). Kiln's own service never sends it (it has the
 # kiln_cloud database); this says so in words too.
 USAGE_PINGS = "off"
+# One person, one account (engage.js oneAccountOn): a proved address joins the one account that has it.
+ONE_ACCOUNT = "off"
 
 [[env.production.kv_namespaces]]
 binding = "KILN"

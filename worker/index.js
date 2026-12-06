@@ -4026,7 +4026,7 @@ async function addressOpenFinish(env, key, rec) {
 function emailSignedIn(env, rec) {
   // A record that confirms an address is never a sign-in, however it got here.
   if (rec.for === 'address') return privatePage(html(addressPages.gone(dashboardPlace(env).dash), 410));
-  if (rec.for === 'dashboard') return emailDashboardSignIn(env, { email: rec.email }, { page: html });
+  if (rec.for === 'dashboard') return emailDashboardSignIn(env, { email: rec.email, exp: rec.exp }, { page: html });
   return signInAtSite(env, { origin: rec.origin, returnTo: rec.returnTo, repo: rec.repo }, { email: rec.email });
 }
 

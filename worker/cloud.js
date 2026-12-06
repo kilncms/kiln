@@ -101,7 +101,7 @@
 
 import { prospectsPage } from './prospects.js';
 import { RUNBOOK_HTML } from './runbook.js';
-import { joinedAway } from './joins.js';
+import { joinedAway, provedAddress, mayAddWay } from './joins.js';
 import { billingOn, providerName, subscriptionOf, subscriptionProvider, subscriptionSql, stripeYearlyOn, stripeCloudYearlyOn, stripeCheckout, stripePortal, stripeCancel, stripeRefundInvoice, STRIPE_TRIAL_MIN_MS, stripeCall, verifyStripeSignature, stripeSignatureShaped, stripeStoreMode, monthlyPrice, planForPrice, periodForPrice, knownPrices, sitePrice } from './billing.js';
 import { troubleBody, forDashboard, githubSilent, UNCONFIRMED_GOOGLE, DASHBOARD_SIGN_IN_STOPPED, ACCOUNT_NOT_READY, NO_GOOGLE_SIGN_IN, EMAIL_ACCOUNT_NOT_READY, TWO_ACCOUNTS } from './signin-trouble.js';
 import { startSignIn, startedHere, signInOver, STARTED_ELSEWHERE } from './signin-trouble.js';
@@ -124,7 +124,7 @@ import { usagePage, markPublished } from './usage.js';
 import { securityOn, noteSecurity, securityPage } from './security-log.js';
 import { problemsOn, noteProblem, forgetProblems, problemsPage } from './problems.js';
 import { featuresOn, noteFeature, forgetFeatureUse, featuresPage } from './feature-use.js';
-import { addressConfirmOn, cardEarlyOn, cameFromPagesOn, editorDaysOn, firstQuestionsOn, notReady, autoNotesOn, autoNotesMode, usageReceiverOn } from './engage.js';
+import { addressConfirmOn, cardEarlyOn, cameFromPagesOn, editorDaysOn, firstQuestionsOn, notReady, autoNotesOn, autoNotesMode, usageReceiverOn, oneAccountOn } from './engage.js';
 import { autoOverview, withoutAutomatic, notesPage, saveNote, previewOf, customerAuto, weekFacts, repliesWaiting, kilnSent, yesterdayStart, noteReadyLines, mailLog } from './auto-notes-admin.js';
 import { askAddress, addressFor, withAddressStates } from './address.js';
 import { countPublish, forgetEditorDays, editorDaysBySite } from './editor-days.js';
@@ -566,7 +566,8 @@ async function upsertAccount(env, login, email, number) {
  * account that began here and connected GitHub later (`linked_at`) is still
  * found, by the same Google id as before.
  */
-async function googleAccount(env, { sub, email, name }) {
+async function googleAccount(env, { sub, email, name, email_verified = 'true', hd = null }) {
+  const one = oneAccountOn(env);
   const find = () => env.kiln_cloud.prepare('SELECT * FROM accounts WHERE google_sub = ?').bind(sub).first();
   // The address Google confirmed at this sign-in is written down every time, apart from `email`:
   // it is the only address Kiln writes to for this account (mail.js: accountAddress).
@@ -576,11 +577,14 @@ async function googleAccount(env, { sub, email, name }) {
   };
   const existing = await find();
   if (existing) { await confirmed(existing.id); return existing; }
-  const started = await emailMadeAccount(env, email);
+  // ONE_ACCOUNT on (engage.js): only an address Google runs, Gmail or a Workspace account of the address's own
+  // domain, finds the one account it belongs to (provedTarget); any other address joins nothing and gets a new
+  // account. Off: the account an email sign-in made for any address Google calls verified, as before.
+  const started = one ? await provedTarget(env, 'google', { email, email_verified, hd }) : await emailMadeAccount(env, email);
   if (started) {
     await env.kiln_cloud.prepare('UPDATE accounts SET google_sub = ?, name = COALESCE(name, ?) WHERE id = ? AND google_sub IS NULL').bind(sub, name || null, started.id).run();
     const now = await find();   // null only when another Google person took it a moment ago: this one gets a new account
-    if (now) { await confirmed(now.id); return now; }
+    if (now) { await confirmed(now.id); return one ? { ...now, joined: true } : now; }
   }
   const id = uuid();
   try {
@@ -633,9 +637,18 @@ async function emailMadeAccount(env, email) {
  * later still is (reachedWithoutGitHub): its person keeps signing in the way
  * they started.
  */
-async function confirmedAccounts(env, email) {
+async function confirmedAccounts(env, email, { one = oneAccountOn(env) } = {}) {
   const want = String(email || '').trim().toLowerCase();
   if (!mailAddress(want)) return [];
+  if (one) {
+    // ONE_ACCOUNT on (engage.js): every account the address was confirmed for, also one that began with GitHub,
+    // apart from the operator's (github_id = CLOUD_ADMIN_ID): an address reaches that one only as its own
+    // email way (signin_email), and no new way is ever added to it by address.
+    const admin = String(env.CLOUD_ADMIN_ID || '').trim();
+    const all = await env.kiln_cloud.prepare(`SELECT * FROM accounts WHERE (signin_email = ? OR (google_sub IS NOT NULL AND lower(google_email) = ?))
+        AND (github_id IS NULL OR ? = '' OR CAST(github_id AS TEXT) != ? OR signin_email = ?)`).bind(want, want, admin, admin, want).all();
+    return (all && all.results) || [];
+  }
   const found = await reachedWithoutGitHub((noGitHub) => env.kiln_cloud.prepare(`SELECT * FROM accounts WHERE ${noGitHub}
       AND (signin_email = ? OR (google_sub IS NOT NULL AND lower(google_email) = ?))`).bind(want, want).all());
   return (found && found.results) || [];
@@ -651,18 +664,29 @@ async function confirmedAccounts(env, email) {
  * so nobody is signed in. The database lets only one account have an address
  * in `signin_email`, so two sign-ins at the same moment make one account.
  */
-async function emailAccount(env, email) {
+async function emailAccount(env, email, { proved = false } = {}) {
   const want = String(email || '').trim().toLowerCase();
   if (!mailAddress(want)) throw new Error('no address');
-  let found = await confirmedAccounts(env, want);
+  // ONE_ACCOUNT on and a link opened in time: the account whose email way is this address comes first; else the one
+  // account whose Google sign-in confirmed it, which takes the address as its email way too (`joined`).
+  const one = proved && oneAccountOn(env);
+  let found = await confirmedAccounts(env, want, { one });
+  const own = one && found.find(a => a.signin_email === want);
+  if (own) return { account: own };
   if (found.length > 1) return { twice: true };
+  if (found.length === 1 && one && mayAddWay(found[0], 'email', { adminId: env.CLOUD_ADMIN_ID })) {
+    let joined = false;
+    try { joined = !!(await env.kiln_cloud.prepare('UPDATE accounts SET signin_email = ? WHERE id = ? AND signin_email IS NULL').bind(want, found[0].id).run())?.meta?.changes; }
+    catch { /* another account took the address as its email way a moment ago: this sign-in still lands here, as before */ }
+    return { account: found[0], joined };
+  }
   if (found.length === 1) return { account: found[0] };
   const id = uuid();
   try {
     await env.kiln_cloud.prepare('INSERT INTO accounts (id, github_login, email, created_at, signin_email) VALUES (?,?,?,?,?)').bind(id, null, want, Date.now(), want).run();
     await noteActivity(env, { account_id: id, kind: 'signed_up', by: 'person', detail: { way: 'email' } });
   } catch (e) {
-    found = await confirmedAccounts(env, want);   // two sign-ins at the same moment: the other one made the account
+    found = await confirmedAccounts(env, want, { one });   // two sign-ins at the same moment: the other one made the account
     if (found.length === 1) return { account: found[0] };
     throw e;
   }
@@ -2747,7 +2771,7 @@ export async function keptOwnerAtSite(env, { sub = null, email = null, name = nu
 export async function keptOwnerAddress(env, { email, repo } = {}) {
   if (!env.kiln_cloud || !repo) return false;
   try {
-    const found = await confirmedAccounts(env, email);
+    const found = await confirmedAccounts(env, email, { one: false });   // a site's sign-in: as it was, whatever ONE_ACCOUNT says
     if (found.length !== 1) return false;
     return !!(await env.kiln_cloud.prepare('SELECT id FROM sites WHERE account_id = ? AND lower(repo) = lower(?) AND kept = 1').bind(found[0].id, String(repo)).first());
   } catch { return false; }
@@ -2780,11 +2804,12 @@ export async function googleDashboardSignIn(env, state, { identity = null, page 
   if (!sub || !email || String(info.email_verified) !== 'true') return refuse(UNCONFIRMED_GOOGLE);
   const name = String(info.name || '').replace(/[<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, 120) || null;
   let account;
-  try { account = await googleAccount(env, { sub, email, name }); }
+  try { account = await googleAccount(env, { sub, email, name, email_verified: info.email_verified, hd: typeof info.hd === 'string' ? info.hd : null }); }
   catch (e) { return refuse(ACCOUNT_NOT_READY, e && e.message); }
   const sid = uuid();
   await env.KILN.put(`csess:${sid}`, JSON.stringify({ account_id: account.id, login: null, uid: null, gh: null, google: { sub, email, name } }), { expirationTtl: 30 * 24 * 3600 });
   await noteSeen(env, account.id);
+  if (account.joined) return alreadyHere(env, page, { dash, sid, way: 'google', account_id: account.id, sub, email, name });
   return Response.redirect(`${dash}#kc_token=${sid}`, 302);   // the dashboard reads and keeps this, as after a GitHub sign-in
 }
 
@@ -2798,7 +2823,7 @@ export async function googleDashboardSignIn(env, state, { identity = null, page 
  * where a Google one has `google`. Anything that goes wrong is a plain page
  * with the way back to the dashboard.
  */
-export async function emailDashboardSignIn(env, { email } = {}, { page = plainPage } = {}) {
+export async function emailDashboardSignIn(env, { email, exp } = {}, { page = plainPage } = {}) {
   const dash = env.CLOUD_DASHBOARD || 'https://app.kilncms.com';
   const refuse = async (trouble, detail = '') => {
     console.warn(JSON.stringify({ evt: 'cloud_signin_not_finished', stage: `email_${trouble.code}`, detail: String(detail || '').slice(0, 160) }));
@@ -2808,13 +2833,87 @@ export async function emailDashboardSignIn(env, { email } = {}, { page = plainPa
   const address = mailAddress(String(email || '').trim().toLowerCase());
   if (!address || !env.kiln_cloud) return refuse(EMAIL_ACCOUNT_NOT_READY, address ? 'no database' : 'no address');
   let found;
-  try { found = await emailAccount(env, address); }
+  // `exp` is when the link or code that brought the person here stops working: it proves the address only before then.
+  const proved = !!provedAddress('email', { email: address, byOurLink: Number(exp) > Date.now() });
+  try { found = await emailAccount(env, address, { proved }); }
   catch (e) { return refuse(EMAIL_ACCOUNT_NOT_READY, e && e.message); }
   if (found.twice) return refuse(TWO_ACCOUNTS);
   const sid = uuid();
   await env.KILN.put(`csess:${sid}`, JSON.stringify({ account_id: found.account.id, login: null, uid: null, gh: null, byEmail: { email: address, name: found.account.name || null } }), { expirationTtl: 30 * 24 * 3600 });
   await noteSeen(env, found.account.id);
+  if (found.joined) return alreadyHere(env, page, { dash, sid, way: 'email', account_id: found.account.id, email: address });
   return Response.redirect(`${dash}#kc_token=${sid}`, 302);
+}
+
+// ─── One person, one account (ONE_ACCOUNT, engage.js) ────────────────────────
+//
+// A Google sign-in or an emailed link whose address is proved (joins.js,
+// provedAddress) and belongs to exactly one account signs in to that account
+// and adds the way, instead of making a second account. The person is told so
+// once, on a page with the way on to the dashboard and a quiet "Make a
+// separate account instead": that takes the way off again and makes the
+// separate account a sign-in with no match makes. A GitHub sign-in never
+// joins by address, and the operator's account is never a target.
+
+/** The one account a new way of this kind may join by itself, or null: the address is proved and belongs to exactly that account, which has no way of this kind and is not the operator's. */
+async function provedTarget(env, way, claims) {
+  const address = provedAddress(way, claims);
+  if (!address) return null;
+  const found = await confirmedAccounts(env, address, { one: true });
+  return found.length === 1 && mayAddWay(found[0], way, { adminId: env.CLOUD_ADMIN_ID }) ? found[0] : null;
+}
+
+const attrText = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
+/** The page after a sign-in that joined an account. The choice to make a separate account instead works once, for ten minutes, from this page only. */
+async function alreadyHere(env, page, { dash, sid, way, account_id, sub = null, email, name = null }) {
+  const code = [...crypto.getRandomValues(new Uint8Array(32))].map(b => b.toString(16).padStart(2, '0')).join('');
+  await env.KILN.put(`separate:${code}`, JSON.stringify({ way, account_id, sub, email, name: name || '', sid, dash }), { expirationTtl: 600 });
+  const also = way === 'google' ? 'You can now sign in with Google too.' : 'You can now sign in with a link sent to this address too.';
+  const body = `<main style="font:16px/1.5 system-ui,sans-serif;max-width:32rem;margin:3rem auto;padding:0 16px">
+<h1 style="font-size:1.4rem">You already have a Kiln account</h1>
+<p>This address already has a Kiln account, so we signed you in to it. ${also}</p>
+<p><a href="${attrText(dash)}#kc_token=${sid}" style="display:inline-block;padding:.6rem 1.1rem;border-radius:6px;background:#1f2937;color:#fff;text-decoration:none">Go to your dashboard</a></p>
+<form method="post" action="/cloud/signin/separate"><input type="hidden" name="c" value="${code}"><button type="submit" style="background:none;border:0;padding:0;color:#6b7280;text-decoration:underline;font:inherit;font-size:.9rem;cursor:pointer">Make a separate account instead</button></form>
+</main>`;
+  const res = await page(body, 200);
+  const out = new Response(res.body, res);
+  out.headers.set('Cache-Control', 'no-store');
+  out.headers.set('Referrer-Policy', 'no-referrer');
+  return out;
+}
+
+/** POST /cloud/signin/separate: the person chose a separate account. The way the sign-in added comes off the account it joined, a new account gets it (one batch: both or neither), and the person is signed in to the new one. */
+async function separateAccount(request, env, page) {
+  const fallback = env.CLOUD_DASHBOARD || 'https://app.kilncms.com';
+  const gone = (dash = fallback) => page(`<p>This choice has run out. Sign in again from <a href="${attrText(dash)}/">the Kiln dashboard</a>.</p>`, 410);
+  const form = await request.formData().catch(() => null);
+  const code = String((form && form.get('c')) || '');
+  if (!/^[a-f0-9]{64}$/.test(code) || !oneAccountOn(env)) return gone();
+  const rec = await env.KILN.get(`separate:${code}`, 'json');
+  if (!rec || !rec.account_id || !rec.email) return gone();
+  await env.KILN.delete(`separate:${code}`);   // once
+  const id = uuid(), now = Date.now(), db = env.kiln_cloud;
+  const google = rec.way === 'google';
+  try {
+    await db.batch(google ? [
+      db.prepare('UPDATE accounts SET google_sub = NULL, google_email = NULL WHERE id = ? AND google_sub = ?').bind(rec.account_id, rec.sub),
+      db.prepare('INSERT INTO accounts (id, github_login, email, name, google_sub, google_email, created_at) VALUES (?,?,?,?,?,?,?)').bind(id, null, rec.email, rec.name || null, rec.sub, rec.email, now),
+    ] : [
+      db.prepare('UPDATE accounts SET signin_email = NULL WHERE id = ? AND signin_email = ?').bind(rec.account_id, rec.email),
+      db.prepare('INSERT INTO accounts (id, github_login, email, created_at, signin_email) VALUES (?,?,?,?,?)').bind(id, null, rec.email, now, rec.email),
+    ]);
+  } catch (e) {
+    console.warn(JSON.stringify({ evt: 'cloud_separate_not_made', detail: String(e?.message || e).slice(0, 160) }));
+    return gone(rec.dash);
+  }
+  await noteActivity(env, { account_id: id, kind: 'signed_up', by: 'person', detail: { way: google ? 'google' : 'email' } });
+  await env.KILN.delete(`csess:${rec.sid}`);   // the sign-in to the joined account
+  const sid = uuid();
+  const sess = google ? { google: { sub: rec.sub, email: rec.email, name: rec.name || null } } : { byEmail: { email: rec.email, name: null } };
+  await env.KILN.put(`csess:${sid}`, JSON.stringify({ account_id: id, login: null, uid: null, gh: null, ...sess }), { expirationTtl: 30 * 24 * 3600 });
+  await noteSeen(env, id);
+  return Response.redirect(`${rec.dash || fallback}#kc_token=${sid}`, 302);
 }
 
 // ─── Router ───────────────────────────────────────────────────────────────────
@@ -2840,6 +2939,7 @@ export async function handleCloud(request, env, url, path, tools = {}) {
   // A sign-in begun at another of this service's addresses (production's workers.dev one, from an old link)
   // starts again at its fixed address: the cookie that ties a sign-in to its browser belongs to one host,
   // and the callback comes back to the fixed one, so a sign-in begun elsewhere could never finish.
+  if (path === '/cloud/signin/separate' && request.method === 'POST') return separateAccount(request, env, (tools && tools.page) || plainPage);
   if ((path === '/cloud/login' || path === '/cloud/login/google') && request.method === 'GET') {
     const own = selfOrigin(url, env);
     if (own !== url.origin && /^https:/.test(url.origin)) return Response.redirect(`${own}${url.pathname}${url.search}`, 307);
