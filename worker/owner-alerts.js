@@ -174,17 +174,25 @@ export async function alertFirstPublish(env, sites) {
 /**
  * A subscription was set to end with the period that is paid for. `until` is
  * the end of that period (ms). Set back and set to end again within the same
- * period, it is said once.
+ * period, it is said once. `trial`: it was still in Stripe's trial (a card
+ * added on the free days, CARD_EARLY), so nothing was ever charged and
+ * `until` is the end of the free days, not a paid-until day.
  */
-export async function alertCancelling(env, site, { subId, until, told = null } = {}) {
+export async function alertCancelling(env, site, { subId, until, told = null, trial = false } = {}) {
   if (!ownerAlertsOn(env) || !site?.id || !subId) return false;
   try {
     const p = await about(env, site.id);
     if (!p) return false;
     const end = Number(until) > 0 ? Number(until) : null;
     const day = end ? dayWords(end, env) : null;
-    const sent = await once(env, 'cancelling', [site.id, subId, end ?? 'no-day'], `Kiln: ${p.who} is cancelling ${p.label}${day ? ` (paid until ${day})` : ''}`, [
-      `${p.who} set the subscription for ${p.label} to end.${day ? ` It is paid until ${day}, and editing stops then.` : ''}`,
+    const subject = trial
+      ? `Kiln: ${p.who} cancelled ${p.label} during the free days (no charge was made${day ? `; free days end ${day}` : ''})`
+      : `Kiln: ${p.who} is cancelling ${p.label}${day ? ` (paid until ${day})` : ''}`;
+    const said = trial
+      ? `${p.who} cancelled the subscription for ${p.label} during the free days. No charge was made.${day ? ` The free days end ${day}, and editing stops then.` : ''}`
+      : `${p.who} set the subscription for ${p.label} to end.${day ? ` It is paid until ${day}, and editing stops then.` : ''}`;
+    const sent = await once(env, 'cancelling', [site.id, subId, end ?? 'no-day'], subject, [
+      said,
       ...(told?.label ? [`They told Stripe: ${told.label}.${told.note ? ` ${told.note}` : ''}`] : []),
       '',
       told?.label ? `Their answer is on their card: ${adminPage(env)}` : `Write and ask why, and keep the answer on their card: ${adminPage(env)}`,

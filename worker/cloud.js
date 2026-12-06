@@ -1759,7 +1759,19 @@ const accountEmail = (env, accountId) => accountAddress(env, accountId);
  */
 async function startCheckout(env, site, { email = null, period = 'month', accountId = null } = {}) {
   if (!billingOn(env)) return null;
-  return stripeCheckout(env, site, { email, period, customer: await stripeCustomerOf(env, site, accountId), chargesOn: cardEarlyChargesOn(env, site, !!subscriptionOf(site)) });
+  return stripeCheckout(env, site, { email, period, customer: await stripeCustomerOf(env, site, accountId), chargesOn: cardEarlyChargesOn(env, site, !!subscriptionOf(site)),
+    trialRefused: (why) => trialRefusedAlert(env, why) });
+}
+/** Stripe refused a Checkout with the card-early trial, and the page was opened charging at once instead. Said to the operator once a day. */
+async function trialRefusedAlert(env, { status, code } = {}) {
+  const mark = `cardearly_refused:${new Date().toISOString().slice(0, 10)}`;
+  if (await env.KILN.get(mark)) return;
+  await env.KILN.put(mark, '1', { expirationTtl: 2 * 86400 });
+  await notifyOwner(env, 'Kiln: Stripe refused the free-days trial on a payment page', [
+    `Stripe answered ${Number(status) || 'an error'}${code ? ` (${String(code).slice(0, 80)})` : ''} to a payment page that charges first when the free days end (CARD_EARLY).`,
+    'The page was opened again without the trial, so that customer is charged at once, as before the switch.',
+    'Until this is looked at, every early card is charged at once. Turn CARD_EARLY off, or look at the refusal in Stripe\'s log. You are told once a day.',
+  ]);
 }
 /**
  * CARD_EARLY (engage.js): the moment a site's free days end, when a Checkout
@@ -1932,6 +1944,8 @@ export const HOSTING_NOTICE_DAYS = 7;        // its owner is told once more this
 export function hostingEndsAt(site, now = Date.now()) {
   if (!site || siteHasAccess(site, now)) return null;
   const day = 86400 * 1000;
+  // A card added on the free days and cancelled before the first charge: as a trial, counted from the trial's end.
+  if (neverCharged(site)) return Number(site.access_until) + HOSTING_AFTER_TRIAL_DAYS * day;
   if (!subscriptionOf(site)) {
     if (site.status !== 'canceled' || !Number(site.created_at)) return null;
     return Number(site.created_at) + (TRIAL_GRACE_DAYS + HOSTING_AFTER_TRIAL_DAYS) * day;
@@ -1940,7 +1954,20 @@ export function hostingEndsAt(site, now = Date.now()) {
   return Number(site.access_until) + HOSTING_AFTER_PAID_DAYS * day;
 }
 /** Why a hosted site comes down when hostingEndsAt says it does: the word kept on its record (hosting.js has the sentence). */
-export const hostingEndReason = (site) => (subscriptionOf(site) ? 'plan_ended' : 'trial_ended');
+export const hostingEndReason = (site) => (subscriptionOf(site) && !neverCharged(site) ? 'plan_ended' : 'trial_ended');
+/**
+ * A cancelled site whose subscription never took a payment: a card added on
+ * its free days (CARD_EARLY) and cancelled before the first charge. Its
+ * `access_until` is the trial's end, within the free days of the day it was
+ * added, and it has no paid-until day (written only for a paid period). A
+ * paid period is at least a month, so a site that was paid for is not taken
+ * for one; a row without the `paid_until` column is judged by the day alone.
+ */
+function neverCharged(site) {
+  if (!site || !subscriptionOf(site) || site.status !== 'canceled' || Number(site.paid_until) > 0) return false;
+  const added = Number(site.created_at), until = Number(site.access_until);
+  return added > 0 && until > 0 && until <= added + (TRIAL_GRACE_DAYS + 2) * 86400 * 1000;
+}
 /**
  * When a site's free days ran out with nobody ever subscribing for it (ms),
  * or null: the overview's `trial_ended`, and also so in the minutes before
@@ -5509,7 +5536,7 @@ async function stripeSubscriptionChanged(env, type, sub, at) {
   // subscription. It never throws and comes after every change above, so it cannot hold up or undo one.
   const why = await cancelWhy(env, site, sub, { subId, ending: type === 'customer.subscription.deleted' || state.access === 'until' || state.access === 'no',
     resumed: type !== 'customer.subscription.deleted' && state.access === 'yes' && state.status === 'active' });
-  if (ending) await alertCancelling(env, site, { subId, until: end, told: why });
+  if (ending) await alertCancelling(env, site, { subId, until: end, told: why, trial: sub.status === 'trialing' });
   if (why?.fresh) await alertSaidWhyCancelled(env, site, { subId, label: why.label, note: why.note });
   await notifyOwner(env, `Kiln billing: ${type} → ${state.status}`, [
     `Site: ${site.repo || site.id} (${site.origin || 'origin unknown'})`,

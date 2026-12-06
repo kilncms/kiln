@@ -141,7 +141,7 @@ const backTo = (env, siteId) => {
  * has paid before) is used in place of the address. Answers the page's
  * address, or null.
  */
-export async function stripeCheckout(env, site, { email = null, customer = null, period = 'month', chargesOn = null } = {}) {
+export async function stripeCheckout(env, site, { email = null, customer = null, period = 'month', chargesOn = null, trialRefused = null } = {}) {
   const price = stripePrice(env, site.plan, period);
   if (!env.STRIPE_SECRET_KEY || !price) return null;
   const { back, after } = backTo(env, site.id);
@@ -161,6 +161,12 @@ export async function stripeCheckout(env, site, { email = null, customer = null,
     ...(customer ? { customer } : typeof email === 'string' && EMAIL.test(email) ? { customer_email: email } : {}),
   };
   const r = await stripeCall(env, 'POST', '/checkout/sessions', params);
+  // Stripe refused a page with the trial (a 4xx): once more without it, so the card is charged at once as
+  // before the trial existed, and `trialRefused` (the operator's alert) is told what Stripe said.
+  if (!r.ok && trialEnd && r.status >= 400 && r.status < 500) {
+    try { await trialRefused?.({ status: r.status, code: (r.body && r.body.error && r.body.error.code) || null }); } catch { /* the page still opens */ }
+    return stripeCheckout(env, site, { email, customer, period });
+  }
   return r.ok ? (r.body && r.body.url) || null : null;
 }
 

@@ -268,7 +268,11 @@ test('M2: a card cancelled during the trial reads as cancelled, open until the t
   assert.equal(row(env).paid_until ?? null, null, 'nothing was paid, so no paid-until day');
   const s = (await me(env))['site-1'];
   assert.deepEqual([s.card_added, s.card_ask, s.editable], [false, false, true]);
-  assert.equal(toldOperator(mail, /is cancelling/).length, 1, 'the operator\'s existing "set to end" alert');
+  const told = toldOperator(mail, /during the free days/);
+  assert.equal(told.length, 1, 'the operator hears of the cancel once, as a cancel during the free days');
+  assert.match(told[0].raw, /No charge was made\./);
+  assert.match(told[0].raw, /The free days end .+, and editing stops then\./);
+  assert.equal(toldOperator(mail, /paid until|is cancelling/i).length, 0, 'nothing was paid, so no "paid until" and no paid cancel');
   // At the trial end Stripe ends it without a charge, and editing stops.
   assert.equal(await deliver(env, subEvent('customer.subscription.deleted', 'sub_1', { ...set, status: 'canceled', ended_at: nowS() })), 200);
   assert.equal(row(env).status, 'canceled');
@@ -322,4 +326,38 @@ test('M1: a second trial session in Stripe\'s real shape (paid, amount 0) is can
   assert.equal(told.length, 1);
   assert.doesNotMatch(told[0].raw, /refund/);
   assert.equal((await me(env))['site-1'].card_added, true);
+});
+
+test('L4: Stripe refusing the trial on a payment page: the page opens once more without it, and the operator is told once a day', { skip: d1Skip }, async () => {
+  const mail = mailbox();
+  const env = on({ NOTIFY: mail.binding, NOTIFY_TO: 'op@example.com' });
+  addSite(env, { status: 'trialing', created_at: Date.now() - DAY });
+  const refusing = async (url, init) => {
+    if (url !== `${API}/checkout/sessions` || init.method !== 'POST') return undefined;
+    return /trial_end/.test(String(init.body)) ? jsonRes({ error: { code: 'parameter_invalid', message: 'no trial here' } }, 400) : jsonRes({ id: 'cs_2', url: 'https://checkout.stripe.com/c/pay/cs_2' });
+  };
+  await withFetch(refusing, async (calls) => {
+    for (let i = 0; i < 2; i++) {
+      const res = await get(env, '/cloud/checkout?site=site-1');
+      assert.equal(res.status, 200);
+      assert.match(JSON.stringify(await res.json()), /cs_2/);
+    }
+    const pages = calls.filter(c => c.url === `${API}/checkout/sessions`).map(c => String(c.body));
+    assert.equal(pages.length, 4, 'each press: one page with the trial, refused, and one without');
+    assert.deepEqual(pages.map(b => /trial_end/.test(b)), [true, false, true, false]);
+    for (const b of [pages[1], pages[3]]) assert.ok(!/trial|charges_on|payment_method_collection/.test(decodeURIComponent(b)), b);
+  });
+  const told = mail.out.filter(m => m.to === 'op@example.com' && /refused the free-days trial/.test(m.raw));
+  assert.equal(told.length, 1, 'once a day, not once a press');
+  assert.match(told[0].raw, /400 \(parameter_invalid\)/);
+});
+
+test('L4: a refusal of a page without the trial is not tried again', { skip: d1Skip }, async () => {
+  const env = on({ CARD_EARLY: 'off' });
+  addSite(env, { status: 'trialing', created_at: Date.now() - DAY });
+  const refusing = async (url, init) => (url === `${API}/checkout/sessions` && init.method === 'POST' ? jsonRes({ error: { code: 'parameter_invalid' } }, 400) : undefined);
+  await withFetch(refusing, async (calls) => {
+    assert.equal((await get(env, '/cloud/checkout?site=site-1')).status, 503);
+    assert.equal(calls.filter(c => c.url === `${API}/checkout/sessions`).length, 1);
+  });
 });
