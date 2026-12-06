@@ -6,6 +6,22 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.19.10] - 2026-12-06
+
+This release is for people who use Kiln Cloud, and for the operator of Kiln Cloud.
+
+### Changed
+
+- If you add your card during your free days and then cancel before anything is charged, your site now stays up until your free days end and comes down a few days later, the same as a free trial. Before, it stayed up for 30 days as if a paid plan had ended.
+- The note we send after you cancel during your free days now says that no charge was made and that your site keeps working until your free days end on a given day, and thanks you for trying Kiln. Before, it said you were paid up until a day.
+- The operator's alert for a cancel during the free days now says that no charge was made and when the free days end, instead of "paid until".
+- The operator's playbook now says that more free days for a site whose card is already on file are given in Stripe.
+
+### Fixed
+
+- If Stripe turns down the free days when you add your card, the payment page now opens again without them, so you can still subscribe (charged at once, as before cards were taken early). The operator hears about it at most once a day.
+- The operator's test send of the cancel note now fills in the cancelled site, so it shows the same day the real note would.
+
 ## [0.19.9] - 2026-12-06
 
 This release is for people who use Kiln Cloud.
