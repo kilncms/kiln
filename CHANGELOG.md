@@ -6,6 +6,28 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.19.7] - 2026-12-06
+
+This release is for Kiln Cloud's customers.
+
+### Added
+
+- During the free days, a person can add their card and is charged only when
+  the free days end. Right after their first published change, the dashboard
+  asks for the card, and under Subscribe it says "Nothing is charged until"
+  the day the free week ends. Once the card is in, the free-days reminders and
+  the "trial ended" email stop, and the first charge falls on that day. With
+  less than two days of free days left, Subscribe charges at once, as before.
+  Stripe sends its own note when the card is added and before the first charge.
+
+### Fixed
+
+- Two payment pages finished for the same site no longer make two
+  subscriptions: the second is cancelled at once (free during the free days,
+  refunded if it was charged), and we are told.
+- A card cancelled during the free days now reads as cancelled, open until
+  the free days end, instead of naming a first charge. Nothing is charged.
+
 ## [0.19.6] - 2026-12-06
 
 This release is for Kiln Cloud's customers.
