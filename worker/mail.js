@@ -209,17 +209,21 @@ const daysOver = (endsAt) => Number(endsAt) <= Date.now();
  */
 /**
  * Sent once to the kept account's address after a person joined two of their accounts (cloud.js,
- * /cloud/join/finish). `ways`: how they can sign in now, as words ("GitHub (@ada)", "a link sent to a@b.c").
+ * /cloud/join/finish); with `by: 'operator'`, once to each account's address after we joined them on the
+ * person's written ask (/admin/cloud/customer/join). `ways`: how they can sign in now, as words ("GitHub (@ada)", "a link sent to a@b.c").
  */
-export function accountsJoinedMail({ ways = [], dashboard, operator = null }) {
+export function accountsJoinedMail({ ways = [], dashboard, operator = null, by = 'person' }) {
   const list = ways.length > 1 ? `${ways.slice(0, -1).join(', ')} or ${ways[ways.length - 1]}` : (ways[0] || 'the way you signed in today');
+  const ours = by === 'operator';   // we joined them, because the person wrote and asked us to (/admin/cloud/customer/join)
   return message('Your two Kiln accounts are now one', [
     operator ? `Hello, this is ${operator} at Kiln.` : 'Hello,',
-    'Your two Kiln accounts are now one account. Your sites, your billing and your settings for our emails from both are all in it.',
+    ours ? 'You asked us to join your two Kiln accounts, and we have. They are now one account, with your sites, your billing and your settings for our emails from both.'
+      : 'Your two Kiln accounts are now one account. Your sites, your billing and your settings for our emails from both are all in it.',
     `You can sign in with ${list}. Each of them opens the same account.`,
     dashboard,
-    "If you didn't ask for this, reply to this email and we'll sort it out.",
-  ], 'You are getting this because two Kiln accounts were joined into this one by a person signed in to both. Reply to this email to reach a person.');
+    ours ? "If that isn't what you asked for, reply to this email and we'll sort it out." : "If you didn't ask for this, reply to this email and we'll sort it out.",
+  ], ours ? 'You are getting this because you asked us to join two Kiln accounts, and this address belongs to one of them. Reply to this email to reach a person.'
+    : 'You are getting this because two Kiln accounts were joined into this one by a person signed in to both. Reply to this email to reach a person.');
 }
 
 export function siteStartedMail({ name, address, endsAt, dashboard, operator = null }) {

@@ -62,6 +62,8 @@
  *   GET  /admin/cloud/activity   → (owner only) the activity record, newest first (activity.js): ?account= or ?site=, limit, before
  *   GET  /admin/cloud/customer   → (owner only) ?account=: the card the operator keeps about a person and the newest lines of their log (customer-card.js; only while CUSTOMER_CARD is "on")
  *   POST /admin/cloud/customer/card → (owner only) {account_id, came_for?, left_reason?, left_note?, next_step?, next_step_on?, off_list?, same_as?}: set, clear (null) or leave each field of the card; off_list (mine | same_person, with same_as the person's other account) leaves the account off the list and out of the counts
+ *   GET  /admin/cloud/customer/join → (owner only, ONE_ACCOUNT on) ?a=&b=: the preview of joining two accounts of one person (which stays, each side's ways, sites, billing, notes); refusals in words
+ *   POST /admin/cloud/customer/join → (owner only, ONE_ACCOUNT on) {a, b, confirm: true, asked}: joins them, writes a note with `asked` (where the person asked) on the kept account, emails both addresses once
  *   POST /admin/cloud/customer/log  → (owner only) {account_id, kind: note|replied|call|asked, text?, site_id?, save_as?, reason?}: one line of the log
  *   POST /admin/cloud/customer/log/remove → (owner only) {id}: one line of the log goes
  *   POST /admin/cloud/customer/log/told → (owner only) {id, told?}: the person was told about what they asked for (told: false takes it back)
@@ -114,7 +116,7 @@ import { planFirstPass, applyFirstPass, publicFirstPass, firstPassSentence, astr
 import { planUpdate, applyUpdate, publicUpdate, updateSentence, editorStanding, latestStamp, rememberLatest, noteRepoBuild, UPDATE_COMMAND } from './update.js';
 import { checkSite, editingOffLine, domainWaitingLine } from './sitecheck.js';
 import { noteActivity, notePublished, noteSiteRemoved, forgetActivity, activityOn, activityPage, recentActivity, subscriptionStarts } from './activity.js';
-import { cardOn, customerPage, saveCard, addLog, removeLine, markTold, noteFreeDays, cardFacts, withCards, csvFacts, customersCsv, operatorTimeZone, dayIn, LEFT_REASONS, answering } from './customer-card.js';
+import { cardOn, customerPage, saveCard, addLog, addLine, removeLine, markTold, noteFreeDays, cardFacts, withCards, csvFacts, customersCsv, operatorTimeZone, dayIn, LEFT_REASONS, answering } from './customer-card.js';
 import { NEED_KEY_RE, NEEDS_HIDE_DAYS, carriedKey, needsFor, needsInOrder, foldNeeds } from './needs.js';
 import { pastSites } from './past-sites.js';
 import { autoMoreDays, tryNote, sendAsked, skipNote, pauseAll } from './auto-notes.js';
@@ -894,6 +896,25 @@ const JOIN_REFUSED = {
 const WAY_LAST = 'You need at least one way to sign in, so this one stays.';
 const WAY_OPERATOR = 'GitHub is how the person who runs this Kiln signs in, so it stays on this account.';
 const WAY_NOT_THERE = "This account doesn't sign in that way, so there was nothing to remove.";
+// Adding a way to sign in that has no account of its own (the join's other sign-in found none).
+const WAY_HAS = {
+  google: 'This account already signs in with a Google account. Remove that one first, then add the other. Nothing was changed.',
+  email: 'This account already signs in with a link sent to an address. Remove that one first, then add the other. Nothing was changed.',
+};
+const WAY_TAKEN = 'That way to sign in belongs to another Kiln account now. Nothing was changed.';
+// The operator's join (/admin/cloud/customer/join): only when the person asked in writing.
+const OP_JOIN_REFUSED = {
+  same: 'That is the same account twice. Pick the other account.',
+  missing: 'One of these accounts is not there any more: it may have been joined or deleted already. Open the customer again.',
+  both_billing: 'Both accounts have billing, so Kiln cannot join them. Settle the billing by hand first, so that only one of them has a subscription or a billing customer, then join.',
+  both_github: 'Each account signs in with a different GitHub account, so they cannot be joined. The person can take GitHub off one of them on its Account page first.',
+  both_google: 'Each account signs in with a different Google account, so they cannot be joined. The person can take Google off one of them on its Account page first.',
+  both_email: 'Each account signs in with a link sent to a different address, so they cannot be joined. The person can take the email link off one of them on its Account page first.',
+  operator: 'Your own account is never joined to another.',
+  not_ready: 'This database cannot keep a join yet: migration 0034 has not run. Nothing was changed.',
+};
+const OP_JOIN_NOT_NOW = 'The join did not go through just now. Nothing was changed. Open the customer again and try once more.';
+const OP_JOIN_ASKED = 'Say where they asked: their words, or the date of their email. Nothing was changed.';
 
 /** Whether the database has account_joins (migration 0034). Without it nothing is joined. */
 async function canJoin(env) {
@@ -917,10 +938,13 @@ async function joinWaiting(env, code) {
  * Step 3: the other account's sign-in came back. The code is taken away
  * before anything else; `find` then answers that account's id (or null, no
  * account), and throws when the sign-in did not say who the person is.
+ * `add` is that sign-in's own way ({ kind: 'google', sub, email } or
+ * { kind: 'email', email }), kept only when it has no account, so the
+ * person can add it to the asking account (/cloud/join/finish).
  * Answers where the person goes: the dashboard with
  * `?join=confirm#kc_join=<key>`, `?join=expired` or `?join=failed`.
  */
-async function joinCameBack(env, dash, code, find) {
+async function joinCameBack(env, dash, code, find, add = null) {
   let asked = null;
   if (LINK_CODE.test(String(code || ''))) {
     try { asked = await env.KILN.get(`join:${code}`, 'json'); } catch { asked = null; }
@@ -934,7 +958,10 @@ async function joinCameBack(env, dash, code, find) {
     return joinBack(dash, 'failed');
   }
   const key = linkCode();
-  await env.KILN.put(`joinback:${key}`, JSON.stringify({ account_id: asked.account_id, by: asked.by, code: await fingerprint(code), other }), { expirationTtl: 600 });
+  // A sign-in with no account of its own (Google, or our link) is kept as a way the person may add to the asking account.
+  const back = { account_id: asked.account_id, by: asked.by, code: await fingerprint(code), other };
+  if (!other && add) back.add = add;
+  await env.KILN.put(`joinback:${key}`, JSON.stringify(back), { expirationTtl: 600 });
   return `${joinBack(dash, 'confirm')}#kc_join=${key}`;
 }
 /** Step 3 for GitHub: the account is the one holding GitHub's number for the person. Their token is not kept. */
@@ -997,6 +1024,101 @@ async function joinSide(env, id) {
     paid_sites: sites.filter(s => s.subscription_id).length,
     billing: await hasBilling(env, id),
   };
+}
+/** Ways to sign in as words for an email: "GitHub (@ada)", "Google (a@gmail.com)", "a link sent to a@b.c". */
+const wayWords = (ways) => ways.map(w => w.kind === 'github' ? `GitHub (${w.label})` : w.kind === 'google' ? `Google (${w.label})` : `a link sent to ${w.label}`);
+/**
+ * Adds a way to sign in that has no account of its own to the signed-in
+ * account (the join's other sign-in found none): only when the account has
+ * none of that kind (mayAddWay), and the statement checks it again, so two
+ * adds at once write one. Another account that took the way meanwhile is
+ * caught by the UNIQUE index, and nothing changes.
+ */
+async function addWayCame(env, accountId, add) {
+  const row = await env.kiln_cloud.prepare('SELECT id, github_id, github_login, google_sub, signin_email FROM accounts WHERE id = ?').bind(accountId).first();
+  if (!row) return json({ error: 'not signed in' }, 401);
+  if (!mayAddWay(row, add.kind, { adminId: env.CLOUD_ADMIN_ID })) return json({ error: WAY_HAS[add.kind], code: 'has_way' }, 409);
+  let done;
+  try {
+    done = add.kind === 'google'
+      ? await env.kiln_cloud.prepare('UPDATE accounts SET google_sub = ?, google_email = ? WHERE id = ? AND google_sub IS NULL').bind(String(add.sub), String(add.email), accountId).run()
+      : await env.kiln_cloud.prepare('UPDATE accounts SET signin_email = ? WHERE id = ? AND signin_email IS NULL').bind(String(add.email), accountId).run();
+  } catch (e) {
+    console.warn(JSON.stringify({ evt: 'cloud_way_not_added', detail: String(e?.message || e).slice(0, 160) }));
+    return json({ error: WAY_TAKEN, code: 'taken' }, 409);
+  }
+  if (!(done?.meta?.changes > 0)) return json({ error: WAY_HAS[add.kind], code: 'has_way' }, 409);
+  return json({ ok: true, added: add.kind, ways: waysOf(await wayRow(env, accountId)) }, 200, { 'Cache-Control': 'no-store' });
+}
+/** The automatic notes' settings of an account, for the operator's preview of a join. */
+async function notesSide(env, id) {
+  try {
+    const r = await env.kiln_cloud.prepare('SELECT notes_stopped_at, notes_paused_until FROM accounts WHERE id = ?').bind(id).first();
+    return { notes: { stopped_at: r?.notes_stopped_at ?? null, paused_until: r?.notes_paused_until ?? null } };
+  } catch { return { notes: null }; }
+}
+/**
+ * The operator joins two accounts of one person (GET = the preview, POST
+ * with confirm and `asked` = the join), only when that person asked in
+ * writing; `asked` says where (their words, or the date of their email) and
+ * goes on the kept account's log as a note. Which account stays is
+ * keptAccount's rule; both with billing, two ways of one kind, or the
+ * operator's own account are refused in words. Afterwards both addresses get
+ * one email each.
+ */
+async function operatorJoin(request, env, url, { dash, later }) {
+  const get = request.method === 'GET';
+  const body = get ? null : await request.json().catch(() => ({}));
+  const a = String((get ? url.searchParams.get('a') : body?.a) || ''), b = String((get ? url.searchParams.get('b') : body?.b) || '');
+  const refuse = (why, status = 409) => json({ ok: false, error: OP_JOIN_REFUSED[why] || OP_JOIN_REFUSED.missing, code: OP_JOIN_REFUSED[why] ? why : 'missing' }, status);
+  if (!(await canJoin(env))) return refuse('not_ready', 503);
+  const opId = await operatorAccountId(env);
+  if (opId && (a === opId || b === opId)) return refuse('operator');
+  const choice = await keptAccount(env, a, b, { by: 'operator' });
+  if (!choice.ok) return refuse(choice.refused);
+  const { kept, joined } = choice;
+  if (get) {
+    const side = async (id) => ({ ...(await joinSide(env, id)), ...(await notesSide(env, id)) });
+    const A = await side(a), B = await side(b);
+    return json({ ok: true, stays: kept === a ? 'a' : 'b', kept, joined, because: A.billing || B.billing ? 'billing' : 'older', a: A, b: B }, 200, { 'Cache-Control': 'no-store' });
+  }
+  if (body?.confirm !== true) return json({ ok: false, error: 'Nothing was changed: the join needs confirm: true.', code: 'confirm' }, 400);
+  const asked = String(body?.asked ?? '').replace(/\s+/g, ' ').trim().slice(0, 500);
+  if (!asked) return json({ ok: false, error: OP_JOIN_ASKED, code: 'asked' }, 400);
+  // Both addresses and the joined account's name, read while it is still there.
+  const toKept = await accountAddress(env, kept), toJoined = await accountAddress(env, joined);
+  const who = waysOf(await wayRow(env, joined))[0]?.label || joined;
+  let out;
+  try { out = await joinAccounts(env, kept, joined, 'operator'); }
+  catch (e) {
+    console.warn(JSON.stringify({ evt: 'cloud_join_not_finished', stage: 'operator', detail: String(e?.message || e).slice(0, 160) }));
+    return json({ ok: false, error: OP_JOIN_NOT_NOW, code: 'not_now' }, 503);
+  }
+  if (!out.ok) return out.refused === 'changed' || out.refused === 'other_stays' ? json({ ok: false, error: OP_JOIN_NOT_NOW, code: 'not_now' }, 503) : refuse(out.refused);
+  try { await addLine(env, { account_id: kept, kind: 'note', text: `Joined ${who} into this account. Where they asked: ${asked}`, by: 'operator' }); }
+  catch (e) { console.warn(JSON.stringify({ evt: 'join_note_not_written', detail: String(e?.message || e).slice(0, 160) })); }
+  const ways = waysOf(await wayRow(env, kept));
+  const tidy = (async () => {
+    await afterJoin(env, kept, joined);
+    const mail = accountsJoinedMail({ ways: wayWords(ways), dashboard: dash, operator: operatorFirst(env), by: 'operator' });
+    if (toKept) await sendOnce(env, `joined:${joined}`, toKept, mail);
+    if (toJoined && toJoined !== toKept) await sendOnce(env, `joined:${joined}:from`, toJoined, mail);
+  })().catch(e => console.warn(JSON.stringify({ evt: 'after_operator_join_failed', detail: String(e?.message || e).slice(0, 160) })));
+  if (typeof later === 'function') later(tidy); else await tidy;
+  return json({ ok: true, kept, joined, ways }, 200, { 'Cache-Control': 'no-store' });
+}
+/** The customer page's joins (ONE_ACCOUNT on): that a join can be offered, and the accounts joined into this one, from account_joins. */
+async function withJoins(env, said, account) {
+  if (!oneAccountOn(env) || !said || said.status !== 200 || !said.body || said.body.recording === false) return said;
+  let rows = [];
+  try { rows = (await env.kiln_cloud.prepare('SELECT from_id, from_row, at, "by" FROM account_joins WHERE into_id = ? ORDER BY at DESC LIMIT 20').bind(String(account || '')).all())?.results || []; }
+  catch { rows = []; }
+  const joined_from = rows.map(r => {
+    let f = {};
+    try { f = JSON.parse(r.from_row) || {}; } catch { f = {}; }
+    return { from_id: r.from_id, who: f.github_login ? `@${f.github_login}` : (f.google_email || f.signin_email || f.email || r.from_id), at: r.at, by: r.by };
+  });
+  return { ...said, body: { ...said.body, joins: { can: true, joined_from } } };
 }
 /** Signs out every other session of this account that came in by `way`: a way taken off lets nobody in. */
 async function endWaySessions(env, accountId, way, keep) {
@@ -2971,7 +3093,7 @@ export async function googleDashboardSignIn(env, state, { identity = null, page 
   if (!sub || !email || String(info.email_verified) !== 'true') return refuse(UNCONFIRMED_GOOGLE);
   const name = String(info.name || '').replace(/[<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, 120) || null;
   // A person joining their other account (the /cloud/join routes): that account is the one with this Google id. Nobody is signed in.
-  if (state && state.join && oneAccountOn(env)) return Response.redirect(await joinCameBack(env, dash, state.join, async () => (await env.kiln_cloud.prepare('SELECT id FROM accounts WHERE google_sub = ?').bind(sub).first())?.id), 302);
+  if (state && state.join && oneAccountOn(env)) return Response.redirect(await joinCameBack(env, dash, state.join, async () => (await env.kiln_cloud.prepare('SELECT id FROM accounts WHERE google_sub = ?').bind(sub).first())?.id, { kind: 'google', sub, email }), 302);
   let account;
   try { account = await googleAccount(env, { sub, email, name, email_verified: info.email_verified, hd: typeof info.hd === 'string' ? info.hd : null }); }
   catch (e) { return refuse(ACCOUNT_NOT_READY, e && e.message); }
@@ -3005,7 +3127,7 @@ export async function emailDashboardSignIn(env, { email, exp, join = null } = {}
   // `exp` is when the link or code that brought the person here stops working: it proves the address only before then.
   const proved = !!provedAddress('email', { email: address, byOurLink: Number(exp) > Date.now() });
   // A person joining their other account (the /cloud/join routes): that account is the one whose email way this address is. Nobody is signed in.
-  if (join && oneAccountOn(env)) return Response.redirect(proved ? await joinCameBack(env, dash, join, async () => (await env.kiln_cloud.prepare('SELECT id FROM accounts WHERE signin_email = ?').bind(address).first())?.id) : joinBack(dash, 'expired'), 302);
+  if (join && oneAccountOn(env)) return Response.redirect(proved ? await joinCameBack(env, dash, join, async () => (await env.kiln_cloud.prepare('SELECT id FROM accounts WHERE signin_email = ?').bind(address).first())?.id, { kind: 'email', email: address }) : joinBack(dash, 'expired'), 302);
   try { found = await emailAccount(env, address, { proved }); }
   catch (e) { return refuse(EMAIL_ACCOUNT_NOT_READY, e && e.message); }
   if (found.twice) return refuse(TWO_ACCOUNTS);
@@ -3315,7 +3437,12 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     if (!theirs) return gone();
     if (!(await canJoin(env))) return json({ error: JOIN_NOT_READY, code: 'not_ready' }, 503);
     const refuse = (why) => json({ error: JOIN_REFUSED[why] || JOIN_EXPIRED, code: JOIN_REFUSED[why] ? why : 'expired' }, JOIN_REFUSED[why] ? 409 : 410);
-    if (!back.other) return refuse('no_account');
+    if (!back.other) {
+      const add = back.add && ((back.add.kind === 'google' && back.add.sub && back.add.email) || (back.add.kind === 'email' && back.add.email)) ? back.add : null;
+      if (!add) return refuse('no_account');
+      if (confirm !== true) return json({ ok: true, add: { kind: add.kind, label: add.email } }, 200, { 'Cache-Control': 'no-store' });
+      return addWayCame(env, sess.account_id, add);
+    }
     const opId = await operatorAccountId(env);
     if (opId && (opId === back.other || opId === sess.account_id)) return refuse('operator');
     const choice = await keptAccount(env, sess.account_id, back.other, { by: 'person' });
@@ -4862,9 +4989,14 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     // the only writer of both tables). While CUSTOMER_CARD is anything but "on", each answers that nothing is
     // recorded and neither reads nor writes. None of them sends anything to anyone, but for POST /admin/cloud/write,
     // which sends the one note the operator wrote to the one person it is for.
+    // The operator's join of two accounts of one person (operatorJoin above). Only while ONE_ACCOUNT is on.
+    if (path === '/admin/cloud/customer/join' && (request.method === 'GET' || request.method === 'POST')) {
+      if (!oneAccountOn(env)) return json({ error: 'not found' }, 404);
+      return operatorJoin(request, env, url, { dash, later: tools.later });
+    }
     const cardRoute = {
       // While the operator's two copy actions are on, the page also says how each copied site's copy stands (`copies`) and that a copy can be started (`can`).
-      'GET /admin/cloud/customer': async () => withCopies(env, await customerPage(env, url.searchParams.get('account')), url.searchParams.get('account')),
+      'GET /admin/cloud/customer': async () => withJoins(env, await withCopies(env, await customerPage(env, url.searchParams.get('account')), url.searchParams.get('account')), url.searchParams.get('account')),
       'POST /admin/cloud/customer/card': async () => saveCard(env, await request.json().catch(() => null)),
       'POST /admin/cloud/customer/log': async () => addLog(env, await request.json().catch(() => null)),
       'POST /admin/cloud/customer/log/remove': async () => removeLine(env, await request.json().catch(() => null)),
