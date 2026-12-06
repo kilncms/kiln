@@ -1566,13 +1566,32 @@ export function daysLeft(began, now = Date.now()) {
  * without a mark. GitHub is asked with the App's token for the repository, which
  * is not kept (tools.lookToken) and, when it is new, is handed back at the end.
  */
+// The address a site is live at, as typed when a repository is added or when its owner changes it: a web address
+// whose host name people can reach, with a dot and an ending of letters (.com, .org, .studio). A single word such as
+// "cloudflare", words with spaces, "localhost", a bare number address or a name only a home network knows are
+// refused with one sentence, and https:// is added when it was left out. Answers the origin, or null.
+const LIVE_HOST = /^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+([a-z]{2,63}|xn--[a-z0-9-]{1,59})$/;
+const LIVE_NOT_PUBLIC = /(^|\.)(localhost|local|localdomain|internal|intranet|lan|home|corp|private|invalid)$/;
+export const LIVE_ADDRESS_SAY = 'That is not a web address. Type the address where people see your site today, such as https://www.yoursite.com.';
+export function liveOrigin(text) {
+  if (typeof text !== 'string') return null;
+  let t = text.trim();
+  if (!t || t.length > 300 || /[\s\u0000-\u001f\u007f\\]/.test(t)) return null;
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(t)) t = `https://${t.replace(/^\/+/, '')}`;
+  let u; try { u = new URL(t); } catch { return null; }
+  if ((u.protocol !== 'https:' && u.protocol !== 'http:') || u.username || u.password) return null;
+  const host = u.hostname.toLowerCase();
+  if (!LIVE_HOST.test(host) || LIVE_NOT_PUBLIC.test(host)) return null;
+  return u.origin;
+}
+
 async function lookAtRepo(env, { sess, repo, origin, tools = {}, worker, now = Date.now() }) {
   const refused = (status, body) => ({ ok: true, look: 'repo', add: { status, ...body }, free_days: 0 });
   if (withoutGitHub(sess)) return refused(403, { error: NEEDS_GITHUB_TO_ADD, code: 'needs_github' });
   if (!REPO_NAME.test(repo)) return refused(400, { error: 'The repository should look like owner/name, for example acme/website.' });
   if (inKeepOrg(env, repo)) return refused(403, { error: keepSentence('in_keep_org'), code: 'in_keep_org' });
   let o = null;
-  if (origin) { try { o = new URL(origin).origin; } catch { return refused(400, { error: 'The live site address should be a full web address, such as https://yoursite.com.' }); } }
+  if (origin) { o = liveOrigin(origin); if (!o) return refused(400, { error: LIVE_ADDRESS_SAY, code: 'not_an_address' }); }
   const owner = repo.split('/')[0].toLowerCase();
   const ownsIt = owner === String(sess.login || '').toLowerCase() || await userCanPush(sess.gh, repo);
   if (!ownsIt) return refused(403, { error: NOT_YOUR_REPO });
@@ -1592,7 +1611,15 @@ async function lookAtRepo(env, { sess, repo, origin, tools = {}, worker, now = D
     if (token) {
       try {
         const plan = await planPrepare({ token, repo, worker });
-        prepare = plan.state === 'ready' || plan.state === 'prepared' ? { state: plan.state } : { state: plan.state, sentence: prepareSentence(plan.state, { repo }) };
+        // Ready: what the commit "Add Kiln to this site" would add and change, by name, so the wizard can show it before
+        // anything is made; with it, what "Mark a first pass of what can be edited" would mark (read only, as its GET).
+        prepare = plan.state === 'ready' || plan.state === 'prepared' ? { ...publicPlan(plan, { repo }), state: plan.state } : { state: plan.state, sentence: prepareSentence(plan.state, { repo }) };
+        if (plan.state === 'ready') {
+          try {
+            const fp = publicFirstPass(await planFirstPass({ token, repo, astroChange: true }), { repo });
+            prepare.firstpass = { state: fp.state, ...(fp.pages ? { pages: fp.pages } : {}), ...(fp.marks ? { marks: fp.marks } : {}), ...(fp.move ? { move: fp.move } : {}) };
+          } catch { prepare.firstpass = { state: 'github' }; }
+        }
       } catch { prepare = { state: 'github', sentence: prepareSentence('github', { repo }) }; }
       if (hostingOn(env)) { try { hosting = await hostingLook({ token, repo }); } catch { hosting = { can: null, code: 'github', sentence: hostingSentence('github') }; } }
     }
@@ -3982,7 +4009,8 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) return json({ error: 'The repository should look like owner/name, for example acme/website.' }, 400);
     // A repository in the organization where Kiln keeps sites' files is nobody's to add: such a site is started, never added.
     if (inKeepOrg(env, repo)) return json({ error: keepSentence('in_keep_org'), code: 'in_keep_org' }, 403);
-    let o; try { o = new URL(origin).origin; } catch { return json({ error: 'The live site address should be a full web address, such as https://yoursite.com.' }, 400); }
+    const o = liveOrigin(origin);
+    if (!o) return json({ error: LIVE_ADDRESS_SAY, code: 'not_an_address' }, 400);
     // Ownership: the signer must actually own/push this repo. Installation
     // existence is NOT authorization. A repo under the signer's own account
     // (owner === their login) is theirs by definition; otherwise (an org repo)
@@ -4030,6 +4058,27 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     ]);
     // `free_days`: one sentence for the dashboard to show when this site got no free days of its own, or fewer than seven.
     return json({ ok: true, site, checkout, ...(days.sentence ? { free_days: days.sentence } : {}) });   // checkout is null until Stripe's keys are set
+  }
+
+  // The live address of a site added from GitHub, changed by its owner (the wizard's "Change the address" while it
+  // waits for the host to publish). Only a site of this account on Kiln Cloud whose files Kiln does not keep: a hosted
+  // site's address is the hosting's. The new address follows the rule of adding, and one that is another site's is
+  // refused as adding refuses it.
+  if (path === '/cloud/sites/address' && request.method === 'POST') {
+    if (!sess) return json({ error: 'not signed in' }, 401);
+    const { id, origin } = await request.json().catch(() => ({}));
+    const site = id ? await env.kiln_cloud.prepare('SELECT id, repo, origin, plan, kept FROM sites WHERE id = ? AND account_id = ?').bind(String(id), sess.account_id).first() : null;
+    if (!site) return json({ error: 'That site is not on this account.', code: 'no_such_site' }, 404);
+    if (site.kept || site.plan !== 'cloud') return json({ error: 'This site’s address is the one our hosting gives it. You can add a domain of your own on your Kiln account page.', code: 'hosted' }, 409);
+    const o = liveOrigin(origin);
+    if (!o) return json({ error: LIVE_ADDRESS_SAY, code: 'not_an_address' }, 400);
+    if (o === site.origin) return json({ ok: true, origin: o });
+    if (await env.kiln_cloud.prepare('SELECT id FROM sites WHERE origin = ? AND id != ?').bind(o, site.id).first()) {
+      return json({ error: 'That site address is already on Kiln Cloud. If it is yours and you cannot see it here, write to hello@kilncms.com.', code: 'taken' }, 409);
+    }
+    await env.kiln_cloud.prepare('UPDATE sites SET origin = ? WHERE id = ?').bind(o, site.id).run();
+    await notifyOwner(env, `Live address changed: ${site.repo}`, [`From ${site.origin} to ${o}`, `By: ${signedInAs(sess)}`]);
+    return json({ ok: true, origin: o });
   }
 
   // A look before adding (GET /cloud/sites/look): what adding a repository

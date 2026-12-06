@@ -142,7 +142,7 @@ test('what adding would refuse is the whole answer, with the same sentence and s
     ['bo', 'repo=ada/club', 403, NOT_YOURS],
     ['ada', 'repo=not a name', 400, /owner\/name/],
     ['ada', 'repo=kiln-sites/ada-kept', 403, /one Kiln keeps/],
-    ['ada', 'repo=ada/new&origin=not-an-address', 400, /full web address/],
+    ['ada', 'repo=ada/new&origin=not-an-address', 400, /not a web address/],
     ['ada', 'repo=ada/new', 409, /not installed/],
     ['gus', 'repo=ada/club', 403, /needs a GitHub sign-in/],
   ];
