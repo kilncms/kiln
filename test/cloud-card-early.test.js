@@ -1,0 +1,172 @@
+/**
+ * The card asked for after the first published change (CARD_EARLY, engage.js).
+ *
+ *   · Checkout for a site on its own free days asks Stripe for a trial that
+ *     ends when the free days end, so the first charge falls then; when that
+ *     end is less than Stripe's 48 hours (and a margin) away, no trial: the
+ *     charge is at once, as before.
+ *   · Only Stripe's signed notice marks the card. The site stays `trialing`,
+ *     now with its subscription, and from then on no free-days reminder, no
+ *     expiry and no "trial ended" mail touch it, even past the end.
+ *   · A first charge that fails takes the failed-payment path.
+ *   · Off, Checkout and the dashboard's list are what they were.
+ *
+ * The real handlers run over a SQLite-backed D1 stand-in; Stripe is a fetch
+ * stand-in that records every call. The real billing API is never called.
+ */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createHmac } from 'node:crypto';
+import worker from '../worker/index.js';
+import { expireStaleTrials, remindEndingTrials } from '../worker/cloud.js';
+import { fakeKV, withFetch, jsonRes } from './worker-harness.js';
+import { cloudEnv, addSite, d1Skip } from './d1-fake.js';
+
+const API = 'https://api.stripe.com/v1';
+const DAY = 86400e3;
+const get = (env, path, token = 'tok') => worker.fetch(new Request(`https://worker.example${path}`, { headers: { Authorization: `Bearer ${token}` } }), env);
+const stripe = async (url, init) => {
+  if (url === `${API}/checkout/sessions` && init.method === 'POST') return jsonRes({ id: 'cs_1', url: 'https://checkout.stripe.com/c/pay/cs_1' });
+};
+const sent = (calls) => Object.fromEntries(new URLSearchParams(calls.find(c => c.url === `${API}/checkout/sessions`).body));
+const on = (extra = {}) => cloudEnv(fakeKV(), { CARD_EARLY: 'on', ...extra });
+const row = (env, id = 'site-1') => env.kiln_cloud.row('SELECT * FROM sites WHERE id = ?', id);
+const me = async (env) => Object.fromEntries((await (await get(env, '/cloud/me')).json()).sites.map(s => [s.id, s]));
+
+let seq = 0;
+const event = (type, object) => JSON.stringify({ id: `evt_ce_${++seq}`, object: 'event', type, created: Math.floor(Date.now() / 1000), data: { object } });
+const sign = (body, secret = 'whsec') => { const t = Math.floor(Date.now() / 1000); return `t=${t},v1=${createHmac('sha256', secret).update(`${t}.${body}`).digest('hex')}`; };
+const deliver = async (env, body, header = sign(body)) => (await worker.fetch(new Request('https://worker.example/cloud/webhook/stripe', { method: 'POST', headers: { 'Stripe-Signature': header }, body }), env)).status;
+const cardTaken = (chargesOn) => event('checkout.session.completed', {
+  id: 'cs_1', object: 'checkout.session', mode: 'subscription', payment_status: 'no_payment_required', client_reference_id: 'site-1',
+  metadata: { site_id: 'site-1', charges_on: String(chargesOn) }, customer: 'cus_1', subscription: 'sub_1', customer_details: { email: 'ada@example.com' },
+});
+const mailbox = () => { const out = []; return { out, binding: { send: async (m) => { out.push(m); } } }; };
+
+test('checkout: on free days the trial ends when the free days end; too close to the end, no trial', { skip: d1Skip }, async () => {
+  for (const [ago, trial] of [[1 * DAY, true], [4.9 * DAY, true], [5.2 * DAY, false], [6.9 * DAY, false]]) {
+    const env = on();
+    const created = Date.now() - ago;
+    addSite(env, { status: 'trialing', created_at: created });
+    await withFetch(stripe, async (calls) => {
+      assert.equal((await get(env, '/cloud/checkout?site=site-1')).status, 200);
+      const p = sent(calls);
+      const end = Math.floor((created + 7 * DAY) / 1000);
+      if (trial) {
+        assert.equal(p['subscription_data[trial_end]'], String(end), `${ago / DAY} days in`);
+        assert.equal(p['subscription_data[trial_settings][end_behavior][missing_payment_method]'], 'cancel');
+        assert.equal(p.payment_method_collection, 'always');
+        assert.equal(p['subscription_data[metadata][charges_on]'], String(end * 1000));
+        assert.equal(p['metadata[charges_on]'], String(end * 1000));
+      } else {
+        for (const k of Object.keys(p)) assert.ok(!/trial|charges_on|payment_method_collection/.test(k), `${ago / DAY} days in: ${k}`);
+      }
+    });
+  }
+});
+
+test('checkout: a site already paid for, or one whose free days are over, gets no trial', { skip: d1Skip }, async () => {
+  const env = on();
+  addSite(env, { status: 'canceled', created_at: Date.now() - 30 * DAY });
+  await withFetch(stripe, async (calls) => {
+    assert.equal((await get(env, '/cloud/checkout?site=site-1')).status, 200);
+    for (const k of Object.keys(sent(calls))) assert.ok(!/trial|charges_on/.test(k), k);
+  });
+});
+
+test('off: Checkout asks for exactly what it asked for before, and the list has no card fields', { skip: d1Skip }, async () => {
+  for (const value of [undefined, 'off', 'ON']) {
+    const env = cloudEnv(fakeKV(), value === undefined ? {} : { CARD_EARLY: value });
+    addSite(env, { status: 'trialing', created_at: Date.now() - DAY, last_publish: Date.now() });
+    await withFetch(stripe, async (calls) => {
+      await get(env, '/cloud/checkout?site=site-1');
+      assert.deepEqual(Object.keys(sent(calls)).sort(), ['cancel_url', 'client_reference_id', 'customer_email', 'line_items[0][price]', 'line_items[0][quantity]', 'managed_payments[enabled]',
+        'metadata[period]', 'metadata[plan]', 'metadata[site_id]', 'mode', 'subscription_data[metadata][period]', 'subscription_data[metadata][plan]', 'subscription_data[metadata][site_id]', 'success_url']);
+    });
+    const s = (await me(env))['site-1'];
+    for (const k of ['card_added', 'card_ask', 'charges_on']) assert.equal(k in s, false, `${value}: ${k}`);
+  }
+});
+
+test('the list: the bar is asked for after the first published change, not before, and not when the end is too close', { skip: d1Skip }, async () => {
+  const env = on();
+  const now = Date.now();
+  addSite(env, { id: 'published', origin: 'https://a.example', status: 'trialing', created_at: now - DAY, last_publish: now - 60e3 });
+  addSite(env, { id: 'quiet', origin: 'https://b.example', status: 'trialing', created_at: now - DAY });
+  addSite(env, { id: 'late', origin: 'https://c.example', status: 'trialing', created_at: now - 6 * DAY, last_publish: now - 60e3 });
+  addSite(env, { id: 'paid', origin: 'https://d.example', status: 'active', stripe_subscription_id: 'sub_9', created_at: now - 40 * DAY, last_publish: now });
+  const by = await me(env);
+  assert.deepEqual([by.published.card_ask, by.published.card_added, by.published.charges_on], [true, false, now - DAY + 7 * DAY]);
+  assert.deepEqual([by.quiet.card_ask, by.quiet.charges_on], [false, now - DAY + 7 * DAY]);
+  assert.deepEqual([by.late.card_ask, by.late.charges_on], [false, null]);
+  assert.deepEqual([by.paid.card_ask, by.paid.card_added, by.paid.charges_on], [false, false, null]);
+});
+
+test('webhook: the card is marked from Stripe\'s signed notice alone; a forged notice, Checkout itself or the way back change nothing', { skip: d1Skip }, async () => {
+  const env = on();
+  const created = Date.now() - DAY, end = created + 7 * DAY;
+  addSite(env, { status: 'trialing', created_at: created, last_publish: Date.now() });
+  const body = cardTaken(end);
+  for (const header of [sign(body, 'whsec_other'), '', 't=1,v1=zz']) assert.equal(await deliver(env, body, header), 400);
+  await withFetch(stripe, async () => { await get(env, '/cloud/checkout?site=site-1'); });
+  await get(env, '/cloud/me?subscribed=site-1');
+  assert.equal(row(env).stripe_subscription_id, null);
+  let s = (await me(env))['site-1'];
+  assert.deepEqual([s.card_added, s.card_ask, s.subscribed], [false, true, false]);
+
+  assert.equal(await deliver(env, body), 200);
+  assert.deepEqual([row(env).status, row(env).stripe_subscription_id, row(env).access_until], ['trialing', 'sub_1', null]);
+  s = (await me(env))['site-1'];
+  assert.deepEqual([s.card_added, s.card_ask, s.charges_on, s.subscribed, s.editable, s.trial_ends], [true, false, end, true, true, null]);
+  assert.equal(JSON.stringify(s).includes('sub_1'), false);
+
+  // Stripe's own word on the subscription keeps it trialing, and its trial_end is the day shown.
+  const stripeEnd = Math.floor(end / 1000) + 60;
+  assert.equal(await deliver(env, event('customer.subscription.created', {
+    id: 'sub_1', object: 'subscription', customer: 'cus_1', status: 'trialing', trial_end: stripeEnd, cancel_at_period_end: false, cancel_at: null, ended_at: null,
+    metadata: { site_id: 'site-1' }, items: { data: [{ current_period_end: stripeEnd, price: { id: 'price_cloud' } }] },
+  })), 200);
+  assert.equal(row(env).status, 'trialing');
+  assert.equal((await me(env))['site-1'].charges_on, stripeEnd * 1000);
+});
+
+test('webhook: a paid checkout without the service\'s day (a card taken at once) is active, as before', { skip: d1Skip }, async () => {
+  const env = on();
+  addSite(env, { status: 'trialing', created_at: Date.now() - 6 * DAY });
+  const body = event('checkout.session.completed', { id: 'cs_2', object: 'checkout.session', mode: 'subscription', payment_status: 'paid', client_reference_id: 'site-1', metadata: { site_id: 'site-1' }, customer: 'cus_1', subscription: 'sub_2' });
+  assert.equal(await deliver(env, body), 200);
+  assert.equal(row(env).status, 'active');
+});
+
+test('with a card: no "ends in two days" mail, no expiry, no "trial ended" mail, and editing stays on past the end', { skip: d1Skip }, async () => {
+  const mail = mailbox();
+  const env = on({ NOTIFY: mail.binding, CUSTOMER_MAIL_FROM: 'kiln@example.com' });
+  const now = Date.now();
+  // Two days before the end (the reminder's window), with a card and without one.
+  addSite(env, { id: 'site-1', origin: 'https://card.example', status: 'trialing', created_at: now - 5.5 * DAY });
+  addSite(env, { id: 'bare', origin: 'https://bare.example', status: 'trialing', created_at: now - 5.5 * DAY });
+  assert.equal(await deliver(env, cardTaken(now + 1.5 * DAY)), 200);
+  assert.equal(await remindEndingTrials(env, now), 1, 'only the site without a card');
+  // The clock moved past the end of both sites' free days.
+  env.kiln_cloud.exec('UPDATE sites SET created_at = ?', now - 8 * DAY);
+  mail.out.length = 0;
+  await expireStaleTrials(env);
+  assert.equal(row(env).status, 'trialing', 'the site with a card keeps editing');
+  assert.equal(row(env, 'bare').status, 'canceled');
+  const toCard = mail.out.filter(m => JSON.stringify(m).includes('card.example'));
+  assert.equal(toCard.length, 0, 'nothing about the site with a card');
+  assert.ok(mail.out.some(m => JSON.stringify(m).includes('bare.example')), 'the site without one was told');
+  assert.equal((await me(env))['site-1'].editable, true);
+});
+
+test('with a card: a first charge that fails takes the failed-payment path', { skip: d1Skip }, async () => {
+  const env = on();
+  addSite(env, { status: 'trialing', created_at: Date.now() - 7.5 * DAY });
+  assert.equal(await deliver(env, cardTaken(Date.now() - 0.5 * DAY)), 200);
+  assert.equal(await deliver(env, event('invoice.payment_failed', { id: 'in_1', object: 'invoice', parent: { subscription_details: { subscription: 'sub_1', metadata: { site_id: 'site-1' } } } })), 200);
+  const r = row(env);
+  assert.equal(r.status, 'past_due');
+  assert.ok(Number(r.access_until) > Date.now(), 'grace days, while Stripe tries the card again');
+  const s = (await me(env))['site-1'];
+  assert.deepEqual([s.card_added, s.editable], [false, true]);
+});

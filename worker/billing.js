@@ -116,6 +116,12 @@ export async function stripeCall(env, method, path, params = null) {
 }
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+/**
+ * How far ahead a Stripe trial has to end: Checkout's `subscription_data.trial_end` "Has to be at least 48
+ * hours in the future" (docs.stripe.com/api/checkout/sessions/create), and 15 minutes more for clocks and
+ * a slow page. Free days that end sooner than this get no trial: the first charge is at once.
+ */
+export const STRIPE_TRIAL_MIN_MS = 48 * 3600 * 1000 + 15 * 60 * 1000;
 const backTo = (env, siteId) => {
   let back = env.CLOUD_DASHBOARD || 'https://app.kilncms.com', after = back;
   try { const u = new URL(back); u.searchParams.set('subscribed', siteId); after = u.toString(); back = new URL(back).toString(); } catch { /* a dashboard address that is no URL: sent as it is */ }
@@ -126,17 +132,22 @@ const backTo = (env, siteId) => {
  * A Checkout Session for one site: the one price of the site's plan and
  * period, Managed Payments on, and the customer sent back to the dashboard.
  * The free days are Kiln's own and need no card, so no Stripe trial is asked
- * for. The site's id rides on the session and on the subscription, which is
+ * for, unless `chargesOn` is given (CARD_EARLY, engage.js): then the card is
+ * taken now, Stripe's trial runs to that moment (the end of the site's free
+ * days) and the first charge falls then. The moment rides on the session and
+ * on the subscription as `charges_on`, which tells the webhook the card was
+ * taken for a trial. The site's id rides on the session and on the subscription, which is
  * how the webhook knows which site was paid for. `customer` (an account that
  * has paid before) is used in place of the address. Answers the page's
  * address, or null.
  */
-export async function stripeCheckout(env, site, { email = null, customer = null, period = 'month' } = {}) {
+export async function stripeCheckout(env, site, { email = null, customer = null, period = 'month', chargesOn = null } = {}) {
   const price = stripePrice(env, site.plan, period);
   if (!env.STRIPE_SECRET_KEY || !price) return null;
   const { back, after } = backTo(env, site.id);
   const paidPeriod = periodForPrice(env, price) || 'month';
-  const tags = { site_id: site.id, plan: site.plan === 'managed' ? 'managed' : 'cloud', period: paidPeriod };
+  const trialEnd = Number(chargesOn) > 0 ? Math.floor(Number(chargesOn) / 1000) : null;   // seconds, as Stripe counts
+  const tags = { site_id: site.id, plan: site.plan === 'managed' ? 'managed' : 'cloud', period: paidPeriod, ...(trialEnd ? { charges_on: String(trialEnd * 1000) } : {}) };
   const params = {
     mode: 'subscription',
     line_items: [{ price, quantity: 1 }],
@@ -145,7 +156,8 @@ export async function stripeCheckout(env, site, { email = null, customer = null,
     cancel_url: back,
     client_reference_id: site.id,
     metadata: tags,
-    subscription_data: { metadata: tags },
+    subscription_data: { metadata: tags, ...(trialEnd ? { trial_end: trialEnd, trial_settings: { end_behavior: { missing_payment_method: 'cancel' } } } : {}) },
+    ...(trialEnd ? { payment_method_collection: 'always' } : {}),
     ...(customer ? { customer } : typeof email === 'string' && EMAIL.test(email) ? { customer_email: email } : {}),
   };
   const r = await stripeCall(env, 'POST', '/checkout/sessions', params);
