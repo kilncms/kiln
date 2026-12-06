@@ -1,18 +1,21 @@
 /**
  * The box on kilncms.com, "Email me how Kiln works" (worker/prospects.js,
- * migration 0033): one email with the wording page's words and footer, once
- * per address in 30 days, five asks an hour from one connection, 40 emails an
- * hour for the service, refusals that answer like a sent email, plain errors
- * for a bad address and a failed Turnstile, the switch, the missing secret,
- * a site's address that tries to carry a header or markup, the two origins,
- * the operator's list and its refusals, and the 90-day removal.
+ * migration 0032): one email with the wording page's words and footer, always
+ * "your site" and never the address the visitor typed, once per address in 30
+ * days, five asks an hour from one connection (IPv6 by its /64), five emails
+ * an hour and 20 a day for the service with one alert to the operator a window
+ * and nothing kept while used up, Turnstile's hostname and action, refusals
+ * that answer like a sent email, plain errors for a bad address and a failed
+ * Turnstile, the switch, the missing secret, a body over 8 KB, a site's address
+ * that tries to carry a header or markup, the two origins, the operator's list
+ * and its refusals, and the 90-day removal.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import worker from '../worker/index.js';
 import { fakeKV, withFetch } from './worker-harness.js';
 import { cloudEnv, addAccount, d1Skip } from './d1-fake.js';
-import { prospectsAsk, pruneProspects, THANKS, PROSPECT_FOOTER } from '../worker/prospects.js';
+import { prospectsAsk, prospectsPage, pruneProspects, connectionGroup, THANKS, PROSPECT_FOOTER } from '../worker/prospects.js';
 
 const HOUR = 3600e3, DAY = 86400e3;
 const T0 = Date.UTC(2026, 11, 7, 15, 0);
@@ -35,11 +38,14 @@ function world(extra = {}) {
   return { env, sent, db: env.kiln_cloud };
 }
 
-/** Turnstile answers success only for the token 'good'; every call is kept. */
-const turnstile = (fn) => withFetch(async (url, init) => {
+/** Turnstile answers success only for the token 'good', solved on kilncms.com with the action "prospects" unless `said` says other; every call is kept. */
+const turnstile = (fn, said = {}) => withFetch(async (url, init) => {
   if (url !== VERIFY) return undefined;
-  return new Response(JSON.stringify({ success: init.body.get('secret') === 'ts-secret' && init.body.get('response') === 'good' }), { headers: { 'Content-Type': 'application/json' } });
+  return new Response(JSON.stringify({ success: init.body.get('secret') === 'ts-secret' && init.body.get('response') === 'good', hostname: 'kilncms.com', action: 'prospects', ...said }), { headers: { 'Content-Type': 'application/json' } });
 }, fn);
+const customerMail = (sent) => sent.filter(m => 'text' in m);
+const alerts = (sent) => sent.filter(m => 'raw' in m);
+const ALERTED = { OWNER_ALERTS: 'on', NOTIFY_TO: 'op@example.com' };
 const asking = (body, { origin = SITE, ip = '203.0.113.7', method = 'POST' } = {}) => new Request('https://worker.example/prospects/ask', {
   method, headers: { 'Content-Type': 'application/json', ...(origin ? { Origin: origin } : {}), ...(ip ? { 'CF-Connecting-IP': ip } : {}) },
   body: method === 'POST' ? JSON.stringify(body) : undefined,
@@ -89,12 +95,27 @@ test('a good ask sends exactly one plain email with the page\'s words and footer
   assert.ok(!keys.includes('203.0.113.7') && !keys.includes('bakery'), keys);
 });
 
-test('the site\'s address is filled in as a person writes it', { skip: d1Skip }, async () => {
+test('the site\'s address is kept for the operator but never put in the email, which always says "your site"', { skip: d1Skip }, async () => {
   const { env, sent, db } = world();
   await turnstile(() => ask(env, good('ben@bakery-atl.com', { site: 'www.Bakery-Atl.com/menu?x=1' })));
   assert.equal(sent.length, 1);
-  assert.equal(sent[0].text, words('www.bakery-atl.com/menu'));
+  assert.equal(sent[0].text, words('your site'));
+  assert.ok(!/bakery-atl\.com\/menu|www\./i.test(sent[0].text));
   assert.equal(db.row('SELECT site FROM prospects').site, 'https://www.bakery-atl.com/menu');
+});
+
+test('a site\'s address holding a link, a line break or long text never reaches the email', { skip: d1Skip }, async () => {
+  const { env, sent } = world();
+  const sites = ['claim-refund-now.com/USPS-parcel-held-pay-fee', 'https://claim-refund-now.com/pay', `bakery-atl.com/${'win-a-prize-'.repeat(15)}`.slice(0, 190)];
+  await turnstile(async () => {
+    for (const [i, site] of sites.entries()) assert.equal((await ask(env, good(`s${i}@bakery-atl.com`, { site }), { now: T0 + i, ip: `198.51.100.${i + 1}` })).status, 200, site);
+    for (const site of ['claim-refund-now.com\r\nclick here', 'claim-refund-now.com\nPay now']) assert.equal((await ask(env, good('t@bakery-atl.com', { site }), { now: T0 })).status, 400);
+  });
+  assert.equal(sent.length, sites.length);
+  for (const m of sent) {
+    assert.equal(m.text, words('your site'));
+    assert.ok(!/claim-refund|USPS|win-a-prize|https?:\/\/(?!app\.example\/)/i.test(m.text), m.text);
+  }
 });
 
 test('the same address within 30 days sends nothing and answers the same; after 30 days it may ask again', { skip: d1Skip }, async () => {
@@ -124,16 +145,52 @@ test('six asks from one connection in an hour: the sixth sends nothing, is not c
   });
 });
 
-test('40 emails an hour for the whole service; the 41st answers the same, is kept as not sent, and may ask again later', { skip: d1Skip }, async () => {
+test('five emails an hour for the whole service: the sixth answers the same, is not kept, the operator is told once, and it may ask again later', { skip: d1Skip }, async () => {
+  const { env, sent, db } = world(ALERTED);
+  await turnstile(async () => {
+    for (let i = 1; i <= 7; i++) assert.deepEqual((await ask(env, good(`c${i}@bakery-atl.com`), { now: T0 + i, ip: `192.0.2.${i}` })).json, { ok: true, message: THANKS });
+    assert.equal(customerMail(sent).length, 5);
+    assert.equal(db.row('SELECT COUNT(*) AS n FROM prospects').n, 5);
+    const told = alerts(sent);
+    assert.equal(told.length, 1);
+    assert.equal(told[0].to, 'op@example.com');
+    assert.match(told[0].raw, /Subject: Kiln: the "Email me" box hit its limit of 5 emails an hour/);
+    assert.match(told[0].raw, /1 ask was refused so far/);
+    assert.ok(!/c6@|c7@/.test(told[0].raw));
+    assert.deepEqual((await prospectsPage(env, { now: T0 + 10 })).refused, { hour: 2, day: 0 });
+    await ask(env, good('c6@bakery-atl.com'), { now: T0 + HOUR + 100, ip: '192.0.2.99' });
+    assert.equal(customerMail(sent).length, 6);
+    assert.equal(customerMail(sent)[5].to, 'c6@bakery-atl.com');
+    assert.equal(alerts(sent).length, 1);
+  });
+});
+
+test('20 emails a day for the whole service: the 21st answers the same, is not kept, the operator is told once that day, and it may ask the next day', { skip: d1Skip }, async () => {
+  const { env, sent, db } = world(ALERTED);
+  const STEP = HOUR + 1000;   // each hour's asks start after the last hour's window ends
+  await turnstile(async () => {
+    let n = 0;
+    for (let h = 0; h < 4; h++) for (let i = 1; i <= 5; i++) { n++; await ask(env, good(`d${n}@bakery-atl.com`), { now: T0 + h * STEP + i, ip: `192.0.2.${n}` }); }
+    assert.equal(customerMail(sent).length, 20);
+    for (const k of [21, 22]) assert.deepEqual((await ask(env, good(`d${k}@bakery-atl.com`), { now: T0 + 4 * STEP + k, ip: `192.0.2.${k}` })).json, { ok: true, message: THANKS });
+    assert.equal(customerMail(sent).length, 20);
+    assert.equal(db.row('SELECT COUNT(*) AS n FROM prospects').n, 20);
+    const told = alerts(sent);
+    assert.equal(told.length, 1);
+    assert.match(told[0].raw, /Subject: Kiln: the "Email me" box hit its limit of 20 emails a day/);
+    assert.deepEqual((await prospectsPage(env, { now: T0 + 4 * STEP + 30 })).refused, { hour: 0, day: 2 });
+    await ask(env, good('d21@bakery-atl.com'), { now: T0 + DAY + 100, ip: '192.0.2.200' });
+    assert.equal(customerMail(sent).length, 21);
+  });
+});
+
+test('without the operator\'s alerts on, a used-up limit still sends nothing and keeps nothing', { skip: d1Skip }, async () => {
   const { env, sent, db } = world();
   await turnstile(async () => {
-    for (let i = 1; i <= 41; i++) assert.deepEqual((await ask(env, good(`c${i}@bakery-atl.com`), { now: T0 + i, ip: `192.0.2.${i}` })).json, { ok: true, message: THANKS });
-    assert.equal(sent.length, 40);
-    assert.equal(db.row("SELECT sent FROM prospects WHERE email = 'c41@bakery-atl.com'").sent, 0);
-    await ask(env, good('c41@bakery-atl.com'), { now: T0 + HOUR + 100, ip: '192.0.2.99' });
-    assert.equal(sent.length, 41);
-    assert.equal(sent[40].to, 'c41@bakery-atl.com');
+    for (let i = 1; i <= 6; i++) await ask(env, good(`e${i}@bakery-atl.com`), { now: T0 + i, ip: `192.0.2.${i}` });
   });
+  assert.equal(sent.length, 5);
+  assert.equal(db.row('SELECT COUNT(*) AS n FROM prospects').n, 5);
 });
 
 test('a bad address gets a plain error, and nothing is checked, counted or sent', { skip: d1Skip }, async () => {
@@ -189,7 +246,7 @@ test('without the Turnstile secret the route answers 503 and sends nothing', { s
   assert.equal(sent.length, 0);
 });
 
-test('a site\'s address that tries to carry a header or markup is refused or stays plain text in the body', { skip: d1Skip }, async () => {
+test('a site\'s address that tries to carry a header or markup is refused, or kept only in the row and never in the email', { skip: d1Skip }, async () => {
   const { env, sent } = world();
   await turnstile(async () => {
     for (const site of ['bakery-atl.com\r\nBcc: eve@bakery-atl.com', 'bakery-atl.com\nSubject: hi', 'https://bakery-atl.com/<script>alert(1)</script>', '"><img src=x onerror=alert(1)>', 'javascript:alert(1)', 'kilncms.com', `bakery-atl.com/${'a'.repeat(200)}`]) {
@@ -203,7 +260,8 @@ test('a site\'s address that tries to carry a header or markup is refused or sta
   assert.equal(sent.length, 1);
   assert.deepEqual(Object.keys(sent[0]).sort(), ['from', 'replyTo', 'subject', 'text', 'to']);
   assert.equal(sent[0].subject, 'How Kiln works');
-  assert.ok(sent[0].text.includes('would work for bakery-atl.com/%3Cb%3Ehi%3C%2Fb%3E.'));
+  assert.equal(sent[0].text, words('your site'));
+  assert.ok(!sent[0].text.includes('%3C'));
   assert.ok(!/[<>]/.test(sent[0].text));
 });
 
@@ -265,4 +323,58 @@ test('rows older than 90 days are removed; newer ones stay', { skip: d1Skip }, a
   db.exec("INSERT INTO prospects (email, site, at, sent) VALUES ('new@bakery-atl.com', NULL, ?, 1)", T0 - 89 * DAY);
   assert.deepEqual(await pruneProspects(env, { now: T0 }), { ran: true, removed: 1 });
   assert.deepEqual(db.db.prepare('SELECT email FROM prospects').all().map(r => r.email), ['new@bakery-atl.com']);
+});
+
+test('Turnstile\'s answer must name kilncms.com or one of its previews and the action "prospects"; anything else is refused and nothing is sent', { skip: d1Skip }, async () => {
+  const wrong = [{ hostname: 'example.com' }, { hostname: undefined }, { hostname: '' }, { hostname: 'kilncms.com.evil.example' }, { hostname: 'a.kilncms.pages.dev.evil.example' }, { hostname: 'www.kilncms.com' }, { action: undefined }, { action: 'login' }, { action: 'Prospects' }, { success: 'true' }];
+  for (const said of wrong) {
+    const { env, sent, db } = world();
+    await turnstile(async () => {
+      const r = await ask(env, good('ada@bakery-atl.com'), { now: T0 });
+      assert.equal(r.status, 403, JSON.stringify(said));
+      assert.equal(r.json.code, 'turnstile');
+    }, said);
+    assert.equal(sent.length, 0);
+    assert.equal(db.row('SELECT COUNT(*) AS n FROM prospects').n, 0);
+  }
+  const { env, sent } = world();
+  await turnstile(() => ask(env, good('ada@bakery-atl.com'), { now: T0, origin: 'https://prospects-box.kilncms.pages.dev' }), { hostname: 'prospects-box.kilncms.pages.dev' });
+  assert.equal(sent.length, 1);
+});
+
+test('an IPv6 connection is counted by its /64, so moving inside it gets no more asks', { skip: d1Skip }, async () => {
+  assert.equal(connectionGroup('2001:db8:1:2::a'), '2001:db8:1:2::/64');
+  assert.equal(connectionGroup('2001:0DB8:0001:0002:ffff:1:2:3'), '2001:db8:1:2::/64');
+  assert.equal(connectionGroup('2001:db8::1'), '2001:db8:0:0::/64');
+  assert.equal(connectionGroup('::ffff:203.0.113.7'), '203.0.113.7');
+  assert.equal(connectionGroup('203.0.113.7'), '203.0.113.7');
+  assert.equal(connectionGroup(''), 'unknown');
+  const { env, sent } = world();
+  await turnstile(async (calls) => {
+    const inside = ['2001:db8:1:2::a', '2001:db8:1:2::b', '2001:db8:1:2:aaaa::1', '2001:0db8:0001:0002::ffff', '2001:db8:1:2:1:2:3:4'];
+    for (const [i, ip] of inside.entries()) await ask(env, good(`v${i}@bakery-atl.com`), { now: T0 + i, ip });
+    assert.equal(sent.length, 5);
+    assert.deepEqual((await ask(env, good('v9@bakery-atl.com'), { now: T0 + 10, ip: '2001:db8:1:2::c' })).json, { ok: true, message: THANKS });
+    assert.equal(calls.length, 5);   // the sixth from the /64 is not even checked with Turnstile
+    await ask(env, good('w1@bakery-atl.com'), { now: T0 + 11, ip: '2001:db8:1:3::1' });
+    assert.equal(calls.length, 6);   // another /64 gets past the connection count (the service-wide limit then holds it)
+  });
+});
+
+test('a body said to be over 8 KB is refused before it is read', { skip: d1Skip }, async () => {
+  const { env, sent } = world();
+  let read = false;
+  const request = {
+    method: 'POST',
+    headers: new Headers({ Origin: SITE, 'Content-Type': 'application/json', 'Content-Length': '100000', 'CF-Connecting-IP': '203.0.113.7' }),
+    text: async () => { read = true; return JSON.stringify(good('ada@bakery-atl.com')); },
+  };
+  await turnstile(async (calls) => {
+    const res = await prospectsAsk(request, env, { now: T0 });
+    assert.equal(res.status, 400);
+    assert.equal((await res.json()).code, 'bad_email');
+    assert.equal(calls.length, 0);
+  });
+  assert.equal(read, false);
+  assert.equal(sent.length, 0);
 });

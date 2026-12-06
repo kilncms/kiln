@@ -1,6 +1,6 @@
 /**
  * "Email me how Kiln works": the box on kilncms.com for someone who is not
- * ready to sign up (migration 0033). They leave an address, and the address
+ * ready to sign up (migration 0032). They leave an address, and the address
  * gets ONE email, right after they asked, that says how Kiln would work for
  * their site. Nothing else is ever sent to it: no reminder, no news, no
  * second email. Cloudflare's sending service is for mail a person asked for,
@@ -12,11 +12,19 @@
  *
  * The route, in order: the switch (PROSPECTS, engage.js; off = 404), the
  * page it came from, the Turnstile secret (missing = 503, nothing sent), the
- * address and the site's address, five asks an hour from one connection,
- * Turnstile, then one email per address in 30 days and 40 an hour for the
- * whole service. A bad address or a failed Turnstile gets a plain error. Every
+ * body's size, the address and the site's address, five asks an hour from one
+ * connection (an IPv6 one counts by its /64), Turnstile (its answer must name
+ * kilncms.com or a preview and the action "prospects"), then one email per
+ * address in 30 days, and five emails an hour and 20 a day for the whole
+ * service. While either of those is used up an ask is not kept, and the
+ * operator is told once for that hour or day (owner-alerts.js, OWNER_ALERTS).
+ * A bad address or a failed Turnstile gets a plain error. Every
  * other refusal answers exactly what a sent email answers, so the box cannot
  * be used to learn whether an address asked before.
+ *
+ * The email never repeats the site's address: it always says "your site", so
+ * nothing a stranger types reaches someone else's inbox. The site's address
+ * is kept only for the operator.
  *
  * Kept: the address (lower-cased), the site's address, the time and whether
  * the email went, for 90 days (the five-minute job removes older rows). The
@@ -27,12 +35,14 @@ import { take, giveBack } from './gates.js';
 import { mailAddress, operatorFirst } from './mail.js';
 import { cleanAddress } from './bring.js';
 import { prospectsOn, notReady } from './engage.js';
+import { alertProspectsLimit } from './owner-alerts.js';   // owner-alerts.js imports cloud.js, which imports this file: only functions cross, called later
 
 const HOUR = 3600e3, DAY = 86400e3;
 export const PROSPECT_DAYS = 30;        // one email per address in this many days
 export const PROSPECT_KEEP_DAYS = 90;   // rows older than this are removed
 export const ASKS_PER_HOUR = 5;         // asks from one connection in an hour
-export const MAILS_PER_HOUR = 40;       // emails an hour for the whole service
+export const MAILS_PER_HOUR = 5;        // emails an hour for the whole service
+export const MAILS_PER_DAY = 20;        // emails a day for the whole service
 export const MOST_SITE = 200;           // characters of a site's address
 const MOST_BODY = 8192;
 
@@ -48,6 +58,9 @@ const SAID = {
 
 const TURNSTILE_VERIFY = 'https://challenges.cloudflare.com/turnstile/v0/siteverify';
 const turnstileSecret = (env) => String(env?.TURNSTILE_SECRET || '').trim();
+const TURNSTILE_ACTION = 'prospects';   // the site's widget is made with this action (kilncms.com assets/prospects.js)
+/** Where Turnstile says the token was solved: kilncms.com or one of its Pages previews. Cloudflare's always-pass test secret answers "example.com", so it fails here too. */
+export const turnstileHost = (h) => typeof h === 'string' && (h === 'kilncms.com' || /^[a-z0-9-]{1,63}\.kilncms\.pages\.dev$/.test(h));
 
 /** The pages the box may be sent from: kilncms.com and the Pages project's previews (`<deploy or branch>.kilncms.pages.dev`). */
 export function prospectOrigin(origin) {
@@ -76,15 +89,18 @@ export function prospectSite(v) {
   return c.ok && c.address.length <= MOST_SITE ? c.address : null;
 }
 
-/** The email, exactly as the wording page has it, signed with the operator's name. `site` is shown back as text only. */
-export function prospectMail(env, { site = '' } = {}) {
+/**
+ * The email, exactly as the wording page has it, signed with the operator's
+ * name. It always says "your site": the address the visitor typed is never put
+ * in it, since anyone can type a stranger's email beside a link of their own.
+ */
+export function prospectMail(env) {
   const full = String(env?.OPERATOR_NAME || '').replace(/[\r\n<>"]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80);
   const first = operatorFirst(env);
   const dash = `${String(env?.CLOUD_DASHBOARD || 'https://app.kilncms.com').replace(/\/+$/, '')}/`;
-  const shown = String(site || '').replace(/^https?:\/\//, '');   // as a person would write it: www.example.org
   const text = [
     'Hello,',
-    `This is ${first}, the founder of Kiln. Thank you for asking how Kiln would work for ${shown || 'your site'}.`,
+    `This is ${first}, the founder of Kiln. Thank you for asking how Kiln would work for your site.`,
     "Kiln lets you change the words and pictures on your website by clicking on them, right on the page, and publishing when you're ready. If your site was made with a site builder, we copy its pages into Kiln for you. If it lives on GitHub, Kiln works with it where it is.",
     `To try it, sign up and tell us where your site is now. The first 7 days are free, and we don't ask for a card:\n${dash}`,
     'If you have a question first, just reply to this email. It comes straight to me.',
@@ -106,8 +122,25 @@ async function hmac(secret, text) {
   const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
   return hex(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(text))).slice(0, 32);
 }
+/**
+ * The connection as the hourly count groups it: an IPv4 address as it is, an
+ * IPv6 address by its first 64 bits (the block one home or server is given),
+ * so one host cannot get more asks by moving to another address inside it.
+ */
+export function connectionGroup(ip) {
+  const s = String(ip || '').trim().toLowerCase();
+  if (!s) return 'unknown';
+  if (!s.includes(':')) return s;
+  const mapped = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/.exec(s);
+  if (mapped) return mapped[1];
+  const [head, tail] = s.split('::');
+  const h = head ? head.split(':') : [];
+  const t = tail ? tail.split(':') : [];
+  const full = tail === undefined ? h : [...h, ...Array(Math.max(0, 8 - h.length - t.length)).fill('0'), ...t];
+  return `${full.slice(0, 4).map(x => (parseInt(x, 16) || 0).toString(16)).join(':')}::/64`;
+}
 /** The connection, as the hourly count holds it: a hash with a secret and the day, so it means nothing the next day. */
-const connectionKey = async (env, ip, now) => `pask:${await hmac(turnstileSecret(env), `ip:${Math.floor(now / DAY)}:${ip}`)}`;
+const connectionKey = async (env, ip, now) => `pask:${await hmac(turnstileSecret(env), `ip:${Math.floor(now / DAY)}:${connectionGroup(ip)}`)}`;
 /** The address, as its 30-day mark holds it (gates never hold what a person typed). */
 const addressKey = async (env, email) => `pmark:${await hmac('kiln-prospect', email)}`;
 
@@ -126,7 +159,25 @@ async function turnstileOk(env, token, ip) {
   const res = await fetch(TURNSTILE_VERIFY, { method: 'POST', body: form });
   if (!res.ok) throw new Error(`turnstile ${res.status}`);
   const data = await res.json();
-  return data && data.success === true;
+  return !!data && data.success === true && turnstileHost(data.hostname) && data.action === TURNSTILE_ACTION;
+}
+
+/**
+ * An ask that passed every other check found the service's emails for this
+ * hour or day used up. Its refusal is counted under that window (the
+ * operator's list shows the count), and the operator is told once a window.
+ * Never throws: the ask is answered the same whatever happens here.
+ */
+async function limitReached(env, db, which, now) {
+  try {
+    const until = Number((await db.prepare('SELECT until FROM gates WHERE key = ?').bind(`pmail:${which}`).first())?.until) || now;
+    const key = `prefused:${which}:${until}`;
+    await take(db, key, { most: 1e9, until, now });
+    const refused = Number((await db.prepare('SELECT n FROM gates WHERE key = ?').bind(key).first())?.n) || 1;
+    await alertProspectsLimit(env, { which, most: which === 'day' ? MAILS_PER_DAY : MAILS_PER_HOUR, until, refused });
+  } catch (e) {
+    console.warn(JSON.stringify({ evt: 'prospect_limit_not_told', detail: String(e?.message || e).slice(0, 160) }));
+  }
 }
 
 /** POST /prospects/ask (and its preflight). `now` for tests. */
@@ -140,6 +191,7 @@ export async function prospectsAsk(request, env, { now = Date.now() } = {}) {
   if (request.method !== 'POST') return answer(request, { ok: false, code: 'method' }, 405);
   if (!turnstileSecret(env)) return refused(request, 'unavailable', 503);
 
+  if (Number(request.headers.get('Content-Length')) > MOST_BODY) return refused(request, 'bad_email');   // too big: not read at all
   let body = null;
   try {
     const raw = await request.text();
@@ -172,9 +224,12 @@ export async function prospectsAsk(request, env, { now = Date.now() } = {}) {
   let row = null;
   try {
     if (!(await take(db, mark, { most: 1, until: now + PROSPECT_DAYS * DAY, now }))) return thanks(request);
-    if (!(await take(db, 'pmail:hour', { most: MAILS_PER_HOUR, until: now + HOUR, now }))) {
+    const spent = !(await take(db, 'pmail:hour', { most: MAILS_PER_HOUR, until: now + HOUR, now })) ? 'hour'
+      : !(await take(db, 'pmail:day', { most: MAILS_PER_DAY, until: now + DAY, now })) ? 'day' : null;
+    if (spent) {   // nothing is kept: no row, and the 30-day mark goes back so they may ask again later
+      if (spent === 'day') await giveBack(db, 'pmail:hour');
       await giveBack(db, mark);
-      await db.prepare('INSERT INTO prospects (email, site, at, sent) VALUES (?, ?, ?, 0)').bind(email, site || null, now).run();
+      await limitReached(env, db, spent, now);
       return thanks(request);
     }
     row = await db.prepare('INSERT INTO prospects (email, site, at, sent) VALUES (?, ?, ?, 0) RETURNING id').bind(email, site || null, now).first();
@@ -184,32 +239,40 @@ export async function prospectsAsk(request, env, { now = Date.now() } = {}) {
   }
 
   try {
-    await env.NOTIFY.send(prospectMessage(env, email, prospectMail(env, { site })));
+    await env.NOTIFY.send(prospectMessage(env, email, prospectMail(env)));
   } catch (e) {
     console.warn(JSON.stringify({ evt: 'prospect_mail_failed', detail: String(e?.message || e).slice(0, 160) }));
-    try { await giveBack(db, mark); await giveBack(db, 'pmail:hour'); } catch { /* the mark stays: at worst they ask again in 30 days */ }
+    try { await giveBack(db, mark); await giveBack(db, 'pmail:hour'); await giveBack(db, 'pmail:day'); } catch { /* the mark stays: at worst they ask again in 30 days */ }
     return refused(request, 'unavailable', 503);
   }
   try { await db.prepare('UPDATE prospects SET sent = 1 WHERE id = ?').bind(row?.id).run(); } catch { /* the email went; the row says not sent */ }
   return thanks(request);
 }
 
-/** The operator's list, newest first: address, site, time, sent, and whether an account with the same address exists now. */
-export async function prospectsPage(env, { limit } = {}) {
+/**
+ * The operator's list, newest first: address, site, time, sent, and whether
+ * an account with the same address exists now; and `refused`, the asks the
+ * service-wide limits turned away in the hour and the day now running (they
+ * are not in the list: nothing is kept for them).
+ */
+export async function prospectsPage(env, { limit, now = Date.now() } = {}) {
   if (!prospectsOn(env)) return { ok: true, recording: false, prospects: [] };
   const n = Math.min(Math.max(parseInt(limit, 10) || 100, 1), 500);
   try {
     const { results } = await env.kiln_cloud.prepare(`SELECT p.email, p.site, p.at, p.sent,
         EXISTS (SELECT 1 FROM accounts a WHERE lower(a.email) = p.email OR lower(a.google_email) = p.email OR lower(a.signin_email) = p.email) AS signed_up
       FROM prospects p ORDER BY p.at DESC, p.id DESC LIMIT ?`).bind(n).all();
-    return { ok: true, recording: true, prospects: (results || []).map(r => ({ email: r.email, site: r.site || null, at: r.at, sent: !!r.sent, signed_up: !!r.signed_up })) };
+    const refused = { hour: 0, day: 0 };
+    const { results: counts } = await env.kiln_cloud.prepare("SELECT key, n FROM gates WHERE key LIKE 'prefused:%' AND until > ?").bind(now).all();
+    for (const c of counts || []) { const w = String(c.key).split(':')[1]; if (w in refused) refused[w] += Number(c.n) || 0; }
+    return { ok: true, recording: true, refused, prospects: (results || []).map(r => ({ email: r.email, site: r.site || null, at: r.at, sent: !!r.sent, signed_up: !!r.signed_up })) };
   } catch (e) {
     if (notReady(e)) return { ok: true, recording: true, prospects: [], not_ready: true };
     throw e;
   }
 }
 
-/** Rows older than 90 days go, whatever PROSPECTS says now. `{ ran: false }` on a database migration 0033 has not reached. */
+/** Rows older than 90 days go, whatever PROSPECTS says now. `{ ran: false }` on a database migration 0032 has not reached. */
 export async function pruneProspects(env, { now = Date.now() } = {}) {
   try {
     const r = await env.kiln_cloud.prepare('DELETE FROM prospects WHERE at < ?').bind(now - PROSPECT_KEEP_DAYS * DAY).run();

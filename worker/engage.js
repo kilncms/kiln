@@ -19,7 +19,7 @@
  *                      "mine" is a third value: the notes go only to the accounts the operator left off the list as
  *                      his own (the card's off_list "mine"), each treated as a new person, and to nobody else
  *   PROSPECTS          the box on kilncms.com: someone with no account leaves an address and is sent ONE email on how
- *                      Kiln would work for their site (prospects.js, migration 0033); off, POST /prospects/ask answers 404
+ *                      Kiln would work for their site (prospects.js, migration 0032); off, POST /prospects/ask answers 404
  *
  * Each is on only when its setting is exactly "on", there is a database, and
  * what it stands on is there too (said at each below). While one is off its
