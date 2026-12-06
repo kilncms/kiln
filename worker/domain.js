@@ -727,6 +727,7 @@ export function domainSentence(code, { name = null, seller = null } = {}) {
     case 'not_hosted': return 'Your own domain can be used only for a site that is up on Kiln\'s hosting. Put the site up first, and then come back here.';
     case 'not_set_up': return 'Using your own domain is not switched on for this service yet.';
     case 'site_moved': return 'This site has moved to your own host, which publishes it now, so please connect your domain there instead. Nothing was changed.';
+    case 'move_waiting': return 'This site is moving to your own host, so please connect your domain there once the move is finished. Nothing was changed. If you would rather we host the site, please switch it to Kiln Cloud + hosting on your Kiln account page first.';
     case 'not_changed': return `Kiln put this set-up away because the name servers of ${domain} were not changed within ${LIMITS.waitDays} days. Nothing of yours was changed. You can start again any time.`;
     case 'moved': return `The name servers of ${domain} no longer point at Kiln, so the site does not answer at ${domain} any more. It is still up at its Kiln address. To use the domain again, set it up here again.`;
     case 'gone': return `Kiln put this set-up away because Cloudflare, which runs Kiln's hosting, no longer holds ${domain}. Nothing of yours was changed. You can start again any time.`;

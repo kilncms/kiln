@@ -335,14 +335,17 @@ export function trialEndingMail({ origin, plan, endsAt, dashboard, kept = false,
  * the wording page. `stopsAt`: the moment the address stops (ms). `site`: the site's name (its address when it has
  * none). `filesMoved` with `repo`: the files are in the person's own repository already.
  */
-export function moveStopsMail({ origin, site = null, stopsAt, filesMoved = false, repo = null, dashboard = null, operator = null, first = null }) {
+export function moveStopsMail({ origin, site = null, stopsAt, filesMoved = false, repo = null, dashboard = null, operator = null, first = null, ending = false }) {
   const host = hostOf(origin), day = dayWords(stopsAt), label = site || host;
   const link = (words) => (dashboard ? `${words}:\n${dashboard}` : `${words}.`);
   return message(`${label}'s temporary address stops on ${day}`, [
     greet(first),
     `I'm writing because ${label} is on Kiln Cloud, where your own host publishes the site, and the move to your host isn't finished yet. Until it is, we have kept the copy up at its temporary address. That address will stop showing the site on ${day}.`,
     link(`Nothing is deleted. Your site's files stay ${filesMoved && repo ? `in your GitHub repository ${repo}` : 'with us'}, and you can finish connecting your host on your Kiln account page at any time`),
-    'If you would like us to host the site instead, you can switch to Kiln Cloud + hosting there, and we will keep it up.',
+    // S3c (re-check RL2): a subscription set to end cannot switch plans until it is resumed.
+    ending
+      ? 'If you would like us to host the site instead, you can resume your subscription under Manage billing there, then switch to Kiln Cloud + hosting, and we will keep it up.'
+      : 'If you would like us to host the site instead, you can switch to Kiln Cloud + hosting there, and we will keep it up.',
     'Please reply to this email and let me know how I can help.',
     'Thank you for being a Kiln customer!', signature(operator),
   ], whyLine(host), { signed: true });
