@@ -6,6 +6,32 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.19.3] - 2026-12-05
+
+This release is for whoever runs a Kiln service. People who edit a site see
+no change. The check on replies by mail now reads replies from Gmail and
+other providers whose connecting address Cloudflare writes in quotes, and a
+dependency is updated for a security advisory. Replies by mail stay off,
+and no setting changes.
+
+### Fixed
+
+- **The reply check reads the connecting address in quotes.** When Cloudflare
+  reports an ARC result it writes the address of the sending server in
+  quotes, as in `arc=pass smtp.remote-ip="2a00:1450:4864:20::233"`. The check
+  took any quote in the field as text the sender had added, so it refused
+  honest replies from Gmail. Now that one property is set aside first, and
+  only when its value is nothing but an IP address. A quote anywhere else in
+  the field, or anything else in that value, still passes nothing.
+
+### Security
+
+- **DOMPurify is updated to 3.5.1.** `npm audit` reports versions up to
+  3.4.18 for a bypass of the `SAFE_FOR_TEMPLATES` option
+  ([GHSA-qm7q-q8h9-jg8q](https://github.com/advisories/GHSA-qm7q-q8h9-jg8q),
+  [GHSA-hrxw-jjj6-2g2j](https://github.com/advisories/GHSA-hrxw-jjj6-2g2j)).
+  Kiln does not use that option. The editor bundle in `dist/` is rebuilt.
+
 ## [0.19.2] - 2026-12-03
 
 This release is for whoever runs a Kiln service. People who edit a site see
