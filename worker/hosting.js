@@ -471,6 +471,65 @@ export async function memberSecret(env, siteId) {
 /** What a person reads when a hosted site has members pages and the gate cannot be switched on. */
 export const MEMBERS_OFF_SENTENCE = 'This site has pages under members/, but the members area is not switched on for Kiln\'s hosting yet, so Kiln left those pages out of the site rather than show them to everybody. Write to hello@kilncms.com and we will switch it on.';
 
+// ── After a move to the person's own host (own-moved.js) ─────────────────────
+//
+// A site that moved to its own host keeps its temporary address for a while, sending visitors on to the address
+// the move verified. Its Worker is replaced by this one small program, with no files: every address answers with a
+// redirect to the same path at the new address. The new address is handed over as a plain-text setting, never as
+// code or as a `_redirects` line, and the program checks again that what it answers with stays on that address.
+
+/** The file name of the program a moved site's temporary address runs. */
+export const MOVED_FILE = 'moved.js';
+/** How long a browser may remember the redirect (a day), so a mistake is not remembered for ever. */
+export const MOVED_CACHE_S = 86400;
+export const MOVED_MODULE = `export default {
+  fetch(request, { KILN_MOVED_TO }) {
+    let to;
+    try { to = new URL(String(KILN_MOVED_TO || '')); } catch { return new Response('Not found', { status: 404 }); }
+    if (to.protocol !== 'https:' || to.username || to.password || !to.pathname.endsWith('/') || to.search || to.hash) return new Response('Not found', { status: 404 });
+    const from = new URL(request.url);
+    let target = to.href + from.pathname.replace(new RegExp('^/+'), '') + from.search;
+    try { if (new URL(target).origin !== to.origin) target = to.href; } catch { target = to.href; }
+    return new Response(null, { status: 301, headers: { Location: target, 'Cache-Control': 'public, max-age=${MOVED_CACHE_S}' } });
+  },
+};
+`;
+
+/**
+ * The address a moved site's temporary address may send visitors to: the address the move verified (own_moves
+ * host_origin), https only, no user name or password, no numbered or private name, written as the origin with a
+ * closing slash, or a GitHub Pages project address with its one path segment. Null for anything else.
+ */
+export function movedTarget(address, refused = () => false) {
+  let u;
+  try { u = new URL(String(address || '').trim()); } catch { return null; }
+  if (u.protocol !== 'https:' || u.username || u.password || u.search || u.hash || refused(u.href)) return null;
+  const parts = u.pathname.split('/').filter(Boolean);
+  if (parts.length > 1 || (parts.length === 1 && !/\.github\.io$/i.test(u.hostname))) return null;
+  return parts.length ? `${u.origin}/${parts[0]}/` : `${u.origin}/`;
+}
+
+/**
+ * Replace a site's Worker with the redirect program (MOVED_MODULE): its files are no longer served, and every
+ * address answers with a redirect to `target` (movedTarget). Its address stays switched on. Throws a HostingError
+ * when Cloudflare does not take it, and the Worker then serves what it served before.
+ */
+export async function redirectSite(env, { name, target, repo = '' }) {
+  if (!hostingOn(env)) throw new HostingError('not_set_up');
+  if (!target || movedTarget(target) !== target) throw new HostingError('bad_target');
+  const meta = {
+    compatibility_date: COMPATIBILITY_DATE,
+    main_module: MOVED_FILE,
+    bindings: [{ type: 'plain_text', name: 'KILN_MOVED_TO', text: target }],
+    annotations: { 'workers/message': `moved${repo ? ` to ${repo}` : ''}`.slice(0, 100) },
+  };
+  const form = new FormData();
+  form.append('metadata', JSON.stringify(meta));
+  form.append(MOVED_FILE, new File([MOVED_MODULE], MOVED_FILE, { type: 'application/javascript+module' }), MOVED_FILE);
+  await cloudflare(env, 'PUT', `/workers/scripts/${encodeURIComponent(name)}`, { form });
+  return { state: 'redirect', target };
+}
+
 /** Take a site's Worker away. True when it is gone (or was never there). */
 export async function removeSite(env, name) {
   if (!hostingOn(env)) throw new HostingError('not_set_up');
