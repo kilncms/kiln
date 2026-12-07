@@ -44,10 +44,14 @@ function rosa(env) {
   signedIn(env, 'tok-mail', { account_id: 'acct-mail', byEmail: { email: 'rosa@gmail.com', name: null } });
   signedIn(env, 'tok-gh', { account_id: 'acct-gh', login: 'rosa', uid: 777, gh: 'ghu_x' });
 }
+// Review L3: each start's second secret, kept as the dashboard keeps it, and sent with its code.
+const SECRETS = new Map();
 async function start(env, token) {
   const r = await req(env, '/cloud/join/start', as(token));
   assert.equal(r.status, 200);
-  return r.json();
+  const j = await r.json();
+  SECRETS.set(j.code, j.secret);
+  return j;
 }
 const pathOf = (u) => { const x = new URL(u); return x.pathname + x.search; };
 /** The other sign-in, in the browser that started it: answers where the person went back to. */
@@ -76,7 +80,7 @@ async function other(env, ways, way, who, { browser = true } = {}) {
   return r.headers.get('Location') || `page:${r.status}`;
 }
 const keyOf = (to) => (String(to).match(/#kc_join=([0-9a-f]{64})$/) || [])[1];
-const finish = (env, token, key, code, confirm) => req(env, '/cloud/join/finish', as(token, { key, code, ...(confirm ? { confirm: true } : {}) }));
+const finish = (env, token, key, code, confirm) => req(env, '/cloud/join/finish', as(token, { key, code, secret: SECRETS.get(code), ...(confirm ? { confirm: true } : {}) }));
 
 const OP = { Authorization: 'Bearer tok-op', Origin: DASH };
 function operator(env) {

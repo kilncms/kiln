@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fakeKV, withFetch } from './worker-harness.js';
 import { fakeD1, cloudEnv, addSite, addAccount, schemaFiles, d1Skip } from './d1-fake.js';
-import { MOVE_NOTES, runAutoNotes, autoMoreDays, notesDue, saveNoteSetting, noteSettings, checkWords, previewNote, wordsFor, stopNotesPage, stopNotes, inHours, AUTO_NOTES, AUTO_KEYS, ONBOARDING, FOOTER } from '../worker/auto-notes.js';
+import { MOVE_NOTES, SERVICE_NOTES, ASK_BY_DEFAULT, runAutoNotes, autoMoreDays, notesDue, saveNoteSetting, noteSettings, checkWords, previewNote, wordsFor, stopNotesPage, stopNotes, inHours, AUTO_NOTES, AUTO_KEYS, ONBOARDING, FOOTER } from '../worker/auto-notes.js';
 import { autoNotesPeople } from '../worker/cloud.js';
 import { askedMoreDays } from '../worker/asks.js';
 import { draftFor, DRAFT_KINDS, firstName, noteFacts, plainName } from '../worker/operator-write.js';
@@ -69,12 +69,15 @@ const ROWS = {
   come_back: { at: T0, set: async (env) => { person(env); site(env, { status: 'canceled', created_at: T0 - 37 * DAY }); await saveNoteSetting(env, 'come_back', { on: true, subject: 'Kiln changed', text: '{hi}\n\nKiln changed since your trial. Want another week? Reply and say so.' }, { now: 1 }); }, change: (env) => line(env, 'replied', T0 - 25 * DAY, { text: 'no thanks' }) },
 };
 
-test('the table: eighteen notes, come_back off by default, the three about a move waiting for Send (the day-14 notice is a service mail), the five about getting started', () => {
-  assert.equal(AUTO_KEYS.length, 18);
+test('the table: nineteen notes, come_back off by default, the three about a move and the sign-in notice waiting for Send (the day-14 notice is a service mail), the five about getting started', () => {
+  assert.equal(AUTO_KEYS.length, 19);
+  // Review L6: the sign-in notice is a service mail listed with the notes for its setting, Ask until the operator turns it to Auto.
+  assert.deepEqual([...SERVICE_NOTES], ['signin_changed']);
+  assert.deepEqual([...ASK_BY_DEFAULT], ['move_step_left', 'move_step_left_again', 'move_done', 'signin_changed']);
   // The three about a move to the person's own host (S3b) have their own tests (cloud-own-host-s3b.test.js).
   assert.deepEqual([...MOVE_NOTES], ['move_step_left', 'move_step_left_again', 'move_done']);
   assert.ok(!AUTO_KEYS.includes('move_stops') && !DRAFT_KINDS.includes('move_stops'), 'S3b review H1: the day-14 notice is not a note');
-  assert.deepEqual(Object.keys(ROWS), AUTO_KEYS.filter(k => k !== 'more_days_given' && !MOVE_NOTES.includes(k)));
+  assert.deepEqual(Object.keys(ROWS), AUTO_KEYS.filter(k => k !== 'more_days_given' && !MOVE_NOTES.includes(k) && !SERVICE_NOTES.includes(k)));
   for (const [key, draft] of AUTO_NOTES) assert.ok(DRAFT_KINDS.includes(draft), `${key}: ${draft}`);
   assert.deepEqual([...ONBOARDING], ['hello', 'no_site', 'no_site_last', 'finish_setup', 'try_one_change']);
   // The three new drafts, in the words on the operator's page.
@@ -341,6 +344,14 @@ test('every note, filled for the sample person with a name and without: nothing 
       const p = previewNote(env, key, null, sample);
       // come_back has parts only a person can fill: it waits for the operator's own words, and goes with them.
       if (key === 'come_back') { assert.equal(p, null); continue; }
+      // A service mail (review L6): its words need what happened, and it ends with the postal line, no stop link.
+      if (SERVICE_NOTES.includes(key)) {
+        const q = previewNote(env, key, null, sample ? { ...sample, signin: { changes: [{ change: 'removed', way: 'GitHub (@ada)', when: 'Monday, December 7, 2026 at 4:05 PM EST' }] } } : undefined);
+        assert.match(q.text, hi, key);
+        assert.ok(q.text.endsWith(`\n\nOlive Example\nKiln\n\n${POSTAL}`), key);
+        assert.equal(q.text.includes(FOOTER) || /\[[^\]\n]*\]|undefined|null/.test(q.text), false, key);
+        continue;
+      }
       assert.ok(p, key);
       assert.equal(/\{[^{}\n]*\}|\[[^\]\n]*\]|undefined|null/.test(`${p.subject}\n${p.text}`), false, `${key}: nothing left to fill`);
       assert.match(p.text, hi, `${key}: the greeting`);

@@ -20,6 +20,8 @@
  * Reads only, but for saveNote and customerAuto. None of it sends anything.
  */
 
+import { SIGNIN_NOTE, signinWaiting, signinRecord, signinWords } from './signin-notice.js';
+import { POSTAL } from './mail.js';
 import { AUTO_NOTES, AUTO_KEYS, AUTO_PAUSE_DAYS, ONBOARDING, PLACES, CONTACT, NOTE_MODES, AUTO_VIA_SQL, APPROVED_VIA, notesDue, noteSettings, saveNoteSetting, checkWords, wordsFor, previewNote, rawNote, notesPaused, footer, notesWaiting, MOVE_NOTES } from './auto-notes.js';
 import { autoNotesOn, autoNotesMode } from './engage.js';
 import { addLine, cardOn, operatorTimeZone, dayIn, Refusal, LEFT_REASONS } from './customer-card.js';
@@ -41,6 +43,7 @@ export const NOTE_LABELS = Object.freeze({
   thank_you: 'Thank you', month_in: 'A month in', quiet_paying: 'Paying, not seen lately', cancel_why: 'Why they cancelled',
   took_site_off: 'Took their site off', come_back: 'Come back', more_days_given: '7 more days given',
   move_step_left: 'One step left (day 3)', move_step_left_again: 'One step left (day 10)', move_done: 'Moved to their host',
+  signin_changed: 'Sign-in changed (security)',
 });
 // Read when asked, not when this file loads: auto-notes.js and owner-alerts.js import each other through here.
 const noteRow = (key) => AUTO_NOTES.find(([k]) => k === key) || [];
@@ -302,6 +305,7 @@ export async function saveNote(env, body, { now = Date.now() } = {}) {
   if (mode !== undefined && on !== undefined && (mode === 'auto') !== on) throw new Refusal('on and mode say different things.', 'bad_state');
   if (reset !== undefined && reset !== true) throw new Refusal('reset is true or left out.', 'bad_request');
   if (reset && (subject !== undefined || text !== undefined)) throw new Refusal('Either Kiln\'s words back, or your own: not both at once.', 'bad_request');
+  if (key === SIGNIN_NOTE && (subject || text)) throw new Refusal('This notice\'s words say what changed and when, so they stay Kiln\'s own. You can change them on each one before you press Send.', 'service_words');
   const was = (await noteSettings(env))[key];
   const words = reset ? { subject: null, text: null }
     : subject !== undefined || text !== undefined ? { subject: subject ?? null, text: text ?? null }
@@ -320,6 +324,16 @@ export async function previewOf(env, body, { trialDays = 7, dashboard = 'https:/
   const saved = (await noteSettings(env))[key];
   const own = words?.subject ? words : !given && saved.subject && saved.text ? saved : null;
   const sample = 'https://kiln.example/notes/stop?t=…';
+  if (key === SIGNIN_NOTE && account_id !== undefined && account_id !== null) {
+    // The notice waiting for this person, with what changed and when; no stop link (signin-notice.js).
+    const rec = await signinRecord(env, account_id);
+    if (!rec?.changes?.length) throw new Refusal('This notice is not waiting any more: it was sent or skipped, or its 7 days passed.', 'not_ready_now', 409);
+    let out;
+    try { out = await signinWords(env, account_id, rec, { dashboard, own: words?.subject ? words : null }); }
+    catch (e) { if (e instanceof Refusal) throw new Refusal('There is no such account.', 'no_account', 404); throw e; }
+    const w = out.words;
+    return { key, sample: false, account_id, address: !!out.who.address, can_send: !!w && !!out.who.address, ...(w ? { subject: w.subject, text: `${w.text}\n\n${POSTAL}`, body: w.text } : { subject: null, text: null, body: null }) };
+  }
   if (account_id === undefined || account_id === null) {
     const w = previewNote(env, key, own);
     return { key, sample: true, can_send: !!w, ...(w || { subject: null, text: null, body: null }) };
@@ -410,6 +424,9 @@ export async function noteReadyLines(env, { now, entries = [], customers = [], r
   let waiting;
   try { waiting = await notesWaiting(env, entries, { now, ending, invited }); }
   catch (e) { console.warn(JSON.stringify({ evt: 'notes_waiting_not_read', detail: String(e?.message || e).slice(0, 160) })); return []; }
+  // Review L6: the sign-in notices that wait for a Send (signin-notice.js), whatever the automatic notes' switch says.
+  try { waiting = waiting.concat(await signinWaiting(env)); }
+  catch (e) { console.warn(JSON.stringify({ evt: 'signin_waiting_not_read', detail: String(e?.message || e).slice(0, 160) })); }
   const whoBy = new Map(customers.map(c => [c.id, c.who]));
   const label = new Map(rows.map(r => [r.id, r.name || r.repo || r.origin || r.id]));
   return waiting.sort((a, b) => a.due - b.due).map(w => ({

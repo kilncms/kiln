@@ -110,6 +110,7 @@
 import { prospectsPage } from './prospects.js';
 import { RUNBOOK_HTML } from './runbook.js';
 import { joinedAway, provedAddress, mayAddWay, keptAccount, joinAccounts, afterJoin, hasBilling } from './joins.js';
+import { signinChanged, SIGNIN_NOTE, sendSigninAsked, skipSigninAsked } from './signin-notice.js';
 import { billingOn, providerName, subscriptionOf, neverCharged as neverChargedSite, subscriptionProvider, subscriptionSql, stripeYearlyOn, stripeCloudYearlyOn, stripeCheckout, stripePortal, stripeCancel, stripeRefundInvoice, stripeMovePaid, STRIPE_TRIAL_MIN_MS, stripeCall, verifyStripeSignature, stripeSignatureShaped, stripeStoreMode, monthlyPrice, planForPrice, periodForPrice, knownPrices, sitePrice } from './billing.js';
 import { troubleBody, forDashboard, githubSilent, UNCONFIRMED_GOOGLE, DASHBOARD_SIGN_IN_STOPPED, ACCOUNT_NOT_READY, NO_GOOGLE_SIGN_IN, EMAIL_ACCOUNT_NOT_READY, TWO_ACCOUNTS } from './signin-trouble.js';
 import { startSignIn, startedHere, signInOver, STARTED_ELSEWHERE } from './signin-trouble.js';
@@ -667,7 +668,11 @@ async function googleAccount(env, { sub, email, name, email_verified = 'true', h
   if (started) {
     await env.kiln_cloud.prepare('UPDATE accounts SET google_sub = ?, name = COALESCE(name, ?) WHERE id = ? AND google_sub IS NULL').bind(sub, name || null, started.id).run();
     const now = await find();   // null only when another Google person took it a moment ago: this one gets a new account
-    if (now) { await confirmed(now.id); return one ? { ...now, joined: true } : now; }
+    if (now) {
+      await confirmed(now.id);
+      if (one) await wayChanged(env, now.id, 'added', 'google', email);
+      return one ? { ...now, joined: true } : now;
+    }
   }
   const id = uuid();
   try {
@@ -770,6 +775,7 @@ async function emailAccount(env, email, { proved = false } = {}) {
     let joined = false;
     try { joined = !!(await env.kiln_cloud.prepare('UPDATE accounts SET signin_email = ? WHERE id = ? AND signin_email IS NULL').bind(want, found[0].id).run())?.meta?.changes; }
     catch { /* another account took the address as its email way a moment ago: this sign-in still lands here, as before */ }
+    if (joined) await wayChanged(env, found[0].id, 'added', 'email', want);
     return { account: found[0], joined };
   }
   if (found.length === 1) return { account: found[0] };
@@ -957,8 +963,10 @@ async function linkCameBack(request, env, url, { dash, code, state, linking, pag
 //      key answers a preview: which account stays and what moves. The same
 //      with `confirm: true` uses the key up and joins the two (joins.js), then
 //      the kept account is sent one email.
-// Only a person holding the asking session, that dashboard's code, and a
-// browser that signed in to the other account reaches step 4, so nobody joins
+// Step 1 also gives a second secret that never goes in an address (review
+// L3); step 4 needs it with the code, so a code seen in an address is not
+// enough. Only a person holding the asking session, that dashboard's code and
+// secret, and a browser that signed in to the other account reaches step 4, so nobody joins
 // an account they do not hold. The operator's account is never joined here.
 
 const JOIN_EXPIRED = 'Joining works once and for ten minutes, in the browser you started it in. This time it was used already, or the time ran out. Nothing was changed. Start again from your Account page.';
@@ -1033,7 +1041,8 @@ async function joinCameBack(env, dash, code, find, add = null) {
     try { asked = await env.KILN.get(`join:${code}`, 'json'); } catch { asked = null; }
     await env.KILN.delete(`join:${code}`);
   }
-  if (!asked || !asked.account_id || !asked.by || !oneAccountOn(env)) return joinBack(dash, 'expired');
+  // A code started before joins had a second secret (review L3) has none: it ends here as one that ran out.
+  if (!asked || !asked.account_id || !asked.by || !asked.secret || !oneAccountOn(env)) return joinBack(dash, 'expired');
   let other;
   try { other = (await find()) || null; }
   catch (e) {
@@ -1042,7 +1051,7 @@ async function joinCameBack(env, dash, code, find, add = null) {
   }
   const key = linkCode();
   // A sign-in with no account of its own (Google, or our link) is kept as a way the person may add to the asking account.
-  const back = { account_id: asked.account_id, by: asked.by, code: await fingerprint(code), other };
+  const back = { account_id: asked.account_id, by: asked.by, code: await fingerprint(code), secret: asked.secret, other };
   if (!other && add) back.add = add;
   await env.KILN.put(`joinback:${key}`, JSON.stringify(back), { expirationTtl: 600 });
   return `${joinBack(dash, 'confirm')}#kc_join=${key}`;
@@ -1116,6 +1125,16 @@ async function joinSide(env, id) {
     billing: await hasBilling(env, id),
   };
 }
+/**
+ * Review L6: a way to sign in was added to an account or taken off it. The card
+ * line and the notice to the account's address (signin-notice.js: Auto, Ask or
+ * Off on the notes page; never the operator's own account). Never breaks what
+ * called it.
+ */
+async function wayChanged(env, accountId, change, kind, label) {
+  try { await signinChanged(env, accountId, { change, kind, label, opId: await operatorAccountId(env), dashboard: env.CLOUD_DASHBOARD || 'https://app.kilncms.com' }); }
+  catch (e) { console.warn(JSON.stringify({ evt: 'signin_notice_failed', detail: String(e?.message || e).slice(0, 160) })); }
+}
 /** Ways to sign in as words for an email: "GitHub (@ada)", "Google (a@gmail.com)", "a link sent to a@b.c". */
 const wayWords = (ways) => ways.map(w => w.kind === 'github' ? `GitHub (${w.label})` : w.kind === 'google' ? `Google (${w.label})` : `a link sent to ${w.label}`);
 /**
@@ -1139,6 +1158,7 @@ async function addWayCame(env, accountId, add) {
     return json({ error: WAY_TAKEN, code: 'taken' }, 409);
   }
   if (!(done?.meta?.changes > 0)) return json({ error: WAY_HAS[add.kind], code: 'has_way' }, 409);
+  await wayChanged(env, accountId, 'added', add.kind, add.email);
   return json({ ok: true, added: add.kind, ways: waysOf(await wayRow(env, accountId)) }, 200, { 'Cache-Control': 'no-store' });
 }
 /** The automatic notes' settings of an account, for the operator's preview of a join. */
@@ -3401,6 +3421,7 @@ async function separateAccount(request, env, page) {
   }
   // Not made (the old account would have had no way in left): nothing changed, and the choice has run out.
   if (!(await db.prepare('SELECT 1 AS ok FROM accounts WHERE id = ?').bind(id).first().catch(() => null))) return gone(rec.dash);
+  await wayChanged(env, rec.account_id, 'removed', google ? 'google' : 'email', rec.email);
   await noteActivity(env, { account_id: id, kind: 'signed_up', by: 'person', detail: { way: google ? 'google' : 'email' } });
   await env.KILN.delete(`csess:${rec.sid}`);   // the sign-in to the joined account
   const sid = uuid();
@@ -3586,6 +3607,7 @@ export async function handleCloud(request, env, url, path, tools = {}) {
       // The GitHub login is said back, so the dashboard can name the account that is taken. The person stays signed in as they are.
       return out.code === 'taken' ? json({ error: LINK_TAKEN, code: 'taken', login: back.login }, 409) : gone();
     }
+    if (out.connected) await wayChanged(env, sess.account_id, 'added', 'github', back.login);
     const sid = uuid();
     await env.KILN.put(`csess:${sid}`, JSON.stringify({
       account_id: sess.account_id, login: back.login, uid: back.uid, gh: back.gh,
@@ -3607,9 +3629,11 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     if ((await operatorAccountId(env)) === sess.account_id) return json({ error: JOIN_REFUSED.operator, code: 'operator' }, 409);
     if (!(await mayStartLink(env, sess.account_id, 'joinn'))) return json({ error: JOIN_TOO_MANY, code: 'too_many' }, 429);
     const code = linkCode();
-    await env.KILN.put(`join:${code}`, JSON.stringify({ account_id: sess.account_id, by: await fingerprint(bearer(request)) }), { expirationTtl: 600 });
+    // Review L3: a second secret that is in no address, only in this dashboard's storage; step 4 needs it with the code.
+    const secret = linkCode();
+    await env.KILN.put(`join:${code}`, JSON.stringify({ account_id: sess.account_id, by: await fingerprint(bearer(request)), secret: await fingerprint(secret) }), { expirationTtl: 600 });
     const own = selfOrigin(url, env);
-    return json({ ok: true, code, ways: {
+    return json({ ok: true, code, secret, ways: {
       github: `${own}/cloud/login?join=${code}`,
       google: env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET ? `${own}/cloud/login/google?join=${code}` : null,
       email: `${own}/email/login?for=dashboard&join=${code}`,
@@ -3621,14 +3645,17 @@ export async function handleCloud(request, env, url, path, tools = {}) {
   // accounts are joined. A key that comes with the wrong session or code is used up too.
   if (path === '/cloud/join/finish' && request.method === 'POST') {
     if (!sess) return json({ error: 'not signed in' }, 401);
-    const { key, code, confirm } = await request.json().catch(() => ({}));
+    const { key, code, secret, confirm } = await request.json().catch(() => ({}));
     const gone = () => json({ error: JOIN_EXPIRED, code: 'expired' }, 410);
     if (!LINK_CODE.test(String(key || '')) || !LINK_CODE.test(String(code || ''))) return gone();
     let back = null;
     try { back = await env.KILN.get(`joinback:${key}`, 'json'); } catch { back = null; }
     if (!back) return gone();
     const asking = bearer(request);
-    const theirs = back.account_id === sess.account_id && back.by === await fingerprint(asking) && back.code === await fingerprint(code);
+    // Review L3: the code alone is not enough; the second secret from step 1 must come too. A key put aside before
+    // joins had one (no `secret`) is used up like a wrong one.
+    const theirs = back.account_id === sess.account_id && back.by === await fingerprint(asking) && back.code === await fingerprint(code)
+      && typeof back.secret === 'string' && LINK_CODE.test(String(secret || '')) && back.secret === await fingerprint(secret);
     if (!theirs || confirm === true) await env.KILN.delete(`joinback:${key}`);
     if (!theirs) return gone();
     if (!(await canJoin(env))) return json({ error: JOIN_NOT_READY, code: 'not_ready' }, 503);
@@ -3693,6 +3720,7 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     if (!Object.hasOwn(has, String(way || ''))) return json({ error: 'way must be github, google or email', code: 'bad_way' }, 400);
     if (way === 'github' && (await operatorAccountId(env)) === sess.account_id) return json({ error: WAY_OPERATOR, code: 'operator' }, 409);
     const others = Object.keys(has).filter(k => k !== way).map(k => has[k]).join(' OR ');
+    const was = waysOf(await wayRow(env, sess.account_id)).find(w => w.kind === way);   // its login or address, for the notice
     const done = await env.kiln_cloud.prepare(`UPDATE accounts SET ${clear[way]} WHERE id = ? AND ${has[way]} AND (${others})`).bind(sess.account_id).run();
     const row = await wayRow(env, sess.account_id);
     if (!row) return json({ error: 'not signed in' }, 401);
@@ -3700,6 +3728,7 @@ export async function handleCloud(request, env, url, path, tools = {}) {
       return waysOf(row).some(w => w.kind === way) ? json({ error: WAY_LAST, code: 'last' }, 409) : json({ error: WAY_NOT_THERE, code: 'not_there' }, 409);
     }
     await endWaySessions(env, sess.account_id, way, bearer(request));
+    await wayChanged(env, sess.account_id, 'removed', way, was?.label);
     return json({ ok: true, ways: waysOf(row) }, 200, { 'Cache-Control': 'no-store' });
   }
 
@@ -5367,10 +5396,10 @@ export async function handleCloud(request, env, url, path, tools = {}) {
       // One note now, as the job would send it, to the operator's inbox or one of his own "mine" accounts (auto-notes.js tryNote).
       'POST /admin/cloud/notes/try': async () => answering(async () => tryNote(env, await request.json().catch(() => null), { now: Date.now(), origin: serviceAddress(env) || null, trialDays: TRIAL_GRACE_DAYS, dashboard: env.CLOUD_DASHBOARD || 'https://app.kilncms.com' })),
       // A note in `ask` that waits for the operator: sent now with their words, or skipped for good (auto-notes.js sendAsked, skipNote).
-      'POST /admin/cloud/notes/send': async () => { const now = Date.now(); return answering(async () => sendAsked(env, await request.json().catch(() => null), { now, people: () => autoNotesPeople(env, { now }), origin: serviceAddress(env) || null, invited: invitedOf(env), trialDays: TRIAL_GRACE_DAYS, dashboard: env.CLOUD_DASHBOARD || 'https://app.kilncms.com' })); },
+      'POST /admin/cloud/notes/send': async () => { const now = Date.now(); const body = await request.json().catch(() => null); if (body?.key === SIGNIN_NOTE) return answering(async () => sendSigninAsked(env, body, { now, dashboard: env.CLOUD_DASHBOARD || 'https://app.kilncms.com' })); return answering(async () => sendAsked(env, body, { now, people: () => autoNotesPeople(env, { now }), origin: serviceAddress(env) || null, invited: invitedOf(env), trialDays: TRIAL_GRACE_DAYS, dashboard: env.CLOUD_DASHBOARD || 'https://app.kilncms.com' })); },
       // One pause for every automatic note (auto-notes.js pauseAll): the job sends nothing while it is on; Send and Try still work.
       'POST /admin/cloud/notes/pause-all': async () => answering(async () => pauseAll(env, await request.json().catch(() => null), { now: Date.now() })),
-      'POST /admin/cloud/notes/skip': async () => { const now = Date.now(); return answering(async () => skipNote(env, await request.json().catch(() => null), { now, people: () => autoNotesPeople(env, { now }), invited: invitedOf(env) })); },
+      'POST /admin/cloud/notes/skip': async () => { const now = Date.now(); const body = await request.json().catch(() => null); if (body?.key === SIGNIN_NOTE) return answering(async () => skipSigninAsked(env, body, { now })); return answering(async () => skipNote(env, body, { now, people: () => autoNotesPeople(env, { now }), invited: invitedOf(env) })); },
       // Every note written to a customer and every reply, newest first, whatever AUTO_NOTES says (auto-notes-admin.js mailLog).
       'GET /admin/cloud/mail': async () => answering(async () => {
         const rows = await operatorSiteRows(env);

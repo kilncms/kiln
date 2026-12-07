@@ -43,6 +43,7 @@ export function fakeD1({ upTo = Infinity } = {}) {
     },
     /** Test conveniences, not part of D1. */
     row: (sql, ...a) => db.prepare(sql).get(...a) ?? null,
+    all: (sql, ...a) => db.prepare(sql).all(...a),
     exec: (sql, ...a) => db.prepare(sql).run(...a),
   };
 }

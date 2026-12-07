@@ -47,10 +47,14 @@ function rosa(env) {
   signedIn(env, 'tok-mail', { account_id: 'acct-mail', byEmail: { email: 'rosa@gmail.com', name: null } });
   signedIn(env, 'tok-gh', { account_id: 'acct-gh', login: 'rosa', uid: 777, gh: 'ghu_x' });
 }
+// Review L3: each start's second secret, kept as the dashboard keeps it, and sent with its code.
+const SECRETS = new Map();
 async function start(env, token) {
   const r = await req(env, '/cloud/join/start', as(token));
   assert.equal(r.status, 200);
-  return r.json();
+  const j = await r.json();
+  SECRETS.set(j.code, j.secret);
+  return j;
 }
 const pathOf = (u) => { const x = new URL(u); return x.pathname + x.search; };
 /** The other sign-in, in the browser that started it: answers where the person went back to. */
@@ -79,7 +83,7 @@ async function other(env, ways, way, who, { browser = true } = {}) {
   return r.headers.get('Location') || `page:${r.status}`;
 }
 const keyOf = (to) => (String(to).match(/#kc_join=([0-9a-f]{64})$/) || [])[1];
-const finish = (env, token, key, code, confirm) => req(env, '/cloud/join/finish', as(token, { key, code, ...(confirm ? { confirm: true } : {}) }));
+const finish = (env, token, key, code, confirm) => req(env, '/cloud/join/finish', as(token, { key, code, secret: SECRETS.get(code), ...(confirm ? { confirm: true } : {}) }));
 
 test('a join started and finished by the same person moves everything and the second account is gone', { skip: d1Skip }, async () => {
   const env = world(); rosa(env);
@@ -319,4 +323,49 @@ test('after a join both accounts\' own addresses hear once, read before the join
   const s2 = await start(env2, 'tok-mail');
   await finish(env2, 'tok-mail', keyOf(await other(env2, s2.ways, 'github', { login: 'rosa', id: 777 })), s2.code, true);
   assert.deepEqual(env2.sent.map(m => m.to), ['rosa@gmail.com']);
+});
+
+test('review L3: the join code alone is not enough: the second secret from the start must come with it', d1Skip, async () => {
+  const env = world(); rosa(env);
+  const n0 = count(env);
+  const s = await start(env, 'tok-mail');
+  assert.match(String(s.secret), /^[0-9a-f]{64}$/);
+  assert.notEqual(s.secret, s.code);
+  for (const u of Object.values(s.ways).filter(Boolean)) assert.equal(u.includes(s.secret), false, 'the secret is in no address');
+  assert.equal(JSON.stringify([...env.KILN.map.values()]).includes(s.secret), false, 'the service keeps only its fingerprint');
+  const key = keyOf(await other(env, s.ways, 'github', { login: 'rosa', id: 777 }));
+  assert.ok(key);
+  assert.equal((await req(env, '/cloud/join/finish', as('tok-mail', { key, code: s.code }))).status, 410, 'the code without the secret');
+  assert.equal((await finish(env, 'tok-mail', key, s.code)).status, 410, 'a key sent once without its secret is gone');
+  const s2 = await start(env, 'tok-mail');
+  const k2 = keyOf(await other(env, s2.ways, 'github', { login: 'rosa', id: 777 }));
+  assert.equal((await req(env, '/cloud/join/finish', as('tok-mail', { key: k2, code: s2.code, secret: s.secret, confirm: true }))).status, 410, 'another start\'s secret');
+  assert.equal(count(env), n0, 'nothing joined');
+  const s3 = await start(env, 'tok-mail');
+  const k3 = keyOf(await other(env, s3.ways, 'github', { login: 'rosa', id: 777 }));
+  assert.equal((await finish(env, 'tok-mail', k3, s3.code)).status, 200, 'code and secret together: the preview');
+  assert.equal((await finish(env, 'tok-mail', k3, s3.code, true)).status, 200);
+  assert.equal(count(env), n0 - 1);
+});
+
+test('review L3: a join started before the second secret existed ends cleanly as one that ran out', d1Skip, async () => {
+  const env = world(); rosa(env);
+  const n0 = count(env);
+  const s = await start(env, 'tok-mail');
+  const rec = JSON.parse(env.KILN.map.get(`join:${s.code}`));
+  delete rec.secret;
+  env.KILN.map.set(`join:${s.code}`, JSON.stringify(rec));   // as /cloud/join/start wrote it before
+  const to = await other(env, s.ways, 'github', { login: 'rosa', id: 777 });
+  assert.equal(keyOf(to), undefined);
+  assert.equal(new URL(to).searchParams.get('join'), 'expired');
+  assert.equal([...env.KILN.map.keys()].filter(k => k.startsWith('joinback:')).length, 0);
+  // A key put aside before (no secret in it): used up like a wrong one.
+  const s2 = await start(env, 'tok-mail');
+  const k2 = keyOf(await other(env, s2.ways, 'github', { login: 'rosa', id: 777 }));
+  const back = JSON.parse(env.KILN.map.get(`joinback:${k2}`));
+  delete back.secret;
+  env.KILN.map.set(`joinback:${k2}`, JSON.stringify(back));
+  assert.equal((await finish(env, 'tok-mail', k2, s2.code)).status, 410);
+  assert.equal(env.KILN.map.has(`joinback:${k2}`), false);
+  assert.equal(count(env), n0);
 });
