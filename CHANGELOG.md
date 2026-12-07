@@ -6,6 +6,14 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.19.18] - 2026-12-06
+
+This release is for anyone who signs in with GitHub.
+
+### Fixed
+
+- Signing in or connecting with GitHub no longer fails when GitHub briefly asks Kiln to wait while it confirms the sign-in: Kiln asks again a few times before saying anything, in the dashboard's sign-in, connecting GitHub, joining accounts and the editor's own sign-in.
+
 ## [0.19.17] - 2026-12-06
 
 This release is for people who add a site to Kiln Cloud from GitHub.
