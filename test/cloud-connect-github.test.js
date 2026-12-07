@@ -22,7 +22,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import worker from '../worker/index.js';
-import { emailDashboardSignIn, connectGitHub, isCloudAdmin } from '../worker/cloud.js';
+import { emailDashboardSignIn, connectGitHub, isCloudAdmin, githubCodeForToken } from '../worker/cloud.js';
 import { accountAddress } from '../worker/mail.js';
 import { fakeKV, withFetch, jsonRes } from './worker-harness.js';
 import { cloudEnv, addSite, schemaFiles, d1Skip } from './d1-fake.js';
@@ -580,4 +580,100 @@ test('on a database migration 0019 has not reached, connecting is not offered an
   e.KILN.map.set(`linkback:${key}`, JSON.stringify({ account_id: eve.sess.account_id, by: await hex(eve.sid), code: await hex(code), login: 'eve-gh', uid: 501, gh: 'ghu_new' }));
   assert.deepEqual(await finish(e, eve.sid, key, code), { status: 503, body: { error: NOT_READY, code: 'not_ready' } });
   assert.deepEqual({ ...e.kiln_cloud.row('SELECT github_login, github_id FROM accounts WHERE id = ?', eve.sess.account_id) }, { github_login: null, github_id: null });
+});
+
+// ─── GitHub refuses the code swap for a moment (2026-12-07) ──────────────────
+// A person signed in by email pressed "Connect your GitHub account" and chose a
+// GitHub account that has its own Kiln account. GitHub answered the code swap
+// at /login/oauth/access_token with a 429 once, the callback sent the dashboard
+// ?link=failed, and the wizard showed an error with "Try again". The same steps
+// half a minute later answered "already has its own Kiln account".
+
+// GitHub's own answer when it makes everyone wait (signin-trouble.test.js has the same).
+const GITHUB_WAIT = { code: '429', documentation_url: 'https://docs.github.com/en/rest/overview/resources-in-the-rest-api#rate-limiting', message: 'Access to this site has been restricted. Please wait a few minutes before you try again.' };
+/** GitHub as `github` above, but the first `refusals` code swaps get `refusal()` instead of a token. */
+const githubAfter = (person, refusals, refusal = () => jsonRes(GITHUB_WAIT, 429), token = 'ghu_new') => {
+  let swaps = 0;
+  const ok = github(person, token);
+  const outside = async (url, init) => {
+    if (url === 'https://github.com/login/oauth/access_token' && swaps++ < refusals) return refusal();
+    return ok(url, init);
+  };
+  outside.swaps = () => swaps;
+  return outside;
+};
+
+test('GitHub makes the code swap wait once: the first try still comes back with a key, and finishing says the GitHub account has its own Kiln account', { skip: d1Skip }, async () => {
+  const e = env();
+  await byGitHub(e, { login: 'rosa', id: 7 });   // began with GitHub
+  const eve = await byEmail(e);
+  const settled = everything(e);
+  const asked = await start(e, eve.sid);
+  const outside = githubAfter({ login: 'rosa', id: 7 }, 1);
+  const round = await throughGitHub(e, asked.body.code, null, { outside });
+  assert.equal(outside.swaps(), 2, 'the swap was asked again');
+  assert.equal(`${round.back.origin}${round.back.pathname}${round.back.search}`, 'https://app.example/?link=confirm', 'not ?link=failed');
+  assert.ok(round.key, 'the browser came back with a key');
+  const refused = await finish(e, eve.sid, round.key, asked.body.code);
+  assert.deepEqual(refused, { status: 409, body: { error: TAKEN, code: 'taken', login: 'rosa' } });
+  assert.equal(everything(e), settled, 'neither account changed');
+});
+
+test('GitHub makes the code swap wait once: connecting a GitHub account with no Kiln account goes through on the first try', { skip: d1Skip }, async () => {
+  const e = env();
+  const eve = await byEmail(e);
+  for (const refusal of [() => jsonRes(GITHUB_WAIT, 429), () => jsonRes(GITHUB_WAIT, 200), () => new Response('<html>Bad gateway</html>', { status: 502 }), () => { throw new TypeError('fetch failed'); }]) {
+    const round = await throughGitHub(e, (await start(e, eve.sid)).body.code, null, { outside: githubAfter(EVE_AT_GITHUB, 1, refusal) });
+    assert.equal(round.back.search, '?link=confirm', String(refusal));
+  }
+  const asked = await start(e, eve.sid);
+  const round = await throughGitHub(e, asked.body.code, null, { outside: githubAfter(EVE_AT_GITHUB, 1) });
+  const done = await finish(e, eve.sid, round.key, asked.body.code);
+  assert.equal(done.status, 200, JSON.stringify(done.body));
+  assert.equal(rowOf(e, eve.sess.account_id).github_id, 501);
+});
+
+test('an answer from GitHub about the code itself is not asked again, and the dashboard is told connecting failed', { skip: d1Skip }, async () => {
+  const e = env();
+  const eve = await byEmail(e);
+  const settled = everything(e);
+  const asked = await start(e, eve.sid);
+  const outside = githubAfter(EVE_AT_GITHUB, 9, () => jsonRes({ error: 'bad_verification_code', error_description: 'The code passed is incorrect or expired.' }));
+  const round = await throughGitHub(e, asked.body.code, null, { outside });
+  assert.equal(outside.swaps(), 1, 'asked once');
+  assert.equal(round.back.search, '?link=failed');
+  assert.deepEqual(keys(e, 'linkback:'), []);
+  assert.equal(everything(e), settled);
+});
+
+test('a plain GitHub sign-in to the dashboard also gets through a code swap GitHub made wait once', { skip: d1Skip }, async () => {
+  const e = env();
+  const go = await get(e, '/cloud/login');
+  const state = new URL(go.headers.get('Location')).searchParams.get('state');
+  const outside = githubAfter({ login: 'rosa', id: 7 }, 1);
+  const res = await get(e, `/cloud/callback?code=c1&state=${state}`, { cookie: cookieFor(state), outside });
+  assert.equal(outside.swaps(), 2);
+  assert.ok(tokenOf(res), res.headers.get('Location'));
+});
+
+test('the code swap: asked at most four times, a little later each time, with a User-Agent, and only while GitHub has said nothing about the code', async () => {
+  const e = env();
+  const slept = [];
+  const sleep = async (ms) => { slept.push(ms); };
+  // GitHub keeps making everyone wait: four tries, then its last answer.
+  let out = await withFetch(async () => jsonRes(GITHUB_WAIT, 429), async (calls) => ({ ...(await githubCodeForToken(e, 'c1', { sleep })), calls }));
+  assert.deepEqual([out.status, out.tries, out.tok.access_token, out.calls.length, slept], [429, 4, undefined, 4, [400, 1000, 2000]]);
+  assert.equal(out.calls[0].headers['User-Agent'], 'kiln-cloud');
+  assert.deepEqual(out.calls[0].body, { client_id: 'cid', client_secret: 'sec', code: 'c1' });
+  // A token on the first try: asked once, nobody waits.
+  slept.length = 0;
+  out = await withFetch(async () => jsonRes({ access_token: 'ghu_new' }), () => githubCodeForToken(e, 'c1', { sleep }));
+  assert.deepEqual([out.tok.access_token, out.tries, slept], ['ghu_new', 1, []]);
+  // GitHub answers about the code: asked once.
+  out = await withFetch(async () => jsonRes({ error: 'incorrect_client_credentials' }), () => githubCodeForToken(e, 'c1', { sleep }));
+  assert.deepEqual([out.tok.error, out.tries], ['incorrect_client_credentials', 1]);
+  // No answer at all, then a token.
+  let n = 0;
+  out = await withFetch(async () => { if (n++ === 0) throw new TypeError('fetch failed'); return jsonRes({ access_token: 'ghu_2' }); }, () => githubCodeForToken(e, 'c1', { sleep }));
+  assert.deepEqual([out.tok.access_token, out.tries], ['ghu_2', 2]);
 });
