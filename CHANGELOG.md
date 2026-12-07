@@ -6,6 +6,15 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.19.21] - 2026-12-07
+
+This release is for people who add a site to Kiln Cloud from GitHub.
+
+### Added
+
+- Before Kiln changes a repository, the look at it now says whether any host has published from it lately (GitHub Deployments and commit statuses, which Netlify, Vercel and GitHub Pages leave), so the page can tell the person before anything is changed if no host seems to be connected.
+- While Kiln waits for the person's host to publish its change, a new read-only route says what the host is doing: publishing, published, failed (with a link to its log), stalled, or no signs of a host at all after a few minutes, with each host's own steps for connecting a GitHub repository. Hosts that do not leave these signs (Cloudflare) are named as such.
+
 ## [0.19.20] - 2026-12-07
 
 This release is for people adding a site from GitHub that is not live anywhere yet, and for anyone reporting a security problem.
