@@ -78,7 +78,7 @@ test('a repository that would be added: every answer, and nothing written anywhe
   assert.deepEqual(r.body.hosting, { can: true, needs_build_file: false });
   assert.equal(typeof r.body.prepare.state, 'string');
   assert.equal(everything(w.env), before, 'no row, no KV key, no first sighting');
-  assert.deepEqual(r.calls.filter(c => !c.url.startsWith('https://api.github.com/')).map(c => c.url), [], 'nothing but GitHub was asked: no mail, no Stripe');
+  assert.deepEqual(r.calls.filter(c => !c.url.startsWith('https://api.github.com/')).map(c => `${c.method} ${c.url}`), ['GET https://new.example/'], 'nothing but GitHub and the live home page (live-match.js) was asked: no mail, no Stripe');
   assert.deepEqual(r.calls.filter(c => c.method !== 'GET').map(c => `${c.method} ${c.url}`), ['POST https://api.github.com/app/installations/1/access_tokens', 'DELETE https://api.github.com/installation/token'], 'the one thing asked for at GitHub is a token, which is not kept and is handed back');
   assert.equal(w.env.KILN.map.has('itok:ada/new'), false);
 });
