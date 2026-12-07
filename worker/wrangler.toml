@@ -482,7 +482,7 @@ AUTO_NOTES = "on"
 # Replies to the reply address come back into Kiln (worker/replies-in.js). The
 # email handler always forwards each message to NOTIFY_TO first; off, it does
 # nothing else. It gets mail only once an Email Routing rule sends the address here.
-REPLIES_IN = "off"
+REPLIES_IN = "on"
 # The one email from the box on kilncms.com (prospects.js); also needs the TURNSTILE_SECRET secret.
 PROSPECTS = "on"
 # Ask for the card after the first published change, nothing charged until the free days end (engage.js cardEarlyOn).
