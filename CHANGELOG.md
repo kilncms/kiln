@@ -6,6 +6,20 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.19.23] - 2026-12-07
+
+This release is for people with a Kiln Cloud account, and for the operator of a Kiln Cloud service.
+
+### Added
+
+- When a way to sign in is added to an account or removed from it (Google, an email address or GitHub, including when two accounts join or one is split off), the account's owner gets a short notice by email, and the customer's card gets a line. A removed Google or email address gets the same notice. The operator chooses Auto, Ask or Off for it on the notes page, under "Sign-in changed (security)", and it starts on Ask: the notice waits there with Send and Skip, and changes made before the Send join it. It has no stop link and is not held by the notes' hours, rest days or caps. It is never sent for the operator's own account.
+- A site added from GitHub to Kiln Cloud that is still in its free days can move to Kiln Cloud + hosting (`POST /cloud/sites/to-hosting`). Asked first, the service says what would change in four sentences and changes nothing; asked again with `confirm: true`, the site's plan changes, it goes up on our hosting at its temporary address, and that becomes the address edited in Kiln. The site's own address and host are not changed. Only the site's owner can do it, and a site with a subscription or whose files Kiln keeps is refused with a sentence that says why.
+
+### Changed
+
+- Joining two accounts now needs a second secret: starting the join gives the page a secret that it keeps in its own storage, and finishing the join needs it as well as the code. A join started before this release ends as expired, and is started again from the account page. The account page must be updated with this release or before it.
+- The setup tool's help names its shorter command first: `npx @kilncms/create`, with `npx github:kilncms/kiln#release` as the same tool from GitHub. The setup tool is now 0.1.3.
+
 ## [0.19.22] - 2026-12-07
 
 This release is for people who add a site to Kiln Cloud from GitHub.
