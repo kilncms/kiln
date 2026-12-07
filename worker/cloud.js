@@ -25,7 +25,8 @@
  *   POST /cloud/sites/update     → replace the editor's files with the released ones (update.js), in one commit
  *   GET  /cloud/sites/check      → a checklist of how the site is set up (sitecheck.js); changes nothing
  *   GET  /cloud/sites/look       → what adding a repository, or copying a site in, would answer, with its free days; writes nothing
- *                                  (for a repository: `publishing`, whether a host has published from it lately, host-signals.js)
+ *                                  (for a repository: `publishing`, whether a host has published from it lately, host-signals.js;
+ *                                  `live_match`, whether the live home page comes from the files Kiln would change, live-match.js)
  *   GET  /cloud/sites/publish-signal → what the person's own host has done with Kiln's newest commit on the site (host-signals.js); writes nothing
  *   GET  /cloud/sites/hosting    → where a hosted site stands (hosted.js)
  *   POST /cloud/sites/hosting    → put the site on Kiln's hosting, or publish it again (hosting.js)
@@ -143,6 +144,7 @@ import { alertPayments, alertStripeRefused } from './alerts.js';   // alerts.js 
 import { ownerAlertsOn, alertSubscribed, alertCancelling, alertSaidWhyCancelled, alertPaymentFailed, neverPublished, alertFirstPublish } from './owner-alerts.js';   // owner-alerts.js imports notifyOwner and needsYouToday from here
 import { hostingOn, hostingSentence, hostingLook, membersGateOn, previewPattern, serviceAddress, siteName, siteAddress } from './hosting.js';
 import { publishingLook, publishSignal, noteMade, madeFor, HOST_GUIDES } from './host-signals.js';
+import { readLive, liveMatch } from './live-match.js';
 import { keepsReady, inKeepOrg, keepSentence, keptSite, keptIds, keptNames, keptRemovedNote, keptStandsKey, startKept, freeDaysSentence, keptFilesLink, keptFilesName, keepToken } from './keeps.js';
 import { bringOn, bringIn, bringLook, bringAgain, copyOf, copiesForAccount, copyAnswered, sweepCopies, MOST_ANSWER } from './bring.js';
 import { operatorCopy, operatorRecopy, withCopies, canOperatorCopy } from './operator-copy.js';
@@ -1637,14 +1639,18 @@ async function lookAtRepo(env, { sess, repo, origin, tools = {}, worker, now = D
   // Whether a host has published from the repository lately (host-signals.js): asked alongside the rest, never a reason
   // to refuse, `unknown` when GitHub does not say. It only informs the wizard's screen.
   const publishingAsked = token ? publishingLook({ token, repo, now }) : Promise.resolve({ state: 'unknown', hosts: [] });
+  // The live home page, read while the repository is (live-match.js): whether its words are in the files Kiln would
+  // change. Never a reason to refuse; `unknown` when it cannot be told. It only informs the wizard's screen.
+  const liveAsked = token && o ? readLive(o) : null;
   try {
     const repoId = await repoNumber(env, { installationToken: token ? async () => token : null }, sess, repo);
     const clock = await freeDayClock(env, { accountId: sess.account_id, origin: o, repoId, ghId: githubNumber(sess), now, write: false });
     // What Add Kiln would answer (GET /cloud/sites/prepare without its mark), and whether Kiln's hosting would take the site.
-    let prepare = null, hosting = null;
+    let prepare = null, hosting = null, live = null;
     if (token) {
       try {
         const plan = await planPrepare({ token, repo, worker });
+        live = await liveMatch({ origin: o, page: liveAsked, plan, token, repo });
         // Ready: what the commit "Add Kiln to this site" would add and change, by name, so the wizard can show it before
         // anything is made; with it, what "Mark a first pass of what can be edited" would mark (read only, as its GET).
         prepare = plan.state === 'ready' || plan.state === 'prepared' ? { ...publicPlan(plan, { repo }), state: plan.state } : { state: plan.state, sentence: prepareSentence(plan.state, { repo }) };
@@ -1661,7 +1667,8 @@ async function lookAtRepo(env, { sess, repo, origin, tools = {}, worker, now = D
     // already: the look then names no number (null), and the add, which waits for the number, decides.
     const unknown = !repoId && !clock.over;
     const publishing = await publishingAsked.catch(() => ({ state: 'unknown', hosts: [] }));
-    return { ok: true, look: 'repo', repo, origin: o, add: { ok: true }, already_added: already, prepare, hosting, publishing,
+    const live_match = token ? (live || { state: 'unknown', address: o, why: o ? 'github' : 'no_address', file: null, found: 0, checked: 0 }) : undefined;
+    return { ok: true, look: 'repo', repo, origin: o, add: { ok: true }, already_added: already, prepare, hosting, publishing, ...(live_match ? { live_match } : {}),
       free_days: clock.over ? 0 : unknown ? null : daysLeft(clock.began, now), free_days_sentence: unknown ? null : clock.sentence };
   } finally {
     // The look is done with the token, however it ended: a new one goes back to GitHub; a kept one, which others share, is left alone.
