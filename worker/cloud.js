@@ -1666,7 +1666,9 @@ async function lookAtRepo(env, { sess, repo, origin, tools = {}, worker, now = D
     // Without the repository's number its mark could not be read, so the days are not known unless they are over
     // already: the look then names no number (null), and the add, which waits for the number, decides.
     const unknown = !repoId && !clock.over;
-    const publishing = await publishingAsked.catch(() => ({ state: 'unknown', hosts: [] }));
+    const seen = await publishingAsked.catch(() => ({ state: 'unknown', hosts: [] }));
+    // No host seen: each host's own how-to for publishing from GitHub goes with it, for the wizard's screen.
+    const publishing = seen.state === 'none' ? { ...seen, guides: HOST_GUIDES } : seen;
     const live_match = token ? (live || { state: 'unknown', address: o, why: o ? 'github' : 'no_address', file: null, found: 0, checked: 0 }) : undefined;
     return { ok: true, look: 'repo', repo, origin: o, add: { ok: true }, already_added: already, prepare, hosting, publishing, ...(live_match ? { live_match } : {}),
       free_days: clock.over ? 0 : unknown ? null : daysLeft(clock.began, now), free_days_sentence: unknown ? null : clock.sentence };

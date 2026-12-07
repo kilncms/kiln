@@ -6,6 +6,14 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.19.22] - 2026-12-07
+
+This release is for people who add a site to Kiln Cloud from GitHub.
+
+### Added
+
+- Before Kiln changes a repository, the look at it now also reads the live site's home page, with the same care as Check this site, and says whether the page's words come from the files Kiln would change (`live_match`: `match`, `differs` or `unknown`). When they do not, the live site may be built from another folder, another branch or files that are not in GitHub yet, and Kiln's change would not show on it, so the page can say so before anything is changed. It never refuses anything.
+- When no host has published from the repository lately, the look's answer carries each host's own steps for publishing from GitHub, as the waiting step's answer already did.
 ## [0.19.21] - 2026-12-07
 
 This release is for people who add a site to Kiln Cloud from GitHub.
