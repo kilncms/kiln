@@ -114,7 +114,7 @@ import { signinChanged, SIGNIN_NOTE, sendSigninAsked, skipSigninAsked } from './
 import { billingOn, providerName, subscriptionOf, neverCharged as neverChargedSite, subscriptionProvider, subscriptionSql, stripeYearlyOn, stripeCloudYearlyOn, stripeCheckout, stripePortal, stripeCancel, stripeRefundInvoice, stripeMovePaid, STRIPE_TRIAL_MIN_MS, stripeCall, verifyStripeSignature, stripeSignatureShaped, stripeStoreMode, monthlyPrice, planForPrice, periodForPrice, knownPrices, sitePrice } from './billing.js';
 import { troubleBody, forDashboard, githubSilent, UNCONFIRMED_GOOGLE, DASHBOARD_SIGN_IN_STOPPED, ACCOUNT_NOT_READY, NO_GOOGLE_SIGN_IN, EMAIL_ACCOUNT_NOT_READY, TWO_ACCOUNTS } from './signin-trouble.js';
 import { startSignIn, startedHere, signInOver, STARTED_ELSEWHERE } from './signin-trouble.js';
-import { customerMailOn, mailAddress, addressSql, accountAddress, sendOnce, operatorFirst, accountsJoinedMail, siteAddedMail, siteStartedMail, trialEndingMail, trialEndedMail, editingStoppedMail, hostingEndingMail, domainNameServersMail, domainLiveMail, domainReminderMail, domainPutAwayMail, domainMovedMail, forwardOnMail, forwardWaitingMail, trialEndsAt, TRIAL_NOTICE_DAYS } from './mail.js';
+import { dayWords, customerMailOn, mailAddress, addressSql, accountAddress, sendOnce, operatorFirst, accountsJoinedMail, siteAddedMail, siteStartedMail, trialEndingMail, trialEndedMail, editingStoppedMail, hostingEndingMail, domainNameServersMail, domainLiveMail, domainReminderMail, domainPutAwayMail, domainMovedMail, forwardOnMail, forwardWaitingMail, trialEndsAt, TRIAL_NOTICE_DAYS } from './mail.js';
 import { planPrepare, applyPrepare, publicPlan, prepareSentence, PrepareError, SETUP_COMMAND, readPages, VIA_KILN, astroAfter, ASTRO_GUIDE, gh } from './prepare.js';
 import { planFirstPass, applyFirstPass, publicFirstPass, firstPassSentence, astroAfterSentences } from './firstpass.js';
 import { planUpdate, applyUpdate, publicUpdate, updateSentence, editorStanding, latestStamp, rememberLatest, noteRepoBuild, UPDATE_COMMAND } from './update.js';
@@ -1135,6 +1135,14 @@ async function wayChanged(env, accountId, change, kind, label) {
   try { await signinChanged(env, accountId, { change, kind, label, opId: await operatorAccountId(env), dashboard: env.CLOUD_DASHBOARD || 'https://app.kilncms.com' }); }
   catch (e) { console.warn(JSON.stringify({ evt: 'signin_notice_failed', detail: String(e?.message || e).slice(0, 160) })); }
 }
+/** Why a site cannot move from Kiln Cloud to Kiln Cloud + hosting here (/cloud/sites/to-hosting). */
+const TO_HOSTING_SAY = Object.freeze({
+  kept: 'We keep this site\'s files already. Please write to hello@kilncms.com and we will help you choose its plan.',
+  not_cloud: 'This site is already on Kiln Cloud + hosting.',
+  subscribed: 'This site has a subscription, so its plan changes on the subscription page. Please write to hello@kilncms.com if you would like help.',
+  address_taken: 'Another site already has the address our hosting would give this one. Please write to hello@kilncms.com and we will sort it out.',
+  changed: 'This site changed a moment ago. Please reload the page and try again.',
+});
 /** Ways to sign in as words for an email: "GitHub (@ada)", "Google (a@gmail.com)", "a link sent to a@b.c". */
 const wayWords = (ways) => ways.map(w => w.kind === 'github' ? `GitHub (${w.label})` : w.kind === 'google' ? `Google (${w.label})` : `a link sent to ${w.label}`);
 /**
@@ -4530,6 +4538,56 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     await lookAgain(env, { site, token });
     return json({ ok: true, hosting: await shownHosting(env, await hostingRow(env, site.id), site) });
   }
+  // A GitHub site still in its free days on Kiln Cloud, with no subscription yet, moves to Kiln Cloud + hosting: its plan
+  // becomes managed and it goes up on our hosting at a temporary address, as a site added on hosting does (putOnHosting).
+  // Owner only. POST { site } answers `preview`, each change in words, and changes nothing; POST { site, confirm: true }
+  // makes the change and puts the site up. Refused before anything changed (hosting not set up, the free-days limit of
+  // hosted sites), the plan and address go back as they were. Nothing else is switched off or changed.
+  if (path === '/cloud/sites/to-hosting' && request.method === 'POST') {
+    const sent = await request.clone().json().catch(() => ({}));
+    const asked = await ownedSite(request, env, url, sess, tools);
+    if (asked.response) return asked.response;
+    const { site, token } = asked;
+    const refuse = (code, error, status = 409) => json({ error, code }, status);
+    if (await keptSite(env, site.id)) return refuse('kept', TO_HOSTING_SAY.kept);
+    if (site.plan !== 'cloud') return refuse('not_cloud', TO_HOSTING_SAY.not_cloud);
+    const more = await env.kiln_cloud.prepare(`SELECT ${await subscriptionSql(env)} AS subscription_id, created_at FROM sites WHERE id = ?`).bind(site.id).first();
+    if (more?.subscription_id || site.status !== 'trialing') return refuse('subscribed', TO_HOSTING_SAY.subscribed);
+    if (!hostingOn(env)) return json({ error: hostingSentence('not_set_up'), code: 'not_set_up' }, 503);
+    const temp = siteAddress(env, siteName(env, { repo: site.repo, id: site.id }));
+    if (!temp) return json({ error: hostingSentence('not_set_up'), code: 'not_set_up' }, 503);
+    const other = await env.kiln_cloud.prepare('SELECT id FROM sites WHERE origin = ? AND id <> ?').bind(temp, site.id).first();
+    if (other) return refuse('address_taken', TO_HOSTING_SAY.address_taken);
+    const prep = (await preparedTimes(env, sess.account_id))[site.id] || {};
+    const commits = [
+      ...(prep.prepared_at ? [] : [`Kiln's files, and the line in each page that loads the editor`]),
+      'a line saying which character set a page is written in, on any page that does not say it yet',
+      ...(prep.firstpass_at ? [] : ['the first pass that marks the text you can edit']),
+    ];
+    const preview = {
+      repo: site.repo, from: 'cloud', to: 'managed', address: temp, old_address: site.origin,
+      free_until: Number(more?.created_at) ? dayWords(trialEndsAt(more.created_at, TRIAL_GRACE_DAYS)) : null,
+      commits,
+      changes: [
+        `Your plan changes from Kiln Cloud to Kiln Cloud + hosting. Your free days stay as they are, and nothing is charged until you subscribe.`,
+        `We put ${site.repo} up on our hosting at ${temp.replace(/^https?:\/\//, '')}, and that becomes the address you edit in Kiln.`,
+        `To do that we may commit to ${site.repo}, as we do for every site we host: ${commits.join('; ')}.`,
+        `${site.origin.replace(/^https?:\/\//, '')} and your own host are not changed. You can connect your own domain to the hosted site later.`,
+      ],
+    };
+    if (sent?.confirm !== true) return json({ ok: true, preview }, 200, { 'Cache-Control': 'no-store' });
+    const was = { plan: site.plan, origin: site.origin };
+    const done = await env.kiln_cloud.prepare(`UPDATE sites SET plan = 'managed', origin = ? WHERE id = ? AND account_id = ? AND plan = 'cloud' AND ${await subscriptionSql(env)} IS NULL`).bind(temp, site.id, sess.account_id).run();
+    if (!(Number(done?.meta?.changes) > 0)) return refuse('changed', TO_HOSTING_SAY.changed);
+    const put = await putOnHosting(env, { site: { ...site, plan: 'managed', origin: temp }, token, accountId: sess.account_id, author: () => commitAuthor(env, sess), by: signedInAs(sess), worker: selfOrigin(url, env) });
+    if (put.status === 403 || put.status === 503) {
+      await env.kiln_cloud.prepare("UPDATE sites SET plan = ?, origin = ? WHERE id = ? AND plan = 'managed'").bind(was.plan, was.origin, site.id).run();
+      return json(put.body, put.status);
+    }
+    await notifyOwner(env, `Kiln site moved to hosting: ${site.repo}`, [`From Kiln Cloud in its free days to Kiln Cloud + hosting, at ${temp} (was ${site.origin}).`, `By: ${signedInAs(sess)}`]).catch(() => {});
+    return json({ ...put.body, switched: true, address: temp }, put.status);
+  }
+
   if (path === '/cloud/sites/hosting' && (request.method === 'GET' || request.method === 'POST')) {
     const write = request.method === 'POST';
     const asked = await ownedSite(request, env, url, sess, tools, write ? {} : { needToken: false, needAccess: false });
