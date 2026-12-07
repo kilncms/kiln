@@ -587,7 +587,7 @@ npx wrangler secret list --env production</pre>
           <tr><td><code>put_away</code></td><td><code>moved</code></td><td>The name servers no longer point at Kiln. The site is still up at its Kiln address. The zone was left alone.</td></tr>
           <tr><td><code>put_away</code></td><td><code>gone</code></td><td>Cloudflare no longer holds the zone.</td></tr>
           <tr><td><code>put_away</code></td><td><code>hosting_ended</code></td><td>Kiln took the site down from its hosting. The domain's other records, such as its email, keep working.</td></tr>
-          <tr><td><code>put_away</code></td><td><code>site_removed</code></td><td>The site was removed from the dashboard. The other records keep working.</td></tr>
+          <tr><td><code>put_away</code></td><td><code>site_removed</code></td><td>The site was removed. The other records keep working. Since 0.19.19 the row is forgotten right after, so only older rows show this, and the site's forwarded email address is switched off with it. If Cloudflare kept that address's rule, you get "Kiln: ADDRESS still forwards after its site was removed": delete the rule by hand in the domain's Email Routing rules.</td></tr>
         </tbody>
       </table></div>
       <p>To list every domain and where it stands:</p>

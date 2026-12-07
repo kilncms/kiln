@@ -2088,6 +2088,22 @@ export async function hostingEndedNote(env, site, reason, domain = null) {
   } catch { /* the site is down all the same, and the log says so */ }
 }
 
+/**
+ * The operator's one note when a removed site's forwarded email address could not be switched off: Cloudflare kept the
+ * rule (hosted.js forwardComesDown), so mail to `address` still reaches its inbox until the rule is deleted by hand.
+ * `site` names the site (its repository, or its address). The inbox is not named: the address is enough to find the rule.
+ */
+export function forwardLeftNote({ address, site, by = '' }) {
+  return {
+    subject: `Kiln: ${address} still forwards after its site was removed`,
+    lines: [
+      `The site ${site} was removed${by ? ` by ${by}` : ''}, but Cloudflare did not let Kiln delete the Email Routing rule for ${address}, so mail to that address still reaches the inbox it was set up for.`,
+      `Delete the rule for ${address} by hand in the domain's Email Routing rules at Cloudflare.`,
+      'Its row in the forwards table is marked failed, with reason site_removed, so nothing in Kiln counts it as forwarding any more.',
+    ],
+  };
+}
+
 /** What the answer to removing a site says of a domain it was live at: its name, and a sentence about what stays and how to move it away. */
 function domainLeft(gone) {
   if (!gone?.domain?.live || !gone.domain.name) return {};
@@ -4953,6 +4969,8 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     if (site.repo) await env.KILN.put(`cloudgone:${String(site.repo).toLowerCase()}`, JSON.stringify({ at: Date.now() }));
     // The repository of a site Kiln kept the files of is never touched here. The operator is told that nothing uses it now.
     if (kept && site.repo) { const told = keptRemovedNote({ repo: site.repo, by: signedInAs(sess) }); await notifyOwner(env, told.subject, told.lines); }
+    // Its forwarded email address was switched off with it (hosted.js forwardComesDown). A rule Cloudflare kept is the operator's to delete: one note says which.
+    if (gone.forward?.left) { const told = forwardLeftNote({ address: gone.forward.address, site: site.repo || site.origin, by: signedInAs(sess) }); await notifyOwner(env, told.subject, told.lines); }
     return json({ ok: true, subscription: cancel.state, ...(cancel.ends_at ? { ends_at: cancel.ends_at } : {}), ...domainLeft(gone), ...(await nameLeft(env, site.id)) });
   }
 
@@ -5388,6 +5406,7 @@ export async function handleCloud(request, env, url, path, tools = {}) {
       if (kept && site.repo) { try { await env.KILN.delete(keptStandsKey(site.account_id, site.repo)); } catch { /* it is forgotten within the minute anyway */ } }
       if (site.repo) await env.KILN.put(`cloudgone:${String(site.repo).toLowerCase()}`, JSON.stringify({ at: Date.now() }));
       if (kept && site.repo) { const told = keptRemovedNote({ repo: site.repo, by: `${signedInAs(sess)}, from the admin page` }); await notifyOwner(env, told.subject, told.lines); }
+      if (gone.forward?.left) { const told = forwardLeftNote({ address: gone.forward.address, site: site.repo || site.origin, by: `${signedInAs(sess)}, from the admin page` }); await notifyOwner(env, told.subject, told.lines); }
       return json({ ok: true, subscription: cancel.state, ...domainLeft(gone), ...(await nameLeft(env, site.id)) });
     }
     // A name Kiln registered (register.js): the list for the operator's page, and the three actions for a

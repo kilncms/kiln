@@ -1181,8 +1181,7 @@ test('removing a site: a domain that still waits goes with it, and a live domain
     assert.equal(w.cf.workerDomains.size, 0);
     assert.ok(w.cf.zoneOf(N), 'the zone stays');
     assert.equal(hasMail(w), true);
-    const row = await domainRow(w.env, 'site1');
-    assert.deepEqual([row.state, row.reason], ['put_away', 'site_removed']);
+    assert.equal(await domainRow(w.env, 'site1'), null, 'the row is put away and then forgotten with the site; the zone and its records stay');
     assert.equal(await w.env.kiln_cloud.prepare("SELECT id FROM sites WHERE id = 'site1'").first(), null);
   });
 });
@@ -1199,7 +1198,7 @@ test('removing a site: what Cloudflare refuses is logged, and the site is remove
       assert.match(lines, /domain_detach_failed/, state);
       if (state === 'waiting') assert.match(lines, /domain_remove_failed/);
       assert.equal(await w.env.kiln_cloud.prepare("SELECT id FROM sites WHERE id = 'site1'").first(), null, state);
-      assert.equal((await domainRow(w.env, 'site1'))?.state, state === 'live' ? 'put_away' : undefined, state);
+      assert.equal(await domainRow(w.env, 'site1'), null, `${state}: the row is put away (or the waiting zone given up) and forgotten with the site`);
       assert.equal((await hostingOf(w.env)).state, 'removing', state);
     });
   }

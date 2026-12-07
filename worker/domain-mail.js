@@ -489,11 +489,12 @@ export async function forwardsReady(env) {
  *     that row's asking (the row has its `asked_at`), so the button was
  *     pressed in an email this account had sent.
  * A row is the account's when the row itself names the account (`account_id`,
- * migration 0011), or when its site belongs to the account. The first holds
- * after the site was removed: the row and its rule stay then, so mail keeps
- * arriving, and the inbox is still the same person's when they ask for it on
- * a new site. The second is for a row written before the row named its
- * account, and for a database migration 0011 has not reached.
+ * migration 0011), or when its site belongs to the account. The first is for
+ * a row whose site is gone: before 0.19.19 a removed site's address went on
+ * forwarding, and such rows may still be there (since then the address is
+ * switched off with the site: hosted.js forwardComesDown). The second is for a row
+ * written before the row named its account, and for a database migration 0011
+ * has not reached.
  * The address typed on the Kiln account (`accounts.email`) is no proof: it is
  * whatever its owner typed in the dashboard, and nobody checked it.
  * Never throws: what cannot be read is not shown.
