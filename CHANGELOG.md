@@ -6,6 +6,23 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.19.19] - 2026-12-07
+
+This release is for people who use Kiln Cloud's emails, forwarded addresses and Remove.
+
+### Added
+
+- Replies to Kiln Cloud's emails are now read on the hosted service. Every reply still reaches the operator's inbox first, unchanged. A person's own reply, sent from their account's address and passing the mail checks, is also shown on their account in the admin page, and the automatic notes to them pause. A reply that only asks for more time gives seven more free days once, to a site with no subscription whose free days have ended or end within two days.
+
+### Changed
+
+- The emails Kiln Cloud sends say "we" where Kiln was the one doing something, and "your Kiln account page" where they said "your dashboard". The facts, button names and links in them are unchanged.
+
+### Fixed
+
+- Removing a site now switches off its forwarded email address too, as Stop does: the forwarding rule is deleted, and the inbox is let go when no other site uses it. The domain's other records, its email among them, keep working. If Cloudflare does not let the rule go, the site is removed all the same and the operator is told which address still forwards.
+- A removed site no longer leaves its domain's set-up behind in the service's records.
+
 ## [0.19.18] - 2026-12-06
 
 This release is for anyone who signs in with GitHub.
