@@ -4,7 +4,7 @@
 // operator's name ({operator_name} signs, {operator} in "This is {operator}").
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { MOVE_NOTES, wordsFor, previewNote, footer, FOOTER, AUTO_KEYS } from '../worker/auto-notes.js';
+import { MOVE_NOTES, SERVICE_NOTES, wordsFor, previewNote, footer, FOOTER, AUTO_KEYS } from '../worker/auto-notes.js';
 import { CLOSINGS } from '../worker/operator-write.js';
 import { POSTAL, dayWords, dateWords, trialEndingMail, trialEndedMail, siteAddedMail, siteStartedMail, siteCopiedMail, copyFailedMail, signInLinkMail, editingStoppedMail, hostingEndingMail } from '../worker/mail.js';
 import { prospectMail } from '../worker/prospects.js';
@@ -120,13 +120,14 @@ const CLOSING_OF = { no_site_last: CLOSINGS.interest, what_stopped_you: CLOSINGS
 test('every automatic note on the page has a key, and come_back alone has no words of Kiln\'s', () => {
   const onPage = PAGE.map(([k]) => k).filter(k => AUTO_KEYS.includes(k));
   // The notes about a move (S3b) are on their own page (kiln-own-host-emails); their words are tested in cloud-own-host-s3b.test.js.
-  assert.deepEqual([...onPage, 'come_back', ...MOVE_NOTES].sort(), [...AUTO_KEYS].sort());
+  // The sign-in notice (a service mail) is on its own page too; its words are tested in cloud-signin-notice.test.js.
+  assert.deepEqual([...onPage, 'come_back', ...MOVE_NOTES, ...SERVICE_NOTES].sort(), [...AUTO_KEYS].sort());
   assert.equal(wordsFor('come_back', facts('Ada')), null);
 });
 
 for (const first of ['Ada', null]) {
   test(`each automatic note says the page's words exactly (${first ? 'with' : 'without'} a first name)`, () => {
-    for (const key of AUTO_KEYS.filter(k => k !== 'come_back' && !MOVE_NOTES.includes(k))) {
+    for (const key of AUTO_KEYS.filter(k => k !== 'come_back' && !MOVE_NOTES.includes(k) && !SERVICE_NOTES.includes(k))) {
       const w = wordsFor(key, facts(first));
       assert.equal(w.subject, filled(page[key].subject, { first }), `${key}: subject`);
       assert.equal(w.text, filled(page[key].body, { first }), `${key}: words`);
@@ -146,11 +147,17 @@ test('the note after a first publish adds the page\'s own-domain line for a site
 test('a note as it goes: the words, the stop line, and the postal address under it', () => {
   assert.equal(FOOTER, "You're receiving this because you have a Kiln account. Stop these emails:");
   assert.equal(POSTAL, 'Kiln, Wilder Idea LLC, 1445 Woodmont Ln NW #603, Atlanta, GA 30318');
-  for (const key of AUTO_KEYS.filter(k => k !== 'come_back')) {
+  for (const key of AUTO_KEYS.filter(k => k !== 'come_back' && !SERVICE_NOTES.includes(k))) {
     const p = previewNote(env, key);
     assert.equal(p.text, `${p.body}\n\n${footer('https://kiln.example/notes/stop?t=…')}`);
     assert.ok(p.text.endsWith(`\n\n${FOOTER} https://kiln.example/notes/stop?t=…\n${POSTAL}`), `${key}: stop line, then the postal address`);
     plain(p.text.replace('{', '(').replace('}', ')').replace(/\?t=…/, ''));
+  }
+  // A service mail (the sign-in notice) has no stop line: the postal address alone, under the words.
+  for (const key of SERVICE_NOTES) {
+    const p = previewNote(env, key);
+    assert.equal(p.text, `${p.body}\n\n${POSTAL}`, key);
+    assert.doesNotMatch(p.text, /Stop these emails/, key);
   }
 });
 

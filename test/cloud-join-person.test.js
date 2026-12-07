@@ -325,7 +325,7 @@ test('after a join both accounts\' own addresses hear once, read before the join
   assert.deepEqual(env2.sent.map(m => m.to), ['rosa@gmail.com']);
 });
 
-test('review L3: the join code alone is not enough: the second secret from the start must come with it', d1Skip, async () => {
+test('review L3: the join code alone is not enough: the second secret from the start must come with it', { skip: d1Skip }, async () => {
   const env = world(); rosa(env);
   const n0 = count(env);
   const s = await start(env, 'tok-mail');
@@ -348,7 +348,7 @@ test('review L3: the join code alone is not enough: the second secret from the s
   assert.equal(count(env), n0 - 1);
 });
 
-test('review L3: a join started before the second secret existed ends cleanly as one that ran out', d1Skip, async () => {
+test('review L3: a join started before the second secret existed ends cleanly as one that ran out', { skip: d1Skip }, async () => {
   const env = world(); rosa(env);
   const n0 = count(env);
   const s = await start(env, 'tok-mail');

@@ -935,7 +935,7 @@ function versionLine() {
 function helpText() {
   return `${versionLine()} — click-to-edit for static sites
 
-  Usage: npx github:kilncms/kiln#release [command] [options]      Run it in your site's folder.
+  Usage: npx @kilncms/create [command] [options]   in your site's folder (or npx github:kilncms/kiln#release)
 
   (no command)     Set Kiln up for the site in this folder. Asks a few questions,
                    copies the editor in, adds it to your pages, offers to commit.

@@ -30,7 +30,7 @@ const req = (env, p, init = {}) => worker.fetch(new Request(`https://worker.exam
 const as = (token, body) => ({ method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', Origin: DASH }, body: JSON.stringify(body || {}) });
 const lines = (env, id) => env.kiln_cloud.all('SELECT kind, text, "by", via, send_key FROM customer_log WHERE account_id = ? ORDER BY id', id);
 
-test('the notice is listed with the notes, Ask by default, with words that say what changed and when, and no template', d1Skip, async () => {
+test('the notice is listed with the notes, Ask by default, with words that say what changed and when, and no template', { skip: d1Skip }, async () => {
   const env = world();
   assert.ok(AUTO_KEYS.includes(SIGNIN_NOTE));
   assert.equal(NOTE_LABELS[SIGNIN_NOTE], 'Sign-in changed (security)');
@@ -51,7 +51,7 @@ test('the notice is listed with the notes, Ask by default, with words that say w
   assert.equal(whenWords(Date.UTC(2026, 11, 7, 21, 5), 'America/New_York'), 'Monday, December 7, 2026 at 4:05 PM EST');
 });
 
-test('Ask: removing a way writes the card line and a notice that waits for Send, which goes to the account and the removed address', d1Skip, async () => {
+test('Ask: removing a way writes the card line and a notice that waits for Send, which goes to the account and the removed address', { skip: d1Skip }, async () => {
   const env = world();
   const r = await req(env, '/cloud/ways/remove', as('tok-ada', { way: 'google' }));
   assert.equal(r.status, 200);
@@ -78,7 +78,7 @@ test('Ask: removing a way writes the card line and a notice that waits for Send,
   assert.equal(env.sent.length, 2);
 });
 
-test('Auto: an added way is told at once; a second change is a second notice', d1Skip, async () => {
+test('Auto: an added way is told at once; a second change is a second notice', { skip: d1Skip }, async () => {
   const env = world();
   await saveNoteSetting(env, SIGNIN_NOTE, { mode: 'auto' });
   addAccount(env, { id: 'acct-bo', name: 'Bo', email: 'bo@work.example', signin_email: 'bo@work.example', created_at: 3 });
@@ -96,7 +96,7 @@ test('Auto: an added way is told at once; a second change is a second notice', d
   assert.deepEqual(await signinWaiting(env), []);
 });
 
-test('Auto: a notice that could not be sent waits for Send instead of being lost', d1Skip, async () => {
+test('Auto: a notice that could not be sent waits for Send instead of being lost', { skip: d1Skip }, async () => {
   const env = world();
   await saveNoteSetting(env, SIGNIN_NOTE, { mode: 'auto' });
   env.NOTIFY = { send: async () => { throw new Error('refused'); } };
@@ -106,7 +106,7 @@ test('Auto: a notice that could not be sent waits for Send instead of being lost
   assert.equal(lines(env, 'acct-ada').filter(l => l.kind === 'wrote').length, 0);
 });
 
-test('Off: only the card line; Skip ends a waiting one; the operator\'s own account gets nothing', d1Skip, async () => {
+test('Off: only the card line; Skip ends a waiting one; the operator\'s own account gets nothing', { skip: d1Skip }, async () => {
   const env = world();
   await saveNoteSetting(env, SIGNIN_NOTE, { mode: 'off' });
   await signinChanged(env, 'acct-ada', { change: 'added', kind: 'github', label: '@ada', dashboard: DASH });

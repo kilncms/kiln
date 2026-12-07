@@ -1,7 +1,7 @@
 {
   "name": "@kilncms/create",
-  "version": "0.1.2",
-  "description": "Setup wizard for Kiln \u2014 click-to-edit CMS for static sites. GitHub as the backend, free hosting as the host.",
+  "version": "0.1.3",
+  "description": "Setup wizard for Kiln — click-to-edit CMS for static sites. GitHub as the backend, free hosting as the host.",
   "license": "AGPL-3.0-only",
   "type": "module",
   "bin": {
