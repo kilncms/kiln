@@ -65,6 +65,7 @@ export const DRAFTS = Object.freeze([
   ['its_live', 'What you asked for is live'],
   ['move_step_left', 'One step left to publish from their host'],
   ['move_done', 'Now published by their host'],
+  ['signin_changed', 'A way to sign in was added or removed'],
 ].map(Object.freeze));
 export const DRAFT_KINDS = Object.freeze(DRAFTS.map(([kind]) => kind));
 
@@ -102,7 +103,7 @@ export const CLOSINGS = Object.freeze({
   interest: 'Thank you for your interest in Kiln!',
 });
 export const VOICED = Object.freeze(['say_hello', 'not_set_up', 'no_site_last', 'stuck_setup', 'not_published', 'first_publish', 'invite',
-  'trial_ended', 'thank_you_paid', 'paid_month', 'check_in', 'cancel_why', 'site_taken_off', 'more_days_given', 'move_step_left', 'move_done']);
+  'trial_ended', 'thank_you_paid', 'paid_month', 'check_in', 'cancel_why', 'site_taken_off', 'more_days_given', 'move_step_left', 'move_done', 'signin_changed']);
 
 /**
  * One draft: { subject, text }, or null for a kind that is not a draft.
@@ -216,6 +217,25 @@ export function draftFor(kind, facts = {}) {
         `The temporary address will keep showing the copy until ${f.move.until_day}, and after that it sends visitors to your new address for 30 days.`,
         'From now on, please sign in to the editor with your GitHub account.',
         'If anything looks different from what you expect, please reply to this email and let me know how I can help.'], PAID]),
+    // Review L6: a way to sign in was added to the account or taken off it. `f.signin.changes`: [{ change: added|removed,
+    // way (signin-notice.js wayWord), when }]. Without them the words keep a part in square brackets: never sent, no template.
+    signin_changed: () => {
+      const c = f.signin?.changes || [];
+      if (!c.length) return ['A way to sign in to your Kiln account changed', [heyQuiet, '[What changed, and when.]']];
+      const adds = c.filter(x => x.change === 'added').length, offs = c.length - adds;
+      const said = (x) => `${x.way} was ${x.change === 'added' ? 'added as a way to sign in' : 'removed as a way to sign in'}`;
+      const first = c.length === 1
+        ? `We're writing to let you know that ${said(c[0])} to your Kiln account on ${c[0].when}.`
+        : `We're writing to let you know about these changes to the ways to sign in to your Kiln account:\n${c.map(x => `- ${said(x)} on ${x.when}`).join('\n')}`;
+      const you = adds && offs ? 'made these changes' : adds ? (adds === 1 ? 'added it' : 'added them') : (offs === 1 ? 'removed it' : 'removed them');
+      return [adds && !offs ? (adds === 1 ? 'A new way to sign in was added to your Kiln account' : 'New ways to sign in were added to your Kiln account')
+        : offs && !adds ? (offs === 1 ? 'A way to sign in was removed from your Kiln account' : 'Ways to sign in were removed from your Kiln account')
+          : 'The ways to sign in to your Kiln account changed', [heyQuiet,
+        first,
+        `If you ${you}, there is nothing else you need to do.`,
+        'If you did not, please reply to this email or write to hello@kilncms.com right away, and we will help you secure your account.',
+        toLink('You can see every way to sign in, and remove any you do not recognize, on your Kiln account page')], 'Thank you for using Kiln!'];
+    },
     its_live: () => ['What you asked for is live', [hi,
       `You asked: ${said(f.asked, '[their words]')}. It's live now: [what changed, in a sentence].`,
       '[What they need to do to get it, if anything.]',

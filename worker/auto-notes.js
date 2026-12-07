@@ -110,6 +110,8 @@ export const AUTO_NOTES = Object.freeze([
   ['move_step_left', 'move_step_left', true, 'Day 3 after paying for Kiln Cloud, with the move to their own host not finished'],
   ['move_step_left_again', 'move_step_left', true, 'Day 10 after paying for Kiln Cloud, with the move still not finished'],
   ['move_done', 'move_done', true, 'Right after the move to their own host is done'],
+  // Review L6: a service mail, sent when the change happens (signin-notice.js), never by the job; listed here for its setting and words.
+  ['signin_changed', 'signin_changed', false, 'Right after a way to sign in was added to the account or taken off it (a security notice)'],
 ].map(Object.freeze));
 export const AUTO_KEYS = Object.freeze(AUTO_NOTES.map(([key]) => key));
 const DRAFT_OF = Object.fromEntries(AUTO_NOTES.map(([key, draft]) => [key, draft]));
@@ -119,7 +121,9 @@ export const OFF_BY_DEFAULT = Object.freeze(['come_back']);
 /** The notes about a move to the person's own host (S3b). Only a site in a move has them due (notesDue). */
 export const MOVE_NOTES = Object.freeze(['move_step_left', 'move_step_left_again', 'move_done']);
 /** Waiting for the operator's Send until they turn them to auto: new notes whose words the operator has not read yet. */
-export const ASK_BY_DEFAULT = MOVE_NOTES;
+export const ASK_BY_DEFAULT = Object.freeze([...MOVE_NOTES, 'signin_changed']);
+/** Service mails listed with the notes for their setting: sent when what they tell happens (signin-notice.js), never by the job, with no stop link. */
+export const SERVICE_NOTES = Object.freeze(['signin_changed']);
 /** The three states of a note. The database keeps 'on' for `auto`, so a row saved before `ask` existed reads the same. */
 export const NOTE_MODES = Object.freeze(['auto', 'ask', 'off']);
 /** The `via` of a note the operator sent with their Send: an automatic note they approved. */
@@ -282,6 +286,7 @@ export const STOP_LINK_SAID = '(stop link)';
 
 const SAMPLE = Object.freeze({ first: 'Ada', site_label: 'ada.example.com', dashboard: 'https://app.kilncms.com', day: 'Friday, December 12', editors: 'few',
   // The notes about a move (S3b): one that waits for its last step, its files already in the person's repository.
+  signin: Object.freeze({ changes: Object.freeze([Object.freeze({ change: 'added', way: 'Google (ada@gmail.com)', when: 'Monday, December 7, 2026 at 4:05 PM EST' })]) }),
   move: Object.freeze({ host: 'Netlify', repo: 'ada/oak-bakery', step: 'connecting Netlify to the repository ada/oak-bakery', files_moved: true, stops_day: 'Sunday, December 27', address: 'oak-bakery.netlify.app', until_day: 'Wednesday, December 16' }) });
 /**
  * What a note would say to a sample person, with the operator's words given
@@ -292,7 +297,7 @@ export function previewNote(env, key, words = null, sample = SAMPLE) {
   if (!AUTO_KEYS.includes(key)) return null;
   const mine = words ? checkWords(words) : { subject: null, text: null };
   const w = wordsFor(key, { ...sample, operator: operatorFirst(env) || null, operator_name: operatorName(env) || null }, mine);
-  return w ? { subject: w.subject, text: `${w.text}\n\n${footer('https://kiln.example/notes/stop?t=…')}`, body: w.text } : null;
+  return w ? { subject: w.subject, text: `${w.text}\n\n${SERVICE_NOTES.includes(key) ? POSTAL : footer('https://kiln.example/notes/stop?t=…')}`, body: w.text } : null;
 }
 
 /**
@@ -311,7 +316,7 @@ export function previewNote(env, key, words = null, sample = SAMPLE) {
  */
 const MARK = Object.freeze({ first: '\uE000', site: '\uE001', dashboard: '\uE002', operator: '\uE003', operator_name: '\uE004' });
 export function rawNote(key) {
-  if (!AUTO_KEYS.includes(key)) return null;
+  if (!AUTO_KEYS.includes(key) || SERVICE_NOTES.includes(key)) return null;   // a service mail's words carry what happened: no template
   const d = draftFor(DRAFT_OF[key], { first: MARK.first, site_label: MARK.site, removed_site: MARK.site, dashboard: MARK.dashboard, operator: MARK.operator, operator_name: MARK.operator_name, auto: true });
   if (!d) return null;
   const put = (s) => String(s).split(`Hi ${MARK.first}!`).join('{hi}').split(`Hi ${MARK.first},`).join('{hi},')
