@@ -35,6 +35,7 @@ import { hostingOn, siteName, siteAddress, deploySite, removeSite, hostingSenten
 import { gh, refPath, VIA_KILN } from './prepare.js';
 import { keepEditorsCurrent, finishCare, setPreviews } from './lookafter.js';
 import { domainRow, saveDomain, forgetDomain, detachDomain, removeWaitingDomain } from './domain.js';
+import { forwardRow, saveForward, forgetForward, forgetInboxesOf, stopForwarding, MailError } from './domain-mail.js';
 import { subscriptionSql } from './billing.js';
 import { noteActivity } from './activity.js';
 
@@ -693,22 +694,70 @@ export async function lookAgain(env, { site, token }) {
 }
 
 /**
- * A site is removed from Kiln: its Worker is taken down, and so is every
- * preview of it. If Cloudflare does not answer, the record stays, marked, and
- * the sweep takes it down later.
+ * A site is removed from Kiln: its forwarded email address is switched off
+ * (forwardComesDown), its own domain comes down (domainComesDown) and its row
+ * is forgotten once the domain is put away, and its Worker is taken down, and
+ * so is every preview of it. If Cloudflare does not answer for the Worker, the
+ * record stays, marked, and the sweep takes it down later. Answers { domain,
+ * forward }: what domainComesDown and forwardComesDown answered.
  */
 export async function forgetHosting(env, siteId) {
-  // Its own domain first, while the Worker the two names are attached to is still there.
+  // Its forwarded address first, while the domain's row still names the zone the address's rule is in.
+  const forward = await forwardComesDown(env, siteId);
+  // Its own domain next, while the Worker the two names are attached to is still there.
   const domain = await domainComesDown(env, siteId, { reason: 'site_removed', removed: true });
+  // The site goes, so nothing is left to show the row to: it is forgotten once the domain is put away. The zone and its
+  // other records stay at Cloudflare as before. A row that could not be put away is left, and its log line says so.
+  if (domain) {
+    let now = null;
+    try { now = await domainRow(env, siteId); } catch { now = null; }
+    if (now && now.state !== 'waiting' && now.state !== 'live') await forgetDomain(env, siteId);
+  }
   if (hostingOn(env)) await forgetPreviews(env, siteId, 'site_removed');
   const row = await hostingRow(env, siteId);
-  if (!row) return { domain };
+  if (!row) return { domain, forward };
   try { await removeSite(env, row.name); await env.kiln_cloud.prepare('DELETE FROM hosting WHERE site_id = ?').bind(siteId).run(); }
   catch (e) {
     console.warn(JSON.stringify({ evt: 'hosting_remove_failed', name: row.name, detail: String(e?.detail || e?.message || e).slice(0, 200) }));
     try { await save(env, siteId, { state: 'removing' }); } catch { /* the sweep has nothing to go on; the operator's log line above does */ }
   }
-  return { domain };
+  return { domain, forward };
+}
+
+/**
+ * A site is removed from Kiln, and its forwarded email address
+ * (domain-mail.js) is switched off with it, as the dashboard's Stop does: the
+ * rule that passes the address's mail on is deleted from the domain's zone,
+ * the row is forgotten, and an inbox no other site forwards to or waits for is
+ * taken off Cloudflare's list. The domain's mail records stay, so nothing
+ * bounces differently by surprise. A site with no domain row has no zone of
+ * Kiln's to hold a rule, and only its row is forgotten.
+ * When Cloudflare does not let go of the rule, the row stays, marked `failed`
+ * with reason `site_removed` (no part of Kiln counts such a row as forwarding
+ * any more), and the answer has `left: true`, so the operator is told once and
+ * deletes the rule by hand. The removal goes on all the same.
+ * Answers null for a site that forwarded nothing, or { address, left }.
+ * Never throws.
+ */
+export async function forwardComesDown(env, siteId) {
+  let row = null;
+  try { row = await forwardRow(env, siteId); } catch { row = null; }
+  if (!row) return null;
+  let zoneId = null;
+  try { zoneId = (await domainRow(env, siteId))?.zone_id || null; } catch { zoneId = null; }
+  if (zoneId) {
+    try { await stopForwarding(env, { zoneId, ruleId: row.rule_id || null }); }
+    catch (e) {
+      console.warn(JSON.stringify({ evt: 'forward_left', site: siteId, address: row.address, detail: e instanceof MailError ? `${e.code}: ${e.detail || ''}`.trim() : String(e?.message || e).slice(0, 200) }));
+      try { await saveForward(env, siteId, { state: 'failed', reason: 'site_removed' }); }
+      catch { /* the row stays as it was; the operator is told all the same */ }
+      return { address: row.address, left: true };
+    }
+  }
+  // With the rule and the row gone, an inbox nobody else forwards to or waits for leaves Cloudflare's list. Best effort, as for Stop.
+  if (await forgetForward(env, siteId)) { try { await forgetInboxesOf(env, row); } catch { /* logged inside; never throws */ } }
+  console.log(JSON.stringify({ evt: 'forward_stopped', site: siteId, address: row.address, by: 'site_removed' }));
+  return { address: row.address, left: false };
 }
 
 /**
@@ -722,10 +771,11 @@ export async function forgetHosting(env, siteId) {
  *            the row is put away with `reason`. The zone and every other
  *            record STAY: the owner's email may be answered from them;
  *   put away or failed: left as it is.
- * A forwarded email address at the domain (domain-mail.js) is left as it is
- * in every case, its row and its rule: the rule lives in the zone, and mail
- * for the address keeps arriving for as long as the zone answers for the
- * domain. Its owner can still stop it from the dashboard.
+ * A forwarded email address at the domain (domain-mail.js) is not touched
+ * here, its row and its rule: when hosting ends, mail for the address keeps
+ * arriving for as long as the zone answers for the domain, and its owner can
+ * still stop it from the dashboard. A removed site's address is switched off
+ * before this runs (forgetHosting, forwardComesDown).
  * A site that stays on Kiln gets its temporary address back as the address on
  * record, as when a domain is moved away. Never throws: what Cloudflare or
  * the database refuses is logged, and the take-down or the removal goes on.

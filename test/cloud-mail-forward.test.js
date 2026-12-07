@@ -303,48 +303,95 @@ async function secondSite(w, { account = 'acct-1', token = 'tok' } = {}) {
     assert.deepEqual(await domainTookHold(w.env, { site: { id: 'site2' }, row: await domainRow(w.env, 'site2') }), { live: true });
   });
 }
-/** hello@ reaches the inbox, and then its owner removes the site. The row and the rule stay, as they are meant to. */
+/** hello@ reaches the inbox, and then its owner removes the site: the address is switched off with it, as Stop does. */
 async function removedWhileForwarding(w) {
   await forwarding(w);
   const row = await rowOf(w.env);
   assert.equal(row.account_id, 'acct-1', 'the row names the account it was set up for');
   await hush(async () => assert.equal((await ask(w.env, 'POST', '/cloud/sites/remove', { id: 'site1' })).status, 200));
   assert.equal(w.env.kiln_cloud.row("SELECT id FROM sites WHERE id = 'site1'"), null, 'the site is gone from the account');
-  assert.deepEqual([await rowOf(w.env), rules(w)], [row, [`${HELLO} > ${INBOX}`]], 'and its address goes on forwarding');
+  assert.deepEqual([await rowOf(w.env), rules(w), [...w.cf.addresses.keys()]], [null, [], []], 'no row, no rule, and the inbox is off Cloudflare\'s list');
   return row;
 }
+const stillForwards = (w) => w.notes().filter(m => /still forwards after its site was removed/.test(m.raw));
 
-test('forwarding: after a site is removed, its owner asks for the same inbox on a new site and it is on at once, with no email to the inbox', { skip: d1Skip }, async () => {
-  const w = world();
+test('forwarding: removing a site switches its address off with it, leaves the domain\'s mail records and zone, and tells the operator nothing', { skip: d1Skip }, async () => {
+  const w = world({ env: { NOTIFY_TO: 'ops@example.com' } });
   await withFetch(w.handler, async () => {
-    const left = await removedWhileForwarding(w);
-    await secondSite(w);
-    const before = { confirmations: [...w.cf.confirmations], mails: w.mails().length };
-    let res, body;
-    await hush(async () => { res = await askAs(w.env, 'tok', '/cloud/sites/mail', { id: 'site2', action: 'setup', local: 'hello', inbox: INBOX }); body = await res.json(); });
-    assert.deepEqual([res.status, body.ok, body.sent, body.forward.state, body.forward.address, body.forward.inbox], [200, true, false, 'on', `hello@${N2}`, INBOX]);
-    assert.deepEqual(w.cf.confirmations, before.confirmations, 'Cloudflare wrote to the inbox once, for the first site, and not again');
-    assert.deepEqual(rulesAt(w, N2), [`hello@${N2} > ${INBOX}`]);
-    assert.deepEqual(w.mails().slice(before.mails).map(m => m.subject), [`hello@${N2} now reaches ${INBOX}`]);
-    assert.equal((await forwardRow(w.env, 'site2')).account_id, 'acct-1');
-    assert.deepEqual([await rowOf(w.env), rules(w)], [left, [`${HELLO} > ${INBOX}`]], 'the removed site\'s row and rule are untouched');
+    await removedWhileForwarding(w);
+    assert.equal(routed(w).length, 3, 'the mail records stay, so nothing bounces differently by surprise');
+    assert.ok(w.cf.zoneOf(N), 'the zone stays');
+    assert.equal(await domainRow(w.env, 'site1'), null, 'the domain\'s row is put away and forgotten with the site');
+    assert.deepEqual(stillForwards(w), []);
+    assert.equal(await owns(w.env, 'acct-1', INBOX), false, 'no row of the account forwards to the inbox any more');
   });
 });
 
-test('forwarding: after a site is removed, another customer who asks for its inbox is still refused, and nothing is made at Cloudflare', { skip: d1Skip }, async () => {
+test('forwarding: the operator\'s removal switches the address off too', { skip: d1Skip }, async () => {
+  const w = world({ env: { NOTIFY_TO: 'ops@example.com', CLOUD_ADMIN: 'ada' } });
+  await withFetch(w.handler, async () => {
+    await forwarding(w);
+    let res;
+    await hush(async () => { res = await ask(w.env, 'POST', '/admin/cloud/remove', { site_id: 'site1' }); });
+    assert.equal(res.status, 200);
+    assert.equal(w.env.kiln_cloud.row("SELECT id FROM sites WHERE id = 'site1'"), null);
+    assert.deepEqual([await rowOf(w.env), rules(w), [...w.cf.addresses.keys()], await domainRow(w.env, 'site1')], [null, [], [], null]);
+    assert.deepEqual(stillForwards(w), []);
+  });
+});
+
+test('forwarding: a removal whose rule Cloudflare keeps removes the site all the same, marks the row, and tells the operator once, naming the address', { skip: d1Skip }, async () => {
+  for (const path of ['/cloud/sites/remove', '/admin/cloud/remove']) {
+    const w = world({ env: { NOTIFY_TO: 'ops@example.com', CLOUD_ADMIN: 'ada' } });
+    await withFetch(w.handler, async () => {
+      await forwarding(w);
+      w.cf.failOn((method, p) => method === 'DELETE' && /\/email\/routing\/rules/.test(p));
+      let res;
+      const lines = (await hush(async () => { res = await ask(w.env, 'POST', path, path === '/cloud/sites/remove' ? { id: 'site1' } : { site_id: 'site1' }); })).join('\n');
+      w.cf.failOn(null);
+      assert.equal(res.status, 200, path);
+      assert.equal(w.env.kiln_cloud.row("SELECT id FROM sites WHERE id = 'site1'"), null, `${path}: the site goes`);
+      assert.match(lines, /"evt":"forward_left"/, path);
+      const row = await rowOf(w.env);
+      assert.deepEqual([row.state, row.reason, row.address], ['failed', 'site_removed', HELLO], path);
+      assert.deepEqual(rules(w), [`${HELLO} > ${INBOX}`], `${path}: the rule Cloudflare kept`);
+      assert.deepEqual([...w.cf.addresses.keys()], [INBOX], `${path}: the inbox stays on the list while a rule still sends to it`);
+      assert.equal(await owns(w.env, 'acct-1', INBOX), false, `${path}: a failed row counts for nothing`);
+      assert.equal(await domainRow(w.env, 'site1'), null, path);
+      const told = stillForwards(w);
+      assert.equal(told.length, 1, path);
+      assert.match(told[0].raw, new RegExp(`Subject: Kiln: ${HELLO.replace('.', '\\.')} still forwards after its site was removed`), path);
+      assert.match(told[0].raw, /The site ada\/club was removed by /, path);
+      assert.match(told[0].raw, /Delete the rule for hello@oakbakery\.test by hand/, path);
+      assert.doesNotMatch(told[0].raw, /undefined|null|\[object|[—–]/, path);
+    });
+  }
+});
+
+test('forwarding: after a site is removed, its owner who asks for the same inbox on a new site has Cloudflare write to the inbox afresh', { skip: d1Skip }, async () => {
   const w = world();
   await withFetch(w.handler, async () => {
-    const left = await removedWhileForwarding(w);
+    await removedWhileForwarding(w);
+    await secondSite(w);
+    const before = [...w.cf.confirmations];
+    let res, body;
+    await hush(async () => { res = await askAs(w.env, 'tok', '/cloud/sites/mail', { id: 'site2', action: 'setup', local: 'hello', inbox: INBOX }); body = await res.json(); });
+    assert.deepEqual([res.status, body.ok, body.sent, body.forward.state, body.forward.address, body.forward.inbox], [200, true, true, 'confirming', `hello@${N2}`, INBOX]);
+    assert.deepEqual(w.cf.confirmations, [...before, INBOX], 'Cloudflare writes to the inbox a second time');
+    assert.deepEqual(rulesAt(w, N2), [], 'nothing forwards until the inbox confirms');
+  });
+});
+
+test('forwarding: after a site is removed, another customer who asks for its inbox gets nothing switched on: the inbox has to confirm', { skip: d1Skip }, async () => {
+  const w = world();
+  await withFetch(w.handler, async () => {
+    await removedWhileForwarding(w);
     await secondSite(w, { account: 'acct-2', token: 'tok2' });
-    const before = { calls: w.cf.calls.length, confirmations: [...w.cf.confirmations], mails: w.mails().length };
-    const res = await askAs(w.env, 'tok2', '/cloud/sites/mail', { id: 'site2', action: 'setup', local: 'hello', inbox: INBOX });
-    const body = await res.json();
-    assert.deepEqual([res.status, body.code, body.forward], [409, 'inbox_elsewhere', null]);
-    assert.equal(body.error, 'Kiln cannot confirm that inbox by itself. Write to hello@kilncms.com and we will set it up with you.');
-    assert.deepEqual(w.cf.calls.slice(before.calls).filter(c => c.method !== 'GET').map(c => `${c.method} ${c.path}`), [], 'Cloudflare was only read');
-    assert.deepEqual([await forwardRow(w.env, 'site2'), rulesAt(w, N2), w.cf.confirmations, w.mails().length], [null, [], before.confirmations, before.mails], 'no row, no rule and no email');
-    assert.deepEqual([await owns(w.env, 'acct-1', INBOX), await owns(w.env, 'acct-2', INBOX)], [true, false]);
-    assert.deepEqual([await rowOf(w.env), rules(w)], [left, [`${HELLO} > ${INBOX}`]], 'the removed site\'s row is still its first owner\'s, and still forwards');
+    let res, body;
+    await hush(async () => { res = await askAs(w.env, 'tok2', '/cloud/sites/mail', { id: 'site2', action: 'setup', local: 'hello', inbox: INBOX }); body = await res.json(); });
+    assert.deepEqual([res.status, body.forward?.state], [200, 'confirming']);
+    assert.deepEqual([rulesAt(w, N2), rules(w)], [[], []], 'no rule anywhere');
+    assert.equal(await owns(w.env, 'acct-1', INBOX), false);
   });
 });
 
