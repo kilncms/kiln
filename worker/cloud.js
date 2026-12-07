@@ -226,6 +226,42 @@ export async function ghWithNewToken(url, token, { waits = NEW_TOKEN_WAITS, slee
   return r;
 }
 
+/**
+ * GitHub's code, from a person coming back to /cloud/callback, swapped for
+ * their token. GitHub sometimes refuses the swap for a moment with no answer
+ * about the code at all: a 429 ("Access to this site has been restricted.
+ * Please wait a few minutes"), a 5xx, or no answer. Asked once, a person
+ * connecting GitHub was told it had failed, and the same steps half a minute
+ * later went through (2026-12-07). A refusal like that comes before GitHub
+ * looks at the code, so the code is still good and the swap is asked again a
+ * few times, a little later each time. An answer that is about the code (it
+ * carries `error`, such as `bad_verification_code`) or a token ends the asking.
+ * Answers { tok, status, tries }: `tok` is GitHub's last answer ({} when it
+ * was not JSON), `status` its HTTP status (0 when none came).
+ */
+const CODE_SWAP_WAITS = [0, 400, 1000, 2000];   // milliseconds before each try
+export async function githubCodeForToken(env, code, { waits = CODE_SWAP_WAITS, sleep = (ms) => new Promise(r => setTimeout(r, ms)) } = {}) {
+  const c = await creds(env);
+  let tok = {}, status = 0, tries = 0;
+  for (const wait of waits) {
+    if (wait) await sleep(wait);
+    tries++;
+    try {
+      const res = await fetch('https://github.com/login/oauth/access_token', {
+        method: 'POST', headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'User-Agent': UA },
+        body: JSON.stringify({ client_id: c.client_id, client_secret: c.client_secret, code }),
+      });
+      status = res.status;
+      tok = await res.json().catch(() => ({}));
+      if (!tok || typeof tok !== 'object') tok = {};
+    } catch { tok = {}; status = 0; continue; }
+    if (tok.access_token || typeof tok.error === 'string') break;
+  }
+  // How often GitHub made a person wait, for the operator: only when it did.
+  if (tries > 1) console.warn(JSON.stringify({ evt: 'github_code_swap_asked_again', tries, status, ok: !!tok.access_token }));
+  return { tok, status, tries };
+}
+
 async function ghUser(token, { fresh = false } = {}) {
   const r = fresh
     ? await ghWithNewToken(`${GH}/user`, token)
@@ -886,13 +922,8 @@ async function linkCameBack(request, env, url, { dash, code, state, linking, pag
   await env.KILN.delete(`link:${linking}`);
   if (!asked || !asked.account_id || !asked.by) return back('expired');
   if (!code) return stopped('github', url.searchParams.get('error') || '');
-  const c = await creds(env);
-  const tokRes = await fetch('https://github.com/login/oauth/access_token', {
-    method: 'POST', headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-    body: JSON.stringify({ client_id: c.client_id, client_secret: c.client_secret, code }),
-  });
-  const tok = await tokRes.json().catch(() => ({}));
-  if (!tok.access_token) return stopped('token', tok.error || tokRes.status);
+  const { tok, status: tokStatus } = await githubCodeForToken(env, code);
+  if (!tok.access_token) return stopped('token', tok.error || tokStatus);
   const user = await ghUser(tok.access_token, { fresh: true });
   // Without GitHub's number for the person nothing is connected: a login alone can change hands.
   if (!user || !user.login || !(Number.isSafeInteger(user.id) && user.id > 0)) return stopped('user');
@@ -1017,13 +1048,8 @@ async function joinGitHubCameBack(request, env, url, { dash, code, state, joinin
   if (!startedHere(request, url, state)) return page(troubleBody(forDashboard(STARTED_ELSEWHERE), { dashboard: dash }), STARTED_ELSEWHERE.status);
   const to = await joinCameBack(env, dash, joining, async () => {
     if (!code) throw new Error(url.searchParams.get('error') || 'no code');
-    const c = await creds(env);
-    const tokRes = await fetch('https://github.com/login/oauth/access_token', {
-      method: 'POST', headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-      body: JSON.stringify({ client_id: c.client_id, client_secret: c.client_secret, code }),
-    });
-    const tok = await tokRes.json().catch(() => ({}));
-    if (!tok.access_token) throw new Error(String(tok.error || tokRes.status));
+    const { tok, status: tokStatus } = await githubCodeForToken(env, code);
+    if (!tok.access_token) throw new Error(String(tok.error || tokStatus));
     const user = await ghUser(tok.access_token, { fresh: true });
     if (!user || !(Number.isSafeInteger(user.id) && user.id > 0)) throw new Error('no GitHub number');
     return (await env.kiln_cloud.prepare('SELECT id FROM accounts WHERE github_id = ?').bind(user.id).first())?.id;
@@ -3447,13 +3473,8 @@ export async function handleCloud(request, env, url, path, tools = {}) {
       const page = typeof tools.page === 'function' ? tools.page : plainPage;
       return page(troubleBody(forDashboard(STARTED_ELSEWHERE), { dashboard: dash }), STARTED_ELSEWHERE.status);
     }
-    const c = await creds(env);
-    const tokRes = await fetch('https://github.com/login/oauth/access_token', {
-      method: 'POST', headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-      body: JSON.stringify({ client_id: c.client_id, client_secret: c.client_secret, code }),
-    });
-    const tok = await tokRes.json().catch(() => ({}));
-    if (!tok.access_token) return notFinished('token', tok.error || tokRes.status);
+    const { tok, status: tokStatus } = await githubCodeForToken(env, code);
+    if (!tok.access_token) return notFinished('token', tok.error || tokStatus);
     const user = await ghUser(tok.access_token, { fresh: true });
     if (!user) return notFinished('user');
     const account = await upsertAccount(env, user.login, user.email, user.id);
