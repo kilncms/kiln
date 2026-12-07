@@ -208,6 +208,8 @@ test('the look before adding a GitHub site says whether a host publishes from it
   forgetHostSignals();
   const none = await ask(world({}), '/cloud/sites/look?repo=ada/club&origin=https://club2.example');
   assert.equal(none.body.publishing.state, 'none');
+  assert.deepEqual(none.body.publishing.guides, HOST_GUIDES, 'with no host seen, each host\'s own how-to goes with it');
+  assert.equal(r.body.publishing.guides, undefined);
   forgetHostSignals();
   const refused = await ask(world({ refuse: ['commits'] }), '/cloud/sites/look?repo=ada/club&origin=https://club3.example');
   assert.deepEqual([refused.status, refused.body.add.ok, refused.body.publishing.state], [200, true, 'unknown'], 'a refusal never blocks the look');
