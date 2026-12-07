@@ -6,6 +6,19 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.19.20] - 2026-12-07
+
+This release is for people adding a site from GitHub that is not live anywhere yet, and for anyone reporting a security problem.
+
+### Added
+
+- A site in a GitHub repository that is not live anywhere yet can be added on Kiln Cloud + hosting. It is given the temporary address Kiln's hosting will give it, and that address is its address for the check that a site is not added twice and for the free days. The repository and the GitHub account still count for the free days as before, so a new temporary address does not start them again. On Kiln Cloud, where your own host publishes the site, an address is still needed: the answer says so and names the hosting plan, and nothing is written.
+- SECURITY.md now says which versions are supported, how to report a problem privately, what to expect and by when, what the policy covers, and that research done in good faith under its rules will not be met with legal action.
+
+### Changed
+
+- The setup tool's package, `@kilncms/create`, is raised to 0.1.2, so its next publish carries the anonymous usage counts added after 0.1.1 was published. Its package lock now follows its version.
+
 ## [0.19.19] - 2026-12-07
 
 This release is for people who use Kiln Cloud's emails, forwarded addresses and Remove.
