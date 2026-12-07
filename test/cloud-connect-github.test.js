@@ -657,7 +657,9 @@ test('a plain GitHub sign-in to the dashboard also gets through a code swap GitH
 });
 
 test('the code swap: asked at most four times, a little later each time, with a User-Agent, and only while GitHub has said nothing about the code', async () => {
-  const e = env();
+  // Only the app's own details are read: no database, so this runs on Node 20 too.
+  const e = { KILN: fakeKV() };
+  e.KILN.map.set('app:creds', JSON.stringify({ app_id: 1, slug: 'kiln-cms', client_id: 'cid', client_secret: 'sec' }));
   const slept = [];
   const sleep = async (ms) => { slept.push(ms); };
   // GitHub keeps making everyone wait: four tries, then its last answer.
