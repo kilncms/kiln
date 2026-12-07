@@ -25,6 +25,8 @@
  *   POST /cloud/sites/update     → replace the editor's files with the released ones (update.js), in one commit
  *   GET  /cloud/sites/check      → a checklist of how the site is set up (sitecheck.js); changes nothing
  *   GET  /cloud/sites/look       → what adding a repository, or copying a site in, would answer, with its free days; writes nothing
+ *                                  (for a repository: `publishing`, whether a host has published from it lately, host-signals.js)
+ *   GET  /cloud/sites/publish-signal → what the person's own host has done with Kiln's newest commit on the site (host-signals.js); writes nothing
  *   GET  /cloud/sites/hosting    → where a hosted site stands (hosted.js)
  *   POST /cloud/sites/hosting    → put the site on Kiln's hosting, or publish it again (hosting.js)
  *   POST /cloud/sites/hosting/build → "Build again" for a site Astro builds: look now whether its build is done (hosted.js lookAgain)
@@ -140,6 +142,7 @@ import { countPublish, forgetEditorDays, editorDaysBySite } from './editor-days.
 import { alertPayments, alertStripeRefused } from './alerts.js';   // alerts.js imports notifyOwner from here
 import { ownerAlertsOn, alertSubscribed, alertCancelling, alertSaidWhyCancelled, alertPaymentFailed, neverPublished, alertFirstPublish } from './owner-alerts.js';   // owner-alerts.js imports notifyOwner and needsYouToday from here
 import { hostingOn, hostingSentence, hostingLook, membersGateOn, previewPattern, serviceAddress, siteName, siteAddress } from './hosting.js';
+import { publishingLook, publishSignal, noteMade, madeFor, HOST_GUIDES } from './host-signals.js';
 import { keepsReady, inKeepOrg, keepSentence, keptSite, keptIds, keptNames, keptRemovedNote, keptStandsKey, startKept, freeDaysSentence, keptFilesLink, keptFilesName, keepToken } from './keeps.js';
 import { bringOn, bringIn, bringLook, bringAgain, copyOf, copiesForAccount, copyAnswered, sweepCopies, MOST_ANSWER } from './bring.js';
 import { operatorCopy, operatorRecopy, withCopies, canOperatorCopy } from './operator-copy.js';
@@ -1631,6 +1634,9 @@ async function lookAtRepo(env, { sess, repo, origin, tools = {}, worker, now = D
   let got = null;
   if (typeof tools.lookToken === 'function') { try { got = await tools.lookToken(env, repo); } catch { got = null; } }
   const token = (got && got.token) || null;
+  // Whether a host has published from the repository lately (host-signals.js): asked alongside the rest, never a reason
+  // to refuse, `unknown` when GitHub does not say. It only informs the wizard's screen.
+  const publishingAsked = token ? publishingLook({ token, repo, now }) : Promise.resolve({ state: 'unknown', hosts: [] });
   try {
     const repoId = await repoNumber(env, { installationToken: token ? async () => token : null }, sess, repo);
     const clock = await freeDayClock(env, { accountId: sess.account_id, origin: o, repoId, ghId: githubNumber(sess), now, write: false });
@@ -1654,7 +1660,8 @@ async function lookAtRepo(env, { sess, repo, origin, tools = {}, worker, now = D
     // Without the repository's number its mark could not be read, so the days are not known unless they are over
     // already: the look then names no number (null), and the add, which waits for the number, decides.
     const unknown = !repoId && !clock.over;
-    return { ok: true, look: 'repo', repo, origin: o, add: { ok: true }, already_added: already, prepare, hosting,
+    const publishing = await publishingAsked.catch(() => ({ state: 'unknown', hosts: [] }));
+    return { ok: true, look: 'repo', repo, origin: o, add: { ok: true }, already_added: already, prepare, hosting, publishing,
       free_days: clock.over ? 0 : unknown ? null : daysLeft(clock.began, now), free_days_sentence: unknown ? null : clock.sentence };
   } finally {
     // The look is done with the token, however it ended: a new one goes back to GitHub; a kept one, which others share, is left alone.
@@ -2981,12 +2988,14 @@ async function preparedTimes(env, accountId) {
 export async function markPrepared(env, siteId, commit, by = 'person') {
   try {
     await env.kiln_cloud.prepare('UPDATE sites SET prepared_at = COALESCE(prepared_at, ?), prepared_commit = COALESCE(?, prepared_commit) WHERE id = ?').bind(Date.now(), commit || null, siteId).run();
+    if (commit) await noteMade(env, siteId, commit, 'kiln_added');   // for the waiting step's publish signal (host-signals.js)
     await noteActivity(env, { site_id: siteId, kind: 'setup_step', by, detail: { step: 'kiln_added' } });
   } catch { /* the repository is prepared all the same; the dashboard offers the button again and is told so */ }
 }
 export async function markFirstPass(env, siteId, commit, by = 'person') {
   try {
     await env.kiln_cloud.prepare('UPDATE sites SET firstpass_at = COALESCE(firstpass_at, ?), firstpass_commit = COALESCE(?, firstpass_commit) WHERE id = ?').bind(Date.now(), commit || null, siteId).run();
+    if (commit) await noteMade(env, siteId, commit, 'first_pass');   // for the waiting step's publish signal (host-signals.js)
     await noteActivity(env, { site_id: siteId, kind: 'setup_step', by, detail: { step: 'marked_for_editing' } });
   } catch { /* the pages are marked all the same; the dashboard offers the button again and is told there is nothing left */ }
 }
@@ -4320,6 +4329,7 @@ export async function handleCloud(request, env, url, path, tools = {}) {
         try {
           const done = await applyCharset({ token, repo: site.repo, plan: from, author, asked: 'from the dashboard' });
           await notifyOwner(env, `Character set named on the pages of ${site.repo}`, [`By: ${signedInAs(sess)}, from the dashboard`, `Pages: ${done.pages}. Page templates: ${done.templates}`, done.url]);
+          await noteMade(env, site.id, done.sha, 'charset');   // for the waiting step's publish signal (host-signals.js)
           return { commit: { sha: done.sha, url: done.url } };
         } catch (e) {
           const code = e instanceof PrepareError ? e.code : 'github';
@@ -4388,6 +4398,23 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     } finally {
       if (write) { try { await env.KILN.delete(lock); } catch { /* it runs out by itself in two minutes */ } }
     }
+  }
+
+  // While the dashboard waits for the person's own host to publish what Kiln committed (host-signals.js): what the
+  // hosts have done with Kiln's newest commit on the site's repository, read from GitHub, and how long ago it was made.
+  // Read only, for the owner, on a site whose editing is off too. A site Kiln keeps or hosts has no host of its own to
+  // wait for (`say: 'kiln_hosts'`). GitHub not answering is `say: 'unknown'`, never an error.
+  if (path === '/cloud/sites/publish-signal' && request.method === 'GET') {
+    const asked = await ownedSite(request, env, url, sess, tools, { needToken: false, needAccess: false });
+    if (asked.response) return asked.response;
+    const { site, token } = asked;
+    if (site.kept || (hostingOn(env) && await hostingRow(env, site.id))) {
+      return json({ ok: true, signal: { state: 'unknown', say: 'kiln_hosts', hosts: [], connected: false, commit: null, since: null } });
+    }
+    let said = null;
+    try { said = (await env.kiln_cloud.prepare('SELECT own_host FROM sites WHERE id = ?').bind(site.id).first())?.own_host || null; } catch { /* the column arrives with its migration */ }
+    const signal = await publishSignal({ token, repo: site.repo, made: await madeFor(env, site.id), said });
+    return json({ ok: true, signal, guides: HOST_GUIDES });
   }
 
   // A first pass at what can be edited (firstpass.js): the setup tool's
