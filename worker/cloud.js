@@ -139,7 +139,7 @@ import { askAddress, addressFor, withAddressStates } from './address.js';
 import { countPublish, forgetEditorDays, editorDaysBySite } from './editor-days.js';
 import { alertPayments, alertStripeRefused } from './alerts.js';   // alerts.js imports notifyOwner from here
 import { ownerAlertsOn, alertSubscribed, alertCancelling, alertSaidWhyCancelled, alertPaymentFailed, neverPublished, alertFirstPublish } from './owner-alerts.js';   // owner-alerts.js imports notifyOwner and needsYouToday from here
-import { hostingOn, hostingSentence, hostingLook, membersGateOn, previewPattern, serviceAddress } from './hosting.js';
+import { hostingOn, hostingSentence, hostingLook, membersGateOn, previewPattern, serviceAddress, siteName, siteAddress } from './hosting.js';
 import { keepsReady, inKeepOrg, keepSentence, keptSite, keptIds, keptNames, keptRemovedNote, keptStandsKey, startKept, freeDaysSentence, keptFilesLink, keptFilesName, keepToken } from './keeps.js';
 import { bringOn, bringIn, bringLook, bringAgain, copyOf, copiesForAccount, copyAnswered, sweepCopies, MOST_ANSWER } from './bring.js';
 import { operatorCopy, operatorRecopy, withCopies, canOperatorCopy } from './operator-copy.js';
@@ -1599,6 +1599,8 @@ export function daysLeft(began, now = Date.now()) {
 const LIVE_HOST = /^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+([a-z]{2,63}|xn--[a-z0-9-]{1,59})$/;
 const LIVE_NOT_PUBLIC = /(^|\.)(localhost|local|localdomain|internal|intranet|lan|home|corp|private|invalid)$/;
 export const LIVE_ADDRESS_SAY = 'That is not a web address. Type the address where people see your site today, such as https://www.yoursite.com.';
+// A site added from GitHub on Kiln Cloud with no live address: its own host must publish it first (POST /cloud/sites).
+export const NOT_LIVE_ON_CLOUD = 'On Kiln Cloud your own host publishes the site, so it needs to be live there first. Once your host shows it, add the site with its address. Or choose Kiln Cloud + hosting, where we host the site at a temporary address from us.';
 export function liveOrigin(text) {
   if (typeof text !== 'string') return null;
   let t = text.trim();
@@ -1662,8 +1664,9 @@ async function lookAtRepo(env, { sess, repo, origin, tools = {}, worker, now = D
 
 /**
  * Writes a new site's row, on the free trial every new site gets, and answers
- * it. `kept` marks a site whose files Kiln keeps (keeps.js), which is the only
- * caller that names an `id`.
+ * it. `kept` marks a site whose files Kiln keeps (keeps.js). A caller names an
+ * `id` when the site's address is worked out from it: a kept site, and a site
+ * added from GitHub on hosting that was not live anywhere yet.
  */
 async function registerSite(env, { id = uuid(), accountId, repo, origin, plan, kept = false, name = null, since = null, days = null, way = null, by = 'person' }) {
   // Fair use: the free days are counted from the first time this address was
@@ -4040,13 +4043,21 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     if (!sess) return json({ error: 'not signed in' }, 401);
     // A person signed in with Google has no GitHub account to own a repository with.
     if (withoutGitHub(sess)) return json({ error: NEEDS_GITHUB_TO_ADD, code: 'needs_github' }, 403);
-    const { repo, origin, plan, email } = await request.json().catch(() => ({}));
-    if (!repo || !origin) return json({ error: 'Enter both the repository and the live site address.' }, 400);
+    const { repo, origin, plan, email, not_live: notLive } = await request.json().catch(() => ({}));
+    // "My site is not live anywhere yet" (the wizard): on Kiln Cloud + hosting the site needs no address of its own. It
+    // is given the temporary address our hosting will give it, worked out from its id before the row is written, and
+    // that address is then its address: for the duplicate check, the free days and the row. On Kiln Cloud the person's
+    // own host publishes the site, so there is nothing to edit until that host shows it: an address is still needed.
+    const waiting = notLive === true && !origin;
+    if (!repo || (!origin && !waiting)) return json({ error: 'Enter both the repository and the live site address.' }, 400);
+    if (waiting && plan !== 'managed') return json({ error: NOT_LIVE_ON_CLOUD, code: 'not_live_on_cloud' }, 400);
+    if (waiting && !hostingOn(env)) return json({ error: hostingSentence('not_set_up'), code: 'not_set_up' }, 503);
     if (email !== undefined && email !== null && email !== '' && !mailAddress(email)) return json({ error: 'That does not look like an email address. Please check it and try again.' }, 400);
     if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) return json({ error: 'The repository should look like owner/name, for example acme/website.' }, 400);
     // A repository in the organization where Kiln keeps sites' files is nobody's to add: such a site is started, never added.
     if (inKeepOrg(env, repo)) return json({ error: keepSentence('in_keep_org'), code: 'in_keep_org' }, 403);
-    const o = liveOrigin(origin);
+    const id = uuid();
+    const o = waiting ? siteAddress(env, siteName(env, { repo, id })) : liveOrigin(origin);
     if (!o) return json({ error: LIVE_ADDRESS_SAY, code: 'not_an_address' }, 400);
     // Ownership: the signer must actually own/push this repo. Installation
     // existence is NOT authorization. A repo under the signer's own account
@@ -4069,7 +4080,7 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     const repoId = await repoNumber(env, tools, sess, repo);
     if (!repoId) return json({ error: REPO_NUMBER_LATER, code: 'try_again' }, 503);
     const days = await freeDayClock(env, { accountId: sess.account_id, origin: o, repoId, ghId: githubNumber(sess) });
-    const site = await registerSite(env, { accountId: sess.account_id, repo, origin: o, plan, days, way: 'github' });
+    const site = await registerSite(env, { id, accountId: sess.account_id, repo, origin: o, plan, days, way: 'github' });
     // An address given with the form becomes the account's address for notices. While ADDRESS_CONFIRM is on it is
     // treated as one typed on the account page (address.js): it waits, one link goes to it under the same counts,
     // and it is used for nothing until Confirm is pressed there, so the mail about this site goes to the address in
@@ -4089,7 +4100,7 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     if (site.status === 'trialing') await sendOnce(env, `added:${site.id}`, to, siteAddedMail({ origin: site.origin, plan: site.plan, endsAt: trialEndsAt(site.created_at, TRIAL_GRACE_DAYS), dashboard: dash, operator: operatorFirst(env) }));
     await notifyOwner(env, `New Kiln site: ${site.repo}`, [
       `Plan: ${site.plan} (${site.status === 'trialing' ? 'trialing' : 'its free days were already over'})`,
-      `Origin: ${site.origin}`,
+      `Origin: ${site.origin}${waiting ? ' (our temporary address: the site was not live anywhere yet)' : ''}`,
       `Registered by: ${signedInAs(sess)}`,
       checkout ? 'A checkout link was issued.' : 'No checkout: billing is not configured.',
     ]);
