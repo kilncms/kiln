@@ -91,7 +91,7 @@ const WORKER_VERSION = '0.19.17';
 
 import { runAutoNotes, stopNotesPage, stopNotes } from './auto-notes.js';
 import { autoNotesMode } from './engage.js';
-import { autoNotesPeople } from './cloud.js';
+import { autoNotesPeople, githubCodeForToken } from './cloud.js';
 import { startedHere, signInOver, STARTED_ELSEWHERE } from './signin-trouble.js';
 import { handleCloud, selfOrigin, googleDashboardSignIn, emailDashboardSignIn, keptOwnerAtSite, keptOwnerAddress, expireStaleTrials, cloudSiteForOrigin, cloudOriginStanding, repoPlanEnded, userCanPush, userPushAnswer, ghWithNewToken, siteHasAccess, hostingDownAt, hostingEndReason, hostingEndedNote, noticeEndingHosting, sweepDomains, sweepForwards, markPrepared, markFirstPass } from './cloud.js';
 import { dailyCheckOn, runDailySiteChecks } from './daily-check.js';
@@ -861,19 +861,15 @@ async function authCallback(url, env) {
   if (!state) return html(troubleBody(STALE_SIGN_IN), STALE_SIGN_IN.status);
   await env.KILN.delete(stateKey); // single use
 
-  const creds = await env.KILN.get('app:creds', 'json');
-  const res = await fetch('https://github.com/login/oauth/access_token', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'User-Agent': UA },
-    body: JSON.stringify({ client_id: creds.client_id, client_secret: creds.client_secret, code }),
-  });
+  // The same code swap as the dashboard's (cloud.js githubCodeForToken): GitHub sometimes makes it wait (a 429), so it
+  // is asked again a few times before the person is told anything.
+  const { tok, status } = await githubCodeForToken(env, code);
   // What GitHub answered is for the log. The person gets a page in plain words
   // that says what to do (signin-trouble.js): GitHub's own answer, such as the
   // JSON of a 429, means nothing to someone who only pressed "Sign in".
-  const tok = await res.json().catch(() => null);
   if (!tok || tok.error || !tok.access_token) {
-    const trouble = githubTrouble({ status: res.status, tok });
-    console.warn(troubleLog('github', trouble, { status: res.status, tok }));
+    const trouble = githubTrouble({ status, tok });
+    console.warn(troubleLog('github', trouble, { status, tok }));
     await noteProblem(env, { kind: 'signin_not_finished', repo: state?.repo, detail: `github_${trouble.code}` });   // the problem tally (problems.js)
     return html(troubleBody(trouble, { origin: state.origin }), trouble.status);
   }
