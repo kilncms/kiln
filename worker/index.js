@@ -79,6 +79,8 @@
  *   sug:<repo>:<12hex>  suggestion {id,page,by,email,ts,note,edits:[{key,html}|{key,attr,value}],
  *               branch|null,baseSha|null,status:'open'|'approved'|'declined',
  *               decided:{by,ts,note?}|null,commit:{sha,url}|null}  (no TTL — the review trail persists)
+ *   cron:next   {at,wrote?}  a self-hosted copy only: when the five-minute run next has a scheduled
+ *               publish or a repository move to look at (at null: none); see "The five-minute run, kept light"
  *
  * Env vars: ALLOWED_ORIGINS — comma-separated site origins allowed to use auth.
  */
@@ -157,11 +159,19 @@ export default {
     }
     // Each job on its own: one failing must not stop the other, and a failure
     // must leave a line someone can find (Workers Logs, when observability is on).
-    await cronJob('schedules', () => runDueSchedules(env));
+    // A copy someone runs themselves lists its scheduled publishes and moves only
+    // when cron:next says something waits, and once an hour to be sure (see
+    // "The five-minute run, kept light"). Kiln Cloud lists them every run.
+    const light = lightCron(env);
+    const hourly = new Date(Number(event?.scheduledTime) || Date.now()).getUTCMinutes() < 5;
+    const began = Date.now();
+    const look = !light || hourly || cronHasWork(await readCronNext(env), began);
+    const sched = look ? await cronJob('schedules', () => runDueSchedules(env)) : null;
     await cronJob('trials', () => expireStaleTrials(env));
     // After the schedules: that pass is what files scheduled publishes under a
     // repository's new name, and a move can only finish once it has.
-    await cronJob('moves', () => continueMoves(env));
+    const moves = look ? await cronJob('moves', () => continueMoves(env)) : 0;
+    if (light && look) await settleCronNext(env, { sched, moves, began });
     // The copy of the prices the dashboard is told (billing.js): read again from Stripe once it is an hour old,
     // so /cloud/me has no price only when Stripe cannot be read. Nothing is read where billing is off.
     if (billingOn(env)) await cronJob('prices', () => keepPricesFresh(env));
@@ -240,8 +250,9 @@ export default {
     // the morning hours of the operator's time zone. It is not called while OWNER_ALERTS is off.
     if (ownerAlertsOn(env)) await cronJob('owner_summary', () => morningSummary(env));
     // The schedule's heartbeat, last: when this run ended, for /healthz?deep=1 (`cron_age_s`) and the
-    // outside watcher that reads it. It names no one, so it needs no setting.
-    await noteHeartbeat(env);
+    // outside watcher that reads it. It names no one, so it needs no setting. A copy someone runs
+    // themselves writes it once an hour, not every run: KV's free plan allows 1,000 writes a day.
+    if (!light || hourly) await noteHeartbeat(env);
   },
   // Mail an Email Routing rule hands to this worker (replies-in.js): forwarded to the
   // operator first, always; read for a reply only while REPLIES_IN is "on".
@@ -370,7 +381,8 @@ async function routeRequest(request, env, ctx) {
         const limited = await rateLimited(request, env);
         if (limited) return limited;
         const deep = await deepHealth(env);
-        // `cron_age_s`: seconds since the five-minute schedule last ran (noteHeartbeat), or null. Information
+        // `cron_age_s`: seconds since the five-minute schedule last ran (noteHeartbeat), or null; on a copy
+        // someone runs themselves, since its hourly run (up to about 3,900). Information
         // for the outside watcher only: it is never one of the checks that can fail, which the release script reads.
         return await cors(env, request, json({ ...basic, ok: deep.failed.length === 0, checks: deep.checks, failed: deep.failed, cron_age_s: await cronAgeSeconds(env) }, deep.failed.length ? 503 : 200));
       }
@@ -485,6 +497,90 @@ async function noteHeartbeat(env, now = Date.now()) {
   catch (e) { console.warn(JSON.stringify({ evt: 'cron_heartbeat_not_written', detail: String(e?.message || e).slice(0, 160) })); }
 }
 
+// ─── The five-minute run, kept light ─────────────────────────────────────────
+// A copy of Kiln someone runs themselves (no Kiln Cloud database bound) is often
+// on Cloudflare's free plan, whose KV allows 1,000 listings and 1,000 writes a
+// day for the whole account, shared with every other worker in it. Listing the
+// scheduled publishes and the repository moves on every run (three listings,
+// 288 runs a day: 864 listings) and writing the heartbeat (288 writes) used most
+// of that with nothing scheduled, and the account's own workers ran out.
+//
+// There, one small key, cron:next, says when the run next has something to look
+// at: written when a publish is scheduled or a move begins, set by the run from
+// what its listings found, and { at: null } when nothing waits. A run reads it
+// (one read) and lists only when it is due. Once an hour the run lists anyway,
+// so a schedule whose note was lost (KV listings and reads can be a minute
+// behind a write) waits an hour at most. A copy that has never written the key
+// (just updated) lists on its first run. Kiln Cloud lists every run, as before.
+
+const CRON_NEXT = 'cron:next';
+// A schedule that was due and is still there after a run (GitHub could not be
+// reached, the page has gone): looked at every run for this long after it was
+// due, as before, then at the hourly run only, until it goes out or expires.
+const CRON_HELD_RETRY_MS = 60 * 60 * 1000;
+
+/** Is the five-minute run kept light here? Everywhere but Kiln Cloud, whose service has the database. */
+function lightCron(env) {
+  return !env.kiln_cloud;
+}
+
+/** cron:next as { known, at, wrote }: known false when it was never written or cannot be read. */
+async function readCronNext(env) {
+  try {
+    const v = await env.KILN.get(CRON_NEXT, 'json');
+    if (!v || typeof v !== 'object' || !('at' in v)) return { known: false, at: null, wrote: 0 };
+    const at = v.at === null ? null : Number(v.at);
+    if (at !== null && !Number.isFinite(at)) return { known: false, at: null, wrote: 0 };
+    return { known: true, at, wrote: Number(v.wrote) || 0 };
+  } catch { return { known: false, at: null, wrote: 0 }; }
+}
+
+/** Does the run have scheduled publishes or moves to look at, by cron:next? Unknown: yes. */
+function cronHasWork(next, now = Date.now()) {
+  return !next.known || (next.at !== null && next.at <= now);
+}
+
+/**
+ * A publish scheduled for `at`, or a move begun (at: now): the five-minute run
+ * looks at the time. Only where the run is kept light; never throws (the
+ * hourly run finds a schedule whose note was not written).
+ */
+async function noteCronWork(env, at) {
+  if (!lightCron(env)) return;
+  try {
+    const was = await readCronNext(env);
+    const now = Date.now();
+    // Not written yet: the next run lists anyway, and must, for what was there before.
+    const next = !was.known ? now : (was.at !== null && was.at < at ? was.at : at);
+    await env.KILN.put(CRON_NEXT, JSON.stringify({ at: next, wrote: now }));
+  } catch (e) {
+    console.warn(JSON.stringify({ evt: 'cron_next_not_written', detail: String(e?.message || e).slice(0, 160) }));
+  }
+}
+
+/**
+ * After a run that listed: write in cron:next when it next has something to
+ * look at. `sched` is what runDueSchedules answered (the earliest time a stored
+ * schedule wants, or null), `moves` how many moves continueMoves found;
+ * undefined for a job that failed, which is looked at again next run. Written
+ * only when it changed. Never throws.
+ */
+async function settleCronNext(env, { sched, moves, began }) {
+  try {
+    const wants = [];
+    if (sched === undefined || moves === undefined || moves > 0) wants.push(began);
+    if (typeof sched === 'number') wants.push(sched);
+    const was = await readCronNext(env);
+    // Noted shortly before or during this run: its listings may not show it yet.
+    if (was.known && was.at !== null && was.wrote > began - MOVE_LIST_LAG_MS) wants.push(was.at);
+    const at = wants.length ? Math.min(...wants) : null;
+    if (was.known && was.at === at) return;
+    await env.KILN.put(CRON_NEXT, JSON.stringify({ at }));
+  } catch (e) {
+    console.warn(JSON.stringify({ evt: 'cron_next_not_written', detail: String(e?.message || e).slice(0, 160) }));
+  }
+}
+
 /** Seconds since the five-minute run last wrote its heartbeat; null when it never has, or KV could not be asked. */
 async function cronAgeSeconds(env, now = Date.now()) {
   try {
@@ -521,14 +617,16 @@ async function used(request, env, feature, answer) {
   return res;
 }
 
-/** Run one scheduled job, and say in one structured line how it went. Never throws. */
+/** Run one scheduled job, and say in one structured line how it went. Never throws: answers what the job answered, or undefined when it failed. */
 async function cronJob(job, fn) {
   const t0 = Date.now();
   try {
-    await fn();
+    const out = await fn();
     console.log(JSON.stringify({ evt: 'cron', job, ok: true, ms: Date.now() - t0 }));
+    return out;
   } catch (err) {
     console.error(JSON.stringify({ evt: 'cron', job, ok: false, ms: Date.now() - t0, error: String((err && err.message) || err).slice(0, 300) }));
+    return undefined;   // the job failed: what it would have said is not known
   }
 }
 
@@ -1546,6 +1644,7 @@ async function scheduleCreate(request, env) {
   await env.KILN.put(`sched:${id}`,
     JSON.stringify({ repo: home, path, branch, edits: edits || null, content: edits ? null : content, message: message || 'Scheduled publish (via Kiln)', at: when, desc: desc || path, ...schedAuthor(actor) }),
     { expirationTtl: Math.ceil((when - Date.now()) / 1000) + 14 * 24 * 3600 });
+  await noteCronWork(env, when);
   return json({ ok: true, id, at: when });
 }
 
@@ -1578,6 +1677,7 @@ async function scheduleSourceCreate(request, env, body) {
     JSON.stringify({ repo: home, kind: 'source', adapter: v.adapter.id, path: v.file, branch, edits, message: `Scheduled publish: ${v.file} (via Kiln)`,
       at: when, desc: typeof desc === 'string' && desc.trim() ? desc.trim().slice(0, 200) : v.file, ...schedAuthor(actor) }),
     { expirationTtl: Math.ceil((when - Date.now()) / 1000) + 14 * 24 * 3600 });
+  await noteCronWork(env, when);
   return json({ ok: true, id, at: when });
 }
 
@@ -1623,6 +1723,7 @@ async function publishName(env, repo) {
   return other ? null : seen.name;
 }
 
+/** Publish the scheduled changes that are due. Answers the earliest time a schedule still stored wants (one due now: now; null: none), for cron:next. */
 async function runDueSchedules(env) {
   // Repositories whose things are moving to a new name. A scheduled publish
   // that still names the old one is filed under the new one HERE, in the only
@@ -1630,6 +1731,13 @@ async function runDueSchedules(env) {
   // schedule once, so it can be moved and published, never published twice.
   const moving = await movesUnderWay(env);
   const began = Date.now();
+  // For cron:next (see "The five-minute run, kept light"): the earliest time a
+  // schedule still stored wants, the ones due in this pass, and those it removed.
+  let next = null;
+  const want = (at) => { next = next === null ? at : Math.min(next, at); };
+  const due = new Map();
+  const gone = new Set();
+  const drop = async (name) => { await env.KILN.delete(name); gone.add(name); };
   let cursor;
   do {
     const page = await env.KILN.list({ prefix: 'sched:', cursor });
@@ -1642,7 +1750,8 @@ async function runDueSchedules(env) {
         const keep = keepExpiry(k);
         if (keep !== null) await env.KILN.put(k.name, JSON.stringify(v), keep);
       }
-      if (v.at > Date.now()) continue;
+      if (v.at > Date.now()) { want(Number(v.at)); continue; }
+      due.set(k.name, Number(v.at) || 0);
       // A Cloud site whose plan has ended publishes nothing, as it edits
       // nothing. The schedule is held, not deleted: renewed within its 14-day
       // expiry, it goes out on the next run; otherwise it expires on its own.
@@ -1654,10 +1763,10 @@ async function runDueSchedules(env) {
       if (v.kept) {
         // Held to what their /gh proxy writes, here as when it was made: a
         // schedule stored before that rule was asked at /schedule never goes out.
-        if (!keptFileWriteAllowed(v.path)) { console.log(`[kiln-cron] ${k.name} not published: Kiln does not change that file for the owner of a site it keeps`); await env.KILN.delete(k.name); continue; }
+        if (!keptFileWriteAllowed(v.path)) { console.log(`[kiln-cron] ${k.name} not published: Kiln does not change that file for the owner of a site it keeps`); await drop(k.name); continue; }
         const stands = await keptStands(env, { repo: v.repo, account_id: v.kept });
         if (stands === null) continue;
-        if (!stands) { console.log(`[kiln-cron] ${k.name} not published: the site it was scheduled for is no longer on Kiln`); await env.KILN.delete(k.name); continue; }
+        if (!stands) { console.log(`[kiln-cron] ${k.name} not published: the site it was scheduled for is no longer on Kiln`); await drop(k.name); continue; }
       }
       // Whatever answers to the stored name now must be the repository the
       // schedule was made for. If the name has changed hands, the schedule
@@ -1681,7 +1790,7 @@ async function runDueSchedules(env) {
         // since this was set: it does not go out.
         const mayStillPublish = p && p.mode !== 'suggest' && p.mode !== 'review' && hasGrant(p, 'schedule');
         if (!p || !mayStillPublish || isSensitivePath(v.path) || !pathInScope(v.path, p.paths) || !kindOk) {
-          await env.KILN.delete(k.name);
+          await drop(k.name);
           continue;
         }
       }
@@ -1691,9 +1800,9 @@ async function runDueSchedules(env) {
           const h = await installationHeaders(env, target);
           if (!h) continue;
           const vs = validateSourceRequest({ file: v.path, edits: v.edits, adapter: v.adapter, actor: { name: v.by, admin: true } }, { isSensitivePath, pathInScope });
-          if (vs.error) { console.log(`[kiln-cron] ${k.name} not published: ${vs.error}`); await publishNotTaken(env, target, 'scheduled'); await env.KILN.delete(k.name); continue; }
+          if (vs.error) { console.log(`[kiln-cron] ${k.name} not published: ${vs.error}`); await publishNotTaken(env, target, 'scheduled'); await drop(k.name); continue; }
           const r = await commitSourceEdits(h, target, v.branch, vs, { message: v.message, author: `${v.by} (via Kiln, scheduled)`, email: schedEmail(v) });
-          if (r.status === 200 || r.status === 422 || r.status === 404) await env.KILN.delete(k.name);
+          if (r.status === 200 || r.status === 422 || r.status === 404) await drop(k.name);
           if (r.status === 200 && !r.body.unchanged && !KILN_BRANCH_RE.test(String(v.branch))) await notePublish(env, target, { by: v.admin === false ? 'editor' : 'person', scheduled: true });
           if (r.status === 422 || r.status === 404) await publishNotTaken(env, target, 'scheduled');   // given up: it cannot be applied (problems.js)
           if (r.status !== 200) console.log(`[kiln-cron] ${k.name}: ${r.body.error}`);
@@ -1723,14 +1832,14 @@ async function runDueSchedules(env) {
         // only the parts the author may edit today. Otherwise it never goes out.
         if (sectionKeys && !KILN_BRANCH_RE.test(String(v.branch))) {
           const r = sectionWriteRefusal({ keys: sectionKeys }, v.path, { isNew: !curJson, oldB64: curJson?.content, newB64: content });
-          if (r) { console.log(`[kiln-cron] ${k.name} not published: ${r.error}`); await env.KILN.delete(k.name); continue; }
+          if (r) { console.log(`[kiln-cron] ${k.name} not published: ${r.error}`); await drop(k.name); continue; }
         }
         const res = await fetch(`${GH}/repos/${target}/contents/${encodeURIComponent(v.path)}`, {
           method: 'PUT', headers: h,
           body: JSON.stringify({ message: v.message, content, branch: v.branch, sha,
             author: { name: `${v.by} (via Kiln, scheduled)`, email: schedEmail(v) } }),
         });
-        if (res.ok || res.status === 409) await env.KILN.delete(k.name);
+        if (res.ok || res.status === 409) await drop(k.name);
         if (res.status === 409) await publishNotTaken(env, target, 'scheduled');   // given up (problems.js)
         if (res.ok && !KILN_BRANCH_RE.test(String(v.branch))) await notePublish(env, target, { by: v.admin === false ? 'editor' : 'person', scheduled: true });
       } catch (err) {
@@ -1739,6 +1848,9 @@ async function runDueSchedules(env) {
     }
     cursor = page.list_complete ? null : page.cursor;
   } while (cursor);
+  // A due schedule still stored (held, or GitHub could not be reached) is
+  // looked at again next run for an hour after it was due; after that, hourly.
+  for (const [name, at] of due) if (!gone.has(name) && Date.now() - at < CRON_HELD_RETRY_MS) want(Date.now());
   // Every schedule the listing showed has been read once: none names an old
   // name any more. A move that began too shortly before this pass may have a
   // schedule the listing did not show yet (MOVE_LIST_LAG_MS): a later pass
@@ -1749,6 +1861,7 @@ async function runDueSchedules(env) {
       await env.KILN.put(`rmove:${id}`, JSON.stringify({ ...mv, done: { ...(mv.done || {}), sched: true } }));
     }
   }
+  return next;
 }
 
 // ─── Presence (who else is editing this page right now) ─────────────────────
@@ -5676,6 +5789,7 @@ async function beginMove(env, id, rec, to) {
   const next = { id, name: to, was: rec.name, at: Date.now(), from };
   await env.KILN.put(`rid:${id}`, JSON.stringify(next));
   await env.KILN.put(`rmove:${id}`, JSON.stringify({ id, to, at: next.at, done: {} }));
+  await noteCronWork(env, next.at);
   await env.KILN.put(`rname:${to.toLowerCase()}`, JSON.stringify({ id, at: next.at }));
   for (const name of from) {
     // The old name stays on record as this repository: that is what answers a
@@ -5714,6 +5828,7 @@ async function adoptLeftBehind(env, rec) {
     if (ours) {
       if (!named) await env.KILN.put(key, JSON.stringify({ id: rec.id, at: Date.now() }));
       await env.KILN.put(`rmove:${rec.id}`, JSON.stringify({ id: rec.id, to: rec.name, at: Date.now(), done: {} }));
+      await noteCronWork(env, Date.now());
     }
     return next;
   } catch { return rec; }
@@ -6140,7 +6255,7 @@ async function moveStep(env, id, budget) {
   return kv.ops;
 }
 
-/** The cron's share: carry every unfinished move one step further, within one run's budget. */
+/** The cron's share: carry every unfinished move one step further, within one run's budget. Answers how many it found. */
 async function continueMoves(env) {
   let left = MOVE_OPS_PER_CRON;
   const page = await env.KILN.list({ prefix: 'rmove:', limit: 25 });
@@ -6150,6 +6265,7 @@ async function continueMoves(env) {
     if (!Number.isInteger(id)) { await env.KILN.delete(k.name); continue; }
     left -= await moveStep(env, id, left);
   }
+  return page.keys.length;   // moves under way when the run began (cron:next)
 }
 
 /** Old name → { id, to } for every repository whose things are on the move. */
