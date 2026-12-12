@@ -6,6 +6,16 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.19.24] - 2026-12-12
+
+This release is for people who run Kiln on their own Cloudflare account, and for the operator of a Kiln Cloud service.
+
+### Fixed
+
+- On a copy of Kiln you run yourself, the five-minute job no longer uses up Cloudflare's free daily KV allowance. It used to list KV three times on every run, even with nothing scheduled: about 860 of the free plan's 1,000 listings a day for the whole account, so the account's other workers could run out. It now reads one small key that says when something next waits (a scheduled post or a renamed repository), lists only then, and lists once an hour in any case. With nothing scheduled that is about 70 listings a day. Posts scheduled before this update still go out on time. On such a copy the job's heartbeat is written once an hour, so `cron_age_s` in `/healthz?deep=1` can read up to about an hour there. Kiln Cloud's own job is unchanged. To get it, run `npx github:kilncms/kiln#release update --worker` in your site's folder and deploy.
+- Who is online in the editor: the service lists a site's editors at most once every two minutes and reads the entries it already knows in between, so a person who leaves or moves page still shows at once. Before, each 30-second ping listed KV, and one editor left open for about eight hours spent a free account's whole day of listings. A person who arrives can take up to two minutes to show to others.
+- The 8:00 mail's "Write to these people today" list is built for the time the mail is made, not the clock at that moment.
+
 ## [0.19.23] - 2026-12-07
 
 This release is for people with a Kiln Cloud account, and for the operator of a Kiln Cloud service.
