@@ -188,6 +188,46 @@ test('KLR-10 presence: others still see who is here, and stop seeing someone who
   assert.deepEqual((await w.ping('/about/')).json.online, []);
 });
 
+test('presence: a working day of pings lists KV about once every two minutes, not on every ping', async () => {
+  const w = presenceWorld();
+  let lists = 0;
+  const realList = w.kv.list.bind(w.kv);
+  w.kv.list = async (o) => { if (String(o?.prefix || '').startsWith('pres:')) lists++; return realList(o); };
+  for (let i = 0; i < 1000; i++) { assert.equal((await w.ping()).status, 200); w.wait(30_000); }   // 8 h 20 min, one page
+  assert.equal(lists, 250, 'one listing every four pings; a free account allows 1,000 a day');
+});
+
+test('presence: between listings, someone who arrives through another copy shows within two minutes, and someone who leaves shows at once', async () => {
+  const w = presenceWorld();
+  const other = 'b'.repeat(64);
+  w.kv.map.set(`esess:${other}`, JSON.stringify({ repo: REPO, name: 'Robin', role: 'editor', email: 'robin@example.com', paths: [''], keys: [], features: null, mode: null }));
+  await w.ping('/about/');                                   // Sam lists: nobody else yet
+  // Robin's entry is written by another copy of the worker (put straight into KV).
+  const at = () => Number(JSON.parse(w.kv.map.get(`pres:${REPO}:Sam`)).ts);
+  w.kv.map.set(`pres:${REPO}:Robin`, JSON.stringify({ name: 'Robin', role: 'editor', page: '/about/', ts: at() + 30_000 }));
+  w.wait(60_000);
+  assert.deepEqual((await w.ping('/about/')).json.online, [], 'inside the two minutes this copy has not listed again');
+  w.wait(60_000);
+  assert.deepEqual((await w.ping('/about/')).json.online.map(o => o.name), ['Robin'], 'two minutes on: listed again, Robin shows');
+  // Robin signs out through this copy: gone at once for Sam, with no new listing.
+  assert.deepEqual((await w.ping('/about/', other)).json.online.map(o => o.name), ['Sam']);
+  const left = await call(w.env, 'POST', '/presence', { body: { repo: REPO, path: '/about/', leave: true }, session: other });
+  assert.deepEqual(left.json, { ok: true, left: true });
+  w.wait(30_000);
+  assert.deepEqual((await w.ping('/about/')).json.online, []);
+});
+
+test('presence: a person who arrives through this copy shows at once to someone already listed here', async () => {
+  const w = presenceWorld();
+  const other = 'b'.repeat(64);
+  w.kv.map.set(`esess:${other}`, JSON.stringify({ repo: REPO, name: 'Robin', role: 'editor', email: 'robin@example.com', paths: [''], keys: [], features: null, mode: null }));
+  await w.ping('/about/');
+  w.wait(10_000);
+  await w.ping('/about/', other);
+  w.wait(10_000);
+  assert.deepEqual((await w.ping('/about/')).json.others, [{ name: 'Robin', role: 'editor' }]);
+});
+
 // ─── the monitor ─────────────────────────────────────────────────────────────
 
 test('KLR-09 monitor.yml: every 30 minutes, the deep check and both demo sites, loudly, with no secret', () => {

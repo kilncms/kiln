@@ -1903,6 +1903,34 @@ async function requirePushCached(request, env, repo) {
 const PRESENCE_REWRITE_MS = 5 * 60 * 1000;
 const PRESENCE_TTL_S = 390;
 
+// Who has an entry is listed at most once every two minutes by this copy of
+// the worker, and remembered here in between (not in KV: keeping it there
+// would cost a write a minute). Between listings the entries already known are
+// read again, so a person who leaves or moves page shows at once; a person who
+// arrives through this copy is added at once, and one who arrives through
+// another copy shows within two minutes. The editor pings every 30 seconds, and
+// a listing on every ping spends a free Cloudflare account's 1,000 daily
+// listings in about eight hours of one open editor. Plain values only, never a
+// promise, so no request waits on another's work.
+const PRESENCE_LIST_MS = 2 * 60 * 1000;
+const presenceNames = new WeakMap();   // the KV namespace -> Map(repo -> { at, names: Set of keys })
+async function presenceKeys(env, repo, now, { add = null, drop = null } = {}) {
+  let byRepo = presenceNames.get(env.KILN);
+  if (!byRepo) { byRepo = new Map(); presenceNames.set(env.KILN, byRepo); }
+  let seen = byRepo.get(repo);
+  if (!drop && (!seen || now - seen.at >= PRESENCE_LIST_MS || now < seen.at)) {
+    const list = await env.KILN.list({ prefix: `pres:${repo}:` });
+    seen = { at: now, names: new Set(list.keys.map(k => k.name)) };
+    byRepo.delete(repo);
+    byRepo.set(repo, seen);
+    if (byRepo.size > 500) byRepo.delete(byRepo.keys().next().value);
+  }
+  if (!seen) return [];
+  if (add) seen.names.add(add);
+  if (drop) seen.names.delete(drop);
+  return [...seen.names];
+}
+
 /**
  * Which editor build a site runs (KLR-18): the build a signed-in editor says it
  * is, kept per repository as `ebuild:<repo>` { build, at }. Written when the
@@ -1963,6 +1991,7 @@ async function presencePing(request, env) {
   if (leave === true) {
     let left = true;
     try { await env.KILN.delete(myKey); } catch { left = false; }
+    if (left) await presenceKeys(env, repo, Date.now(), { drop: myKey });
     return json({ ok: true, left });
   }
   // The editor pings every 30 seconds. Writing each ping would spend a free
@@ -1982,10 +2011,9 @@ async function presencePing(request, env) {
   // now. Dedupe by name (keep the freshest) so entries written under the old
   // per-page key format can't produce duplicate rows while they age out.
   const byName = new Map();
-  const list = await env.KILN.list({ prefix: `pres:${repo}:` });
-  for (const k of list.keys) {
-    if (k.name === myKey) continue;
-    const v = await env.KILN.get(k.name, 'json');
+  for (const name of await presenceKeys(env, repo, now, { add: myKey })) {
+    if (name === myKey) continue;
+    const v = await env.KILN.get(name, 'json');
     if (!v || v.name === nameKey) continue;
     if (now - (v.ts || 0) > PRESENCE_TTL_S * 1000) continue;   // left; the entry has not expired yet
     const prev = byName.get(v.name);
