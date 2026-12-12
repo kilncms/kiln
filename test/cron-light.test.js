@@ -19,6 +19,9 @@ import { fakeGitHub } from './github-fake.js';
 const at = (h, m) => Date.UTC(2026, 11, 12, h, m);
 const GRANTED = { features: ['schedule'] };
 const PEOPLE = { [`people:${REPO}`]: [{ email: 'sam@example.com', name: 'Sam', role: 'editor', paths: [''], features: GRANTED.features }] };
+// The weekly usage ping (usage.js), on as the setup tool makes it, picks a random time in the week for its
+// first ping and lists KV then. Set well after these tests' runs, so the counts below are the schedules' own.
+const WEEKLY = { 'usage:weekly': { id: '0b6c7a52-6f53-4b1e-9d0e-2d7f4c3a9e11', next: at(9, 0) + 30 * 864e5 } };
 
 /** Count every KV call made through `kv` from here on, by kind. */
 function counted(kv) {
@@ -74,7 +77,7 @@ test('a self-hosted copy with nothing scheduled: a day of five-minute runs lists
 
 test('one post scheduled on a self-hosted copy: nothing is listed until it is due, it goes out on time, and nothing is listed after', async () => {
   const gh = fakeGitHub({ repo: REPO, files: { 'index.html': '<h1 data-cms="t">Now</h1>' } });
-  const env = editorEnv(GRANTED, PEOPLE);
+  const env = editorEnv(GRANTED, { ...PEOPLE, ...WEEKLY });
   const kv = counted(env.KILN);
   const clock = { now: at(9, 0) };
   await withFetch(gh.handler, () => onClock(clock, async () => {
@@ -110,6 +113,7 @@ test('one post scheduled on a self-hosted copy: nothing is listed until it is du
 test('a post that cannot go out yet is tried every run for an hour after it was due, then at the hourly run', async () => {
   const id = 'f'.repeat(32);
   const env = { ALLOWED_ORIGINS: 'https://site.example', KILN: fakeKV({
+    ...WEEKLY,
     'cron:next': { at: at(9, 0) },
     [`sched:${id}`]: { repo: REPO, path: 'index.html', branch: 'main', edits: null, content: b64('<h1>Soon</h1>'), message: 'Scheduled', at: at(9, 0), desc: 'Home', by: 'Sam' },
   }) };
@@ -133,6 +137,7 @@ test('a post stored before the update (no cron:next yet) goes out on the first r
   const gh = fakeGitHub({ repo: REPO, files: { 'index.html': '<h1>Now</h1>' } });
   const env = editorEnv(GRANTED, {
     ...PEOPLE,
+    ...WEEKLY,
     'sched:0123': { repo: REPO, path: 'index.html', branch: 'main', edits: null, content: b64('<h1>Soon</h1>'), message: 'Scheduled', at: at(9, 0), desc: 'Home', by: 'Sam' },
   });
   await withFetch(gh.handler, () => onClock({ now: at(9, 25) }, () => run(env, at(9, 25))));
