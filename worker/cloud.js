@@ -6178,10 +6178,10 @@ async function operatorAccountId(env) {
  * hidden lines left out, read outside any request: the morning summary's list
  * (owner-alerts.js). It throws when the customers cannot be read.
  */
-export async function needsYouToday(env) {
+export async function needsYouToday(env, { now = Date.now() } = {}) {
   const rows = await operatorSiteRows(env);
   await siteSummaries(env, rows);
-  return (await peopleNow(env, rows, { asking: await operatorAccountId(env), facts: await cardFactsOrNone(env) })).needs_you;
+  return (await peopleNow(env, rows, { asking: await operatorAccountId(env), facts: await cardFactsOrNone(env), now })).needs_you;
 }
 
 /**
