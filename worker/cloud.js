@@ -6147,7 +6147,7 @@ async function cardFactsOrNone(env) {
 async function peopleNow(env, rows, { asking = null, facts = null, collect = null, now = Date.now() } = {}) {
   const waits = autoNotesMode(env) !== 'off';
   const entries = collect || (waits ? [] : null);
-  const people = buildCustomers(await customerAccounts(env), rows, { asking, card: facts, starts: await subscriptionStarts(env), timeZone: operatorTimeZone(env), past: await pastSites(env), collect: entries });
+  const people = buildCustomers(await customerAccounts(env), rows, { now, asking, card: facts, starts: await subscriptionStarts(env), timeZone: operatorTimeZone(env), past: await pastSites(env), collect: entries });
   // While AUTO_NOTES is on, a line an automatic note in auto or ask covers is Kiln's to write, not the operator's (auto-notes-admin.js);
   // a note in ask that is due is a `note_ready` line instead, waiting for the operator's Send (on, or "mine" for the operator's own accounts).
   const ready = waits ? await noteReadyLines(env, { now, entries, customers: people.customers || [], rows, ending: await endingBySite(env), invited: invitedOf(env) }) : [];
