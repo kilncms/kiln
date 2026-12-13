@@ -209,9 +209,6 @@ export default {
     // Daily totals (daily-totals.js): one line a day for the whole of Kiln, by the first run after midnight
     // Eastern; later runs that day write nothing. It is not called while DAILY_TOTALS is off.
     if (totalsOn(env)) await cronJob('totals', () => runDailyTotals(env));
-    // Stripe's charges and fees for the Money page and Monday's mail (four-numbers.js): one read of the balance
-    // transactions an Eastern day, totals only, kept in KV. Only on Kiln's own service, and only while billing is on.
-    if (billingOn(env) && env.kiln_cloud) await cronJob('stripe_fees', () => keepStripeFeesFresh(env));
     // The public npm and GitHub numbers (usage.js), each source once a day from 08:00 UTC. It is not called while
     // USAGE_RECEIVER is off.
     if (usageReceiverOn(env)) await cronJob('public_numbers', () => runPublicNumbers(env));
@@ -255,6 +252,11 @@ export default {
     // The operator's morning list (owner-alerts.js): who to write to today, once a day, at the first run inside
     // the morning hours of the operator's time zone. It is not called while OWNER_ALERTS is off.
     if (ownerAlertsOn(env)) await cronJob('owner_summary', () => morningSummary(env));
+    // Stripe's charges and fees for the Money page and Monday's mail (four-numbers.js): one read of the balance
+    // transactions an Eastern day, totals only, kept in KV. Only on Kiln's own service, and only while billing is on.
+    // Last but the heartbeat, so a slow answer from Stripe holds up none of the jobs above; each page has a
+    // time limit, and so has the whole read.
+    if (billingOn(env) && env.kiln_cloud) await cronJob('stripe_fees', () => keepStripeFeesFresh(env));
     // The schedule's heartbeat, last: when this run ended, for /healthz?deep=1 (`cron_age_s`) and the
     // outside watcher that reads it. It names no one, so it needs no setting. A copy someone runs
     // themselves writes it once an hour, not every run: KV's free plan allows 1,000 writes a day.

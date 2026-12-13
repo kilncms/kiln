@@ -113,12 +113,15 @@ export function formBody(obj) {
   return out.toString();
 }
 
-/** One call to Stripe. Answers { ok, status, body }; never throws. */
-export async function stripeCall(env, method, path, params = null) {
+/**
+ * One call to Stripe. Answers { ok, status, body }; never throws. With `timeoutMs`, a call Stripe has not
+ * answered by then is given up (status 0), so a stalled read cannot hold up the scheduled run.
+ */
+export async function stripeCall(env, method, path, params = null, { timeoutMs = 0 } = {}) {
   const headers = { Authorization: `Bearer ${env.STRIPE_SECRET_KEY}`, 'Stripe-Version': STRIPE_VERSION };
   if (params) headers['Content-Type'] = 'application/x-www-form-urlencoded';
   try {
-    const r = await fetch(`${STRIPE}${path}`, { method, headers, ...(params ? { body: formBody(params) } : {}) });
+    const r = await fetch(`${STRIPE}${path}`, { method, headers, ...(params ? { body: formBody(params) } : {}), ...(timeoutMs > 0 ? { signal: AbortSignal.timeout(timeoutMs) } : {}) });
     let body = null;
     try { body = await r.json(); } catch { body = null; }
     return { ok: r.ok, status: r.status, body };
