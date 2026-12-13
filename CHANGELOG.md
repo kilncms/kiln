@@ -6,6 +6,8 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.19.27] - 2026-12-13
+
 ### Changed
 - Kiln Cloud: the operator's four numbers are counted on Atlanta time (America/New_York, daylight saving included), as the books are kept: a month begins at local midnight on the 1st, and the last 30 days are today and the 29 days before it from local midnight, with the 30 days before those. They were counted in UTC, so a payment or a cancellation late on the last evening of a month fell into the next one. Every definition is otherwise the same; the overview's numbers now carry `zone`.
 
