@@ -148,6 +148,7 @@ import { hostingOn, hostingSentence, hostingLook, membersGateOn, previewPattern,
 import { publishingLook, publishSignal, noteMade, madeFor, HOST_GUIDES } from './host-signals.js';
 import { readLive, liveMatch } from './live-match.js';
 import { keepsReady, inKeepOrg, keepSentence, keptSite, keptIds, keptNames, keptRemovedNote, keptStandsKey, startKept, freeDaysSentence, keptFilesLink, keptFilesName, keepToken } from './keeps.js';
+import { filesUploadOn, filesStart, filesIn } from './files-in.js';
 import { bringOn, bringIn, bringLook, bringAgain, copyOf, copiesForAccount, copyAnswered, sweepCopies, MOST_ANSWER } from './bring.js';
 import { operatorCopy, operatorRecopy, withCopies, canOperatorCopy } from './operator-copy.js';
 import { hostingRow, hostingForAccount, publicHosting, publishSite, forgetHosting, siteForHostingAddress, lookAgain } from './hosted.js';
@@ -3940,7 +3941,7 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     // `address`: whether to ask this person for an address, the one waiting for its link, and whether the one in
     // use is confirmed (address.js). Left out while ADDRESS_CONFIRM is off.
     const address = await addressFor(env, sess.account_id);
-    return json({ account, operator: isCloudAdmin(sess, env), run_by: operatorFirst(env) || null, ...(welcome ? { welcome } : {}), ...(address ? { address } : {}), ...(setUp ? { set_up: setUp } : {}), sites: rows, billing: billingOn(env), mail: customerMailOn(env), prepare: can, firstpass: can, editor_latest: editors.latest, hosting: can && hostingOn(env), domains, forwarding, keeps: can && keepsReady(env), brings: can && bringOn(env), looks: true, registers, ...(billingOn(env) && yearlyOn(env) ? { yearly: true } : {}), ...(cloudYearlyOn(env) ? { yearly_cloud: true } : {}), ...(ownHost ? { own_host_move: true } : {}) });
+    return json({ account, operator: isCloudAdmin(sess, env), run_by: operatorFirst(env) || null, ...(welcome ? { welcome } : {}), ...(address ? { address } : {}), ...(setUp ? { set_up: setUp } : {}), sites: rows, ...(filesUploadOn(env) ? { files_upload: true } : {}), billing: billingOn(env), mail: customerMailOn(env), prepare: can, firstpass: can, editor_latest: editors.latest, hosting: can && hostingOn(env), domains, forwarding, keeps: can && keepsReady(env), brings: can && bringOn(env), looks: true, registers, ...(billingOn(env) && yearlyOn(env) ? { yearly: true } : {}), ...(cloudYearlyOn(env) ? { yearly_cloud: true } : {}), ...(ownHost ? { own_host_move: true } : {}) });
   }
 
   // Which repositories Kiln's GitHub App can reach for the person signed in:
@@ -4312,6 +4313,40 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     const sent = await request.json().catch(() => ({}));
     const out = await switchPlan(env, { accountId: sess.account_id, siteId: sent && sent.site, plan: sent && sent.plan,
       installationToken: tools && typeof tools.installationToken === 'function' ? tools.installationToken : null });
+    return json(out.body, out.status);
+  }
+
+  // Files from my computer (files-in.js, migration 0040), only while FILES_UPLOAD is on: otherwise these paths are not
+  // read and answer as they always did. The start makes the site as /cloud/sites/start does, with its repository left
+  // empty, and a start sent again with the same key answers the same site. The files go to that site, as often as a
+  // send fails, and never make another. The dashboard then puts the site up with POST /cloud/sites/hosting.
+  if ((path === '/cloud/sites/files/start' || path === '/cloud/sites/files') && request.method === 'POST' && filesUploadOn(env)) {
+    if (!sess) return json({ error: 'not signed in' }, 401);
+    if (path === '/cloud/sites/files/start') {
+      const sent = await request.json().catch(() => ({}));
+      let typed = null, since = null;
+      const out = await filesStart(env, {
+        accountId: sess.account_id, name: sent && sent.name, key: sent && sent.key, plan: sent && sent.plan, worker: selfOrigin(url, env), by: signedInAs(sess), sign: appJwt, pkcs1: tools.pkcs1 || null,
+        register: ({ id, repo, origin, name, since: began }) => { typed = name; since = began; return registerSite(env, { id, accountId: sess.account_id, repo, origin, plan: 'managed', kept: true, name, since: began, way: 'files' }); },
+        forget: async (id) => { const out = await env.kiln_cloud.prepare('DELETE FROM sites WHERE id = ? AND account_id = ? AND kept = 1').bind(id, sess.account_id).run(); await forgetActivity(env, { site_id: id }); await forgetProblems(env, id); await forgetFeatureUse(env, id); return out; },
+        note: (subject, lines) => notifyOwner(env, subject, lines),
+      });
+      if (!out.ok) return json({ error: out.error, code: out.code }, out.status);
+      if (!out.again) {
+        try {
+          const to = await accountEmail(env, sess.account_id);
+          await sendOnce(env, `started:${out.site.id}`, to, siteStartedMail({ name: typed || sent.name, address: out.site.origin, endsAt: trialEndsAt(out.site.created_at, TRIAL_GRACE_DAYS), dashboard: dash, operator: operatorFirst(env) }));
+        } catch { /* a mail that could not go is not a reason to fail the start */ }
+      }
+      const site = await listedSite(request, env, url, tools, out.site.id) || { ...out.site, kept: true };
+      const freeDays = out.again ? null : freeDaysSentence({ since, days: TRIAL_GRACE_DAYS });
+      return json({ ok: true, site, ...(out.again ? { again: true } : {}), ...(freeDays ? { free_days: freeDays } : {}) });
+    }
+    let site = null;
+    try { site = await env.kiln_cloud.prepare('SELECT * FROM sites WHERE id = ? AND account_id = ? AND kept = 1').bind(String(url.searchParams.get('site') || ''), sess.account_id).first() || null; }
+    catch { site = null; }
+    const out = await filesIn(env, { site, accountId: sess.account_id, request, worker: selfOrigin(url, env), sign: appJwt, pkcs1: tools.pkcs1 || null,
+      hasAccess: (s) => siteHasAccess(s), note: (subject, lines) => notifyOwner(env, subject, lines) });
     return json(out.body, out.status);
   }
 
