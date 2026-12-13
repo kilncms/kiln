@@ -41,7 +41,7 @@ import { customerMailOn, operatorFirst } from './mail.js';
 import { cardOn } from './customer-card.js';
 import { bringOn } from './bring.js';
 
-/** The eight settings, in the order above. */
+/** The settings, in the order above. */
 export const ENGAGE_SWITCHES = Object.freeze(['FIRST_QUESTIONS', 'ADDRESS_CONFIRM', 'LEAVING_QUESTIONS', 'CAME_FROM_PAGES', 'EDITOR_DAYS', 'SET_UP_FOR_ME', 'OPERATOR_COPY', 'AUTO_NOTES', 'REPLIES_IN', 'PROSPECTS', 'CARD_EARLY', 'USAGE_RECEIVER', 'ONE_ACCOUNT', 'OWN_HOST_MOVE', 'FORMS']);
 
 const set = (env, name) => String(env?.[name] || '').trim() === 'on' && !!env?.kiln_cloud;
@@ -130,3 +130,9 @@ export function formsHost(env) {
 }
 /** Forms on customers' sites (forms.js): FORMS is "on", there is a database, customer mail, the Turnstile widget's two keys, and FORMS_ORIGIN is unset or a usable address. */
 export const formsOn = (env) => set(env, 'FORMS') && customerMailOn(env) && !!String(env?.FORMS_TURNSTILE_SECRET || '').trim() && !!String(env?.FORMS_TURNSTILE_SITE_KEY || '').trim() && formsHost(env) !== false;
+/**
+ * Extra addresses for a form's entries (forms.js, form_recipients): FORMS_RECIPIENTS is "on" and forms are on. Off,
+ * the dashboard offers none, none can be added or confirmed, and entries are emailed to the owner only; stop links
+ * still work. Not in ENGAGE_SWITCHES: it stands on FORMS, which that list's test keeps apart.
+ */
+export const formsRecipientsOn = (env) => formsOn(env) && set(env, 'FORMS_RECIPIENTS');

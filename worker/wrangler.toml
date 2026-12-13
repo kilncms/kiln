@@ -102,6 +102,9 @@ PROSPECTS = "off"
 # Forms on customers' sites (forms.js, migration 0040). Off until the privacy page lists form entries;
 # also needs customer mail, FORMS_TURNSTILE_SITE_KEY and the FORMS_TURNSTILE_SECRET secret.
 FORMS = "off"
+# Extra addresses for a form's entries (forms.js, form_recipients). Off until the privacy page lists them;
+# off, entries are emailed to the site's owner only.
+FORMS_RECIPIENTS = "off"
 # Ask for the card after the first published change, nothing charged until the free days end (engage.js cardEarlyOn).
 CARD_EARLY = "off"
 USAGE_RECEIVER = "off"
@@ -314,6 +317,9 @@ PROSPECTS = "off"
 # Forms on customers' sites (forms.js, migration 0040). Off until the privacy page lists form entries;
 # also needs customer mail, FORMS_TURNSTILE_SITE_KEY and the FORMS_TURNSTILE_SECRET secret.
 FORMS = "off"
+# Extra addresses for a form's entries (forms.js, form_recipients). Off until the privacy page lists them;
+# off, entries are emailed to the site's owner only.
+FORMS_RECIPIENTS = "off"
 # Ask for the card after the first published change, nothing charged until the free days end (engage.js cardEarlyOn).
 CARD_EARLY = "on"
 # Anonymous usage counts from the open-source version (POST /usage/ping, usage.js) and, once a day, the public
@@ -494,6 +500,9 @@ PROSPECTS = "on"
 # Forms on customers' sites (forms.js, migration 0040). Off until the privacy page lists form entries;
 # also needs customer mail, FORMS_TURNSTILE_SITE_KEY and the FORMS_TURNSTILE_SECRET secret.
 FORMS = "off"
+# Extra addresses for a form's entries (forms.js, form_recipients). Off until the privacy page lists them;
+# off, entries are emailed to the site's owner only.
+FORMS_RECIPIENTS = "off"
 # Ask for the card after the first published change, nothing charged until the free days end (engage.js cardEarlyOn).
 CARD_EARLY = "on"
 # Anonymous usage counts from the open-source version (POST /usage/ping, usage.js) and, once a day, the public

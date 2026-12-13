@@ -526,6 +526,20 @@ export async function alertProspectsLimit(env, { which = 'hour', most, until, re
  * when it ends), with how many entries were kept but not emailed when this
  * was written. Never throws.
  */
+/** The service's links to confirm extra form addresses hit their hourly limit (forms.js): told once an hour. */
+export async function alertRecipientLimit(env, { most, until } = {}) {
+  try {
+    return await once(env, 'forms_confirm_limit', [Number(until) || 0], `Kiln: form address links hit the limit of ${most} an hour`, [
+      `Owners adding addresses to their forms have used the ${most} confirming emails an hour the whole service allows.`,
+      'Owners who try now are told to try again in an hour; nothing was sent to those addresses.',
+      `Links can be sent again after ${whenWords(until, env)}. You are told this once each hour.`,
+      '',
+      'If one account is adding many addresses, look at it; if many are, set FORMS_RECIPIENTS = "off" in production and release.',
+      adminPage(env),
+    ]);
+  } catch (e) { notSent('forms_confirm_limit', e); return false; }
+}
+
 export async function alertFormsLimit(env, { most, until, refused = 1 } = {}) {
   try {
     return await once(env, 'forms_mail_limit', [Number(until) || 0], `Kiln: form entries hit the limit of ${most} emails an hour`, [
