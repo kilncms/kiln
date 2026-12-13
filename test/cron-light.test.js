@@ -220,3 +220,18 @@ test('two posts scheduled a minute apart both go out on time, whichever notes th
   }));
   assert.deepEqual(out, { 'index.html': 20, 'about.html': 50 });
 });
+
+test('a self-hosted copy whose listings fail all day (the account has used its 1,000): every run tries again, and cron:next is written once, not every run', async () => {
+  const env = { ALLOWED_ORIGINS: 'https://site.example', KILN: fakeKV({ ...WEEKLY }) };
+  env.KILN.list = async () => { throw new Error('KV list limit exceeded for the day'); };
+  const kv = counted(env.KILN);
+  let nextWrites = 0;
+  const put = env.KILN.put;
+  env.KILN.put = async (k, v, o) => { if (k === 'cron:next') nextWrites++; return put(k, v, o); };
+  const clock = { now: at(9, 5) };
+  await withFetch(async () => new Response('{}', { status: 200 }), () => onClock(clock, async () => {
+    for (let t = at(9, 5); t <= at(11, 55); t += 5 * 60e3) { clock.now = t; await run(env, t); }
+  }));
+  assert.equal(nextWrites, 1, 'the first run says "look again"; the runs after find that already said');
+  assert.ok(kv.n.list >= 35, `every run tried to list: ${kv.n.list}`);
+});
