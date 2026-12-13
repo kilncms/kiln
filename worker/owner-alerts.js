@@ -521,25 +521,32 @@ export async function alertProspectsLimit(env, { which = 'hour', most, until, re
 }
 
 /**
- * Form entries found the emails the whole service may send for them in an
- * hour used up (forms.js, MAILS_PER_HOUR): told once for that hour (`until`,
- * when it ends), with how many entries were kept but not emailed when this
- * was written. Never throws.
+ * The service's links to confirm extra form addresses hit their hourly limit
+ * (forms.js, RECIPIENT_ASKS_PER_HOUR): told once for that hour (`until`, when
+ * it ends), with the accounts that sent the most such links today (`top`,
+ * ids and counts only). One account may send `perAccount` a day, so it takes
+ * several accounts to reach the hour's limit. Never throws.
  */
-/** The service's links to confirm extra form addresses hit their hourly limit (forms.js): told once an hour. */
-export async function alertRecipientLimit(env, { most, until } = {}) {
+export async function alertRecipientLimit(env, { most, until, top = [], perAccount = 0 } = {}) {
   try {
     return await once(env, 'forms_confirm_limit', [Number(until) || 0], `Kiln: form address links hit the limit of ${most} an hour`, [
       `Owners adding addresses to their forms have used the ${most} confirming emails an hour the whole service allows.`,
       'Owners who try now are told to try again in an hour; nothing was sent to those addresses.',
       `Links can be sent again after ${whenWords(until, env)}. You are told this once each hour.`,
       '',
-      'If one account is adding many addresses, look at it; if many are, set FORMS_RECIPIENTS = "off" in production and release.',
+      ...(top.length ? [`The accounts that sent the most of these links today: ${top.map(t => `${t.account} (${t.n})`).join(', ')}.`] : []),
+      `${perAccount ? `One account can send ${perAccount} a day, so it takes several accounts to reach this. ` : ''}If a few accounts are behind it, look at them; if many are, set FORMS_RECIPIENTS = "off" in production and release.`,
       adminPage(env),
     ]);
   } catch (e) { notSent('forms_confirm_limit', e); return false; }
 }
 
+/**
+ * Form entries found the emails the whole service may send for them in an
+ * hour used up (forms.js, MAILS_PER_HOUR): told once for that hour (`until`,
+ * when it ends), with how many entries were kept but not emailed when this
+ * was written. Never throws.
+ */
 export async function alertFormsLimit(env, { most, until, refused = 1 } = {}) {
   try {
     return await once(env, 'forms_mail_limit', [Number(until) || 0], `Kiln: form entries hit the limit of ${most} emails an hour`, [
