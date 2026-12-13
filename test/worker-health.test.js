@@ -105,7 +105,7 @@ test('KLR-09 cron: each job runs on its own and leaves one structured line; a fa
       kiln_cloud: { prepare: () => ({ bind: () => ({ run: async () => { trialsRan++; return {}; } }) }) },
     };
     await worker.scheduled({}, env);
-    assert.equal(trialsRan, 9, 'the second job ran, and so did the last six, which ask the database too (the forms job three times)');
+    assert.equal(trialsRan, 10, 'the second job ran, and so did the last six, which ask the database too (the forms job four times)');
     const parsed = lines.map(([level, l]) => ({ level, ...JSON.parse(l) }));
     assert.equal(parsed.length, 10);
     // (The third job, which carries a renamed repository's things over, lists KV too.

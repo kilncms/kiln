@@ -96,8 +96,11 @@ export async function addressFor(env, accountId) {
  *
  *   · `""` or null takes the address away: the one in use, the one waiting
  *     and the mark of its confirmation, at once.
- *   · The address already in use: nothing is sent, and one that was waiting
- *     to replace it waits no longer.
+ *   · The address already in use and confirmed: nothing is sent, and one
+ *     that was waiting to replace it waits no longer. In use and never
+ *     confirmed (from a GitHub profile, or typed into the payment page):
+ *     the link is sent to confirm it, as for any other address, and it stays
+ *     in use meanwhile. Form entries are emailed only to a confirmed address.
  *   · Any other address: one email with the link, then it waits. The answer
  *     has `pending` and `email`, the address still in use or null.
  *
@@ -124,7 +127,7 @@ export async function askAddress(env, accountId, sent, { origin, now = Date.now(
       await db.prepare('UPDATE accounts SET email = NULL, email_pending = NULL, email_pending_at = NULL, email_confirmed_at = NULL WHERE id = ?').bind(accountId).run();
       return { status: 200, body: { ok: true, email: null, pending: null } };
     }
-    if (same(row.email, clean)) {
+    if (same(row.email, clean) && row.email_confirmed_at) {
       if (row.email_pending) await db.prepare('UPDATE accounts SET email_pending = NULL, email_pending_at = NULL WHERE id = ?').bind(accountId).run();
       return { status: 200, body: { ok: true, email: row.email, pending: null } };
     }

@@ -110,7 +110,7 @@
  */
 
 import { prospectsPage } from './prospects.js';
-import { formsCloud } from './forms.js';
+import { formsCloud, formsOn } from './forms.js';
 import { RUNBOOK_HTML } from './runbook.js';
 import { joinedAway, provedAddress, mayAddWay, keptAccount, joinAccounts, afterJoin, hasBilling } from './joins.js';
 import { signinChanged, SIGNIN_NOTE, sendSigninAsked, skipSigninAsked } from './signin-notice.js';
@@ -3945,10 +3945,11 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     // `welcome`: whether to ask this person the three first questions, and the choices they made (first-answers.js).
     // Left out while FIRST_QUESTIONS is off, so the dashboard draws as it did.
     const welcome = await welcomeFor(env, sess.account_id, { sites: rows.length });
+    // `forms`: forms on customers' sites can be made (FORMS, forms.js); left out while they cannot, and the dashboard shows no Forms section.
     // `address`: whether to ask this person for an address, the one waiting for its link, and whether the one in
     // use is confirmed (address.js). Left out while ADDRESS_CONFIRM is off.
     const address = await addressFor(env, sess.account_id);
-    return json({ account, operator: isCloudAdmin(sess, env), run_by: operatorFirst(env) || null, ...(welcome ? { welcome } : {}), ...(address ? { address } : {}), ...(setUp ? { set_up: setUp } : {}), sites: rows, billing: billingOn(env), mail: customerMailOn(env), prepare: can, firstpass: can, editor_latest: editors.latest, hosting: can && hostingOn(env), domains, forwarding, keeps: can && keepsReady(env), brings: can && bringOn(env), looks: true, registers, ...(billingOn(env) && yearlyOn(env) ? { yearly: true } : {}), ...(cloudYearlyOn(env) ? { yearly_cloud: true } : {}), ...(ownHost ? { own_host_move: true } : {}) });
+    return json({ account, operator: isCloudAdmin(sess, env), run_by: operatorFirst(env) || null, ...(welcome ? { welcome } : {}), ...(address ? { address } : {}), ...(setUp ? { set_up: setUp } : {}), sites: rows, billing: billingOn(env), mail: customerMailOn(env), prepare: can, firstpass: can, editor_latest: editors.latest, hosting: can && hostingOn(env), domains, forwarding, keeps: can && keepsReady(env), brings: can && bringOn(env), looks: true, registers, ...(billingOn(env) && yearlyOn(env) ? { yearly: true } : {}), ...(cloudYearlyOn(env) ? { yearly_cloud: true } : {}), ...(ownHost ? { own_host_move: true } : {}), ...(formsOn(env) ? { forms: true } : {}) });
   }
 
   // Which repositories Kiln's GitHub App can reach for the person signed in:
