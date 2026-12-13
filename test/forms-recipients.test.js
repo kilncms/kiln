@@ -202,3 +202,77 @@ test("the HTML to copy, and the owner's own address: kept but not emailed until 
   assert.equal((await dash(env, 'POST', '/cloud/account', { email: 'ada@example.com' })).json.pending, null);
   assert.equal(sent.length, n);
 });
+
+test("the owner's own entry email: a one-press stop link that switches off emailing that form to them; entries are still kept, and Settings switch it back on", { skip: d1Skip }, async () => {
+  const { env, sent, db } = world();
+  const form = await makeForm(env);
+  const other = (await dash(env, 'POST', '/cloud/forms', { site: 'site-1', form: { name: 'Booking', fields: CONTACT } })).json.form;
+  assert.equal((await send(env, form.id)).status, 303);
+  const mine = sent.at(-1);
+  assert.equal(mine.to, 'ada@example.com');
+  const off = linkIn(mine, 'off');
+  assert.ok(off, mine.text);
+  assert.ok(!mine.text.includes('/f/stop/'), 'the owner gets their own link, not an extra address\'s');
+  assert.match(mine.text, /Every entry is still kept in your dashboard/);
+  // The same link in the next email: one token per form, kept with it.
+  assert.equal((await send(env, form.id, '203.0.113.9')).status, 303);
+  assert.equal(linkIn(sent.at(-1), 'off'), off);
+
+  // Opening it changes nothing (a mail scanner opens links); only its button stops the emails.
+  for (const method of ['GET', 'HEAD']) assert.equal((await open(env, off, method)).status, 200);
+  const page = await (await open(env, off)).text();
+  assert.match(page, /<button type="submit">Stop<\/button>/);
+  assert.match(page, /the form "Contact" on club\.example/);
+  assert.equal(db.all('SELECT notify_owner FROM forms WHERE id = ?', form.id)[0].notify_owner, 1);
+  assert.equal((await open(env, off, 'PUT')).status, 405);
+  const done = await open(env, off, 'POST');
+  assert.equal(done.status, 200);
+  const said = await done.text();
+  assert.match(said, /<h1>Stopped<\/h1>/);
+  assert.match(said, /Email each entry to me/);
+  assert.match(said, /href="https:\/\/app\.example\/"/);
+  assert.equal(db.all('SELECT notify_owner FROM forms WHERE id = ?', form.id)[0].notify_owner, 0);
+  assert.equal(db.all('SELECT notify_owner FROM forms WHERE id = ?', other.id)[0].notify_owner, 1, 'only that form');
+  assert.match(await (await open(env, off, 'POST')).text(), /<h1>Already stopped<\/h1>/);
+
+  // The next entry is kept, not emailed to the owner; the dashboard shows email off.
+  const before = sent.length;
+  assert.equal((await send(env, form.id, '203.0.113.10')).status, 303);
+  assert.equal(sent.length, before);
+  assert.deepEqual(db.all('SELECT emailed, not_emailed FROM form_entries ORDER BY id DESC LIMIT 1').map(e => [e.emailed, e.not_emailed]), [[0, 'off']]);
+  const list = await dash(env, 'GET', '/cloud/forms?site=site-1');
+  assert.equal(list.json.forms.find(f => f.id === form.id).notify_owner, false);
+  assert.ok(!JSON.stringify(list.json).includes(off.split('/').pop()), 'the token is not handed to the dashboard');
+
+  // Undone from the dashboard: Settings, "Email each entry to me".
+  const back = await dash(env, 'POST', '/cloud/forms', { site: 'site-1', form: { id: form.id, fields: CONTACT, notify_owner: true } });
+  assert.equal(back.status, 200, back.text);
+  assert.equal((await send(env, form.id, '203.0.113.11')).status, 303);
+  assert.equal(sent.at(-1).to, 'ada@example.com');
+  assert.equal(linkIn(sent.at(-1), 'off'), off, 'the same link stops them again');
+
+  // It works while forms are switched off; a made-up token, or a form that is gone, says the link no longer works.
+  env.FORMS = 'off';
+  assert.match(await (await open(env, off)).text(), /<button type="submit">Stop<\/button>/);
+  env.FORMS = 'on';
+  assert.equal((await open(env, `https://worker.example/f/off/${'b'.repeat(64)}`)).status, 404);
+  // A host other than FORMS_ORIGIN's answers nothing.
+  env.FORMS_ORIGIN = 'https://forms.example';
+  assert.equal((await open(env, off)).status, 404);
+  delete env.FORMS_ORIGIN;
+  assert.equal((await dash(env, 'POST', '/cloud/forms/remove', { site: 'site-1', form: form.id })).status, 200);
+  assert.equal((await open(env, off, 'POST')).status, 404);
+  assert.equal(db.all('SELECT COUNT(*) AS n FROM forms WHERE id = ?', form.id)[0].n, 0);
+});
+
+test("the owner's entry email on a database without migration 0041 says to change it in the dashboard, as before", { skip: d1Skip }, async () => {
+  const { env, sent, db } = world();
+  const form = await makeForm(env);
+  db.exec('DROP INDEX forms_owner_stop');
+  db.exec('ALTER TABLE forms DROP COLUMN owner_stop');
+  assert.equal((await send(env, form.id)).status, 303);
+  assert.equal(sent.at(-1).to, 'ada@example.com');
+  assert.ok(!linkIn(sent.at(-1), 'off'));
+  assert.match(sent.at(-1).text, /You can change that in your Kiln dashboard/);
+  assert.equal((await open(env, `https://worker.example/f/off/${'d'.repeat(64)}`)).status, 404);
+});

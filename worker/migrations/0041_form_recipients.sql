@@ -5,7 +5,9 @@
 --   stop_token    the stop link's token, in every email to the address; a stopped row stays, so the owner cannot ask again,
 --                 and goes with its form
 -- form_entries.copies: how many of those addresses an entry was emailed to (emailed and not_emailed are the owner's copy).
--- Safe on a database with rows: one new table, and one column that starts at 0.
+-- forms.owner_stop: the token of the stop link in the owner's own entry email (/f/off/<token>), made the first time an
+--   entry is emailed; pressing Stop there switches the form's notify_owner off.
+-- Safe on a database with rows: one new table, and two columns (one starts at 0, one empty).
 CREATE TABLE IF NOT EXISTS form_recipients (
   id           INTEGER PRIMARY KEY AUTOINCREMENT,
   form_id      TEXT NOT NULL,
@@ -22,3 +24,5 @@ CREATE TABLE IF NOT EXISTS form_recipients (
 CREATE INDEX IF NOT EXISTS form_recipients_site ON form_recipients(site_id);
 CREATE INDEX IF NOT EXISTS form_recipients_confirm ON form_recipients(confirm_hash);
 ALTER TABLE form_entries ADD COLUMN copies INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE forms ADD COLUMN owner_stop TEXT;
+CREATE UNIQUE INDEX IF NOT EXISTS forms_owner_stop ON forms(owner_stop);

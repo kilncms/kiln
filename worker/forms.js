@@ -17,6 +17,8 @@
  *   POST /cloud/forms/recipients/remove {site, form, recipient}
  *   GET|POST /f/confirm/<token>   public: the page an extra address confirms on (the button posts; a mail scanner's GET changes nothing)
  *   GET|POST /f/stop/<token>      public: the stop link in every email to an extra address; it works while FORMS is off too
+ *   GET|POST /f/off/<token>       public: the stop link in the owner's own entry email; it switches off emailing that form's
+ *                                 entries to the owner (they are still kept, and the form's Settings switch it back on)
  *
  * The switch is FORMS ("on" exactly), with customer mail and the two
  * Turnstile settings (FORMS_TURNSTILE_SITE_KEY, FORMS_TURNSTILE_SECRET). Off,
@@ -310,7 +312,7 @@ async function turnstileOk(env, token, ip, host, formId) {
  * say they sent it from, is quoted ("> ") under a line saying it came from a
  * visitor to the site and not from Kiln, so nothing they write reads as Kiln's.
  */
-export function entryMail(env, form, entry, page, at, { stop } = {}) {
+export function entryMail(env, form, entry, page, at, { stop, off } = {}) {
   const host = hostOf(form.origin);
   const name = oneLine(form.name, 80) || 'Form';
   const dash = String(env?.CLOUD_DASHBOARD || 'https://app.kilncms.com').replace(/\/+$/, '');
@@ -325,6 +327,7 @@ export function entryMail(env, form, entry, page, at, { stop } = {}) {
     entry.replyTo ? 'To answer them, reply to this email.' : null,
     stop ? null : `Every entry is in your Kiln dashboard for ${FORM_KEEP_DAYS} days, where you can download or delete them:\n${dash}/`,
     stop ? `You are getting this because the owner of ${host} asked Kiln to send this address the entries of the form "${name}", and you confirmed it. To stop them, open this link and press Stop:\n${stop}\n${POSTAL}`
+      : off ? `You are getting this because the form "${name}" on ${host} sends its entries to you. To stop these emails, open this link and press Stop. Every entry is still kept in your dashboard, and the form's Settings there switch the emails back on:\n${off}\n${POSTAL}`
       : `You are getting this because the form "${name}" on ${host} sends its entries to this address. You can change that in your Kiln dashboard.\n${POSTAL}`,
   ].filter(Boolean).join('\n\n');
   return { subject: `New entry: ${name} on ${host}`.replace(/[\r\n]+/g, ' ').slice(0, 200), text };
@@ -400,7 +403,7 @@ async function mailEntry(env, form, entry, page, now, entryId, base) {
     if (!to.to) return keptOnly(to.reason);
     const held = await takeMail(env, db, form, now);
     if (held) return keptOnly(held);
-    const mail = entryMail(env, form, entry, page, now);
+    const mail = entryMail(env, form, entry, page, now, { off: await ownerOffLink(db, form.id, base) });
     try {
       await env.NOTIFY.send({ to: to.to, from: { email: from, name: 'Kiln' }, replyTo: entry.replyTo || mailAddress(env.CUSTOMER_MAIL_REPLY_TO) || from, subject: mail.subject, text: mail.text });
     } catch (e) {
@@ -426,6 +429,24 @@ async function mailEntry(env, form, entry, page, now, entryId, base) {
   }
   if (copies) { try { await db.prepare('UPDATE form_entries SET copies = ? WHERE id = ?').bind(copies, entryId).run(); } catch { /* they went */ } }
   return { ...owner, copies };
+}
+
+/**
+ * The owner's one-press stop link for a form's entry emails (/f/off/<token>):
+ * the token is made the first time an entry is emailed and kept with the form
+ * (forms.owner_stop, migration 0041). null on a database 0041 has not reached:
+ * the email then says to change it in the dashboard, as before.
+ */
+async function ownerOffLink(db, formId, base) {
+  try {
+    const read = async () => (await db.prepare('SELECT owner_stop FROM forms WHERE id = ?').bind(formId).first())?.owner_stop || null;
+    let token = await read();
+    if (!token) {
+      await db.prepare('UPDATE forms SET owner_stop = ? WHERE id = ? AND owner_stop IS NULL').bind(hex(crypto.getRandomValues(new Uint8Array(32))), formId).run();
+      token = await read();
+    }
+    return token ? `${base}/f/off/${token}` : null;
+  } catch { return null; }
 }
 
 // ---------------------------------------------------------------------------
@@ -497,8 +518,8 @@ const jsonOut = (body, status = 200, headers = {}) => new Response(JSON.stringif
 /** POST /f/<id> (and its preflight), GET /f/<id>/thanks. `now` for tests. */
 export async function formsPublic(request, env, { now = Date.now() } = {}) {
   const url = new URL(request.url);
-  const link = /^\/f\/(confirm|stop)\/([a-f0-9]{64})\/?$/.exec(url.pathname);
-  if (link) return recipientLink(request, env, url, link[1], link[2], now);
+  const link = /^\/f\/(confirm|stop|off)\/([a-f0-9]{64})\/?$/.exec(url.pathname);
+  if (link) return link[1] === 'off' ? ownerOff(request, env, url, link[2], now) : recipientLink(request, env, url, link[1], link[2], now);
   const m = /^\/f\/([a-z0-9]{20})(\/thanks)?\/?$/.exec(url.pathname);
   const own = formsHost(env);
   if (!m || !formsOn(env) || (own && url.host.toLowerCase() !== own)) return new Response('Not found', { status: 404 });
@@ -674,6 +695,39 @@ async function recipientLink(request, env, url, kind, token, now) {
   } catch {
     return plainPage('Not now', '<h1>That did not work just now</h1><p>Nothing was changed. Open the link again in a minute.</p>', 503);
   }
+}
+
+/**
+ * The owner's stop link (/f/off/<token>), as an extra address's: GET shows one
+ * button and only its POST acts, so a mail scanner that opens links changes
+ * nothing. It switches off "Email each entry to me" for that form; the entries
+ * are still kept, and the form's Settings in the dashboard switch it back on.
+ * It works while FORMS is off.
+ */
+async function ownerOff(request, env, url, token, now) {
+  const own = formsHost(env);
+  if (!env?.kiln_cloud || own === false || (own && url.host.toLowerCase() !== own)) return new Response('Not found', { status: 404 });
+  if (!['GET', 'HEAD', 'POST'].includes(request.method)) return new Response('Method not allowed', { status: 405, headers: { Allow: 'GET, POST' } });
+  const db = env.kiln_cloud;
+  let f = null;
+  try {
+    f = await db.prepare('SELECT f.id, f.name, f.notify_owner, s.origin FROM forms f JOIN sites s ON s.id = f.site_id WHERE f.owner_stop = ?').bind(token).first();
+  } catch (e) {
+    if (notReady(e)) return new Response('Not found', { status: 404 });
+    return plainPage('Not now', '<h1>That did not work just now</h1><p>Nothing was changed. Open the link again in a minute.</p>', 503);
+  }
+  if (!f) return plainPage('Link not working', '<h1>This link no longer works</h1><p>The form it was for has been removed, so nothing more comes from it.</p>', 404);
+  const what = `the form "${esc(oneLine(f.name, 80) || 'Form')}" on ${esc(hostOf(f.origin))}`;
+  const dash = esc(String(env?.CLOUD_DASHBOARD || 'https://app.kilncms.com').replace(/\/+$/, ''));
+  const kept = `<p>Its entries are still kept in your <a href="${dash}/">Kiln dashboard</a>. To get them by email again, open the form's Settings there and tick "Email each entry to me".</p>`;
+  if (!f.notify_owner) return plainPage('Stopped', `<h1>Already stopped</h1><p>Kiln emails you nothing from ${what}.</p>${kept}`);
+  if (request.method !== 'POST') return plainPage('Stop', `<h1>Stop the emails from ${what}?</h1><p>Kiln will stop emailing you its entries. Every entry is still kept in your dashboard. Nothing changes until you press Stop.</p><form method="post"><button type="submit">Stop</button></form>`);
+  try {
+    await db.prepare('UPDATE forms SET notify_owner = 0, updated_at = ? WHERE id = ? AND notify_owner = 1').bind(now, f.id).run();
+  } catch {
+    return plainPage('Not now', '<h1>That did not work just now</h1><p>Nothing was changed. Open the link again in a minute.</p>', 503);
+  }
+  return plainPage('Stopped', `<h1>Stopped</h1><p>Kiln emails you nothing more from ${what}.</p>${kept}`);
 }
 
 /** The owner's own address for entries: the one Kiln writes to, whether Kiln knows it is theirs, one waiting for its link, and whether Kiln's link can confirm it (not for a Google or email sign-in, which are confirmed already). null when the database cannot say. */
