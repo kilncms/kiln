@@ -13,7 +13,9 @@
  *   GET  /cloud/forms/entries.csv ?site=&form=: every entry as a file
  *   POST /cloud/forms/entries/delete {site, form, ids: [..]} or {site, form, all: true}
  *   POST /cloud/forms/recipients  {site, form, email}: one more address for the form's entries (5 at most); it gets a link
- *                                 to confirm first and nothing else until it is confirmed. The same address again sends the link again
+ *                                 to confirm first and nothing else until it is confirmed. The same address again sends the link again.
+ *                                 Only while FORMS_RECIPIENTS is on too; off, no address can be added and entries go to the owner only.
+ *                                 A stop holds for every form of the account (form_stops); the owner may ask once more after 30 days
  *   POST /cloud/forms/recipients/remove {site, form, recipient}
  *   GET|POST /f/confirm/<token>   public: the page an extra address confirms on (the button posts; a mail scanner's GET changes nothing)
  *   GET|POST /f/stop/<token>      public: the stop link in every email to an extra address; it works while FORMS is off too
@@ -59,12 +61,12 @@
 import { take, giveBack } from './gates.js';
 import { mailAddress, addressSql, customerMailOn, POSTAL } from './mail.js';
 import { readBodyCapped } from './body.js';
-import { alertFormsLimit } from './owner-alerts.js';   // owner-alerts.js imports cloud.js, which imports this file: only functions cross, called later
+import { alertFormsLimit, alertRecipientLimit } from './owner-alerts.js';   // owner-alerts.js imports cloud.js, which imports this file: only functions cross, called later
 import { connectionGroup } from './prospects.js';
 import { siteHasAccess } from './cloud.js';   // cloud.js imports this file: only functions cross, called later
-import { notReady, formsOn, formsHost } from './engage.js';
+import { notReady, formsOn, formsHost, formsRecipientsOn, addressConfirmOn } from './engage.js';
 import { EMAIL_LINKS_PER_DAY } from './address.js';   // address.js does not import this file
-export { formsOn, formsHost };
+export { formsOn, formsHost, formsRecipientsOn };
 import { noteProblem } from './problems.js';
 
 const HOUR = 3600e3, DAY = 86400e3;
@@ -85,6 +87,8 @@ export const MOST_RECIPIENTS = 5;       // extra addresses on one form, besides 
 export const RECIPIENT_LINK_DAYS = 7;   // how long the link that confirms an extra address works
 const RECIPIENT_AGAIN_MINUTES = 10;     // before the same address may be sent its link again
 const RECIPIENT_ASKS_PER_DAY = 20;      // confirming emails one account may have sent in a day
+const RECIPIENT_ASKS_PER_HOUR = 100;    // confirming emails the whole service sends in an hour (the operator is told once that hour when they run out)
+export const ASK_AGAIN_DAYS = 30;       // after an address asked to stop, its owner may have Kiln ask it once more, no sooner than this
 const PRUNE_MOST = 5000;                 // entries the five-minute job removes in one statement
 export const FIELD_TYPES = Object.freeze(['text', 'email', 'tel', 'textarea', 'select', 'checkbox']);
 export const TURNSTILE_ACTION = 'kiln-form';
@@ -415,8 +419,8 @@ async function mailEntry(env, form, entry, page, now, entryId, base) {
     return { sent: true };
   })();
   let copies = 0, rows = [];
-  try { rows = (await db.prepare('SELECT id, email, stop_token FROM form_recipients WHERE form_id = ? AND confirmed_at IS NOT NULL AND stopped_at IS NULL ORDER BY id LIMIT ?').bind(form.id, MOST_RECIPIENTS).all()).results || []; }
-  catch { rows = []; }   // a database migration 0041 has not reached: the owner only
+  if (formsRecipientsOn(env)) try { rows = (await db.prepare('SELECT id, email, stop_token FROM form_recipients WHERE form_id = ? AND confirmed_at IS NOT NULL AND stopped_at IS NULL ORDER BY id LIMIT ?').bind(form.id, MOST_RECIPIENTS).all()).results || []; }
+  catch { rows = []; }   // a database migration 0041 has not reached, or FORMS_RECIPIENTS is off: the owner only
   for (const r of rows) {
     const to = mailAddress(r.email);
     if (!to) continue;
@@ -611,7 +615,8 @@ export async function formsPublic(request, env, { now = Date.now() } = {}) {
 const sha256Hex = async (s) => hex(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(s)))));
 /** Where the links in form emails open: FORMS_ORIGIN when it is set (the only host /f/ answers on then), else this service's own address. */
 const formsBase = (env, url) => String(env?.FORMS_ORIGIN || url.origin).replace(/\/+$/, '');
-const recipientOut = (r) => ({ id: r.id, email: r.email, state: r.stopped_at ? 'stopped' : r.confirmed_at ? 'confirmed' : 'waiting', asked_at: r.asked_at || null, confirmed_at: r.confirmed_at || null, stopped_at: r.stopped_at || null });
+const recipientOut = (r) => ({ id: r.id, email: r.email, state: r.stopped_at ? 'stopped' : r.confirmed_at ? 'confirmed' : 'waiting', asked_at: r.asked_at || null, confirmed_at: r.confirmed_at || null, stopped_at: r.stopped_at || null,
+  ask_again_at: r.stopped_at && !r.reasked_at ? Number(r.stopped_at) + ASK_AGAIN_DAYS * DAY : null });
 async function recipientsOf(db, column, id) {
   try { return (await db.prepare(`SELECT * FROM form_recipients WHERE ${column === 'site' ? 'site_id' : 'form_id'} = ? ORDER BY id`).bind(id).all()).results || []; }
   catch { return []; }   // a database migration 0041 has not reached
@@ -620,39 +625,74 @@ async function recipientsOf(db, column, id) {
 /**
  * The link to confirm an extra address: counted before anything is sent (one
  * email to the same address for the same form in ten minutes, twenty a day
- * from one account, and the eight links a day any address may get from Kiln,
- * the count address.js and the sign-in links keep), then one email that holds
- * no words of the owner's beyond the site's host. A count that cannot be taken
- * sends nothing. { ok, row } or { ok: false, code, status }.
+ * from one account, a hundred an hour from the whole service, and the eight
+ * links a day any address may get from Kiln: the D1 count address.js keeps and
+ * the sign-in links' count in the key-value store, both raised, as askAddress
+ * does), then one email that holds no words of the owner's beyond the site's
+ * host. A count that cannot be taken sends nothing. `reask`: the owner's one
+ * more ask of an address that stopped (ASK_AGAIN_DAYS); its stop link is made
+ * anew, so an old one quoted in a reply no longer works.
+ * { ok, row } or { ok: false, code, status }.
  */
-async function askRecipient(env, url, form, site, accountId, had, email, now) {
-  const db = env.kiln_cloud;
+async function askRecipient(env, url, form, site, accountId, had, email, now, { reask = false } = {}) {
+  const db = env.kiln_cloud, kv = env.KILN;
   const scrambled = await sha256Hex(email.toLowerCase());
+  const dayKey = `ecountday:${scrambled}`;
+  const ttl = (until) => ({ expirationTtl: Math.max(60, Math.ceil((until - now) / 1000)) });
   const taken = [];
-  const back = async () => { for (const k of taken.splice(0)) await giveBack(db, k).catch(() => {}); };
+  let today = null;   // the key-value day count as it was, put back when nothing is sent
+  const back = async () => {
+    for (const k of taken.splice(0)) await giveBack(db, k).catch(() => {});
+    if (today) { const was = today; today = null; await kv.put(dayKey, JSON.stringify(was), ttl(was.until)).catch(() => {}); }
+  };
   try {
     for (const [key, most, until, code] of [
       [`frcpt-again:${form.id}:${scrambled}`, 1, now + RECIPIENT_AGAIN_MINUTES * 60e3, 'recipient_just_sent'],
       [`frcpt-asks:${accountId}:${new Date(now).toISOString().slice(0, 10)}`, RECIPIENT_ASKS_PER_DAY, now + 2 * DAY, 'recipient_asked_often'],
       [`addr-links:${scrambled}`, EMAIL_LINKS_PER_DAY, now + DAY, 'recipient_asked_often'],
+      ['frcpt:all', RECIPIENT_ASKS_PER_HOUR, now + HOUR, 'recipients_busy'],
     ]) {
-      if (!(await take(db, key, { most, until, now }))) { await back(); return { ok: false, code, status: 429 }; }
+      if (!(await take(db, key, { most, until, now }))) {
+        await back();
+        if (key === 'frcpt:all') await recipientHourUsed(env, db, now);
+        return { ok: false, code, status: 429 };
+      }
       taken.push(key);
+    }
+    // The sign-in links keep their own count of an address's day in the key-value store (index.js). A link to
+    // confirm is not sent past that count either, and is counted there, so each kind of link sees the other.
+    if (kv) {
+      const was = await kv.get(dayKey, 'json');
+      const day = was && was.until > now ? was : { n: 0, until: now + DAY };
+      if (day.n >= EMAIL_LINKS_PER_DAY) { await back(); return { ok: false, code: 'recipient_asked_often', status: 429 }; }
+      await kv.put(dayKey, JSON.stringify({ n: day.n + 1, until: day.until }), ttl(day.until));
+      today = day;
     }
   } catch { await back(); return { ok: false, code: 'not_sent', status: 503 }; }
   const token = hex(crypto.getRandomValues(new Uint8Array(32)));
   let row;
   try {
+    const hash = await sha256Hex(token);
     row = had
-      ? await db.prepare('UPDATE form_recipients SET confirm_hash = ?, asked_at = ? WHERE id = ? RETURNING *').bind(await sha256Hex(token), now, had.id).first()
-      : await db.prepare('INSERT INTO form_recipients (form_id, site_id, email, confirm_hash, asked_at, stop_token, created_at) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING *')
-        .bind(form.id, site.id, email, await sha256Hex(token), now, hex(crypto.getRandomValues(new Uint8Array(32))), now).first();
-  } catch (e) { await back(); return { ok: false, code: notReady(e) ? 'not_ready' : 'not_sent', status: 503 }; }
+      ? await db.prepare(`UPDATE form_recipients SET confirm_hash = ?, asked_at = ?${reask ? ', stopped_at = NULL, confirmed_at = NULL, stop_token = ?, reasked_at = ?' : ''} WHERE id = ? RETURNING *`)
+        .bind(hash, now, ...(reask ? [hex(crypto.getRandomValues(new Uint8Array(32))), now] : []), had.id).first()
+      // One statement checks the cap and adds the row, so two adds at the same moment cannot make a sixth.
+      : await db.prepare(`INSERT INTO form_recipients (form_id, site_id, email, confirm_hash, asked_at, stop_token, created_at, reasked_at)
+          SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM form_recipients WHERE form_id = ? AND stopped_at IS NULL) < ? RETURNING *`)
+        .bind(form.id, site.id, email, hash, now, hex(crypto.getRandomValues(new Uint8Array(32))), now, reask ? now : null, form.id, MOST_RECIPIENTS).first();
+  } catch (e) {
+    await back();
+    if (/UNIQUE/i.test(String(e?.message || e))) return { ok: false, code: 'recipient_just_sent', status: 429 };   // the same address, added at the same moment
+    return { ok: false, code: notReady(e) ? 'not_ready' : 'not_sent', status: 503 };
+  }
+  if (!row) { await back(); return { ok: false, code: 'too_many_recipients', status: 409 }; }
   const base = formsBase(env, url), host = hostOf(site.origin), from = mailAddress(env.CUSTOMER_MAIL_FROM);
   const text = [
-    `The owner of ${host} asked Kiln to email this address a copy of each entry sent through a form on that site.`,
+    reask ? `You asked earlier to get nothing from the forms on ${host}. Its owner asked Kiln to ask you once more, in case that was pressed by mistake. This is the last time: if you do nothing, or press Stop, Kiln never asks you for them again.`
+      : `The owner of ${host} asked Kiln to email this address a copy of each entry sent through a form on that site.`,
     `Nothing is sent until you confirm. To get them, open this link and press Confirm. It works for ${RECIPIENT_LINK_DAYS} days:\n${base}/f/confirm/${token}`,
-    `If you did not expect this, do nothing: you will get no entries. To make sure Kiln never asks you again for this form, open this link and press Stop:\n${base}/f/stop/${row.stop_token}`,
+    reask ? `To stop for good, open this link and press Stop:\n${base}/f/stop/${row.stop_token}`
+      : `If you did not expect this, do nothing: you will get no entries. To stop this site's owner asking you through Kiln, open this link and press Stop. They can ask once more after ${ASK_AGAIN_DAYS} days, in case it was a mistake, and never after that:\n${base}/f/stop/${row.stop_token}`,
     POSTAL,
   ].join('\n\n');
   try {
@@ -662,18 +702,34 @@ async function askRecipient(env, url, form, site, accountId, had, email, now) {
     await back();
     return { ok: false, code: 'not_sent', status: 503 };
   }
+  if (reask) {
+    try {
+      await db.prepare('INSERT INTO form_stops (account_id, email_hash, stopped_at, reasked_at) VALUES (?, ?, ?, ?) ON CONFLICT (account_id, email_hash) DO UPDATE SET reasked_at = excluded.reasked_at')
+        .bind(accountId, scrambled, Number(had?.stopped_at) || now, now).run();
+    } catch { /* the form's own row says it was asked again */ }
+  }
   return { ok: true, row };
+}
+
+/** The service's confirming emails for this hour are used up: the operator is told once that hour (owner-alerts.js). Never throws. */
+async function recipientHourUsed(env, db, now) {
+  try {
+    const until = Number((await db.prepare('SELECT until FROM gates WHERE key = ?').bind('frcpt:all').first())?.until) || now + HOUR;
+    await alertRecipientLimit(env, { most: RECIPIENT_ASKS_PER_HOUR, until });
+  } catch (e) {
+    console.warn(JSON.stringify({ evt: 'recipient_limit_not_told', detail: String(e?.message || e).slice(0, 160) }));
+  }
 }
 
 /** GET shows one button; only its POST confirms or stops, so a mail scanner that opens links changes nothing. A stop link works while FORMS is off. */
 async function recipientLink(request, env, url, kind, token, now) {
   const own = formsHost(env);
-  if (!env?.kiln_cloud || own === false || (own && url.host.toLowerCase() !== own) || (kind === 'confirm' && !formsOn(env))) return new Response('Not found', { status: 404 });
+  if (!env?.kiln_cloud || own === false || (own && url.host.toLowerCase() !== own) || (kind === 'confirm' && !formsRecipientsOn(env))) return new Response('Not found', { status: 404 });
   if (!['GET', 'HEAD', 'POST'].includes(request.method)) return new Response('Method not allowed', { status: 405, headers: { Allow: 'GET, POST' } });
   const db = env.kiln_cloud, post = request.method === 'POST';
   let r = null;
   try {
-    r = await db.prepare(`SELECT r.id, r.email, r.asked_at, r.confirmed_at, r.stopped_at, s.origin FROM form_recipients r JOIN sites s ON s.id = r.site_id
+    r = await db.prepare(`SELECT r.id, r.email, r.asked_at, r.confirmed_at, r.stopped_at, r.reasked_at, s.origin, s.account_id FROM form_recipients r JOIN sites s ON s.id = r.site_id
       WHERE ${kind === 'confirm' ? 'r.confirm_hash' : 'r.stop_token'} = ?`).bind(kind === 'confirm' ? await sha256Hex(token) : token).first();
   } catch (e) {
     if (notReady(e)) return new Response('Not found', { status: 404 });
@@ -685,12 +741,22 @@ async function recipientLink(request, env, url, kind, token, now) {
       if (!r || r.stopped_at || r.confirmed_at || now > Number(r.asked_at) + RECIPIENT_LINK_DAYS * DAY) return plainPage('Link not working', `<h1>This link no longer works</h1><p>A link to confirm works once, for ${RECIPIENT_LINK_DAYS} days. Nothing was changed.</p>`, 404);
       if (!post) return plainPage('Confirm', `<h1>Get the entries of ${where}?</h1><p>The site's owner asked Kiln to email ${esc(r.email)} a copy of each entry sent through it. Nothing is sent until you press Confirm. Each email has a link that stops them.</p><form method="post"><button type="submit">Confirm</button></form>`);
       await db.prepare('UPDATE form_recipients SET confirmed_at = ?, confirm_hash = NULL WHERE id = ? AND confirmed_at IS NULL AND stopped_at IS NULL').bind(now, r.id).run();
+      // They said yes: an earlier stop of theirs for this account's forms is lifted.
+      try { await db.prepare('DELETE FROM form_stops WHERE account_id = ? AND email_hash = ?').bind(r.account_id, await sha256Hex(String(r.email).toLowerCase())).run(); } catch { /* none kept */ }
       return plainPage('Confirmed', `<h1>Confirmed</h1><p>Kiln will email ${esc(r.email)} each new entry of ${where}. Each email has a link that stops them.</p>`);
     }
     if (!r) return plainPage('Link not working', '<h1>This link no longer works</h1><p>The form it was for has been removed, so nothing more comes from it.</p>', 404);
     if (r.stopped_at) return plainPage('Stopped', `<h1>Already stopped</h1><p>Kiln sends ${esc(r.email)} nothing more from ${where}.</p>`);
-    if (!post) return plainPage('Stop', `<h1>Stop the entries of ${where}?</h1><p>Kiln will send ${esc(r.email)} nothing more from this form, and the site's owner cannot ask again. They see that you asked to stop.</p><form method="post"><button type="submit">Stop</button></form>`);
-    await db.prepare('UPDATE form_recipients SET stopped_at = ?, confirm_hash = NULL WHERE id = ? AND stopped_at IS NULL').bind(now, r.id).run();
+    const later = r.reasked_at ? 'They have asked you once more already, so they can never ask again.'
+      : `They can have Kiln ask you once more after ${ASK_AGAIN_DAYS} days, in case this was pressed by mistake; if you do nothing then, or press Stop again, they can never ask again.`;
+    if (!post) return plainPage('Stop', `<h1>Stop the entries of ${where}?</h1><p>Kiln will send ${esc(r.email)} nothing more from this form, and will not ask you for any other form of this site's owner. They see that you asked to stop. ${later}</p><form method="post"><button type="submit">Stop</button></form>`);
+    // The stop is kept for the account (form_stops: a scrambled copy of the address, never the address), so it holds
+    // for its other forms and sites, and for a form made again, after this row has gone with its form.
+    await db.batch([
+      db.prepare('UPDATE form_recipients SET stopped_at = ?, confirm_hash = NULL WHERE id = ? AND stopped_at IS NULL').bind(now, r.id),
+      db.prepare('INSERT INTO form_stops (account_id, email_hash, stopped_at) VALUES (?, ?, ?) ON CONFLICT (account_id, email_hash) DO UPDATE SET stopped_at = excluded.stopped_at')
+        .bind(r.account_id, await sha256Hex(String(r.email).toLowerCase()), now),
+    ]);
     return plainPage('Stopped', `<h1>Stopped</h1><p>Kiln sends ${esc(r.email)} nothing more from ${where}.</p>`);
   } catch {
     return plainPage('Not now', '<h1>That did not work just now</h1><p>Nothing was changed. Open the link again in a minute.</p>', 503);
@@ -711,7 +777,7 @@ async function ownerOff(request, env, url, token, now) {
   const db = env.kiln_cloud;
   let f = null;
   try {
-    f = await db.prepare('SELECT f.id, f.name, f.notify_owner, s.origin FROM forms f JOIN sites s ON s.id = f.site_id WHERE f.owner_stop = ?').bind(token).first();
+    f = await db.prepare('SELECT f.id, f.name, f.notify_owner, s.origin, s.account_id FROM forms f JOIN sites s ON s.id = f.site_id WHERE f.owner_stop = ?').bind(token).first();
   } catch (e) {
     if (notReady(e)) return new Response('Not found', { status: 404 });
     return plainPage('Not now', '<h1>That did not work just now</h1><p>Nothing was changed. Open the link again in a minute.</p>', 503);
@@ -722,12 +788,33 @@ async function ownerOff(request, env, url, token, now) {
   const kept = `<p>Its entries are still kept in your <a href="${dash}/">Kiln dashboard</a>. To get them by email again, open the form's Settings there and tick "Email each entry to me".</p>`;
   if (!f.notify_owner) return plainPage('Stopped', `<h1>Already stopped</h1><p>Kiln emails you nothing from ${what}.</p>${kept}`);
   if (request.method !== 'POST') return plainPage('Stop', `<h1>Stop the emails from ${what}?</h1><p>Kiln will stop emailing you its entries. Every entry is still kept in your dashboard. Nothing changes until you press Stop.</p><form method="post"><button type="submit">Stop</button></form>`);
+  let changed = 0;
   try {
-    await db.prepare('UPDATE forms SET notify_owner = 0, updated_at = ? WHERE id = ? AND notify_owner = 1').bind(now, f.id).run();
+    changed = Number((await db.prepare('UPDATE forms SET notify_owner = 0, updated_at = ? WHERE id = ? AND notify_owner = 1').bind(now, f.id).run())?.meta?.changes) || 0;
   } catch {
     return plainPage('Not now', '<h1>That did not work just now</h1><p>Nothing was changed. Open the link again in a minute.</p>', 503);
   }
+  if (changed) await ownerToldOff(env, f);
   return plainPage('Stopped', `<h1>Stopped</h1><p>Kiln emails you nothing more from ${what}.</p>${kept}`);
+}
+
+/**
+ * One line to the owner when the stop link in their entry email is pressed:
+ * a reply that quotes the email carries the link to the visitor, who may press
+ * it. Switching email back on in Settings makes the old link stop working.
+ * Sent once per switch-off, to the address entries go to. Never throws.
+ */
+async function ownerToldOff(env, f) {
+  try {
+    const to = await entryAddress(env, f.account_id), from = mailAddress(env.CUSTOMER_MAIL_FROM);
+    if (!to.to || !from || !env.NOTIFY || !customerMailOn(env)) return;
+    const name = oneLine(f.name, 80) || 'Form', host = hostOf(f.origin);
+    const dash = String(env?.CLOUD_DASHBOARD || 'https://app.kilncms.com').replace(/\/+$/, '');
+    await env.NOTIFY.send({ to: to.to, from: { email: from, name: 'Kiln' }, subject: `Entry emails switched off: ${name} on ${host}`.replace(/[\r\n]+/g, ' ').slice(0, 200),
+      text: `Entry emails for the form "${name}" on ${host} were switched off with the Stop link in one of them. Not you? Switch them back on in the form's Settings in your Kiln dashboard, and the old link stops working:\n${dash}/\n\n${POSTAL}` });
+  } catch (e) {
+    console.warn(JSON.stringify({ evt: 'form_off_not_told', form: f.id, detail: String(e?.message || e).slice(0, 160) }));
+  }
 }
 
 /** The owner's own address for entries: the one Kiln writes to, whether Kiln knows it is theirs, one waiting for its link, and whether Kiln's link can confirm it (not for a Google or email sign-in, which are confirmed already). null when the database cannot say. */
@@ -735,7 +822,7 @@ async function ownerMail(env, accountId) {
   try {
     const row = await env.kiln_cloud.prepare(`SELECT ${await addressSql(env)}, a.google_sub, a.signin_email, a.email_confirmed_at, a.email_pending FROM accounts a WHERE a.id = ?`).bind(accountId).first();
     const to = mailAddress(row?.email), signed = !!(row?.google_sub || row?.signin_email);
-    return { address: to || null, confirmed: !!to && (signed || !!row.email_confirmed_at), pending: signed ? null : row?.email_pending || null, can_confirm: !signed };
+    return { address: to || null, confirmed: !!to && (signed || !!row.email_confirmed_at), pending: signed ? null : row?.email_pending || null, can_confirm: !signed && addressConfirmOn(env) };
   } catch { return null; }
 }
 
@@ -777,7 +864,10 @@ const FORM_WORDS = {
   no_such_form: 'That form is not on this site.',
   bad_address: 'That does not look like an email address. Please check it and try again.',
   too_many_recipients: `A form can send its entries to at most ${MOST_RECIPIENTS} addresses besides yours.`,
-  recipient_stopped: 'That address asked to get nothing from this form, so Kiln cannot ask it again.',
+  recipient_stopped: 'That address asked to get nothing from your forms, and Kiln has asked it once more already, so it cannot ask again.',
+  recipients_off: 'Sending entries to more addresses is not switched on yet.',
+  no_access: 'This site has no plan running, so Kiln sends no links for it.',
+  recipients_busy: 'Kiln is sending a lot of these just now. Try again in an hour.',
   recipient_just_sent: `Kiln sent that address a link a few minutes ago. Try again in ${RECIPIENT_AGAIN_MINUTES} minutes.`,
   recipient_asked_often: 'Kiln has sent several of these today. Try again tomorrow.',
   no_such_recipient: 'That address is not on this form.',
@@ -809,15 +899,16 @@ export async function formsCloud(request, env, url, path, sess, { now = Date.now
   const siteId = String((write ? body.site ?? body.id : url.searchParams.get('site')) || '');
   const formId = String((write ? body.form?.id ?? body.form : url.searchParams.get('form')) || '');
   try {
-    const site = await db.prepare('SELECT id, origin, status FROM sites WHERE id = ? AND account_id = ?').bind(siteId, sess.account_id).first();
+    const site = await db.prepare('SELECT id, origin, status, access_until FROM sites WHERE id = ? AND account_id = ?').bind(siteId, sess.account_id).first();
     if (!site) return out(SITE_NOT_YOURS, 404);
     const ownForm = async () => (FORM_ID.test(formId) ? db.prepare('SELECT * FROM forms WHERE id = ? AND site_id = ?').bind(formId, site.id).first() : null);
 
     if (path === '/cloud/forms' && request.method === 'GET') {
       const { results } = await db.prepare(`SELECT f.*, (SELECT COUNT(*) FROM form_entries e WHERE e.form_id = f.id) AS entries,
           (SELECT MAX(at) FROM form_entries e WHERE e.form_id = f.id) AS newest FROM forms f WHERE f.site_id = ? ORDER BY f.created_at, f.id`).bind(site.id).all();
-      const recipients = await recipientsOf(db, 'site', site.id);
-      return out({ ok: true, on: formsOn(env), keep_days: FORM_KEEP_DAYS, most_recipients: MOST_RECIPIENTS, owner_mail: await ownerMail(env, sess.account_id),
+      const extra = formsRecipientsOn(env);   // off: no extra addresses are offered, listed or emailed
+      const recipients = extra ? await recipientsOf(db, 'site', site.id) : [];
+      return out({ ok: true, on: formsOn(env), recipients_on: extra, keep_days: FORM_KEEP_DAYS, most_recipients: extra ? MOST_RECIPIENTS : 0, owner_mail: await ownerMail(env, sess.account_id),
         forms: (results || []).map(r => formOut(env, url, r, recipients.filter(x => x.form_id === r.id))) });
     }
 
@@ -834,6 +925,10 @@ export async function formsCloud(request, env, url, path, sess, { now = Date.now
         const kept = (k, v) => (given[k] === undefined ? prev[k] : v);
         await db.prepare('UPDATE forms SET name = ?, fields = ?, thanks = ?, redirect = ?, notify_owner = ?, off = ?, updated_at = ? WHERE id = ? AND site_id = ?')
           .bind(kept('name', f.name), JSON.stringify(f.fields), kept('thanks', f.thanks), kept('redirect', f.redirect || null), kept('notify_owner', f.notify_owner ? 1 : 0), kept('off', f.off ? 1 : 0), now, formId, site.id).run();
+        // Email switched back on: the stop link in the emails before (perhaps quoted in a reply) stops working; the next email has a new one.
+        if (!prev.notify_owner && given.notify_owner !== undefined && f.notify_owner) {
+          try { await db.prepare('UPDATE forms SET owner_stop = NULL WHERE id = ? AND site_id = ?').bind(formId, site.id).run(); } catch (e) { if (!notReady(e)) throw e; }
+        }
       } else {
         const n = Number((await db.prepare('SELECT COUNT(*) AS n FROM forms WHERE site_id = ?').bind(site.id).first())?.n) || 0;
         if (n >= MOST_FORMS) return formRefused('too_many_forms', 409);
@@ -853,15 +948,32 @@ export async function formsCloud(request, env, url, path, sess, { now = Date.now
     if (!form) return formRefused('no_such_form', 404);
 
     if (path === '/cloud/forms/recipients' && write) {
-      if (!formsOn(env)) return formRefused('off', 404);
+      if (!formsRecipientsOn(env)) return formRefused('recipients_off', 404);
+      if (!siteHasAccess(site, now)) return formRefused('no_access', 403);
       const email = mailAddress(typeof body.email === 'string' ? body.email.trim() : '');
       if (!email) return formRefused('bad_address');
       const rows = await recipientsOf(db, 'form', form.id);
       const had = rows.find(x => String(x.email).toLowerCase() === email.toLowerCase());
-      if (had && had.stopped_at) return formRefused('recipient_stopped', 409);
-      if (had && had.confirmed_at) return out({ ok: true, recipient: recipientOut(had) });
-      if (!had && rows.filter(x => !x.stopped_at).length >= MOST_RECIPIENTS) return formRefused('too_many_recipients', 409);
-      const asked = await askRecipient(env, url, form, site, sess.account_id, had, email, now);
+      if (had && had.confirmed_at && !had.stopped_at) return out({ ok: true, recipient: recipientOut(had) });
+      // A stop holds for every form of every site of the account and outlives its form (form_stops). The owner may
+      // have Kiln ask once more, no sooner than ASK_AGAIN_DAYS after it (a reply that quoted an entry email may have
+      // carried the stop link to someone else), and never twice.
+      let stop = null;
+      try { stop = await db.prepare('SELECT stopped_at, reasked_at FROM form_stops WHERE account_id = ? AND email_hash = ?').bind(sess.account_id, await sha256Hex(email.toLowerCase())).first(); }
+      catch (e) { if (!notReady(e)) throw e; }
+      if (!stop && had?.stopped_at) stop = { stopped_at: had.stopped_at, reasked_at: had.reasked_at };
+      let reask = false;
+      if (stop) {
+        const again = stop.reasked_at ? null : Number(stop.stopped_at) + ASK_AGAIN_DAYS * DAY;
+        if (!again) return formRefused('recipient_stopped', 409, { ask_again_at: null });
+        if (now < again) {
+          const day = new Date(again).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+          return out({ error: `That address asked to get nothing from your forms. Kiln can ask it once more from ${day}, in case it was pressed by mistake.`, code: 'recipient_stopped_wait', ask_again_at: again }, 409);
+        }
+        reask = true;
+      }
+      if ((!had || had.stopped_at) && rows.filter(x => !x.stopped_at).length >= MOST_RECIPIENTS) return formRefused('too_many_recipients', 409);
+      const asked = await askRecipient(env, url, form, site, sess.account_id, had, email, now, { reask });
       return asked.ok ? out({ ok: true, recipient: recipientOut(asked.row) }, had ? 200 : 201) : formRefused(asked.code, asked.status);
     }
 
@@ -966,7 +1078,10 @@ export async function pruneForms(env, { now = Date.now() } = {}) {
     let recipients = 0;   // the extra addresses of forms that are gone (migration 0041)
     try { recipients = Number((await db.prepare('DELETE FROM form_recipients WHERE id IN (SELECT r.id FROM form_recipients r WHERE NOT EXISTS (SELECT 1 FROM forms f WHERE f.id = r.form_id) LIMIT 500)').bind().run())?.meta?.changes) || 0; }
     catch (e) { if (!notReady(e)) throw e; }
-    return { ran: true, removed: (Number(old?.meta?.changes) || 0) + (Number(orphan?.meta?.changes) || 0), forms_removed: Number(forms?.meta?.changes) || 0, recipients_removed: recipients };
+    let stops = 0;   // the stops of accounts that are gone (form_stops, migration 0041)
+    try { stops = Number((await db.prepare('DELETE FROM form_stops WHERE rowid IN (SELECT st.rowid FROM form_stops st WHERE NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = st.account_id) LIMIT 500)').bind().run())?.meta?.changes) || 0; }
+    catch (e) { if (!notReady(e)) throw e; }
+    return { ran: true, removed: (Number(old?.meta?.changes) || 0) + (Number(orphan?.meta?.changes) || 0), forms_removed: Number(forms?.meta?.changes) || 0, recipients_removed: recipients, stops_removed: stops };
   } catch (e) {
     if (notReady(e)) return { ran: false };
     throw e;

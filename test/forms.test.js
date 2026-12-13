@@ -566,7 +566,7 @@ test('the five-minute job removes entries past 90 days and the forms of a site n
   db.exec("INSERT INTO form_entries (form_id, site_id, at, expires_at, data) VALUES (?, 'site-1', ?, ?, '{}')", form.id, T0 - 89 * DAY, T0 + DAY);
   db.exec("INSERT INTO form_entries (form_id, site_id, at, expires_at, data) VALUES (?, 'site-2', ?, ?, '{}')", other.json.form.id, T0, T0 + 90 * DAY);
   db.exec("DELETE FROM sites WHERE id = 'site-2'");
-  assert.deepEqual(await pruneForms(env, { now: T0 }), { ran: true, removed: 2, forms_removed: 1, recipients_removed: 0 });
+  assert.deepEqual(await pruneForms(env, { now: T0 }), { ran: true, removed: 2, forms_removed: 1, recipients_removed: 0, stops_removed: 0 });
   assert.deepEqual(db.all('SELECT site_id FROM form_entries').map(r => r.site_id), ['site-1']);
   assert.deepEqual(db.all('SELECT id FROM forms').map(r => r.id), [form.id]);
 

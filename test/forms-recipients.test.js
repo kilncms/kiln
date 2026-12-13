@@ -8,6 +8,8 @@ import { fakeKV, withFetch } from './worker-harness.js';
 import { cloudEnv, addSite, addAccount, d1Skip } from './d1-fake.js';
 import { pruneForms, MOST_RECIPIENTS } from '../worker/forms.js';
 import { confirmAddress } from '../worker/address.js';
+import { take } from '../worker/gates.js';
+import { createHash } from 'node:crypto';
 
 const VERIFY = 'https://challenges.cloudflare.com/turnstile/v0/siteverify';
 const CONTACT = [
@@ -24,7 +26,7 @@ function world(extra = {}) {
   const env = cloudEnv(kv, {
     FORMS: 'on', FORMS_TURNSTILE_SECRET: 'fts', FORMS_TURNSTILE_SITE_KEY: '0xSITEKEY',
     NOTIFY: { send: async (m) => { sent.push(m); return { messageId: 'm' }; } },
-    CUSTOMER_MAIL_FROM: 'hello@example.com', CUSTOMER_MAIL_REPLY_TO: 'hello@example.com', CLOUD_DASHBOARD: 'https://app.example', ...extra,
+    CUSTOMER_MAIL_FROM: 'hello@example.com', CUSTOMER_MAIL_REPLY_TO: 'hello@example.com', CLOUD_DASHBOARD: 'https://app.example', FORMS_RECIPIENTS: 'on', ...extra,
   });
   if (env.kiln_cloud) {
     addSite(env);   // site-1 of acct-1 (ada@example.com), https://club.example, active
@@ -112,7 +114,7 @@ test('extra addresses: a link to confirm first and nothing before it, a stop lin
   assert.deepEqual(sent.slice(after).map(m => m.to), ['ada@example.com']);
   // The owner cannot ask a stopped address again, nor remove it to ask afresh.
   r = await dash(env, 'POST', '/cloud/forms/recipients', { site: 'site-1', form: form.id, email: 'CARA@example.com' });
-  assert.deepEqual([r.status, r.json.code], [409, 'recipient_stopped']);
+  assert.deepEqual([r.status, r.json.code], [409, 'recipient_stopped_wait']);
   assert.equal((await dash(env, 'POST', '/cloud/forms/recipients/remove', { site: 'site-1', form: form.id, recipient: list.json.forms[0].recipients[0].id })).status, 404);
 
   // Five at most besides the owner (a stopped one does not count).
@@ -210,7 +212,7 @@ test("the owner's own entry email: a one-press stop link that switches off email
   assert.equal((await send(env, form.id)).status, 303);
   const mine = sent.at(-1);
   assert.equal(mine.to, 'ada@example.com');
-  const off = linkIn(mine, 'off');
+  let off = linkIn(mine, 'off');
   assert.ok(off, mine.text);
   assert.ok(!mine.text.includes('/f/stop/'), 'the owner gets their own link, not an extra address\'s');
   assert.match(mine.text, /Every entry is still kept in your dashboard/);
@@ -249,7 +251,10 @@ test("the owner's own entry email: a one-press stop link that switches off email
   assert.equal(back.status, 200, back.text);
   assert.equal((await send(env, form.id, '203.0.113.11')).status, 303);
   assert.equal(sent.at(-1).to, 'ada@example.com');
-  assert.equal(linkIn(sent.at(-1), 'off'), off, 'the same link stops them again');
+  const fresh = linkIn(sent.at(-1), 'off');
+  assert.ok(fresh && fresh !== off, 'a new link: the old one, perhaps quoted in a reply, no longer works');
+  assert.equal((await open(env, off)).status, 404);
+  off = fresh;
 
   // It works while forms are switched off; a made-up token, or a form that is gone, says the link no longer works.
   env.FORMS = 'off';
@@ -275,4 +280,201 @@ test("the owner's entry email on a database without migration 0041 says to chang
   assert.ok(!linkIn(sent.at(-1), 'off'));
   assert.match(sent.at(-1).text, /You can change that in your Kiln dashboard/);
   assert.equal((await open(env, `https://worker.example/f/off/${'d'.repeat(64)}`)).status, 404);
+});
+
+// ---------------------------------------------------------------------------
+// Stage 2 review fixes: a stop that holds, the guards each pinned by a test, FORMS_RECIPIENTS.
+
+const DAY = 86400e3;
+const sha = (s) => createHash('sha256').update(s).digest('hex');
+const addTo = (env, form, email, token = 'tok', site = 'site-1') => dash(env, 'POST', '/cloud/forms/recipients', { site, form, email }, token);
+const offIn = (mail) => (mail.text.match(/https:\/\/worker\.example\/f\/off\/[a-f0-9]{64}/) || [])[0];
+
+test("a stop holds for the account's other forms and sites and for a form made again; the owner may ask once more after 30 days, with a new stop link, and never twice", { skip: d1Skip }, async () => {
+  const { env, sent, db } = world();
+  addSite(env, { id: 'site-3', repo: 'ada/two', origin: 'https://two.example' });   // a second site of acct-1
+  const a = await makeForm(env);
+  assert.equal((await addTo(env, a.id, 'cara@example.com')).status, 201);
+  const stop = linkIn(sent.at(-1), 'stop');
+  const page = await (await open(env, stop)).text();
+  assert.match(page, /will not ask you for any other form of this site's owner/);
+  assert.match(page, /once more after 30 days/);
+  assert.match(await (await open(env, stop, 'POST')).text(), /<h1>Stopped<\/h1>/);
+  assert.deepEqual(db.all('SELECT account_id, email_hash, reasked_at FROM form_stops').map(x => ({ ...x })), [{ account_id: 'acct-1', email_hash: sha('cara@example.com'), reasked_at: null }], 'a scrambled copy, never the address');
+  const n0 = sent.length;
+  // The same form, another form, another site of the account, and a form made again after the first is removed.
+  let r = await addTo(env, a.id, 'Cara@Example.com');
+  assert.deepEqual([r.status, r.json.code], [409, 'recipient_stopped_wait']);
+  assert.ok(r.json.ask_again_at > Date.now() + 29 * DAY && /once more from/.test(r.json.error), r.text);
+  const b = (await dash(env, 'POST', '/cloud/forms', { site: 'site-3', form: { name: 'Other', fields: CONTACT } })).json.form;
+  assert.equal((await addTo(env, b.id, 'cara@example.com', 'tok', 'site-3')).json.code, 'recipient_stopped_wait');
+  await dash(env, 'POST', '/cloud/forms/remove', { site: 'site-1', form: a.id });
+  assert.equal(db.all('SELECT * FROM form_recipients').length, 0);
+  const a2 = await makeForm(env);
+  assert.equal((await addTo(env, a2.id, 'cara@example.com')).json.code, 'recipient_stopped_wait');
+  assert.equal(sent.length, n0, 'nothing sent');
+  // Another account is another owner: its ask goes out.
+  const bobs = (await dash(env, 'POST', '/cloud/forms', { site: 'site-2', form: { name: 'Shop', fields: CONTACT } }, 'bob')).json.form;
+  assert.equal((await addTo(env, bobs.id, 'cara@example.com', 'bob', 'site-2')).status, 201);
+
+  // 30 days on: one more ask, which says it is the last.
+  db.exec('UPDATE form_stops SET stopped_at = stopped_at - ?', 31 * DAY);
+  r = await addTo(env, b.id, 'cara@example.com', 'tok', 'site-3');
+  assert.equal(r.status, 201, r.text);
+  assert.match(sent.at(-1).text, /This is the last time/);
+  assert.match(await (await open(env, linkIn(sent.at(-1), 'stop'))).text(), /they can never ask again\./, 'the stop page after the one more ask says so');
+  assert.ok(db.all("SELECT reasked_at FROM form_stops WHERE account_id = 'acct-1'")[0].reasked_at > 0);
+  // Never twice: not on another form, not after another 30 days.
+  db.exec('UPDATE form_stops SET stopped_at = stopped_at - ?', 31 * DAY);
+  r = await addTo(env, a2.id, 'cara@example.com');
+  assert.deepEqual([r.status, r.json.code, r.json.ask_again_at], [409, 'recipient_stopped', null]);
+
+  // Asked once more on the form it stopped: the old stop link (perhaps quoted in a reply) no longer works.
+  assert.equal((await addTo(env, a2.id, 'dee@example.com')).status, 201);
+  const deeStop = linkIn(sent.at(-1), 'stop');
+  await open(env, deeStop, 'POST');
+  db.exec('UPDATE form_stops SET stopped_at = stopped_at - ? WHERE email_hash = ?', 31 * DAY, sha('dee@example.com'));
+  db.exec("UPDATE gates SET n = 0 WHERE key LIKE 'frcpt-again:%'");
+  r = await addTo(env, a2.id, 'dee@example.com');
+  assert.deepEqual([r.status, r.json.recipient.state, r.json.recipient.ask_again_at], [200, 'waiting', null], r.text);
+  const deeNew = linkIn(sent.at(-1), 'stop');
+  assert.ok(deeNew && deeNew !== deeStop);
+  assert.equal((await open(env, deeStop)).status, 404);
+  // Confirming lifts the stop: they said yes.
+  assert.equal((await open(env, linkIn(sent.at(-1), 'confirm'), 'POST')).status, 200);
+  assert.equal(db.all('SELECT * FROM form_stops WHERE email_hash = ?', sha('dee@example.com')).length, 0);
+  // The five-minute job removes the stops of an account that is gone.
+  db.exec("INSERT INTO form_stops (account_id, email_hash, stopped_at) VALUES ('acct-gone', 'h', 1)");
+  assert.equal((await pruneForms(env)).stops_removed, 1);
+});
+
+test('a confirm link works for 7 days: pressed at 7 days and 1 ms it changes nothing', { skip: d1Skip }, async () => {
+  const { env, sent, db } = world();
+  const form = await makeForm(env);
+  await addTo(env, form.id, 'cara@example.com');
+  const confirm = linkIn(sent.at(-1), 'confirm');
+  db.exec('UPDATE form_recipients SET asked_at = ?', Date.now() - 7 * DAY - 1);
+  assert.equal((await open(env, confirm, 'POST')).status, 404);
+  assert.equal(db.all('SELECT confirmed_at FROM form_recipients')[0].confirmed_at, null);
+  db.exec('UPDATE form_recipients SET asked_at = ?', Date.now() - 7 * DAY + 60e3);
+  assert.equal((await open(env, confirm, 'POST')).status, 200, 'inside the 7 days it works');
+});
+
+test('eight links a day to one address, counted with the sign-in links: the ninth is refused, and each count refuses on its own', { skip: d1Skip }, async () => {
+  const { env, sent, kv, db } = world();
+  const forms = [];
+  for (let i = 0; i < 9; i++) forms.push(await makeForm(env));
+  for (let i = 0; i < 8; i++) assert.equal((await addTo(env, forms[i].id, 'dan@example.com')).status, 201, `link ${i + 1}`);
+  const n0 = sent.length;
+  let r = await addTo(env, forms[8].id, 'dan@example.com');
+  assert.deepEqual([r.status, r.json.code, sent.length], [429, 'recipient_asked_often', n0]);
+  assert.equal((await kv.get(`ecountday:${sha('dan@example.com')}`, 'json')).n, 8, 'the sign-in links see these');
+  // The count address.js keeps in the database, alone.
+  for (let i = 0; i < 8; i++) await take(db, `addr-links:${sha('eve@example.com')}`, { most: 8, until: Date.now() + DAY });
+  r = await addTo(env, forms[0].id, 'eve@example.com');
+  assert.deepEqual([r.status, r.json.code, sent.length], [429, 'recipient_asked_often', n0]);
+  // The sign-in links' count in the key-value store, alone; the database counts taken are handed back.
+  await kv.put(`ecountday:${sha('fay@example.com')}`, JSON.stringify({ n: 8, until: Date.now() + DAY }));
+  r = await addTo(env, forms[0].id, 'fay@example.com');
+  assert.deepEqual([r.status, r.json.code, sent.length], [429, 'recipient_asked_often', n0]);
+  assert.equal(db.all('SELECT n FROM gates WHERE key = ?', `addr-links:${sha('fay@example.com')}`)[0]?.n || 0, 0);
+});
+
+test('twenty links a day from one account: the 21st is refused and nothing is sent', { skip: d1Skip }, async () => {
+  const { env, sent } = world();
+  const forms = [];
+  for (let i = 0; i < 5; i++) forms.push(await makeForm(env));
+  for (let i = 0; i < 20; i++) assert.equal((await addTo(env, forms[i % 5].id, `p${i}@example.com`)).status, 201, `link ${i + 1}`);
+  const n0 = sent.length;
+  const r = await addTo(env, forms[4].id, 'p20@example.com');
+  assert.deepEqual([r.status, r.json.code, sent.length], [429, 'recipient_asked_often', n0]);
+});
+
+test('a hundred links an hour from the whole service: past it the owner is told to wait, and the operator hears once that hour', { skip: d1Skip }, async () => {
+  const { env, sent, db } = world({ OWNER_ALERTS: 'on', NOTIFY_TO: 'op@example.com' });
+  const form = await makeForm(env);
+  for (let i = 0; i < 100; i++) await take(db, 'frcpt:all', { most: 100, until: Date.now() + 3600e3 });
+  let r = await addTo(env, form.id, 'gus@example.com');
+  assert.deepEqual([r.status, r.json.code], [429, 'recipients_busy']);
+  r = await addTo(env, form.id, 'hal@example.com');
+  assert.deepEqual([r.status, r.json.code], [429, 'recipients_busy']);
+  assert.equal(sent.filter(m => /Subject: Kiln: form address links hit the limit of 100 an hour/.test(m.raw || '')).length, 1);
+  assert.ok(!sent.some(m => m.to === 'gus@example.com' || m.to === 'hal@example.com'));
+});
+
+test("Remove is scoped by form: another account naming its own site and form with this account's address id removes nothing", { skip: d1Skip }, async () => {
+  const { env, db } = world();
+  const form = await makeForm(env);
+  await addTo(env, form.id, 'cara@example.com');
+  const rid = db.all('SELECT id FROM form_recipients')[0].id;
+  const bobs = (await dash(env, 'POST', '/cloud/forms', { site: 'site-2', form: { name: 'Shop', fields: CONTACT } }, 'bob')).json.form;
+  const r = await dash(env, 'POST', '/cloud/forms/recipients/remove', { site: 'site-2', form: bobs.id, recipient: rid }, 'bob');
+  assert.deepEqual([r.status, r.json.code], [404, 'no_such_recipient']);
+  assert.equal(db.all('SELECT id FROM form_recipients WHERE id = ?', rid).length, 1);
+});
+
+test('a site with no plan running sends no links', { skip: d1Skip }, async () => {
+  const { env, sent, db } = world();
+  const form = await makeForm(env);
+  db.exec("UPDATE sites SET status = 'canceled', access_until = ? WHERE id = 'site-1'", Date.now() - 1000);
+  const n0 = sent.length;
+  const r = await addTo(env, form.id, 'cara@example.com');
+  assert.deepEqual([r.status, r.json.code, sent.length], [403, 'no_access', n0]);
+});
+
+test('FORMS_RECIPIENTS off: no extra address is offered, added or confirmed, entries go to the owner only, and stop links still work', { skip: d1Skip }, async () => {
+  const { env, sent } = world();
+  const form = await makeForm(env);
+  await addTo(env, form.id, 'cara@example.com');
+  assert.equal((await open(env, linkIn(sent.at(-1), 'confirm'), 'POST')).status, 200);   // confirmed while it was on
+  await addTo(env, form.id, 'dan@example.com');
+  const danConfirm = linkIn(sent.at(-1), 'confirm'), danStop = linkIn(sent.at(-1), 'stop');
+  env.FORMS_RECIPIENTS = 'off';
+  const list = await dash(env, 'GET', '/cloud/forms?site=site-1');
+  assert.deepEqual([list.json.recipients_on, list.json.most_recipients, list.json.forms[0].recipients], [false, 0, []]);
+  const n0 = sent.length;
+  const r = await addTo(env, form.id, 'eve@example.com');
+  assert.deepEqual([r.status, r.json.code, sent.length], [404, 'recipients_off', n0]);
+  assert.equal((await open(env, danConfirm, 'POST')).status, 404);
+  assert.equal((await send(env, form.id)).status, 303);
+  assert.deepEqual(sent.slice(n0).map(m => m.to), ['ada@example.com'], 'the owner only');
+  assert.match(await (await open(env, danStop, 'POST')).text(), /<h1>Stopped<\/h1>/);
+  env.FORMS_RECIPIENTS = 'on';
+  const n1 = sent.length;
+  await send(env, form.id, '203.0.113.20');
+  assert.deepEqual(sent.slice(n1).map(m => m.to), ['ada@example.com', 'cara@example.com'], 'on again, the confirmed address gets entries');
+  assert.equal((await dash(env, 'GET', '/cloud/forms?site=site-1')).json.recipients_on, true);
+});
+
+test("the owner's stop link: pressing it tells the owner in one line, once; switching email back on makes the old link stop working", { skip: d1Skip }, async () => {
+  const { env, sent, db } = world();
+  const form = await makeForm(env);
+  await send(env, form.id);
+  const off = offIn(sent.at(-1));
+  assert.ok(off, sent.at(-1).text);
+  const n0 = sent.length;
+  await open(env, off, 'POST');
+  assert.equal(sent.length, n0 + 1);
+  assert.equal(sent.at(-1).to, 'ada@example.com');
+  assert.match(sent.at(-1).subject, /^Entry emails switched off: Contact on club\.example$/);
+  assert.match(sent.at(-1).text, /Not you\? Switch them back on/);
+  await open(env, off, 'POST');
+  assert.equal(sent.length, n0 + 1, 'pressed twice, told once');
+  await dash(env, 'POST', '/cloud/forms', { site: 'site-1', form: { id: form.id, fields: CONTACT, notify_owner: true } });
+  assert.equal(db.all('SELECT owner_stop FROM forms WHERE id = ?', form.id)[0].owner_stop, null);
+  assert.equal((await open(env, off)).status, 404);
+  await send(env, form.id, '203.0.113.30');
+  const next = offIn(sent.at(-1));
+  assert.ok(next && next !== off);
+});
+
+test('Confirm your address is offered only where ADDRESS_CONFIRM is on; an address is one address whatever its case', { skip: d1Skip }, async () => {
+  const { env, db } = world();
+  db.exec("UPDATE accounts SET email_confirmed_at = NULL WHERE id = 'acct-1'");
+  assert.equal((await dash(env, 'GET', '/cloud/forms?site=site-1')).json.owner_mail.can_confirm, false);
+  env.ADDRESS_CONFIRM = 'on';
+  assert.equal((await dash(env, 'GET', '/cloud/forms?site=site-1')).json.owner_mail.can_confirm, true);
+  const form = await makeForm(env);
+  db.exec("INSERT INTO form_recipients (form_id, site_id, email, asked_at, stop_token, created_at) VALUES (?, 'site-1', 'A@x.example', 1, 't1', 1)", form.id);
+  assert.throws(() => db.exec("INSERT INTO form_recipients (form_id, site_id, email, asked_at, stop_token, created_at) VALUES (?, 'site-1', 'a@x.example', 1, 't2', 1)", form.id), /UNIQUE/);
 });
