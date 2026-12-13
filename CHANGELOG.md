@@ -6,6 +6,12 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Kiln Cloud's operator sees four numbers on the admin Insights page, for the last 30 days, the 30 before and each of the last six months: the share of new sign-ups who published a first change, the share of sites that paid when their free days ended, the share of paying subscriptions that were cancelled, and money a month per paying customer. They are counts over everyone; nothing new is kept about anyone.
+- The operator can list fixed monthly costs on the Money page (kept as one list, `ops:costs` in KV), and the page shows money a month after them.
+- Monday's operator mail adds a money part: money a month now and seven days ago, how many subscriptions began and ended in the week with what they bring in a month, the fixed costs, and the four numbers.
+
 ## [0.19.24] - 2026-12-12
 
 This release is for people who run Kiln on their own Cloudflare account, and for everyone who leaves the editor open in a background tab.

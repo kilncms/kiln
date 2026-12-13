@@ -138,6 +138,7 @@ import { ownHostMailFacts } from './own-host.js';
 import { addressConfirmOn, cardEarlyOn, cameFromPagesOn, editorDaysOn, firstQuestionsOn, notReady, autoNotesOn, autoNotesMode, usageReceiverOn, oneAccountOn, ownHostMoveMode, ownHostMoveFor } from './engage.js';
 import { ownHostPick, checkoutPlan, publishesFromGitHub, moveWaitingLine, OWN_HOST_SAID } from './own-host.js';
 import { moveStart, moveNameRepo, moveGiveHost, moveGo, moveFacts, moveRow, changeOwnHost, MOVE_SAID, liveDomainOnKiln, domainOnKiln } from './own-move.js';
+import { fourNumbers, readCosts, saveCosts } from './four-numbers.js';
 import { autoOverview, withoutAutomatic, notesPage, saveNote, previewOf, customerAuto, weekFacts, repliesWaiting, kilnSent, yesterdayStart, noteReadyLines, mailLog } from './auto-notes-admin.js';
 import { askAddress, addressFor, withAddressStates } from './address.js';
 import { countPublish, forgetEditorDays, editorDaysBySite } from './editor-days.js';
@@ -5328,7 +5329,12 @@ export async function handleCloud(request, env, url, path, tools = {}) {
         try { recent = await recentActivity(env); }
         catch (e) { console.warn(JSON.stringify({ evt: 'activity_not_read', detail: String(e?.message || e).slice(0, 160) })); recent = null; }
       }
-      return json({ accounts: accounts.n, sites: rows, active: active.length, mrr: Number(mrr.toFixed(2)), store, insights, ...people, operator_copy: canOperatorCopy(env), editor_latest: editorLatest, prices, ...(recent ? { activity: recent } : {}) });
+      // The four numbers (four-numbers.js): the last 30 days, the 30 before, and each of the last six months. Only
+      // added, and left out when they cannot be counted. The operator's fixed monthly costs, for the Money page.
+      try { insights.numbers = await fourNumbers(env, { now: Date.now(), rows, customers: Array.isArray(people.customers) ? people.customers : [], leftOff: new Set([...leftOff, sess.account_id]), price }); }
+      catch (e) { console.warn(JSON.stringify({ evt: 'four_numbers_not_counted', detail: String(e?.message || e).slice(0, 160) })); }
+      const costs = await readCosts(env);
+      return json({ accounts: accounts.n, sites: rows, active: active.length, mrr: Number(mrr.toFixed(2)), store, insights, costs, ...people, operator_copy: canOperatorCopy(env), editor_latest: editorLatest, prices, ...(recent ? { activity: recent } : {}) });
     }
     // One site, for the operator's site page: how many people may edit it and in which roles (never who), its
     // recent commits (readChanges), where it is served and its own domain, and what Kiln did when it first put
@@ -5508,6 +5514,13 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     // One line of "Needs you" hidden for NEEDS_HIDE_DAYS: someone the operator has already written to, or
     // one of the operator's own test accounts. If it is still so when the days are over, it is shown again.
     // `undo: true` shows it again at once (the admin page's Undo, right after Hide).
+    // The operator's fixed monthly costs (four-numbers.js), kept in KV as one list: read, or replaced whole.
+    if (path === '/admin/cloud/costs' && request.method === 'GET') return json({ ok: true, ...(await readCosts(env)) });
+    if (path === '/admin/cloud/costs' && request.method === 'POST') {
+      const body = await request.json().catch(() => null);
+      const said = await saveCosts(env, body?.costs);
+      return said.error ? json({ error: said.error }, 400) : json(said);
+    }
     if (path === '/admin/cloud/needs/hide' && request.method === 'POST') {
       const { key, undo } = await request.json().catch(() => ({}));
       if (typeof key !== 'string' || !NEED_KEY_RE.test(key)) return json({ error: 'That is not a line of Needs you.' }, 400);
@@ -6249,7 +6262,8 @@ async function endingBySite(env) {
 export async function morningFacts(env, { now = Date.now(), week = false } = {}) {
   const rows = await operatorSiteRows(env);
   await siteSummaries(env, rows);
-  const people = await peopleNow(env, rows, { asking: await operatorAccountId(env), facts: await cardFactsOrNone(env), now });
+  const asking = await operatorAccountId(env), facts = await cardFactsOrNone(env);
+  const people = await peopleNow(env, rows, { asking, facts, now });
   // The notes waiting for the operator's Send are their own section of the mail, and only while AUTO_NOTES is on ("mine" stays on the admin page).
   const waiting = people.needs_you.filter(n => n.kind === 'note_ready');
   const needs = people.needs_you.filter(n => n.kind !== 'note_ready');
@@ -6259,7 +6273,7 @@ export async function morningFacts(env, { now = Date.now(), week = false } = {})
   const from = yesterdayStart(now, timeZone), today = dayIn(now, timeZone);
   const replies = await repliesWaiting(env, { now, whoBy });
   const sent = (await kilnSent(env, { from, rows, whoBy })).filter(s => dayIn(s.at, timeZone) !== today);
-  return { needs, waiting, replies, sent, ...(week ? { week: await weekFacts(env, { now, customers: people.customers || [], rows }) } : {}) };
+  return { needs, waiting, replies, sent, ...(week ? { week: await weekFacts(env, { now, customers: people.customers || [], rows, leftOff: new Set([asking, ...(facts?.cards || []).filter(c => c.off_list === 'mine' || c.off_list === 'same_person').map(c => c.account_id)].filter(Boolean)) }) } : {}) };
 }
 
 // ─── The operator's facts (GET /admin/cloud/overview, /admin/cloud/site, /admin/cloud/payments) ──

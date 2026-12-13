@@ -257,7 +257,8 @@ function isMonday(ms, env) {
  * replies waiting for the operator, then what Kiln sent yesterday and what
  * each person did after it, then who to write to today; on Monday it adds the
  * last seven days (sign-ups and where each is, notes sent and answered, who
- * began to pay, why people left). While it is off it is the list alone, as
+ * began to pay, why people left) and the money part (moneyLines: money a
+ * month and what moved it, the fixed costs, the four numbers). While it is off it is the list alone, as
  * before. The list is the admin page's (morningFacts in cloud.js): the hidden
  * lines left out, a person with a follow-up due as one line, nobody the
  * operator left off the list. Every day in it is the operator's
@@ -278,7 +279,8 @@ export async function morningSummary(env, { now = Date.now() } = {}) {
   const list = facts.needs || [];
   const replies = facts.replies || [], sent = facts.sent || [], week = facts.week || null, waiting = facts.waiting || [];
   if (!(await mark(env, key, now))) return { sent: false, why: 'sent today' };   // another run of the same minute wrote it first
-  const weekSays = !!week && (week.signups.length || week.sent || week.paid?.length || week.left.length);
+  const moneySays = !!week?.money && moneyToSay(week.money);
+  const weekSays = !!week && (week.signups.length || week.sent || week.paid?.length || week.left.length || moneySays);
   if (!list.length && !replies.length && !waiting.length && !sent.length && !weekSays) return { sent: false, why: 'nobody' };
   const people = new Set(list.map(n => n.account_id)).size;
   // The operator's one pause (auto-notes.js pauseAll) is said first, while it is on.
@@ -317,6 +319,7 @@ export async function morningSummary(env, { now = Date.now() } = {}) {
     lines.push(`- Why people left: ${week.left.length ? week.left.map(l => `${oneLine(l.who, 80)}: ${l.why}`).join('; ') : 'nobody said'}`);
     lines.push('');
   }
+  if (moneySays) lines.push(...moneyLines(week.money), '');
   lines.push(list.length || waiting.length ? `Write to them from the admin page: ${adminPage(env)}` : `The admin page: ${adminPage(env)}`);
   const parts = [
     replies.length && plural(replies.length, 'reply', 'replies') + ' waiting',
@@ -327,6 +330,39 @@ export async function morningSummary(env, { now = Date.now() } = {}) {
   const subject = weekSays ? `Kiln: your week${parts.length ? `, ${parts.join(', ')}` : ''}` : `Kiln: ${parts.join(', ')}`;
   await notifyOwner(env, subject, lines);
   return { sent: true, people, lines: list.length, ...(autoNotesOn(env) ? { replies: replies.length, waiting: waiting.length, kiln_sent: sent.length, week: !!weekSays } : {}) };
+}
+
+// ─── Monday's money part (four-numbers.js weekMoney and fourNumbers) ────────
+
+const usd = (n) => `${Number(n) < 0 ? '-' : ''}$${Math.abs(Number(n) || 0).toFixed(2)}`;
+const signed = (n) => `${Number(n) < 0 ? '-' : '+'}$${Math.abs(Number(n) || 0).toFixed(2)}`;
+const outOf = (s) => (s && s.n !== null && s.n !== undefined ? `${s.n} of ${s.of}${s.of ? ` (${s.pc}%)` : ''}` : 'not known (the activity record is off)');
+
+/** Whether the money part has anything to say: some money, a cost, or a number counted over somebody. */
+export function moneyToSay(m) {
+  const n = m.numbers || {};
+  return !!(Number(m.now) || Number(m.before) || Number(m.costs) || m.fresh?.n || m.ended?.n
+    || n.first_change?.of || n.trial_to_paid?.of || n.cancellations?.of || n.cancellations?.n || n.per_customer?.accounts);
+}
+
+/** The lines of the money part: money a month and what moved it, the fixed costs, then the four numbers of the last 30 days. */
+export function moneyLines(m) {
+  const n = m.numbers || {};
+  const out = ['Money:'];
+  out.push(`- Money a month: ${usd(m.now)} now, ${m.before === null || m.before === undefined ? 'not known seven days ago (no daily totals for that day)' : `${usd(m.before)} seven days ago`}`);
+  if (m.fresh && m.ended) {
+    const moved = [`${m.fresh.n} new${m.fresh.n ? ` (${signed(m.fresh.money)})` : ''}`, `${m.ended.n} cancelled${m.ended.n ? ` (${signed(-m.ended.money)})` : ''}`];
+    if (m.other !== null && m.other !== undefined && Math.abs(m.other) >= 0.01) moved.push(`plan changes and other ${signed(m.other)}`);
+    out.push(`- What moved it: ${moved.join(', ')}`);
+  } else out.push('- What moved it: not known (the activity record is off)');
+  out.push(`- Fixed costs: ${usd(m.costs)} a month, so ${usd(m.after_costs)} a month after costs`);
+  out.push('In the last 30 days:');
+  out.push(`- Of those who signed up, published a first change: ${outOf(n.first_change)}`);
+  out.push(`- Of sites whose free days ended, paid: ${outOf(n.trial_to_paid)}`);
+  out.push(`- Of subscriptions paying 30 days ago, cancelled: ${outOf(n.cancellations)}`);
+  const pc = n.per_customer || {};
+  out.push(`- Money a month per paying customer: ${pc.each === null || pc.each === undefined ? (pc.accounts === 0 ? 'nobody paying' : 'not known') : `${usd(pc.each)} (${plural(pc.accounts, 'customer', 'customers')})`}`);
+  return out;
 }
 
 /** The person an account is, as the admin page names them. */
