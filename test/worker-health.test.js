@@ -105,9 +105,9 @@ test('KLR-09 cron: each job runs on its own and leaves one structured line; a fa
       kiln_cloud: { prepare: () => ({ bind: () => ({ run: async () => { trialsRan++; return {}; } }) }) },
     };
     await worker.scheduled({}, env);
-    assert.equal(trialsRan, 6, 'the second job ran, and so did the last five, which ask the database too');
+    assert.equal(trialsRan, 9, 'the second job ran, and so did the last six, which ask the database too (the forms job three times)');
     const parsed = lines.map(([level, l]) => ({ level, ...JSON.parse(l) }));
-    assert.equal(parsed.length, 9);
+    assert.equal(parsed.length, 10);
     // (The third job, which carries a renamed repository's things over, lists KV too.
     // The fourth, hosted sites, has nothing to do on a service that hosts none.
     // The fifth removes old editor days wherever there is a database, whatever EDITOR_DAYS says.
@@ -115,13 +115,14 @@ test('KLR-09 cron: each job runs on its own and leaves one structured line; a fa
     // The seventh removes the usage pings older than 400 days wherever there is a database (usage.js).
     // The eighth removes the marks and counts whose window ended (gates.js).
     // The ninth removes the addresses left in the box on kilncms.com after 90 days (prospects.js).)
-    assert.deepEqual(parsed.map(p => [p.level, p.evt, p.job, p.ok]), [['error', 'cron', 'schedules', false], ['log', 'cron', 'trials', true], ['error', 'cron', 'moves', false], ['log', 'cron', 'hosting', true], ['log', 'cron', 'editor_days', true], ['log', 'cron', 'address_pending', true], ['log', 'cron', 'usage_prune', true], ['log', 'cron', 'gates', true], ['log', 'cron', 'prospects', true]]);
+    // The tenth removes form entries after 90 days, and the forms of sites no longer on Kiln (forms.js).
+    assert.deepEqual(parsed.map(p => [p.level, p.evt, p.job, p.ok]), [['error', 'cron', 'schedules', false], ['log', 'cron', 'trials', true], ['error', 'cron', 'moves', false], ['log', 'cron', 'hosting', true], ['log', 'cron', 'editor_days', true], ['log', 'cron', 'address_pending', true], ['log', 'cron', 'usage_prune', true], ['log', 'cron', 'gates', true], ['log', 'cron', 'prospects', true], ['log', 'cron', 'forms', true]]);
     assert.match(parsed[0].error, /KV list exploded/);
     assert.equal(typeof parsed[1].ms, 'number');
     // Both fail: still no throw (an unhandled error in a cron is invisible).
     lines.length = 0;
     await worker.scheduled({}, { KILN: env.KILN, kiln_cloud: { prepare: () => { throw new Error('D1 down'); } } });
-    assert.deepEqual(lines.map(([level]) => level), ['error', 'error', 'error', 'log', 'error', 'error', 'error', 'error', 'error']);
+    assert.deepEqual(lines.map(([level]) => level), ['error', 'error', 'error', 'log', 'error', 'error', 'error', 'error', 'error', 'error']);
   } finally { console.log = real.log; console.error = real.error; }
 });
 

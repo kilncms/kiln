@@ -50,6 +50,7 @@ const items = [
   ['worker/auto-notes.js', 'worker/auto-notes.js'],         // imported by worker/cloud.js and worker/index.js: the automatic notes (only while AUTO_NOTES is "on")
   ['worker/auto-notes-admin.js', 'worker/auto-notes-admin.js'], // imported by worker/cloud.js: the operator's side of the automatic notes (the overview's additions, the notes page, pause, resume or stop)
   ['worker/prospects.js', 'worker/prospects.js'],           // imported by worker/index.js and cloud.js: the box on kilncms.com (answers 404 while PROSPECTS is off)
+  ['worker/forms.js', 'worker/forms.js'],                   // imported by worker/index.js and cloud.js: forms on customers' sites (answers 404 while FORMS is off)
   ['worker/joins.js', 'worker/joins.js'],                   // imported by worker/cloud.js and worker/auto-notes.js: two accounts of one person made into one (nothing calls the join yet)
   ['worker/replies-in.js', 'worker/replies-in.js'],         // imported by worker/index.js: the email handler (forwards always; reads only while REPLIES_IN is "on")
   ['worker/operator-write.js', 'worker/operator-write.js'], // imported by worker/cloud.js: a note from the operator to one person, its drafts and its one send (only while CUSTOMER_CARD is "on")
