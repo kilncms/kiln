@@ -27,6 +27,8 @@ import { autoNotesOn, autoNotesMode } from './engage.js';
 import { addLine, cardOn, operatorTimeZone, dayIn, Refusal, LEFT_REASONS } from './customer-card.js';
 import { notePerson, noteFacts } from './operator-write.js';
 import { activityOn } from './activity.js';
+import { stripeStoreMode, monthlyPrice } from './billing.js';
+import { weekMoney, fourNumbers } from './four-numbers.js';
 
 const HOUR = 3600e3, DAY = 86400e3;
 /** A reply waits for the operator this long at most, then it is old news. */
@@ -389,9 +391,9 @@ export async function customerAuto(env, body, { now = Date.now() } = {}) {
 /**
  * The last seven days for Monday's mail: who signed up and where each is now,
  * how many notes went and how many were answered, who began to pay (from the
- * activity record), and why people left (from the card).
+ * activity record), why people left (from the card), and `money` (weekMoneyFacts).
  */
-export async function weekFacts(env, { now, customers = [], rows = [] } = {}) {
+export async function weekFacts(env, { now, customers = [], rows = [], leftOff = new Set() } = {}) {
   const db = env.kiln_cloud;
   const from = now - 7 * DAY;
   const whoBy = new Map(customers.map(c => [c.id, c.who]));
@@ -405,7 +407,26 @@ export async function weekFacts(env, { now, customers = [], rows = [] } = {}) {
   const reasons = Object.fromEntries(LEFT_REASONS.map(r => [r.code, r.label]));
   const left = (await all(db.prepare("SELECT account_id, text FROM customer_log WHERE kind = 'left_reason' AND at >= ? ORDER BY at")
     .bind(from))).map(l => ({ who: whoBy.get(l.account_id) || 'no name', why: reasons[String(l.text || '').trim()] || 'Other' }));
-  return { signups, sent: sent.length, answered, paid: activityOn(env) ? paid : null, left };
+  return { signups, sent: sent.length, answered, paid: activityOn(env) ? paid : null, left, money: await weekMoneyFacts(env, { now, customers, rows, leftOff }) };
+}
+
+/**
+ * The week's money part (four-numbers.js): money a month now and seven days
+ * ago and what moved it, the fixed costs, and the four numbers of the last 30
+ * days. Null when it cannot be counted, so the rest of the week still goes.
+ */
+async function weekMoneyFacts(env, { now, customers, rows, leftOff }) {
+  try {
+    let store;
+    try { store = await stripeStoreMode(env); } catch { store = null; }
+    const price = (p, period) => monthlyPrice(store, p, period);
+    const money = await weekMoney(env, { now, rows, price });
+    const numbers = await fourNumbers(env, { now, rows, customers, leftOff, price });
+    return { ...money, numbers: numbers.last30 };
+  } catch (e) {
+    console.warn(JSON.stringify({ evt: 'week_money_not_counted', detail: String(e?.message || e).slice(0, 160) }));
+    return null;
+  }
 }
 
 // ─── Notes waiting for the operator's Send ──────────────────────────────────
