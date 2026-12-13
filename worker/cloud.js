@@ -148,7 +148,7 @@ import { hostingOn, hostingSentence, hostingLook, membersGateOn, previewPattern,
 import { publishingLook, publishSignal, noteMade, madeFor, HOST_GUIDES } from './host-signals.js';
 import { readLive, liveMatch } from './live-match.js';
 import { keepsReady, inKeepOrg, keepSentence, keptSite, keptIds, keptNames, keptRemovedNote, keptStandsKey, startKept, freeDaysSentence, keptFilesLink, keptFilesName, keepToken } from './keeps.js';
-import { filesUploadOn, filesStart, filesIn } from './files-in.js';
+import { filesUploadOn, filesStart, filesIn, forgetUpload, uploadOf, uploadedHostingNote } from './files-in.js';
 import { bringOn, bringIn, bringLook, bringAgain, copyOf, copiesForAccount, copyAnswered, sweepCopies, MOST_ANSWER } from './bring.js';
 import { operatorCopy, operatorRecopy, withCopies, canOperatorCopy } from './operator-copy.js';
 import { hostingRow, hostingForAccount, publicHosting, publishSite, forgetHosting, siteForHostingAddress, lookAgain } from './hosted.js';
@@ -3188,7 +3188,11 @@ export async function putOnHosting(env, { site, token, accountId, author, by, wo
   if (out.state === 'busy') return { status: 409, body: { error: BUSY, code: 'busy', ...looked } };
   if (out.state === 'failed') return { status: 502, body: { error: out.error || hostingSentence(out.reason), code: out.reason || 'cloudflare', hosting: out, ...looked } };
   if (out.state === 'live' && !row) {
-    await notifyOwner(env, `Kiln hosts ${site.repo}`, [`By: ${by}`, `Address: ${out.url}`, `Files: ${out.files}`,
+    // A site made from uploaded files: its account too, and what to look for (files-in.js uploadedHostingNote).
+    const up = await uploadOf(env, site.id);
+    const told = up ? uploadedHostingNote({ repo: site.repo, url: out.url, files: out.files, by, accountId: accountId || site.account_id })
+      : { subject: `Kiln hosts ${site.repo}`, lines: [`By: ${by}`, `Address: ${out.url}`, `Files: ${out.files}`] };
+    await notifyOwner(env, told.subject, [...told.lines,
       ...(care || []).map(c => `${c.step}: ${c.state}${c.code ? ` (${c.code})` : ''}${c.commit ? ` ${c.commit.url}` : ''}`)]);
   }
   return { status: 200, body: { ok: out.state === 'live', hosting: out, ...looked, ...(out.state !== 'live' ? { error: out.error, code: out.reason } : {}) } };
@@ -4328,7 +4332,7 @@ export async function handleCloud(request, env, url, path, tools = {}) {
       const out = await filesStart(env, {
         accountId: sess.account_id, name: sent && sent.name, key: sent && sent.key, plan: sent && sent.plan, worker: selfOrigin(url, env), by: signedInAs(sess), sign: appJwt, pkcs1: tools.pkcs1 || null,
         register: ({ id, repo, origin, name, since: began }) => { typed = name; since = began; return registerSite(env, { id, accountId: sess.account_id, repo, origin, plan: 'managed', kept: true, name, since: began, way: 'files' }); },
-        forget: async (id) => { const out = await env.kiln_cloud.prepare('DELETE FROM sites WHERE id = ? AND account_id = ? AND kept = 1').bind(id, sess.account_id).run(); await forgetActivity(env, { site_id: id }); await forgetProblems(env, id); await forgetFeatureUse(env, id); return out; },
+        forget: async (id) => { const out = await env.kiln_cloud.prepare('DELETE FROM sites WHERE id = ? AND account_id = ? AND kept = 1').bind(id, sess.account_id).run(); await forgetActivity(env, { site_id: id }); await forgetProblems(env, id); await forgetFeatureUse(env, id); await forgetUpload(env, id); return out; },
         note: (subject, lines) => notifyOwner(env, subject, lines),
       });
       if (!out.ok) return json({ error: out.error, code: out.code }, out.status);
@@ -5159,6 +5163,7 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     const gone = await forgetHosting(env, site.id);   // a hosted site comes down with it, and so does its own domain
     await env.kiln_cloud.prepare('DELETE FROM sites WHERE id = ? AND account_id = ?').bind(site.id, sess.account_id).run();
     await noteSiteRemoved(env, { account_id: sess.account_id, site_id: site.id, by: 'person' });
+    await forgetUpload(env, site.id);   // a site made from files: its upload row, so its key is free again (files-in.js)
     await forgetProblems(env, site.id); await forgetFeatureUse(env, site.id);   // the problem tally and feature use go with the site
     await forgetEditorDays(env, site.id);   // and so do the days its editor was opened
     // Its owner's editing session ends with it, at once and not a minute later (keptStands).
@@ -5619,6 +5624,7 @@ export async function handleCloud(request, env, url, path, tools = {}) {
       const gone = await forgetHosting(env, site.id);
       await env.kiln_cloud.prepare('DELETE FROM sites WHERE id = ?').bind(site.id).run();
       await noteSiteRemoved(env, { account_id: site.account_id, site_id: site.id, by: 'operator' });
+      await forgetUpload(env, site.id);   // a site made from files: its upload row, so its key is free again (files-in.js)
       await forgetProblems(env, site.id); await forgetFeatureUse(env, site.id);   // the problem tally and feature use go with the site
       await forgetEditorDays(env, site.id);   // and so do the days its editor was opened
       // What the owner's own Remove does after the row is gone: their editing session ends, the site is marked as gone,

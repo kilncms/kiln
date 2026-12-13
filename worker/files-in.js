@@ -31,6 +31,21 @@
  * Off unless the service's FILES_UPLOAD setting is exactly "on": then neither
  * route is read, and /cloud/me says nothing of it.
  *
+ * What one send costs GitHub: the text files (pages, styles, scripts, data)
+ * go inside the one request that makes the tree, up to INLINE_MOST in all;
+ * every other file is one blob request, one at a time and at least
+ * BLOB_GAP_MS apart, so a send stays under GitHub's limits for requests that
+ * make content (about 80 a minute). Then one tree, one commit and one move of
+ * the branch: 4 requests and the blobs. A site of 400 files of which 300 are
+ * pictures is about 304 requests and four and a half minutes; 400 text files
+ * are 4 requests.
+ *
+ * Memory: a Worker has 128 MB. At most one file is unpacked at a time, the
+ * .zip is let go once the blobs are written, and a blob's request body is
+ * built as bytes with the file's base64 written straight into it. The worst
+ * allowed send (a .zip of 30 MB holding packed files of 10 MB) holds about
+ * 50 MB at its peak, measured in Node 22.
+ *
  * Nothing in this file ever deletes, renames or transfers a repository.
  */
 import { gh, refPath, kilnConfigFile } from './prepare.js';
@@ -40,13 +55,15 @@ import { keepsReady, keepToken, forgetKeepToken, startKept } from './keeps.js';
 const CONFIG_FILE = 'assets/kiln-config.js';
 export const FILES_MESSAGE = 'The site, from its files';
 export const MOST_FILES = 400;                       // as many as a new kept site starts with (keeps.js): each file is one request to GitHub
-export const MOST_FILE_BYTES = LIMITS.fileBytes;     // 25 MB: Cloudflare's hosting refuses a larger file
+export const MOST_FILE_BYTES = Math.min(10 * 1024 * 1024, LIMITS.fileBytes);   // 10 MB: what one send can hold in a Worker's memory beside the .zip (hosting takes up to 25 MB)
 export const MOST_BYTES = 30 * 1024 * 1024;          // all the files together, unpacked
 export const MOST_ZIP_BYTES = MOST_BYTES + 2 * 1024 * 1024;   // the upload: the files, stored, and what a .zip adds to each
 export const MOST_ENTRIES = 5000;                    // entries one .zip may list, the ones left out counted
 export const MOST_TRIES = 5;                         // sends of one site's files that reached GitHub
-const LOCK_S = 120;
-const AT_ONCE = 6;                                   // a Worker waits on six connections at a time
+export const INLINE_MOST = 4 * 1024 * 1024;          // text files written inside the one tree request, in all
+const LOCK_S = 600;                                  // longer than the longest send: 400 pictures at one request every 0.9 s
+const BLOB_GAP_MS = 900;                             // blob requests start at least this far apart: under 67 a minute
+const MOST_WAIT_S = 60;                              // a wait GitHub asks for is waited once, up to this
 const KEY = /^[A-Za-z0-9_-]{16,64}$/;
 const MB = (n) => Math.round((n / 1048576) * 10) / 10;
 
@@ -72,10 +89,11 @@ const SENTENCES = {
   locked: 'That .zip is locked with a password. Make it again without one, or choose the folder instead.',
   bad_path: "That .zip has a file whose place points outside its own folder, so Kiln did not open it. Make the .zip again from your site's folder, or choose the folder instead.",
   no_home: 'There is no index.html in these files, and that is the page a site opens with. Name your home page index.html, put it in the top folder, then try again.',
+  same_name: 'Two of these files have the same name in the same folder, or a file has the same name as a folder. Rename one of them, then try again.',
   needs_build: 'These files have to be built into a website before anyone can open them, as a React or Vite project does. Download the finished site from the tool you made it with, or use Bring my site in with the address it is live at.',
 };
 const STATUS = { not_set_up: 409, not_hosted: 403, bad_key: 400, no_such_site: 404, not_files: 409, plan_ended: 403, already_in: 409, no_more_tries: 409, busy: 409,
-  not_saved: 502, too_big: 413, too_many: 400, bad_zip: 400, locked: 400, bad_path: 400, no_home: 400, needs_build: 400, home_in_folder: 400, built_inside: 400 };
+  not_saved: 502, too_big: 413, too_many: 400, bad_zip: 400, locked: 400, bad_path: 400, same_name: 400, no_home: 400, needs_build: 400, home_in_folder: 400, built_inside: 400 };
 
 /** One sentence for a refusal. `folder`: where the home page or the finished site is, for the two that name it. */
 export function filesSentence(code, { folder = '' } = {}) {
@@ -98,6 +116,8 @@ const TOP_SETTINGS = new Set(['_headers', '_redirects']);
 const QUIET = new Set(['__MACOSX', 'node_modules', 'Thumbs.db', 'desktop.ini']);
 // Characters a web address cannot carry as they are, and Windows cannot keep in a name.
 const AWKWARD = /[#?%"<>|*:]/;
+// Kinds of file written as text inside the tree request when they are UTF-8; others are blobs.
+const TEXT = new Set(['html', 'htm', 'css', 'js', 'mjs', 'json', 'map', 'webmanifest', 'xml', 'txt', 'md', 'csv', 'svg']);
 const BUILD_MARKS = /\.(tsx|jsx|vue|svelte)$/i;
 const BUILT_FOLDERS = ['dist', 'build', 'out', '_site', 'docs'];
 // A page that starts an app from its sources: a browser cannot run .ts, .tsx or .jsx.
@@ -130,7 +150,7 @@ class ZipError extends Error { constructor(code) { super(code); this.code = code
 
 /**
  * The entries a .zip lists, read from its central directory: { name, method,
- * csize, usize, at (where its bytes start), link, dir }. Refuses (ZipError)
+ * crc, csize, usize, at (where its bytes start), link, dir }. Refuses (ZipError)
  * what is not a plain .zip: no directory, more than one disk, the large form
  * (ZIP64), a password, a way of packing other than stored or deflated, or
  * places outside the bytes.
@@ -153,7 +173,7 @@ export function readZip(bytes) {
   let o = start;
   for (let i = 0; i < count; i++) {
     if (u32(o) !== 0x02014b50) throw new ZipError('bad_zip');
-    const madeBy = u16(o + 4), flags = u16(o + 8), method = u16(o + 10), csize = u32(o + 20), usize = u32(o + 24);
+    const madeBy = u16(o + 4), flags = u16(o + 8), method = u16(o + 10), crc = u32(o + 16), csize = u32(o + 20), usize = u32(o + 24);
     const nlen = u16(o + 28), xlen = u16(o + 30), clen = u16(o + 32), attrs = u32(o + 38), local = u32(o + 42);
     if (o + 46 + nlen > b.length) throw new ZipError('bad_zip');
     const raw = b.subarray(o + 46, o + 46 + nlen);
@@ -171,7 +191,7 @@ export function readZip(bytes) {
     const at = local + 30 + u16(local + 26) + u16(local + 28);
     if (at + csize > start) throw new ZipError('bad_zip');
     if (method === 0 && csize !== usize) throw new ZipError('bad_zip');
-    out.push({ name, method, csize, usize, at, link });
+    out.push({ name, method, crc, csize, usize, at, link });
   }
   return out;
 }
@@ -200,29 +220,71 @@ async function unpack(b, e) {
   return out;
 }
 
-/** A folder every file is in, with nothing beside it: "my-site/" of "my-site/index.html", as a .zip of a folder has. */
-function wrapper(paths) {
-  if (!paths.length || paths.some(p => !p.includes('/'))) return '';
-  const top = paths[0].split('/')[0];
-  return paths.every(p => p.split('/')[0] === top) ? `${top}/` : '';
+// The CRC-32 a .zip keeps for each file: a damaged .zip whose bytes were cut or changed is refused.
+const CRC = new Int32Array(256).map((_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c; });
+function crc32(b) { let c = -1; for (let i = 0; i < b.length; i++) c = CRC[(c ^ b[i]) & 0xff] ^ (c >>> 8); return (c ^ -1) >>> 0; }
+
+/** A name as the .zip spells it, with "\" as "/" and a leading "./" taken off: only to find the folder around the site. */
+const spelled = (raw) => { let p = String(raw).replace(/\\/g, '/'); while (p.startsWith('./')) p = p.slice(2); return p; };
+
+/**
+ * A folder every file is in, with nothing beside it: "my-site/" of
+ * "my-site/index.html", as a .zip of a folder or a chosen folder has. What a
+ * computer adds beside it (__MACOSX, .DS_Store, a hidden folder) does not
+ * count. Its own name may hold any character: it is not part of any place.
+ */
+function wrapper(names) {
+  const seen = names.filter(n => !(QUIET.has(n.split('/')[0]) || (!n.includes('/') && n.startsWith('.'))));
+  for (const list of [seen, seen.filter(n => !n.startsWith('.'))]) {
+    if (!list.length || list.some(n => !n.includes('/'))) continue;
+    const top = list[0].split('/')[0];
+    if (list.every(n => n.split('/')[0] === top)) return `${top}/`;
+  }
+  return '';
 }
 
 /**
  * The site in a .zip: which files are its pages and pictures, where its home
- * page is, and what was left out. Answers { ok: true, files: [{ path, bytes }],
- * bytes, left: [{ path, why }], hidden } or a refusal { ok: false, code,
- * status, error }. Reads nothing but `bytes`.
+ * page is, and what was left out. Answers { ok: true, files: [{ path, size,
+ * text? }], bytes, left: [{ path, why }], hidden, zip } or a refusal { ok:
+ * false, code, status, error }. Reads nothing but `bytes`.
+ *
+ * Every file is unpacked once here, one at a time, to check its size and its
+ * CRC-32, and let go again: only the text files that go inside the tree
+ * request (`text`, up to INLINE_MOST in all) are kept. bytesOf() unpacks a
+ * file again when it is written.
  */
 export async function siteFromZip(bytes) {
   const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
   let entries;
   try { entries = readZip(b); } catch (e) { return refusal(e.code || 'bad_zip'); }
+  // A place outside the folder is refused whatever folder is around it, so every whole name is checked first.
+  const names = [];
+  for (const e of entries) {
+    const whole = e.dir ? e.name.replace(/[\\/]+$/, '') : e.name;
+    if (e.dir && (whole === '' || whole === '.')) continue;   // a "./" folder entry, as some tools write: nothing
+    const c = cleanPath(whole);
+    if (c.refuse) return refusal(c.refuse);
+    if (!e.dir) names.push(spelled(e.name));
+  }
+  // A folder all the files are in is not part of their places: "my-site/index.html" is the home page, and
+  // "my-site/_redirects" is the site's own _redirects. It is found before any name is judged.
+  let cut = '';
+  for (let i = 0; i < 3; i++) {
+    const inside = names.filter(n => n.startsWith(cut)).map(n => n.slice(cut.length));
+    if (inside.includes('index.html')) break;
+    const w = wrapper(inside);
+    if (!w) break;
+    cut += w;
+  }
   const left = [];
   let hidden = 0;
   const kept = [], every = [];
   for (const e of entries) {
-    if (e.dir) { const c = cleanPath(e.name.replace(/[\\/]+$/, '')); if (c.refuse) return refusal(c.refuse); continue; }
-    const c = cleanPath(e.name);
+    if (e.dir) continue;
+    const n = spelled(e.name);
+    if (!n.startsWith(cut)) { hidden++; continue; }   // beside the folder around the site: what a computer adds
+    const c = cleanPath(n.slice(cut.length));
     if (c.refuse) return refusal(c.refuse);
     every.push(c.path);
     if (c.skip === 'hidden') { hidden++; continue; }
@@ -231,17 +293,8 @@ export async function siteFromZip(bytes) {
     if (e.usize > MOST_FILE_BYTES) { left.push({ path: c.path, why: 'large' }); continue; }
     kept.push({ path: c.path, e });
   }
-  // A folder all the files are in is not part of their places: "my-site/index.html" is the home page.
-  let cut = '';
-  for (let i = 0; i < 3; i++) {
-    const w = wrapper(kept.map(f => f.path.slice(cut.length)));
-    if (!w || kept.some(f => f.path.slice(cut.length) === 'index.html')) break;
-    cut += w;
-  }
-  const at = (p) => p.slice(cut.length);
-  const files = kept.map(f => ({ path: at(f.path), e: f.e })).filter(f => f.path !== CONFIG_FILE);   // the site's settings file is Kiln's to write
-  const inside = every.filter(p => p.startsWith(cut)).map(at);
-  const built = inside.includes('package.json') || inside.some(p => p.startsWith('src/') || BUILD_MARKS.test(p));
+  const files = kept.filter(f => f.path !== CONFIG_FILE);   // the site's settings file is Kiln's to write
+  const built = every.includes('package.json') || every.some(p => p.startsWith('src/') || BUILD_MARKS.test(p));
   const home = files.find(f => f.path === 'index.html');
   if (!home) {
     if (built) {
@@ -251,38 +304,63 @@ export async function siteFromZip(bytes) {
     const deeper = files.filter(f => f.path.endsWith('/index.html')).sort((x, y) => x.path.split('/').length - y.path.split('/').length)[0];
     return deeper ? refusal('home_in_folder', { folder: `${cut}${deeper.path.slice(0, -'/index.html'.length)}` }) : refusal('no_home');
   }
+  // One place, one file: two files at the same place (index.html twice, or x\y.html beside x/y.html), or a file
+  // whose name is also a folder of another file, cannot both be written.
+  const places = new Set([CONFIG_FILE]);
+  for (const f of files) { if (places.has(f.path)) return refusal('same_name'); places.add(f.path); }
+  for (const p of places) { const parts = p.split('/'); for (let i = 1; i < parts.length; i++) if (places.has(parts.slice(0, i).join('/'))) return refusal('same_name'); }
   if (files.length > MOST_FILES) return refusal('too_many');
   const declared = files.reduce((n, f) => n + f.e.usize, 0);
   if (declared > MOST_BYTES) return refusal('too_big');
+  const strict = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }), loose = new TextDecoder();
   const out = [];
-  let total = 0;
+  let total = 0, inline = 0;
   try {
     for (const f of files) {
       const got = await unpack(b, f.e);
+      if (crc32(got) !== f.e.crc) throw new ZipError('bad_zip');
       total += got.byteLength;   // never more than `declared`: each entry is exactly the size it declares
-      out.push({ path: f.path, bytes: got });
+      // Every home page, at the top or in a folder, is read for a page that starts an app from its sources.
+      if (f.path.split('/').pop() === 'index.html' && SOURCE_SCRIPT.test(loose.decode(got))) return refusal('needs_build');
+      const one = { path: f.path, size: got.byteLength, e: f.e };
+      if ((TEXT.has(extensionOf(f.path)) || TOP_SETTINGS.has(f.path)) && inline + got.byteLength <= INLINE_MOST) {
+        try { const t = strict.decode(got); if (!t.includes('\u0000')) { one.text = t; inline += got.byteLength; } } catch { /* not UTF-8: it goes as a blob */ }
+      }
+      out.push(one);
     }
   } catch (e) { return refusal(e.code || 'bad_zip'); }
-  const page = new TextDecoder().decode(out.find(f => f.path === 'index.html').bytes);
-  if (SOURCE_SCRIPT.test(page)) return refusal('needs_build');
-  return { ok: true, files: out, bytes: total, left: left.map(l => ({ path: l.path.startsWith(cut) ? at(l.path) : l.path, why: l.why })), hidden };
+  return { ok: true, files: out, bytes: total, left, hidden, zip: b };
+}
+
+/** A file of siteFromZip's answer, as bytes: its text, or unpacked again from the .zip. */
+export async function bytesOf(site, f) {
+  if (f.text != null) return new TextEncoder().encode(f.text);
+  if (!site.zip) throw new Error('the .zip was let go');
+  return unpack(site.zip, f.e);
 }
 
 // ─── The request ──────────────────────────────────────────────────────────────
 
-/** The request's body as bytes, read no further than `most`. { bytes } or { tooLarge: true }. */
+/**
+ * The request's body as bytes, read no further than `most`. { bytes } or {
+ * tooLarge: true }. With a stated length, the bytes go straight into one
+ * buffer of that size, so the .zip is never held twice.
+ */
 export async function readBytes(request, most) {
-  if (Number(request.headers.get('Content-Length') || 0) > most) return { tooLarge: true };
+  const said = Number(request.headers.get('Content-Length') || 0);
+  if (said > most) return { tooLarge: true };
   if (!request.body) return { bytes: new Uint8Array(0) };
   const r = request.body.getReader();
+  const room = said > 0 ? new Uint8Array(said) : null;
   const parts = []; let n = 0;
   for (;;) {
     const { done, value } = await r.read();
     if (done) break;
+    if (n + value.byteLength > (room ? said : most)) { try { await r.cancel(); } catch { /* closed */ } return { tooLarge: true }; }
+    if (room) room.set(value, n); else parts.push(value);
     n += value.byteLength;
-    if (n > most) { try { await r.cancel(); } catch { /* closed */ } return { tooLarge: true }; }
-    parts.push(value);
   }
+  if (room) return { bytes: n === said ? room : room.subarray(0, n) };
   const out = new Uint8Array(n); let k = 0;
   for (const p of parts) { out.set(p, k); k += p.byteLength; }
   return { bytes: out };
@@ -296,42 +374,84 @@ async function takeLock(env, key) {
   return (await env.KILN.get(key)) === mine;
 }
 
-function base64(bytes) {
-  let s = '';
-  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
-  return btoa(s);
+const B64 = new TextEncoder().encode('ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/');
+/**
+ * A blob request's JSON body, as bytes, with the file's base64 written
+ * straight into it: no text copy of the file and no second JSON copy is made,
+ * so a file of 10 MB is one body of 13.4 MB.
+ */
+export function blobBody(bytes) {
+  const head = new TextEncoder().encode('{"encoding":"base64","content":"'), tail = new TextEncoder().encode('"}');
+  const n = bytes.length;
+  const out = new Uint8Array(head.length + 4 * Math.ceil(n / 3) + tail.length);
+  out.set(head, 0);
+  let o = head.length, i = 0;
+  for (; i + 2 < n; i += 3) {
+    const v = (bytes[i] << 16) | (bytes[i + 1] << 8) | bytes[i + 2];
+    out[o++] = B64[v >> 18]; out[o++] = B64[(v >> 12) & 63]; out[o++] = B64[(v >> 6) & 63]; out[o++] = B64[v & 63];
+  }
+  if (i < n) {
+    const two = i + 1 < n;
+    const v = (bytes[i] << 16) | ((two ? bytes[i + 1] : 0) << 8);
+    out[o++] = B64[v >> 18]; out[o++] = B64[(v >> 12) & 63]; out[o++] = two ? B64[(v >> 6) & 63] : 61; out[o++] = 61;
+  }
+  out.set(tail, o);
+  return out;
 }
 
+/** Its JSON when GitHub answered as `status` (or any success). The error names the step and GitHub's answer, never a file. */
 async function must(res, what, status = null) {
-  if (!(status ? res.status === status : res.ok)) throw new Error(`${what} answered ${res.status}`);
+  if (!(status ? res.status === status : res.ok)) throw new Error(`${what}: GitHub answered ${res.status}`);
   return res.json();
 }
 
-/** Every file as a blob, then one tree of them and nothing else, one commit on top of the branch, and the branch moved to it. */
-async function writeFiles(env, { site, branch, files, worker, sign, pkcs1 }) {
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+/**
+ * A request to GitHub that waits once when GitHub says to: a 403 or 429 with
+ * `retry-after`, or with no requests left until `x-ratelimit-reset`, up to
+ * MOST_WAIT_S. Any other answer, or a longer wait, is answered as it came.
+ */
+async function patient(send, wait = sleep) {
+  const res = await send();
+  if (res.status !== 403 && res.status !== 429) return res;
+  const after = res.headers.get('retry-after');
+  const reset = Number(res.headers.get('x-ratelimit-reset'));
+  const s = after != null && after !== '' && Number.isFinite(Number(after)) ? Number(after)
+    : res.headers.get('x-ratelimit-remaining') === '0' && reset ? reset - Math.floor(Date.now() / 1000) : null;
+  if (s == null || s < 0 || s > MOST_WAIT_S) return res;
+  await wait(s * 1000 + 250);
+  return send();
+}
+
+/**
+ * The files of `site` (siteFromZip's answer) as one commit on top of the
+ * branch, and the branch moved to it. Text files go inside the one tree
+ * request; every other file is a blob, one at a time, BLOB_GAP_MS apart.
+ */
+async function writeFiles(env, { site, branch, got, worker, sign, pkcs1, wait = sleep }) {
   const token = await keepToken(env, { sign, pkcs1 });
   const repo = site.repo;
-  const ref = await gh(token, 'GET', `/repos/${repo}/git/ref/heads/${refPath(branch)}`);
+  const call = (method, path, body) => patient(() => gh(token, method, path, body), wait);
+  const ref = await call('GET', `/repos/${repo}/git/ref/heads/${refPath(branch)}`);
   if (ref.status === 401) await forgetKeepToken(env);
-  const head = (await must(ref, `GET /repos/${repo}/git/ref/heads/${branch}`))?.object?.sha;
+  const head = (await must(ref, 'Reading the branch'))?.object?.sha;
   if (!head) throw new Error(`${repo} has no ${branch} branch`);
-  const settings = new TextEncoder().encode(kilnConfigFile({ repo, branch, worker, siteName: site.name || '', preview: previewPattern(env, site) || '' }));
-  const all = [...files, { path: CONFIG_FILE, bytes: settings }];
-  const entries = new Array(all.length);
-  let next = 0;
-  const one = async () => {
-    for (;;) {
-      const i = next++;
-      if (i >= all.length) return;
-      const f = all[i];
-      const made = await must(await gh(token, 'POST', `/repos/${repo}/git/blobs`, { content: base64(f.bytes), encoding: 'base64' }), `POST /repos/${repo}/git/blobs (${f.path})`, 201);
-      entries[i] = { path: f.path, mode: '100644', type: 'blob', sha: made.sha };   // a file, always: never a link, never a program
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(AT_ONCE, all.length) }, one));
-  const tree = await must(await gh(token, 'POST', `/repos/${repo}/git/trees`, { tree: entries }), `POST /repos/${repo}/git/trees`, 201);
-  const commit = await must(await gh(token, 'POST', `/repos/${repo}/git/commits`, { message: FILES_MESSAGE, tree: tree.sha, parents: [head] }), `POST /repos/${repo}/git/commits`, 201);
-  await must(await gh(token, 'PATCH', `/repos/${repo}/git/refs/heads/${refPath(branch)}`, { sha: commit.sha, force: false }), `PATCH /repos/${repo}/git/refs/heads/${branch}`);
+  const shas = new Map();
+  let slot = 0;
+  for (const f of got.files.filter(x => x.text == null)) {
+    const at = Math.max(Date.now(), slot);
+    slot = at + BLOB_GAP_MS;
+    if (at > Date.now()) await wait(at - Date.now());
+    const made = await must(await call('POST', `/repos/${repo}/git/blobs`, blobBody(await bytesOf(got, f))), 'Writing a file', 201);
+    shas.set(f.path, made.sha);
+  }
+  got.zip = null;   // every file is at GitHub or in its text now: the .zip can go
+  // A file, always: never a link, never a program.
+  const tree = got.files.map(f => (f.text != null ? { path: f.path, mode: '100644', type: 'blob', content: f.text } : { path: f.path, mode: '100644', type: 'blob', sha: shas.get(f.path) }));
+  tree.push({ path: CONFIG_FILE, mode: '100644', type: 'blob', content: kilnConfigFile({ repo, branch, worker, siteName: site.name || '', preview: previewPattern(env, site) || '' }) });
+  const made = await must(await call('POST', `/repos/${repo}/git/trees`, { tree }), 'Writing the tree', 201);
+  const commit = await must(await call('POST', `/repos/${repo}/git/commits`, { message: FILES_MESSAGE, tree: made.sha, parents: [head] }), 'Writing the commit', 201);
+  await must(await call('PATCH', `/repos/${repo}/git/refs/heads/${refPath(branch)}`, { sha: commit.sha, force: false }), 'Moving the branch');
   return commit.sha;
 }
 
@@ -357,6 +477,9 @@ export async function filesStart(env, { accountId, name, key, plan = null, worke
   const had = await keyedSite(env, accountId, key);
   if (had === undefined) return refusal('not_set_up');
   if (had) return { ok: true, site: had, again: true };
+  // A key whose site was removed is free again: its old row goes first, so the new site can take the key.
+  try { await env.kiln_cloud.prepare('DELETE FROM uploads WHERE account_id = ? AND ukey = ? AND NOT EXISTS (SELECT 1 FROM sites s WHERE s.id = uploads.site_id AND s.account_id = uploads.account_id AND s.kept = 1)').bind(accountId, key).run(); }
+  catch { return refusal('not_set_up'); }
   return startKept(env, {
     accountId, name, worker, by, sign, pkcs1, register, forget, note, now, empty: true,
     about: ["Its files: from a folder or a .zip on the person's computer"],
@@ -381,20 +504,29 @@ export async function filesIn(env, { site, accountId, request, worker, sign, pkc
   if (!hasAccess(site)) return answer(refusal('plan_ended'));
   if (row.state === 'done') return answer(refusal('already_in'));
   if (Number(row.tries) >= MOST_TRIES) return answer(refusal('no_more_tries'));
+  const read = await readBytes(request, MOST_ZIP_BYTES);
+  if (read.tooLarge) return answer(refusal('too_big'));
+  const got = await siteFromZip(read.bytes);
+  read.bytes = null;   // `got.zip` holds it until the blobs are written
+  if (!got.ok) return answer(got);
+  // The lock is taken once the body is in, so a slow upload never outlasts it, and the row is read again under it.
   const lock = `fileslock:${site.id}`;
   if (!(await takeLock(env, lock))) return answer(refusal('busy'));
   try {
-    const read = await readBytes(request, MOST_ZIP_BYTES);
-    if (read.tooLarge) return answer(refusal('too_big'));
-    const got = await siteFromZip(read.bytes);
-    if (!got.ok) return answer(got);
+    row = await env.kiln_cloud.prepare('SELECT * FROM uploads WHERE site_id = ? AND account_id = ?').bind(site.id, accountId).first();
+    if (!row) return answer(refusal('not_files'));
+    if (row.state === 'done') return answer(refusal('already_in'));
+    if (Number(row.tries) >= MOST_TRIES) return answer(refusal('no_more_tries'));
     await env.kiln_cloud.prepare('UPDATE uploads SET tries = tries + 1, updated_at = ? WHERE site_id = ?').bind(now, site.id).run();
     let commit;
-    try { commit = await writeFiles(env, { site, branch: row.branch || 'main', files: got.files, worker, sign, pkcs1 }); }
+    try { commit = await writeFiles(env, { site, branch: row.branch || 'main', got, worker, sign, pkcs1 }); }
     catch (e) {
+      const tries = Number(row.tries) + 1;
       const detail = String((e && e.message) || e).slice(0, 300);
-      console.warn(JSON.stringify({ evt: 'files_not_saved', repo: site.repo, detail }));
-      try { await note(`Kiln could not save the files of ${site.repo}`, [`Try: ${Number(row.tries) + 1} of ${MOST_TRIES}`, `What went wrong: ${detail}`, 'The site is as it was. Its owner was told to press Try again, which sends the files to the same site.']); } catch { /* logged above */ }
+      console.warn(JSON.stringify({ evt: 'files_not_saved', repo: site.repo, tries, detail }));
+      // The operator hears once for a site, when its last try fails and its owner is told to write in. The mail
+      // names the step and GitHub's answer, never a file from the .zip.
+      if (tries >= MOST_TRIES) { try { await note(`Kiln could not save the files of ${site.repo}`, [`Try ${tries} of ${MOST_TRIES}, the last: its owner is told to write to hello@kilncms.com.`, `What went wrong: ${detail}`, 'The site is as it was, with no files.']); } catch { /* logged above */ } }
       return answer(refusal('not_saved'));
     }
     await env.kiln_cloud.prepare("UPDATE uploads SET state = 'done', files = ?, bytes = ?, commit_sha = ?, updated_at = ? WHERE site_id = ?")
@@ -403,4 +535,30 @@ export async function filesIn(env, { site, accountId, request, worker, sign, pkc
   } finally {
     try { await env.KILN.delete(lock); } catch { /* it runs out by itself */ }
   }
+}
+
+// ─── With the site ────────────────────────────────────────────────────────────
+
+/** The site's upload row goes with the site: both removes call this, and so does a start that is undone. A database without 0040 has none. */
+export async function forgetUpload(env, siteId) {
+  try { await env.kiln_cloud.prepare('DELETE FROM uploads WHERE site_id = ?').bind(String(siteId)).run(); } catch { /* no table: nothing to forget */ }
+}
+
+/** The upload row of a site, or null (also where the table is missing). */
+export async function uploadOf(env, siteId) {
+  try { return await env.kiln_cloud.prepare('SELECT * FROM uploads WHERE site_id = ?').bind(String(siteId)).first() || null; } catch { return null; }
+}
+
+/**
+ * The operator's one note when a site made from uploaded files first goes up.
+ * Anyone can sign up and send any page, so the note names its address and
+ * account, for an obvious phishing page to be taken down (runbook, Hosting).
+ * It carries the site's repository, address and account, nothing from the .zip.
+ */
+export function uploadedHostingNote({ repo, url, files, by, accountId }) {
+  return {
+    subject: `Kiln hosts ${repo}, made from uploaded files`,
+    lines: [`By: ${by}`, `Account: ${accountId}`, `Address: ${url}`, `Files: ${files}`,
+      "Its files came from the person's computer. Open the address once: if it is a phishing or harmful page, take it down as the runbook's Hosting section says."],
+  };
 }
