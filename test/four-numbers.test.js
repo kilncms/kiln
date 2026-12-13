@@ -405,7 +405,7 @@ test('Stripe\'s fees: the sales tax Stripe collects is neither money in nor a fe
   assert.deepEqual(feeParts(bt('d', NOW, { type: 'adjustment', reporting_category: 'dispute', amount: -1604, fee: 1500, net: -3104 })), { charged: -1604, fees: 1500 });
   assert.equal(feeParts(bt('p', NOW, { type: 'payout', reporting_category: 'payout', amount: -5000, fee: 0, net: -5000 })), null);
   // This month, last month and the last 30 days, each from local midnight in Atlanta.
-  assert.deepEqual(feeWindows(NOW).map(w => [w.key, w.from, w.to]), [['month', Date.UTC(2026, 11, 1, 5), NOW], ['last_month', Date.UTC(2026, 10, 1, 4), Date.UTC(2026, 11, 1, 5)], ['last30', Date.UTC(2026, 10, 8, 5), NOW]]);
+  assert.deepEqual(feeWindows(NOW).map(w => [w.key, w.from, w.to]), [['month', Date.UTC(2026, 11, 1, 5), NOW], ['last_month', Date.UTC(2026, 10, 1, 4), Date.UTC(2026, 11, 1, 5)], ['last30', Date.UTC(2026, 10, 7, 5), Date.UTC(2026, 11, 7, 5)]]);
 });
 
 test('Stripe\'s fees: one read of the balance transactions, page by page, kept as totals only; a refusal is "refused", anything else "not read"', async () => {
@@ -430,7 +430,7 @@ test('Stripe\'s fees: one read of the balance transactions, page by page, kept a
     assert.deepEqual(got, { at: NOW, state: 'ok', other_currency: 1, windows: [
       { key: 'month', from: Date.UTC(2026, 11, 1, 5), to: NOW, charged: 14.99, fees: 1.4, net: 13.59 },
       { key: 'last_month', from: Date.UTC(2026, 10, 1, 4), to: Date.UTC(2026, 11, 1, 5), charged: 29.98, fees: 1.56, net: 28.42 },
-      { key: 'last30', from: Date.UTC(2026, 10, 8, 5), to: NOW, charged: 29.98, fees: 2.18, net: 27.8 },
+      { key: 'last30', from: Date.UTC(2026, 10, 7, 5), to: Date.UTC(2026, 11, 7, 5), charged: 29.98, fees: 2.18, net: 27.8 },
     ] });
     assert.ok(!JSON.stringify(got).includes('t1'), 'no transaction is kept');
   });
@@ -470,4 +470,22 @@ test('Stripe\'s fees are read once an Eastern day by the scheduled run, an hour 
   assert.ok(moneyLines({ ...base, fees: { state: 'not_read' } }).includes("- Stripe's fees: not known (Stripe could not be read)"));
   assert.ok(!moneyLines({ ...base, fees: null }).some(l => l.includes('Stripe')));
   assert.equal(moneyToSay({ now: 0, costs: 0, numbers: {}, fees: kept }), true);
+});
+
+test('Stripe\'s fees: the last 30 days are 30 whole Eastern days, also across a clock change; a page Stripe does not answer is given up', async (t) => {
+  for (const now of [Date.UTC(2026, 11, 13, 5, 0, 30), Date.UTC(2026, 10, 20, 5, 1), Date.UTC(2027, 2, 20, 4, 1)]) {
+    const w = feeWindows(now).find(x => x.key === 'last30');
+    assert.equal(w.to, easternDayStart(now));
+    assert.equal(Math.round((w.to - w.from) / 3600e3 / 24), 30);
+  }
+  const env = { KILN: fakeKV(), STRIPE_SECRET_KEY: 'sk_test_key' };
+  // AbortSignal.timeout's timer does not hold Node open, so the test holds it while it waits.
+  const hold = setInterval(() => {}, 1000);
+  t.after(() => clearInterval(hold));
+  await withFetch((url, init) => new Promise((_, reject) => init.signal?.addEventListener('abort', () => reject(new Error('aborted')))), async (calls) => {
+    const t0 = Date.now();
+    assert.deepEqual(await readStripeFees(env, { now: NOW, callMs: 50 }), { at: NOW, state: 'not_read' });
+    assert.equal(calls.length, 1);
+    assert.ok(Date.now() - t0 < 2000, 'given up after the time limit');
+  });
 });

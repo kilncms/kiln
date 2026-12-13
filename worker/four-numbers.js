@@ -398,18 +398,25 @@ export async function saveCosts(env, list) {
 export const FEES_KEY = 'ops:stripe-fees';
 /** At most this many pages of 100 balance transactions in one read; more and the totals are not known (`too_many`). */
 export const FEES_PAGES = 30;
+/** One page Stripe has not answered in this long is given up; and the whole read stops after FEES_READ_MS. */
+export const FEES_CALL_MS = 8000;
+export const FEES_READ_MS = 25000;
 // Stripe's reporting categories (its `type` where a line has none), as the books sort them.
 const SALE = ['charge', 'payment'];
 const BACK = ['refund', 'payment_refund', 'partial_capture_reversal', 'dispute', 'dispute_reversal'];
 const FEE = ['fee', 'tax', 'network_cost'];
 
-/** The windows Stripe's fees are given for, on Eastern time: this month to now, last month, and the last 30 days. */
+/**
+ * The windows Stripe's fees are given for, on Eastern time: this month to now, last month, and the last 30
+ * days, which are the 30 whole days before today: the totals are read once a day, just after midnight, and
+ * shown all day, so a window ending "now" would hold 29 days and a few seconds.
+ */
 export function feeWindows(now) {
   const [y, m] = ymd(now), month = easternMidnight(y, m, 1);
   return [
     { key: 'month', from: month, to: now },
     { key: 'last_month', from: easternMidnight(y, m - 1, 1), to: month },
-    { key: 'last30', from: windows(now).last30[0], to: now },
+    { key: 'last30', from: easternDayStart(now, -WINDOW_DAYS), to: easternDayStart(now) },
   ];
 }
 
@@ -436,17 +443,20 @@ export function feeParts(t) {
  * One read of Stripe's balance transactions since the earliest window began:
  * { at, state: 'ok', windows: [{ key, from, to, charged, fees, net }] } in
  * dollars, or { at, state } when it could not be read: 'refused' (the key may
- * not read the balance: 401 or 403), 'not_read' (anything else), 'too_many'.
+ * not read the balance: 401 or 403), 'not_read' (anything else, a page not
+ * answered within `callMs` or a read longer than `readMs` too), 'too_many'.
  * Only totals: no line, no customer, no Stripe message is kept or logged.
  * Money in another currency than dollars is counted in `other_currency`.
  */
-export async function readStripeFees(env, { now = Date.now() } = {}) {
+export async function readStripeFees(env, { now = Date.now(), callMs = FEES_CALL_MS, readMs = FEES_READ_MS } = {}) {
+  const began = Date.now();
   const wins = feeWindows(now);
   const sums = wins.map(w => ({ ...w, charged: 0, fees: 0 }));
   const q = { limit: '100', 'created[gte]': String(Math.floor(Math.min(...wins.map(w => w.from)) / 1000)), 'created[lte]': String(Math.floor(now / 1000)) };
   let after = null, other = 0;
   for (let page = 0; page < FEES_PAGES; page++) {
-    const r = await stripeCall(env, 'GET', `/balance_transactions?${new URLSearchParams(after ? { ...q, starting_after: after } : q)}`);
+    if (Date.now() - began > readMs) return { at: now, state: 'not_read' };
+    const r = await stripeCall(env, 'GET', `/balance_transactions?${new URLSearchParams(after ? { ...q, starting_after: after } : q)}`, null, { timeoutMs: callMs });
     if (!r.ok) return { at: now, state: r.status === 401 || r.status === 403 ? 'refused' : 'not_read' };
     const list = Array.isArray(r.body?.data) ? r.body.data : [];
     for (const t of list) {
