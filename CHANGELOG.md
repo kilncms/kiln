@@ -6,6 +6,14 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.19.28] - 2026-12-13
+
+### Added
+- Kiln Cloud + hosting: "In files on my computer" in the dashboard's add-a-site wizard. A person drops the folder of a finished site, or a .zip of it (up to 400 files, 30 MB in all, 10 MB for one file); the browser reads it and shows what goes in and what is left out before anything is sent, and Kiln checks every name and file again, keeps the files in a private repository and puts the site up, ready for the editor. A send that is cut off is sent again to the same site, never a second one. Source that still needs a build step (a Vite or React project's `src`) is refused with the folder to choose instead. The operator is told the first time each uploaded site goes up. Behind the `FILES_UPLOAD` setting (exactly `on`), off by default; migration 0040 adds the `uploads` table (a random key, counts and the commit for each such site, no file names).
+
+### Fixed
+- The operator runbook's steps for deleting an account showed the marks of an unfinished merge since December 5; both of their lines are kept, and a test now fails on any merge mark left in the worker, the editor, the command line or the docs.
+
 ## [0.19.27] - 2026-12-13
 
 ### Changed
