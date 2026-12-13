@@ -14,7 +14,8 @@ import assert from 'node:assert/strict';
 import { generateKeyPairSync } from 'node:crypto';
 import { deflateRawSync } from 'node:zlib';
 import worker from '../worker/index.js';
-import { cleanPath, siteFromZip, filesUploadOn, filesSentence, MOST_FILES, MOST_BYTES, MOST_ZIP_BYTES, MOST_TRIES, FILES_MESSAGE } from '../worker/files-in.js';
+import { cleanPath, siteFromZip, bytesOf, blobBody, uploadedHostingNote, filesUploadOn, filesSentence, MOST_FILES, MOST_FILE_BYTES, MOST_BYTES, MOST_ZIP_BYTES, MOST_TRIES, INLINE_MOST, FILES_MESSAGE } from '../worker/files-in.js';
+import { RUNBOOK_HTML } from '../worker/runbook.js';
 import { fakeKV, withFetch, jsonRes } from './worker-harness.js';
 import { cloudEnv, d1Skip } from './d1-fake.js';
 
@@ -31,7 +32,7 @@ const PAGE = (t) => `<!doctype html><html><head><title>${t}</title></head><body>
 const CRC = new Int32Array(256).map((_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c; });
 const crc32 = (b) => { let c = -1; for (const x of b) c = CRC[(c ^ x) & 0xff] ^ (c >>> 8); return (c ^ -1) >>> 0; };
 /**
- * entries: [{ name, data, deflate, link, locked, usize (a lie about the unpacked size), method }].
+ * entries: [{ name, data, deflate, link, locked, usize (a lie about the unpacked size), method, crc (a wrong CRC-32) }].
  * `zip64`: the end record says the large form.
  */
 function zip(entries, { zip64 = false } = {}) {
@@ -46,11 +47,11 @@ function zip(entries, { zip64 = false } = {}) {
     const flags = 0x800 | (e.locked ? 1 : 0);
     const l = Buffer.alloc(30);
     l.writeUInt32LE(0x04034b50, 0); l.writeUInt16LE(20, 4); l.writeUInt16LE(flags, 6); l.writeUInt16LE(method, 8);
-    l.writeUInt32LE(crc32(data), 14); l.writeUInt32LE(packed.length, 18); l.writeUInt32LE(usize, 22); l.writeUInt16LE(name.length, 26);
+    l.writeUInt32LE(e.crc ?? crc32(data), 14); l.writeUInt32LE(packed.length, 18); l.writeUInt32LE(usize, 22); l.writeUInt16LE(name.length, 26);
     locals.push(l, name, packed);
     const c = Buffer.alloc(46);
     c.writeUInt32LE(0x02014b50, 0); c.writeUInt16LE((3 << 8) | 20, 4); c.writeUInt16LE(20, 6); c.writeUInt16LE(flags, 8); c.writeUInt16LE(method, 10);
-    c.writeUInt32LE(crc32(data), 16); c.writeUInt32LE(packed.length, 20); c.writeUInt32LE(usize, 24); c.writeUInt16LE(name.length, 28);
+    c.writeUInt32LE(e.crc ?? crc32(data), 16); c.writeUInt32LE(packed.length, 20); c.writeUInt32LE(usize, 24); c.writeUInt16LE(name.length, 28);
     c.writeUInt32LE(((e.link ? 0o120777 : e.name.endsWith('/') ? 0o40755 : 0o100644) << 16) >>> 0, 38); c.writeUInt32LE(at, 42);
     centrals.push(c, name);
     at += 30 + name.length + packed.length;
@@ -79,14 +80,14 @@ const SITE = [
 
 // ─── GitHub, as far as starting a site and writing its files needs it ────────
 
-/** `fail`: 'blobs' breaks every blob write until `fail` is cleared. */
+/** `fail`: 'blobs' breaks every blob write until `fail` is cleared. `slow`: that many blob writes are answered 429 with retry-after 0. */
 function fakeHub() {
-  const hub = { repos: new Map(), made: [], unsafe: [], other: [], fail: null, n: 0 };
+  const hub = { repos: new Map(), made: [], unsafe: [], other: [], fail: null, slow: 0, n: 0, blobBodies: [], writes: [] };
   hub.handler = async (url, init) => {
     const u = new URL(url);
     if (u.hostname !== 'api.github.com') { hub.other.push(url); return jsonRes({}, 500); }
     const p = u.pathname, m = init.method, auth = (init.headers && init.headers.Authorization) || '';
-    const body = typeof init.body === 'string' ? JSON.parse(init.body) : null;
+    const body = typeof init.body === 'string' ? JSON.parse(init.body) : init.body instanceof Uint8Array ? JSON.parse(new TextDecoder().decode(init.body)) : null;
     if (m === 'DELETE' || /\/transfer$/.test(p) || (m === 'PATCH' && /^\/repos\/[^/]+\/[^/]+$/.test(p))) { hub.unsafe.push(`${m} ${p}`); return jsonRes({}, 500); }
     if ((p === '/orgs/kiln-sites/installation' && m === 'GET') || (p === '/app/installations/77/access_tokens' && m === 'POST')) {
       if (!JWT.test(auth)) return jsonRes({ message: 'A JSON web token could not be decoded' }, 401);
@@ -102,7 +103,10 @@ function fakeHub() {
     const hit = p.match(/^\/repos\/(kiln-sites\/[^/]+)\/git\/(.+)$/);
     const repo = hit && hub.repos.get(hit[1]);
     if (repo && m === 'GET' && hit[2] === 'ref/heads/main') return jsonRes({ object: { sha: repo.head } });
+    if (repo) hub.writes.push(`${m} ${hit[2]}`);
     if (repo && m === 'POST' && hit[2] === 'blobs') {
+      hub.blobBodies.push(init.body instanceof Uint8Array ? 'bytes' : typeof init.body);
+      if (hub.slow > 0) { hub.slow--; return new Response('{"message":"You have exceeded a secondary rate limit."}', { status: 429, headers: { 'retry-after': '0', 'Content-Type': 'application/json' } }); }
       if (hub.fail === 'blobs') return jsonRes({ message: 'Server Error' }, 500);
       const sha = `b${++hub.n}`; repo.blobs.set(sha, Buffer.from(body.content, 'base64')); return jsonRes({ sha }, 201);
     }
@@ -151,7 +155,7 @@ function headFiles(hub, repo) {
   const r = hub.repos.get(repo);
   const c = r.commits.get(r.head);
   if (!c) return null;
-  return Object.fromEntries(r.trees.get(c.tree).tree.map(e => [e.path, { mode: e.mode, text: r.blobs.get(e.sha).toString() }]));
+  return Object.fromEntries(r.trees.get(c.tree).tree.map(e => [e.path, { mode: e.mode, inline: e.content != null, text: e.content != null ? e.content : r.blobs.get(e.sha).toString() }]));
 }
 const startedSite = async (w) => { const s = await start(w); assert.equal(s.status, 200, JSON.stringify(s.json)); return s.json.site; };
 
@@ -175,7 +179,8 @@ test('the site in a .zip: the folder around it is dropped, what it does not need
   const got = await siteFromZip(zip(SITE));
   assert.equal(got.ok, true, JSON.stringify(got));
   assert.deepEqual(got.files.map(f => f.path).sort(), ['about.html', 'css/site.css', 'img/café menu.png', 'index.html']);
-  assert.equal(new TextDecoder().decode(got.files.find(f => f.path === 'index.html').bytes), PAGE('Home'));
+  assert.equal(new TextDecoder().decode(await bytesOf(got, got.files.find(f => f.path === 'index.html'))), PAGE('Home'));
+  assert.equal(new TextDecoder().decode(await bytesOf(got, got.files.find(f => f.path === 'img/café menu.png'))), 'png-bytes');
   assert.deepEqual(got.left, [{ path: 'menu.psd', why: 'type' }, { path: 'link.html', why: 'link' }, { path: 'what?.html', why: 'name' }]);
   assert.equal(got.hidden, 4);
   assert.equal(got.bytes, PAGE('Home').length + PAGE('About').length + 'h1{color:brown}'.length + 'png-bytes'.length);
@@ -207,26 +212,30 @@ test('a .zip that is not a plain .zip, is locked, lists a place outside its fold
     // a bomb: 10 MB of zeros that says it is 100 bytes
     [zip([{ name: 'index.html', data: PAGE('A') }, { name: 'bomb.txt', data: Buffer.alloc(10 * 1024 * 1024), deflate: true, usize: 100 }]), 'bad_zip'],
     // and one that says how large it is: more than a site may be, refused before anything is unpacked
-    [zip([{ name: 'index.html', data: PAGE('A') }, { name: 'a.mp4', data: Buffer.alloc(20 * 1024 * 1024), deflate: true }, { name: 'b.mp4', data: Buffer.alloc(20 * 1024 * 1024), deflate: true }]), 'too_big'],
+    [zip([{ name: 'index.html', data: PAGE('A') }, ...['a', 'b', 'c', 'd'].map(n => ({ name: `${n}.mp4`, data: Buffer.alloc(9 * 1024 * 1024), deflate: true }))]), 'too_big'],
     // one that unpacks to less than it declares
     [zip([{ name: 'index.html', data: PAGE('A') }, { name: 'short.txt', data: 'abc', deflate: true, usize: 1000 }]), 'bad_zip'],
     // the sizes declared are read before anything is unpacked: these two are not even deflated data
-    [zip([{ name: 'index.html', data: PAGE('A') }, { name: 'c.mp4', data: 'not deflated', method: 8, usize: 20 * 1024 * 1024 }, { name: 'd.mp4', data: 'not deflated', method: 8, usize: 20 * 1024 * 1024 }]), 'too_big'],
+    [zip([{ name: 'index.html', data: PAGE('A') }, ...['c', 'd', 'e', 'f'].map(n => ({ name: `${n}.mp4`, data: 'not deflated', method: 8, usize: 9 * 1024 * 1024 }))]), 'too_big'],
+    // a damaged .zip: the bytes are not the ones its CRC-32 was made from
+    [zip([{ name: 'index.html', data: PAGE('A'), crc: 12345 }]), 'bad_zip'],
+    [zip([{ name: 'index.html', data: PAGE('A') }, { name: 'a.png', data: 'png', deflate: true, crc: 1 }]), 'bad_zip'],
   ]) {
     const r = await siteFromZip(bytes);
     assert.equal(r.ok, false); assert.equal(r.code, code, `${code}: ${JSON.stringify(r).slice(0, 200)}`); plain(r.error);
   }
 });
 
-test('the limits: one file over 25 MB is left out and named, more than 400 files are refused', async () => {
-  const big = await siteFromZip(zip([{ name: 'index.html', data: PAGE('A') }, { name: 'film.mp4', data: Buffer.alloc(26 * 1024 * 1024), deflate: true }]));
+test('the limits: one file over 10 MB is left out and named, more than 400 files are refused', async () => {
+  assert.equal(MOST_FILE_BYTES, 10 * 1024 * 1024, 'what one send can hold in a Worker beside the .zip');
+  const big = await siteFromZip(zip([{ name: 'index.html', data: PAGE('A') }, { name: 'film.mp4', data: Buffer.alloc(MOST_FILE_BYTES + 1), deflate: true }]));
   assert.equal(big.ok, true); assert.deepEqual(big.left, [{ path: 'film.mp4', why: 'large' }]);
   const many = [{ name: 'index.html', data: PAGE('A') }, ...Array.from({ length: MOST_FILES }, (_, i) => ({ name: `p/${i}.html`, data: 'x' }))];
   const r = await siteFromZip(zip(many));
   assert.equal(r.code, 'too_many'); plain(r.error); assert.match(r.error, /400 files/);
   assert.equal((await siteFromZip(zip(many.slice(0, MOST_FILES)))).ok, true, 'exactly 400 is fine');
   assert.equal(MOST_BYTES, 30 * 1024 * 1024);
-  for (const code of ['not_set_up', 'not_hosted', 'bad_key', 'no_such_site', 'not_files', 'plan_ended', 'already_in', 'no_more_tries', 'busy', 'not_saved', 'too_big', 'too_many', 'bad_zip', 'locked', 'bad_path', 'no_home', 'needs_build']) plain(filesSentence(code));
+  for (const code of ['not_set_up', 'not_hosted', 'bad_key', 'no_such_site', 'not_files', 'plan_ended', 'already_in', 'no_more_tries', 'busy', 'not_saved', 'too_big', 'too_many', 'bad_zip', 'locked', 'bad_path', 'same_name', 'no_home', 'needs_build']) plain(filesSentence(code));
 });
 
 // ─── The routes ───────────────────────────────────────────────────────────────
@@ -299,6 +308,10 @@ test('the files go in as one commit on the site\'s branch, with its own settings
   assert.match(files['assets/kiln-config.js'].text, new RegExp(repo.replace('/', '\\/')));
   assert.doesNotMatch(files['assets/kiln-config.js'].text, /someone\/else/);
   assert.equal(Object.values(files).every(f => f.mode === '100644'), true);
+  // The pages, the style and the settings go inside the tree request; only the picture is a blob, sent as bytes.
+  assert.deepEqual(Object.keys(files).filter(k => !files[k].inline), ['img/café menu.png']);
+  assert.deepEqual(w.hub.blobBodies, ['bytes']);
+  assert.deepEqual(w.hub.writes, ['POST blobs', 'POST trees', 'POST commits', 'PATCH refs/heads/main']);
   const c = w.hub.repos.get(repo).commits.get(w.hub.repos.get(repo).head);
   assert.deepEqual(c.parents, ['c0']); assert.equal(c.message, FILES_MESSAGE);
   assert.deepEqual(uploads(w.env).map(u => [u.state, u.tries, u.files]), [['done', 1, 4]]);
@@ -314,7 +327,13 @@ test('a send that failed is sent again to the same site, never a second one, and
   const r = await send(w, site.id, zip(SITE));
   assert.equal(r.status, 502); assert.equal(r.json.code, 'not_saved'); plain(r.json.error);
   assert.deepEqual(uploads(w.env).map(u => [u.state, u.tries]), [['waiting', 1]]);
-  assert.equal(w.notes.length >= 1, true);
+  const failed = () => w.notes.filter(n => /could not save/.test(n));
+  assert.deepEqual(failed(), [], 'no mail to the operator for a try that is not the last');
+  w.env.kiln_cloud.db.prepare('UPDATE uploads SET tries = ?').run(MOST_TRIES - 1);
+  assert.equal((await send(w, site.id, zip(SITE))).json.code, 'not_saved');
+  assert.equal(failed().length, 1, 'one mail, when the last try fails');
+  assert.doesNotMatch(failed()[0], /café|menu\.png/, 'no name from the .zip in the mail');
+  w.env.kiln_cloud.db.prepare('UPDATE uploads SET tries = 1').run();
   w.hub.fail = null;
   const ok = await send(w, site.id, zip(SITE));
   assert.equal(ok.status, 200);
@@ -363,4 +382,86 @@ test('an upload larger than the limit is refused by its stated length, and by wh
   });
   assert.equal(streamed.status, 413); assert.equal(streamed.json.code, 'too_big');
   assert.equal(uploads(w.env)[0].tries, 0);
+});
+
+// ─── Review fixes ─────────────────────────────────────────────────────────────
+
+test('a removed site takes its upload row with it, and its key starts one new site with no repository left behind', { skip: d1Skip }, async () => {
+  const w = world();
+  const first = await startedSite(w);
+  const gone = await call(w, 'POST', '/cloud/sites/remove', { json: { id: first.id } });
+  assert.equal(gone.status, 200, JSON.stringify(gone.json));
+  assert.deepEqual(uploads(w.env), [], 'the row goes with the site');
+  // A row left from before (a site deleted by hand): the start frees the key rather than meet the unique index.
+  w.env.kiln_cloud.db.prepare("INSERT INTO uploads (site_id, account_id, ukey, branch, state, tries, created_at, updated_at) VALUES ('site-gone', 'acct-g', ?, 'main', 'waiting', 0, 1, 1)").run(KEY);
+  const again = await start(w);
+  assert.equal(again.status, 200, JSON.stringify(again.json)); assert.equal(again.json.again, undefined);
+  assert.equal(w.hub.made.length, 2, 'one repository for each site');
+  assert.deepEqual(sites(w.env).map(s => s.repo), [w.hub.made[1]], 'the new repository has its site: no orphan');
+  assert.deepEqual(uploads(w.env).map(u => u.site_id), [again.json.site.id]);
+  assert.equal((await send(w, again.json.site.id, zip(SITE))).status, 200);
+  assert.deepEqual(w.hub.unsafe, []);
+});
+
+test('two files at one place, or a file that is also a folder, are refused before anything is made; every index.html is read for a build', async () => {
+  for (const entries of [
+    [{ name: 'index.html', data: PAGE('A') }, { name: 'index.html', data: PAGE('B') }],
+    [{ name: 'index.html', data: PAGE('A') }, { name: 'x\\y.html', data: 'a' }, { name: 'x/y.html', data: 'b' }],
+    [{ name: 'index.html', data: PAGE('A') }, { name: 'a.html', data: 'a' }, { name: 'a.html/b.html', data: 'b' }],
+    [{ name: 'index.html', data: PAGE('A') }, { name: 'assets/kiln-config.js/x.png', data: 'p' }],
+  ]) {
+    const r = await siteFromZip(zip(entries));
+    assert.equal(r.code, 'same_name', entries.map(e => e.name).join(' ')); assert.equal(r.status, 400); plain(r.error);
+  }
+  const r = await siteFromZip(zip([{ name: 'index.html', data: PAGE('A') }, { name: 'shop/index.html', data: '<script type="module" src="./src/main.tsx"></script>' }]));
+  assert.equal(r.code, 'needs_build', 'a home page in a folder that starts an app from its sources');
+});
+
+test('the folder around a chosen folder is taken off before names are judged: its _headers and _redirects stay, and its own name spoils nothing', async () => {
+  const r = await siteFromZip(zip([
+    { name: 'Client #3/', data: '' }, { name: 'Client #3/index.html', data: PAGE('A') }, { name: 'Client #3/_redirects', data: '/old /new 301' },
+    { name: 'Client #3/_headers', data: '/*\n  X-Frame-Options: DENY' }, { name: 'Client #3/sub/_redirects', data: 'x' },
+    { name: '__MACOSX/Client #3/._index.html', data: 'junk' }, { name: '.DS_Store', data: 'junk' },
+  ]));
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual(r.files.map(f => f.path).sort(), ['_headers', '_redirects', 'index.html']);
+  assert.deepEqual(r.left, [{ path: 'sub/_redirects', why: 'type' }]);
+  assert.equal(r.hidden, 2);
+  const dot = await siteFromZip(zip([{ name: '.site/index.html', data: PAGE('A') }, { name: '.site/a.css', data: 'a{}' }]));
+  assert.deepEqual(dot.files?.map(f => f.path).sort(), ['a.css', 'index.html'], 'a folder whose name starts with a dot');
+  const wrapped = await siteFromZip(zip([{ name: '../site/index.html', data: PAGE('A') }]));
+  assert.equal(wrapped.code, 'bad_path', 'the whole name is checked: a place outside stays refused');
+  const n1 = await siteFromZip(zip([{ name: './', data: '' }, { name: './index.html', data: PAGE('A') }]));
+  assert.equal(n1.ok, true, 'a "./" folder entry is nothing');
+});
+
+test('GitHub: text goes inside the tree request, other files are blobs sent as bytes, and a 429 with retry-after is waited out once', { skip: d1Skip }, async () => {
+  const body = blobBody(new Uint8Array([0, 1, 2, 250, 251, 252, 253]));
+  const parsed = JSON.parse(new TextDecoder().decode(body));
+  assert.deepEqual(parsed, { encoding: 'base64', content: Buffer.from([0, 1, 2, 250, 251, 252, 253]).toString('base64') });
+  for (let n = 0; n < 7; n++) { const b = new Uint8Array(n).map((_, i) => i * 37); assert.equal(JSON.parse(new TextDecoder().decode(blobBody(b))).content, Buffer.from(b).toString('base64')); }
+  const w = world();
+  const site = await startedSite(w);
+  w.hub.slow = 1;
+  const files = [{ name: 'index.html', data: PAGE('Home') }, { name: 'a.css', data: 'a{}' }, { name: 'b.js', data: 'let x' }, { name: 'bom.txt', data: '﻿hi\r\n' },
+    { name: 'p1.png', data: Buffer.from([137, 80, 78, 71, 0, 255]) }, { name: 'bad.txt', data: Buffer.from([0xff, 0xfe, 0x00]) }];
+  const r = await send(w, site.id, zip(files));
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  const repo = sites(w.env)[0].repo;
+  const got = headFiles(w.hub, repo);
+  assert.deepEqual(Object.keys(got).filter(k => !got[k].inline).sort(), ['bad.txt', 'p1.png'], 'only what is not UTF-8 text is a blob');
+  assert.equal(got['bom.txt'].text, '﻿hi\r\n', 'a byte order mark and CRLF are kept');
+  assert.deepEqual(w.hub.writes.filter(x => x === 'POST blobs').length, 3, 'two blobs, one of them sent again after the 429');
+  assert.deepEqual(w.hub.blobBodies, ['bytes', 'bytes', 'bytes']);
+  assert.equal(INLINE_MOST, 4 * 1024 * 1024);
+});
+
+test('the operator hears when a site made from files first goes up, with its address and account and nothing from the .zip; the runbook says how to take it down and delete its row', () => {
+  const told = uploadedHostingNote({ repo: 'kiln-sites/oak-bakery', url: 'https://oak-bakery.kiln-sites.workers.dev', files: 4, by: 'rosa@example.com', accountId: 'acct-g' });
+  assert.match(told.subject, /uploaded files/);
+  assert.equal(told.lines.includes('Account: acct-g'), true); assert.equal(told.lines.includes('Address: https://oak-bakery.kiln-sites.workers.dev'), true);
+  assert.match(told.lines.join('\n'), /take it down/);
+  assert.match(RUNBOOK_HTML, /made from uploaded files/);
+  assert.match(RUNBOOK_HTML, /DELETE FROM uploads WHERE account_id = 'ACCOUNT_ID';/);
+  assert.match(RUNBOOK_HTML, /<code>uploads<\/code>/);
 });

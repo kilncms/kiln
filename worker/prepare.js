@@ -314,7 +314,7 @@ export function gh(token, method, path, body, accept) {
   return fetch(`${GH}${path}`, {
     method,
     headers: { Authorization: `Bearer ${token}`, Accept: accept || 'application/vnd.github+json', 'User-Agent': UA, ...(body ? { 'Content-Type': 'application/json' } : {}) },
-    body: body ? JSON.stringify(body) : undefined,
+    body: body instanceof Uint8Array ? body : body ? JSON.stringify(body) : undefined,   // bytes go as they are: a body built as bytes already
   });
 }
 export const refPath = (branch) => String(branch).split('/').map(encodeURIComponent).join('/');
