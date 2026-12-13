@@ -81,7 +81,9 @@ const SENTENCES = {
   plan_ended: 'Editing is switched off for this site, so its files cannot be changed. Subscribe for the site to switch it on again.',
   already_in: 'The files of this site are in already. Open the editor on its row to change it.',
   no_more_tries: `Kiln has tried to take in the files of this site ${MOST_TRIES} times. Write to hello@kilncms.com and we will look at it with you.`,
-  busy: 'Kiln is already taking in the files of this site. Give it a minute, then reload this page.',
+  busy: 'Your files are still being saved from your last try, which can take up to ten minutes. Try again in a few minutes: the same site is used.',
+  later: 'Kiln is saving a lot of files just now, and nothing was changed. Try again in an hour: the same site is used.',
+  no_length: 'Your browser did not say how large these files are, so Kiln did not take them. Try again in another browser, or reload this page and try again.',
   not_saved: 'Kiln could not save your files just now, and nothing was changed. Press Try again: the same site is used.',
   too_big: `These files come to more than ${MB(MOST_BYTES)} MB, and a site here can have up to ${MB(MOST_BYTES)} MB in all. Leave out large videos or files the site does not use, then try again.`,
   too_many: `A site here can have up to ${MOST_FILES} files. Leave out the files the site does not use, then try again.`,
@@ -92,11 +94,12 @@ const SENTENCES = {
   same_name: 'Two of these files have the same name in the same folder, or a file has the same name as a folder. Rename one of them, then try again.',
   needs_build: 'These files have to be built into a website before anyone can open them, as a React or Vite project does. Download the finished site from the tool you made it with, or use Bring my site in with the address it is live at.',
 };
-const STATUS = { not_set_up: 409, not_hosted: 403, bad_key: 400, no_such_site: 404, not_files: 409, plan_ended: 403, already_in: 409, no_more_tries: 409, busy: 409,
+const STATUS = { not_set_up: 409, not_hosted: 403, bad_key: 400, no_such_site: 404, not_files: 409, plan_ended: 403, already_in: 409, no_more_tries: 409, busy: 409, later: 503, no_length: 411,
   not_saved: 502, too_big: 413, too_many: 400, bad_zip: 400, locked: 400, bad_path: 400, same_name: 400, no_home: 400, needs_build: 400, home_in_folder: 400, built_inside: 400 };
 
 /** One sentence for a refusal. `folder`: where the home page or the finished site is, for the two that name it. */
-export function filesSentence(code, { folder = '' } = {}) {
+export function filesSentence(code, { folder = '', minutes = 0 } = {}) {
+  if (code === 'later' && minutes > 0 && minutes < 60) return `Kiln is saving a lot of files just now, and nothing was changed. Try again in ${minutes === 1 ? 'a minute' : `${minutes} minutes`}: the same site is used.`;
   if (code === 'home_in_folder') return `Your home page is inside the folder ${folder}. Choose that folder, or a .zip of it, instead.`;
   if (code === 'built_inside') return `These are the files a site is built from, and the finished site is in the folder ${folder}. Choose that folder, or a .zip of it, instead.`;
   return SENTENCES[code] || SENTENCES.not_saved;
@@ -120,8 +123,28 @@ const AWKWARD = /[#?%"<>|*:]/;
 const TEXT = new Set(['html', 'htm', 'css', 'js', 'mjs', 'json', 'map', 'webmanifest', 'xml', 'txt', 'md', 'csv', 'svg']);
 const BUILD_MARKS = /\.(tsx|jsx|vue|svelte)$/i;
 const BUILT_FOLDERS = ['dist', 'build', 'out', '_site', 'docs'];
-// A page that starts an app from its sources: a browser cannot run .ts, .tsx or .jsx.
-const SOURCE_SCRIPT = /<script\b[^>]*\bsrc\s*=\s*["']?\.?\/?src\/[^"'\s>]+\.(tsx|ts|jsx)["'\s>]/i;
+// A page that starts an app from its sources: a browser cannot run .ts, .tsx or .jsx. Only one tag's text is tested,
+// with bounded repeats and no "=" inside a place, so the time grows with the page and never with its square.
+const SOURCE_SRC = /\bsrc\s{0,40}=\s{0,40}["']?\.?\/?src\/[^"'\s>=]{1,500}\.(tsx|ts|jsx)["'\s>]/i;
+const TAG_MOST = 2000;
+export function startsFromSources(page) {
+  const open = /<script\b/gi;
+  for (let m = open.exec(page); m; m = open.exec(page)) {
+    const end = page.indexOf('>', m.index);
+    if (end < 0) return false;   // no tag is ever closed after this one
+    if (SOURCE_SRC.test(page.slice(m.index, Math.min(end + 1, m.index + TAG_MOST)))) return true;
+    open.lastIndex = end + 1;
+  }
+  return false;
+}
+// Lines of an uploaded _headers that would set or clear cookies for every site at the hosting's own addresses.
+const COOKIE_LINE = /^[ \t]*(set-cookie|clear-site-data)[ \t]*:/i;
+/** An uploaded _headers without the lines that set or clear cookies, and whether any went. */
+export function headersWithoutCookies(text) {
+  const lines = text.split(/(?<=\n)/);
+  const kept = lines.filter(l => !COOKIE_LINE.test(l));
+  return { text: kept.join(''), dropped: kept.length !== lines.length };
+}
 
 const extensionOf = (p) => { const n = p.split('/').pop(); const d = n.lastIndexOf('.'); return d > 0 ? n.slice(d + 1).toLowerCase() : ''; };
 
@@ -168,7 +191,13 @@ export function readZip(bytes) {
   if (count === 0xffff || size === 0xffffffff || start === 0xffffffff) throw new ZipError('bad_zip');
   if (count > MOST_ENTRIES) throw new ZipError('too_many');
   if (start + size > end) throw new ZipError('bad_zip');
-  const names = new TextDecoder('utf-8', { fatal: true }), latin = new TextDecoder('latin1');
+  const names = new TextDecoder('utf-8', { fatal: true });
+  let latin = null;   // made only for a name that is not UTF-8; byte for byte where the runtime has no such decoder
+  const fromLatin = (raw) => {
+    if (latin === null) { try { latin = new TextDecoder('latin1'); } catch { latin = false; } }
+    if (latin) return latin.decode(raw);
+    let t = ''; for (const x of raw) t += String.fromCharCode(x); return t;
+  };
   const out = [];
   let o = start;
   for (let i = 0; i < count; i++) {
@@ -178,7 +207,7 @@ export function readZip(bytes) {
     if (o + 46 + nlen > b.length) throw new ZipError('bad_zip');
     const raw = b.subarray(o + 46, o + 46 + nlen);
     let name;
-    try { name = names.decode(raw); } catch { name = (flags & 0x800) ? null : latin.decode(raw); }
+    try { name = names.decode(raw); } catch { name = (flags & 0x800) ? null : fromLatin(raw); }
     if (name == null) throw new ZipError('bad_zip');
     o += 46 + nlen + xlen + clen;
     const dir = name.endsWith('/') || name.endsWith('\\');
@@ -321,8 +350,13 @@ export async function siteFromZip(bytes) {
       if (crc32(got) !== f.e.crc) throw new ZipError('bad_zip');
       total += got.byteLength;   // never more than `declared`: each entry is exactly the size it declares
       // Every home page, at the top or in a folder, is read for a page that starts an app from its sources.
-      if (f.path.split('/').pop() === 'index.html' && SOURCE_SCRIPT.test(loose.decode(got))) return refusal('needs_build');
+      if (f.path.split('/').pop() === 'index.html' && startsFromSources(loose.decode(got))) return refusal('needs_build');
       const one = { path: f.path, size: got.byteLength, e: f.e };
+      if (f.path === '_headers') {
+        // Every customer's site shares the hosting's own address for cookies: a _headers line may not set or clear them.
+        const h = headersWithoutCookies(loose.decode(got));
+        if (h.dropped) { left.push({ path: '_headers', why: 'cookies' }); one.text = h.text; out.push(one); continue; }
+      }
       if ((TEXT.has(extensionOf(f.path)) || TOP_SETTINGS.has(f.path)) && inline + got.byteLength <= INLINE_MOST) {
         try { const t = strict.decode(got); if (!t.includes('\u0000')) { one.text = t; inline += got.byteLength; } } catch { /* not UTF-8: it goes as a blob */ }
       }
@@ -366,6 +400,9 @@ export async function readBytes(request, most) {
   return { bytes: out };
 }
 
+const GITHUB_WAIT = 'filesgithub:until';   // KV: until when GitHub asked every send to wait (ms)
+const later = (until) => refusal('later', { minutes: Math.max(1, Math.ceil((until - Date.now()) / 60000)) });
+
 /** Only one of two sends that arrive together goes on: each writes its own mark, and the one still there holds it. */
 async function takeLock(env, key) {
   if (await env.KILN.get(key)) return false;
@@ -406,21 +443,45 @@ async function must(res, what, status = null) {
 }
 
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
-/**
- * A request to GitHub that waits once when GitHub says to: a 403 or 429 with
- * `retry-after`, or with no requests left until `x-ratelimit-reset`, up to
- * MOST_WAIT_S. Any other answer, or a longer wait, is answered as it came.
- */
-async function patient(send, wait = sleep) {
-  const res = await send();
-  if (res.status !== 403 && res.status !== 429) return res;
+/** GitHub asked for a wait longer than one send may wait: `until` is when it may be asked again (ms). */
+class SlowDown extends Error { constructor(until) { super('GitHub asked for a longer wait'); this.until = until; } }
+/** The seconds GitHub asks to wait in a 403 or 429 answer, or null when it asks for none. */
+function waitAsked(res) {
+  if (res.status !== 403 && res.status !== 429) return null;
   const after = res.headers.get('retry-after');
   const reset = Number(res.headers.get('x-ratelimit-reset'));
   const s = after != null && after !== '' && Number.isFinite(Number(after)) ? Number(after)
     : res.headers.get('x-ratelimit-remaining') === '0' && reset ? reset - Math.floor(Date.now() / 1000) : null;
-  if (s == null || s < 0 || s > MOST_WAIT_S) return res;
+  return s == null || s < 0 ? null : s;
+}
+const letGo = async (res) => { try { await res.body?.cancel(); } catch { /* read already */ } };
+/**
+ * A request to GitHub that waits once when GitHub says to: a 403 or 429 with
+ * `retry-after`, or with no requests left until `x-ratelimit-reset`, up to
+ * MOST_WAIT_S. A longer wait, or one asked for again after the wait, throws
+ * SlowDown; any other answer is answered as it came.
+ */
+async function patient(send, wait = sleep) {
+  const res = await send();
+  const s = waitAsked(res);
+  if (s == null) return res;
+  await letGo(res);   // the first answer's connection is let go before the next request
+  if (s > MOST_WAIT_S) throw new SlowDown(Date.now() + s * 1000);
   await wait(s * 1000 + 250);
-  return send();
+  const again = await send();
+  const s2 = waitAsked(again);
+  if (s2 == null) return again;
+  await letGo(again);
+  throw new SlowDown(Date.now() + Math.max(s2, MOST_WAIT_S) * 1000);
+}
+
+/** A file's git blob id, as GitHub names it: the SHA-1 of "blob <size>\0" and its bytes. */
+export async function blobId(bytes) {
+  const head = new TextEncoder().encode(`blob ${bytes.length}\0`);
+  const all = new Uint8Array(head.length + bytes.length);
+  all.set(head, 0); all.set(bytes, head.length);
+  const sum = new Uint8Array(await crypto.subtle.digest('SHA-1', all));
+  return [...sum].map(x => x.toString(16).padStart(2, '0')).join('');
 }
 
 /**
@@ -428,7 +489,7 @@ async function patient(send, wait = sleep) {
  * branch, and the branch moved to it. Text files go inside the one tree
  * request; every other file is a blob, one at a time, BLOB_GAP_MS apart.
  */
-async function writeFiles(env, { site, branch, got, worker, sign, pkcs1, wait = sleep }) {
+async function writeFiles(env, { site, branch, got, worker, sign, pkcs1, again = false, wait = sleep }) {
   const token = await keepToken(env, { sign, pkcs1 });
   const repo = site.repo;
   const call = (method, path, body) => patient(() => gh(token, method, path, body), wait);
@@ -439,10 +500,19 @@ async function writeFiles(env, { site, branch, got, worker, sign, pkcs1, wait = 
   const shas = new Map();
   let slot = 0;
   for (const f of got.files.filter(x => x.text == null)) {
+    const bytes = await bytesOf(got, f);
+    // A send tried again first asks whether GitHub has the file already: a read makes no content, and counts
+    // nothing against GitHub's limit for requests that do.
+    if (again) {
+      const id = await blobId(bytes);
+      const had = await call('GET', `/repos/${repo}/git/blobs/${id}`);
+      await letGo(had);
+      if (had.ok) { shas.set(f.path, id); continue; }
+    }
     const at = Math.max(Date.now(), slot);
     slot = at + BLOB_GAP_MS;
     if (at > Date.now()) await wait(at - Date.now());
-    const made = await must(await call('POST', `/repos/${repo}/git/blobs`, blobBody(await bytesOf(got, f))), 'Writing a file', 201);
+    const made = await must(await call('POST', `/repos/${repo}/git/blobs`, blobBody(bytes)), 'Writing a file', 201);
     shas.set(f.path, made.sha);
   }
   got.zip = null;   // every file is at GitHub or in its text now: the .zip can go
@@ -501,26 +571,45 @@ export async function filesIn(env, { site, accountId, request, worker, sign, pkc
   catch { return answer(refusal('not_set_up')); }
   if (!row) return answer(refusal('not_files'));
   if (site.plan !== 'managed') return answer(refusal('not_hosted'));
-  if (!hasAccess(site)) return answer(refusal('plan_ended'));
+  // Files that are in already are said so first, so a send whose answer was lost goes on to the card or the hosting.
   if (row.state === 'done') return answer(refusal('already_in'));
+  // The first fill of a site started from files goes in whatever its free days: the files are only kept, and
+  // putting the site up still needs a card (the hosting route asks for one).
+  if (!hasAccess(site) && row.state !== 'waiting') return answer(refusal('plan_ended'));
   if (Number(row.tries) >= MOST_TRIES) return answer(refusal('no_more_tries'));
-  const read = await readBytes(request, MOST_ZIP_BYTES);
-  if (read.tooLarge) return answer(refusal('too_big'));
-  const got = await siteFromZip(read.bytes);
-  read.bytes = null;   // `got.zip` holds it until the blobs are written
-  if (!got.ok) return answer(got);
-  // The lock is taken once the body is in, so a slow upload never outlasts it, and the row is read again under it.
+  // Nothing is read before the lock: a send with no stated length, or too large by it, is refused as it is.
+  const said = request.headers.get('Content-Length');
+  if (said == null || said === '' || !/^\d+$/.test(said.trim())) return answer(refusal('no_length'));
+  if (Number(said) > MOST_ZIP_BYTES) return answer(refusal('too_big'));
+  // GitHub asked the whole service to wait: every send waits until then, without reading its body.
+  const until = Number(await env.KILN.get(GITHUB_WAIT)) || 0;
+  if (until > Date.now()) return answer(later(until));
+  // One send of a site at a time, taken before the body is read, so concurrent sends never hold several uploads in
+  // memory. The lock outlasts the longest upload and send; the row is read again under it.
   const lock = `fileslock:${site.id}`;
   if (!(await takeLock(env, lock))) return answer(refusal('busy'));
   try {
+    const read = await readBytes(request, MOST_ZIP_BYTES);
+    if (read.tooLarge) return answer(refusal('too_big'));
+    const got = await siteFromZip(read.bytes);
+    read.bytes = null;   // `got.zip` holds it until the blobs are written
+    if (!got.ok) return answer(got);
     row = await env.kiln_cloud.prepare('SELECT * FROM uploads WHERE site_id = ? AND account_id = ?').bind(site.id, accountId).first();
     if (!row) return answer(refusal('not_files'));
     if (row.state === 'done') return answer(refusal('already_in'));
     if (Number(row.tries) >= MOST_TRIES) return answer(refusal('no_more_tries'));
+    // The try is counted once the body is in and checked: a refused body counts none.
     await env.kiln_cloud.prepare('UPDATE uploads SET tries = tries + 1, updated_at = ? WHERE site_id = ?').bind(now, site.id).run();
     let commit;
-    try { commit = await writeFiles(env, { site, branch: row.branch || 'main', got, worker, sign, pkcs1 }); }
+    try { commit = await writeFiles(env, { site, branch: row.branch || 'main', got, worker, sign, pkcs1, again: Number(row.tries) > 0 }); }
     catch (e) {
+      if (e instanceof SlowDown) {
+        // GitHub asked for a longer wait: no try is spent, and the whole service waits (KV keeps a mark a minute at least).
+        await env.kiln_cloud.prepare('UPDATE uploads SET tries = MAX(tries - 1, 0), updated_at = ? WHERE site_id = ?').bind(now, site.id).run();
+        try { await env.KILN.put(GITHUB_WAIT, String(e.until), { expirationTtl: Math.max(60, Math.ceil((e.until - Date.now()) / 1000)) }); } catch { /* the next send asks GitHub again */ }
+        console.warn(JSON.stringify({ evt: 'files_github_wait', repo: site.repo, until: e.until }));
+        return answer(later(e.until));
+      }
       const tries = Number(row.tries) + 1;
       const detail = String((e && e.message) || e).slice(0, 300);
       console.warn(JSON.stringify({ evt: 'files_not_saved', repo: site.repo, tries, detail }));
