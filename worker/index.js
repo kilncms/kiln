@@ -1878,6 +1878,9 @@ async function runDueSchedules(env) {
   // A due schedule still stored (held, or GitHub could not be reached) is
   // looked at again next run for an hour after it was due; after that, hourly.
   for (const [name, at] of due) if (!gone.has(name) && Date.now() - at < CRON_HELD_RETRY_MS) want(Date.now());
+  // A move under way is looked at every run until it is done, whatever the moves' own listing shows
+  // later in this run (this pass rewrites a move's record, and a listing can be behind a write).
+  if (moving.size) want(Date.now());
   // Every schedule the listing showed has been read once: none names an old
   // name any more. A move that began too shortly before this pass may have a
   // schedule the listing did not show yet (MOVE_LIST_LAG_MS): a later pass
