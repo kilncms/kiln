@@ -272,8 +272,9 @@ For a site that needs a home as well. Start the free trial on
 [kilncms.com/pricing](https://kilncms.com/pricing) and sign in with Google, with a link
 sent to your email, or with GitHub. You need no GitHub account: Kiln keeps your site's
 files, and once the site has been paid for it moves them into a GitHub account of your
-own when you ask. Press **Bring my site in** to copy a site you have on Wix, Squarespace,
-WordPress or an AI tool, and point your domain's name servers at Kiln when you are ready.
+own when you ask. To copy a site you have on Wix, Squarespace, WordPress or an AI tool,
+answer **On a site builder or an AI tool** when Kiln asks where your site is now, and point
+your domain's name servers at Kiln when you are ready.
 
 ### Start a new site from a template
 
