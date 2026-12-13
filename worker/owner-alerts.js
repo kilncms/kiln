@@ -519,3 +519,22 @@ export async function alertProspectsLimit(env, { which = 'hour', most, until, re
     ]);
   } catch (e) { notSent('prospects_limit', e); return false; }
 }
+
+/**
+ * Form entries found the emails the whole service may send for them in an
+ * hour used up (forms.js, MAILS_PER_HOUR): told once for that hour (`until`,
+ * when it ends), with how many entries were kept but not emailed when this
+ * was written. Never throws.
+ */
+export async function alertFormsLimit(env, { most, until, refused = 1 } = {}) {
+  try {
+    return await once(env, 'forms_mail_limit', [Number(until) || 0], `Kiln: form entries hit the limit of ${most} emails an hour`, [
+      `Entries sent through Kiln forms on customers' sites have used the ${most} emails an hour the whole service allows.`,
+      `${plural(refused, 'entry was', 'entries were')} kept but not emailed so far. Each is kept for its site's owner, marked not emailed (not_emailed = 'service_hour' in form_entries).`,
+      `Entries are emailed again after ${whenWords(until, env)}. You are told this once each hour.`,
+      '',
+      'If one site is being flooded, switch that form off; if many are, set FORMS = "off" in production and release.',
+      adminPage(env),
+    ]);
+  } catch (e) { notSent('forms_mail_limit', e); return false; }
+}

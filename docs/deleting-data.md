@@ -146,6 +146,19 @@ They have no account. Delete their rows (the address they gave, lower-cased):
 stops a second email is a hash in `gates` and goes by itself a day after its
 30 days end. Nothing else was kept: no second email is ever sent.
 
+## A visitor who sent a form entry asks to be removed
+
+They have no account, and the entry is kept for the site's owner, who can
+delete it in the dashboard. Find their rows by what they wrote (the address
+they gave is usually enough), lower-cased:
+`SELECT id, form_id, site_id, at FROM form_entries WHERE lower(data) LIKE '%' || lower('<address>') || '%';`
+Check each row is theirs, then `DELETE FROM form_entries WHERE id IN (<those ids>);`.
+The copy already emailed to the site's owner is the owner's to delete: tell
+the visitor so, and tell the owner which entry it was. Nothing else was kept:
+no connection address, and the hourly count is a hash that changes every day.
+The daily backups still hold the rows until they roll over (14 days). Say so
+in the answer.
+
 ## A site's owner leaves Kiln but keeps their site
 
 Their repository keeps everything Kiln committed, which is theirs. The

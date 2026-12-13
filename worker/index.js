@@ -118,7 +118,8 @@ import { addressConfirmOn, usageReceiverOn } from './engage.js';
 import { readPing, receivePing, runPublicNumbers, prunePings, weeklyPing, PING_MAX_BYTES } from './usage.js';
 import { pruneGates } from './gates.js';
 import { prospectsAsk, pruneProspects } from './prospects.js';
-import { formsPublic, pruneForms } from './forms.js';
+import { formsPublic, pruneForms, formsOnlyHost } from './forms.js';
+import { readBodyCapped } from './body.js';   // the body read with a cap on its size (also forms.js)
 import { githubTrouble, googleTrouble, troubleBody, troubleLog, githubSilent, GITHUB_DID_NOT_ANSWER, STALE_SIGN_IN, HALF_A_SIGN_IN, UNCONFIRMED_GOOGLE } from './signin-trouble.js';
 import { applyEdits, indexHtml, readValues, pageFileCandidates, safeUrl } from '../src/engine.js';
 import { checkDocumentWrite, checkNewPageWrite, templatePathsFor, checkFragment, checkFragmentWrite, isHtmlPath } from './sanitize-guard.js';
@@ -316,6 +317,8 @@ async function routeRequest(request, env, ctx) {
   const url = new URL(request.url);
   const path = url.pathname;
   try {
+    // The forms host (FORMS_ORIGIN, when it is a host of its own): forms and nothing else, so no other page of the service answers there.
+    if (formsOnlyHost(env, url)) return path.startsWith('/f/') ? await formsPublic(request, env) : new Response('Not found', { status: 404 });
     // The box on kilncms.com (prospects.js): its own preflight and its own two origins, apart from the editors' CORS.
     if (path === '/prospects/ask') return await prospectsAsk(request, env);
     // A form on a customer's site (forms.js): public, its own preflight, open to every origin (it holds no session). 404 while FORMS is off.
@@ -4822,26 +4825,6 @@ async function usagePing(request, env) {
   catch (e) { console.warn(JSON.stringify({ evt: 'usage_ping_not_kept', detail: String(e?.message || e).slice(0, 160) })); return plain(503, { error: 'not_kept' }); }
   if (said.status === 429) return tooOften(env, request, { limit: 'usage_install' });
   return plain(said.status, said.status === 204 ? undefined : { error: 'not found' });
-}
-
-async function readBodyCapped(request, max) {
-  if (Number(request.headers.get('Content-Length') || 0) > max) return { tooLarge: true };
-  if (!request.body) return { text: '' };
-  const reader = request.body.getReader();
-  const decoder = new TextDecoder();
-  let text = '';
-  let total = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.byteLength;
-    if (total > max) {
-      try { await reader.cancel(); } catch { /* already closed */ }
-      return { tooLarge: true };
-    }
-    text += decoder.decode(value, { stream: true });
-  }
-  return { text: text + decoder.decode() };
 }
 
 function proxyAllowed(method, path, repo) {

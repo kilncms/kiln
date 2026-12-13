@@ -14,6 +14,11 @@
 -- kept. The five-minute job removes rows past `expires_at`, and the forms and
 -- entries of a site no longer on Kiln.
 --
+-- `emailed` is 1 once the entry's email to the owner went. `not_emailed` says
+-- why it did not: 'off' (the owner switched email off), 'no_address',
+-- 'unconfirmed' (Kiln has not confirmed the account's address), 'site_day',
+-- 'account_day', 'service_hour' (a limit), 'not_counted' or 'send_failed'.
+--
 -- Safe on a database with rows: it only adds two tables and their indexes. A
 -- service running on a database this has not reached answers a form 503 and
 -- keeps nothing. Run a second time, it changes nothing.
@@ -40,7 +45,8 @@ CREATE TABLE IF NOT EXISTS form_entries (
   expires_at INTEGER NOT NULL,
   data TEXT NOT NULL,
   page TEXT,
-  emailed INTEGER NOT NULL DEFAULT 0
+  emailed INTEGER NOT NULL DEFAULT 0,
+  not_emailed TEXT
 );
 CREATE INDEX IF NOT EXISTS form_entries_form ON form_entries (form_id, id);
 CREATE INDEX IF NOT EXISTS form_entries_site ON form_entries (site_id);
