@@ -264,7 +264,8 @@ test('finding 4, money is never priced from a checkout line: the subscription\'s
   act(env, NOW - DAY, 'site-v', 'acct-v', 'site_removed');
   const n = await counted(env, { price: byPeriod });
   assert.deepEqual(n.last30.per_customer, { money: 17, accounts: 2, each: 8.5, not_known: 0 });
-  assert.deepEqual(n.prev30.per_customer, { money: 0, accounts: 0, each: null, not_known: 1 });
+  assert.deepEqual(n.prev30.per_customer, { money: null, accounts: null, each: null, not_known: 1 }, 'x was paying, its money not known: "not known", not "nobody"');
+  assert.match(moneyLines({ ...(await weekMoney(env, { now: NOW, rows: rowsOf(env), price: byPeriod })), numbers: n.prev30 }).join('\n'), /Money a month per paying customer: not known/);
   const w = await weekMoney(env, { now: NOW, rows: rowsOf(env), price: byPeriod });
   assert.deepEqual([w.fresh, w.ended], [{ n: 1, money: 0, not_known: 1 }, { n: 1, money: 0, not_known: 1 }]);
   assert.equal(w.now, 17.49, 'the Money page\'s own figure stays as it is: the sites as they are now ($12.50 and $4.99)');
@@ -335,4 +336,17 @@ test('finding 7, the week starts at the daily totals line\'s own moment, so a st
   act(env, NOW - 7 * DAY + 2 * 3600e3, 'site-k', 'acct-k', 'subscription_started', { plan: 'cloud', period: 'month' });
   const w = await weekMoney(env, { now: NOW, rows: rowsOf(env), price });
   assert.deepEqual([w.now, w.before, w.fresh, w.other], [24.95, 14.97, { n: 2, money: 9.98, not_known: 0 }, 0]);
+});
+
+test('the week\'s leftover is counted in the activity record too: a subscription already behind on a payment when the week began, and cancelled in it, is no "plan change"', { skip: d1Skip }, async () => {
+  const { env } = world();
+  // p paid from 50 days ago, fell behind before this week began (so the daily totals' $9.98 a week ago leave it out), and ended on Thursday.
+  person(env, 'p', 60);
+  addSite(env, { id: 'site-p', account_id: 'acct-p', repo: 'p/site', origin: 'https://p.example', status: 'canceled', stripe_subscription_id: 'sub_p', created_at: NOW - 60 * DAY });
+  act(env, NOW - 50 * DAY, 'site-p', 'acct-p', 'subscription_started', { plan: 'cloud', period: 'month' });
+  act(env, NOW - 4 * DAY, 'site-p', 'acct-p', 'subscription_ended', { plan: 'cloud', period: 'month' });
+  const w = await weekMoney(env, { now: NOW, rows: rowsOf(env), price });
+  assert.deepEqual([w.now, w.before, w.fresh.money, w.ended], [19.96, 9.98, 9.98, { n: 1, money: 4.99, not_known: 0 }]);
+  assert.equal(w.other, 0, 'nothing is left over: p was paying in the record until it ended');
+  assert.doesNotMatch(moneyLines(w).join('\n'), /plan changes and other/);
 });

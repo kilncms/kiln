@@ -237,6 +237,8 @@ export async function fourNumbers(env, { now = Date.now(), rows = [], customers 
       if (m === null) { unknown++; continue; }
       money += m; accounts.add(p.account_id);
     }
+    // Paying sites whose money is not known, and none whose money is: "not known", never "nobody paying".
+    if (!accounts.size && unknown) return { money: null, accounts: null, each: null, not_known: unknown };
     return { money: cents(money), accounts: accounts.size, each: accounts.size ? cents(money / accounts.size) : null, not_known: unknown };
   };
   const span = (from, to) => ({ from, to, first_change: firstChange(from, to), trial_to_paid: trialToPaid(from, to), cancellations: cancellations(from, to), per_customer: perCustomer(to) });
@@ -261,7 +263,8 @@ export async function fourNumbers(env, { now = Date.now(), rows = [], customers 
  * between them. Without that line `before` is null and the week is the last
  * seven days. New and cancelled come from the activity record (`record` says
  * 'on', 'off' or 'not_read'); a plan changed up or down is not recorded, so
- * what is left over is `other`. `costs` and `after_costs` are null when the
+ * what is left over is `other`, counted in the activity record too (money a
+ * month paying at the week's end, less at its start, less new, plus cancelled). `costs` and `after_costs` are null when the
  * costs cannot be read.
  */
 export async function weekMoney(env, { now = Date.now(), rows = [], price } = {}) {
@@ -284,7 +287,10 @@ export async function weekMoney(env, { now = Date.now(), rows = [], price } = {}
   };
   const fresh = lines ? sum(lines.filter(l => l.kind === 'subscription_started' && l.at >= from && l.at < now)) : null;
   const ended = lines ? sum(endedIn(lines, from, now)) : null;
-  const other = before !== null && fresh && ended ? cents(nowMoney - before - fresh.money + ended.money) : null;
+  // What is left over is counted in the activity record alone, as new and cancelled are, so a subscription
+  // behind on a payment is paying in every part of it (the Money page's figure counts active sites only).
+  const worth = (t) => { let m = 0; for (const [id, p] of payingAt(lines, t)) { const v = siteMoney(price, rowById, id, p); if (v !== null) m += v; } return m; };
+  const other = fresh && ended ? cents(worth(now) - worth(from) - fresh.money + ended.money) : null;
   const costs = await readCosts(env);
   return { now: nowMoney, before, fresh, ended, other, record, costs: costs ? costs.total : null, after_costs: costs ? cents(nowMoney - costs.total) : null };
 }

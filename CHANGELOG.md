@@ -20,7 +20,7 @@ This release is for the operator of a Kiln Cloud service.
 - The operator can list fixed monthly costs on the Money page (kept as one list, `ops:costs` in KV), and the page shows money a month after them. A list that cannot be read is shown as not known, with no way to add, change or remove a line until it can be read again, and `POST /admin/cloud/costs` then refuses to replace it. Amounts must be plain numbers of dollars (`12.50`, `$1,200`), and letters that turn the direction of text are taken out of names.
 - Monday's operator mail adds a money part: money a month now and at the week's start (the daily totals' line for the day seven days ago), how many subscriptions began and stopped since that line was written with what they bring in a month, the fixed costs, and the four numbers for the last 30 days. Prices are read from Stripe each Monday, as the Money page reads them; without Stripe they are $4.99 and $14.99.
 - Because of that money part, Monday's mail now goes out whenever there is any money a month, any fixed cost, or any of the four numbers counted over somebody, even on a week with nothing else to say.
-- When the customers or the activity record cannot be read, the overview leaves the four numbers out, and Monday's mail leaves out the 30-day numbers; neither says the activity record is off unless it is.
+- When the activity record cannot be read, the overview and Monday's mail leave the four numbers out, and neither says the record is off unless it is. When the customers cannot be read, the overview leaves the four numbers out, and Monday's mail is not sent, as before. Money per paying customer reads "not known", not "nobody", when every paying site's money is not known.
 
 ## [0.19.24] - 2026-12-12
 
