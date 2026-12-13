@@ -1254,7 +1254,10 @@ function renderScopeNote() {
 function startPresence() {
   if (cfg.sandbox || presenceTimer) return;
   presencePing();
-  presenceTimer = setInterval(presencePing, 30000);
+  // Every 30 seconds while the tab is in view; a tab left in the background asks nothing (each ask costs the
+  // service KV reads and, on a copy someone runs themselves, listings from a small daily allowance), drops off
+  // others' list after about six minutes, and asks at once when it is looked at again.
+  presenceTimer = setInterval(() => { if (document.visibilityState !== 'hidden') presencePing(); }, 30000);
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') presencePing();
   });

@@ -79,8 +79,9 @@
  *   sug:<repo>:<12hex>  suggestion {id,page,by,email,ts,note,edits:[{key,html}|{key,attr,value}],
  *               branch|null,baseSha|null,status:'open'|'approved'|'declined',
  *               decided:{by,ts,note?}|null,commit:{sha,url}|null}  (no TTL — the review trail persists)
- *   cron:next   {at,wrote?}  a self-hosted copy only: when the five-minute run next has a scheduled
- *               publish or a repository move to look at (at null: none); see "The five-minute run, kept light"
+ *   cron:next   {at,listed}  a self-hosted copy only, written by the five-minute run: when it next has a
+ *               scheduled publish or a repository move to look at (at null: none); see "The five-minute run, kept light"
+ *   cron:note:0..3  {at,wrote}  a self-hosted copy only, written when a publish is scheduled or a move begins
  *
  * Env vars: ALLOWED_ORIGINS — comma-separated site origins allowed to use auth.
  */
@@ -160,18 +161,19 @@ export default {
     // Each job on its own: one failing must not stop the other, and a failure
     // must leave a line someone can find (Workers Logs, when observability is on).
     // A copy someone runs themselves lists its scheduled publishes and moves only
-    // when cron:next says something waits, and once an hour to be sure (see
-    // "The five-minute run, kept light"). Kiln Cloud lists them every run.
-    const light = lightCron(env);
+    // when cron:next or a schedule's note says something waits, and once an hour
+    // to be sure (see "The five-minute run, kept light"). Kiln Cloud lists them every run.
+    const light = kvKeptLight(env);
     const hourly = new Date(Number(event?.scheduledTime) || Date.now()).getUTCMinutes() < 5;
     const began = Date.now();
-    const look = !light || hourly || cronHasWork(await readCronNext(env), began);
+    const waits = light ? await readCronWaits(env) : null;
+    const look = !light || hourly || cronHasWork(waits, began);
     const sched = look ? await cronJob('schedules', () => runDueSchedules(env)) : null;
     await cronJob('trials', () => expireStaleTrials(env));
     // After the schedules: that pass is what files scheduled publishes under a
     // repository's new name, and a move can only finish once it has.
     const moves = look ? await cronJob('moves', () => continueMoves(env)) : 0;
-    if (light && look) await settleCronNext(env, { sched, moves, began });
+    if (light && look) await settleCronNext(env, { sched, moves, began, waits });
     // The copy of the prices the dashboard is told (billing.js): read again from Stripe once it is an hour old,
     // so /cloud/me has no price only when Stripe cannot be read. Nothing is read where billing is off.
     if (billingOn(env)) await cronJob('prices', () => keepPricesFresh(env));
@@ -505,77 +507,102 @@ async function noteHeartbeat(env, now = Date.now()) {
 // 288 runs a day: 864 listings) and writing the heartbeat (288 writes) used most
 // of that with nothing scheduled, and the account's own workers ran out.
 //
-// There, one small key, cron:next, says when the run next has something to look
-// at: written when a publish is scheduled or a move begins, set by the run from
-// what its listings found, and { at: null } when nothing waits. A run reads it
-// (one read) and lists only when it is due. Once an hour the run lists anyway,
-// so a schedule whose note was lost (KV listings and reads can be a minute
-// behind a write) waits an hour at most. A copy that has never written the key
-// (just updated) lists on its first run. Kiln Cloud lists every run, as before.
+// There, the run reads a few small keys (reads are plentiful: 100,000 a day)
+// and lists only when one says something is due:
+//  - cron:next { at, listed }: written by the run alone, after it listed (at
+//    `listed`): when it next has something to look at (null: nothing).
+//  - cron:note:0 to 3 { at, wrote }: written by a request alone, when a publish
+//    is scheduled for `at` or a move begins (at: now), in one of four keys picked
+//    at random. A note is waiting until a run lists that began more than
+//    MOVE_LIST_LAG_MS after it was written (KV listings and reads in another
+//    place can be a minute behind a write); until then the run looks at its time.
+// The run never writes a note and a request never writes cron:next, so neither
+// can undo the other. Two requests in different places that write the same note
+// within about a minute can lose the earlier time; once an hour the run lists
+// anyway, so such a schedule waits an hour at most. A copy that has never
+// written cron:next (just updated) lists on its first run. Kiln Cloud lists
+// every run, as before. (A copy rolled back to 0.19.23 or older and updated
+// again keeps its cron:next: what was scheduled meanwhile waits for the hourly run.)
 
 const CRON_NEXT = 'cron:next';
+const CRON_NOTES = ['cron:note:0', 'cron:note:1', 'cron:note:2', 'cron:note:3'];
 // A schedule that was due and is still there after a run (GitHub could not be
 // reached, the page has gone): looked at every run for this long after it was
 // due, as before, then at the hourly run only, until it goes out or expires.
 const CRON_HELD_RETRY_MS = 60 * 60 * 1000;
 
-/** Is the five-minute run kept light here? Everywhere but Kiln Cloud, whose service has the database. */
-function lightCron(env) {
+/**
+ * Is KV kept light here? Everywhere but Kiln Cloud, whose service has the
+ * database: a copy someone runs themselves, often on Cloudflare's free plan.
+ * The five-minute run and who-is-online's listings go by it.
+ */
+function kvKeptLight(env) {
   return !env.kiln_cloud;
 }
 
-/** cron:next as { known, at, wrote }: known false when it was never written or cannot be read. */
-async function readCronNext(env) {
+/** A small JSON key as { known, at, listed, wrote }: known false when it was never written, cannot be read, or is not that shape. */
+async function readCronKey(env, key) {
   try {
-    const v = await env.KILN.get(CRON_NEXT, 'json');
-    if (!v || typeof v !== 'object' || !('at' in v)) return { known: false, at: null, wrote: 0 };
+    const v = await env.KILN.get(key, 'json');
+    if (!v || typeof v !== 'object' || !('at' in v)) return { known: false, at: null, listed: 0, wrote: 0 };
     const at = v.at === null ? null : Number(v.at);
-    if (at !== null && !Number.isFinite(at)) return { known: false, at: null, wrote: 0 };
-    return { known: true, at, wrote: Number(v.wrote) || 0 };
-  } catch { return { known: false, at: null, wrote: 0 }; }
+    if (at !== null && !Number.isFinite(at)) return { known: false, at: null, listed: 0, wrote: 0 };
+    return { known: true, at, listed: Number(v.listed) || 0, wrote: Number(v.wrote) || 0 };
+  } catch { return { known: false, at: null, listed: 0, wrote: 0 }; }
 }
 
-/** Does the run have scheduled publishes or moves to look at, by cron:next? Unknown: yes. */
-function cronHasWork(next, now = Date.now()) {
-  return !next.known || (next.at !== null && next.at <= now);
+/** cron:next and the four notes, read once at the start of a run. */
+async function readCronWaits(env) {
+  const [next, ...notes] = await Promise.all([CRON_NEXT, ...CRON_NOTES].map(k => readCronKey(env, k)));
+  return { next, notes };
+}
+
+/** Is this note still waiting: written too late for the last listing to have shown what it notes? */
+function noteWaiting(note, next) {
+  return note.known && note.at !== null && (!next.known || note.wrote > next.listed - MOVE_LIST_LAG_MS);
+}
+
+/** Does the run have scheduled publishes or moves to look at? Unknown: yes. */
+function cronHasWork({ next, notes }, now = Date.now()) {
+  if (!next.known || (next.at !== null && next.at <= now)) return true;
+  return notes.some(n => noteWaiting(n, next) && n.at <= now);
 }
 
 /**
  * A publish scheduled for `at`, or a move begun (at: now): the five-minute run
- * looks at the time. Only where the run is kept light; never throws (the
- * hourly run finds a schedule whose note was not written).
+ * looks at the time. Only where KV is kept light; never throws (the hourly run
+ * finds a schedule whose note was not written).
  */
 async function noteCronWork(env, at) {
-  if (!lightCron(env)) return;
+  if (!kvKeptLight(env)) return;
+  const key = CRON_NOTES[Math.floor(Math.random() * CRON_NOTES.length)];
   try {
-    const was = await readCronNext(env);
-    const now = Date.now();
-    // Not written yet: the next run lists anyway, and must, for what was there before.
-    const next = !was.known ? now : (was.at !== null && was.at < at ? was.at : at);
-    await env.KILN.put(CRON_NEXT, JSON.stringify({ at: next, wrote: now }));
+    const [next, was] = await Promise.all([readCronKey(env, CRON_NEXT), readCronKey(env, key)]);
+    // A note in this key that is still waiting keeps its time, if it is the earlier.
+    const when = noteWaiting(was, next) && was.at < at ? was.at : at;
+    await env.KILN.put(key, JSON.stringify({ at: when, wrote: Date.now() }));
   } catch (e) {
     console.warn(JSON.stringify({ evt: 'cron_next_not_written', detail: String(e?.message || e).slice(0, 160) }));
   }
 }
 
 /**
- * After a run that listed: write in cron:next when it next has something to
- * look at. `sched` is what runDueSchedules answered (the earliest time a stored
- * schedule wants, or null), `moves` how many moves continueMoves found;
- * undefined for a job that failed, which is looked at again next run. Written
- * only when it changed. Never throws.
+ * After a run that listed (it began at `began`): write in cron:next when it next
+ * has something to look at. `sched` is what runDueSchedules answered (the
+ * earliest time a stored schedule wants, or null), `moves` how many moves
+ * continueMoves found; undefined for a job that failed, which is looked at again
+ * next run. `waits` is what the run read at its start. Written only when the
+ * time changed or a note was waiting (this listing is what settles it). Never throws.
  */
-async function settleCronNext(env, { sched, moves, began }) {
+async function settleCronNext(env, { sched, moves, began, waits }) {
   try {
     const wants = [];
     if (sched === undefined || moves === undefined || moves > 0) wants.push(began);
     if (typeof sched === 'number') wants.push(sched);
-    const was = await readCronNext(env);
-    // Noted shortly before or during this run: its listings may not show it yet.
-    if (was.known && was.at !== null && was.wrote > began - MOVE_LIST_LAG_MS) wants.push(was.at);
     const at = wants.length ? Math.min(...wants) : null;
-    if (was.known && was.at === at) return;
-    await env.KILN.put(CRON_NEXT, JSON.stringify({ at }));
+    const { next, notes } = waits;
+    if (next.known && next.at === at && !notes.some(n => noteWaiting(n, next))) return;
+    await env.KILN.put(CRON_NEXT, JSON.stringify({ at, listed: began }));
   } catch (e) {
     console.warn(JSON.stringify({ evt: 'cron_next_not_written', detail: String(e?.message || e).slice(0, 160) }));
   }
@@ -1903,18 +1930,24 @@ async function requirePushCached(request, env, repo) {
 const PRESENCE_REWRITE_MS = 5 * 60 * 1000;
 const PRESENCE_TTL_S = 390;
 
-// Who has an entry is listed at most once every two minutes by this copy of
-// the worker, and remembered here in between (not in KV: keeping it there
-// would cost a write a minute). Between listings the entries already known are
-// read again, so a person who leaves or moves page shows at once; a person who
-// arrives through this copy is added at once, and one who arrives through
-// another copy shows within two minutes. The editor pings every 30 seconds, and
-// a listing on every ping spends a free Cloudflare account's 1,000 daily
-// listings in about eight hours of one open editor. Plain values only, never a
-// promise, so no request waits on another's work.
+// Where KV is kept light (a copy someone runs themselves, kvKeptLight), who has
+// an entry is listed at most once every two minutes by this copy of the worker,
+// and remembered here in between (not in KV: keeping it there would cost a
+// write a minute). Between listings the entries already known are read again,
+// so a person who leaves or moves page shows at once; a person who arrives
+// through this copy is added at once, and one who arrives through another copy
+// shows within about three minutes. The editor pings every 30 seconds while its
+// tab is in view, and a listing on every ping spends a free Cloudflare account's
+// 1,000 daily listings in about eight hours of one open editor. Kiln Cloud lists
+// on every ping, as before. Plain values only, never a promise, so no request
+// waits on another's work.
 const PRESENCE_LIST_MS = 2 * 60 * 1000;
 const presenceNames = new WeakMap();   // the KV namespace -> Map(repo -> { at, names: Set of keys })
 async function presenceKeys(env, repo, now, { add = null, drop = null } = {}) {
+  if (!kvKeptLight(env)) {
+    if (drop) return [];
+    return (await env.KILN.list({ prefix: `pres:${repo}:` })).keys.map(k => k.name);
+  }
   let byRepo = presenceNames.get(env.KILN);
   if (!byRepo) { byRepo = new Map(); presenceNames.set(env.KILN, byRepo); }
   let seen = byRepo.get(repo);
