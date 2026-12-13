@@ -59,6 +59,7 @@ const items = [
   ['worker/past-sites.js', 'worker/past-sites.js'],         // imported by worker/cloud.js and worker/operator-write.js: what is known of the sites an account no longer has
   ['worker/daily-check.js', 'worker/daily-check.js'],       // ditto — the daily site check (switched off until SITE_CHECK_DAILY is "on")             // ditto — the activity record (switched off until ACTIVITY_RECORD is "on")
   ['worker/daily-totals.js', 'worker/daily-totals.js'],     // ditto — the daily totals (switched off until DAILY_TOTALS is "on")
+  ['worker/four-numbers.js', 'worker/four-numbers.js'],    // ditto — the operator's four numbers and fixed costs
   ['worker/host-signals.js', 'worker/host-signals.js'],     // imported by worker/cloud.js: what a person's own host left on GitHub for the commits it publishes
   ['worker/live-match.js', 'worker/live-match.js'],         // imported by worker/cloud.js: whether the live site comes from the files Kiln would change
   ['worker/signin-notice.js', 'worker/signin-notice.js'],   // imported by worker/cloud.js: the notice when a way to sign in is added or removed
