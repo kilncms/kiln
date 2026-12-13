@@ -342,6 +342,7 @@ const outOf = (s) => (s && s.n !== null && s.n !== undefined ? `${s.n} of ${s.of
 export function moneyToSay(m) {
   const n = m.numbers || {};
   return !!(Number(m.now) || Number(m.before) || Number(m.costs) || m.fresh?.n || m.ended?.n
+    || (m.fees?.windows || []).some(w => Number(w.charged) || Number(w.fees))
     || n.first_change?.of || n.trial_to_paid?.of || n.cancellations?.of || n.cancellations?.n || n.per_customer?.accounts);
 }
 
@@ -349,10 +350,18 @@ export function moneyToSay(m) {
 const movedBy = (part, sign) => (part.not_known && part.not_known >= part.n ? 'money not known'
   : `${signed(sign * part.money)}${part.not_known ? `, money of ${plural(part.not_known, 'site', 'sites')} not known` : ''}`);
 
+/** Why Stripe's fees are not known, in a few words, from the kept copy's state. */
+const FEES_WHY = {
+  refused: "Stripe refused: its key needs permission to read the balance",
+  not_read_yet: 'not read from Stripe yet',
+  too_many: 'too many payments to read at once',
+};
+
 /**
  * The lines of the money part: money a month and what moved it, the fixed
- * costs, then the four numbers of the last 30 days (left out when they could
- * not be counted).
+ * costs, what was charged in the last 30 days and what is left after Stripe's
+ * fees (left out where nobody can pay), then the four numbers of the last 30
+ * days (left out when they could not be counted).
  */
 export function moneyLines(m) {
   const n = m.numbers;
@@ -364,6 +373,11 @@ export function moneyLines(m) {
     out.push(`- What moved it: ${moved.join(', ')}`);
   } else out.push(`- What moved it: not known (${m.record === 'not_read' ? 'the activity record could not be read' : 'the activity record is off'})`);
   out.push(m.costs === null || m.costs === undefined ? '- Fixed costs: not known (they could not be read)' : `- Fixed costs: ${usd(m.costs)} a month, so ${usd(m.after_costs)} a month after costs`);
+  if (m.fees) {
+    const w = m.fees.state === 'ok' ? (m.fees.windows || []).find(x => x.key === 'last30') : null;
+    out.push(w ? `- Charged in the last 30 days: ${usd(w.charged)}, Stripe's fees ${usd(w.fees)}, so ${usd(w.net)} after Stripe's fees`
+      : `- Stripe's fees: not known (${FEES_WHY[m.fees.state] || 'Stripe could not be read'})`);
+  }
   if (!n) return out;
   out.push('In the last 30 days:');
   out.push(n.first_change?.within_days

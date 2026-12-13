@@ -99,6 +99,7 @@ import { startedHere, signInOver, STARTED_ELSEWHERE } from './signin-trouble.js'
 import { handleCloud, selfOrigin, googleDashboardSignIn, emailDashboardSignIn, keptOwnerAtSite, keptOwnerAddress, expireStaleTrials, cloudSiteForOrigin, cloudOriginStanding, repoPlanEnded, userCanPush, userPushAnswer, ghWithNewToken, siteHasAccess, hostingDownAt, hostingEndReason, hostingEndedNote, noticeEndingHosting, sweepDomains, sweepForwards, markPrepared, markFirstPass } from './cloud.js';
 import { dailyCheckOn, runDailySiteChecks } from './daily-check.js';
 import { totalsOn, runDailyTotals } from './daily-totals.js';
+import { keepStripeFeesFresh } from './four-numbers.js';
 import { securityOn, noteSecurity, pruneSecurityLog } from './security-log.js';
 import { problemsOn, noteProblem, notePublishFailed, pruneProblems, refusedAfterRetries, refusedAtDoor } from './problems.js';
 import { featuresOn, noteFeature, pruneFeatureUse } from './feature-use.js';
@@ -208,6 +209,9 @@ export default {
     // Daily totals (daily-totals.js): one line a day for the whole of Kiln, by the first run after midnight
     // Eastern; later runs that day write nothing. It is not called while DAILY_TOTALS is off.
     if (totalsOn(env)) await cronJob('totals', () => runDailyTotals(env));
+    // Stripe's charges and fees for the Money page and Monday's mail (four-numbers.js): one read of the balance
+    // transactions an Eastern day, totals only, kept in KV. Only on Kiln's own service, and only while billing is on.
+    if (billingOn(env) && env.kiln_cloud) await cronJob('stripe_fees', () => keepStripeFeesFresh(env));
     // The public npm and GitHub numbers (usage.js), each source once a day from 08:00 UTC. It is not called while
     // USAGE_RECEIVER is off.
     if (usageReceiverOn(env)) await cronJob('public_numbers', () => runPublicNumbers(env));

@@ -40,19 +40,26 @@
  *
  * The operator's own accounts and the accounts left off the list are in none
  * of the four, as on Insights. Each is given for the last 30 days, for the 30
- * days before those, and for each of the last six calendar months (UTC).
+ * days before those, and for each of the last six calendar months, all on
+ * Atlanta time (America/New_York, daylight saving included), as the books are
+ * kept: a month begins at local midnight on the 1st, and the last 30 days are
+ * today (to now) and the 29 Eastern days before it.
  *
  *   fourNumbers     the four, for the admin overview (insights.numbers)
  *   weekMoney       money a month now and at the week's start, and what moved it, for Monday's mail
  *   readCosts       the operator's fixed monthly costs (KV `ops:costs`); null when they cannot be read
  *   saveCosts       the same, checked and written
+ *   readStripeFees  what customers were charged, Stripe's fees and what is left, from Stripe's balance
+ *                   transactions, totals only; keepStripeFeesFresh keeps them (KV `ops:stripe-fees`) once
+ *                   an Eastern day, and keptStripeFees answers that copy without asking Stripe
  */
 
 import { activityOn } from './activity.js';
-import { subscriptionOf, neverCharged } from './billing.js';
+import { subscriptionOf, neverCharged, billingOn, stripeCall } from './billing.js';
 import { easternDay, totalsOn } from './daily-totals.js';
 
 const DAY = 86400e3;
+const HOUR = 3600e3;
 export const FREE_DAYS = 7;
 export const WINDOW_DAYS = 30;
 export const MONTHS = 6;
@@ -156,11 +163,45 @@ export function siteMoney(price, rowById, siteId, p) {
   return r ? price(r.plan, r.billing_period) : null;
 }
 
-/** The first moment of each of the last `n` calendar months (UTC), oldest first, the current month last. */
+// ─── Atlanta time ───────────────────────────────────────────────────────────
+
+const WALL = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+/** The Eastern calendar day `t` falls on: [year, month 1 to 12, day]. */
+const ymd = (t) => easternDay(t).split('-').map(Number);
+/** How far Eastern clocks are from UTC at the minute `t`: minus four or five hours, in ms. */
+function offsetAt(t) {
+  const p = Object.fromEntries(WALL.formatToParts(new Date(t)).map(x => [x.type, x.value]));
+  return Date.UTC(Number(p.year), Number(p.month) - 1, Number(p.day), Number(p.hour) % 24, Number(p.minute)) - Math.floor(t / 60e3) * 60e3;
+}
+
+/**
+ * The moment of local midnight that begins an Eastern calendar day (`m` 1 to
+ * 12; a day or month past the end rolls over, as Date.UTC does). Clocks change
+ * at 2 in the morning, so midnight is never skipped or met twice: the clock's
+ * distance from UTC an hour or so after it is the one it had at it.
+ */
+export function easternMidnight(y, m, d) {
+  const wall = Date.UTC(y, m - 1, d);
+  return wall - offsetAt(wall + 5 * HOUR);
+}
+
+/** The local midnight that began the Eastern day `t` is in, moved by `days` calendar days (a day of 23 or 25 hours is one day). */
+export function easternDayStart(t, days = 0) {
+  const [y, m, d] = ymd(t);
+  return easternMidnight(y, m, d + days);
+}
+
+/** The first moment of each of the last `n` calendar months on Eastern time, oldest first, the current month last. */
 export function monthStarts(now, n = MONTHS) {
-  const d = new Date(now), out = [];
-  for (let i = n - 1; i >= 0; i--) out.push(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - i, 1));
+  const [y, m] = ymd(now), out = [];
+  for (let i = n - 1; i >= 0; i--) out.push(easternMidnight(y, m - i, 1));
   return out;
+}
+
+/** The last 30 days, [from, to): today on Eastern time (to now) and the 29 days before it; and the 30 days before those. */
+export function windows(now) {
+  const start = easternDayStart(now, -(WINDOW_DAYS - 1));
+  return { last30: [start, now], prev30: [easternDayStart(now, -(2 * WINDOW_DAYS - 1)), start] };
 }
 
 /**
@@ -243,13 +284,14 @@ export async function fourNumbers(env, { now = Date.now(), rows = [], customers 
   };
   const span = (from, to) => ({ from, to, first_change: firstChange(from, to), trial_to_paid: trialToPaid(from, to), cancellations: cancellations(from, to), per_customer: perCustomer(to) });
 
-  const w = WINDOW_DAYS * DAY;
+  const { last30, prev30 } = windows(now);
   return {
     at: now,
     days: WINDOW_DAYS,
-    last30: span(now - w, now),
-    prev30: span(now - 2 * w, now - w),
-    months: months.map((m, i) => ({ month: new Date(m).toISOString().slice(0, 7), ...span(m, i + 1 < months.length ? months[i + 1] : now) })),
+    zone: 'America/New_York',
+    last30: span(...last30),
+    prev30: span(...prev30),
+    months: months.map((m, i) => ({ month: easternDay(m).slice(0, 7), ...span(m, i + 1 < months.length ? months[i + 1] : now) })),
     activity: !!lines,
   };
 }
@@ -265,7 +307,8 @@ export async function fourNumbers(env, { now = Date.now(), rows = [], customers 
  * 'on', 'off' or 'not_read'); a plan changed up or down is not recorded, so
  * what is left over is `other`, counted in the activity record too (money a
  * month paying at the week's end, less at its start, less new, plus cancelled). `costs` and `after_costs` are null when the
- * costs cannot be read.
+ * costs cannot be read. `fees` is the kept copy of Stripe's charges and fees
+ * (keptStripeFees), null where nobody can pay.
  */
 export async function weekMoney(env, { now = Date.now(), rows = [], price } = {}) {
   let from = now - 7 * DAY, before = null;
@@ -292,7 +335,7 @@ export async function weekMoney(env, { now = Date.now(), rows = [], price } = {}
   const worth = (t) => { let m = 0; for (const [id, p] of payingAt(lines, t)) { const v = siteMoney(price, rowById, id, p); if (v !== null) m += v; } return m; };
   const other = fresh && ended ? cents(worth(now) - worth(from) - fresh.money + ended.money) : null;
   const costs = await readCosts(env);
-  return { now: nowMoney, before, fresh, ended, other, record, costs: costs ? costs.total : null, after_costs: costs ? cents(nowMoney - costs.total) : null };
+  return { now: nowMoney, before, fresh, ended, other, record, costs: costs ? costs.total : null, after_costs: costs ? cents(nowMoney - costs.total) : null, fees: await keptStripeFees(env) };
 }
 
 // ─── The operator's fixed monthly costs ─────────────────────────────────────
@@ -348,4 +391,102 @@ export async function saveCosts(env, list) {
   try { await env.KILN.put(COSTS_KEY, JSON.stringify(c.lines)); }
   catch (e) { warn('costs_not_kept', e); return { error: 'The costs could not be kept just now. Try again.', again: true }; }
   return { ok: true, lines: c.lines, total: total(c.lines) };
+}
+
+// ─── Stripe's fees ──────────────────────────────────────────────────────────
+
+export const FEES_KEY = 'ops:stripe-fees';
+/** At most this many pages of 100 balance transactions in one read; more and the totals are not known (`too_many`). */
+export const FEES_PAGES = 30;
+// Stripe's reporting categories (its `type` where a line has none), as the books sort them.
+const SALE = ['charge', 'payment'];
+const BACK = ['refund', 'payment_refund', 'partial_capture_reversal', 'dispute', 'dispute_reversal'];
+const FEE = ['fee', 'tax', 'network_cost'];
+
+/** The windows Stripe's fees are given for, on Eastern time: this month to now, last month, and the last 30 days. */
+export function feeWindows(now) {
+  const [y, m] = ymd(now), month = easternMidnight(y, m, 1);
+  return [
+    { key: 'month', from: month, to: now },
+    { key: 'last_month', from: easternMidnight(y, m - 1, 1), to: month },
+    { key: 'last30', from: windows(now).last30[0], to: now },
+  ];
+}
+
+/**
+ * One balance transaction as cents { charged, fees }, or null for one that is
+ * neither (a payout, a transfer). On a payment, a refund or a dispute,
+ * `charged` is its amount and `fees` its fee, each less the sales tax Stripe
+ * collected and passes on to the tax office (Managed Payments lists it among
+ * the fee's parts as `withheld_tax`, and `withheld_tax_refund` on a refund):
+ * that tax was never Kiln's, so it is neither money in nor a fee. A line that is
+ * itself a fee of Stripe's (Managed Payments, Billing, card network costs, tax
+ * on a fee) is all fee.
+ */
+export function feeParts(t) {
+  const cat = String(t?.reporting_category || t?.type || '');
+  const tax = (Array.isArray(t?.fee_details) ? t.fee_details : [])
+    .filter(f => String(f?.type || '').startsWith('withheld_tax')).reduce((m, f) => m + (Number(f.amount) || 0), 0);
+  if (SALE.includes(cat) || BACK.includes(cat)) return { charged: (Number(t.amount) || 0) - tax, fees: (Number(t.fee) || 0) - tax };
+  if (FEE.includes(cat) || String(t?.type || '').startsWith('stripe_f')) return { charged: 0, fees: -(Number(t.net) || 0) };
+  return null;
+}
+
+/**
+ * One read of Stripe's balance transactions since the earliest window began:
+ * { at, state: 'ok', windows: [{ key, from, to, charged, fees, net }] } in
+ * dollars, or { at, state } when it could not be read: 'refused' (the key may
+ * not read the balance: 401 or 403), 'not_read' (anything else), 'too_many'.
+ * Only totals: no line, no customer, no Stripe message is kept or logged.
+ * Money in another currency than dollars is counted in `other_currency`.
+ */
+export async function readStripeFees(env, { now = Date.now() } = {}) {
+  const wins = feeWindows(now);
+  const sums = wins.map(w => ({ ...w, charged: 0, fees: 0 }));
+  const q = { limit: '100', 'created[gte]': String(Math.floor(Math.min(...wins.map(w => w.from)) / 1000)), 'created[lte]': String(Math.floor(now / 1000)) };
+  let after = null, other = 0;
+  for (let page = 0; page < FEES_PAGES; page++) {
+    const r = await stripeCall(env, 'GET', `/balance_transactions?${new URLSearchParams(after ? { ...q, starting_after: after } : q)}`);
+    if (!r.ok) return { at: now, state: r.status === 401 || r.status === 403 ? 'refused' : 'not_read' };
+    const list = Array.isArray(r.body?.data) ? r.body.data : [];
+    for (const t of list) {
+      const p = feeParts(t), at = Number(t.created) * 1000;
+      if (!p) continue;
+      if (String(t.currency || '').toLowerCase() !== 'usd') { other++; continue; }
+      for (const s of sums) if (at >= s.from && (at < s.to || s.to === now)) { s.charged += p.charged; s.fees += p.fees; }
+    }
+    if (!r.body?.has_more || !list.length) {
+      const d = (c) => cents(c / 100);
+      return { at: now, state: 'ok', windows: sums.map(s => ({ key: s.key, from: s.from, to: s.to, charged: d(s.charged), fees: d(s.fees), net: d(s.charged - s.fees) })), other_currency: other };
+    }
+    after = list[list.length - 1].id;
+  }
+  return { at: now, state: 'too_many' };
+}
+
+/**
+ * The kept copy of readStripeFees, never asking Stripe: null where nobody can
+ * pay, { state: 'not_read_yet' } before the first read, { state: 'not_read' }
+ * when the copy cannot be read.
+ */
+export async function keptStripeFees(env) {
+  if (!billingOn(env) || !env.KILN) return null;
+  try {
+    const k = await env.KILN.get(FEES_KEY, 'json');
+    return k && typeof k === 'object' && typeof k.state === 'string' ? k : { state: 'not_read_yet' };
+  } catch (e) { warn('fees_not_read', e); return { state: 'not_read' }; }
+}
+
+/**
+ * For the scheduled run: reads Stripe once an Eastern day, by the first run
+ * after midnight, and again an hour after a read that did not work (a key
+ * given the permission is seen within the hour). Answers what it did.
+ */
+export async function keepStripeFeesFresh(env, { now = Date.now() } = {}) {
+  if (!billingOn(env) || !env.KILN) return { skipped: 'billing off' };
+  const kept = await env.KILN.get(FEES_KEY, 'json').catch(() => null);
+  if (kept && Number(kept.at) > 0 && easternDay(kept.at) === easternDay(now) && (kept.state === 'ok' || now - kept.at < HOUR)) return { skipped: 'fresh' };
+  const got = await readStripeFees(env, { now });
+  await env.KILN.put(FEES_KEY, JSON.stringify(got));
+  return { state: got.state };
 }

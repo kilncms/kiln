@@ -7,7 +7,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import worker from '../worker/index.js';
-import { fourNumbers, weekMoney, readCosts, checkCosts, payingAt, endedIn, monthStarts, paidLines, COSTS_KEY, COSTS_MAX } from '../worker/four-numbers.js';
+import { fourNumbers, weekMoney, readCosts, checkCosts, payingAt, endedIn, monthStarts, paidLines, COSTS_KEY, COSTS_MAX, easternMidnight, easternDayStart, windows, feeWindows, feeParts, readStripeFees, keptStripeFees, keepStripeFeesFresh, FEES_KEY } from '../worker/four-numbers.js';
 import { moneyLines, moneyToSay, morningSummary } from '../worker/owner-alerts.js';
 import { fakeKV, withFetch } from './worker-harness.js';
 import { cloudEnv, addSite, addAccount, d1Skip } from './d1-fake.js';
@@ -110,7 +110,7 @@ test('the week\'s money: now, seven days ago from the daily totals, new and canc
   kv.map.set(COSTS_KEY, JSON.stringify([{ name: 'Cloudflare', monthly: 5 }, { name: 'Mail', monthly: 3.5 }]));
   const w = await weekMoney(env, { now: NOW, rows: rowsOf(env), price });
   // Now: the operator's, a, e and g, $4.99 each. New: a and g. Cancelled in the week: nobody (d ended 10 days ago).
-  assert.deepEqual(w, { now: 19.96, before: 9.98, fresh: { n: 2, money: 9.98, not_known: 0 }, ended: { n: 0, money: 0, not_known: 0 }, other: 0, record: 'on', costs: 8.5, after_costs: 11.46 });
+  assert.deepEqual(w, { now: 19.96, before: 9.98, fresh: { n: 2, money: 9.98, not_known: 0 }, ended: { n: 0, money: 0, not_known: 0 }, other: 0, record: 'on', costs: 8.5, after_costs: 11.46, fees: { state: 'not_read_yet' } });
   const n = await fourNumbers(env, { now: NOW, rows: rowsOf(env), customers: customersOf(env), leftOff: new Set(['acct-g']), price });
   const lines = moneyLines({ ...w, numbers: n.last30 });
   assert.deepEqual(lines, [
@@ -118,6 +118,7 @@ test('the week\'s money: now, seven days ago from the daily totals, new and canc
     '- Money a month: $19.96 now, $9.98 seven days ago',
     '- What moved it: 2 new (+$9.98), 0 cancelled',
     '- Fixed costs: $8.50 a month, so $11.46 a month after costs',
+    "- Stripe's fees: not known (not read from Stripe yet)",
     'In the last 30 days:',
     '- Of those whose first 7 days ended, published a first change in them: 1 of 3 (33%)',
     '- Of sites whose free days ended, paid: 1 of 3 (33%)',
@@ -349,4 +350,124 @@ test('the week\'s leftover is counted in the activity record too: a subscription
   assert.deepEqual([w.now, w.before, w.fresh.money, w.ended], [19.96, 9.98, 9.98, { n: 1, money: 4.99, not_known: 0 }]);
   assert.equal(w.other, 0, 'nothing is left over: p was paying in the record until it ended');
   assert.doesNotMatch(moneyLines(w).join('\n'), /plan changes and other/);
+});
+
+// ─── Atlanta time ───────────────────────────────────────────────────────────
+
+test('Atlanta time: midnight on either side of a clock change, and months that begin at local midnight on the 1st', () => {
+  // Clocks go back at 2 am on Sunday 1 November 2026: that midnight is still daylight time (UTC-4), the next is UTC-5.
+  assert.equal(easternMidnight(2026, 11, 1), Date.UTC(2026, 10, 1, 4));
+  assert.equal(easternMidnight(2026, 11, 2), Date.UTC(2026, 10, 2, 5));
+  // Clocks go forward at 2 am on Sunday 8 March 2026: that midnight is standard time (UTC-5), the next is UTC-4.
+  assert.equal(easternMidnight(2026, 3, 8), Date.UTC(2026, 2, 8, 5));
+  assert.equal(easternMidnight(2026, 3, 9), Date.UTC(2026, 2, 9, 4));
+  // Months and days past the end roll over.
+  assert.equal(easternMidnight(2026, 13, 1), Date.UTC(2027, 0, 1, 5));
+  assert.equal(easternMidnight(2026, 3, 0), Date.UTC(2026, 1, 28, 5));
+  assert.deepEqual(monthStarts(NOW), [Date.UTC(2026, 6, 1, 4), Date.UTC(2026, 7, 1, 4), Date.UTC(2026, 8, 1, 4), Date.UTC(2026, 9, 1, 4), Date.UTC(2026, 10, 1, 4), Date.UTC(2026, 11, 1, 5)]);
+  // Between midnight UTC and midnight Eastern it is still the day before in Atlanta, and the month before on the 1st.
+  const lateNov = Date.UTC(2026, 11, 1, 3);   // 10 pm on Monday 30 November in Atlanta
+  assert.equal(easternDayStart(lateNov), Date.UTC(2026, 10, 30, 5));
+  assert.equal(monthStarts(lateNov, 1)[0], Date.UTC(2026, 10, 1, 4));
+  assert.equal(monthStarts(Date.UTC(2026, 11, 1, 5), 1)[0], Date.UTC(2026, 11, 1, 5));   // midnight Eastern: December
+  assert.equal(monthStarts(Date.UTC(2026, 11, 1, 5) - 1, 1)[0], Date.UTC(2026, 10, 1, 4));   // a moment before: November
+  // The last 30 days are today and the 29 days before it, from local midnight, whatever the clocks did between.
+  assert.deepEqual(windows(Date.UTC(2026, 10, 20, 15)), { last30: [Date.UTC(2026, 9, 22, 4), Date.UTC(2026, 10, 20, 15)], prev30: [Date.UTC(2026, 8, 22, 4), Date.UTC(2026, 9, 22, 4)] });
+  assert.deepEqual(windows(Date.UTC(2026, 2, 20, 12)), { last30: [Date.UTC(2026, 1, 19, 5), Date.UTC(2026, 2, 20, 12)], prev30: [Date.UTC(2026, 0, 20, 5), Date.UTC(2026, 1, 19, 5)] });
+  assert.equal(windows(Date.UTC(2026, 11, 1, 3)).last30[0], Date.UTC(2026, 10, 1, 4));   // 30 November in Atlanta: from 1 November
+});
+
+test('Atlanta time in the four numbers: an end at 10 pm on 30 November in Atlanta (3 am on 1 December in UTC) is November\'s', { skip: d1Skip }, async () => {
+  const { env } = world();
+  act(env, Date.UTC(2026, 11, 1, 3), 'site-e', 'acct-e', 'subscription_ended', { plan: 'cloud', period: 'month' });
+  const n = await fourNumbers(env, { now: NOW, rows: rowsOf(env), customers: customersOf(env), leftOff: new Set(['acct-g']), price });
+  assert.equal(n.zone, 'America/New_York');
+  assert.deepEqual(n.months.map(m => m.month), ['2026-07', '2026-08', '2026-09', '2026-10', '2026-11', '2026-12']);
+  const [nov, dec] = n.months.slice(4);
+  assert.equal(nov.from, Date.UTC(2026, 10, 1, 4));
+  assert.equal(nov.to, Date.UTC(2026, 11, 1, 5));
+  assert.equal(nov.cancellations.n, 2);   // d, and e at 10 pm on the 30th
+  assert.equal(dec.cancellations.n, 0);
+  assert.equal(n.last30.from, Date.UTC(2026, 10, 8, 5));   // 8 November, local midnight: today is the 7th of December
+});
+
+// ─── Stripe's fees ──────────────────────────────────────────────────────────
+
+const bt = (id, at, o) => ({ id, object: 'balance_transaction', created: Math.floor(at / 1000), currency: 'usd', ...o });
+/** A sale of $14.99 with $1.05 sales tax kept by Stripe; its card fee is $0.78 ($1.83 with the tax). */
+const sale = (id, at) => bt(id, at, { type: 'payment', reporting_category: 'charge', amount: 1604, fee: 183, net: 1421,
+  fee_details: [{ type: 'stripe_fee', amount: 78 }, { type: 'withheld_tax', amount: 105 }] });
+
+test('Stripe\'s fees: the sales tax Stripe collects is neither money in nor a fee; its own fee lines are all fee', () => {
+  assert.deepEqual(feeParts(sale('a', NOW)), { charged: 1499, fees: 78 });
+  assert.deepEqual(feeParts(bt('r', NOW, { type: 'payment_refund', reporting_category: 'refund', amount: -1604, fee: -105, net: -1499, fee_details: [{ type: 'withheld_tax_refund', amount: -105 }] })), { charged: -1499, fees: 0 });
+  assert.deepEqual(feeParts(bt('f', NOW, { type: 'stripe_fee', reporting_category: 'fee', amount: -52, fee: 0, net: -52, description: 'Managed Payments' })), { charged: 0, fees: 52 });
+  assert.deepEqual(feeParts(bt('d', NOW, { type: 'adjustment', reporting_category: 'dispute', amount: -1604, fee: 1500, net: -3104 })), { charged: -1604, fees: 1500 });
+  assert.equal(feeParts(bt('p', NOW, { type: 'payout', reporting_category: 'payout', amount: -5000, fee: 0, net: -5000 })), null);
+  // This month, last month and the last 30 days, each from local midnight in Atlanta.
+  assert.deepEqual(feeWindows(NOW).map(w => [w.key, w.from, w.to]), [['month', Date.UTC(2026, 11, 1, 5), NOW], ['last_month', Date.UTC(2026, 10, 1, 4), Date.UTC(2026, 11, 1, 5)], ['last30', Date.UTC(2026, 10, 8, 5), NOW]]);
+});
+
+test('Stripe\'s fees: one read of the balance transactions, page by page, kept as totals only; a refusal is "refused", anything else "not read"', async () => {
+  const kv = fakeKV();
+  const env = { KILN: kv, STRIPE_SECRET_KEY: 'sk_test_key' };
+  const pages = [
+    [sale('t1', NOW - 2 * DAY), bt('t2', NOW - 2 * DAY, { type: 'stripe_fee', reporting_category: 'fee', amount: -62, fee: 0, net: -62 }), bt('t3', NOW - DAY, { type: 'payout', reporting_category: 'payout', amount: -900, fee: 0, net: -900 })],
+    [sale('t4', Date.UTC(2026, 11, 1, 3)), sale('t5', Date.UTC(2026, 10, 5, 12)), bt('t6', NOW - 3 * DAY, { type: 'payment', reporting_category: 'charge', currency: 'eur', amount: 1000, fee: 60, net: 940 })],
+  ];
+  await withFetch(async (url) => {
+    const u = new URL(url);
+    if (u.pathname !== '/v1/balance_transactions') return undefined;
+    const i = u.searchParams.get('starting_after') === 't3' ? 1 : 0;
+    return new Response(JSON.stringify({ object: 'list', data: pages[i], has_more: i === 0 }), { status: 200 });
+  }, async (calls) => {
+    const got = await readStripeFees(env, { now: NOW });
+    assert.equal(calls.length, 2);
+    const q = new URL(calls[0].url).searchParams;
+    assert.equal(q.get('created[gte]'), String(Date.UTC(2026, 10, 1, 4) / 1000));   // the earliest window: 1 November in Atlanta
+    assert.equal(q.get('limit'), '100');
+    // This month: t1 and its fee line ($0.62). Last month: t4 (10 pm on 30 November in Atlanta) and t5. Last 30 days: t1, t2, t4.
+    assert.deepEqual(got, { at: NOW, state: 'ok', other_currency: 1, windows: [
+      { key: 'month', from: Date.UTC(2026, 11, 1, 5), to: NOW, charged: 14.99, fees: 1.4, net: 13.59 },
+      { key: 'last_month', from: Date.UTC(2026, 10, 1, 4), to: Date.UTC(2026, 11, 1, 5), charged: 29.98, fees: 1.56, net: 28.42 },
+      { key: 'last30', from: Date.UTC(2026, 10, 8, 5), to: NOW, charged: 29.98, fees: 2.18, net: 27.8 },
+    ] });
+    assert.ok(!JSON.stringify(got).includes('t1'), 'no transaction is kept');
+  });
+  for (const [status, state] of [[403, 'refused'], [401, 'refused'], [500, 'not_read']]) {
+    await withFetch(async () => new Response(JSON.stringify({ error: { type: 'invalid_request_error', message: 'The provided key does not have the required permissions' } }), { status }), async () => {
+      assert.deepEqual(await readStripeFees(env, { now: NOW }), { at: NOW, state });
+    });
+  }
+});
+
+test('Stripe\'s fees are read once an Eastern day by the scheduled run, an hour after a read that failed, and never where nobody can pay', async () => {
+  const kv = fakeKV();
+  const env = { KILN: kv, STRIPE_SECRET_KEY: 'sk_test_key' };
+  assert.equal(await keptStripeFees({ KILN: kv }), null);
+  assert.deepEqual(await keptStripeFees(env), { state: 'not_read_yet' });
+  assert.deepEqual(await keepStripeFeesFresh({ KILN: kv }, { now: NOW }), { skipped: 'billing off' });
+  let refuse = true;
+  await withFetch(async () => (refuse ? new Response('{}', { status: 403 }) : new Response(JSON.stringify({ data: [sale('t1', NOW - DAY)], has_more: false }), { status: 200 })), async (calls) => {
+    assert.deepEqual(await keepStripeFeesFresh(env, { now: NOW }), { state: 'refused' });
+    assert.deepEqual(await keptStripeFees(env), { at: NOW, state: 'refused' });
+    assert.deepEqual(await keepStripeFeesFresh(env, { now: NOW + 30 * 60e3 }), { skipped: 'fresh' });
+    refuse = false;
+    assert.deepEqual(await keepStripeFeesFresh(env, { now: NOW + 61 * 60e3 }), { state: 'ok' });
+    assert.deepEqual(await keepStripeFeesFresh(env, { now: NOW + 10 * 3600e3 }), { skipped: 'fresh' });   // 6:31 pm in Atlanta, the same day
+    assert.equal(calls.length, 2);
+    // The next day in Atlanta begins at 05:00 UTC: a run at 04:59 is still the same day, one at 05:01 reads again.
+    assert.deepEqual(await keepStripeFeesFresh(env, { now: Date.UTC(2026, 11, 8, 4, 59) }), { skipped: 'fresh' });
+    assert.deepEqual(await keepStripeFeesFresh(env, { now: Date.UTC(2026, 11, 8, 5, 1) }), { state: 'ok' });
+    assert.equal(calls.length, 3);
+  });
+  const kept = JSON.parse(kv.map.get(FEES_KEY));
+  assert.deepEqual(Object.keys(kept).sort(), ['at', 'other_currency', 'state', 'windows']);
+  // Monday's mail says the last 30 days, or why they are not known.
+  const base = { now: 4.99, before: 4.99, fresh: { n: 0, money: 0, not_known: 0 }, ended: { n: 0, money: 0, not_known: 0 }, other: 0, record: 'on', costs: 0, after_costs: 4.99 };
+  assert.ok(moneyLines({ ...base, fees: kept }).includes("- Charged in the last 30 days: $14.99, Stripe's fees $0.78, so $14.21 after Stripe's fees"));
+  assert.ok(moneyLines({ ...base, fees: { at: NOW, state: 'refused' } }).includes("- Stripe's fees: not known (Stripe refused: its key needs permission to read the balance)"));
+  assert.ok(moneyLines({ ...base, fees: { state: 'not_read' } }).includes("- Stripe's fees: not known (Stripe could not be read)"));
+  assert.ok(!moneyLines({ ...base, fees: null }).some(l => l.includes('Stripe')));
+  assert.equal(moneyToSay({ now: 0, costs: 0, numbers: {}, fees: kept }), true);
 });
