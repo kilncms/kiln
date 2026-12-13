@@ -6,6 +6,12 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+- Kiln Cloud: the operator's four numbers are counted on Atlanta time (America/New_York, daylight saving included), as the books are kept: a month begins at local midnight on the 1st, and the last 30 days are today and the 29 days before it from local midnight, with the 30 days before those. They were counted in UTC, so a payment or a cancellation late on the last evening of a month fell into the next one. Every definition is otherwise the same; the overview's numbers now carry `zone`.
+
+### Added
+- Kiln Cloud: the operator's Money page and Monday's money part show what customers were charged, Stripe's fees (card processing, Managed Payments, Billing) and what is left after them, for this month, last month and the last 30 days on Atlanta time. The sales tax Stripe collects as the seller of record and passes on is neither money in nor a fee. The service reads Stripe's balance transactions once an Eastern day in its scheduled run (again an hour after a read that did not work) and keeps only the totals (KV `ops:stripe-fees`), so opening the page never asks Stripe. Stripe's key needs permission to read the balance; when Stripe refuses, the page and the mail say the fees are not known and why.
+
 ## [0.19.26] - 2026-12-12
 
 ### Fixed

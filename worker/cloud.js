@@ -138,7 +138,7 @@ import { ownHostMailFacts } from './own-host.js';
 import { addressConfirmOn, cardEarlyOn, cameFromPagesOn, editorDaysOn, firstQuestionsOn, notReady, autoNotesOn, autoNotesMode, usageReceiverOn, oneAccountOn, ownHostMoveMode, ownHostMoveFor } from './engage.js';
 import { ownHostPick, checkoutPlan, publishesFromGitHub, moveWaitingLine, OWN_HOST_SAID } from './own-host.js';
 import { moveStart, moveNameRepo, moveGiveHost, moveGo, moveFacts, moveRow, changeOwnHost, MOVE_SAID, liveDomainOnKiln, domainOnKiln } from './own-move.js';
-import { fourNumbers, readCosts, saveCosts } from './four-numbers.js';
+import { fourNumbers, readCosts, saveCosts, keptStripeFees } from './four-numbers.js';
 import { autoOverview, withoutAutomatic, notesPage, saveNote, previewOf, customerAuto, weekFacts, repliesWaiting, kilnSent, yesterdayStart, noteReadyLines, mailLog } from './auto-notes-admin.js';
 import { askAddress, addressFor, withAddressStates } from './address.js';
 import { countPublish, forgetEditorDays, editorDaysBySite } from './editor-days.js';
@@ -5365,7 +5365,10 @@ export async function handleCloud(request, env, url, path, tools = {}) {
         catch (e) { console.warn(JSON.stringify({ evt: 'four_numbers_not_counted', detail: String(e?.message || e).slice(0, 160) })); }
       }
       const costs = await readCosts(env);
-      return json({ accounts: accounts.n, sites: rows, active: active.length, mrr: Number(mrr.toFixed(2)), store, insights, costs, ...people, operator_copy: canOperatorCopy(env), editor_latest: editorLatest, prices, ...(recent ? { activity: recent } : {}) });
+      // What customers were charged, Stripe's fees and what is left, for the Money page: the copy the scheduled run
+      // keeps (four-numbers.js keepStripeFeesFresh), so opening the page never asks Stripe. Null where nobody can pay.
+      const fees = await keptStripeFees(env);
+      return json({ accounts: accounts.n, sites: rows, active: active.length, mrr: Number(mrr.toFixed(2)), store, insights, costs, fees, ...people, operator_copy: canOperatorCopy(env), editor_latest: editorLatest, prices, ...(recent ? { activity: recent } : {}) });
     }
     // One site, for the operator's site page: how many people may edit it and in which roles (never who), its
     // recent commits (readChanges), where it is served and its own domain, and what Kiln did when it first put
