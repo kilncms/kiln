@@ -6,6 +6,10 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.19.25] - 2026-12-12
+
+This release is for the operator of a Kiln Cloud service.
+
 ### Added
 
 - Kiln Cloud's operator sees four numbers on the admin Insights page, for the last 30 days, the 30 before and each of the last six calendar months (UTC). They are counts over everyone, leave out the operator's own accounts and the accounts left off the list, and keep nothing new about anyone:
