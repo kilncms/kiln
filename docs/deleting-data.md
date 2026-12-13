@@ -120,6 +120,10 @@ There is no button for this yet: the operator does it.
    Set it up for me keeps `setupcopy:<site>` for each site the account had
    (the account's id and the address copied from; it goes by itself two days
    after the copy): delete it for each of their sites.
+
+   A site made from files on the person's computer also has a row in
+   `uploads` (migration 0040: the site, a random key, counts and the commit,
+   no file and no file name): `DELETE FROM uploads WHERE account_id = '<id>';`
 4. For each repository the sites had, delete the KV entries that name it:
    `people:<repo>`, `ebuild:<repo>`, every `cmt:<repo>:…`, every `sug:<repo>:…`, and the `sched:`,
    `atok:`, `esess:` and `msess:` entries whose value names the repository

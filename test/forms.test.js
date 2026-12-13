@@ -1,5 +1,5 @@
 /**
- * Forms on customers' sites (worker/forms.js, migration 0040): the switch and
+ * Forms on customers' sites (worker/forms.js, migration 0041): the switch and
  * its settings; the owner makes a form, and no other account sees it; a form
  * cannot ask for a password or a card; an entry from a browser with no token
  * gets the person check on the service's own page and nothing is kept; with a
@@ -557,7 +557,7 @@ test('the owner reads, downloads and deletes entries, also while the switch is o
   assert.equal(db.all('SELECT id FROM forms').length, 0);
 });
 
-test('the five-minute job removes entries past 90 days and the forms of a site no longer on Kiln; a database before 0040 answers 503', { skip: d1Skip }, async () => {
+test('the five-minute job removes entries past 90 days and the forms of a site no longer on Kiln; a database before 0041 answers 503', { skip: d1Skip }, async () => {
   const { env, db } = world();
   const form = await makeForm(env);
   const other = await dash(env, 'POST', '/cloud/forms', { site: 'site-2', form: { name: 'Shop', fields: CONTACT } }, 'bob');
@@ -570,7 +570,7 @@ test('the five-minute job removes entries past 90 days and the forms of a site n
   assert.deepEqual(db.all('SELECT site_id FROM form_entries').map(r => r.site_id), ['site-1']);
   assert.deepEqual(db.all('SELECT id FROM forms').map(r => r.id), [form.id]);
 
-  const before = world({ d1: { upTo: schemaFiles().findIndex(f => f.endsWith('0040_forms.sql')) } });
+  const before = world({ d1: { upTo: schemaFiles().findIndex(f => f.endsWith('0041_forms.sql')) } });
   assert.deepEqual(await pruneForms(before.env), { ran: false });
   const r = await send(before.env, 'a'.repeat(20), ENTRY, { json: true });
   assert.equal(r.status, 503);

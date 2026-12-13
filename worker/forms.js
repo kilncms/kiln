@@ -1,6 +1,6 @@
 /**
  * Forms: a form on a customer's site that sends its entries to Kiln
- * (migration 0040). The page keeps a plain HTML <form> whose action is this
+ * (migration 0041). The page keeps a plain HTML <form> whose action is this
  * service's /f/<id>; Kiln checks the entry, keeps it 90 days and emails it to
  * the site's owner. It works wherever the site is hosted, on both plans.
  *
@@ -425,7 +425,7 @@ async function mailEntry(env, form, entry, page, now, entryId, base) {
   })();
   let copies = 0, rows = [];
   if (formsRecipientsOn(env)) try { rows = (await db.prepare('SELECT id, email, stop_token FROM form_recipients WHERE form_id = ? AND confirmed_at IS NOT NULL AND stopped_at IS NULL ORDER BY id LIMIT ?').bind(form.id, MOST_RECIPIENTS).all()).results || []; }
-  catch { rows = []; }   // a database migration 0041 has not reached, or FORMS_RECIPIENTS is off: the owner only
+  catch { rows = []; }   // a database migration 0042 has not reached, or FORMS_RECIPIENTS is off: the owner only
   for (const r of rows) {
     const to = mailAddress(r.email);
     if (!to) continue;
@@ -443,7 +443,7 @@ async function mailEntry(env, form, entry, page, now, entryId, base) {
 /**
  * The owner's one-press stop link for a form's entry emails (/f/off/<token>):
  * the token is made the first time an entry is emailed and kept with the form
- * (forms.owner_stop, migration 0041). null on a database 0041 has not reached:
+ * (forms.owner_stop, migration 0042). null on a database 0042 has not reached:
  * the email then says to change it in the dashboard, as before.
  */
 async function ownerOffLink(db, formId, base) {
@@ -615,7 +615,7 @@ export async function formsPublic(request, env, { now = Date.now() } = {}) {
 }
 
 // ---------------------------------------------------------------------------
-// Extra addresses (migration 0041): each confirms by its own link first, and every email to it has a stop link.
+// Extra addresses (migration 0042): each confirms by its own link first, and every email to it has a stop link.
 
 const sha256Hex = async (s) => hex(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(s)))));
 /** Where the links in form emails open: FORMS_ORIGIN when it is set (the only host /f/ answers on then), else this service's own address. */
@@ -639,14 +639,14 @@ async function stopsFor(db, accountId, rows) {
   if (!rows.some(x => x.stopped_at)) return out;
   let all = [];
   try { all = (await db.prepare('SELECT email_hash, stopped_at, reasked_at FROM form_stops WHERE account_id = ?').bind(accountId).all()).results || []; }
-  catch { return out; }   // a database migration 0041 has not reached has no stops
+  catch { return out; }   // a database migration 0042 has not reached has no stops
   const byHash = new Map(all.map(x => [x.email_hash, x]));
   for (const x of rows) if (x.stopped_at) out.set(x.id, byHash.get(await sha256Hex(String(x.email).toLowerCase())) || null);
   return out;
 }
 async function recipientsOf(db, column, id) {
   try { return (await db.prepare(`SELECT * FROM form_recipients WHERE ${column === 'site' ? 'site_id' : 'form_id'} = ? ORDER BY id`).bind(id).all()).results || []; }
-  catch { return []; }   // a database migration 0041 has not reached
+  catch { return []; }   // a database migration 0042 has not reached
 }
 
 /**
@@ -1070,7 +1070,7 @@ export async function formsCloud(request, env, url, path, sess, { now = Date.now
       const rid = Number(body.recipient);
       let r = null;
       try { r = Number.isInteger(rid) && rid > 0 ? await db.prepare('DELETE FROM form_recipients WHERE id = ? AND form_id = ? AND stopped_at IS NULL').bind(rid, form.id).run() : null; }
-      catch (e) { if (notReady(e)) return formRefused('not_ready', 503); throw e; }   // a database migration 0041 has not reached
+      catch (e) { if (notReady(e)) return formRefused('not_ready', 503); throw e; }   // a database migration 0042 has not reached
       return r?.meta?.changes ? out({ ok: true, removed: rid }) : formRefused('no_such_recipient', 404);
     }
 
@@ -1079,7 +1079,7 @@ export async function formsCloud(request, env, url, path, sess, { now = Date.now
         db.prepare('DELETE FROM form_entries WHERE form_id = ?').bind(form.id),
         db.prepare('DELETE FROM forms WHERE id = ? AND site_id = ?').bind(form.id, site.id),
       ]);
-      try { await db.prepare('DELETE FROM form_recipients WHERE form_id = ?').bind(form.id).run(); } catch { /* a database before 0041 has none */ }
+      try { await db.prepare('DELETE FROM form_recipients WHERE form_id = ?').bind(form.id).run(); } catch { /* a database before 0042 has none */ }
       return out({ ok: true, removed: form.id, entries_removed: Number(gone?.meta?.changes) || 0 });
     }
 
@@ -1155,7 +1155,7 @@ export function entriesCsv(fields, entries) {
  * removes at most PRUNE_MOST entries (or 500 forms), and the next run goes
  * on. Forms of sites no longer on Kiln are found from the small forms table,
  * then their entries by the form index; a form goes once it has no entries.
- * `{ ran: false }` on a database migration 0040 has not reached.
+ * `{ ran: false }` on a database migration 0041 has not reached.
  */
 export async function pruneForms(env, { now = Date.now() } = {}) {
   const db = env.kiln_cloud;
@@ -1165,10 +1165,10 @@ export async function pruneForms(env, { now = Date.now() } = {}) {
       WHERE NOT EXISTS (SELECT 1 FROM sites s WHERE s.id = f.site_id) LIMIT ?)`).bind(PRUNE_MOST).run();
     const forms = await db.prepare(`DELETE FROM forms WHERE id IN (SELECT f.id FROM forms f WHERE NOT EXISTS (SELECT 1 FROM sites s WHERE s.id = f.site_id)
       AND NOT EXISTS (SELECT 1 FROM form_entries e WHERE e.form_id = f.id) LIMIT 500)`).bind().run();
-    let recipients = 0;   // the extra addresses of forms that are gone (migration 0041)
+    let recipients = 0;   // the extra addresses of forms that are gone (migration 0042)
     try { recipients = Number((await db.prepare('DELETE FROM form_recipients WHERE id IN (SELECT r.id FROM form_recipients r WHERE NOT EXISTS (SELECT 1 FROM forms f WHERE f.id = r.form_id) LIMIT 500)').bind().run())?.meta?.changes) || 0; }
     catch (e) { if (!notReady(e)) throw e; }
-    let stops = 0;   // the stops of accounts that are gone (form_stops, migration 0041)
+    let stops = 0;   // the stops of accounts that are gone (form_stops, migration 0042)
     try { stops = Number((await db.prepare('DELETE FROM form_stops WHERE rowid IN (SELECT st.rowid FROM form_stops st WHERE NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = st.account_id) LIMIT 500)').bind().run())?.meta?.changes) || 0; }
     catch (e) { if (!notReady(e)) throw e; }
     return { ran: true, removed: (Number(old?.meta?.changes) || 0) + (Number(orphan?.meta?.changes) || 0), forms_removed: Number(forms?.meta?.changes) || 0, recipients_removed: recipients, stops_removed: stops };

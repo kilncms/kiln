@@ -35,6 +35,7 @@ const items = [
   ['worker/billing.js', 'worker/billing.js'],               // imported by worker/cloud.js: which billing company sells, and the calls to Stripe
   ['worker/register.js', 'worker/register.js'],             // imported by worker/cloud.js: a new domain through Kiln for a yearly hosting plan (switched off unless REGISTER_DOMAINS is "on")
   ['worker/bring.js', 'worker/bring.js'],                   // imported by worker/cloud.js and worker/index.js: bringing a site in from somewhere else, copied by a job outside the service
+  ['worker/files-in.js', 'worker/files-in.js'],             // imported by worker/cloud.js: a site from a folder or a .zip on the person's computer (FILES_UPLOAD)
   ['worker/keeps.js', 'worker/keeps.js'],                   // imported by worker/cloud.js and worker/index.js: a site whose files Kiln keeps, for someone with no GitHub account
   ['worker/prepare.js', 'worker/prepare.js'],               // ditto — adding Kiln to a repository from the dashboard
   ['worker/firstpass.js', 'worker/firstpass.js'],           // ditto — the first pass at what can be edited (uses src/autotag.js)
