@@ -34,7 +34,7 @@ function snapshot(d1) {
   const tables = d1.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all().map(r => r.name);
   return Object.fromEntries(tables.map(t => [t, d1.db.prepare(`SELECT * FROM ${t}`).all().map(r => JSON.stringify(r)).sort()]));
 }
-const ACCOUNT_TABLES = ['sites', 'forwards', 'registrations', 'kept_starts', 'conversions', 'activity', 'security_log', 'customer_log', 'customer_card'];
+const ACCOUNT_TABLES = ['sites', 'forwards', 'registrations', 'kept_starts', 'conversions', 'activity', 'security_log', 'customer_log', 'customer_card', 'uploads'];
 
 /** The kept account pays (Google, a Stripe customer, a site with a subscription); the joined one is older and free (GitHub, an emailed-link address). */
 function pair(env) {
@@ -47,6 +47,7 @@ function pair(env) {
   seed(d, 'forwards', { site_id: 'site-j', account_id: J });
   seed(d, 'registrations', { id: 'reg-j', site_id: 'site-j', account_id: J, name: 'club.example', state: 'registered' });
   seed(d, 'kept_starts', { id: 'ks-j', account_id: J, at: T, site_id: 'site-j' });
+  seed(d, 'uploads', { site_id: 'site-j', account_id: J, ukey: 'k-j-0123456789abcdef', created_at: T, updated_at: T });
   seed(d, 'conversions', { id: 'cv-j', site_id: 'site-j', account_id: J });
   seed(d, 'activity', { at: T, account_id: J, kind: 'signed_up', by: 'person' });
   seed(d, 'customer_log', { account_id: J, at: T, kind: 'note', text: 'a note', by: 'operator' });
@@ -88,8 +89,8 @@ test('join moves every kind of row and key, and leaves a record that reads back'
     assert.equal(count(d, `SELECT COUNT(*) n FROM ${t} WHERE account_id = ?`, J), 0, `${t}: nothing left on the joined account`);
     assert.equal(count(d, `SELECT COUNT(*) n FROM ${t} WHERE account_id NOT IN (SELECT id FROM accounts)`), 0, `${t}: no orphan rows`);
   }
-  assert.deepEqual(Object.fromEntries(['sites', 'forwards', 'registrations', 'kept_starts', 'conversions', 'customer_log', 'security_log'].map(t => [t, count(d, `SELECT COUNT(*) n FROM ${t} WHERE account_id = ?`, K)])),
-    { sites: 2, forwards: 1, registrations: 1, kept_starts: 1, conversions: 1, customer_log: 1, security_log: 2 });
+  assert.deepEqual(Object.fromEntries(['sites', 'forwards', 'registrations', 'kept_starts', 'conversions', 'customer_log', 'security_log', 'uploads'].map(t => [t, count(d, `SELECT COUNT(*) n FROM ${t} WHERE account_id = ?`, K)])),
+    { sites: 2, forwards: 1, registrations: 1, kept_starts: 1, conversions: 1, customer_log: 1, security_log: 2, uploads: 1 });
   assert.equal(d.row("SELECT count FROM security_log WHERE account_id = ? AND hour = 5", K).count, 5, 'a line both had is added together');
   assert.deepEqual(d.db.prepare('SELECT kind, "by", detail FROM activity WHERE account_id = ? ORDER BY id').all(K).map(x => ({ ...x })),
     [{ kind: 'signed_up', by: 'person', detail: null }, { kind: 'accounts_joined', by: 'person', detail: null }]);
@@ -217,6 +218,13 @@ test('which account stays, and the joins that are refused before anything is wri
   account(early, 'a', { created_at: 1 }); account(early, 'b', { created_at: 2 });
   assert.deepEqual(await joinAccounts({ kiln_cloud: early }, 'a', 'b', 'person'), { ok: false, refused: 'not_ready' }, 'a database without 0034 joins nothing');
   assert.equal(count(early, 'SELECT COUNT(*) n FROM accounts'), 2);
+});
+
+test('a database without migration 0040 (uploads) joins as before', { skip: d1Skip }, async () => {
+  const env = world(); pair(env);
+  env.kiln_cloud.db.exec('DROP TABLE uploads');
+  assert.deepEqual(await joinAccounts(env, K, J, 'person', { now: T + 1 }), { ok: true, kept: K, joined: J });
+  assert.equal(count(env.kiln_cloud, 'SELECT COUNT(*) n FROM sites WHERE account_id = ?', K), 2);
 });
 
 test('a sign-in that still names a joined account is signed out, and the other keeps working', { skip: d1Skip }, async () => {

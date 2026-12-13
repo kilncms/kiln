@@ -77,6 +77,7 @@ export async function keptAccount(env, a, b, { by = 'person', adminId = env?.CLO
  * the billing reference, the automatic notes' stop (the earlier of two), pause
  * (the later) and stop-link token (when the kept account has none), the rows
  * of sites, forwards, registrations, kept_starts, conversions, activity,
+ * uploads (where migration 0040 is in: a database without it joins as before),
  * security_log and customer_log, the card (the kept card's fields stay, blank
  * ones take the other's), the marks in gates keyed by the account (once marks
  * stay once, counts take the higher). One `accounts_joined` line on the kept
@@ -96,6 +97,9 @@ export async function joinAccounts(env, kept, joined, by, { now = Date.now(), ad
   const at = Math.floor(Number(now)) || Date.now();
   const K = kept, J = joined;
   const s = (sql, ...args) => db.prepare(sql).bind(...args);
+  // Sites made from files (migration 0040) carry the account on their upload row too.
+  let uploads = true;
+  try { await db.prepare('SELECT 1 FROM uploads LIMIT 1').first(); } catch { uploads = false; }
   // The joined row as it was, read from the record the first statement writes (its ways are cleared next).
   const jv = (c) => `json_extract((SELECT from_row FROM account_joins WHERE from_id = '${J}'), '$.${c}')`;
   const NO_GH = `(github_id IS NULL AND COALESCE(github_login, '') = '')`;
@@ -138,7 +142,7 @@ export async function joinAccounts(env, kept, joined, by, { now = Date.now(), ad
         notes_paused_until = CASE WHEN ${jv('notes_paused_until')} IS NOT NULL AND (notes_paused_until IS NULL OR ${jv('notes_paused_until')} > notes_paused_until) THEN ${jv('notes_paused_until')} ELSE notes_paused_until END
       WHERE id = ?`, K),
     // 4. The rows that carry the account's id.
-    ...['sites', 'forwards', 'registrations', 'kept_starts', 'conversions', 'activity', 'customer_log']
+    ...['sites', 'forwards', 'registrations', 'kept_starts', 'conversions', 'activity', 'customer_log', ...(uploads ? ['uploads'] : [])]
       .map(t => s(`UPDATE ${t} SET account_id = ? WHERE account_id = ?`, K, J)),
     // The security log counts by hour: a line both accounts have is added together, then the rest move.
     s(`UPDATE security_log SET count = count + COALESCE((SELECT j.count FROM security_log j WHERE j.account_id = ?1 AND j.hour = security_log.hour

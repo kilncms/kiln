@@ -99,7 +99,7 @@ AUTO_NOTES = "off"
 REPLIES_IN = "off"
 # The one email from the box on kilncms.com (prospects.js); also needs the TURNSTILE_SECRET secret.
 PROSPECTS = "off"
-# Forms on customers' sites (forms.js, migration 0040). Off until the privacy page lists form entries;
+# Forms on customers' sites (forms.js, migration 0041). Off until the privacy page lists form entries;
 # also needs customer mail, FORMS_TURNSTILE_SITE_KEY and the FORMS_TURNSTILE_SECRET secret.
 FORMS = "off"
 # Extra addresses for a form's entries (forms.js, form_recipients). Off until the privacy page lists them;
@@ -314,7 +314,7 @@ AUTO_NOTES = "off"
 REPLIES_IN = "on"
 # The one email from the box on kilncms.com (prospects.js); also needs the TURNSTILE_SECRET secret.
 PROSPECTS = "off"
-# Forms on customers' sites (forms.js, migration 0040). Off until the privacy page lists form entries;
+# Forms on customers' sites (forms.js, migration 0041). Off until the privacy page lists form entries;
 # also needs customer mail, FORMS_TURNSTILE_SITE_KEY and the FORMS_TURNSTILE_SECRET secret.
 FORMS = "off"
 # Extra addresses for a form's entries (forms.js, form_recipients). Off until the privacy page lists them;
@@ -497,7 +497,7 @@ AUTO_NOTES = "on"
 REPLIES_IN = "on"
 # The one email from the box on kilncms.com (prospects.js); also needs the TURNSTILE_SECRET secret.
 PROSPECTS = "on"
-# Forms on customers' sites (forms.js, migration 0040). Off until the privacy page lists form entries;
+# Forms on customers' sites (forms.js, migration 0041). Off until the privacy page lists form entries;
 # also needs customer mail, FORMS_TURNSTILE_SITE_KEY and the FORMS_TURNSTILE_SECRET secret.
 FORMS = "off"
 # Extra addresses for a form's entries (forms.js, form_recipients). Off until the privacy page lists them;
@@ -515,6 +515,7 @@ USAGE_PINGS = "off"
 ONE_ACCOUNT = "on"
 # Bring your own host (engage.js ownHostMoveMode, own-host.js, own-move.js): "test" = only the operator's own accounts (card marked mine).
 OWN_HOST_MOVE = "test"
+FILES_UPLOAD = "on"     # "In files on my computer" in the add-a-site wizard (files-in.js); on since 0.19.28, Erik's word of 2026-12-13
 
 [[env.production.kv_namespaces]]
 binding = "KILN"

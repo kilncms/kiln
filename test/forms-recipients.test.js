@@ -272,7 +272,7 @@ test("the owner's own entry email: a one-press stop link that switches off email
   assert.equal(db.all('SELECT COUNT(*) AS n FROM forms WHERE id = ?', form.id)[0].n, 0);
 });
 
-test("the owner's entry email on a database without migration 0041 says to change it in the dashboard, as before", { skip: d1Skip }, async () => {
+test("the owner's entry email on a database without migration 0042 says to change it in the dashboard, as before", { skip: d1Skip }, async () => {
   const { env, sent, db } = world();
   const form = await makeForm(env);
   db.exec('DROP INDEX forms_owner_stop');
@@ -615,7 +615,7 @@ test('a send that fails leaves the row as it was: a new address is not kept, a o
   assert.equal((await addTo(env, form.id, 'cara@example.com')).status, 200, 'it can still be made');
 });
 
-test('an old stop link says only that it no longer works, not that the form was removed; Remove on a database without 0041 is refused', { skip: d1Skip }, async () => {
+test('an old stop link says only that it no longer works, not that the form was removed; Remove on a database without 0042 is refused', { skip: d1Skip }, async () => {
   const { env, sent, db } = world();
   const form = await makeForm(env);
   await addTo(env, form.id, 'cara@example.com');
@@ -631,7 +631,7 @@ test('an old stop link says only that it no longer works, not that the form was 
   assert.doesNotMatch(words, /removed/);
 
   const files = schemaFiles();
-  const before = world({ d1: { upTo: files.findIndex(f => f.endsWith('0041_form_recipients.sql')) } });
+  const before = world({ d1: { upTo: files.findIndex(f => f.endsWith('0042_form_recipients.sql')) } });
   const f2 = await makeForm(before.env);
   const r = await dash(before.env, 'POST', '/cloud/forms/recipients/remove', { site: 'site-1', form: f2.id, recipient: 1 });
   assert.deepEqual([r.status, r.json.ok, r.json.code], [503, undefined, 'not_ready']);
