@@ -77,7 +77,7 @@ test('migration 0029: counts the publishes there already were, and run a second 
 
 const KEEPS = { KEEP_ORG: 'kiln-sites', KEEP_APP_ID: '1', KEEP_APP_KEY: 'k', HOSTING_ACCOUNT_ID: 'cf-acct', HOSTING_API_TOKEN: 'cf-token', HOSTING_SUBDOMAIN: 'kiln-sites', CONVERT_SECRET: 's3cret' };
 /** Everything a setting stands on, with every setting itself unset. */
-const STANDING = Object.freeze({ kiln_cloud: {}, ...KEEPS, NOTIFY: { send: async () => {} }, CUSTOMER_MAIL_FROM: 'kiln@example.com', CUSTOMER_CARD: 'on', CAMPAIGN_TAGS: 'on', OPERATOR_NAME: 'Olive Example' });
+const STANDING = Object.freeze({ kiln_cloud: {}, ...KEEPS, NOTIFY: { send: async () => {} }, CUSTOMER_MAIL_FROM: 'kiln@example.com', CUSTOMER_CARD: 'on', CAMPAIGN_TAGS: 'on', OPERATOR_NAME: 'Olive Example', FORMS_TURNSTILE_SITE_KEY: '0xSITE', FORMS_TURNSTILE_SECRET: 'fts' });
 /** Each setting: what reads it, and what it does not work without. */
 const READERS = {
   FIRST_QUESTIONS: [engage.firstQuestionsOn, []],
@@ -94,10 +94,11 @@ const READERS = {
   USAGE_RECEIVER: [engage.usageReceiverOn, []],
   ONE_ACCOUNT: [engage.oneAccountOn, []],
   OWN_HOST_MOVE: [engage.ownHostMoveOn, []],
+  FORMS: [engage.formsOn, ['NOTIFY', 'CUSTOMER_MAIL_FROM', 'FORMS_TURNSTILE_SITE_KEY', 'FORMS_TURNSTILE_SECRET']],
 };
 
-test('the fourteen settings: each is on only when it is exactly "on", there is a database and what it stands on is there, and none turns another on', () => {
-  assert.deepEqual([...engage.ENGAGE_SWITCHES], ['FIRST_QUESTIONS', 'ADDRESS_CONFIRM', 'LEAVING_QUESTIONS', 'CAME_FROM_PAGES', 'EDITOR_DAYS', 'SET_UP_FOR_ME', 'OPERATOR_COPY', 'AUTO_NOTES', 'REPLIES_IN', 'PROSPECTS', 'CARD_EARLY', 'USAGE_RECEIVER', 'ONE_ACCOUNT', 'OWN_HOST_MOVE']);
+test('the fifteen settings: each is on only when it is exactly "on", there is a database and what it stands on is there, and none turns another on', () => {
+  assert.deepEqual([...engage.ENGAGE_SWITCHES], ['FIRST_QUESTIONS', 'ADDRESS_CONFIRM', 'LEAVING_QUESTIONS', 'CAME_FROM_PAGES', 'EDITOR_DAYS', 'SET_UP_FOR_ME', 'OPERATOR_COPY', 'AUTO_NOTES', 'REPLIES_IN', 'PROSPECTS', 'CARD_EARLY', 'USAGE_RECEIVER', 'ONE_ACCOUNT', 'OWN_HOST_MOVE', 'FORMS']);
   assert.deepEqual(Object.keys(READERS), [...engage.ENGAGE_SWITCHES]);
   for (const [name, [isOn, needs]] of Object.entries(READERS)) {
     assert.equal(isOn({ ...STANDING, [name]: 'on' }), true, `${name} on`);

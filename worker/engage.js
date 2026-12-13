@@ -42,7 +42,7 @@ import { cardOn } from './customer-card.js';
 import { bringOn } from './bring.js';
 
 /** The eight settings, in the order above. */
-export const ENGAGE_SWITCHES = Object.freeze(['FIRST_QUESTIONS', 'ADDRESS_CONFIRM', 'LEAVING_QUESTIONS', 'CAME_FROM_PAGES', 'EDITOR_DAYS', 'SET_UP_FOR_ME', 'OPERATOR_COPY', 'AUTO_NOTES', 'REPLIES_IN', 'PROSPECTS', 'CARD_EARLY', 'USAGE_RECEIVER', 'ONE_ACCOUNT', 'OWN_HOST_MOVE']);
+export const ENGAGE_SWITCHES = Object.freeze(['FIRST_QUESTIONS', 'ADDRESS_CONFIRM', 'LEAVING_QUESTIONS', 'CAME_FROM_PAGES', 'EDITOR_DAYS', 'SET_UP_FOR_ME', 'OPERATOR_COPY', 'AUTO_NOTES', 'REPLIES_IN', 'PROSPECTS', 'CARD_EARLY', 'USAGE_RECEIVER', 'ONE_ACCOUNT', 'OWN_HOST_MOVE', 'FORMS']);
 
 const set = (env, name) => String(env?.[name] || '').trim() === 'on' && !!env?.kiln_cloud;
 
@@ -120,3 +120,13 @@ export const NOT_RECORDING = Object.freeze({ ok: true, recording: false });
 
 /** True for the error a database gives when migration 0029 has not reached it: a column or a table it does not have. */
 export const notReady = (e) => /no such (column|table)/i.test(String(e?.message || e));
+
+/** The one host forms answer on: FORMS_ORIGIN's. null when it is not set; false when it is set but is not an https address with no path (forms then stay off). */
+export function formsHost(env) {
+  const v = String(env?.FORMS_ORIGIN || '').trim();
+  if (!v) return null;
+  try { const u = new URL(v); return u.protocol === 'https:' && !u.username && !u.password && u.pathname === '/' && !u.search && !u.hash ? u.host.toLowerCase() : false; }
+  catch { return false; }
+}
+/** Forms on customers' sites (forms.js): FORMS is "on", there is a database, customer mail, the Turnstile widget's two keys, and FORMS_ORIGIN is unset or a usable address. */
+export const formsOn = (env) => set(env, 'FORMS') && customerMailOn(env) && !!String(env?.FORMS_TURNSTILE_SECRET || '').trim() && !!String(env?.FORMS_TURNSTILE_SITE_KEY || '').trim() && formsHost(env) !== false;
