@@ -25,20 +25,34 @@
  * address, a phone number, one of the choices, a length), no card number in
  * any value, then the person check. An entry with no Turnstile token, from a
  * browser, gets a page on this service with the check, which sends the entry
- * on by itself; from a script it gets `check`. The token must be solved on
+ * on by itself; from a script it gets `check`. Before that page is served, the
+ * browser must say the entry comes from the site's own host or its www twin
+ * (Origin, or Referer when there is no Origin), and a post that names any
+ * other origin is refused at any step. The token must be solved on
  * this service's own host, with the action "kiln-form" and the form's id, so
  * one widget serves every customer's domain. Then ten entries an hour from one
  * connection to one site (IPv6 by its /64, under a hash that changes daily),
  * 200 a day and 10,000 kept for one site, and one email to the owner: 100 a
- * day for one site and 500 an hour for the service, after which entries are
- * still kept, only not emailed.
+ * day for one site, 300 a day for one account and 500 an hour for the service
+ * (the operator is told once an hour when that runs out), and only to an
+ * address Kiln has confirmed. Otherwise the entry is still kept, marked not
+ * emailed, with the reason in `not_emailed`.
  *
- * A form cannot ask for a password or a card: a field of type password, or a
- * name, label or autocomplete that says password, card number, CVV, expiry,
- * PIN or social security number is refused when the form is made.
+ * Kiln refuses a form set up to ask for a password or a card: a field of type
+ * password, or a name, label or autocomplete that says password (in several
+ * languages), card number, CVV, expiry, PIN or social security number. That
+ * check sees only the fields the owner saves, not the page's HTML, so Kiln
+ * also refuses any entry holding a card number, and takes entries only from
+ * the site's own pages.
+ *
+ * FORMS_ORIGIN, when set, is the one host forms answer on (formsHost): a host
+ * of its own, so the pages here whose words customers and visitors write
+ * never share the sign-in host.
  */
 import { take, giveBack } from './gates.js';
-import { mailAddress, accountAddress, customerMailOn, POSTAL } from './mail.js';
+import { mailAddress, addressSql, customerMailOn, POSTAL } from './mail.js';
+import { readBodyCapped } from './body.js';
+import { alertFormsLimit } from './owner-alerts.js';   // owner-alerts.js imports cloud.js, which imports this file: only functions cross, called later
 import { connectionGroup } from './prospects.js';
 import { siteHasAccess } from './cloud.js';   // cloud.js imports this file: only functions cross, called later
 import { notReady } from './engage.js';
@@ -56,6 +70,9 @@ export const ENTRIES_PER_DAY = 200;      // entries one site takes in a day
 export const MOST_KEPT = 10000;          // entries kept for one site at once
 export const MAILS_PER_SITE_DAY = 100;   // entry emails for one site in a day
 export const MAILS_PER_HOUR = 500;       // entry emails an hour for the whole service
+export const MAILS_PER_ACCOUNT_DAY = 300; // entry emails a day for all of one account's sites
+export const DELETE_GROUP = 90;          // entry ids in one delete statement: D1 binds at most 100 values a statement
+const PRUNE_MOST = 5000;                 // entries the five-minute job removes in one statement
 export const FIELD_TYPES = Object.freeze(['text', 'email', 'tel', 'textarea', 'select', 'checkbox']);
 export const TURNSTILE_ACTION = 'kiln-form';
 export const DEFAULT_THANKS = 'Thank you. Your message has been sent.';
@@ -68,7 +85,21 @@ const FIELD_NAME = /^[A-Za-z0-9_.\-\[\]]{1,80}$/;
 const secret = (env) => String(env?.FORMS_TURNSTILE_SECRET || '').trim();
 const siteKey = (env) => String(env?.FORMS_TURNSTILE_SITE_KEY || '').trim();
 /** Forms take entries and can be made: FORMS is "on", there is a database, customer mail, and the Turnstile widget's two keys. */
-export const formsOn = (env) => String(env?.FORMS || '').trim() === 'on' && !!env?.kiln_cloud && customerMailOn(env) && !!secret(env) && !!siteKey(env);
+export const formsOn = (env) => String(env?.FORMS || '').trim() === 'on' && !!env?.kiln_cloud && customerMailOn(env) && !!secret(env) && !!siteKey(env) && formsHost(env) !== false;
+
+/** The one host forms answer on: FORMS_ORIGIN's. null when it is not set; false when it is set but is not an https address with no path (forms then stay off). */
+export function formsHost(env) {
+  const v = String(env?.FORMS_ORIGIN || '').trim();
+  if (!v) return null;
+  try { const u = new URL(v); return u.protocol === 'https:' && !u.username && !u.password && u.pathname === '/' && !u.search && !u.hash ? u.host.toLowerCase() : false; }
+  catch { return false; }
+}
+/** True when the request reached FORMS_ORIGIN's host and that host is not the service's own (HOSTING_SERVICE_URL's): it then serves /f/ and nothing else. */
+export function formsOnlyHost(env, url) {
+  const own = formsHost(env);
+  if (!own || url.host.toLowerCase() !== own) return false;
+  try { return new URL(String(env?.HOSTING_SERVICE_URL || '')).host.toLowerCase() !== own; } catch { return false; }
+}
 
 const SAID = {
   required: (l) => `Please fill in "${l}".`,
@@ -85,6 +116,7 @@ const SAID = {
   too_big: () => 'That is more than this form can take. Please make it shorter.',
   bad_body: () => 'The form did not arrive in a way Kiln can read. Nothing was sent.',
   unavailable: () => 'This form is not working just now. Nothing was sent. Please try again later.',
+  elsewhere: () => 'This form takes entries only from its own site. Nothing was sent.',
 };
 const said = (code, label = '') => (SAID[code] || SAID.unavailable)(label);
 
@@ -95,13 +127,22 @@ const hostOf = (origin) => { try { return new URL(origin).host; } catch { return
 // ---------------------------------------------------------------------------
 // What a form may ask for
 
-const SENSITIVE = /pass ?(word|code|phrase)|\bpwd\b|\bpin\b|card ?(number|num|no\b|#)|credit ?card|debit ?card|\bcc ?(num|number|no|csc|cvv|cvc|exp)|\bcvv2?\b|\bcvc2?\b|\bcsc\b|security code|expir(y|ation) ?(date|month|year)|\bssn\b|social security|routing number|\biban\b/i;
+const SENSITIVE = new RegExp([
+  'pass ?(word|code|phrase)', 'passw[oö]rt', 'passwd', '\\bpwd\\b', '\\bpin\\b',
+  // "password" in other languages
+  'kennwort', 'wachtwoord', 'contrase[nñ]a', 'mot ?de ?passe', '\\bsenhas?\\b', '\\bpassord\\b', 'l[oö]senord', 'salasana', 'adgangskode', '\\bhas[lł]o\\b',
+  'пароль', 'パスワード', '暗証番号', '密码', '密碼', '비밀번호',
+  'card ?(number|num|no\\b|#)', 'credit ?card', 'debit ?card', '\\bcc ?(num|number|no|csc|cvv|cvc|exp)', '\\bcvv2?\\b', '\\bcvc2?\\b', '\\bcsc\\b', 'security code',
+  'expir(y|ation) ?(date|month|year)', '\\bssn\\b', 'social security', 'routing number', '\\biban\\b',
+  // "card number" in other languages
+  'kartennummer', 'kreditkarte', 'n[uú]mero de (la )?tarjeta', 'num[eé]ro de (la )?carte', 'n[uú]mero do cart[aã]o', 'カード番号', '卡号', '卡號',
+].join('|'), 'i');
 const SENSITIVE_AUTOCOMPLETE = /^(cc-|current-password|new-password|one-time-code)/i;
 /** True for a field that asks for a password, a card or a like secret: by its type, its autocomplete, or the words of its name and label. */
 export function sensitiveField(f) {
   if (String(f?.type || '').trim().toLowerCase() === 'password') return true;
   if (SENSITIVE_AUTOCOMPLETE.test(String(f?.autocomplete || '').trim())) return true;
-  const words = `${f?.name || ''} ${f?.label || ''}`.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_\-\[\].]+/g, ' ');
+  const words = `${f?.name || ''} ${f?.label || ''}`.normalize('NFC').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_\-\[\].]+/g, ' ');
   return SENSITIVE.test(words);
 }
 
@@ -110,11 +151,18 @@ function luhn(d) {
   for (let i = d.length - 1; i >= 0; i--) { let n = d.charCodeAt(i) - 48; if (alt) { n *= 2; if (n > 9) n -= 9; } sum += n; alt = !alt; }
   return sum % 10 === 0;
 }
-/** True when a value holds what looks like a payment card number: 13 to 19 digits on their own (spaces and dashes allowed), starting 3 to 6, that pass the card check digit. */
+const CARD_START = /^(?:[3-6]|222[1-9]|22[3-9]|2[3-6]|27[01]|2720)/;   // 3 to 6, and Mastercard's 2221 to 2720
+/**
+ * True when a value holds what looks like a payment card number: 13 to 19
+ * digits on their own, perhaps split by spaces, dashes, dots, slashes or
+ * underscores, starting as a card does, that pass the card check digit (which
+ * most long phone and order numbers fail). A run of digits right after "+" is
+ * a phone number in international form and is not read from there.
+ */
 export function looksLikeCard(v) {
-  for (const m of String(v ?? '').matchAll(/(?<!\d)(?:\d[ -]?){12,18}\d(?!\d)/g)) {
+  for (const m of String(v ?? '').matchAll(/(?<![\d+])(?:\d[ .\/_-]?){12,18}\d(?!\d)/g)) {
     const d = m[0].replace(/\D/g, '');
-    if (d.length >= 13 && d.length <= 19 && /^[3-6]/.test(d) && luhn(d)) return true;
+    if (d.length >= 13 && d.length <= 19 && CARD_START.test(d) && luhn(d)) return true;
   }
   return false;
 }
@@ -171,12 +219,15 @@ export function cleanForm(input, siteOrigin) {
 // ---------------------------------------------------------------------------
 // One entry
 
-/** An entry's values by name, from the body: { ok, values: Map<name, string[]> } or { ok: false, code }. A file is left out. */
+/**
+ * An entry's values by name, from the body: { ok, values: Map<name, string[]> } or { ok: false, code }. A file is left out.
+ * The body is read piece by piece and dropped past MOST_BODY (body.js), also when it came with no Content-Length.
+ */
 async function readBody(request) {
-  if (Number(request.headers.get('Content-Length')) > MOST_BODY) return { ok: false, code: 'too_big' };
-  let buf;
-  try { buf = await request.arrayBuffer(); } catch { return { ok: false, code: 'bad_body' }; }
-  if (buf.byteLength > MOST_BODY) return { ok: false, code: 'too_big' };
+  let got;
+  try { got = await readBodyCapped(request, MOST_BODY); } catch { return { ok: false, code: 'bad_body' }; }
+  if (got.tooLarge) return { ok: false, code: 'too_big' };
+  const text = got.text;
   const type = String(request.headers.get('Content-Type') || '').toLowerCase();
   const values = new Map();
   const add = (k, v) => {
@@ -187,10 +238,10 @@ async function readBody(request) {
     if (values.get(k).length < 20) values.get(k).push(v);
   };
   try {
-    if (type.startsWith('application/x-www-form-urlencoded')) for (const [k, v] of new URLSearchParams(new TextDecoder().decode(buf))) add(k, v);
-    else if (type.startsWith('multipart/form-data')) for (const [k, v] of await new Response(buf, { headers: { 'Content-Type': request.headers.get('Content-Type') } }).formData()) add(k, v);
+    if (type.startsWith('application/x-www-form-urlencoded')) for (const [k, v] of new URLSearchParams(text)) add(k, v);
+    else if (type.startsWith('multipart/form-data')) for (const [k, v] of await new Response(text, { headers: { 'Content-Type': request.headers.get('Content-Type') } }).formData()) add(k, v);
     else if (type.startsWith('application/json')) {
-      const o = JSON.parse(new TextDecoder().decode(buf));
+      const o = JSON.parse(text);
       if (!o || typeof o !== 'object' || Array.isArray(o)) return { ok: false, code: 'bad_body' };
       for (const [k, v] of Object.entries(o)) (Array.isArray(v) ? v : [v]).forEach(x => add(k, x));
     } else return { ok: false, code: 'bad_body' };
@@ -207,7 +258,7 @@ const firstOf = (values, name) => (values.get(name) || []).find(v => String(v).t
  * else sent with them is left out.
  */
 export function checkEntry(fields, values) {
-  const data = {}, list = [];
+  const data = Object.create(null), list = [];   // a field may be named __proto__ or constructor
   let replyTo = null;
   for (const f of fields) {
     const all = (values.get(f.name) || []).map(String);
@@ -252,17 +303,24 @@ async function turnstileOk(env, token, ip, host, formId) {
   return !!d && d.success === true && d.hostname === host && d.action === TURNSTILE_ACTION && d.cdata === formId;
 }
 
-/** The email to the owner: the form's name and the site's host in the subject (never a visitor's words), each field on a line. */
+/**
+ * The email to the owner: the form's name and the site's host in the subject
+ * (never a visitor's words). Every line the visitor wrote, and the page they
+ * say they sent it from, is quoted ("> ") under a line saying it came from a
+ * visitor to the site and not from Kiln, so nothing they write reads as Kiln's.
+ */
 export function entryMail(env, form, entry, page, at) {
   const host = hostOf(form.origin);
   const name = oneLine(form.name, 80) || 'Form';
   const dash = String(env?.CLOUD_DASHBOARD || 'https://app.kilncms.com').replace(/\/+$/, '');
   const when = new Date(at).toLocaleString('en-US', { weekday: 'long', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'UTC' });
   const lines = entry.list.map(({ label, value, type }) => (type === 'textarea' && value.includes('\n') ? `${label}:\n${value}` : `${label}: ${value || '(left empty)'}`));
+  if (page) lines.push(`Page: ${page}`);
+  const quoted = lines.join('\n').split('\n').map(l => (l ? `> ${l}` : '>')).join('\n');
   const text = [
     `Someone sent the form "${name}" on ${host}.`,
-    lines.join('\n'),
-    `Sent ${when} (UTC)${page ? ` from ${page}` : ''}.`,
+    `Written by a visitor to ${host}, not by Kiln:\n${quoted}`,
+    `Sent ${when} (UTC).`,
     entry.replyTo ? 'To answer them, reply to this email.' : null,
     `Every entry is in your Kiln dashboard for ${FORM_KEEP_DAYS} days, where you can download or delete them:\n${dash}/`,
     `You are getting this because the form "${name}" on ${host} sends its entries to this address. You can change that in your Kiln dashboard.\n${POSTAL}`,
@@ -270,24 +328,69 @@ export function entryMail(env, form, entry, page, at) {
   return { subject: `New entry: ${name} on ${host}`.replace(/[\r\n]+/g, ' ').slice(0, 200), text };
 }
 
-/** Emails one kept entry to the site's owner. Never throws; the entry stays kept whatever happens here. */
-async function mailEntry(env, form, entry, page, now, entryId) {
-  if (!form.notify_owner) return { sent: false, reason: 'off' };
-  const to = await accountAddress(env, form.account_id);
-  if (!to) return { sent: false, reason: 'no_address' };
-  const db = env.kiln_cloud, siteKeyName = `fmail:${form.site_id}`;
+/**
+ * Where an entry may be emailed: the address Kiln writes to for the account
+ * (mail.js, addressSql), and only when Kiln knows it is the person's: Google's
+ * address (Google confirmed it at sign-in), the email sign-in's (its link
+ * proved it), or an address confirmed by Kiln's link (address.js,
+ * email_confirmed_at). An address Kiln never confirmed (from a GitHub
+ * profile, or typed into the payment page) gets no entries: they are kept,
+ * not emailed. { to } or { to: null, reason: 'no_address' | 'unconfirmed' }.
+ */
+export async function entryAddress(env, accountId) {
+  const row = await env.kiln_cloud.prepare(`SELECT ${await addressSql(env)}, a.google_sub, a.signin_email, a.email_confirmed_at FROM accounts a WHERE a.id = ?`).bind(accountId).first();
+  const to = mailAddress(row?.email);
+  if (!to) return { to: null, reason: 'no_address' };
+  return row.google_sub || row.signin_email || row.email_confirmed_at ? { to } : { to: null, reason: 'unconfirmed' };
+}
+
+/**
+ * The service's entry emails for this hour are used up: the entry is counted
+ * under that hour (`frefused:<until>`) and the operator is told once an hour
+ * (owner-alerts.js), as the box on kilncms.com does. Never throws.
+ */
+async function serviceHourUsed(env, db, now) {
   try {
-    if (!(await take(db, siteKeyName, { most: MAILS_PER_SITE_DAY, until: now + DAY, now }))) return { sent: false, reason: 'site_day' };
-    if (!(await take(db, 'fmail:all', { most: MAILS_PER_HOUR, until: now + HOUR, now }))) { await giveBack(db, siteKeyName); return { sent: false, reason: 'service_hour' }; }
-  } catch { return { sent: false, reason: 'not_counted' }; }
+    const until = Number((await db.prepare('SELECT until FROM gates WHERE key = ?').bind('fmail:all').first())?.until) || now + HOUR;
+    const key = `frefused:${until}`;
+    await take(db, key, { most: 1e9, until, now });
+    const refused = Number((await db.prepare('SELECT n FROM gates WHERE key = ?').bind(key).first())?.n) || 1;
+    await alertFormsLimit(env, { most: MAILS_PER_HOUR, until, refused });
+  } catch (e) {
+    console.warn(JSON.stringify({ evt: 'form_limit_not_told', detail: String(e?.message || e).slice(0, 160) }));
+  }
+}
+
+/** Emails one kept entry to the site's owner. Never throws; the entry stays kept whatever happens here, and when it is not emailed its row says why (`not_emailed`). */
+async function mailEntry(env, form, entry, page, now, entryId) {
+  const db = env.kiln_cloud;
+  const keptOnly = async (reason) => {
+    try { await db.prepare('UPDATE form_entries SET not_emailed = ? WHERE id = ?').bind(reason, entryId).run(); } catch { /* the row still says emailed = 0 */ }
+    return { sent: false, reason };
+  };
+  if (!form.notify_owner) return keptOnly('off');
+  let to;
+  try { to = await entryAddress(env, form.account_id); } catch { return keptOnly('no_address'); }
+  if (!to.to) return keptOnly(to.reason);
+  const siteKeyName = `fmail:${form.site_id}`, accountKeyName = `fmail:acct:${form.account_id}`;
+  try {
+    if (!(await take(db, siteKeyName, { most: MAILS_PER_SITE_DAY, until: now + DAY, now }))) return keptOnly('site_day');
+    if (!(await take(db, accountKeyName, { most: MAILS_PER_ACCOUNT_DAY, until: now + DAY, now }))) { await giveBack(db, siteKeyName); return keptOnly('account_day'); }
+    if (!(await take(db, 'fmail:all', { most: MAILS_PER_HOUR, until: now + HOUR, now }))) {
+      await giveBack(db, siteKeyName);
+      await giveBack(db, accountKeyName);
+      await serviceHourUsed(env, db, now);
+      return keptOnly('service_hour');
+    }
+  } catch { return keptOnly('not_counted'); }
   const mail = entryMail(env, form, entry, page, now);
   const from = mailAddress(env.CUSTOMER_MAIL_FROM);
   try {
-    await env.NOTIFY.send({ to, from: { email: from, name: 'Kiln' }, replyTo: entry.replyTo || mailAddress(env.CUSTOMER_MAIL_REPLY_TO) || from, subject: mail.subject, text: mail.text });
+    await env.NOTIFY.send({ to: to.to, from: { email: from, name: 'Kiln' }, replyTo: entry.replyTo || mailAddress(env.CUSTOMER_MAIL_REPLY_TO) || from, subject: mail.subject, text: mail.text });
   } catch (e) {
     console.warn(JSON.stringify({ evt: 'form_mail_failed', form: form.id, detail: String(e?.message || e).slice(0, 160) }));
     try { await noteProblem(env, { kind: 'email_not_sent', site_id: form.site_id, detail: 'form' }); } catch { /* counted or not, the entry is kept */ }
-    return { sent: false, reason: 'send_failed' };
+    return keptOnly('send_failed');
   }
   try { await db.prepare('UPDATE form_entries SET emailed = 1 WHERE id = ?').bind(entryId).run(); } catch { /* it went; the row says not yet */ }
   return { sent: true };
@@ -307,10 +410,11 @@ function plainPage(title, inner, status = 200, { csp, extraHead = '' } = {}) {
 const backLink = (origin) => (origin ? `<p><a href="${esc(origin)}">Back to ${esc(hostOf(origin))}</a></p>` : '');
 
 /** The person check for a browser that sent no token: the entry goes on by itself once Turnstile is done. Nothing is kept until then. */
-function checkPage(env, form, values) {
+function checkPage(env, form, values, page) {
   const nonce = crypto.randomUUID().replace(/-/g, '');
-  const keep = [...form.fieldsList.map(f => f.name), PAGE_FIELD];
-  const hidden = keep.flatMap(n => (values.get(n) || []).map(v => `<input type="hidden" name="${esc(n)}" value="${esc(v)}">`)).join('');
+  // The page the entry came from goes on with it (as host and path): the check page's own post sends no referrer.
+  const hidden = form.fieldsList.map(f => f.name).flatMap(n => (values.get(n) || []).map(v => `<input type="hidden" name="${esc(n)}" value="${esc(v)}">`)).join('')
+    + (page ? `<input type="hidden" name="${PAGE_FIELD}" value="${esc(`https://${page}`)}">` : '');
   const inner = `<h1>One moment</h1><p>Kiln is checking that a person is sending this form on ${esc(hostOf(form.origin))}. It sends by itself when the check is done.</p>`
     + `<form id="kf" method="post" action="/f/${esc(form.id)}">${hidden}<div class="cf-turnstile" data-sitekey="${esc(siteKey(env))}" data-action="${TURNSTILE_ACTION}" data-cdata="${esc(form.id)}" data-callback="kilnChecked"></div><button type="submit">Send</button></form>`
     + '<noscript><p>This check needs JavaScript. Turn it on, then go back and send the form again.</p></noscript>';
@@ -318,6 +422,17 @@ function checkPage(env, form, values) {
   const csp = `default-src 'none'; script-src 'nonce-${nonce}' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; connect-src https://challenges.cloudflare.com; style-src 'unsafe-inline'; form-action 'self' https:; base-uri 'none'; frame-ancestors 'none'`;
   return plainPage('One moment', inner, 200, { csp, extraHead: head });
 }
+
+/** The host a browser says a post came from: Origin's, or Referer's when Origin is missing or "null". null when it says neither. */
+function sentFromHost(request) {
+  for (const h of ['Origin', 'Referer']) {
+    const v = request.headers.get(h);
+    if (!v || v === 'null') continue;
+    try { return new URL(v).host.toLowerCase(); } catch { return null; }
+  }
+  return null;
+}
+const siteHosts = (origin) => { try { const h = new URL(origin).host.toLowerCase(); return [h, twin(h)]; } catch { return []; } };
 
 const wantsJson = (request) => /application\/json/i.test(request.headers.get('Accept') || '') || /^application\/json/i.test(request.headers.get('Content-Type') || '');
 const OPEN = { 'Access-Control-Allow-Origin': '*', Vary: 'Origin' };   // a public route that holds no cookie and no session
@@ -327,7 +442,8 @@ const jsonOut = (body, status = 200, headers = {}) => new Response(JSON.stringif
 export async function formsPublic(request, env, { now = Date.now() } = {}) {
   const url = new URL(request.url);
   const m = /^\/f\/([a-z0-9]{20})(\/thanks)?\/?$/.exec(url.pathname);
-  if (!m || !formsOn(env)) return new Response('Not found', { status: 404 });
+  const own = formsHost(env);
+  if (!m || !formsOn(env) || (own && url.host.toLowerCase() !== own)) return new Response('Not found', { status: 404 });
   const id = m[1];
   if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: { ...OPEN, 'Access-Control-Allow-Methods': 'POST, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type, Accept', 'Access-Control-Max-Age': '86400' } });
   const db = env.kiln_cloud;
@@ -342,7 +458,7 @@ export async function formsPublic(request, env, { now = Date.now() } = {}) {
 
   if (m[2]) {
     if (request.method !== 'GET' && request.method !== 'HEAD') return new Response('Method not allowed', { status: 405, headers: { Allow: 'GET' } });
-    if (!form) return plainPage('Not found', '<h1>Not found</h1><p>There is no form here.</p>', 404);
+    if (!form || form.off || !siteHasAccess(form, now)) return plainPage('Not found', '<h1>Not found</h1><p>There is no form here.</p>', 404);
     return plainPage('Sent', `<h1>Sent</h1><p>${esc(form.thanks || DEFAULT_THANKS).replace(/\n/g, '<br>')}</p>${backLink(form.origin)}`);
   }
   if (request.method !== 'POST') return new Response('Method not allowed', { status: 405, headers: { Allow: 'POST, OPTIONS' } });
@@ -365,11 +481,19 @@ export async function formsPublic(request, env, { now = Date.now() } = {}) {
   // The honeypot: a field no person sees. Filled in, the entry is answered as sent and nothing is kept.
   if (firstOf(values, HONEYPOT)) return thanked();
 
+  // Where it came from. Before the check page is served, a browser must say it is on the site's own host or its www twin, so
+  // a page anywhere else cannot use this form. The check page's own post says Origin: null and sends no Referer; its Turnstile
+  // token ties it to this host and this form. A post that names any other origin is refused, token or not.
+  const token = firstOf(values, TOKEN).trim();
+  const from = sentFromHost(request), site = siteHosts(form.origin);
+  const realOrigin = !!request.headers.get('Origin') && request.headers.get('Origin') !== 'null';
+  if (!token && !asJson && !(from && site.includes(from))) return refuse('elsewhere', 403);
+  if (realOrigin && !(from && (site.includes(from) || from === url.host.toLowerCase()))) return refuse('elsewhere', 403);
+
   const entry = checkEntry(form.fieldsList, values);
   if (!entry.ok) return refuse(entry.code, 400, entry.label || '');
   const page = pageOf(firstOf(values, PAGE_FIELD), request.headers.get('Referer'));
-  const token = firstOf(values, TOKEN).trim();
-  if (!token) return asJson ? refuse('check', 400) : checkPage(env, form, values);
+  if (!token) return asJson ? refuse('check', 400) : checkPage(env, form, values, page);
   if (token.length > 2048) return refuse('check', 403);
 
   const ip = request.headers.get('CF-Connecting-IP') || '';
@@ -456,9 +580,12 @@ export async function formsCloud(request, env, url, path, sess, { now = Date.now
       if (!clean.ok) return formRefused(clean.code, 400, clean.field ? { field: clean.field } : {});
       const f = clean.form;
       if (given.id !== undefined && given.id !== null && given.id !== '') {
-        if (!(await ownForm())) return formRefused('no_such_form', 404);
+        const prev = await ownForm();
+        if (!prev) return formRefused('no_such_form', 404);
+        // A change names what it changes: a setting it leaves out keeps its stored value (the fields are always sent).
+        const kept = (k, v) => (given[k] === undefined ? prev[k] : v);
         await db.prepare('UPDATE forms SET name = ?, fields = ?, thanks = ?, redirect = ?, notify_owner = ?, off = ?, updated_at = ? WHERE id = ? AND site_id = ?')
-          .bind(f.name, JSON.stringify(f.fields), f.thanks, f.redirect || null, f.notify_owner ? 1 : 0, f.off ? 1 : 0, now, formId, site.id).run();
+          .bind(kept('name', f.name), JSON.stringify(f.fields), kept('thanks', f.thanks), kept('redirect', f.redirect || null), kept('notify_owner', f.notify_owner ? 1 : 0), kept('off', f.off ? 1 : 0), now, formId, site.id).run();
       } else {
         const n = Number((await db.prepare('SELECT COUNT(*) AS n FROM forms WHERE site_id = ?').bind(site.id).first())?.n) || 0;
         if (n >= MOST_FORMS) return formRefused('too_many_forms', 409);
@@ -488,7 +615,7 @@ export async function formsCloud(request, env, url, path, sess, { now = Date.now
     if (path === '/cloud/forms/entries' && request.method === 'GET') {
       const limit = Math.min(Math.max(parseInt(url.searchParams.get('limit'), 10) || 50, 1), 200);
       const before = parseInt(url.searchParams.get('before'), 10);
-      const { results } = await db.prepare(`SELECT id, at, page, data, emailed FROM form_entries WHERE form_id = ? AND expires_at > ?${Number.isFinite(before) ? ' AND id < ?' : ''} ORDER BY id DESC LIMIT ?`)
+      const { results } = await db.prepare(`SELECT id, at, page, data, emailed, not_emailed FROM form_entries WHERE form_id = ? AND expires_at > ?${Number.isFinite(before) ? ' AND id < ?' : ''} ORDER BY id DESC LIMIT ?`)
         .bind(...[form.id, now, ...(Number.isFinite(before) ? [before] : []), limit + 1]).all();
       const rows = (results || []).slice(0, limit);
       return out({ ok: true, form: formOut(env, url, { ...form, entries: null }), entries: rows.map(entryOut),
@@ -512,8 +639,8 @@ export async function formsCloud(request, env, url, path, sess, { now = Date.now
       }
       const ids = Array.isArray(body.ids) ? [...new Set(body.ids.map(Number).filter(n => Number.isInteger(n) && n > 0))].slice(0, 500) : [];
       if (!ids.length) return out({ error: 'Say which entries to delete.', code: 'no_entries' }, 400);
-      const r = await db.prepare(`DELETE FROM form_entries WHERE form_id = ? AND id IN (${ids.map(() => '?').join(',')})`).bind(form.id, ...ids).run();
-      return out({ ok: true, removed: Number(r?.meta?.changes) || 0 });
+      const done = await db.batch(entryDeletes(db, form.id, ids));
+      return out({ ok: true, removed: (done || []).reduce((n, r) => n + (Number(r?.meta?.changes) || 0), 0) });
     }
     return out({ error: 'Not found' }, 404);
   } catch (e) {
@@ -522,35 +649,51 @@ export async function formsCloud(request, env, url, path, sess, { now = Date.now
   }
 }
 
+/** The statements that delete some of a form's entries, for one db.batch: DELETE_GROUP ids each, so none binds more than D1's 100 values. */
+export function entryDeletes(db, formId, ids) {
+  const out = [];
+  for (let i = 0; i < ids.length; i += DELETE_GROUP) {
+    const group = ids.slice(i, i + DELETE_GROUP);
+    out.push(db.prepare(`DELETE FROM form_entries WHERE form_id = ? AND id IN (${group.map(() => '?').join(',')})`).bind(formId, ...group));
+  }
+  return out;
+}
+
 function entryOut(r) {
   let data = {};
   try { data = JSON.parse(r.data); } catch { /* shown empty */ }
-  return { id: r.id, at: r.at, page: r.page || null, data, ...(r.emailed !== undefined ? { emailed: !!r.emailed } : {}) };
+  return { id: r.id, at: r.at, page: r.page || null, data, ...(r.emailed !== undefined ? { emailed: !!r.emailed, not_emailed: r.emailed ? null : r.not_emailed || null } : {}) };
 }
 
 /** A cell that a spreadsheet will not run as a formula: one that starts with = + - @ or a tab is given a leading quote mark. */
 export const csvCell = (v) => { let s = String(v ?? ''); if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`; return `"${s.replace(/"/g, '""')}"`; };
 /** Every entry as CSV: when, the page, the form's fields by label, then any older field no longer on the form. With a byte-order mark, so a spreadsheet reads it as UTF-8. */
+const ownValue = (o, k) => (o && Object.hasOwn(o, k) ? o[k] ?? '' : '');   // never a value an object inherits (constructor, toString)
 export function entriesCsv(fields, entries) {
   const names = fields.map(f => f.name);
   const extra = [];
   for (const e of entries) for (const k of Object.keys(e.data || {})) if (!names.includes(k) && !extra.includes(k)) extra.push(k);
   const head = ['Sent (UTC)', 'Page', ...fields.map(f => f.label), ...extra];
-  const rows = entries.map(e => [new Date(e.at).toISOString().replace('T', ' ').slice(0, 16), e.page || '', ...names.map(n => e.data?.[n] ?? ''), ...extra.map(n => e.data?.[n] ?? '')]);
+  const rows = entries.map(e => [new Date(e.at).toISOString().replace('T', ' ').slice(0, 16), e.page || '', ...names.map(n => ownValue(e.data, n)), ...extra.map(n => ownValue(e.data, n))]);
   return `﻿${[head, ...rows].map(r => r.map(csvCell).join(',')).join('\r\n')}\r\n`;
 }
 
 /**
  * The five-minute job: entries past their 90 days go, and the forms and
- * entries of sites no longer on Kiln, whatever FORMS says now.
+ * entries of sites no longer on Kiln, whatever FORMS says now. Each statement
+ * removes at most PRUNE_MOST entries (or 500 forms), and the next run goes
+ * on. Forms of sites no longer on Kiln are found from the small forms table,
+ * then their entries by the form index; a form goes once it has no entries.
  * `{ ran: false }` on a database migration 0040 has not reached.
  */
 export async function pruneForms(env, { now = Date.now() } = {}) {
   const db = env.kiln_cloud;
   try {
-    const old = await db.prepare('DELETE FROM form_entries WHERE expires_at <= ?').bind(now).run();
-    const orphan = await db.prepare('DELETE FROM form_entries WHERE site_id NOT IN (SELECT id FROM sites)').bind().run();
-    const forms = await db.prepare('DELETE FROM forms WHERE site_id NOT IN (SELECT id FROM sites)').bind().run();
+    const old = await db.prepare('DELETE FROM form_entries WHERE id IN (SELECT id FROM form_entries WHERE expires_at <= ? ORDER BY expires_at LIMIT ?)').bind(now, PRUNE_MOST).run();
+    const orphan = await db.prepare(`DELETE FROM form_entries WHERE id IN (SELECT e.id FROM forms f JOIN form_entries e ON e.form_id = f.id
+      WHERE NOT EXISTS (SELECT 1 FROM sites s WHERE s.id = f.site_id) LIMIT ?)`).bind(PRUNE_MOST).run();
+    const forms = await db.prepare(`DELETE FROM forms WHERE id IN (SELECT f.id FROM forms f WHERE NOT EXISTS (SELECT 1 FROM sites s WHERE s.id = f.site_id)
+      AND NOT EXISTS (SELECT 1 FROM form_entries e WHERE e.form_id = f.id) LIMIT 500)`).bind().run();
     return { ran: true, removed: (Number(old?.meta?.changes) || 0) + (Number(orphan?.meta?.changes) || 0), forms_removed: Number(forms?.meta?.changes) || 0 };
   } catch (e) {
     if (notReady(e)) return { ran: false };
