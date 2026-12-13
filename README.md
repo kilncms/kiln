@@ -34,9 +34,11 @@ click the words or pictures, change them, and press **Publish**. Each publish sa
 plain files to the owner's own GitHub repository, and the site's host puts the new
 version live. There is no database to run, and a plain HTML site needs no build step.
 
-Kiln is for people who build sites for clients and want the client to change their own
-opening hours, for people whose site was made with an AI tool such as Lovable, v0 or
-Bolt, and for people leaving WordPress, Squarespace or Wix for plain files they own.
+Kiln is for anyone who runs a website and wants to change it themselves, from prices,
+hours and photos to blog posts and new pages. That includes people who build sites for
+clients and want the client to make those changes, people whose site was made with an AI
+tool such as Lovable, v0 or Bolt, and people leaving WordPress, Squarespace or Wix for
+plain files they own. Kiln is open source, and developers can run it themselves for free.
 
 ## Contents
 
@@ -183,7 +185,7 @@ the way the site was built.
   through that API and nothing else.
 - **Rescue from a website builder:** `rescue` copies a live Squarespace, Wix or
   WordPress site into plain HTML files, with a report of what did not come across.
-- **Freeze an AI-built React app:** `rescue --render` turns a Lovable, v0 or Bolt app
+- **Copy an AI-built React app:** `rescue --render` copies a Lovable, v0 or Bolt app
   into plain HTML pages you can edit.
 
 The full list, tool by tool, is in [what editors can do](docs/what-editors-can-do.md) and
@@ -264,8 +266,11 @@ whole walkthrough is in [self-hosting.md](docs/self-hosting.md).
 ### Kiln Cloud + hosting: we host the site too
 
 For a site that needs a home as well. Start the free trial on
-[kilncms.com/pricing](https://kilncms.com/pricing): you need a free GitHub account, and
-you point your domain's name servers at Kiln once.
+[kilncms.com/pricing](https://kilncms.com/pricing) and sign in with Google, with a link
+sent to your email, or with GitHub. You need no GitHub account: Kiln keeps your site's
+files, and once the site has been paid for it moves them into a GitHub account of your
+own when you ask. Press **Bring my site in** to copy a site you have on Wix, Squarespace,
+WordPress or an AI tool, and point your domain's name servers at Kiln when you are ready.
 
 ### Start a new site from a template
 
@@ -287,7 +292,7 @@ From Squarespace, Wix or WordPress, copy the live pages into plain files you own
 npx github:kilncms/kiln#release rescue https://your-site.com
 ```
 
-From an AI-built React app (Lovable, v0, Bolt), freeze it into plain HTML once:
+From an AI-built React app (Lovable, v0, Bolt), copy it into plain HTML once:
 
 ```bash
 npm install playwright-core            # small, downloads no browser
@@ -367,7 +372,7 @@ lists every command and option; given with a command too, nothing is run and not
 | `new [dir]` | Starts a new site from a template |
 | `rescue <url>` | Copies a site out of a website builder into plain HTML (`--render` for a site drawn by JavaScript, `--try` to try editing it on this computer) |
 
-More on each command, the limits of `rescue`, and what freezing an app costs:
+More on each command, the limits of `rescue`, and what copying an app costs:
 [docs/cli.md](docs/cli.md).
 
 ## Anonymous usage counts
@@ -378,15 +383,17 @@ Turn it off with `npx @kilncms/create telemetry off`, `KILN_TELEMETRY=0` or `DO_
 
 ## Plans
 
-The editor is the same on all three. On all three your site's files stay in a GitHub
-account you own, and you can move between them later.
+The editor is the same on all three. Your site's files are yours on all three: in a
+GitHub account you own, or, on Kiln Cloud + hosting with no GitHub account, kept by Kiln
+and moved into a GitHub account of your own when you ask. You can move between the plans
+later.
 
 | | Run it yourself | Kiln Cloud | Kiln Cloud + hosting |
 |---|---|---|---|
 | **Price** | $0, open source | $4.99 a month per site | $14.99 a month per site |
 | **Who runs what** | You run the sign-in service on your own Cloudflare account, with your own GitHub App | We run the sign-in service, the GitHub App and Google sign-in for your editors | Everything in Kiln Cloud, and your site is served from Kiln's Cloudflare account on your own domain |
-| **Your part** | About 30 to 45 minutes the first time, for developers at home in a terminal | One command in your site's folder, about 15 to 25 minutes | Add the site in the dashboard and point your domain's name servers at Kiln; you need a free GitHub account |
-| **Included** | Every feature, including the AI writing helper with your own Anthropic key | Editors, members, drafts, History, scheduling, comments and suggestions (not the AI writing helper) | Everything in Kiln Cloud, email forwarding on your domain if it has no email yet, and your support requests answered first |
+| **Your part** | About 30 to 45 minutes the first time, for developers at home in a terminal | One command in your site's folder, about 15 to 25 minutes | Add the site in the dashboard and point your domain's name servers at Kiln; no GitHub account needed |
+| **Included** | Every feature, including the AI writing helper with your own Anthropic key | Blog posts and new pages, editors, members, drafts, History, scheduling, comments and suggestions (not the AI writing helper) | Everything in Kiln Cloud, email forwarding on your domain if it has no email yet, and your support requests answered first |
 | **Trial** | | 7 days free, no card | 7 days free, no card |
 
 Plans are per site, not per person: add as many editors and members as the site needs.
@@ -449,7 +456,7 @@ or write to hello@kilncms.com. [SECURITY.md](SECURITY.md) lists what matters mos
 | [Google sign-in](docs/google-sign-in.md) | The one-time Google setup a self-hosted service needs for editors and members |
 | [Members area](docs/members-area.md) | Pages and files only signed-in members can open |
 | [Source mode](docs/source-mode.md) | Editing an Astro site's content files, and what is not done yet |
-| [The command-line tool](docs/cli.md) | Every command, `rescue`, and freezing an AI-built app |
+| [The command-line tool](docs/cli.md) | Every command, `rescue`, and copying an AI-built app |
 | [KILN_PROMPT.md](KILN_PROMPT.md) | The full attribute reference, written so an AI can make a site Kiln-ready |
 | [kiln-mcp](mcp/README.md) | Letting an AI assistant edit the site safely |
 | [@kilncms/astro](integrations/astro/) | The Astro helper for source mode |
@@ -467,7 +474,7 @@ or write to hello@kilncms.com. [SECURITY.md](SECURITY.md) lists what matters mos
   the content files yet, and refuses to edit their built pages, which the next build would
   erase.
 - **An app that stays an app is not supported.** A React, Next.js, Vue or Svelte app has to
-  be frozen into plain HTML first, and a site visitors must sign in to see does not work.
+  be copied into plain HTML first, and a site visitors must sign in to see does not work.
 - **One configuration edits one repository.** A monorepo works through the `root` setting.
 - **Editors and members sign in with Google, or with a link sent to their email address.**
   The email link needs a service that can send email: Kiln Cloud can. A worker you run

@@ -142,7 +142,7 @@ erase the edit.
 
 Kiln edits HTML files. A site made with Lovable, v0 or Bolt is usually a React
 app: its HTML file is an empty shell and the words are added by script in the
-visitor's browser. To use Kiln on a site like that, freeze it into HTML first:
+visitor's browser. To use Kiln on a site like that, copy it into plain HTML first:
 
 ```bash
 npm install playwright-core
@@ -165,7 +165,7 @@ What you give up, said plainly:
 - **The phone menu**, unless you pass `--menu-shim`, which adds one small
   script (`assets/kiln-menu.js`) that opens and closes it.
 - **The way back.** From here on the site is changed in Kiln or by editing the
-  HTML. If you go back to the AI builder and export again, you freeze again and
+  HTML. If you go back to the AI builder and export again, you copy it again and
   your Kiln edits are not in the new export.
 - **Pages that are different every time** (a random headline, a live number)
   keep whatever the first visit showed. The report names them.
