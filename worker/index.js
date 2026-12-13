@@ -592,7 +592,9 @@ async function noteCronWork(env, at) {
  * earliest time a stored schedule wants, or null), `moves` how many moves
  * continueMoves found; undefined for a job that failed, which is looked at again
  * next run. `waits` is what the run read at its start. Written only when the
- * time changed or a note was waiting (this listing is what settles it). Never throws.
+ * time changed or a note was waiting (this listing is what settles it), not
+ * when the stored time is already due and stays due, and not over a later
+ * run's word. Never throws.
  */
 async function settleCronNext(env, { sched, moves, began, waits }) {
   try {
@@ -601,7 +603,14 @@ async function settleCronNext(env, { sched, moves, began, waits }) {
     if (typeof sched === 'number') wants.push(sched);
     const at = wants.length ? Math.min(...wants) : null;
     const { next, notes } = waits;
-    if (next.known && next.at === at && !notes.some(n => noteWaiting(n, next))) return;
+    const waiting = notes.some(n => noteWaiting(n, next));
+    if (next.known && next.at === at && !waiting) return;
+    // Looked at again next run either way (a job failed, a move is under way, a post could not go out):
+    // the time already stored is due, so nothing is written. A job failing all day writes nothing.
+    if (next.known && next.at !== null && next.at <= began && at !== null && at <= began && !waiting) return;
+    // A later run has listed and written since this one began (this one ran long): its word stands.
+    const now = await readCronKey(env, CRON_NEXT);
+    if (now.known && now.listed > began) return;
     await env.KILN.put(CRON_NEXT, JSON.stringify({ at, listed: began }));
   } catch (e) {
     console.warn(JSON.stringify({ evt: 'cron_next_not_written', detail: String(e?.message || e).slice(0, 160) }));
