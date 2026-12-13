@@ -6,7 +6,9 @@
 --   stop_token    the stop link's token, in every email to the address; a stopped row stays, and goes with its form
 --   reasked_at    when the owner had Kiln ask a stopped address once more (30 days after the stop at the soonest)
 -- form_stops: an address that pressed Stop, for every form of the account's sites, kept after its form goes: only a
---   sha256 of the address in lower case, never the address. Removed when the person confirms again, or with the account.
+--   sha256 of the address in lower case, never the address. reasked_at: the owner's once-more ask, claimed here before
+--   it is sent, once per account and address, ever. When the person confirms again the stop is lifted: the row goes,
+--   or, once a once-more ask was made, stays with stopped_at empty, so a later stop is final. Removed with the account.
 -- form_entries.copies: how many of those addresses an entry was emailed to (emailed and not_emailed are the owner's copy).
 -- forms.owner_stop: the token of the stop link in the owner's own entry email (/f/off/<token>), made the first time an
 --   entry is emailed; pressing Stop there switches the form's notify_owner off.
@@ -29,7 +31,7 @@ CREATE INDEX IF NOT EXISTS form_recipients_site ON form_recipients(site_id);
 CREATE TABLE IF NOT EXISTS form_stops (
   account_id  TEXT NOT NULL,
   email_hash  TEXT NOT NULL,
-  stopped_at  INTEGER NOT NULL,
+  stopped_at  INTEGER,
   reasked_at  INTEGER,
   PRIMARY KEY (account_id, email_hash)
 );

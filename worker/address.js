@@ -34,7 +34,7 @@
  * Off, nothing here reads, writes or says anything: the dashboard's route
  * sets the address at once, as it always did.
  */
-import { addressConfirmOn, notReady, NOT_READY } from './engage.js';
+import { addressConfirmOn, formsOn, notReady, NOT_READY } from './engage.js';
 import { accountAddress, addressSql, mailAddress, sendMail, signInLinkMail } from './mail.js';
 import { noteActivity } from './activity.js';
 import { take, giveBack } from './gates.js';
@@ -99,8 +99,10 @@ export async function addressFor(env, accountId) {
  *   · The address already in use and confirmed: nothing is sent, and one
  *     that was waiting to replace it waits no longer. In use and never
  *     confirmed (from a GitHub profile, or typed into the payment page):
- *     the link is sent to confirm it, as for any other address, and it stays
- *     in use meanwhile. Form entries are emailed only to a confirmed address.
+ *     while FORMS is on, the link is sent to confirm it, as for any other
+ *     address, and it stays in use meanwhile (form entries are emailed only
+ *     to a confirmed address, and the Forms section asks for this). While
+ *     FORMS is off, nothing is sent, as before forms.
  *   · Any other address: one email with the link, then it waits. The answer
  *     has `pending` and `email`, the address still in use or null.
  *
@@ -127,7 +129,7 @@ export async function askAddress(env, accountId, sent, { origin, now = Date.now(
       await db.prepare('UPDATE accounts SET email = NULL, email_pending = NULL, email_pending_at = NULL, email_confirmed_at = NULL WHERE id = ?').bind(accountId).run();
       return { status: 200, body: { ok: true, email: null, pending: null } };
     }
-    if (same(row.email, clean) && row.email_confirmed_at) {
+    if (same(row.email, clean) && (row.email_confirmed_at || !formsOn(env))) {
       if (row.email_pending) await db.prepare('UPDATE accounts SET email_pending = NULL, email_pending_at = NULL WHERE id = ?').bind(accountId).run();
       return { status: 200, body: { ok: true, email: row.email, pending: null } };
     }
