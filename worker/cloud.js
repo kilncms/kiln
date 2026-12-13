@@ -1876,17 +1876,23 @@ const CHECKOUT_CONFIRMING = 'This site has just been paid for, and the payment i
  * Before a new payment page for a site: the last one opened for it. Paid, while Stripe's notice has not yet put its
  * subscription on the site (the row has none, or an older one that has ended), the answer is `paid`, and no second
  * page opens: a second payment would be for the same days. Still open, it is closed at Stripe first, so only the
- * newest page can take a payment. Stripe not answering stops nothing: the webhook's second-subscription guard
- * (secondSubscription) still cancels and refunds a second payment.
+ * newest page can take a payment; when closing fails, the page may have been paid that same moment, so it is read
+ * again. A paid page whose subscription has since ended, or was cancelled as a second one, stops nothing.
+ * This narrows the window; it does not close it. Stripe or KV not answering, two presses in the same second, or
+ * KV not yet showing the last page in another location all open a page as before, and the webhook's
+ * second-subscription guard (secondSubscription) still cancels and refunds a second payment.
  */
+const LIVE_SUBSCRIPTION = new Set(['active', 'trialing', 'past_due', 'incomplete']);
 async function lastCheckout(env, site) {
   let id = null;
   try { id = await env.KILN.get(`checkoutopen:${site.id}`); } catch { return null; }
   if (!id) return null;
-  const page = await stripeCheckoutState(env, id);
-  if (page.state === 'complete') return page.subscription && page.subscription === subscriptionOf(site) ? null : 'paid';
-  if (page.state === 'open') await stripeCheckoutExpire(env, id);
-  return null;
+  let page = await stripeCheckoutState(env, id);
+  if (page.state === 'open' && !(await stripeCheckoutExpire(env, id))) page = await stripeCheckoutState(env, id);
+  if (page.state !== 'complete') return null;
+  if (page.subscription && page.subscription === site.stripe_subscription_id) return null;   // already on the site's row
+  if (page.subscriptionState && !LIVE_SUBSCRIPTION.has(page.subscriptionState)) return null; // ended, or cancelled as a second one
+  return 'paid';
 }
 /** Stripe refused a Checkout with the card-early trial, and the page was opened charging at once instead. Said to the operator once a day. */
 async function trialRefusedAlert(env, { status, code } = {}) {

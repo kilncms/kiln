@@ -105,15 +105,20 @@ test('dashboard list: a free trial says when it runs out; a subscription says it
 
 // A second payment page for one site. Stripe tells Kiln of a payment a moment after it is made; until then the site's row
 // has no subscription, so the service itself remembers the last page it opened for the site (KV checkoutopen:<site>).
-/** Stripe: each new page is cs_<n>; the last page opened is in the state `state` (complete pages carry `subscription`). */
-const stripePages = (state, { subscription = 'sub_new', expire = true } = {}) => {
-  let n = 0;
+/**
+ * Stripe: each new page is cs_<n>; the last page opened is in the state `state` (complete pages carry `subscription`,
+ * whose status is `subState`). `state` may be a list: each read of a page takes the next one (the last one stays).
+ */
+const stripePages = (state, { subscription = 'sub_new', subState = 'active', expire = true } = {}) => {
+  let n = 0, reads = 0;
+  const states = Array.isArray(state) ? state : [state];
   return async (url, init) => {
     if (url === `${API}/checkout/sessions` && init.method === 'POST') { n += 1; return jsonRes({ id: `cs_${n}`, url: `https://checkout.stripe.com/c/pay/cs_${n}` }); }
-    const m = /\/checkout\/sessions\/(cs_\d+)(\/expire)?$/.exec(url);
+    const m = /\/checkout\/sessions\/(cs_\d+)(\/expire)?(\?.*)?$/.exec(url);
     if (m && m[2]) return expire ? jsonRes({ id: m[1], status: 'expired' }) : jsonRes({ error: { code: 'checkout_session_not_open' } }, 400);
-    if (m && state === 'down') return jsonRes({ error: { message: 'down' } }, 500);
-    if (m) return jsonRes({ id: m[1], status: state, subscription: state === 'complete' ? subscription : null });
+    const now = m ? states[Math.min(reads++, states.length - 1)] : null;
+    if (m && now === 'down') return jsonRes({ error: { message: 'down' } }, 500);
+    if (m) return jsonRes({ id: m[1], status: now, subscription: now === 'complete' ? { id: subscription, status: subState } : null });
   };
 };
 const posts = (calls) => calls.filter(c => c.url === `${API}/checkout/sessions` && c.method === 'POST').length;
@@ -159,6 +164,60 @@ test('checkout: Stripe not answering about the earlier page, or a page paid for 
     assert.equal((await get(ended, '/cloud/checkout?site=site-1')).status, 200);
     ended.kiln_cloud.exec('UPDATE sites SET status = ?, stripe_subscription_id = ?, access_until = ?', 'canceled', 'sub_old', Date.now() - DAY);
     assert.equal((await get(ended, '/cloud/checkout?site=site-1')).status, 200);
+    assert.equal(posts(calls), 2);
+  });
+});
+
+test('checkout: closing the earlier page fails because it was paid that same moment: it is read again, and no second page opens', { skip: d1Skip }, async () => {
+  const env = cloudEnv(fakeKV());
+  addSite(env, { status: 'trialing' });
+  await withFetch(stripePages(['open', 'complete'], { expire: false }), async (calls) => {
+    assert.equal((await get(env, '/cloud/checkout?site=site-1')).status, 200);
+    const again = await get(env, '/cloud/checkout?site=site-1');
+    assert.equal(again.status, 409);
+    assert.equal((await again.json()).code, 'payment_confirming');
+    assert.equal(posts(calls), 1);
+  });
+});
+
+test('checkout: a returning customer whose old subscription ended has paid again, and Stripe\'s notice has not come: no second page', { skip: d1Skip }, async () => {
+  const env = cloudEnv(fakeKV());
+  addSite(env, { status: 'canceled', stripe_subscription_id: 'sub_old', access_until: Date.now() - DAY });
+  await withFetch(stripePages('complete', { subscription: 'sub_new' }), async (calls) => {
+    assert.equal((await get(env, '/cloud/checkout?site=site-1')).status, 200);
+    assert.equal((await get(env, '/cloud/checkout?site=site-1')).status, 409);
+    assert.equal(posts(calls), 1);
+  });
+});
+
+test('checkout: a paid page whose subscription was cancelled as a second one, or has ended, stops nothing', { skip: d1Skip }, async () => {
+  for (const subState of ['canceled', 'incomplete_expired']) {
+    const env = cloudEnv(fakeKV());
+    addSite(env, { status: 'canceled', stripe_subscription_id: 'sub_first', access_until: Date.now() - DAY });
+    await withFetch(stripePages('complete', { subscription: 'sub_dup', subState }), async (calls) => {
+      assert.equal((await get(env, '/cloud/checkout?site=site-1')).status, 200);
+      assert.equal((await get(env, '/cloud/checkout?site=site-1')).status, 200, subState);
+      assert.equal(posts(calls), 2);
+    });
+  }
+});
+
+test('checkout: the page\'s state is read with its subscription expanded, and a KV that cannot be read or written stops nothing', { skip: d1Skip }, async () => {
+  const env = cloudEnv(fakeKV());
+  addSite(env, { status: 'trialing' });
+  await withFetch(stripePages('open'), async (calls) => {
+    assert.equal((await get(env, '/cloud/checkout?site=site-1')).status, 200);
+    assert.equal((await get(env, '/cloud/checkout?site=site-1')).status, 200);
+    assert.ok(calls.some(c => c.url === `${API}/checkout/sessions/cs_1?expand%5B%5D=subscription` && c.method === 'GET'));
+  });
+  const broken = cloudEnv(fakeKV());
+  addSite(broken, { status: 'trialing' });
+  const kv = broken.KILN, get0 = kv.get.bind(kv), put0 = kv.put.bind(kv);
+  kv.get = async (k, ...a) => { if (String(k).startsWith('checkoutopen:')) throw new Error('kv down'); return get0(k, ...a); };
+  kv.put = async (k, ...a) => { if (String(k).startsWith('checkoutopen:')) throw new Error('kv down'); return put0(k, ...a); };
+  await withFetch(stripePages('complete'), async (calls) => {
+    assert.equal((await get(broken, '/cloud/checkout?site=site-1')).status, 200);
+    assert.equal((await get(broken, '/cloud/checkout?site=site-1')).status, 200);
     assert.equal(posts(calls), 2);
   });
 });

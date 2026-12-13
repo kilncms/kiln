@@ -185,15 +185,21 @@ export async function stripeCheckout(env, site, { email = null, customer = null,
 }
 
 /**
- * Where a payment page (a Checkout Session) stands: `{ state, subscription }`. The state is Stripe's own (`open`,
- * `complete` once paid, `expired`), or `unknown` when Stripe could not be asked; `subscription` is the one a paid page made.
+ * Where a payment page (a Checkout Session) stands: `{ state, subscription, subscriptionState }`. The state is Stripe's
+ * own (`open`, `complete` once paid, `expired`), or `unknown` when Stripe could not be asked; `subscription` is the one a
+ * paid page made, and `subscriptionState` that subscription's status now (`active`, `trialing`, `canceled`, ...), or null.
  */
 export async function stripeCheckoutState(env, id) {
-  if (!env.STRIPE_SECRET_KEY || !id) return { state: 'unknown', subscription: null };
-  const r = await stripeCall(env, 'GET', `/checkout/sessions/${encodeURIComponent(id)}`);
-  if (!r.ok || !r.body) return { state: 'unknown', subscription: null };
+  const none = { state: 'unknown', subscription: null, subscriptionState: null };
+  if (!env.STRIPE_SECRET_KEY || !id) return none;
+  const r = await stripeCall(env, 'GET', `/checkout/sessions/${encodeURIComponent(id)}?expand%5B%5D=subscription`);
+  if (!r.ok || !r.body) return none;
   const sub = r.body.subscription;
-  return { state: String(r.body.status || 'unknown'), subscription: (typeof sub === 'string' ? sub : sub && sub.id) || null };
+  return {
+    state: String(r.body.status || 'unknown'),
+    subscription: (typeof sub === 'string' ? sub : sub && sub.id) || null,
+    subscriptionState: (sub && typeof sub === 'object' && typeof sub.status === 'string') ? sub.status : null,
+  };
 }
 /** Close a payment page that is still open, so it can take no payment. True when Stripe closed it. */
 export async function stripeCheckoutExpire(env, id) {
