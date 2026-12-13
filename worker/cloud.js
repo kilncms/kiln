@@ -5330,9 +5330,12 @@ export async function handleCloud(request, env, url, path, tools = {}) {
         catch (e) { console.warn(JSON.stringify({ evt: 'activity_not_read', detail: String(e?.message || e).slice(0, 160) })); recent = null; }
       }
       // The four numbers (four-numbers.js): the last 30 days, the 30 before, and each of the last six months. Only
-      // added, and left out when they cannot be counted. The operator's fixed monthly costs, for the Money page.
-      try { insights.numbers = await fourNumbers(env, { now: Date.now(), rows, customers: Array.isArray(people.customers) ? people.customers : [], leftOff: new Set([...leftOff, sess.account_id]), price }); }
-      catch (e) { console.warn(JSON.stringify({ evt: 'four_numbers_not_counted', detail: String(e?.message || e).slice(0, 160) })); }
+      // added, and left out when they cannot be counted: when the customers or the activity record cannot be read.
+      // The operator's fixed monthly costs, for the Money page: null (not known) when they cannot be read.
+      if (Array.isArray(people.customers)) {
+        try { insights.numbers = await fourNumbers(env, { now: Date.now(), rows, customers: people.customers, leftOff: new Set([...leftOff, sess.account_id]), price }); }
+        catch (e) { console.warn(JSON.stringify({ evt: 'four_numbers_not_counted', detail: String(e?.message || e).slice(0, 160) })); }
+      }
       const costs = await readCosts(env);
       return json({ accounts: accounts.n, sites: rows, active: active.length, mrr: Number(mrr.toFixed(2)), store, insights, costs, ...people, operator_copy: canOperatorCopy(env), editor_latest: editorLatest, prices, ...(recent ? { activity: recent } : {}) });
     }
@@ -5511,16 +5514,20 @@ export async function handleCloud(request, env, url, path, tools = {}) {
       await noteActivity(env, { site_id, kind: 'operator_status_set', by: 'operator', detail: { status } });
       return json({ ok: true });
     }
-    // One line of "Needs you" hidden for NEEDS_HIDE_DAYS: someone the operator has already written to, or
-    // one of the operator's own test accounts. If it is still so when the days are over, it is shown again.
-    // `undo: true` shows it again at once (the admin page's Undo, right after Hide).
-    // The operator's fixed monthly costs (four-numbers.js), kept in KV as one list: read, or replaced whole.
-    if (path === '/admin/cloud/costs' && request.method === 'GET') return json({ ok: true, ...(await readCosts(env)) });
+    // The operator's fixed monthly costs (four-numbers.js), kept in KV as one list: read, or replaced whole. A list
+    // that cannot be read is never answered as an empty one, and is never replaced (the page would wipe it).
+    if (path === '/admin/cloud/costs' && request.method === 'GET') {
+      const costs = await readCosts(env);
+      return costs ? json({ ok: true, ...costs }) : json({ error: 'The costs could not be read just now. Try again.' }, 503);
+    }
     if (path === '/admin/cloud/costs' && request.method === 'POST') {
       const body = await request.json().catch(() => null);
       const said = await saveCosts(env, body?.costs);
-      return said.error ? json({ error: said.error }, 400) : json(said);
+      return said.error ? json({ error: said.error }, said.again ? 503 : 400) : json(said);
     }
+    // One line of "Needs you" hidden for NEEDS_HIDE_DAYS: someone the operator has already written to, or
+    // one of the operator's own test accounts. If it is still so when the days are over, it is shown again.
+    // `undo: true` shows it again at once (the admin page's Undo, right after Hide).
     if (path === '/admin/cloud/needs/hide' && request.method === 'POST') {
       const { key, undo } = await request.json().catch(() => ({}));
       if (typeof key !== 'string' || !NEED_KEY_RE.test(key)) return json({ error: 'That is not a line of Needs you.' }, 400);

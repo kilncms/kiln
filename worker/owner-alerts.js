@@ -345,23 +345,35 @@ export function moneyToSay(m) {
     || n.first_change?.of || n.trial_to_paid?.of || n.cancellations?.of || n.cancellations?.n || n.per_customer?.accounts);
 }
 
-/** The lines of the money part: money a month and what moved it, the fixed costs, then the four numbers of the last 30 days. */
+/** "+$9.98", with how many of the sites' money is not known ("money not known" when none of it is). */
+const movedBy = (part, sign) => (part.not_known && part.not_known >= part.n ? 'money not known'
+  : `${signed(sign * part.money)}${part.not_known ? `, money of ${plural(part.not_known, 'site', 'sites')} not known` : ''}`);
+
+/**
+ * The lines of the money part: money a month and what moved it, the fixed
+ * costs, then the four numbers of the last 30 days (left out when they could
+ * not be counted).
+ */
 export function moneyLines(m) {
-  const n = m.numbers || {};
+  const n = m.numbers;
   const out = ['Money:'];
   out.push(`- Money a month: ${usd(m.now)} now, ${m.before === null || m.before === undefined ? 'not known seven days ago (no daily totals for that day)' : `${usd(m.before)} seven days ago`}`);
   if (m.fresh && m.ended) {
-    const moved = [`${m.fresh.n} new${m.fresh.n ? ` (${signed(m.fresh.money)})` : ''}`, `${m.ended.n} cancelled${m.ended.n ? ` (${signed(-m.ended.money)})` : ''}`];
+    const moved = [`${m.fresh.n} new${m.fresh.n ? ` (${movedBy(m.fresh, 1)})` : ''}`, `${m.ended.n} cancelled${m.ended.n ? ` (${movedBy(m.ended, -1)})` : ''}`];
     if (m.other !== null && m.other !== undefined && Math.abs(m.other) >= 0.01) moved.push(`plan changes and other ${signed(m.other)}`);
     out.push(`- What moved it: ${moved.join(', ')}`);
-  } else out.push('- What moved it: not known (the activity record is off)');
-  out.push(`- Fixed costs: ${usd(m.costs)} a month, so ${usd(m.after_costs)} a month after costs`);
+  } else out.push(`- What moved it: not known (${m.record === 'not_read' ? 'the activity record could not be read' : 'the activity record is off'})`);
+  out.push(m.costs === null || m.costs === undefined ? '- Fixed costs: not known (they could not be read)' : `- Fixed costs: ${usd(m.costs)} a month, so ${usd(m.after_costs)} a month after costs`);
+  if (!n) return out;
   out.push('In the last 30 days:');
-  out.push(`- Of those who signed up, published a first change: ${outOf(n.first_change)}`);
+  out.push(n.first_change?.within_days
+    ? `- Of those whose first ${n.first_change.within_days} days ended, published a first change in them: ${outOf(n.first_change)}`
+    : `- Of those who signed up, published a first change: ${outOf(n.first_change)}`);
   out.push(`- Of sites whose free days ended, paid: ${outOf(n.trial_to_paid)}`);
-  out.push(`- Of subscriptions paying 30 days ago, cancelled: ${outOf(n.cancellations)}`);
+  out.push(`- Of subscriptions paying at some point, cancelled: ${outOf(n.cancellations)}`);
   const pc = n.per_customer || {};
-  out.push(`- Money a month per paying customer: ${pc.each === null || pc.each === undefined ? (pc.accounts === 0 ? 'nobody paying' : 'not known') : `${usd(pc.each)} (${plural(pc.accounts, 'customer', 'customers')})`}`);
+  const unknown = pc.not_known ? `; money of ${plural(pc.not_known, 'site', 'sites')} not known` : '';
+  out.push(`- Money a month per paying customer: ${pc.each === null || pc.each === undefined ? (pc.accounts === 0 ? `nobody paying${unknown}` : 'not known') : `${usd(pc.each)} (${plural(pc.accounts, 'customer', 'customers')}${unknown})`}`);
   return out;
 }
 
