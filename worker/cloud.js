@@ -111,7 +111,7 @@ import { prospectsPage } from './prospects.js';
 import { RUNBOOK_HTML } from './runbook.js';
 import { joinedAway, provedAddress, mayAddWay, keptAccount, joinAccounts, afterJoin, hasBilling } from './joins.js';
 import { signinChanged, SIGNIN_NOTE, sendSigninAsked, skipSigninAsked } from './signin-notice.js';
-import { billingOn, providerName, subscriptionOf, neverCharged as neverChargedSite, subscriptionProvider, subscriptionSql, stripeYearlyOn, stripeCloudYearlyOn, stripeCheckout, stripePortal, stripeCancel, stripeRefundInvoice, stripeMovePaid, STRIPE_TRIAL_MIN_MS, stripeCall, verifyStripeSignature, stripeSignatureShaped, stripeStoreMode, monthlyPrice, planForPrice, periodForPrice, knownPrices, sitePrice } from './billing.js';
+import { billingOn, providerName, subscriptionOf, neverCharged as neverChargedSite, subscriptionProvider, subscriptionSql, stripeYearlyOn, stripeCloudYearlyOn, stripeCheckout, stripeCheckoutState, stripeCheckoutExpire, stripePortal, stripeCancel, stripeRefundInvoice, stripeMovePaid, STRIPE_TRIAL_MIN_MS, stripeCall, verifyStripeSignature, stripeSignatureShaped, stripeStoreMode, monthlyPrice, planForPrice, periodForPrice, knownPrices, sitePrice } from './billing.js';
 import { troubleBody, forDashboard, githubSilent, UNCONFIRMED_GOOGLE, DASHBOARD_SIGN_IN_STOPPED, ACCOUNT_NOT_READY, NO_GOOGLE_SIGN_IN, EMAIL_ACCOUNT_NOT_READY, TWO_ACCOUNTS } from './signin-trouble.js';
 import { startSignIn, startedHere, signInOver, STARTED_ELSEWHERE } from './signin-trouble.js';
 import { dayWords, customerMailOn, mailAddress, addressSql, accountAddress, sendOnce, operatorFirst, accountsJoinedMail, siteAddedMail, siteStartedMail, trialEndingMail, trialEndedMail, editingStoppedMail, hostingEndingMail, domainNameServersMail, domainLiveMail, domainReminderMail, domainPutAwayMail, domainMovedMail, forwardOnMail, forwardWaitingMail, trialEndsAt, TRIAL_NOTICE_DAYS } from './mail.js';
@@ -1865,7 +1865,28 @@ const accountEmail = (env, accountId) => accountAddress(env, accountId);
 async function startCheckout(env, site, { email = null, period = 'month', accountId = null } = {}) {
   if (!billingOn(env)) return null;
   return stripeCheckout(env, site, { email, period, customer: await stripeCustomerOf(env, site, accountId), chargesOn: cardEarlyChargesOn(env, site, !!subscriptionOf(site)),
-    trialRefused: (why) => trialRefusedAlert(env, why) });
+    trialRefused: (why) => trialRefusedAlert(env, why),
+    opened: (id) => env.KILN.put(`checkoutopen:${site.id}`, id, { expirationTtl: CHECKOUT_KEPT_S }) });
+}
+// The last payment page opened for a site is remembered for two days (Stripe closes an unpaid page after one).
+const CHECKOUT_KEPT_S = 2 * 86400;
+const CHECKOUT_CONFIRMING = 'This site has just been paid for, and the payment is being confirmed, which can take a minute. '
+  + 'Nothing more is needed: the dashboard shows the site as subscribed once it is confirmed.';
+/**
+ * Before a new payment page for a site: the last one opened for it. Paid, while Stripe's notice has not yet put its
+ * subscription on the site (the row has none, or an older one that has ended), the answer is `paid`, and no second
+ * page opens: a second payment would be for the same days. Still open, it is closed at Stripe first, so only the
+ * newest page can take a payment. Stripe not answering stops nothing: the webhook's second-subscription guard
+ * (secondSubscription) still cancels and refunds a second payment.
+ */
+async function lastCheckout(env, site) {
+  let id = null;
+  try { id = await env.KILN.get(`checkoutopen:${site.id}`); } catch { return null; }
+  if (!id) return null;
+  const page = await stripeCheckoutState(env, id);
+  if (page.state === 'complete') return page.subscription && page.subscription === subscriptionOf(site) ? null : 'paid';
+  if (page.state === 'open') await stripeCheckoutExpire(env, id);
+  return null;
 }
 /** Stripe refused a Checkout with the card-early trial, and the page was opened charging at once instead. Said to the operator once a day. */
 async function trialRefusedAlert(env, { status, code } = {}) {
@@ -5246,6 +5267,7 @@ export async function handleCloud(request, env, url, path, tools = {}) {
       }
       sold = { ...site, plan: want };
     }
+    if (await lastCheckout(env, site) === 'paid') return json({ error: CHECKOUT_CONFIRMING, code: 'payment_confirming' }, 409);
     const checkout = await startCheckout(env, sold, { email: await accountEmail(env, sess.account_id), period, accountId: sess.account_id });
     return checkout ? json({ url: checkout }) : json({ error: 'The payment page could not be opened just now. Nothing was charged. Try again in a minute, and write to hello@kilncms.com if it keeps happening.', code: 'billing_not_configured' }, 503);
   }

@@ -153,7 +153,7 @@ const backTo = (env, siteId) => {
  * has paid before) is used in place of the address. Answers the page's
  * address, or null.
  */
-export async function stripeCheckout(env, site, { email = null, customer = null, period = 'month', chargesOn = null, trialRefused = null } = {}) {
+export async function stripeCheckout(env, site, { email = null, customer = null, period = 'month', chargesOn = null, trialRefused = null, opened = null } = {}) {
   const price = stripePrice(env, site.plan, period);
   if (!env.STRIPE_SECRET_KEY || !price) return null;
   const { back, after } = backTo(env, site.id);
@@ -177,9 +177,28 @@ export async function stripeCheckout(env, site, { email = null, customer = null,
   // before the trial existed, and `trialRefused` (the operator's alert) is told what Stripe said.
   if (!r.ok && trialEnd && r.status >= 400 && r.status < 500) {
     try { await trialRefused?.({ status: r.status, code: (r.body && r.body.error && r.body.error.code) || null }); } catch { /* the page still opens */ }
-    return stripeCheckout(env, site, { email, customer, period });
+    return stripeCheckout(env, site, { email, customer, period, opened });
   }
+  // `opened` is told the new page's id, so the service can find it again before it opens another for the site.
+  if (r.ok && r.body && r.body.url && r.body.id) { try { await opened?.(String(r.body.id)); } catch { /* the page still opens */ } }
   return r.ok ? (r.body && r.body.url) || null : null;
+}
+
+/**
+ * Where a payment page (a Checkout Session) stands: `{ state, subscription }`. The state is Stripe's own (`open`,
+ * `complete` once paid, `expired`), or `unknown` when Stripe could not be asked; `subscription` is the one a paid page made.
+ */
+export async function stripeCheckoutState(env, id) {
+  if (!env.STRIPE_SECRET_KEY || !id) return { state: 'unknown', subscription: null };
+  const r = await stripeCall(env, 'GET', `/checkout/sessions/${encodeURIComponent(id)}`);
+  if (!r.ok || !r.body) return { state: 'unknown', subscription: null };
+  const sub = r.body.subscription;
+  return { state: String(r.body.status || 'unknown'), subscription: (typeof sub === 'string' ? sub : sub && sub.id) || null };
+}
+/** Close a payment page that is still open, so it can take no payment. True when Stripe closed it. */
+export async function stripeCheckoutExpire(env, id) {
+  if (!env.STRIPE_SECRET_KEY || !id) return false;
+  return (await stripeCall(env, 'POST', `/checkout/sessions/${encodeURIComponent(id)}/expire`)).ok;
 }
 
 /** A Billing Portal session for a Stripe customer, returning to the dashboard. Answers its address, or null. */

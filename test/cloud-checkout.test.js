@@ -102,3 +102,63 @@ test('dashboard list: a free trial says when it runs out; a subscription says it
   for (const s of Object.values(by)) assert.equal('stripe_subscription_id' in s || 'subscription_id' in s, false, 'the subscription id stays on the server');
   assert.equal(text.includes('sub_77'), false);
 });
+
+// A second payment page for one site. Stripe tells Kiln of a payment a moment after it is made; until then the site's row
+// has no subscription, so the service itself remembers the last page it opened for the site (KV checkoutopen:<site>).
+/** Stripe: each new page is cs_<n>; the last page opened is in the state `state` (complete pages carry `subscription`). */
+const stripePages = (state, { subscription = 'sub_new', expire = true } = {}) => {
+  let n = 0;
+  return async (url, init) => {
+    if (url === `${API}/checkout/sessions` && init.method === 'POST') { n += 1; return jsonRes({ id: `cs_${n}`, url: `https://checkout.stripe.com/c/pay/cs_${n}` }); }
+    const m = /\/checkout\/sessions\/(cs_\d+)(\/expire)?$/.exec(url);
+    if (m && m[2]) return expire ? jsonRes({ id: m[1], status: 'expired' }) : jsonRes({ error: { code: 'checkout_session_not_open' } }, 400);
+    if (m && state === 'down') return jsonRes({ error: { message: 'down' } }, 500);
+    if (m) return jsonRes({ id: m[1], status: state, subscription: state === 'complete' ? subscription : null });
+  };
+};
+const posts = (calls) => calls.filter(c => c.url === `${API}/checkout/sessions` && c.method === 'POST').length;
+
+test('checkout: a page paid for whose confirmation has not reached Kiln yet stops a second payment page for the site', { skip: d1Skip }, async () => {
+  const env = cloudEnv(fakeKV());
+  addSite(env, { status: 'trialing' });
+  await withFetch(stripePages('complete'), async (calls) => {
+    assert.equal((await get(env, '/cloud/checkout?site=site-1')).status, 200);
+    const again = await get(env, '/cloud/checkout?site=site-1&period=year');
+    assert.equal(again.status, 409);
+    const said = await again.json();
+    assert.equal(said.code, 'payment_confirming');
+    assert.match(said.error, /being confirmed/);
+    assert.equal(posts(calls), 1, 'no second payment page was asked of Stripe');
+  });
+});
+
+test('checkout: an earlier page still open is closed at Stripe when a new one opens, so only the newest can take a payment', { skip: d1Skip }, async () => {
+  const env = cloudEnv(fakeKV());
+  addSite(env, { status: 'trialing' });
+  await withFetch(stripePages('open'), async (calls) => {
+    assert.equal((await get(env, '/cloud/checkout?site=site-1')).status, 200);
+    const again = await get(env, '/cloud/checkout?site=site-1&period=year');
+    assert.equal(again.status, 200);
+    assert.deepEqual(await again.json(), { url: 'https://checkout.stripe.com/c/pay/cs_2' });
+    assert.ok(calls.some(c => c.url === `${API}/checkout/sessions/cs_1/expire` && c.method === 'POST'), 'the first page was expired');
+    assert.equal(posts(calls), 2);
+  });
+});
+
+test('checkout: Stripe not answering about the earlier page, or a page paid for a subscription that has since ended, does not stop a new one', { skip: d1Skip }, async () => {
+  const env = cloudEnv(fakeKV());
+  addSite(env, { status: 'trialing' });
+  await withFetch(stripePages('down'), async () => {
+    assert.equal((await get(env, '/cloud/checkout?site=site-1')).status, 200);
+    assert.equal((await get(env, '/cloud/checkout?site=site-1')).status, 200);
+  });
+  // The site was paid for by cs_1 (sub_old), and that subscription ended with nothing paid left: a new one may start.
+  const ended = cloudEnv(fakeKV());
+  addSite(ended, { status: 'trialing' });
+  await withFetch(stripePages('complete', { subscription: 'sub_old' }), async (calls) => {
+    assert.equal((await get(ended, '/cloud/checkout?site=site-1')).status, 200);
+    ended.kiln_cloud.exec('UPDATE sites SET status = ?, stripe_subscription_id = ?, access_until = ?', 'canceled', 'sub_old', Date.now() - DAY);
+    assert.equal((await get(ended, '/cloud/checkout?site=site-1')).status, 200);
+    assert.equal(posts(calls), 2);
+  });
+});
