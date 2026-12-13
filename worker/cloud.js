@@ -39,6 +39,8 @@
  *   GET  /cloud/sites/people?site= → who may edit the site and what each may do (the editor's People list)
  *   POST /cloud/sites/people        { id, email, role?, days?, paths?, keys?, features?, mode? } → invite one person, or change what they may do
  *   POST /cloud/sites/people/remove { id, email } → take one person off
+ *   GET  /cloud/forms?site=      → the site's forms (forms.js); POST /cloud/forms makes or changes one (FORMS on), /cloud/forms/remove,
+ *                                  GET /cloud/forms/entries, GET /cloud/forms/entries.csv, POST /cloud/forms/entries/delete
  *   GET  /cloud/portal?site=     → "Manage billing": Stripe's Billing Portal for the customer the site's subscription belongs to
  *   POST /cloud/webhook/stripe   → Stripe webhook (signed) → set site status (billing.js has the Stripe calls)
  *   GET  /admin/cloud/overview   → (owner only) accounts, sites (with the editor build each runs), MRR
@@ -108,6 +110,7 @@
  */
 
 import { prospectsPage } from './prospects.js';
+import { formsCloud } from './forms.js';
 import { RUNBOOK_HTML } from './runbook.js';
 import { joinedAway, provedAddress, mayAddWay, keptAccount, joinAccounts, afterJoin, hasBilling } from './joins.js';
 import { signinChanged, SIGNIN_NOTE, sendSigninAsked, skipSigninAsked } from './signin-notice.js';
@@ -3589,6 +3592,11 @@ export async function handleCloud(request, env, url, path, tools = {}) {
 
   // Everything below needs a dashboard session (Authorization: Bearer <token>).
   const sess = await session(request, env);
+
+  // Forms (forms.js): a site's forms and their entries, for the account that owns the site row. Entries are
+  // kept by Kiln on the owner's behalf, not in the repository, so GitHub is not asked. Making a form needs FORMS on;
+  // reading, downloading and deleting entries does not.
+  if (path === '/cloud/forms' || path.startsWith('/cloud/forms/')) return await formsCloud(request, env, url, path, sess);
 
   if (path === '/cloud/logout' && request.method === 'POST') {
     const sid = bearer(request);

@@ -118,6 +118,7 @@ import { addressConfirmOn, usageReceiverOn } from './engage.js';
 import { readPing, receivePing, runPublicNumbers, prunePings, weeklyPing, PING_MAX_BYTES } from './usage.js';
 import { pruneGates } from './gates.js';
 import { prospectsAsk, pruneProspects } from './prospects.js';
+import { formsPublic, pruneForms } from './forms.js';
 import { githubTrouble, googleTrouble, troubleBody, troubleLog, githubSilent, GITHUB_DID_NOT_ANSWER, STALE_SIGN_IN, HALF_A_SIGN_IN, UNCONFIRMED_GOOGLE } from './signin-trouble.js';
 import { applyEdits, indexHtml, readValues, pageFileCandidates, safeUrl } from '../src/engine.js';
 import { checkDocumentWrite, checkNewPageWrite, templatePathsFor, checkFragment, checkFragmentWrite, isHtmlPath } from './sanitize-guard.js';
@@ -242,6 +243,8 @@ export default {
     if (env.kiln_cloud) await cronJob('gates', () => pruneGates(env));
     // The addresses left in the box on kilncms.com (prospects.js) go after 90 days, whatever PROSPECTS says now.
     if (env.kiln_cloud) await cronJob('prospects', () => pruneProspects(env));
+    // Form entries (forms.js) go after 90 days, and the forms and entries of a site no longer on Kiln, whatever FORMS says now.
+    if (env.kiln_cloud) await cronJob('forms', () => pruneForms(env));
     // The automatic notes (auto-notes.js): the note each customer's stage calls for, by itself. Nothing while AUTO_NOTES is off;
     // only the operator's own accounts left off the list as "mine" while it is "mine".
     if (autoNotesMode(env) !== 'off') {
@@ -315,6 +318,8 @@ async function routeRequest(request, env, ctx) {
   try {
     // The box on kilncms.com (prospects.js): its own preflight and its own two origins, apart from the editors' CORS.
     if (path === '/prospects/ask') return await prospectsAsk(request, env);
+    // A form on a customer's site (forms.js): public, its own preflight, open to every origin (it holds no session). 404 while FORMS is off.
+    if (path.startsWith('/f/')) return await formsPublic(request, env);
     if (request.method === 'OPTIONS') return await cors(env, request, new Response(null, { status: 204 }));
     // GitHub tells the App when a repository changes: a hosted site is then
     // published again (hosted.js). Signed by GitHub, so it needs no session.
