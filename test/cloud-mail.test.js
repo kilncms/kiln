@@ -369,7 +369,8 @@ test('the words: a paid site whose plan ended is told the day it comes down, wha
 test('a paid, hosted site whose plan ended: its owner is told once when editing stops, and once more seven days before it comes down', { skip: d1Skip }, async () => {
   const mail = box();
   const env = cloud(mail, HOSTS);
-  const now = Date.now();
+  // Noon UTC today: the dates said in the mail and here are the same however close to midnight the tests run.
+  const now = Math.floor(Date.now() / DAY) * DAY + DAY / 2;
   const until = now - 60e3;   // editing stopped a minute ago
   hosted(env, 'club', { until });
   // Sites this is not about: still paid up, paying again, never up, already down, and a free trial that ran out.
