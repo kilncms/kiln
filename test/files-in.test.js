@@ -11,7 +11,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { generateKeyPairSync } from 'node:crypto';
+import { generateKeyPairSync, createHash } from 'node:crypto';
 import { deflateRawSync } from 'node:zlib';
 import worker from '../worker/index.js';
 import { cleanPath, siteFromZip, bytesOf, blobBody, uploadedHostingNote, filesUploadOn, filesSentence, MOST_FILES, MOST_FILE_BYTES, MOST_BYTES, MOST_ZIP_BYTES, MOST_TRIES, INLINE_MOST, FILES_MESSAGE } from '../worker/files-in.js';
@@ -39,12 +39,12 @@ function zip(entries, { zip64 = false } = {}) {
   const locals = [], centrals = [];
   let at = 0;
   for (const e of entries) {
-    const name = Buffer.from(e.name, 'utf8');
+    const name = e.raw || Buffer.from(e.name, 'utf8');   // `raw`: the name's own bytes, not marked as UTF-8
     const data = Buffer.from(e.data ?? '');
     const packed = e.deflate ? deflateRawSync(data) : data;
     const method = e.method ?? (e.deflate ? 8 : 0);
     const usize = e.usize ?? data.length;
-    const flags = 0x800 | (e.locked ? 1 : 0);
+    const flags = (e.raw ? 0 : 0x800) | (e.locked ? 1 : 0);
     const l = Buffer.alloc(30);
     l.writeUInt32LE(0x04034b50, 0); l.writeUInt16LE(20, 4); l.writeUInt16LE(flags, 6); l.writeUInt16LE(method, 8);
     l.writeUInt32LE(e.crc ?? crc32(data), 14); l.writeUInt32LE(packed.length, 18); l.writeUInt32LE(usize, 22); l.writeUInt16LE(name.length, 26);
@@ -80,9 +80,13 @@ const SITE = [
 
 // ─── GitHub, as far as starting a site and writing its files needs it ────────
 
-/** `fail`: 'blobs' breaks every blob write until `fail` is cleared. `slow`: that many blob writes are answered 429 with retry-after 0. */
+/**
+ * `fail`: 'blobs' breaks every blob write until `fail` is cleared. `failAt`: that many blob writes go through, and the
+ * ones after fail. `slow`: that many blob writes are answered 429 with retry-after `slowFor` (0 unless set). Blobs are
+ * named by their git id, as GitHub names them, and a GET of one answers whether GitHub has it.
+ */
 function fakeHub() {
-  const hub = { repos: new Map(), made: [], unsafe: [], other: [], fail: null, slow: 0, n: 0, blobBodies: [], writes: [] };
+  const hub = { repos: new Map(), made: [], unsafe: [], other: [], fail: null, failAt: null, slow: 0, slowFor: '0', n: 0, blobBodies: [], writes: [] };
   hub.handler = async (url, init) => {
     const u = new URL(url);
     if (u.hostname !== 'api.github.com') { hub.other.push(url); return jsonRes({}, 500); }
@@ -104,11 +108,18 @@ function fakeHub() {
     const repo = hit && hub.repos.get(hit[1]);
     if (repo && m === 'GET' && hit[2] === 'ref/heads/main') return jsonRes({ object: { sha: repo.head } });
     if (repo) hub.writes.push(`${m} ${hit[2]}`);
+    if (repo && m === 'GET' && hit[2].startsWith('blobs/')) {
+      const had = repo.blobs.get(hit[2].slice(6));
+      return had ? jsonRes({ sha: hit[2].slice(6), size: had.length, encoding: 'base64', content: had.toString('base64') }) : jsonRes({ message: 'Not Found' }, 404);
+    }
     if (repo && m === 'POST' && hit[2] === 'blobs') {
       hub.blobBodies.push(init.body instanceof Uint8Array ? 'bytes' : typeof init.body);
-      if (hub.slow > 0) { hub.slow--; return new Response('{"message":"You have exceeded a secondary rate limit."}', { status: 429, headers: { 'retry-after': '0', 'Content-Type': 'application/json' } }); }
+      if (hub.slow > 0) { hub.slow--; return new Response('{"message":"You have exceeded a secondary rate limit."}', { status: 429, headers: { 'retry-after': hub.slowFor, 'Content-Type': 'application/json' } }); }
       if (hub.fail === 'blobs') return jsonRes({ message: 'Server Error' }, 500);
-      const sha = `b${++hub.n}`; repo.blobs.set(sha, Buffer.from(body.content, 'base64')); return jsonRes({ sha }, 201);
+      if (hub.failAt != null) { if (hub.failAt <= 0) return jsonRes({ message: 'Server Error' }, 500); hub.failAt--; }
+      const bytes = Buffer.from(body.content, 'base64');
+      const sha = createHash('sha1').update(Buffer.concat([Buffer.from(`blob ${bytes.length}\0`), bytes])).digest('hex');
+      repo.blobs.set(sha, bytes); return jsonRes({ sha }, 201);
     }
     if (repo && m === 'POST' && hit[2] === 'trees') { const sha = `t${++hub.n}`; repo.trees.set(sha, body); return jsonRes({ sha }, 201); }
     if (repo && m === 'POST' && hit[2] === 'commits') { const sha = `c${++hub.n}`; repo.commits.set(sha, body); return jsonRes({ sha }, 201); }
@@ -140,7 +151,7 @@ function world({ on = 'on' } = {}) {
 }
 const call = (w, method, pathname, { json, bytes, token = 'rosa', headers = {} } = {}) => withFetch(w.hub.handler, async () => {
   const res = await worker.fetch(new Request(`https://worker.example${pathname}`, {
-    method, headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(json ? { 'Content-Type': 'application/json' } : {}), ...(bytes ? { 'Content-Type': 'application/zip' } : {}), ...headers },
+    method, headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(json ? { 'Content-Type': 'application/json' } : {}), ...(bytes ? { 'Content-Type': 'application/zip', 'Content-Length': String(bytes.length) } : {}), ...headers },
     body: json ? JSON.stringify(json) : bytes,
   }), w.env);
   return { status: res.status, json: await res.json().catch(() => null) };
@@ -350,7 +361,8 @@ test('two sends at once: the second is told to wait', { skip: d1Skip }, async ()
   const site = await startedSite(w);
   w.env.KILN.map.set(`fileslock:${site.id}`, 'someone-else');
   const r = await send(w, site.id, zip(SITE));
-  assert.equal(r.status, 409); assert.equal(r.json.code, 'busy');
+  assert.equal(r.status, 409); assert.equal(r.json.code, 'busy'); plain(r.json.error);
+  assert.match(r.json.error, /ten minutes/, 'the wait is named as long as it can be');
   assert.equal(uploads(w.env)[0].tries, 0);
 });
 
@@ -370,7 +382,7 @@ test('a site that was not started from files takes none, and a .zip refused by t
   assert.equal(w2.hub.repos.get(sites(w2.env)[0].repo).head, 'c0');
 });
 
-test('an upload larger than the limit is refused by its stated length, and by what arrives when no length is stated', { skip: d1Skip }, async () => {
+test('an upload larger than the limit is refused by its stated length, and one with no stated length is refused before it is read', { skip: d1Skip }, async () => {
   const w = world();
   const site = await startedSite(w);
   const said = await call(w, 'POST', `/cloud/sites/files?site=${site.id}`, { bytes: new Uint8Array(16), headers: { 'Content-Length': String(MOST_ZIP_BYTES + 1) } });
@@ -380,7 +392,7 @@ test('an upload larger than the limit is refused by its stated length, and by wh
     const res = await worker.fetch(new Request(`https://worker.example/cloud/sites/files?site=${site.id}`, { method: 'POST', headers: { Authorization: 'Bearer rosa' }, body, duplex: 'half' }), w.env);
     return { status: res.status, json: await res.json() };
   });
-  assert.equal(streamed.status, 413); assert.equal(streamed.json.code, 'too_big');
+  assert.equal(streamed.status, 411); assert.equal(streamed.json.code, 'no_length'); plain(streamed.json.error);
   assert.equal(uploads(w.env)[0].tries, 0);
 });
 
@@ -464,4 +476,114 @@ test('the operator hears when a site made from files first goes up, with its add
   assert.match(RUNBOOK_HTML, /made from uploaded files/);
   assert.match(RUNBOOK_HTML, /DELETE FROM uploads WHERE account_id = 'ACCOUNT_ID';/);
   assert.match(RUNBOOK_HTML, /<code>uploads<\/code>/);
+});
+
+// ─── Second look 2 fixes ──────────────────────────────────────────────────────
+
+test('a page of 1 MB of "<script" or "<title" is read in well under a second, and a page that starts from its sources is still refused', async () => {
+  for (const page of ['<script'.repeat(150000), '<script src=src/a'.repeat(62000) + '>', '<script src="/src/' + 'a'.repeat(1000000) + '>', '<title'.repeat(170000), `<script>${'<script '.repeat(120000)}</script>`]) {
+    const t = Date.now();
+    const r = await siteFromZip(zip([{ name: 'index.html', data: page, deflate: true }]));
+    const ms = Date.now() - t;
+    assert.equal(r.ok, true, `${page.slice(0, 20)}: ${r.code}`);
+    assert.ok(ms < 1000, `${page.slice(0, 20)}… took ${ms} ms`);
+  }
+  for (const tag of ["<SCRIPT TYPE=module SRC='/src/main.jsx'></SCRIPT>", '<script\n  type="module"\n  src="src/index.ts"></script>', '<script src=./src/main.tsx>']) {
+    const r = await siteFromZip(zip([{ name: 'index.html', data: `<!doctype html><div id="root"></div>${tag}` }]));
+    assert.equal(r.code, 'needs_build', tag);
+  }
+  assert.equal((await siteFromZip(zip([{ name: 'index.html', data: '<script src="/assets/index-4f2a.js"></script><script src="https://cdn.example/src/x.ts.js"></script>' }]))).ok, true, 'a built page goes in');
+});
+
+test('free days used up: the first fill of a waiting upload goes in, nothing goes up until a card is added, and a second fill stays refused', { skip: d1Skip }, async () => {
+  const w = world();
+  // A kept start 9 days ago whose site has since been removed, and no paid site: the free days are over.
+  w.env.kiln_cloud.db.prepare("INSERT INTO kept_starts (id, account_id, at, site_id) VALUES ('ks-old', 'acct-g', ?, 'site-removed')").run(Date.now() - 9 * 86400000);
+  const s = await start(w);
+  assert.equal(s.status, 200, JSON.stringify(s.json));
+  const row = sites(w.env)[0];
+  assert.equal(row.status, 'canceled'); assert.equal(row.access_until, null);
+  const r = await send(w, s.json.site.id, zip(SITE));
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  assert.deepEqual(uploads(w.env).map(u => [u.state, u.tries]), [['done', 1]]);
+  assert.equal(headFiles(w.hub, row.repo)['index.html'].text, PAGE('Home'), 'the files are in');
+  const up = await call(w, 'POST', '/cloud/sites/hosting', { json: { id: s.json.site.id } });
+  assert.equal(up.status, 403); assert.equal(up.json.code, 'plan_ended', 'going up still needs a card');
+  assert.deepEqual(w.env.kiln_cloud.db.prepare('SELECT * FROM hosting').all(), [], 'nothing is hosted');
+  const again = await send(w, s.json.site.id, zip(SITE));
+  assert.equal(again.status, 409); assert.equal(again.json.code, 'already_in', 'a second fill on a site with no plan is refused, and the wizard goes on to the card');
+  assert.deepEqual(uploads(w.env).map(u => [u.state, u.tries]), [['done', 1]]);
+});
+
+test('with the lock held, a second send is refused busy before its body is read', { skip: d1Skip }, async () => {
+  const w = world();
+  const site = await startedSite(w);
+  w.env.KILN.map.set(`fileslock:${site.id}`, 'someone-else');
+  let pulled = 0;
+  const body = new ReadableStream({ pull(c) { pulled++; c.enqueue(new Uint8Array(1024)); if (pulled >= 4) c.close(); } }, { highWaterMark: 0 });
+  const r = await withFetch(w.hub.handler, async () => {
+    const res = await worker.fetch(new Request(`https://worker.example/cloud/sites/files?site=${site.id}`, { method: 'POST', headers: { Authorization: 'Bearer rosa', 'Content-Length': '4096' }, body, duplex: 'half' }), w.env);
+    return { status: res.status, json: await res.json() };
+  });
+  assert.equal(r.status, 409); assert.equal(r.json.code, 'busy');
+  assert.equal(pulled, 0, 'the body was not read');
+  assert.equal(uploads(w.env)[0].tries, 0);
+});
+
+test('a send tried again writes only the files GitHub does not have yet, by their git ids, and asks with reads only', { skip: d1Skip }, async () => {
+  const w = world();
+  const site = await startedSite(w);
+  const pics = [1, 2, 3].map(i => ({ name: `p${i}.png`, data: Buffer.from([137, 80, 78, 71, i, 0, 255]) }));
+  const files = [{ name: 'index.html', data: PAGE('Home') }, ...pics];
+  w.hub.failAt = 2;
+  const first = await send(w, site.id, zip(files));
+  assert.equal(first.json.code, 'not_saved');
+  const posts = () => w.hub.writes.filter(x => x === 'POST blobs').length;
+  const reads = () => w.hub.writes.filter(x => x.startsWith('GET blobs/')).length;
+  assert.equal(posts(), 3); assert.equal(reads(), 0, 'a first send asks nothing');
+  w.hub.failAt = null;
+  const again = await send(w, site.id, zip(files));
+  assert.equal(again.status, 200, JSON.stringify(again.json));
+  assert.equal(posts(), 4, 'only the picture GitHub did not have is written again');
+  assert.equal(reads(), 3, 'each picture is asked about once');
+  const got = headFiles(w.hub, sites(w.env)[0].repo);
+  for (const p of pics) assert.equal(got[p.name].text, p.data.toString());
+});
+
+test('GitHub asks for a longer wait: the send is busy, counts no try, and every send waits until then without reading a body', { skip: d1Skip }, async () => {
+  const w = world();
+  const site = await startedSite(w);
+  w.hub.slow = 1; w.hub.slowFor = '3600';
+  const r = await send(w, site.id, zip([{ name: 'index.html', data: PAGE('Home') }, { name: 'p.png', data: Buffer.from([137, 80]) }]));
+  assert.equal(r.status, 503, JSON.stringify(r.json)); assert.equal(r.json.code, 'later'); plain(r.json.error);
+  assert.equal(uploads(w.env)[0].tries, 0, 'no try counted');
+  assert.ok(Number(await w.env.KILN.get('filesgithub:until')) > Date.now() + 3000 * 1000, 'the service-wide mark');
+  const writes = w.hub.writes.length;
+  const w2 = { ...w };
+  const r2 = await send(w2, site.id, zip([{ name: 'index.html', data: PAGE('Home') }]));
+  assert.equal(r2.status, 503); assert.equal(r2.json.code, 'later');
+  assert.equal(w.hub.writes.length, writes, 'GitHub was not asked');
+  assert.equal(uploads(w.env)[0].tries, 0);
+});
+
+test('an uploaded _headers keeps no line that sets or clears cookies, and says so in what was left out', async () => {
+  const r = await siteFromZip(zip([{ name: 'index.html', data: PAGE('A') },
+    { name: '_headers', data: '/*\n  X-Frame-Options: DENY\n  Set-Cookie: kiln_member=x; Domain=kiln-sites.workers.dev\n  clear-site-data: "cookies"\n/a\n  X-Robots-Tag: noindex\n' }]));
+  assert.equal(r.ok, true);
+  assert.equal(r.files.find(f => f.path === '_headers').text, '/*\n  X-Frame-Options: DENY\n/a\n  X-Robots-Tag: noindex\n');
+  assert.deepEqual(r.left, [{ path: '_headers', why: 'cookies' }]);
+  const plainOne = await siteFromZip(zip([{ name: 'index.html', data: PAGE('A') }, { name: '_headers', data: '/*\n  X-Frame-Options: DENY\n' }]));
+  assert.deepEqual(plainOne.left, []);
+});
+
+test('a name that is not UTF-8 is read byte for byte, and a .zip opens where the old decoder cannot be made', async () => {
+  const Real = globalThis.TextDecoder;
+  globalThis.TextDecoder = class extends Real { constructor(label, o) { if (/latin1|8859|1252|ascii/i.test(String(label))) throw new RangeError('unknown encoding'); super(label, o); } };
+  try {
+    assert.equal((await siteFromZip(zip(SITE))).ok, true, 'a .zip of UTF-8 names never needs it');
+    const r = await siteFromZip(zip([{ name: 'index.html', data: PAGE('A') }, { name: 'caf.css', raw: Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x2e, 0x63, 0x73, 0x73]), data: 'a{}' }]));
+    assert.deepEqual(r.files.map(f => f.path).sort(), ['caf\u00e9.css', 'index.html']);
+  } finally { globalThis.TextDecoder = Real; }
+  const r = await siteFromZip(zip([{ name: 'index.html', data: PAGE('A') }, { name: 'caf.css', raw: Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x2e, 0x63, 0x73, 0x73]), data: 'a{}' }]));
+  assert.deepEqual(r.files.map(f => f.path).sort(), ['caf\u00e9.css', 'index.html']);
 });
