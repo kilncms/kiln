@@ -24,7 +24,7 @@
 </p>
 
 <p align="center">
-  <a href="https://kilncms.com/#see"><img src="https://kilncms.com/assets/video/kiln-launch-poster.webp" alt="Watch Kiln in 90 seconds" width="800"></a><br>
+  <a href="https://kilncms.com/#see"><img src="https://kilncms.com/assets/video/kiln-launch-poster-stamp.webp" alt="Watch Kiln in 90 seconds" width="800"></a><br>
   <a href="https://kilncms.com/#see">Watch Kiln in 90 seconds</a>
 </p>
 
@@ -193,31 +193,34 @@ on [kilncms.com/docs](https://kilncms.com/docs).
 
 ## Quick start
 
-Each path needs your site in a GitHub repository, connected to a host that redeploys
-on every commit (Cloudflare Pages is free and allows business sites), plus Node 20 or
-newer and git.
+Kiln Cloud needs your site in a GitHub repository, connected to a host that redeploys
+on every commit (Cloudflare Pages is free and allows business sites). Running it yourself
+needs the same, plus Node 20 or newer and git. Kiln Cloud + hosting needs neither.
 
-The setup tool is run straight from this repository with `npx github:kilncms/kiln#release`.
-It is not on npm yet. Not `npx create-kiln`: that name on npm belongs to an unrelated
-project.
+The setup tool runs straight from this repository with `npx github:kilncms/kiln#release`,
+which always gives the newest release. It is also on npm as `@kilncms/create`, which can be
+a release or two behind. Not `npx create-kiln`: that name on npm belongs to an unrelated
+project. Kiln Cloud needs no command at all: the dashboard adds Kiln to your repository
+for you.
 
 ### Kiln Cloud: we run the sign-in service
 
-About 15 to 25 minutes if the site already deploys from GitHub, and 7 days free with no
-card. The full version is [the six steps on kilncms.com](https://kilncms.com/get-started).
+A few minutes if your host already publishes the site from GitHub, and 7 days free with
+no card. The full version is [the four steps on kilncms.com](https://kilncms.com/get-started).
 
-1. In your site's folder, run the setup tool and press Enter to choose Kiln Cloud:
-   ```bash
-   npx github:kilncms/kiln#release
-   ```
-   It copies the editor files into `assets/`, writes `assets/kiln-config.js`, adds a
-   `kiln.html` sign-in page, and offers to add the two script tags, to mark a first pass
-   of what can be edited, and to commit and push.
-2. Install the [Kiln GitHub App](https://github.com/apps/kiln-cms) on that repository
-   only (**Only select repositories**).
-3. Sign in at [app.kilncms.com](https://app.kilncms.com) with GitHub and add the site:
-   its repository and its live address. The trial starts then.
-4. Open `yoursite.com/kiln`, sign in with GitHub, click something and publish.
+1. Sign in at [app.kilncms.com](https://app.kilncms.com) with GitHub and install the
+   [Kiln GitHub App](https://github.com/apps/kiln-cms) on your site's repository only
+   (**Only select repositories**).
+2. Pick that repository, type the site's live address and press **Add this site**. The
+   7 free days start then.
+3. Press **Add Kiln to my site**. The dashboard first shows the one change it will make
+   in your repository (two lines on each page and the few files the editor needs), and
+   writes nothing until you say yes.
+4. When your host has published that commit, press **Open the editor**, sign in, click
+   something and publish.
+
+Prefer a terminal? In your site's folder, `npx github:kilncms/kiln#release` does the same
+as step 3 (press Enter to choose Kiln Cloud), and the other three steps stay as they are.
 
 ### Run it yourself: free, on your own accounts
 
@@ -390,9 +393,9 @@ later.
 
 | | Run it yourself | Kiln Cloud | Kiln Cloud + hosting |
 |---|---|---|---|
-| **Price** | $0, open source | $4.99 a month per site | $14.99 a month per site |
+| **Price** | $0, open source | $4.99 a month or $49.99 a year, per site | $14.99 a month or $149.99 a year, per site |
 | **Who runs what** | You run the sign-in service on your own Cloudflare account, with your own GitHub App | We run the sign-in service, the GitHub App and Google sign-in for your editors | Everything in Kiln Cloud, and your site is served from Kiln's Cloudflare account on your own domain |
-| **Your part** | About 30 to 45 minutes the first time, for developers at home in a terminal | One command in your site's folder, about 15 to 25 minutes | Add the site in the dashboard and point your domain's name servers at Kiln; no GitHub account needed |
+| **Your part** | About 30 to 45 minutes the first time, for developers at home in a terminal | Install the GitHub App and add the site in the dashboard, a few minutes | Add the site in the dashboard and point your domain's name servers at Kiln; no GitHub account needed |
 | **Included** | Every feature, including the AI writing helper with your own Anthropic key | Blog posts and new pages, editors, members, drafts, History, scheduling, comments and suggestions (not the AI writing helper) | Everything in Kiln Cloud, email forwarding on your domain if it has no email yet, and your support requests answered first |
 | **Trial** | | 7 days free, no card | 7 days free, no card |
 
@@ -402,7 +405,10 @@ billing questions are on [kilncms.com/pricing](https://kilncms.com/pricing).
 
 **When a plan ends**, the editor stops working on the site, and so do its API tokens,
 any changes scheduled to publish later, and signing in to a members area. The site, its
-files and everything already published stay as they are, in your repository.
+files and everything already published stay as they are, in your repository. On Kiln
+Cloud + hosting, Kiln keeps serving the site for 30 days after the paid time ends (3 days
+after free days that were never paid for), then takes it down; its files are kept, and
+subscribing puts it back up.
 
 **You can leave at any time.** Your content is plain HTML in your own repository already.
 Delete Kiln's two script tags and the site keeps working, with every edit still in it.
