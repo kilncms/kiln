@@ -6,6 +6,8 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.19.26] - 2026-12-12
+
 ### Fixed
 - Kiln Cloud: a second payment page for the same site is refused while the first one has been paid and Stripe's confirmation has not reached Kiln yet; the customer is told the payment is being confirmed. An earlier payment page that is still open is closed at Stripe when a new one opens, so only the newest page can take a payment; if it was paid at that same moment, no new page opens. A paid page whose subscription has since ended, or was cancelled as a second one, never stops a new payment.
 
