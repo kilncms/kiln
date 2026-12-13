@@ -34,6 +34,13 @@ test('the editor sends its build with the ping', () => {
   assert.match(main, /const EDITOR_BUILD = \(typeof __KILN_VERSION__ !== 'undefined'\) \? String\(__KILN_VERSION__\) : 'dev';/);
 });
 
+test('the editor pings every 30 seconds only while its tab is in view, and at once when it comes back', () => {
+  const main = readFileSync(new URL('../src/editor/main.js', import.meta.url), 'utf8');
+  assert.match(main, /presenceTimer = setInterval\(\(\) => \{ if \(document\.visibilityState !== 'hidden'\) presencePing\(\); \}, 30000\);/);
+  assert.match(main, /if \(document\.visibilityState === 'visible'\) presencePing\(\);/);
+  assert.equal(/setInterval\(presencePing/.test(main), false, 'no timer pings a hidden tab');
+});
+
 test('the operator\'s overview shows each site\'s editor build and when it was last seen', { skip: d1Skip }, async () => {
   const kv = fakeKV();
   const env = cloudEnv(kv, { CLOUD_ADMIN: 'ada', CLOUD_ADMIN_ID: '7' });

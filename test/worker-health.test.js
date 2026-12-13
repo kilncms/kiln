@@ -197,6 +197,16 @@ test('presence: a working day of pings lists KV about once every two minutes, no
   assert.equal(lists, 250, 'one listing every four pings; a free account allows 1,000 a day');
 });
 
+test('presence on Kiln Cloud (the database bound): every ping lists, as before, so whoever arrives shows at once', async () => {
+  const w = presenceWorld();
+  w.env.kiln_cloud = { prepare: () => ({ first: async () => null, bind() { return this; }, run: async () => ({}), all: async () => ({ results: [] }) }) };
+  let lists = 0;
+  const realList = w.kv.list.bind(w.kv);
+  w.kv.list = async (o) => { if (String(o?.prefix || '').startsWith('pres:')) lists++; return realList(o); };
+  for (let i = 0; i < 8; i++) { assert.equal((await w.ping()).status, 200); w.wait(30_000); }
+  assert.equal(lists, 8);
+});
+
 test('presence: between listings, someone who arrives through another copy shows within two minutes, and someone who leaves shows at once', async () => {
   const w = presenceWorld();
   const other = 'b'.repeat(64);
