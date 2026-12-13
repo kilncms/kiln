@@ -8,9 +8,15 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- Kiln Cloud's operator sees four numbers on the admin Insights page, for the last 30 days, the 30 before and each of the last six months: the share of new sign-ups who published a first change, the share of sites that paid when their free days ended, the share of paying subscriptions that were cancelled, and money a month per paying customer. They are counts over everyone; nothing new is kept about anyone.
-- The operator can list fixed monthly costs on the Money page (kept as one list, `ops:costs` in KV), and the page shows money a month after them.
-- Monday's operator mail adds a money part: money a month now and seven days ago, how many subscriptions began and ended in the week with what they bring in a month, the fixed costs, and the four numbers.
+- Kiln Cloud's operator sees four numbers on the admin Insights page, for the last 30 days, the 30 before and each of the last six calendar months (UTC). They are counts over everyone, leave out the operator's own accounts and the accounts left off the list, and keep nothing new about anyone:
+  - **First change published**: of the people whose first 7 days ended in that time, how many published a first change within those 7 days (dated by the activity record's first publish line, or a site's own first or last publish). With the activity record off, it is the older count: of those who signed up in that time, how many have published at all.
+  - **Paid after free days**: of the sites whose free days ended in that time, how many were paid for. Sites removed after their free days ended are counted too, when the activity record has the line that said they were added. A subscription that is behind on a payment counts as paid only after a charge went through.
+  - **Cancelled**: of the subscriptions paying at some point in that time (paying when it began, or begun or paid again inside it), how many stopped. A site removed by its owner while paying counts as stopped then.
+  - **Money a month per paying customer**: from the activity record for every window, now included, so the figures compare like with like. A subscription behind on a payment counts as paying until it ends. Each site is priced from its own subscription line's plan and period, else the site's plan and period as they are now, else it is left out and counted as "not known". Without the activity record this number is not known.
+- The operator can list fixed monthly costs on the Money page (kept as one list, `ops:costs` in KV), and the page shows money a month after them. A list that cannot be read is shown as not known, with no way to add, change or remove a line until it can be read again, and `POST /admin/cloud/costs` then refuses to replace it. Amounts must be plain numbers of dollars (`12.50`, `$1,200`), and letters that turn the direction of text are taken out of names.
+- Monday's operator mail adds a money part: money a month now and at the week's start (the daily totals' line for the day seven days ago), how many subscriptions began and stopped since that line was written with what they bring in a month, the fixed costs, and the four numbers for the last 30 days. Prices are read from Stripe each Monday, as the Money page reads them; without Stripe they are $4.99 and $14.99.
+- Because of that money part, Monday's mail now goes out whenever there is any money a month, any fixed cost, or any of the four numbers counted over somebody, even on a week with nothing else to say.
+- When the customers or the activity record cannot be read, the overview leaves the four numbers out, and Monday's mail leaves out the 30-day numbers; neither says the activity record is off unless it is.
 
 ## [0.19.24] - 2026-12-12
 

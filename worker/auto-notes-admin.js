@@ -411,9 +411,12 @@ export async function weekFacts(env, { now, customers = [], rows = [], leftOff =
 }
 
 /**
- * The week's money part (four-numbers.js): money a month now and seven days
- * ago and what moved it, the fixed costs, and the four numbers of the last 30
- * days. Null when it cannot be counted, so the rest of the week still goes.
+ * The week's money part (four-numbers.js): money a month now and at the
+ * week's start and what moved it, the fixed costs, and the four numbers of the
+ * last 30 days (`numbers` null when they cannot be counted, so the mail leaves
+ * them out). Prices are Stripe's, read as the Money page reads them
+ * (stripeStoreMode), else the standard ones. Null when it cannot be counted at
+ * all, so the rest of the week still goes.
  */
 async function weekMoneyFacts(env, { now, customers, rows, leftOff }) {
   try {
@@ -421,8 +424,10 @@ async function weekMoneyFacts(env, { now, customers, rows, leftOff }) {
     try { store = await stripeStoreMode(env); } catch { store = null; }
     const price = (p, period) => monthlyPrice(store, p, period);
     const money = await weekMoney(env, { now, rows, price });
-    const numbers = await fourNumbers(env, { now, rows, customers, leftOff, price });
-    return { ...money, numbers: numbers.last30 };
+    let numbers = null;
+    try { numbers = (await fourNumbers(env, { now, rows, customers, leftOff, price })).last30; }
+    catch (e) { console.warn(JSON.stringify({ evt: 'four_numbers_not_counted', detail: String(e?.message || e).slice(0, 160) })); }
+    return { ...money, numbers };
   } catch (e) {
     console.warn(JSON.stringify({ evt: 'week_money_not_counted', detail: String(e?.message || e).slice(0, 160) }));
     return null;
