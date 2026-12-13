@@ -274,7 +274,9 @@ sent to your email, or with GitHub. You need no GitHub account: Kiln keeps your 
 files, and once the site has been paid for it moves them into a GitHub account of your
 own when you ask. To copy a site you have on Wix, Squarespace, WordPress or an AI tool,
 answer **On a site builder or an AI tool** when Kiln asks where your site is now, and point
-your domain's name servers at Kiln when you are ready.
+your domain's name servers at Kiln when you are ready. If the finished site is a folder on
+your computer, or a .zip of one, answer **In files on my computer** and drop it in (up to
+400 files and 30 MB in all).
 
 ### Start a new site from a template
 
