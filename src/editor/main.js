@@ -4669,7 +4669,8 @@ async function publishNow(opts = {}) {
     if (state.pendingSource.size) await publishSource(opts.note);
   } catch (err) {
     console.error('[kiln] publish', err);
-    if (!committed) { await unsettleForms(formsKept); publishFailed(err, opts); return; }
+    if (!committed) await unsettleForms(formsKept);   // the forms kept for this publish go back to what the page carries
+    if (!committed) { publishFailed(err, opts); return; }
     // The page's commit was made before this stopped. What is said is what is true of it.
     refreshPublishButton();
     if (!sharedDone) { setStatus(SHARED_NOT_PUBLISHED, 'error'); return; }
