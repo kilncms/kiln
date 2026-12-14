@@ -18,6 +18,7 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Forms, still behind `FORMS_RECIPIENTS`: Confirm lifts an address's stop for the account only when its own confirm took, in one batch, so a Stop pressed at the same moment in another tab is never undone. When a person says yes to a once-more ask on another form, the form where they first stopped can ask them again (a plain confirm link with a new stop link; nothing more until they press Confirm), where before it refused for ever with words that said Kiln had asked already; once a once-more ask was made, a later stop stays final. Two asks at the same moment to stopped addresses on a full form can no longer make a sixth address.
 - Forms in the editor, still behind `FORMS`: a form whose owner chose their own thank-you page sends the visitor there after an in-place send too, as the plain post does; the JSON answer names the page (`redirect`).
 - Forms: the confirm and stop links' pages (`/f/confirm/`, `/f/stop/`, `/f/off/`) are counted for the address that opens them, as `/notes/stop` is, since each reads the database.
+- Forms in the editor, still behind `FORMS`: listing and saving a form go through the editor's one way of asking the service, so an ended sign-in is handled as for every other request, and the service's own words for a refusal are shown.
 
 ## [0.19.29] - 2026-12-13
 
