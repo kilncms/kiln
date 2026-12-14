@@ -27,3 +27,6 @@ integrations/astro/LICENSE
 mcp/*.tgz
 integrations/astro/*.tgz
 worker/wrangler.self.toml
+
+# test run output (kept locally)
+.test-out/

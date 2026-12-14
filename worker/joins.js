@@ -100,6 +100,9 @@ export async function joinAccounts(env, kept, joined, by, { now = Date.now(), ad
   // Sites made from files (migration 0040) carry the account on their upload row too.
   let uploads = true;
   try { await db.prepare('SELECT 1 FROM uploads LIMIT 1').first(); } catch { uploads = false; }
+  // The addresses that pressed Stop on a form (form_stops, migration 0042) are kept by account.
+  let stops = true;
+  try { await db.prepare('SELECT 1 FROM form_stops LIMIT 1').first(); } catch { stops = false; }
   // The joined row as it was, read from the record the first statement writes (its ways are cleared next).
   const jv = (c) => `json_extract((SELECT from_row FROM account_joins WHERE from_id = '${J}'), '$.${c}')`;
   const NO_GH = `(github_id IS NULL AND COALESCE(github_login, '') = '')`;
@@ -109,7 +112,13 @@ export async function joinAccounts(env, kept, joined, by, { now = Date.now(), ad
   // pattern: a short fixed prefix, then the id found with instr (":id:" after the prefix) or at the very end (":id").
   const mid = (n) => `instr(substr(key, ${n + 1}), ':' || ?1 || ':') > 0`;
   const end = (n) => `(length(key) >= ${n + 1} + length(?1) AND substr(key, -1 - length(?1)) = ':' || ?1)`;
-  const gateKeys = `((key GLOB 'auto*' AND (${mid(4)} OR ${end(4)})) OR (key GLOB 'asks:*' AND ${mid(5)}) OR (key GLOB 'oalert:auto_*' AND (${mid(12)} OR ${end(12)})))`;
+  // Forms: frcpt-month:<account>:<address>:<place> and frcpt-asks:<account>:<day> (confirm emails to extra
+  // addresses), fmail:acct:<account> (entry emails this hour).
+  const gateKeys = `((key GLOB 'auto*' AND (${mid(4)} OR ${end(4)})) OR (key GLOB 'asks:*' AND ${mid(5)}) OR (key GLOB 'oalert:auto_*' AND (${mid(12)} OR ${end(12)}))
+    OR (key GLOB 'frcpt-month:*' AND ${mid(11)}) OR (key GLOB 'frcpt-asks:*' AND ${mid(10)}) OR (key GLOB 'fmail:acct:*' AND ${end(10)}))`;
+  // Of two stop records for one address, the earlier stop and the earlier once-more ask are kept, so a stop on
+  // either account still holds and a once-more ask made by either counts as made.
+  const earlier = (c) => `COALESCE(min(form_stops.${c}, excluded.${c}), form_stops.${c}, excluded.${c})`;
   const cardFields = ['came_for', 'left_reason', 'left_note', 'next_step', 'next_step_on'];
   const other = (c) => `(SELECT ${c} FROM customer_card WHERE account_id = ?2)`;
   const batch = [
@@ -163,6 +172,13 @@ export async function joinAccounts(env, kept, joined, by, { now = Date.now(), ad
     s(`INSERT INTO gates (key, n, until) SELECT replace(key, ':' || ?1, ':' || ?2), n, until FROM gates WHERE ${gateKeys}
         ON CONFLICT(key) DO UPDATE SET n = max(gates.n, excluded.n), until = max(gates.until, excluded.until)`, J, K),
     s(`DELETE FROM gates WHERE ${gateKeys}`, J),
+    // Stops pressed on the joined account's forms hold for the kept account's forms (the five-minute job would
+    // otherwise remove them with the joined account).
+    ...(stops ? [
+      s(`INSERT INTO form_stops (account_id, email_hash, stopped_at, reasked_at) SELECT ?2, email_hash, stopped_at, reasked_at FROM form_stops WHERE account_id = ?1
+          ON CONFLICT (account_id, email_hash) DO UPDATE SET stopped_at = ${earlier('stopped_at')}, reasked_at = ${earlier('reasked_at')}`, J, K),
+      s('DELETE FROM form_stops WHERE account_id = ?', J),
+    ] : []),
     // 7. One line on the kept account's record. Which account came in is in account_joins.
     s('INSERT INTO activity (at, account_id, site_id, kind, "by", detail) VALUES (?, ?, NULL, \'accounts_joined\', ?, NULL)', at, K, by),
     // 8. The joined row goes.

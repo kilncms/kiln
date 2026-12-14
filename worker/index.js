@@ -118,7 +118,7 @@ import { addressConfirmOn, usageReceiverOn } from './engage.js';
 import { readPing, receivePing, runPublicNumbers, prunePings, weeklyPing, PING_MAX_BYTES } from './usage.js';
 import { pruneGates } from './gates.js';
 import { prospectsAsk, pruneProspects } from './prospects.js';
-import { formsPublic, pruneForms, formsOnlyHost } from './forms.js';
+import { formsPublic, pruneForms, formsOnlyHost, formsEditor, formsForOwner } from './forms.js';
 import { readBodyCapped } from './body.js';   // the body read with a cap on its size (also forms.js)
 import { githubTrouble, googleTrouble, troubleBody, troubleLog, githubSilent, GITHUB_DID_NOT_ANSWER, STALE_SIGN_IN, HALF_A_SIGN_IN, UNCONFIRMED_GOOGLE } from './signin-trouble.js';
 import { applyEdits, indexHtml, readValues, pageFileCandidates, safeUrl } from '../src/engine.js';
@@ -306,7 +306,8 @@ function guarded(res) {
     if (!h.has('Strict-Transport-Security')) h.set('Strict-Transport-Security', 'max-age=31536000');
     if (!h.has('X-Content-Type-Options')) h.set('X-Content-Type-Options', 'nosniff');
     if (/text\/html/i.test(h.get('Content-Type') || '')) {
-      if (!h.has('X-Frame-Options')) h.set('X-Frame-Options', 'DENY');
+      // The one page that names who may frame it (the forms check frame, forms.js) keeps that, with no X-Frame-Options to say otherwise.
+      if (!h.has('X-Frame-Options') && !/frame-ancestors\s+(?!'none')/.test(h.get('Content-Security-Policy') || '')) h.set('X-Frame-Options', 'DENY');
       if (!h.has('Content-Security-Policy')) h.set('Content-Security-Policy', "frame-ancestors 'none'");
     }
     return new Response(res.body, { status: res.status, statusText: res.statusText, headers: h });
@@ -318,11 +319,14 @@ async function routeRequest(request, env, ctx) {
   const path = url.pathname;
   try {
     // The forms host (FORMS_ORIGIN, when it is a host of its own): forms and nothing else, so no other page of the service answers there.
-    if (formsOnlyHost(env, url)) return path.startsWith('/f/') ? await formsPublic(request, env) : new Response('Not found', { status: 404 });
+    // The forms' link pages (/f/confirm/, /f/stop/, /f/off/) each read the database: counted for the address, as /notes/stop is.
+    // So is the hidden check frame (/f/<id>/check), which reads it four times and whose address anyone can read in a page.
+    const formLink = /^\/f\/(confirm|stop|off)\//.test(path) || /^\/f\/[a-z0-9]{20}\/check\/?$/.test(path);
+    if (formsOnlyHost(env, url)) return path.startsWith('/f/') ? ((formLink && await rateLimited(request, env)) || await formsPublic(request, env)) : new Response('Not found', { status: 404 });
     // The box on kilncms.com (prospects.js): its own preflight and its own two origins, apart from the editors' CORS.
     if (path === '/prospects/ask') return await prospectsAsk(request, env);
     // A form on a customer's site (forms.js): public, its own preflight, open to every origin (it holds no session). 404 while FORMS is off.
-    if (path.startsWith('/f/')) return await formsPublic(request, env);
+    if (path.startsWith('/f/')) return (formLink && await rateLimited(request, env)) || await formsPublic(request, env);
     if (request.method === 'OPTIONS') return await cors(env, request, new Response(null, { status: 204 }));
     // GitHub tells the App when a repository changes: a hosted site is then
     // published again (hosted.js). Signed by GitHub, so it needs no session.
@@ -446,6 +450,14 @@ async function routeRequest(request, env, ctx) {
       const owner = await ownerSessionFor(request, env);
       if (owner && owner.refuse) return await cors(env, request, owner.refuse);
       if (owner) owners.set(request, owner);
+    }
+    // Forms from the owner's editor (forms.js): an owner session only, never an invited editor's; 404 while FORMS is off.
+    // The session is not enough by itself: as on every other owner route, the person must still be allowed to change
+    // the repository (requirePush), for a read as for a write. A person taken off it gets the answer those routes give.
+    if (path === '/editor/forms' && (request.method === 'GET' || request.method === 'POST')) {
+      const owner = owners.get(request) || null;
+      return (await workLimited(request, env)) || await cors(env, request, await formsEditor(request, env, url, owner, { kept: isKeptSession(owner?.sess),
+        mayChange: () => requirePush(request, owner.sess.repo, env), refused: () => forbidden(request, env, owner.sess.repo) }));
     }
     if (path === '/members/check' && request.method === 'POST') return await memberCheck(request, env);
     if (path === '/admin/people' && request.method === 'GET') return await cors(env, request, await peopleList(request, env, url));
@@ -1439,7 +1451,10 @@ async function authSession(request, env) {
   const owner = await ownerSessionFor(request, env);
   if (!owner) return json({ error: 'You are not signed in on this site.', code: 'signin_ended' }, 401);
   if (owner.refuse) return owner.refuse;
-  return json({ ok: true, role: 'owner', login: owner.sess.login, repo: owner.sess.repo, exp: ownerSessionEnds(owner.sess), ...(isKeptSession(owner.sess) ? { kept: true } : {}) });
+  // Whether the editor may offer forms on this site (forms.js formsForOwner). Said only when it may: while FORMS is
+  // off nothing is read for it and the answer is what it always was, so the editor is what it always was.
+  const forms = await formsForOwner(env, owner.sess, isKeptSession(owner.sess));
+  return json({ ok: true, role: 'owner', login: owner.sess.login, repo: owner.sess.repo, exp: ownerSessionEnds(owner.sess), ...(isKeptSession(owner.sess) ? { kept: true } : {}), ...(forms ? { forms: true } : {}) });
 }
 
 /**

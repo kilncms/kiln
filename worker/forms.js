@@ -6,6 +6,14 @@
  *
  *   POST /f/<id>                  public: one entry (form-encoded, multipart without files, or JSON)
  *   GET  /f/<id>/thanks           public: the thank-you page a browser lands on when the form names no page of its own
+ *   GET  /f/<id>/check?o=<origin> public: the hidden frame Kiln's form script puts on the site's page. It runs Turnstile on this
+ *                                 service's host and hands the token to the site's own origin only (postMessage with that origin
+ *                                 as the target), and only the site's own addresses may frame it
+ *   GET|POST /editor/forms        the site owner's editor (an owner session, never an invited editor's, and only while that
+ *                                 person may still change the repository): the site's forms, and make or change one, with
+ *                                 the same rules and limits as /cloud/forms. With `check: true` beside the form, it is only
+ *                                 checked and answered as it would be kept: the editor keeps a form when the owner publishes
+ *                                 the page that carries it, not before. 404 while FORMS is off
  *   GET  /cloud/forms?site=       the site's forms, with how many entries each has and the address its pages post to
  *   POST /cloud/forms             {site, form: {id?, name, fields, thanks?, redirect?, notify_owner?, off?}}: make or change one
  *   POST /cloud/forms/remove      {site, form}: one form and all its entries go
@@ -32,7 +40,12 @@
  * is left out), the hidden honeypot field (filled: answered like a sent entry,
  * nothing kept), the fields the owner set and nothing else (required, an email
  * address, a phone number, one of the choices, a length), no card number in
- * any value, then the person check. An entry with no Turnstile token, from a
+ * any value, then the person check. A required field is asked for only when
+ * the entry names it: a page published before the owner added the field does
+ * not have it, and its visitors are not refused for it (the browser holds a
+ * required field on the page that has one). An entry that carries a send key
+ * (`_kiln_send`, one for each press of Send, from Kiln's form script) is kept
+ * once, however often it arrives. An entry with no Turnstile token, from a
  * browser, gets a page on this service with the check, which sends the entry
  * on by itself; from a script it gets `check`. Before that page is served, the
  * browser must say the entry comes from the site's own host or its www twin
@@ -56,16 +69,20 @@
  *
  * FORMS_ORIGIN, when set, is the one host forms answer on (formsHost): a host
  * of its own, so the pages here whose words customers and visitors write
- * never share the sign-in host. The confirm and stop links' pages hold no
- * visitor's words and answer on any host that reaches the service, so a link
- * sent before FORMS_ORIGIN was set or changed keeps working.
+ * never share the sign-in host. The confirm and stop links' pages show the
+ * site's host and the owner's form name, so they answer there too: a link that
+ * reaches another host (one sent before FORMS_ORIGIN was set) is sent on to the
+ * same path on FORMS_ORIGIN with a 308, and keeps working. On a service with
+ * hosting (HOSTING_SERVICE_URL set), forms stay off until FORMS_ORIGIN is a host
+ * of its own (formsHostFits in engage.js).
  */
 import { take, giveBack } from './gates.js';
 import { mailAddress, addressSql, customerMailOn, POSTAL } from './mail.js';
 import { readBodyCapped } from './body.js';
 import { alertFormsLimit, alertRecipientLimit } from './owner-alerts.js';   // owner-alerts.js imports cloud.js, which imports this file: only functions cross, called later
 import { connectionGroup } from './prospects.js';
-import { siteHasAccess } from './cloud.js';   // cloud.js imports this file: only functions cross, called later
+import { siteHasAccess } from './cloud.js';
+import { subscriptionOf, neverCharged } from './billing.js';   // cloud.js imports this file: only functions cross, called later
 import { notReady, formsOn, formsHost, formsRecipientsOn, addressConfirmOn } from './engage.js';
 import { EMAIL_LINKS_PER_DAY } from './address.js';   // address.js does not import this file
 export { formsOn, formsHost, formsRecipientsOn };
@@ -95,22 +112,30 @@ const RECIPIENT_MONTH_DAYS = 30;
 const COUNT_WORDS = ['no', 'one', 'two', 'three', 'four', 'five', 'six'];
 export const ASK_AGAIN_DAYS = 30;       // after an address asked to stop, its owner may have Kiln ask it once more, no sooner than this
 const PRUNE_MOST = 5000;                 // entries the five-minute job removes in one statement
-export const FIELD_TYPES = Object.freeze(['text', 'email', 'tel', 'textarea', 'select', 'checkbox']);
+export const FIELD_TYPES = Object.freeze(['text', 'email', 'tel', 'textarea', 'select', 'checkbox', 'date']);
 export const TURNSTILE_ACTION = 'kiln-form';
 export const DEFAULT_THANKS = 'Thank you. Your message has been sent.';
 export const HONEYPOT = '_kiln_hp';
 const PAGE_FIELD = '_kiln_page', TOKEN = 'cf-turnstile-response';
+// One press of Send, named by the form script: 32 hex characters, sent again with the same entry when its answer was lost.
+const SEND_FIELD = '_kiln_send', SEND_KEY = /^[a-f0-9]{32}$/;
+// Every mark that ends a line where an email is read: a line or paragraph separator and a next-line mark as well as the plain ones.
+const LINE_ENDS = /\r\n?|[\n\u000b\u000c\u0085\u2028\u2029]/;
 const TURNSTILE_VERIFY = 'https://challenges.cloudflare.com/turnstile/v0/siteverify';
 const FORM_ID = /^[a-z0-9]{20}$/;
 const FIELD_NAME = /^[A-Za-z0-9_.\-\[\]]{1,80}$/;
 
 const secret = (env) => String(env?.FORMS_TURNSTILE_SECRET || '').trim();
 const siteKey = (env) => String(env?.FORMS_TURNSTILE_SITE_KEY || '').trim();
-/** True when the request reached FORMS_ORIGIN's host and that host is not the service's own (HOSTING_SERVICE_URL's): it then serves /f/ and nothing else. */
+/**
+ * True when the request reached FORMS_ORIGIN's host and that host is not the service's own (HOSTING_SERVICE_URL's):
+ * it then serves /f/ and nothing else. When HOSTING_SERVICE_URL is unset or cannot be read, FORMS_ORIGIN's host still
+ * serves only /f/, never the whole service with its sign-in.
+ */
 export function formsOnlyHost(env, url) {
   const own = formsHost(env);
   if (!own || url.host.toLowerCase() !== own) return false;
-  try { return new URL(String(env?.HOSTING_SERVICE_URL || '')).host.toLowerCase() !== own; } catch { return false; }
+  try { return new URL(String(env?.HOSTING_SERVICE_URL || '')).host.toLowerCase() !== own; } catch { return true; }
 }
 
 const SAID = {
@@ -118,6 +143,7 @@ const SAID = {
   bad_email: (l) => `"${l}" needs an email address, like name@example.com.`,
   bad_phone: (l) => `"${l}" needs a phone number.`,
   bad_choice: (l) => `Please choose one of the choices for "${l}".`,
+  bad_date: (l) => `"${l}" needs a date.`,
   too_long: (l) => `"${l}" is too long. Please make it shorter.`,
   card: () => 'This form cannot take card numbers. Please take the number out and send it again.',
   empty: () => 'The form was empty. Please fill it in and send it again.',
@@ -134,6 +160,13 @@ const said = (code, label = '') => (SAID[code] || SAID.unavailable)(label);
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const oneLine = (v, most) => (typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, most) : '');
+/** A date as an <input type="date"> sends it: YYYY-MM-DD, a day that exists. */
+export const isDate = (v) => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(v || ''));
+  if (!m) return false;
+  const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+  return d.getUTCFullYear() === +m[1] && d.getUTCMonth() === +m[2] - 1 && d.getUTCDate() === +m[3];
+};
 const hostOf = (origin) => { try { return new URL(origin).host; } catch { return 'your site'; } };
 
 // ---------------------------------------------------------------------------
@@ -267,7 +300,13 @@ const firstOf = (values, name) => (values.get(name) || []).find(v => String(v).t
 /**
  * The entry checked against the owner's fields: { ok, data, list, replyTo }
  * or { ok: false, code, label }. Only the owner's fields are kept; anything
- * else sent with them is left out.
+ * else sent with them is left out. A required field left empty is refused
+ * only when the entry names the field: the page the visitor has is the one
+ * that was published, and a field the owner added since (in the dashboard, or
+ * in a change not yet published) is not on it, so its entry does not name it.
+ * A text field, a dropdown or a date on the page is always named, empty or
+ * not; a tick box is named only when ticked, and the browser's own `required`
+ * holds that one.
  */
 export function checkEntry(fields, values) {
   const data = Object.create(null), list = [];   // a field may be named __proto__ or constructor
@@ -278,12 +317,14 @@ export function checkEntry(fields, values) {
     if (f.type === 'checkbox') v = all.map(x => oneLine(x, MOST_SHORT)).filter(Boolean).map(x => (x === 'on' ? 'Yes' : x)).join(', ');
     else if (f.type === 'textarea') v = (all.find(x => x.trim()) || '').replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b-\u001f\u007f]+/g, ' ').trim();
     else v = (all.find(x => x.trim()) || '').replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
-    if (v.length > (f.type === 'textarea' ? MOST_LONG : MOST_SHORT)) return { ok: false, code: 'too_long', label: f.label };
-    if (!v) { if (f.required) return { ok: false, code: 'required', label: f.label }; }
-    else if (f.type === 'email') { const e = mailAddress(v); if (!e) return { ok: false, code: 'bad_email', label: f.label }; replyTo = replyTo || e; }
-    else if (f.type === 'tel' && !(/^[0-9+().\-\s\/#*xext]{3,40}$/i.test(v) && (v.match(/\d/g) || []).length >= 3)) return { ok: false, code: 'bad_phone', label: f.label };
-    else if (f.type === 'select' && !(f.options || []).includes(v)) return { ok: false, code: 'bad_choice', label: f.label };
-    if (looksLikeCard(v)) return { ok: false, code: 'card', label: f.label };
+    const no = (code) => ({ ok: false, code, label: f.label, name: f.name });   // the name too, so the form script can put the words next to the field
+    if (v.length > (f.type === 'textarea' ? MOST_LONG : MOST_SHORT)) return no('too_long');
+    if (!v) { if (f.required && values.has(f.name)) return no('required'); }
+    else if (f.type === 'email') { const e = mailAddress(v); if (!e) return no('bad_email'); replyTo = replyTo || e; }
+    else if (f.type === 'tel' && !(/^[0-9+().\-\s\/#*xext]{3,40}$/i.test(v) && (v.match(/\d/g) || []).length >= 3)) return no('bad_phone');
+    else if (f.type === 'select' && !(f.options || []).includes(v)) return no('bad_choice');
+    else if (f.type === 'date' && !isDate(v)) return no('bad_date');
+    if (looksLikeCard(v)) return no('card');
     data[f.name] = v;
     list.push({ label: f.label, value: v, type: f.type });
   }
@@ -326,9 +367,10 @@ export function entryMail(env, form, entry, page, at, { stop, off } = {}) {
   const name = oneLine(form.name, 80) || 'Form';
   const dash = String(env?.CLOUD_DASHBOARD || 'https://app.kilncms.com').replace(/\/+$/, '');
   const when = new Date(at).toLocaleString('en-US', { weekday: 'long', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'UTC' });
-  const lines = entry.list.map(({ label, value, type }) => (type === 'textarea' && value.includes('\n') ? `${label}:\n${value}` : `${label}: ${value || '(left empty)'}`));
+  const lines = entry.list.map(({ label, value, type }) => (type === 'textarea' && LINE_ENDS.test(value) ? `${label}:\n${value}` : `${label}: ${value || '(left empty)'}`));
   if (page) lines.push(`Page: ${page}`);
-  const quoted = lines.join('\n').split('\n').map(l => (l ? `> ${l}` : '>')).join('\n');
+  // Split at every mark a mail program may show as a new line, so no line of a visitor's starts without the quote mark.
+  const quoted = lines.join('\n').split(LINE_ENDS).map(l => (l ? `> ${l}` : '>')).join('\n');
   const text = [
     `Someone sent the form "${name}" on ${host}.`,
     `Written by a visitor to ${host}, not by Kiln:\n${quoted}`,
@@ -476,13 +518,41 @@ function checkPage(env, form, values, page) {
   const nonce = crypto.randomUUID().replace(/-/g, '');
   // The page the entry came from goes on with it (as host and path): the check page's own post sends no referrer.
   const hidden = form.fieldsList.map(f => f.name).flatMap(n => (values.get(n) || []).map(v => `<input type="hidden" name="${esc(n)}" value="${esc(v)}">`)).join('')
-    + (page ? `<input type="hidden" name="${PAGE_FIELD}" value="${esc(`https://${page}`)}">` : '');
+    + (page ? `<input type="hidden" name="${PAGE_FIELD}" value="${esc(`https://${page}`)}">` : '')
+    + (SEND_KEY.test(String(firstOf(values, SEND_FIELD))) ? `<input type="hidden" name="${SEND_FIELD}" value="${esc(firstOf(values, SEND_FIELD))}">` : '');   // the press it belongs to, so it is kept once
   const inner = `<h1>One moment</h1><p>Kiln is checking that a person is sending this form on ${esc(hostOf(form.origin))}. It sends by itself when the check is done.</p>`
     + `<form id="kf" method="post" action="/f/${esc(form.id)}">${hidden}<div class="cf-turnstile" data-sitekey="${esc(siteKey(env))}" data-action="${TURNSTILE_ACTION}" data-cdata="${esc(form.id)}" data-callback="kilnChecked"></div><button type="submit">Send</button></form>`
     + '<noscript><p>This check needs JavaScript. Turn it on, then go back and send the form again.</p></noscript>';
   const head = `<script nonce="${nonce}">function kilnChecked(){document.getElementById('kf').submit();}</script><script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>`;
   const csp = `default-src 'none'; script-src 'nonce-${nonce}' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; connect-src https://challenges.cloudflare.com; style-src 'unsafe-inline'; form-action 'self' https:; base-uri 'none'; frame-ancestors 'none'`;
   return plainPage('One moment', inner, 200, { csp, extraHead: head });
+}
+
+/**
+ * The hidden frame Kiln's form script puts on the site's page (GET /f/<id>/check?o=<the page's origin>). It runs the
+ * invisible check on this service's host, for the action kiln-form and this form's id, and hands the token to the page
+ * with postMessage, its target the page's own origin: a page anywhere else gets nothing, even if it frames this one.
+ * `o` must be one of the site's own addresses (formHosts), over https; only those may frame it (frame-ancestors, this
+ * page alone; every other page of the service keeps 'none'). Otherwise it is a plain page that no site may frame, and
+ * the script, hearing nothing, sends the form the plain way. The frame says `ready` as soon as it opens, so the script
+ * can tell a frame that is checking from one that never arrived (blocked, or not allowed on this address) without
+ * waiting long; and it says the check failed when Turnstile errs, times out, is not supported, or wants a press that
+ * nobody can give in a frame nobody sees.
+ */
+export async function checkFrame(env, db, form, given) {
+  let target = null;
+  const hosts = await formHosts(db, form.site_id, form.origin);
+  try { const u = new URL(String(given || '')); if (u.protocol === 'https:' && !u.username && !u.password && u.origin === String(given) && hosts.includes(u.host.toLowerCase())) target = u.origin; } catch { /* not an address */ }
+  if (!target) return plainPage('Not found', '<h1>Not found</h1><p>There is no form here.</p>', 404);
+  const nonce = crypto.randomUUID().replace(/-/g, '');
+  const js = (v) => JSON.stringify(v).replace(/</g, '\\u003c');
+  const head = `<script nonce="${nonce}">(function(){var T=${js(target)},F=${js(form.id)};function say(m){m.kiln='form-check';m.form=F;try{parent.postMessage(m,T);}catch(e){}}`
+    + 'say({ready:true});window.kilnToken=function(t){say({token:t});};window.kilnFailed=function(){say({error:"check"});return true;};})();</script>'
+    + '<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>';
+  const inner = `<div class="cf-turnstile" data-sitekey="${esc(siteKey(env))}" data-action="${TURNSTILE_ACTION}" data-cdata="${esc(form.id)}" data-callback="kilnToken" data-error-callback="kilnFailed" data-expired-callback="kilnFailed" data-timeout-callback="kilnFailed" data-unsupported-callback="kilnFailed" data-before-interactive-callback="kilnFailed" data-response-field="false"></div>`;
+  const ancestors = [...new Set(hosts.map(h => `https://${h}`))].join(' ');
+  const csp = `default-src 'none'; script-src 'nonce-${nonce}' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; connect-src https://challenges.cloudflare.com; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'; frame-ancestors ${ancestors}`;
+  return plainPage('Check', inner, 200, { csp, extraHead: head });
 }
 
 /** The host a browser says a post came from: Origin's, or Referer's when Origin is missing or "null". null when it says neither. */
@@ -528,8 +598,14 @@ const jsonOut = (body, status = 200, headers = {}) => new Response(JSON.stringif
 export async function formsPublic(request, env, { now = Date.now() } = {}) {
   const url = new URL(request.url);
   const link = /^\/f\/(confirm|stop|off)\/([a-f0-9]{64})\/?$/.exec(url.pathname);
-  if (link) return link[1] === 'off' ? ownerOff(request, env, url, link[2], now) : recipientLink(request, env, url, link[1], link[2], now);
-  const m = /^\/f\/([a-z0-9]{20})(\/thanks)?\/?$/.exec(url.pathname);
+  if (link) {
+    // With FORMS_ORIGIN set, these pages (which show the site's host and the owner's form name) answer only there:
+    // a link sent before it was set, naming the service's own host, is sent on to the same path on FORMS_ORIGIN.
+    const own = formsHost(env);
+    if (own && url.host.toLowerCase() !== own) return new Response(null, { status: 308, headers: { Location: `https://${own}${url.pathname}${url.search}`, 'Cache-Control': 'no-store' } });
+    return link[1] === 'off' ? ownerOff(request, env, url, link[2], now) : recipientLink(request, env, url, link[1], link[2], now);
+  }
+  const m = /^\/f\/([a-z0-9]{20})(\/thanks|\/check)?\/?$/.exec(url.pathname);
   const own = formsHost(env);
   if (!m || !formsOn(env) || (own && url.host.toLowerCase() !== own)) return new Response('Not found', { status: 404 });
   const id = m[1];
@@ -547,14 +623,15 @@ export async function formsPublic(request, env, { now = Date.now() } = {}) {
   if (m[2]) {
     if (request.method !== 'GET' && request.method !== 'HEAD') return new Response('Method not allowed', { status: 405, headers: { Allow: 'GET' } });
     if (!form || form.off || !siteHasAccess(form, now)) return plainPage('Not found', '<h1>Not found</h1><p>There is no form here.</p>', 404);
+    if (m[2] === '/check') return checkFrame(env, db, form, url.searchParams.get('o'));
     return plainPage('Sent', `<h1>Sent</h1><p>${esc(form.thanks || DEFAULT_THANKS).replace(/\n/g, '<br>')}</p>${backLink(form.origin)}`);
   }
   if (request.method !== 'POST') return new Response('Method not allowed', { status: 405, headers: { Allow: 'POST, OPTIONS' } });
 
   const asJson = wantsJson(request);
-  const refuse = (code, status, label = '') => (asJson
-    ? jsonOut({ ok: false, code, error: said(code, label), ...(label ? { field: label } : {}) }, status)
-    : plainPage('Not sent', `<h1>Not sent</h1><p>${esc(said(code, label))}</p>${['required', 'bad_email', 'bad_phone', 'bad_choice', 'too_long', 'card', 'empty'].includes(code) ? '<p>Go back to the form, put it right and send it again.</p>' : ''}${backLink(form?.origin)}`, status));
+  const refuse = (code, status, label = '', name = '') => (asJson
+    ? jsonOut({ ok: false, code, error: said(code, label), ...(label ? { field: label } : {}), ...(name ? { name } : {}) }, status)
+    : plainPage('Not sent', `<h1>Not sent</h1><p>${esc(said(code, label))}</p>${['required', 'bad_email', 'bad_phone', 'bad_choice', 'bad_date', 'too_long', 'card', 'empty'].includes(code) ? '<p>Go back to the form, put it right and send it again.</p>' : ''}${backLink(form?.origin)}`, status));
   if (!form) return refuse('closed', 404);
   if (form.off || !siteHasAccess(form, now)) return refuse('closed', 403);
 
@@ -564,8 +641,11 @@ export async function formsPublic(request, env, { now = Date.now() } = {}) {
   let fields;
   try { fields = JSON.parse(form.fields); } catch { fields = []; }
   form.fieldsList = Array.isArray(fields) ? fields : [];
-  const thanked = () => (asJson ? jsonOut({ ok: true, message: form.thanks || DEFAULT_THANKS })
-    : new Response(null, { status: 303, headers: { Location: form.redirect ? new URL(form.redirect, form.origin).toString() : `${url.origin}/f/${id}/thanks`, 'Cache-Control': 'no-store' } }));
+  // The owner's own thank-you page, when they chose one (checked at save time to be a page of the site): the plain
+  // post is sent there, and the form script (src/features.js) goes there when the JSON answer names it.
+  const away = form.redirect ? new URL(form.redirect, form.origin).toString() : '';
+  const thanked = () => (asJson ? jsonOut({ ok: true, message: form.thanks || DEFAULT_THANKS, ...(away ? { redirect: away } : {}) })
+    : new Response(null, { status: 303, headers: { Location: away || `${url.origin}/f/${id}/thanks`, 'Cache-Control': 'no-store' } }));
   // The honeypot: a field no person sees. Filled in, the entry is answered as sent and nothing is kept.
   if (firstOf(values, HONEYPOT)) return thanked();
 
@@ -581,7 +661,7 @@ export async function formsPublic(request, env, { now = Date.now() } = {}) {
   if (realOrigin && !(from && (site.includes(from) || from === url.host.toLowerCase()))) return refuse('elsewhere', 403);
 
   const entry = checkEntry(form.fieldsList, values);
-  if (!entry.ok) return refuse(entry.code, 400, entry.label || '');
+  if (!entry.ok) return refuse(entry.code, 400, entry.label || '', entry.name || '');
   const page = pageOf(firstOf(values, PAGE_FIELD), request.headers.get('Referer'));
   if (!token) return asJson ? refuse('check', 400) : checkPage(env, form, values, page);
   if (token.length > 2048) return refuse('check', 403);
@@ -599,13 +679,28 @@ export async function formsPublic(request, env, { now = Date.now() } = {}) {
     return refuse('unavailable', 503);
   }
 
+  // One press, one entry. The form script names every press of Send (SEND_FIELD) and, when the answer to it is lost
+  // on the way, sends the same entry again the plain way with the same name. The name is taken for a day just before
+  // the entry is kept (and given back if keeping it fails): the entry that arrives again is answered as sent, and is
+  // not kept, counted or emailed a second time. A post that names no press is kept each time, as before.
+  const sent = String(firstOf(values, SEND_FIELD));
+  const sendKey = SEND_KEY.test(sent) ? `fsent:${form.id}:${sent}` : '';
   let row = null;
   try {
     if (!(await take(db, `fday:${form.site_id}`, { most: ENTRIES_PER_DAY, until: now + DAY, now }))) return refuse('busy', 429);
     const kept = Number((await db.prepare('SELECT COUNT(*) AS n FROM form_entries WHERE site_id = ?').bind(form.site_id).first())?.n) || 0;
     if (kept >= MOST_KEPT) return refuse('busy', 429);
-    row = await db.prepare('INSERT INTO form_entries (form_id, site_id, at, expires_at, data, page, emailed) VALUES (?, ?, ?, ?, ?, ?, 0) RETURNING id')
-      .bind(form.id, form.site_id, now, now + FORM_KEEP_DAYS * DAY, JSON.stringify(entry.data), page).first();
+    if (sendKey && !(await take(db, sendKey, { most: 1, until: now + DAY, now }))) {
+      try { await giveBack(db, `fday:${form.site_id}`); } catch { /* the day's count is one too high */ }
+      return thanked();
+    }
+    try {
+      row = await db.prepare('INSERT INTO form_entries (form_id, site_id, at, expires_at, data, page, emailed) VALUES (?, ?, ?, ?, ?, ?, 0) RETURNING id')
+        .bind(form.id, form.site_id, now, now + FORM_KEEP_DAYS * DAY, JSON.stringify(entry.data), page).first();
+    } catch (e) {
+      if (sendKey) { try { await giveBack(db, sendKey); } catch { /* the visitor's next press has a new name */ } }
+      throw e;
+    }
   } catch (e) {
     console.warn(JSON.stringify({ evt: notReady(e) ? 'forms_not_ready' : 'form_entry_not_saved', detail: String(e?.message || e).slice(0, 160) }));
     return refuse('unavailable', 503);
@@ -627,7 +722,11 @@ const formsBase = (env, url) => String(env?.FORMS_ORIGIN || url.origin).replace(
  * made, by this account, ever; it is never made twice. `again`: from when the owner may make it, or null.
  */
 function stopState(st, row) {
-  const stoppedAt = Number(st?.stopped_at) || Number(row?.stopped_at) || 0;
+  // The account's record, when there is one, is the person's newest word for all the account's forms: a yes to a
+  // once-more ask on another form (stopped_at empty there) lifts the stop on the form where they first stopped too.
+  // Only with no record does the form's own row decide. Either way nothing is emailed but a confirm link, and nothing
+  // more until they press Confirm on it; once a once-more ask was made, a later stop is final.
+  const stoppedAt = st ? Number(st.stopped_at) || 0 : Number(row?.stopped_at) || 0;
   const used = !!(st?.reasked_at || row?.reasked_at);
   return { stoppedAt, used, again: stoppedAt && !used ? stoppedAt + ASK_AGAIN_DAYS * DAY : null };
 }
@@ -738,9 +837,13 @@ async function askRecipient(env, url, form, site, accountId, had, email, now, { 
   let row, hash;
   try {
     hash = await sha256Hex(token);
+    // A stopped row asked again (the once-more ask, or a stop lifted for the account, stopState) starts over with a
+    // new stop link; it then counts towards the cap, checked in the same statement, so two asks at once cannot make a sixth.
+    const again = !!(reask || had?.stopped_at);
     row = had
-      ? await db.prepare(`UPDATE form_recipients SET confirm_hash = ?, asked_at = ?${reask ? ', stopped_at = NULL, confirmed_at = NULL, stop_token = ?, reasked_at = ?' : ''} WHERE id = ? RETURNING *`)
-        .bind(hash, now, ...(reask ? [hex(crypto.getRandomValues(new Uint8Array(32))), now] : []), had.id).first()
+      ? await db.prepare(`UPDATE form_recipients SET confirm_hash = ?, asked_at = ?${again ? ', stopped_at = NULL, confirmed_at = NULL, stop_token = ?' : ''}${reask ? ', reasked_at = ?' : ''}
+          WHERE id = ?${again ? ' AND (SELECT COUNT(*) FROM form_recipients WHERE form_id = ? AND stopped_at IS NULL) < ?' : ''} RETURNING *`)
+        .bind(hash, now, ...(again ? [hex(crypto.getRandomValues(new Uint8Array(32)))] : []), ...(reask ? [now] : []), had.id, ...(again ? [form.id, MOST_RECIPIENTS] : [])).first()
       // One statement checks the cap and adds the row, so two adds at the same moment cannot make a sixth.
       : await db.prepare(`INSERT INTO form_recipients (form_id, site_id, email, confirm_hash, asked_at, stop_token, created_at, reasked_at)
           SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM form_recipients WHERE form_id = ? AND stopped_at IS NULL) < ? RETURNING *`)
@@ -792,8 +895,8 @@ async function recipientHourUsed(env, db, now) {
 
 /** GET shows one button; only its POST confirms or stops, so a mail scanner that opens links changes nothing. A stop link works while FORMS is off, on the service's own host and on FORMS_ORIGIN's. */
 async function recipientLink(request, env, url, kind, token, now) {
-  // Not tied to FORMS_ORIGIN's host: a link names the host in use when it was sent, and must keep working if FORMS_ORIGIN
-  // is set or changed later. The pages hold no visitor's words, only an escaped address and host, and the token decides.
+  // With FORMS_ORIGIN set this answers only there (formsPublic sends a link that reached another host on with a 308), as
+  // the page shows the site's host, which the customer chose. A link names the host in use when it was sent and keeps working.
   if (!env?.kiln_cloud || (kind === 'confirm' && !formsRecipientsOn(env))) return new Response('Not found', { status: 404 });
   if (!['GET', 'HEAD', 'POST'].includes(request.method)) return new Response('Method not allowed', { status: 405, headers: { Allow: 'GET, POST' } });
   const db = env.kiln_cloud, post = request.method === 'POST';
@@ -810,16 +913,18 @@ async function recipientLink(request, env, url, kind, token, now) {
     if (kind === 'confirm') {
       if (!r || r.stopped_at || r.confirmed_at || now > Number(r.asked_at) + RECIPIENT_LINK_DAYS * DAY) return plainPage('Link not working', `<h1>This link no longer works</h1><p>A link to confirm works once, for ${RECIPIENT_LINK_DAYS} days. Nothing was changed.</p>`, 404);
       if (!post) return plainPage('Confirm', `<h1>Get the entries of ${where}?</h1><p>The site's owner asked Kiln to email ${esc(r.email)} a copy of each entry sent through it. Nothing is sent until you press Confirm. Each email has a link that stops them.</p><form method="post"><button type="submit">Confirm</button></form>`);
-      await db.prepare('UPDATE form_recipients SET confirmed_at = ?, confirm_hash = NULL WHERE id = ? AND confirmed_at IS NULL AND stopped_at IS NULL').bind(now, r.id).run();
       // They said yes: an earlier stop of theirs for this account's forms is lifted. A once-more ask already made stays
       // marked (the row is kept with no stop), so a later stop is final and the owner can never ask a second time.
-      try {
-        const h = await sha256Hex(String(r.email).toLowerCase());
-        await db.batch([
-          db.prepare('DELETE FROM form_stops WHERE account_id = ? AND email_hash = ? AND reasked_at IS NULL').bind(r.account_id, h),
-          db.prepare('UPDATE form_stops SET stopped_at = NULL WHERE account_id = ? AND email_hash = ?').bind(r.account_id, h),
-        ]);
-      } catch { /* none kept */ }
+      // One batch, and the stop is lifted only when this confirm took (the row is confirmed at this moment and not
+      // stopped): a Stop pressed at the same moment, in another tab, is never undone.
+      const h = await sha256Hex(String(r.email).toLowerCase());
+      const took = 'EXISTS (SELECT 1 FROM form_recipients WHERE id = ? AND confirmed_at = ? AND stopped_at IS NULL)';
+      const done = await db.batch([
+        db.prepare('UPDATE form_recipients SET confirmed_at = ?, confirm_hash = NULL WHERE id = ? AND confirmed_at IS NULL AND stopped_at IS NULL').bind(now, r.id),
+        db.prepare(`DELETE FROM form_stops WHERE account_id = ? AND email_hash = ? AND reasked_at IS NULL AND ${took}`).bind(r.account_id, h, r.id, now),
+        db.prepare(`UPDATE form_stops SET stopped_at = NULL WHERE account_id = ? AND email_hash = ? AND ${took}`).bind(r.account_id, h, r.id, now),
+      ]);
+      if (!Number(done?.[0]?.meta?.changes)) return plainPage('Link not working', `<h1>This link no longer works</h1><p>A link to confirm works once, for ${RECIPIENT_LINK_DAYS} days. Nothing was changed.</p>`, 404);
       return plainPage('Confirmed', `<h1>Confirmed</h1><p>Kiln will email ${esc(r.email)} each new entry of ${where}. Each email has a link that stops them.</p>`);
     }
     if (!r) return plainPage('Link not working', '<h1>This link no longer works</h1><p>Nothing was changed. If emails still come from this form, the newest one has a link that works.</p>', 404);
@@ -849,10 +954,10 @@ async function recipientLink(request, env, url, kind, token, now) {
  * button and only its POST acts, so a mail scanner that opens links changes
  * nothing. It switches off "Email each entry to me" for that form; the entries
  * are still kept, and the form's Settings in the dashboard switch it back on.
- * It works while FORMS is off, on the service's own host and on FORMS_ORIGIN's.
+ * It works while FORMS is off; with FORMS_ORIGIN set it answers only there (the page shows the owner's form name).
  */
 async function ownerOff(request, env, url, token, now) {
-  if (!env?.kiln_cloud) return new Response('Not found', { status: 404 });   // any host, as recipientLink
+  if (!env?.kiln_cloud) return new Response('Not found', { status: 404 });
   if (!['GET', 'HEAD', 'POST'].includes(request.method)) return new Response('Method not allowed', { status: 405, headers: { Allow: 'GET, POST' } });
   const db = env.kiln_cloud;
   let f = null;
@@ -923,7 +1028,7 @@ export function formHtml(form, action) {
     else lines.push(`  <p>${label}<br><input type="${esc(f.type)}" id="${esc(id)}" name="${esc(f.name)}"${f.type === 'email' ? ' autocomplete="email"' : f.type === 'tel' ? ' autocomplete="tel"' : ''}${req}></p>`);
   }
   lines.push(`  <p style="position:absolute;left:-10000px" aria-hidden="true"><label>Leave this empty <input type="text" name="${HONEYPOT}" tabindex="-1" autocomplete="off"></label></p>`);
-  lines.push('  <p><button type="submit">Send</button></p>', '</form>');
+  lines.push(`  <p><button type="submit">${esc(oneLine(form.button, 80) || 'Send')}</button></p>`, '</form>');
   return lines.join('\n');
 }
 
@@ -947,6 +1052,7 @@ const FORM_WORDS = {
   recipient_stopped: 'That address asked to get nothing from your forms, and Kiln has asked it once more already, so it cannot ask again.',
   recipients_off: 'Sending entries to more addresses is not switched on yet.',
   no_access: 'This site has no plan running, so Kiln sends no links for it.',
+  recipients_need_card: 'Kiln sends entries to more addresses once this site has a plan or a card on file. Add a card, then add the address again.',
   recipients_busy: 'Kiln is sending a lot of these just now. Try again in an hour.',
   recipient_just_sent: `Kiln sent that address a link a few minutes ago. Try again in ${RECIPIENT_AGAIN_MINUTES} minutes.`,
   recipient_asked_often: 'Kiln has sent several of these today. Try again tomorrow.',
@@ -954,7 +1060,22 @@ const FORM_WORDS = {
   no_such_recipient: 'That address is not on this form.',
   not_sent: 'Kiln could not send the email just now. Try again in a minute.',
   not_ready: 'That cannot be done just yet. Try again later.',
+  owner_only: 'Only the site’s owner can add or change a form.',
+  no_plan: 'This site has no plan running just now, so its forms cannot be changed.',
 };
+/**
+ * Confirm emails to extra addresses go out under Kiln's own address, so a site in its free days with no card (which
+ * takes nothing but a GitHub account) may not send them: the site must have a paid plan (`active`), or a card on file
+ * (a subscription: in Stripe's trial under CARD_EARLY, or paid and set to end). A card added in the free days and
+ * cancelled before the first charge does not count.
+ */
+async function paidOrCard(db, site, now) {
+  if (!siteHasAccess(site, now)) return false;
+  if (site.status === 'active') return true;
+  let row = null;
+  try { row = await db.prepare('SELECT * FROM sites WHERE id = ?').bind(site.id).first(); } catch { row = null; }
+  return !!(row && subscriptionOf(row) && !neverCharged(row));
+}
 const formRefused = (code, status = 400, more = {}) => out({ error: FORM_WORDS[code] || FORM_WORDS.bad_form, code, ...more }, status);
 const newId = () => { const b = crypto.getRandomValues(new Uint8Array(20)); return [...b].map(x => 'abcdefghijklmnopqrstuvwxyz0123456789'[x % 36]).join(''); };
 /** The address a form's page posts to: FORMS_ORIGIN when it is set (it is in every page's HTML, so it must not change), else this service's own. */
@@ -996,34 +1117,7 @@ export async function formsCloud(request, env, url, path, sess, { now = Date.now
 
     if (path === '/cloud/forms' && write) {
       if (!formsOn(env)) return formRefused('off', 404);
-      const given = body.form && typeof body.form === 'object' ? body.form : null;
-      const clean = cleanForm(given, site.origin);
-      if (!clean.ok) return formRefused(clean.code, 400, clean.field ? { field: clean.field } : {});
-      const f = clean.form;
-      if (given.id !== undefined && given.id !== null && given.id !== '') {
-        const prev = await ownForm();
-        if (!prev) return formRefused('no_such_form', 404);
-        // A change names what it changes: a setting it leaves out keeps its stored value (the fields are always sent).
-        const kept = (k, v) => (given[k] === undefined ? prev[k] : v);
-        await db.prepare('UPDATE forms SET name = ?, fields = ?, thanks = ?, redirect = ?, notify_owner = ?, off = ?, updated_at = ? WHERE id = ? AND site_id = ?')
-          .bind(kept('name', f.name), JSON.stringify(f.fields), kept('thanks', f.thanks), kept('redirect', f.redirect || null), kept('notify_owner', f.notify_owner ? 1 : 0), kept('off', f.off ? 1 : 0), now, formId, site.id).run();
-        // Email switched back on: the stop link in the emails before (perhaps quoted in a reply) stops working; the next email has a new one.
-        if (!prev.notify_owner && given.notify_owner !== undefined && f.notify_owner) {
-          try { await db.prepare('UPDATE forms SET owner_stop = NULL WHERE id = ? AND site_id = ?').bind(formId, site.id).run(); } catch (e) { if (!notReady(e)) throw e; }
-        }
-      } else {
-        const n = Number((await db.prepare('SELECT COUNT(*) AS n FROM forms WHERE site_id = ?').bind(site.id).first())?.n) || 0;
-        if (n >= MOST_FORMS) return formRefused('too_many_forms', 409);
-        const id = newId();
-        await db.prepare('INSERT INTO forms (id, site_id, name, fields, thanks, redirect, notify_owner, off, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-          .bind(id, site.id, f.name, JSON.stringify(f.fields), f.thanks, f.redirect || null, f.notify_owner ? 1 : 0, f.off ? 1 : 0, now, now).run();
-        const r = await db.prepare('SELECT f.*, 0 AS entries, NULL AS newest FROM forms f WHERE f.id = ?').bind(id).first();
-        return out({ ok: true, form: formOut(env, url, r, []) }, 201);
-      }
-      const r = await db.prepare(`SELECT f.*, (SELECT COUNT(*) FROM form_entries e WHERE e.form_id = f.id) AS entries,
-          (SELECT MAX(at) FROM form_entries e WHERE e.form_id = f.id) AS newest FROM forms f WHERE f.id = ?`).bind(formId).first();
-      const recipients = await recipientsOf(db, 'form', formId);
-      return out({ ok: true, form: formOut(env, url, r, recipients, await stopsFor(db, sess.account_id, recipients)) });
+      return await saveForm(env, url, db, site, sess.account_id, body, formId, now);
     }
 
     // Reading, downloading and deleting entries, and removing a form, stay open while FORMS is off: the entries are the owner's.
@@ -1033,6 +1127,7 @@ export async function formsCloud(request, env, url, path, sess, { now = Date.now
     if (path === '/cloud/forms/recipients' && write) {
       if (!formsRecipientsOn(env)) return formRefused('recipients_off', 404);
       if (!siteHasAccess(site, now)) return formRefused('no_access', 403);
+      if (!(await paidOrCard(db, site, now))) return formRefused('recipients_need_card', 403);
       const email = mailAddress(typeof body.email === 'string' ? body.email.trim() : '');
       if (!email) return formRefused('bad_address');
       const rows = await recipientsOf(db, 'form', form.id);
@@ -1118,6 +1213,108 @@ export async function formsCloud(request, env, url, path, sess, { now = Date.now
     if (notReady(e)) return out({ ok: true, on: false, forms: [], not_ready: true }, request.method === 'GET' ? 200 : 503);
     throw e;
   }
+}
+
+/** Make a form (no id) or change one of the site's: the dashboard's and the editor's, with the same rules and limits. */
+/**
+ * With `check` (the editor's "Add the form" and "Save the form"): everything is checked as for a save, the limit of
+ * forms too, and the answer is the form as it would be kept ({ ok, checked: true, form: { id, name, fields, thanks,
+ * action } }, id and action empty for a form not made yet), but nothing is written. The editor shows that on the
+ * page and saves for real when the owner presses Publish, so a form visitors are sending never changes under a page
+ * that still has its old fields, and a form the owner started and left is never made.
+ */
+async function saveForm(env, url, db, site, accountId, body, formId, now, { check = false } = {}) {
+  const ownForm = async () => (FORM_ID.test(formId) ? db.prepare('SELECT * FROM forms WHERE id = ? AND site_id = ?').bind(formId, site.id).first() : null);
+  const given = body.form && typeof body.form === 'object' ? body.form : null;
+  const clean = cleanForm(given, site.origin);
+  if (!clean.ok) return formRefused(clean.code, 400, clean.field ? { field: clean.field } : {});
+  const f = clean.form;
+  if (given.id !== undefined && given.id !== null && given.id !== '') {
+    const prev = await ownForm();
+    if (!prev) return formRefused('no_such_form', 404);
+    if (check) return out({ ok: true, checked: true, form: { id: prev.id, name: given.name === undefined ? prev.name : f.name, fields: f.fields, thanks: (given.thanks === undefined ? prev.thanks : f.thanks) || DEFAULT_THANKS, action: formAction(env, url, prev.id) } });
+    // A change names what it changes: a setting it leaves out keeps its stored value (the fields are always sent).
+    const kept = (k, v) => (given[k] === undefined ? prev[k] : v);
+    await db.prepare('UPDATE forms SET name = ?, fields = ?, thanks = ?, redirect = ?, notify_owner = ?, off = ?, updated_at = ? WHERE id = ? AND site_id = ?')
+      .bind(kept('name', f.name), JSON.stringify(f.fields), kept('thanks', f.thanks), kept('redirect', f.redirect || null), kept('notify_owner', f.notify_owner ? 1 : 0), kept('off', f.off ? 1 : 0), now, formId, site.id).run();
+    // Email switched back on: the stop link in the emails before (perhaps quoted in a reply) stops working; the next email has a new one.
+    if (!prev.notify_owner && given.notify_owner !== undefined && f.notify_owner) {
+      try { await db.prepare('UPDATE forms SET owner_stop = NULL WHERE id = ? AND site_id = ?').bind(formId, site.id).run(); } catch (e) { if (!notReady(e)) throw e; }
+    }
+  } else {
+    const n = Number((await db.prepare('SELECT COUNT(*) AS n FROM forms WHERE site_id = ?').bind(site.id).first())?.n) || 0;
+    if (n >= MOST_FORMS) return formRefused('too_many_forms', 409);
+    if (check) return out({ ok: true, checked: true, form: { id: '', name: f.name, fields: f.fields, thanks: f.thanks || DEFAULT_THANKS, action: '' } });
+    const id = newId();
+    await db.prepare('INSERT INTO forms (id, site_id, name, fields, thanks, redirect, notify_owner, off, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .bind(id, site.id, f.name, JSON.stringify(f.fields), f.thanks, f.redirect || null, f.notify_owner ? 1 : 0, f.off ? 1 : 0, now, now).run();
+    const r = await db.prepare('SELECT f.*, 0 AS entries, NULL AS newest FROM forms f WHERE f.id = ?').bind(id).first();
+    return out({ ok: true, form: formOut(env, url, r, []) }, 201);
+  }
+  const r = await db.prepare(`SELECT f.*, (SELECT COUNT(*) FROM form_entries e WHERE e.form_id = f.id) AS entries,
+      (SELECT MAX(at) FROM form_entries e WHERE e.form_id = f.id) AS newest FROM forms f WHERE f.id = ?`).bind(formId).first();
+  const recipients = await recipientsOf(db, 'form', formId);
+  return out({ ok: true, form: formOut(env, url, r, recipients, await stopsFor(db, accountId, recipients)) });
+}
+
+/**
+ * The site an owner session edits, as its Cloud row: a site whose files Kiln keeps by its account and repository; a
+ * GitHub owner's by its repository, the one of those rows whose addresses hold the address the session is for.
+ */
+async function editorSite(db, sess, kept) {
+  if (kept) return db.prepare('SELECT id, account_id, origin, status, access_until FROM sites WHERE lower(repo) = lower(?) AND account_id = ? AND kept = 1')
+    .bind(String(sess.repo), String(sess.account_id)).first();
+  const { results } = await db.prepare('SELECT id, account_id, origin, status, access_until FROM sites WHERE lower(repo) = lower(?)').bind(String(sess.repo)).all();
+  let host = '';
+  try { host = new URL(String(sess.origin)).host.toLowerCase(); } catch { return null; }
+  for (const r of results || []) if ((await formHosts(db, r.id, r.origin)).includes(host)) return r;
+  return null;
+}
+
+/**
+ * GET|POST /editor/forms, for the editor of the site's owner (`owner`, the owner session routeRequest found; an invited
+ * editor has none and is refused). GET: the site's forms. POST {form: {id?, name, fields, thanks?, redirect?}}: make or
+ * change one, as /cloud/forms does; with `check: true` beside the form it is checked and not kept (saveForm). Both
+ * answer 404 while FORMS is off.
+ *
+ * An owner session lasts months and is not proof that the person may still change the site: `mayChange` asks that
+ * (index.js requirePush: GitHub's word on the repository, which also holds the session to the repository it was made
+ * for; for a site whose files Kiln keeps, the plan), for a read as for a write, as every other owner route does.
+ * `refused` is that route's own answer to a no. Neither is asked while FORMS is off or when there is no owner session.
+ */
+export async function formsEditor(request, env, url, owner, { kept = false, now = Date.now(), mayChange = null, refused = null } = {}) {
+  if (!formsOn(env) || !env.kiln_cloud) return formRefused('off', 404);
+  if (!owner || !owner.sess) return formRefused('owner_only', 403);
+  if (mayChange && !(await mayChange())) return refused ? await refused() : formRefused('owner_only', 403);
+  const db = env.kiln_cloud;
+  const write = request.method === 'POST';
+  const body = write ? await request.json().catch(() => ({})) : {};
+  try {
+    const site = await editorSite(db, owner.sess, kept);
+    if (!site) return out(SITE_NOT_YOURS, 404);
+    if (!write) {
+      const { results } = await db.prepare('SELECT * FROM forms WHERE site_id = ? ORDER BY created_at, id').bind(site.id).all();
+      return out({ ok: true, on: true, most_forms: MOST_FORMS, most_fields: MOST_FIELDS, types: FIELD_TYPES, default_thanks: DEFAULT_THANKS,
+        forms: (results || []).map(r => { const f = formOut(env, url, { ...r, entries: 0, newest: null }, null); return { id: f.id, name: f.name, fields: f.fields, thanks: f.thanks, redirect: f.redirect, off: f.off, action: f.action }; }) });
+    }
+    if (!siteHasAccess(site, now)) return formRefused('no_plan', 403);
+    const given = body?.form && typeof body.form === 'object' ? body.form : null;
+    return await saveForm(env, url, db, site, site.account_id, { form: given }, String(given?.id || ''), now, { check: body?.check === true });
+  } catch (e) {
+    console.warn(JSON.stringify({ evt: notReady(e) ? 'forms_not_ready' : 'editor_form_not_saved', detail: String(e?.message || e).slice(0, 160) }));
+    return formRefused('not_ready', 503);
+  }
+}
+
+/**
+ * Whether the editor of this owner session's site may offer forms: FORMS is on, the session's site is on Kiln Cloud
+ * and its plan gives access. The service says so in its answer to GET /auth/session (`forms: true`), which the editor
+ * asks as it opens: that is how the switch reaches the editor, as `kept` does. While this is false the editor asks
+ * nothing about forms and shows nothing of them. With FORMS off the database is not asked. Never throws.
+ */
+export async function formsForOwner(env, sess, kept, { now = Date.now() } = {}) {
+  if (!formsOn(env) || !env.kiln_cloud || !sess) return false;
+  try { return siteHasAccess(await editorSite(env.kiln_cloud, sess, kept), now); } catch { return false; }
 }
 
 /** The statements that delete some of a form's entries, for one db.batch: DELETE_GROUP ids each, so none binds more than D1's 100 values. */
