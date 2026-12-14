@@ -37,7 +37,8 @@ report lists it under **Files not copied** with the command that copies it:
 those files disappear when the old site is switched off. The report has a section named **What to check**: the
 contact and search forms that posted into the CMS and now send nowhere, the
 comment threads that are kept as shown, and any links to the old sign-in, so
-nothing stops silently.
+nothing stops silently. On Kiln Cloud you can add a new
+[form](for-site-owners.md#forms) to do the job of a contact form that stopped.
 
 ## If your AI built a React app
 
@@ -63,6 +64,8 @@ app did with script afterwards stops: forms that were sent by script, sign-in,
 search, carts, filters, tabs, carousels, counters, anything read from a
 database when the page loads. `RESCUE-REPORT.md` lists every form and control
 that stopped, and every page that came out differently on a second visit.
+On Kiln Cloud you can add a new [form](for-site-owners.md#forms) that works
+without the app.
 `--menu-shim` adds one small script so the phone menu still opens. After
 copying, the site is edited in Kiln, not in the AI builder: a new export from
 the builder would have to be copied again.
