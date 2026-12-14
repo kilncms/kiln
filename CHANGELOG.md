@@ -6,6 +6,14 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.19.29] - 2026-12-13
+
+### Added
+- Kiln Cloud: forms on customers' sites, switched off (`FORMS` and `FORMS_RECIPIENTS` are "off" in every environment, so nothing changes until a later release switches them on). A site's owner makes a form in the dashboard and puts its plain HTML on a page. Each entry is checked for a person on Kiln's own address (Cloudflare Turnstile), kept 90 days, emailed to the owner and, once each confirms, to up to five other addresses, every one with a Stop link. Entries can be read, downloaded as CSV and deleted in the dashboard. Forms refuse password and card fields, and entries that hold a card number. Migrations 0041 (forms and their entries) and 0042 (extra addresses and stops) add new tables only.
+
+### Changed
+- Kiln Cloud: while `FORMS` is on, an address given that is already in use but never confirmed (from a GitHub profile, or typed into the payment page) gets Kiln's confirm link, since form entries are emailed only to a confirmed address. While `FORMS` is off, nothing is sent, as before.
+
 ## [0.19.28] - 2026-12-13
 
 ### Added
