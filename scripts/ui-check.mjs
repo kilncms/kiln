@@ -5568,7 +5568,7 @@ async function runForms(browser, size) {
       Object.defineProperty(window, 'visualViewport', { configurable: true, get: () => kb });
       window.__uiKeyboard = (px) => { up = px; kb.dispatchEvent(new Event('resize')); };
     }, [{ session: S1, login: 'erik', repo: REPO, exp: Date.now() + 180 * DAY }, phone]);
-    const w = { answer, gets: 0, posts: [], checks: [], kept: [], told: [], conflicts: [], elsewhere: null, failPut: false, clock: 100, refusal: null, formsHost: [], puts: [], blocked: [], dialogs: [], current: source, sha: 'sha0' };
+    const w = { answer, gets: 0, posts: [], backs: [], checks: [], kept: [], told: [], conflicts: [], elsewhere: null, failPut: false, clock: 100, refusal: null, formsHost: [], puts: [], blocked: [], dialogs: [], current: source, sha: 'sha0' };
     await context.route('**/*', async (route) => {
       const req = route.request();
       const u = new URL(req.url());
@@ -5598,7 +5598,17 @@ async function runForms(browser, size) {
           if (typeof body[verb] !== 'string') continue;
           w.told.push({ [verb]: body[verb], after: w.puts.length });
           if (verb === 'unmake') { w.kept = w.kept.filter(x => x.id !== body[verb]); return json({ ok: true, id: body[verb], unmade: true }); }
-          return json({ ok: true, id: body[verb], off: verb === 'off', was_off: false, updated_at: ++w.clock });
+          const wasOff = !!w.kept.find(x => x.id === body[verb])?.off;
+          w.kept = w.kept.map(x => (x.id === body[verb] ? { ...x, off: verb === 'off', updated_at: w.clock + 1 } : x));
+          return json({ ok: true, id: body[verb], off: verb === 'off', was_off: wasOff, updated_at: ++w.clock });
+        }
+        // The editor's rollback (`back`): the form as it was before the save whose page was then not published.
+        if (typeof body.back === 'string') {
+          w.backs.push(body);
+          const old = body.form || {};
+          const again = { id: body.back, name: old.name, fields: old.fields, thanks: old.thanks || THANKS, redirect: '', off: false, action: `${FORMS}/f/${body.back}`, updated_at: ++w.clock };
+          w.kept = [...w.kept.filter(x => x.id !== body.back), again];
+          return json({ ok: true, form: again });
         }
         const f = body.form || {};
         // Changed in another tab since this one read it (w.elsewhere: when): refused, with that time, until the editor names it.
@@ -5614,8 +5624,9 @@ async function runForms(browser, size) {
         w.posts.push(body);   // Publish: kept
         if (w.refusal) return json(w.refusal.body, w.refusal.status);
         const id = f.id || ID, kept = { id, name: f.name, fields: f.fields, thanks: f.thanks || THANKS, redirect: '', off: false, action: `${FORMS}/f/${id}`, updated_at: ++w.clock };
+        const had = f.id ? w.kept.find(x => x.id === id) : null;   // what a change replaces, answered with it as the service does
         w.kept = [...w.kept.filter(x => x.id !== id), kept];
-        return json({ ok: true, form: kept });
+        return json({ ok: true, form: kept, ...(had ? { replaced: { name: had.name, fields: had.fields, thanks: had.thanks, updated_at: had.updated_at } } : {}) });
       }
       if (p === '/presence') return json({ ok: true, others: [], online: [], scope: null });
       if (!p.startsWith('/gh/')) return json({ ok: true, items: [], comments: [], suggestions: [], schedules: [] });
@@ -5882,41 +5893,73 @@ async function runForms(browser, size) {
     const formsShown = () => page.locator('form.kiln-form[data-kiln-form]').count();
     w.elsewhere = 777;
     await openForm();
-    await card(page).locator('#kiln-form-thanks').fill('See you soon.');
-    await card(page).locator('#kiln-form-button').fill('Send today');   // on the page too, so that Publish has a commit to make
-    await press(page, card(page).locator('#kiln-form-save'));
-    await page.waitForTimeout(900);
+    const mine = async () => {
+      await card(page).locator('#kiln-form-thanks').fill('See you soon.');
+      await card(page).locator('#kiln-form-button').fill('Send today');   // on the page too, so that Publish has a commit to make
+      await press(page, card(page).locator('#kiln-form-save'));
+      await page.waitForTimeout(900);
+    };
+    w.kept = w.kept.map(x => (x.id === ID ? { ...x, off: true } : x));   // and switched off there, too: read when the editor reads the form again
+    await mine();
     const said = await words(card(page).locator('#kiln-form-problem'));
     const saidSeen = await card(page).locator('#kiln-form-problem').isVisible() ? await hit(card(page).locator('#kiln-form-problem')) : { ok: false, why: 'not shown' };
-    check(scope, 'two tabs: a form changed somewhere else is said in the panel, where it can be seen, and nothing is written over it', /^This form was changed somewhere else/.test(said) && /Save mine over it/.test(said) && saidSeen.ok
+    check(scope, 'two tabs: a form changed somewhere else is said in the panel, where it can be seen, and nothing is written over it', /^This form was changed somewhere else/.test(said) && !/press/i.test(said) && (await words(card(page).locator('#kiln-form-newer'))) === 'Show the newer one' && saidSeen.ok
       && (await words(card(page).locator('#kiln-form-save'))) === 'Save mine over it' && w.conflicts.length === 1 && w.posts.length === 2 && w.dialogs.length === 0, `"${said}" ${saidSeen.why || ''}; ${w.conflicts.length} refusal(s), ${w.posts.length} kept`);
     await shot(page, '11-changed-elsewhere');
+    // "Show the newer one": the form as the service has it now. Here it has been switched off, which is said before anything else.
+    await press(page, card(page).locator('#kiln-form-newer'));
+    await page.waitForTimeout(700);
+    const offTitle = await words(card(page).locator('h3'));
+    const offBoxes = await card(page).locator('.kiln-modal-actions button').evaluateAll(bs => bs.map((b) => { const r = b.getBoundingClientRect(); return { t: b.textContent.trim(), l: r.left, r: r.right, top: r.top, b: r.bottom, h: r.height }; }));
+    const offApart = offBoxes.every((a, i) => offBoxes.every((c, j) => i === j || a.r <= c.l + 1 || c.r <= a.l + 1 || a.b <= c.top + 1 || c.b <= a.top + 1));
+    const closeBox = await page.locator('#kiln-modal .kiln-modal-x').evaluate((b) => { const r = b.getBoundingClientRect(); return { w: r.width, h: r.height }; }).catch(() => ({ w: 0, h: 0 }));
+    const onSeen = await card(page).locator('#kiln-form-on').count() ? await hit(card(page).locator('#kiln-form-on')) : { ok: false, why: 'not there' };
+    check(scope, 'a form that is switched off says so when it is opened, and offers to take entries again', offTitle === 'This form is switched off' && offBoxes.map(b => b.t).join('|') === 'Close|Remove it from the page|Take entries again'
+      && offApart && offBoxes.every(b => b.l >= 0 && b.r <= size.width) && onSeen.ok && (await card(page).locator('#kiln-form-save').count()) === 0 && w.dialogs.length === 0,
+      `"${offTitle}"; ${offBoxes.map(b => `${b.t} ${Math.round(b.l)}-${Math.round(b.r)}@${Math.round(b.top)}`).join(' | ')} ${onSeen.why || ''}`);
+    if (size.width <= 700) check(scope, 'on a phone the dialog’s buttons and its close button are 44px to press', offBoxes.every(b => b.h >= 44) && closeBox.w >= 44 && closeBox.h >= 44, `buttons ${offBoxes.map(b => Math.round(b.h)).join(', ')}; close ${Math.round(closeBox.w)}x${Math.round(closeBox.h)}`);
+    await shot(page, '16-switched-off');
+    await press(page, card(page).locator('#kiln-form-on'));
+    await page.waitForTimeout(800);
+    // Said in the dialog itself: just after a publish the status line is taken by the Undo offer and the site going live.
+    const onTitle = await words(card(page).locator('h3'));
+    const onButtons = await card(page).locator('.kiln-modal-actions button').evaluateAll(bs => bs.map(b => b.textContent.trim()));
+    check(scope, '"Take entries again" switches the form on at the service, and the dialog says so', JSON.stringify(w.told) === JSON.stringify([{ on: ID, after: w.puts.length }]) && w.kept.find(x => x.id === ID)?.off === false
+      && onTitle === 'This form takes entries again' && onButtons.join('|') === 'Done' && w.dialogs.length === 0, `told ${JSON.stringify(w.told)}; "${onTitle}"; ${onButtons.join(', ')}`);
+    await shot(page, '17-takes-entries-again');
+    await press(page, card(page).locator('.kiln-modal-actions [data-close]'));
+    await page.locator('#kiln-modal').waitFor({ state: 'detached', timeout: 5000 }).catch(() => {});
+    w.told = [];
+    // Opened again it is the ordinary panel; what was typed is typed again, refused again, and saved over on the owner's word.
+    await openForm();
+    check(scope, 'and opened again it is the ordinary panel', (await words(card(page).locator('h3'))) === 'Change this form' && (await card(page).locator('#kiln-form-save').count()) === 1, await words(card(page).locator('h3')));
+    await mine();
     await press(page, card(page).locator('#kiln-form-save'));
     await page.locator('#kiln-modal').waitFor({ state: 'detached', timeout: 5000 }).catch(() => {});
-    check(scope, '"Save mine over it" has the form checked with the time the service named, and the panel closes', w.checks.at(-1)?.was === 777 && w.conflicts.length === 1 && (await page.locator('#kiln-modal').count()) === 0, `was ${w.checks.at(-1)?.was}, ${w.conflicts.length} refusal(s)`);
+    check(scope, '"Save mine over it" has the form checked with the time the service named, and the panel closes', w.checks.at(-1)?.was === 777 && w.conflicts.length === 2 && (await page.locator('#kiln-modal').count()) === 0, `was ${w.checks.at(-1)?.was}, ${w.conflicts.length} refusal(s)`);
     w.elsewhere = null;
 
     // ── 7. the page's own save fails after the service kept the form: the service's form goes back ──
     w.failPut = true;
     await publish();
-    await until(() => w.posts.length >= 4);
+    await until(() => w.backs.length >= 1);
     await page.waitForTimeout(600);
-    check(scope, 'the page could not be saved: the service’s form goes back to what the page carries', keptNow().thanks === 'Thank you!' && w.posts.length === 4 && w.posts[2].form.thanks === 'See you soon.' && w.posts[3].form.thanks === 'Thank you!'
-      && w.posts[3].form.id === ID && w.puts.length === 2, `kept "${keptNow().thanks}", ${w.posts.length} sent to be kept, ${w.puts.length} commit(s)`);
+    check(scope, 'the page could not be saved: the service’s form goes back to what the page carries, by the verb that forgets the list no page had', keptNow().thanks === 'Thank you!' && w.posts.length === 3 && w.posts[2].form.thanks === 'See you soon.'
+      && w.backs.length === 1 && w.backs[0].back === ID && w.backs[0].form.thanks === 'Thank you!' && w.backs[0].was === w.clock - 1 && w.puts.length === 2, `kept "${keptNow().thanks}", ${w.posts.length} sent to be kept, ${w.puts.length} commit(s)`);
     await shot(page, '12-page-not-saved');
     w.failPut = false;
     await page.keyboard.press('Escape');
     await publish();
     await until(() => w.puts.length >= 3);
-    check(scope, 'Publish pressed again keeps the change and commits the page', keptNow().thanks === 'See you soon.' && w.posts.length === 5 && w.puts.length === 3, `kept "${keptNow().thanks}", ${w.posts.length} sent to be kept, ${w.puts.length} commit(s)`);
+    check(scope, 'Publish pressed again keeps the change and commits the page', keptNow().thanks === 'See you soon.' && w.posts.length === 4 && w.puts.length === 3, `kept "${keptNow().thanks}", ${w.posts.length} sent to be kept, ${w.puts.length} commit(s)`);
 
     // ── 8. Undo of that publish: the page goes back, and the service's form with it ──
     const undo = page.locator('#kiln-status').getByRole('button', { name: 'Undo' });
     const offered = await undo.count();
     if (offered) await press(page, undo);
-    await until(() => w.posts.length >= 6);
+    await until(() => w.posts.length >= 5);
     await page.waitForTimeout(800);
-    check(scope, 'Undo of a publish puts the page back, and the service’s form with it', offered === 1 && w.puts.length === 4 && keptNow().thanks === 'Thank you!' && w.posts.length === 6 && w.posts[5].form.thanks === 'Thank you!',
+    check(scope, 'Undo of a publish puts the page back, and the service’s form with it', offered === 1 && w.puts.length === 4 && keptNow().thanks === 'Thank you!' && w.posts.length === 5 && w.posts[4].form.thanks === 'Thank you!' && w.backs.length === 1,
       `${offered} offer(s), ${w.puts.length} commit(s), kept "${keptNow().thanks}", ${w.posts.length} sent to be kept`);
 
     // ── 9. "Remove the form": off the page at Publish, the service told only after ──
@@ -5935,7 +5978,7 @@ async function runForms(browser, size) {
     await page.waitForTimeout(300);
     const status = await words(page.locator('#kiln-status'));
     check(scope, 'pressing it takes the form and its section off the page shown, says what Publish will do, and tells the service nothing yet', (await formsShown()) === 0 && (await page.locator('section.kiln-form-section').count()) === 0
-      && /The form is removed\. Publish to take it off the page: Kiln stops taking entries for it then, and keeps the ones it has\./.test(status) && w.told.length === 0 && w.dialogs.length === 0, `${await formsShown()} form(s); "${status.slice(0, 140)}"; told ${JSON.stringify(w.told)}`);
+      && /The form is removed, and Kiln keeps its entries\. Publish to take it off the page\./.test(status) && w.told.length === 0 && w.dialogs.length === 0, `${await formsShown()} form(s); "${status.slice(0, 140)}"; told ${JSON.stringify(w.told)}`);
     await shot(page, '14-form-removed');
     await page.evaluate(() => document.getElementById('kiln-undo-btn')?.click());
     await page.waitForTimeout(300);

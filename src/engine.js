@@ -381,7 +381,10 @@ export function replaceKilnForm(raw, id, html) {
  * Remove the Kiln form whose data-kiln-form is `id`: a form removed in the
  * editor's form panel. The section "Add a form" wrote around it (class
  * kiln-form-section) goes with it when that form is the only form it holds;
- * a form pasted anywhere else goes alone. Returns new HTML, or null when the
+ * a form pasted anywhere else goes alone. The section is matched exactly as
+ * the editor matches it on screen (section.kiln-form-section), so the file
+ * never loses more than the editor showed going: a <div>, or a class that
+ * only starts the same way (kiln-form-section-wide), is left where it is. Returns new HTML, or null when the
  * page holds no such form.
  */
 export function removeKilnForm(raw, id) {
@@ -391,7 +394,7 @@ export function removeKilnForm(raw, id) {
   if (!target) return null;
   let node = target;
   for (let p = target.parentNode; p; p = p.parentNode) {
-    if (!/\bkiln-form-section\b/.test((p.attrs || []).find(a => a.name === 'class')?.value || '')) continue;
+    if (p.tagName !== 'section' || !((p.attrs || []).find(a => a.name === 'class')?.value || '').split(/\s+/).includes('kiln-form-section')) continue;
     let held = 0;
     walk(p, (n) => { if (n.tagName === 'form') held++; });
     if (held === 1 && p.sourceCodeLocation?.endOffset != null) node = p;

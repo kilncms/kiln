@@ -165,7 +165,7 @@ test('a required field is asked for by the field list the visitor’s page has: 
   const { env, db } = world();
   const changed = await answer(await formsEditor(ask({ form: { id: F1, name: 'Contact', fields: WITH_PHONE } }), env, AT, keptOwner, { kept: true }));
   assert.equal(changed.status, 200);
-  assert.equal(db.tables.forms.find(f => f.id === F1).fields_prev, JSON.stringify(CONTACT));
+  assert.deepEqual(forms.listsBefore(db.tables.forms.find(f => f.id === F1).fields_prev).map(x => x.fields), [CONTACT]);
   const entry = { name: 'Grace', email: 'grace@visitor.example', message: 'Hello', 'cf-turnstile-response': 'tok' };
   await withFetch(turnstile(F1), async () => {
     const kept = await send(env, F1, { ...entry, _kiln_v: forms.fieldsStamp(CONTACT) });
@@ -183,7 +183,136 @@ test('a required field is asked for by the field list the visitor’s page has: 
   assert.equal(db.tables.entries.filter(e => e.form_id === F1).length, 1);
   // A change that leaves the fields as they are keeps the list before as it was.
   await formsEditor(ask({ form: { id: F1, name: 'Write to us', fields: WITH_PHONE } }), env, AT, keptOwner, { kept: true });
-  assert.equal(db.tables.forms.find(f => f.id === F1).fields_prev, JSON.stringify(CONTACT));
+  assert.deepEqual(forms.listsBefore(db.tables.forms.find(f => f.id === F1).fields_prev).map(x => x.fields), [CONTACT]);
+  assert.deepEqual(db.unplayed, []);
+});
+
+const DAY = 86400e3, T = 1e12;
+const sendAt = (env, id, fields, now) => formsPublic(new Request(`https://worker.example/f/${id}`, { method: 'POST',
+  headers: { Origin: SITE, Accept: 'application/json', 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(fields) }), env, { now });
+
+test('review 2 and 4: a page one or two changes behind still sends; a new label keeps the lists remembered; a list is honoured for 30 days and no longer', async () => {
+  const L1 = CONTACT, L2 = WITH_PHONE, L3 = [...WITH_PHONE, { name: 'agree', label: 'You may contact me', type: 'checkbox', required: true }];
+  const L3b = L3.map(f => (f.name === 'phone' ? { ...f, label: 'Telephone' } : f));
+  const stamp = forms.fieldsStamp;
+  const { env, db } = world();
+  const row1 = () => db.tables.forms.find(f => f.id === F1);
+  const change = async (fields, now) => answer(await formsEditor(ask({ form: { id: F1, name: 'Contact', fields } }), env, AT, keptOwner, { kept: true, now }));
+  assert.equal((await change(L2, T)).status, 200);
+  assert.equal((await change(L3, T + 1000)).status, 200);
+  assert.deepEqual(forms.listsBefore(row1().fields_prev).map(x => [x.until, stamp(x.fields)]), [[T + 1000, stamp(L2)], [T, stamp(L1)]], 'both lists before, newest first, each with when it stopped');
+  // A label changed and nothing else: the mark is the same, and the lists remembered stay exactly as they were.
+  assert.equal(stamp(L3b), stamp(L3));
+  const remembered = row1().fields_prev;
+  assert.equal((await change(L3b, T + 2000)).status, 200);
+  assert.equal(JSON.parse(row1().fields).find(f => f.name === 'phone').label, 'Telephone');
+  assert.equal(row1().fields_prev, remembered, 'a change of a label does not use up a remembered list');
+  const filled = { name: 'Grace', email: 'grace@visitor.example', message: 'Hello', 'cf-turnstile-response': 'tok' };
+  await withFetch(turnstile(F1), async () => {
+    assert.equal((await sendAt(env, F1, { ...filled, _kiln_v: stamp(L1) }, T + 3000)).status, 200, 'the page two changes behind');
+    assert.equal((await sendAt(env, F1, { ...filled, phone: '404 555 0100', _kiln_v: stamp(L2) }, T + 3000)).status, 200, 'the page one change behind');
+    const short = await answer(await sendAt(env, F1, { ...filled, _kiln_v: stamp(L2) }, T + 3000));
+    assert.deepEqual([short.status, short.json.code, short.json.name], [400, 'required', 'phone'], 'by its own list, whose required fields hold');
+    // Past its time: the first list stopped at T. A month later its mark gets nobody past the fields required since.
+    const late = await answer(await sendAt(env, F1, { ...filled, _kiln_v: stamp(L1) }, T + 31 * DAY));
+    assert.deepEqual([late.status, late.json.code, late.json.name], [400, 'required', 'phone']);
+  });
+  assert.equal(db.tables.entries.filter(e => e.form_id === F1).length, 2);
+  const lists = [{ until: T, fields: L1 }];
+  const old = new Map([['name', ['Grace']], ['email', ['grace@visitor.example']], ['message', ['Hello']], ['_kiln_v', [stamp(L1)]]]);
+  assert.equal(checkEntry(L2, old, lists, T + forms.LIST_DAYS * DAY).ok, true, 'to the end of the thirtieth day');
+  assert.equal(checkEntry(L2, old, lists, T + forms.LIST_DAYS * DAY + 1).code, 'required', 'and not after');
+  // The next change lets go of a list past its time, and of the sixth one back.
+  assert.deepEqual(forms.listsAfter(lists, L2, L3, T + 31 * DAY).map(x => stamp(x.fields)), [stamp(L2)]);
+  const many = Array.from({ length: 8 }, (_, i) => [...CONTACT, { name: `extra${i}`, label: `Extra ${i}`, type: 'text', required: false }]);
+  let kept = [];
+  many.forEach((l, i) => { if (i) kept = forms.listsAfter(kept, many[i - 1], l, T + i); });
+  assert.deepEqual(kept.map(x => stamp(x.fields)), many.slice(2, 7).reverse().map(stamp), 'the newest five');
+  // A list the form goes back to is the form's own again, not also a list before; one bare list from before the times is read as one list.
+  assert.deepEqual(forms.listsAfter([{ until: T, fields: L1 }], L2, L1, T + 5).map(x => stamp(x.fields)), [stamp(L2)]);
+  assert.deepEqual(forms.listsBefore(JSON.stringify(L1), 77), [{ until: 77, fields: L1 }]);
+  assert.deepEqual(forms.listsBefore('not json'), []);
+  assert.deepEqual(db.unplayed, []);
+});
+
+test('review 4 and 5: the editor’s rollback has a verb of its own, and a list that was never published is not remembered', async () => {
+  const NO_EMAIL = CONTACT.map(f => (f.name === 'email' ? { ...f, required: false } : f));
+  const { env, db } = world();
+  const row1 = () => db.tables.forms.find(f => f.id === F1);
+  const post = async (body, now) => answer(await formsEditor(ask(body), env, AT, keptOwner, { kept: true, now }));
+  // Publish keeps the changed form, and the service says what it replaced.
+  const kept = await post({ form: { id: F1, name: 'Write to us', fields: NO_EMAIL, thanks: 'Thanks!' }, was: 1 }, T);
+  assert.equal(kept.status, 200);
+  assert.deepEqual(kept.json.replaced, { name: 'Contact', fields: CONTACT, thanks: 'Thank you.', updated_at: 1 });
+  assert.equal(forms.listsBefore(row1().fields_prev).length, 1);
+  // The page was not published. Not the editor's own save any more: refused, and nothing changes.
+  const stale = await post({ back: F1, was: 5, form: kept.json.replaced }, T + 10);
+  assert.deepEqual([stale.status, stale.json.code], [409, 'changed_elsewhere']);
+  const { updated_at, ...old } = kept.json.replaced;
+  const back = await post({ back: F1, was: T, form: old }, T + 10);
+  assert.equal(back.status, 200);
+  assert.deepEqual([row1().name, JSON.parse(row1().fields), row1().thanks], ['Contact', CONTACT, 'Thank you.']);
+  assert.deepEqual(forms.listsBefore(row1().fields_prev), [], 'neither the list that is the form’s own again, nor the one no page ever had');
+  // So the mark of the list that was never published gets nobody past the email it left out.
+  await withFetch(turnstile(F1), async () => {
+    const forged = await answer(await sendAt(env, F1, { name: 'Grace', message: 'Hello', 'cf-turnstile-response': 'tok', _kiln_v: forms.fieldsStamp(NO_EMAIL) }, T + 20));
+    assert.deepEqual([forged.status, forged.json.code, forged.json.name], [400, 'required', 'email']);
+  });
+  // The editor lost its copy of what was before: the service puts its own newest list before back, for the save the editor names.
+  assert.equal((await post({ form: { id: F1, name: 'Contact', fields: NO_EMAIL }, was: T + 10 }, T + 30)).status, 200);
+  const none = await post({ back: F1 }, T + 40);
+  assert.deepEqual([none.status, none.json.code], [409, 'nothing_before'], 'not without the time of the editor’s own save');
+  const own = await post({ back: F1, was: T + 30 }, T + 40);
+  assert.equal(own.status, 200);
+  assert.deepEqual(JSON.parse(row1().fields), CONTACT);
+  assert.deepEqual(forms.listsBefore(row1().fields_prev), []);
+  const twice = await post({ back: F1, was: T + 40 }, T + 50);
+  assert.deepEqual([twice.status, twice.json.code], [409, 'nothing_before']);
+  // A changed label put back: the mark is the same, and the lists before are not touched.
+  await post({ form: { id: F1, name: 'Contact', fields: WITH_PHONE }, was: T + 40 }, T + 60);
+  const before = row1().fields_prev;
+  const relabelled = WITH_PHONE.map(f => (f.name === 'phone' ? { ...f, label: 'Telephone' } : f));
+  const again = await post({ form: { id: F1, name: 'Contact', fields: relabelled }, was: T + 60 }, T + 70);
+  assert.deepEqual(again.json.replaced.fields, WITH_PHONE);
+  assert.equal((await post({ back: F1, was: T + 70, form: { name: 'Contact', fields: WITH_PHONE, thanks: 'Thank you.' } }, T + 80)).status, 200);
+  assert.deepEqual([JSON.parse(row1().fields), row1().fields_prev], [WITH_PHONE, before]);
+  // Another site's form is never reached.
+  const notMine = await post({ back: F2, was: 1, form: { name: 'X', fields: CONTACT } }, T + 90);
+  assert.deepEqual([notMine.status, notMine.json.code], [404, 'no_such_form']);
+  assert.equal(db.tables.forms.find(f => f.id === F2).name, 'Shop');
+  assert.deepEqual(db.unplayed, []);
+});
+
+test('review 6: check and write are one statement: two saves at once, the twentieth form, and an entry that arrives as a form is taken away', async () => {
+  const { env, db } = world();
+  const row1 = () => db.tables.forms.find(f => f.id === F1);
+  const forms1 = () => db.tables.forms.filter(f => f.site_id === 'site-1');
+  const post = async (body, now = 9000) => answer(await formsEditor(ask(body), env, AT, keptOwner, { kept: true, now }));
+  /** Something that happens between the service's read and its write: `act` runs as the first statement starting with `head` is made. */
+  const meanwhile = (head, act) => { const real = db.prepare; let done = false; db.prepare = (sql) => { if (!done && String(sql).trim().startsWith(head)) { done = true; act(); } return real(sql); }; return () => { db.prepare = real; }; };
+  // Another tab's save lands after this one's check: not written over, and the lists before are not touched.
+  let end = meanwhile('UPDATE forms SET', () => Object.assign(row1(), { name: 'Theirs', updated_at: 50 }));
+  const mine = await post({ form: { id: F1, name: 'Mine', fields: WITH_PHONE }, was: 1 });
+  end();
+  assert.deepEqual([mine.status, mine.json.code, mine.json.updated_at], [409, 'changed_elsewhere', 50]);
+  assert.deepEqual([row1().name, row1().fields, row1().fields_prev], ['Theirs', JSON.stringify(CONTACT), undefined]);
+  // The twentieth form is made by someone else at the same moment: this one is refused, and there are twenty.
+  for (let i = forms1().length; i < MOST_FORMS - 1; i++) db.tables.forms.push(row(`fillfillfillfill${String(i).padStart(4, '0')}`, 'site-1', `F${i}`));
+  end = meanwhile('INSERT INTO forms', () => db.tables.forms.push(row('lastlastlastlast0020', 'site-1', 'Theirs too')));
+  const over = await post({ form: { name: 'One more', fields: CONTACT } });
+  end();
+  assert.deepEqual([over.status, over.json.code], [409, 'too_many_forms']);
+  assert.equal(forms1().length, MOST_FORMS);
+  // A form made for a page that was not published is being taken away as its first entry arrives: it stays, with its entry.
+  db.tables.forms.pop();
+  const made = await post({ form: { name: 'New', fields: CONTACT } });
+  assert.equal(made.status, 201);
+  const id = made.json.form.id;
+  end = meanwhile('DELETE FROM forms', () => db.tables.entries.push({ id: 77, form_id: id, site_id: 'site-1', at: 5, expires_at: 9e15, data: '{"name":"Grace"}', page: 'club.example/', emailed: 0 }));
+  const un = await post({ unmake: id });
+  end();
+  assert.deepEqual([un.status, un.json.unmade], [200, false]);
+  assert.equal(db.tables.forms.some(f => f.id === id), true);
   assert.deepEqual(db.unplayed, []);
 });
 

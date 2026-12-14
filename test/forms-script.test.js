@@ -15,7 +15,7 @@ const SOURCE = readFileSync(new URL('../src/features.js', import.meta.url), 'utf
 const SITE = 'https://club.example', FORMS = 'https://forms.example', ID = 'clubformclubform0001';
 const settle = () => new Promise(r => setImmediate(r));
 
-function page({ fetchAnswer, editing = false } = {}) {
+function page({ fetchAnswer, editing = false, look = null } = {}) {
   let clock = 0;
   const timers = [], hearers = [], frames = [], posts = [];
   const el = (tag) => {
@@ -51,11 +51,18 @@ function page({ fetchAnswer, editing = false } = {}) {
     fetch: async (url, init) => { posts.push({ url, body: Object.fromEntries(init.body.map) }); return fetchAnswer(); },
   };
   window.window = window;
+  // A page whose styles can be read (`look.fields`: the form's fields, each with the style the browser worked out), with the site's own sheet in its head.
+  if (look) {
+    document.head.children.push({ id: 'site-css' });
+    document.head.insertBefore = (n) => { document.head.children.unshift(n); return n; };
+    window.getComputedStyle = (n) => n.cs;
+    form.querySelectorAll = (sel) => (sel.startsWith('input:not(') ? look.fields : []);
+  }
   // An editing session, as the editor leaves it in the browser (src/features.js editingSession).
   if (editing) Object.assign(window, { localStorage: { getItem: (k) => (k === 'kiln_admin' ? '{"v":1}' : null) }, sessionStorage: { getItem: () => null } });
   vm.runInNewContext(SOURCE, window);
   return {
-    form, frames, posts,
+    form, frames, posts, head: document.head,
     focus: () => fire('focusin'),
     press: async () => { fire('submit'); await settle(); },
     /** The clock moves on, and every wait that has run out by then ends. */
@@ -162,4 +169,29 @@ test('while the owner is editing, coming into a form does not load the check fra
   const visitor = page({ fetchAnswer: sentOk });
   visitor.focus();
   assert.equal(visitor.frames.length, 1);
+});
+
+test('a Kiln form gets a plain look under the site’s own styles; a field the site’s stylesheet strips bare gets its box back, and only such a field', () => {
+  const none = { borderTopStyle: 'none', borderRightStyle: 'none', borderBottomStyle: 'none', borderLeftStyle: 'none', borderTopWidth: '0px', borderRightWidth: '0px', borderBottomWidth: '0px', borderLeftWidth: '0px', boxShadow: 'none', backgroundImage: 'none' };
+  const body = { cs: { ...none, backgroundColor: 'rgb(255, 255, 255)' }, parentElement: null };
+  const wrap = { cs: { ...none, backgroundColor: 'rgba(0, 0, 0, 0)' }, parentElement: body };
+  const field = (id, cs = {}, more = {}) => ({ tagName: 'INPUT', id, name: id, cs: { ...none, backgroundColor: 'rgb(255, 255, 255)', ...cs }, parentElement: wrap, ...more });
+  const fields = [
+    field('kf-clubfo-name'),                                                             // stripped bare: white on white, no edge
+    field('kf-clubfo-email', { borderBottomStyle: 'solid', borderBottomWidth: '1px' }),   // the site's own line under it
+    field('kf-clubfo-phone', { backgroundColor: 'rgb(240, 240, 240)' }),                 // the site's own fill
+    field('kf-clubfo-date', { boxShadow: 'rgb(0, 0, 0) 0px 0px 0px 1px' }),              // the site's own shadow
+    field('kf-clubfo-message', { backgroundColor: 'rgba(0, 0, 0, 0)' }),                 // bare and see-through
+    field('kf-clubfo-hp', {}, { name: '_kiln_hp' }),                                     // the field no person sees is left alone
+    { tagName: 'BUTTON', id: '', name: '', cs: { ...none, backgroundColor: 'rgba(0, 0, 0, 0)' }, parentElement: wrap },
+  ];
+  const p = page({ fetchAnswer: sentOk, look: { fields } });
+  const sheets = p.head.children.filter(n => n.id === 'site-css' || String(n.id).startsWith('kiln-form'));
+  assert.deepEqual(sheets.map(n => n.id), ['kiln-form-css', 'site-css', 'kiln-form-bare-css'], 'the look before the site’s own sheet, the boxes given back after it');
+  assert.ok(sheets[0].textContent.split('\n').every(r => r.startsWith(':where(form.kiln-form) :where(')), 'every rule of the look counts for nothing');
+  assert.deepEqual(sheets[2].textContent.split('\n').map(r => r.split('{')[0]), ['#kf-clubfo-name', '#kf-clubfo-message', `form.kiln-form[data-kiln-form="${ID}"] button`]);
+  assert.match(sheets[2].textContent, /border:1px solid rgba\(127,127,127,\.65\);border-radius:6px;min-height:44px/);
+  // Where the styles cannot be read, the form has its look and nothing else is done.
+  const plain = page({ fetchAnswer: sentOk });
+  assert.deepEqual(plain.head.children.filter(n => String(n.id).startsWith('kiln-form')).map(n => n.id), ['kiln-form-css']);
 });
