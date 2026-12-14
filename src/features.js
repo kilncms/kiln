@@ -487,7 +487,66 @@
   // answer was lost and that is sent again the plain way is kept once.
 
   function initForms() {
-    document.querySelectorAll('form.kiln-form[data-kiln-form]').forEach(setupForm);
+    const all = Array.prototype.slice.call(document.querySelectorAll('form.kiln-form[data-kiln-form]'));
+    all.forEach(setupForm);
+    if (all.length) formLook(all);
+  }
+
+  // A Kiln form is plain HTML with no classes for a site to style, so it gets a quiet look of its own: a box round
+  // each field, room to type, a size a phone does not zoom on, 44px to press. Every rule is written with :where(),
+  // which counts for nothing, and the sheet goes first in the page, before the site's own: any rule the site has
+  // for its fields and buttons wins (src/editor/forms-panel.js FORM_LOOK_CSS is the same text, for the editor).
+  function clearColour(c) { return !c || c === 'transparent' || /^rgba\(.*,\s*0\)$/.test(c); }
+
+  /** Whether nothing shows where the field is: no border, no shadow, and the same colour in it as behind it. */
+  function looksBare(n) {
+    const cs = window.getComputedStyle(n);
+    if (!cs) return false;
+    for (const s of ['Top', 'Right', 'Bottom', 'Left']) if (cs['border' + s + 'Style'] !== 'none' && parseFloat(cs['border' + s + 'Width']) > 0) return false;
+    if ((cs.boxShadow && cs.boxShadow !== 'none') || (cs.backgroundImage && cs.backgroundImage !== 'none')) return false;
+    if (clearColour(cs.backgroundColor)) return true;
+    let behind = 'rgb(255, 255, 255)';
+    for (let p = n.parentElement; p; p = p.parentElement) { const c = window.getComputedStyle(p).backgroundColor; if (!clearColour(c)) { behind = c; break; } }
+    return cs.backgroundColor === behind;
+  }
+
+  /**
+   * The look above, and one thing more. A site whose stylesheet strips every field bare (a reset: no border, the
+   * page's own colour behind) leaves nothing to see where a visitor should type. Such a field, and only such a
+   * field, is given its box back by a rule that names it, in a sheet of its own after the site's. A field the site
+   * has given any edge, shadow or colour of its own is left exactly as the site has it. Nothing on the form itself
+   * is changed, and a form works without any of this.
+   */
+  function formLook(forms) {
+    // Set down inside the function: the script starts its work (init) before the lines down here have run.
+    const FORM_LOOK = ":where(form.kiln-form) :where(input:not([type=checkbox]):not([type=radio]):not([type=hidden]),select,textarea){box-sizing:border-box;width:100%;max-width:100%;min-height:44px;margin:.3em 0 0;padding:.55em .7em;border:1px solid rgba(127,127,127,.65);border-radius:6px;font:inherit;font-size:max(16px,1em);line-height:1.4}\n:where(form.kiln-form) :where(textarea){min-height:7.5em;resize:vertical}\n:where(form.kiln-form) :where(input[type=checkbox],input[type=radio]){width:1.25em;height:1.25em;margin:0 .5em 0 0;vertical-align:middle}\n:where(form.kiln-form) :where(button){min-height:44px;padding:.55em 1.4em;border:1px solid rgba(127,127,127,.65);border-radius:6px;font:inherit;font-size:max(16px,1em);cursor:pointer}";
+    const FORM_BOX = 'border:1px solid rgba(127,127,127,.65);border-radius:6px;min-height:44px;box-sizing:border-box;';
+    try {
+      const head = document.head || document.documentElement;
+      if (!document.getElementById('kiln-form-css')) {
+        const st = document.createElement('style');
+        st.id = 'kiln-form-css';
+        st.textContent = FORM_LOOK;
+        if (head.insertBefore) head.insertBefore(st, head.firstChild || null); else head.appendChild(st);
+      }
+      if (!window.getComputedStyle) return;
+      const old = document.getElementById('kiln-form-bare-css');
+      if (old) old.remove();
+      const rules = [];
+      forms.forEach((form) => {
+        const id = form.getAttribute('data-kiln-form') || '';
+        Array.prototype.slice.call(form.querySelectorAll('input:not([type=checkbox]):not([type=radio]):not([type=hidden]),select,textarea,button')).forEach((n) => {
+          if (n.name === '_kiln_hp' || !looksBare(n)) return;
+          if (n.tagName === 'BUTTON') { if (/^[a-z0-9]+$/.test(id)) rules.push('form.kiln-form[data-kiln-form="' + id + '"] button{' + FORM_BOX + 'border-color:currentColor;padding:.55em 1.4em}'); }
+          else if (/^[A-Za-z][\w-]*$/.test(n.id || '')) rules.push('#' + n.id + '{' + FORM_BOX + 'padding:.55em .7em}');
+        });
+      });
+      if (!rules.length) return;
+      const st = document.createElement('style');
+      st.id = 'kiln-form-bare-css';
+      st.textContent = rules.filter((r, i) => rules.indexOf(r) === i).join('\n');
+      head.appendChild(st);
+    } catch (e) { /* the form works without its look */ }
   }
 
   /** The form's service and id, from its own action: { origin, id, action }, or null when it is not a Kiln form's. */

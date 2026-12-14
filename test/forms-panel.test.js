@@ -158,14 +158,14 @@ test('a form can be removed in its panel: off the page at Publish, the service t
   assert.equal(removeKilnForm(pasted, id), '<main><div class="box"><h2>Write to us</h2>\n\n</div></main>', 'a form pasted anywhere else goes alone');
   assert.equal(removeKilnForm(page, 'zzzzzzzzzzzzzzzzzzzz'), null);
   const p = fn('formPanel');
-  assert.match(p, /\$\{id \? '<button class="kiln-btn-ghost" id="kiln-form-remove" type="button">Remove the form<\/button>' : ''\}/);
+  assert.match(p, /\$\{id \? '<button class="kiln-btn-ghost" id="kiln-form-remove" type="button" title="Kiln keeps the entries it has">Remove the form<\/button>' : ''\}/);
   assert.match(p, /<button class="kiln-btn-publish" id="kiln-form-take-off">Remove it from the page<\/button>/, 'a form the service no longer has can be taken off the page too');
   const gone = fn('removeFormFromPage');
   assert.doesNotMatch(gone, /formsPost|\bask\(/, 'the service is told nothing before Publish');
   assert.match(gone, /pushUndoEntry\(\{ steps: \[\{ formGone: \{ node, place, op, prev \} \}\] \}\);/);
   assert.match(fn('applyUndoStep'), /if \(s\.formGone\) \{/);
   assert.match(fn('applyStructural'), /s\.op === 'removeForm'\) \{ const out = removeKilnForm\(t, s\.id\);/);
-  const commit = MAIN.indexOf('result = await editFile('), told = MAIN.indexOf('await formsOff(structuralOps);');
+  const commit = MAIN.indexOf('result = await editFile('), told = MAIN.indexOf('await formsOff(structuralOps, committed.text);');
   assert.ok(commit > 0 && told > commit, 'told after the page’s commit');
   assert.match(fn('formsOff'), /formsPost\(\{ off: op\.id \}/);
   assert.match(fn('formsBack'), /formsPost\(\{ on: op\.id \}/);
@@ -175,8 +175,8 @@ test('the service and the page are kept together: checked as one lot, put back w
   const settle = fn('settleForms');
   assert.match(settle, /if \(waiting\.length > 1\) \{/);
   assert.match(settle, /check: true, \.\.\.\(!op\.form\.id \? \{ also: news - 1 \}/);
-  assert.match(settle, /await unsettleForms\(done\);/);
-  assert.match(MAIN, /if \(!committed\) await unsettleForms\(formsKept\);[^\n]*\n\s*if \(!committed\) \{ publishFailed\(err, opts\); return; \}/);
+  assert.match(settle, /await unsettleForms\(done\)/);
+  assert.match(MAIN, /if \(!committed\) state\.formsRollback = unsettleForms\(formsKept\)\.then\([^\n]*\n\s*if \(!committed\) \{ publishFailed\(err, opts\); return; \}/);
   assert.match(fn('undoPublish'), /const formNote = await formsBack\(rec\.structural\);/);
   const un = fn('unsettleForms');
   assert.match(un, /formsPost\(\{ unmake: op\.formId \}/);
@@ -188,4 +188,91 @@ test('the service and the page are kept together: checked as one lot, put back w
   assert.match(fn('formPanel'), /if \(e\?\.data\?\.code === 'changed_elsewhere'\) \{/);
   assert.match(fn('formPanel'), /save\.textContent = 'Save mine over it';/);
   assert.match(settle, /asked\.id && op\.was != null \? \{ was: op\.was \}/);
+});
+
+test('review 3: the page’s file loses exactly what the screen lost, and the service is told only for a form the committed file no longer holds', async () => {
+  const { removeKilnForm } = await import('../src/engine.js');
+  const panel = await import('../src/editor/forms-panel.js');
+  const id = 'abcdefghij0123456789';
+  const form = panel.formHtml({ id, fields: formForService(fromTemplate('contact')).fields, button: 'Send' }, `https://forms.example/f/${id}`);
+  const around = (open, close) => `<main>${open}<h2>Keep me</h2>\n${form}\n${close}</main>`;
+  for (const [open, close, why] of [
+    ['<div class="kiln-form-section-wide">', '</div>', 'a class that only starts the same way'],
+    ['<section class="my-kiln-form-section x">', '</section>', 'a class that only ends the same way'],
+    ['<div class="kiln-form-section">', '</div>', 'the class on something that is not a <section>'],
+  ]) assert.equal(removeKilnForm(around(open, close), id), `<main>${open}<h2>Keep me</h2>\n\n${close}</main>`, `${why}: the form goes alone, as on screen`);
+  assert.equal(removeKilnForm(`<main><section class="kiln-added  kiln-form-section"><div>\n${form}\n</div></section></main>`, id), '<main></main>', 'the section “Add a form” wrote still goes with its form');
+  assert.match(fn('removeFormFromPage'), /el\.closest\('section\.kiln-form-section'\)/, 'the screen side: the same rule');
+  // Whether a page's file holds a form: by its id, whole.
+  assert.equal(panel.pageHasForm(around('<div>', '</div>'), id), true);
+  assert.equal(panel.pageHasForm(removeKilnForm(around('<div>', '</div>'), id), id), false);
+  assert.equal(panel.pageHasForm(`<form data-kiln-form="${id}x">`, id), false);
+  assert.equal(panel.pageHasForm(`<form data-kiln-form='${id}'>`, id), true);
+  assert.equal(panel.pageHasForm('<form data-kiln-form="">', ''), false);
+  const twice = removeKilnForm(`<main>${form}${form}</main>`, id);
+  assert.equal(panel.pageHasForm(twice, id), true, 'on the page twice: one copy stays, so the form is not closed');
+  // The commit is on record first; the service is told only after a real change, and only for a form the file lost.
+  assert.match(MAIN, /if \(result && !result\.unchanged\) committed = result;\n\s*if \(committed\) await formsOff\(structuralOps, committed\.text\);/);
+  assert.match(fn('formsOff'), /o\.tell && !o\.told && !pageHasForm\(text, o\.id\)/);
+});
+
+test('review 1: a form that is switched off says so when it is pressed and after a publish, and offers to take entries again', async () => {
+  const panel = await import('../src/editor/forms-panel.js');
+  const A = 'abcdefghij0123456789', B = 'bbbbbbbbbbbbbbbbbbbb';
+  const text = `<form data-kiln-form="${A}"></form><p>x</p><form data-kiln-form='${B}'></form><form data-kiln-form="${B}"></form>`;
+  assert.deepEqual(panel.offFormsOn(text, [{ id: A, off: false }, { id: B, off: true }]), [B]);
+  assert.deepEqual(panel.offFormsOn(text, [{ id: 'cccccccccccccccccccc', off: true }]), [], 'a form of the site that is not on this page');
+  assert.deepEqual(panel.offFormsOn('<p>No form</p>', [{ id: B, off: true }]), []);
+  const p = fn('formPanel');
+  assert.match(p, /if \(known\?\.off\) \{ formOffDialog\(el, known\); return; \}/);
+  assert.ok(p.indexOf('formOffDialog(el, known)') < p.indexOf("<h3>${id ? 'Change this form'"), 'said before the panel that would let it be changed as if it took entries');
+  const d = fn('formOffDialog');
+  assert.match(d, /<h3>This form is switched off<\/h3>/);
+  assert.match(d, /<button class="kiln-btn-publish" id="kiln-form-on" type="button">Take entries again<\/button>/);
+  assert.match(d, /formsPost\(\{ on: known\.id \}/);
+  assert.match(d, /Object\.assign\(known, \{ off: false/, 'the editor’s own list knows it is open again');
+  assert.match(d, /d\.querySelector\('h3'\)\.textContent = 'This form takes entries again';/, 'said in the dialog itself, whatever the status line is busy with');
+  assert.match(d, /removeFormFromPage\(el, \{ known: true \}\)/);
+  const after = fn('sayFormsOff');
+  assert.match(after, /if \(!state\.formsOn \|\| /, 'with forms off nothing is asked');
+  assert.match(after, /offFormsOn\(text, got\.list\)/);
+  assert.match(MAIN, /if \(committed\) sayFormsOff\(committed\.text\);/);
+});
+
+test('review 5: putting a form back does not depend on the editor’s own copy, is not skipped by “Nothing changed”, and is asked all at once', () => {
+  assert.match(fn('settleForms'), /before: asked\.id \? j\.replaced \|\| /, 'what the service says it replaced');
+  const un = fn('unsettleForms');
+  assert.match(un, /await Promise\.all\(/);
+  assert.doesNotMatch(un, /if \(!before\) continue;/, 'no copy here: the service is still asked');
+  assert.match(un, /\{ back: asked\.id, \.\.\.was, \.\.\.\(old \? \{ form: old \} : \{\}\) \}/);
+  assert.match(un, /published && old \? \{ form: \{ id: asked\.id, \.\.\.old \}, \.\.\.was \}/, 'an undone publish was live: its list is remembered like any change');
+  assert.match(un, /catch \{ stuck\+\+;/);
+  assert.match(un, /return stuck;/);
+  assert.match(fn('formsBack'), /unsettleForms\(ops, \{ published: true \}\)/);
+  assert.match(fn('formsBack'), /await Promise\.all\(/);
+  assert.match(fn('formsOff'), /await Promise\.all\(/);
+  // "Nothing changed" after a kept form: one the file no longer holds goes back; one it holds as it is, is saved.
+  assert.match(MAIN, /const noPage = keptForms\.filter\(o => !pageHasForm\(textBefore \|\| '', o\.formId\)\);\n\s*const stuck = noPage\.length \? await unsettleForms\(noPage\) : 0;/);
+  assert.match(MAIN, /else if \(keptForms\.length\) setStatus\('The form is saved\.', 'saved'\);/);
+  // A failed publish: said at once, the forms put back meanwhile, and the next Publish waits for that.
+  assert.match(MAIN, /if \(state\.formsRollback\) await state\.formsRollback;/);
+  assert.match(MAIN, /\.then\(\(n\) => \{ state\.formsRollback = null; if \(n\) setStatus\(/, 'one that could not be put back is said');
+});
+
+test('the open items: no instructions set down in the panel, short status lines, a 44px close button on every dialog, and a look the site’s own styles win over', async () => {
+  const p = fn('formPanel');
+  assert.doesNotMatch(p, /press Cancel and then the form/);
+  assert.match(p, /id="kiln-form-newer" type="button">Show the newer one<\/button>/);
+  assert.match(p, /formPanel\(\{ el, fresh: true \}\)/);
+  assert.match(p, /return say\(refusal\);/);
+  assert.doesNotMatch(MAIN, /Kiln starts taking entries for it then|Kiln stops taking entries for it then/);
+  assert.match(MAIN, /\n\.kiln-modal-x\{top:11px;right:9px;width:44px;height:44px;font-size:16px\}/);
+  assert.match(MAIN, /@media \(pointer:coarse\)\{\.kiln-modal-x\{top:8px;right:8px;width:44px;height:44px/);
+  assert.doesNotMatch(MAIN, /\.kiln-modal-x\{[^}]*38px/);
+  const panel = await import('../src/editor/forms-panel.js');
+  const FEATURES = readFileSync(new URL('../src/features.js', import.meta.url), 'utf8');
+  assert.ok(FEATURES.includes(`const FORM_LOOK = ${JSON.stringify(panel.FORM_LOOK_CSS)};`), 'the editor and the form script give a form the same look');
+  for (const rule of panel.FORM_LOOK_CSS.split('\n')) assert.match(rule, /^:where\(form\.kiln-form\) :where\([^{]+\)\{[^}]+\}$/, 'every rule counts for nothing, so any rule of the site’s wins');
+  for (const has of [/border:1px solid/, /min-height:44px/, /padding:\.55em/, /font-size:max\(16px,1em\)/]) assert.match(panel.FORM_LOOK_CSS, has);
+  assert.match(fn('stageForm'), /formLook\(\);/);
 });

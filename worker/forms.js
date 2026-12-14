@@ -220,14 +220,40 @@ export function looksLikeCard(v) {
 /**
  * A short mark of a field list: its names, its kinds and which are required, as eight hex letters. A form's HTML
  * carries the mark of the list it was written from (a hidden `_kiln_v`), so the service can tell whether a visitor's
- * page has the form's list as it is now or as it was before its newest change. It is no secret and proves nothing:
- * the most a visitor gains by changing it is to be judged by the other of those two lists.
+ * page has the form's list as it is now or one it had before (listsBefore). It is no secret and proves nothing: the
+ * most a visitor gains by changing it is to be judged by another list the owner published in the last LIST_DAYS days.
  */
 export function fieldsStamp(fields) {
   const text = (Array.isArray(fields) ? fields : []).map(f => `${f?.name}\u0000${f?.type}\u0000${f?.required ? 1 : 0}`).join('\u0001');
   let h = 0x811c9dc5;
   for (let i = 0; i < text.length; i++) { h ^= text.charCodeAt(i); h = Math.imul(h, 0x01000193); }
   return (h >>> 0).toString(16).padStart(8, '0');
+}
+
+/** How many field lists a form remembers besides the one it has now, and for how many days each is still honoured. */
+export const LISTS_KEPT = 5, LIST_DAYS = 30;
+
+/**
+ * The field lists a form had before the one it has now, newest first: [{ until, fields }], `until` being when that
+ * list stopped being the form's own. They are kept as JSON in forms.fields_prev (migration 0043). A column that
+ * holds one bare list (written before the lists had times) is read as one list that stopped at `changedAt`.
+ */
+export function listsBefore(raw, changedAt = 0) {
+  let v = raw;
+  if (typeof raw === 'string') { try { v = raw ? JSON.parse(raw) : null; } catch { v = null; } }
+  if (!Array.isArray(v) || !v.length) return [];
+  if (v.every(x => x && typeof x === 'object' && Array.isArray(x.fields))) return v.filter(x => x.fields.length).map(x => ({ until: Number(x.until) || 0, fields: x.fields }));
+  if (v.every(x => x && typeof x === 'object' && typeof x.name === 'string')) return [{ until: Number(changedAt) || 0, fields: v }];
+  return [];
+}
+
+/**
+ * The lists to remember once `was` (the form's list till now) gives way to `next` at `now`: `was` first, then the
+ * ones before it, with no second copy of either, none past its time, and LISTS_KEPT at most.
+ */
+export function listsAfter(before, was, next, now) {
+  const gone = new Set([fieldsStamp(was), fieldsStamp(next)]);
+  return [{ until: now, fields: was }, ...before.filter(x => !gone.has(fieldsStamp(x.fields)))].filter(x => now - x.until <= LIST_DAYS * DAY).slice(0, LISTS_KEPT);
 }
 
 /** The owner's fields, cleaned: { ok, fields } or { ok: false, code, field }. */
@@ -324,17 +350,21 @@ const firstOf = (values, name) => (values.get(name) || []).find(v => String(v).t
  * so leaving a name out is no way past it, and a required tick box (which a
  * browser names only when ticked) is asked for like any other field. Which
  * fields are required is read from the list the visitor's page has: `prev` is
- * the list the form had before its newest change, and an entry whose mark
- * (fieldsStamp, sent as `_kiln_v`) is that list's is judged by it, so a page
- * published before a field was added or made required still sends. Any other
- * mark, or none, is judged by the list as it is now.
+ * the lists the form had before this one (listsBefore), and an entry whose
+ * mark (fieldsStamp, sent as `_kiln_v`) is one of theirs is judged by that
+ * list, so a page published one or more changes ago still sends. A list is
+ * honoured for LIST_DAYS days after it stopped being the form's own: after
+ * that, and for any other mark, or none, the entry is judged by the list as
+ * it is now, so an old mark is no lasting way past a newer required field.
  */
-export function checkEntry(fields, values, prev = null) {
+export function checkEntry(fields, values, prev = null, now = Date.now()) {
   const data = Object.create(null), list = [];   // a field may be named __proto__ or constructor
   let replyTo = null;
   const mark = String(firstOf(values, STAMP_FIELD)).trim();
-  const older = Array.isArray(prev) && prev.length && STAMP.test(mark) && mark === fieldsStamp(prev) && mark !== fieldsStamp(fields)
-    ? new Map(prev.map(f => [f.name, f])) : null;
+  // One bare list (a caller's own, with no time) is taken as a list that stopped just now.
+  const lists = !Array.isArray(prev) || !prev.length ? [] : Array.isArray(prev[0]?.fields) ? prev : [{ until: now, fields: prev }];
+  const named = STAMP.test(mark) && mark !== fieldsStamp(fields) ? lists.find(x => now - x.until <= LIST_DAYS * DAY && fieldsStamp(x.fields) === mark) : null;
+  const older = named ? new Map(named.fields.map(f => [f.name, f])) : null;
   for (const f of fields) {
     const all = (values.get(f.name) || []).map(String);
     let v;
@@ -685,11 +715,9 @@ export async function formsPublic(request, env, { now = Date.now() } = {}) {
   if (!token && !asJson && !(from && site.includes(from))) return refuse('elsewhere', 403);
   if (realOrigin && !(from && (site.includes(from) || from === url.host.toLowerCase()))) return refuse('elsewhere', 403);
 
-  // The list before this one (forms.fields_prev, migration 0043; not there on a database 0043 has not reached, and the
-  // entry is then judged by the list as it is now): a page that still has it is judged by it.
-  let before = null;
-  try { before = form.fields_prev ? JSON.parse(form.fields_prev) : null; } catch { before = null; }
-  const entry = checkEntry(form.fieldsList, values, Array.isArray(before) ? before : null);
+  // The lists before this one (forms.fields_prev, migration 0043; not there on a database 0043 has not reached, and the
+  // entry is then judged by the list as it is now): a page that still has one of them is judged by it, for LIST_DAYS days.
+  const entry = checkEntry(form.fieldsList, values, listsBefore(form.fields_prev, form.updated_at), now);
   if (!entry.ok) return refuse(entry.code, 400, entry.label || '', entry.name || '');
   const page = pageOf(firstOf(values, PAGE_FIELD), request.headers.get('Referer'));
   if (!token) return asJson ? refuse('check', 400) : checkPage(env, form, values, page);
@@ -1078,6 +1106,7 @@ const FORM_WORDS = {
   too_many_forms: `A site can have at most ${MOST_FORMS} forms.`,
   no_such_form: 'That form is not on this site.',
   changed_elsewhere: 'This form was changed somewhere else after you opened it here: in another tab, or in the dashboard.',
+  nothing_before: 'Kiln has no earlier copy of this form to go back to.',
   bad_address: 'That does not look like an email address. Please check it and try again.',
   too_many_recipients: `A form can send its entries to at most ${MOST_RECIPIENTS} addresses besides yours.`,
   recipient_stopped: 'That address asked to get nothing from your forms, and Kiln has asked it once more already, so it cannot ask again.',
@@ -1254,12 +1283,13 @@ export async function formsCloud(request, env, url, path, sess, { now = Date.now
  * page and saves for real when the owner presses Publish, so a form visitors are sending never changes under a page
  * that still has its old fields, and a form the owner started and left is never made.
  */
-async function saveForm(env, url, db, site, accountId, body, formId, now, { check = false, was = null, also = 0 } = {}) {
+async function saveForm(env, url, db, site, accountId, body, formId, now, { check = false, was = null, also = 0, back = false } = {}) {
   const ownForm = async () => (FORM_ID.test(formId) ? db.prepare('SELECT * FROM forms WHERE id = ? AND site_id = ?').bind(formId, site.id).first() : null);
   const given = body.form && typeof body.form === 'object' ? body.form : null;
   const clean = cleanForm(given, site.origin);
   if (!clean.ok) return formRefused(clean.code, 400, clean.field ? { field: clean.field } : {});
   const f = clean.form;
+  let replaced = null;
   if (given.id !== undefined && given.id !== null && given.id !== '') {
     const prev = await ownForm();
     if (!prev) return formRefused('no_such_form', 404);
@@ -1269,31 +1299,58 @@ async function saveForm(env, url, db, site, accountId, body, formId, now, { chec
     if (check) return out({ ok: true, checked: true, form: { updated_at: prev.updated_at, id: prev.id, name: given.name === undefined ? prev.name : f.name, fields: f.fields, thanks: (given.thanks === undefined ? prev.thanks : f.thanks) || DEFAULT_THANKS, action: formAction(env, url, prev.id) } });
     // A change names what it changes: a setting it leaves out keeps its stored value (the fields are always sent).
     const kept = (k, v) => (given[k] === undefined ? prev[k] : v);
-    // A changed field list: the one before it is kept beside it (migration 0043), for the pages that still have it (checkEntry).
-    if (JSON.stringify(f.fields) !== prev.fields) {
-      try { await db.prepare('UPDATE forms SET fields_prev = fields WHERE id = ? AND site_id = ?').bind(formId, site.id).run(); } catch (e) { if (!notReady(e)) throw e; }
+    let had = [];
+    try { had = JSON.parse(prev.fields); } catch { had = []; }
+    if (!Array.isArray(had)) had = [];
+    // What this write replaces, answered with it: the editor puts exactly this back when the page is then not published.
+    replaced = { name: prev.name, fields: had, thanks: prev.thanks || DEFAULT_THANKS, updated_at: prev.updated_at };
+    // A changed field list: the one before it is remembered beside it (forms.fields_prev, listsBefore), for the pages
+    // that still have it (checkEntry). Only a change of the mark counts: a new label or new choices leave the lists
+    // before as they are. `back` (the editor's rollback): the list this write replaces was kept for a page that was
+    // then not published, so it is not remembered, and the list coming back stops being a list before.
+    const before = listsBefore(prev.fields_prev, prev.updated_at);
+    const lists = fieldsStamp(f.fields) === fieldsStamp(had) ? null
+      : back ? before.filter(x => fieldsStamp(x.fields) !== fieldsStamp(f.fields)) : listsAfter(before, had, f.fields, now);
+    // One statement, and only while the form is still as it was read a moment ago (updated_at): two saves landing
+    // together cannot both pass, and the lists before are never written without the list they belong to.
+    const SET = 'UPDATE forms SET name = ?, fields = ?, thanks = ?, redirect = ?, notify_owner = ?, off = ?, updated_at = ?';
+    const WHERE = ' WHERE id = ? AND site_id = ? AND updated_at = ?';
+    const set = [kept('name', f.name), JSON.stringify(f.fields), kept('thanks', f.thanks), kept('redirect', f.redirect || null), kept('notify_owner', f.notify_owner ? 1 : 0), kept('off', f.off ? 1 : 0), now];
+    const where = [formId, site.id, prev.updated_at];
+    let done = null;
+    if (lists) {
+      try { done = await db.prepare(`${SET}, fields_prev = ?${WHERE}`).bind(...set, lists.length ? JSON.stringify(lists) : null, ...where).run(); }
+      catch (e) { if (!notReady(e)) throw e; }   // a database 0043 has not reached: every entry is judged by the list as it is now
     }
-    await db.prepare('UPDATE forms SET name = ?, fields = ?, thanks = ?, redirect = ?, notify_owner = ?, off = ?, updated_at = ? WHERE id = ? AND site_id = ?')
-      .bind(kept('name', f.name), JSON.stringify(f.fields), kept('thanks', f.thanks), kept('redirect', f.redirect || null), kept('notify_owner', f.notify_owner ? 1 : 0), kept('off', f.off ? 1 : 0), now, formId, site.id).run();
+    if (!done) done = await db.prepare(SET + WHERE).bind(...set, ...where).run();
+    if (!(Number(done?.meta?.changes) > 0)) {
+      const cur = await ownForm();
+      return cur ? formRefused('changed_elsewhere', 409, { updated_at: cur.updated_at }) : formRefused('no_such_form', 404);
+    }
     // Email switched back on: the stop link in the emails before (perhaps quoted in a reply) stops working; the next email has a new one.
     if (!prev.notify_owner && given.notify_owner !== undefined && f.notify_owner) {
       try { await db.prepare('UPDATE forms SET owner_stop = NULL WHERE id = ? AND site_id = ?').bind(formId, site.id).run(); } catch (e) { if (!notReady(e)) throw e; }
     }
   } else {
-    const n = Number((await db.prepare('SELECT COUNT(*) AS n FROM forms WHERE site_id = ?').bind(site.id).first())?.n) || 0;
-    // `also`: the other new forms the same Publish would make, counted at the check so that none is made without its page.
-    if (n + (check ? also : 0) >= MOST_FORMS) return formRefused('too_many_forms', 409);
-    if (check) return out({ ok: true, checked: true, form: { id: '', name: f.name, fields: f.fields, thanks: f.thanks || DEFAULT_THANKS, action: '' } });
+    if (check) {
+      const n = Number((await db.prepare('SELECT COUNT(*) AS n FROM forms WHERE site_id = ?').bind(site.id).first())?.n) || 0;
+      // `also`: the other new forms the same Publish would make, counted at the check so that none is made without its page.
+      if (n + also >= MOST_FORMS) return formRefused('too_many_forms', 409);
+      return out({ ok: true, checked: true, form: { id: '', name: f.name, fields: f.fields, thanks: f.thanks || DEFAULT_THANKS, action: '' } });
+    }
     const id = newId();
-    await db.prepare('INSERT INTO forms (id, site_id, name, fields, thanks, redirect, notify_owner, off, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .bind(id, site.id, f.name, JSON.stringify(f.fields), f.thanks, f.redirect || null, f.notify_owner ? 1 : 0, f.off ? 1 : 0, now, now).run();
+    // Counted and made in one statement, so two forms made at the same moment cannot both be the twentieth.
+    const made = await db.prepare(`INSERT INTO forms (id, site_id, name, fields, thanks, redirect, notify_owner, off, created_at, updated_at)
+        SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM forms WHERE site_id = ?) < ?`)
+      .bind(id, site.id, f.name, JSON.stringify(f.fields), f.thanks, f.redirect || null, f.notify_owner ? 1 : 0, f.off ? 1 : 0, now, now, site.id, MOST_FORMS).run();
+    if (!(Number(made?.meta?.changes) > 0)) return formRefused('too_many_forms', 409);
     const r = await db.prepare('SELECT f.*, 0 AS entries, NULL AS newest FROM forms f WHERE f.id = ?').bind(id).first();
     return out({ ok: true, form: formOut(env, url, r, []) }, 201);
   }
   const r = await db.prepare(`SELECT f.*, (SELECT COUNT(*) FROM form_entries e WHERE e.form_id = f.id) AS entries,
       (SELECT MAX(at) FROM form_entries e WHERE e.form_id = f.id) AS newest FROM forms f WHERE f.id = ?`).bind(formId).first();
   const recipients = await recipientsOf(db, 'form', formId);
-  return out({ ok: true, form: formOut(env, url, r, recipients, await stopsFor(db, accountId, recipients)) });
+  return out({ ok: true, form: formOut(env, url, r, recipients, await stopsFor(db, accountId, recipients)), ...(replaced ? { replaced } : {}) });
 }
 
 /**
@@ -1315,7 +1372,8 @@ async function editorSite(db, sess, kept) {
  * editor has none and is refused). GET: the site's forms. POST {form: {id?, name, fields, thanks?, redirect?}}: make or
  * change one, as /cloud/forms does; with `check: true` beside the form it is checked and not kept (saveForm), `was`
  * (the updated_at the editor read) refuses a form changed elsewhere since, and `also` counts the other new forms of
- * the same Publish. POST {off: id}, {on: id} and {unmake: id} are the editor's own (below). All answer 404 while FORMS is off.
+ * the same Publish. A change answers what it replaced (`replaced`: name, fields, thanks, updated_at). POST {off: id},
+ * {on: id}, {unmake: id} and {back: id} are the editor's own (below). All answer 404 while FORMS is off.
  *
  * An owner session lasts months and is not proof that the person may still change the site: `mayChange` asks that
  * (index.js requirePush: GitHub's word on the repository, which also holds the session to the repository it was made
@@ -1353,11 +1411,26 @@ export async function formsEditor(request, env, url, owner, { kept = false, now 
     if (typeof body?.unmake === 'string') {
       const prev = await ownForm(body.unmake);
       if (!prev) return out({ ok: true, unmade: true });
-      const n = Number((await db.prepare('SELECT COUNT(*) AS n FROM form_entries WHERE form_id = ?').bind(prev.id).first())?.n) || 0;
-      if (n) return out({ ok: true, id: prev.id, unmade: false });
-      await db.prepare('DELETE FROM forms WHERE id = ? AND site_id = ?').bind(prev.id, site.id).run();
+      // One statement: an entry that arrives at this very moment is never left with no form.
+      const gone = await db.prepare('DELETE FROM forms WHERE id = ? AND site_id = ? AND NOT EXISTS (SELECT 1 FROM form_entries WHERE form_id = ?)').bind(prev.id, site.id, prev.id).run();
+      if (!(Number(gone?.meta?.changes) > 0)) return out({ ok: true, id: prev.id, unmade: false });
       try { await db.prepare('DELETE FROM form_recipients WHERE form_id = ?').bind(prev.id).run(); } catch { /* a database before 0042 has none */ }
       return out({ ok: true, id: prev.id, unmade: true });
+    }
+    // {back: id, was, form?}: a changed form the editor's Publish kept, whose page was then not published. The form
+    // goes back to what it was (`form`: the name, fields and thank-you the save answered as `replaced`), and the list
+    // that was kept for that page is not remembered, since no page ever had it. With no `form` (the editor lost its
+    // copy) the newest list before is put back, only for the save the editor names by its time (`was`).
+    if (typeof body?.back === 'string') {
+      const prev = await ownForm(body.back);
+      if (!prev) return formRefused('no_such_form', 404);
+      let form = body.form && typeof body.form === 'object' ? { ...body.form, id: prev.id } : null;
+      if (!form) {
+        const last = body.was != null ? listsBefore(prev.fields_prev, prev.updated_at)[0] : null;
+        if (!last) return formRefused('nothing_before', 409);
+        form = { id: prev.id, fields: last.fields };
+      }
+      return await saveForm(env, url, db, site, site.account_id, { form }, prev.id, now, { was: body.was ?? null, back: true });
     }
     const given = body?.form && typeof body.form === 'object' ? body.form : null;
     return await saveForm(env, url, db, site, site.account_id, { form: given }, String(given?.id || ''), now,

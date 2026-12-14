@@ -111,5 +111,27 @@ export function formHtml(form, action) {
 /** A new form's place on the page: a section of its own, the width a form reads well at. */
 export const formSection = (formMarkup) => `\n<section class="kiln-added kiln-form-section" style="padding:2.5rem 0"><div style="max-width:640px;margin:0 auto;padding:0 1.25rem">\n${formMarkup}\n</div></section>\n`;
 
+/** Whether a page's file holds the Kiln form `id` (a <form data-kiln-form="id">). */
+export function pageHasForm(text, id) {
+  const safe = String(id || '').replace(/[^A-Za-z0-9_-]/g, '');
+  return !!safe && safe === String(id) && new RegExp(`data-kiln-form\\s*=\\s*["']?${safe}(?![A-Za-z0-9_-])`).test(String(text || ''));
+}
+
+/** The forms in a page's file that the service has switched off: their ids, in the page's order. `list` is the service's own (GET /editor/forms). */
+export function offFormsOn(text, list) {
+  const off = new Set((list || []).filter(f => f && f.off).map(f => f.id));
+  const out = [];
+  for (const m of String(text || '').matchAll(/data-kiln-form\s*=\s*["']?([a-z0-9]{20})(?![a-z0-9])/g)) if (off.has(m[1]) && !out.includes(m[1])) out.push(m[1]);
+  return out;
+}
+
+/**
+ * The plain look of a Kiln form, exactly as the form script (src/features.js FORM_LOOK) gives it to visitors (a test
+ * holds the two together): a box round each field, room to type, a size a phone does not zoom on, 44px to press.
+ * Every rule is written with :where(), which counts for nothing, and the sheet goes first in the page: any rule of
+ * the site's own for its fields and buttons wins.
+ */
+export const FORM_LOOK_CSS = ":where(form.kiln-form) :where(input:not([type=checkbox]):not([type=radio]):not([type=hidden]),select,textarea){box-sizing:border-box;width:100%;max-width:100%;min-height:44px;margin:.3em 0 0;padding:.55em .7em;border:1px solid rgba(127,127,127,.65);border-radius:6px;font:inherit;font-size:max(16px,1em);line-height:1.4}\n:where(form.kiln-form) :where(textarea){min-height:7.5em;resize:vertical}\n:where(form.kiln-form) :where(input[type=checkbox],input[type=radio]){width:1.25em;height:1.25em;margin:0 .5em 0 0;vertical-align:middle}\n:where(form.kiln-form) :where(button){min-height:44px;padding:.55em 1.4em;border:1px solid rgba(127,127,127,.65);border-radius:6px;font:inherit;font-size:max(16px,1em);cursor:pointer}";
+
 /** The button text of a Kiln form already on the page. */
 export const buttonTextOf = (formEl) => oneLine(formEl?.querySelector('button[type="submit"], button:not([type])')?.textContent || '', 80) || 'Send';

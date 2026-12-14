@@ -15,7 +15,7 @@
 
 import DOMPurify from 'dompurify';
 import { indexHtml, applyEdits, attrNameAllowed, pageFileCandidates, editHead, readHead, readValues, findNthTag, annotateNthTag, appendIntoNthTag, insertAfterNthTag, removeAnnotations, removeKilnSection, replaceKilnForm, removeKilnForm } from '../engine.js';
-import { FORM_TYPES, FORM_TEMPLATES, fromTemplate, formForService, formProblem, formHtml as kilnFormHtml, formSection, buttonTextOf } from './forms-panel.js';
+import { FORM_TYPES, FORM_TEMPLATES, fromTemplate, formForService, formProblem, formHtml as kilnFormHtml, formSection, buttonTextOf, pageHasForm, offFormsOn, FORM_LOOK_CSS } from './forms-panel.js';
 import {
   makeGh, getFile, resolvePageFile, editFile, putFile, putBinaryFile, commitFiles, deployState,
 } from '../github.js';
@@ -4525,6 +4525,7 @@ async function publishNow(opts = {}) {
 
   // The forms made or changed in this visit are kept by the service now, just before the page that carries them.
   // If the page is then not published after all, each of them goes back to what the page carries (unsettleForms).
+  if (state.formsRollback) await state.formsRollback;   // a publish that failed is still putting its forms back: this one starts from what that leaves
   let formsKept = [];
   if (state.pendingStructural.some(o => o.form)) {
     setStatus('Publishing: saving the form…', 'saving');
@@ -4594,8 +4595,10 @@ async function publishNow(opts = {}) {
       // at the front); anything added mid-publish stays queued for the next Publish.
       for (const o of structuralOps) { const i = state.pendingStructural.indexOf(o); if (i !== -1) state.pendingStructural.splice(i, 1); }
       record.structural = structuralOps;
-      await formsOff(structuralOps);   // the forms this page no longer carries stop taking entries, now that it is published
+      // The commit is on record before anything else is asked of the service. The forms this page no longer carries
+      // stop taking entries only now that it is published, and only when its file really lost them (formsOff).
       if (result && !result.unchanged) committed = result;
+      if (committed) await formsOff(structuralOps, committed.text);
       // The restore is made, or the file already read that way: it stops waiting.
       if (restoring) {
         if (state.restoring === restoring) state.restoring = null;
@@ -4654,7 +4657,20 @@ async function publishNow(opts = {}) {
       setStatus(`${keptSkipped.length} edit${keptSkipped.length > 1 ? 's' : ''} couldn't be applied: that section no longer exists on the page. Still pending.`, 'error');
       return;
     }
-    if (result && result.unchanged && !partialEdits.length && !state.pendingSource.size) { setStatus(restoring ? 'The page already matches that version.' : 'Nothing changed', 'idle'); return; }
+    // Nothing was committed for the page, though a form was kept for it. A form the file no longer holds has no
+    // page: the service's copy goes back to what it was. A form the file holds as it is (only its name or its
+    // thank-you changed, which are not in the page) is saved, and is called that.
+    const keptForms = result?.unchanged ? formsKept.filter(o => o.kept) : [];
+    const noPage = keptForms.filter(o => !pageHasForm(textBefore || '', o.formId));
+    const stuck = noPage.length ? await unsettleForms(noPage) : 0;
+    if (result && result.unchanged && !partialEdits.length && !state.pendingSource.size) {
+      if (restoring) setStatus('The page already matches that version.', 'idle');
+      else if (noPage.length) setStatus(`Nothing changed: this page no longer has that form.${stuck ? FORM_STILL_KEPT : ''}`, stuck ? 'error' : 'idle');
+      else if (keptForms.length) setStatus('The form is saved.', 'saved');
+      else setStatus('Nothing changed', 'idle');
+      return;
+    }
+    if (committed) sayFormsOff(committed.text);   // a page restored from History can bring back a form that is switched off
     // One page file, one commit: that can be taken back. Shared content (many
     // files) and source files go through History instead.
     const canUndo = result && !result.unchanged && result.commit?.sha && textBefore !== null && !partialEdits.length && !hadSource;
@@ -4669,7 +4685,9 @@ async function publishNow(opts = {}) {
     if (state.pendingSource.size) await publishSource(opts.note);
   } catch (err) {
     console.error('[kiln] publish', err);
-    if (!committed) await unsettleForms(formsKept);   // the forms kept for this publish go back to what the page carries
+    // The forms kept for this publish go back to what the page carries: all at once, and while the failure is already
+    // said (the line below), so nobody waits on them in silence. The next Publish waits for them (state.formsRollback).
+    if (!committed) state.formsRollback = unsettleForms(formsKept).then((n) => { state.formsRollback = null; if (n) setStatus(`Not published.${FORM_STILL_KEPT} Press Publish again to put it on the page.`, 'error'); });
     if (!committed) { publishFailed(err, opts); return; }
     // The page's commit was made before this stopped. What is said is what is true of it.
     refreshPublishButton();
@@ -9196,10 +9214,11 @@ async function openFormPanel(f) {
 const FORM_THANKS_DEFAULT = 'Thank you. Your message has been sent.';
 
 /** The form panel: a new form (to go after `anchor`, or at the end) or the Kiln form `el` already on the page. */
-function formPanel({ anchor = null, el = null } = {}) {
+function formPanel({ anchor = null, el = null, fresh = false } = {}) {
   const id = el?.getAttribute('data-kiln-form') || '';
   // A form made or changed in this visit waits for Publish in the editor (stagedForm); any other is the service's.
-  const waiting = id ? stagedForm(id) : null;
+  // `fresh`: the form as the service has it now, whatever waits here ("Show the newer one").
+  const waiting = id && !fresh ? stagedForm(id) : null;
   const known = id && !waiting ? (state.forms?.list || []).find(f => f.id === id) : null;
   if (id && !waiting && !known) {
     // A form the service does not have: it cannot be changed, and it can be taken off the page.
@@ -9213,6 +9232,8 @@ function formPanel({ anchor = null, el = null } = {}) {
     dead.querySelector('#kiln-form-take-off').onclick = () => { dead.remove(); if (el.isConnected) removeFormFromPage(el, { known: false }); };
     return;
   }
+  // A form the service has switched off, on the page all the same: visitors are told it is closed. Said before anything else.
+  if (known?.off) { formOffDialog(el, known); return; }
   const from = waiting ? { ...waiting.form, button: waiting.button } : known ? { id, name: known.name, fields: known.fields, thanks: known.thanks, button: buttonTextOf(el) } : null;
   // When the service last changed this form, as the editor read it: sent with a check and a save, so a form changed
   // since in another tab or in the dashboard is said here and not written over.
@@ -9231,7 +9252,7 @@ function formPanel({ anchor = null, el = null } = {}) {
     <label class="kiln-form-line">Thank-you message <small class="kiln-dim">(shown in place of the form once it is sent)</small><br><textarea id="kiln-form-thanks" rows="2" maxlength="1000" placeholder="${escapeHtml(FORM_THANKS_DEFAULT)}"></textarea></label>
     <p id="kiln-form-problem" class="kiln-form-problem" role="alert" hidden></p>
     <div class="kiln-modal-actions">
-      ${id ? '<button class="kiln-btn-ghost" id="kiln-form-remove" type="button">Remove the form</button>' : ''}
+      ${id ? '<button class="kiln-btn-ghost" id="kiln-form-remove" type="button" title="Kiln keeps the entries it has">Remove the form</button>' : ''}
       <button class="kiln-btn-ghost" data-close>Cancel</button>
       <button class="kiln-btn-publish" id="kiln-form-save">${id ? 'Save the form' : 'Add the form'}</button>
     </div>`);
@@ -9307,7 +9328,18 @@ function formPanel({ anchor = null, el = null } = {}) {
         if (e.data.updated_at != null) wasAt = e.data.updated_at;
         save.disabled = false;
         save.textContent = 'Save mine over it';
-        return say(`${refusal} To see it as it is now, press Cancel and then the form. To keep what is here instead, press “Save mine over it”.`);
+        // The two ways on are the two buttons: this one, and the form as it is now, in this same panel.
+        if (!q('#kiln-form-newer')) {
+          save.insertAdjacentHTML('beforebegin', '<button class="kiln-btn-ghost" id="kiln-form-newer" type="button">Show the newer one</button>');
+          q('#kiln-form-newer').onclick = async (ev) => {
+            ev.preventDefault();
+            const got = await editorForms();
+            m.remove();
+            if (got && el?.isConnected) formPanel({ el, fresh: true });
+            else setStatus('Kiln could not read this site’s forms just now. Check your connection and press the form again.', 'error');
+          };
+        }
+        return say(refusal);
       }
     }
     if (!j?.checked || !Array.isArray(j.form?.fields)) {
@@ -9327,6 +9359,7 @@ function formPanel({ anchor = null, el = null } = {}) {
  * changed, when there is one: a form made earlier in this visit (its staged section is rewritten) or a published one.
  */
 function stageForm({ el = null, anchor = null, form, button, was = null }) {
+  formLook();
   const shown = el?.getAttribute('data-kiln-form') || '';
   const had = shown ? stagedForm(shown) : null;
   if (el && form.id) {   // a published form: the one <form> element is replaced in the page's file
@@ -9346,8 +9379,20 @@ function stageForm({ el = null, anchor = null, form, button, was = null }) {
   const wrap = document.createElement('div'); wrap.innerHTML = html.trim();
   const op = stageSectionInsert({ node: wrap.firstElementChild, html, key: `form_${mark}`, anchor });
   if (op) Object.assign(op, { form, button, formId: mark });
-  setStatus('The form is ready. Publish to put it on the page: Kiln starts taking entries for it then.', 'saved');
+  setStatus('The form is ready. Publish to put it on the page.', 'saved');
 }
+
+/** The plain look of a Kiln form (FORM_LOOK_CSS, the form script's own sheet), for a form added to a page that had none: first in the page, under the site's own styles. */
+function formLook() {
+  if (document.getElementById('kiln-form-css')) return;
+  const st = document.createElement('style');
+  st.id = 'kiln-form-css';
+  st.textContent = FORM_LOOK_CSS;
+  document.head.insertBefore(st, document.head.firstChild);
+}
+
+/** Said when a form the service kept could not be put back: the service has the change, and the page does not yet. */
+const FORM_STILL_KEPT = ' Kiln has kept the form’s change all the same.';
 
 /** One request to the editor's forms route, with a time limit. A refusal is thrown by ask(), the service's own answer in its `data`. */
 function formsPost(body, ms) {
@@ -9371,14 +9416,14 @@ function formsPost(body, ms) {
 async function settleForms() {
   const waiting = state.pendingStructural.filter(o => o.form);
   const said = (e) => (typeof e?.data?.error === 'string' ? e.data.error : '');
-  const notSaved = (refusal) => {
-    setStatus(`Not published: Kiln could not save the form. ${refusal || 'Check your connection and press Publish again.'}`, 'error');
+  const notSaved = (refusal, more = '') => {
+    setStatus(`Not published: Kiln could not save the form. ${refusal || 'Check your connection and press Publish again.'}${more}`, 'error');
     return false;
   };
-  const elsewhere = (e) => {
+  const elsewhere = (e, more = '') => {
     state.forms = null;
     editorForms();   // read again, so the editor knows the form as it is now
-    return notSaved(`${said(e)} Press the form to look at it again.`);
+    return notSaved(`${said(e)} Press the form to look at it again.`, more);
   };
   const news = waiting.filter(o => !o.form.id).length;
   if (waiting.length > 1) {
@@ -9395,15 +9440,18 @@ async function settleForms() {
     catch (e) { refused = e; }
     const saved = j?.form;
     if (!saved?.id || !Array.isArray(saved.fields)) {
-      await unsettleForms(done);   // the ones kept a moment ago go back: no form is left ahead of its page
-      return refused?.data?.code === 'changed_elsewhere' ? elsewhere(refused) : notSaved(said(refused));
+      // The ones kept a moment ago go back, so that no form is left ahead of its page. Said first: it can take a moment.
+      if (done.length) setStatus('Not published: putting the other forms back…', 'saving');
+      const more = (await unsettleForms(done)) ? FORM_STILL_KEPT : '';
+      return refused?.data?.code === 'changed_elsewhere' ? elsewhere(refused, more) : notSaved(said(refused), more);
     }
     const markup = kilnFormHtml({ id: saved.id, fields: saved.fields, button: op.button }, saved.action);
     if (op.op !== 'replaceForm') {   // a new form: its mark gives way to the id the service gave it
       const shown = [...document.querySelectorAll('form.kiln-form[data-kiln-form]')].find(n => n.getAttribute('data-kiln-form') === op.formId);
       if (shown) { const wrap = document.createElement('div'); wrap.innerHTML = markup; shown.replaceWith(wrap.firstElementChild); }
     }
-    op.kept = { asked, before: asked.id ? (state.forms?.list || []).find(x => x.id === saved.id) || null : null, at: saved.updated_at ?? null };
+    // What the service had before, in its own words (`replaced`), so that putting it back never depends on a copy the editor may have dropped.
+    op.kept = { asked, before: asked.id ? j.replaced || (state.forms?.list || []).find(x => x.id === saved.id) || null : null, at: saved.updated_at ?? null };
     op.html = op.op === 'replaceForm' ? markup : formSection(markup);
     op.key = `form_${saved.id}`;
     op.formId = saved.id;
@@ -9417,60 +9465,129 @@ async function settleForms() {
 /**
  * The page was not published after all: each form the Publish kept (`ops`, with op.kept) goes back to what the page
  * carries, and waits for Publish again as it did before. A changed form gets back the name, fields and thank-you it
- * had; a new form, which no page has, is taken away again and does not count toward the site's limit. One that could
- * not be put back stays kept and no longer waits: the next Publish writes its page, which brings the two together the
- * other way. Never throws.
+ * had, by the service's verb for this (`back`): the list that was kept for the page that never came is not
+ * remembered there, and when the editor holds no copy of what was before, the service uses its own. A new form, which
+ * no page has, is taken away again and does not count toward the site's limit. `published`: the page did go live and
+ * its publish is being undone, so the list visitors may still have open is remembered like any other change.
+ *
+ * All of them are asked at once, so the wait is one request long, not one for each form. One that could not be put
+ * back stays kept and no longer waits: the next Publish writes its page, which brings the two together the other way.
+ * Answers how many those are, for whoever called to say. Never throws.
  */
-async function unsettleForms(ops) {
-  for (const op of (ops || []).filter(o => o.kept && !o.form)) {
+async function unsettleForms(ops, { published = false } = {}) {
+  let stuck = 0;
+  await Promise.all((ops || []).filter(o => o.kept && !o.form).map(async (op) => {
     const { asked, before, at } = op.kept;
     try {
       if (asked.id) {
-        if (!before) continue;
-        const j = await formsPost({ form: { id: asked.id, name: before.name, fields: before.fields, thanks: before.thanks }, ...(at != null ? { was: at } : {}) }, 15000);
-        if (!j?.form?.id) continue;
+        const was = at != null ? { was: at } : {};
+        const old = before ? { name: before.name, fields: before.fields, thanks: before.thanks } : null;
+        const j = await formsPost(published && old ? { form: { id: asked.id, ...old }, ...was } : { back: asked.id, ...was, ...(old ? { form: old } : {}) }, 15000);
+        if (!j?.form?.id) throw new Error('not put back');
         op.was = j.form.updated_at ?? null;
-        if (state.forms) state.forms.list = [...state.forms.list.filter(x => x.id !== asked.id), { ...before, updated_at: j.form.updated_at }];
+        if (state.forms) state.forms.list = [...state.forms.list.filter(x => x.id !== asked.id), { id: j.form.id, name: j.form.name, fields: j.form.fields, thanks: j.form.thanks, redirect: j.form.redirect, off: j.form.off, action: j.form.action, updated_at: j.form.updated_at }];
       } else {
         const j = await formsPost({ unmake: op.formId }, 15000);
-        if (!j?.unmade) continue;
+        if (!j?.unmade) throw new Error('not taken away');
         if (state.forms) state.forms.list = state.forms.list.filter(x => x.id !== op.formId);
       }
       op.form = asked;
       delete op.kept;
-    } catch { /* it stays kept and no longer waits */ }
-  }
+    } catch { stuck++; /* it stays kept and no longer waits */ }
+  }));
+  return stuck;
 }
 
 /**
  * The page is published: the forms it no longer carries (removed in the form panel) stop taking entries, and keep
- * the ones they have. Told only now, so a form is never closed under a page that still shows it. Never throws: a form
- * that could not be told stays open with no page, which loses nothing.
+ * the ones they have. Told only now, so a form is never closed under a page that still shows it, and only for a form
+ * the committed file (`text`) really lost: one that is still in it (it was on the page twice) stays open. Asked all
+ * at once. Never throws: a form that could not be told stays open with no page, which loses nothing.
  */
-async function formsOff(ops) {
-  for (const op of (ops || []).filter(o => o.op === 'removeForm' && o.tell && !o.told)) {
+async function formsOff(ops, text) {
+  await Promise.all((ops || []).filter(o => o.op === 'removeForm' && o.tell && !o.told && !pageHasForm(text, o.id)).map(async (op) => {
     try {
       const j = await formsPost({ off: op.id }, 10000);
       if (j?.ok) { op.told = { wasOff: !!j.was_off }; state.forms = null; }
     } catch { /* left open */ }
-  }
+  }));
 }
 
 /**
  * A publish was undone: the forms it kept go back to what the page carries again (unsettleForms), and a form it took
- * off the page takes entries again. Answers words for the owner when a form could not be opened again, else ''.
+ * off the page takes entries again. All at once. Answers words for the owner when a form could not be put back or
+ * opened again, else ''.
  */
 async function formsBack(ops) {
-  await unsettleForms(ops);
-  let note = '';
-  for (const op of (ops || []).filter(o => o.op === 'removeForm' && o.told)) {
+  let note = (await unsettleForms(ops, { published: true })) ? FORM_STILL_KEPT : '';
+  await Promise.all((ops || []).filter(o => o.op === 'removeForm' && o.told).map(async (op) => {
     try {
       if (!op.told.wasOff) await formsPost({ on: op.id }, 10000);
       delete op.told;
       state.forms = null;
-    } catch { note = ' Kiln could not open the form for entries again: switch it on in the dashboard.'; }
-  }
+    } catch { note = `${note} Kiln could not open the form for entries again: press the form to switch it on.`; }
+  }));
   return note;
+}
+
+/**
+ * A form the service has switched off that is on the page all the same: its page was restored from History, or it
+ * is on a second page and was removed from the first. Visitors who send it are told it is closed. The dialog says
+ * so and offers to take entries again (the service's `on`), or to take the form off this page too.
+ */
+function formOffDialog(el, known) {
+  const d = modal(`
+    <h3>This form is switched off</h3>
+    <p class="kiln-dim">Visitors who send it are told it is closed, and no entries reach you. It was removed from a page of this site, or switched off in the dashboard.</p>
+    <p id="kiln-form-problem" class="kiln-form-problem" role="alert" hidden></p>
+    <div class="kiln-modal-actions kiln-acts-grid">
+      <button class="kiln-btn-ghost" data-close>Close</button>
+      ${el ? '<button class="kiln-btn-ghost" id="kiln-form-take-off" type="button">Remove it from the page</button>' : ''}
+      <button class="kiln-btn-publish" id="kiln-form-on" type="button">Take entries again</button>
+    </div>`);
+  const off = d.querySelector('#kiln-form-take-off');
+  if (off) off.onclick = () => { d.remove(); if (el.isConnected) removeFormFromPage(el, { known: true }); };
+  const on = d.querySelector('#kiln-form-on');
+  on.onclick = async () => {
+    on.disabled = true;
+    on.textContent = 'Switching it on…';
+    try {
+      const j = await formsPost({ on: known.id }, 10000);
+      if (!j?.ok) throw new Error('not switched on');
+      Object.assign(known, { off: false, updated_at: j.updated_at ?? known.updated_at });
+      // Said here in the dialog, which becomes its own answer: just after a publish the status line is taken (the Undo offer, then the site going live).
+      d.querySelector('h3').textContent = 'This form takes entries again';
+      d.querySelector('.kiln-dim')?.remove();
+      off?.remove();
+      on.remove();
+      const done = d.querySelector('.kiln-modal-actions [data-close]');
+      done.textContent = 'Done';
+      done.className = 'kiln-btn-publish';
+      setStatus('The form takes entries again.', 'saved');
+    } catch (e) {
+      on.disabled = false;
+      on.textContent = 'Take entries again';
+      const p = d.querySelector('#kiln-form-problem');
+      p.textContent = (typeof e?.data?.error === 'string' && e.data.error) || 'Kiln could not switch the form on just now. Check your connection and try again.';
+      p.hidden = false;
+    }
+  };
+}
+
+/**
+ * A page was just published: when its file carries a form the service has switched off (a version restored from
+ * History brings one back), that is said at once, with the way to open it again. Nothing is asked where forms are
+ * off or the page has no Kiln form. Never throws.
+ */
+async function sayFormsOff(text) {
+  try {
+    if (!state.formsOn || !/data-kiln-form\s*=/.test(String(text || ''))) return;
+    const got = await editorForms();
+    const id = got ? offFormsOn(text, got.list)[0] : null;
+    if (!id || document.getElementById('kiln-modal')) return;
+    const el = [...document.querySelectorAll('form.kiln-form[data-kiln-form]')].find(n => n.getAttribute('data-kiln-form') === id) || null;
+    formOffDialog(el, got.list.find(f => f.id === id));
+  } catch { /* said when the form is pressed */ }
 }
 
 /**
@@ -9496,7 +9613,7 @@ function removeFormFromPage(el, { known = false } = {}) {
   pushUndoEntry({ steps: [{ formGone: { node, place, op, prev } }] });
   refreshPublishButton();
   setStatus(unpublished ? 'The form is removed. It was not published yet, so nothing else changes.'
-    : known ? 'The form is removed. Publish to take it off the page: Kiln stops taking entries for it then, and keeps the ones it has.'
+    : known ? 'The form is removed, and Kiln keeps its entries. Publish to take it off the page.'
       : 'The form is removed. Publish to take it off the page.', 'saved');
 }
 
@@ -11615,6 +11732,7 @@ img.kiln-field:hover{outline-style:solid;filter:brightness(.9)}
   border:none;background:#eceef1;color:#4b5563;font-size:14px;cursor:pointer;display:flex;align-items:center;
   justify-content:center;transition:all .13s;box-shadow:0 1px 3px rgba(0,0,0,.08)}
 .kiln-modal-x:hover{background:#dfe2e6;color:#111}
+@media (pointer:coarse){.kiln-modal-x{top:8px;right:8px;width:44px;height:44px;font-size:16px}}
 .kiln-modal-body{padding:24px;overflow-y:auto;overflow-x:hidden;flex:1 1 auto;min-height:0}
 .kiln-modal-body h3{margin:0 0 14px;font-size:17px;font-weight:700;letter-spacing:-.01em;padding-right:34px}
 .kiln-tabs{display:flex;gap:6px;margin:0 0 14px;border-bottom:1.5px solid #eef0f3}
@@ -11980,14 +12098,13 @@ body:has(#kiln-topbar){padding-top:56px!important}
 #kiln-modal{align-items:flex-end;padding:0}
 .kiln-modal-card{max-width:none;width:100%;box-sizing:border-box;border-radius:20px 20px 0 0;max-height:92dvh}
 .kiln-modal-card::before{content:"";flex:none;width:42px;height:5px;border-radius:3px;background:#d7dade;margin:8px auto 0}
-.kiln-modal-x{top:14px;right:12px;width:38px;height:38px;font-size:16px}
+.kiln-modal-x{top:11px;right:9px;width:44px;height:44px;font-size:16px}
 .kiln-modal-body{padding:16px 16px calc(18px + env(safe-area-inset-bottom,0px))}
 .kiln-modal-actions{position:sticky;bottom:0;background:#fff;padding:10px 0 4px;margin-top:14px}
 .kiln-modal-actions button,.kiln-btn-pick{min-height:44px}
 .kiln-form-panel input[type=text],.kiln-form-panel select{min-height:44px}
 .kiln-form-panel label.kiln-form-req{min-height:44px;margin-bottom:4px}
 .kiln-form-acts .kiln-btn-ghost,.kiln-form-panel #kiln-form-addfield{min-height:44px;min-width:44px}
-.kiln-modal-card:has(.kiln-form-panel) .kiln-modal-x{width:44px;height:44px}
 /* A dialog with three or four choices (a saved draft) had them all in one row,
    and the one most people want wrapped onto two lines. Two to a row, each on
    one line, with the plain primary one last, under the thumb. */
