@@ -664,3 +664,67 @@ test('a site in its free days with no card sends no confirm links; with a card o
   db.exec("UPDATE sites SET status = 'active', stripe_subscription_id = NULL WHERE id = 'site-1'");
   assert.equal((await addTo(env, form.id, 'dan@example.com')).status, 201);
 });
+
+test('a Stop pressed at the same moment as Confirm is never undone: the stop record for the account stays', { skip: d1Skip }, async () => {
+  const { env, sent, db } = world();
+  const a = await makeForm(env);
+  await addTo(env, a.id, 'cara@example.com');
+  const confirm = linkIn(sent.at(-1), 'confirm');
+  const h = createHash('sha256').update('cara@example.com').digest('hex');
+  // The Stop (from the other link in the same email) lands after Confirm read the row and before it writes.
+  const prepare = db.prepare.bind(db);
+  let raced = false;
+  db.prepare = (sql) => {
+    if (!raced && /SET confirmed_at = \?, confirm_hash = NULL/.test(sql)) {
+      raced = true;
+      db.exec("UPDATE form_recipients SET stopped_at = ?, confirm_hash = NULL WHERE email = 'cara@example.com'", Date.now());
+      db.exec("INSERT INTO form_stops (account_id, email_hash, stopped_at, reasked_at) VALUES ('acct-1', ?, ?, NULL)", h, Date.now());
+    }
+    return prepare(sql);
+  };
+  const r = await open(env, confirm, 'POST');
+  db.prepare = prepare;
+  assert.ok(raced);
+  assert.equal(r.status, 404);
+  assert.match(await r.text(), /no longer works/);
+  assert.ok(Number(db.row('SELECT stopped_at FROM form_stops WHERE account_id = ? AND email_hash = ?', 'acct-1', h)?.stopped_at) > 0, 'the stop still holds for the account');
+  assert.equal(db.row("SELECT confirmed_at FROM form_recipients WHERE email = 'cara@example.com'").confirmed_at, null);
+});
+
+test('a yes to a once-more ask on another form lifts the stop on the form where they first stopped: asked again normally, and a later stop is final', { skip: d1Skip }, async () => {
+  const { env, sent, db } = world();
+  const [a, b] = [await makeForm(env), await makeForm(env)];
+  await addTo(env, a.id, 'cara@example.com');
+  await stopPress(env, linkIn(sent.at(-1), 'stop'));
+  ago(db, 'cara@example.com', 31);
+  db.exec("UPDATE gates SET until = 0 WHERE key LIKE 'frcpt-%'");
+  assert.equal((await addTo(env, b.id, 'cara@example.com')).status, 201);
+  assert.match(sent.at(-1).text, /This is the last time/);
+  assert.equal((await open(env, linkIn(sent.at(-1), 'confirm'), 'POST')).status, 200);
+  // Back on the first form: a plain ask, a new stop link, and nothing sent but the confirm link until Confirm.
+  const oldStop = db.row('SELECT stop_token FROM form_recipients WHERE form_id = ?', a.id).stop_token;
+  const r = await addTo(env, a.id, 'cara@example.com');
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  assert.equal(r.json.recipient.state, 'waiting');
+  assert.doesNotMatch(sent.at(-1).text, /This is the last time/);
+  assert.notEqual(db.row('SELECT stop_token FROM form_recipients WHERE form_id = ?', a.id).stop_token, oldStop);
+  assert.equal((await open(env, linkIn(sent.at(-1), 'confirm'), 'POST')).status, 200);
+  assert.equal(db.row('SELECT state FROM (SELECT CASE WHEN stopped_at THEN \'stopped\' WHEN confirmed_at THEN \'confirmed\' ELSE \'waiting\' END state FROM form_recipients WHERE form_id = ?)', a.id).state, 'confirmed');
+  // Stopped again: final, on that form and on any other form the account asks her for.
+  await stopPress(env, linkIn(sent.at(-1), 'stop'));
+  ago(db, 'cara@example.com', 31);
+  const c = await makeForm(env);
+  for (const f of [a, c]) assert.equal((await addTo(env, f.id, 'cara@example.com')).json.code, 'recipient_stopped');
+});
+
+test('two asks at once to stopped addresses on a full form cannot make a sixth', { skip: d1Skip }, async () => {
+  const { env, sent, db } = world();
+  const a = await makeForm(env);
+  for (const who of ['p', 'q']) { await addTo(env, a.id, `${who}@example.com`); await stopPress(env, linkIn(sent.at(-1), 'stop')); }
+  for (let i = 0; i < MOST_RECIPIENTS - 1; i++) await addTo(env, a.id, `n${i}@example.com`);
+  ago(db, 'p@example.com', 31); ago(db, 'q@example.com', 31);
+  db.exec("UPDATE gates SET until = 0 WHERE key LIKE 'frcpt-%'");
+  const both = await Promise.all(['p', 'q'].map(who => addTo(env, a.id, `${who}@example.com`)));
+  assert.deepEqual(both.map(x => x.status).sort(), [200, 409]);
+  assert.equal(db.row('SELECT COUNT(*) n FROM form_recipients WHERE form_id = ? AND stopped_at IS NULL', a.id).n, MOST_RECIPIENTS);
+});
