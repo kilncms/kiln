@@ -567,7 +567,12 @@
       body.set('_kiln_page', location.origin + location.pathname);
       const res = await fetch(svc.action, { method: 'POST', body, headers: { Accept: 'application/json' }, credentials: 'omit' });
       const j = await res.json().catch(() => null);
-      if (res.ok && j && j.ok) return formThanks(form, String(j.message || ''));
+      if (res.ok && j && j.ok) {
+        // The owner chose a thank-you page of their own: go there, as the plain post does.
+        const away = j.redirect ? String(j.redirect) : '';
+        if (/^https:\/\//.test(away)) { location.assign(away); return; }
+        return formThanks(form, String(j.message || ''));
+      }
       if (j && j.error && (j.name || ['card', 'empty', 'too_big', 'too_often', 'busy', 'closed'].includes(j.code))) {
         again();
         return formError(form, j.name || '', String(j.error));

@@ -618,8 +618,11 @@ export async function formsPublic(request, env, { now = Date.now() } = {}) {
   let fields;
   try { fields = JSON.parse(form.fields); } catch { fields = []; }
   form.fieldsList = Array.isArray(fields) ? fields : [];
-  const thanked = () => (asJson ? jsonOut({ ok: true, message: form.thanks || DEFAULT_THANKS })
-    : new Response(null, { status: 303, headers: { Location: form.redirect ? new URL(form.redirect, form.origin).toString() : `${url.origin}/f/${id}/thanks`, 'Cache-Control': 'no-store' } }));
+  // The owner's own thank-you page, when they chose one (checked at save time to be a page of the site): the plain
+  // post is sent there, and the form script (src/features.js) goes there when the JSON answer names it.
+  const away = form.redirect ? new URL(form.redirect, form.origin).toString() : '';
+  const thanked = () => (asJson ? jsonOut({ ok: true, message: form.thanks || DEFAULT_THANKS, ...(away ? { redirect: away } : {}) })
+    : new Response(null, { status: 303, headers: { Location: away || `${url.origin}/f/${id}/thanks`, 'Cache-Control': 'no-store' } }));
   // The honeypot: a field no person sees. Filled in, the entry is answered as sent and nothing is kept.
   if (firstOf(values, HONEYPOT)) return thanked();
 
