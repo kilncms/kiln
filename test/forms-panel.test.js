@@ -84,3 +84,54 @@ test('the visitor’s side: a page with a Kiln form loads the form script, which
   assert.match(built, /\/check\?o=/, 'dist holds the form script');
   assert.match(built, /location\.assign\(/, 'dist holds the thank-you page step');
 });
+
+// The editor's own side of the forms review (main.js runs only in a browser; scripts/ui-check.mjs tries it there).
+const MAIN = readFileSync(new URL('../src/editor/main.js', import.meta.url), 'utf8');
+const PALETTE = readFileSync(new URL('../src/editor/palette.js', import.meta.url), 'utf8');
+const fn = (name) => { const a = MAIN.indexOf(`function ${name}(`); assert.notEqual(a, -1, name); return MAIN.slice(a, MAIN.indexOf('\n}\n', a)); };
+
+test('finding 3: with forms off the editor asks nothing about forms, waits on nothing and reads as it always did', () => {
+  // The switch reaches the editor in the service's /auth/session answer, and nowhere else.
+  assert.match(MAIN, /state\.formsOn = !!stored\?\.session && user\.forms === true;/);
+  assert.equal(MAIN.match(/state\.formsOn = /g).length, 1);
+  // Add a section opens at once: it asks nothing and waits on nothing.
+  const add = fn('addSectionFlow');
+  assert.doesNotMatch(add, /editorForms|ask\(|await |\.then\(/);
+  assert.match(add, /\$\{state\.formsOn && mode === 'admin' && !cfg\.sandbox \? `<label class="kiln-role"><input type="radio" name="kiln-add-kind" value="form">/);
+  // The site's forms are asked for only where forms are on.
+  assert.match(fn('editorForms'), /if \(!state\.formsOn \|\| [^)]*\) return null;/);
+  // Every request about forms (the list, the check, the save at Publish) has a time limit.
+  const asks = MAIN.match(/ask\('\/editor\/forms'[^;]*;/g);
+  assert.equal(asks.length, 3);
+  for (const a of asks) assert.ok(MAIN.slice(0, MAIN.indexOf(a)).endsWith('within('), a);
+  // The words, where forms are off, are the words from before forms.
+  assert.ok(MAIN.includes("＋ ${state.formsOn ? 'Add a section' : 'Add a gallery or events'}</button>"));
+  assert.ok(MAIN.includes("title=\"${state.formsOn ? 'Add a section: a gallery, an events list or a form' : 'Add a gallery or events section'}\""));
+  assert.ok(PALETTE.includes("{ id: 'kiln-addsection', label: 'Add a gallery or events', withForms: 'Add a section: a gallery, events or a form' }"));
+  assert.match(PALETTE, /a\.withForms && deps\.formsOn && deps\.formsOn\(\) \? a\.withForms : a\.label/);
+  assert.match(MAIN, /initPalette\(\{ state, cfg, mode, formsOn: \(\) => state\.formsOn,/);
+});
+
+test('finding 9: where forms are off a form on the page is left alone; a removed form is called that', () => {
+  const handlers = MAIN.slice(MAIN.indexOf('// While the owner edits, a Kiln form on the page opens its panel when pressed'), MAIN.indexOf("/** Whether the site's own stylesheet"));
+  assert.equal(handlers.match(/\|\| !state\.formsOn \|\|/g).length, 2, 'the press and the send, both');
+  assert.match(fn('formPanel'), /it was removed in the dashboard, or it was made for another site/);
+  assert.doesNotMatch(MAIN, /This form belongs to another site/);
+  assert.match(fn('openFormPanel'), /if \(!got\) \{ setStatus\('Kiln could not read this site’s forms just now\./);
+});
+
+test('finding 2: the editor has a form checked when it is added or changed, keeps it at Publish, and never writes one that is not kept', () => {
+  const panel = fn('formPanel');
+  assert.equal(panel.match(/ask\(/g).length, 1);
+  assert.match(panel, /body: \{ form: body, check: true \}/);
+  const settle = fn('settleForms');
+  assert.match(settle, /body: \{ form: op\.form \}/);
+  assert.match(settle, /delete op\.form;/);
+  assert.match(settle, /setStatus\(`Not published: Kiln could not save the form\. [^`]*`, 'error'\);\s*return false;/);
+  // Publish keeps the forms first and stops when one could not be kept; a form still waiting is never written to the page.
+  assert.match(MAIN, /if \(state\.pendingStructural\.some\(o => o\.form\)\) \{\s*setStatus\('Publishing: saving the form…', 'saving'\);\s*if \(!\(await settleForms\(\)\)\) return;\s*\}\s*setStatus\(ownerWords\('Publishing: saving to GitHub…'/);
+  assert.match(fn('applyStructural'), /if \(s\.form\) continue;/);
+  // A change to a form can be undone.
+  assert.match(fn('replaceFormOnPage'), /pushUndoEntry\(\{ steps: \[\{ formSwap: \{ was: el, now, op, prev \} \}\] \}\);/);
+  assert.match(fn('applyUndoStep'), /if \(s\.formSwap\) \{/);
+});

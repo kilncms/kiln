@@ -111,11 +111,13 @@
  * publish or discard first; without the grant, for an editor limited to
  * parts of a page, and in the demo, the button is not there.
  * Forms ("forms"), as the site's owner with the worker and the forms address
- * played by this script: with forms off, Add a section offers no Form; with
- * them on, Form opens the panel, each starting point shows its fields, a
- * label, Required, a dropdown with choices, a move, the button's words and the
- * thank-you message go to POST /editor/forms once and exactly, the page holds
- * the plain form and Publish commits it; the form pressed while editing opens
+ * played by this script: with forms off, the editor asks the service nothing
+ * about forms, Add a section offers no Form and is called what it always was;
+ * with them on (the service's /auth/session answer says so), Form opens the
+ * panel, each starting point shows its fields, a label, Required, a dropdown
+ * with choices, a move, the button's words and the thank-you message go to
+ * POST /editor/forms once and exactly to be checked, nothing is kept there
+ * until Publish, which has the form kept and then commits the plain form; the form pressed while editing opens
  * the same panel and sends nothing; a refusal is said in the panel. On a
  * phone: nothing off the screen sideways, 44 px targets, the panel scrolls,
  * and Save stays above a keyboard laid over the page.
@@ -5566,7 +5568,7 @@ async function runForms(browser, size) {
       Object.defineProperty(window, 'visualViewport', { configurable: true, get: () => kb });
       window.__uiKeyboard = (px) => { up = px; kb.dispatchEvent(new Event('resize')); };
     }, [{ session: S1, login: 'erik', repo: REPO, exp: Date.now() + 180 * DAY }, phone]);
-    const w = { answer, gets: 0, posts: [], refusal: null, formsHost: [], puts: [], blocked: [], dialogs: [], current: source, sha: 'sha0' };
+    const w = { answer, gets: 0, posts: [], checks: [], kept: [], refusal: null, formsHost: [], puts: [], blocked: [], dialogs: [], current: source, sha: 'sha0' };
     await context.route('**/*', async (route) => {
       const req = route.request();
       const u = new URL(req.url());
@@ -5585,14 +5587,23 @@ async function runForms(browser, size) {
       const p = decodeURIComponent(u.pathname);
       if (p === '/healthz') return json({ ok: true, modes: ['html', 'source'], adapters: ['astro'], ownerSessions: true });
       if (req.headers()['x-kiln-session'] !== S1) return json({ code: 'signin_ended' }, 401);
-      if (p === '/auth/session') return json({ ok: true, role: 'owner', login: 'erik', repo: REPO, exp: Date.now() + 180 * DAY });
-      if (p === '/editor/forms' && req.method() === 'GET') { w.gets++; return json(w.answer.body, w.answer.status); }
+      // The service says forms are on in its answer about the session, and says nothing of them when they are off.
+      const formsOn = w.answer.status === 200 && w.answer.body.on === true;
+      if (p === '/auth/session') return json({ ok: true, role: 'owner', login: 'erik', repo: REPO, exp: Date.now() + 180 * DAY, ...(formsOn ? { forms: true } : {}) });
+      if (p === '/editor/forms' && req.method() === 'GET') { w.gets++; return json(formsOn ? { ...w.answer.body, forms: [...(w.answer.body.forms || []), ...w.kept] } : w.answer.body, w.answer.status); }
       if (p === '/editor/forms' && req.method() === 'POST') {
         const body = JSON.parse(req.postData() || '{}');
-        w.posts.push(body);
+        const f = body.form || {};
+        if (body.check) {   // "Add the form" and "Save the form": checked, and not kept
+          w.checks.push({ form: f });
+          if (w.refusal) return json(w.refusal.body, w.refusal.status);
+          return json({ ok: true, checked: true, form: { id: f.id || '', name: f.name, fields: f.fields, thanks: f.thanks || THANKS, action: f.id ? `${FORMS}/f/${f.id}` : '' } });
+        }
+        w.posts.push(body);   // Publish: kept
         if (w.refusal) return json(w.refusal.body, w.refusal.status);
-        const f = body.form || {}, id = f.id || ID;
-        return json({ ok: true, form: { id, name: f.name, fields: f.fields, thanks: f.thanks || THANKS, redirect: '', off: false, action: `${FORMS}/f/${id}` } });
+        const id = f.id || ID, kept = { id, name: f.name, fields: f.fields, thanks: f.thanks || THANKS, redirect: '', off: false, action: `${FORMS}/f/${id}` };
+        w.kept = [...w.kept.filter(x => x.id !== id), kept];
+        return json({ ok: true, form: kept });
       }
       if (p === '/presence') return json({ ok: true, others: [], online: [], scope: null });
       if (!p.startsWith('/gh/')) return json({ ok: true, items: [], comments: [], suggestions: [], schedules: [] });
@@ -5671,9 +5682,11 @@ async function runForms(browser, size) {
   // ── 1. forms off: no Form among the choices ────────────────────────────────
   for (const [why, answer] of [['a 404', { status: 404, body: { code: 'off', error: 'Not Found' } }], ['on: false', { status: 200, body: { on: false, forms: [] } }]]) {
     const { context, page, w, errors } = await open(answer);
+    const item = `${await words(page.locator('#kiln-addsection').first())} ${(await page.locator('#kiln-addsection').first().getAttribute('title')) || ''}`;
     await addSection(page);
     const k = await kinds(page);
-    check(scope, `forms off (${why}): Add a section asks the service once and offers no Form`, w.gets === 1 && !k.includes('form') && k.length === 2, `${w.gets} ask(s); ${k.join(', ')}`);
+    check(scope, `forms off (${why}): Add a section asks the service nothing about forms and offers no Form`, w.gets === 0 && !k.includes('form') && k.length === 2, `${w.gets} ask(s); ${k.join(', ')}`);
+    check(scope, `forms off (${why}): its menu item says what it always said, with no word of a form`, /gallery or events/.test(item) && !/form|a section/i.test(item), `"${item}"`);
     if (why === 'a 404') await shot(page, '1-off-add-a-section');
     check(scope, `forms off (${why}): no script errors and nothing sent`, errors.length === 0 && w.posts.length === 0 && w.blocked.length === 0, [...errors, ...w.blocked].join(' | ').slice(0, 200));
     await context.close();
@@ -5749,14 +5762,14 @@ async function runForms(browser, size) {
     const expected = { form: { name: 'Contact', fields, thanks: 'Thanks, we will write back soon.' } };
     await press(page, card(page).locator('#kiln-form-save'));
     await page.locator('#kiln-modal').waitFor({ state: 'detached', timeout: 5000 }).catch(() => {});
-    check(scope, 'Save asks POST /editor/forms once, with exactly those fields', w.posts.length === 1 && JSON.stringify(w.posts[0]) === JSON.stringify(expected), JSON.stringify(w.posts).slice(0, 300));
-    const onPage = await page.evaluate((id) => {
-      const f = document.querySelector(`form.kiln-form[data-kiln-form="${id}"]`);
+    check(scope, 'Add the form has the service check exactly those fields, once, and keeps nothing there yet', w.checks.length === 1 && JSON.stringify(w.checks[0]) === JSON.stringify(expected) && w.posts.length === 0, JSON.stringify([w.checks, w.posts]).slice(0, 300));
+    const onPage = await page.evaluate(() => {
+      const f = document.querySelector('form.kiln-form[data-kiln-form]');
       if (!f) return null;
       const hp = f.querySelector('input[name="_kiln_hp"]');
       const sec = f.closest('section');
       return {
-        action: f.getAttribute('action'), method: f.getAttribute('method'),
+        id: f.getAttribute('data-kiln-form'), action: f.getAttribute('action'), method: f.getAttribute('method'),
         labels: [...f.querySelectorAll('label[for]')].map(l => `${l.textContent.trim()}${f.querySelector('#' + CSS.escape(l.htmlFor)) ? '' : ' (no input)'}`),
         controls: [...f.querySelectorAll('input, select, textarea')].filter(c => c !== hp).map(c => `${c.tagName === 'INPUT' ? c.type : c.tagName.toLowerCase()}${c.required ? '*' : ''}`),
         options: [...f.querySelectorAll('select option')].map(o => o.textContent),
@@ -5764,14 +5777,14 @@ async function runForms(browser, size) {
         button: f.querySelector('button[type="submit"]')?.textContent || '',
         besides: sec ? sec.innerText.replace(f.innerText, '').trim() : '(no section)',
       };
-    }, ID);
-    check(scope, 'the page holds the form, posting to the address the service gave', onPage && onPage.action === `${FORMS}/f/${ID}` && onPage.method === 'post', JSON.stringify(onPage)?.slice(0, 200));
+    });
+    check(scope, 'the page shows the form, which has no address to post to until it is published', onPage && onPage.action === '' && onPage.method === 'post' && onPage.id !== ID, JSON.stringify(onPage)?.slice(0, 200));
     check(scope, 'with its real labels, native inputs, the choices, the honeypot and a submit button with its words', onPage
       && JSON.stringify(onPage.labels) === JSON.stringify(['Your name', 'Email', 'Phone', 'Topic', 'Message'])
       && JSON.stringify(onPage.controls) === JSON.stringify(['text*', 'email*', 'tel*', 'select', 'textarea*'])
       && JSON.stringify(onPage.options) === JSON.stringify(['Choose one', 'Garden', 'Kitchen', 'Other']) && onPage.honeypot && onPage.button === 'Send it', JSON.stringify(onPage)?.slice(0, 300));
     check(scope, 'no words of Kiln\'s under or around the form on the page', onPage && onPage.besides === '', onPage?.besides.slice(0, 80));
-    await page.locator(`form.kiln-form[data-kiln-form="${ID}"]`).scrollIntoViewIfNeeded();
+    await page.locator('form.kiln-form[data-kiln-form]').first().scrollIntoViewIfNeeded();
     await page.waitForTimeout(300);
     await shot(page, '7-on-the-page');
     await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
@@ -5785,7 +5798,9 @@ async function runForms(browser, size) {
     check(scope, 'Publish sends one commit holding the form\'s plain HTML in its own section', w.puts.length === 1 && sent.includes(markup) && sent.includes('kiln-form-section') && sent.replace(markup, '').length === sent.length - markup.length, `${w.puts.length} commit(s)`);
 
     // ── 3. the form on the page, pressed while editing ───────────────────────
+    check(scope, 'Publish has the service keep the form first, once, with exactly those fields', w.posts.length === 1 && JSON.stringify(w.posts[0]) === JSON.stringify(expected) && w.checks.length === 1, JSON.stringify(w.posts).slice(0, 300));
     const formEl = page.locator(`form.kiln-form[data-kiln-form="${ID}"]`);
+    check(scope, 'and the form on the page now posts to the address the service gave', (await formEl.count()) === 1 && (await formEl.getAttribute('action')) === `${FORMS}/f/${ID}`, `${await formEl.count()} form(s) with the id`);
     const at = page.url();
     await formEl.scrollIntoViewIfNeeded();
     await press(page, formEl.locator('button[type="submit"]'));
@@ -5805,8 +5820,8 @@ async function runForms(browser, size) {
     await page.waitForTimeout(900);
     const problem = card(page).locator('#kiln-form-problem');
     const seen = await problem.isVisible() ? await hit(problem) : { ok: false, why: 'not shown' };
-    check(scope, 'a refusal is said in the panel, in the service\'s words, where it can be seen, with no browser box', (await words(problem)) === w.refusal.body.error && seen.ok && w.dialogs.length === 0 && (await page.locator('#kiln-modal').count()) === 1 && w.posts.length === 2,
-      `"${await words(problem)}" ${seen.why}; ${w.dialogs.length} browser box(es); ${w.posts.length} post(s)`);
+    check(scope, 'a refusal is said in the panel, in the service\'s words, where it can be seen, with no browser box', (await words(problem)) === w.refusal.body.error && seen.ok && w.dialogs.length === 0 && (await page.locator('#kiln-modal').count()) === 1 && w.checks.length === 2 && w.posts.length === 1,
+      `"${await words(problem)}" ${seen.why}; ${w.dialogs.length} browser box(es); ${w.checks.length} check(s), ${w.posts.length} kept`);
     check(scope, 'and Save can be pressed again', !(await card(page).locator('#kiln-form-save').isDisabled()) && (await words(card(page).locator('#kiln-form-save'))) === 'Save the form');
     await shot(page, '10-refused');
     await page.keyboard.press('Escape');
