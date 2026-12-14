@@ -5615,7 +5615,7 @@ async function runForms(browser, size) {
         // Changed in another tab since this one read it (w.elsewhere: when): refused, with that time, until the editor names it.
         if (w.elsewhere && f.id && body.was !== w.elsewhere) {
           w.conflicts.push(body);
-          return json({ code: 'changed_elsewhere', error: 'This form was changed somewhere else after you opened it here: in another tab, or in the dashboard.', updated_at: w.elsewhere }, 409);
+          return json({ code: 'changed_elsewhere', error: 'This form was changed somewhere else after you opened it here: in another tab, in the editor or in the dashboard.', updated_at: w.elsewhere }, 409);
         }
         if (body.check) {   // "Add the form" and "Save the form": checked, and not kept
           w.checks.push({ form: f, was: body.was });
