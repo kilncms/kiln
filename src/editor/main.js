@@ -10590,7 +10590,8 @@ function modal(bodyHtml, opts = {}) {
     wrap.style.top = shorter ? `${Math.round(vv.offsetTop)}px` : '';
     wrap.style.bottom = shorter ? 'auto' : '';
     wrap.style.height = shorter ? `${Math.round(vv.height)}px` : '';
-    wrap.firstElementChild.style.maxHeight = shorter ? `${Math.round(vv.height * 0.96)}px` : '';
+    // (the ⌘K palette is full screen: it fills what is left above the keyboard, with no gap under it)
+    wrap.firstElementChild.style.maxHeight = shorter ? `${Math.round(vv.height * (wrap.classList.contains('kiln-palette-wrap') ? 1 : 0.96))}px` : '';
     // and as the keyboard comes up, the field being typed in stays in sight, clear of the row of
     // buttons kept at the dialog's bottom (only then: a scroll of the screen leaves the panel where it is)
     const at = document.activeElement;
