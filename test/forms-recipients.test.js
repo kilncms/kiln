@@ -261,12 +261,13 @@ test("the owner's own entry email: a one-press stop link that switches off email
   assert.match(await (await open(env, off)).text(), /<button type="submit">Stop<\/button>/);
   env.FORMS = 'on';
   assert.equal((await open(env, `https://worker.example/f/off/${'b'.repeat(64)}`)).status, 404);
-  // Set FORMS_ORIGIN after the email went: the link names the service's own host and still works, and so does FORMS_ORIGIN's.
+  // Set FORMS_ORIGIN after the email went: the link names the service's own host, which sends it on to FORMS_ORIGIN's, where it works.
   env.FORMS_ORIGIN = 'https://forms.example';
   env.HOSTING_SERVICE_URL = 'https://worker.example';
-  assert.equal((await open(env, off)).status, 200);
+  const moved = await open(env, off);
+  assert.deepEqual([moved.status, moved.headers.get('Location')], [308, off.replace('https://worker.example', 'https://forms.example')]);
   assert.equal((await open(env, off.replace('https://worker.example', 'https://forms.example'))).status, 200);
-  delete env.FORMS_ORIGIN;
+  delete env.FORMS_ORIGIN; delete env.HOSTING_SERVICE_URL;
   assert.equal((await dash(env, 'POST', '/cloud/forms/remove', { site: 'site-1', form: form.id })).status, 200);
   assert.equal((await open(env, off, 'POST')).status, 404);
   assert.equal(db.all('SELECT COUNT(*) AS n FROM forms WHERE id = ?', form.id)[0].n, 0);
