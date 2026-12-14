@@ -19,6 +19,8 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Forms in the editor, still behind `FORMS`: a form whose owner chose their own thank-you page sends the visitor there after an in-place send too, as the plain post does; the JSON answer names the page (`redirect`).
 - Forms: the confirm and stop links' pages (`/f/confirm/`, `/f/stop/`, `/f/off/`) are counted for the address that opens them, as `/notes/stop` is, since each reads the database.
 - Forms in the editor, still behind `FORMS`: listing and saving a form go through the editor's one way of asking the service, so an ended sign-in is handled as for every other request, and the service's own words for a refusal are shown.
+- Forms in the editor, still behind `FORMS`: on a phone every button, box and tick in the form panel is at least 44 px; the buttons that move or remove a field are a row of their own that reads as buttons, not faint words in the corner; a refusal or a missing label is scrolled into sight above Save; and the menu item is called "Add a section", as its dialog is, so a form is not hidden behind "Add a gallery or events" (Search finds it by "form" too).
+- On a phone, a dialog keeps to the part of the screen above the keyboard, with the field being typed in shown, so Save and Cancel are no longer under the keyboard while typing in it.
 
 ## [0.19.29] - 2026-12-13
 

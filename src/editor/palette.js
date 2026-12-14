@@ -16,7 +16,7 @@ const ACTIONS = [
   { id: 'kiln-menu', label: 'Site menu' },
   { id: 'kiln-pagesettings', label: 'Page settings' },
   { id: 'kiln-makeblock', label: 'Make text or images editable' },
-  { id: 'kiln-addsection', label: 'Add a gallery or events' },
+  { id: 'kiln-addsection', label: 'Add a section: a gallery, events or a form' },
   { id: 'kiln-settings', label: 'Settings' },
   { id: 'kiln-help', label: 'Help' },
   { id: 'kiln-online', label: 'Who’s online' },
