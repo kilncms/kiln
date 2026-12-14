@@ -681,7 +681,11 @@ const formsBase = (env, url) => String(env?.FORMS_ORIGIN || url.origin).replace(
  * made, by this account, ever; it is never made twice. `again`: from when the owner may make it, or null.
  */
 function stopState(st, row) {
-  const stoppedAt = Number(st?.stopped_at) || Number(row?.stopped_at) || 0;
+  // The account's record, when there is one, is the person's newest word for all the account's forms: a yes to a
+  // once-more ask on another form (stopped_at empty there) lifts the stop on the form where they first stopped too.
+  // Only with no record does the form's own row decide. Either way nothing is emailed but a confirm link, and nothing
+  // more until they press Confirm on it; once a once-more ask was made, a later stop is final.
+  const stoppedAt = st ? Number(st.stopped_at) || 0 : Number(row?.stopped_at) || 0;
   const used = !!(st?.reasked_at || row?.reasked_at);
   return { stoppedAt, used, again: stoppedAt && !used ? stoppedAt + ASK_AGAIN_DAYS * DAY : null };
 }
@@ -792,9 +796,13 @@ async function askRecipient(env, url, form, site, accountId, had, email, now, { 
   let row, hash;
   try {
     hash = await sha256Hex(token);
+    // A stopped row asked again (the once-more ask, or a stop lifted for the account, stopState) starts over with a
+    // new stop link; it then counts towards the cap, checked in the same statement, so two asks at once cannot make a sixth.
+    const again = !!(reask || had?.stopped_at);
     row = had
-      ? await db.prepare(`UPDATE form_recipients SET confirm_hash = ?, asked_at = ?${reask ? ', stopped_at = NULL, confirmed_at = NULL, stop_token = ?, reasked_at = ?' : ''} WHERE id = ? RETURNING *`)
-        .bind(hash, now, ...(reask ? [hex(crypto.getRandomValues(new Uint8Array(32))), now] : []), had.id).first()
+      ? await db.prepare(`UPDATE form_recipients SET confirm_hash = ?, asked_at = ?${again ? ', stopped_at = NULL, confirmed_at = NULL, stop_token = ?' : ''}${reask ? ', reasked_at = ?' : ''}
+          WHERE id = ?${again ? ' AND (SELECT COUNT(*) FROM form_recipients WHERE form_id = ? AND stopped_at IS NULL) < ?' : ''} RETURNING *`)
+        .bind(hash, now, ...(again ? [hex(crypto.getRandomValues(new Uint8Array(32)))] : []), ...(reask ? [now] : []), had.id, ...(again ? [form.id, MOST_RECIPIENTS] : [])).first()
       // One statement checks the cap and adds the row, so two adds at the same moment cannot make a sixth.
       : await db.prepare(`INSERT INTO form_recipients (form_id, site_id, email, confirm_hash, asked_at, stop_token, created_at, reasked_at)
           SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM form_recipients WHERE form_id = ? AND stopped_at IS NULL) < ? RETURNING *`)
@@ -864,16 +872,18 @@ async function recipientLink(request, env, url, kind, token, now) {
     if (kind === 'confirm') {
       if (!r || r.stopped_at || r.confirmed_at || now > Number(r.asked_at) + RECIPIENT_LINK_DAYS * DAY) return plainPage('Link not working', `<h1>This link no longer works</h1><p>A link to confirm works once, for ${RECIPIENT_LINK_DAYS} days. Nothing was changed.</p>`, 404);
       if (!post) return plainPage('Confirm', `<h1>Get the entries of ${where}?</h1><p>The site's owner asked Kiln to email ${esc(r.email)} a copy of each entry sent through it. Nothing is sent until you press Confirm. Each email has a link that stops them.</p><form method="post"><button type="submit">Confirm</button></form>`);
-      await db.prepare('UPDATE form_recipients SET confirmed_at = ?, confirm_hash = NULL WHERE id = ? AND confirmed_at IS NULL AND stopped_at IS NULL').bind(now, r.id).run();
       // They said yes: an earlier stop of theirs for this account's forms is lifted. A once-more ask already made stays
       // marked (the row is kept with no stop), so a later stop is final and the owner can never ask a second time.
-      try {
-        const h = await sha256Hex(String(r.email).toLowerCase());
-        await db.batch([
-          db.prepare('DELETE FROM form_stops WHERE account_id = ? AND email_hash = ? AND reasked_at IS NULL').bind(r.account_id, h),
-          db.prepare('UPDATE form_stops SET stopped_at = NULL WHERE account_id = ? AND email_hash = ?').bind(r.account_id, h),
-        ]);
-      } catch { /* none kept */ }
+      // One batch, and the stop is lifted only when this confirm took (the row is confirmed at this moment and not
+      // stopped): a Stop pressed at the same moment, in another tab, is never undone.
+      const h = await sha256Hex(String(r.email).toLowerCase());
+      const took = 'EXISTS (SELECT 1 FROM form_recipients WHERE id = ? AND confirmed_at = ? AND stopped_at IS NULL)';
+      const done = await db.batch([
+        db.prepare('UPDATE form_recipients SET confirmed_at = ?, confirm_hash = NULL WHERE id = ? AND confirmed_at IS NULL AND stopped_at IS NULL').bind(now, r.id),
+        db.prepare(`DELETE FROM form_stops WHERE account_id = ? AND email_hash = ? AND reasked_at IS NULL AND ${took}`).bind(r.account_id, h, r.id, now),
+        db.prepare(`UPDATE form_stops SET stopped_at = NULL WHERE account_id = ? AND email_hash = ? AND ${took}`).bind(r.account_id, h, r.id, now),
+      ]);
+      if (!Number(done?.[0]?.meta?.changes)) return plainPage('Link not working', `<h1>This link no longer works</h1><p>A link to confirm works once, for ${RECIPIENT_LINK_DAYS} days. Nothing was changed.</p>`, 404);
       return plainPage('Confirmed', `<h1>Confirmed</h1><p>Kiln will email ${esc(r.email)} each new entry of ${where}. Each email has a link that stops them.</p>`);
     }
     if (!r) return plainPage('Link not working', '<h1>This link no longer works</h1><p>Nothing was changed. If emails still come from this form, the newest one has a link that works.</p>', 404);
