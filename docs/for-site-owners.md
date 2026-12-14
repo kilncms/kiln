@@ -544,9 +544,9 @@ Two things to know:
 
 ## Forms
 
-Forms come with Kiln Cloud, on both plans, wherever the site is published. The
-self-hosted setup in this guide has no forms. Only the site's owner can add or
-change a form. Invited editors are never offered it.
+Forms come with Kiln Cloud, on both plans, wherever the site is published. A copy
+of Kiln you run yourself has no forms. Only the site's owner can add or change a
+form. Invited editors are never offered it.
 
 A form is plain HTML on your page. We keep what visitors send for 90 days and
 email each entry to you.
