@@ -79,6 +79,17 @@ export function formProblem(model) {
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const oneLine = (v, most) => (typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, most) : '');
 
+/**
+ * The mark of a field list (its names, kinds and which are required), exactly as worker/forms.js fieldsStamp makes it
+ * (a test holds the two together). The form's HTML carries it, so the service knows which list a visitor's page has.
+ */
+export function fieldsStamp(fields) {
+  const text = (Array.isArray(fields) ? fields : []).map(f => `${f?.name}\u0000${f?.type}\u0000${f?.required ? 1 : 0}`).join('\u0001');
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) { h ^= text.charCodeAt(i); h = Math.imul(h, 0x01000193); }
+  return (h >>> 0).toString(16).padStart(8, '0');
+}
+
 /** The form's HTML, exactly as worker/forms.js formHtml writes it (a test holds the two together). */
 export function formHtml(form, action) {
   const fields = Array.isArray(form?.fields) ? form.fields : [];
@@ -91,6 +102,7 @@ export function formHtml(form, action) {
     else if (f.type === 'select') lines.push(`  <p>${label}<br><select id="${esc(id)}" name="${esc(f.name)}"${req}><option value="">Choose one</option>${(f.options || []).map(o => `<option>${esc(o)}</option>`).join('')}</select></p>`);
     else lines.push(`  <p>${label}<br><input type="${esc(f.type)}" id="${esc(id)}" name="${esc(f.name)}"${f.type === 'email' ? ' autocomplete="email"' : f.type === 'tel' ? ' autocomplete="tel"' : ''}${req}></p>`);
   }
+  lines.push(`  <input type="hidden" name="_kiln_v" value="${fieldsStamp(fields)}">`);   // which field list this page has
   lines.push('  <p style="position:absolute;left:-10000px" aria-hidden="true"><label>Leave this empty <input type="text" name="_kiln_hp" tabindex="-1" autocomplete="off"></label></p>');
   lines.push(`  <p><button type="submit">${esc(oneLine(form.button, 80) || 'Send')}</button></p>`, '</form>');
   return lines.join('\n');

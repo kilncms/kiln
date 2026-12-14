@@ -5568,7 +5568,7 @@ async function runForms(browser, size) {
       Object.defineProperty(window, 'visualViewport', { configurable: true, get: () => kb });
       window.__uiKeyboard = (px) => { up = px; kb.dispatchEvent(new Event('resize')); };
     }, [{ session: S1, login: 'erik', repo: REPO, exp: Date.now() + 180 * DAY }, phone]);
-    const w = { answer, gets: 0, posts: [], checks: [], kept: [], refusal: null, formsHost: [], puts: [], blocked: [], dialogs: [], current: source, sha: 'sha0' };
+    const w = { answer, gets: 0, posts: [], checks: [], kept: [], told: [], conflicts: [], elsewhere: null, failPut: false, clock: 100, refusal: null, formsHost: [], puts: [], blocked: [], dialogs: [], current: source, sha: 'sha0' };
     await context.route('**/*', async (route) => {
       const req = route.request();
       const u = new URL(req.url());
@@ -5593,15 +5593,27 @@ async function runForms(browser, size) {
       if (p === '/editor/forms' && req.method() === 'GET') { w.gets++; return json(formsOn ? { ...w.answer.body, forms: [...(w.answer.body.forms || []), ...w.kept] } : w.answer.body, w.answer.status); }
       if (p === '/editor/forms' && req.method() === 'POST') {
         const body = JSON.parse(req.postData() || '{}');
+        // The editor's own three: a form taken off its page (told after the commit, so `after` is the commits made by then), opened again, or unmade.
+        for (const verb of ['off', 'on', 'unmake']) {
+          if (typeof body[verb] !== 'string') continue;
+          w.told.push({ [verb]: body[verb], after: w.puts.length });
+          if (verb === 'unmake') { w.kept = w.kept.filter(x => x.id !== body[verb]); return json({ ok: true, id: body[verb], unmade: true }); }
+          return json({ ok: true, id: body[verb], off: verb === 'off', was_off: false, updated_at: ++w.clock });
+        }
         const f = body.form || {};
+        // Changed in another tab since this one read it (w.elsewhere: when): refused, with that time, until the editor names it.
+        if (w.elsewhere && f.id && body.was !== w.elsewhere) {
+          w.conflicts.push(body);
+          return json({ code: 'changed_elsewhere', error: 'This form was changed somewhere else after you opened it here: in another tab, or in the dashboard.', updated_at: w.elsewhere }, 409);
+        }
         if (body.check) {   // "Add the form" and "Save the form": checked, and not kept
-          w.checks.push({ form: f });
+          w.checks.push({ form: f, was: body.was });
           if (w.refusal) return json(w.refusal.body, w.refusal.status);
           return json({ ok: true, checked: true, form: { id: f.id || '', name: f.name, fields: f.fields, thanks: f.thanks || THANKS, action: f.id ? `${FORMS}/f/${f.id}` : '' } });
         }
         w.posts.push(body);   // Publish: kept
         if (w.refusal) return json(w.refusal.body, w.refusal.status);
-        const id = f.id || ID, kept = { id, name: f.name, fields: f.fields, thanks: f.thanks || THANKS, redirect: '', off: false, action: `${FORMS}/f/${id}` };
+        const id = f.id || ID, kept = { id, name: f.name, fields: f.fields, thanks: f.thanks || THANKS, redirect: '', off: false, action: `${FORMS}/f/${id}`, updated_at: ++w.clock };
         w.kept = [...w.kept.filter(x => x.id !== id), kept];
         return json({ ok: true, form: kept });
       }
@@ -5610,6 +5622,7 @@ async function runForms(browser, size) {
       if (p === '/gh/user') return json({ login: 'erik' });
       if (p === `/gh/repos/${REPO}/contents/${file}`) {
         if (req.method() === 'GET') return json({ sha: w.sha, content: Buffer.from(w.current).toString('base64') });
+        if (w.failPut) return json({ message: 'Server Error' }, 500);   // the page's own save fails
         const body = JSON.parse(req.postData());
         w.puts.push(body);
         w.current = Buffer.from(body.content, 'base64').toString();
@@ -5848,6 +5861,94 @@ async function runForms(browser, size) {
     const markup2 = kilnFormHtml({ id: ID, fields, button: 'Send now' }, `${FORMS}/f/${ID}`);
     check(scope, 'Publish has the service keep the change first, then commits the one form changed in place', w.posts.length === 2 && w.posts[1].form.id === ID && w.posts[1].form.thanks === 'Thank you!'
       && w.puts.length === 2 && sent2.includes(markup2) && sent2.split('data-kiln-form=').length === 2, `${w.posts.length} kept, ${w.puts.length} commit(s), ${sent2.split('data-kiln-form=').length - 1} form(s) in the file`);
+
+    // ── 6. two tabs: the form was changed somewhere else since this tab read it ──
+    const openForm = async () => {
+      const f = page.locator(`form.kiln-form[data-kiln-form="${ID}"]`);
+      await f.scrollIntoViewIfNeeded();
+      await press(page, f.locator('button[type="submit"]'));
+      await card(page).waitFor({ state: 'visible', timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(400);
+    };
+    const publish = async () => {
+      await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+      await press(page, page.getByRole('button', { name: /^Publish/ }).filter({ visible: true }).first());
+      await page.waitForTimeout(600);
+      if (await page.locator('#kiln-pubsheet-go').count()) await press(page, page.locator('#kiln-pubsheet-go'));
+      await page.waitForTimeout(1800);
+    };
+    const until = async (fn, ms = 15000) => { const t = Date.now(); while (!fn() && Date.now() - t < ms) await page.waitForTimeout(200); };
+    const keptNow = () => w.kept.find(x => x.id === ID) || {};
+    const formsShown = () => page.locator('form.kiln-form[data-kiln-form]').count();
+    w.elsewhere = 777;
+    await openForm();
+    await card(page).locator('#kiln-form-thanks').fill('See you soon.');
+    await press(page, card(page).locator('#kiln-form-save'));
+    await page.waitForTimeout(900);
+    const said = await words(card(page).locator('#kiln-form-problem'));
+    const saidSeen = await card(page).locator('#kiln-form-problem').isVisible() ? await hit(card(page).locator('#kiln-form-problem')) : { ok: false, why: 'not shown' };
+    check(scope, 'two tabs: a form changed somewhere else is said in the panel, where it can be seen, and nothing is written over it', /^This form was changed somewhere else/.test(said) && /Save mine over it/.test(said) && saidSeen.ok
+      && (await words(card(page).locator('#kiln-form-save'))) === 'Save mine over it' && w.conflicts.length === 1 && w.posts.length === 2 && w.dialogs.length === 0, `"${said}" ${saidSeen.why || ''}; ${w.conflicts.length} refusal(s), ${w.posts.length} kept`);
+    await shot(page, '11-changed-elsewhere');
+    await press(page, card(page).locator('#kiln-form-save'));
+    await page.locator('#kiln-modal').waitFor({ state: 'detached', timeout: 5000 }).catch(() => {});
+    check(scope, '"Save mine over it" has the form checked with the time the service named, and the panel closes', w.checks.at(-1)?.was === 777 && w.conflicts.length === 1 && (await page.locator('#kiln-modal').count()) === 0, `was ${w.checks.at(-1)?.was}, ${w.conflicts.length} refusal(s)`);
+    w.elsewhere = null;
+
+    // ── 7. the page's own save fails after the service kept the form: the service's form goes back ──
+    w.failPut = true;
+    await publish();
+    await until(() => w.posts.length >= 4);
+    await page.waitForTimeout(600);
+    check(scope, 'the page could not be saved: the service’s form goes back to what the page carries', keptNow().thanks === 'Thank you!' && w.posts.length === 4 && w.posts[2].form.thanks === 'See you soon.' && w.posts[3].form.thanks === 'Thank you!'
+      && w.posts[3].form.id === ID && w.puts.length === 2, `kept "${keptNow().thanks}", ${w.posts.length} sent to be kept, ${w.puts.length} commit(s)`);
+    await shot(page, '12-page-not-saved');
+    w.failPut = false;
+    await page.keyboard.press('Escape');
+    await publish();
+    await until(() => w.puts.length >= 3);
+    check(scope, 'Publish pressed again keeps the change and commits the page', keptNow().thanks === 'See you soon.' && w.posts.length === 5 && w.puts.length === 3, `kept "${keptNow().thanks}", ${w.posts.length} sent to be kept, ${w.puts.length} commit(s)`);
+
+    // ── 8. Undo of that publish: the page goes back, and the service's form with it ──
+    const undo = page.locator('#kiln-status').getByRole('button', { name: 'Undo' });
+    const offered = await undo.count();
+    if (offered) await press(page, undo);
+    await until(() => w.posts.length >= 6);
+    await page.waitForTimeout(800);
+    check(scope, 'Undo of a publish puts the page back, and the service’s form with it', offered === 1 && w.puts.length === 4 && keptNow().thanks === 'Thank you!' && w.posts.length === 6 && w.posts[5].form.thanks === 'Thank you!',
+      `${offered} offer(s), ${w.puts.length} commit(s), kept "${keptNow().thanks}", ${w.posts.length} sent to be kept`);
+
+    // ── 9. "Remove the form": off the page at Publish, the service told only after ──
+    await openForm();
+    const remove = card(page).locator('#kiln-form-remove');
+    if (await remove.count()) await remove.scrollIntoViewIfNeeded();
+    const boxes = await card(page).locator('.kiln-modal-actions button').evaluateAll(bs => bs.map((b) => { const r = b.getBoundingClientRect(); return { t: b.textContent.trim(), l: r.left, r: r.right, top: r.top, b: r.bottom }; }));
+    const apart = boxes.every((a, i) => boxes.every((c, j) => i === j || a.r <= c.l + 1 || c.r <= a.l + 1 || a.b <= c.top + 1 || c.b <= a.top + 1));
+    const inside = boxes.every(b => b.l >= 0 && b.r <= size.width);
+    const removeSeen = await remove.count() ? await hit(remove) : { ok: false, why: 'not there' };
+    check(scope, 'the panel of a published form offers "Remove the form", clear of Cancel and Save and inside the screen', boxes.length === 3 && boxes[0].t === 'Remove the form' && apart && inside && removeSeen.ok,
+      `${boxes.map(b => `${b.t} ${Math.round(b.l)}-${Math.round(b.r)}@${Math.round(b.top)}`).join(' | ')} ${removeSeen.why || ''}`);
+    await shot(page, '13-remove-the-form');
+    if (await remove.count()) await press(page, remove);
+    await page.locator('#kiln-modal').waitFor({ state: 'detached', timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    const status = await words(page.locator('#kiln-status'));
+    check(scope, 'pressing it takes the form and its section off the page shown, says what Publish will do, and tells the service nothing yet', (await formsShown()) === 0 && (await page.locator('section.kiln-form-section').count()) === 0
+      && /The form is removed\. Publish to take it off the page: Kiln stops taking entries for it then, and keeps the ones it has\./.test(status) && w.told.length === 0 && w.dialogs.length === 0, `${await formsShown()} form(s); "${status.slice(0, 140)}"; told ${JSON.stringify(w.told)}`);
+    await shot(page, '14-form-removed');
+    await page.evaluate(() => document.getElementById('kiln-undo-btn')?.click());
+    await page.waitForTimeout(300);
+    const back = await formsShown();
+    await page.evaluate(() => document.getElementById('kiln-redo-btn')?.click());
+    await page.waitForTimeout(300);
+    check(scope, 'Undo brings the form back, and Redo removes it again', back === 1 && (await formsShown()) === 0, `${back} after Undo, ${await formsShown()} after Redo`);
+    const putsBefore = w.puts.length;
+    await publish();
+    await until(() => w.told.length >= 1);
+    const sent3 = w.puts.length > putsBefore ? Buffer.from(w.puts.at(-1).content, 'base64').toString() : 'data-kiln-form (no commit)';
+    check(scope, 'Publish commits the page without the form or its section, and only then tells the service, which closes the form', w.puts.length === putsBefore + 1 && !sent3.includes('data-kiln-form') && !sent3.includes('kiln-form-section')
+      && JSON.stringify(w.told) === JSON.stringify([{ off: ID, after: putsBefore + 1 }]), `${w.puts.length - putsBefore} commit(s); told ${JSON.stringify(w.told)}`);
+    await shot(page, '15-removed-and-published');
     await page.keyboard.press('Escape');
     check(scope, 'no script errors', errors.length === 0, errors.join(' | ').slice(0, 200));
     check(scope, 'nothing outside the local server, the worker and the forms address was needed', w.blocked.length === 0, w.blocked.slice(0, 3).join(', '));
@@ -5908,7 +6009,7 @@ try {
   // the site owner with an owner session: no GitHub token in the browser, everything through the worker, and the old way moved over
   for (const size of [SIZES[0], SIZES[1]]) await guarded(`${size.width}x${size.height} owner       `, () => runOwner(browser, size));
   // forms: Add a section offers Form only when the service says forms are on; the panel, the page's plain form, Publish, a refusal, a phone
-  for (const size of [SIZES[0], SIZES[1]]) await guarded(`${size.width}x${size.height} forms       `, () => runForms(browser, size));
+  for (const size of SIZES.slice(0, 3)) await guarded(`${size.width}x${size.height} forms       `, () => runForms(browser, size));
 } finally { await browser.close(); }
 
 console.log(lines.join('\n'));

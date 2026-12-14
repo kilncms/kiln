@@ -119,6 +119,8 @@ export const HONEYPOT = '_kiln_hp';
 const PAGE_FIELD = '_kiln_page', TOKEN = 'cf-turnstile-response';
 // One press of Send, named by the form script: 32 hex characters, sent again with the same entry when its answer was lost.
 const SEND_FIELD = '_kiln_send', SEND_KEY = /^[a-f0-9]{32}$/;
+// The mark of the field list a page's form was written from (formHtml), sent with every entry: checkEntry reads it.
+const STAMP_FIELD = '_kiln_v', STAMP = /^[a-f0-9]{8}$/;
 // Every mark that ends a line where an email is read: a line or paragraph separator and a next-line mark as well as the plain ones.
 const LINE_ENDS = /\r\n?|[\n\u000b\u000c\u0085\u2028\u2029]/;
 const TURNSTILE_VERIFY = 'https://challenges.cloudflare.com/turnstile/v0/siteverify';
@@ -215,6 +217,19 @@ export function looksLikeCard(v) {
   return false;
 }
 
+/**
+ * A short mark of a field list: its names, its kinds and which are required, as eight hex letters. A form's HTML
+ * carries the mark of the list it was written from (a hidden `_kiln_v`), so the service can tell whether a visitor's
+ * page has the form's list as it is now or as it was before its newest change. It is no secret and proves nothing:
+ * the most a visitor gains by changing it is to be judged by the other of those two lists.
+ */
+export function fieldsStamp(fields) {
+  const text = (Array.isArray(fields) ? fields : []).map(f => `${f?.name}\u0000${f?.type}\u0000${f?.required ? 1 : 0}`).join('\u0001');
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) { h ^= text.charCodeAt(i); h = Math.imul(h, 0x01000193); }
+  return (h >>> 0).toString(16).padStart(8, '0');
+}
+
 /** The owner's fields, cleaned: { ok, fields } or { ok: false, code, field }. */
 export function cleanFields(list) {
   if (!Array.isArray(list) || !list.length) return { ok: false, code: 'no_fields' };
@@ -303,17 +318,23 @@ const firstOf = (values, name) => (values.get(name) || []).find(v => String(v).t
 /**
  * The entry checked against the owner's fields: { ok, data, list, replyTo }
  * or { ok: false, code, label }. Only the owner's fields are kept; anything
- * else sent with them is left out. A required field left empty is refused
- * only when the entry names the field: the page the visitor has is the one
- * that was published, and a field the owner added since (in the dashboard, or
- * in a change not yet published) is not on it, so its entry does not name it.
- * A text field, a dropdown or a date on the page is always named, empty or
- * not; a tick box is named only when ticked, and the browser's own `required`
- * holds that one.
+ * else sent with them is left out.
+ *
+ * A required field left empty is refused whether the entry names it or not,
+ * so leaving a name out is no way past it, and a required tick box (which a
+ * browser names only when ticked) is asked for like any other field. Which
+ * fields are required is read from the list the visitor's page has: `prev` is
+ * the list the form had before its newest change, and an entry whose mark
+ * (fieldsStamp, sent as `_kiln_v`) is that list's is judged by it, so a page
+ * published before a field was added or made required still sends. Any other
+ * mark, or none, is judged by the list as it is now.
  */
-export function checkEntry(fields, values) {
+export function checkEntry(fields, values, prev = null) {
   const data = Object.create(null), list = [];   // a field may be named __proto__ or constructor
   let replyTo = null;
+  const mark = String(firstOf(values, STAMP_FIELD)).trim();
+  const older = Array.isArray(prev) && prev.length && STAMP.test(mark) && mark === fieldsStamp(prev) && mark !== fieldsStamp(fields)
+    ? new Map(prev.map(f => [f.name, f])) : null;
   for (const f of fields) {
     const all = (values.get(f.name) || []).map(String);
     let v;
@@ -322,7 +343,7 @@ export function checkEntry(fields, values) {
     else v = (all.find(x => x.trim()) || '').replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
     const no = (code) => ({ ok: false, code, label: f.label, name: f.name });   // the name too, so the form script can put the words next to the field
     if (v.length > (f.type === 'textarea' ? MOST_LONG : MOST_SHORT)) return no('too_long');
-    if (!v) { if (f.required && values.has(f.name)) return no('required'); }
+    if (!v) { if (older ? older.get(f.name)?.required === true : f.required) return no('required'); }
     else if (f.type === 'email') { const e = mailAddress(v); if (!e) return no('bad_email'); replyTo = replyTo || e; }
     else if (f.type === 'tel' && !(/^[0-9+().\-\s\/#*xext]{3,40}$/i.test(v) && (v.match(/\d/g) || []).length >= 3)) return no('bad_phone');
     else if (f.type === 'select' && !(f.options || []).includes(v)) return no('bad_choice');
@@ -522,6 +543,7 @@ function checkPage(env, form, values, page) {
   // The page the entry came from goes on with it (as host and path): the check page's own post sends no referrer.
   const hidden = form.fieldsList.map(f => f.name).flatMap(n => (values.get(n) || []).map(v => `<input type="hidden" name="${esc(n)}" value="${esc(v)}">`)).join('')
     + (page ? `<input type="hidden" name="${PAGE_FIELD}" value="${esc(`https://${page}`)}">` : '')
+    + (STAMP.test(String(firstOf(values, STAMP_FIELD)).trim()) ? `<input type="hidden" name="${STAMP_FIELD}" value="${esc(String(firstOf(values, STAMP_FIELD)).trim())}">` : '')   // which field list the visitor's page has
     + (SEND_KEY.test(String(firstOf(values, SEND_FIELD))) ? `<input type="hidden" name="${SEND_FIELD}" value="${esc(firstOf(values, SEND_FIELD))}">` : '');   // the press it belongs to, so it is kept once
   const inner = `<h1>One moment</h1><p>Kiln is checking that a person is sending this form on ${esc(hostOf(form.origin))}. It sends by itself when the check is done.</p>`
     + `<form id="kf" method="post" action="/f/${esc(form.id)}">${hidden}<div class="cf-turnstile" data-sitekey="${esc(siteKey(env))}" data-action="${TURNSTILE_ACTION}" data-cdata="${esc(form.id)}" data-callback="kilnChecked"></div><button type="submit">Send</button></form>`
@@ -616,7 +638,7 @@ export async function formsPublic(request, env, { now = Date.now() } = {}) {
   const db = env.kiln_cloud;
   let form = null;
   try {
-    form = await db.prepare(`SELECT f.id, f.site_id, f.name, f.fields, f.thanks, f.redirect, f.notify_owner, f.off, s.account_id, s.origin, s.status, s.access_until
+    form = await db.prepare(`SELECT f.*, s.account_id, s.origin, s.status, s.access_until
       FROM forms f JOIN sites s ON s.id = f.site_id WHERE f.id = ?`).bind(id).first();
   } catch (e) {
     console.warn(JSON.stringify({ evt: notReady(e) ? 'forms_not_ready' : 'form_not_read', detail: String(e?.message || e).slice(0, 160) }));
@@ -663,7 +685,11 @@ export async function formsPublic(request, env, { now = Date.now() } = {}) {
   if (!token && !asJson && !(from && site.includes(from))) return refuse('elsewhere', 403);
   if (realOrigin && !(from && (site.includes(from) || from === url.host.toLowerCase()))) return refuse('elsewhere', 403);
 
-  const entry = checkEntry(form.fieldsList, values);
+  // The list before this one (forms.fields_prev, migration 0043; not there on a database 0043 has not reached, and the
+  // entry is then judged by the list as it is now): a page that still has it is judged by it.
+  let before = null;
+  try { before = form.fields_prev ? JSON.parse(form.fields_prev) : null; } catch { before = null; }
+  const entry = checkEntry(form.fieldsList, values, Array.isArray(before) ? before : null);
   if (!entry.ok) return refuse(entry.code, 400, entry.label || '', entry.name || '');
   const page = pageOf(firstOf(values, PAGE_FIELD), request.headers.get('Referer'));
   if (!token) return asJson ? refuse('check', 400) : checkPage(env, form, values, page);
@@ -1030,6 +1056,7 @@ export function formHtml(form, action) {
     else if (f.type === 'select') lines.push(`  <p>${label}<br><select id="${esc(id)}" name="${esc(f.name)}"${req}><option value="">Choose one</option>${(f.options || []).map(o => `<option>${esc(o)}</option>`).join('')}</select></p>`);
     else lines.push(`  <p>${label}<br><input type="${esc(f.type)}" id="${esc(id)}" name="${esc(f.name)}"${f.type === 'email' ? ' autocomplete="email"' : f.type === 'tel' ? ' autocomplete="tel"' : ''}${req}></p>`);
   }
+  lines.push(`  <input type="hidden" name="${STAMP_FIELD}" value="${fieldsStamp(fields)}">`);   // which field list this page has (checkEntry)
   lines.push(`  <p style="position:absolute;left:-10000px" aria-hidden="true"><label>Leave this empty <input type="text" name="${HONEYPOT}" tabindex="-1" autocomplete="off"></label></p>`);
   lines.push(`  <p><button type="submit">${esc(oneLine(form.button, 80) || 'Send')}</button></p>`, '</form>');
   return lines.join('\n');
@@ -1050,6 +1077,7 @@ const FORM_WORDS = {
   bad_form: 'The form did not arrive in a way Kiln can read.',
   too_many_forms: `A site can have at most ${MOST_FORMS} forms.`,
   no_such_form: 'That form is not on this site.',
+  changed_elsewhere: 'This form was changed somewhere else after you opened it here: in another tab, or in the dashboard.',
   bad_address: 'That does not look like an email address. Please check it and try again.',
   too_many_recipients: `A form can send its entries to at most ${MOST_RECIPIENTS} addresses besides yours.`,
   recipient_stopped: 'That address asked to get nothing from your forms, and Kiln has asked it once more already, so it cannot ask again.',
@@ -1226,7 +1254,7 @@ export async function formsCloud(request, env, url, path, sess, { now = Date.now
  * page and saves for real when the owner presses Publish, so a form visitors are sending never changes under a page
  * that still has its old fields, and a form the owner started and left is never made.
  */
-async function saveForm(env, url, db, site, accountId, body, formId, now, { check = false } = {}) {
+async function saveForm(env, url, db, site, accountId, body, formId, now, { check = false, was = null, also = 0 } = {}) {
   const ownForm = async () => (FORM_ID.test(formId) ? db.prepare('SELECT * FROM forms WHERE id = ? AND site_id = ?').bind(formId, site.id).first() : null);
   const given = body.form && typeof body.form === 'object' ? body.form : null;
   const clean = cleanForm(given, site.origin);
@@ -1235,9 +1263,16 @@ async function saveForm(env, url, db, site, accountId, body, formId, now, { chec
   if (given.id !== undefined && given.id !== null && given.id !== '') {
     const prev = await ownForm();
     if (!prev) return formRefused('no_such_form', 404);
-    if (check) return out({ ok: true, checked: true, form: { id: prev.id, name: given.name === undefined ? prev.name : f.name, fields: f.fields, thanks: (given.thanks === undefined ? prev.thanks : f.thanks) || DEFAULT_THANKS, action: formAction(env, url, prev.id) } });
+    // Read in one tab and changed since in another, or in the dashboard: said, and not written over. `was` is the
+    // updated_at the editor's copy of the form has (the dashboard names none, and is taken as before).
+    if (was !== null && was !== undefined && Number(was) !== Number(prev.updated_at)) return formRefused('changed_elsewhere', 409, { updated_at: prev.updated_at });
+    if (check) return out({ ok: true, checked: true, form: { updated_at: prev.updated_at, id: prev.id, name: given.name === undefined ? prev.name : f.name, fields: f.fields, thanks: (given.thanks === undefined ? prev.thanks : f.thanks) || DEFAULT_THANKS, action: formAction(env, url, prev.id) } });
     // A change names what it changes: a setting it leaves out keeps its stored value (the fields are always sent).
     const kept = (k, v) => (given[k] === undefined ? prev[k] : v);
+    // A changed field list: the one before it is kept beside it (migration 0043), for the pages that still have it (checkEntry).
+    if (JSON.stringify(f.fields) !== prev.fields) {
+      try { await db.prepare('UPDATE forms SET fields_prev = fields WHERE id = ? AND site_id = ?').bind(formId, site.id).run(); } catch (e) { if (!notReady(e)) throw e; }
+    }
     await db.prepare('UPDATE forms SET name = ?, fields = ?, thanks = ?, redirect = ?, notify_owner = ?, off = ?, updated_at = ? WHERE id = ? AND site_id = ?')
       .bind(kept('name', f.name), JSON.stringify(f.fields), kept('thanks', f.thanks), kept('redirect', f.redirect || null), kept('notify_owner', f.notify_owner ? 1 : 0), kept('off', f.off ? 1 : 0), now, formId, site.id).run();
     // Email switched back on: the stop link in the emails before (perhaps quoted in a reply) stops working; the next email has a new one.
@@ -1246,7 +1281,8 @@ async function saveForm(env, url, db, site, accountId, body, formId, now, { chec
     }
   } else {
     const n = Number((await db.prepare('SELECT COUNT(*) AS n FROM forms WHERE site_id = ?').bind(site.id).first())?.n) || 0;
-    if (n >= MOST_FORMS) return formRefused('too_many_forms', 409);
+    // `also`: the other new forms the same Publish would make, counted at the check so that none is made without its page.
+    if (n + (check ? also : 0) >= MOST_FORMS) return formRefused('too_many_forms', 409);
     if (check) return out({ ok: true, checked: true, form: { id: '', name: f.name, fields: f.fields, thanks: f.thanks || DEFAULT_THANKS, action: '' } });
     const id = newId();
     await db.prepare('INSERT INTO forms (id, site_id, name, fields, thanks, redirect, notify_owner, off, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
@@ -1277,8 +1313,9 @@ async function editorSite(db, sess, kept) {
 /**
  * GET|POST /editor/forms, for the editor of the site's owner (`owner`, the owner session routeRequest found; an invited
  * editor has none and is refused). GET: the site's forms. POST {form: {id?, name, fields, thanks?, redirect?}}: make or
- * change one, as /cloud/forms does; with `check: true` beside the form it is checked and not kept (saveForm). Both
- * answer 404 while FORMS is off.
+ * change one, as /cloud/forms does; with `check: true` beside the form it is checked and not kept (saveForm), `was`
+ * (the updated_at the editor read) refuses a form changed elsewhere since, and `also` counts the other new forms of
+ * the same Publish. POST {off: id}, {on: id} and {unmake: id} are the editor's own (below). All answer 404 while FORMS is off.
  *
  * An owner session lasts months and is not proof that the person may still change the site: `mayChange` asks that
  * (index.js requirePush: GitHub's word on the repository, which also holds the session to the repository it was made
@@ -1298,11 +1335,33 @@ export async function formsEditor(request, env, url, owner, { kept = false, now 
     if (!write) {
       const { results } = await db.prepare('SELECT * FROM forms WHERE site_id = ? ORDER BY created_at, id').bind(site.id).all();
       return out({ ok: true, on: true, most_forms: MOST_FORMS, most_fields: MOST_FIELDS, types: FIELD_TYPES, default_thanks: DEFAULT_THANKS,
-        forms: (results || []).map(r => { const f = formOut(env, url, { ...r, entries: 0, newest: null }, null); return { id: f.id, name: f.name, fields: f.fields, thanks: f.thanks, redirect: f.redirect, off: f.off, action: f.action }; }) });
+        forms: (results || []).map(r => { const f = formOut(env, url, { ...r, entries: 0, newest: null }, null); return { id: f.id, name: f.name, fields: f.fields, thanks: f.thanks, redirect: f.redirect, off: f.off, action: f.action, updated_at: f.updated_at }; }) });
     }
     if (!siteHasAccess(site, now)) return formRefused('no_plan', 403);
+    const ownForm = async (id) => (FORM_ID.test(id) ? db.prepare('SELECT * FROM forms WHERE id = ? AND site_id = ?').bind(id, site.id).first() : null);
+    // {off: id}: a form taken off its page in the editor, told here once that page is published. It stops taking
+    // entries; what it has stays, for the owner to read or to remove in the dashboard. {on: id} undoes exactly that.
+    for (const [verb, off] of [['off', 1], ['on', 0]]) {
+      if (typeof body?.[verb] !== 'string') continue;
+      const prev = await ownForm(body[verb]);
+      if (!prev) return formRefused('no_such_form', 404);
+      await db.prepare('UPDATE forms SET off = ?, updated_at = ? WHERE id = ? AND site_id = ?').bind(off, now, prev.id, site.id).run();
+      return out({ ok: true, id: prev.id, off: !!off, was_off: !!prev.off, updated_at: now });
+    }
+    // {unmake: id}: a form a Publish made whose page was then not published, or whose publish was undone. No page has
+    // it, so it is taken away again and does not count. One that has an entry all the same is left as it is.
+    if (typeof body?.unmake === 'string') {
+      const prev = await ownForm(body.unmake);
+      if (!prev) return out({ ok: true, unmade: true });
+      const n = Number((await db.prepare('SELECT COUNT(*) AS n FROM form_entries WHERE form_id = ?').bind(prev.id).first())?.n) || 0;
+      if (n) return out({ ok: true, id: prev.id, unmade: false });
+      await db.prepare('DELETE FROM forms WHERE id = ? AND site_id = ?').bind(prev.id, site.id).run();
+      try { await db.prepare('DELETE FROM form_recipients WHERE form_id = ?').bind(prev.id).run(); } catch { /* a database before 0042 has none */ }
+      return out({ ok: true, id: prev.id, unmade: true });
+    }
     const given = body?.form && typeof body.form === 'object' ? body.form : null;
-    return await saveForm(env, url, db, site, site.account_id, { form: given }, String(given?.id || ''), now, { check: body?.check === true });
+    return await saveForm(env, url, db, site, site.account_id, { form: given }, String(given?.id || ''), now,
+      { check: body?.check === true, was: body?.was ?? null, also: Math.min(MOST_FORMS, Math.max(0, Math.floor(Number(body?.also)) || 0)) });
   } catch (e) {
     console.warn(JSON.stringify({ evt: notReady(e) ? 'forms_not_ready' : 'editor_form_not_saved', detail: String(e?.message || e).slice(0, 160) }));
     return formRefused('not_ready', 503);
