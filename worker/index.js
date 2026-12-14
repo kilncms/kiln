@@ -319,11 +319,13 @@ async function routeRequest(request, env, ctx) {
   const path = url.pathname;
   try {
     // The forms host (FORMS_ORIGIN, when it is a host of its own): forms and nothing else, so no other page of the service answers there.
-    if (formsOnlyHost(env, url)) return path.startsWith('/f/') ? await formsPublic(request, env) : new Response('Not found', { status: 404 });
+    // The forms' link pages (/f/confirm/, /f/stop/, /f/off/) each read the database: counted for the address, as /notes/stop is.
+    const formLink = /^\/f\/(confirm|stop|off)\//.test(path);
+    if (formsOnlyHost(env, url)) return path.startsWith('/f/') ? ((formLink && await rateLimited(request, env)) || await formsPublic(request, env)) : new Response('Not found', { status: 404 });
     // The box on kilncms.com (prospects.js): its own preflight and its own two origins, apart from the editors' CORS.
     if (path === '/prospects/ask') return await prospectsAsk(request, env);
     // A form on a customer's site (forms.js): public, its own preflight, open to every origin (it holds no session). 404 while FORMS is off.
-    if (path.startsWith('/f/')) return await formsPublic(request, env);
+    if (path.startsWith('/f/')) return (formLink && await rateLimited(request, env)) || await formsPublic(request, env);
     if (request.method === 'OPTIONS') return await cors(env, request, new Response(null, { status: 204 }));
     // GitHub tells the App when a repository changes: a hosted site is then
     // published again (hosted.js). Signed by GitHub, so it needs no session.
