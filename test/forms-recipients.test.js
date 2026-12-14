@@ -644,3 +644,22 @@ test('FORMS off: the address in use but never confirmed, given again, is sent no
   assert.equal(r.status, 200, r.text);
   assert.deepEqual([r.json.email, r.json.pending, sent.length], ['ada@example.com', null, 0]);
 });
+
+test('a site in its free days with no card sends no confirm links; with a card on file, or a paid plan, it does', { skip: d1Skip }, async () => {
+  const { env, sent, db } = world();
+  const form = await makeForm(env);
+  db.exec("UPDATE sites SET status = 'trialing', created_at = ? WHERE id = 'site-1'", Date.now() - 86400e3);
+  const n0 = sent.length;
+  const r = await addTo(env, form.id, 'cara@example.com');
+  assert.deepEqual([r.status, r.json.code, sent.length], [403, 'recipients_need_card', n0]);
+  assert.match(r.json.error, /plan or a card on file/);
+  assert.equal(db.all('SELECT id FROM form_recipients').length, 0);
+  // A card taken early (CARD_EARLY): a subscription in Stripe's trial.
+  db.exec("UPDATE sites SET stripe_subscription_id = 'sub_early' WHERE id = 'site-1'");
+  assert.equal((await addTo(env, form.id, 'cara@example.com')).status, 201);
+  // Cancelled before the first charge: no longer a card on file.
+  db.exec("UPDATE sites SET status = 'canceled', access_until = ? WHERE id = 'site-1'", Date.now() + 3 * 86400e3);
+  assert.equal((await addTo(env, form.id, 'dan@example.com')).json.code, 'recipients_need_card');
+  db.exec("UPDATE sites SET status = 'active', stripe_subscription_id = NULL WHERE id = 'site-1'");
+  assert.equal((await addTo(env, form.id, 'dan@example.com')).status, 201);
+});

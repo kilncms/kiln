@@ -70,7 +70,8 @@ import { mailAddress, addressSql, customerMailOn, POSTAL } from './mail.js';
 import { readBodyCapped } from './body.js';
 import { alertFormsLimit, alertRecipientLimit } from './owner-alerts.js';   // owner-alerts.js imports cloud.js, which imports this file: only functions cross, called later
 import { connectionGroup } from './prospects.js';
-import { siteHasAccess } from './cloud.js';   // cloud.js imports this file: only functions cross, called later
+import { siteHasAccess } from './cloud.js';
+import { subscriptionOf, neverCharged } from './billing.js';   // cloud.js imports this file: only functions cross, called later
 import { notReady, formsOn, formsHost, formsRecipientsOn, addressConfirmOn } from './engage.js';
 import { EMAIL_LINKS_PER_DAY } from './address.js';   // address.js does not import this file
 export { formsOn, formsHost, formsRecipientsOn };
@@ -987,6 +988,7 @@ const FORM_WORDS = {
   recipient_stopped: 'That address asked to get nothing from your forms, and Kiln has asked it once more already, so it cannot ask again.',
   recipients_off: 'Sending entries to more addresses is not switched on yet.',
   no_access: 'This site has no plan running, so Kiln sends no links for it.',
+  recipients_need_card: 'Kiln sends entries to more addresses once this site has a plan or a card on file. Add a card, then add the address again.',
   recipients_busy: 'Kiln is sending a lot of these just now. Try again in an hour.',
   recipient_just_sent: `Kiln sent that address a link a few minutes ago. Try again in ${RECIPIENT_AGAIN_MINUTES} minutes.`,
   recipient_asked_often: 'Kiln has sent several of these today. Try again tomorrow.',
@@ -997,6 +999,19 @@ const FORM_WORDS = {
   owner_only: 'Only the site’s owner can add or change a form.',
   no_plan: 'This site has no plan running just now, so its forms cannot be changed.',
 };
+/**
+ * Confirm emails to extra addresses go out under Kiln's own address, so a site in its free days with no card (which
+ * takes nothing but a GitHub account) may not send them: the site must have a paid plan (`active`), or a card on file
+ * (a subscription: in Stripe's trial under CARD_EARLY, or paid and set to end). A card added in the free days and
+ * cancelled before the first charge does not count.
+ */
+async function paidOrCard(db, site, now) {
+  if (!siteHasAccess(site, now)) return false;
+  if (site.status === 'active') return true;
+  let row = null;
+  try { row = await db.prepare('SELECT * FROM sites WHERE id = ?').bind(site.id).first(); } catch { row = null; }
+  return !!(row && subscriptionOf(row) && !neverCharged(row));
+}
 const formRefused = (code, status = 400, more = {}) => out({ error: FORM_WORDS[code] || FORM_WORDS.bad_form, code, ...more }, status);
 const newId = () => { const b = crypto.getRandomValues(new Uint8Array(20)); return [...b].map(x => 'abcdefghijklmnopqrstuvwxyz0123456789'[x % 36]).join(''); };
 /** The address a form's page posts to: FORMS_ORIGIN when it is set (it is in every page's HTML, so it must not change), else this service's own. */
@@ -1048,6 +1063,7 @@ export async function formsCloud(request, env, url, path, sess, { now = Date.now
     if (path === '/cloud/forms/recipients' && write) {
       if (!formsRecipientsOn(env)) return formRefused('recipients_off', 404);
       if (!siteHasAccess(site, now)) return formRefused('no_access', 403);
+      if (!(await paidOrCard(db, site, now))) return formRefused('recipients_need_card', 403);
       const email = mailAddress(typeof body.email === 'string' ? body.email.trim() : '');
       if (!email) return formRefused('bad_address');
       const rows = await recipientsOf(db, 'form', form.id);
