@@ -9126,8 +9126,9 @@ async function editorForms() {
   let on = false, list = [];
   try {
     if (mode === 'admin' && !cfg.sandbox && cfg.worker) {
-      const res = await fetch(`${cfg.worker}/editor/forms`, { headers: workerAuthHeaders() });
-      if (res.ok) { const j = await res.json(); on = j?.on === true; list = Array.isArray(j?.forms) ? j.forms : []; }
+      // Through the one door (ask), so an ended sign-in is handled as everywhere else; any refusal leaves forms off.
+      const j = await ask('/editor/forms');
+      on = j?.on === true; list = Array.isArray(j?.forms) ? j.forms : [];
     }
   } catch { /* forms stay off */ }
   state.forms = { on, list };
@@ -9204,15 +9205,14 @@ function formPanel({ anchor = null, el = null } = {}) {
     save.disabled = true;
     const was = save.textContent;
     save.textContent = 'Saving…';
-    let res = null, j = null;
+    let j = null, refusal = '';
     try {
-      res = await fetch(`${cfg.worker}/editor/forms`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...workerAuthHeaders() }, body: JSON.stringify({ form: formForService(model) }) });
-      j = await res.json().catch(() => null);
-    } catch { /* said below */ }
-    if (!res || !res.ok || !j?.form?.id) {
+      j = await ask('/editor/forms', { method: 'POST', body: { form: formForService(model) } });
+    } catch (e) { refusal = typeof e?.data?.error === 'string' ? e.data.error : ''; }
+    if (!j?.form?.id) {
       save.disabled = false;
       save.textContent = was;
-      return say(j?.error || 'Kiln could not save the form just now. Check your connection and try again.');
+      return say(refusal || 'Kiln could not save the form just now. Check your connection and try again.');
     }
     const saved = j.form;
     state.forms.list = [...state.forms.list.filter(f => f.id !== saved.id), { id: saved.id, name: saved.name, fields: saved.fields, thanks: saved.thanks, action: saved.action }];
