@@ -857,8 +857,8 @@ async function recipientHourUsed(env, db, now) {
 
 /** GET shows one button; only its POST confirms or stops, so a mail scanner that opens links changes nothing. A stop link works while FORMS is off, on the service's own host and on FORMS_ORIGIN's. */
 async function recipientLink(request, env, url, kind, token, now) {
-  // Not tied to FORMS_ORIGIN's host: a link names the host in use when it was sent, and must keep working if FORMS_ORIGIN
-  // is set or changed later. The pages hold no visitor's words, only an escaped address and host, and the token decides.
+  // With FORMS_ORIGIN set this answers only there (formsPublic sends a link that reached another host on with a 308), as
+  // the page shows the site's host, which the customer chose. A link names the host in use when it was sent and keeps working.
   if (!env?.kiln_cloud || (kind === 'confirm' && !formsRecipientsOn(env))) return new Response('Not found', { status: 404 });
   if (!['GET', 'HEAD', 'POST'].includes(request.method)) return new Response('Method not allowed', { status: 405, headers: { Allow: 'GET, POST' } });
   const db = env.kiln_cloud, post = request.method === 'POST';
@@ -916,10 +916,10 @@ async function recipientLink(request, env, url, kind, token, now) {
  * button and only its POST acts, so a mail scanner that opens links changes
  * nothing. It switches off "Email each entry to me" for that form; the entries
  * are still kept, and the form's Settings in the dashboard switch it back on.
- * It works while FORMS is off, on the service's own host and on FORMS_ORIGIN's.
+ * It works while FORMS is off; with FORMS_ORIGIN set it answers only there (the page shows the owner's form name).
  */
 async function ownerOff(request, env, url, token, now) {
-  if (!env?.kiln_cloud) return new Response('Not found', { status: 404 });   // any host, as recipientLink
+  if (!env?.kiln_cloud) return new Response('Not found', { status: 404 });
   if (!['GET', 'HEAD', 'POST'].includes(request.method)) return new Response('Method not allowed', { status: 405, headers: { Allow: 'GET, POST' } });
   const db = env.kiln_cloud;
   let f = null;
