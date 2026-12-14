@@ -176,7 +176,7 @@ test('the service and the page are kept together: checked as one lot, put back w
   assert.match(settle, /if \(waiting\.length > 1\) \{/);
   assert.match(settle, /check: true, \.\.\.\(!op\.form\.id \? \{ also: news - 1 \}/);
   assert.match(settle, /await unsettleForms\(done\);/);
-  assert.match(MAIN, /if \(!committed\) \{ await unsettleForms\(formsKept\); publishFailed\(err, opts\); return; \}/);
+  assert.match(MAIN, /if \(!committed\) await unsettleForms\(formsKept\);[^\n]*\n\s*if \(!committed\) \{ publishFailed\(err, opts\); return; \}/);
   assert.match(fn('undoPublish'), /const formNote = await formsBack\(rec\.structural\);/);
   const un = fn('unsettleForms');
   assert.match(un, /formsPost\(\{ unmake: op\.formId \}/);
