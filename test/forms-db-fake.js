@@ -53,8 +53,8 @@ export function formsDb({ sites = [], forms = [], entries = [] } = {}) {
     'DELETE FROM form_recipients WHERE form_id = ?': { run: () => 0 },
     'UPDATE gates SET n = n - 1 WHERE key = ? AND n > 0': { run: ([key]) => { const g = t.gates.get(key); if (!g || g.n <= 0) return 0; g.n--; return 1; } },
     'SELECT COUNT(*) AS n FROM form_entries WHERE site_id = ?': { first: ([site]) => ({ n: t.entries.filter(e => e.site_id === site).length }) },
-    'INSERT INTO form_entries (form_id, site_id, at, expires_at, data, page, emailed) VALUES (?, ?, ?, ?, ?, ?, 0) RETURNING id':
-      { first: ([form_id, site_id, at, expires_at, data, page]) => { const id = ++count.entry; t.entries.push({ id, form_id, site_id, at, expires_at, data, page, emailed: 0, not_emailed: null, copies: 0 }); return { id }; } },
+    'INSERT INTO form_entries (form_id, site_id, at, expires_at, data, page, emailed) SELECT ?, ?, ?, ?, ?, ?, 0 WHERE EXISTS (SELECT 1 FROM forms WHERE id = ? AND off = 0) RETURNING id':
+      { first: ([form_id, site_id, at, expires_at, data, page, open]) => { const f = t.forms.find(x => x.id === open); if (!f || Number(f.off)) return null; const id = ++count.entry; t.entries.push({ id, form_id, site_id, at, expires_at, data, page, emailed: 0, not_emailed: null, copies: 0 }); return { id }; } },
     'UPDATE form_entries SET not_emailed = ? WHERE id = ?': { run: ([why, id]) => { const e = t.entries.find(x => x.id === id); if (e) e.not_emailed = why; return e ? 1 : 0; } },
     'SELECT * FROM form_entries WHERE form_id = ? AND expires_at > ? ORDER BY id DESC LIMIT ?':
       { all: ([form, now, most]) => of(form).filter(e => e.expires_at > now).sort((a, b) => b.id - a.id).slice(0, most).map(e => ({ ...e })) },

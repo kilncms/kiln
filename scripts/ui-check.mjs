@@ -5549,8 +5549,8 @@ async function runForms(browser, size) {
   const card = (page) => page.locator('#kiln-modal .kiln-modal-card');
   const shot = async (page, step) => { if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `forms-${step}-${size.width}.png`) }); };
 
-  /** One browser, signed in as the owner, with the worker this script plays answering GET /editor/forms with `answer`. */
-  async function open(answer) {
+  /** One browser, signed in as the owner, with the worker this script plays answering GET /editor/forms with `answer`. `start`: the page's HTML, shown and on file, in place of the local one. */
+  async function open(answer, start = null) {
     const context = await browser.newContext({ viewport: size, isMobile: phone, hasTouch: phone });
     await context.addInitScript(([seed, phone]) => {
       try {
@@ -5568,7 +5568,7 @@ async function runForms(browser, size) {
       Object.defineProperty(window, 'visualViewport', { configurable: true, get: () => kb });
       window.__uiKeyboard = (px) => { up = px; kb.dispatchEvent(new Event('resize')); };
     }, [{ session: S1, login: 'erik', repo: REPO, exp: Date.now() + 180 * DAY }, phone]);
-    const w = { answer, gets: 0, posts: [], backs: [], checks: [], kept: [], told: [], conflicts: [], elsewhere: null, failPut: false, clock: 100, refusal: null, formsHost: [], puts: [], blocked: [], dialogs: [], current: source, sha: 'sha0' };
+    const w = { answer, gets: 0, posts: [], backs: [], checks: [], kept: [], told: [], conflicts: [], elsewhere: null, failPut: false, clock: 100, refusal: null, formsHost: [], puts: [], blocked: [], dialogs: [], current: start || source, sha: 'sha0' };
     await context.route('**/*', async (route) => {
       const req = route.request();
       const u = new URL(req.url());
@@ -5576,6 +5576,7 @@ async function runForms(browser, size) {
       if (u.origin === ORIGIN && u.pathname.endsWith('kiln-config.js')) {
         return route.fulfill({ contentType: 'text/javascript', body: `window.KILN = { repo: '${REPO}', branch: 'main', worker: '${WORKER}', styles: [] };` });
       }
+      if (start && u.origin === ORIGIN && req.resourceType() === 'document' && u.pathname === new URL(URL_ARG).pathname) return route.fulfill({ contentType: 'text/html; charset=utf-8', body: start });
       if (u.origin === ORIGIN || u.protocol === 'data:' || u.protocol === 'blob:') return route.continue();
       // The forms service: whatever reaches it is counted (an entry sent is a POST).
       if (u.origin === FORMS) { w.formsHost.push(`${req.method()} ${u.pathname}`); return route.fulfill({ status: 404, contentType: 'text/plain', body: 'Not here' }); }
@@ -5914,7 +5915,7 @@ async function runForms(browser, size) {
     const offApart = offBoxes.every((a, i) => offBoxes.every((c, j) => i === j || a.r <= c.l + 1 || c.r <= a.l + 1 || a.b <= c.top + 1 || c.b <= a.top + 1));
     const closeBox = await page.locator('#kiln-modal .kiln-modal-x').evaluate((b) => { const r = b.getBoundingClientRect(); return { w: r.width, h: r.height }; }).catch(() => ({ w: 0, h: 0 }));
     const onSeen = await card(page).locator('#kiln-form-on').count() ? await hit(card(page).locator('#kiln-form-on')) : { ok: false, why: 'not there' };
-    check(scope, 'a form that is switched off says so when it is opened, and offers to take entries again', offTitle === 'This form is switched off' && offBoxes.map(b => b.t).join('|') === 'Close|Remove it from the page|Take entries again'
+    check(scope, 'a form that is switched off says so when it is opened, and offers to take entries again', offTitle === 'This form is switched off' && offBoxes.map(b => b.t).join('|') === 'Close|Remove it from the page|Change the form|Take entries again'
       && offApart && offBoxes.every(b => b.l >= 0 && b.r <= size.width) && onSeen.ok && (await card(page).locator('#kiln-form-save').count()) === 0 && w.dialogs.length === 0,
       `"${offTitle}"; ${offBoxes.map(b => `${b.t} ${Math.round(b.l)}-${Math.round(b.r)}@${Math.round(b.top)}`).join(' | ')} ${onSeen.why || ''}`);
     if (size.width <= 700) check(scope, 'on a phone the dialog’s buttons and its close button are 44px to press', offBoxes.every(b => b.h >= 44) && closeBox.w >= 44 && closeBox.h >= 44, `buttons ${offBoxes.map(b => Math.round(b.h)).join(', ')}; close ${Math.round(closeBox.w)}x${Math.round(closeBox.h)}`);
@@ -5978,7 +5979,7 @@ async function runForms(browser, size) {
     await page.waitForTimeout(300);
     const status = await words(page.locator('#kiln-status'));
     check(scope, 'pressing it takes the form and its section off the page shown, says what Publish will do, and tells the service nothing yet', (await formsShown()) === 0 && (await page.locator('section.kiln-form-section').count()) === 0
-      && /The form is removed, and Kiln keeps its entries\. Publish to take it off the page\./.test(status) && w.told.length === 0 && w.dialogs.length === 0, `${await formsShown()} form(s); "${status.slice(0, 140)}"; told ${JSON.stringify(w.told)}`);
+      && /The form is removed, and we keep its entries\. Publish to take it off the page\./.test(status) && w.told.length === 0 && w.dialogs.length === 0, `${await formsShown()} form(s); "${status.slice(0, 140)}"; told ${JSON.stringify(w.told)}`);
     await shot(page, '14-form-removed');
     await page.evaluate(() => document.getElementById('kiln-undo-btn')?.click());
     await page.waitForTimeout(300);
@@ -5997,6 +5998,104 @@ async function runForms(browser, size) {
     check(scope, 'no script errors', errors.length === 0, errors.join(' | ').slice(0, 200));
     check(scope, 'nothing outside the local server, the worker and the forms address was needed', w.blocked.length === 0, w.blocked.slice(0, 3).join(', '));
   } finally { await context.close(); }
+
+  // A page that already carries a Kiln form as it opens: the local page with one written into it, as the editor writes it.
+  const panel = await import('../src/editor/forms-panel.js');
+  const OLDER = [{ name: 'name', label: 'Your name', type: 'text', required: true }, { name: 'email', label: 'Email', type: 'email', required: true }];
+  const NEWER = [...OLDER, { name: 'phone', label: 'Phone', type: 'tel', required: true }];
+  const withForm = (fields) => source.replace(/<\/main>/i, `${panel.formSection(panel.formHtml({ id: ID, fields, button: 'Send it' }, `${FORMS}/f/${ID}`))}</main>`);
+  const service = (off) => ({ status: 200, body: { on: true, most_forms: 20, most_fields: 30, types: ['text', 'email', 'tel', 'textarea', 'select', 'checkbox', 'date'], default_thanks: THANKS,
+    forms: [{ id: ID, name: 'Contact', fields: NEWER, thanks: THANKS, redirect: '', off, action: `${FORMS}/f/${ID}`, updated_at: 50 }] } });
+  const publishOn = async (page) => {
+    await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+    await press(page, page.getByRole('button', { name: /^Publish/ }).filter({ visible: true }).first());
+    await page.waitForTimeout(600);
+    if (await page.locator('#kiln-pubsheet-go').count()) await press(page, page.locator('#kiln-pubsheet-go'));
+    await page.waitForTimeout(1800);
+  };
+  const untilOn = async (page, fn, ms = 15000) => { const t = Date.now(); while (!fn() && Date.now() - t < ms) await page.waitForTimeout(200); };
+  const buttonBoxes = (page) => card(page).locator('.kiln-modal-actions button').evaluateAll(bs => bs.map((b) => { const r = b.getBoundingClientRect(); return { t: b.textContent.trim(), l: r.left, r: r.right, top: r.top, b: r.bottom, h: r.height }; }));
+  const apartAndInside = (boxes) => boxes.every((a, i) => boxes.every((c, j) => i === j || a.r <= c.l + 1 || c.r <= a.l + 1 || a.b <= c.top + 1 || c.b <= a.top + 1)) && boxes.every(b => b.l >= 0 && b.r <= size.width);
+  const places = (boxes) => boxes.map(b => `${b.t} ${Math.round(b.l)}-${Math.round(b.r)}@${Math.round(b.top)}`).join(' | ');
+  /** How far the dialog's title stays from its close button, on the lines the button is on. */
+  const titleGap = (page) => page.evaluate(() => {
+    const h = document.querySelector('#kiln-modal .kiln-modal-body h3'), x = document.querySelector('#kiln-modal .kiln-modal-x').getBoundingClientRect();
+    const r = document.createRange(); r.selectNodeContents(h);
+    const lines = [...r.getClientRects()].filter(t => t.width > 0);
+    return { lines: lines.length, gap: Math.min(999, ...lines.filter(t => t.bottom > x.top && t.top < x.bottom).map(t => x.left - t.right)) };
+  });
+
+  // ── 10. a page with an older copy of a form: said as the page opens, and brought up to date ──
+  {
+    const { context, page, w, errors } = await open(service(false), withForm(OLDER));
+    try {
+      await card(page).waitFor({ state: 'visible', timeout: 6000 }).catch(() => {});
+      await page.waitForTimeout(300);
+      const title = await words(card(page).locator('h3'));
+      const boxes = await buttonBoxes(page);
+      check(scope, 'a page with an older copy of a form says so as it opens, and offers to update the form on this page', title === 'This page has an older copy of this form' && boxes.map(b => b.t).join('|') === 'Close|Change the form|Update the form on this page'
+        && apartAndInside(boxes) && w.gets === 1 && w.dialogs.length === 0, `"${title}"; ${places(boxes)}; ${w.gets} ask(s)`);
+      const clear = (await page.locator('#kiln-modal .kiln-modal-x').count()) ? await titleGap(page) : { lines: 0, gap: -1 };
+      check(scope, 'the dialog’s title keeps clear of its close button', clear.lines >= 1 && clear.gap >= 2, `${clear.lines} line(s), ${Math.round(clear.gap)}px from the close button`);
+      if (size.width <= 700) check(scope, 'on a phone its buttons are 44px to press', boxes.length === 3 && boxes.every(b => b.h >= 44), `buttons ${boxes.map(b => Math.round(b.h)).join(', ')}`);
+      await shot(page, '19-older-copy');
+      if (await card(page).locator('#kiln-form-update').count()) await press(page, card(page).locator('#kiln-form-update'));
+      await page.locator('#kiln-modal').waitFor({ state: 'detached', timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(300);
+      const f = page.locator(`form.kiln-form[data-kiln-form="${ID}"]`);
+      const shownMark = await f.locator('input[name="_kiln_v"]').getAttribute('value').catch(() => '');
+      const status = await words(page.locator('#kiln-status'));
+      check(scope, '"Update the form on this page" writes the form again from the service’s list, keeps the button’s words, and saves nothing at the service', (await f.count()) === 1 && shownMark === panel.fieldsStamp(NEWER) && (await f.locator('input[name="phone"]').count()) === 1
+        && (await words(f.locator('button[type="submit"]'))) === 'Send it' && /The form is up to date\. Publish to put it on the page\./.test(status) && w.posts.length === 0 && w.checks.length === 0,
+        `mark ${shownMark}, wanted ${panel.fieldsStamp(NEWER)}; "${status.slice(0, 100)}"; ${w.posts.length + w.checks.length} sent to the service`);
+      await f.scrollIntoViewIfNeeded().catch(() => {});
+      await shot(page, '20-form-updated');
+      await publishOn(page);
+      await untilOn(page, () => w.puts.length >= 1);
+      await page.waitForTimeout(1200);
+      const sent = w.puts.length ? Buffer.from(w.puts.at(-1).content, 'base64').toString() : '';
+      check(scope, 'Publish commits the page with the form as the service has it, keeps nothing new at the service, and says nothing more', w.puts.length === 1 && sent.includes(`name="_kiln_v" value="${panel.fieldsStamp(NEWER)}"`) && sent.includes('name="phone"')
+        && !sent.includes(panel.fieldsStamp(OLDER)) && w.posts.length === 0 && (await page.locator('#kiln-modal').count()) === 0 && w.dialogs.length === 0, `${w.puts.length} commit(s), ${w.posts.length} kept, ${await page.locator('#kiln-modal').count()} dialog(s)`);
+      check(scope, 'no script errors', errors.length === 0, errors.join(' | ').slice(0, 200));
+    } finally { await context.close(); }
+  }
+
+  // ── 11. a form switched off on purpose, left on its page: not said at every turn, and its panel can be opened ──
+  {
+    const { context, page, w, errors } = await open(service(true), withForm(NEWER));
+    try {
+      await page.waitForTimeout(1500);
+      check(scope, 'a form that was switched off on purpose is not said as its page opens', (await page.locator('#kiln-modal').count()) === 0 && w.dialogs.length === 0, `${await page.locator('#kiln-modal').count()} dialog(s)`);
+      const f = page.locator(`form.kiln-form[data-kiln-form="${ID}"]`);
+      await f.scrollIntoViewIfNeeded();
+      await press(page, f.locator('button[type="submit"]'));
+      await card(page).waitFor({ state: 'visible', timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(400);
+      const offTitle = await words(card(page).locator('h3'));
+      const offBoxes = await buttonBoxes(page);
+      check(scope, 'pressed, it says it is switched off, with "Change the form" among the ways on', offTitle === 'This form is switched off' && offBoxes.map(b => b.t).join('|') === 'Close|Remove it from the page|Change the form|Take entries again'
+        && apartAndInside(offBoxes) && (size.width > 700 || offBoxes.every(b => b.h >= 44)), `"${offTitle}"; ${places(offBoxes)}`);
+      await shot(page, '21-switched-off-change');
+      if (await card(page).locator('#kiln-form-change').count()) await press(page, card(page).locator('#kiln-form-change'));
+      await page.waitForTimeout(500);
+      const panelTitle = await words(card(page).locator('h3'));
+      check(scope, '"Change the form" opens the panel of a form that is switched off', panelTitle === 'Change this form' && (await card(page).locator('#kiln-form-save').count()) === 1 && (await card(page).locator('.kiln-form-row').count()) === 3, `"${panelTitle}", ${await card(page).locator('.kiln-form-row').count()} field(s)`);
+      if (await card(page).locator('#kiln-form-button').count()) {
+        await card(page).locator('#kiln-form-button').fill('Ask us');
+        await press(page, card(page).locator('#kiln-form-save'));
+      }
+      await page.locator('#kiln-modal').waitFor({ state: 'detached', timeout: 5000 }).catch(() => {});
+      await publishOn(page);
+      await untilOn(page, () => w.puts.length >= 1);
+      await page.waitForTimeout(1500);
+      const sent = w.puts.length ? Buffer.from(w.puts.at(-1).content, 'base64').toString() : '';
+      check(scope, 'published, the reworded form is on the page, the service is not told to take entries, and "This form is switched off" does not open by itself', w.puts.length === 1 && sent.includes('>Ask us</button>') && w.told.length === 0
+        && w.posts.length === 1 && w.posts[0].form.off === undefined && (await page.locator('#kiln-modal').count()) === 0 && w.dialogs.length === 0,
+        `${w.puts.length} commit(s), told ${JSON.stringify(w.told)}, ${w.posts.length} kept, ${await page.locator('#kiln-modal').count()} dialog(s) "${await words(card(page).locator('h3'))}"`);
+      await shot(page, '22-switched-off-and-published');
+      check(scope, 'no script errors', errors.length === 0, errors.join(' | ').slice(0, 200));
+    } finally { await context.close(); }
+  }
 }
 
 const browser = await chromium.launch();

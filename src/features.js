@@ -493,16 +493,20 @@
   }
 
   // A Kiln form is plain HTML with no classes for a site to style, so it gets a quiet look of its own: a box round
-  // each field, room to type, a size a phone does not zoom on, 44px to press. Every rule is written with :where(),
-  // which counts for nothing, and the sheet goes first in the page, before the site's own: any rule the site has
-  // for its fields and buttons wins (src/editor/forms-panel.js FORM_LOOK_CSS is the same text, for the editor).
+  // each field, room to type, a size a phone does not zoom on, 44px to press. The rules sit in a cascade layer of
+  // their own (kiln-form), and the sheet goes first in the page, so that layer is the first one named: any rule the
+  // site has for its fields and buttons wins, whether it is in a layer of the site's (as all of Tailwind 4's are)
+  // or in none. Every rule is also written with :where(), which counts for nothing
+  // (src/editor/forms-panel.js FORM_LOOK_CSS is the same text, for the editor).
   function clearColour(c) { return !c || c === 'transparent' || /^rgba\(.*,\s*0\)$/.test(c); }
 
-  /** Whether nothing shows where the field is: no border, no shadow, and the same colour in it as behind it. */
+  /** Whether nothing shows where the field is: no border, no outline of the site's, no shadow, and the same colour in it as behind it. */
   function looksBare(n) {
     const cs = window.getComputedStyle(n);
     if (!cs) return false;
     for (const s of ['Top', 'Right', 'Bottom', 'Left']) if (cs['border' + s + 'Style'] !== 'none' && parseFloat(cs['border' + s + 'Width']) > 0) return false;
+    // An outline the site drew round the field is its edge (`auto` is the ring a browser draws itself round the field in use).
+    if (cs.outlineStyle && cs.outlineStyle !== 'none' && cs.outlineStyle !== 'auto' && parseFloat(cs.outlineWidth) > 0) return false;
     if ((cs.boxShadow && cs.boxShadow !== 'none') || (cs.backgroundImage && cs.backgroundImage !== 'none')) return false;
     if (clearColour(cs.backgroundColor)) return true;
     let behind = 'rgb(255, 255, 255)';
@@ -519,7 +523,7 @@
    */
   function formLook(forms) {
     // Set down inside the function: the script starts its work (init) before the lines down here have run.
-    const FORM_LOOK = ":where(form.kiln-form) :where(input:not([type=checkbox]):not([type=radio]):not([type=hidden]),select,textarea){box-sizing:border-box;width:100%;max-width:100%;min-height:44px;margin:.3em 0 0;padding:.55em .7em;border:1px solid rgba(127,127,127,.65);border-radius:6px;font:inherit;font-size:max(16px,1em);line-height:1.4}\n:where(form.kiln-form) :where(textarea){min-height:7.5em;resize:vertical}\n:where(form.kiln-form) :where(input[type=checkbox],input[type=radio]){width:1.25em;height:1.25em;margin:0 .5em 0 0;vertical-align:middle}\n:where(form.kiln-form) :where(button){min-height:44px;padding:.55em 1.4em;border:1px solid rgba(127,127,127,.65);border-radius:6px;font:inherit;font-size:max(16px,1em);cursor:pointer}";
+    const FORM_LOOK = "@layer kiln-form{\n:where(form.kiln-form) :where(input:not([type=checkbox]):not([type=radio]):not([type=hidden]),select,textarea){box-sizing:border-box;width:100%;max-width:100%;min-height:44px;margin:.3em 0 0;padding:.55em .7em;border:1px solid rgba(127,127,127,.65);border-radius:6px;font:inherit;font-size:max(16px,1em);line-height:1.4}\n:where(form.kiln-form) :where(textarea){min-height:7.5em;resize:vertical}\n:where(form.kiln-form) :where(input[type=checkbox],input[type=radio]){width:1.25em;height:1.25em;margin:0 .5em 0 0;vertical-align:middle}\n:where(form.kiln-form) :where(button){min-height:44px;padding:.55em 1.4em;border:1px solid rgba(127,127,127,.65);border-radius:6px;font:inherit;font-size:max(16px,1em);cursor:pointer}\n}";
     const FORM_BOX = 'border:1px solid rgba(127,127,127,.65);border-radius:6px;min-height:44px;box-sizing:border-box;';
     try {
       const head = document.head || document.documentElement;
