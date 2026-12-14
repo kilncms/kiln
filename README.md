@@ -482,8 +482,10 @@ or write to hello@kilncms.com. [SECURITY.md](SECURITY.md) lists what matters mos
 - **Astro is the only generator Kiln edits.** On Eleventy, Hugo and Jekyll it can't edit
   the content files yet, and refuses to edit their built pages, which the next build would
   erase.
-- **An app that stays an app is not supported.** A React, Next.js, Vue or Svelte app has to
-  be copied into plain HTML first, and a site visitors must sign in to see does not work.
+- **An app that stays an app: not yet. It's in the works.** We plan to let Kiln edit a React,
+  Next.js, Vue or Svelte app from its own code. Until then the app is copied into plain HTML
+  first, and that copy becomes the site's new home. A site visitors must sign in to see does
+  not work.
 - **One configuration edits one repository.** A monorepo works through the `root` setting.
 - **Editors and members sign in with Google, or with a link sent to their email address.**
   The email link needs a service that can send email: Kiln Cloud can. A worker you run
