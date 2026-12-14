@@ -6,6 +6,11 @@
  *
  *   POST /f/<id>                  public: one entry (form-encoded, multipart without files, or JSON)
  *   GET  /f/<id>/thanks           public: the thank-you page a browser lands on when the form names no page of its own
+ *   GET  /f/<id>/check?o=<origin> public: the hidden frame Kiln's form script puts on the site's page. It runs Turnstile on this
+ *                                 service's host and hands the token to the site's own origin only (postMessage with that origin
+ *                                 as the target), and only the site's own addresses may frame it
+ *   GET|POST /editor/forms        the site owner's editor (an owner session, never an invited editor's): the site's forms, and
+ *                                 make or change one, with the same rules and limits as /cloud/forms. 404 while FORMS is off
  *   GET  /cloud/forms?site=       the site's forms, with how many entries each has and the address its pages post to
  *   POST /cloud/forms             {site, form: {id?, name, fields, thanks?, redirect?, notify_owner?, off?}}: make or change one
  *   POST /cloud/forms/remove      {site, form}: one form and all its entries go
@@ -95,7 +100,7 @@ const RECIPIENT_MONTH_DAYS = 30;
 const COUNT_WORDS = ['no', 'one', 'two', 'three', 'four', 'five', 'six'];
 export const ASK_AGAIN_DAYS = 30;       // after an address asked to stop, its owner may have Kiln ask it once more, no sooner than this
 const PRUNE_MOST = 5000;                 // entries the five-minute job removes in one statement
-export const FIELD_TYPES = Object.freeze(['text', 'email', 'tel', 'textarea', 'select', 'checkbox']);
+export const FIELD_TYPES = Object.freeze(['text', 'email', 'tel', 'textarea', 'select', 'checkbox', 'date']);
 export const TURNSTILE_ACTION = 'kiln-form';
 export const DEFAULT_THANKS = 'Thank you. Your message has been sent.';
 export const HONEYPOT = '_kiln_hp';
@@ -118,6 +123,7 @@ const SAID = {
   bad_email: (l) => `"${l}" needs an email address, like name@example.com.`,
   bad_phone: (l) => `"${l}" needs a phone number.`,
   bad_choice: (l) => `Please choose one of the choices for "${l}".`,
+  bad_date: (l) => `"${l}" needs a date.`,
   too_long: (l) => `"${l}" is too long. Please make it shorter.`,
   card: () => 'This form cannot take card numbers. Please take the number out and send it again.',
   empty: () => 'The form was empty. Please fill it in and send it again.',
@@ -134,6 +140,13 @@ const said = (code, label = '') => (SAID[code] || SAID.unavailable)(label);
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const oneLine = (v, most) => (typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, most) : '');
+/** A date as an <input type="date"> sends it: YYYY-MM-DD, a day that exists. */
+export const isDate = (v) => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(v || ''));
+  if (!m) return false;
+  const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+  return d.getUTCFullYear() === +m[1] && d.getUTCMonth() === +m[2] - 1 && d.getUTCDate() === +m[3];
+};
 const hostOf = (origin) => { try { return new URL(origin).host; } catch { return 'your site'; } };
 
 // ---------------------------------------------------------------------------
@@ -278,12 +291,14 @@ export function checkEntry(fields, values) {
     if (f.type === 'checkbox') v = all.map(x => oneLine(x, MOST_SHORT)).filter(Boolean).map(x => (x === 'on' ? 'Yes' : x)).join(', ');
     else if (f.type === 'textarea') v = (all.find(x => x.trim()) || '').replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b-\u001f\u007f]+/g, ' ').trim();
     else v = (all.find(x => x.trim()) || '').replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
-    if (v.length > (f.type === 'textarea' ? MOST_LONG : MOST_SHORT)) return { ok: false, code: 'too_long', label: f.label };
-    if (!v) { if (f.required) return { ok: false, code: 'required', label: f.label }; }
-    else if (f.type === 'email') { const e = mailAddress(v); if (!e) return { ok: false, code: 'bad_email', label: f.label }; replyTo = replyTo || e; }
-    else if (f.type === 'tel' && !(/^[0-9+().\-\s\/#*xext]{3,40}$/i.test(v) && (v.match(/\d/g) || []).length >= 3)) return { ok: false, code: 'bad_phone', label: f.label };
-    else if (f.type === 'select' && !(f.options || []).includes(v)) return { ok: false, code: 'bad_choice', label: f.label };
-    if (looksLikeCard(v)) return { ok: false, code: 'card', label: f.label };
+    const no = (code) => ({ ok: false, code, label: f.label, name: f.name });   // the name too, so the form script can put the words next to the field
+    if (v.length > (f.type === 'textarea' ? MOST_LONG : MOST_SHORT)) return no('too_long');
+    if (!v) { if (f.required) return no('required'); }
+    else if (f.type === 'email') { const e = mailAddress(v); if (!e) return no('bad_email'); replyTo = replyTo || e; }
+    else if (f.type === 'tel' && !(/^[0-9+().\-\s\/#*xext]{3,40}$/i.test(v) && (v.match(/\d/g) || []).length >= 3)) return no('bad_phone');
+    else if (f.type === 'select' && !(f.options || []).includes(v)) return no('bad_choice');
+    else if (f.type === 'date' && !isDate(v)) return no('bad_date');
+    if (looksLikeCard(v)) return no('card');
     data[f.name] = v;
     list.push({ label: f.label, value: v, type: f.type });
   }
@@ -485,6 +500,30 @@ function checkPage(env, form, values, page) {
   return plainPage('One moment', inner, 200, { csp, extraHead: head });
 }
 
+/**
+ * The hidden frame Kiln's form script puts on the site's page (GET /f/<id>/check?o=<the page's origin>). It runs the
+ * invisible check on this service's host, for the action kiln-form and this form's id, and hands the token to the page
+ * with postMessage, its target the page's own origin: a page anywhere else gets nothing, even if it frames this one.
+ * `o` must be one of the site's own addresses (formHosts), over https; only those may frame it (frame-ancestors, this
+ * page alone; every other page of the service keeps 'none'). Otherwise it is a plain page that no site may frame, and
+ * the script, hearing nothing, sends the form the plain way.
+ */
+export async function checkFrame(env, db, form, given) {
+  let target = null;
+  const hosts = await formHosts(db, form.site_id, form.origin);
+  try { const u = new URL(String(given || '')); if (u.protocol === 'https:' && !u.username && !u.password && u.origin === String(given) && hosts.includes(u.host.toLowerCase())) target = u.origin; } catch { /* not an address */ }
+  if (!target) return plainPage('Not found', '<h1>Not found</h1><p>There is no form here.</p>', 404);
+  const nonce = crypto.randomUUID().replace(/-/g, '');
+  const js = (v) => JSON.stringify(v).replace(/</g, '\\u003c');
+  const head = `<script nonce="${nonce}">(function(){var T=${js(target)},F=${js(form.id)};function say(m){m.kiln='form-check';m.form=F;try{parent.postMessage(m,T);}catch(e){}}`
+    + 'window.kilnToken=function(t){say({token:t});};window.kilnFailed=function(){say({error:"check"});return true;};})();</script>'
+    + '<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>';
+  const inner = `<div class="cf-turnstile" data-sitekey="${esc(siteKey(env))}" data-action="${TURNSTILE_ACTION}" data-cdata="${esc(form.id)}" data-callback="kilnToken" data-error-callback="kilnFailed" data-expired-callback="kilnFailed" data-response-field="false"></div>`;
+  const ancestors = [...new Set(hosts.map(h => `https://${h}`))].join(' ');
+  const csp = `default-src 'none'; script-src 'nonce-${nonce}' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; connect-src https://challenges.cloudflare.com; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'; frame-ancestors ${ancestors}`;
+  return plainPage('Check', inner, 200, { csp, extraHead: head });
+}
+
 /** The host a browser says a post came from: Origin's, or Referer's when Origin is missing or "null". null when it says neither. */
 function sentFromHost(request) {
   for (const h of ['Origin', 'Referer']) {
@@ -529,7 +568,7 @@ export async function formsPublic(request, env, { now = Date.now() } = {}) {
   const url = new URL(request.url);
   const link = /^\/f\/(confirm|stop|off)\/([a-f0-9]{64})\/?$/.exec(url.pathname);
   if (link) return link[1] === 'off' ? ownerOff(request, env, url, link[2], now) : recipientLink(request, env, url, link[1], link[2], now);
-  const m = /^\/f\/([a-z0-9]{20})(\/thanks)?\/?$/.exec(url.pathname);
+  const m = /^\/f\/([a-z0-9]{20})(\/thanks|\/check)?\/?$/.exec(url.pathname);
   const own = formsHost(env);
   if (!m || !formsOn(env) || (own && url.host.toLowerCase() !== own)) return new Response('Not found', { status: 404 });
   const id = m[1];
@@ -547,14 +586,15 @@ export async function formsPublic(request, env, { now = Date.now() } = {}) {
   if (m[2]) {
     if (request.method !== 'GET' && request.method !== 'HEAD') return new Response('Method not allowed', { status: 405, headers: { Allow: 'GET' } });
     if (!form || form.off || !siteHasAccess(form, now)) return plainPage('Not found', '<h1>Not found</h1><p>There is no form here.</p>', 404);
+    if (m[2] === '/check') return checkFrame(env, db, form, url.searchParams.get('o'));
     return plainPage('Sent', `<h1>Sent</h1><p>${esc(form.thanks || DEFAULT_THANKS).replace(/\n/g, '<br>')}</p>${backLink(form.origin)}`);
   }
   if (request.method !== 'POST') return new Response('Method not allowed', { status: 405, headers: { Allow: 'POST, OPTIONS' } });
 
   const asJson = wantsJson(request);
-  const refuse = (code, status, label = '') => (asJson
-    ? jsonOut({ ok: false, code, error: said(code, label), ...(label ? { field: label } : {}) }, status)
-    : plainPage('Not sent', `<h1>Not sent</h1><p>${esc(said(code, label))}</p>${['required', 'bad_email', 'bad_phone', 'bad_choice', 'too_long', 'card', 'empty'].includes(code) ? '<p>Go back to the form, put it right and send it again.</p>' : ''}${backLink(form?.origin)}`, status));
+  const refuse = (code, status, label = '', name = '') => (asJson
+    ? jsonOut({ ok: false, code, error: said(code, label), ...(label ? { field: label } : {}), ...(name ? { name } : {}) }, status)
+    : plainPage('Not sent', `<h1>Not sent</h1><p>${esc(said(code, label))}</p>${['required', 'bad_email', 'bad_phone', 'bad_choice', 'bad_date', 'too_long', 'card', 'empty'].includes(code) ? '<p>Go back to the form, put it right and send it again.</p>' : ''}${backLink(form?.origin)}`, status));
   if (!form) return refuse('closed', 404);
   if (form.off || !siteHasAccess(form, now)) return refuse('closed', 403);
 
@@ -581,7 +621,7 @@ export async function formsPublic(request, env, { now = Date.now() } = {}) {
   if (realOrigin && !(from && (site.includes(from) || from === url.host.toLowerCase()))) return refuse('elsewhere', 403);
 
   const entry = checkEntry(form.fieldsList, values);
-  if (!entry.ok) return refuse(entry.code, 400, entry.label || '');
+  if (!entry.ok) return refuse(entry.code, 400, entry.label || '', entry.name || '');
   const page = pageOf(firstOf(values, PAGE_FIELD), request.headers.get('Referer'));
   if (!token) return asJson ? refuse('check', 400) : checkPage(env, form, values, page);
   if (token.length > 2048) return refuse('check', 403);
@@ -923,7 +963,7 @@ export function formHtml(form, action) {
     else lines.push(`  <p>${label}<br><input type="${esc(f.type)}" id="${esc(id)}" name="${esc(f.name)}"${f.type === 'email' ? ' autocomplete="email"' : f.type === 'tel' ? ' autocomplete="tel"' : ''}${req}></p>`);
   }
   lines.push(`  <p style="position:absolute;left:-10000px" aria-hidden="true"><label>Leave this empty <input type="text" name="${HONEYPOT}" tabindex="-1" autocomplete="off"></label></p>`);
-  lines.push('  <p><button type="submit">Send</button></p>', '</form>');
+  lines.push(`  <p><button type="submit">${esc(oneLine(form.button, 80) || 'Send')}</button></p>`, '</form>');
   return lines.join('\n');
 }
 
@@ -954,6 +994,8 @@ const FORM_WORDS = {
   no_such_recipient: 'That address is not on this form.',
   not_sent: 'Kiln could not send the email just now. Try again in a minute.',
   not_ready: 'That cannot be done just yet. Try again later.',
+  owner_only: 'Only the site’s owner can add or change a form.',
+  no_plan: 'This site has no plan running just now, so its forms cannot be changed.',
 };
 const formRefused = (code, status = 400, more = {}) => out({ error: FORM_WORDS[code] || FORM_WORDS.bad_form, code, ...more }, status);
 const newId = () => { const b = crypto.getRandomValues(new Uint8Array(20)); return [...b].map(x => 'abcdefghijklmnopqrstuvwxyz0123456789'[x % 36]).join(''); };
@@ -996,34 +1038,7 @@ export async function formsCloud(request, env, url, path, sess, { now = Date.now
 
     if (path === '/cloud/forms' && write) {
       if (!formsOn(env)) return formRefused('off', 404);
-      const given = body.form && typeof body.form === 'object' ? body.form : null;
-      const clean = cleanForm(given, site.origin);
-      if (!clean.ok) return formRefused(clean.code, 400, clean.field ? { field: clean.field } : {});
-      const f = clean.form;
-      if (given.id !== undefined && given.id !== null && given.id !== '') {
-        const prev = await ownForm();
-        if (!prev) return formRefused('no_such_form', 404);
-        // A change names what it changes: a setting it leaves out keeps its stored value (the fields are always sent).
-        const kept = (k, v) => (given[k] === undefined ? prev[k] : v);
-        await db.prepare('UPDATE forms SET name = ?, fields = ?, thanks = ?, redirect = ?, notify_owner = ?, off = ?, updated_at = ? WHERE id = ? AND site_id = ?')
-          .bind(kept('name', f.name), JSON.stringify(f.fields), kept('thanks', f.thanks), kept('redirect', f.redirect || null), kept('notify_owner', f.notify_owner ? 1 : 0), kept('off', f.off ? 1 : 0), now, formId, site.id).run();
-        // Email switched back on: the stop link in the emails before (perhaps quoted in a reply) stops working; the next email has a new one.
-        if (!prev.notify_owner && given.notify_owner !== undefined && f.notify_owner) {
-          try { await db.prepare('UPDATE forms SET owner_stop = NULL WHERE id = ? AND site_id = ?').bind(formId, site.id).run(); } catch (e) { if (!notReady(e)) throw e; }
-        }
-      } else {
-        const n = Number((await db.prepare('SELECT COUNT(*) AS n FROM forms WHERE site_id = ?').bind(site.id).first())?.n) || 0;
-        if (n >= MOST_FORMS) return formRefused('too_many_forms', 409);
-        const id = newId();
-        await db.prepare('INSERT INTO forms (id, site_id, name, fields, thanks, redirect, notify_owner, off, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-          .bind(id, site.id, f.name, JSON.stringify(f.fields), f.thanks, f.redirect || null, f.notify_owner ? 1 : 0, f.off ? 1 : 0, now, now).run();
-        const r = await db.prepare('SELECT f.*, 0 AS entries, NULL AS newest FROM forms f WHERE f.id = ?').bind(id).first();
-        return out({ ok: true, form: formOut(env, url, r, []) }, 201);
-      }
-      const r = await db.prepare(`SELECT f.*, (SELECT COUNT(*) FROM form_entries e WHERE e.form_id = f.id) AS entries,
-          (SELECT MAX(at) FROM form_entries e WHERE e.form_id = f.id) AS newest FROM forms f WHERE f.id = ?`).bind(formId).first();
-      const recipients = await recipientsOf(db, 'form', formId);
-      return out({ ok: true, form: formOut(env, url, r, recipients, await stopsFor(db, sess.account_id, recipients)) });
+      return await saveForm(env, url, db, site, sess.account_id, body, formId, now);
     }
 
     // Reading, downloading and deleting entries, and removing a form, stay open while FORMS is off: the entries are the owner's.
@@ -1117,6 +1132,81 @@ export async function formsCloud(request, env, url, path, sess, { now = Date.now
   } catch (e) {
     if (notReady(e)) return out({ ok: true, on: false, forms: [], not_ready: true }, request.method === 'GET' ? 200 : 503);
     throw e;
+  }
+}
+
+/** Make a form (no id) or change one of the site's: the dashboard's and the editor's, with the same rules and limits. */
+async function saveForm(env, url, db, site, accountId, body, formId, now) {
+  const ownForm = async () => (FORM_ID.test(formId) ? db.prepare('SELECT * FROM forms WHERE id = ? AND site_id = ?').bind(formId, site.id).first() : null);
+  const given = body.form && typeof body.form === 'object' ? body.form : null;
+  const clean = cleanForm(given, site.origin);
+  if (!clean.ok) return formRefused(clean.code, 400, clean.field ? { field: clean.field } : {});
+  const f = clean.form;
+  if (given.id !== undefined && given.id !== null && given.id !== '') {
+    const prev = await ownForm();
+    if (!prev) return formRefused('no_such_form', 404);
+    // A change names what it changes: a setting it leaves out keeps its stored value (the fields are always sent).
+    const kept = (k, v) => (given[k] === undefined ? prev[k] : v);
+    await db.prepare('UPDATE forms SET name = ?, fields = ?, thanks = ?, redirect = ?, notify_owner = ?, off = ?, updated_at = ? WHERE id = ? AND site_id = ?')
+      .bind(kept('name', f.name), JSON.stringify(f.fields), kept('thanks', f.thanks), kept('redirect', f.redirect || null), kept('notify_owner', f.notify_owner ? 1 : 0), kept('off', f.off ? 1 : 0), now, formId, site.id).run();
+    // Email switched back on: the stop link in the emails before (perhaps quoted in a reply) stops working; the next email has a new one.
+    if (!prev.notify_owner && given.notify_owner !== undefined && f.notify_owner) {
+      try { await db.prepare('UPDATE forms SET owner_stop = NULL WHERE id = ? AND site_id = ?').bind(formId, site.id).run(); } catch (e) { if (!notReady(e)) throw e; }
+    }
+  } else {
+    const n = Number((await db.prepare('SELECT COUNT(*) AS n FROM forms WHERE site_id = ?').bind(site.id).first())?.n) || 0;
+    if (n >= MOST_FORMS) return formRefused('too_many_forms', 409);
+    const id = newId();
+    await db.prepare('INSERT INTO forms (id, site_id, name, fields, thanks, redirect, notify_owner, off, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .bind(id, site.id, f.name, JSON.stringify(f.fields), f.thanks, f.redirect || null, f.notify_owner ? 1 : 0, f.off ? 1 : 0, now, now).run();
+    const r = await db.prepare('SELECT f.*, 0 AS entries, NULL AS newest FROM forms f WHERE f.id = ?').bind(id).first();
+    return out({ ok: true, form: formOut(env, url, r, []) }, 201);
+  }
+  const r = await db.prepare(`SELECT f.*, (SELECT COUNT(*) FROM form_entries e WHERE e.form_id = f.id) AS entries,
+      (SELECT MAX(at) FROM form_entries e WHERE e.form_id = f.id) AS newest FROM forms f WHERE f.id = ?`).bind(formId).first();
+  const recipients = await recipientsOf(db, 'form', formId);
+  return out({ ok: true, form: formOut(env, url, r, recipients, await stopsFor(db, accountId, recipients)) });
+}
+
+/**
+ * The site an owner session edits, as its Cloud row: a site whose files Kiln keeps by its account and repository; a
+ * GitHub owner's by its repository, the one of those rows whose addresses hold the address the session is for.
+ */
+async function editorSite(db, sess, kept) {
+  if (kept) return db.prepare('SELECT id, account_id, origin, status, access_until FROM sites WHERE lower(repo) = lower(?) AND account_id = ? AND kept = 1')
+    .bind(String(sess.repo), String(sess.account_id)).first();
+  const { results } = await db.prepare('SELECT id, account_id, origin, status, access_until FROM sites WHERE lower(repo) = lower(?)').bind(String(sess.repo)).all();
+  let host = '';
+  try { host = new URL(String(sess.origin)).host.toLowerCase(); } catch { return null; }
+  for (const r of results || []) if ((await formHosts(db, r.id, r.origin)).includes(host)) return r;
+  return null;
+}
+
+/**
+ * GET|POST /editor/forms, for the editor of the site's owner (`owner`, the owner session routeRequest found; an invited
+ * editor has none and is refused). GET: the site's forms. POST {form: {id?, name, fields, thanks?, redirect?}}: make or
+ * change one, as /cloud/forms does. Both answer 404 while FORMS is off, so the editor offers no form then.
+ */
+export async function formsEditor(request, env, url, owner, { kept = false, now = Date.now() } = {}) {
+  if (!formsOn(env) || !env.kiln_cloud) return formRefused('off', 404);
+  if (!owner || !owner.sess) return formRefused('owner_only', 403);
+  const db = env.kiln_cloud;
+  const write = request.method === 'POST';
+  const body = write ? await request.json().catch(() => ({})) : {};
+  try {
+    const site = await editorSite(db, owner.sess, kept);
+    if (!site) return out(SITE_NOT_YOURS, 404);
+    if (!write) {
+      const { results } = await db.prepare('SELECT * FROM forms WHERE site_id = ? ORDER BY created_at, id').bind(site.id).all();
+      return out({ ok: true, on: true, most_forms: MOST_FORMS, most_fields: MOST_FIELDS, types: FIELD_TYPES, default_thanks: DEFAULT_THANKS,
+        forms: (results || []).map(r => { const f = formOut(env, url, { ...r, entries: 0, newest: null }, null); return { id: f.id, name: f.name, fields: f.fields, thanks: f.thanks, redirect: f.redirect, off: f.off, action: f.action }; }) });
+    }
+    if (!siteHasAccess(site, now)) return formRefused('no_plan', 403);
+    const given = body?.form && typeof body.form === 'object' ? body.form : null;
+    return await saveForm(env, url, db, site, site.account_id, { form: given }, String(given?.id || ''), now);
+  } catch (e) {
+    console.warn(JSON.stringify({ evt: notReady(e) ? 'forms_not_ready' : 'editor_form_not_saved', detail: String(e?.message || e).slice(0, 160) }));
+    return formRefused('not_ready', 503);
   }
 }
 
