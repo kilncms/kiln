@@ -14,7 +14,8 @@
  */
 
 import DOMPurify from 'dompurify';
-import { indexHtml, applyEdits, attrNameAllowed, pageFileCandidates, editHead, readHead, readValues, findNthTag, annotateNthTag, appendIntoNthTag, insertAfterNthTag, removeAnnotations, removeKilnSection } from '../engine.js';
+import { indexHtml, applyEdits, attrNameAllowed, pageFileCandidates, editHead, readHead, readValues, findNthTag, annotateNthTag, appendIntoNthTag, insertAfterNthTag, removeAnnotations, removeKilnSection, replaceKilnForm } from '../engine.js';
+import { FORM_TYPES, FORM_TEMPLATES, fromTemplate, formForService, formProblem, formHtml as kilnFormHtml, formSection, buttonTextOf } from './forms-panel.js';
 import {
   makeGh, getFile, resolvePageFile, editFile, putFile, putBinaryFile, commitFiles, deployState,
 } from '../github.js';
@@ -3679,7 +3680,7 @@ function dropPending(key) {
 
 const STRUCTURAL_WORDS = {
   annotate: ['Made editable', 'plain'], remove: ['No longer editable', 'plain'],
-  removeSection: ['Removed', 'remove'], insertAfter: ['Added', 'add'], appendMain: ['Added', 'add'],
+  removeSection: ['Removed', 'remove'], insertAfter: ['Added', 'add'], appendMain: ['Added', 'add'], replaceForm: ['Changed', 'change'],
 };
 
 /**
@@ -9020,6 +9021,8 @@ function pickCandidate(target) {
 /** Add a NEW gallery or events section to the page (distinct from make-editable,
  *  which annotates EXISTING content). Inserts a starter block, staged for Publish. */
 function addSectionFlow() {
+  // Whether this site's owner may add a form is the service's answer, asked once (editorForms).
+  if (!state.forms && mode === 'admin' && !cfg.sandbox) { editorForms().then(addSectionFlow); return; }
   const m = modal(`
     <h3>Add a section</h3>
     <p class="kiln-dim">Pick what to add, then click where on the page it should go.</p>
@@ -9028,6 +9031,8 @@ function addSectionFlow() {
         <span><strong>Photo gallery</strong><br><small>Upload photos; visitors get a grid and a full-screen lightbox.</small></span></label>
       <label class="kiln-role"><input type="radio" name="kiln-add-kind" value="events">
         <span><strong>Events list</strong><br><small>Add events with a form; visitors get list + month/week/day calendar.</small></span></label>
+      ${state.forms?.on ? `<label class="kiln-role"><input type="radio" name="kiln-add-kind" value="form">
+        <span><strong>Form</strong><br><small>Visitors fill it in and send it; Kiln emails each entry to you.</small></span></label>` : ''}
     </div>
     <div class="kiln-modal-actions">
       <button class="kiln-btn-ghost" data-close>Cancel</button>
@@ -9088,6 +9093,7 @@ function pickSectionSpot(kind) {
 }
 
 function insertNewSection(kind, anchor) {
+  if (kind === 'form') return formPanel({ anchor });
   const stamp = Date.now().toString(36);
   const key = `${kind}_${stamp}`;
   const attr = kind === 'gallery' ? 'data-kiln-gallery' : 'data-kiln-events';
@@ -9111,6 +9117,142 @@ function insertNewSection(kind, anchor) {
     ? `${kind === 'gallery' ? 'A gallery' : 'An events list'} is added for this visit to the demo. On a real site, Publish keeps it.`
     : addedSectionLine(kind), 'saved');
 }
+
+// ─── Forms: "Add a form", and a Kiln form already on the page (forms-panel.js) ─
+
+/** Whether this site's owner may add forms, and the site's forms, from the service (GET /editor/forms): { on, list }. */
+async function editorForms() {
+  if (state.forms) return state.forms;
+  let on = false, list = [];
+  try {
+    if (mode === 'admin' && !cfg.sandbox && cfg.worker) {
+      const res = await fetch(`${cfg.worker}/editor/forms`, { headers: workerAuthHeaders() });
+      if (res.ok) { const j = await res.json(); on = j?.on === true; list = Array.isArray(j?.forms) ? j.forms : []; }
+    }
+  } catch { /* forms stay off */ }
+  state.forms = { on, list };
+  return state.forms;
+}
+
+const FORM_THANKS_DEFAULT = 'Thank you. Your message has been sent.';
+
+/** The form panel: a new form (to go after `anchor`, or at the end) or the Kiln form `el` already on the page. */
+function formPanel({ anchor = null, el = null } = {}) {
+  const id = el?.getAttribute('data-kiln-form') || '';
+  const known = id ? (state.forms?.list || []).find(f => f.id === id) : null;
+  if (id && !known) { setStatus('This form belongs to another site, so it can only be changed there.', 'error'); return; }
+  let model = known
+    ? { id, name: known.name, button: buttonTextOf(el), thanks: known.thanks === FORM_THANKS_DEFAULT ? '' : known.thanks, fields: known.fields.map(f => ({ ...f, options: (f.options || []).join('\n') })) }
+    : fromTemplate('contact');
+  const m = modal(`
+    <h3>${id ? 'Change this form' : 'Add a form'}</h3>
+    ${id ? '' : `<div class="kiln-roles" id="kiln-form-start">${Object.entries(FORM_TEMPLATES).map(([k, t], i) => `<label class="kiln-role"><input type="radio" name="kiln-form-start" value="${k}"${i ? '' : ' checked'}>
+      <span><strong>${escapeHtml(t.title)}</strong><br><small>${escapeHtml(t.fields.map(f => f.label).join(', '))}</small></span></label>`).join('')}</div>`}
+    <label class="kiln-form-line">Form name <small class="kiln-dim">(shown to you in the dashboard)</small><br><input id="kiln-form-name" type="text" maxlength="100"></label>
+    <div id="kiln-form-fields"></div>
+    <p><button class="kiln-btn-ghost" id="kiln-form-addfield" type="button">＋ Add a field</button></p>
+    <label class="kiln-form-line">Button text<br><input id="kiln-form-button" type="text" maxlength="80"></label>
+    <label class="kiln-form-line">Thank-you message <small class="kiln-dim">(shown in place of the form once it is sent)</small><br><textarea id="kiln-form-thanks" rows="2" maxlength="1000" placeholder="${escapeHtml(FORM_THANKS_DEFAULT)}"></textarea></label>
+    <p id="kiln-form-problem" class="kiln-form-problem" role="alert" hidden></p>
+    <div class="kiln-modal-actions">
+      <button class="kiln-btn-ghost" data-close>Cancel</button>
+      <button class="kiln-btn-publish" id="kiln-form-save">${id ? 'Save the form' : 'Add the form'}</button>
+    </div>`);
+  const q = (s) => m.querySelector(s);
+  const rows = q('#kiln-form-fields');
+  const say = (words) => { const p = q('#kiln-form-problem'); p.textContent = words; p.hidden = !words; };
+  const draw = () => {
+    rows.innerHTML = model.fields.map((f, i) => `<fieldset class="kiln-form-row" data-i="${i}" style="border:1px solid rgba(127,127,127,.35);border-radius:8px;padding:.5rem .6rem;margin:.45rem 0">
+      <legend class="kiln-dim">Field ${i + 1}</legend>
+      <label>Label <input data-k="label" type="text" maxlength="200" value="${escapeHtml(f.label || '')}"></label>
+      <label>Type <select data-k="type">${FORM_TYPES.map(([v, w]) => `<option value="${v}"${v === f.type ? ' selected' : ''}>${w}</option>`).join('')}</select></label>
+      <label><input data-k="required" type="checkbox"${f.required ? ' checked' : ''}> Required</label>
+      ${f.type === 'select' ? `<br><label>Choices, one on each line<br><textarea data-k="options" rows="3">${escapeHtml(f.options || '')}</textarea></label>` : ''}
+      <span style="float:right"><button class="kiln-btn-ghost" type="button" data-do="up" title="Move this field up" aria-label="Move this field up"${i ? '' : ' disabled'}>↑</button><button class="kiln-btn-ghost" type="button" data-do="down" title="Move this field down" aria-label="Move this field down"${i < model.fields.length - 1 ? '' : ' disabled'}>↓</button><button class="kiln-btn-ghost" type="button" data-do="remove">Remove</button></span>
+    </fieldset>`).join('');
+  };
+  const fill = () => { q('#kiln-form-name').value = model.name || ''; q('#kiln-form-button').value = model.button || ''; q('#kiln-form-thanks').value = model.thanks || ''; draw(); };
+  const typed = (e) => {
+    const r = e.target.closest('.kiln-form-row'), k = e.target.dataset.k;
+    if (!r || !k) return;
+    const f = model.fields[+r.dataset.i];
+    f[k] = k === 'required' ? e.target.checked : e.target.value;
+    if (k === 'type' && e.type === 'change') { if (f.type === 'select' && typeof f.options !== 'string') f.options = ''; draw(); }
+  };
+  rows.addEventListener('input', typed);
+  rows.addEventListener('change', typed);
+  rows.addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-do]');
+    if (!b) return;
+    e.preventDefault();
+    const i = +b.closest('.kiln-form-row').dataset.i, fs = model.fields;
+    if (b.dataset.do === 'remove') fs.splice(i, 1);
+    else { const j = b.dataset.do === 'up' ? i - 1 : i + 1; if (fs[j]) [fs[i], fs[j]] = [fs[j], fs[i]]; }
+    draw();
+  });
+  q('#kiln-form-start')?.addEventListener('change', (e) => { if (e.target.name === 'kiln-form-start') { model = fromTemplate(e.target.value); fill(); } });
+  q('#kiln-form-addfield').onclick = (e) => { e.preventDefault(); model.fields.push({ label: '', type: 'text', required: false }); draw(); rows.querySelector('.kiln-form-row:last-child input[data-k="label"]')?.focus(); };
+  fill();
+  const save = q('#kiln-form-save');
+  save.onclick = async () => {
+    model.name = q('#kiln-form-name').value;
+    model.button = q('#kiln-form-button').value;
+    model.thanks = q('#kiln-form-thanks').value;
+    const problem = formProblem(model);
+    if (problem) return say(problem);
+    say('');
+    save.disabled = true;
+    const was = save.textContent;
+    save.textContent = 'Saving…';
+    let res = null, j = null;
+    try {
+      res = await fetch(`${cfg.worker}/editor/forms`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...workerAuthHeaders() }, body: JSON.stringify({ form: formForService(model) }) });
+      j = await res.json().catch(() => null);
+    } catch { /* said below */ }
+    if (!res || !res.ok || !j?.form?.id) {
+      save.disabled = false;
+      save.textContent = was;
+      return say(j?.error || 'Kiln could not save the form just now. Check your connection and try again.');
+    }
+    const saved = j.form;
+    state.forms.list = [...state.forms.list.filter(f => f.id !== saved.id), { id: saved.id, name: saved.name, fields: saved.fields, thanks: saved.thanks, action: saved.action }];
+    const markup = kilnFormHtml({ id: saved.id, fields: saved.fields, button: model.button }, saved.action);
+    m.remove();
+    if (el) replaceFormOnPage(el, saved.id, markup);
+    else {
+      const html = formSection(markup);
+      const wrap = document.createElement('div'); wrap.innerHTML = html.trim();
+      stageSectionInsert({ node: wrap.firstElementChild, html, key: `form_${saved.id}`, anchor });
+      setStatus('The form is saved in Kiln. Publish to put it on the page.', 'saved');
+    }
+  };
+}
+
+/** A changed Kiln form: shown at once, and staged for Publish as the one <form> element replaced in the page's file. */
+function replaceFormOnPage(el, id, markup) {
+  const wrap = document.createElement('div'); wrap.innerHTML = markup;
+  el.replaceWith(wrap.firstElementChild);
+  const ops = state.pendingStructural;
+  for (let i = ops.length - 1; i >= 0; i--) if (ops[i].op === 'replaceForm' && ops[i].id === id) ops.splice(i, 1);
+  ops.push({ op: 'replaceForm', id, html: markup, key: `form_${id}` });
+  refreshPublishButton();
+  setStatus('The form is changed in Kiln. Publish to put the change on the page.', 'saved');
+}
+
+// While the owner edits, a Kiln form on the page opens its panel when pressed, and never sends.
+document.addEventListener('click', (e) => {
+  if (mode !== 'admin' || cfg.sandbox || document.getElementById('kiln-pickbar')) return;
+  const f = e.target?.closest?.('form.kiln-form[data-kiln-form]');
+  if (!f || isKilnChrome(f)) return;
+  e.preventDefault();
+  e.stopPropagation();
+  editorForms().then((s) => { if (s.on) formPanel({ el: f }); });
+}, true);
+document.addEventListener('submit', (e) => {
+  if (mode !== 'admin' || cfg.sandbox || !e.target?.matches?.('form.kiln-form[data-kiln-form]')) return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+}, true);
 
 /** Whether the site's own stylesheet does anything to an element of this class (a box, a border, a background). */
 function siteStyles(cls) {
@@ -9417,6 +9559,7 @@ function applyStructural(text, ops) {
     else if (s.op === 'remove') { const out = removeAnnotations(t, s.key); if (out !== null) t = out; }
     else if (s.op === 'appendMain') { const out = appendIntoNthTag(t, 'main', 0, s.html) || appendIntoNthTag(t, 'body', 0, s.html); if (out) t = out; }
     else if (s.op === 'removeSection') { const out = removeKilnSection(t, s.key); if (out !== null) t = out; }
+    else if (s.op === 'replaceForm') { const out = replaceKilnForm(t, s.id, s.html); if (out !== null) t = out; }
     else if (s.op === 'insertAfter') {
       // Place after the chosen element; if it can't be found in source anymore
       // (page changed underneath us), fall back to the end of <main>.
