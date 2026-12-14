@@ -13,6 +13,7 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 - Forms, still behind `FORMS_RECIPIENTS`: joining two accounts keeps the record of every address that pressed Stop on the joined account's forms (where both accounts have one for an address, the earlier stop and any once-more ask stay), and carries the confirm-email counts and the hour's entry-email count to the kept account; before, the five-minute job removed those stops with the joined account, so the owner could email such an address again at once. A database without migration 0042 joins as before.
+- Forms, still behind `FORMS_RECIPIENTS`: an extra address for a form's entries gets its confirm email only when the site has a paid plan or a card on file. A site in its free days with no card, which takes nothing but a GitHub account, could send those emails under Kiln's address to anyone; it is now refused with `recipients_need_card` and a sentence the dashboard can show in its dialog.
 
 ## [0.19.29] - 2026-12-13
 
