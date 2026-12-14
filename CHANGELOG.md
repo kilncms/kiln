@@ -11,6 +11,9 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Forms in the editor, still behind `FORMS`: "Form" in the editor's Add a section dialog, offered only when the service says forms are on for the site. It starts from Contact, Sign-up or Booking request; the owner edits the field list (label, type, required, dropdown choices, order), the button text and the thank-you message; Kiln saves the form first, then the plain HTML goes into the page as a normal change for Publish. Pressing a Kiln form on the page while editing opens the same panel, and a form never sends while the owner edits.
 - The form script, in the features runtime (loaded for a page with a Kiln form): it sends in place with `Accept: application/json` after a token from the hidden check frame, says "Sending…" on the button, puts the thank-you message where the form was and a refused field's words next to it; on any failure the plain post goes, and the service's "One moment" page does the check.
 
+### Fixed
+- Forms, still behind `FORMS_RECIPIENTS`: joining two accounts keeps the record of every address that pressed Stop on the joined account's forms (where both accounts have one for an address, the earlier stop and any once-more ask stay), and carries the confirm-email counts and the hour's entry-email count to the kept account; before, the five-minute job removed those stops with the joined account, so the owner could email such an address again at once. A database without migration 0042 joins as before.
+
 ## [0.19.29] - 2026-12-13
 
 ### Added
