@@ -6,6 +6,9 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+- Forms, still behind the `FORMS` setting: a date field (a native date input; an entry must send a real day); `GET|POST /editor/forms`, where the editor of a site's owner lists the site's forms and makes or changes one, with the same rules and limits as the dashboard (an owner session only, whether Kiln keeps the site's files or the owner signed in with GitHub; never an invited editor's; 404 while `FORMS` is off); and the hidden check frame `/f/<id>/check`, which only the site's own addresses may frame and which hands its Turnstile token to the page's own origin only. A refused entry's JSON answer names the field (`name`) as well as its label.
+
 ## [0.19.28] - 2026-12-13
 
 ### Added

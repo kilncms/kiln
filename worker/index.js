@@ -118,7 +118,7 @@ import { addressConfirmOn, usageReceiverOn } from './engage.js';
 import { readPing, receivePing, runPublicNumbers, prunePings, weeklyPing, PING_MAX_BYTES } from './usage.js';
 import { pruneGates } from './gates.js';
 import { prospectsAsk, pruneProspects } from './prospects.js';
-import { formsPublic, pruneForms, formsOnlyHost } from './forms.js';
+import { formsPublic, pruneForms, formsOnlyHost, formsEditor } from './forms.js';
 import { readBodyCapped } from './body.js';   // the body read with a cap on its size (also forms.js)
 import { githubTrouble, googleTrouble, troubleBody, troubleLog, githubSilent, GITHUB_DID_NOT_ANSWER, STALE_SIGN_IN, HALF_A_SIGN_IN, UNCONFIRMED_GOOGLE } from './signin-trouble.js';
 import { applyEdits, indexHtml, readValues, pageFileCandidates, safeUrl } from '../src/engine.js';
@@ -306,7 +306,8 @@ function guarded(res) {
     if (!h.has('Strict-Transport-Security')) h.set('Strict-Transport-Security', 'max-age=31536000');
     if (!h.has('X-Content-Type-Options')) h.set('X-Content-Type-Options', 'nosniff');
     if (/text\/html/i.test(h.get('Content-Type') || '')) {
-      if (!h.has('X-Frame-Options')) h.set('X-Frame-Options', 'DENY');
+      // The one page that names who may frame it (the forms check frame, forms.js) keeps that, with no X-Frame-Options to say otherwise.
+      if (!h.has('X-Frame-Options') && !/frame-ancestors\s+(?!'none')/.test(h.get('Content-Security-Policy') || '')) h.set('X-Frame-Options', 'DENY');
       if (!h.has('Content-Security-Policy')) h.set('Content-Security-Policy', "frame-ancestors 'none'");
     }
     return new Response(res.body, { status: res.status, statusText: res.statusText, headers: h });
@@ -446,6 +447,11 @@ async function routeRequest(request, env, ctx) {
       const owner = await ownerSessionFor(request, env);
       if (owner && owner.refuse) return await cors(env, request, owner.refuse);
       if (owner) owners.set(request, owner);
+    }
+    // Forms from the owner's editor (forms.js): an owner session only, never an invited editor's; 404 while FORMS is off.
+    if (path === '/editor/forms' && (request.method === 'GET' || request.method === 'POST')) {
+      const owner = owners.get(request) || null;
+      return (await workLimited(request, env)) || await cors(env, request, await formsEditor(request, env, url, owner, { kept: isKeptSession(owner?.sess) }));
     }
     if (path === '/members/check' && request.method === 'POST') return await memberCheck(request, env);
     if (path === '/admin/people' && request.method === 'GET') return await cors(env, request, await peopleList(request, env, url));
