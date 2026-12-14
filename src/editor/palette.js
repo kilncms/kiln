@@ -16,7 +16,8 @@ const ACTIONS = [
   { id: 'kiln-menu', label: 'Site menu' },
   { id: 'kiln-pagesettings', label: 'Page settings' },
   { id: 'kiln-makeblock', label: 'Make text or images editable' },
-  { id: 'kiln-addsection', label: 'Add a gallery or events' },
+  // `withForms`: its words where the service says this site may have forms (deps.formsOn); everywhere else, as it always was.
+  { id: 'kiln-addsection', label: 'Add a gallery or events', withForms: 'Add a section: a gallery, events or a form' },
   { id: 'kiln-settings', label: 'Settings' },
   { id: 'kiln-help', label: 'Help' },
   { id: 'kiln-online', label: 'Who’s online' },
@@ -191,7 +192,8 @@ function actionRows() {
   for (const a of ACTIONS) {
     const el = document.getElementById(a.id);
     if (!el || el.disabled || getComputedStyle(el).display === 'none') continue;
-    rows.push({ name: a.label, text: a.label, run: () => el.click() });
+    const label = a.withForms && deps.formsOn && deps.formsOn() ? a.withForms : a.label;
+    rows.push({ name: label, text: label, run: () => el.click() });
   }
   return rows;
 }

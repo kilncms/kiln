@@ -272,8 +272,8 @@ For each person you also set:
 - **Feature grants** (editors) — which menu tools they get: drafts, history, new
   posts, scheduling, the site menu, find & replace, AI assist, theme tokens,
   adding sections from the [block library](#block-library), and **Make things
-  editable** (the two tools "Make text/images editable" and "Add a gallery or
-  events"; a suggest-only editor or a reviewer is never shown them). **AI
+  editable** (the two tools "Make text/images editable" and "Add a section",
+  which adds a gallery, an events list or a form; a suggest-only editor or a reviewer is never shown them). **AI
   assist** does something only on a site whose worker has an AI key (see
   below); a worker that reports it has none is not offered the box.
 - **Suggest-only publishing** (editors) — see below.

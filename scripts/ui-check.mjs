@@ -110,6 +110,17 @@
  * that for a moment); with a change waiting it says to
  * publish or discard first; without the grant, for an editor limited to
  * parts of a page, and in the demo, the button is not there.
+ * Forms ("forms"), as the site's owner with the worker and the forms address
+ * played by this script: with forms off, the editor asks the service nothing
+ * about forms, Add a section offers no Form and is called what it always was;
+ * with them on (the service's /auth/session answer says so), Form opens the
+ * panel, each starting point shows its fields, a label, Required, a dropdown
+ * with choices, a move, the button's words and the thank-you message go to
+ * POST /editor/forms once and exactly to be checked, nothing is kept there
+ * until Publish, which has the form kept and then commits the plain form; the form pressed while editing opens
+ * the same panel and sends nothing; a refusal is said in the panel. On a
+ * phone: nothing off the screen sideways, 44 px targets, the panel scrolls,
+ * and Save stays above a keyboard laid over the page.
  * Exits non-zero if any check fails. `--shots <dir>` also saves a screenshot
  * of each step as <step>-<width>.png. `--only <pass>` runs the passes whose
  * name has that word in it ("safety net", "signed in", "ended elsewhere"…).
@@ -123,6 +134,7 @@ import { mkdirSync, readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { wholePagePass, markedWords } from '../src/editor/whole-page.js';
 import { onlyAddsMarks } from '../src/autotag.js';
+import { FORM_TEMPLATES, formHtml as kilnFormHtml } from '../src/editor/forms-panel.js';
 
 // Playwright is not a dependency of this repo: point PLAYWRIGHT_DIR at an installed copy,
 // or install it here (npm i --no-save playwright) and the plain name resolves.
@@ -5503,6 +5515,345 @@ async function runWaiting(browser, size, which = 'waiting') {
   }
 }
 
+/**
+ * Forms ("forms"): the site's owner, signed in with a session on a real site,
+ * the worker and the forms service played by this script. With forms off (a
+ * 404, or `on: false`) Add a section offers no Form. With forms on it does;
+ * Form and a place open the panel; each starting point shows its fields; a
+ * label changed, a field made required, a dropdown with choices added and
+ * moved, the button's words and the thank-you message set, Save asks the
+ * service once with exactly those fields; the page then holds the plain form
+ * (the service's address, real labels, native inputs, the honeypot, a button)
+ * and Publish commits it. Pressing the form while editing opens the same panel
+ * and sends nothing; a refusal is said in the panel, never in a browser box.
+ * On a phone: nothing of the panel off the screen sideways, every press target
+ * 44 px, the panel scrolls, and with the keyboard up (laid over the page, as
+ * iOS does) Save is still above it. Words only on a control, a row's label or
+ * the dialog: none under the form on the page.
+ */
+async function runForms(browser, size) {
+  const phone = size.width < 600;
+  const scope = `${size.width}x${size.height} forms       `;
+  const WORKER = 'https://worker.invalid';
+  const FORMS = 'https://forms.invalid';
+  const REPO = 'acme/site';
+  const S1 = '1'.repeat(64);
+  const ID = 'k3m9q2x7p4w8r1t6y5z0';
+  const DAY = 24 * 3600 * 1000;
+  const KEYBOARD = 336;   // a phone keyboard's height
+  const THANKS = 'Thank you. Your message has been sent.';
+  const source = await (await fetch(URL_ARG)).text();
+  const file = new URL(URL_ARG).pathname.replace(/^\/+/, '').replace(/(^|\/)$/, '$1index.html');
+  const words = async (locator) => ((await locator.innerText().catch(() => '')) || '').replace(/\s+/g, ' ').trim();
+  const press = (page, locator) => (phone ? locator.tap() : locator.click());
+  const card = (page) => page.locator('#kiln-modal .kiln-modal-card');
+  const shot = async (page, step) => { if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `forms-${step}-${size.width}.png`) }); };
+
+  /** One browser, signed in as the owner, with the worker this script plays answering GET /editor/forms with `answer`. */
+  async function open(answer) {
+    const context = await browser.newContext({ viewport: size, isMobile: phone, hasTouch: phone });
+    await context.addInitScript(([seed, phone]) => {
+      try {
+        localStorage.setItem('kiln_guide', '1');
+        if (!localStorage.getItem('kiln_admin')) localStorage.setItem('kiln_admin', JSON.stringify(seed));
+      } catch { /* ignore */ }
+      if (!phone || !window.visualViewport) return;
+      // The keyboard as iOS has it: laid over the page, so the layout viewport stays and the visual one is shorter.
+      const real = window.visualViewport, kb = new EventTarget();
+      let up = 0;
+      for (const k of ['width', 'offsetLeft', 'offsetTop', 'pageLeft', 'pageTop', 'scale']) Object.defineProperty(kb, k, { get: () => real[k] });
+      Object.defineProperty(kb, 'height', { get: () => real.height - up });
+      real.addEventListener('resize', () => kb.dispatchEvent(new Event('resize')));
+      real.addEventListener('scroll', () => kb.dispatchEvent(new Event('scroll')));
+      Object.defineProperty(window, 'visualViewport', { configurable: true, get: () => kb });
+      window.__uiKeyboard = (px) => { up = px; kb.dispatchEvent(new Event('resize')); };
+    }, [{ session: S1, login: 'erik', repo: REPO, exp: Date.now() + 180 * DAY }, phone]);
+    const w = { answer, gets: 0, posts: [], checks: [], kept: [], refusal: null, formsHost: [], puts: [], blocked: [], dialogs: [], current: source, sha: 'sha0' };
+    await context.route('**/*', async (route) => {
+      const req = route.request();
+      const u = new URL(req.url());
+      const json = (body, status = 200) => route.fulfill({ status, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': ORIGIN }, body: JSON.stringify(body) });
+      if (u.origin === ORIGIN && u.pathname.endsWith('kiln-config.js')) {
+        return route.fulfill({ contentType: 'text/javascript', body: `window.KILN = { repo: '${REPO}', branch: 'main', worker: '${WORKER}', styles: [] };` });
+      }
+      if (u.origin === ORIGIN || u.protocol === 'data:' || u.protocol === 'blob:') return route.continue();
+      // The forms service: whatever reaches it is counted (an entry sent is a POST).
+      if (u.origin === FORMS) { w.formsHost.push(`${req.method()} ${u.pathname}`); return route.fulfill({ status: 404, contentType: 'text/plain', body: 'Not here' }); }
+      if (u.origin === 'https://raw.githubusercontent.com') return route.abort();   // the owner's public release check
+      if (u.origin !== WORKER) return refuse(route, w.blocked);
+      if (req.method() === 'OPTIONS') {
+        return route.fulfill({ status: 204, headers: { 'Access-Control-Allow-Origin': ORIGIN, 'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-Kiln-Session, Accept', 'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS' } });
+      }
+      const p = decodeURIComponent(u.pathname);
+      if (p === '/healthz') return json({ ok: true, modes: ['html', 'source'], adapters: ['astro'], ownerSessions: true });
+      if (req.headers()['x-kiln-session'] !== S1) return json({ code: 'signin_ended' }, 401);
+      // The service says forms are on in its answer about the session, and says nothing of them when they are off.
+      const formsOn = w.answer.status === 200 && w.answer.body.on === true;
+      if (p === '/auth/session') return json({ ok: true, role: 'owner', login: 'erik', repo: REPO, exp: Date.now() + 180 * DAY, ...(formsOn ? { forms: true } : {}) });
+      if (p === '/editor/forms' && req.method() === 'GET') { w.gets++; return json(formsOn ? { ...w.answer.body, forms: [...(w.answer.body.forms || []), ...w.kept] } : w.answer.body, w.answer.status); }
+      if (p === '/editor/forms' && req.method() === 'POST') {
+        const body = JSON.parse(req.postData() || '{}');
+        const f = body.form || {};
+        if (body.check) {   // "Add the form" and "Save the form": checked, and not kept
+          w.checks.push({ form: f });
+          if (w.refusal) return json(w.refusal.body, w.refusal.status);
+          return json({ ok: true, checked: true, form: { id: f.id || '', name: f.name, fields: f.fields, thanks: f.thanks || THANKS, action: f.id ? `${FORMS}/f/${f.id}` : '' } });
+        }
+        w.posts.push(body);   // Publish: kept
+        if (w.refusal) return json(w.refusal.body, w.refusal.status);
+        const id = f.id || ID, kept = { id, name: f.name, fields: f.fields, thanks: f.thanks || THANKS, redirect: '', off: false, action: `${FORMS}/f/${id}` };
+        w.kept = [...w.kept.filter(x => x.id !== id), kept];
+        return json({ ok: true, form: kept });
+      }
+      if (p === '/presence') return json({ ok: true, others: [], online: [], scope: null });
+      if (!p.startsWith('/gh/')) return json({ ok: true, items: [], comments: [], suggestions: [], schedules: [] });
+      if (p === '/gh/user') return json({ login: 'erik' });
+      if (p === `/gh/repos/${REPO}/contents/${file}`) {
+        if (req.method() === 'GET') return json({ sha: w.sha, content: Buffer.from(w.current).toString('base64') });
+        const body = JSON.parse(req.postData());
+        w.puts.push(body);
+        w.current = Buffer.from(body.content, 'base64').toString();
+        w.sha = `sha${w.puts.length}`;
+        return json({ commit: { sha: `commit${w.puts.length}` }, content: {} });
+      }
+      if (p === `/gh/repos/${REPO}/git/ref/heads/main`) return json({ object: { sha: 'head' } });
+      if (p.includes('/deployments')) return json([]);
+      if (p.endsWith('/status')) return json({ total_count: 0 });
+      return json({ message: 'Not Found' }, 404);
+    });
+    const page = await context.newPage();
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(String(e)));
+    page.on('dialog', (d) => { w.dialogs.push(d.message()); d.dismiss().catch(() => {}); });
+    await page.goto(URL_ARG, { waitUntil: 'load' });
+    await page.locator('#kiln-fab').waitFor({ state: 'visible', timeout: 15000 });
+    await page.waitForTimeout(700);
+    return { context, page, w, errors };
+  }
+  const addSection = async (page) => {
+    if (!(await page.locator('#kiln-addsection').filter({ visible: true }).count())) { await press(page, page.locator('#kiln-fab')); await page.waitForTimeout(300); }
+    await press(page, page.locator('#kiln-addsection').filter({ visible: true }).first());
+    await card(page).waitFor({ state: 'visible', timeout: 5000 });
+    await page.waitForTimeout(250);
+  };
+  const kinds = (page) => card(page).locator('input[name="kiln-add-kind"]').evaluateAll(xs => xs.map(x => x.value));
+  /** Run in the page: what of the open panel lies off the screen sideways, the press targets under 44 px, and whether it scrolls. */
+  const panelFits = (page) => page.evaluate(() => {
+    const c = document.querySelector('#kiln-modal .kiln-modal-card');
+    const name = (n) => `${n.tagName.toLowerCase()}${n.id ? '#' + n.id : ''}${n.dataset.k ? `[${n.dataset.k}]` : ''}${n.dataset.do ? `[${n.dataset.do}]` : ''}${n.dataset.close !== undefined ? '[close]' : ''} "${(n.textContent || n.value || '').trim().slice(0, 16)}"`;
+    const off = [], small = [], targets = new Set();
+    for (const n of c.querySelectorAll('*')) {
+      const r = n.getBoundingClientRect();
+      if (r.width && r.height && (r.left < -0.5 || r.right > innerWidth + 0.5)) off.push(name(n));
+    }
+    for (const n of c.querySelectorAll('button, select, textarea, input')) {
+      if (n.type === 'hidden' || n.closest('[hidden]')) continue;
+      targets.add(n.type === 'radio' || n.type === 'checkbox' ? (n.closest('label') || n) : n);
+    }
+    for (const n of targets) { const r = n.getBoundingClientRect(); if (r.width && (r.height < 44 || r.width < 44)) small.push(`${name(n)} ${Math.round(r.width)}x${Math.round(r.height)}`); }
+    const body = c.querySelector('.kiln-modal-body');
+    const was = body.scrollTop;
+    body.scrollTop = 0;
+    body.scrollTop = 120;
+    const scrolls = body.scrollTop > 0 && getComputedStyle(body).overflowY === 'auto';
+    body.scrollTop = was;
+    return { off, small, scrolls };
+  });
+  /** Run in the page: whether Save can be seen and pressed above the keyboard (the visual viewport's bottom). */
+  const saveInSight = (page) => page.evaluate(() => {
+    const b = document.getElementById('kiln-form-save');
+    const r = b.getBoundingClientRect();
+    const vv = window.visualViewport, bottom = vv ? vv.offsetTop + vv.height : innerHeight;
+    const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return { ok: r.top >= 0 && r.bottom <= bottom + 0.5 && !!at && (at === b || b.contains(at)), why: `Save at ${Math.round(r.top)} to ${Math.round(r.bottom)}, the screen above the keyboard ends at ${Math.round(bottom)}` };
+  });
+  /** Run in the page: words in the panel that are not on a control, a row's label, the heading or the panel's alert line. */
+  const looseWords = (page) => page.evaluate(() => {
+    const body = document.querySelector('#kiln-modal .kiln-modal-body');
+    const out = [];
+    const walk = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+    for (let t = walk.nextNode(); t; t = walk.nextNode()) {
+      if (!t.textContent.trim()) continue;
+      if (!t.parentElement.closest('label, legend, h3, button, option, select, textarea, [role="alert"]')) out.push(t.textContent.trim().slice(0, 40));
+    }
+    return out;
+  });
+
+  // ── 1. forms off: no Form among the choices ────────────────────────────────
+  for (const [why, answer] of [['a 404', { status: 404, body: { code: 'off', error: 'Not Found' } }], ['on: false', { status: 200, body: { on: false, forms: [] } }]]) {
+    const { context, page, w, errors } = await open(answer);
+    const item = `${await words(page.locator('#kiln-addsection').first())} ${(await page.locator('#kiln-addsection').first().getAttribute('title')) || ''}`;
+    await addSection(page);
+    const k = await kinds(page);
+    check(scope, `forms off (${why}): Add a section asks the service nothing about forms and offers no Form`, w.gets === 0 && !k.includes('form') && k.length === 2, `${w.gets} ask(s); ${k.join(', ')}`);
+    check(scope, `forms off (${why}): its menu item says what it always said, with no word of a form`, /gallery or events/.test(item) && !/form|a section/i.test(item), `"${item}"`);
+    if (why === 'a 404') await shot(page, '1-off-add-a-section');
+    check(scope, `forms off (${why}): no script errors and nothing sent`, errors.length === 0 && w.posts.length === 0 && w.blocked.length === 0, [...errors, ...w.blocked].join(' | ').slice(0, 200));
+    await context.close();
+  }
+
+  // ── 2. forms on: add one, edit it, save it, publish it ─────────────────────
+  const { context, page, w, errors } = await open({ status: 200, body: { on: true, most_forms: 20, most_fields: 30, types: ['text', 'email', 'tel', 'textarea', 'select', 'checkbox', 'date'], default_thanks: THANKS, forms: [] } });
+  try {
+    const menuItem = await words(page.locator('#kiln-addsection').first());
+    await addSection(page);
+    const k = await kinds(page);
+    const formChoice = card(page).locator('label.kiln-role', { has: page.locator('input[value="form"]') });
+    check(scope, 'forms on: Add a section offers Form, said on the choice itself', k.includes('form') && /^Form\b/.test(await words(formChoice)), `${k.join(', ')}; "${await words(formChoice)}"`);
+    const itemTitle = (await page.locator('#kiln-addsection').first().getAttribute('title')) || '';
+    check(scope, 'the menu item that opens it is called what the dialog is, "Add a section", not only a gallery or events', /Add a section/.test(`${menuItem} ${itemTitle}`) && (await words(card(page).locator('h3'))) === 'Add a section', `"${menuItem}" "${itemTitle}"`);
+    await shot(page, '2-add-a-section');
+    await press(page, formChoice);
+    await press(page, page.locator('#kiln-add-go'));
+    await page.locator('#kiln-pickbar').waitFor({ state: 'visible', timeout: 5000 });
+    await shot(page, '3-choose-where');
+    await press(page, page.locator('#kiln-spot-end'));
+    await card(page).waitFor({ state: 'visible', timeout: 5000 });
+    check(scope, 'Form and a place open the form panel', (await words(card(page).locator('h3'))) === 'Add a form');
+    const row = (i) => card(page).locator('#kiln-form-fields .kiln-form-row').nth(i);
+    const shown = () => card(page).locator('#kiln-form-fields .kiln-form-row').evaluateAll(rs => rs.map(r => `${r.querySelector('[data-k="label"]').value}:${r.querySelector('[data-k="type"]').value}${r.querySelector('[data-k="required"]').checked ? '*' : ''}`));
+    for (const [key, t] of Object.entries(FORM_TEMPLATES)) {
+      await press(page, card(page).locator('label.kiln-role', { has: page.locator(`input[value="${key}"]`) }));
+      await page.waitForTimeout(150);
+      const got = await shown();
+      const want = t.fields.map(f => `${f.label}:${f.type}${f.required ? '*' : ''}`);
+      check(scope, `the ${t.title} starting point shows its fields and its button's words`, JSON.stringify(got) === JSON.stringify(want) && (await card(page).locator('#kiln-form-button').inputValue()) === t.button, got.join(', '));
+      await shot(page, `4-start-${key}`);
+    }
+    await press(page, card(page).locator('label.kiln-role', { has: page.locator('input[value="contact"]') }));
+    await row(0).locator('input[data-k="label"]').fill('Your name');
+    await press(page, row(2).locator('label', { has: page.locator('input[data-k="required"]') }));
+    await press(page, card(page).locator('#kiln-form-addfield'));
+    await row(4).locator('input[data-k="label"]').fill('Topic');
+    await row(4).locator('select[data-k="type"]').selectOption('select');
+    await row(4).locator('textarea[data-k="options"]').fill('Garden\nKitchen\nOther');
+    await row(4).scrollIntoViewIfNeeded();
+    await shot(page, '5-a-dropdown');
+    await press(page, row(4).locator('button[data-do="up"]'));
+    await card(page).locator('#kiln-form-button').fill('Send it');
+    await card(page).locator('#kiln-form-thanks').fill('Thanks, we will write back soon.');
+    check(scope, 'the field moved up is now fourth, before Message', JSON.stringify(await shown()) === JSON.stringify(['Your name:text*', 'Email:email*', 'Phone:tel*', 'Topic:select', 'Message:textarea*']), (await shown()).join(', '));
+    const loose = await looseWords(page);
+    check(scope, 'every word in the panel is on a control, a row\'s label or its heading', loose.length === 0, loose.slice(0, 4).join(' | '));
+    const fit = await panelFits(page);
+    check(scope, 'nothing of the panel is off the screen sideways', fit.off.length === 0, fit.off.slice(0, 4).join(', '));
+    check(scope, 'the panel scrolls', fit.scrolls);
+    if (phone) {
+      check(scope, 'phone: every press target in the panel is at least 44 px', fit.small.length === 0, fit.small.slice(0, 8).join(', '));
+      const s0 = await saveInSight(page);
+      check(scope, 'phone: Save can be seen and pressed', s0.ok, s0.why);
+      await press(page, card(page).locator('#kiln-form-button'));
+      await page.evaluate((px) => window.__uiKeyboard?.(px), KEYBOARD);
+      await page.waitForTimeout(300);
+      const s1 = await saveInSight(page);
+      check(scope, 'phone: with the keyboard up, Save is still above it', s1.ok, s1.why);
+      const typing = await hit(card(page).locator('#kiln-form-button'));
+      check(scope, 'phone: and the field being typed in can be seen above the keyboard', typing.ok && (await card(page).locator('#kiln-form-button').evaluate((el) => el.getBoundingClientRect().bottom <= window.visualViewport.height)), typing.why);
+      await shot(page, '6-keyboard-up');
+      await page.evaluate(() => window.__uiKeyboard?.(0));
+      await page.waitForTimeout(200);
+    }
+    await shot(page, '6-filled-in');
+    const fields = [
+      { name: 'name', label: 'Your name', type: 'text', required: true }, { name: 'email', label: 'Email', type: 'email', required: true },
+      { name: 'phone', label: 'Phone', type: 'tel', required: true }, { name: 'topic', label: 'Topic', type: 'select', required: false, options: ['Garden', 'Kitchen', 'Other'] },
+      { name: 'message', label: 'Message', type: 'textarea', required: true },
+    ];
+    const expected = { form: { name: 'Contact', fields, thanks: 'Thanks, we will write back soon.' } };
+    await press(page, card(page).locator('#kiln-form-save'));
+    await page.locator('#kiln-modal').waitFor({ state: 'detached', timeout: 5000 }).catch(() => {});
+    check(scope, 'Add the form has the service check exactly those fields, once, and keeps nothing there yet', w.checks.length === 1 && JSON.stringify(w.checks[0]) === JSON.stringify(expected) && w.posts.length === 0, JSON.stringify([w.checks, w.posts]).slice(0, 300));
+    const onPage = await page.evaluate(() => {
+      const f = document.querySelector('form.kiln-form[data-kiln-form]');
+      if (!f) return null;
+      const hp = f.querySelector('input[name="_kiln_hp"]');
+      const sec = f.closest('section');
+      return {
+        id: f.getAttribute('data-kiln-form'), action: f.getAttribute('action'), method: f.getAttribute('method'),
+        labels: [...f.querySelectorAll('label[for]')].map(l => `${l.textContent.trim()}${f.querySelector('#' + CSS.escape(l.htmlFor)) ? '' : ' (no input)'}`),
+        controls: [...f.querySelectorAll('input, select, textarea')].filter(c => c !== hp).map(c => `${c.tagName === 'INPUT' ? c.type : c.tagName.toLowerCase()}${c.required ? '*' : ''}`),
+        options: [...f.querySelectorAll('select option')].map(o => o.textContent),
+        honeypot: !!hp && hp.tabIndex === -1 && !!hp.closest('[aria-hidden="true"]'),
+        button: f.querySelector('button[type="submit"]')?.textContent || '',
+        besides: sec ? sec.innerText.replace(f.innerText, '').trim() : '(no section)',
+      };
+    });
+    check(scope, 'the page shows the form, which has no address to post to until it is published', onPage && onPage.action === '' && onPage.method === 'post' && onPage.id !== ID, JSON.stringify(onPage)?.slice(0, 200));
+    check(scope, 'with its real labels, native inputs, the choices, the honeypot and a submit button with its words', onPage
+      && JSON.stringify(onPage.labels) === JSON.stringify(['Your name', 'Email', 'Phone', 'Topic', 'Message'])
+      && JSON.stringify(onPage.controls) === JSON.stringify(['text*', 'email*', 'tel*', 'select', 'textarea*'])
+      && JSON.stringify(onPage.options) === JSON.stringify(['Choose one', 'Garden', 'Kitchen', 'Other']) && onPage.honeypot && onPage.button === 'Send it', JSON.stringify(onPage)?.slice(0, 300));
+    check(scope, 'no words of Kiln\'s under or around the form on the page', onPage && onPage.besides === '', onPage?.besides.slice(0, 80));
+    await page.locator('form.kiln-form[data-kiln-form]').first().scrollIntoViewIfNeeded();
+    await page.waitForTimeout(300);
+    await shot(page, '7-on-the-page');
+    await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+    await press(page, page.getByRole('button', { name: /^Publish/ }).filter({ visible: true }).first());
+    await page.waitForTimeout(600);
+    await shot(page, '8-publish-sheet');
+    if (await page.locator('#kiln-pubsheet-go').count()) await press(page, page.locator('#kiln-pubsheet-go'));
+    await page.waitForTimeout(1800);
+    const sent = w.puts.length ? Buffer.from(w.puts[0].content, 'base64').toString() : '';
+    const markup = kilnFormHtml({ id: ID, fields, button: 'Send it' }, `${FORMS}/f/${ID}`);
+    check(scope, 'Publish sends one commit holding the form\'s plain HTML in its own section', w.puts.length === 1 && sent.includes(markup) && sent.includes('kiln-form-section') && sent.replace(markup, '').length === sent.length - markup.length, `${w.puts.length} commit(s)`);
+
+    // ── 3. the form on the page, pressed while editing ───────────────────────
+    check(scope, 'Publish has the service keep the form first, once, with exactly those fields', w.posts.length === 1 && JSON.stringify(w.posts[0]) === JSON.stringify(expected) && w.checks.length === 1, JSON.stringify(w.posts).slice(0, 300));
+    const formEl = page.locator(`form.kiln-form[data-kiln-form="${ID}"]`);
+    check(scope, 'and the form on the page now posts to the address the service gave', (await formEl.count()) === 1 && (await formEl.getAttribute('action')) === `${FORMS}/f/${ID}`, `${await formEl.count()} form(s) with the id`);
+    const at = page.url();
+    await formEl.scrollIntoViewIfNeeded();
+    await press(page, formEl.locator('button[type="submit"]'));
+    await card(page).waitFor({ state: 'visible', timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    check(scope, 'pressing the form\'s button opens "Change this form" with its fields, words and message', (await words(card(page).locator('h3'))) === 'Change this form'
+      && JSON.stringify(await shown()) === JSON.stringify(['Your name:text*', 'Email:email*', 'Phone:tel*', 'Topic:select', 'Message:textarea*'])
+      && (await card(page).locator('#kiln-form-button').inputValue()) === 'Send it' && (await card(page).locator('#kiln-form-thanks').inputValue()) === 'Thanks, we will write back soon.'
+      && (await row(3).locator('textarea[data-k="options"]').inputValue()) === 'Garden\nKitchen\nOther', (await shown()).join(', '));
+    check(scope, 'and sends nothing: no entry posted, the page not left', !w.formsHost.some(x => x.startsWith('POST')) && page.url() === at, `${w.formsHost.join(', ') || 'nothing'} reached the forms address`);
+    await shot(page, '9-change-this-form');
+
+    // ── 4. a refusal, said in the panel ──────────────────────────────────────
+    w.refusal = { status: 403, body: { code: 'no_plan', error: 'Forms come with a plan. Choose one in the dashboard, then save again.' } };
+    await card(page).locator('#kiln-form-thanks').fill('Thank you!');
+    await press(page, card(page).locator('#kiln-form-save'));
+    await page.waitForTimeout(900);
+    const problem = card(page).locator('#kiln-form-problem');
+    const seen = await problem.isVisible() ? await hit(problem) : { ok: false, why: 'not shown' };
+    check(scope, 'a refusal is said in the panel, in the service\'s words, where it can be seen, with no browser box', (await words(problem)) === w.refusal.body.error && seen.ok && w.dialogs.length === 0 && (await page.locator('#kiln-modal').count()) === 1 && w.checks.length === 2 && w.posts.length === 1,
+      `"${await words(problem)}" ${seen.why}; ${w.dialogs.length} browser box(es); ${w.checks.length} check(s), ${w.posts.length} kept`);
+    check(scope, 'and Save can be pressed again', !(await card(page).locator('#kiln-form-save').isDisabled()) && (await words(card(page).locator('#kiln-form-save'))) === 'Save the form');
+    await shot(page, '10-refused');
+
+    // ── 5. a change to the published form: checked, shown, undone, done again, and kept at Publish ──
+    w.refusal = null;
+    await card(page).locator('#kiln-form-button').fill('Send now');
+    await press(page, card(page).locator('#kiln-form-save'));
+    await page.locator('#kiln-modal').waitFor({ state: 'detached', timeout: 5000 }).catch(() => {});
+    const buttonWords = async () => words(page.locator(`form.kiln-form[data-kiln-form="${ID}"] button[type="submit"]`));
+    check(scope, 'Save the form has the change checked, and the service keeps nothing yet', w.checks.length === 3 && w.checks[2].form.id === ID && w.checks[2].form.thanks === 'Thank you!' && w.posts.length === 1, `${w.checks.length} check(s), ${w.posts.length} kept`);
+    check(scope, 'the page shows the changed form', (await buttonWords()) === 'Send now', await buttonWords());
+    await page.evaluate(() => document.getElementById('kiln-undo-btn')?.click());
+    await page.waitForTimeout(300);
+    check(scope, 'Undo puts the form back as it was', (await buttonWords()) === 'Send it', await buttonWords());
+    await page.evaluate(() => document.getElementById('kiln-redo-btn')?.click());
+    await page.waitForTimeout(300);
+    check(scope, 'and Redo brings the change back', (await buttonWords()) === 'Send now', await buttonWords());
+    await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+    await press(page, page.getByRole('button', { name: /^Publish/ }).filter({ visible: true }).first());
+    await page.waitForTimeout(600);
+    if (await page.locator('#kiln-pubsheet-go').count()) await press(page, page.locator('#kiln-pubsheet-go'));
+    await page.waitForTimeout(1800);
+    const sent2 = w.puts.length > 1 ? Buffer.from(w.puts[1].content, 'base64').toString() : '';
+    const markup2 = kilnFormHtml({ id: ID, fields, button: 'Send now' }, `${FORMS}/f/${ID}`);
+    check(scope, 'Publish has the service keep the change first, then commits the one form changed in place', w.posts.length === 2 && w.posts[1].form.id === ID && w.posts[1].form.thanks === 'Thank you!'
+      && w.puts.length === 2 && sent2.includes(markup2) && sent2.split('data-kiln-form=').length === 2, `${w.posts.length} kept, ${w.puts.length} commit(s), ${sent2.split('data-kiln-form=').length - 1} form(s) in the file`);
+    await page.keyboard.press('Escape');
+    check(scope, 'no script errors', errors.length === 0, errors.join(' | ').slice(0, 200));
+    check(scope, 'nothing outside the local server, the worker and the forms address was needed', w.blocked.length === 0, w.blocked.slice(0, 3).join(', '));
+  } finally { await context.close(); }
+}
+
 const browser = await chromium.launch();
 const guarded = async (label, fn) => {
   if (ONLY && !label.includes(ONLY)) return;
@@ -5556,6 +5907,8 @@ try {
   for (const size of [SIZES[0], SIZES[1]]) await guarded(`${size.width}x${size.height} ended elsewhere`, () => runSignInEverywhere(browser, size));
   // the site owner with an owner session: no GitHub token in the browser, everything through the worker, and the old way moved over
   for (const size of [SIZES[0], SIZES[1]]) await guarded(`${size.width}x${size.height} owner       `, () => runOwner(browser, size));
+  // forms: Add a section offers Form only when the service says forms are on; the panel, the page's plain form, Publish, a refusal, a phone
+  for (const size of [SIZES[0], SIZES[1]]) await guarded(`${size.width}x${size.height} forms       `, () => runForms(browser, size));
 } finally { await browser.close(); }
 
 console.log(lines.join('\n'));

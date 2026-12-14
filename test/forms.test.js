@@ -203,7 +203,10 @@ test('the switch: a real form, switched off, takes a complete entry with a good 
 });
 
 test('the switch: off, without its keys or without mail, forms take nothing and none can be made', { skip: d1Skip }, async () => {
-  for (const extra of [{ FORMS: 'off' }, { FORMS: 'yes' }, { FORMS_TURNSTILE_SECRET: '' }, { FORMS_TURNSTILE_SITE_KEY: '' }, { NOTIFY: undefined }, { FORMS_ORIGIN: 'http://forms.example' }, { FORMS_ORIGIN: 'https://forms.example/f' }]) {
+  for (const extra of [{ FORMS: 'off' }, { FORMS: 'yes' }, { FORMS_TURNSTILE_SECRET: '' }, { FORMS_TURNSTILE_SITE_KEY: '' }, { NOTIFY: undefined }, { FORMS_ORIGIN: 'http://forms.example' }, { FORMS_ORIGIN: 'https://forms.example/f' },
+    // A service with hosting (Kiln Cloud): forms stay off until FORMS_ORIGIN is a host of its own.
+    { HOSTING_SERVICE_URL: 'https://worker.example' }, { HOSTING_SERVICE_URL: 'https://worker.example', FORMS_ORIGIN: 'https://worker.example' },
+    { HOSTING_SERVICE_URL: 'not an address', FORMS_ORIGIN: 'https://forms.example' }]) {
     const { env, db } = world(extra);
     assert.equal(formsOn(env), false, JSON.stringify(extra));
     const id = 'f'.repeat(20);
@@ -320,6 +323,8 @@ test('an entry with a good token is kept 90 days with the owner\'s fields only, 
   await dash(env, 'POST', '/cloud/forms', { site: 'site-1', form: { id: form.id, name: 'Contact', fields: CONTACT, redirect: '/thanks' } });
   const away = await turnstile(() => send(env, form.id, ENTRY, { ip: '198.51.100.10' }), { cdata: form.id });
   assert.equal(away.headers.get('Location'), 'https://club.example/thanks');
+  const awayJson = await turnstile(() => send(env, form.id, ENTRY, { json: true, ip: '198.51.100.11' }), { cdata: form.id });
+  assert.deepEqual(awayJson.json, { ok: true, message: '<b>Thanks!</b>', redirect: 'https://club.example/thanks' });
   const pre = await worker.fetch(new Request(`https://worker.example/f/${form.id}`, { method: 'OPTIONS', headers: { Origin: 'https://club.example', 'Access-Control-Request-Method': 'POST' } }), env);
   assert.equal(pre.status, 204);
   assert.equal(pre.headers.get('Access-Control-Allow-Origin'), '*');
@@ -474,6 +479,20 @@ test('FORMS_ORIGIN: forms answer only on its host, and that host serves nothing 
   assert.equal(entries(db).length, 1);
   assert.equal((await worker.fetch(new Request(`https://forms.example/f/${form.id}/thanks`), env)).status, 200);
   assert.equal((await worker.fetch(new Request(`https://worker.example/f/${form.id}/thanks`), env)).status, 404);
+  assert.equal((await worker.fetch(new Request(`https://worker.example/f/${form.id}/check?o=https://club.example`), env)).status, 404);
+  assert.equal((await worker.fetch(new Request(`https://forms.example/f/${form.id}/check?o=https://club.example`), env)).status, 200);
+  // The link pages answer only on FORMS_ORIGIN too: another host sends them on, path and query kept.
+  for (const kind of ['confirm', 'stop', 'off']) {
+    const r = await worker.fetch(new Request(`https://worker.example/f/${kind}/${'c'.repeat(64)}?x=1`), env);
+    assert.deepEqual([r.status, r.headers.get('Location')], [308, `https://forms.example/f/${kind}/${'c'.repeat(64)}?x=1`]);
+  }
+  assert.equal((await worker.fetch(new Request(`https://forms.example/f/off/${'c'.repeat(64)}`), env)).status, 404);
+  assert.equal((await worker.fetch(new Request('https://forms.example/healthz'), env)).status, 404);
+  // HOSTING_SERVICE_URL unreadable: forms are off, and the forms host still serves nothing but /f/.
+  env.HOSTING_SERVICE_URL = 'not an address';
+  assert.equal(formsOn(env), false);
+  assert.equal((await worker.fetch(new Request('https://forms.example/healthz'), env)).status, 404);
+  delete env.HOSTING_SERVICE_URL;
   assert.equal((await worker.fetch(new Request('https://forms.example/healthz'), env)).status, 404);
   assert.equal((await worker.fetch(new Request(`https://forms.example/cloud/forms?site=site-1`, { headers: { Authorization: 'Bearer tok', Origin: 'https://app.example' } }), env)).status, 404);
 });
