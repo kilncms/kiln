@@ -743,3 +743,16 @@ test('the link pages are counted for the address, as /notes/stop is: past the li
   assert.equal(reads, 0);
   assert.equal(calls, 5);
 });
+
+test('a database without migration 0043 (forms.fields_prev): a form is changed and takes entries as before', { skip: d1Skip }, async () => {
+  const files = schemaFiles();
+  const { env, db } = world({ d1: { upTo: files.findIndex(f => f.endsWith('0043_form_fields_prev.sql')) } });
+  assert.equal(db.row("SELECT COUNT(*) AS n FROM pragma_table_info('forms') WHERE name = 'fields_prev'").n, 0);
+  const form = await makeForm(env);
+  const r = await dash(env, 'POST', '/cloud/forms', { site: 'site-1', form: { id: form.id, name: 'Contact', fields: [...CONTACT, { name: 'extra', label: 'Extra', type: 'text' }] } });
+  assert.equal(r.status, 200, r.text);
+  assert.equal(r.json.form.fields.length, CONTACT.length + 1);
+  const sent = await send(env, form.id);
+  assert.ok(sent.status === 200 || sent.status === 303, String(sent.status));
+  assert.equal(db.row(`SELECT COUNT(*) AS n FROM form_entries WHERE form_id = '${form.id}'`).n, 1);
+});

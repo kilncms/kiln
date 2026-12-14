@@ -6,6 +6,18 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+Forms, still switched off (`FORMS` and `FORMS_RECIPIENTS` stay "off" in every environment): what a review asked for before they are switched on. With forms off nothing changes for a customer or for a visitor. Migration 0043 adds one column to `forms`.
+
+### Added
+- Forms, the editor: a published form can be removed in its panel ("Remove the form"). It leaves the page shown at once, comes back with Undo, and is taken out of the page's file at Publish, together with the section "Add a form" wrote around it. The service is told only once that page is published (`POST /editor/forms {off: id}`): the form stops taking entries and keeps the ones it has, for the owner to read or remove in the dashboard. A form Kiln no longer has (removed in the dashboard, or made for another site) now opens a dialog that says so and offers to take it off the page.
+- Forms, the service: a form's HTML carries a short mark of its field list (a hidden `_kiln_v`), and a form keeps the field list it had before its newest change (`forms.fields_prev`, migration 0043).
+
+### Changed
+- Forms, the service: a required field left empty is refused whether or not the entry names the field, a required tick box included. Which fields are required is read from the list the visitor's page has: an entry whose mark is that of the list before the newest change is judged by that list, so a page published before a field was added or made required still sends; any other mark, or none, is judged by the list as it is now. Before, an entry that left a field's name out got past it.
+- Forms, Publish keeps the service and the page together. When several forms wait they are all checked first, as one lot, and none is kept unless all of them can be (the new ones are counted against the limit of 20 together). When the page's own save then fails, or the owner undoes the publish, each form the service kept goes back to what the page carries: a changed form gets back the fields it had, a new form is taken away again (`{unmake: id}`), a removed form takes entries again (`{on: id}`), and the change waits for Publish as it did before. A form added while "saving the form…" is on screen is no longer dropped: it waits for the next Publish.
+- Forms, two tabs: `/editor/forms` says when each form last changed, and the editor sends that time with a check and with a save (`was`). A form changed since then in another tab or in the dashboard is refused (`changed_elsewhere`, 409) and said in the form panel, and it is written over only when the owner presses "Save mine over it".
+- The form script no longer starts the person check when the site's owner or an editor, signed in and editing, comes into a form.
+
 ## [0.19.30] - 2026-12-13
 
 Forms in the editor, the form script on customers' sites, and the fixes from a review, all still switched off (`FORMS` and `FORMS_RECIPIENTS` stay "off" in every environment). With forms off, the editor, the features runtime and every existing route behave as in 0.19.29.

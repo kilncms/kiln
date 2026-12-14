@@ -43,6 +43,13 @@ export function formsDb({ sites = [], forms = [], entries = [] } = {}) {
     'SELECT * FROM form_recipients WHERE form_id = ? ORDER BY id': { all: () => [] },
     'SELECT f.id, f.site_id, f.name, f.fields, f.thanks, f.redirect, f.notify_owner, f.off, s.account_id, s.origin, s.status, s.access_until FROM forms f JOIN sites s ON s.id = f.site_id WHERE f.id = ?':
       { first: ([id]) => { const f = t.forms.find(x => x.id === id), s = f && t.sites.find(x => x.id === f.site_id); return s ? { id: f.id, site_id: f.site_id, name: f.name, fields: f.fields, thanks: f.thanks, redirect: f.redirect, notify_owner: f.notify_owner, off: f.off, account_id: s.account_id, origin: s.origin, status: s.status, access_until: s.access_until ?? null } : null; } },
+    'SELECT f.*, s.account_id, s.origin, s.status, s.access_until FROM forms f JOIN sites s ON s.id = f.site_id WHERE f.id = ?':
+      { first: ([id]) => { const f = t.forms.find(x => x.id === id), s = f && t.sites.find(x => x.id === f.site_id); return s ? { ...f, account_id: s.account_id, origin: s.origin, status: s.status, access_until: s.access_until ?? null } : null; } },
+    'UPDATE forms SET fields_prev = fields WHERE id = ? AND site_id = ?': { run: ([id, site]) => { const f = t.forms.find(x => x.id === id && x.site_id === site); if (f) f.fields_prev = f.fields; return f ? 1 : 0; } },
+    'UPDATE forms SET off = ?, updated_at = ? WHERE id = ? AND site_id = ?': { run: ([off, updated_at, id, site]) => { const f = t.forms.find(x => x.id === id && x.site_id === site); if (f) Object.assign(f, { off, updated_at }); return f ? 1 : 0; } },
+    'SELECT COUNT(*) AS n FROM form_entries WHERE form_id = ?': { first: ([form]) => ({ n: of(form).length }) },
+    'DELETE FROM forms WHERE id = ? AND site_id = ?': { run: ([id, site]) => { const i = t.forms.findIndex(x => x.id === id && x.site_id === site); if (i === -1) return 0; t.forms.splice(i, 1); return 1; } },
+    'DELETE FROM form_recipients WHERE form_id = ?': { run: () => 0 },
     'UPDATE gates SET n = n - 1 WHERE key = ? AND n > 0': { run: ([key]) => { const g = t.gates.get(key); if (!g || g.n <= 0) return 0; g.n--; return 1; } },
     'SELECT COUNT(*) AS n FROM form_entries WHERE site_id = ?': { first: ([site]) => ({ n: t.entries.filter(e => e.site_id === site).length }) },
     'INSERT INTO form_entries (form_id, site_id, at, expires_at, data, page, emailed) VALUES (?, ?, ?, ?, ?, ?, 0) RETURNING id':

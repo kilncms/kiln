@@ -507,7 +507,8 @@
     form.__kilnForm = true;
     const held = { p: null };
     // The check starts when the visitor first comes into the form, so it is usually done by the time they press Send.
-    form.addEventListener('focusin', () => { if (!held.p) held.p = formToken(svc); });
+    // Not while the site's owner or an editor is editing: pressing a form there opens the editor and sends nothing.
+    form.addEventListener('focusin', () => { if (!held.p && !editingSession()) held.p = formToken(svc); });
     form.addEventListener('submit', (e) => {
       if (e.defaultPrevented) return;
       e.preventDefault();

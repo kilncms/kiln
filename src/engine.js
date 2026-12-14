@@ -378,6 +378,31 @@ export function replaceKilnForm(raw, id, html) {
 }
 
 /**
+ * Remove the Kiln form whose data-kiln-form is `id`: a form removed in the
+ * editor's form panel. The section "Add a form" wrote around it (class
+ * kiln-form-section) goes with it when that form is the only form it holds;
+ * a form pasted anywhere else goes alone. Returns new HTML, or null when the
+ * page holds no such form.
+ */
+export function removeKilnForm(raw, id) {
+  const doc = parse(raw, { sourceCodeLocationInfo: true });
+  let target = null;
+  walk(doc, (n) => { if (!target && n.tagName === 'form' && (n.attrs || []).some(a => a.name === 'data-kiln-form' && a.value === id)) target = n; });
+  if (!target) return null;
+  let node = target;
+  for (let p = target.parentNode; p; p = p.parentNode) {
+    if (!/\bkiln-form-section\b/.test((p.attrs || []).find(a => a.name === 'class')?.value || '')) continue;
+    let held = 0;
+    walk(p, (n) => { if (n.tagName === 'form') held++; });
+    if (held === 1 && p.sourceCodeLocation?.endOffset != null) node = p;
+    break;
+  }
+  const loc = node.sourceCodeLocation;
+  if (!loc || loc.endOffset == null) return null;
+  return raw.slice(0, loc.startOffset) + raw.slice(loc.endOffset);
+}
+
+/**
  * Remove a Kiln-added section from the source: the element carrying
  * data-cms-repeat="key", or its enclosing .kiln-added wrapper if there is one
  * (that's the <section> "Add a gallery or events" writes). Returns new HTML,

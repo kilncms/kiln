@@ -102,7 +102,7 @@ test('finding 3: with forms off the editor asks nothing about forms, waits on no
   assert.match(fn('editorForms'), /if \(!state\.formsOn \|\| [^)]*\) return null;/);
   // Every request about forms (the list, the check, the save at Publish) has a time limit.
   const asks = MAIN.match(/ask\('\/editor\/forms'[^;]*;/g);
-  assert.equal(asks.length, 3);
+  assert.equal(asks.length, 2, 'the list, and the one door every other request goes through (formsPost)');
   for (const a of asks) assert.ok(MAIN.slice(0, MAIN.indexOf(a)).endsWith('within('), a);
   // The words, where forms are off, are the words from before forms.
   assert.ok(MAIN.includes("＋ ${state.formsOn ? 'Add a section' : 'Add a gallery or events'}</button>"));
@@ -122,16 +122,70 @@ test('finding 9: where forms are off a form on the page is left alone; a removed
 
 test('finding 2: the editor has a form checked when it is added or changed, keeps it at Publish, and never writes one that is not kept', () => {
   const panel = fn('formPanel');
-  assert.equal(panel.match(/ask\(/g).length, 1);
-  assert.match(panel, /body: \{ form: body, check: true \}/);
+  assert.equal(panel.match(/formsPost\(/g).length, 1);
+  assert.doesNotMatch(panel, /\bask\(/);
+  assert.match(panel, /formsPost\(\{ form: body, check: true, /);
   const settle = fn('settleForms');
-  assert.match(settle, /body: \{ form: op\.form \}/);
+  assert.match(settle, /formsPost\(\{ form: asked, /);
   assert.match(settle, /delete op\.form;/);
   assert.match(settle, /setStatus\(`Not published: Kiln could not save the form\. [^`]*`, 'error'\);\s*return false;/);
   // Publish keeps the forms first and stops when one could not be kept; a form still waiting is never written to the page.
-  assert.match(MAIN, /if \(state\.pendingStructural\.some\(o => o\.form\)\) \{\s*setStatus\('Publishing: saving the form…', 'saving'\);\s*if \(!\(await settleForms\(\)\)\) return;\s*\}\s*setStatus\(ownerWords\('Publishing: saving to GitHub…'/);
+  assert.match(MAIN, /let formsKept = \[\];\s*if \(state\.pendingStructural\.some\(o => o\.form\)\) \{\s*setStatus\('Publishing: saving the form…', 'saving'\);\s*formsKept = await settleForms\(\);\s*if \(!formsKept\) return;\s*\}\s*setStatus\(ownerWords\('Publishing: saving to GitHub…'/);
   assert.match(fn('applyStructural'), /if \(s\.form\) continue;/);
   // A change to a form can be undone.
   assert.match(fn('replaceFormOnPage'), /pushUndoEntry\(\{ steps: \[\{ formSwap: \{ was: el, now, op, prev \} \}\] \}\);/);
   assert.match(fn('applyUndoStep'), /if \(s\.formSwap\) \{/);
+});
+
+test('the mark of a field list is the same in the editor and in the service, and the page’s form carries it', async () => {
+  const panel = await import('../src/editor/forms-panel.js'), service = await import('../worker/forms.js');
+  for (const k of Object.keys(FORM_TEMPLATES)) {
+    const fields = formForService(fromTemplate(k)).fields;
+    assert.match(panel.fieldsStamp(fields), /^[a-f0-9]{8}$/);
+    assert.equal(panel.fieldsStamp(fields), service.fieldsStamp(fields), k);
+    assert.ok(panel.formHtml({ id: 'abcdefghij0123456789', fields }, 'https://forms.example/f/abcdefghij0123456789').includes(`<input type="hidden" name="_kiln_v" value="${service.fieldsStamp(fields)}">`), k);
+  }
+});
+
+test('a form can be removed in its panel: off the page at Publish, the service told only once that page is published, and Undo brings it back', async () => {
+  const { removeKilnForm } = await import('../src/engine.js');
+  const panel = await import('../src/editor/forms-panel.js');
+  const id = 'abcdefghij0123456789';
+  const form = panel.formHtml({ id, fields: formForService(fromTemplate('contact')).fields, button: 'Send' }, `https://forms.example/f/${id}`);
+  const page = `<main><h1>Hi</h1>${panel.formSection(form)}<p>After</p></main>`;
+  assert.equal(removeKilnForm(page, id), '<main><h1>Hi</h1>\n\n<p>After</p></main>', 'the section “Add a form” wrote goes with its form');
+  const pasted = `<main><div class="box"><h2>Write to us</h2>\n${form}\n</div></main>`;
+  assert.equal(removeKilnForm(pasted, id), '<main><div class="box"><h2>Write to us</h2>\n\n</div></main>', 'a form pasted anywhere else goes alone');
+  assert.equal(removeKilnForm(page, 'zzzzzzzzzzzzzzzzzzzz'), null);
+  const p = fn('formPanel');
+  assert.match(p, /\$\{id \? '<button class="kiln-btn-ghost" id="kiln-form-remove" type="button">Remove the form<\/button>' : ''\}/);
+  assert.match(p, /<button class="kiln-btn-publish" id="kiln-form-take-off">Remove it from the page<\/button>/, 'a form the service no longer has can be taken off the page too');
+  const gone = fn('removeFormFromPage');
+  assert.doesNotMatch(gone, /formsPost|\bask\(/, 'the service is told nothing before Publish');
+  assert.match(gone, /pushUndoEntry\(\{ steps: \[\{ formGone: \{ node, place, op, prev \} \}\] \}\);/);
+  assert.match(fn('applyUndoStep'), /if \(s\.formGone\) \{/);
+  assert.match(fn('applyStructural'), /s\.op === 'removeForm'\) \{ const out = removeKilnForm\(t, s\.id\);/);
+  const commit = MAIN.indexOf('result = await editFile('), told = MAIN.indexOf('await formsOff(structuralOps);');
+  assert.ok(commit > 0 && told > commit, 'told after the page’s commit');
+  assert.match(fn('formsOff'), /formsPost\(\{ off: op\.id \}/);
+  assert.match(fn('formsBack'), /formsPost\(\{ on: op\.id \}/);
+});
+
+test('the service and the page are kept together: checked as one lot, put back when the page is not published, and a form added meanwhile still waits', () => {
+  const settle = fn('settleForms');
+  assert.match(settle, /if \(waiting\.length > 1\) \{/);
+  assert.match(settle, /check: true, \.\.\.\(!op\.form\.id \? \{ also: news - 1 \}/);
+  assert.match(settle, /await unsettleForms\(done\);/);
+  assert.match(MAIN, /if \(!committed\) \{ await unsettleForms\(formsKept\); publishFailed\(err, opts\); return; \}/);
+  assert.match(fn('undoPublish'), /const formNote = await formsBack\(rec\.structural\);/);
+  const un = fn('unsettleForms');
+  assert.match(un, /formsPost\(\{ unmake: op\.formId \}/);
+  assert.match(un, /op\.form = asked;\s*delete op\.kept;/);
+  // A form added while "saving the form…" was on screen is no part of the commit and is not dropped from the waiting list.
+  assert.match(MAIN, /const structuralOps = state\.pendingStructural\.filter\(o => !o\.form\);/);
+  assert.doesNotMatch(MAIN, /state\.pendingStructural\.splice\(0, structuralOps\.length\)/);
+  // Two tabs: said in the panel, and written over only on the owner's own word.
+  assert.match(fn('formPanel'), /if \(e\?\.data\?\.code === 'changed_elsewhere'\) \{/);
+  assert.match(fn('formPanel'), /save\.textContent = 'Save mine over it';/);
+  assert.match(settle, /asked\.id && op\.was != null \? \{ was: op\.was \}/);
 });

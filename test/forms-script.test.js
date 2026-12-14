@@ -15,7 +15,7 @@ const SOURCE = readFileSync(new URL('../src/features.js', import.meta.url), 'utf
 const SITE = 'https://club.example', FORMS = 'https://forms.example', ID = 'clubformclubform0001';
 const settle = () => new Promise(r => setImmediate(r));
 
-function page({ fetchAnswer } = {}) {
+function page({ fetchAnswer, editing = false } = {}) {
   let clock = 0;
   const timers = [], hearers = [], frames = [], posts = [];
   const el = (tag) => {
@@ -51,6 +51,8 @@ function page({ fetchAnswer } = {}) {
     fetch: async (url, init) => { posts.push({ url, body: Object.fromEntries(init.body.map) }); return fetchAnswer(); },
   };
   window.window = window;
+  // An editing session, as the editor leaves it in the browser (src/features.js editingSession).
+  if (editing) Object.assign(window, { localStorage: { getItem: (k) => (k === 'kiln_admin' ? '{"v":1}' : null) }, sessionStorage: { getItem: () => null } });
   vm.runInNewContext(SOURCE, window);
   return {
     form, frames, posts,
@@ -151,4 +153,13 @@ test('finding 8: every press has a name of its own, and the plain post after a l
   const a = page({ fetchAnswer: sentOk }), b = page({ fetchAnswer: sentOk });
   for (const p of [a, b]) { p.focus(); await p.says({ ready: true }); await p.says({ token: 'tok' }); await p.press(); }
   assert.notEqual(a.posts[0].body._kiln_send, b.posts[0].body._kiln_send);
+});
+
+test('while the owner is editing, coming into a form does not load the check frame; a visitor’s first touch still does', async () => {
+  const editing = page({ fetchAnswer: sentOk, editing: true });
+  editing.focus();
+  assert.equal(editing.frames.length, 0);
+  const visitor = page({ fetchAnswer: sentOk });
+  visitor.focus();
+  assert.equal(visitor.frames.length, 1);
 });
