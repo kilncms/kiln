@@ -79,6 +79,8 @@ test('the visitor’s side: a page with a Kiln form loads the form script, which
   assert.match(feats, /label\('Sending…', true\)/);
   assert.match(feats, /HTMLFormElement\.prototype\.submit\.call\(form\)/, 'on any failure the plain post goes');
   assert.doesNotMatch(feats, /postMessage\([^)]*['"]\*['"]/);
+  assert.match(feats, /if \(\/\^https:\\\/\\\/\/\.test\(away\)\) \{ location\.assign\(away\); return; \}/, "the owner's own thank-you page: the script goes there");
   const built = readFileSync(new URL('../dist/kiln-features.js', import.meta.url), 'utf8');
   assert.match(built, /\/check\?o=/, 'dist holds the form script');
+  assert.match(built, /location\.assign\(/, 'dist holds the thank-you page step');
 });

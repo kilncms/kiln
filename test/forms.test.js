@@ -323,6 +323,8 @@ test('an entry with a good token is kept 90 days with the owner\'s fields only, 
   await dash(env, 'POST', '/cloud/forms', { site: 'site-1', form: { id: form.id, name: 'Contact', fields: CONTACT, redirect: '/thanks' } });
   const away = await turnstile(() => send(env, form.id, ENTRY, { ip: '198.51.100.10' }), { cdata: form.id });
   assert.equal(away.headers.get('Location'), 'https://club.example/thanks');
+  const awayJson = await turnstile(() => send(env, form.id, ENTRY, { json: true, ip: '198.51.100.11' }), { cdata: form.id });
+  assert.deepEqual(awayJson.json, { ok: true, message: '<b>Thanks!</b>', redirect: 'https://club.example/thanks' });
   const pre = await worker.fetch(new Request(`https://worker.example/f/${form.id}`, { method: 'OPTIONS', headers: { Origin: 'https://club.example', 'Access-Control-Request-Method': 'POST' } }), env);
   assert.equal(pre.status, 204);
   assert.equal(pre.headers.get('Access-Control-Allow-Origin'), '*');
