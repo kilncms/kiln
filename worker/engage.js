@@ -128,8 +128,24 @@ export function formsHost(env) {
   try { const u = new URL(v); return u.protocol === 'https:' && !u.username && !u.password && u.pathname === '/' && !u.search && !u.hash ? u.host.toLowerCase() : false; }
   catch { return false; }
 }
-/** Forms on customers' sites (forms.js): FORMS is "on", there is a database, customer mail, the Turnstile widget's two keys, and FORMS_ORIGIN is unset or a usable address. */
-export const formsOn = (env) => set(env, 'FORMS') && customerMailOn(env) && !!String(env?.FORMS_TURNSTILE_SECRET || '').trim() && !!String(env?.FORMS_TURNSTILE_SITE_KEY || '').trim() && formsHost(env) !== false;
+/**
+ * Whether FORMS_ORIGIN lets forms go on. A service with hosting (HOSTING_SERVICE_URL set: Kiln Cloud) must have
+ * FORMS_ORIGIN as a host of its own, never the service's own host, so the words customers write (thank-you text,
+ * form names) never show on the sign-in host; unset, the same host, or a HOSTING_SERVICE_URL that cannot be read
+ * keeps forms off. A service without hosting may leave FORMS_ORIGIN unset (forms then answer on its own address).
+ * A FORMS_ORIGIN that is not a usable address keeps forms off everywhere.
+ */
+export function formsHostFits(env) {
+  const own = formsHost(env);
+  if (own === false) return false;
+  const service = String(env?.HOSTING_SERVICE_URL || '').trim();
+  if (!service) return true;
+  let host;
+  try { host = new URL(service).host.toLowerCase(); } catch { return false; }
+  return !!own && own !== host;
+}
+/** Forms on customers' sites (forms.js): FORMS is "on", there is a database, customer mail, the Turnstile widget's two keys, and FORMS_ORIGIN fits (formsHostFits). */
+export const formsOn = (env) => set(env, 'FORMS') && customerMailOn(env) && !!String(env?.FORMS_TURNSTILE_SECRET || '').trim() && !!String(env?.FORMS_TURNSTILE_SITE_KEY || '').trim() && formsHostFits(env);
 /**
  * Extra addresses for a form's entries (forms.js, form_recipients): FORMS_RECIPIENTS is "on" and forms are on. Off,
  * the dashboard offers none, none can be added or confirmed, and entries are emailed to the owner only; stop links

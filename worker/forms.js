@@ -61,9 +61,12 @@
  *
  * FORMS_ORIGIN, when set, is the one host forms answer on (formsHost): a host
  * of its own, so the pages here whose words customers and visitors write
- * never share the sign-in host. The confirm and stop links' pages hold no
- * visitor's words and answer on any host that reaches the service, so a link
- * sent before FORMS_ORIGIN was set or changed keeps working.
+ * never share the sign-in host. The confirm and stop links' pages show the
+ * site's host and the owner's form name, so they answer there too: a link that
+ * reaches another host (one sent before FORMS_ORIGIN was set) is sent on to the
+ * same path on FORMS_ORIGIN with a 308, and keeps working. On a service with
+ * hosting (HOSTING_SERVICE_URL set), forms stay off until FORMS_ORIGIN is a host
+ * of its own (formsHostFits in engage.js).
  */
 import { take, giveBack } from './gates.js';
 import { mailAddress, addressSql, customerMailOn, POSTAL } from './mail.js';
@@ -112,11 +115,15 @@ const FIELD_NAME = /^[A-Za-z0-9_.\-\[\]]{1,80}$/;
 
 const secret = (env) => String(env?.FORMS_TURNSTILE_SECRET || '').trim();
 const siteKey = (env) => String(env?.FORMS_TURNSTILE_SITE_KEY || '').trim();
-/** True when the request reached FORMS_ORIGIN's host and that host is not the service's own (HOSTING_SERVICE_URL's): it then serves /f/ and nothing else. */
+/**
+ * True when the request reached FORMS_ORIGIN's host and that host is not the service's own (HOSTING_SERVICE_URL's):
+ * it then serves /f/ and nothing else. When HOSTING_SERVICE_URL is unset or cannot be read, FORMS_ORIGIN's host still
+ * serves only /f/, never the whole service with its sign-in.
+ */
 export function formsOnlyHost(env, url) {
   const own = formsHost(env);
   if (!own || url.host.toLowerCase() !== own) return false;
-  try { return new URL(String(env?.HOSTING_SERVICE_URL || '')).host.toLowerCase() !== own; } catch { return false; }
+  try { return new URL(String(env?.HOSTING_SERVICE_URL || '')).host.toLowerCase() !== own; } catch { return true; }
 }
 
 const SAID = {
@@ -568,7 +575,13 @@ const jsonOut = (body, status = 200, headers = {}) => new Response(JSON.stringif
 export async function formsPublic(request, env, { now = Date.now() } = {}) {
   const url = new URL(request.url);
   const link = /^\/f\/(confirm|stop|off)\/([a-f0-9]{64})\/?$/.exec(url.pathname);
-  if (link) return link[1] === 'off' ? ownerOff(request, env, url, link[2], now) : recipientLink(request, env, url, link[1], link[2], now);
+  if (link) {
+    // With FORMS_ORIGIN set, these pages (which show the site's host and the owner's form name) answer only there:
+    // a link sent before it was set, naming the service's own host, is sent on to the same path on FORMS_ORIGIN.
+    const own = formsHost(env);
+    if (own && url.host.toLowerCase() !== own) return new Response(null, { status: 308, headers: { Location: `https://${own}${url.pathname}${url.search}`, 'Cache-Control': 'no-store' } });
+    return link[1] === 'off' ? ownerOff(request, env, url, link[2], now) : recipientLink(request, env, url, link[1], link[2], now);
+  }
   const m = /^\/f\/([a-z0-9]{20})(\/thanks|\/check)?\/?$/.exec(url.pathname);
   const own = formsHost(env);
   if (!m || !formsOn(env) || (own && url.host.toLowerCase() !== own)) return new Response('Not found', { status: 404 });
