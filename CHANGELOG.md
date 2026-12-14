@@ -6,7 +6,9 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-Forms, still switched off (`FORMS` and `FORMS_RECIPIENTS` stay "off" in every environment): what a review asked for before they are switched on. With forms off nothing changes for a visitor, and one thing for a customer: the close button of the editor's dialogs is bigger on a touch screen (44px). Migration 0043 adds one column to `forms`.
+## [0.19.31] - 2026-12-14
+
+Forms, still switched off (`FORMS` and `FORMS_RECIPIENTS` stay "off" in every environment): what a review asked for before they are switched on. With forms off nothing changes for a visitor, and for a customer only the editor's dialogs change a little: their close button is bigger on a touch screen (44px), a dialog's title keeps clear of it on a phone, and a row of buttons that does not fit wraps onto a second line. Migration 0043 adds one column to `forms`.
 
 ### Added
 - Forms, the service: the dashboard's save (`POST /cloud/forms`) takes `was`, the form's `updated_at` as the dashboard read it, and refuses a form changed since (409 `changed_elsewhere`, with the newer `updated_at`), as the editor's saves do. A change names only what it changes: whatever it leaves out, the field list too, keeps its stored value. A save that names no `was` is taken as before.
