@@ -5824,6 +5824,30 @@ async function runForms(browser, size) {
       `"${await words(problem)}" ${seen.why}; ${w.dialogs.length} browser box(es); ${w.checks.length} check(s), ${w.posts.length} kept`);
     check(scope, 'and Save can be pressed again', !(await card(page).locator('#kiln-form-save').isDisabled()) && (await words(card(page).locator('#kiln-form-save'))) === 'Save the form');
     await shot(page, '10-refused');
+
+    // ── 5. a change to the published form: checked, shown, undone, done again, and kept at Publish ──
+    w.refusal = null;
+    await card(page).locator('#kiln-form-button').fill('Send now');
+    await press(page, card(page).locator('#kiln-form-save'));
+    await page.locator('#kiln-modal').waitFor({ state: 'detached', timeout: 5000 }).catch(() => {});
+    const buttonWords = async () => words(page.locator(`form.kiln-form[data-kiln-form="${ID}"] button[type="submit"]`));
+    check(scope, 'Save the form has the change checked, and the service keeps nothing yet', w.checks.length === 3 && w.checks[2].form.id === ID && w.checks[2].form.thanks === 'Thank you!' && w.posts.length === 1, `${w.checks.length} check(s), ${w.posts.length} kept`);
+    check(scope, 'the page shows the changed form', (await buttonWords()) === 'Send now', await buttonWords());
+    await page.evaluate(() => document.getElementById('kiln-undo-btn')?.click());
+    await page.waitForTimeout(300);
+    check(scope, 'Undo puts the form back as it was', (await buttonWords()) === 'Send it', await buttonWords());
+    await page.evaluate(() => document.getElementById('kiln-redo-btn')?.click());
+    await page.waitForTimeout(300);
+    check(scope, 'and Redo brings the change back', (await buttonWords()) === 'Send now', await buttonWords());
+    await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+    await press(page, page.getByRole('button', { name: /^Publish/ }).filter({ visible: true }).first());
+    await page.waitForTimeout(600);
+    if (await page.locator('#kiln-pubsheet-go').count()) await press(page, page.locator('#kiln-pubsheet-go'));
+    await page.waitForTimeout(1800);
+    const sent2 = w.puts.length > 1 ? Buffer.from(w.puts[1].content, 'base64').toString() : '';
+    const markup2 = kilnFormHtml({ id: ID, fields, button: 'Send now' }, `${FORMS}/f/${ID}`);
+    check(scope, 'Publish has the service keep the change first, then commits the one form changed in place', w.posts.length === 2 && w.posts[1].form.id === ID && w.posts[1].form.thanks === 'Thank you!'
+      && w.puts.length === 2 && sent2.includes(markup2) && sent2.split('data-kiln-form=').length === 2, `${w.posts.length} kept, ${w.puts.length} commit(s), ${sent2.split('data-kiln-form=').length - 1} form(s) in the file`);
     await page.keyboard.press('Escape');
     check(scope, 'no script errors', errors.length === 0, errors.join(' | ').slice(0, 200));
     check(scope, 'nothing outside the local server, the worker and the forms address was needed', w.blocked.length === 0, w.blocked.slice(0, 3).join(', '));
