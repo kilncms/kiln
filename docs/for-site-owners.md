@@ -161,7 +161,8 @@ What you give up, said plainly:
 - **Anything that needed the app to keep running.** Forms sent by script,
   sign-in, search, shopping carts, filters, tabs, carousels, animated counters,
   and anything loaded from a database. They are still drawn and no longer work.
-  `RESCUE-REPORT.md` in the folder lists each one, page by page.
+  `RESCUE-REPORT.md` in the folder lists each one, page by page. On Kiln Cloud
+  you can add a new [form](#forms) that works without the app.
 - **The phone menu**, unless you pass `--menu-shim`, which adds one small
   script (`assets/kiln-menu.js`) that opens and closes it.
 - **The way back.** From here on the site is changed in Kiln or by editing the
@@ -272,9 +273,10 @@ For each person you also set:
 - **Feature grants** (editors) — which menu tools they get: drafts, history, new
   posts, scheduling, the site menu, find & replace, AI assist, theme tokens,
   adding sections from the [block library](#block-library), and **Make things
-  editable** (the two tools "Make text/images editable" and "Add a section",
-  which adds a gallery or an events list, and a form where forms are switched on;
-  a suggest-only editor or a reviewer is never shown them). **AI
+  editable** (the two tools "Make text/images editable" and "Add a gallery or
+  events"; a suggest-only editor or a reviewer is never shown them. Where forms
+  are on, the owner's menu calls the second tool "Add a section", and only the
+  owner can add a [form](#forms)). **AI
   assist** does something only on a site whose worker has an AI key (see
   below); a worker that reports it has none is not offered the box.
 - **Suggest-only publishing** (editors) — see below.
@@ -539,6 +541,56 @@ Two things to know:
   stripped when a block is inserted (and the worker refuses them server-side on
   editor publishes). Style blocks with your site's stylesheet; keep behavior in your
   site's own JS, keyed off classes.
+
+## Forms
+
+Forms come with Kiln Cloud, on both plans, wherever the site is published. The
+self-hosted setup in this guide has no forms. Only the site's owner can add or
+change a form. Invited editors are never offered it.
+
+A form is plain HTML on your page. We keep what visitors send for 90 days and
+email each entry to you.
+
+- **Make one.** In the editor, press **＋ Add a section** in the Kiln menu and
+  choose **Form**. Start from Contact, Sign-up or Booking request, then change the
+  fields, the words on the button and the thank-you message. The form starts
+  taking entries when you publish the page. Or press **Make a form** under
+  **Forms** in the dashboard, then **Copy the HTML** and paste it into a page
+  yourself.
+- **Limits.** A site can have 20 forms and a form 30 fields. A field is short
+  text, an email address, a phone number, long text, a dropdown, a checkbox or a
+  date. We refuse a form set up to ask for a password or a card number, and any
+  entry that holds a card number.
+- **The spam check.** A check that a person is sending the form runs out of sight
+  on your page, and a hidden field catches robots. If the check cannot finish
+  there, the visitor passes through a short page of ours and then sees your
+  thank-you message. A form takes entries only from your own site's pages. One
+  connection can send 10 an hour. A site takes 200 a day and keeps 10,000 at once.
+- **Entries.** Under **Forms** in the dashboard you read them newest first.
+  **Download (CSV)** saves them as a file for a spreadsheet. You can delete some
+  or all, and deleted entries cannot be brought back.
+- **Who gets the email.** You, at your account's address, once we know it is
+  yours. Signing in with Google or an email link does that, and **Confirm your
+  address** under **Forms** does it for anyone else. In a form's **Settings** you
+  can add up to 5 more addresses. Each one gets a link and receives entries only
+  after pressing Confirm on it. The link works for 7 days. Adding an address needs
+  a paid plan or a card on file. We email up to 100 entries a day for one site and
+  300 a day across your sites. Past that, entries are kept and marked **Not
+  emailed**.
+- **Stop links.** Every entry email has one. Yours switches off the emails for
+  that form. Its entries are still kept, and **Email each entry to me** in
+  Settings switches the emails back on. When another address presses Stop, we
+  send it nothing more and you cannot add it to another form. After 30 days you
+  can have us ask it once more. We ask one time only.
+- **Off and removed.** Untick **Taking entries** in Settings and visitors are told
+  the form is not taking entries just now. **Remove the form** in the editor
+  takes it off the page at the next publish and keeps its entries. **Remove this
+  form** in the dashboard deletes the form and all its entries. When a site's
+  plan ends its forms stop taking entries. When a site is removed, its forms and
+  entries are deleted with it.
+
+What the service stores for a form, and for how long, is in
+[deleting-data.md](deleting-data.md).
 
 ## The members area
 

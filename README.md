@@ -171,6 +171,8 @@ the way the site was built.
 - **Lists** with tags: tag any block, and visitors get filter buttons above the list.
 - **Photo galleries** with captions and a full-screen viewer for visitors.
 - **Events** that visitors can also see as a month, week or day calendar.
+- **Forms, on Kiln Cloud:** a form on a page keeps what visitors send for 90 days and
+  emails each entry to you. See [forms](docs/for-site-owners.md#forms).
 - **Blog posts and new pages** from templates kept in the repository, added to the blog
   index in the same commit, with no build step.
 
@@ -307,7 +309,8 @@ npx github:kilncms/kiln#release rescue https://your-site.lovable.app --render --
 
 Both write a folder ready to push, with a `RESCUE-REPORT.md`.
 Forms, shops, sign-ins and anything else that needed the old server or the app's own
-scripts do not come across, and the report lists each one. Details in
+scripts do not come across, and the report lists each one. On Kiln Cloud you can add a
+new [form](docs/for-site-owners.md#forms) that works. Details in
 [the command-line tool guide](docs/cli.md#copying-a-site-out-of-a-website-builder).
 
 ## Marking a page as editable
@@ -399,7 +402,7 @@ later.
 | **Price** | $0, open source | $4.99 a month or $49.99 a year, per site | $14.99 a month or $149.99 a year, per site |
 | **Who runs what** | You run the sign-in service on your own Cloudflare account, with your own GitHub App | We run the sign-in service, the GitHub App and Google sign-in for your editors | Everything in Kiln Cloud, and your site is served from Kiln's Cloudflare account on your own domain |
 | **Your part** | About 30 to 45 minutes the first time, for developers at home in a terminal | Install the GitHub App and add the site in the dashboard, a few minutes | Add the site in the dashboard and point your domain's name servers at Kiln; no GitHub account needed |
-| **Included** | Every feature, including the AI writing helper with your own Anthropic key | Blog posts and new pages, editors, members, drafts, History, scheduling, comments and suggestions (not the AI writing helper) | Everything in Kiln Cloud, email forwarding on your domain if it has no email yet, and your support requests answered first |
+| **Included** | Every editing feature, including the AI writing helper with your own Anthropic key (no [forms](docs/for-site-owners.md#forms)) | Blog posts and new pages, editors, members, drafts, History, scheduling, comments and suggestions, and [forms](docs/for-site-owners.md#forms) that email you each entry (not the AI writing helper) | Everything in Kiln Cloud, email forwarding on your domain if it has no email yet, and your support requests answered first |
 | **Trial** | | 7 days free, no card | 7 days free, no card |
 
 Plans are per site, not per person: add as many editors and members as the site needs.
