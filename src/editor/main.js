@@ -10471,16 +10471,17 @@ function modal(bodyHtml, opts = {}) {
   // pinned to the bottom of the screen had Save and Cancel under it while typing. It keeps to the
   // screen that is left above the keyboard, as the toolbar does (pinToolbarMobile).
   const vv = window.visualViewport;
-  const fitView = () => {
+  const fitView = (e) => {
     if (!wrap.isConnected) return;
     const shorter = vv.height < window.innerHeight - 1 || vv.offsetTop > 0;
     wrap.style.top = shorter ? `${Math.round(vv.offsetTop)}px` : '';
     wrap.style.bottom = shorter ? 'auto' : '';
     wrap.style.height = shorter ? `${Math.round(vv.height)}px` : '';
     wrap.firstElementChild.style.maxHeight = shorter ? `${Math.round(vv.height * 0.96)}px` : '';
-    // and the field being typed in stays in sight, clear of the row of buttons kept at the dialog's bottom
+    // and as the keyboard comes up, the field being typed in stays in sight, clear of the row of
+    // buttons kept at the dialog's bottom (only then: a scroll of the screen leaves the panel where it is)
     const at = document.activeElement;
-    if (shorter && wrap.contains(at) && at.matches('input, textarea, select')) at.scrollIntoView({ block: 'center' });
+    if (shorter && e?.type === 'resize' && wrap.contains(at) && at.matches('input, textarea, select')) at.scrollIntoView({ block: 'center' });
   };
   let onPhone = false;
   try { onPhone = !!vv && matchMedia(MOBILE_MQ).matches; } catch { /* before the editor's constants exist: as a wide screen */ }
