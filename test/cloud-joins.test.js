@@ -337,3 +337,33 @@ test('the join keeps every GLOB pattern within D1\'s 50 bytes with real-length a
     `asks:more_days:${UK}:2026-12-05`, 'auto:hello:other-acct:-', `auto:hello:${UK}:-`, `autoweek:${UK}`,
     `oalert:auto_gave_up:auto:hello:${UK}:-`, `oalert:auto_paused:${UK}`].sort());
 });
+
+test('a join keeps the stops pressed on either account\'s forms, and the forms counts, under the kept account', { skip: d1Skip }, async () => {
+  const env = world(); pair(env); const d = env.kiln_cloud;
+  const A = 'a'.repeat(64), B = 'b'.repeat(64), C = 'c'.repeat(64);
+  d.exec(`INSERT INTO form_stops (account_id, email_hash, stopped_at, reasked_at) VALUES
+    ('${J}', '${A}', ${T - 900}, NULL), ('${J}', '${B}', ${T - 800}, ${T - 100}), ('${K}', '${B}', ${T - 700}, NULL), ('${K}', '${C}', NULL, ${T - 50}), ('${J}', '${C}', ${T - 40}, NULL)`);
+  d.exec(`INSERT INTO gates (key, n, until) VALUES
+    ('frcpt-month:${J}:${A}:0', 1, ${T + 9000}), ('frcpt-month:${K}:${A}:0', 1, ${T + 5000}), ('frcpt-asks:${J}:2026-12-05', 7, ${T + 100}),
+    ('fmail:acct:${J}', 40, ${T + 60}), ('frcpt-again:form-j:${A}', 1, ${T + 60})`);
+  assert.deepEqual(await joinAccounts(env, K, J, 'person', { now: T + 1 }), { ok: true, kept: K, joined: J });
+  assert.deepEqual(d.db.prepare('SELECT account_id, email_hash, stopped_at, reasked_at FROM form_stops ORDER BY email_hash').all().map(r => ({ ...r })), [
+    { account_id: K, email_hash: A, stopped_at: T - 900, reasked_at: null },
+    // The earlier stop, and the once-more ask either account made: both stay.
+    { account_id: K, email_hash: B, stopped_at: T - 800, reasked_at: T - 100 },
+    // Confirmed again on the kept account after its once-more ask, stopped on the joined one's: stopped, and final.
+    { account_id: K, email_hash: C, stopped_at: T - 40, reasked_at: T - 50 }]);
+  const gate = (k) => d.db.prepare('SELECT n, until FROM gates WHERE key = ?').get(k);
+  assert.deepEqual({ ...gate(`frcpt-month:${K}:${A}:0`) }, { n: 1, until: T + 9000 });
+  assert.deepEqual({ ...gate(`frcpt-asks:${K}:2026-12-05`) }, { n: 7, until: T + 100 });
+  assert.deepEqual({ ...gate(`fmail:acct:${K}`) }, { n: 40, until: T + 60 });
+  assert.ok(gate(`frcpt-again:form-j:${A}`), 'a per-form mark is left as it is');
+  assert.equal(count(d, `SELECT COUNT(*) n FROM gates WHERE instr(key, '${J}') > 0`), 0);
+});
+
+test('a database without migration 0042 (form_stops) joins as before', { skip: d1Skip }, async () => {
+  const env = world(); pair(env);
+  env.kiln_cloud.db.exec('DROP TABLE form_stops');
+  assert.deepEqual(await joinAccounts(env, K, J, 'person', { now: T + 1 }), { ok: true, kept: K, joined: J });
+  assert.equal(count(env.kiln_cloud, 'SELECT COUNT(*) n FROM sites WHERE account_id = ?', K), 2);
+});
