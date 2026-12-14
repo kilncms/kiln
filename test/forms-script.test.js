@@ -182,14 +182,18 @@ test('a Kiln form gets a plain look under the site’s own styles; a field the s
     field('kf-clubfo-phone', { backgroundColor: 'rgb(240, 240, 240)' }),                 // the site's own fill
     field('kf-clubfo-date', { boxShadow: 'rgb(0, 0, 0) 0px 0px 0px 1px' }),              // the site's own shadow
     field('kf-clubfo-message', { backgroundColor: 'rgba(0, 0, 0, 0)' }),                 // bare and see-through
+    field('kf-clubfo-topic', { outlineStyle: 'solid', outlineWidth: '2px' }),            // the site's own outline is its edge (second review)
+    field('kf-clubfo-city', { outlineStyle: 'auto', outlineWidth: '1px' }),              // the ring a browser draws round the field in use is not
     field('kf-clubfo-hp', {}, { name: '_kiln_hp' }),                                     // the field no person sees is left alone
     { tagName: 'BUTTON', id: '', name: '', cs: { ...none, backgroundColor: 'rgba(0, 0, 0, 0)' }, parentElement: wrap },
   ];
   const p = page({ fetchAnswer: sentOk, look: { fields } });
   const sheets = p.head.children.filter(n => n.id === 'site-css' || String(n.id).startsWith('kiln-form'));
   assert.deepEqual(sheets.map(n => n.id), ['kiln-form-css', 'site-css', 'kiln-form-bare-css'], 'the look before the site’s own sheet, the boxes given back after it');
-  assert.ok(sheets[0].textContent.split('\n').every(r => r.startsWith(':where(form.kiln-form) :where(')), 'every rule of the look counts for nothing');
-  assert.deepEqual(sheets[2].textContent.split('\n').map(r => r.split('{')[0]), ['#kf-clubfo-name', '#kf-clubfo-message', `form.kiln-form[data-kiln-form="${ID}"] button`]);
+  const look = sheets[0].textContent.split('\n');
+  assert.deepEqual([look[0], look.at(-1)], ['@layer kiln-form{', '}'], 'the look is in a layer of its own, the first one the page names: a rule of the site’s wins, in a layer or in none');
+  assert.ok(look.length > 3 && look.slice(1, -1).every(r => r.startsWith(':where(form.kiln-form) :where(')), 'every rule of the look counts for nothing');
+  assert.deepEqual(sheets[2].textContent.split('\n').map(r => r.split('{')[0]), ['#kf-clubfo-name', '#kf-clubfo-message', '#kf-clubfo-city', `form.kiln-form[data-kiln-form="${ID}"] button`]);
   assert.match(sheets[2].textContent, /border:1px solid rgba\(127,127,127,\.65\);border-radius:6px;min-height:44px/);
   // Where the styles cannot be read, the form has its look and nothing else is done.
   const plain = page({ fetchAnswer: sentOk });

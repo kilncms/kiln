@@ -39,9 +39,14 @@
  *                        keep_start (keeps.js)
  *   domain_failed        a site's own domain that could not be set up (cloud.js): the step it stopped at
  *   hosting_failed       a site that could not be put up, or its preview (hosted.js): the reason; preview
+ *   form_page_behind     an entry refused because the visitor's page has a copy of the form that is too old
+ *                        (forms.js): the form's id. Counted for the site's owner, who is shown it in the
+ *                        dashboard; one of PROBLEM_KINDS_WHEN_SEEN, listed for the operator only once seen
  */
 
 export const PROBLEM_KINDS = Object.freeze(['publish_failed', 'signin_not_finished', 'email_not_sent', 'copy_failed', 'setup_failed', 'domain_failed', 'hosting_failed']);
+/** Kinds that are counted like the others and are on the operator's page only once one was seen (problemsPage lists every kind it finds). */
+export const PROBLEM_KINDS_WHEN_SEEN = Object.freeze(['form_page_behind']);
 export const PROBLEM_KEEP_DAYS = 400;
 export const PROBLEM_PAGE_DAYS = 14;
 export const PROBLEM_ROWS_MAX = 500;
@@ -150,7 +155,7 @@ const UPSERT = `INSERT INTO problem_tally (day, kind, site_id, detail, count, fi
 export async function noteProblem(env, { kind, site_id = null, repo = null, detail = null, at = Date.now() } = {}) {
   if (!problemsOn(env)) return false;
   try {
-    if (!PROBLEM_KINDS.includes(kind)) throw new Error('not a kind of problem');
+    if (!PROBLEM_KINDS.includes(kind) && !PROBLEM_KINDS_WHEN_SEEN.includes(kind)) throw new Error('not a kind of problem');
     const t = Number(at) || Date.now();
     const row = {
       day: easternDay(t), kind, site: idOr(site_id),

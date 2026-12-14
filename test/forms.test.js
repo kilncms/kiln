@@ -23,7 +23,7 @@ import { fakeKV, withFetch } from './worker-harness.js';
 import { cloudEnv, addSite, addAccount, schemaFiles, d1Skip } from './d1-fake.js';
 import {
   formsPublic, pruneForms, cleanFields, cleanForm, sensitiveField, looksLikeCard, checkEntry, cleanRedirect, pageOf, entriesCsv, csvCell,
-  formsOn, formsHost, formsOnlyHost, entryDeletes, entryMail, HONEYPOT, MOST_BODY, SENDS_PER_HOUR, FORM_KEEP_DAYS, DEFAULT_THANKS, MAILS_PER_ACCOUNT_DAY,
+  formsOn, formsHost, formsOnlyHost, entryDeletes, entryMail, fieldsStamp, BEHIND_KIND, HONEYPOT, MOST_BODY, SENDS_PER_HOUR, FORM_KEEP_DAYS, DEFAULT_THANKS, MAILS_PER_ACCOUNT_DAY,
 } from '../worker/forms.js';
 import { POSTAL } from '../worker/mail.js';
 
@@ -597,4 +597,38 @@ test('the five-minute job removes entries past 90 days and the forms of a site n
   const r = await send(before.env, 'a'.repeat(20), ENTRY, { json: true });
   assert.equal(r.status, 503);
   assert.equal((await dash(before.env, 'GET', '/cloud/forms?site=site-1')).json.not_ready, true);
+});
+
+test('second review 2: entries refused because a page has too old a copy of the form are counted by the form, and the owner’s list of forms says how many; each form carries the mark a save sends back', { skip: d1Skip }, async () => {
+  const { env, db } = world({ PROBLEM_TALLY: 'on' });
+  const form = await makeForm(env);
+  const now = Date.now();
+  const tally = () => db.all('SELECT kind, site_id, detail, count FROM problem_tally').map(r => ({ ...r }));
+  let list = await dash(env, 'GET', '/cloud/forms?site=site-1');
+  assert.deepEqual([list.json.behind_counted, list.json.behind_days, list.json.forms[0].behind], [true, 30, { count: 0, last_at: null }]);
+  assert.equal(list.json.forms[0].updated_at, form.updated_at, 'the mark the dashboard sends back as `was`');
+  // A page was published before Message was on the form, and that list stopped being the form's own 31 days ago.
+  const OLD = CONTACT.filter(f => f.name !== 'message');
+  db.exec('UPDATE forms SET fields_prev = ? WHERE id = ?', JSON.stringify([{ until: now - 31 * DAY, fields: OLD }]), form.id);
+  const fromOldPage = { name: 'Grace', email: 'grace@visitor.example', _kiln_v: fieldsStamp(OLD) };
+  for (const at of [now - 2000, now - 1000]) {
+    const r = await send(env, form.id, fromOldPage, { json: true, now: at });
+    assert.deepEqual([r.status, r.json.code, r.json.name], [400, 'required', 'message']);
+  }
+  // Not counted: the same entry from a page with no mark, and one from a page whose list is still honoured.
+  assert.equal((await send(env, form.id, { name: 'Grace', email: 'grace@visitor.example' }, { json: true, now })).json.code, 'required');
+  db.exec('UPDATE forms SET fields_prev = ? WHERE id = ?', JSON.stringify([{ until: now - 5 * DAY, fields: OLD }]), form.id);
+  assert.equal((await send(env, form.id, fromOldPage, { json: true, now })).json.code, 'check', 'judged by its own list, and asked for the person check next');
+  assert.deepEqual(tally(), [{ kind: BEHIND_KIND, site_id: 'site-1', detail: form.id, count: 2 }]);
+  assert.deepEqual(entries(db), []);
+  list = await dash(env, 'GET', '/cloud/forms?site=site-1');
+  assert.deepEqual(list.json.forms[0].behind, { count: 2, last_at: now - 1000 });
+  // Where the tally is off nothing is counted and the list says so; with forms off the list is as it always was.
+  env.PROBLEM_TALLY = 'off';
+  list = await dash(env, 'GET', '/cloud/forms?site=site-1');
+  assert.deepEqual([list.json.behind_counted, list.json.behind_days, 'behind' in list.json.forms[0]], [false, 30, false]);
+  env.PROBLEM_TALLY = 'on';
+  env.FORMS = 'off';
+  list = await dash(env, 'GET', '/cloud/forms?site=site-1');
+  assert.deepEqual([list.json.on, 'behind_counted' in list.json, 'behind_days' in list.json, 'behind' in list.json.forms[0]], [false, false, false, false]);
 });

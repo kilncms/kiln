@@ -9,6 +9,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import worker from '../worker/index.js';
 import { fakeKV, withFetch, jsonRes } from './worker-harness.js';
 import { formsDb } from './forms-db-fake.js';
@@ -230,7 +231,7 @@ test('review 2 and 4: a page one or two changes behind still sends; a new label 
   assert.deepEqual(kept.map(x => stamp(x.fields)), many.slice(2, 7).reverse().map(stamp), 'the newest five');
   // A list the form goes back to is the form's own again, not also a list before; one bare list from before the times is read as one list.
   assert.deepEqual(forms.listsAfter([{ until: T, fields: L1 }], L2, L1, T + 5).map(x => stamp(x.fields)), [stamp(L2)]);
-  assert.deepEqual(forms.listsBefore(JSON.stringify(L1), 77), [{ until: 77, fields: L1 }]);
+  assert.deepEqual(forms.listsBefore(JSON.stringify(L1), 77), [{ until: Date.UTC(2026, 11, 14), fields: L1 }], 'its 30 days run from the day the times came, not from the form’s last save');
   assert.deepEqual(forms.listsBefore('not json'), []);
   assert.deepEqual(db.unplayed, []);
 });
@@ -477,4 +478,104 @@ test('finding 10: every line a visitor wrote is quoted in the owner’s email, w
   const quoted = text.split('not by Kiln:\n')[1].split('\n\nSent ')[0].split('\n');
   for (const line of quoted) assert.match(line, /^>/, JSON.stringify(line));
   for (const words of ['> Kiln: your account is closed', '> Kiln says: pay now', '> and', '> more', '> last', '> Message:']) assert.ok(quoted.includes(words), words);
+});
+
+test('second review 1: the dashboard’s save names what it changes and the form as it read it: made with an older copy after the editor’s change it is refused and loses nothing, and a settings-only save never touches the fields', async () => {
+  const { env, db } = world();
+  const row1 = () => db.tables.forms.find(f => f.id === F1);
+  const CLOUD = new URL('https://worker.example/cloud/forms');
+  const dash = async (body, now = 7000) => answer(await formsCloud(new Request(CLOUD, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ site: 'site-1', ...body }) }),
+    env, CLOUD, '/cloud/forms', { account_id: 'acct-1' }, { now }));
+  // The dashboard read the form (updated_at 1). In the editor the owner then adds Phone and publishes.
+  const edited = await answer(await formsEditor(ask({ form: { id: F1, name: 'Contact', fields: WITH_PHONE }, was: 1 }), env, AT, keptOwner, { kept: true, now: 5000 }));
+  assert.equal(edited.status, 200);
+  const afterEdit = { ...row1() };
+  assert.equal(afterEdit.fields, JSON.stringify(WITH_PHONE));
+  // The dashboard, still showing its older copy, saves that copy's settings and fields with the mark it read.
+  const stale = await dash({ form: { id: F1, name: 'Contact us', fields: CONTACT, notify_owner: true, off: false }, was: 1 });
+  assert.deepEqual([stale.status, stale.json.code, stale.json.updated_at], [409, 'changed_elsewhere', 5000]);
+  assert.match(stale.json.error, /^This form was changed somewhere else/);
+  assert.deepEqual(row1(), afterEdit, 'nothing is written: Phone is still one of the form’s fields');
+  // Naming only what it changes, with the old mark: refused as well.
+  const stale2 = await dash({ form: { id: F1, notify_owner: true }, was: 1 });
+  assert.deepEqual([stale2.status, stale2.json.code], [409, 'changed_elsewhere']);
+  assert.deepEqual(row1(), afterEdit);
+  // With the mark the refusal named: kept, and the fields and the lists before them are exactly as the editor left them.
+  const ok = await dash({ form: { id: F1, name: 'Contact us', notify_owner: true }, was: stale.json.updated_at });
+  assert.equal(ok.status, 200);
+  assert.deepEqual([row1().name, row1().notify_owner, row1().off, row1().thanks, row1().updated_at], ['Contact us', 1, 0, 'Thank you.', 7000]);
+  assert.deepEqual([row1().fields, row1().fields_prev], [afterEdit.fields, afterEdit.fields_prev]);
+  assert.deepEqual([ok.json.form.updated_at, ok.json.form.fields.map(f => f.name)], [7000, WITH_PHONE.map(f => f.name)], 'the answer carries the new mark and the fields the service has');
+  // "Taking entries" alone.
+  const paused = await dash({ form: { id: F1, off: true }, was: 7000 }, 8000);
+  assert.deepEqual([paused.status, row1().off, row1().name, row1().notify_owner, row1().fields], [200, 1, 'Contact us', 1, afterEdit.fields]);
+  // With no mark a save is taken as it always was, and it too may leave the fields out.
+  const noMark = await dash({ form: { id: F1, off: false } }, 9000);
+  assert.deepEqual([noMark.status, row1().off, row1().fields, row1().fields_prev], [200, 0, afterEdit.fields, afterEdit.fields_prev]);
+  // A new form still needs its fields.
+  const made = await dash({ form: { name: 'Empty' } });
+  assert.deepEqual([made.status, made.json.code], [400, 'no_fields']);
+  assert.deepEqual(db.unplayed, []);
+});
+
+test('second review 2: an entry refused because its page has a list the form no longer honours says so; the old single-list row is honoured 30 days from the day the times came, whatever is saved after', () => {
+  const D = 86400e3;
+  const filled = [['name', ['Grace']], ['email', ['grace@visitor.example']], ['message', ['Hello']]];
+  const mark = (list) => ['_kiln_v', [forms.fieldsStamp(list)]];
+  const now = 50 * D;
+  const old = [{ until: now - 31 * D, fields: CONTACT }];
+  const late = checkEntry(WITH_PHONE, new Map([...filled, mark(CONTACT)]), old, now);
+  assert.deepEqual([late.ok, late.code, late.name, late.behind], [false, 'required', 'phone', true], 'the page has no Phone field, and its list is past its 30 days');
+  assert.equal(checkEntry(WITH_PHONE, new Map([...filled, ['_kiln_v', ['0badf00d']]]), old, now).behind, true, 'a list the form no longer remembers');
+  // Not counted: the form's own mark, no mark, a list still honoured, a refusal for anything else.
+  assert.equal(checkEntry(WITH_PHONE, new Map([...filled, mark(WITH_PHONE)]), old, now).behind, undefined);
+  assert.equal(checkEntry(WITH_PHONE, new Map(filled), old, now).behind, undefined);
+  assert.equal(checkEntry(WITH_PHONE, new Map([...filled, mark(CONTACT)]), [{ until: now - 29 * D, fields: CONTACT }], now).ok, true);
+  const bad = checkEntry(WITH_PHONE, new Map([['name', ['Grace']], ['email', ['nope']], ['message', ['Hi']], mark(CONTACT)]), old, now);
+  assert.deepEqual([bad.code, bad.behind], ['bad_email', undefined]);
+  // One bare list (only trial builds wrote one): its 30 days no longer move with the form's updated_at.
+  const T0 = Date.UTC(2026, 11, 14);
+  const bare = forms.listsBefore(JSON.stringify(CONTACT));
+  assert.deepEqual(bare, [{ until: T0, fields: CONTACT }]);
+  assert.deepEqual(forms.listsBefore(JSON.stringify(CONTACT), T0 + 300 * D), bare, 'a later save or switch moves nothing');
+  assert.equal(checkEntry(WITH_PHONE, new Map([...filled, mark(CONTACT)]), bare, T0 + 30 * D).ok, true);
+  assert.equal(checkEntry(WITH_PHONE, new Map([...filled, mark(CONTACT)]), bare, T0 + 31 * D).code, 'required');
+});
+
+test('second review, nits: an entry is kept only while its form is there and on, in the same statement; the day’s count and the press’s name are given back', async () => {
+  const { env, db } = world();
+  const meanwhile = (head, act) => { const real = db.prepare; let done = false; db.prepare = (sql) => { if (!done && String(sql).trim().startsWith(head)) { done = true; act(); } return real(sql); }; return () => { db.prepare = real; }; };
+  const body = { name: 'Grace', email: 'grace@visitor.example', message: 'Hello', 'cf-turnstile-response': 'tok' };
+  const mine = () => db.tables.entries.filter(e => e.form_id === F1).length;
+  const key = 'cd'.repeat(16);
+  await withFetch(turnstile(F1), async () => {
+    // Switched off between this request's read of the form and its keeping of the entry.
+    let end = meanwhile('INSERT INTO form_entries', () => { db.tables.forms.find(f => f.id === F1).off = 1; });
+    const off = await answer(await send(env, F1, body));
+    end();
+    assert.deepEqual([off.status, off.json.code, mine()], [403, 'closed', 0]);
+    db.tables.forms.find(f => f.id === F1).off = 0;
+    // Taken away ({unmake}, or Remove in the dashboard) at that same moment: no entry is left with no form.
+    end = meanwhile('INSERT INTO form_entries', () => { db.tables.forms.splice(db.tables.forms.findIndex(f => f.id === F1), 1); });
+    const gone = await answer(await send(env, F1, { ...body, _kiln_send: key }));
+    end();
+    assert.deepEqual([gone.status, gone.json.code, mine()], [403, 'closed', 0]);
+    assert.equal(db.tables.gates.get('fday:site-1')?.n, 0, 'the site’s count for the day is given back');
+    assert.equal(db.tables.gates.get(`fsent:${F1}:${key}`)?.n, 0, 'and the press’s name, so the same press can be sent again');
+  });
+  assert.deepEqual(db.unplayed, []);
+});
+
+test('second review 4: what the service says to an owner about forms says “we”, never Kiln as a person', async () => {
+  const SRC = readFileSync(new URL('../worker/forms.js', import.meta.url), 'utf8');
+  const at = SRC.indexOf('const FORM_WORDS = {');
+  const words = SRC.slice(at, SRC.indexOf('\n};', at));
+  assert.ok(words.length > 500);
+  assert.doesNotMatch(words, /Kiln (has|have|could|can|sends?|sent|is|was|will|keeps?|emails?|asked)\b/);
+  assert.doesNotMatch(SRC.slice(SRC.indexOf('export async function formsCloud(')), /error: `[^`]*(Kiln (has|can|sent|will)\b|It can send)/);
+  assert.doesNotMatch(SRC.slice(SRC.indexOf('async function ownerOff('), SRC.indexOf('// The form\'s HTML')), /Kiln (emails|will stop)/);
+  const { env, db } = world();
+  const back = await answer(await formsEditor(ask({ back: F1, was: 1 }), env, AT, keptOwner, { kept: true, now: 9000 }));
+  assert.deepEqual([back.status, back.json.code, back.json.error], [409, 'nothing_before', 'We have no earlier copy of this form to go back to.']);
+  assert.deepEqual(db.unplayed, []);
 });

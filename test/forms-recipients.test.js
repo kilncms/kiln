@@ -574,7 +574,7 @@ test('three links to one address from one account in any 30 days; the email says
   const n0 = sent.length;
   let r = await addTo(env, forms[3].id, 'kim@example.com');
   assert.deepEqual([r.status, r.json.code, sent.length], [429, 'recipient_asked_month', n0]);
-  assert.ok(r.json.again_at > Date.now() + 29 * DAY && /three of these links for your forms in the last 30 days\. It can send another from /.test(r.json.error), r.text);
+  assert.ok(r.json.again_at > Date.now() + 29 * DAY && /three of these links for your forms in the last 30 days\. We can send another from /.test(r.json.error), r.text);
   // Remove and add, or Send again after ten minutes: the same count.
   const kim = db.all("SELECT id FROM form_recipients WHERE email = 'kim@example.com' AND form_id = ?", forms[0].id)[0].id;
   assert.equal((await dash(env, 'POST', '/cloud/forms/recipients/remove', { site: 'site-1', form: forms[0].id, recipient: kim })).status, 200);

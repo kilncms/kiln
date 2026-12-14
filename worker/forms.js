@@ -86,7 +86,7 @@ import { subscriptionOf, neverCharged } from './billing.js';   // cloud.js impor
 import { notReady, formsOn, formsHost, formsRecipientsOn, addressConfirmOn } from './engage.js';
 import { EMAIL_LINKS_PER_DAY } from './address.js';   // address.js does not import this file
 export { formsOn, formsHost, formsRecipientsOn };
-import { noteProblem } from './problems.js';
+import { noteProblem, problemsOn, easternDay } from './problems.js';
 
 const HOUR = 3600e3, DAY = 86400e3;
 export const FORM_KEEP_DAYS = 90;
@@ -236,14 +236,17 @@ export const LISTS_KEPT = 5, LIST_DAYS = 30;
 /**
  * The field lists a form had before the one it has now, newest first: [{ until, fields }], `until` being when that
  * list stopped being the form's own. They are kept as JSON in forms.fields_prev (migration 0043). A column that
- * holds one bare list (written before the lists had times) is read as one list that stopped at `changedAt`.
+ * holds one bare list (written before the lists had times, by this code's own trial builds only) is read as one
+ * list that stopped on BARE_LIST_STOPPED, the day the times came: it is honoured LIST_DAYS days from then and no
+ * longer, whatever is saved or switched after.
  */
-export function listsBefore(raw, changedAt = 0) {
+const BARE_LIST_STOPPED = Date.UTC(2026, 11, 14);
+export function listsBefore(raw) {
   let v = raw;
   if (typeof raw === 'string') { try { v = raw ? JSON.parse(raw) : null; } catch { v = null; } }
   if (!Array.isArray(v) || !v.length) return [];
   if (v.every(x => x && typeof x === 'object' && Array.isArray(x.fields))) return v.filter(x => x.fields.length).map(x => ({ until: Number(x.until) || 0, fields: x.fields }));
-  if (v.every(x => x && typeof x === 'object' && typeof x.name === 'string')) return [{ until: Number(changedAt) || 0, fields: v }];
+  if (v.every(x => x && typeof x === 'object' && typeof x.name === 'string')) return [{ until: BARE_LIST_STOPPED, fields: v }];
   return [];
 }
 
@@ -295,9 +298,10 @@ export function cleanRedirect(v, siteOrigin) {
 }
 
 /** A form as the owner sent it, cleaned: { ok, form } or { ok: false, code, field? }. */
-export function cleanForm(input, siteOrigin) {
+export function cleanForm(input, siteOrigin, { partial = false } = {}) {
   if (!input || typeof input !== 'object') return { ok: false, code: 'bad_form' };
-  const fields = cleanFields(input.fields);
+  // `partial` (a change to a form the service has): a change that names no fields keeps the list the service has (fields: null).
+  const fields = partial && input.fields === undefined ? { ok: true, fields: null } : cleanFields(input.fields);
   if (!fields.ok) return fields;
   const redirect = cleanRedirect(input.redirect, siteOrigin);
   if (redirect === null) return { ok: false, code: 'bad_redirect' };
@@ -356,6 +360,10 @@ const firstOf = (values, name) => (values.get(name) || []).find(v => String(v).t
  * honoured for LIST_DAYS days after it stopped being the form's own: after
  * that, and for any other mark, or none, the entry is judged by the list as
  * it is now, so an old mark is no lasting way past a newer required field.
+ * A required field refused under a mark that is not the form's own and is
+ * not honoured says `behind: true`: the visitor's page has a copy of the
+ * form that is too old, and may not have that field at all (formsPublic
+ * counts it for the owner).
  */
 export function checkEntry(fields, values, prev = null, now = Date.now()) {
   const data = Object.create(null), list = [];   // a field may be named __proto__ or constructor
@@ -365,6 +373,7 @@ export function checkEntry(fields, values, prev = null, now = Date.now()) {
   const lists = !Array.isArray(prev) || !prev.length ? [] : Array.isArray(prev[0]?.fields) ? prev : [{ until: now, fields: prev }];
   const named = STAMP.test(mark) && mark !== fieldsStamp(fields) ? lists.find(x => now - x.until <= LIST_DAYS * DAY && fieldsStamp(x.fields) === mark) : null;
   const older = named ? new Map(named.fields.map(f => [f.name, f])) : null;
+  const behind = STAMP.test(mark) && mark !== fieldsStamp(fields) && !named;
   for (const f of fields) {
     const all = (values.get(f.name) || []).map(String);
     let v;
@@ -373,7 +382,7 @@ export function checkEntry(fields, values, prev = null, now = Date.now()) {
     else v = (all.find(x => x.trim()) || '').replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
     const no = (code) => ({ ok: false, code, label: f.label, name: f.name });   // the name too, so the form script can put the words next to the field
     if (v.length > (f.type === 'textarea' ? MOST_LONG : MOST_SHORT)) return no('too_long');
-    if (!v) { if (older ? older.get(f.name)?.required === true : f.required) return no('required'); }
+    if (!v) { if (older ? older.get(f.name)?.required === true : f.required) return behind ? { ...no('required'), behind: true } : no('required'); }
     else if (f.type === 'email') { const e = mailAddress(v); if (!e) return no('bad_email'); replyTo = replyTo || e; }
     else if (f.type === 'tel' && !(/^[0-9+().\-\s\/#*xext]{3,40}$/i.test(v) && (v.match(/\d/g) || []).length >= 3)) return no('bad_phone');
     else if (f.type === 'select' && !(f.options || []).includes(v)) return no('bad_choice');
@@ -717,8 +726,13 @@ export async function formsPublic(request, env, { now = Date.now() } = {}) {
 
   // The lists before this one (forms.fields_prev, migration 0043; not there on a database 0043 has not reached, and the
   // entry is then judged by the list as it is now): a page that still has one of them is judged by it, for LIST_DAYS days.
-  const entry = checkEntry(form.fieldsList, values, listsBefore(form.fields_prev, form.updated_at), now);
-  if (!entry.ok) return refuse(entry.code, 400, entry.label || '', entry.name || '');
+  const entry = checkEntry(form.fieldsList, values, listsBefore(form.fields_prev), now);
+  if (!entry.ok) {
+    // Refused for a field this visitor's page may not have: the page carries a list the form no longer honours.
+    // Counted by the form (the problem tally), so the dashboard can tell the owner; the editor offers the fix.
+    if (entry.behind) { try { await noteProblem(env, { kind: BEHIND_KIND, site_id: form.site_id, detail: form.id, at: now }); } catch { /* counted or not, the answer is the same */ } }
+    return refuse(entry.code, 400, entry.label || '', entry.name || '');
+  }
   const page = pageOf(firstOf(values, PAGE_FIELD), request.headers.get('Referer'));
   if (!token) return asJson ? refuse('check', 400) : checkPage(env, form, values, page);
   if (token.length > 2048) return refuse('check', 403);
@@ -752,11 +766,19 @@ export async function formsPublic(request, env, { now = Date.now() } = {}) {
       return thanked();
     }
     try {
-      row = await db.prepare('INSERT INTO form_entries (form_id, site_id, at, expires_at, data, page, emailed) VALUES (?, ?, ?, ?, ?, ?, 0) RETURNING id')
-        .bind(form.id, form.site_id, now, now + FORM_KEEP_DAYS * DAY, JSON.stringify(entry.data), page).first();
+      // Kept only while the form is still there and still on, in the same statement: a form removed, unmade or
+      // switched off since this request read it (a moment ago) is never left an entry nobody is shown.
+      row = await db.prepare(`INSERT INTO form_entries (form_id, site_id, at, expires_at, data, page, emailed)
+          SELECT ?, ?, ?, ?, ?, ?, 0 WHERE EXISTS (SELECT 1 FROM forms WHERE id = ? AND off = 0) RETURNING id`)
+        .bind(form.id, form.site_id, now, now + FORM_KEEP_DAYS * DAY, JSON.stringify(entry.data), page, form.id).first();
     } catch (e) {
       if (sendKey) { try { await giveBack(db, sendKey); } catch { /* the visitor's next press has a new name */ } }
       throw e;
+    }
+    if (!row) {
+      if (sendKey) { try { await giveBack(db, sendKey); } catch { /* the visitor's next press has a new name */ } }
+      try { await giveBack(db, `fday:${form.site_id}`); } catch { /* the day's count is one too high */ }
+      return refuse('closed', 403);
     }
   } catch (e) {
     console.warn(JSON.stringify({ evt: notReady(e) ? 'forms_not_ready' : 'form_entry_not_saved', detail: String(e?.message || e).slice(0, 160) }));
@@ -1028,8 +1050,8 @@ async function ownerOff(request, env, url, token, now) {
   const what = `the form "${esc(oneLine(f.name, 80) || 'Form')}" on ${esc(hostOf(f.origin))}`;
   const dash = esc(String(env?.CLOUD_DASHBOARD || 'https://app.kilncms.com').replace(/\/+$/, ''));
   const kept = `<p>Its entries are still kept in your <a href="${dash}/">Kiln dashboard</a>. To get them by email again, open the form's Settings there and tick "Email each entry to me".</p>`;
-  if (!f.notify_owner) return plainPage('Stopped', `<h1>Already stopped</h1><p>Kiln emails you nothing from ${what}.</p>${kept}`);
-  if (request.method !== 'POST') return plainPage('Stop', `<h1>Stop the emails from ${what}?</h1><p>Kiln will stop emailing you its entries. Every entry is still kept in your dashboard. Nothing changes until you press Stop.</p><form method="post"><button type="submit">Stop</button></form>`);
+  if (!f.notify_owner) return plainPage('Stopped', `<h1>Already stopped</h1><p>We email you nothing from ${what}.</p>${kept}`);
+  if (request.method !== 'POST') return plainPage('Stop', `<h1>Stop the emails from ${what}?</h1><p>We will stop emailing you its entries. Every entry is still kept in your dashboard. Nothing changes until you press Stop.</p><form method="post"><button type="submit">Stop</button></form>`);
   let changed = 0;
   try {
     changed = Number((await db.prepare('UPDATE forms SET notify_owner = 0, updated_at = ? WHERE id = ? AND notify_owner = 1').bind(now, f.id).run())?.meta?.changes) || 0;
@@ -1037,7 +1059,7 @@ async function ownerOff(request, env, url, token, now) {
     return plainPage('Not now', '<h1>That did not work just now</h1><p>Nothing was changed. Open the link again in a minute.</p>', 503);
   }
   if (changed) await ownerToldOff(env, f);
-  return plainPage('Stopped', `<h1>Stopped</h1><p>Kiln emails you nothing more from ${what}.</p>${kept}`);
+  return plainPage('Stopped', `<h1>Stopped</h1><p>We email you nothing more from ${what}.</p>${kept}`);
 }
 
 /**
@@ -1102,23 +1124,23 @@ const FORM_WORDS = {
   bad_field: 'One of the fields is not right: each needs a name, a label and a type, and a dropdown needs its choices.',
   sensitive_field: 'Kiln forms cannot ask for passwords, card numbers or other secrets like them. Take that field out.',
   bad_redirect: 'The page to go to after sending must be a page of this site.',
-  bad_form: 'The form did not arrive in a way Kiln can read.',
+  bad_form: 'The form did not arrive in a way we can read.',
   too_many_forms: `A site can have at most ${MOST_FORMS} forms.`,
   no_such_form: 'That form is not on this site.',
   changed_elsewhere: 'This form was changed somewhere else after you opened it here: in another tab, or in the dashboard.',
-  nothing_before: 'Kiln has no earlier copy of this form to go back to.',
+  nothing_before: 'We have no earlier copy of this form to go back to.',
   bad_address: 'That does not look like an email address. Please check it and try again.',
   too_many_recipients: `A form can send its entries to at most ${MOST_RECIPIENTS} addresses besides yours.`,
-  recipient_stopped: 'That address asked to get nothing from your forms, and Kiln has asked it once more already, so it cannot ask again.',
+  recipient_stopped: 'That address asked to get nothing from your forms, and we have asked it once more already, so we cannot ask again.',
   recipients_off: 'Sending entries to more addresses is not switched on yet.',
-  no_access: 'This site has no plan running, so Kiln sends no links for it.',
-  recipients_need_card: 'Kiln sends entries to more addresses once this site has a plan or a card on file. Add a card, then add the address again.',
-  recipients_busy: 'Kiln is sending a lot of these just now. Try again in an hour.',
-  recipient_just_sent: `Kiln sent that address a link a few minutes ago. Try again in ${RECIPIENT_AGAIN_MINUTES} minutes.`,
-  recipient_asked_often: 'Kiln has sent several of these today. Try again tomorrow.',
-  recipient_asked_month: `Kiln has sent that address ${COUNT_WORDS[RECIPIENT_ASKS_PER_MONTH] || RECIPIENT_ASKS_PER_MONTH} of these links for your forms in the last ${RECIPIENT_MONTH_DAYS} days. Try again later.`,
+  no_access: 'This site has no plan running, so we send no links for it.',
+  recipients_need_card: 'We send entries to more addresses once this site has a plan or a card on file. Add a card, then add the address again.',
+  recipients_busy: 'We are sending a lot of these just now. Try again in an hour.',
+  recipient_just_sent: `We sent that address a link a few minutes ago. Try again in ${RECIPIENT_AGAIN_MINUTES} minutes.`,
+  recipient_asked_often: 'We have sent several of these today. Try again tomorrow.',
+  recipient_asked_month: `We have sent that address ${COUNT_WORDS[RECIPIENT_ASKS_PER_MONTH] || RECIPIENT_ASKS_PER_MONTH} of these links for your forms in the last ${RECIPIENT_MONTH_DAYS} days. Try again later.`,
   no_such_recipient: 'That address is not on this form.',
-  not_sent: 'Kiln could not send the email just now. Try again in a minute.',
+  not_sent: 'We could not send the email just now. Try again in a minute.',
   not_ready: 'That cannot be done just yet. Try again later.',
   owner_only: 'Only the site’s owner can add or change a form.',
   no_plan: 'This site has no plan running just now, so its forms cannot be changed.',
@@ -1150,6 +1172,24 @@ function formOut(env, url, r, recipients, stops = null) {
     ...(recipients ? { recipients: recipients.map(x => recipientOut(x, stops?.get(x.id))) } : {}) };
 }
 
+/** The problem tally's kind for an entry refused because its page has a list the form no longer honours; the word beside it is the form's id. */
+export const BEHIND_KIND = 'form_page_behind';
+/** How many days back GET /cloud/forms counts them. */
+export const BEHIND_DAYS = 30;
+/**
+ * For each form of a site, the entries refused in the last BEHIND_DAYS days because the visitor's page had a copy of
+ * the form that is too old (checkEntry's `behind`), from the problem tally: Map<form id, { count, last_at }>. null
+ * where the tally is off (PROBLEM_TALLY) or cannot be read: the dashboard then says nothing, never "none".
+ */
+async function behindCounts(env, db, siteId, now) {
+  if (!problemsOn(env)) return null;
+  try {
+    const { results } = await db.prepare('SELECT detail, SUM(count) AS n, MAX(last_at) AS last FROM problem_tally WHERE kind = ? AND site_id = ? AND day >= ? GROUP BY detail')
+      .bind(BEHIND_KIND, siteId, easternDay(now - BEHIND_DAYS * DAY)).all();
+    return new Map((results || []).map(r => [String(r.detail), { count: Number(r.n) || 0, last_at: Number(r.last) || null }]));
+  } catch { return null; }
+}
+
 /** The forms routes. Answers null for a path that is not one of them. `sess` is the dashboard session; the site must be on its account. */
 export async function formsCloud(request, env, url, path, sess, { now = Date.now() } = {}) {
   if (path !== '/cloud/forms' && !path.startsWith('/cloud/forms/')) return null;
@@ -1171,13 +1211,19 @@ export async function formsCloud(request, env, url, path, sess, { now = Date.now
       const extra = formsRecipientsOn(env);   // off: no extra addresses are offered, listed or emailed
       const recipients = extra ? await recipientsOf(db, 'site', site.id) : [];
       const stops = await stopsFor(db, sess.account_id, recipients);
+      // Asked only where forms are on and the site has one. Each form's `updated_at` is the mark a save sends back as `was`.
+      const counting = formsOn(env) && (results || []).length > 0;
+      const behind = counting ? await behindCounts(env, db, site.id, now) : null;
       return out({ ok: true, on: formsOn(env), recipients_on: extra, keep_days: FORM_KEEP_DAYS, most_recipients: extra ? MOST_RECIPIENTS : 0, owner_mail: await ownerMail(env, sess.account_id),
-        forms: (results || []).map(r => formOut(env, url, r, recipients.filter(x => x.form_id === r.id), stops)) });
+        ...(counting ? { behind_counted: !!behind, behind_days: BEHIND_DAYS } : {}),
+        forms: (results || []).map(r => ({ ...formOut(env, url, r, recipients.filter(x => x.form_id === r.id), stops), ...(behind ? { behind: behind.get(r.id) || { count: 0, last_at: null } } : {}) })) });
     }
 
     if (path === '/cloud/forms' && write) {
       if (!formsOn(env)) return formRefused('off', 404);
-      return await saveForm(env, url, db, site, sess.account_id, body, formId, now);
+      // `was` beside the form (the form's updated_at as the dashboard read it): a form changed since, in the editor or
+      // another tab, is refused (409 changed_elsewhere) and not written over. With none, the save is taken as before.
+      return await saveForm(env, url, db, site, sess.account_id, body, formId, now, { was: body.was ?? null });
     }
 
     // Reading, downloading and deleting entries, and removing a form, stay open while FORMS is off: the entries are the owner's.
@@ -1205,7 +1251,7 @@ export async function formsCloud(request, env, url, path, sess, { now = Date.now
         if (stop.used) return formRefused('recipient_stopped', 409, { ask_again_at: null });
         if (now < stop.again) {
           const day = new Date(stop.again).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
-          return out({ error: `That address asked to get nothing from your forms. Kiln can ask it once more from ${day}, in case it was pressed by mistake.`, code: 'recipient_stopped_wait', ask_again_at: stop.again }, 409);
+          return out({ error: `That address asked to get nothing from your forms. We can ask it once more from ${day}, in case it was pressed by mistake.`, code: 'recipient_stopped_wait', ask_again_at: stop.again }, 409);
         }
         reask = true;
       }
@@ -1215,7 +1261,7 @@ export async function formsCloud(request, env, url, path, sess, { now = Date.now
       if (asked.code === 'recipient_stopped') return formRefused('recipient_stopped', 409, { ask_again_at: null });   // another ask made it at the same moment
       if (asked.code === 'recipient_asked_month' && asked.again_at) {
         const day = new Date(asked.again_at).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
-        return out({ error: `Kiln has sent that address ${COUNT_WORDS[RECIPIENT_ASKS_PER_MONTH] || RECIPIENT_ASKS_PER_MONTH} of these links for your forms in the last ${RECIPIENT_MONTH_DAYS} days. It can send another from ${day}.`, code: asked.code, again_at: asked.again_at }, 429);
+        return out({ error: `We have sent that address ${COUNT_WORDS[RECIPIENT_ASKS_PER_MONTH] || RECIPIENT_ASKS_PER_MONTH} of these links for your forms in the last ${RECIPIENT_MONTH_DAYS} days. We can send another from ${day}.`, code: asked.code, again_at: asked.again_at }, 429);
       }
       return formRefused(asked.code, asked.status);
     }
@@ -1286,36 +1332,37 @@ export async function formsCloud(request, env, url, path, sess, { now = Date.now
 async function saveForm(env, url, db, site, accountId, body, formId, now, { check = false, was = null, also = 0, back = false } = {}) {
   const ownForm = async () => (FORM_ID.test(formId) ? db.prepare('SELECT * FROM forms WHERE id = ? AND site_id = ?').bind(formId, site.id).first() : null);
   const given = body.form && typeof body.form === 'object' ? body.form : null;
-  const clean = cleanForm(given, site.origin);
+  const changing = !!given && given.id !== undefined && given.id !== null && given.id !== '';
+  // A change names what it changes: whatever it leaves out, the field list too, keeps its stored value. A new form needs its fields.
+  const clean = cleanForm(given, site.origin, { partial: changing });
   if (!clean.ok) return formRefused(clean.code, 400, clean.field ? { field: clean.field } : {});
   const f = clean.form;
   let replaced = null;
-  if (given.id !== undefined && given.id !== null && given.id !== '') {
+  if (changing) {
     const prev = await ownForm();
     if (!prev) return formRefused('no_such_form', 404);
     // Read in one tab and changed since in another, or in the dashboard: said, and not written over. `was` is the
     // updated_at the editor's copy of the form has (the dashboard names none, and is taken as before).
     if (was !== null && was !== undefined && Number(was) !== Number(prev.updated_at)) return formRefused('changed_elsewhere', 409, { updated_at: prev.updated_at });
-    if (check) return out({ ok: true, checked: true, form: { updated_at: prev.updated_at, id: prev.id, name: given.name === undefined ? prev.name : f.name, fields: f.fields, thanks: (given.thanks === undefined ? prev.thanks : f.thanks) || DEFAULT_THANKS, action: formAction(env, url, prev.id) } });
-    // A change names what it changes: a setting it leaves out keeps its stored value (the fields are always sent).
-    const kept = (k, v) => (given[k] === undefined ? prev[k] : v);
     let had = [];
     try { had = JSON.parse(prev.fields); } catch { had = []; }
     if (!Array.isArray(had)) had = [];
+    if (check) return out({ ok: true, checked: true, form: { updated_at: prev.updated_at, id: prev.id, name: given.name === undefined ? prev.name : f.name, fields: f.fields || had, thanks: (given.thanks === undefined ? prev.thanks : f.thanks) || DEFAULT_THANKS, action: formAction(env, url, prev.id) } });
+    const kept = (k, v) => (given[k] === undefined ? prev[k] : v);
     // What this write replaces, answered with it: the editor puts exactly this back when the page is then not published.
     replaced = { name: prev.name, fields: had, thanks: prev.thanks || DEFAULT_THANKS, updated_at: prev.updated_at };
     // A changed field list: the one before it is remembered beside it (forms.fields_prev, listsBefore), for the pages
     // that still have it (checkEntry). Only a change of the mark counts: a new label or new choices leave the lists
     // before as they are. `back` (the editor's rollback): the list this write replaces was kept for a page that was
     // then not published, so it is not remembered, and the list coming back stops being a list before.
-    const before = listsBefore(prev.fields_prev, prev.updated_at);
-    const lists = fieldsStamp(f.fields) === fieldsStamp(had) ? null
+    const before = listsBefore(prev.fields_prev);
+    const lists = !f.fields || fieldsStamp(f.fields) === fieldsStamp(had) ? null
       : back ? before.filter(x => fieldsStamp(x.fields) !== fieldsStamp(f.fields)) : listsAfter(before, had, f.fields, now);
     // One statement, and only while the form is still as it was read a moment ago (updated_at): two saves landing
     // together cannot both pass, and the lists before are never written without the list they belong to.
     const SET = 'UPDATE forms SET name = ?, fields = ?, thanks = ?, redirect = ?, notify_owner = ?, off = ?, updated_at = ?';
     const WHERE = ' WHERE id = ? AND site_id = ? AND updated_at = ?';
-    const set = [kept('name', f.name), JSON.stringify(f.fields), kept('thanks', f.thanks), kept('redirect', f.redirect || null), kept('notify_owner', f.notify_owner ? 1 : 0), kept('off', f.off ? 1 : 0), now];
+    const set = [kept('name', f.name), f.fields ? JSON.stringify(f.fields) : prev.fields, kept('thanks', f.thanks), kept('redirect', f.redirect || null), kept('notify_owner', f.notify_owner ? 1 : 0), kept('off', f.off ? 1 : 0), now];
     const where = [formId, site.id, prev.updated_at];
     let done = null;
     if (lists) {
@@ -1370,7 +1417,7 @@ async function editorSite(db, sess, kept) {
 /**
  * GET|POST /editor/forms, for the editor of the site's owner (`owner`, the owner session routeRequest found; an invited
  * editor has none and is refused). GET: the site's forms. POST {form: {id?, name, fields, thanks?, redirect?}}: make or
- * change one, as /cloud/forms does; with `check: true` beside the form it is checked and not kept (saveForm), `was`
+ * change one, as /cloud/forms does (a change may leave out whatever it keeps, the fields too); with `check: true` beside the form it is checked and not kept (saveForm), `was`
  * (the updated_at the editor read) refuses a form changed elsewhere since, and `also` counts the other new forms of
  * the same Publish. A change answers what it replaced (`replaced`: name, fields, thanks, updated_at). POST {off: id},
  * {on: id}, {unmake: id} and {back: id} are the editor's own (below). All answer 404 while FORMS is off.
@@ -1426,7 +1473,7 @@ export async function formsEditor(request, env, url, owner, { kept = false, now 
       if (!prev) return formRefused('no_such_form', 404);
       let form = body.form && typeof body.form === 'object' ? { ...body.form, id: prev.id } : null;
       if (!form) {
-        const last = body.was != null ? listsBefore(prev.fields_prev, prev.updated_at)[0] : null;
+        const last = body.was != null ? listsBefore(prev.fields_prev)[0] : null;
         if (!last) return formRefused('nothing_before', 409);
         form = { id: prev.id, fields: last.fields };
       }
