@@ -5792,9 +5792,9 @@ async function runForms(browser, size) {
       };
     });
     check(scope, 'the page shows the form, which has no address to post to until it is published', onPage && onPage.action === '' && onPage.method === 'post' && onPage.id !== ID, JSON.stringify(onPage)?.slice(0, 200));
-    check(scope, 'with its real labels, native inputs, the choices, the honeypot and a submit button with its words', onPage
+    check(scope, 'with its real labels, native inputs, the choices, the mark of its field list, the honeypot and a submit button with its words', onPage
       && JSON.stringify(onPage.labels) === JSON.stringify(['Your name', 'Email', 'Phone', 'Topic', 'Message'])
-      && JSON.stringify(onPage.controls) === JSON.stringify(['text*', 'email*', 'tel*', 'select', 'textarea*'])
+      && JSON.stringify(onPage.controls) === JSON.stringify(['text*', 'email*', 'tel*', 'select', 'textarea*', 'hidden'])
       && JSON.stringify(onPage.options) === JSON.stringify(['Choose one', 'Garden', 'Kitchen', 'Other']) && onPage.honeypot && onPage.button === 'Send it', JSON.stringify(onPage)?.slice(0, 300));
     check(scope, 'no words of Kiln\'s under or around the form on the page', onPage && onPage.besides === '', onPage?.besides.slice(0, 80));
     await page.locator('form.kiln-form[data-kiln-form]').first().scrollIntoViewIfNeeded();
@@ -5883,6 +5883,7 @@ async function runForms(browser, size) {
     w.elsewhere = 777;
     await openForm();
     await card(page).locator('#kiln-form-thanks').fill('See you soon.');
+    await card(page).locator('#kiln-form-button').fill('Send today');   // on the page too, so that Publish has a commit to make
     await press(page, card(page).locator('#kiln-form-save'));
     await page.waitForTimeout(900);
     const said = await words(card(page).locator('#kiln-form-problem'));
