@@ -23,7 +23,7 @@ import { fakeKV, withFetch } from './worker-harness.js';
 import { cloudEnv, addSite, addAccount, schemaFiles, d1Skip } from './d1-fake.js';
 import {
   formsPublic, pruneForms, cleanFields, cleanForm, sensitiveField, looksLikeCard, checkEntry, cleanRedirect, pageOf, entriesCsv, csvCell,
-  formsOn, formsHost, entryDeletes, entryMail, HONEYPOT, MOST_BODY, SENDS_PER_HOUR, FORM_KEEP_DAYS, DEFAULT_THANKS, MAILS_PER_ACCOUNT_DAY,
+  formsOn, formsHost, formsOnlyHost, entryDeletes, entryMail, HONEYPOT, MOST_BODY, SENDS_PER_HOUR, FORM_KEEP_DAYS, DEFAULT_THANKS, MAILS_PER_ACCOUNT_DAY,
 } from '../worker/forms.js';
 import { POSTAL } from '../worker/mail.js';
 
@@ -492,9 +492,12 @@ test('FORMS_ORIGIN: forms answer only on its host, and that host serves nothing 
   env.HOSTING_SERVICE_URL = 'not an address';
   assert.equal(formsOn(env), false);
   assert.equal((await worker.fetch(new Request('https://forms.example/healthz'), env)).status, 404);
-  delete env.HOSTING_SERVICE_URL;
-  assert.equal((await worker.fetch(new Request('https://forms.example/healthz'), env)).status, 404);
   assert.equal((await worker.fetch(new Request(`https://forms.example/cloud/forms?site=site-1`, { headers: { Authorization: 'Bearer tok', Origin: 'https://app.example' } }), env)).status, 404);
+  // No HOSTING_SERVICE_URL at all (a self-hosted service with no hosting): FORMS_ORIGIN may be the service's own
+  // address, and that address goes on serving the whole service, as it did before 0.19.30.
+  delete env.HOSTING_SERVICE_URL;
+  assert.equal(formsOnlyHost(env, new URL('https://forms.example/healthz')), false);
+  assert.equal((await worker.fetch(new Request('https://forms.example/healthz'), env)).status, 200);
 });
 
 test('a body sent without a length is read only up to 64 KB, and nothing is kept', { skip: d1Skip }, async () => {

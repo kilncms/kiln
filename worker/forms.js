@@ -129,13 +129,16 @@ const secret = (env) => String(env?.FORMS_TURNSTILE_SECRET || '').trim();
 const siteKey = (env) => String(env?.FORMS_TURNSTILE_SITE_KEY || '').trim();
 /**
  * True when the request reached FORMS_ORIGIN's host and that host is not the service's own (HOSTING_SERVICE_URL's):
- * it then serves /f/ and nothing else. When HOSTING_SERVICE_URL is unset or cannot be read, FORMS_ORIGIN's host still
- * serves only /f/, never the whole service with its sign-in.
+ * it then serves /f/ and nothing else. When HOSTING_SERVICE_URL is set but cannot be read, FORMS_ORIGIN's host still
+ * serves only /f/, never the whole service with its sign-in. When it is not set at all (a self-hosted service with no
+ * hosting), FORMS_ORIGIN may be the service's own address, which goes on serving everything, as before 0.19.30.
  */
 export function formsOnlyHost(env, url) {
   const own = formsHost(env);
   if (!own || url.host.toLowerCase() !== own) return false;
-  try { return new URL(String(env?.HOSTING_SERVICE_URL || '')).host.toLowerCase() !== own; } catch { return true; }
+  const service = String(env?.HOSTING_SERVICE_URL || '').trim();
+  if (!service) return false;
+  try { return new URL(service).host.toLowerCase() !== own; } catch { return true; }
 }
 
 const SAID = {
