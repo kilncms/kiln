@@ -9159,17 +9159,24 @@ function formPanel({ anchor = null, el = null } = {}) {
       <button class="kiln-btn-ghost" data-close>Cancel</button>
       <button class="kiln-btn-publish" id="kiln-form-save">${id ? 'Save the form' : 'Add the form'}</button>
     </div>`);
+  m.querySelector('.kiln-modal-body').classList.add('kiln-form-panel');
   const q = (s) => m.querySelector(s);
   const rows = q('#kiln-form-fields');
-  const say = (words) => { const p = q('#kiln-form-problem'); p.textContent = words; p.hidden = !words; };
+  // What is missing, or the service's refusal: in the panel's own alert line, scrolled into sight (it sits just above Save).
+  const say = (words) => {
+    const p = q('#kiln-form-problem');
+    p.textContent = words;
+    p.hidden = !words;
+    if (words) { const b = p.closest('.kiln-modal-body'); b.scrollTop = b.scrollHeight; }
+  };
   const draw = () => {
-    rows.innerHTML = model.fields.map((f, i) => `<fieldset class="kiln-form-row" data-i="${i}" style="border:1px solid rgba(127,127,127,.35);border-radius:8px;padding:.5rem .6rem;margin:.45rem 0">
+    rows.innerHTML = model.fields.map((f, i) => `<fieldset class="kiln-form-row" data-i="${i}">
       <legend class="kiln-dim">Field ${i + 1}</legend>
       <label>Label <input data-k="label" type="text" maxlength="200" value="${escapeHtml(f.label || '')}"></label>
       <label>Type <select data-k="type">${FORM_TYPES.map(([v, w]) => `<option value="${v}"${v === f.type ? ' selected' : ''}>${w}</option>`).join('')}</select></label>
-      <label><input data-k="required" type="checkbox"${f.required ? ' checked' : ''}> Required</label>
-      ${f.type === 'select' ? `<br><label>Choices, one on each line<br><textarea data-k="options" rows="3">${escapeHtml(f.options || '')}</textarea></label>` : ''}
-      <span style="float:right"><button class="kiln-btn-ghost" type="button" data-do="up" title="Move this field up" aria-label="Move this field up"${i ? '' : ' disabled'}>↑</button><button class="kiln-btn-ghost" type="button" data-do="down" title="Move this field down" aria-label="Move this field down"${i < model.fields.length - 1 ? '' : ' disabled'}>↓</button><button class="kiln-btn-ghost" type="button" data-do="remove">Remove</button></span>
+      <label class="kiln-form-req"><input data-k="required" type="checkbox"${f.required ? ' checked' : ''}> Required</label>
+      ${f.type === 'select' ? `<label>Choices, one on each line<textarea data-k="options" rows="3">${escapeHtml(f.options || '')}</textarea></label>` : ''}
+      <div class="kiln-form-acts"><button class="kiln-btn-ghost" type="button" data-do="up" title="Move this field up" aria-label="Move this field up"${i ? '' : ' disabled'}>↑</button><button class="kiln-btn-ghost" type="button" data-do="down" title="Move this field down" aria-label="Move this field down"${i < model.fields.length - 1 ? '' : ' disabled'}>↓</button><button class="kiln-btn-ghost" type="button" data-do="remove" aria-label="Remove field ${i + 1}">Remove</button></div>
     </fieldset>`).join('');
   };
   const fill = () => { q('#kiln-form-name').value = model.name || ''; q('#kiln-form-button').value = model.button || ''; q('#kiln-form-thanks').value = model.thanks || ''; draw(); };
@@ -9732,7 +9739,7 @@ function renderAdminBar() {
         <button id="kiln-pagesettings" class="kiln-fab-item">Page settings</button>
         <button id="kiln-history" class="kiln-fab-item">History &amp; restore</button>
         <button id="kiln-comments" class="kiln-fab-item">💬 Comments</button>
-        ${canMakeEditable() ? '<button id="kiln-addsection" class="kiln-fab-item">＋ Add a gallery or events</button>' : ''}
+        ${canMakeEditable() ? '<button id="kiln-addsection" class="kiln-fab-item">＋ Add a section</button>' : ''}
       ${canMakeEditable() ? '<button id="kiln-makeblock" class="kiln-fab-item">✨ Make text/images editable</button>' : ''}
       </div>
       <div class="kiln-fab-group">
@@ -10055,7 +10062,7 @@ function renderTopBar() {
     <button id="kiln-findreplace" class="kiln-btn-ghost">Replace</button>
     <button id="kiln-history" class="kiln-btn-ghost">History</button>
     <button id="kiln-comments" class="kiln-btn-ghost">💬 Comments</button>
-    ${canMakeEditable() ? '<button id="kiln-addsection" class="kiln-btn-ghost" title="Add a gallery or events section">＋ Add</button><button id="kiln-makeblock" class="kiln-btn-ghost" title="Make text/images editable">✨ Editable</button>' : ''}${mode === 'admin' || cfg.sandbox ? '<button id="kiln-suggestions" class="kiln-btn-ghost" title="Review suggested changes">Suggestions <span id="kiln-sug-badge" hidden></span></button>' : ''}<button id="kiln-mysuggestions" class="kiln-btn-ghost" hidden>${escapeHtml(MY_TITLE)}</button>${mode === 'admin' || cfg.sandbox ? '<button id="kiln-invite" class="kiln-btn-ghost">People</button>' : ''}
+    ${canMakeEditable() ? '<button id="kiln-addsection" class="kiln-btn-ghost" title="Add a section: a gallery, an events list or a form">＋ Add</button><button id="kiln-makeblock" class="kiln-btn-ghost" title="Make text/images editable">✨ Editable</button>' : ''}${mode === 'admin' || cfg.sandbox ? '<button id="kiln-suggestions" class="kiln-btn-ghost" title="Review suggested changes">Suggestions <span id="kiln-sug-badge" hidden></span></button>' : ''}<button id="kiln-mysuggestions" class="kiln-btn-ghost" hidden>${escapeHtml(MY_TITLE)}</button>${mode === 'admin' || cfg.sandbox ? '<button id="kiln-invite" class="kiln-btn-ghost">People</button>' : ''}
     <button id="kiln-settings" class="kiln-btn-ghost">Settings</button>
     <button id="kiln-help" class="kiln-btn-ghost" data-href="${escapeHtml(helpLink())}" title="Opens the guide in a new tab">Help</button>
     <button id="kiln-draft" class="kiln-btn-ghost" hidden>Draft</button>
@@ -10460,10 +10467,29 @@ function modal(bodyHtml, opts = {}) {
   wrap.innerHTML = `<div class="kiln-modal-card" role="dialog" aria-modal="true" tabindex="-1">`
     + `<button class="kiln-modal-x" data-close aria-label="Close">✕</button>`
     + `<div class="kiln-modal-body">${bodyHtml}</div></div>`;
+  // On a phone the keyboard is laid over the page (iOS; Chrome on Android by default), and a dialog
+  // pinned to the bottom of the screen had Save and Cancel under it while typing. It keeps to the
+  // screen that is left above the keyboard, as the toolbar does (pinToolbarMobile).
+  const vv = window.visualViewport;
+  const fitView = () => {
+    if (!wrap.isConnected) return;
+    const shorter = vv.height < window.innerHeight - 1 || vv.offsetTop > 0;
+    wrap.style.top = shorter ? `${Math.round(vv.offsetTop)}px` : '';
+    wrap.style.bottom = shorter ? 'auto' : '';
+    wrap.style.height = shorter ? `${Math.round(vv.height)}px` : '';
+    wrap.firstElementChild.style.maxHeight = shorter ? `${Math.round(vv.height * 0.96)}px` : '';
+    // and the field being typed in stays in sight, clear of the row of buttons kept at the dialog's bottom
+    const at = document.activeElement;
+    if (shorter && wrap.contains(at) && at.matches('input, textarea, select')) at.scrollIntoView({ block: 'center' });
+  };
+  let onPhone = false;
+  try { onPhone = !!vv && matchMedia(MOBILE_MQ).matches; } catch { /* before the editor's constants exist: as a wide screen */ }
+  if (onPhone) { vv.addEventListener('resize', fitView); vv.addEventListener('scroll', fitView); }
   const close = () => {
     const shown = wrap.isConnected;
     const hadFocus = wrap.contains(document.activeElement);
     wrap.remove();
+    if (onPhone) { vv.removeEventListener('resize', fitView); vv.removeEventListener('scroll', fitView); }
     document.removeEventListener('keydown', onKey, true);
     if (!shown) return;
     if (opts.over && modalUnder && !document.getElementById('kiln-modal')) {
@@ -11342,6 +11368,15 @@ img.kiln-field:hover{outline-style:solid;filter:brightness(.9)}
 .kiln-modal-actions .kiln-btn-ghost{color:#4b5563;border-color:#e5e7eb;background:#f9fafb}
 .kiln-modal-actions .kiln-btn-ghost:hover{color:#111;background:#f3f4f6}
 .kiln-roles{display:flex;flex-direction:column;gap:8px;margin:10px 0}
+.kiln-form-row{border:1.5px solid #e5e7eb;border-radius:12px;padding:6px 12px 10px;margin:10px 0}
+.kiln-form-row legend{font-size:12px;padding:0 4px}
+.kiln-form-panel label.kiln-form-req{display:flex;align-items:center;gap:8px}
+.kiln-form-acts{display:flex;justify-content:flex-start;gap:6px}
+.kiln-form-acts .kiln-btn-ghost,.kiln-form-panel #kiln-form-addfield{color:#1c1c28;border:1.5px solid #e5e7eb;background:#f9fafb;
+  border-radius:10px;padding:6px 12px;font:600 13px var(--kiln-font);cursor:pointer}
+.kiln-form-acts .kiln-btn-ghost:hover,.kiln-form-panel #kiln-form-addfield:hover{background:#f3f4f6;border-color:#d1d5db}
+.kiln-form-acts .kiln-btn-ghost:disabled{opacity:.4;cursor:default}
+.kiln-form-problem{color:#b42318;font-size:13px;font-weight:600;margin:12px 0 0}
 /* A second set of choices under the same heading says what it is about, so two selected options do not read as one list. */
 .kiln-roles-label{margin:14px 2px -4px;font-size:12.5px;font-weight:600;color:#6b7280}
 .kiln-role{display:flex;gap:10px;align-items:flex-start;border:1.5px solid #e5e7eb;border-radius:12px;
@@ -11669,6 +11704,10 @@ body:has(#kiln-topbar){padding-top:56px!important}
 .kiln-modal-body{padding:16px 16px calc(18px + env(safe-area-inset-bottom,0px))}
 .kiln-modal-actions{position:sticky;bottom:0;background:#fff;padding:10px 0 4px;margin-top:14px}
 .kiln-modal-actions button,.kiln-btn-pick{min-height:44px}
+.kiln-form-panel input[type=text],.kiln-form-panel select{min-height:44px}
+.kiln-form-panel label.kiln-form-req{min-height:44px;margin-bottom:4px}
+.kiln-form-acts .kiln-btn-ghost,.kiln-form-panel #kiln-form-addfield{min-height:44px;min-width:44px}
+.kiln-modal-card:has(.kiln-form-panel) .kiln-modal-x{width:44px;height:44px}
 /* A dialog with three or four choices (a saved draft) had them all in one row,
    and the one most people want wrapped onto two lines. Two to a row, each on
    one line, with the plain primary one last, under the thumb. */
