@@ -579,3 +579,11 @@ test('second review 4: what the service says to an owner about forms says â€œweâ
   assert.deepEqual([back.status, back.json.code, back.json.error], [409, 'nothing_before', 'We have no earlier copy of this form to go back to.']);
   assert.deepEqual(db.unplayed, []);
 });
+
+test('second review 1: the refusal of an older copy reads right in the dashboard and in the editor alike', async () => {
+  const { env } = world();
+  const CLOUD = new URL('https://worker.example/cloud/forms');
+  const res = await answer(await formsCloud(new Request(CLOUD, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ site: 'site-1', form: { id: F1, off: true }, was: 0 }) }), env, CLOUD, '/cloud/forms', { account_id: 'acct-1' }, { now: 7000 }));
+  assert.deepEqual([res.status, res.json.code, res.json.updated_at], [409, 'changed_elsewhere', 1]);
+  assert.equal(res.json.error, 'This form was changed somewhere else after you opened it here: in another tab, in the editor or in the dashboard.');
+});

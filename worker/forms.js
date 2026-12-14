@@ -1127,7 +1127,7 @@ const FORM_WORDS = {
   bad_form: 'The form did not arrive in a way we can read.',
   too_many_forms: `A site can have at most ${MOST_FORMS} forms.`,
   no_such_form: 'That form is not on this site.',
-  changed_elsewhere: 'This form was changed somewhere else after you opened it here: in another tab, or in the dashboard.',
+  changed_elsewhere: 'This form was changed somewhere else after you opened it here: in another tab, in the editor or in the dashboard.',
   nothing_before: 'We have no earlier copy of this form to go back to.',
   bad_address: 'That does not look like an email address. Please check it and try again.',
   too_many_recipients: `A form can send its entries to at most ${MOST_RECIPIENTS} addresses besides yours.`,
