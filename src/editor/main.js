@@ -203,6 +203,9 @@ const state = {
   // applied to the source at Publish time — so they're pending like everything else.
   // [{ op:'annotate', tag, nth, attrs } | { op:'remove', key }]
   pendingStructural: [],
+  // Whether this site's owner may add and change forms: the service's word, in its /auth/session answer (`forms: true`,
+  // worker/forms.js formsForOwner). While it is false the editor asks nothing about forms and shows nothing of them.
+  formsOn: false,
   // A whole-page restore from History that was kept and waits for Publish
   // (restore-page.js): { sha, path, when, name, text, keys, removed }, or null.
   restoring: null,
@@ -351,6 +354,7 @@ async function init() {
       const user = stored?.session ? await ownerWho(stored.session) : await state.gh.request('GET', '/user');
       state.user = user.login || stored.login || '';
       if (stored?.session) rememberKept(user.kept === true);
+      state.formsOn = !!stored?.session && user.forms === true;
     } catch (err) {
       // Only a real auth rejection should sign the owner out. A network or worker
       // blip (no HTTP status) must NOT nuke a valid session — that would log them
@@ -2693,6 +2697,15 @@ function applyUndoStep(s, dir) {
     syncSourceDom(s.srcRef);
     return state.sourceFields?.get(s.srcRef)?.els[0] || null;
   }
+  if (s.formSwap) {   // a Kiln form changed in its panel: the form shown and the staged change go back and forth together
+    const { was, now, op, prev } = s.formSwap;
+    const [from, to] = dir === 'before' ? [now, was] : [was, now];
+    if (from.isConnected) from.replaceWith(to);
+    const ops = state.pendingStructural, [out, back] = dir === 'before' ? [op, prev] : [prev, op];
+    if (out && ops.includes(out)) ops.splice(ops.indexOf(out), 1);
+    if (back && !ops.includes(back)) ops.push(back);
+    return to.isConnected ? to : null;
+  }
   if (s.structural) {   // a section that was added (gallery/events/blocks) — or removed
     // For an ADD, "before" = section gone; for a REMOVAL it's the mirror image.
     // `unstaged` = a pending insert withdrawn via ✕: node AND its insert op
@@ -4502,6 +4515,11 @@ async function publishNow(opts = {}) {
     console.warn('[kiln] the lists could not be read before publishing', err);
   }
 
+  // The forms made or changed in this visit are kept by the service now, just before the page that carries them.
+  if (state.pendingStructural.some(o => o.form)) {
+    setStatus('Publishing: saving the form…', 'saving');
+    if (!(await settleForms())) return;
+  }
   setStatus(ownerWords('Publishing: saving to GitHub…', state.kept), 'saving');
   disablePublish(true);
   // Once the page's commit is made, nothing that stops afterwards is a failed
@@ -9021,8 +9039,6 @@ function pickCandidate(target) {
 /** Add a NEW gallery or events section to the page (distinct from make-editable,
  *  which annotates EXISTING content). Inserts a starter block, staged for Publish. */
 function addSectionFlow() {
-  // Whether this site's owner may add a form is the service's answer, asked once (editorForms).
-  if (!state.forms && mode === 'admin' && !cfg.sandbox) { editorForms().then(addSectionFlow); return; }
   const m = modal(`
     <h3>Add a section</h3>
     <p class="kiln-dim">Pick what to add, then click where on the page it should go.</p>
@@ -9031,7 +9047,7 @@ function addSectionFlow() {
         <span><strong>Photo gallery</strong><br><small>Upload photos; visitors get a grid and a full-screen lightbox.</small></span></label>
       <label class="kiln-role"><input type="radio" name="kiln-add-kind" value="events">
         <span><strong>Events list</strong><br><small>Add events with a form; visitors get list + month/week/day calendar.</small></span></label>
-      ${state.forms?.on ? `<label class="kiln-role"><input type="radio" name="kiln-add-kind" value="form">
+      ${state.formsOn && mode === 'admin' && !cfg.sandbox ? `<label class="kiln-role"><input type="radio" name="kiln-add-kind" value="form">
         <span><strong>Form</strong><br><small>Visitors fill it in and send it; Kiln emails each entry to you.</small></span></label>` : ''}
     </div>
     <div class="kiln-modal-actions">
@@ -9120,19 +9136,45 @@ function insertNewSection(kind, anchor) {
 
 // ─── Forms: "Add a form", and a Kiln form already on the page (forms-panel.js) ─
 
-/** Whether this site's owner may add forms, and the site's forms, from the service (GET /editor/forms): { on, list }. */
+/** A promise that waits no longer than `ms`: it then fails, and whoever waited says so and carries on. */
+function within(promise, ms) {
+  return new Promise((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error('no answer in time')), ms);
+    promise.then((v) => { clearTimeout(t); resolve(v); }, (e) => { clearTimeout(t); reject(e); });
+  });
+}
+
+/**
+ * The site's forms as the service has them (GET /editor/forms): { on, list }, or null when it did not answer within
+ * eight seconds or refused. Asked only where the service said forms are on (state.formsOn), and only when the owner
+ * presses a form that is already on the page; a good answer is kept for this page, a failed one is asked again.
+ */
 async function editorForms() {
   if (state.forms) return state.forms;
-  let on = false, list = [];
+  if (!state.formsOn || mode !== 'admin' || cfg.sandbox || !cfg.worker) return null;
   try {
-    if (mode === 'admin' && !cfg.sandbox && cfg.worker) {
-      // Through the one door (ask), so an ended sign-in is handled as everywhere else; any refusal leaves forms off.
-      const j = await ask('/editor/forms');
-      on = j?.on === true; list = Array.isArray(j?.forms) ? j.forms : [];
-    }
-  } catch { /* forms stay off */ }
-  state.forms = { on, list };
-  return state.forms;
+    // Through the one door (ask), so an ended sign-in is handled as everywhere else.
+    const j = await within(ask('/editor/forms'), 8000);
+    if (j?.on === true) state.forms = { on: true, list: Array.isArray(j.forms) ? j.forms : [] };
+  } catch { /* said by whoever asked */ }
+  return state.forms || null;
+}
+
+/** The staged change that holds a form made or changed in this visit and not yet published, by the id the page shows for it. */
+function stagedForm(id) {
+  return state.pendingStructural.find(o => o.form && o.formId === id) || null;
+}
+
+/** A Kiln form on the page was pressed: its panel, from what the editor holds for it or from the service's list. */
+async function openFormPanel(f) {
+  const id = f.getAttribute('data-kiln-form') || '';
+  if (!stagedForm(id) && !state.forms) {
+    setStatus('Opening the form…', 'saving');
+    const got = await editorForms();
+    if (!got) { setStatus('Kiln could not read this site’s forms just now. Check your connection and press the form again.', 'error'); return; }
+    setStatus('', 'idle');
+  }
+  if (f.isConnected) formPanel({ el: f });
 }
 
 const FORM_THANKS_DEFAULT = 'Thank you. Your message has been sent.';
@@ -9140,10 +9182,16 @@ const FORM_THANKS_DEFAULT = 'Thank you. Your message has been sent.';
 /** The form panel: a new form (to go after `anchor`, or at the end) or the Kiln form `el` already on the page. */
 function formPanel({ anchor = null, el = null } = {}) {
   const id = el?.getAttribute('data-kiln-form') || '';
-  const known = id ? (state.forms?.list || []).find(f => f.id === id) : null;
-  if (id && !known) { setStatus('This form belongs to another site, so it can only be changed there.', 'error'); return; }
-  let model = known
-    ? { id, name: known.name, button: buttonTextOf(el), thanks: known.thanks === FORM_THANKS_DEFAULT ? '' : known.thanks, fields: known.fields.map(f => ({ ...f, options: (f.options || []).join('\n') })) }
+  // A form made or changed in this visit waits for Publish in the editor (stagedForm); any other is the service's.
+  const waiting = id ? stagedForm(id) : null;
+  const known = id && !waiting ? (state.forms?.list || []).find(f => f.id === id) : null;
+  if (id && !waiting && !known) {
+    setStatus('This form is not one of this site’s forms in Kiln: it was removed in the dashboard, or it was made for another site. It cannot be changed here, and visitors cannot send it.', 'error');
+    return;
+  }
+  const from = waiting ? { ...waiting.form, button: waiting.button } : known ? { id, name: known.name, fields: known.fields, thanks: known.thanks, button: buttonTextOf(el) } : null;
+  let model = from
+    ? { id: from.id || '', name: from.name, button: from.button, thanks: from.thanks === FORM_THANKS_DEFAULT ? '' : from.thanks, fields: from.fields.map(f => ({ ...f, options: Array.isArray(f.options) ? f.options.join('\n') : (f.options || '') })) }
     : fromTemplate('contact');
   const m = modal(`
     <h3>${id ? 'Change this form' : 'Add a form'}</h3>
@@ -9211,52 +9259,116 @@ function formPanel({ anchor = null, el = null } = {}) {
     say('');
     save.disabled = true;
     const was = save.textContent;
-    save.textContent = 'Saving…';
+    save.textContent = 'Checking…';
+    const body = formForService(model);
     let j = null, refusal = '';
     try {
-      j = await ask('/editor/forms', { method: 'POST', body: { form: formForService(model) } });
+      // Checked by the service and not kept there yet (`check`): Kiln keeps the form when the page that carries it is
+      // published (settleForms). So a form visitors are sending never changes under a page that still has its old
+      // fields, and a form that is started and left is never made. No answer in 15 seconds is said, not waited on.
+      j = await within(ask('/editor/forms', { method: 'POST', body: { form: body, check: true } }), 15000);
     } catch (e) { refusal = typeof e?.data?.error === 'string' ? e.data.error : ''; }
-    if (!j?.form?.id) {
+    if (!j?.checked || !Array.isArray(j.form?.fields)) {
       save.disabled = false;
       save.textContent = was;
-      return say(refusal || 'Kiln could not save the form just now. Check your connection and try again.');
+      return say(refusal || 'Kiln could not check the form just now. Check your connection and try again.');
     }
-    const saved = j.form;
-    state.forms.list = [...state.forms.list.filter(f => f.id !== saved.id), { id: saved.id, name: saved.name, fields: saved.fields, thanks: saved.thanks, action: saved.action }];
-    const markup = kilnFormHtml({ id: saved.id, fields: saved.fields, button: model.button }, saved.action);
     m.remove();
-    if (el) replaceFormOnPage(el, saved.id, markup);
-    else {
-      const html = formSection(markup);
-      const wrap = document.createElement('div'); wrap.innerHTML = html.trim();
-      stageSectionInsert({ node: wrap.firstElementChild, html, key: `form_${saved.id}`, anchor });
-      setStatus('The form is saved in Kiln. Publish to put it on the page.', 'saved');
-    }
+    stageForm({ el, anchor, form: { ...body, fields: j.form.fields }, button: model.button });
   };
 }
 
-/** A changed Kiln form: shown at once, and staged for Publish as the one <form> element replaced in the page's file. */
-function replaceFormOnPage(el, id, markup) {
-  const wrap = document.createElement('div'); wrap.innerHTML = markup;
-  el.replaceWith(wrap.firstElementChild);
-  const ops = state.pendingStructural;
-  for (let i = ops.length - 1; i >= 0; i--) if (ops[i].op === 'replaceForm' && ops[i].id === id) ops.splice(i, 1);
-  ops.push({ op: 'replaceForm', id, html: markup, key: `form_${id}` });
-  refreshPublishButton();
-  setStatus('The form is changed in Kiln. Publish to put the change on the page.', 'saved');
+/**
+ * A form the service has checked: shown on the page as it will be, and staged for Publish with what the service is
+ * to keep then (op.form, with the button's words in op.button). A new form has no id until it is kept: the page shows
+ * it under a mark of the editor's own (op.formId), which settleForms replaces. `el` is the form on the page being
+ * changed, when there is one: a form made earlier in this visit (its staged section is rewritten) or a published one.
+ */
+function stageForm({ el = null, anchor = null, form, button }) {
+  const shown = el?.getAttribute('data-kiln-form') || '';
+  const had = shown ? stagedForm(shown) : null;
+  if (el && form.id) {   // a published form: the one <form> element is replaced in the page's file
+    replaceFormOnPage(el, form.id, kilnFormHtml({ id: form.id, fields: form.fields, button }, el.getAttribute('action') || ''), { form, button });
+    return;
+  }
+  const mark = had?.formId || `new${Array.from(crypto.getRandomValues(new Uint8Array(17)), x => 'abcdefghijklmnopqrstuvwxyz0123456789'[x % 36]).join('')}`;
+  const markup = kilnFormHtml({ id: mark, fields: form.fields, button }, '');
+  const html = formSection(markup);
+  if (el && had) {   // made in this visit and changed again before Publish: the same staged section, rewritten
+    const wrap = document.createElement('div'); wrap.innerHTML = markup;
+    el.replaceWith(wrap.firstElementChild);
+    Object.assign(had, { html, form, button });
+    setStatus('The form is changed. Publish to put it on the page.', 'saved');
+    return;
+  }
+  const wrap = document.createElement('div'); wrap.innerHTML = html.trim();
+  const op = stageSectionInsert({ node: wrap.firstElementChild, html, key: `form_${mark}`, anchor });
+  if (op) Object.assign(op, { form, button, formId: mark });
+  setStatus('The form is ready. Publish to put it on the page: Kiln starts taking entries for it then.', 'saved');
 }
 
-// While the owner edits, a Kiln form on the page opens its panel when pressed, and never sends.
+/**
+ * Publish, for the forms made or changed in this visit: the service keeps each one now (POST /editor/forms), just
+ * before the page that carries it is saved, and a new form's mark gives way to its real id and address in the page's
+ * markup. Until here the service had only checked them. False, and said, when one could not be kept: the page is
+ * then not published either and Publish can be pressed again. A form kept here is not asked for twice if the page's
+ * own save then fails: its staged change no longer waits.
+ */
+async function settleForms() {
+  for (const op of state.pendingStructural.filter(o => o.form)) {
+    let j = null, refusal = '';
+    try { j = await within(ask('/editor/forms', { method: 'POST', body: { form: op.form } }), 20000); }
+    catch (e) { refusal = typeof e?.data?.error === 'string' ? e.data.error : ''; }
+    const saved = j?.form;
+    if (!saved?.id || !Array.isArray(saved.fields)) {
+      setStatus(`Not published: Kiln could not save the form. ${refusal || 'Check your connection and press Publish again.'}`, 'error');
+      return false;
+    }
+    const markup = kilnFormHtml({ id: saved.id, fields: saved.fields, button: op.button }, saved.action);
+    if (op.op !== 'replaceForm') {   // a new form: its mark gives way to the id the service gave it
+      const shown = [...document.querySelectorAll('form.kiln-form[data-kiln-form]')].find(n => n.getAttribute('data-kiln-form') === op.formId);
+      if (shown) { const wrap = document.createElement('div'); wrap.innerHTML = markup; shown.replaceWith(wrap.firstElementChild); }
+    }
+    op.html = op.op === 'replaceForm' ? markup : formSection(markup);
+    op.key = `form_${saved.id}`;
+    op.formId = saved.id;
+    delete op.form;
+    if (state.forms) state.forms.list = [...state.forms.list.filter(f => f.id !== saved.id), { id: saved.id, name: saved.name, fields: saved.fields, thanks: saved.thanks, action: saved.action }];
+  }
+  return true;
+}
+
+/**
+ * A changed Kiln form: shown at once, and staged for Publish as the one <form> element replaced in the page's file.
+ * `more` is what the service is to keep at Publish ({ form, button }). Undo puts back the form as it was shown and
+ * the change that was waiting before this one, if there was one.
+ */
+function replaceFormOnPage(el, id, markup, more = {}) {
+  const wrap = document.createElement('div'); wrap.innerHTML = markup;
+  const now = wrap.firstElementChild;
+  el.replaceWith(now);
+  const ops = state.pendingStructural;
+  const prev = ops.find(o => o.op === 'replaceForm' && o.id === id) || null;
+  if (prev) ops.splice(ops.indexOf(prev), 1);
+  const op = { op: 'replaceForm', id, html: markup, key: `form_${id}`, formId: id, ...more };
+  ops.push(op);
+  pushUndoEntry({ steps: [{ formSwap: { was: el, now, op, prev } }] });
+  refreshPublishButton();
+  setStatus('The form is changed. Publish to keep the change and put it on the page.', 'saved');
+}
+
+// While the owner edits, a Kiln form on the page opens its panel when pressed, and never sends. Only where the service
+// said forms are on (state.formsOn): anywhere else a form on the page is left alone, as it always was.
 document.addEventListener('click', (e) => {
-  if (mode !== 'admin' || cfg.sandbox || document.getElementById('kiln-pickbar')) return;
+  if (mode !== 'admin' || cfg.sandbox || !state.formsOn || document.getElementById('kiln-pickbar')) return;
   const f = e.target?.closest?.('form.kiln-form[data-kiln-form]');
   if (!f || isKilnChrome(f)) return;
   e.preventDefault();
   e.stopPropagation();
-  editorForms().then((s) => { if (s.on) formPanel({ el: f }); });
+  openFormPanel(f);
 }, true);
 document.addEventListener('submit', (e) => {
-  if (mode !== 'admin' || cfg.sandbox || !e.target?.matches?.('form.kiln-form[data-kiln-form]')) return;
+  if (mode !== 'admin' || cfg.sandbox || !state.formsOn || !e.target?.matches?.('form.kiln-form[data-kiln-form]')) return;
   e.preventDefault();
   e.stopImmediatePropagation();
 }, true);
@@ -9562,6 +9674,7 @@ async function annotateElement(el, kind, key) {
 function applyStructural(text, ops) {
   let t = text;
   for (const s of (ops || state.pendingStructural)) {
+    if (s.form) continue;   // a form the service has not kept yet is never written to the page (settleForms keeps it first)
     if (s.op === 'annotate') t = annotateNthTag(t, s.tag, s.nth, s.attrs) || t;
     else if (s.op === 'remove') { const out = removeAnnotations(t, s.key); if (out !== null) t = out; }
     else if (s.op === 'appendMain') { const out = appendIntoNthTag(t, 'main', 0, s.html) || appendIntoNthTag(t, 'body', 0, s.html); if (out) t = out; }
@@ -9683,7 +9796,7 @@ async function signOut() {
 }
 
 function renderAdminBar() {
-  initPalette({ state, cfg, mode, pageInScope, keyInScope, humanizeKey, listSitePages, modal, setStatus, escapeHtml, stopped,
+  initPalette({ state, cfg, mode, formsOn: () => state.formsOn, pageInScope, keyInScope, humanizeKey, listSitePages, modal, setStatus, escapeHtml, stopped,
     chrome: KILN_CHROME,   // the editor's own parts: never searched as the page's words
     fetchFile: (p) => getFile(state.gh, cfg.repo, p, cfg.branch || 'main'),
     // A site a generator builds: its pages are not the repository's .html
@@ -9739,7 +9852,7 @@ function renderAdminBar() {
         <button id="kiln-pagesettings" class="kiln-fab-item">Page settings</button>
         <button id="kiln-history" class="kiln-fab-item">History &amp; restore</button>
         <button id="kiln-comments" class="kiln-fab-item">💬 Comments</button>
-        ${canMakeEditable() ? '<button id="kiln-addsection" class="kiln-fab-item">＋ Add a section</button>' : ''}
+        ${canMakeEditable() ? `<button id="kiln-addsection" class="kiln-fab-item">＋ ${state.formsOn ? 'Add a section' : 'Add a gallery or events'}</button>` : ''}
       ${canMakeEditable() ? '<button id="kiln-makeblock" class="kiln-fab-item">✨ Make text/images editable</button>' : ''}
       </div>
       <div class="kiln-fab-group">
@@ -10062,7 +10175,7 @@ function renderTopBar() {
     <button id="kiln-findreplace" class="kiln-btn-ghost">Replace</button>
     <button id="kiln-history" class="kiln-btn-ghost">History</button>
     <button id="kiln-comments" class="kiln-btn-ghost">💬 Comments</button>
-    ${canMakeEditable() ? '<button id="kiln-addsection" class="kiln-btn-ghost" title="Add a section: a gallery, an events list or a form">＋ Add</button><button id="kiln-makeblock" class="kiln-btn-ghost" title="Make text/images editable">✨ Editable</button>' : ''}${mode === 'admin' || cfg.sandbox ? '<button id="kiln-suggestions" class="kiln-btn-ghost" title="Review suggested changes">Suggestions <span id="kiln-sug-badge" hidden></span></button>' : ''}<button id="kiln-mysuggestions" class="kiln-btn-ghost" hidden>${escapeHtml(MY_TITLE)}</button>${mode === 'admin' || cfg.sandbox ? '<button id="kiln-invite" class="kiln-btn-ghost">People</button>' : ''}
+    ${canMakeEditable() ? `<button id="kiln-addsection" class="kiln-btn-ghost" title="${state.formsOn ? 'Add a section: a gallery, an events list or a form' : 'Add a gallery or events section'}">＋ Add</button>` + '<button id="kiln-makeblock" class="kiln-btn-ghost" title="Make text/images editable">✨ Editable</button>' : ''}${mode === 'admin' || cfg.sandbox ? '<button id="kiln-suggestions" class="kiln-btn-ghost" title="Review suggested changes">Suggestions <span id="kiln-sug-badge" hidden></span></button>' : ''}<button id="kiln-mysuggestions" class="kiln-btn-ghost" hidden>${escapeHtml(MY_TITLE)}</button>${mode === 'admin' || cfg.sandbox ? '<button id="kiln-invite" class="kiln-btn-ghost">People</button>' : ''}
     <button id="kiln-settings" class="kiln-btn-ghost">Settings</button>
     <button id="kiln-help" class="kiln-btn-ghost" data-href="${escapeHtml(helpLink())}" title="Opens the guide in a new tab">Help</button>
     <button id="kiln-draft" class="kiln-btn-ghost" hidden>Draft</button>

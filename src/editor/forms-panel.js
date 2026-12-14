@@ -1,8 +1,9 @@
 /**
  * "Add a form" in the editor: the three starting points, the field list the
- * owner edits, and the plain HTML written into the page. The form itself is
- * saved to Kiln first (POST /editor/forms gives its id and the address it
- * posts to); this HTML is then a normal change to the page. It is the same
+ * owner edits, and the plain HTML written into the page. Kiln checks the form
+ * when the owner presses Add or Save, and keeps it when the page is published
+ * (POST /editor/forms then gives its id and the address it posts to); this
+ * HTML is a normal change to the page. It is the same
  * markup the dashboard's "Copy the HTML" gives (worker/forms.js formHtml),
  * with the owner's button text, so the page stays plain HTML that works with
  * no script at all.
