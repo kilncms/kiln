@@ -6,6 +6,10 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- Forms are switched on for Kiln Cloud (2026-12-14): `FORMS` and `FORMS_RECIPIENTS` are "on" in production and staging. A site's owner can add a contact, sign-up or booking form in the editor ("Add a section", then Form) or make one in the dashboard. What visitors send is kept 90 days, shown in the dashboard's Forms section and emailed to the owner, and to up to five more addresses once each has confirmed. Forms answer on a host of their own, `forms.kilncms.com` (`FORMS_ORIGIN`; staging: `forms-staging.kilncms.com`), behind an invisible Turnstile check whose widget is made for that host. The guides say what forms do (`README.md`, `docs/for-site-owners.md`, `docs/for-editors.md`, `docs/cli.md`). A test keeps the two forms hosts and their routes in the settings file whether forms are on or off (`test/forms-host-pinned.test.js`), because a form's address is written into customers' pages. No new version: the service's code is that of 0.19.31. A copy of Kiln you run yourself is unchanged: it has no forms.
+
 ## [0.19.31] - 2026-12-14
 
 Forms, still switched off (`FORMS` and `FORMS_RECIPIENTS` stay "off" in every environment): what a review asked for before they are switched on. With forms off nothing changes for a visitor, and for a customer only the editor's dialogs change a little: their close button is bigger on a touch screen (44px), a dialog's title keeps clear of it on a phone, and a row of buttons that does not fit wraps onto a second line. Migration 0043 adds one column to `forms`.

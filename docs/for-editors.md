@@ -340,6 +340,9 @@ attached to any email address, or with a link Kiln sends to the address the owne
 **Where do my changes actually go?** Into the site's source on GitHub, as a change
 recorded under your name. You never touch GitHub yourself; Kiln handles it.
 
+**Can I add or change a form?** No. Only the site's owner can add a form or change
+one. If a form needs a change, ask them.
+
 **Can I edit from my phone?** Yes. The Kiln menu slides up from the bottom of the
 screen, with **Done editing** always in sight at its foot. While you type, the
 toolbar sits across the bottom of the screen, above the keyboard. Tap **Done** and

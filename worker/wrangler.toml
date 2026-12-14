@@ -206,9 +206,10 @@ simple = { limit = 10, period = 60 }   # 10 looks per 60s per account
 [env.staging]
 name = "kiln-auth-staging"
 workers_dev = true
-# No routes: staging lives on the free workers.dev hostname and never on the
-# branded production domain.
-routes = []
+# One route: the forms host (FORMS_ORIGIN below), which serves /f/ and nothing
+# else. Everything else of staging stays on the free workers.dev hostname and
+# never on the branded production domain.
+routes = [{ pattern = "forms-staging.kilncms.com", custom_domain = true }]
 
 [env.staging.observability]
 enabled = true
@@ -316,10 +317,14 @@ REPLIES_IN = "on"
 PROSPECTS = "off"
 # Forms on customers' sites (forms.js, migration 0041). Off until the privacy page lists form entries;
 # also needs customer mail, FORMS_TURNSTILE_SITE_KEY and the FORMS_TURNSTILE_SECRET secret.
-FORMS = "off"
+FORMS = "on"
+# The one host staging's forms answer on, a host of its own (engage.js formsHostFits), and the public site key of
+# staging's own Turnstile widget (kiln-forms-staging, made for that host).
+FORMS_ORIGIN = "https://forms-staging.kilncms.com"
+FORMS_TURNSTILE_SITE_KEY = "0x4AAAAAAGuQ0Wqn2bfw3so5"
 # Extra addresses for a form's entries (forms.js, form_recipients). Off until the privacy page lists them;
 # off, entries are emailed to the site's owner only.
-FORMS_RECIPIENTS = "off"
+FORMS_RECIPIENTS = "on"
 # Ask for the card after the first published change, nothing charged until the free days end (engage.js cardEarlyOn).
 CARD_EARLY = "on"
 # Anonymous usage counts from the open-source version (POST /usage/ping, usage.js) and, once a day, the public
@@ -391,8 +396,9 @@ binding = "CF_VERSION_METADATA"
 [env.production]
 name = "kiln-auth"
 workers_dev = true   # keep kiln-auth.erikkwilder.workers.dev live alongside the custom domain
-# Branded custom domain for the worker (so the Google redirect is auth.kilncms.com).
-routes = [{ pattern = "auth.kilncms.com", custom_domain = true }]
+# Branded custom domain for the worker (so the Google redirect is auth.kilncms.com), and the forms host (FORMS_ORIGIN
+# below), which serves /f/ and nothing else.
+routes = [{ pattern = "auth.kilncms.com", custom_domain = true }, { pattern = "forms.kilncms.com", custom_domain = true }]
 
 [env.production.observability]
 enabled = true
@@ -497,12 +503,16 @@ AUTO_NOTES = "on"
 REPLIES_IN = "on"
 # The one email from the box on kilncms.com (prospects.js); also needs the TURNSTILE_SECRET secret.
 PROSPECTS = "on"
-# Forms on customers' sites (forms.js, migration 0041). Off until the privacy page lists form entries;
+# Forms on customers' sites (forms.js, migration 0041). On since 2026-12-14, the day the privacy page listed form entries;
 # also needs customer mail, FORMS_TURNSTILE_SITE_KEY and the FORMS_TURNSTILE_SECRET secret.
-FORMS = "off"
-# Extra addresses for a form's entries (forms.js, form_recipients). Off until the privacy page lists them;
+FORMS = "on"
+# The one host forms answer on, a host of its own (engage.js formsHostFits). It is written into customers' pages, so it
+# must never change. And the public site key of production's own Turnstile widget (kiln-forms-production, made for that host).
+FORMS_ORIGIN = "https://forms.kilncms.com"
+FORMS_TURNSTILE_SITE_KEY = "0x4AAAAAAGu3ZvhWGac4yEL8"
+# Extra addresses for a form's entries (forms.js, form_recipients). On since 2026-12-14, the day the privacy page listed them;
 # off, entries are emailed to the site's owner only.
-FORMS_RECIPIENTS = "off"
+FORMS_RECIPIENTS = "on"
 # Ask for the card after the first published change, nothing charged until the free days end (engage.js cardEarlyOn).
 CARD_EARLY = "on"
 # Anonymous usage counts from the open-source version (POST /usage/ping, usage.js) and, once a day, the public
