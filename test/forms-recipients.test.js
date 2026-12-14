@@ -728,3 +728,18 @@ test('two asks at once to stopped addresses on a full form cannot make a sixth',
   assert.deepEqual(both.map(x => x.status).sort(), [200, 409]);
   assert.equal(db.row('SELECT COUNT(*) n FROM form_recipients WHERE form_id = ? AND stopped_at IS NULL', a.id).n, MOST_RECIPIENTS);
 });
+
+test('the link pages are counted for the address, as /notes/stop is: past the limit they answer 429 and read nothing', { skip: d1Skip }, async () => {
+  const { env, db } = world();
+  let calls = 0;
+  env.RL = { limit: async () => ({ success: ++calls <= 2 }) };
+  const link = (kind) => `https://worker.example/f/${kind}/${'d'.repeat(64)}`;
+  assert.equal((await open(env, link('stop'))).status, 404);
+  assert.equal((await open(env, link('off'))).status, 404);
+  const prepare = db.prepare.bind(db); let reads = 0;
+  db.prepare = (sql) => { reads++; return prepare(sql); };
+  for (const kind of ['confirm', 'stop', 'off']) assert.equal((await open(env, link(kind))).status, 429);
+  db.prepare = prepare;
+  assert.equal(reads, 0);
+  assert.equal(calls, 5);
+});
