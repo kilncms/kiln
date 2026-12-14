@@ -9,7 +9,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import worker from '../worker/index.js';
-import { fakeKV } from './worker-harness.js';
+import { fakeKV, withFetch, jsonRes } from './worker-harness.js';
 import { cloudEnv, addSite, addAccount, d1Skip } from './d1-fake.js';
 import { cleanFields, checkEntry, formHtml, isDate, formsEditor, FIELD_TYPES, MOST_FORMS, formsPublic } from '../worker/forms.js';
 
@@ -46,6 +46,13 @@ async function editor(env, method, session, body, origin = SITE) {
   return { status: res.status, json: await res.json().catch(() => null) };
 }
 const keptOwner = { sess: { v: 1, kept: true, account_id: 'acct-1', repo: 'ada/club', origin: SITE } };
+/** GitHub's word on bob/shop for the signed-in person: may they push, or (status) a refusal of the question itself. */
+const github = ({ push = true, status = 200 } = {}) => (url) => (url === 'https://api.github.com/repos/bob/shop'
+  ? (status === 200 ? jsonRes({ id: 41, full_name: 'bob/shop', permissions: { push } }) : jsonRes({ message: 'Bad credentials' }, status)) : null);
+async function session(env, id, origin = SITE) {
+  const res = await worker.fetch(new Request('https://worker.example/auth/session', { headers: { Origin: origin, 'X-Kiln-Session': id } }), env);
+  return { status: res.status, json: await res.json().catch(() => null) };
+}
 
 test('the date field: a form may have one; an entry must send a real day; the HTML is a native date input', () => {
   assert.ok(FIELD_TYPES.includes('date'));
@@ -109,7 +116,7 @@ test('the editor route: a kept site’s owner makes, lists and changes a form on
 
 test('the editor route: a GitHub owner’s session reaches its own site’s row, by repository and address', { skip: d1Skip }, async () => {
   const { env, db } = world();
-  const made = await editor(env, 'POST', GH, { form: { name: 'Contact', fields: BOOKING } }, 'https://shop.example');
+  const made = await withFetch(github({ push: true }), () => editor(env, 'POST', GH, { form: { name: 'Contact', fields: BOOKING } }, 'https://shop.example'));
   assert.equal(made.status, 201);
   assert.equal((await db.prepare('SELECT site_id FROM forms WHERE id = ?').bind(made.json.form.id).first()).site_id, 'site-2');
   // The same repository on record at another address is not this session's site.
@@ -184,4 +191,43 @@ test('an entry refused for one field names that field, so the form script can sh
   const j = await res.json();
   assert.deepEqual([j.code, j.field, j.name], ['bad_date', 'Preferred date', 'date']);
   assert.equal(j.error, '"Preferred date" needs a date.');
+});
+
+test('finding 1: a person taken off the repository cannot read or change its forms with a session from before', { skip: d1Skip }, async () => {
+  const { env, db } = world();
+  const made = await withFetch(github({ push: true }), () => editor(env, 'POST', GH, { form: { name: 'Contact', fields: BOOKING } }, 'https://shop.example'));
+  const id = made.json.form.id;
+  await withFetch(github({ push: false }), async (calls) => {
+    const read = await editor(env, 'GET', GH, null, 'https://shop.example');
+    assert.deepEqual([read.status, read.json.error, read.json.forms], [403, 'forbidden', undefined]);
+    const write = await editor(env, 'POST', GH, { form: { id, name: 'Contact', fields: BOOKING, off: true, notify_owner: false, thanks: 'Gone.' } }, 'https://shop.example');
+    assert.equal(write.status, 403);
+    const checked = await editor(env, 'POST', GH, { form: { id, name: 'Contact', fields: BOOKING }, check: true }, 'https://shop.example');
+    assert.equal(checked.status, 403);
+    assert.equal(calls.filter(c => c.url === 'https://api.github.com/repos/bob/shop').length, 3, 'GitHub is asked each time');
+  });
+  const f = await db.prepare('SELECT off, notify_owner, thanks FROM forms WHERE id = ?').bind(id).first();
+  assert.deepEqual([f.off, f.notify_owner, f.thanks === 'Gone.'], [0, 1, false]);
+  // While FORMS is off GitHub is not asked at all: the route is not there.
+  await withFetch(github({ push: true }), async (calls) => {
+    assert.equal((await editor({ ...env, FORMS: 'off' }, 'GET', GH, null, 'https://shop.example')).status, 404);
+    assert.equal(calls.length, 0);
+  });
+});
+
+test('finding 3: /auth/session says forms are on only when they are, for this session’s site; off, the answer is as it always was', { skip: d1Skip }, async () => {
+  const on = world();
+  assert.equal((await session(on.env, KEPT)).json.forms, true);
+  assert.equal((await session(on.env, GH, 'https://shop.example')).json.forms, true);
+  for (const extra of [{ FORMS: 'off' }, { FORMS_TURNSTILE_SECRET: '' }]) {
+    const { env } = world(extra);
+    for (const [id, origin] of [[KEPT, SITE], [GH, 'https://shop.example']]) {
+      const s = await session(env, id, origin);
+      assert.equal(s.status, 200);
+      assert.equal('forms' in s.json, false, 'no word about forms at all');
+    }
+  }
+  // A site that is not on Kiln Cloud has no forms, whatever the switch says.
+  on.db.exec("UPDATE sites SET repo = 'bob/moved' WHERE id = 'site-2'");
+  assert.equal('forms' in (await session(on.env, GH, 'https://shop.example')).json, false);
 });

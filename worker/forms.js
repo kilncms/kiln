@@ -9,8 +9,11 @@
  *   GET  /f/<id>/check?o=<origin> public: the hidden frame Kiln's form script puts on the site's page. It runs Turnstile on this
  *                                 service's host and hands the token to the site's own origin only (postMessage with that origin
  *                                 as the target), and only the site's own addresses may frame it
- *   GET|POST /editor/forms        the site owner's editor (an owner session, never an invited editor's): the site's forms, and
- *                                 make or change one, with the same rules and limits as /cloud/forms. 404 while FORMS is off
+ *   GET|POST /editor/forms        the site owner's editor (an owner session, never an invited editor's, and only while that
+ *                                 person may still change the repository): the site's forms, and make or change one, with
+ *                                 the same rules and limits as /cloud/forms. With `check: true` beside the form, it is only
+ *                                 checked and answered as it would be kept: the editor keeps a form when the owner publishes
+ *                                 the page that carries it, not before. 404 while FORMS is off
  *   GET  /cloud/forms?site=       the site's forms, with how many entries each has and the address its pages post to
  *   POST /cloud/forms             {site, form: {id?, name, fields, thanks?, redirect?, notify_owner?, off?}}: make or change one
  *   POST /cloud/forms/remove      {site, form}: one form and all its entries go
@@ -37,7 +40,12 @@
  * is left out), the hidden honeypot field (filled: answered like a sent entry,
  * nothing kept), the fields the owner set and nothing else (required, an email
  * address, a phone number, one of the choices, a length), no card number in
- * any value, then the person check. An entry with no Turnstile token, from a
+ * any value, then the person check. A required field is asked for only when
+ * the entry names it: a page published before the owner added the field does
+ * not have it, and its visitors are not refused for it (the browser holds a
+ * required field on the page that has one). An entry that carries a send key
+ * (`_kiln_send`, one for each press of Send, from Kiln's form script) is kept
+ * once, however often it arrives. An entry with no Turnstile token, from a
  * browser, gets a page on this service with the check, which sends the entry
  * on by itself; from a script it gets `check`. Before that page is served, the
  * browser must say the entry comes from the site's own host or its www twin
@@ -109,6 +117,10 @@ export const TURNSTILE_ACTION = 'kiln-form';
 export const DEFAULT_THANKS = 'Thank you. Your message has been sent.';
 export const HONEYPOT = '_kiln_hp';
 const PAGE_FIELD = '_kiln_page', TOKEN = 'cf-turnstile-response';
+// One press of Send, named by the form script: 32 hex characters, sent again with the same entry when its answer was lost.
+const SEND_FIELD = '_kiln_send', SEND_KEY = /^[a-f0-9]{32}$/;
+// Every mark that ends a line where an email is read: a line or paragraph separator and a next-line mark as well as the plain ones.
+const LINE_ENDS = /\r\n?|[\n\u000b\u000c\u0085\u2028\u2029]/;
 const TURNSTILE_VERIFY = 'https://challenges.cloudflare.com/turnstile/v0/siteverify';
 const FORM_ID = /^[a-z0-9]{20}$/;
 const FIELD_NAME = /^[A-Za-z0-9_.\-\[\]]{1,80}$/;
@@ -288,7 +300,13 @@ const firstOf = (values, name) => (values.get(name) || []).find(v => String(v).t
 /**
  * The entry checked against the owner's fields: { ok, data, list, replyTo }
  * or { ok: false, code, label }. Only the owner's fields are kept; anything
- * else sent with them is left out.
+ * else sent with them is left out. A required field left empty is refused
+ * only when the entry names the field: the page the visitor has is the one
+ * that was published, and a field the owner added since (in the dashboard, or
+ * in a change not yet published) is not on it, so its entry does not name it.
+ * A text field, a dropdown or a date on the page is always named, empty or
+ * not; a tick box is named only when ticked, and the browser's own `required`
+ * holds that one.
  */
 export function checkEntry(fields, values) {
   const data = Object.create(null), list = [];   // a field may be named __proto__ or constructor
@@ -301,7 +319,7 @@ export function checkEntry(fields, values) {
     else v = (all.find(x => x.trim()) || '').replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
     const no = (code) => ({ ok: false, code, label: f.label, name: f.name });   // the name too, so the form script can put the words next to the field
     if (v.length > (f.type === 'textarea' ? MOST_LONG : MOST_SHORT)) return no('too_long');
-    if (!v) { if (f.required) return no('required'); }
+    if (!v) { if (f.required && values.has(f.name)) return no('required'); }
     else if (f.type === 'email') { const e = mailAddress(v); if (!e) return no('bad_email'); replyTo = replyTo || e; }
     else if (f.type === 'tel' && !(/^[0-9+().\-\s\/#*xext]{3,40}$/i.test(v) && (v.match(/\d/g) || []).length >= 3)) return no('bad_phone');
     else if (f.type === 'select' && !(f.options || []).includes(v)) return no('bad_choice');
@@ -349,9 +367,10 @@ export function entryMail(env, form, entry, page, at, { stop, off } = {}) {
   const name = oneLine(form.name, 80) || 'Form';
   const dash = String(env?.CLOUD_DASHBOARD || 'https://app.kilncms.com').replace(/\/+$/, '');
   const when = new Date(at).toLocaleString('en-US', { weekday: 'long', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'UTC' });
-  const lines = entry.list.map(({ label, value, type }) => (type === 'textarea' && value.includes('\n') ? `${label}:\n${value}` : `${label}: ${value || '(left empty)'}`));
+  const lines = entry.list.map(({ label, value, type }) => (type === 'textarea' && LINE_ENDS.test(value) ? `${label}:\n${value}` : `${label}: ${value || '(left empty)'}`));
   if (page) lines.push(`Page: ${page}`);
-  const quoted = lines.join('\n').split('\n').map(l => (l ? `> ${l}` : '>')).join('\n');
+  // Split at every mark a mail program may show as a new line, so no line of a visitor's starts without the quote mark.
+  const quoted = lines.join('\n').split(LINE_ENDS).map(l => (l ? `> ${l}` : '>')).join('\n');
   const text = [
     `Someone sent the form "${name}" on ${host}.`,
     `Written by a visitor to ${host}, not by Kiln:\n${quoted}`,
@@ -499,7 +518,8 @@ function checkPage(env, form, values, page) {
   const nonce = crypto.randomUUID().replace(/-/g, '');
   // The page the entry came from goes on with it (as host and path): the check page's own post sends no referrer.
   const hidden = form.fieldsList.map(f => f.name).flatMap(n => (values.get(n) || []).map(v => `<input type="hidden" name="${esc(n)}" value="${esc(v)}">`)).join('')
-    + (page ? `<input type="hidden" name="${PAGE_FIELD}" value="${esc(`https://${page}`)}">` : '');
+    + (page ? `<input type="hidden" name="${PAGE_FIELD}" value="${esc(`https://${page}`)}">` : '')
+    + (SEND_KEY.test(String(firstOf(values, SEND_FIELD))) ? `<input type="hidden" name="${SEND_FIELD}" value="${esc(firstOf(values, SEND_FIELD))}">` : '');   // the press it belongs to, so it is kept once
   const inner = `<h1>One moment</h1><p>Kiln is checking that a person is sending this form on ${esc(hostOf(form.origin))}. It sends by itself when the check is done.</p>`
     + `<form id="kf" method="post" action="/f/${esc(form.id)}">${hidden}<div class="cf-turnstile" data-sitekey="${esc(siteKey(env))}" data-action="${TURNSTILE_ACTION}" data-cdata="${esc(form.id)}" data-callback="kilnChecked"></div><button type="submit">Send</button></form>`
     + '<noscript><p>This check needs JavaScript. Turn it on, then go back and send the form again.</p></noscript>';
@@ -514,7 +534,10 @@ function checkPage(env, form, values, page) {
  * with postMessage, its target the page's own origin: a page anywhere else gets nothing, even if it frames this one.
  * `o` must be one of the site's own addresses (formHosts), over https; only those may frame it (frame-ancestors, this
  * page alone; every other page of the service keeps 'none'). Otherwise it is a plain page that no site may frame, and
- * the script, hearing nothing, sends the form the plain way.
+ * the script, hearing nothing, sends the form the plain way. The frame says `ready` as soon as it opens, so the script
+ * can tell a frame that is checking from one that never arrived (blocked, or not allowed on this address) without
+ * waiting long; and it says the check failed when Turnstile errs, times out, is not supported, or wants a press that
+ * nobody can give in a frame nobody sees.
  */
 export async function checkFrame(env, db, form, given) {
   let target = null;
@@ -524,9 +547,9 @@ export async function checkFrame(env, db, form, given) {
   const nonce = crypto.randomUUID().replace(/-/g, '');
   const js = (v) => JSON.stringify(v).replace(/</g, '\\u003c');
   const head = `<script nonce="${nonce}">(function(){var T=${js(target)},F=${js(form.id)};function say(m){m.kiln='form-check';m.form=F;try{parent.postMessage(m,T);}catch(e){}}`
-    + 'window.kilnToken=function(t){say({token:t});};window.kilnFailed=function(){say({error:"check"});return true;};})();</script>'
+    + 'say({ready:true});window.kilnToken=function(t){say({token:t});};window.kilnFailed=function(){say({error:"check"});return true;};})();</script>'
     + '<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>';
-  const inner = `<div class="cf-turnstile" data-sitekey="${esc(siteKey(env))}" data-action="${TURNSTILE_ACTION}" data-cdata="${esc(form.id)}" data-callback="kilnToken" data-error-callback="kilnFailed" data-expired-callback="kilnFailed" data-response-field="false"></div>`;
+  const inner = `<div class="cf-turnstile" data-sitekey="${esc(siteKey(env))}" data-action="${TURNSTILE_ACTION}" data-cdata="${esc(form.id)}" data-callback="kilnToken" data-error-callback="kilnFailed" data-expired-callback="kilnFailed" data-timeout-callback="kilnFailed" data-unsupported-callback="kilnFailed" data-before-interactive-callback="kilnFailed" data-response-field="false"></div>`;
   const ancestors = [...new Set(hosts.map(h => `https://${h}`))].join(' ');
   const csp = `default-src 'none'; script-src 'nonce-${nonce}' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; connect-src https://challenges.cloudflare.com; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'; frame-ancestors ${ancestors}`;
   return plainPage('Check', inner, 200, { csp, extraHead: head });
@@ -656,13 +679,28 @@ export async function formsPublic(request, env, { now = Date.now() } = {}) {
     return refuse('unavailable', 503);
   }
 
+  // One press, one entry. The form script names every press of Send (SEND_FIELD) and, when the answer to it is lost
+  // on the way, sends the same entry again the plain way with the same name. The name is taken for a day just before
+  // the entry is kept (and given back if keeping it fails): the entry that arrives again is answered as sent, and is
+  // not kept, counted or emailed a second time. A post that names no press is kept each time, as before.
+  const sent = String(firstOf(values, SEND_FIELD));
+  const sendKey = SEND_KEY.test(sent) ? `fsent:${form.id}:${sent}` : '';
   let row = null;
   try {
     if (!(await take(db, `fday:${form.site_id}`, { most: ENTRIES_PER_DAY, until: now + DAY, now }))) return refuse('busy', 429);
     const kept = Number((await db.prepare('SELECT COUNT(*) AS n FROM form_entries WHERE site_id = ?').bind(form.site_id).first())?.n) || 0;
     if (kept >= MOST_KEPT) return refuse('busy', 429);
-    row = await db.prepare('INSERT INTO form_entries (form_id, site_id, at, expires_at, data, page, emailed) VALUES (?, ?, ?, ?, ?, ?, 0) RETURNING id')
-      .bind(form.id, form.site_id, now, now + FORM_KEEP_DAYS * DAY, JSON.stringify(entry.data), page).first();
+    if (sendKey && !(await take(db, sendKey, { most: 1, until: now + DAY, now }))) {
+      try { await giveBack(db, `fday:${form.site_id}`); } catch { /* the day's count is one too high */ }
+      return thanked();
+    }
+    try {
+      row = await db.prepare('INSERT INTO form_entries (form_id, site_id, at, expires_at, data, page, emailed) VALUES (?, ?, ?, ?, ?, ?, 0) RETURNING id')
+        .bind(form.id, form.site_id, now, now + FORM_KEEP_DAYS * DAY, JSON.stringify(entry.data), page).first();
+    } catch (e) {
+      if (sendKey) { try { await giveBack(db, sendKey); } catch { /* the visitor's next press has a new name */ } }
+      throw e;
+    }
   } catch (e) {
     console.warn(JSON.stringify({ evt: notReady(e) ? 'forms_not_ready' : 'form_entry_not_saved', detail: String(e?.message || e).slice(0, 160) }));
     return refuse('unavailable', 503);
@@ -1178,7 +1216,14 @@ export async function formsCloud(request, env, url, path, sess, { now = Date.now
 }
 
 /** Make a form (no id) or change one of the site's: the dashboard's and the editor's, with the same rules and limits. */
-async function saveForm(env, url, db, site, accountId, body, formId, now) {
+/**
+ * With `check` (the editor's "Add the form" and "Save the form"): everything is checked as for a save, the limit of
+ * forms too, and the answer is the form as it would be kept ({ ok, checked: true, form: { id, name, fields, thanks,
+ * action } }, id and action empty for a form not made yet), but nothing is written. The editor shows that on the
+ * page and saves for real when the owner presses Publish, so a form visitors are sending never changes under a page
+ * that still has its old fields, and a form the owner started and left is never made.
+ */
+async function saveForm(env, url, db, site, accountId, body, formId, now, { check = false } = {}) {
   const ownForm = async () => (FORM_ID.test(formId) ? db.prepare('SELECT * FROM forms WHERE id = ? AND site_id = ?').bind(formId, site.id).first() : null);
   const given = body.form && typeof body.form === 'object' ? body.form : null;
   const clean = cleanForm(given, site.origin);
@@ -1187,6 +1232,7 @@ async function saveForm(env, url, db, site, accountId, body, formId, now) {
   if (given.id !== undefined && given.id !== null && given.id !== '') {
     const prev = await ownForm();
     if (!prev) return formRefused('no_such_form', 404);
+    if (check) return out({ ok: true, checked: true, form: { id: prev.id, name: given.name === undefined ? prev.name : f.name, fields: f.fields, thanks: (given.thanks === undefined ? prev.thanks : f.thanks) || DEFAULT_THANKS, action: formAction(env, url, prev.id) } });
     // A change names what it changes: a setting it leaves out keeps its stored value (the fields are always sent).
     const kept = (k, v) => (given[k] === undefined ? prev[k] : v);
     await db.prepare('UPDATE forms SET name = ?, fields = ?, thanks = ?, redirect = ?, notify_owner = ?, off = ?, updated_at = ? WHERE id = ? AND site_id = ?')
@@ -1198,6 +1244,7 @@ async function saveForm(env, url, db, site, accountId, body, formId, now) {
   } else {
     const n = Number((await db.prepare('SELECT COUNT(*) AS n FROM forms WHERE site_id = ?').bind(site.id).first())?.n) || 0;
     if (n >= MOST_FORMS) return formRefused('too_many_forms', 409);
+    if (check) return out({ ok: true, checked: true, form: { id: '', name: f.name, fields: f.fields, thanks: f.thanks || DEFAULT_THANKS, action: '' } });
     const id = newId();
     await db.prepare('INSERT INTO forms (id, site_id, name, fields, thanks, redirect, notify_owner, off, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
       .bind(id, site.id, f.name, JSON.stringify(f.fields), f.thanks, f.redirect || null, f.notify_owner ? 1 : 0, f.off ? 1 : 0, now, now).run();
@@ -1227,11 +1274,18 @@ async function editorSite(db, sess, kept) {
 /**
  * GET|POST /editor/forms, for the editor of the site's owner (`owner`, the owner session routeRequest found; an invited
  * editor has none and is refused). GET: the site's forms. POST {form: {id?, name, fields, thanks?, redirect?}}: make or
- * change one, as /cloud/forms does. Both answer 404 while FORMS is off, so the editor offers no form then.
+ * change one, as /cloud/forms does; with `check: true` beside the form it is checked and not kept (saveForm). Both
+ * answer 404 while FORMS is off.
+ *
+ * An owner session lasts months and is not proof that the person may still change the site: `mayChange` asks that
+ * (index.js requirePush: GitHub's word on the repository, which also holds the session to the repository it was made
+ * for; for a site whose files Kiln keeps, the plan), for a read as for a write, as every other owner route does.
+ * `refused` is that route's own answer to a no. Neither is asked while FORMS is off or when there is no owner session.
  */
-export async function formsEditor(request, env, url, owner, { kept = false, now = Date.now() } = {}) {
+export async function formsEditor(request, env, url, owner, { kept = false, now = Date.now(), mayChange = null, refused = null } = {}) {
   if (!formsOn(env) || !env.kiln_cloud) return formRefused('off', 404);
   if (!owner || !owner.sess) return formRefused('owner_only', 403);
+  if (mayChange && !(await mayChange())) return refused ? await refused() : formRefused('owner_only', 403);
   const db = env.kiln_cloud;
   const write = request.method === 'POST';
   const body = write ? await request.json().catch(() => ({})) : {};
@@ -1245,11 +1299,22 @@ export async function formsEditor(request, env, url, owner, { kept = false, now 
     }
     if (!siteHasAccess(site, now)) return formRefused('no_plan', 403);
     const given = body?.form && typeof body.form === 'object' ? body.form : null;
-    return await saveForm(env, url, db, site, site.account_id, { form: given }, String(given?.id || ''), now);
+    return await saveForm(env, url, db, site, site.account_id, { form: given }, String(given?.id || ''), now, { check: body?.check === true });
   } catch (e) {
     console.warn(JSON.stringify({ evt: notReady(e) ? 'forms_not_ready' : 'editor_form_not_saved', detail: String(e?.message || e).slice(0, 160) }));
     return formRefused('not_ready', 503);
   }
+}
+
+/**
+ * Whether the editor of this owner session's site may offer forms: FORMS is on, the session's site is on Kiln Cloud
+ * and its plan gives access. The service says so in its answer to GET /auth/session (`forms: true`), which the editor
+ * asks as it opens: that is how the switch reaches the editor, as `kept` does. While this is false the editor asks
+ * nothing about forms and shows nothing of them. With FORMS off the database is not asked. Never throws.
+ */
+export async function formsForOwner(env, sess, kept, { now = Date.now() } = {}) {
+  if (!formsOn(env) || !env.kiln_cloud || !sess) return false;
+  try { return siteHasAccess(await editorSite(env.kiln_cloud, sess, kept), now); } catch { return false; }
 }
 
 /** The statements that delete some of a form's entries, for one db.batch: DELETE_GROUP ids each, so none binds more than D1's 100 values. */
