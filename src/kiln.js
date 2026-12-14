@@ -102,7 +102,7 @@
    * page actually uses one of them.
    */
   function loadFeaturesIfUsed() {
-    if (!document.querySelector('[data-kiln-tags],[data-kiln-filters],[data-kiln-gallery],[data-kiln-events],.kiln-doc')) return;
+    if (!document.querySelector('[data-kiln-tags],[data-kiln-filters],[data-kiln-gallery],[data-kiln-events],.kiln-doc,form.kiln-form[data-kiln-form]')) return;
     var s = document.createElement('script');
     s.src = scriptSrc.replace(/kiln(\.min)?\.js([?#].*)?$/, 'kiln-features.js');
     s.defer = true;
