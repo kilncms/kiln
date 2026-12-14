@@ -84,11 +84,13 @@ test('phone: the saved draft\'s choices are two to a row, each on one line, the 
   const phone = main.slice(main.indexOf('@media ${MOBILE_MQ}{\n/* No double-tap zoom'));
   assert.match(phone, /\.kiln-modal-actions\.kiln-acts-grid\{flex-wrap:wrap\}/);
   assert.match(phone, /\.kiln-acts-grid button\{flex:1 1 calc\(50% - 4px\);white-space:nowrap\}/);
-  // not on a laptop, where the four fit on one row
-  assert.equal(/kiln-acts-grid/.test(main.slice(main.indexOf('function injectStyles()'), main.indexOf('@media ${MOBILE_MQ}{\n/* No double-tap zoom'))), false);
+  // on a laptop the four fit on one row: the grid only lets a row that does not fit wrap there, and never halves the buttons
+  const laptop = main.slice(main.indexOf('function injectStyles()'), main.indexOf('@media ${MOBILE_MQ}{\n/* No double-tap zoom'));
+  assert.deepEqual(laptop.match(/[^}\n]*kiln-acts-grid[^{]*\{[^}]*\}/g), ['.kiln-modal-actions.kiln-acts-grid{flex-wrap:wrap}']);
   // the order: the way out first, the one most people want last and the only primary
   const buttons = [...dialog.matchAll(/<button class="(kiln-btn-[a-z]+)"[^>]*>([^<]+)<\/button>/g)].map(m => `${m[2]}:${m[1]}`);
   assert.deepEqual(buttons, ['Later:kiln-btn-ghost', 'Delete draft:kiln-btn-ghost', 'Publish it now:kiln-btn-ghost', 'Resume draft:kiln-btn-publish']);
-  // one dialog for the demo and for a real site
-  assert.equal((main.match(/kiln-acts-grid">/g) || []).length, 1);
+  // one saved-draft dialog for the demo and for a real site; the other two grids are the forms dialogs ("an older copy of this form", "switched off")
+  assert.equal((dialog.match(/kiln-acts-grid">/g) || []).length, 1);
+  assert.equal((main.match(/kiln-acts-grid">/g) || []).length, 3);
 });
