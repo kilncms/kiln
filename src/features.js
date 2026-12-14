@@ -482,6 +482,9 @@
   // The button says "Sending…", the thank-you message takes the form's place,
   // and a refused field gets its words next to it. On any failure the form is
   // sent the plain way, and the service's "One moment" page does the check.
+  // A frame that cannot answer is found out in a moment, not waited on, and
+  // every press of Send has a name of its own (_kiln_send), so an entry whose
+  // answer was lost and that is sent again the plain way is kept once.
 
   function initForms() {
     document.querySelectorAll('form.kiln-form[data-kiln-form]').forEach(setupForm);
@@ -512,8 +515,15 @@
     });
   }
 
-  /** A Turnstile token from the hidden frame: { token, at }, or null when none came within 20 seconds. */
+  /**
+   * A Turnstile token from the hidden frame: { token, at }, or null. The frame says `ready` as soon as it opens.
+   * A frame that has loaded and said nothing cannot answer (something blocks it, or this address may not frame it):
+   * that is a no at once, remembered for this page (svc.noFrame), and so is a frame not heard from within 5 seconds.
+   * A frame that did open has 12 seconds in all for its token, and its own word that the check failed, or needs a
+   * press nobody can give it, ends the wait at once.
+   */
   function formToken(svc) {
+    if (svc.noFrame) return Promise.resolve(null);
     return new Promise((resolve) => {
       const f = document.createElement('iframe');
       f.src = svc.origin + '/f/' + svc.id + '/check?o=' + encodeURIComponent(location.origin);
@@ -521,25 +531,48 @@
       f.tabIndex = -1;
       f.setAttribute('aria-hidden', 'true');
       f.style.cssText = 'position:absolute;left:-9999px;top:0;width:1px;height:1px;border:0;opacity:0';
-      let done = false, timer = 0;
+      let done = false, ready = false, timer = 0, hello = 0;
       function finish(token) {
         if (done) return;
         done = true;
         clearTimeout(timer);
+        clearTimeout(hello);
         window.removeEventListener('message', hear);
         f.remove();
         resolve(token ? { token, at: Date.now() } : null);
+      }
+      function silent() {
+        if (done || ready) return;
+        svc.noFrame = true;
+        finish(null);
       }
       function hear(e) {
         if (e.origin !== svc.origin || e.source !== f.contentWindow) return;
         const d = e.data;
         if (!d || d.kiln !== 'form-check' || d.form !== svc.id) return;
+        if (d.ready === true) { ready = true; return; }
         finish(typeof d.token === 'string' && d.token ? d.token : null);
       }
       window.addEventListener('message', hear);
-      timer = setTimeout(() => finish(null), 20000);
+      // Its first word is sent before it has finished loading: loaded, and still silent a moment later, it never will speak.
+      f.addEventListener('load', () => { setTimeout(silent, 400); });
+      hello = setTimeout(silent, 5000);
+      timer = setTimeout(() => finish(null), 12000);
       document.body.appendChild(f);
     });
+  }
+
+  /** A name for one press of Send, 32 hex characters: the service keeps an entry that carries it once, however often it arrives. */
+  function sendKey() {
+    try {
+      const b = new Uint8Array(16);
+      window.crypto.getRandomValues(b);
+      return Array.prototype.map.call(b, (x) => ('0' + x.toString(16)).slice(-2)).join('');
+    } catch (e) {
+      let k = '';
+      while (k.length < 32) k += Math.floor(Math.random() * 16).toString(16);
+      return k;
+    }
   }
 
   function formButton(form) {
@@ -553,18 +586,29 @@
     const was = btn ? (btn.tagName === 'INPUT' ? btn.value : btn.textContent) : '';
     const label = (t, off) => { if (!btn) return; if (btn.tagName === 'INPUT') btn.value = t; else btn.textContent = t; btn.disabled = off; };
     const again = () => { label(was, false); form.__kilnSending = false; };
-    // The plain way: the service's own page checks and sends it.
-    const plain = () => { again(); HTMLFormElement.prototype.submit.call(form); };
+    const key = sendKey();
+    // The plain way: the service's own page checks and sends it. It carries this press's name, so an entry the
+    // service has already kept (its answer was lost on the way here) is not kept, or emailed, a second time.
+    const plain = () => {
+      again();
+      let k = form.querySelector('input[name="_kiln_send"]');
+      if (!k) { k = document.createElement('input'); k.type = 'hidden'; k.name = '_kiln_send'; form.appendChild(k); }
+      k.value = key;
+      HTMLFormElement.prototype.submit.call(form);
+    };
     clearFormErrors(form);
     label('Sending…', true);
     try {
-      let got = held.p ? await held.p : null;
+      // undefined: no check was started yet (the form was sent without anyone coming into it first).
+      let got = held.p ? await held.p : undefined;
       held.p = null;   // a token is good for one send
-      if (!got || Date.now() - got.at > 240000) got = await formToken(svc);
+      // A check that failed is not made a second time here: the plain way at once. Only a token grown old is asked for anew.
+      if (got === undefined || (got && Date.now() - got.at > 240000)) got = await formToken(svc);
       if (!got) return plain();
       const body = new FormData(form);
       body.set('cf-turnstile-response', got.token);
       body.set('_kiln_page', location.origin + location.pathname);
+      body.set('_kiln_send', key);
       const res = await fetch(svc.action, { method: 'POST', body, headers: { Accept: 'application/json' }, credentials: 'omit' });
       const j = await res.json().catch(() => null);
       if (res.ok && j && j.ok) {
