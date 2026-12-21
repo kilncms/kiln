@@ -12,6 +12,7 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- A customer whose card is declined gets one email about it, by itself (`CARD_FAILED_NOTE`, on in staging and production, off when missing). It names the site, says that nothing has been switched off yet and which day editing stops if no payment goes through, and where to update the card. Before, only the operator was told, and the customer found out in the dashboard or when editing stopped. One email for each failed bill, however often Stripe tries it; none once the bill is paid or the subscription is over, for an account with no address, or for the operator's own accounts and those left off the list. An email that could not be sent is tried again every hour for a week. The operator's list and the "Payment failed" draft know it went: the list rests three days, then says so, and the draft follows it up.
 - Two more alerts to the operator, each at most once an hour (`OWNER_ALERTS`): a sign-in email that could not be sent, and somebody turned away because the whole service has started its 30 new sites for the hour.
 
 ### Fixed

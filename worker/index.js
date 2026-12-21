@@ -110,11 +110,11 @@ import { handleGithubWebhook, sweepHosting, previewDecided } from './hosted.js';
 import { VIA_KILN } from './prepare.js';
 import { keepsReady, keptStands } from './keeps.js';
 import { bringOn } from './bring.js';
-import { sweepBrings, sweepRegistrations, sweepRenewals, notePublish } from './cloud.js';
+import { sweepBrings, sweepRegistrations, sweepRenewals, notePublish, sendCardFailedNotes } from './cloud.js';
 import { billingOn, keepPricesFresh } from './billing.js';
 import { customerMailOn, sendMail, mailAddress, signInLinkMail } from './mail.js';
 import { EMAIL_LINKS_PER_DAY, addressLinkOpen, confirmAddress, addressPages, prunePendingAddresses } from './address.js';
-import { addressConfirmOn, usageReceiverOn, prospectsOn } from './engage.js';
+import { addressConfirmOn, usageReceiverOn, prospectsOn, cardFailedNoteOn } from './engage.js';
 import { readPing, receivePing, runPublicNumbers, prunePings, weeklyPing, PING_MAX_BYTES } from './usage.js';
 import { pruneGates } from './gates.js';
 import { prospectsAsk, pruneProspects, sendWaitingProspects } from './prospects.js';
@@ -246,6 +246,8 @@ export default {
     if (env.kiln_cloud) await cronJob('prospects', () => pruneProspects(env));
     // The emails of that box that waited for room under the service's limits. It is not called while PROSPECTS is off.
     if (env.kiln_cloud && prospectsOn(env)) await cronJob('prospects_waiting', () => sendWaitingProspects(env));
+    // The email to a customer whose card was declined (card-failed.js). It is not called while CARD_FAILED_NOTE is off.
+    if (cardFailedNoteOn(env)) await cronJob('card_failed', () => sendCardFailedNotes(env));
     // Form entries (forms.js) go after 90 days, and the forms and entries of a site no longer on Kiln, whatever FORMS says now.
     if (env.kiln_cloud) await cronJob('forms', () => pruneForms(env));
     // The automatic notes (auto-notes.js): the note each customer's stage calls for, by itself. Nothing while AUTO_NOTES is off;

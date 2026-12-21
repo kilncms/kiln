@@ -7,6 +7,8 @@
  *   editing stopped  a site Kiln hosts, when its paid plan has ended: the day
  *                    the site comes down, and what keeps it up
  *   comes down soon  seven days before that day
+ *   payment failed   a charge did not go through: the day editing stops if
+ *                    none does, and where to update the card (card-failed.js)
  *   name servers     a hosted site that is being put on its owner's own
  *                    domain: the two name servers to enter where the domain
  *                    was bought
@@ -396,6 +398,22 @@ export function editingStoppedMail({ origin, plan, repo, endsAt, pastDue = false
     `${kept ? KEPT_FILES : `Everything on the site is still in your own GitHub repository${repo ? ` (${repo})` : ''}.`}${domain ? '' : ' If you would rather move the site to another host, you can do that at any time.'}`,
     ...(domain ? [liveAtDomain(domain)] : []),
     ...(registered && registered.name ? [staysRegistered(registered)] : []),
+  ], whyLine(host));
+}
+
+/**
+ * Sent once for a bill that could not be charged (card-failed.js). `stopsAt`: the day editing stops if nothing is
+ * paid (ms), or null when it has stopped already (a bill that failed after an earlier one was never paid).
+ */
+export function cardFailedMail({ origin, stopsAt = null, dashboard }) {
+  const host = hostOf(origin);
+  return message(`Your Kiln payment for ${host} didn't go through`, [
+    'Hello,',
+    stopsAt
+      ? `The last charge for ${host} didn't go through. Nothing has been switched off yet, and you can keep editing. If no payment has gone through by ${dayWords(stopsAt)}, editing stops until one does.`
+      : `The last charge for ${host} didn't go through. Editing is off for now, and it comes back as soon as a payment goes through.`,
+    `To update your card, open your Kiln account page and press Update the card on the site's row:\n${dashboard}`,
+    'If something else is going on, reply to this email and tell us.',
   ], whyLine(host));
 }
 

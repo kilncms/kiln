@@ -207,9 +207,10 @@ export async function alertCancelling(env, site, { subId, until, told = null, tr
 /**
  * A charge did not go through. `invoice` is Stripe's id for it; where a
  * notice carries none, the moment of the notice (`at`) stands in. `until` is
- * the day editing stops unless a later charge goes through (ms).
+ * the day editing stops unless a later charge goes through (ms). `emails`:
+ * Kiln writes to the customer about it by itself (card-failed.js).
  */
-export async function alertPaymentFailed(env, site, { invoice = null, at = null, until = null } = {}) {
+export async function alertPaymentFailed(env, site, { invoice = null, at = null, until = null, emails = false } = {}) {
   if (!ownerAlertsOn(env) || !site?.id) return false;
   try {
     const p = await about(env, site.id);
@@ -219,7 +220,8 @@ export async function alertPaymentFailed(env, site, { invoice = null, at = null,
       `The last charge for ${p.label} (${p.who}) did not go through.${Number(until) > 0 ? ` Editing stops on ${dayWords(until, env)} unless a later one does.` : ''}`,
       'Stripe tries the charge again by itself.',
       '',
-      `Look at the subscription in Stripe, or write to them: ${adminPage(env)}`,
+      emails ? `Kiln emails them about it by itself, once. Look at the subscription in Stripe, or see where they stand: ${adminPage(env)}`
+        : `Look at the subscription in Stripe, or write to them: ${adminPage(env)}`,
     ]);
   } catch (e) { notSent('payment_failed', e); return false; }
 }

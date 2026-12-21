@@ -114,7 +114,7 @@ import { formsCloud, formsOn } from './forms.js';
 import { RUNBOOK_HTML } from './runbook.js';
 import { joinedAway, provedAddress, mayAddWay, keptAccount, joinAccounts, afterJoin, hasBilling } from './joins.js';
 import { signinChanged, SIGNIN_NOTE, sendSigninAsked, skipSigninAsked } from './signin-notice.js';
-import { billingOn, providerName, subscriptionOf, neverCharged as neverChargedSite, subscriptionProvider, subscriptionSql, stripeYearlyOn, stripeCloudYearlyOn, stripeCheckout, stripeCheckoutState, stripeCheckoutExpire, stripePortal, stripeCancel, stripeRefundInvoice, stripeMovePaid, STRIPE_TRIAL_MIN_MS, stripeCall, verifyStripeSignature, stripeSignatureShaped, stripeStoreMode, monthlyPrice, planForPrice, periodForPrice, knownPrices, sitePrice } from './billing.js';
+import { billingOn, providerName, subscriptionOf, neverCharged as neverChargedSite, subscriptionProvider, subscriptionSql, stripeYearlyOn, stripeCloudYearlyOn, stripeCheckout, stripeCheckoutState, stripeCheckoutExpire, stripePortal, stripeCancel, stripeRefundInvoice, stripeMovePaid, PAST_DUE_GRACE_DAYS, STRIPE_TRIAL_MIN_MS, stripeCall, verifyStripeSignature, stripeSignatureShaped, stripeStoreMode, monthlyPrice, planForPrice, periodForPrice, knownPrices, sitePrice } from './billing.js';
 import { troubleBody, forDashboard, githubSilent, UNCONFIRMED_GOOGLE, DASHBOARD_SIGN_IN_STOPPED, ACCOUNT_NOT_READY, NO_GOOGLE_SIGN_IN, EMAIL_ACCOUNT_NOT_READY, TWO_ACCOUNTS } from './signin-trouble.js';
 import { startSignIn, startedHere, signInOver, STARTED_ELSEWHERE } from './signin-trouble.js';
 import { dayWords, customerMailOn, mailAddress, addressSql, accountAddress, sendOnce, operatorFirst, accountsJoinedMail, siteAddedMail, siteStartedMail, trialEndingMail, trialEndedMail, editingStoppedMail, hostingEndingMail, domainNameServersMail, domainLiveMail, domainReminderMail, domainPutAwayMail, domainMovedMail, forwardOnMail, forwardWaitingMail, trialEndsAt, TRIAL_NOTICE_DAYS } from './mail.js';
@@ -138,7 +138,7 @@ import { problemsOn, noteProblem, forgetProblems, problemsPage } from './problem
 import { featuresOn, noteFeature, forgetFeatureUse, featuresPage } from './feature-use.js';
 import { switchPlan, movedThenCancelled, endMoveWait } from './own-moved.js';
 import { ownHostMailFacts } from './own-host.js';
-import { addressConfirmOn, cardEarlyOn, cameFromPagesOn, editorDaysOn, firstQuestionsOn, notReady, autoNotesOn, autoNotesMode, usageReceiverOn, oneAccountOn, ownHostMoveMode, ownHostMoveFor } from './engage.js';
+import { addressConfirmOn, cardEarlyOn, cardFailedNoteOn, cameFromPagesOn, editorDaysOn, firstQuestionsOn, notReady, autoNotesOn, autoNotesMode, usageReceiverOn, oneAccountOn, ownHostMoveMode, ownHostMoveFor } from './engage.js';
 import { ownHostPick, checkoutPlan, publishesFromGitHub, moveWaitingLine, OWN_HOST_SAID } from './own-host.js';
 import { moveStart, moveNameRepo, moveGiveHost, moveGo, moveFacts, moveRow, changeOwnHost, MOVE_SAID, liveDomainOnKiln, domainOnKiln } from './own-move.js';
 import { fourNumbers, readCosts, saveCosts, keptStripeFees } from './four-numbers.js';
@@ -146,6 +146,7 @@ import { autoOverview, withoutAutomatic, notesPage, saveNote, previewOf, custome
 import { askAddress, addressFor, withAddressStates } from './address.js';
 import { countPublish, forgetEditorDays, editorDaysBySite } from './editor-days.js';
 import { alertPayments, alertStripeRefused } from './alerts.js';   // alerts.js imports notifyOwner from here
+import { cardFailed, sendCardFailed, cardNotesSent, cardNoteAt } from './card-failed.js';   // the customer's email when a charge fails (CARD_FAILED_NOTE)
 import { ownerAlertsOn, alertSubscribed, alertCancelling, alertSaidWhyCancelled, alertPaymentFailed, neverPublished, alertFirstPublish, alertStartsLimit } from './owner-alerts.js';   // owner-alerts.js imports notifyOwner and needsYouToday from here
 import { hostingOn, hostingSentence, hostingLook, membersGateOn, previewPattern, serviceAddress, siteName, siteAddress } from './hosting.js';
 import { publishingLook, publishSignal, noteMade, madeFor, HOST_GUIDES } from './host-signals.js';
@@ -1963,10 +1964,10 @@ const storeMode = (env) => stripeStoreMode(env);
 const NOT_CANCELLED = 'This site has a subscription that could not be cancelled just now, so the site was not removed and nothing changed. '
   + 'Open Manage billing, cancel the subscription there, then remove the site.';
 
-// How long editing stays on after a charge fails, while Stripe tries the card
-// again. STRIPE_STATE, beside Stripe's webhook further down, says which
-// subscription states start these days.
-export const PAST_DUE_GRACE_DAYS = 7;
+// How long editing stays on after a charge fails is PAST_DUE_GRACE_DAYS
+// (billing.js). STRIPE_STATE, beside Stripe's webhook further down, says which
+// subscription states start those days.
+export { PAST_DUE_GRACE_DAYS };
 
 // A site may be edited while it is active or trialing, or, after that, until
 // its `access_until` passes. One rule, in SQL for the request path and in JS
@@ -6061,6 +6062,9 @@ async function stripeSubscriptionChanged(env, type, sub, at) {
   return {};
 }
 
+/** The five-minute job's emails about failed charges (card-failed.js). It is not called while CARD_FAILED_NOTE is off. */
+export const sendCardFailedNotes = async (env) => sendCardFailed(env, { operatorId: await operatorAccountId(env) });
+
 // A renewal could not be charged: the site's grace starts (or keeps the day it already has).
 async function stripePaymentFailed(env, inv, at) {
   const details = (inv.parent && inv.parent.subscription_details) || {};
@@ -6068,9 +6072,13 @@ async function stripePaymentFailed(env, inv, at) {
   const site = subId ? await stripeSite(env, details.metadata && details.metadata.site_id, subId) : null;
   if (!site) return { ignored: 'no subscription this service knows' };
   const applied = await applyStripeState(env, { site, subId, state: STRIPE_STATE.past_due, at });
+  // The customer's own email (card-failed.js, CARD_FAILED_NOTE) waits for the five-minute job. Also when this notice
+  // came after a newer one: Stripe's "past due" can get here first, and the job looks at how the bill stands then.
+  // First of what follows, so a database that fails here leaves Stripe's next try nothing to say twice.
+  const emails = cardFailedNoteOn(env) && (applied || site.stripe_subscription_id === subId) ? await cardFailed(env, { site, invoice: inv, operatorId: await operatorAccountId(env) }) : false;
   if (!applied) return { ignored: 'older than the last change' };
   await noteActivity(env, { account_id: site.account_id, site_id: site.id, kind: 'payment_failed', by: 'stripe' });
-  await alertPaymentFailed(env, site, { invoice: idOf(inv), at, until: applied.until });   // said to the operator once for this invoice (owner-alerts.js)
+  await alertPaymentFailed(env, site, { invoice: idOf(inv), at, until: applied.until, emails });   // said to the operator once for this invoice (owner-alerts.js)
   await notifyOwner(env, 'Kiln billing: invoice.payment_failed → past_due', [
     `Site: ${site.repo || site.id} (${site.origin || 'origin unknown'})`,
     `Status: past_due, access until ${new Date(applied.until).toISOString()} unless a later charge goes through`,
@@ -6281,7 +6289,7 @@ async function cardFactsOrNone(env) {
 async function peopleNow(env, rows, { asking = null, facts = null, collect = null, now = Date.now() } = {}) {
   const waits = autoNotesMode(env) !== 'off';
   const entries = collect || (waits ? [] : null);
-  const people = buildCustomers(await customerAccounts(env), rows, { now, asking, card: facts, starts: await subscriptionStarts(env), timeZone: operatorTimeZone(env), past: await pastSites(env), collect: entries });
+  const people = buildCustomers(await customerAccounts(env), rows, { now, asking, card: facts, starts: await subscriptionStarts(env), cardNotes: await cardNotesSent(env), timeZone: operatorTimeZone(env), past: await pastSites(env), collect: entries });
   // While AUTO_NOTES is on, a line an automatic note in auto or ask covers is Kiln's to write, not the operator's (auto-notes-admin.js);
   // a note in ask that is due is a `note_ready` line instead, waiting for the operator's Send (on, or "mine" for the operator's own accounts).
   const ready = waits ? await noteReadyLines(env, { now, entries, customers: people.customers || [], rows, ending: await endingBySite(env), invited: invitedOf(env) }) : [];
@@ -6653,9 +6661,10 @@ async function operatorPayments(env, { account = null } = {}) {
  * `timeZone`, the one the operator's days are counted in. `past` is what is
  * known of the sites an account no longer has (past-sites.js; a Map, or null
  * when nothing is known): it tells an account that never had a site from one
- * that took its site off.
+ * that took its site off. `cardNotes` is when Kiln emailed about a failed
+ * payment by itself ({ site id: ms }, card-failed.js).
  */
-export function buildCustomers(accounts, rows, { now = Date.now(), asking = null, card = null, starts = null, timeZone = undefined, past = null, collect = null } = {}) {
+export function buildCustomers(accounts, rows, { now = Date.now(), asking = null, card = null, starts = null, cardNotes = null, timeZone = undefined, past = null, collect = null } = {}) {
   const opAddress = String((asking && accounts.find(a => a.id === asking)?.email) || '').toLowerCase() || null;
   const cardBy = new Map((card?.cards || []).map(c => [c.account_id, c]));
   // The accounts the operator left off the list, and for each account the others left off as the same person.
@@ -6722,6 +6731,8 @@ export function buildCustomers(accounts, rows, { now = Date.now(), asking = null
         sites: sites.map((s, i) => ({ ...s, added: Number(own[i].created_at) || 0, editor_seen: own[i].editor_seen || null, paying: paying(own[i]), sub_started: paying(own[i]) ? Number(starts?.[s.id]) || null : null,
           // When the site could first be edited, where that is known (the automatic notes count a day from it).
           ready_at: Number(own[i].firstpass_at) || (own[i].kept ? Number(own[i].created_at) || null : null),
+          // When Kiln emailed them by itself about the payment that failed (card-failed.js), so nobody is asked to say it again.
+          ...(cardNoteAt(own[i], cardNotes) ? { card_note_at: cardNoteAt(own[i], cardNotes) } : {}),
           // OWN_HOST_MOVE (S3b): where a move to the person's own host stands, for the automatic notes about it. Only on a site in a move, while the switch is on for the account.
           ...(own[i].own_move ? { move: own[i].own_move } : {}) })),
       };

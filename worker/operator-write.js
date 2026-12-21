@@ -31,6 +31,7 @@ import { pastSites } from './past-sites.js';
 import { noteActivity } from './activity.js';
 import { subscriptionOf, neverCharged } from './billing.js';
 import { firstQuestionsOn, editorDaysOn, operatorCopyOn, ownHostMoveMode, ownHostMoveFor } from './engage.js';
+import { cardNotesSent, cardNoteAt } from './card-failed.js';
 import { ownHostName, MOVE_WAIT_DAYS, MOVE_OVERLAP_DAYS } from './own-host.js';
 import { Refusal, answering, chars, lineId, cardOn, addLine, sentBefore, wroteFromKilnAfter, dropLine, askedLine, hasAsked, tellAsked, clearNextStep, cardFieldsOf } from './customer-card.js';
 
@@ -108,7 +109,7 @@ export const VOICED = Object.freeze(['say_hello', 'not_set_up', 'no_site_last', 
 /**
  * One draft: { subject, text }, or null for a kind that is not a draft.
  * `facts`: { first, operator, operator_name, site_label, editor_link, day, paid_until,
- * free_cancel, free_until, stops_day, price, dashboard, published, hosted, told,
+ * free_cancel, free_until, stops_day, card_note_day, editing_off, price, dashboard, published, hosted, told,
  * asked, removed_site, auto }. `first` is the person's first name, `operator` the operator's first
  * name and `operator_name` their full name (the note is unsigned without
  * either). `auto`: the note goes by itself, so the lines only the compose
@@ -193,10 +194,14 @@ export function draftFor(kind, facts = {}) {
     check_in: () => [`Checking in about ${site}`, [hey,
       `It's been a while since you were last in Kiln, so I wanted to check that everything is working the way you need for ${site}.`,
       'If something is getting in the way, or there\'s a change you\'d like help with, please reply to this email and let me know how I can help.'], PAID],
-    payment_failed: () => ['Your Kiln payment didn\'t go through', [hi,
+    // `card_note_day`: Kiln's own email about it went that day (card-failed.js), so this one follows it up. `editing_off`: the days ran out.
+    payment_failed: () => (f.card_note_day ? ['Your Kiln payment still hasn\'t gone through', [hi,
+      `We emailed you on ${f.card_note_day} because the last charge for ${site} didn't go through. It still hasn't${f.editing_off ? ', and editing is off until a payment goes through' : f.stops_day ? `, and editing stops on ${f.stops_day} unless a later one does` : ''}.`,
+      `You can update the card under Manage billing on your Kiln account page: ${dashboard}`,
+      'If something else is going on, reply and tell me.']] : ['Your Kiln payment didn\'t go through', [hi,
       `The last charge for ${site} didn't go through${f.stops_day ? `, and editing stops on ${f.stops_day} unless a later one does` : ''}.`,
       `You can update the card under Manage billing on your Kiln account page: ${dashboard}`,
-      'If something else is going on, reply and tell me.']],
+      'If something else is going on, reply and tell me.']]),
     thank_you_paid: () => ['Thank you!', [hey,
       `I saw that you subscribed to Kiln for ${site}, and I wanted to thank you personally. It means a lot to have you as a customer.`,
       'If anything is ever confusing, slow, or missing, please reply to any of our emails. They come straight to me.'], PAID],
@@ -307,6 +312,11 @@ async function person(env, id) {
       for (const s of sites) if (s.move_state === 'waiting' || s.move_state === 'done') s.own_move = moveNoteFacts(s, moves.get(s.id) || null);
     } catch { /* no facts: the notes about the move keep their square brackets and do not go */ }
   }
+  // When Kiln emailed them by itself about a payment that failed (card-failed.js), so a note about it follows that one up.
+  if (sites.some(s => s.status === 'past_due')) {
+    const sent = await cardNotesSent(env);
+    for (const s of sites) { const at = cardNoteAt(s, sent); if (at) s.card_note_at = at; }
+  }
   // What is known of sites this account no longer has (past-sites.js): null for one that has never had a site.
   const past = (await pastSites(env, { account })).get(account) || null;
   return { id: row.id, login: row.github_login || null, name: row.name || null, address: mailAddress(row.email), sites, said, opened, copied, past };
@@ -359,6 +369,7 @@ function factsFor(env, who, site, { trialDays, dashboard, told = null, asked = n
     editor_link: site ? (site.kept || !origin ? dashboard : `${origin}/kiln`) : null,
     day: freeDaysEnd ? dayWords(freeDaysEnd) : null,
     stops_day: site?.status === 'past_due' && Number(site.access_until) ? dayWords(Number(site.access_until)) : null,
+    ...(site?.card_note_at ? { card_note_day: dayWords(site.card_note_at), editing_off: Number(site.access_until) <= Date.now() } : {}),
     // The last day a cancelled site is paid for (its `access_until`), for the note that asks why they cancelled.
     paid_until: !freeCancel && site?.status === 'canceled' && Number(site.access_until) ? dayWords(Number(site.access_until)) : null,
     // For such a site instead: the day its free days end (its `access_until`), and the note says no charge was made.

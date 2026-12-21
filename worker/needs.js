@@ -146,7 +146,8 @@ export function endsWords(t, now, timeZone) {
  * the overview lists it plus `added` (when it was added), `editor_seen`,
  * `paying` (a subscription that runs or whose last charge failed) and
  * `sub_started` (when that subscription began, where the activity record
- * says). `card` is the person's card or null, `at` their newest line of each
+ * says), and `card_note_at` when Kiln has emailed them by itself about the
+ * payment that failed. `card` is the person's card or null, `at` their newest line of each
  * kind, `recorded` whether a card and a log are kept at all. `asks` is what
  * the person asked for from the dashboard (asks.js asksFacts): `days`, their
  * newest ask for more days for each site as { site_id, at }, `setup`, their
@@ -188,8 +189,10 @@ export function needsFor(p, { now = Date.now(), timeZone, card = null, at = {}, 
   for (const s of sites) {
     const added = Number(s.added) || 0;
     const began = Number(s.sub_started) || 0;
-    if (s.status === 'past_due' && !justWritten) {
-      add('payment_failed', s, s.access_until || Infinity, `The last charge for ${s.label} did not go through${s.access_until ? ` and editing stops on ${dayOf(s.access_until)} unless a later one does` : ''}: ${reach(', or look at the subscription in Stripe', 'look at the subscription in Stripe')}.`, { when: s.access_until });
+    // Kiln's own email about it (card-failed.js, `card_note_at`) rests the line as the operator's note does; after that the line says it went.
+    const told = Number(s.card_note_at) || 0;
+    if (s.status === 'past_due' && !justWritten && !(told && now - told < NEEDS_REST_DAYS * DAY)) {
+      add('payment_failed', s, s.access_until || Infinity, `The last charge for ${s.label} did not go through${s.access_until ? ` and editing ${told && s.access_until <= now ? 'stopped' : 'stops'} on ${dayOf(s.access_until)}${told && s.access_until <= now ? '' : ' unless a later one does'}` : ''}${told ? `. Kiln emailed them about it on ${dayOf(told)}, and it is still not paid` : ''}: ${reach(', or look at the subscription in Stripe', 'look at the subscription in Stripe')}.`, { when: s.access_until });
     }
     if (s.paying && s.status === 'active' && began && began <= now && now - began < NEEDS_THANKS_DAYS * DAY && wroteOrCalled < began) {
       add('say_thanks', s, -began, `Subscribed for ${s.label} on ${dayOf(began)} and has not heard from you since: ${reach(' and say thank you', nobody)}.`, { when: began });
