@@ -124,11 +124,19 @@ async function save(env, j, fields, now) {
   return j;
 }
 
+/** The sentence of the stop kept on the row, for a page opened after it happened. */
+function stopSaid(site, j) {
+  if (j.stop === 'copy_stopped') return copyStopped(Number(j.files_done) || 0, Number(j.files_all) || 0);
+  if (j.stop === 'not_this_one') return notThisOne(j.host_origin || '', site.own_host, j.repo || '');
+  return Object.hasOwn(MOVE_SAID, j.stop) ? MOVE_SAID[j.stop] : null;
+}
+
 /** Where the move of one site stands, as the dashboard draws it. */
 export function moveFacts(site, j) {
   return {
     step: site.move_state === 'done' ? 'done' : j ? j.step : site.move_state === 'waiting' ? 'start' : null,
     stop: j?.stop || null,
+    said: j?.stop ? stopSaid(site, j) : null,
     host: site.own_host || null,
     repo: j?.repo || null,
     branch: j?.branch || null,
@@ -311,6 +319,10 @@ export async function moveGo(env, ctx) {
     } else if (j.step === 'copying') {
       const wait = await turnWait(env, j, now);
       if (wait) return facts(site, j, { wait });
+      // One turn at a time, whoever asks: a second tab that read the same row changes nothing here and is told to wait.
+      const mine = await env.kiln_cloud.prepare("UPDATE own_moves SET updated_at = ? WHERE site_id = ? AND step = 'copying' AND updated_at = ?").bind(now, j.site_id, j.updated_at).run();
+      if (mine?.meta?.changes === 0) return facts(site, j, { wait: Math.ceil(TURN_EVERY_MS / 1000) });
+      j.updated_at = now;
       await copyTurn(env, ctx, j);
     } else if (j.step === 'checking') {
       await look(env, ctx, j);
@@ -324,6 +336,10 @@ export async function moveGo(env, ctx) {
     if (e instanceof Wait && j.step === 'copying') {
       // Not a stop: how far it got is on the row, and the next turn starts when GitHub said.
       try { await env.KILN.put(waitKey(j.site_id), String(Date.now() + e.seconds * 1000), { expirationTtl: Math.max(60, e.seconds) }); } catch { /* the next turn asks GitHub again */ }
+      // A stop from before (Carry on was pressed, and GitHub asked for time) is over too, or a page opened now would read it.
+      if (j.stop) {
+        try { await env.kiln_cloud.prepare("UPDATE own_moves SET stop = NULL WHERE site_id = ? AND step = 'copying'").bind(j.site_id).run(); j.stop = null; } catch { /* the next turn clears it */ }
+      }
       console.log(JSON.stringify({ evt: 'own_move_github_wait', site: j.site_id, seconds: e.seconds, files_done: j.files_done }));
       return facts(site, j, { wait: e.seconds });
     }
