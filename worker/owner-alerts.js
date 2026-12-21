@@ -477,6 +477,41 @@ export async function alertSaidWhyCancelled(env, site, { subId, label, note = nu
   } catch (e) { notSent('said_why', e); return false; }
 }
 
+/**
+ * A sign-in email could not be sent (index.js, the email sign-in): told once
+ * for that hour of the clock, however many fail in it, since anyone can ask for
+ * one. `where` is the dashboard or the site's address, never whose email it
+ * was. Never throws.
+ */
+export async function alertSignInMail(env, { where = 'the Kiln dashboard', now = Date.now() } = {}) {
+  try {
+    return await once(env, 'signin_mail', [Math.floor(now / 3600e3)], 'Kiln: a sign-in email could not be sent', [
+      `Someone asked for a sign-in link for ${where} and the email could not be sent. They cannot sign in by email until sending works again.`,
+      'You are told this once an hour, however many fail.',
+      '',
+      "The usual cause is that the day's emails at Cloudflare are used up: look at Email Sending in the Cloudflare dashboard. The count of emails that failed is email_not_sent in GET /admin/cloud/problems.",
+      adminPage(env),
+    ]);
+  } catch (e) { notSent('signin_mail', e); return false; }
+}
+
+/**
+ * The whole service has started as many new sites this hour as it may
+ * (keeps.js, STARTS_AN_HOUR), and a customer was turned away (cloud.js
+ * tellIfFull): told once for that hour of the clock. Never throws.
+ */
+export async function alertStartsLimit(env, { most, now = Date.now() } = {}) {
+  const hour = Math.floor(now / 3600e3);
+  try {
+    return await once(env, 'starts_limit', [hour], `Kiln: new sites hit the limit of ${most} an hour`, [
+      `${most} new sites were started or copied in within the hour, the most the whole service allows, and someone who tried after that was turned away.`,
+      `They were asked to try again in an hour. New sites can be started again after ${whenWords((hour + 1) * 3600e3, env)}. You are told this once each hour.`,
+      '',
+      `See who signed up today, and write to anyone who has no site yet: ${adminPage(env)}`,
+    ]);
+  } catch (e) { notSent('starts_limit', e); return false; }
+}
+
 /** The automatic notes (auto-notes.js): a cap that held notes back, or a note given up, told once for `ids`. Never throws. */
 export async function alertAutoNotes(env, what, ids, subject, lines) {
   try { return await once(env, `auto_${what}`, ids, subject, lines); } catch (e) { notSent(`auto_${what}`, e); return false; }
@@ -503,16 +538,16 @@ export async function alertReplied(env, accountId, { id, words, days = null } = 
 /**
  * The box on kilncms.com (prospects.js) used up the emails the whole service
  * may send in an hour or a day: told once for that window (`until`, when it
- * ends), with how many asks were refused when this was written. Never throws.
+ * ends), with how many asks were waiting when this was written. Never throws.
  */
-export async function alertProspectsLimit(env, { which = 'hour', most, until, refused = 1 } = {}) {
+export async function alertProspectsLimit(env, { which = 'hour', most, until, waiting = 1 } = {}) {
   const span = which === 'day' ? 'day' : 'hour';
   const per = span === 'day' ? 'a day' : 'an hour';
   try {
     return await once(env, 'prospects_limit', [span, Number(until) || 0], `Kiln: the "Email me" box hit its limit of ${most} emails ${per}`, [
       `The "Email me how Kiln works" box on kilncms.com has sent ${most} emails ${per}, its limit for the whole service.`,
-      `${plural(refused, 'ask was', 'asks were')} refused so far. Each got the usual "Thanks. Check your email in a minute." but no email, and was not kept.`,
-      `It sends again after ${whenWords(until, env)}. You are told this once each ${span}; the running count of refused asks is "refused" in GET /admin/cloud/prospects.`,
+      `${plural(waiting, 'ask is', 'asks are')} waiting so far. Each is kept and gets its email by itself when there is room, the oldest first.`,
+      `It sends again after ${whenWords(until, env)}. You are told this once each ${span}; the asks that wait are marked "waiting" in GET /admin/cloud/prospects.`,
       '',
       'If these are not real people asking, turn the box off: PROSPECTS = "off" in production, then release.',
       adminPage(env),

@@ -6,6 +6,20 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- "Email me how Kiln works" on kilncms.com sends up to 60 emails an hour and 300 a day (it was 5 and 20). Past that an ask is kept and waits, and the five-minute job sends its email when there is room, the oldest first and each once; before, the person was thanked and nothing was kept. An email that finds no room in three days is not sent any more, and the address may ask again. `GET /admin/cloud/prospects` marks the ones that wait (`waiting`, on each row and as a count, in place of `refused`).
+
+### Added
+
+- Two more alerts to the operator, each at most once an hour (`OWNER_ALERTS`): a sign-in email that could not be sent, and somebody turned away because the whole service has started its 30 new sites for the hour.
+
+### Fixed
+
+- Signing in to the dashboard by email says when the email could not be sent, and offers Google and GitHub. It used to say "Check your email" all the same. At a site the page says nothing of it, as before, and no longer takes longer to answer when it has an email to send: only an address on the site's list has one, so either would tell who is on it.
+- Recent changes: an owner's own save counts as made in Kiln. It is under the owner's own name on GitHub and says "(via Kiln)" in its message, which is now read too, and never given out.
+- "Email me how Kiln works": an ask that could not be kept gives back its place, so the next try is not thanked with nothing sent.
+
 ## [0.19.32] - 2026-12-21
 
 ### Changed

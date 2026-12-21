@@ -105,7 +105,7 @@ import { problemsOn, noteProblem, notePublishFailed, pruneProblems, refusedAfter
 import { featuresOn, noteFeature, pruneFeatureUse } from './feature-use.js';
 import { noteEditorDay, pruneEditorDays } from './editor-days.js';
 import { alertsOn, alertSecurity, alertPublishes, alertTest } from './alerts.js';
-import { ownerAlertsOn, morningSummary } from './owner-alerts.js';
+import { ownerAlertsOn, morningSummary, alertSignInMail } from './owner-alerts.js';
 import { handleGithubWebhook, sweepHosting, previewDecided } from './hosted.js';
 import { VIA_KILN } from './prepare.js';
 import { keepsReady, keptStands } from './keeps.js';
@@ -114,10 +114,10 @@ import { sweepBrings, sweepRegistrations, sweepRenewals, notePublish } from './c
 import { billingOn, keepPricesFresh } from './billing.js';
 import { customerMailOn, sendMail, mailAddress, signInLinkMail } from './mail.js';
 import { EMAIL_LINKS_PER_DAY, addressLinkOpen, confirmAddress, addressPages, prunePendingAddresses } from './address.js';
-import { addressConfirmOn, usageReceiverOn } from './engage.js';
+import { addressConfirmOn, usageReceiverOn, prospectsOn } from './engage.js';
 import { readPing, receivePing, runPublicNumbers, prunePings, weeklyPing, PING_MAX_BYTES } from './usage.js';
 import { pruneGates } from './gates.js';
-import { prospectsAsk, pruneProspects } from './prospects.js';
+import { prospectsAsk, pruneProspects, sendWaitingProspects } from './prospects.js';
 import { formsPublic, pruneForms, formsOnlyHost, formsEditor, formsForOwner } from './forms.js';
 import { readBodyCapped } from './body.js';   // the body read with a cap on its size (also forms.js)
 import { githubTrouble, googleTrouble, troubleBody, troubleLog, githubSilent, GITHUB_DID_NOT_ANSWER, STALE_SIGN_IN, HALF_A_SIGN_IN, UNCONFIRMED_GOOGLE } from './signin-trouble.js';
@@ -244,6 +244,8 @@ export default {
     if (env.kiln_cloud) await cronJob('gates', () => pruneGates(env));
     // The addresses left in the box on kilncms.com (prospects.js) go after 90 days, whatever PROSPECTS says now.
     if (env.kiln_cloud) await cronJob('prospects', () => pruneProspects(env));
+    // The emails of that box that waited for room under the service's limits. It is not called while PROSPECTS is off.
+    if (env.kiln_cloud && prospectsOn(env)) await cronJob('prospects_waiting', () => sendWaitingProspects(env));
     // Form entries (forms.js) go after 90 days, and the forms and entries of a site no longer on Kiln, whatever FORMS says now.
     if (env.kiln_cloud) await cronJob('forms', () => pruneForms(env));
     // The automatic notes (auto-notes.js): the note each customer's stage calls for, by itself. Nothing while AUTO_NOTES is off;
@@ -495,7 +497,7 @@ async function routeRequest(request, env, ctx) {
     if (path === '/google/claim' && request.method === 'POST') return (await rateLimited(request, env)) || googleClaim(request, env);
     // Sign-in by a link and a code sent to an address on a site's list (see "Email sign-in").
     if (path === '/email/login' && request.method === 'GET') return (await rateLimited(request, env)) || emailLoginPage(url, env);
-    if (path === '/email/login' && request.method === 'POST') return (await rateLimited(request, env)) || emailLoginSend(request, url, env);
+    if (path === '/email/login' && request.method === 'POST') return (await rateLimited(request, env)) || emailLoginSend(request, url, env, ctx);
     if (path === '/email/open' && request.method === 'GET') return (await rateLimited(request, env)) || emailOpenPage(url, env);
     if (path === '/email/open' && request.method === 'POST') return (await rateLimited(request, env)) || emailOpenFinish(request, env);
     // The link at the foot of every automatic note (auto-notes.js): the page reads and changes nothing, the press stops them.
@@ -4039,6 +4041,9 @@ const emailOff = (place) => `<h1>Email sign-in is not set up on this service</h1
   <p>This Kiln service cannot send email, so it cannot send sign-in links. ${place.for
     ? 'Go back to the Kiln dashboard and use Continue with Google or Continue with GitHub.'
     : "Go back and use Continue with Google, or ask the site's owner how to sign in."}</p>${place.for ? backToSite(place) : ''}`;
+/** The dashboard's only: any address may sign in there, so saying that an email did not go tells nobody anything about it. */
+const emailNotSent = (place) => `<h1>We could not send the email</h1>
+  <p>The email with your sign-in link could not be sent just now. Go back to the Kiln dashboard and use Continue with Google or Continue with GitHub, or try again later.</p>${backToSite(place)}`;
 const linkGone = (place) => `<h1>This sign-in link no longer works</h1>
   <p>A sign-in link works once, for 15 minutes. This one has been used or has run out.</p>
   <p>To get a new one, go back to ${place && place.for ? 'the Kiln dashboard' : "the site's sign-in page"} and press Get a sign-in link by email.</p>${place && place.for ? backToSite(place) : ''}`;
@@ -4123,9 +4128,14 @@ async function emailLoginPage(url, env) {
 /**
  * POST /email/login {origin, return_to, repo, email}: a link and a code are
  * sent when the address is on the site's list. The page that answers is the
- * same either way, so it tells nobody who is invited.
+ * same either way, so it tells nobody who is invited. That goes for an email
+ * that could not be sent too: only an address on the list has an email to
+ * fail, so at a site the page says nothing of it, and the send and what
+ * follows a failure happen after the answer (ctx.waitUntil), where the time
+ * they take tells nobody either. At the dashboard, where every address is sent
+ * a link, the person is told and offered the other ways in.
  */
-async function emailLoginSend(request, url, env) {
+async function emailLoginSend(request, url, env, ctx = null) {
   const form = await request.formData().catch(() => null);
   const get = (k) => (form ? form.get(k) : null);
   const { place, res } = await emailPlace(env, get);
@@ -4179,11 +4189,18 @@ async function emailLoginSend(request, url, env) {
     const token = randomHex(32);
     const code = linkOnly ? null : sixDigits();
     const linkHash = await sha256Hex(token);
-    await env.KILN.put(`elink:${linkHash}`, JSON.stringify({ ...place, email, req: linkOnly ? null : reqHash, exp }), { expirationTtl: EMAIL_SIGN_IN_SECONDS });
     if (!linkOnly) await env.KILN.put(`ecode:${reqHash}`, JSON.stringify({ ...place, email, code: await sha256Hex(`${req}:${code}`), link: linkHash, tries: 0, exp }), { expirationTtl: EMAIL_SIGN_IN_SECONDS });
-    await sendMail(env, email, place.for
-      ? signInLinkMail({ dashboard: true, link: `${selfOrigin(url, env)}/email/open?t=${token}&for=dashboard`, code })
-      : signInLinkMail({ site: siteWords(place.origin), link: `${selfOrigin(url, env)}/email/open?t=${token}`, code }), { repo: place.repo });   // a link that fails to send names its site in the problem tally
+    const send = async () => {
+      await env.KILN.put(`elink:${linkHash}`, JSON.stringify({ ...place, email, req: linkOnly ? null : reqHash, exp }), { expirationTtl: EMAIL_SIGN_IN_SECONDS });
+      const went = await sendMail(env, email, place.for
+        ? signInLinkMail({ dashboard: true, link: `${selfOrigin(url, env)}/email/open?t=${token}&for=dashboard`, code })
+        : signInLinkMail({ site: siteWords(place.origin), link: `${selfOrigin(url, env)}/email/open?t=${token}`, code }), { repo: place.repo });   // a link that fails to send names its site in the problem tally
+      if (!went.ok) await alertSignInMail(env, { where: place.for ? 'the Kiln dashboard' : siteWords(place.origin), now });   // the operator, once an hour (owner-alerts.js)
+      return went.ok;
+    };
+    if (place.for) { if (!(await send())) return privatePage(html(emailNotSent(place), 503)); }
+    else if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(send().catch(e => console.warn(JSON.stringify({ evt: 'signin_mail_not_sent', detail: String(e?.message || e).slice(0, 160) }))));
+    else await send();
   } else if (!linkOnly) {
     await env.KILN.put(`ecode:${reqHash}`, JSON.stringify({ ...place, code: null, link: null, tries: 0, exp }), { expirationTtl: EMAIL_SIGN_IN_SECONDS });
   }

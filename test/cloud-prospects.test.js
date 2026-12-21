@@ -2,9 +2,11 @@
  * The box on kilncms.com, "Email me how Kiln works" (worker/prospects.js,
  * migration 0032): one email with the wording page's words and footer, always
  * "your site" and never the address the visitor typed, once per address in 30
- * days, five asks an hour from one connection (IPv6 by its /64), five emails
- * an hour and 20 a day for the service with one alert to the operator a window
- * and nothing kept while used up, Turnstile's hostname and action, refusals
+ * days, five asks an hour from one connection (IPv6 by its /64), 60 emails an
+ * hour and 300 a day for the service with one alert to the operator a window,
+ * the asks past that kept and sent by the five-minute job (oldest first, once,
+ * not after three days), an ask that could not be kept told so, Turnstile's
+ * hostname and action, refusals
  * that answer like a sent email, plain errors for a bad address and a failed
  * Turnstile, the switch, the missing secret, a body over 8 KB, a site's address
  * that tries to carry a header or markup, the two origins, the operator's list
@@ -15,7 +17,7 @@ import assert from 'node:assert/strict';
 import worker from '../worker/index.js';
 import { fakeKV, withFetch } from './worker-harness.js';
 import { cloudEnv, addAccount, d1Skip } from './d1-fake.js';
-import { prospectsAsk, prospectsPage, pruneProspects, connectionGroup, THANKS, PROSPECT_FOOTER } from '../worker/prospects.js';
+import { prospectsAsk, prospectsPage, pruneProspects, sendWaitingProspects, connectionGroup, THANKS, PROSPECT_FOOTER, MAILS_PER_HOUR, MAILS_PER_DAY, WAIT_DAYS, WAITING_A_RUN } from '../worker/prospects.js';
 import { POSTAL } from '../worker/mail.js';
 
 const HOUR = 3600e3, DAY = 86400e3;
@@ -147,54 +149,170 @@ test('six asks from one connection in an hour: the sixth sends nothing, is not c
   });
 });
 
-test('five emails an hour for the whole service: the sixth answers the same, is not kept, the operator is told once, and it may ask again later', { skip: d1Skip }, async () => {
+/** The service's places used up without sending them all: `n` taken in the hour or day that began at `at`. */
+const used = (db, which, n, at) => db.exec(`INSERT INTO gates (key, n, until) VALUES ('pmail:${which}', ?, ?) ON CONFLICT(key) DO UPDATE SET n = excluded.n, until = excluded.until`, n, at + (which === 'day' ? DAY : HOUR));
+const placesTaken = (db, which) => db.row('SELECT n FROM gates WHERE key = ?', `pmail:${which}`).n;
+const listed = async (env, now) => (await prospectsPage(env, { now })).prospects.map(p => [p.email, p.sent, p.waiting]);
+const hush = async (fn) => { const was = console.warn; console.warn = () => {}; try { return await fn(); } finally { console.warn = was; } };
+
+test('60 emails an hour for the whole service: the next asks are kept and wait, the operator is told once, and the job sends them when the hour is over, the oldest first and once', { skip: d1Skip }, async () => {
+  assert.deepEqual([MAILS_PER_HOUR, MAILS_PER_DAY], [60, 300]);
   const { env, sent, db } = world(ALERTED);
+  used(db, 'hour', 59, T0);
   await turnstile(async () => {
-    for (let i = 1; i <= 7; i++) assert.deepEqual((await ask(env, good(`c${i}@bakery-atl.com`), { now: T0 + i, ip: `192.0.2.${i}` })).json, { ok: true, message: THANKS });
-    assert.equal(customerMail(sent).length, 5);
-    assert.equal(db.row('SELECT COUNT(*) AS n FROM prospects').n, 5);
+    for (let i = 1; i <= 3; i++) assert.deepEqual((await ask(env, good(`c${i}@bakery-atl.com`, { site: 'bakery-atl.com' }), { now: T0 + i, ip: `192.0.2.${i}` })).json, { ok: true, message: THANKS });
+    assert.deepEqual(customerMail(sent).map(m => m.to), ['c1@bakery-atl.com'], 'the 60th goes at once');
+    assert.deepEqual(await listed(env, T0 + 10), [['c3@bakery-atl.com', false, true], ['c2@bakery-atl.com', false, true], ['c1@bakery-atl.com', true, false]]);
+    assert.equal((await prospectsPage(env, { now: T0 + 10 })).waiting, 2);
     const told = alerts(sent);
     assert.equal(told.length, 1);
     assert.equal(told[0].to, 'op@example.com');
-    assert.match(told[0].raw, /Subject: Kiln: the "Email me" box hit its limit of 5 emails an hour/);
-    assert.match(told[0].raw, /1 ask was refused so far/);
-    // The refused addresses are not in the alert. Whole addresses: the alert's random Message-ID (<uuid@kilncms.com>)
-    // ends in "c6@" or "c7@" about 1 time in 128, which is what made this check fail now and then.
-    assert.ok(!/c[67]@bakery-atl\.com/.test(told[0].raw));
-    assert.deepEqual((await prospectsPage(env, { now: T0 + 10 })).refused, { hour: 2, day: 0 });
-    await ask(env, good('c6@bakery-atl.com'), { now: T0 + HOUR + 100, ip: '192.0.2.99' });
-    assert.equal(customerMail(sent).length, 6);
-    assert.equal(customerMail(sent)[5].to, 'c6@bakery-atl.com');
-    assert.equal(alerts(sent).length, 1);
+    assert.match(told[0].raw, /Subject: Kiln: the "Email me" box hit its limit of 60 emails an hour/);
+    assert.match(told[0].raw, /1 ask is waiting so far/);
+    // The waiting addresses are not in the alert. Whole addresses: the alert's random Message-ID (<uuid@kilncms.com>)
+    // ends in "c2@" or "c3@" about 1 time in 128.
+    assert.ok(!/c[23]@bakery-atl\.com/.test(told[0].raw));
+    // Asked again while it waits: the same answer, and no second row.
+    assert.deepEqual((await ask(env, good('c2@bakery-atl.com'), { now: T0 + 20, ip: '192.0.2.50' })).json, { ok: true, message: THANKS });
+    assert.equal(db.row('SELECT COUNT(*) AS n FROM prospects').n, 3);
   });
+  assert.deepEqual(await sendWaitingProspects(env, { now: T0 + 5 * 60e3 }), { ran: true, sent: 0, failed: 0 }, 'no room yet');
+  assert.equal(customerMail(sent).length, 1);
+  const later = T0 + HOUR + 60e3;
+  assert.deepEqual(await sendWaitingProspects(env, { now: later }), { ran: true, sent: 2, failed: 0 });
+  assert.deepEqual(customerMail(sent).slice(1).map(m => m.to), ['c2@bakery-atl.com', 'c3@bakery-atl.com']);
+  assert.equal(customerMail(sent)[1].text, words('your site'), 'the same email, never the address they typed');
+  assert.equal(placesTaken(db, 'hour'), 2, 'counted in the new hour');
+  assert.deepEqual(await listed(env, later), [['c3@bakery-atl.com', true, false], ['c2@bakery-atl.com', true, false], ['c1@bakery-atl.com', true, false]]);
+  for (const m of [5, 65, 26 * 60]) assert.equal((await sendWaitingProspects(env, { now: later + m * 60e3 })).sent, 0);
+  await turnstile(() => ask(env, good('c2@bakery-atl.com'), { now: later + 29 * DAY, ip: '192.0.2.60' }));
+  assert.equal(customerMail(sent).length, 3, 'one email in the 30 days after it went');
 });
 
-test('20 emails a day for the whole service: the 21st answers the same, is not kept, the operator is told once that day, and it may ask the next day', { skip: d1Skip }, async () => {
+test('300 emails a day for the whole service: past it an ask waits, takes no place in the hour, and goes the next day', { skip: d1Skip }, async () => {
   const { env, sent, db } = world(ALERTED);
-  const STEP = HOUR + 1000;   // each hour's asks start after the last hour's window ends
-  await turnstile(async () => {
-    let n = 0;
-    for (let h = 0; h < 4; h++) for (let i = 1; i <= 5; i++) { n++; await ask(env, good(`d${n}@bakery-atl.com`), { now: T0 + h * STEP + i, ip: `192.0.2.${n}` }); }
-    assert.equal(customerMail(sent).length, 20);
-    for (const k of [21, 22]) assert.deepEqual((await ask(env, good(`d${k}@bakery-atl.com`), { now: T0 + 4 * STEP + k, ip: `192.0.2.${k}` })).json, { ok: true, message: THANKS });
-    assert.equal(customerMail(sent).length, 20);
-    assert.equal(db.row('SELECT COUNT(*) AS n FROM prospects').n, 20);
-    const told = alerts(sent);
-    assert.equal(told.length, 1);
-    assert.match(told[0].raw, /Subject: Kiln: the "Email me" box hit its limit of 20 emails a day/);
-    assert.deepEqual((await prospectsPage(env, { now: T0 + 4 * STEP + 30 })).refused, { hour: 0, day: 2 });
-    await ask(env, good('d21@bakery-atl.com'), { now: T0 + DAY + 100, ip: '192.0.2.200' });
-    assert.equal(customerMail(sent).length, 21);
-  });
+  used(db, 'day', 300, T0);
+  await turnstile(() => ask(env, good('d1@bakery-atl.com'), { now: T0 + 5 }));
+  assert.equal(customerMail(sent).length, 0);
+  assert.equal(placesTaken(db, 'hour'), 0);
+  assert.match(alerts(sent)[0].raw, /Subject: Kiln: the "Email me" box hit its limit of 300 emails a day/);
+  assert.equal((await sendWaitingProspects(env, { now: T0 + 2 * HOUR })).sent, 0);
+  assert.equal(placesTaken(db, 'hour'), 0);
+  assert.equal((await sendWaitingProspects(env, { now: T0 + DAY + 1 })).sent, 1);
+  assert.deepEqual(customerMail(sent).map(m => m.to), ['d1@bakery-atl.com']);
+  assert.equal(alerts(sent).length, 1);
 });
 
-test('without the operator\'s alerts on, a used-up limit still sends nothing and keeps nothing', { skip: d1Skip }, async () => {
+test('the waiting emails: two runs at once send each one once, and a run sends only so many', { skip: d1Skip }, async () => {
   const { env, sent, db } = world();
-  await turnstile(async () => {
-    for (let i = 1; i <= 6; i++) await ask(env, good(`e${i}@bakery-atl.com`), { now: T0 + i, ip: `192.0.2.${i}` });
+  used(db, 'hour', 60, T0);
+  const n = WAITING_A_RUN + 5;
+  await turnstile(async () => { for (let i = 1; i <= n; i++) await ask(env, good(`e${i}@bakery-atl.com`), { now: T0 + i, ip: `192.0.2.${i}` }); });
+  assert.equal(sent.length, 0);
+  const now = T0 + HOUR + 1;
+  await Promise.all([sendWaitingProspects(env, { now }), sendWaitingProspects(env, { now })]);
+  assert.equal(sent.length, WAITING_A_RUN);
+  assert.equal(placesTaken(db, 'hour'), WAITING_A_RUN, 'a row the other run had gives its place back');
+  await sendWaitingProspects(env, { now: now + 5 * 60e3 });
+  assert.equal(sent.length, n);
+  assert.equal(new Set(sent.map(m => m.to)).size, n);
+});
+
+test('a waiting email that fails is still marked not sent, holds up nobody, and is tried again an hour later; mail that is down ends the run', { skip: d1Skip }, async () => {
+  let refuse = (to) => to === 'f1@bakery-atl.com';
+  const sent = [], tries = [];
+  const { env, db } = world({ NOTIFY: { send: async (m) => { tries.push(m.to); if (refuse(m.to)) throw new Error('refused'); sent.push(m.to); return {}; } } });
+  used(db, 'hour', 60, T0);
+  await turnstile(async () => { for (let i = 1; i <= 6; i++) await ask(env, good(`f${i}@bakery-atl.com`), { now: T0 + i, ip: `192.0.2.${i}` }); });
+  const now = T0 + HOUR + 1;
+  await hush(async () => {
+    refuse = () => true;
+    assert.deepEqual(await sendWaitingProspects(env, { now }), { ran: true, sent: 0, failed: 3 });
+    assert.equal(placesTaken(db, 'hour'), 0);
+    refuse = (to) => to === 'f1@bakery-atl.com';
+    assert.deepEqual(await sendWaitingProspects(env, { now: now + 5 * 60e3 }), { ran: true, sent: 3, failed: 0 });
+    assert.deepEqual(sent, ['f4@bakery-atl.com', 'f5@bakery-atl.com', 'f6@bakery-atl.com']);
+    assert.deepEqual(await sendWaitingProspects(env, { now: now + HOUR + 1 }), { ran: true, sent: 2, failed: 1 });
   });
-  assert.equal(sent.length, 5);
-  assert.equal(db.row('SELECT COUNT(*) AS n FROM prospects').n, 5);
+  assert.deepEqual(sent.slice(3), ['f2@bakery-atl.com', 'f3@bakery-atl.com']);
+  assert.deepEqual((await listed(env, now + HOUR + 2)).at(-1), ['f1@bakery-atl.com', false, true]);
+});
+
+test('an ask that found no room in three days is not sent any more, says so in the list, and its address may ask again', { skip: d1Skip }, async () => {
+  const { env, sent, db } = world();
+  used(db, 'hour', 60, T0);
+  await turnstile(async () => {
+    await ask(env, good('g1@bakery-atl.com'), { now: T0 });
+    const over = T0 + WAIT_DAYS * DAY + 1;
+    assert.equal((await sendWaitingProspects(env, { now: over })).sent, 0);
+    assert.deepEqual(await listed(env, over), [['g1@bakery-atl.com', false, false]]);
+    await ask(env, good('g1@bakery-atl.com'), { now: over + 1, ip: '192.0.2.9' });
+  });
+  assert.deepEqual(sent.map(m => m.to), ['g1@bakery-atl.com']);
+});
+
+test('an email that failed at once is not sent later: the person was told nothing went, and the list says so', { skip: d1Skip }, async () => {
+  let down = true;
+  const sent = [];
+  const { env } = world({ NOTIFY: { send: async (m) => { if (down) throw new Error('down'); sent.push(m.to); return {}; } } });
+  await turnstile(async () => {
+    const r = await hush(() => ask(env, good('h1@bakery-atl.com'), { now: T0 }));
+    assert.deepEqual([r.status, r.json.code], [503, 'unavailable']);
+    assert.deepEqual(await listed(env, T0 + 1), [['h1@bakery-atl.com', false, false]]);
+    down = false;
+    assert.equal((await sendWaitingProspects(env, { now: T0 + HOUR })).sent, 0);
+    assert.equal((await ask(env, good('h1@bakery-atl.com'), { now: T0 + 2 * HOUR })).status, 200);
+  });
+  assert.deepEqual(sent, ['h1@bakery-atl.com']);
+});
+
+test('an ask that cannot be kept is told so, limit reached or not, and what it took goes back so the next one works', { skip: d1Skip }, async () => {
+  for (const full of [false, true]) for (const broken of ['INSERT INTO prospects', ...(full ? ['pwait'] : [])]) {
+    const { env, sent, db } = world();
+    used(db, 'hour', full ? 60 : 0, T0);
+    const real = db.prepare.bind(db);
+    let fail = true;
+    db.prepare = (sql) => {
+      if (fail && broken !== 'pwait' && sql.includes(broken)) throw new Error('D1_ERROR: busy');
+      const st = real(sql);
+      if (fail && broken === 'pwait' && sql.startsWith('INSERT INTO gates')) { const bind = st.bind.bind(st); st.bind = (...a) => { if (String(a[0]).startsWith('pwait:')) throw new Error('D1_ERROR: busy'); return bind(...a); }; }
+      return st;
+    };
+    await turnstile(async () => {
+      const r = await hush(() => ask(env, good('k1@bakery-atl.com'), { now: T0 + 1 }));
+      assert.deepEqual([r.status, r.json.code], [503, 'unavailable'], `${broken} ${full}`);
+      fail = false;
+      assert.equal(sent.length, 0);
+      assert.equal(placesTaken(db, 'hour'), full ? 60 : 0);
+      assert.equal((await sendWaitingProspects(env, { now: T0 + HOUR + 1 })).sent, 0, 'nothing is sent for an ask that was told nothing was');
+      assert.equal((await ask(env, good('k1@bakery-atl.com'), { now: T0 + HOUR + 2 })).status, 200);
+    });
+    assert.deepEqual(sent.map(m => m.to), ['k1@bakery-atl.com']);
+  }
+});
+
+test('the waiting emails go from the five-minute job, and not while the box is switched off', { skip: d1Skip }, async () => {
+  const { env, sent, db } = world();
+  used(db, 'hour', 60, Date.now() - HOUR + 2000);   // this hour's places run out of time in two seconds
+  await turnstile(() => ask(env, good('j1@bakery-atl.com'), { now: Date.now() }));
+  used(db, 'hour', 60, Date.now() - 2 * HOUR);
+  assert.equal(sent.length, 0);
+  const run = async () => { const was = [console.log, console.warn, console.error]; console.log = console.warn = console.error = () => {}; try { await withFetch(async () => new Response('{}', { status: 200 }), () => worker.scheduled({ cron: '*/5 * * * *', scheduledTime: Date.now() }, env, { waitUntil() {} })); } finally { [console.log, console.warn, console.error] = was; } };
+  env.PROSPECTS = 'off';
+  await run();
+  assert.equal(customerMail(sent).length, 0);
+  assert.deepEqual(await sendWaitingProspects(env), { ran: false });
+  env.PROSPECTS = 'on';
+  await run();
+  assert.deepEqual(customerMail(sent).map(m => m.to), ['j1@bakery-atl.com']);
+});
+
+test('without the operator\'s alerts on, an ask past the limit is kept all the same', { skip: d1Skip }, async () => {
+  const { env, sent, db } = world();
+  used(db, 'hour', 60, T0);
+  await turnstile(() => ask(env, good('m1@bakery-atl.com'), { now: T0 + 1 }));
+  assert.equal(sent.length, 0);
+  assert.deepEqual(await listed(env, T0 + 2), [['m1@bakery-atl.com', false, true]]);
 });
 
 test('a bad address gets a plain error, and nothing is checked, counted or sent', { skip: d1Skip }, async () => {
@@ -361,7 +479,7 @@ test('an IPv6 connection is counted by its /64, so moving inside it gets no more
     assert.deepEqual((await ask(env, good('v9@bakery-atl.com'), { now: T0 + 10, ip: '2001:db8:1:2::c' })).json, { ok: true, message: THANKS });
     assert.equal(calls.length, 5);   // the sixth from the /64 is not even checked with Turnstile
     await ask(env, good('w1@bakery-atl.com'), { now: T0 + 11, ip: '2001:db8:1:3::1' });
-    assert.equal(calls.length, 6);   // another /64 gets past the connection count (the service-wide limit then holds it)
+    assert.equal(calls.length, 6);   // another /64 gets past the connection count
   });
 });
 

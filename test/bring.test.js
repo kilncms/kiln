@@ -345,6 +345,36 @@ test('fair use: the limits of starting a site, and one free copy of a site in 30
   assert.deepEqual(w.hub.unsafe, []);
 });
 
+test('the hour\'s new sites used up: the operator is told once that hour, whichever way a customer was turned away, and the customer reads what they did before', { skip: d1Skip }, async () => {
+  const ways = {
+    copy: (w) => bring(w, { address: 'lenas-site.com', mine: true }),
+    start: (w) => ask(w, 'POST', '/cloud/sites/start', { name: 'Oak Bakery' }),
+    files: (w) => ask(w, 'POST', '/cloud/sites/files/start', { name: 'Oak Bakery', key: 'k'.repeat(32) }),
+    look: async (w) => { const r = await ask(w, 'GET', '/cloud/sites/look?origin=https%3A%2F%2Flenas-site.com'); return { status: r.json.copy.status, json: { error: r.json.copy.error, code: r.json.copy.code } }; },
+  };
+  const real = Date.now;
+  try {
+    for (const [way, go] of Object.entries(ways)) {
+      const w = world({ env: { OWNER_ALERTS: 'on', FILES_UPLOAD: 'on' } });
+      const told = () => w.notes.filter(n => /Subject: Kiln: new sites hit the limit of 30 an hour/.test(n));
+      for (const [i, h] of [15, 16].entries()) {
+        const at = Date.UTC(2026, 11, 21, h, 30);
+        Date.now = () => at;
+        w.env.KILN.map.set(`keepstarts:${Math.floor(at / 3600000)}`, '29');
+        if (way === 'look') { await go(w); assert.equal(told().length, i, 'nobody was turned away yet'); }
+        w.env.KILN.map.set(`keepstarts:${Math.floor(at / 3600000)}`, '30');
+        for (let n = 0; n < 2; n++) {
+          const r = await go(w);
+          assert.deepEqual([r.status, r.json], [429, { error: keepSentence('too_many'), code: 'too_many' }], way);
+          assert.equal(told().length, i + 1, `${way}: once that hour`);
+        }
+      }
+      assert.match(told()[0], /New sites can be started again after Dec 21, 11:00/, 'the end of the hour, in the operator\'s time zone');
+      assert.equal(w.hub.made.length, 0);
+    }
+  } finally { Date.now = real; }
+});
+
 test('a job that cannot be started: one sentence, the copy failed with its reason, the site and its repository left for another try, and the operator told', { skip: d1Skip }, async () => {
   const w = world({ fail: 'job', mail: true });
   const { status, json } = await bring(w);
