@@ -23,6 +23,7 @@ import { notifyOwner } from './cloud.js';   // cloud.js imports this file too: o
 import { activityOn } from './activity.js';
 import { securityOn } from './security-log.js';
 import { problemsOn, easternDay } from './problems.js';
+import { cardFailedNoteOn } from './engage.js';
 
 export const PAYMENT_FAILURES = 2;     // within 24 hours
 export const REFUSALS_BURST = 100;     // more than this many refusals of one kind in an hour
@@ -84,7 +85,7 @@ export async function alertPayments(env, { now = Date.now() } = {}) {
       '',
       `What it affects. ${sites} ${sites === 1 ? 'site' : 'sites'}, now past due. Editing stops when the days of grace run out, unless a later charge goes through.`,
       '',
-      "First thing to do. Check Stripe's status page, and that Kiln's Stripe signing secret has not changed, before writing to anyone. If Stripe is well, write to the owners with the Manage billing link.",
+      `First thing to do. Check Stripe's status page, and that Kiln's Stripe signing secret has not changed, before writing to anyone. If Stripe is well, ${cardFailedNoteOn(env) ? 'Kiln emails each owner about their failed payment by itself, once, and whoever it cannot email is on the admin page\'s list of people to write to' : 'write to the owners with the Manage billing link'}.`,
     ], { now });
   } catch (e) { notSent('payments', e); return false; }
 }

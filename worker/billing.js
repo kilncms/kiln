@@ -244,6 +244,28 @@ export async function stripeCancel(env, subscriptionId) {
   return ended(res.body) ? { ok: true, state: 'cancelled', ends_at: endsAt(res.body) } : { ok: false, state: 'cancel_refused' };
 }
 
+/** How long editing stays on after a charge fails, while Stripe tries the card again (cloud.js STRIPE_STATE says which states start these days). */
+export const PAST_DUE_GRACE_DAYS = 7;
+
+/**
+ * Is a bill that could not be charged still to be paid (card-failed.js)? 'owed' while its invoice is open and its
+ * subscription runs; 'not_owed' once it was paid or written off, or the subscription ended or is not the one that
+ * was billed; 'unknown' when Stripe cannot be asked or does not say. Two reads; changes nothing, never throws.
+ */
+export async function stripeBillOwed(env, invoiceId, subscriptionId) {
+  if (!env?.STRIPE_SECRET_KEY || !invoiceId || !subscriptionId) return 'unknown';
+  const within = { timeoutMs: 10000 };
+  const inv = await stripeCall(env, 'GET', `/invoices/${encodeURIComponent(invoiceId)}`, null, within);
+  if (!inv.ok || typeof inv.body?.status !== 'string') return 'unknown';
+  if (inv.body.status !== 'open') return 'not_owed';
+  const billed = inv.body.parent?.subscription_details?.subscription ?? inv.body.subscription;
+  const billedId = typeof billed === 'string' ? billed : billed?.id || null;
+  if (billedId && billedId !== subscriptionId) return 'not_owed';
+  const sub = await stripeCall(env, 'GET', `/subscriptions/${encodeURIComponent(subscriptionId)}`, null, within);
+  if (!sub.ok || typeof sub.body?.status !== 'string') return 'unknown';
+  return ['canceled', 'incomplete', 'incomplete_expired'].includes(sub.body.status) ? 'not_owed' : 'owed';
+}
+
 /**
  * S3b: a running subscription changed to another price (own-moved.js switchPlan): its one item gets `priceId`, with
  * Stripe's usual proration, and its `metadata.plan` says the plan (Stripe keeps the other keys). Answers { ok, state }:
