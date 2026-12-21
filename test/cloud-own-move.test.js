@@ -431,6 +431,51 @@ test('a big site is copied in turns, each carrying on where the last stopped, an
   assert.equal(w.dest.paths().length, 62);
 });
 
+test('a page opened after a stop reads its sentence, for every stop kept on the row', { skip: d1Skip }, async () => {
+  const w = world('on');
+  await start(w);
+  w.hub.failBlobAfter = 5;
+  await name(w);
+  assert.equal((await read(w)).json.move.said, copyStopped(5, 14));
+  for (const code of ['try_again', 'changed', 'too_big', 'file_too_big', 'not_empty']) {
+    w.env.kiln_cloud.exec('UPDATE own_moves SET stop = ?', code);
+    assert.equal((await read(w)).json.move.said, MOVE_SAID[code], code);
+  }
+  w.env.kiln_cloud.exec("UPDATE own_moves SET stop = 'constructor'");
+  assert.equal((await read(w)).json.move.said, null, 'a code with no sentence says nothing');
+  w.env.kiln_cloud.exec('UPDATE own_moves SET stop = NULL');
+  assert.equal((await read(w)).json.move.said, null);
+});
+
+test('Carry on after a stop, and GitHub asks for time: the old stop is gone from the row', { skip: d1Skip }, async () => {
+  const w = world('on');
+  await start(w);
+  w.hub.failBlobAfter = 5;
+  assert.equal((await name(w)).json.code, 'copy_stopped');
+  w.hub.failBlobAfter = Infinity; w.hub.waitAfter = w.hub.blobPosts;   // the very next file is refused with retry-after 60
+  const held = await go(w);
+  assert.equal(held.status, 200, held.text);
+  assert.equal(held.json.wait, 60);
+  assert.deepEqual([held.json.move.stop, held.json.move.said], [null, null]);
+  assert.equal(moveRow(w.env).stop, null);
+  assert.equal((await read(w)).json.move.stop, null);
+});
+
+test('two tabs ask for the next turn at once: one copies, the other is told to wait and stops nothing', { skip: d1Skip }, async () => {
+  const w = world('on', { files: keptFiles(60) });
+  await start(w);
+  await name(w);
+  later(w);
+  const before = w.hub.blobPosts;
+  const both = await Promise.all([go(w), go(w)]);
+  assert.deepEqual(both.map(r => r.status), [200, 200]);
+  assert.equal(w.hub.blobPosts - before, 24, 'one turn of files, not two');
+  assert.deepEqual(both.map(r => r.json.move.stop), [null, null]);
+  assert.ok(both.every(r => r.json.wait > 0));
+  later(w);
+  assert.equal((await go(w)).json.move.step, 'host');
+});
+
 test('GitHub asks for a wait while the files are copied: no stop, the answer says how long, and the copy carries on from there', { skip: d1Skip }, async () => {
   const w = world('on');
   await start(w);
