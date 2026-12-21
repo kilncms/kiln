@@ -208,9 +208,9 @@ for you.
 ### Kiln Cloud: we run the sign-in service
 
 A few minutes if your host already publishes the site from GitHub, and 7 days free with
-no card. The full version is [the four steps on kilncms.com](https://kilncms.com/get-started).
+no card. The full version is [the four steps on kilncms.com](https://kilncms.com/get-started?utm_source=github&utm_medium=readme).
 
-1. Sign in at [app.kilncms.com](https://app.kilncms.com) with GitHub and install the
+1. Sign in at [app.kilncms.com](https://app.kilncms.com/?utm_source=github&utm_medium=readme) with GitHub and install the
    [Kiln GitHub App](https://github.com/apps/kiln-cms) on your site's repository only
    (**Only select repositories**).
 2. Pick that repository, type the site's live address and press **Add this site**. The
@@ -271,12 +271,14 @@ whole walkthrough is in [self-hosting.md](docs/self-hosting.md).
 ### Kiln Cloud + hosting: we host the site too
 
 For a site that needs a home as well. Start the free trial on
-[kilncms.com/pricing](https://kilncms.com/pricing) and sign in with Google, with a link
+[kilncms.com/pricing](https://kilncms.com/pricing?utm_source=github&utm_medium=readme) and sign in with Google, with a link
 sent to your email, or with GitHub. You need no GitHub account: Kiln keeps your site's
 files, and once the site has been paid for it moves them into a GitHub account of your
 own when you ask. To copy a site you have on Wix, Squarespace, WordPress or an AI tool,
-answer **On a site builder or an AI tool** when Kiln asks where your site is now, and point
-your domain's name servers at Kiln when you are ready. If the finished site is a folder on
+answer **On a web host, site builder or AI tool** when Kiln asks where your site is now, and
+point your domain's name servers at Kiln when you are ready. (On Kiln Cloud, the $4.99 plan,
+you choose a host of your own that publishes from GitHub instead, and when you subscribe the
+copy moves into your GitHub account.) If the finished site is a folder on
 your computer, or a .zip of one, answer **In files on my computer** and drop it in (up to
 400 files and 30 MB in all).
 
