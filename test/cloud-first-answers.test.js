@@ -71,9 +71,11 @@ test('the choices are the codes migration 0029 names, each with its words', () =
   const sql = readFileSync(schemaFiles()[AT], 'utf8');
   // The line above each column names its codes: "-- Where their site is now: github | files | ...".
   const named = (column) => new RegExp(`^-- [^\\n:]+: ([a-z_ |]+)\\nALTER TABLE accounts ADD COLUMN ${column} TEXT;`, 'm').exec(sql)[1].trim().split(/\s*\|\s*/);
-  assert.deepEqual(SITE_NOW.map(c => c.code), named('site_now'));
+  // `web_host` came later (0.19.32); the column is plain text, so it needed no migration of its own.
+  assert.deepEqual(SITE_NOW.map(c => c.code).filter(c => c !== 'web_host'), named('site_now'));
+  assert.equal(SITE_NOW.find(c => c.code === 'web_host').label, 'On a web host');
   assert.deepEqual(EDITORS.map(c => c.code), named('editors'));
-  assert.deepEqual(SITE_NOW.map(c => c.label), ['In a GitHub repository', 'Files on my computer or a server', 'On a site builder', 'Made with an AI tool', 'On a site builder or made with an AI tool', "I don't have a site yet"]);
+  assert.deepEqual(SITE_NOW.map(c => c.label), ['In a GitHub repository', 'Files on my computer or a server', 'On a web host', 'On a site builder', 'Made with an AI tool', 'On a site builder or made with an AI tool', "I don't have a site yet"]);
   assert.deepEqual(EDITORS.map(c => c.label), ['Just me', 'Me and a few others', 'Someone else (this person is setting it up)']);
   assert.deepEqual(FIRST_ANSWERS, { site_now: SITE_NOW, editors: EDITORS });
   assert.ok(Object.isFrozen(SITE_NOW) && Object.isFrozen(EDITORS) && Object.isFrozen(SITE_NOW[0]) && Object.isFrozen(FIRST_ANSWERS));
@@ -415,7 +417,7 @@ test('withAnswers: the lists and the counts, with nothing read', () => {
   // Nobody answered: every count is there, at 0.
   const none = withAnswers(customers, []);
   assert.deepEqual(none.heard, []);
-  assert.ok(Object.values(none.site_now_counts).every(n => n === 0) && Object.keys(none.site_now_counts).length === 6);
+  assert.ok(Object.values(none.site_now_counts).every(n => n === 0) && Object.keys(none.site_now_counts).length === 7);
   assert.ok(none.customers.every(c => c.said === null));
   // At most 500 lines of people's words, the newest.
   const many = Array.from({ length: HEARD_LIST_MAX + 1 }, (_, i) => ({ id: `p${i}`, who: `p${i}` }));
