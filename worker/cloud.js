@@ -136,7 +136,7 @@ import { usagePage, markPublished } from './usage.js';
 import { securityOn, noteSecurity, securityPage } from './security-log.js';
 import { problemsOn, noteProblem, forgetProblems, problemsPage } from './problems.js';
 import { featuresOn, noteFeature, forgetFeatureUse, featuresPage } from './feature-use.js';
-import { switchPlan, movedThenCancelled, endMoveWait } from './own-moved.js';
+import { switchPlan, previewPlan, movedThenCancelled, endMoveWait } from './own-moved.js';
 import { ownHostMailFacts } from './own-host.js';
 import { addressConfirmOn, cardEarlyOn, cardFailedNoteOn, cameFromPagesOn, editorDaysOn, firstQuestionsOn, notReady, autoNotesOn, autoNotesMode, usageReceiverOn, oneAccountOn, ownHostMoveMode, ownHostMoveFor } from './engage.js';
 import { ownHostPick, checkoutPlan, publishesFromGitHub, moveWaitingLine, OWN_HOST_SAID } from './own-host.js';
@@ -1145,7 +1145,7 @@ async function wayChanged(env, accountId, change, kind, label) {
 const TO_HOSTING_SAY = Object.freeze({
   kept: 'We keep this site\'s files already. Please write to hello@kilncms.com and we will help you choose its plan.',
   not_cloud: 'This site is already on Kiln Cloud + hosting.',
-  subscribed: 'This site has a subscription, so its plan changes on the subscription page. Please write to hello@kilncms.com if you would like help.',
+  subscribed: 'This site has a subscription, so its plan changes under Plan on the site\'s page: press Change plan there.',
   address_taken: 'Another site already has the address our hosting would give this one. Please write to hello@kilncms.com and we will sort it out.',
   changed: 'This site changed a moment ago. Please reload the page and try again.',
 });
@@ -4341,13 +4341,28 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     return json(out.body, out.status);
   }
 
-  // OWN_HOST_MOVE, S3b (own-moved.js switchPlan): POST /cloud/sites/plan {site, plan} changes a running subscription
-  // between Kiln Cloud and Kiln Cloud + hosting at Stripe, by the period it is paid by; Stripe's notice writes the plan.
-  // Only for the signed-in owner, and only while the switch is on for their account: otherwise not read, as before.
+  // Change plan (own-moved.js): POST /cloud/sites/plan {site, plan, preview: true} answers what a change between Kiln Cloud
+  // and Kiln Cloud + hosting would do and cost, and changes nothing; without `preview` it makes the change at Stripe, by
+  // the period the site is paid by, writes the plan and puts a site up on our hosting where that is what was bought.
+  // `host` (a site we keep) and `address` (one with its own repository) say where it goes on Kiln Cloud. Only for the
+  // signed-in owner, and only while OWN_HOST_MOVE is on for their account: otherwise not read, as before.
   if (sess && path === '/cloud/sites/plan' && request.method === 'POST' && await ownHostMoveFor(env, sess.account_id)) {
-    const sent = await request.json().catch(() => ({}));
-    const out = await switchPlan(env, { accountId: sess.account_id, siteId: sent && sent.site, plan: sent && sent.plan,
-      installationToken: tools && typeof tools.installationToken === 'function' ? tools.installationToken : null });
+    const sent = await request.clone().json().catch(() => ({})) || {};
+    const siteId = typeof sent.site === 'string' ? sent.site : '';
+    // A site in the person's own repository: they must be able to save to it, as for everything else done to one.
+    const known = siteId ? await env.kiln_cloud.prepare('SELECT id, COALESCE(kept, 0) AS kept FROM sites WHERE id = ? AND account_id = ?').bind(siteId, sess.account_id).first().catch(() => null) : null;
+    if (known && !Number(known.kept)) {
+      const asked = await ownedSite(request, env, url, sess, {}, { needToken: false, needAccess: false });
+      if (asked.response) return asked.response;
+    }
+    const installationToken = tools && typeof tools.installationToken === 'function' ? tools.installationToken : null;
+    const what = { accountId: sess.account_id, siteId, plan: sent.plan, host: sent.host, address: sent.address };
+    if (sent.preview === true) {
+      const out = await previewPlan(env, { ...what, appToken: installationToken ? (repo) => installationToken(env, repo) : null, prices: await knownPrices(env, { later: tools.later }).catch(() => []) });
+      return json(out.body, out.status, { 'Cache-Control': 'no-store' });
+    }
+    const out = await switchPlan(env, { ...what, at: sent.at ?? null, installationToken,
+      putUp: async (site) => putOnHosting(env, { site, token: await installationToken(env, site.repo), accountId: sess.account_id, author: () => commitAuthor(env, sess), by: signedInAs(sess), worker: selfOrigin(url, env) }) });
     return json(out.body, out.status);
   }
 
@@ -5324,7 +5339,7 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     if (subscriptionOf(site) && !(site.status === 'canceled' && !siteHasAccess(site))) {
       return json({ error: site.status === 'canceled'
         ? 'This subscription is cancelled but paid up for now: resume it under Manage billing instead of paying again.'
-        : 'This site already has a subscription. Use Manage billing to change it.' }, 409);
+        : 'This site already has a subscription. To change its plan, press Change plan under Plan on the site\'s page.' }, 409);
     }
     // `period=year` asks for the yearly form of the site's plan, where this service sells one.
     const period = url.searchParams.get('period') === 'year' ? 'year' : 'month';
