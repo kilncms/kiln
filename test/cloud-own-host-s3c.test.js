@@ -122,8 +122,8 @@ test('RL1: a hosting-price notice between the re-read and the take-down leaves t
 
 test('RL2: the day-14 notice to a subscription set to end says to resume it under Manage billing before switching; an open one keeps today\'s words', { skip: d1Skip }, async () => {
   const words = (ending) => moveStopsMail({ origin: 'https://site-1.kiln-sites.workers.dev', site: 'Oak Bakery', stopsAt: T0 + 7 * DAY, dashboard: 'https://app.example', operator: 'Erik Wilder', first: 'Ada', ending }).text;
-  const RESUME = 'If you would like us to host the site instead, you can resume your subscription under Manage billing there, then switch to Kiln Cloud + hosting, and we will keep it up.';
-  const SWITCH = 'If you would like us to host the site instead, you can switch to Kiln Cloud + hosting there, and we will keep it up.';
+  const RESUME = 'If you would like us to host the site instead, please open the site on that page and choose Plan. Resume your subscription under Manage billing, then press Change plan and choose Kiln Cloud + hosting, and we will keep it up.';
+  const SWITCH = 'If you would like us to host the site instead, please open the site on that page, choose Plan, then press Change plan. You see what it costs before anything changes, and we will keep the site up.';
   assert.ok(words(true).includes(RESUME) && !words(true).includes(SWITCH));
   assert.ok(words(false).includes(SWITCH) && !words(false).includes(RESUME));
   assert.equal(words(false), moveStopsMail({ origin: 'https://site-1.kiln-sites.workers.dev', site: 'Oak Bakery', stopsAt: T0 + 7 * DAY, dashboard: 'https://app.example', operator: 'Erik Wilder', first: 'Ada' }).text);

@@ -347,8 +347,8 @@ export function moveStopsMail({ origin, site = null, stopsAt, filesMoved = false
     link(`Nothing is deleted. Your site's files stay ${filesMoved && repo ? `in your GitHub repository ${repo}` : 'with us'}, and you can finish connecting your host on your Kiln account page at any time`),
     // S3c (re-check RL2): a subscription set to end cannot switch plans until it is resumed.
     ending
-      ? 'If you would like us to host the site instead, you can resume your subscription under Manage billing there, then switch to Kiln Cloud + hosting, and we will keep it up.'
-      : 'If you would like us to host the site instead, you can switch to Kiln Cloud + hosting there, and we will keep it up.',
+      ? 'If you would like us to host the site instead, please open the site on that page and choose Plan. Resume your subscription under Manage billing, then press Change plan and choose Kiln Cloud + hosting, and we will keep it up.'
+      : 'If you would like us to host the site instead, please open the site on that page, choose Plan, then press Change plan. You see what it costs before anything changes, and we will keep the site up.',
     'Please reply to this email and let me know how I can help.',
     'Thank you for being a Kiln customer!', signature(operator),
   ], whyLine(host), { signed: true });

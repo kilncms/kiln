@@ -177,7 +177,7 @@ const facts = (site, j, more = {}) => answer(200, { ok: true, ...more, move: mov
 const stopped = (site, j, s) => answer(STATUS[s.code] || 409, { error: s.code === 'try_again' && j?.step === 'copying' ? COPY_TRY_AGAIN : s.said, code: s.code, ...s.extra, move: moveFacts(site, j) });
 
 /** The site's own domain while it is on Kiln (live, or waiting for its name servers), or null. */
-async function domainOnKilnRow(env, siteId) {
+export async function domainOnKilnRow(env, siteId) {
   try { return await env.kiln_cloud.prepare("SELECT name, state FROM domains WHERE site_id = ? AND state IN ('live', 'waiting')").bind(String(siteId)).first() || null; }
   catch (e) {
     // S3a review L8: only a database migration 0006 has not reached (no domains table) means no domain. Any other
@@ -365,16 +365,9 @@ export async function moveGiveHost(env, ctx, address) {
   if (no) return stopped(site, null, new Stop(no));
   const j = await moveRow(env, site.id);
   if (!j || !['host', 'checking'].includes(j.step) || !j.copy_commit) return stopped(site, j, new Stop('not_yet'));
-  let origin, where;
-  try {
-    const u = new URL(String(address || '').trim());
-    if (u.protocol !== 'https:' || u.username || u.password || refusedAddress(u.href)) throw new Error('refused');
-    origin = u.origin;
-    where = pagesProjectAddress(u, j.repo) || origin;
-  } catch { return stopped(site, j, new Stop('bad_address')); }
-  if (sameHost(origin, site.origin) || await hostingAddress(env, site.id, origin)) return stopped(site, j, new Stop('same_address'));
-  if (kilnAddress(env, where)) return stopped(site, j, new Stop('kiln_address'));
-  if (await env.kiln_cloud.prepare('SELECT id FROM sites WHERE lower(origin) = lower(?) AND id <> ?').bind(origin, site.id).first()) return stopped(site, j, new Stop(where !== origin ? 'pages_shared' : 'address_taken'));
+  const given = await ownHostAddress(env, { siteId: site.id, repo: j.repo, not: site.origin }, address);
+  if (given.code) return stopped(site, j, new Stop(given.code));
+  const { where } = given;
   await save(env, j, { step: 'checking', stop: null, host_origin: where, seen_at: null }, now);
   return moveGo(env, ctx);
 }
@@ -564,6 +557,42 @@ async function copyBlob(keep, from, token, to, f) {
 
 const repoIn = (text) => { const m = String(text || '').match(/\brepo\s*:\s*(["'`])([^"'`\n]{1,201})\1/); return m ? m[2] : null; };
 
+/**
+ * Does this address serve the site that lives in `repo`? 'yes': it answers with Kiln's script tags, and the settings
+ * file there names the repository. 'not_yet': no answer, or a page without the tags. 'other': a site on Kiln, another one.
+ */
+export async function hostServes(address, repo) {
+  const home = await visit(address, { read: true });
+  if (!home || home.status !== 200 || withKilnTags(home.text || '').state !== 'already') return 'not_yet';
+  let named = null;
+  try {
+    // Under the path of a GitHub Pages project address; at the top of any other.
+    const at = address.endsWith('/') ? new URL(CONFIG_FILE, address) : new URL(`/${CONFIG_FILE}`, home.url || address);
+    if (!refusedAddress(at.href)) { const c = await visit(at.href, { read: true }); if (c && c.status === 200) named = repoIn(c.text); }
+  } catch { named = null; }
+  return named && named.toLowerCase() === String(repo).toLowerCase() ? 'yes' : 'other';
+}
+
+/**
+ * An address a person gives for their own host, checked before anything looks at it: { origin, where } (`where` keeps
+ * the path of a GitHub Pages project address), or { code, error } in the move's words. Asked by the move and by a site
+ * that leaves our hosting for its own host (own-moved.js switchPlan).
+ */
+export async function ownHostAddress(env, { siteId, repo, not = null }, address) {
+  const no = (code) => ({ code, error: MOVE_SAID[code] });
+  let origin, where;
+  try {
+    const u = new URL(String(address || '').trim());
+    if (u.protocol !== 'https:' || u.username || u.password || refusedAddress(u.href)) throw new Error('refused');
+    origin = u.origin;
+    where = pagesProjectAddress(u, repo) || origin;
+  } catch { return no('bad_address'); }
+  if ((not && sameHost(origin, not)) || await hostingAddress(env, siteId, origin)) return no('same_address');
+  if (kilnAddress(env, where)) return no('kiln_address');
+  if (await env.kiln_cloud.prepare('SELECT id FROM sites WHERE lower(origin) = lower(?) AND id <> ?').bind(origin, siteId).first()) return no(where !== origin ? 'pages_shared' : 'address_taken');
+  return { origin, where };
+}
+
 /** One look at the host's address. When it serves this site, the move finishes. */
 async function look(env, ctx, j) {
   const { site, now = Date.now() } = ctx;
@@ -572,16 +601,9 @@ async function look(env, ctx, j) {
     const last = Number(await env.KILN.get(key)) || 0;
     if (now - last < LOOK_EVERY_MS) return;
     await env.KILN.put(key, String(now), { expirationTtl: 60 });
-    const home = await visit(j.host_origin, { read: true });
-    const tags = home && home.status === 200 && withKilnTags(home.text || '').state === 'already';
-    if (!tags) { await save(env, j, { stop: 'waiting_host' }, now); return; }
-    let named = null;
-    try {
-      // Under the path of a GitHub Pages project address; at the top of any other.
-      const at = j.host_origin.endsWith('/') ? new URL(CONFIG_FILE, j.host_origin) : new URL(`/${CONFIG_FILE}`, home.url || j.host_origin);
-      if (!refusedAddress(at.href)) { const c = await visit(at.href, { read: true }); if (c && c.status === 200) named = repoIn(c.text); }
-    } catch { named = null; }
-    if (!named || named.toLowerCase() !== String(j.repo).toLowerCase()) throw new Stop('not_this_one', notThisOne(j.host_origin, site.own_host, j.repo));
+    const seen = await hostServes(j.host_origin, j.repo);
+    if (seen === 'not_yet') { await save(env, j, { stop: 'waiting_host' }, now); return; }
+    if (seen !== 'yes') throw new Stop('not_this_one', notThisOne(j.host_origin, site.own_host, j.repo));
     await save(env, j, { seen_at: now, stop: null }, now);
   }
   await finish(env, ctx, j);

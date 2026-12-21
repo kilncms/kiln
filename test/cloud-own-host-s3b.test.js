@@ -246,7 +246,7 @@ test('the words: as the design writes them, in the voice; without the move\'s fa
   assert.match(stops.text, /^Hi Ada!\n\nI'm writing because Oak Bakery is on Kiln Cloud/);
   assert.ok(stops.text.includes('Please reply to this email and let me know how I can help.\n\nThank you for being a Kiln customer!\n\nErik Wilder\nKiln'));
   assert.ok(stops.text.includes(POSTAL) && !stops.text.includes('/notes/stop'));
-  assert.match(stops.text, /That address will stop showing the site on Sunday, December 27\.\n\nNothing is deleted\. Your site's files stay in your GitHub repository erik\/oak-bakery, and you can finish connecting your host on your Kiln account page at any time:\nhttps:\/\/app\.kilncms\.com\n\nIf you would like us to host the site instead, you can switch to Kiln Cloud \+ hosting there, and we will keep it up\./);
+  assert.match(stops.text, /That address will stop showing the site on Sunday, December 27\.\n\nNothing is deleted\. Your site's files stay in your GitHub repository erik\/oak-bakery, and you can finish connecting your host on your Kiln account page at any time:\nhttps:\/\/app\.kilncms\.com\n\nIf you would like us to host the site instead, please open the site on that page, choose Plan, then press Change plan\. You see what it costs before anything changes, and we will keep the site up\./);
   const early = moveNoteFacts({ own_host: 'netlify', move_state: 'waiting', move_waiting_at: Date.UTC(2026, 11, 6) }, null);
   assert.equal(early.step, "connecting your GitHub account, so we can move the site's files into it");
   assert.match(moveStopsMail({ origin: 'https://oak.kiln-sites.workers.dev', site: 'Oak Bakery', stopsAt: Date.UTC(2026, 11, 27, 15), filesMoved: early.files_moved, repo: early.repo }).text, /Your site's files stay with us,/);
@@ -341,13 +341,13 @@ test('the price switch: the item gets the other price by the same period at Stri
   let fake = stripeFake();
   let out = await switching(env, fake, { site: 'site-1', plan: 'managed' });
   assert.equal(out.status, 200);
-  assert.deepEqual(out.body, { ok: true, plan: 'managed', period: 'month', back_up: false, stripe: 'changed' });
+  assert.deepEqual(out.body, { ok: true, plan: 'managed', period: 'month', back_up: false, stripe: 'changed', recorded: true });
   const post = fake.calls.find(c => c.m === 'POST');
   assert.equal(post.path, '/v1/subscriptions/sub_site-1');
   // Review M4: up to hosting in a paid month is charged now, and made only when that charge goes through.
   assert.deepEqual(Object.fromEntries(post.body), { 'items[0][id]': 'si_1', 'items[0][price]': 'price_managed', 'metadata[plan]': 'managed', proration_behavior: 'always_invoice', payment_behavior: 'error_if_incomplete' });
   const s = env.kiln_cloud.row("SELECT * FROM sites WHERE id = 'site-1'");
-  assert.equal(s.plan, 'cloud', 'the plan on record waits for Stripe\'s notice');
+  assert.equal(s.plan, 'managed', 'the plan on record is written at once; Stripe\'s notice writes the same one again');
   assert.equal(s.move_state, null, 'the wait is over: no reminders, no take-down');
   assert.equal(s.chosen_plan, 'hosting');
   // Yearly stays yearly.
@@ -369,7 +369,7 @@ test('the price switch: the item gets the other price by the same period at Stri
   env.kiln_cloud.exec("UPDATE sites SET stripe_subscription_id = NULL WHERE id = 'site-f'");
   addAccount(env, { id: 'acct-2' });
   keptSite(env, 'site-o', { account: 'acct-2' });
-  for (const [body, status, code] of [[{ site: 'site-g', plan: 'cloud' }, 409, 'not_kept'], [{ site: 'site-p', plan: 'cloud' }, 409, 'github_host'], [{ site: 'site-y', plan: 'nope' }, 400, 'bad_plan'],
+  for (const [body, status, code] of [[{ site: 'site-p', plan: 'cloud' }, 409, 'github_host'], [{ site: 'site-y', plan: 'nope' }, 400, 'bad_plan'],
     [{ site: 'site-f', plan: 'cloud' }, 409, 'not_subscribed'], [{ site: 'site-o', plan: 'managed' }, 404, 'not_found'], [{ site: 'site-g', plan: 'managed' }, 409, 'same']]) {
     fake = stripeFake();
     out = await switching(env, fake, body);
@@ -538,11 +538,11 @@ const brokenDomains = (env, message = 'D1_ERROR: overloaded') => {
 
 test('review M2-M4: no hosting price after the move; not Kiln Cloud while a domain is live on Kiln (switch and payment page), a database error is "try again"; up is charged now, a declined card changes nothing; a trial is not charged now', { skip: d1Skip }, async () => {
   const env = world('on');
-  // M2: moved. Refused before Stripe.
-  keptSite(env, 'site-m', { moveState: 'done', state: 'moved' });
+  // M2: moved. It can come back to our hosting (cloud-change-plan.test.js), and never without our app on its repository.
+  keptSite(env, 'site-m', { moveState: 'done', state: 'moved', kept: 0 });
   let fake = stripeFake();
   let out = await switching(env, fake, { site: 'site-m', plan: 'managed' });
-  assert.deepEqual([out.status, out.body.code, out.body.error], [409, 'moved', PLAN_SAID.moved]);
+  assert.deepEqual([out.status, out.body.code], [409, 'no_access']);
   assert.deepEqual(fake.calls, []);
   // M3: a live domain on Kiln. The switch, then the payment page.
   keptSite(env, 'site-c', { plan: 'managed', moveState: null });

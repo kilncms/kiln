@@ -115,10 +115,12 @@ export function formBody(obj) {
 
 /**
  * One call to Stripe. Answers { ok, status, body }; never throws. With `timeoutMs`, a call Stripe has not
- * answered by then is given up (status 0), so a stalled read cannot hold up the scheduled run.
+ * answered by then is given up (status 0), so a stalled read cannot hold up the scheduled run. `once` is Stripe's
+ * Idempotency-Key: the same call sent again with the same key is made one time.
  */
-export async function stripeCall(env, method, path, params = null, { timeoutMs = 0 } = {}) {
+export async function stripeCall(env, method, path, params = null, { timeoutMs = 0, once = null } = {}) {
   const headers = { Authorization: `Bearer ${env.STRIPE_SECRET_KEY}`, 'Stripe-Version': STRIPE_VERSION };
+  if (once) headers['Idempotency-Key'] = String(once).slice(0, 255);
   if (params) headers['Content-Type'] = 'application/x-www-form-urlencoded';
   try {
     const r = await fetch(`${STRIPE}${path}`, { method, headers, ...(params ? { body: formBody(params) } : {}), ...(timeoutMs > 0 ? { signal: AbortSignal.timeout(timeoutMs) } : {}) });
@@ -275,29 +277,100 @@ export async function stripeBillOwed(env, invoiceId, subscriptionId) {
 }
 
 /**
- * S3b: a running subscription changed to another price (own-moved.js switchPlan): its one item gets `priceId`, with
- * Stripe's usual proration, and its `metadata.plan` says the plan (Stripe keeps the other keys). Answers { ok, state }:
- * `changed`, `same`, `billing_not_configured`, `subscription_not_found`, `not_running`, `billing_unreachable` or
- * `change_refused`; never throws.
+ * The subscription a price change is asked for, as Stripe has it now: { ok: true, sub, item, trialing }, or { ok: false,
+ * state }. Stripe is what counts here and never the site's row, which can be a minute behind. `ending`: it is set to end
+ * (cancelled, still paid up). `past_due`: its last payment failed, and Stripe would credit days nobody has paid for
+ * (docs.stripe.com/billing/subscriptions/prorations, "Prorations and unpaid invoices").
  */
-export async function stripeChangePrice(env, subscriptionId, priceId, plan, { chargeNow = false } = {}) {
+async function subscriptionToChange(env, subscriptionId) {
   if (!env.STRIPE_SECRET_KEY) return { ok: false, state: 'billing_not_configured' };
-  if (!subscriptionId || !priceId) return { ok: false, state: 'change_refused' };
-  const id = encodeURIComponent(subscriptionId);
-  const cur = await stripeCall(env, 'GET', `/subscriptions/${id}`);
-  if (!cur.ok) return { ok: false, state: cur.status === 404 ? 'subscription_not_found' : cur.status === 0 ? 'billing_unreachable' : 'change_refused' };
+  if (!subscriptionId) return { ok: false, state: 'change_refused' };
+  const cur = await stripeCall(env, 'GET', `/subscriptions/${encodeURIComponent(subscriptionId)}`);
+  if (!cur.ok) return { ok: false, state: cur.status === 404 ? 'subscription_not_found' : cur.status === 0 || cur.status >= 500 ? 'billing_unreachable' : 'change_refused' };
   const sub = cur.body || {};
-  if (!['active', 'trialing', 'past_due'].includes(sub.status)) return { ok: false, state: 'not_running' };
+  if (sub.status === 'past_due' || sub.status === 'unpaid') return { ok: false, state: 'past_due' };
+  if (!['active', 'trialing'].includes(sub.status)) return { ok: false, state: 'not_running' };
+  if (sub.cancel_at_period_end === true || Number(sub.cancel_at) > 0) return { ok: false, state: 'ending' };
   const items = (sub.items && Array.isArray(sub.items.data)) ? sub.items.data : [];
   if (items.length !== 1 || !items[0] || !items[0].id) return { ok: false, state: 'change_refused' };
-  if (items[0].price && items[0].price.id === priceId) return { ok: true, state: 'same' };
+  return { ok: true, sub, item: items[0], trialing: sub.status === 'trialing' };
+}
+const priceIdOf = (item) => (item && item.price && item.price.id) || null;
+/** How Stripe is told to settle the days left: up is invoiced and charged now, down is a credit on the next invoice. */
+const settle = (up) => (up ? 'always_invoice' : 'create_prorations');
+
+/**
+ * What a price change would cost, asked of Stripe and changing nothing (POST /invoices/create_preview with the same
+ * item, price and moment the change itself sends). `up`: to the dearer plan, charged at once. `at` (ms) is the moment
+ * the days left are counted from; the change is then made with the same one, so the figures are the same to the cent.
+ * Answers { ok: false, state } as stripeChangePrice does, { ok: true, state: 'same' }, or { ok: true, state: 'preview',
+ * trialing, currency, renews (ms), charge, credit, next } where
+ *   charge  { cents }: what is taken from the card today, or null when Stripe's answer does not say it for certain
+ *   credit  { cents }: what is credited for the days left (down), or null
+ *   next    { cents, on }: the next payment as it will be after the credit (down), or null
+ * In Stripe's trial nothing was charged yet, so nothing is asked: `renews` is the day of the first charge.
+ */
+export async function stripePreviewChange(env, subscriptionId, priceId, { up = false, at = Date.now() } = {}) {
+  const cur = await subscriptionToChange(env, subscriptionId);
+  if (!cur.ok) return cur;
+  if (!priceId) return { ok: false, state: 'change_refused' };
+  if (priceIdOf(cur.item) === priceId) return { ok: true, state: 'same' };
+  const ends = Number(cur.trialing ? cur.sub.trial_end : cur.item.current_period_end ?? cur.sub.current_period_end) || 0;
+  const out = { ok: true, state: 'preview', trialing: cur.trialing, currency: String(cur.sub.currency || 'usd').toLowerCase(), renews: ends ? ends * 1000 : null, charge: null, credit: null, next: null };
+  if (cur.trialing) return out;
+  const res = await stripeCall(env, 'POST', '/invoices/create_preview', { subscription: subscriptionId,
+    subscription_details: { items: [{ id: cur.item.id, price: priceId }], proration_behavior: settle(up), proration_date: Math.floor(at / 1000) } });
+  const inv = res.ok && res.body && typeof res.body === 'object' ? res.body : null;
+  const lines = inv && inv.lines && Array.isArray(inv.lines.data) && inv.lines.has_more !== true ? inv.lines.data : null;
+  if (!lines || !lines.length || !Number.isFinite(Number(inv.amount_due))) return out;   // no figure for certain: the words say so
+  if (inv.currency) out.currency = String(inv.currency).toLowerCase();
+  const forDaysLeft = lines.filter((l) => l && (l.proration === true || l.parent?.subscription_item_details?.proration === true || l.parent?.invoice_item_details?.proration === true));
+  if (up) {
+    // Only an invoice of nothing but the days left is what is charged today; one with the renewal in it is the next bill.
+    if (forDaysLeft.length === lines.length) out.charge = { cents: Math.max(0, Number(inv.amount_due)) };
+    return out;
+  }
+  // The credit with the tax that comes on top of it, where there is any, as the invoice counts it.
+  const sum = forDaysLeft.reduce((n, l) => n + (Number(l.amount) || 0) + (Array.isArray(l.taxes) ? l.taxes : []).reduce((m, x) => m + (x && x.tax_behavior === 'exclusive' ? Number(x.amount) || 0 : 0), 0), 0);
+  if (forDaysLeft.length && sum <= 0) out.credit = { cents: Math.abs(sum) };
+  if (out.renews && forDaysLeft.length < lines.length) out.next = { cents: Math.max(0, Number(inv.amount_due)), on: out.renews };
+  return out;
+}
+
+/**
+ * S3b: a running subscription changed to another price (own-moved.js switchPlan): its one item gets `priceId`, with
+ * Stripe's usual proration, and its `metadata.plan` says the plan (Stripe keeps the other keys). `at` (ms), when given, is
+ * the moment a preview counted the days left from. Answers { ok, state }: `changed`, `same`, `billing_not_configured`,
+ * `subscription_not_found`, `not_running`, `ending`, `past_due`, `look_again` (a new period began since the preview),
+ * `charge_failed`, `billing_unreachable` or `change_refused`, all of which changed nothing, or `not_known`: the change was
+ * sent, no answer came back, and Stripe could not be asked what became of it. Never throws.
+ */
+export async function stripeChangePrice(env, subscriptionId, priceId, plan, { chargeNow = false, at = null } = {}) {
+  const cur = await subscriptionToChange(env, subscriptionId);
+  if (!cur.ok) return cur;
+  if (!priceId) return { ok: false, state: 'change_refused' };
+  if (priceIdOf(cur.item) === priceId) return { ok: true, state: 'same' };
+  const id = encodeURIComponent(subscriptionId);
   // `chargeNow` (S3b review M4, a move up to hosting): Stripe invoices the difference at once, and with
   // `error_if_incomplete` it makes the change only when that charge goes through; a card that is declined (or needs
   // the person to confirm) answers 402 and nothing is changed. Otherwise the difference waits for the next invoice.
-  const how = chargeNow ? { proration_behavior: 'always_invoice', payment_behavior: 'error_if_incomplete' } : { proration_behavior: 'create_prorations' };
-  const res = await stripeCall(env, 'POST', `/subscriptions/${id}`, { items: [{ id: items[0].id, price: priceId }], metadata: { plan }, ...how });
-  if (!res.ok) return { ok: false, state: res.status === 0 ? 'billing_unreachable' : chargeNow && (res.status === 402 || res.body?.error?.type === 'card_error') ? 'charge_failed' : 'change_refused' };
-  return { ok: true, state: 'changed' };
+  // In Stripe's trial nothing has been charged, so nothing is invoiced now either.
+  const now = chargeNow && !cur.trialing;
+  const how = now ? { proration_behavior: settle(true), payment_behavior: 'error_if_incomplete' } : { proration_behavior: settle(false) };
+  const from = at && !cur.trialing ? Math.floor(at / 1000) : null;
+  if (from && from < (Number(cur.item.current_period_start ?? cur.sub.current_period_start) || 0)) return { ok: false, state: 'look_again' };
+  // Two presses, or a press sent again, from one preview are one change at Stripe. Without a preview the second press
+  // finds the price changed already (`same`, above).
+  const once = from ? `plan:${subscriptionId}:${priceId}:${from}` : null;
+  const res = await stripeCall(env, 'POST', `/subscriptions/${id}`, { items: [{ id: cur.item.id, price: priceId }], metadata: { plan }, ...how, ...(from ? { proration_date: from } : {}) }, { once });
+  if (res.ok) return { ok: true, state: 'changed' };
+  if (now && (res.status === 402 || res.body?.error?.type === 'card_error')) return { ok: false, state: 'charge_failed' };
+  if (res.status !== 0 && res.status < 500) return { ok: false, state: 'change_refused' };
+  // No answer, or Stripe's own error: whether the change was made is asked, never guessed.
+  const again = await stripeCall(env, 'GET', `/subscriptions/${id}`);
+  const stands = again.ok ? priceIdOf(again.body?.items?.data?.[0]) : null;
+  if (!stands) return { ok: false, state: 'not_known' };
+  return stands === priceId ? { ok: true, state: 'changed' } : { ok: false, state: 'billing_unreachable' };
 }
 
 /**
