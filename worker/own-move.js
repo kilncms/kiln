@@ -37,12 +37,19 @@ import { inKeepOrg, KEPT_REPO_DAYS } from './keeps.js';
 import { publishesFromGitHub, OWN_HOSTS, OWN_HOST_SAID } from './own-host.js';
 import { OVERLAP_MS, REDIRECT_MS } from './own-moved.js';
 import { kilnAddress } from './hosting.js';
+import { waitAsked } from './files-in.js';
 
 export const CONFIG_FILE = 'assets/kiln-config.js';
 /** What GitHub's own form may put in a new repository. Anything else in it, and the repository is not empty. */
 export const GITHUB_OWN_FILES = Object.freeze(['README.md', 'LICENSE', '.gitignore']);
 export const MOST_FILES = 400;         // as many as a kept site starts with at most (keeps.js)
-export const FILES_A_TURN = 60;        // each file is two requests to GitHub; a run of the service may make about a thousand
+/**
+ * GitHub takes about 80 requests a minute that make content, then answers 403 with `retry-after` (a real move of 276
+ * files, 21 Dec: the first 186 went in 27 seconds, then every one was refused). So a turn is FILES_A_TURN files, and
+ * turns start TURN_EVERY_MS apart: 72 files a minute. Whoever asks sooner is told how long to wait (`wait`, seconds).
+ */
+export const FILES_A_TURN = 24;
+export const TURN_EVERY_MS = 20000;
 const AT_ONCE = 6;
 const BIG_FILE = 8 * 1024 * 1024;   // a file bigger than this goes across alone, so a few big ones are never held at once
 /** A file bigger than this is not carried at all (it is held as text several times over, and a Worker has 128 MB). */
@@ -144,6 +151,16 @@ export function moveRefusal(site, { paid }) {
   return null;
 }
 
+/** GitHub asked for a wait of `seconds`. While the files are copied the move waits and carries on by itself; at any other step it is "try again". */
+class Wait extends Stop { constructor(seconds) { super('try_again'); this.seconds = Math.max(1, Math.ceil(seconds)); } }
+const waitKey = (siteId) => `ownmovewait:${siteId}`;   // KV: until when GitHub asked this move to wait (ms)
+/** Seconds until the next turn of the copy may start: GitHub's own wait, or what is left of TURN_EVERY_MS since the last turn started. */
+async function turnWait(env, j, now, { asked = true } = {}) {
+  const until = asked ? Number(await env.KILN.get(waitKey(j.site_id))) || 0 : 0;
+  const next = !j.stop && Number(j.files_done) > 0 ? Number(j.updated_at) + TURN_EVERY_MS : 0;
+  return Math.max(0, Math.ceil((Math.max(until, next) - now) / 1000));
+}
+
 const answer = (status, body) => ({ status, body });
 const facts = (site, j, more = {}) => answer(200, { ok: true, ...more, move: moveFacts(site, j) });
 const stopped = (site, j, s) => answer(STATUS[s.code] || 409, { error: s.said, code: s.code, ...s.extra, move: moveFacts(site, j) });
@@ -178,6 +195,8 @@ async function noDomainOnKiln(env, site) {
 async function ask(token, method, path, body) {
   let r;
   try { r = await gh(token, method, path, body); } catch { throw new Stop('try_again'); }
+  const s = waitAsked(r);
+  if (s != null) throw new Wait(s);
   return r;
 }
 async function okJson(r, status = null) {
@@ -290,15 +309,24 @@ export async function moveGo(env, ctx) {
       await repoChecks(env, ctx, j);
       if (j.step === 'copying') await copyTurn(env, ctx, j);
     } else if (j.step === 'copying') {
+      const wait = await turnWait(env, j, now);
+      if (wait) return facts(site, j, { wait });
       await copyTurn(env, ctx, j);
     } else if (j.step === 'checking') {
       await look(env, ctx, j);
     } else if (j.step === 'done') {
       await afterDone(env, ctx, j, { first: false });
     }
-    return facts(site, j);
+    // More turns to go: when the next one may start, so the dashboard asks again then.
+    return facts(site, j, j.step === 'copying' ? { wait: await turnWait(env, j, Date.now(), { asked: false }) } : {});
   } catch (e) {
     if (!(e instanceof Stop)) throw e;
+    if (e instanceof Wait && j.step === 'copying') {
+      // Not a stop: how far it got is on the row, and the next turn starts when GitHub said.
+      try { await env.KILN.put(waitKey(j.site_id), String(Date.now() + e.seconds * 1000), { expirationTtl: Math.max(60, e.seconds) }); } catch { /* the next turn asks GitHub again */ }
+      console.log(JSON.stringify({ evt: 'own_move_github_wait', site: j.site_id, seconds: e.seconds, files_done: j.files_done }));
+      return facts(site, j, { wait: e.seconds });
+    }
     // Written only while the move is still at the step that stopped: a second carry-on that lost a race to one that
     // moved the step on does not leave a stop behind it.
     if (e.code !== 'try_again' || j.step === 'copying') {
@@ -476,16 +504,18 @@ async function copyTurn(env, ctx, j) {
   // The files, a few at a time; how far it got is kept after each few, so a cut-off copy carries on from there.
   const has = (f) => there.entries.some(e => e.path === f.path && sameEntry(f, e));
   let at = Math.min(Number(j.files_done) || 0, files.length);
-  const until = Math.min(files.length, at + FILES_A_TURN);
+  let wrote = 0;   // a file already in the repository costs GitHub nothing, so only the ones written count towards the turn
   const big = (f) => Number(f.size) > BIG_FILE;
-  while (at < until) {
+  while (at < files.length && wrote < FILES_A_TURN) {
     let end = at + 1;
-    if (!big(files[at])) while (end < Math.min(until, at + AT_ONCE) && !big(files[end])) end++;
+    if (!big(files[at])) while (end < Math.min(files.length, at + AT_ONCE) && !big(files[end])) end++;
     const part = files.slice(at, end);
-    const done = await Promise.all(part.map(f => has(f) ? true : copyBlob(keep, from, token, j.repo, f).catch(() => false)));
+    let asked = null;
+    const done = await Promise.all(part.map(f => has(f) ? true : copyBlob(keep, from, token, j.repo, f).catch((e) => { if (e instanceof Wait) asked = e; return false; })));
     const lead = done.indexOf(false) === -1 ? done.length : done.indexOf(false);
-    at += lead;
-    await save(env, j, { files_done: at }, now);
+    at += lead; wrote += part.filter(f => !has(f)).length;
+    await save(env, j, { files_done: at, ...(j.stop && lead ? { stop: null } : {}) }, now);
+    if (asked) throw asked;
     if (lead < done.length) throw new Stop('copy_stopped', copyStopped(at, files.length));
   }
   if (at < files.length) return;   // more turns to go: the dashboard carries on

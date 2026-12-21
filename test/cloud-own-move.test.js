@@ -18,7 +18,7 @@ import assert from 'node:assert/strict';
 import { generateKeyPairSync, createHash, createHmac } from 'node:crypto';
 import worker from '../worker/index.js';
 import { ownHostMoveMode, ownHostMoveFor, ownHostMoveOn } from '../worker/engage.js';
-import { gitBlobSha, MOVE_SAID, copyStopped, notThisOne, GITHUB_OWN_FILES, MOVE_MESSAGE, FIRST_MESSAGE, HOSTING_MOVED, domainOnKiln, domainWaiting } from '../worker/own-move.js';
+import { gitBlobSha, MOVE_SAID, copyStopped, notThisOne, GITHUB_OWN_FILES, MOVE_MESSAGE, FIRST_MESSAGE, HOSTING_MOVED, TURN_EVERY_MS, domainOnKiln, domainWaiting } from '../worker/own-move.js';
 import { sweepHosting, pushNotice, publishSite, siteForHostingAddress } from '../worker/hosted.js';
 import { afterMoves, movedPhase, OVERLAP_MS, REDIRECT_MS } from '../worker/own-moved.js';
 import { movedTarget, MOVED_MODULE, kilnAddress } from '../worker/hosting.js';
@@ -67,7 +67,7 @@ function repoOf(full, { id, ownerId = 7, ownerType = 'User', files = null, insta
 
 /** GitHub as the move meets it: the keep app on kiln-sites, Kiln's app per repository, and the host's address. */
 function fakeHub() {
-  const hub = { repos: new Map(), writes: [], other: [], blobPosts: 0, failBlobAfter: Infinity, host: null, users: new Map([[7, 'ada']]), cf: [] };
+  const hub = { repos: new Map(), writes: [], other: [], blobPosts: 0, failBlobAfter: Infinity, waitAfter: Infinity, host: null, users: new Map([[7, 'ada']]), cf: [] };
   // Stripe as the move asks it (billing.js stripeMovePaid): every subscription active, its latest invoice paid by
   // one charge of $4.99, unless a test says otherwise. `down` makes Stripe not answer.
   hub.stripe = { down: false, calls: [], sub: {}, invoice: {}, invoices: {}, charge: {}, disputes: {} };
@@ -143,7 +143,8 @@ function fakeHub() {
     if (r.archived && m !== 'GET') return jsonRes({ message: 'Repository was archived so is read-only.' }, 403);
     if (rest === '/git/blobs' && m === 'POST') {
       if (!r.head) return jsonRes({ message: 'Git Repository is empty.' }, 409);
-      if (++hub.blobPosts > hub.failBlobAfter) return jsonRes({ message: 'Server Error' }, 500);
+      if (++hub.blobPosts > hub.waitAfter) return new Response(JSON.stringify({ message: 'You have exceeded a secondary rate limit.' }), { status: 403, headers: { 'Content-Type': 'application/json', 'retry-after': '60', 'x-ratelimit-remaining': '4808' } });
+      if (hub.blobPosts > hub.failBlobAfter) return jsonRes({ message: 'Server Error' }, 500);
       return jsonRes({ sha: r.putBlob(Buffer.from(body.content, 'base64')) }, 201);
     }
     if (rest === '/git/trees' && m === 'POST') {
@@ -228,8 +229,10 @@ const siteRow = (env, id = 'site-1') => ({ ...env.kiln_cloud.db.prepare('SELECT 
 const moveRow = (env, id = 'site-1') => { const r = env.kiln_cloud.db.prepare('SELECT * FROM own_moves WHERE site_id = ?').get(id); return r ? { ...r } : null; };
 const writesTo = (w, repo) => w.hub.writes.filter(x => x.repo === repo);
 const decoded = (raw) => raw.replace(/=\r\n/g, '').replace(/=([0-9A-F]{2})/g, (_, h) => String.fromCharCode(parseInt(h, 16)));
+/** The time between two turns of the copy has passed, and any wait GitHub asked for is over. */
+const later = (w, ms = TURN_EVERY_MS) => { w.env.kiln_cloud.exec('UPDATE own_moves SET updated_at = updated_at - ?', ms); w.kv.map.delete('ownmovewait:site-1'); };
 /** Copies until the step is not `copying` any more (a big site takes more than one turn). */
-async function copyAll(w) { let out = await go(w); for (let i = 0; i < 20 && out.json?.move?.step === 'copying' && out.status === 200; i++) out = await go(w); return out; }
+async function copyAll(w) { let out = await go(w); for (let i = 0; i < 20 && out.json?.move?.step === 'copying' && out.status === 200; i++) { later(w); out = await go(w); } return out; }
 
 test('the switch: "on" for everybody, "test" only for the operator\'s own accounts, anything else off; off reads nothing', async () => {
   let asked = 0;
@@ -396,6 +399,7 @@ test('cut off after file 5 of 14 and run again: the same end, one commit, nothin
   // Cut off after the commit landed but before it was written down: the repository already holds the copy, so no new commit.
   w.env.kiln_cloud.exec("UPDATE own_moves SET step = 'copying', copy_commit = NULL, files_done = 3 WHERE site_id = 'site-1'");
   const head = w.dest.head, writes = writesTo(w, TO).length;
+  later(w);
   const third = await go(w);
   assert.equal(third.json.move.step, 'host');
   assert.equal(w.dest.head, head);
@@ -403,18 +407,60 @@ test('cut off after file 5 of 14 and run again: the same end, one commit, nothin
   assert.equal(moveRow(w.env).copy_commit, head);
 });
 
-test('a big site is copied in turns, each carrying on where the last stopped', { skip: d1Skip }, async () => {
-  const w = world('on', { files: keptFiles(130) });
+test('a big site is copied in turns, each carrying on where the last stopped, and no sooner than GitHub can take it', { skip: d1Skip }, async () => {
+  const w = world('on', { files: keptFiles(60) });
   await start(w);
   const first = await name(w);
   assert.equal(first.status, 200, first.text);
-  assert.deepEqual([first.json.move.step, first.json.move.files.done, first.json.move.files.all], ['copying', 60, 130]);
+  assert.deepEqual([first.json.move.step, first.json.move.files.done, first.json.move.files.all], ['copying', 24, 60]);
+  assert.ok(first.json.wait > 15 && first.json.wait <= 20, `the answer says when the next turn may start (${first.json.wait})`);
+  // Asked sooner, the service asks GitHub nothing and says how long is left.
+  const blobs = w.hub.blobPosts, soon = await go(w);
+  assert.equal(soon.status, 200);
+  assert.deepEqual([soon.json.move.step, soon.json.move.files.done, soon.json.move.stop], ['copying', 24, null]);
+  assert.ok(soon.json.wait > 0);
+  assert.equal(w.hub.blobPosts, blobs);
+  assert.equal(soon.calls.length, 0, 'nothing asked of GitHub');
+  later(w);
   const second = await go(w);
-  assert.deepEqual([second.json.move.step, second.json.move.files.done], ['copying', 120]);
+  assert.deepEqual([second.json.move.step, second.json.move.files.done], ['copying', 48]);
+  later(w);
   const last = await go(w);
-  assert.deepEqual([last.json.move.step, last.json.move.files.done], ['host', 130]);
+  assert.deepEqual([last.json.move.step, last.json.move.files.done, last.json.wait], ['host', 60, undefined]);
   assert.deepEqual(w.dest.history(), [MOVE_MESSAGE, 'first']);
-  assert.equal(w.dest.paths().length, 132);
+  assert.equal(w.dest.paths().length, 62);
+});
+
+test('GitHub asks for a wait while the files are copied: no stop, the answer says how long, and the copy carries on from there', { skip: d1Skip }, async () => {
+  const w = world('on');
+  await start(w);
+  w.hub.waitAfter = 5;   // GitHub's own words, met by a real move on 21 December: 403, retry-after 60
+  const held = await name(w);
+  assert.equal(held.status, 200, held.text);
+  assert.deepEqual([held.json.move.step, held.json.move.files.done, held.json.move.stop, held.json.wait], ['copying', 5, null, 60]);
+  assert.equal(held.json.code, undefined);
+  assert.equal((await read(w)).json.move.stop, null, 'coming back to the page shows no stop');
+  // A minute has not passed: nothing is asked of GitHub, even once the time between two turns is over.
+  w.env.kiln_cloud.exec('UPDATE own_moves SET updated_at = updated_at - ?', TURN_EVERY_MS);
+  const soon = await go(w);
+  assert.equal(soon.calls.length, 0);
+  assert.ok(soon.json.wait > 50);
+  w.hub.waitAfter = Infinity; later(w);
+  const on = await go(w);
+  assert.equal(on.json.move.step, 'host', on.text);
+  assert.deepEqual(w.dest.history(), [MOVE_MESSAGE, 'first'], 'one commit');
+  assert.equal(w.dest.paths().length, 16, "14 files, GitHub's README and the settings file");
+});
+
+test('files already in the repository cost no turn: carrying an edit across after the copy is one turn, however big the site', { skip: d1Skip }, async () => {
+  const w = world('on', { files: keptFiles(60) });
+  await start(w); await name(w); later(w);
+  assert.equal((await copyAll(w)).json.move.step, 'host');
+  w.source.write({ 'page-07.html': '<!doctype html><p>Changed</p>' }, 'an edit');
+  const h = await host(w);
+  assert.equal(h.status, 200, h.text);
+  assert.notEqual(h.json.move.step, 'copying');
+  assert.equal(w.dest.read('page-07.html'), '<!doctype html><p>Changed</p>');
 });
 
 test('a repository with anything but GitHub\'s own README, LICENSE or .gitignore is refused, and nothing is written to it', { skip: d1Skip }, async () => {

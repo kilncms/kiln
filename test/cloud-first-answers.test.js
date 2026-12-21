@@ -348,7 +348,7 @@ test('the overview: what each person said, the choices in words, their own words
     assert.equal(by['acct-1'].operator, true);
     assert.deepEqual(o.first_answers, JSON.parse(JSON.stringify(FIRST_ANSWERS)));
     // The operator's own account is in no count and no list.
-    assert.deepEqual(o.reasons.site_now_counts, { github: 0, files: 0, builder: 1, ai: 1, builder_or_ai: 0, none: 0 });
+    assert.deepEqual(o.reasons.site_now_counts, { github: 0, files: 0, web_host: 0, builder: 1, ai: 1, builder_or_ai: 0, none: 0 });
     assert.deepEqual(o.reasons.editors_counts, { me: 2, few: 0, someone_else: 0 });
     assert.deepEqual(o.reasons.heard, [
       { account_id: 'acct-new', who: by['acct-new'].who, text: 'a friend', at: by['acct-new'].said.at, campaign: 'ai-sites-1', landing: null, referrer: null },
@@ -404,7 +404,7 @@ test('withAnswers: the lists and the counts, with nothing read', () => {
     { site_now: 'ai', editors: 'few', heard: null, at: null },
     { site_now: 'not-a-code', editors: null, heard: 'no moment', at: null },
   ]);
-  assert.deepEqual(said.site_now_counts, { github: 0, files: 0, builder: 0, ai: 2, builder_or_ai: 1, none: 0 });
+  assert.deepEqual(said.site_now_counts, { github: 0, files: 0, web_host: 0, builder: 0, ai: 2, builder_or_ai: 1, none: 0 });
   assert.deepEqual(said.editors_counts, { me: 0, few: 2, someone_else: 0 });
   assert.deepEqual(said.heard, [
     { account_id: 'c', who: 'cy-example', text: 'newer', at: 300, campaign: null, landing: null, referrer: null },
