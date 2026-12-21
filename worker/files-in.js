@@ -446,7 +446,7 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 /** GitHub asked for a wait longer than one send may wait: `until` is when it may be asked again (ms). */
 class SlowDown extends Error { constructor(until) { super('GitHub asked for a longer wait'); this.until = until; } }
 /** The seconds GitHub asks to wait in a 403 or 429 answer, or null when it asks for none. */
-function waitAsked(res) {
+export function waitAsked(res) {
   if (res.status !== 403 && res.status !== 429) return null;
   const after = res.headers.get('retry-after');
   const reset = Number(res.headers.get('x-ratelimit-reset'));

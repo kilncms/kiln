@@ -120,7 +120,7 @@ export function carriedKey(key) {
 }
 
 /** "Their site is …", from what a person said at their first sign-in (`site_now`). */
-const SITE_NOW = new Map([['github', 'in a GitHub repository'], ['files', 'files on their computer or a server'], ['builder', 'on a site builder'], ['ai', 'made with an AI tool'], ['builder_or_ai', 'on a site builder or made with an AI tool']]);
+const SITE_NOW = new Map([['github', 'in a GitHub repository'], ['files', 'files on their computer or a server'], ['web_host', 'on a web host'], ['builder', 'on a site builder'], ['ai', 'made with an AI tool'], ['builder_or_ai', 'on a site builder or made with an AI tool']]);
 
 /** A moment in words, as the day it is in a time zone. A zone nobody knows is read as UTC, as dayIn reads it. */
 function inWords(t, how, timeZone = 'UTC') {

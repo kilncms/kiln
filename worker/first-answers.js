@@ -27,6 +27,7 @@ const choices = (list) => Object.freeze(list.map(([code, label]) => Object.freez
 export const SITE_NOW = choices([
   ['github', 'In a GitHub repository'],
   ['files', 'Files on my computer or a server'],
+  ['web_host', 'On a web host'],
   ['builder', 'On a site builder'],
   ['ai', 'Made with an AI tool'],
   ['builder_or_ai', 'On a site builder or made with an AI tool'],
