@@ -269,3 +269,15 @@ test('publicChange: a commit with missing parts gives nulls, never another addre
   assert.deepEqual(publicChange({}), { at: null, author: null, kiln: false, url: null });
   assert.deepEqual(publicChange({ html_url: 'https://evil.example/x', commit: { author: { name: ' (via Kiln)', date: '2026-01-01T00:00:00Z' } } }), { at: Date.UTC(2026, 0, 1), author: null, kiln: true, url: null });
 });
+
+test('publicChange: an owner\'s own save says "(via Kiln)" at the end of its message\'s first line; it counts as made through Kiln, and the message is never given out', () => {
+  const by = (message, name = 'Ada Moss') => publicChange({ commit: { message, author: { name, date: '2026-01-01T00:00:00Z' } } });
+  const said = { at: Date.UTC(2026, 0, 1), author: 'Ada Moss', url: null };
+  for (const yes of ['Edit index.html: hero (via Kiln)', 'Publish 3 pages together (via Kiln)\n\nabout.html\nindex.html', 'New opening hours (via Kiln)\r\n\r\nmore', 'Scheduled publish (via Kiln, scheduled)']) {
+    assert.deepEqual(by(yes), { ...said, kiln: true }, yes);
+  }
+  for (const no of ['Fix the menu', 'Fix the menu\n\nEdit index.html: hero (via Kiln)', 'Revert "Edit index.html: hero (via Kiln)"', '(via Kiln) in the middle', '', undefined]) {
+    assert.deepEqual(by(no), { ...said, kiln: false }, String(no));
+  }
+  assert.equal(by('Edit index.html', 'Ben (via Kiln)').kiln, true, 'the author\'s name still says it');
+});

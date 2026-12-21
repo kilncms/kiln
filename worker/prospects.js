@@ -1,11 +1,11 @@
 /**
  * "Email me how Kiln works": the box on kilncms.com for someone who is not
  * ready to sign up (migration 0032). They leave an address, and the address
- * gets ONE email, right after they asked, that says how Kiln would work for
- * their site. Nothing else is ever sent to it: no reminder, no news, no
- * second email. Cloudflare's sending service is for mail a person asked for,
- * and one email sent at once to the person who asked for it is that kind of
- * mail. A follow-up is not, and must not be added here.
+ * gets ONE email that says how Kiln would work for their site: right after
+ * they asked, or as soon as the service's limits leave room. Nothing else is
+ * ever sent to it: no reminder, no news, no second email. Cloudflare's sending
+ * service is for mail a person asked for, and the one email they asked for is
+ * that kind of mail. A follow-up is not, and must not be added here.
  *
  *   POST /prospects/ask   { email, site?, turnstile }   public, from kilncms.com and its Pages previews only
  *   GET  /admin/cloud/prospects                          operator only (cloud.js), newest first
@@ -15,9 +15,11 @@
  * body's size, the address and the site's address, five asks an hour from one
  * connection (an IPv6 one counts by its /64), Turnstile (its answer must name
  * kilncms.com or a preview and the action "prospects"), then one email per
- * address in 30 days, and five emails an hour and 20 a day for the whole
- * service. While either of those is used up an ask is not kept, and the
- * operator is told once for that hour or day (owner-alerts.js, OWNER_ALERTS).
+ * address in 30 days, and 60 emails an hour and 300 a day for the whole
+ * service. While either of those is used up an ask is kept and waits: the
+ * five-minute job sends its email when there is room, the oldest first
+ * (sendWaitingProspects), and the operator is told once for that hour or day
+ * (owner-alerts.js, OWNER_ALERTS). An ask that could not be kept is told so.
  * A bad address or a failed Turnstile gets a plain error. Every
  * other refusal answers exactly what a sent email answers, so the box cannot
  * be used to learn whether an address asked before.
@@ -41,8 +43,11 @@ const HOUR = 3600e3, DAY = 86400e3;
 export const PROSPECT_DAYS = 30;        // one email per address in this many days
 export const PROSPECT_KEEP_DAYS = 90;   // rows older than this are removed
 export const ASKS_PER_HOUR = 5;         // asks from one connection in an hour
-export const MAILS_PER_HOUR = 5;        // emails an hour for the whole service
-export const MAILS_PER_DAY = 20;        // emails a day for the whole service
+export const MAILS_PER_HOUR = 60;       // emails an hour for the whole service
+export const MAILS_PER_DAY = 300;       // emails a day for the whole service
+export const WAIT_DAYS = 3;             // an email that found no room in this many days is not sent any more: the person has moved on
+export const WAITING_A_RUN = 20;        // waiting emails one run of the five-minute job sends at most (each is a few requests of the run's thousand)
+const FAILED_IN_A_ROW = 3;              // sends that fail one after another end the run: mail is down, not one address
 export const MOST_SITE = 200;           // characters of a site's address
 const MOST_BODY = 8192;
 
@@ -144,6 +149,23 @@ export function connectionGroup(ip) {
 const connectionKey = async (env, ip, now) => `pask:${await hmac(turnstileSecret(env), `ip:${Math.floor(now / DAY)}:${connectionGroup(ip)}`)}`;
 /** The address, as its 30-day mark holds it (gates never hold what a person typed). */
 const addressKey = async (env, email) => `pmark:${await hmac('kiln-prospect', email)}`;
+/**
+ * A row whose email waits for room, by the row's number. Only a row with this
+ * mark is ever sent by the job: a row marked not sent without it is one whose
+ * email failed, and its person was told that nothing was sent.
+ */
+const waitKey = (id) => `pwait:${id}`;
+/** A waiting row whose email just failed: left alone for an hour, so one bad address is not tried every five minutes. */
+const holdKey = (id) => `phold:${id}`;
+const setMark = (db, key, until) => db.prepare('UPDATE gates SET n = 1, until = ? WHERE key = ?').bind(until, key).run();
+/** One place in the service's hour and day: null when it was got, else which of the two is used up (nothing is taken then). */
+async function takeRoom(db, now) {
+  if (!(await take(db, 'pmail:hour', { most: MAILS_PER_HOUR, until: now + HOUR, now }))) return 'hour';
+  if (await take(db, 'pmail:day', { most: MAILS_PER_DAY, until: now + DAY, now })) return null;
+  await giveBack(db, 'pmail:hour');
+  return 'day';
+}
+const giveRoomBack = async (db) => { await giveBack(db, 'pmail:hour'); await giveBack(db, 'pmail:day'); };
 
 function answer(request, body, status = 200) {
   const h = { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' };
@@ -163,19 +185,18 @@ async function turnstileOk(env, token, ip) {
   return !!data && data.success === true && turnstileHost(data.hostname) && data.action === TURNSTILE_ACTION;
 }
 
+const WAITING = "p.sent = 0 AND EXISTS (SELECT 1 FROM gates w WHERE w.key = 'pwait:' || p.id AND w.until > ?)";
+const waitingNow = async (db, now) => Number((await db.prepare(`SELECT COUNT(*) AS n FROM prospects p WHERE ${WAITING}`).bind(now).first())?.n) || 0;
+
 /**
  * An ask that passed every other check found the service's emails for this
- * hour or day used up. Its refusal is counted under that window (the
- * operator's list shows the count), and the operator is told once a window.
- * Never throws: the ask is answered the same whatever happens here.
+ * hour or day used up, and was kept to wait. The operator is told once a
+ * window. Never throws: the ask is answered the same whatever happens here.
  */
 async function limitReached(env, db, which, now) {
   try {
     const until = Number((await db.prepare('SELECT until FROM gates WHERE key = ?').bind(`pmail:${which}`).first())?.until) || now;
-    const key = `prefused:${which}:${until}`;
-    await take(db, key, { most: 1e9, until, now });
-    const refused = Number((await db.prepare('SELECT n FROM gates WHERE key = ?').bind(key).first())?.n) || 1;
-    await alertProspectsLimit(env, { which, most: which === 'day' ? MAILS_PER_DAY : MAILS_PER_HOUR, until, refused });
+    await alertProspectsLimit(env, { which, most: which === 'day' ? MAILS_PER_DAY : MAILS_PER_HOUR, until, waiting: await waitingNow(db, now) || 1 });
   } catch (e) {
     console.warn(JSON.stringify({ evt: 'prospect_limit_not_told', detail: String(e?.message || e).slice(0, 160) }));
   }
@@ -222,28 +243,35 @@ export async function prospectsAsk(request, env, { now = Date.now() } = {}) {
   }
 
   const mark = await addressKey(env, email);
-  let row = null;
+  let row = null, marked = false, room = false, spent = null;
   try {
     if (!(await take(db, mark, { most: 1, until: now + PROSPECT_DAYS * DAY, now }))) return thanks(request);
-    const spent = !(await take(db, 'pmail:hour', { most: MAILS_PER_HOUR, until: now + HOUR, now })) ? 'hour'
-      : !(await take(db, 'pmail:day', { most: MAILS_PER_DAY, until: now + DAY, now })) ? 'day' : null;
-    if (spent) {   // nothing is kept: no row, and the 30-day mark goes back so they may ask again later
-      if (spent === 'day') await giveBack(db, 'pmail:hour');
-      await giveBack(db, mark);
-      await limitReached(env, db, spent, now);
-      return thanks(request);
-    }
+    marked = true;
+    spent = await takeRoom(db, now);
+    room = !spent;
     row = await db.prepare('INSERT INTO prospects (email, site, at, sent) VALUES (?, ?, ?, 0) RETURNING id').bind(email, site || null, now).first();
+    if (spent) {
+      const until = now + WAIT_DAYS * DAY;
+      if (!(await take(db, waitKey(row.id), { until, now }))) throw new Error('the wait was not kept');
+      // The address's mark lasts as long as the wait does, so if no room is found they may ask again; the job makes it 30 days when it sends.
+      try { await setMark(db, mark, until); } catch { /* the ask is kept; the mark stays at 30 days */ }
+    }
   } catch (e) {
     console.warn(JSON.stringify({ evt: notReady(e) ? 'prospects_not_ready' : 'prospect_not_saved', detail: String(e?.message || e).slice(0, 160) }));
+    // They are told nothing was sent and to try again: what was taken goes back, or their next ask would be thanked and get nothing.
+    try { if (marked) await giveBack(db, mark); if (room) await giveRoomBack(db); } catch { /* at worst the next ask waits for these to run out */ }
     return refused(request, 'unavailable', 503);
+  }
+  if (spent) {
+    await limitReached(env, db, spent, now);
+    return thanks(request);
   }
 
   try {
     await env.NOTIFY.send(prospectMessage(env, email, prospectMail(env)));
   } catch (e) {
     console.warn(JSON.stringify({ evt: 'prospect_mail_failed', detail: String(e?.message || e).slice(0, 160) }));
-    try { await giveBack(db, mark); await giveBack(db, 'pmail:hour'); await giveBack(db, 'pmail:day'); } catch { /* the mark stays: at worst they ask again in 30 days */ }
+    try { await giveBack(db, mark); await giveRoomBack(db); } catch { /* the mark stays: at worst they ask again in 30 days */ }
     return refused(request, 'unavailable', 503);
   }
   try { await db.prepare('UPDATE prospects SET sent = 1 WHERE id = ?').bind(row?.id).run(); } catch { /* the email went; the row says not sent */ }
@@ -251,22 +279,64 @@ export async function prospectsAsk(request, env, { now = Date.now() } = {}) {
 }
 
 /**
- * The operator's list, newest first: address, site, time, sent, and whether
- * an account with the same address exists now; and `refused`, the asks the
- * service-wide limits turned away in the hour and the day now running (they
- * are not in the list: nothing is kept for them).
+ * The five-minute job: the emails that waited for room, the oldest ask first,
+ * as far as the hour and the day allow. Nothing while PROSPECTS is off.
+ *
+ * Each goes once. The row is marked sent BEFORE the send, in one statement
+ * that only one run can win, so two runs at once, or a run that ends half way,
+ * never send a second one. A send that fails marks the row not sent again; it
+ * is tried again an hour later, and holds up nobody behind it meanwhile.
+ * `now` for tests.
+ */
+export async function sendWaitingProspects(env, { now = Date.now() } = {}) {
+  if (!prospectsOn(env)) return { ran: false };
+  const db = env.kiln_cloud;
+  let rows;
+  try {
+    rows = (await db.prepare(`SELECT p.id, p.email FROM prospects p WHERE ${WAITING}
+      AND NOT EXISTS (SELECT 1 FROM gates h WHERE h.key = 'phold:' || p.id AND h.until > ?) ORDER BY p.at, p.id LIMIT ?`).bind(now, now, WAITING_A_RUN).all())?.results || [];
+  } catch (e) {
+    if (notReady(e)) return { ran: false };
+    throw e;
+  }
+  let sent = 0, failed = 0, inARow = 0;
+  for (const row of rows) {
+    if (await takeRoom(db, now)) break;
+    if (!(await db.prepare('UPDATE prospects SET sent = 1 WHERE id = ? AND sent = 0').bind(row.id).run())?.meta?.changes) { await giveRoomBack(db); continue; }   // another run has it, or it was deleted
+    const mark = await addressKey(env, row.email);
+    const waited = Number((await db.prepare('SELECT until FROM gates WHERE key = ?').bind(waitKey(row.id)).first())?.until) || now;
+    try {
+      await setMark(db, mark, now + PROSPECT_DAYS * DAY);
+      await env.NOTIFY.send(prospectMessage(env, row.email, prospectMail(env)));
+      sent++; inARow = 0;
+    } catch (e) {
+      failed++; inARow++;
+      console.warn(JSON.stringify({ evt: 'prospect_mail_failed', waited: true, detail: String(e?.message || e).slice(0, 160) }));
+      await db.prepare('UPDATE prospects SET sent = 0 WHERE id = ?').bind(row.id).run();
+      await setMark(db, mark, waited);
+      await take(db, holdKey(row.id), { until: now + HOUR, now });
+      await giveRoomBack(db);
+      if (inARow >= FAILED_IN_A_ROW) break;
+    }
+  }
+  return { ran: true, sent, failed };
+}
+
+/**
+ * The operator's list, newest first: address, site, time, whether the email
+ * went (`sent`), whether it waits for room and will go by itself (`waiting`),
+ * and whether an account with the same address exists now. Neither sent nor
+ * waiting: the email failed and the person was told so, or it found no room in
+ * WAIT_DAYS. `waiting` beside the list counts every row that waits.
  */
 export async function prospectsPage(env, { limit, now = Date.now() } = {}) {
   if (!prospectsOn(env)) return { ok: true, recording: false, prospects: [] };
   const n = Math.min(Math.max(parseInt(limit, 10) || 100, 1), 500);
   try {
-    const { results } = await env.kiln_cloud.prepare(`SELECT p.email, p.site, p.at, p.sent,
+    const { results } = await env.kiln_cloud.prepare(`SELECT p.email, p.site, p.at, p.sent, (${WAITING}) AS waiting,
         EXISTS (SELECT 1 FROM accounts a WHERE lower(a.email) = p.email OR lower(a.google_email) = p.email OR lower(a.signin_email) = p.email) AS signed_up
-      FROM prospects p ORDER BY p.at DESC, p.id DESC LIMIT ?`).bind(n).all();
-    const refused = { hour: 0, day: 0 };
-    const { results: counts } = await env.kiln_cloud.prepare("SELECT key, n FROM gates WHERE key LIKE 'prefused:%' AND until > ?").bind(now).all();
-    for (const c of counts || []) { const w = String(c.key).split(':')[1]; if (w in refused) refused[w] += Number(c.n) || 0; }
-    return { ok: true, recording: true, refused, prospects: (results || []).map(r => ({ email: r.email, site: r.site || null, at: r.at, sent: !!r.sent, signed_up: !!r.signed_up })) };
+      FROM prospects p ORDER BY p.at DESC, p.id DESC LIMIT ?`).bind(now, n).all();
+    return { ok: true, recording: true, waiting: await waitingNow(env.kiln_cloud, now), prospects: (results || []).map(r => ({ email: r.email, site: r.site || null, at: r.at, sent: !!r.sent, waiting: !!r.waiting, signed_up: !!r.signed_up })) };
   } catch (e) {
     if (notReady(e)) return { ok: true, recording: true, prospects: [], not_ready: true };
     throw e;

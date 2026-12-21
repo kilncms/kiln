@@ -146,11 +146,11 @@ import { autoOverview, withoutAutomatic, notesPage, saveNote, previewOf, custome
 import { askAddress, addressFor, withAddressStates } from './address.js';
 import { countPublish, forgetEditorDays, editorDaysBySite } from './editor-days.js';
 import { alertPayments, alertStripeRefused } from './alerts.js';   // alerts.js imports notifyOwner from here
-import { ownerAlertsOn, alertSubscribed, alertCancelling, alertSaidWhyCancelled, alertPaymentFailed, neverPublished, alertFirstPublish } from './owner-alerts.js';   // owner-alerts.js imports notifyOwner and needsYouToday from here
+import { ownerAlertsOn, alertSubscribed, alertCancelling, alertSaidWhyCancelled, alertPaymentFailed, neverPublished, alertFirstPublish, alertStartsLimit } from './owner-alerts.js';   // owner-alerts.js imports notifyOwner and needsYouToday from here
 import { hostingOn, hostingSentence, hostingLook, membersGateOn, previewPattern, serviceAddress, siteName, siteAddress } from './hosting.js';
 import { publishingLook, publishSignal, noteMade, madeFor, HOST_GUIDES } from './host-signals.js';
 import { readLive, liveMatch } from './live-match.js';
-import { keepsReady, inKeepOrg, keepSentence, keptSite, keptIds, keptNames, keptRemovedNote, keptStandsKey, startKept, freeDaysSentence, keptFilesLink, keptFilesName, keepToken } from './keeps.js';
+import { keepsReady, inKeepOrg, keepSentence, keptSite, keptIds, keptNames, keptRemovedNote, keptStandsKey, startKept, freeDaysSentence, keptFilesLink, keptFilesName, keepToken, STARTS_AN_HOUR } from './keeps.js';
 import { filesUploadOn, filesStart, filesIn, forgetUpload, uploadOf, uploadedHostingNote } from './files-in.js';
 import { bringOn, bringIn, bringLook, bringAgain, copyOf, copiesForAccount, copyAnswered, sweepCopies, MOST_ANSWER } from './bring.js';
 import { operatorCopy, operatorRecopy, withCopies, canOperatorCopy } from './operator-copy.js';
@@ -1442,13 +1442,28 @@ async function lookLimited(env, accountId) {
   return true;
 }
 
+/**
+ * After a start, a copy or a look of a customer's: when it was turned away
+ * because the whole service has started as many new sites this hour as it may
+ * (keeps.js, STARTS_AN_HOUR), the operator is told, once that hour however
+ * many are turned away (owner-alerts.js). The status tells it from the
+ * upload's own `too_many`, which is about one site's files.
+ */
+async function tellIfFull(env, out) {
+  if (out && out.code === 'too_many' && out.status === 429) await alertStartsLimit(env, { most: STARTS_AN_HOUR });
+}
+
 // ─── Recent changes (GET /cloud/sites/changes) ───────────────────────────────
 
 const CHANGES_TOO_OFTEN = 'You have asked for recent changes a lot in the last minute. Wait a minute, then try again.';
 const CHANGES_NOT_NOW = 'GitHub did not give the site\'s recent changes just now. Try again in a minute.';
 /** How many commits the recent changes list. */
 const CHANGES_SHOWN = 10;
-/** The end of an author's name on a commit Kiln wrote: " (via Kiln)" (VIA_KILN), or " (via Kiln, scheduled)" for a scheduled publish. */
+/**
+ * The end of an author's name on a commit Kiln wrote: " (via Kiln)" (VIA_KILN), or " (via Kiln, scheduled)" for a
+ * scheduled publish. An owner's own save is under the owner's own name on GitHub, and has the same words at the end of
+ * the first line of its message instead.
+ */
 const MADE_IN_KILN = / \(via Kiln(, scheduled)?\)$/;
 
 /**
@@ -1471,8 +1486,9 @@ async function changesLimited(env, accountId) {
  * One commit as the dashboard is given it, from GitHub's list of commits:
  * { at, author, kiln, url }. `at` is when it landed on the branch (ms), `author`
  * the author's name with Kiln's " (via Kiln)" ending taken off, `kiln` whether
- * Kiln wrote it for someone, `url` its address on GitHub. No email address,
- * no GitHub account, no message.
+ * it was made through Kiln (said by the author's name or by the message's first
+ * line), `url` its address on GitHub. No email address, no GitHub account, and
+ * never the message: it is read here and not given out.
  */
 export function publicChange(c, { bot = null, kept = false } = {}) {
   const name = String(c?.commit?.author?.name || '');
@@ -1482,7 +1498,8 @@ export function publicChange(c, { bot = null, kept = false } = {}) {
   // Made by Kiln's GitHub App itself, with no person's name (the editor kept current on a hosted site, update.js):
   // GitHub files the commit under the App's own account, whose name it gives exactly as `bot` (appBot).
   const byApp = typeof bot === 'string' && bot !== '' && c?.author?.login === bot;
-  return { at: Number.isFinite(at) ? at : null, author: name.replace(MADE_IN_KILN, '') || null, kiln: MADE_IN_KILN.test(name) || byApp, url };
+  const firstLine = String(c?.commit?.message || '').split('\n')[0].trimEnd();
+  return { at: Number.isFinite(at) ? at : null, author: name.replace(MADE_IN_KILN, '') || null, kiln: MADE_IN_KILN.test(name) || MADE_IN_KILN.test(firstLine) || byApp, url };
 }
 
 /**
@@ -4059,6 +4076,7 @@ export async function handleCloud(request, env, url, path, tools = {}) {
       forget: async (id) => { const out = await env.kiln_cloud.prepare('DELETE FROM sites WHERE id = ? AND account_id = ? AND kept = 1').bind(id, sess.account_id).run(); await forgetActivity(env, { site_id: id }); await forgetProblems(env, id); await forgetFeatureUse(env, id); return out; },
       note: (subject, lines) => notifyOwner(env, subject, lines),
     });
+    await tellIfFull(env, out);
     if (!out.site) return { out };
     if (pick) await keepOwnHostPick(env, out.site.id, sess.account_id, pick);
     const site = await listedSite(request, env, url, tools, out.site.id) || { ...out.site, kept: true, bring: out.bring };
@@ -4230,8 +4248,9 @@ export async function handleCloud(request, env, url, path, tools = {}) {
   // (?repo=owner/name, with &origin= once the live address is known) or copying
   // a site in (?origin=https://…) would answer, and the free days it would get.
   // It writes nothing: no row, no KV key, no first sighting, no activity line,
-  // no mail. Only a look refused for asking too often is written down, in the
-  // security log, as every limiter's refusal is.
+  // no mail to the person. Only a look refused for asking too often is written
+  // down, in the security log, as every limiter's refusal is, and one refused
+  // because the hour's new sites are used up tells the operator (tellIfFull).
   if (path === '/cloud/sites/look' && request.method === 'GET') {
     if (!sess) return json({ error: 'not signed in' }, 401);
     if (await lookLimited(env, sess.account_id)) return json({ error: LOOKS_TOO_OFTEN, code: 'too_often', retry_after: 60 }, 429, { 'Retry-After': '60' });
@@ -4242,6 +4261,7 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     if (repo !== null) return json(await lookAtRepo(env, { sess, repo, origin, tools, worker: selfOrigin(url, env), now }));
     // Copying a site in: the copy's own checks (bring.js), its free days counted for the account as a started site's are.
     const out = await bringLook(env, { accountId: sess.account_id, address: origin, worker: selfOrigin(url, env), dashboard: dash, now });
+    await tellIfFull(env, out);   // told here too: somebody who reads this may never press Start
     if (!out.ok) return json({ ok: true, look: 'copy', copy: { status: out.status, error: out.error, code: out.code }, free_days: 0 });
     const sentence = freeDaysSentence({ since: out.since, days: TRIAL_GRACE_DAYS, now });
     return json({ ok: true, look: 'copy', copy: { ok: true, address: out.address }, free_days: daysLeft(out.since, now), free_days_sentence: sentence });
@@ -4262,6 +4282,7 @@ export async function handleCloud(request, env, url, path, tools = {}) {
       forget: async (id) => { const out = await env.kiln_cloud.prepare('DELETE FROM sites WHERE id = ? AND account_id = ? AND kept = 1').bind(id, sess.account_id).run(); await forgetActivity(env, { site_id: id }); await forgetProblems(env, id); await forgetFeatureUse(env, id); return out; },
       note: (subject, lines) => notifyOwner(env, subject, lines),
     });
+    await tellIfFull(env, out);
     if (!out.ok) return json({ error: out.error, code: out.code }, out.status);
     // The welcome mail for a site Kiln keeps: once for the site, and only where
     // customer mail is on and the account has an address (sendOnce sees to
@@ -4344,6 +4365,7 @@ export async function handleCloud(request, env, url, path, tools = {}) {
         forget: async (id) => { const out = await env.kiln_cloud.prepare('DELETE FROM sites WHERE id = ? AND account_id = ? AND kept = 1').bind(id, sess.account_id).run(); await forgetActivity(env, { site_id: id }); await forgetProblems(env, id); await forgetFeatureUse(env, id); await forgetUpload(env, id); return out; },
         note: (subject, lines) => notifyOwner(env, subject, lines),
       });
+      await tellIfFull(env, out);
       if (!out.ok) return json({ error: out.error, code: out.code }, out.status);
       if (!out.again) {
         try {
