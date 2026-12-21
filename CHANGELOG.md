@@ -19,6 +19,10 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - "Where is your site now?" has one more kept answer, `web_host`, for a site on a web host such as GoDaddy, Bluehost or Hostinger.
 
+### Security
+
+- `parse5` 8.1.1 in the service, the editor and the command line tool (it was 8.0.1). Text with two broken characters in a row could make the parser throw (GHSA-wp8c-jm64-5g84), and the request that carried it failed.
+
 ## [0.19.31] - 2026-12-14
 
 Forms, still switched off (`FORMS` and `FORMS_RECIPIENTS` stay "off" in every environment): what a review asked for before they are switched on. With forms off nothing changes for a visitor, and for a customer only the editor's dialogs change a little: their close button is bigger on a touch screen (44px), a dialog's title keeps clear of it on a phone, and a row of buttons that does not fit wraps onto a second line. Migration 0043 adds one column to `forms`.
