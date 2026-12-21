@@ -210,7 +210,8 @@ export async function commitFiles(gh, repo, branch, files, message, { inlineText
  * if the branch has moved meanwhile the move is refused, nothing is live, and
  * HeadMoved is thrown: the caller reads again from the new head.
  *
- * files: [{ path, text } | { path, base64 }]. A text rides in the request
+ * files: [{ path, text } | { path, base64 } | { path, gone: true }], the last
+ * for a file the commit takes away. A text rides in the request
  * that builds the tree (see `inlineText` above); a base64 file is sent as an
  * object of its own. `sent` (a Map, path → the sha GitHub gave for it) is
  * looked in first and filled in as those are sent, so a second try with the
@@ -249,6 +250,7 @@ export async function commitFilesOn(gh, repo, branch, head, files, message, { se
   const batches = [[]];
   let size = 0;
   for (const f of files) {
+    if (f.gone) { batches[0].push({ path: f.path, mode: '100644', type: 'blob', sha: null }); continue; }
     if (f.base64 === undefined && typeof f.text === 'string' && f.text) {
       if (size && size + f.text.length > TREE_TEXT_MAX) { batches.push([]); size = 0; }
       batches[batches.length - 1].push({ path: f.path, mode: '100644', type: 'blob', content: f.text });

@@ -122,7 +122,7 @@ import { formsPublic, pruneForms, formsOnlyHost, formsEditor, formsForOwner } fr
 import { readBodyCapped } from './body.js';   // the body read with a cap on its size (also forms.js)
 import { githubTrouble, googleTrouble, troubleBody, troubleLog, githubSilent, GITHUB_DID_NOT_ANSWER, STALE_SIGN_IN, HALF_A_SIGN_IN, UNCONFIRMED_GOOGLE } from './signin-trouble.js';
 import { applyEdits, indexHtml, readValues, pageFileCandidates, safeUrl } from '../src/engine.js';
-import { checkDocumentWrite, checkNewPageWrite, templatePathsFor, checkFragment, checkFragmentWrite, isHtmlPath } from './sanitize-guard.js';
+import { checkDocumentWrite, checkNewPageWrite, madeFrom, templatePathsFor, checkFragment, checkFragmentWrite, isHtmlPath } from './sanitize-guard.js';
 import { afterMoves, unfinishedMoves } from './own-moved.js';
 import { hostingOn } from './hosting.js';
 import { keyInScope, hasSectionLimit, checkSectionWrite, strictUtf8FromB64, scheduledKeyRefusal, SECTION_REFUSALS } from './section-scope.js';
@@ -5446,7 +5446,7 @@ async function refWriteCheck(env, itok, sess, method, cleanPath, body) {
       if (c.data.author?.email !== stamp.email || nameLetters(c.data.author?.name) !== nameLetters(stamp.name)) {
         return refuse('that commit was not made through this editing session', 403, { code: 'ref_foreign_commit' });
       }
-      const bad = await commitDiffInScope(env, itok, sess, JSON.stringify({ tree: c.data.tree?.sha, parents: [head] }), { branch });
+      const bad = await commitDiffInScope(env, itok, sess, JSON.stringify({ tree: c.data.tree?.sha, parents: [head], message: c.data.message }), { branch });
       if (bad) return { refuse: bad };
       return { body: { sha } };
     }
@@ -5516,8 +5516,8 @@ async function branchTemplates(env, repo, branch, path) {
  * short-circuit, or null when the commit is in-scope. Fails CLOSED on any error.
  */
 async function commitDiffInScope(env, itok, sess, bodyText, { branch } = {}) {
-  let tree, parents;
-  try { const b = JSON.parse(bodyText); tree = b.tree; parents = b.parents; }
+  let tree, parents, message;
+  try { const b = JSON.parse(bodyText); tree = b.tree; parents = b.parents; message = b.message; }
   catch { return json({ error: 'unreadable commit body' }, 400); }
   if (!tree) return json({ error: 'commit needs a tree' }, 400);
   const gh = async (p) => {
@@ -5620,6 +5620,14 @@ async function commitDiffInScope(env, itok, sess, bodyText, { branch } = {}) {
       if (bad && !before.has(p)) {
         const templates = [];
         for (const t of templatePathsFor(p)) if (before.has(t)) templates.push(await blobText(before.get(t)));
+        // A site with no templates: the page the commit names as the one its
+        // new page was made from stands in for one (sanitize-guard.js
+        // madeFrom), from the same "before" tree, and only when this person
+        // may edit all of that page themselves.
+        const source = templates.length ? '' : madeFrom(message);
+        if (source && before.has(source) && !isSensitivePath(source) && pathInScope(source, sess.paths) && !hasSectionLimit(sess.keys)) {
+          templates.push(await blobText(before.get(source)));
+        }
         if (templates.length) bad = checkNewPageWrite(newHtml, templates);
       }
       if (bad) return json({ error: 'blocked: editors cannot add scripts or executable markup to a page', path: p, detail: bad }, 403);

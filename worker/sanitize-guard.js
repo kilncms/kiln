@@ -28,6 +28,9 @@
  * site's template may hold a small script of the owner's (a phone menu). The
  * template is the "before" of such a page, counted the way an existing page's
  * own markup is: each thing as many times as the template has it, no more.
+ * A site with no templates has its new pages made from one of its own pages
+ * (src/editor/page-from-page.js); the commit names that page, and it is the
+ * "before" in the same way (madeFrom, below).
  *
  * For FRAGMENTS (a scheduled field's innerHTML) nothing executable is ever
  * legitimate, so any hit is rejected.
@@ -193,6 +196,21 @@ export function checkNewPageWrite(newHtml, templates = []) {
     if (beyondTemplate == null) beyondTemplate = extra;
   }
   return beyondTemplate ?? bad;
+}
+
+/**
+ * The page a commit says its new pages were made from: the path on the line
+ * "Made from about/index.html" that ends the message of "New post or page" on
+ * a site with no templates (src/editor/new-from-site.js). '' when it names
+ * none. The name is a claim and nothing more: the caller reads that page from
+ * the commit this one sits on, and only when the person may edit it. Someone
+ * who may edit a page can already change every word around its scripts, so a
+ * new page with that page's scripts gives them nothing they did not have.
+ */
+export function madeFrom(message) {
+  const m = /\n\nMade from ([^\r\n]{1,500})\s*$/.exec(String(message || ''));
+  const path = m ? m[1].trim() : '';
+  return isHtmlPath(path) && !/(?:^|\/)\.{0,2}(?:\/|$)/.test(path) ? path : '';
 }
 
 /**
