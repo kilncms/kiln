@@ -427,6 +427,7 @@ function walk(node, fn) {
  *                           (data-kiln-menu-spot names the part it goes in, data-kiln-menu-next the one it follows) while the
  *                           state in data-kiln-menu-for is on; "button": a menu button, always there, or, with data-kiln-menu-most,
  *                           in a window no wider than that
+ *   data-kiln-menu-move     a part of the page that stands elsewhere while a state is on (data-kiln-menu-for): its place is named the same way
  *   data-kiln-menu-panel    a part that is only there while the menu is open ("backdrop": the shade, a press on it closes)
  *   data-kiln-menu-swap     the class of the open state
  *   data-kiln-menu-set      {state: {c: classes on and off, s: style, a: attributes, t: words}}, state "menu" or a part of it ("s1")
@@ -455,6 +456,16 @@ export const MENU_SHIM = `/* Kiln menu: opens and closes the phone menu on a pag
       t.kiln = Array.prototype.slice.call(part.childNodes);
       home.insertBefore(part, home === D.body && part.querySelector('style[data-kiln-menu-css]') ? null : after && after.parentNode === home ? after.nextSibling : home.firstChild);
       return false;
+    });
+  }
+  /* Parts of the page the old site's script put somewhere else as the menu opened. */
+  function moves(state, back) {
+    all('[data-kiln-menu-move]').filter(function (e) { return e.getAttribute('data-kiln-menu-for') === state; }).sort(function (a, b) { return a.getAttribute('data-kiln-menu-move').slice(1) - b.getAttribute('data-kiln-menu-move').slice(1); }).forEach(function (e) {
+      var name = e.getAttribute('data-kiln-menu-move'), home = D.querySelector('[data-kiln-menu-spot~="' + name + '"]'), after = D.querySelector('[data-kiln-menu-next~="' + name + '"]'), was = D.createComment('');
+      if (!home || e.contains(home)) return;
+      e.parentNode.replaceChild(was, e);
+      home.insertBefore(e, after && after.parentNode === home ? after.nextSibling : home.firstChild);
+      back.push(function () { if (was.parentNode) was.parentNode.replaceChild(e, was); });
     });
   }
   function real(el) { return el.tagName === 'A' && !/^(#?$|javascript:)/i.test((el.getAttribute('href') || '').trim()); }
@@ -496,10 +507,11 @@ export const MENU_SHIM = `/* Kiln menu: opens and closes the phone menu on a pag
     opened[state] = on;
     var main = state === 'menu';
     if (on) {
+      var back = undo[state] = [];
       pieces(state, true);
+      moves(state, back);
       ready();
       if (main) wide = W.innerWidth;
-      var back = undo[state] = [];
       all('[data-kiln-menu-set]').forEach(function (e) { var o; try { o = JSON.parse(e.getAttribute('data-kiln-menu-set'))[state]; } catch (x) { return; } if (o) change(e, o, back); });
       if (main) all('a[href]', D.querySelector('[data-kiln-menu-box]') || D.createElement('i')).forEach(function (a) { added(a, back); });
     } else {
