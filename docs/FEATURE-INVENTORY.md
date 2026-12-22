@@ -45,7 +45,7 @@ Toolbar / menu features (each grantable per-editor to invited editors):
 - **History & restore** (browse commits, restore a prior version)
 - **Deleted pages** (owner only, in Search & jump and right after a delete: a deleted page's file back as it was)
 - **Save drafts**
-- **New posts & pages** (blog + new-page templates)
+- **New posts & pages** (blog + new-page templates, or one of the site's own pages when it has none)
 - **Schedule publishing** (field-level edits re-applied at fire time)
 - **Edit site menu** (cross-page nav)
 - **Find & replace**

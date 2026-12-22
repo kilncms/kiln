@@ -91,6 +91,17 @@ Some other things you can do, depending on what the owner has set up:
 
 Nothing goes live while you type. Your edits stage on the page.
 
+### A new post or page
+
+If the owner has given you **New post or page**, it is in the Kiln menu. Pick **Blog
+post** or **Page**, type a title and press **Create**. **Open it** takes you to the new
+page, where you click into the text to write.
+
+Some sites also ask **Start from**: the page whose header, menu and footer the new one
+gets. For a post, **Listed on** is the page that will link to it. The new page is on the
+site as soon as it is made, so write the text soon after. To take it away again, ask the
+owner.
+
 ### Files you can add
 
 You can add pictures (JPG, PNG, GIF, WebP, AVIF), PDFs, Word, Excel and PowerPoint

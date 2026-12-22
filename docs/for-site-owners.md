@@ -446,7 +446,8 @@ Two things worth knowing:
 - **Site-wide tools** — the **Site menu** edits navigation across every page in one
   commit; **Find & replace** changes a phrase everywhere; **Page settings** edits
   title, description, and social image; **+ New** creates posts and pages from your
-  `_templates/`.
+  `_templates/`, or from one of the site's own pages when there are none
+  ([how that works](what-editors-can-do.md#new-posts-and-pages-without-templates)).
 
 If two people edit at once, each sees who else is on the page, and publishing warns
 before overwriting a field the other person changed. Different fields merge cleanly.
