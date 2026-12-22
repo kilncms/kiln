@@ -141,8 +141,8 @@ degrades to the plain markup without JavaScript.
 Give editors a Squarespace-style "+ Add section": every `_blocks/*.html` file in the
 repo is one **block** — a ready-made section editors can insert between any two
 top-level sections of a page (hover the gap, click "+ Add section", pick from the
-library). Build a handful of on-brand blocks and editors compose pages only from
-sections you approved.
+library). Build a handful of on-brand blocks: the picker shows them first, and then
+the sections the site's own pages have, to start from a copy.
 
 A block file is a SINGLE top-level element (typically a `<section>`) using the normal
 Kiln annotations, named by an optional manifest comment on the FIRST line:
@@ -166,7 +166,7 @@ the target page on insert (`cards` → `cards_2`). Blocks are content-only: `<sc
 tags and event handlers are stripped when a block is inserted, so keep behavior in
 the site's own JS, keyed off classes.
 
-Admins always have the block chrome; grant editors the **Add sections (blocks)** tool
+Admins always have the block chrome; grant editors the **Add sections** tool
 in People & access.
 
 ## 3. Managed menu (optional but recommended)

@@ -25,7 +25,7 @@
 import { getFile, branchHead, commitFilesOn, HeadMoved } from '../github.js';
 import { applyEdits, indexHtml } from '../engine.js';
 import { said } from './plain-failure.js';
-import { menuLinks, rewriteMenu } from './menu-links.js';
+import { menuLinks, rewriteMenu, placeForNew } from './menu-links.js';
 import { menuInner, MENU_PAGES_MAX } from './menu-save.js';
 import { pageFrom, markMenu, readTitle, suits, oneLine } from './page-from-page.js';
 import { membersArea } from '../members-area.js';
@@ -102,6 +102,13 @@ export function startPages({ pages, menu = [], posts = [], here = '', kind = 'pa
 
 /** A place ('blog/hello') as the page's file, when the site has it. */
 const fileAt = (pages) => { const by = new Map(pages.map(p => [placeOf(hrefOf(p), 'index.html'), p])); return (place) => by.get(place); };
+
+/** The other pages whose sections "Add a section" offers, best known first (blocks.js): the home page, those in the menu, the rest. */
+export function pagesBeside({ pages, here = '', menuHrefs = [], max = 5 }) {
+  const at = fileAt(pages);
+  const menu = menuHrefs.map(h => at(placeOf(h, here || 'index.html'))).filter(Boolean);
+  return [...new Set([...pages.filter(isHome), ...menu, ...startPages({ pages, menu, here })])].filter(p => p !== here).slice(0, max);
+}
 
 /** A file at one commit: { text, sha, bom }, or null when it is not there or cannot be read as text. */
 const fileOrNull = (gh, repo, path, sha) => getFile(gh, repo, path, sha).catch(err => { if (err.status === 404 || err.code === 'NOT_UTF8') return null; throw err; });
@@ -205,13 +212,15 @@ export const LIST_TITLE = 'Blog';
 const MADE_FROM = 'Made from ';
 const BOM = '\ufeff';
 
-/** The page's menu with one more link at its end, as the page's own links are written. The page itself when it has no such menu or the link is in it. */
+/** The page's menu with one more link after its last ordinary one (menu-links.js placeForNew), as the page's own links are written. The page itself when it has no such menu or the link is in it. */
 export function withMenuLink(html, rel, menuKey, { label, target, href }) {
   const inner = menuInner(html, menuKey);
   if (inner === null) return html;
   const links = menuLinks(inner);
   if (links.some(l => placeOf(l.href, rel) === placeOf(href, 'index.html'))) return html;
-  const next = rewriteMenu(inner, links, [...links.map((l, i) => ({ ...l, from: i })), { label, href: linkTo(inner, rel, target, href), from: null }]);
+  const rows = links.map((l, i) => ({ ...l, from: i }));
+  rows.splice(placeForNew(inner), 0, { label, href: linkTo(inner, rel, target, href), from: null });
+  const next = rewriteMenu(inner, links, rows);
   return next === inner ? html : applyEdits(html, [{ key: menuKey, html: next }]).html;
 }
 

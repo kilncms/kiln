@@ -86,7 +86,8 @@ test('everywhere: a 403 names what was not done, keeps the sign-in, and shows th
 
 test('everywhere: a 403 on something that was only being read is one line, and says the person is still signed in', () => {
   assert.equal(readRefused({ way: 'google', reason: 'outside your editing scope' }),
-    'The site did not allow this. You are still signed in, so please ask the site’s owner. The answer was: outside your editing scope');
+    'The site did not allow this. You are still signed in, so please ask the site’s owner.');
+  assert.match(readRefused({ way: 'google', reason: 'your access does not include scheduling' }), /The answer was: your access does not include scheduling$/);
   assert.equal(readRefused({ way: 'github' }), 'The site did not allow this. You are still signed in, so please check that you can still read the repository on GitHub.');
 });
 

@@ -64,7 +64,7 @@ export function textOf(n) {
 const letters = (n) => textOf(n).replace(/\s/g, '').length;
 const MEDIA = new Set(['img', 'picture', 'video', 'audio', 'iframe', 'object', 'embed', 'canvas', 'form', 'input', 'button', 'hr']);
 /** Something a visitor sees or uses: words, a picture, a form. */
-const shows = (n) => !SILENT.has(n.tagName) && (MEDIA.has(n.tagName) || letters(n) > 0 || !!find(n, x => MEDIA.has(x.tagName)));
+export const shows = (n) => !SILENT.has(n.tagName) && (MEDIA.has(n.tagName) || letters(n) > 0 || !!find(n, x => MEDIA.has(x.tagName)));
 const HEADING = /^h[1-6]$/;
 
 /** `html` with `cuts` ([{ start, end, text }]) made. A cut inside a larger one is left out: the larger one says what is there. */
@@ -80,7 +80,7 @@ export function cut(html, cuts) {
 }
 
 /** The cut that takes `n` out, with the blank line it would leave behind. */
-function without(html, n) {
+export function without(html, n) {
   const loc = n.sourceCodeLocation;
   if (!loc) return null;
   let start = loc.startOffset;
@@ -92,7 +92,7 @@ function without(html, n) {
 }
 
 /** The start tag of `n` as the file has it, with attributes taken off, set, or added. `set` maps a name to its new value, or to null to take it off. */
-function startTag(html, n, set) {
+export function startTag(html, n, set) {
   const loc = n.sourceCodeLocation?.startTag || n.sourceCodeLocation;
   let tag = html.slice(loc.startOffset, loc.endOffset);
   const cuts = [], add = [];
@@ -173,7 +173,7 @@ const SITE_ROLES = new Set(['banner', 'navigation', 'contentinfo', 'dialog', 'se
 // What the part with the site's own name in it is called.
 const LOGO = /(?:^|[-_])(?:logo|brand|branding|wordmark|site-?(?:title|name)|blog-?(?:title|name))(?:$|[-_])/i;
 const linksIn = (n) => findAll(n, x => x.tagName === 'a' && attrOf(x, 'href') !== undefined).length;
-const pageOnly = (n) => namesOf(n).some(x => PAGE_ONLY.test(x));
+export const pageOnly = (n) => namesOf(n).some(x => PAGE_ONLY.test(x));
 const holdsNav = (n) => !!find(n, x => x.tagName === 'nav' || attrOf(x, 'role') === 'navigation') || linksIn(n) >= 3;
 const holdsForm = (n) => !!find(n, x => x.tagName === 'form' || attrOf(x, 'data-kiln-form') !== undefined);
 
@@ -324,6 +324,15 @@ function readParts(doc, known, { dated = false } = {}) {
     if (date && within(host, date) && host !== region && !within(host, title)) date = null;
   }
   return { body, region, title, host, date, stays, isSite, frame, strays, chosen, main, cards: blocks.filter(b => b.card).length, form: !!formIn(region) };
+}
+
+/**
+ * Where a page's own content is, for its sections (own-sections.js): { region, main, isSite }, or null when that
+ * cannot be told. `isSite(n)` is only to be asked when there is no <main>: is this part the site's header, menu or footer?
+ */
+export function contentOf(doc, others = []) {
+  const parts = readParts(doc, readOthers(others));
+  return parts && { region: parts.region, main: !!parts.main, isSite: parts.isSite };
 }
 
 // ─── The content, made new ───────────────────────────────────────────────────
@@ -711,7 +720,9 @@ function rewriteAddresses(html, { from, to, fromHref, ids, frame, home }) {
 }
 
 /** The page at `from` as it reads in the folder of `to`: every address in it leads where it led. Nothing else changes. */
-export const pageMoved = (html, from, to) => rewriteAddresses(html, { from, to, fromHref: '', ids: new Set(), frame: new Set(), home: false });
+export const pageMoved = (html, from, to) => partMoved(html, from, to, new Set());
+/** The same for a part of the page at `from`: a link to one of `ids`, places on that page the part does not hold, leads to them there. */
+export const partMoved = (html, from, to, ids) => rewriteAddresses(html, { from, to, fromHref: '', ids, frame: new Set(), home: false });
 
 /**
  * The page with the mark of the menu `key` put on it, when it has that menu and only the mark is missing:
