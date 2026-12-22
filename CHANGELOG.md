@@ -6,6 +6,8 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.19.38] - 2026-12-22
+
 ### Fixed
 
 - `kiln rescue`: a page with hundreds of late pictures no longer keeps the other pages of the copy waiting while it is compared with the old site. The files a page still lacks are fetched four at a time (one at a time with a `--delay` above 250), a page that lacks none waits for nobody, and the time the fetching takes is not held against the page. Before, such pages could run out of time, and so could the phone menus of the others: the report then said they had not been compared or copied.
