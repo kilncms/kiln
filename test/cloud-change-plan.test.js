@@ -60,7 +60,7 @@ const host = (env, id = 'site-1') => { const h = env.kiln_cloud.row('SELECT * FR
 const everything = (env) => JSON.stringify([env.kiln_cloud.db.prepare('SELECT * FROM sites').all(), env.kiln_cloud.db.prepare('SELECT * FROM hosting').all(), env.kiln_cloud.db.prepare('SELECT * FROM own_moves').all()]);
 
 /** Stripe: one subscription, which counts what it charged and what it credited, by the second as Stripe does. */
-function stripe({ price = 'price_cloud', status = 'active', ending = false, currency = 'usd', post = null, preview = null, down = false, pages = {}, trialEnd = null, start = START, end = END, files = ['index.html'], slow = 0, over = {} } = {}) {
+function stripe({ pending = null, price = 'price_cloud', status = 'active', ending = false, currency = 'usd', post = null, preview = null, down = false, pages = {}, trialEnd = null, start = START, end = END, files = ['index.html'], slow = 0, over = {} } = {}) {
   const s = { price, charged: [], credited: [], calls: [], saved: new Map(), running: new Set(), gets: 0, invoice: null };
   const sub = () => ({ id: 'sub_site-1', status, currency, cancel_at_period_end: ending, trial_end: trialEnd ? trialEnd / 1000 : null, metadata: { site_id: 'site-1' }, customer: 'cus_1',
     items: { data: [{ id: 'si_1', price: { id: s.price }, current_period_start: start / 1000, current_period_end: end / 1000 }] }, ...over });
@@ -82,6 +82,7 @@ function stripe({ price = 'price_cloud', status = 'active', ending = false, curr
     }
     s.calls.push({ m, path: u.pathname, body: body ? Object.fromEntries(body) : null, key: new Headers(init.headers || {}).get('Idempotency-Key') });
     if (down) throw new Error('unreachable');
+    if (u.pathname === '/v1/invoiceitems') return pending ? jsonRes(pending(u)) : jsonRes({ data: [], has_more: false });
     if (m === 'GET') { s.gets++; return jsonRes({ ...sub(), ...(u.searchParams.getAll('expand[]').includes('latest_invoice') ? { latest_invoice: s.invoice } : {}) }); }
     if (u.pathname === '/v1/invoices/create_preview') {
       if (preview) return preview();
@@ -158,6 +159,23 @@ test('up, a site on its own host: the preview says today\'s charge to the cent a
   assert.equal((await press(env, s, { plan: 'managed', at: p.at })).body.code, 'same');
   assert.equal((await notice(env, s, T0 + 6 * 60e3)).status, 200);
   assert.deepEqual([row(env).plan, s.charged.length], ['managed', 1]);
+});
+
+test('up, with a credit from an earlier change still waiting: the preview says it stays, and what is charged is the same', { skip: d1Skip }, async () => {
+  const item = (amount, over = {}) => ({ amount, currency: 'usd', parent: { type: 'subscription_details', subscription_details: { subscription: 'sub_site-1', subscription_item: 'si_1' } }, ...over });
+  const said = async (data, more = false) => {
+    const env = world(), s = stripe({ pending: (u) => { assert.deepEqual([u.searchParams.get('customer'), u.searchParams.get('pending')], ['cus_1', 'true']); return { data, has_more: more }; }, pages: oakAt('https://www.oak.example') });
+    put(env, 'own');
+    const r = await ask(env, s, { plan: 'managed' });
+    assert.equal(r.status, 200, JSON.stringify(r.body)); assert.equal(r.body.preview.today.cents, 500);
+    return r.body.preview.say;
+  };
+  const credit = [item(-1499), item(500)];
+  assert.match(await said(credit), /plus any tax\. Your credit of \$9\.99 from the last change stays, and comes off your next payments\.$/);
+  // Another subscription of the same person, a list that is not whole, and nothing waiting: not a word.
+  assert.doesNotMatch(await said(credit.map(i => ({ ...i, parent: { subscription_details: { subscription: 'sub_other' } } }))), /credit/);
+  assert.doesNotMatch(await said(credit, true), /credit/);
+  assert.doesNotMatch(await said([]), /credit/);
 });
 
 test('up: nothing is charged for a site we could not put up, and one that does not go up after the charge says so and still has its own host', { skip: d1Skip }, async () => {
