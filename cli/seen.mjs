@@ -42,7 +42,7 @@ export function seenInPage() {
   const meet = (a, b) => ({ l: Math.max(a.l, b.l), t: Math.max(a.t, b.t), r: Math.min(a.r, b.r), b: Math.min(a.b, b.b) });
   const boxOf = (r) => ({ l: r.left, t: r.top, r: r.right, b: r.bottom });
   const NONE = { l: 0, t: 0, r: 0, b: 0 };
-  const recs = new Map(), byPart = new Map(), stood = new Set();
+  const recs = new Map(), byPart = new Map(), stood = new Set(), veiled = new Set(), owns = new Map();
   let pending = [], sheet = null;
 
   function finish() {
@@ -186,15 +186,34 @@ export function seenInPage() {
     } finally { document.adoptedStyleSheets = document.adoptedStyleSheets.filter(s => s !== hits); }
   }
 
-  /** What has a place on the page now, whoever may make it out: never what is hidden, folded to nothing or beside the window. */
+  /** Is this part, or one around it, kept from sight by its own look: nearly clear, clipped to nothing, far off the page? Told from the style alone, so also of a part in a list that is shut. */
+  function hides(e, memo = new Map()) {
+    if (!e || isBig(e)) return false;
+    if (!memo.has(e)) {
+      const cs = getComputedStyle(e), px = (v) => (/px$/.test(v) ? parseFloat(v) : 0), far = (v) => px(v) < -500, off = /absolute|fixed|relative/.test(cs.position);
+      const rect = /absolute|fixed/.test(cs.position) && /^rect\(([^)]*)\)/.exec(cs.clip || ''), cut = rect && rect[1].split(/[ ,]+/).map(v => (v === 'auto' ? null : parseFloat(v)));
+      const m = /^matrix\(([^)]*)\)/.exec(cs.transform || ''), t = m && m[1].split(',').map(Number), shift = (cs.translate === 'none' ? '' : cs.translate).split(' ').map(px);
+      memo.set(e, Number(cs.opacity) < DIM || (cs.clipPath !== 'none' && !clipLeaves(cs.clipPath, { width: 100, height: 100 })) || !!(cut && cut[0] !== null && cut[1] !== null && cut[2] !== null && cut[3] !== null && (cut[2] - cut[0] < 2 || cut[1] - cut[3] < 2))
+        || (off && (far(cs.top) || far(cs.left))) || far(cs.marginLeft) || far(cs.marginTop) || far(cs.textIndent) || !!(t && (Math.abs(t[0]) + Math.abs(t[1]) < 0.02 || t[5] < -900)) || (shift[1] || 0) < -900 || hides(e.parentElement, memo));
+    }
+    return memo.get(e);
+  }
+  /** Which of these numbered parts are kept from sight that way. */
+  const hidden = (ks) => { const memo = new Map(); return ks.filter(k => { const l = [...document.querySelectorAll(`[${K}="${k}"]`)]; return l.length && l.every(e => hides(e, memo)); }); };
+  /** What has a place on the page now, whoever may make it out: never what is hidden, folded to nothing or beside the window. What only its own look keeps from sight is `veiled`. */
   function standing(list) {
     const thin = new Map(), folded = (e) => { if (!e || isBig(e)) return false; if (!thin.has(e)) { const r = e.getBoundingClientRect(), cs = getComputedStyle(e); thin.set(e, ((r.height < 3 && cs.overflowY !== 'visible') || (r.width < 3 && cs.overflowX !== 'visible')) || folded(e.parentElement)); } return thin.get(e); };
+    const memo = new Map(), say = (k, t) => { const s = owns.get(k) || new Set(); if (t && s.size < 14) s.add(t); owns.set(k, s); };
     for (const x of list) if (x.k !== null) stood.add(x.k);
     for (const e of document.querySelectorAll(`[${K}]`)) {
       const k = e.getAttribute(K);
-      if (stood.has(k)) continue;
       const r = e.getBoundingClientRect();
-      if (r.width > 0 && r.height > 0 && r.right > 1 && r.left < innerWidth - 1 && e.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && !folded(e.parentElement)) stood.add(k);
+      if (r.width > 0 && r.height > 0 && r.right > 1 && r.left < innerWidth - 1 && e.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && !folded(e.parentElement)) {
+        if (!stood.has(k)) { if (r.bottom + scrollY < 1 || hides(e, memo)) { veiled.add(k); continue; } stood.add(k); }
+        // what it says itself, and all that is in it: a script may put other words in the same place
+        const t = plain([...e.childNodes].filter(n => n.nodeType === 3).map(n => n.data).join(' '));
+        say(k, t); if (e.childElementCount && e.textContent.length < 400) say(k, plain(e.textContent));
+      }
     }
   }
   const sure = (v) => !!(v.yes || (v.geo && !v.no) || v.unsure);
@@ -256,7 +275,7 @@ export function seenInPage() {
 
   /** Everything in sight since the last clear(). `doubt`: only the picture could tell, and it was not asked. */
   const told = () => ({ list: [...recs.values()].filter(sure).map(({ yes, no, geo, unsure, ...v }) => ({ ...v, doubt: !yes && !(geo && !no) })), whole: [...byPart].map(([k, s]) => [k, [...s]]), here: [...new Set([...document.querySelectorAll(`[${K}]`)].map(e => e.getAttribute(K)))],
-    links: [...document.querySelectorAll(DOES)].slice(0, 3000).map(e => [e.getAttribute(K), plain(e.textContent), e.tagName === 'A' ? e.href : '']), stood: [...stood] });
+    links: [...document.querySelectorAll(DOES)].slice(0, 3000).map(e => [e.getAttribute(K), plain(e.textContent), e.tagName === 'A' ? e.href : '']), stood: [...stood], veiled: [...veiled].filter(k => !stood.has(k)), owns: [...owns].map(([k, s]) => [k, [...s]]) });
   const shown = (el) => { if (!el || !el.isConnected) return false; const r = el.getBoundingClientRect(); return r.width > 2 && r.height > 2 && el.checkVisibility({ opacityProperty: true, visibilityProperty: true }); };
   /** Open each folded <details> in `root` in turn, as a visitor may. */
   async function folds(root, o, most = 14) {
@@ -266,7 +285,7 @@ export function seenInPage() {
   const saw = (el) => { const ks = new Set([el, ...el.querySelectorAll('*')].map(e => e.getAttribute(K)).filter(k => k !== null)), t = squash(el.textContent); for (const v of recs.values()) if (sure(v) && (v.k !== null ? ks.has(v.k) : ks.size === 0 && v.t === t && v.h === (el.href || ''))) return true; return false; };
   /** What stands where, for a page looked at twice. */
   const places = () => { const l = look(); stack(l); return l.filter(x => !x.late).map(x => ({ k: x.k, t: x.t, kind: x.kind, i: x.i, b: x.b, o: !x.over })); };
-  window.__kilnEyes = { note, told, folds, saw, places, blank, clear: () => { recs.clear(); byPart.clear(); stood.clear(); } };
+  window.__kilnEyes = { note, hidden, told, folds, saw, places, blank, clear: () => { recs.clear(); byPart.clear(); stood.clear(); veiled.clear(); owns.clear(); } };
 }
 
 // ─── the picture ─────────────────────────────────────────────────────────────
@@ -375,7 +394,7 @@ export function strangers({ shut, open, seen, page, url }) {
 }
 
 /** What several looks at the old site's open menu saw together. */
-export const together = (...looks) => { const l = looks.filter(Boolean), all = (name) => l.flatMap(x => x[name] || []), once = (name) => [...new Set(all(name))]; return l.length < 2 ? l[0] : { list: all('list'), whole: all('whole'), here: once('here'), links: all('links'), stood: once('stood') }; };
+export const together = (...looks) => { const l = looks.filter(Boolean), all = (name) => l.flatMap(x => x[name] || []), once = (name) => [...new Set(all(name))]; return l.length < 2 ? l[0] : { list: all('list'), whole: all('whole'), here: once('here'), links: all('links'), owns: all('owns'), stood: once('stood'), veiled: once('veiled').filter(k => !l.some(x => x.stood?.includes(k))) }; };
 const APART = /^(script|style|noscript|template|option|optgroup|svg|title|br|wbr)$/;
 /**
  * The words, links, buttons and fields under these parts that never had a
@@ -384,21 +403,26 @@ const APART = /^(script|style|noscript|template|option|optgroup|svg|title|br|wbr
  * not have. No press, no finger, no Tab key and no wider window brought them
  * out, and in the copy one of those might. Answers the topmost part of each.
  * What the script drew anew, with the same words at the same address, is
- * there. roots: the parts the menu is made of; stop: what is never left out.
+ * there. So is a part whose place was taken by other words: those of the copy
+ * were never read there. roots: the parts the menu is made of; stop: what is
+ * never left out; kept: parts the copy hides as the old site did.
  */
-export function neverStood({ seen, page, url, roots, stop = [] }) {
+export function neverStood({ seen, page, url, roots, stop = [], kept = [] }) {
   if (!seen.stood) return [];
-  const stood = new Set(seen.stood), out = new Set(), all = [];
+  const stood = new Set([...seen.stood, ...kept]), owns = new Map(), out = new Set(), all = [];
+  for (const [k, l] of seen.owns || []) owns.set(k, [...(owns.get(k) || []), ...l]);
   for (const r of roots) if (page.has(r)) (function go(k) { if (APART.test(page.get(k).tag)) return; all.push(k); page.get(k).kids.forEach(go); })(r);
   const other = (k) => k === null || k === undefined || !page.has(k) || /^m/.test(k), drawn = seen.list.filter(v => other(v.k)), anew = new Set([...(seen.links || []).filter(([k]) => other(k)).map(([, t, h]) => `${t}|${h}`), ...drawn.map(v => `${plain(v.t)}|${v.h || ''}`)]), said = new Set(drawn.map(v => plain(v.t)));
   const own = (n) => n.childNodes.filter(c => c.nodeName === '#text').map(c => c.value).join(' '), does = (p) => p.href !== undefined || p.tag === 'button';
   const holds = (k) => { const p = page.get(k); return does(p) || /[\p{L}\p{N}]/u.test(own(p.n)) || /^(select|textarea)$/.test(p.tag) || (p.tag === 'input' && !/^(hidden|checkbox|radio)$/i.test(getAttr(p.n, 'type') || '')); };
-  const ghost = (k) => { const p = page.get(k); return !stood.has(k) && !/^m/.test(k) && !(does(p) ? anew.has(`${plain(wordsIn(p.n))}|${p.href !== undefined ? full(p.href, url) : ''}`) : wordy(own(p.n)) && said.has(plain(own(p.n)))); };
-  const inside = new Set(all), full_ = new Set(all.filter(holds)), ghosts = new Set([...full_].filter(ghost));
+  const number = (t) => t.replace(/^\d{1,3}$/, '0');
+  const others = (k) => { const w = plain(own(page.get(k).n)), l = owns.get(k); return !!l && l.length > 0 && wordy(w) && !kept.includes(k) && !l.some(t => t === w || number(counted(t)) === number(counted(w)) || (w.length > 3 && t.includes(w))); };
+  const ghost = (k) => { const p = page.get(k); return (!stood.has(k) || others(k)) && !/^m/.test(k) && !(does(p) ? anew.has(`${plain(wordsIn(p.n))}|${p.href !== undefined ? full(p.href, url) : ''}`) : wordy(own(p.n)) && said.has(plain(own(p.n)))); };
+  const inside = new Set(all), full_ = new Set(all.filter(holds)), ghosts = new Set([...full_].filter(ghost)), has = (k) => stood.has(k) && !ghosts.has(k);
   for (const k of ghosts) {
     if (stop.includes(k)) continue;
     let top = k;
-    for (let up = page.get(k).up; up !== null && inside.has(up) && !roots.includes(up) && !stood.has(up) && !under(page, up).some(x => stop.includes(x) || stood.has(x) || (full_.has(x) && !ghosts.has(x))); up = page.get(up).up) top = up;
+    for (let up = page.get(k).up; up !== null && inside.has(up) && !roots.includes(up) && !stood.has(up) && !under(page, up).some(x => stop.includes(x) || has(x) || (full_.has(x) && !ghosts.has(x))); up = page.get(up).up) top = up;
     out.add(top);
   }
   for (const k of [...out]) for (const x of under(page, k)) if (x !== k) out.delete(x);
