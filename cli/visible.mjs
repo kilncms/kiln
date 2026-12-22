@@ -1167,7 +1167,7 @@ export async function openChecker({ browser: which, held = () => null, out, shee
   if (found.error) return { error: found.error === NO_BROWSER ? NO_BROWSER : found.error };
   let browser;
   try { browser = await startBrowser(pw, found.path); }
-  catch (e) { return { error: `The browser at ${found.path} did not start (${String(e.message).split('\n')[0]}).` }; }
+  catch (e) { return { error: 'The browser that looks at the two side by side did not start.', why: `The browser at ${found.path} did not start (${String(e.message).split('\n')[0]}).` }; }
   const ua = `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${browser.version().split('.')[0]}.0.0.0 Safari/537.36 kiln-rescue/0.1`;
   // Animations are left on: a page that shows everything at once to people who
   // asked for less motion would hide its fault from this look at it.
@@ -1237,7 +1237,7 @@ export async function openChecker({ browser: which, held = () => null, out, shee
       await page.waitForTimeout(150);
       const opened = await within(12000, page.evaluate(() => window.__kilnSeen.openers())).catch(() => []);
       held_still = true;
-      const pressed = menu ? await within(25000, trialMenu(page, { stamped, wideSeen: Object.entries(seen.wide.parts).filter(([, v]) => v.see === 2).map(([k]) => k) })).catch((e) => ({ state: 'unknown', error: String(e.message).split('\n')[0] })) : null;
+      const pressed = menu ? await within(38000, trialMenu(page, { stamped, wideSeen: Object.entries(seen.wide.parts).filter(([, v]) => v.see === 2).map(([k]) => k) })).catch((e) => ({ state: 'unknown', error: String(e.message).split('\n')[0] })) : null;
       return { ...seen, ...seenWide, missing, openers: opened, menu: pressed };
     } finally { await ctx.close().catch(() => {}); }
   }
@@ -1277,14 +1277,32 @@ export async function openChecker({ browser: which, held = () => null, out, shee
     await serveCopy(ctx, page, () => html, at);
     const run = (fn, ...a) => page.evaluate(([f, x]) => window.__kilnMenu[f](...x), [fn, a]);
     const wait = (ms) => page.waitForTimeout(ms);
+    const open = async (h, wire) => {
+      html = wire ? withMenu(h) : h;
+      await page.goto(at + href, { waitUntil: 'load', timeout }).catch((e) => { if (!/Timeout/i.test(e.message)) throw e; });
+      await page.evaluate(() => (document.fonts ? Promise.race([document.fonts.ready.then(() => true), new Promise(r => setTimeout(r, 1500))]) : true)).catch(() => {});
+      await wait(60);
+    };
     return {
       close: () => ctx.close().catch(() => {}),
+      /** What the page shows with its menu shut, on a phone and on a computer: only what stands still. */
+      async look(h, { wire = false } = {}) {
+        const out = {};
+        for (const [w, size] of [['wide', WIDE], ['narrow', NARROW]]) {
+          await page.setViewportSize(size);
+          await open(h, wire);
+          // with every picture there: one that comes a moment later moves what is below it
+          await page.evaluate(() => { for (const i of document.images) i.loading = 'eager'; return Promise.race([Promise.all([...document.images].map(i => (i.complete ? null : new Promise(r => { i.onload = i.onerror = r; })))).then(() => true), new Promise(r => setTimeout(r, 3000))]); }).catch(() => {});
+          const a = await run('sight');
+          await wait(140);
+          const b = new Set((await run('sight')).map(x => JSON.stringify(x)));
+          out[w] = a.filter(x => b.has(JSON.stringify(x)));
+        }
+        return out;
+      },
       async run(h, want) {
-        html = want.wire ? withMenu(h) : h;
         await page.setViewportSize(NARROW);
-        await page.goto(at + href, { waitUntil: 'load', timeout }).catch((e) => { if (!/Timeout/i.test(e.message)) throw e; });
-        await page.evaluate(() => (document.fonts ? Promise.race([document.fonts.ready.then(() => true), new Promise(r => setTimeout(r, 1500))]) : true)).catch(() => {});
-        await wait(60);
+        await open(h, want.wire);
         const links = (want.links || []).map(l => l.id), of = [...new Set([...links, ...(want.subs || []).flatMap(s => s.links)])], texts = want.texts || [];
         const toggle = want.toggle ?? null, made = '[data-kiln-menu-made]';
         const spot = async () => (toggle !== null ? run('spot', toggle) : page.evaluate((s) => { const e = document.querySelector(s); if (!e) return null; const r = e.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2, shown: r.width > 0, free: true }; }, made));
@@ -1306,6 +1324,7 @@ export async function openChecker({ browser: which, held = () => null, out, shee
         if (!out.toggle) return out;
         const m = await run('measure', of, texts);
         out.parts = m.parts; out.texts = m.texts;
+        out.seen = await run('sight');
         if (want.looks) out.looks = await run('looks', want.ids);
         if (!Object.values(m.parts).some(p => p.hit) && !m.texts.some(Boolean)) return out;
         for (const s of want.subs || []) {
@@ -1313,6 +1332,7 @@ export async function openChecker({ browser: which, held = () => null, out, shee
           await page.evaluate((id) => document.querySelector(`[data-kx="${id}"]`)?.click(), s.t);
           await wait(60); await run('rest');
           const got = await run('measure', s.links);
+          out.seen.push(...await run('sight'));
           out.subs.push(Object.values(got.parts).filter(p => p.shown).length * 2 >= s.links.length);
           await page.evaluate(([id, back]) => (document.querySelector(`[data-kiln-menu-back][data-kx="${back}"]`) || document.querySelector(`[data-kx="${id}"]`))?.click(), [s.t, s.back]);
           await wait(30);

@@ -9,6 +9,9 @@ import path from 'node:path';
 import os from 'node:os';
 import { findBrowser, loadPlaywright, startBrowser } from '../cli/render.mjs';
 import { attrsByNumber, carryMenu, changeMenu, menuLines, opsOf, plainPlan, planMenu, settle } from '../cli/menus.mjs';
+import * as MENUS from '../cli/menus.mjs';
+import { plainMenuLine } from '../cli/rescue.mjs';
+import { withoutCommands } from '../worker/bring.js';
 import { stampPage, treeOf, unstampPage } from '../cli/visible.mjs';
 import { autotag } from '../src/autotag.js';
 import { applyEdits } from '../src/engine.js';
@@ -58,6 +61,58 @@ test('menus: the report says which menu each page has, and says "every page" onl
   assert.ok(!L.includes('/c/') && !/[\u2013\u2014]|--|npx/.test(L));
 });
 
+test('menus: a style is read once from front to back, and a semicolon inside brackets or quotes ends nothing', () => {
+  const m = MENUS.parseStyle('color: red; background: url("data:image/png;base64,AA;BB)") no-repeat; --x: "a;b"; MAX-height : 3px');
+  assert.deepEqual([...m], [['color', 'red'], ['background', 'url("data:image/png;base64,AA;BB)") no-repeat'], ['--x', '"a;b"'], ['max-height', '3px']]);
+  const t0 = Date.now(); MENUS.parseStyle(';'.repeat(200000));
+  assert.ok(Date.now() - t0 < 500, `${Date.now() - t0} ms`);
+});
+
+test('menus: a menu carried to a page nobody opened leaves out words the first page did not show, and shows no part that page hides', () => {
+  const at = (more, li = '') => stampPage(`<html><body><header><nav class="n"><ul><li><a href="/">Home</a></li><li${li}><a href="/b/">Bread</a></li>${more}</ul></nav><button class="b">x</button></header></body></html>`);
+  const from = at('<li><a href="/s/">Staff prices</a></li>'), to = at('<li><a href="/s/">Staff prices</a></li><li><a href="/o/">Old draft</a></li>', ' style="display:none"');
+  const no = (html, what) => { let k; for (const [n, a] of attrsByNumber(html)) if (what(a)) k ??= n; return k; }, by = (html, href) => no(html, a => a.href === href);
+  const liOf = (html, i) => String(Number(by(html, i)) - 1);
+  const list = no(from, a => a.class === 'n'), plain = plainPlan(list, no(from, a => a.class === 'b'), null, [by(from, '/s/')]);
+  plain.sets.set(liOf(from, '/b/'), { menu: { s: { display: 'block !important' } } });
+  const got = carryMenu(plain, from, to), left = [...got.marks].filter(([, v]) => 'data-kiln-menu-skip' in v).map(([k]) => k);
+  assert.deepEqual(left.sort(), [by(to, '/s/'), by(to, '/o/')].sort());
+  assert.equal(got.sets.size, 0, 'what that page hides by its own style is not given the look of the first page');
+  assert.equal(carryMenu(plain, from, from).sets.size, 1);
+});
+
+test('menus: what the copy shows is asked for against what the old site showed, and a page on a computer against itself', () => {
+  const knows = MENUS.knower([{ k: '1', t: 'Bread', h: '/b/' }, { k: '2', t: 'Rye loaf', h: '' }]), x = (k, t, h = '') => ({ k, t, a: null, h, b: [0, 0, 9, 9], o: true });
+  assert.deepEqual(MENUS.leaksOf(knows, [x('1', 'Bread'), x('9', 'Bread', '/b/'), x('9', 'Bread', '/trade/'), x(null, 'rye bread'), x(null, 'Staff rye'), x('7', 'there before')], [x('7', 'there before')]).map(l => `${l.t} ${l.h}`), ['Bread /trade/', 'Staff rye ']);
+  const a = [x('1', 'Bread'), x('2', 'Rye')];
+  assert.deepEqual(MENUS.differs(a, a), []);
+  assert.deepEqual(MENUS.differs(a, [{ ...a[0], b: [0, 9, 9, 9] }, { ...a[1], o: false }, x('3', 'New')]), ['Bread', 'Rye', 'New']);
+});
+
+test('menus: a menu as broad as a phone is no broader on a computer than the old one was there', () => {
+  const menu = { toggle: '1', box: '2', changes: [{ k: '2', from: { style: '' }, to: { style: 'width: 390px' } }], away: [], pieces: [] }, width = (m) => planMenu({ ...menu, ...m }, new Map()).sets.get('2').menu.s.width;
+  assert.equal(width({}), '100vw');
+  assert.equal(width({ broad: 432 }), 'min(100vw, 432px)');
+  assert.equal(width({ broad: 1440 }), '100vw');
+});
+
+test('menus: the report says where the menu was not tried, what stays hidden and what does not open, in sentences an owner gets to read', () => {
+  const p = (href, menu) => ({ href, menu: { label: 'Menu', ...menu } });
+  const L = menuLines([p('/', { state: 'works', kept: ['Trade prices'], closed: ['Cakes'], late: ['Rye'], others: ['Shop categories'], apart: true }), p('/a/', { state: 'works', carried: true }), p('/b/', { state: 'untried' })], 4), text = L.join('\n');
+  assert.match(L[0], /works on the home page, \/a\/\. .*On \/a\/ it was not tried: that page has the same header/);
+  assert.match(text, /not tried on \/b\/, and it may not open there/);
+  assert.match(text, /"Trade prices" is in the page, but the menu does not show it\. .*so it stays hidden/);
+  assert.match(text, /the list under "Cakes" does not open in the copy/);
+  assert.match(text, /no time to open every list in the old menu, so "Rye" does not show/);
+  assert.match(text, /another button that looks like one for a menu, "Shop categories"\. That one was not made to work/);
+  assert.match(text, /its own list of links.*After a change in Site menu/);
+  assert.equal(withoutCommands(text), text, 'nothing of it is cut from the report in the dashboard');
+  assert.ok(!/every page/.test(text));
+  // a page whose button is known from its words alone
+  const odd = [{ href: '/c/', found: true, known: false, label: 'Menu' }], known = { href: '/', found: true, known: true, label: 'Menu' };
+  for (const l of [plainMenuLine(odd, true), plainMenuLine([known, ...odd], true)]) assert.match(withoutCommands(l), /button "Menu" does not open the menu on a phone[^.]*on \/c\//);
+});
+
 // ─── with a browser ──────────────────────────────────────────────────────────
 // A page for each kind of phone menu. Nothing is asked of the network.
 
@@ -69,7 +124,7 @@ const KINDS = ['class', 'style', 'far', 'side', 'drawn', 'body', 'native', 'subs
 const NAMES = ['First', 'Second', 'Third', 'Fourth'], HREFS = ['/', '/class/', '/style/', '/far/'];
 const li = NAMES.map((n, i) => `<li><a href="${HREFS[i]}">${n}</a></li>`).join('');
 const BASE = 'body{margin:0;font:18px/1.5 sans-serif}header{display:flex;justify-content:space-between;align-items:center;height:60px;padding:0 16px;background:#123;position:relative}header a{color:#fff}ul{list-style:none;margin:0;padding:0}.wide ul{display:flex;gap:20px}main{padding:20px;min-height:1500px}.b{width:44px;height:44px;background:none;border:0;color:#fff;font-size:24px}@media(min-width:800px){.b{display:none}}@media(max-width:799px){.wide{display:none}}';
-const doc = ({ header, css = '', js = '', after = '', title }) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${title}</title><meta name="viewport" content="width=device-width, initial-scale=1"><style>${BASE}${css}</style></head><body><header><a href="/" class="logo">Bakery</a>${header}</header><main><h1>Page ${title}</h1><p>Bread, buns and good coffee, every day from seven.</p><p>${KINDS.map(k => `<a href="/${k}/">Go to ${k}</a>`).join(' ')}</p></main>${after}<script>${js}</script></body></html>`;
+const doc = ({ header, css = '', js = '', after = '', title, all = KINDS }) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${title}</title><meta name="viewport" content="width=device-width, initial-scale=1"><style>${BASE}${css}</style></head><body><header><a href="/" class="logo">Bakery</a>${header}</header><main><h1>Page ${title}</h1><p>Bread, buns and good coffee, every day from seven.</p><p>${all.map(k => `<a href="/${k}/">Go to ${k}</a>`).join(' ')}</p></main>${after}<script>${js}</script></body></html>`;
 const WIDE = `<nav class="wide"><ul>${li}</ul></nav>`, B = (more = '') => `<button class="b" id="b" aria-label="Open the menu" ${more}>&#9776;</button>`;
 const PANEL = '.p{position:absolute;top:60px;left:0;right:0;background:#246;padding:12px}.p a{display:block;padding:10px;color:#fff}';
 const on = (what) => `const b = document.getElementById('b'), p = document.getElementById('p'); b.addEventListener('click', () => { ${what} });`;
@@ -101,26 +156,47 @@ const SITE = {
   // a script gives the header its classes by the width of the window, and the page comes with those of a phone
   width: { header: `<nav class="p" id="p"><ul>${li}</ul></nav><button class="t" id="b" aria-label="Menu">&#9776;</button>`, css: '.t{display:none}.is-small .t{display:block}.p ul{display:flex;gap:9px}.is-small .p{display:none}.is-small .p.o{display:block;position:absolute;top:60px;left:0;right:0;background:#246}.is-small .p ul{display:block}', js: `document.body.className = 'is-small'; const fit = () => { document.body.className = innerWidth < 900 ? 'is-small' : 'is-large'; }; fit(); addEventListener('resize', fit); ${on("p.classList.toggle('o');")}` },
 };
+// Pages with something the old site keeps to itself, and menus a copy got wrong once. Not one word is in the copy's sight that is not in the original's.
+const T = '<button class="t" aria-label="Menu" aria-expanded="false">&#9776;</button>', NAV = (more = '') => `<nav id="p" class="q"><ul>${li}${more}</ul></nav>`;
+const Q = '.t{display:none;background:none;border:0;color:#fff;font-size:24px}.q a{color:#fff}.q ul{display:flex;gap:14px}.in{display:none}.plus{display:none}.staff{display:none}body.signed .staff{display:block}@media(max-width:799px){.t{display:block}.q{display:none;position:absolute;top:60px;left:0;right:0;background:#246;padding:12px;z-index:3}.q.o{display:block}.q ul{display:block}.q .in.o{display:block}.plus{display:inline-block}}';
+const OPENS = "const p = document.getElementById('p'); document.querySelector('.t').onclick = () => p.classList.toggle('o'); for (const x of document.querySelectorAll('.plus')) x.onclick = () => x.nextElementSibling.classList.toggle('o');";
+const branch = (name, inside) => `<li><a href="/keeps/#${name}">${name}</a><button class="plus" aria-label="Open the list">+</button><ul class="in">${inside}</ul></li>`;
+const KEEPS = {
+  // links and words only members see, a draft, and a list that does open (a hidden link beside it once stopped every list)
+  keeps: { header: T + NAV(`${branch('Cakes', '<li><a href="/keeps/#w">Wedding cake</a></li><li class="staff"><a href="/keeps/#c">Cost list</a></li>')}<li class="staff"><a href="/keeps/#m">My account</a></li><li style="display:none"><a href="/keeps/#d">Summer draft</a></li>`).replace('</nav>', '<div class="staff"><p>Rye 1.10, code MILL22</p><a href="/keeps/#t">Trade order form</a></div></nav>'), css: Q, js: OPENS },
+  // more lists than there is patience for
+  lists: { header: T + NAV(Array.from({ length: 17 }, (_, i) => branch(`Group${i + 1}`, `<li><a href="/keeps/#g${i}">Thing${i + 1}</a></li>`)).join('') + branch('Last', '<li><a href="/keeps/#z">Zebra</a></li><li class="staff"><a href="/keeps/#k">Staff rota</a></li>')), css: Q, js: OPENS },
+  // no menu on a phone: the plain one has what a computer shows, at rest or under the pointer
+  plain: { header: `<nav class="wide"><ul>${li}<li class="has"><a href="/keeps/#b">Bread<span hidden> for resellers</span></a><ul class="fly"><li><a href="/keeps/#r">Rye loaf</a></li><li class="staff"><a href="/keeps/#s">Staff loaf</a></li></ul></li><li style="display:none"><a href="/keeps/#p">Staff prices</a></li></ul></nav>`, css: '.fly{display:none;position:absolute}.has:hover .fly{display:block}.staff{display:none!important}' },
+  // the bar with the button is drawn by a script, on a phone only
+  bar: { header: `<nav id="top"><ul>${li}</ul></nav>`, css: '#top ul{display:flex;gap:20px}.mean{position:absolute;top:0;left:0;width:100%;min-height:60px;background:#0c1923;z-index:50}.mean a{display:block;color:#fff;padding:10px}.reveal{position:absolute!important;right:10px;top:8px;width:26px;height:26px}.reveal span{display:block;height:3px;background:#fff;margin-top:4px}.mean nav{margin-top:60px;background:#0c1923}', js: "const top_ = document.getElementById('top'); function fit() { let bar = document.querySelector('.mean'); if (innerWidth <= 767) { if (bar) return; top_.style.display = 'none'; bar = document.createElement('div'); bar.className = 'mean'; bar.innerHTML = '<a href=\"#nav\" class=\"reveal menu-reveal\"><span></span><span></span><span></span></a><nav><ul style=\"display:none\">' + top_.querySelector('ul').innerHTML + '</ul></nav>'; document.body.prepend(bar); const u = bar.querySelector('ul'); bar.querySelector('a').onclick = (e) => { e.preventDefault(); u.style.display = u.style.display === 'none' ? 'block' : 'none'; }; } else { if (bar) bar.remove(); top_.style.display = ''; } } fit(); addEventListener('resize', fit);" },
+  // two buttons, two menus
+  pair: { header: `<button class="t c" aria-label="Shop categories menu">&#9776;</button>${T.replace('class="t"', 'class="t m"')}${NAV()}<nav id="c" class="q"><a href="/keeps/#1">Rye</a> <a href="/keeps/#2">White</a></nav>`, css: Q, js: "for (const [b, m] of [['.c', 'c'], ['.m', 'p']]) document.querySelector(b).onclick = () => document.getElementById(m).classList.toggle('o');" },
+  // links that come in one after the other, each by a style of its own; and a height the script measured
+  steps: { header: T + NAV(), css: `${Q}@media(max-width:799px){.q li{opacity:0;transform:translateX(-30px)}}`, js: "const p = document.getElementById('p'); document.querySelector('.t').onclick = () => { const o = p.classList.toggle('o'); p.querySelectorAll('li').forEach((l, i) => setTimeout(() => { l.style.opacity = o ? 1 : ''; l.style.transform = o ? 'none' : ''; }, i * 30)); };" },
+  high: { header: T + NAV(), css: `${Q}@media(max-width:799px){.q{display:block;max-height:0;overflow:hidden;padding:0}}`, js: "const p = document.getElementById('p'); document.querySelector('.t').onclick = () => { p.style.maxHeight = p.style.maxHeight ? '' : p.scrollHeight + 'px'; };" },
+};
 const TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'text/javascript' };
+const SITES = { site: SITE, keeps: KEEPS };
 const listen = (fn) => new Promise(r => { const s = http.createServer(fn); s.listen(0, '127.0.0.1', () => r({ url: `http://127.0.0.1:${s.address().port}`, close: () => { s.closeAllConnections?.(); s.close(); } })); });
 
-let made = null;
-/** The site is copied once, the way the service does it: a plain run, with --menu-shim, into a folder named from where it runs. */
-const ready = () => (made ||= (async () => {
+const made = {};
+/** Each of the two sites is copied once, the way the service does it: a plain run, with --menu-shim, into a folder named from where it runs. */
+const ready = (which = 'site', SITE = SITES[which]) => (made[which] ||= (async () => {
   const site = await listen((req, res) => {
-    const k = new URL(req.url, 'http://x').pathname.replace(/^\/|\/$/g, '') || 'class';
+    const k = new URL(req.url, 'http://x').pathname.replace(/^\/|\/$/g, '') || Object.keys(SITE)[0];
     if (!SITE[k]) { res.writeHead(404).end(); return; }
-    const html = doc({ title: k, ...SITE[k] });
+    const html = doc({ title: k, all: Object.keys(SITE), ...SITE[k] });
     res.writeHead(200, { 'content-type': TYPES['.html'] }).end(k === 'width' ? html.replace('<body>', '<body class="is-small">') : html);
   });
-  const child = spawn(process.execPath, [fileURLToPath(new URL('../cli/index.mjs', import.meta.url)), 'rescue', site.url, '--out=site', '--menu-shim', '--max-minutes=10', '--delay=0'], { cwd: TMP, env: { ...process.env, NO_COLOR: '1', KILN_TELEMETRY: '0' } });
+  const child = spawn(process.execPath, [fileURLToPath(new URL('../cli/index.mjs', import.meta.url)), 'rescue', site.url, `--out=${which}`, '--menu-shim', '--max-minutes=10', '--delay=0'], { cwd: TMP, env: { ...process.env, NO_COLOR: '1', KILN_TELEMETRY: '0' } });
   let said = '';
   child.stdout.on('data', d => { said += d; }); child.stderr.on('data', d => { said += d; });
   const code = await new Promise(r => child.on('close', r));
   assert.equal(code, 0, said);
   if (process.env.SAY) console.error(said.split('\n').filter(l => /phone menu/.test(l)).map(l => l.slice(0, 170)).join('\n'));
-  site.close();
-  const dir = path.join(TMP, 'site');
+  if (which === 'site') site.close(); else ends.push(() => site.close());
+  const dir = path.join(TMP, which);
   const copy = await listen((req, res) => {
     let f = path.join(dir, decodeURIComponent(new URL(req.url, 'http://x').pathname));
     if (existsSync(f) && statSync(f).isDirectory()) f = path.join(f, 'index.html');
@@ -129,7 +205,7 @@ const ready = () => (made ||= (async () => {
   });
   const b = await startBrowser(pw, browser.path);
   ends.push(() => b.close(), () => copy.close());
-  return { said, dir, b, url: copy.url, html: (k) => readFileSync(path.join(dir, k, 'index.html'), 'utf8'), report: readFileSync(path.join(dir, 'RESCUE-REPORT.md'), 'utf8') };
+  return { said, dir, b, url: copy.url, old: site.url, html: (k) => readFileSync(path.join(dir, k, 'index.html'), 'utf8'), report: readFileSync(path.join(dir, 'RESCUE-REPORT.md'), 'utf8') };
 })());
 
 const WORDS = { subs: ['First', 'Fourth'] };
@@ -266,6 +342,81 @@ test('menus, in a browser: the editor changes the menu of such a copy as before,
       const seen = await inSight(page);
       assert.ok(holds(seen, kind), `${kind}: ${seen}`);
       if (kind === 'width') assert.ok(seen.includes('Cakes'), 'one menu for both widths shows the change on a phone');
+    }
+  } finally { await page.close(); }
+});
+
+/** The words in sight, with where they stand: not see-through, not cut off, not beside the window. */
+const wordsNow = (page) => page.evaluate(() => {
+  const out = [], w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT), g = document.createRange();
+  for (let n; (n = w.nextNode());) {
+    const e = n.parentElement;
+    if (!n.data.trim() || !e.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
+    g.selectNodeContents(n);
+    const r = g.getBoundingClientRect();
+    let [l, t, x, b] = [Math.max(0, r.left), r.top, Math.min(innerWidth, r.right), r.bottom];
+    for (let p = e; p && p !== document.body; p = p.parentElement) if (/hidden|clip/.test(getComputedStyle(p).overflowY)) { const q = p.getBoundingClientRect(); l = Math.max(l, q.left); x = Math.min(x, q.right); t = Math.max(t, q.top); b = Math.min(b, q.bottom); }
+    if (x - l < 2 || b - t < 2) continue;
+    const o = document.elementFromPoint((l + x) / 2, (t + b) / 2);
+    out.push(`${n.data.replace(/\s+/g, ' ').trim()} @${[r.left, r.top + scrollY].map(Math.round)}${t < innerHeight && o && o !== e && !o.contains(e) && !e.contains(o) ? ' covered' : ''}`);
+  }
+  return out;
+});
+/** Every state a visitor can bring a page to: shut, open, each list open, at the width of a phone and of a computer, with the pointer on each part of the menu. */
+async function everyState(b, address) {
+  const all = new Set(), out = {}, page = await b.newPage({ viewport: { width: 1440, height: 900 } });
+  const add = async () => { const now = await wordsNow(page); for (const w of now) all.add(w.replace(/ @.*/, '')); return now; };
+  try {
+    await page.goto(address); await page.waitForTimeout(200);
+    out.wide = await add();
+    for (const e of await page.locator('header li:visible').all()) { await e.hover({ timeout: 1000 }); await add(); }
+    await page.mouse.move(700, 800);
+    await page.setViewportSize({ width: 390, height: 844 }); await page.goto('about:blank'); await page.goto(address); await page.waitForTimeout(200);
+    out.shut = await add(); out.open = [];
+    for (const t of await page.locator('.t:visible, .reveal:visible, [data-kiln-menu-toggle]:visible').all()) {
+      await t.click(); await page.waitForTimeout(400); out.open.push(...await add());
+      for (let i = 0, n = await page.locator('.plus').count(); i < n; i++) { await page.locator('.plus').nth(i).evaluate(e => e.click()); await add(); }
+      await t.click(); await page.waitForTimeout(400);
+    }
+    return { all, ...out };
+  } finally { await page.close(); }
+}
+
+const holdsBack = async (kind) => {
+  const { b, url, old } = await ready('keeps'), was = await everyState(b, `${old}/${kind}/`), now = await everyState(b, `${url}/${kind}/`);
+  const known = new Set([...was.all].flatMap(t => t.toLowerCase().split(' ')));
+  assert.deepEqual([...now.all].filter(t => !t.toLowerCase().split(' ').every(w => known.has(w))), [], `${kind}: every word was in sight on the old site`);
+  assert.deepEqual(now.wide, was.wide, `${kind}: the same words in the same places on a computer`);
+  for (const w of [...NAMES, ...(kind === 'plain' ? ['Bread', 'Rye loaf'] : [])]) assert.ok(now.open.some(t => t.startsWith(`${w} @`)), `${kind}: the menu shows ${w}: ${now.open}`);
+  return now;
+};
+for (const kind of ['keeps', 'lists', 'plain', 'bar']) {
+  test(`menus, in a browser: what the old site showed to nobody is not seen in the copy, and a computer shows the same page: ${kind}`, { skip: SKIP, timeout: 400000 }, async () => {
+    const now = await holdsBack(kind);
+    if (kind === 'keeps') assert.ok(now.all.has('Wedding cake'), 'the list beside the hidden links opens');
+    if (kind === 'lists') for (const w of ['Thing1', 'Thing17', 'Zebra']) assert.ok(now.all.has(w), `${w} opens by its button`);
+  });
+}
+
+test('menus, in a browser: the report names what stays hidden and the button that does not work, in sentences an owner gets to read', { skip: SKIP, timeout: 400000 }, async () => {
+  const report = withoutCommands((await ready('keeps')).report);
+  for (const w of ['Cost list', 'My account', 'Summer draft', 'Trade order form', 'Staff rota', 'Staff prices']) assert.ok(new RegExp(`- Phone menu: .*(${w}|and \\d+ more).*but the menu does not show`).test(report), `${w}: ${report}`);
+  assert.match(report, /another button that looks like one for a menu, "Shop categories menu"/);
+  assert.match(report, /its own list of links, apart from the menu a computer shows/);
+  await holdsBack('pair');
+});
+
+test('menus, in a browser: a link the owner adds shows on a phone when the old script gave each link its own style, or measured the height', { skip: SKIP, timeout: 400000 }, async () => {
+  const { b, url, html } = await ready('keeps'), page = await b.newPage({ viewport: { width: 390, height: 844 } });
+  try {
+    for (const kind of ['steps', 'high']) {
+      const was = html(kind), inner = menuInner(was, 'main'), rows = menuLinks(inner);
+      const res = applyEdits(was, [{ key: 'main', html: rewriteMenu(inner, rows, [...rows.map((l, from) => ({ ...l, from })), { label: 'Vouchers', href: '/v/', from: null }]) }]), now = res.html ?? res.text ?? res;
+      await page.route(`**/${kind}/`, r => r.fulfill({ contentType: 'text/html', body: now }));
+      await page.goto(`${url}/${kind}/`); await press(page);
+      const seen = await wordsNow(page);
+      for (const w of ['Fourth', 'Vouchers']) assert.ok(seen.some(t => t.startsWith(`${w} @`)), `${kind}: ${w} in ${seen}`);
+      await holdsBack(kind);
     }
   } finally { await page.close(); }
 });

@@ -1027,10 +1027,11 @@ export function plainMenuLine(menus, asked, cmds = {}) {
   if (!found.length) return '';
   const known = found.filter(m => m.known), unknown = found.filter(m => !m.known);
   if (!asked) return `- Phone menu: the button "${found[0].label}" does not open the menu on a phone (on ${whereList(found.map(m => m.href))}). One of the old site's scripts ran it, and those were taken out. Run the rescue again with \`--menu-shim\` added, from the same folder you ran it in, to add a small script that opens it: \`${cmds.shim}\``;
-  const cannot = (list) => `the rescue could not tell from the page alone what the button "${list[0].label}" opens. Run it with \`--render --menu-shim\`, which opens each page in a browser and watches what the button does (\`${cmds.render}\`), or add the links to the page by hand.`;
+  // (for an owner a sentence that names a command is left out, so what they have to know stands in one of its own)
+  const cannot = (list) => `The rescue could not tell from the page alone what the button "${list[0].label}" opens. Run it with \`--render --menu-shim\`, which opens each page in a browser and watches what the button does (\`${cmds.render}\`), or add the links to the page by hand.`;
   if (!unknown.length) return `- Phone menu: the button "${known[0].label}" opens the menu through assets/kiln-menu.js, a small script of Kiln's own, on ${whereList(known.map(m => m.href))}. Open a page on a phone and press the button to check it.`;
-  if (!known.length) return `- Phone menu: the button does not open the menu on a phone, and ${cannot(unknown)}`;
-  return `- Phone menu: the button "${known[0].label}" opens the menu through assets/kiln-menu.js on ${whereList(known.map(m => m.href))}. Open a page on a phone and press the button to check it. On ${whereList(unknown.map(m => m.href))}, ${cannot(unknown)}`;
+  if (!known.length) return `- Phone menu: the button "${unknown[0].label}" does not open the menu on a phone (on ${whereList(unknown.map(m => m.href))}). ${cannot(unknown)}`;
+  return `- Phone menu: the button "${known[0].label}" opens the menu through assets/kiln-menu.js on ${whereList(known.map(m => m.href))}. Open a page on a phone and press the button to check it. The button "${unknown[0].label}" does not open the menu on a phone on ${whereList(unknown.map(m => m.href))}. ${cannot(unknown)}`;
 }
 
 /**
@@ -1772,7 +1773,7 @@ export async function rescueCmd(startUrl, args = {}) {
     const sheet = () => SHOWN_CSS + rules.css() + V.OPEN_CSS;
     const checker = await V.openChecker({ browser: args.browser, out, sheet, sheetAt: SHOWN_SHEET,
       held: (u) => { try { return downloads.get(siteKey(new URL(u), new URL(origin))) || renderer?.cache.get(assetKey(new URL(u))) || null; } catch { return null; } } });
-    if (checker.error) { compared = { error: checker.error }; if (args['check-minutes']) warn(checker.error); }
+    if (checker.error) { compared = { error: checker.error }; if (args['check-minutes'] || checker.why) warn(checker.why || checker.error); }
     else {
       const minutes = Number(args['check-minutes']) > 0 ? Number(args['check-minutes']) : 8;
       hr(`Comparing with the original (at most ${minutes} minutes)`);
@@ -1891,7 +1892,9 @@ export async function rescueCmd(startUrl, args = {}) {
 
   let compareSays = '', checkSays = [];
   const menuPages = [...pages.keys()].filter(said).map(id => ({ href: fileToHref(pageMap.get(id)), menu: fitted(id) }));
-  if (compared) { const V = await import('./visible.mjs'); compareSays = V.comparedLine(compared); checkSays = [...V.checkLines(compared), ...menuLines(menuPages, pages.size)]; }
+  // pages there was no time to open, and to which no other page's menu could be given
+  const untried = compared && !compared.error && args['menu-shim'] ? [...pages.keys()].filter(id => !said(id) && !theme(id)?.found && !fitted(id)).map(id => ({ href: fileToHref(pageMap.get(id)), menu: { state: 'untried' } })) : [];
+  if (compared) { const V = await import('./visible.mjs'); compareSays = V.comparedLine(compared); checkSays = [...V.checkLines(compared), ...menuLines([...menuPages, ...untried], pages.size)]; }
   const plainSays = renderer ? [] : staticLostLines(hrefPages, origin, { menuLine: menuLineOf(menus.filter(m => !said(m.id))) });
   printReport({ sandboxed, compareSays, checkSays, menuSaid: new Set(menuPages.map(m => m.href)), outOfTime, minutes: args['max-minutes'], origin, out, pages, pageMap, failedPages, unvisited, dry: false, scripts, cruft, kinds, previews, shown,
     localized: [...downloads.keys()], localizedBytes: totalBytes, planned: localize.length,
