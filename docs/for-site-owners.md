@@ -163,14 +163,11 @@ What you give up, said plainly:
   loaded from a database. They are still drawn and no longer work.
   `RESCUE-REPORT.md` in the folder lists each one, page by page. On Kiln Cloud
   you can add a new [form](#forms) that works without the app.
-- **Sliders that change by themselves.** Reviews or pictures that took turns stand
-  in a row that a visitor moves by hand.
-- **The phone menu, tabs and accordions**, unless you pass `--menu-shim`, which adds
-  two small scripts of ours. With it, the menu button of the old site is pressed while the
-  copy is compared with it, and the copy's button opens the same menu. A site
-  whose menu cannot be opened gets a plain one with the same links.
-  What the old site showed to nobody, in its menu or elsewhere on the page,
-  such as a link for members, stays hidden, and the report names it.
+- **Sliders that change by themselves.** Reviews or pictures that took turns
+  stand in a row that a visitor moves by hand.
+- **The phone menu, tabs and accordions**, unless you pass `--menu-shim`, which
+  adds two small scripts of ours that open and close them. Where the menu
+  could not be made to open, the report says so.
 - **The way back.** From here on the site is changed in Kiln or by editing the
   HTML. If you go back to the AI builder and export again, you copy it again and
   your Kiln edits are not in the new export.
