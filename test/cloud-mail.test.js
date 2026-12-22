@@ -628,7 +628,7 @@ test('the two emails about a hosted site coming down count its day as the failed
   for (const make of [editingStoppedMail, hostingEndingMail]) {
     assert.match(make({ ...words, timeZone: 'America/New_York' }).subject, /Wednesday, January 20$/);
     assert.doesNotMatch(make({ ...words, timeZone: 'America/New_York' }).text, /January 21/);
-    assert.match(make(words).subject, /Thursday, January 21$/, 'no zone given: UTC, as before');
+    assert.match(make(words).subject, /Wednesday, January 20$/, 'no zone given: the same');
   }
   for (const [zone, day] of [[undefined, 'Wednesday, January 20'], ['Europe/Paris', 'Thursday, January 21']]) {
     const mail = box();
@@ -638,4 +638,43 @@ test('the two emails about a hosted site coming down count its day as the failed
     assert.equal((await noticeEndingHosting(env, until + 23 * DAY + 60e3)).sent, 1);
     assert.deepEqual(subjects(mail), [`Editing is off for club.example, and the site stays online until ${day}`, `club.example comes down on ${day}`], String(zone));
   }
+});
+
+test('every email that names a day names the one the dashboard and Stripe name: an evening in the United States is not the next day', async () => {
+  const { moveStopsMail, domainNameServersMail, domainReminderMail, forwardWaitingMail, cardFailedMail } = await import('../worker/mail.js');
+  const at = Date.UTC(2026, 11, 29, 1, 10);   // 8:10 in the evening of Monday, December 28 in New York
+  const of = { origin: 'https://oak.example', name: 'Oak Bakery', address: 'https://oak.kiln-sites.workers.dev', dashboard: DASH, plan: 'managed', from: 'https://old.example', pages: 5 };
+  const each = {
+    added: (z) => siteAddedMail({ ...of, endsAt: at, ...z }), started: (z) => siteStartedMail({ ...of, endsAt: at, ...z }), copied: (z) => siteCopiedMail({ ...of, endsAt: at, ...z }),
+    copiedOwnHost: (z) => siteCopiedMail({ ...of, endsAt: at, own: { host: 'Netlify' }, ...z }),
+    ending: (z) => trialEndingMail({ ...of, endsAt: at, ...z }), ended: (z) => trialEndedMail({ ...of, downAt: at, ...z }), move: (z) => moveStopsMail({ ...of, stopsAt: at, ...z }),
+    nameServers: (z) => domainNameServersMail({ ...of, givesUpAt: at, ...z }), reminder: (z) => domainReminderMail({ ...of, givesUpAt: at, ...z }), forward: (z) => forwardWaitingMail({ address: 'a@oak.example', inbox: 'b@oak.example', givesUpAt: at, ...z }),
+    card: (z) => cardFailedMail({ ...of, stopsAt: at, ...z }),
+  };
+  const realNow = Date.now; Date.now = () => at - 7 * DAY;
+  try {
+    for (const [kind, mail] of Object.entries(each)) {
+      const said = (m) => `${m.subject}\n${m.text}`;
+      assert.match(said(mail({})), /December 28/, kind); assert.doesNotMatch(said(mail({})), /December 29/, kind);
+      assert.match(said(mail({ timeZone: 'Europe/Paris' })), /December 29/, `${kind}: the service's own zone is followed`);
+    }
+  } finally { Date.now = realNow; }
+  assert.equal(dayWords(at), 'Monday, December 28');
+  assert.equal(dayWords(at, 'no such zone'), 'Tuesday, December 29', 'a zone that is none is UTC');
+});
+
+test('the days in the emails follow the service\'s OPERATOR_TIMEZONE, as the operator\'s own do', async () => {
+  const { readFileSync } = await import('node:fs');
+  // Every email with a day that cloud.js and bring.js send is given the zone.
+  const src = ['cloud.js', 'bring.js'].map(f => readFileSync(new URL(`../worker/${f}`, import.meta.url), 'utf8')).join('\n');
+  for (const name of ['siteAddedMail', 'siteStartedMail', 'siteCopiedMail', 'trialEndingMail', 'trialEndedMail', 'domainNameServersMail', 'domainReminderMail', 'forwardWaitingMail']) {
+    const calls = src.split(`${name}({`).slice(1);
+    assert.ok(calls.length, name);
+    for (const c of calls) assert.ok(c.slice(0, 1100).includes('timeZone: operatorTimeZone(env)'), `${name} is sent without the zone`);
+  }
+});
+
+test('the emails name the button as the dashboard does: Edit site', () => {
+  const of = { name: 'Oak Bakery', address: 'https://oak.kiln-sites.workers.dev', from: 'https://old.example', pages: 5, endsAt: Date.now() + DAY, dashboard: DASH };
+  for (const m of [siteStartedMail(of), siteCopiedMail(of)]) { assert.match(m.text, /press Edit site on the site's row/); assert.doesNotMatch(m.text, /Open the editor/); }
 });

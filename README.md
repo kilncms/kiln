@@ -218,7 +218,7 @@ no card. The full version is [the four steps on kilncms.com](https://kilncms.com
 3. Press **Add Kiln to my site**. The dashboard first shows the one change it will make
    in your repository (two lines on each page and the few files the editor needs), and
    writes nothing until you say yes.
-4. When your host has published that commit, press **Open the editor**, sign in, click
+4. When your host has published that commit, press **Edit site**, sign in, click
    something and publish.
 
 Prefer a terminal? In your site's folder, `npx github:kilncms/kiln#release` does the same

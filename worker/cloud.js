@@ -35,7 +35,7 @@
  *   POST /cloud/sites/domain     → set the domain up, ask whether its name servers have changed, or stop a set-up that is not live
  *   GET  /cloud/sites/domain/records → the domain's records as a file, for an owner who moves the domain away
  *   GET  /cloud/sites/files?site= → GitHub's short-lived link to a zip of a kept site's files, once the site has been paid for
- *   GET  /cloud/sites/changes?site= → the last ten commits on the site's branch: when, who, whether Kiln made it, the address; nothing kept
+ *   GET  /cloud/sites/changes?site= → the last ten commits on the site's branch: when, who (you, us or a name), what was done, whether Kiln made it, the address; nothing kept
  *   GET  /cloud/sites/people?site= → who may edit the site and what each may do (the editor's People list)
  *   POST /cloud/sites/people        { id, email, role?, days?, paths?, keys?, features?, mode? } → invite one person, or change what they may do
  *   POST /cloud/sites/people/remove { id, email } → take one person off
@@ -1487,14 +1487,60 @@ async function changesLimited(env, accountId) {
 }
 
 /**
+ * What the service itself did to a site, by the first line of the commit it writes for it. Such a commit is often in
+ * the name of the account it was made for (accountAuthor), so the name alone would say the owner did it.
+ */
+const WE_DID = [
+  [/^Your site, copied from /, 'copied the site'],                          // the copy (bring.js), and a redo of it
+  [/^Kiln's starter site$/, 'made the starter site'],                       // keeps.js START_MESSAGE
+  [/^The site, from its files$/, 'put the files in'],                       // files-in.js FILES_MESSAGE
+  [/^(?:This site's Kiln settings|Kiln's settings for this site)$/, 'got the editor ready'],   // bring.js, own-move.js
+  [/^Add Kiln to this site$/, 'added the editor'],                          // prepare.js
+  [/^Mark (?:a first pass of )?what can be edited$/, 'marked what can be edited'],             // firstpass.js
+  [/^Say which character set each page is written in$/, 'made sure accents and quotes show right'],   // lookafter.js
+  [/^Kiln: suggestions on this site get a preview of their own$/, 'set up previews for suggestions'],  // lookafter.js
+  [/^Update the Kiln editor$/, 'updated the editor'],                       // update.js
+  [/^This site's files, moved from Kiln$/, 'moved the files here'],         // own-move.js MOVE_MESSAGE
+];
+/** A page by the file it is in, as a person would say it: "the home page", "the “opening hours” page"; '' for a file that is no page. */
+function pageSaid(file) {
+  const m = /^(.*?)([^/]*)\.(?:html?|mdx?)$/i.exec(String(file || '').trim());
+  if (!m) return '';
+  const name = (/^index$/i.test(m[2]) ? m[1].replace(/\/+$/, '').split('/').pop() : m[2]).replace(/[-_]+/g, ' ').trim().slice(0, 60);
+  return name ? `the \u201c${name}\u201d page` : /^index$/i.test(m[2]) && !m[1] ? 'the home page' : '';
+}
+const pagesSaid = (n) => (Number(n) === 1 ? 'one page' : `${Number(n)} pages`);
+/** What a person changed in the editor, by the messages the editor writes for them (src/editor). Never what somebody typed as a note. */
+const THEY_DID = [
+  [/^(?:Edit|Kiln: update|Scheduled edit:|Scheduled publish:|Draft published:) (\S+?):?(?: .*)?$/, (m) => pageSaid(m[1]) && `changed ${pageSaid(m[1])}`],
+  [/^Page settings: (\S+)$/, (m) => pageSaid(m[1]) && `changed the settings of ${pageSaid(m[1])}`],
+  [/^(?:Publish|Update shared content on) (\d{1,4}) pages?(?: together)?$/, (m) => `changed ${pagesSaid(m[1])}`],
+  [/^Update menu on \d{1,4} pages?$/, () => 'changed the menu'],
+  [/^Replace \u201c.*\u201d on (\d{1,4}) pages?$/, (m) => `replaced words on ${pagesSaid(m[1])}`],
+  [/^Upload (\d{1,4}) files?$/, (m) => `added ${Number(m[1]) === 1 ? 'a file' : `${Number(m[1])} files`}`],
+  [/^New [a-z ]{1,20}: /, () => 'added a page'],
+  [/^(?:Delete|Kiln: remove) (\S+)$/, (m) => pageSaid(m[1]) && `deleted ${pageSaid(m[1])}`],
+  [/^Bring back (\S+)$/, (m) => pageSaid(m[1]) && `brought back ${pageSaid(m[1])}`],
+  [/^Restore (\S+) to /, (m) => pageSaid(m[1]) && `put back an earlier version of ${pageSaid(m[1])}`],
+  [/^Kiln: revert (\S+) to /, (m) => pageSaid(m[1]) && `put back an earlier version of ${pageSaid(m[1])}`],
+  [/^Undo "/, () => 'undid a change'],
+  [/^Theme: /, () => 'changed the colors or fonts'],
+  [/^Mark a first pass of what can be edited on /, () => 'marked what can be edited'],
+];
+const didWords = (list, line) => { for (const [re, say] of list) { const m = re.exec(line); if (m) return (typeof say === 'function' ? say(m) : say) || null; } return null; };
+
+/**
  * One commit as the dashboard is given it, from GitHub's list of commits:
- * { at, author, kiln, url }. `at` is when it landed on the branch (ms), `author`
+ * { at, author, kiln, who, did, url }. `at` is when it landed on the branch (ms), `author`
  * the author's name with Kiln's " (via Kiln)" ending taken off, `kiln` whether
  * it was made through Kiln (said by the author's name or by the message's first
- * line), `url` its address on GitHub. No email address, no GitHub account, and
+ * line), `url` its address on GitHub. `who` did it: 'us' (the copy, the editor put in and kept
+ * current: WE_DID, or the App itself), 'you' (the person asking, `me`: { login, name, email }), or null for
+ * anybody else, who is named by `author`. `did`: what was done, in a few plain words after that name, where the
+ * message is one the service or the editor writes itself; null otherwise. No email address, no GitHub account, and
  * never the message: it is read here and not given out.
  */
-export function publicChange(c, { bot = null, kept = false } = {}) {
+export function publicChange(c, { bot = null, kept = false, me = null } = {}) {
   const name = String(c?.commit?.author?.name || '');
   const at = Date.parse(c?.commit?.committer?.date || c?.commit?.author?.date || '');
   // A site whose files Kiln keeps: the address would point into Kiln's own repository, which its owner cannot open.
@@ -1503,7 +1549,15 @@ export function publicChange(c, { bot = null, kept = false } = {}) {
   // GitHub files the commit under the App's own account, whose name it gives exactly as `bot` (appBot).
   const byApp = typeof bot === 'string' && bot !== '' && c?.author?.login === bot;
   const firstLine = String(c?.commit?.message || '').split('\n')[0].trimEnd();
-  return { at: Number.isFinite(at) ? at : null, author: name.replace(MADE_IN_KILN, '') || null, kiln: MADE_IN_KILN.test(name) || MADE_IN_KILN.test(firstLine) || byApp, url };
+  const author = name.replace(MADE_IN_KILN, '') || null;
+  const kiln = MADE_IN_KILN.test(name) || MADE_IN_KILN.test(firstLine) || byApp;
+  const ours = didWords(WE_DID, firstLine);
+  const us = !!ours || byApp || /\[bot\]$/.test(author || '') || /^kiln$/i.test(author || '');
+  const same = (a, b) => !!a && !!b && String(a).trim().toLowerCase() === String(b).trim().toLowerCase();
+  // The person asking: their own GitHub account, their own confirmed address, or, for a change the editor saved for
+  // them, the name the editor signs their changes with (editorPerson).
+  const you = !us && !!me && (same(c?.author?.login, me.login) || same(c?.commit?.author?.email, me.email) || (MADE_IN_KILN.test(name) && same(author, me.name)));
+  return { at: Number.isFinite(at) ? at : null, author, kiln, who: us ? 'us' : you ? 'you' : null, did: ours || (us ? null : didWords(THEY_DID, firstLine.replace(MADE_IN_KILN, ''))), url };
 }
 
 /**
@@ -1518,12 +1572,12 @@ export function appBot(c) {
 
 /**
  * The last CHANGES_SHOWN commits on a site's branch, newest first, read from
- * GitHub with `token` (publicChange): { changes }, or null when GitHub did not
+ * GitHub with `token` (publicChange; `me` is the person asking): { changes }, or null when GitHub did not
  * give them. A repository with no commit yet (GitHub's 409) has none. Nothing
  * is kept. GET /cloud/sites/changes and the operator's GET /admin/cloud/site
  * both read by it.
  */
-async function readChanges(env, site, token) {
+async function readChanges(env, site, token, me = null) {
   const res = await gh(token, 'GET', `/repos/${site.repo}/commits?per_page=${CHANGES_SHOWN}`).catch(() => null);
   if (res && res.status === 409) return { changes: [] };
   const list = res && res.ok ? await res.json().catch(() => null) : null;
@@ -1533,7 +1587,7 @@ async function readChanges(env, site, token) {
   }
   let bot = null;
   try { bot = appBot(await creds(env)); } catch { bot = null; }
-  return { changes: list.slice(0, CHANGES_SHOWN).map(c => publicChange(c, { bot, kept: !!site.kept })) };
+  return { changes: list.slice(0, CHANGES_SHOWN).map(c => publicChange(c, { bot, kept: !!site.kept, me })) };
 }
 
 // ─── People (GET/POST /cloud/sites/people, POST /cloud/sites/people/remove) ──
@@ -2707,7 +2761,8 @@ export async function sweepForwards(env, { now = Date.now() } = {}) {
         const sent = await tellAboutForward(env, 'remind', s, { created_at: w.since }, forwardWaitingMail({
           address: w.address, inbox: w.inbox, givesUpAt: Number(w.since) + MAIL_LIMITS.giveUpDays * day, dashboard, timeZone: operatorTimeZone(env),
           ...(w.change ? { keeps: { address: r.address, inbox: r.inbox } } : {}),
-        }));
+        timeZone: operatorTimeZone(env)
+      }));
         if (sent.ok) out.reminded++;
       }
       await saveForward(env, r.site_id, {});   // looked at: the next run begins with the rows that have waited longer for a look
@@ -2834,7 +2889,9 @@ export async function remindEndingTrials(env, now = Date.now()) {
     for (const r of rows?.results || []) {
       if (!mailAddress(r.email)) continue;
       const res = await sendOnce(env, `trial-soon:${r.id}`, r.email, trialEndingMail({ origin: r.origin, plan: r.plan, kept: !!r.kept, own: r.kept ? await ownHostMailFacts(env, r.id) : null, domain: r.domain || null, endsAt: trialEndsAt(r.created_at, TRIAL_GRACE_DAYS), dashboard: env.CLOUD_DASHBOARD || 'https://app.kilncms.com',
-        published: r.knows_publish ? !!r.last_publish : null, operator: operatorName(env) || null, first: firstName(r.name) || null }));
+        published: r.knows_publish ? !!r.last_publish : null, operator: operatorName(env) || null, first: firstName(r.name) || null,
+        timeZone: operatorTimeZone(env)
+      }));
       if (res.ok) sent++;
     }
   } catch (e) {
@@ -2870,7 +2927,9 @@ export async function expireStaleTrials(env) {
     // The owner of each is told too, once: the trial used to end in silence.
     for (const r of rows.slice(0, MAILS_PER_RUN)) {
       if (r.id && mailAddress(r.email)) await sendOnce(env, `trial-ended:${r.id}`, r.email, trialEndedMail({ origin: r.origin, plan: r.plan, kept: !!r.kept, domain: r.domain || null, dashboard: env.CLOUD_DASHBOARD || 'https://app.kilncms.com', operator: operatorName(env) || null, first: firstName(r.name) || null,
-        downAt: Number(r.created_at) ? trialEndsAt(r.created_at, TRIAL_GRACE_DAYS) + HOSTING_AFTER_TRIAL_DAYS * 86400 * 1000 : null }));
+        downAt: Number(r.created_at) ? trialEndsAt(r.created_at, TRIAL_GRACE_DAYS) + HOSTING_AFTER_TRIAL_DAYS * 86400 * 1000 : null,
+        timeZone: operatorTimeZone(env)
+      }));
     }
   }
 }
@@ -3248,7 +3307,7 @@ async function hostCopied(env, tools, { id, accountId, worker }) {
 
 /**
  * Opens the editor of a site whose files Kiln keeps, for the account that owns
- * it. This is the one piece of code behind "Open the editor" in the dashboard
+ * it. This is the one piece of code behind "Edit site" in the dashboard
  * (POST /cloud/sites/editor) and behind "Continue with Google" at the site
  * itself (keptOwnerAtSite, below). The caller has already settled whose site
  * it is and that Kiln keeps its files. Answers { url }, the address that
@@ -3288,7 +3347,7 @@ async function openKeptEditor(env, tools, { site, accountId, who, at = null, ret
 // What the owner of a site Kiln keeps reads when they pressed Continue with Google at their site and its editor cannot be opened.
 const AT_SITE_REFUSED = {
   plan_ended: { title: 'Editing is switched off for this site', words: "This is your site, but editing is switched off for it, so its editor cannot be opened. Open your Kiln dashboard and press Subscribe on the site's row, then sign in here again." },
-  not_up: { title: 'Your site is not up at this address yet', words: "This is your site, but it is not up at this address yet. Open your Kiln dashboard, press Put it on Kiln's hosting on the site's row, then press Open the editor there." },
+  not_up: { title: 'Your site is not up at this address yet', words: "This is your site, but it is not up at this address yet. Open your Kiln dashboard, press Put it on Kiln's hosting on the site's row, then press Edit site there." },
   not_opened: { title: 'Kiln could not open the editor just now', words: 'This is your site, but Kiln could not open its editor just now. Please try again in a few minutes.' },
 };
 
@@ -4218,7 +4277,7 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     const to = await accountEmail(env, sess.account_id);
     const checkout = await startCheckout(env, site, { email: to, accountId: sess.account_id });
     // The mail about the free trial is for a site that has one.
-    if (site.status === 'trialing') await sendOnce(env, `added:${site.id}`, to, siteAddedMail({ origin: site.origin, plan: site.plan, endsAt: trialEndsAt(site.created_at, TRIAL_GRACE_DAYS), dashboard: dash, operator: operatorFirst(env) }));
+    if (site.status === 'trialing') await sendOnce(env, `added:${site.id}`, to, siteAddedMail({ origin: site.origin, plan: site.plan, endsAt: trialEndsAt(site.created_at, TRIAL_GRACE_DAYS), dashboard: dash, operator: operatorFirst(env), timeZone: operatorTimeZone(env) }));
     await notifyOwner(env, `New Kiln site: ${site.repo}`, [
       `Plan: ${site.plan} (${site.status === 'trialing' ? 'trialing' : 'its free days were already over'})`,
       `Origin: ${site.origin}${waiting ? ' (our temporary address: the site was not live anywhere yet)' : ''}`,
@@ -4295,7 +4354,7 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     // all three). The site is started whether or not the mail goes.
     try {
       const to = await accountEmail(env, sess.account_id);
-      await sendOnce(env, `started:${out.site.id}`, to, siteStartedMail({ name: typed || name, address: out.site.origin, endsAt: trialEndsAt(out.site.created_at, TRIAL_GRACE_DAYS), dashboard: dash, operator: operatorFirst(env) }));
+      await sendOnce(env, `started:${out.site.id}`, to, siteStartedMail({ name: typed || name, address: out.site.origin, endsAt: trialEndsAt(out.site.created_at, TRIAL_GRACE_DAYS), dashboard: dash, operator: operatorFirst(env), timeZone: operatorTimeZone(env) }));
     } catch { /* a mail that could not go is not a reason to fail the start */ }
     const site = await listedSite(request, env, url, tools, out.site.id);
     // `free_days`: one sentence for the dashboard to show when this site got no free days of its own.
@@ -4394,7 +4453,7 @@ export async function handleCloud(request, env, url, path, tools = {}) {
       if (!out.again) {
         try {
           const to = await accountEmail(env, sess.account_id);
-          await sendOnce(env, `started:${out.site.id}`, to, siteStartedMail({ name: typed || sent.name, address: out.site.origin, endsAt: trialEndsAt(out.site.created_at, TRIAL_GRACE_DAYS), dashboard: dash, operator: operatorFirst(env) }));
+          await sendOnce(env, `started:${out.site.id}`, to, siteStartedMail({ name: typed || sent.name, address: out.site.origin, endsAt: trialEndsAt(out.site.created_at, TRIAL_GRACE_DAYS), dashboard: dash, operator: operatorFirst(env), timeZone: operatorTimeZone(env) }));
         } catch { /* a mail that could not go is not a reason to fail the start */ }
       }
       const site = await listedSite(request, env, url, tools, out.site.id) || { ...out.site, kept: true };
@@ -4688,7 +4747,7 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     ];
     const preview = {
       repo: site.repo, from: 'cloud', to: 'managed', address: temp, old_address: site.origin,
-      free_until: Number(more?.created_at) ? dayWords(trialEndsAt(more.created_at, TRIAL_GRACE_DAYS)) : null,
+      free_until: Number(more?.created_at) ? dayWords(trialEndsAt(more.created_at, TRIAL_GRACE_DAYS), operatorTimeZone(env)) : null,
       commits,
       changes: [
         `Your plan changes from Kiln Cloud to Kiln Cloud + hosting. Your free days stay as they are, and nothing is charged until you subscribe.`,
@@ -5128,7 +5187,7 @@ export async function handleCloud(request, env, url, path, tools = {}) {
 
   // Recent changes: the last ten commits on the site's branch (the repository's own), read from GitHub when
   // asked with the app's token, as the other dashboard reads are; for a site whose files Kiln keeps, from
-  // Kiln's repository of them. Answers { ok, changes: [{ at, author, kiln, url }] }, newest first (publicChange).
+  // Kiln's repository of them. Answers { ok, changes: [{ at, author, kiln, who, did, url }] }, newest first (publicChange).
   // Nothing is kept and nothing is cached. Refused for anyone but the account that owns the site row, as every
   // site route refuses (ownedSite), and counted per account (changesLimited).
   if (path === '/cloud/sites/changes' && request.method === 'GET') {
@@ -5136,7 +5195,7 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     const asked = await ownedSite(request, env, url, sess, tools, { needAccess: false });
     if (asked.response) return asked.response;
     const { site, token } = asked;
-    const read = await readChanges(env, site, token);
+    const read = await readChanges(env, site, token, { login: sess.login || null, ...(await editorPerson(env, sess)) });
     if (!read) return json({ error: CHANGES_NOT_NOW, code: 'github' }, 502);
     return json({ ok: true, changes: read.changes }, 200, { 'Cache-Control': 'no-store' });
   }

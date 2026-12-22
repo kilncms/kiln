@@ -106,7 +106,7 @@ const plain = (t) => {
   assert.match(t, /\.$/, `a whole sentence: ${t}`);
 };
 
-/** Press "Open the editor" as Rosa: the answer, and what the small file every visitor loads would read from the address. */
+/** Press "Edit site" as Rosa: the answer, and what the small file every visitor loads would read from the address. */
 async function open(w, token = 'rosa', id = 'site-k') {
   const r = await dash(w, '/cloud/sites/editor', { id }, token);
   if (r.status !== 200) return r;
@@ -203,7 +203,7 @@ test('/auth/session answers as for an owner and says the session is a kept one; 
   const late = await site(w, 'GET', '/auth/session', { session: r.session });
   assert.equal(late.status, 401);
   assert.equal(late.json.code, 'signin_ended');
-  assert.equal(late.json.error, 'Your sign-in has ended. Open the editor again from your Kiln dashboard to keep editing.');
+  assert.equal(late.json.error, 'Your sign-in has ended. Press Edit site on your Kiln account page to keep editing.');
   assert.equal(await record(w.env, r.session), null);
 });
 

@@ -669,7 +669,7 @@ test('own domain: the "live" email gives the address, says the temporary one kee
 });
 
 test('own domain: the reminder gives the two name servers again, the seller\'s page, and the day the set-up is put away', () => {
-  const givesUpAt = Date.UTC(2026, 11, 7);
+  const givesUpAt = Date.UTC(2026, 11, 7, 15);
   const about = { origin: TEMP, name: N, nameServers: ['ada1.ns.cloudflare.com', 'bob1.ns.cloudflare.com'], seller: { name: 'GoDaddy' }, helpUrl: GODADDY, givesUpAt, dashboard: 'https://app.example' };
   const mail = domainReminderMail(about);
   assert.equal(mail.subject, 'oakbakery.test is still waiting for its two name servers');
