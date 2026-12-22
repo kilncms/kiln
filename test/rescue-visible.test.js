@@ -606,7 +606,7 @@ test('moves, in a browser: tabs stay tabs, and each opens its own part', { skip:
     const p = await m.open('shim', '/tabs/', width);
     assert.equal(await p.locator('[data-kiln-row]').count(), 0);
     assert.equal(await p.evaluate(() => [...document.querySelectorAll('.tp')].filter(e => e.checkVisibility()).length), 1, `${width}`);
-    for (const n of [1, 3, 0, 2]) { await p.locator('.tb').nth(n).click(); await p.waitForTimeout(80); assert.deepEqual(await p.evaluate(() => [...document.querySelectorAll('.tp')].filter(e => e.checkVisibility()).map(e => e.querySelector('h3').textContent)), [`Plate ${n}`], `${width}`); }
+    for (const n of [1, 3, 0, 2]) { await p.locator('.tb').nth(n).click(); await p.waitForTimeout(80); assert.deepEqual(await p.evaluate(() => [...document.querySelectorAll('.tp')].filter(e => e.checkVisibility()).map(e => e.querySelector('h3').textContent)), [`Plate ${n}`], `${width}`); assert.deepEqual(await p.evaluate(() => [...document.querySelectorAll('.tb')].map(e => e.className)), [0, 1, 2, 3].map(i => (i === n ? 'tb on' : 'tb')), `the look of the open one, ${width}`); }
     await p.close();
   }
 });
