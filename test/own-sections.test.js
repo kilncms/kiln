@@ -84,6 +84,13 @@ test('own sections: a copy acts nowhere twice: no scripts, no handlers, ids of i
   assert.match(far.made.html, /src="about\/img\/mill\.jpg"/);
 });
 
+test('own sections: a button of the copy opens and moves the copy, not the section it was made from', () => {
+  const there = pageOf('<section class="band"><h2>Questions</h2><div id="faq"><button data-bs-toggle="collapse" data-bs-target="#one" aria-controls="one">When?</button><div id="one" data-bs-parent="#faq"><p>On Monday.</p></div></div>'
+    + '<div id="slides"><button data-target="#slides" data-slide="next">Next</button><button data-tab="one">One</button><a data-name="one" data-both="#one, #faq">x</a></div></section>');
+  const made = put({ here: there, there, pick: 'Questions', behind: 'Questions' }).made.html;
+  for (const said of ['data-bs-target="#one-2"', 'aria-controls="one-2"', 'id="one-2"', 'data-bs-parent="#faq-2"', 'data-target="#slides-2"', 'data-tab="one-2"', 'data-both="#one-2, #faq-2"', 'data-name="one"']) assert.ok(made.includes(said), `${said} in ${made}`);
+});
+
 test('own sections: what waits for a script to come into view is there without it', () => {
   const html = pageOf('<section class="photo"><h2 style="opacity:0">The wheel room</h2><img class="lazyload" src="data:image/svg+xml,%3Csvg/%3E" data-src="/pic/wheel.jpg" alt="The wheel"><p>It has turned for a hundred years.</p></section>');
   const { made } = put({ here: html, pick: 'The wheel room', behind: 'The wheel room' });

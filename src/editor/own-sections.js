@@ -262,6 +262,9 @@ function cleaned(html, idsTaken) {
       if (name === 'id') { to = had.has(v) ? null : ids.get(v) ?? null; had.add(v); }   // the page's own file may have one twice
       else if (ID_LISTS.has(name)) to = v.split(/\s+/).map(x => ids.get(x) || x).join(' ');
       else if (/^(?:xlink:)?href$/.test(name) && /^#./.test(v)) to = `#${ids.get(v.slice(1)) || v.slice(1)}`;
+      // What a button of the copy opens or moves is in the copy too: Bootstrap's data-bs-target and data-bs-parent, and the like.
+      else if (name.startsWith('data-') && /^#./.test(v)) to = v.split(',').map(x => x.replace(/^(\s*#)(.+?)(\s*)$/, (m, a, id, z) => `${a}${ids.get(id) || id}${z}`)).join(',');
+      else if (/^data-(?:[a-z-]+-)?(?:target|controls|panel|parent|tab)$/.test(name) && ids.has(v)) to = ids.get(v);
       else if (name === 'class') to = classesOf(n).filter(c => !WAITS.test(c)).join(' ') || null;
       else if (name === 'style' && /(?:^|;)\s*opacity\s*:\s*0(?:\.0+)?\s*(?:;|$)/i.test(v)) to = v.split(';').filter(d => d.trim() && !/^\s*(?:opacity|visibility|(?:-webkit-|-moz-|-ms-)?transform|transform-style)\s*:/i.test(d)).join(';') || null;
       if (to !== null && /url\(\s*['"]?#/.test(to)) to = to.replace(/url\(\s*(['"]?)#([^'")]+)\1\s*\)/g, (m, q, id) => `url(${q}#${ids.get(id) || id}${q})`);

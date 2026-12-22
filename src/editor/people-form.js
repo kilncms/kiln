@@ -40,10 +40,10 @@ export function clearPerson(m) {
 }
 
 /**
- * The seat a person gets. "Reviewer preset" makes one that can only comment, and holds only while nothing else is
- * ticked: a tool ticked afterwards makes an editor again, as the form shows.
+ * The seat a person gets. "Reviewer preset" makes one that can only comment, and holds while no other tool is
+ * ticked: a tool ticked afterwards makes an editor again, as the form shows. Taking Comments off does not.
  */
 export function seatOf({ preset = '', suggest = false, features = [] } = {}) {
   if (suggest) return { mode: 'suggest' };
-  return preset === 'review' && features.length === 1 && features[0] === 'comments' ? { mode: 'review' } : {};
+  return preset === 'review' && features.every(f => f === 'comments') ? { mode: 'review' } : {};
 }

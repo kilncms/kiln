@@ -199,15 +199,17 @@ export async function bringBack({ gh, repo, branch, path, root = '', sha: gone =
   if (!base64) base64 = (await gh.request('GET', `/repos/${repo}/git/blobs/${sha}`)).content;
   base64 = base64.replace(/\s/g, '');
 
+  let left = 0;
   if (gone) {
     for (let t = 1; ; t++) {
       const head = await branchHead(gh, repo, branch);
       const links = await linksBack({ gh, repo, root, path, gone, head, hosts });
       if (links === null && t < attempts) { await wait(500 * t * t); continue; }
+      left = links?.left || 0;
       if (!links?.length) break;   // the page alone, below
       const is = await ifThere(gh.request('GET', contents(repo, path, head.sha)));
       if (is) return is.sha === sha ? { ok: false, reason: 'back' } : { ok: false, reason: 'taken', by: path };
-      try { return { ok: true, commit: await commitFilesOn(gh, repo, branch, head, [{ path, sha }, ...links], bringBackMessage(path)), base64 }; }
+      try { return { ok: true, commit: await commitFilesOn(gh, repo, branch, head, [{ path, sha }, ...links], bringBackMessage(path)), base64, left }; }
       catch (err) { if (!(err instanceof HeadMoved) || t >= attempts) throw err; }
     }
   }
@@ -217,7 +219,7 @@ export async function bringBack({ gh, repo, branch, path, root = '', sha: gone =
     if (i) await wait(500 * i * i);
     try {
       const res = await putBinaryFile(gh, repo, path, { base64, branch, message: bringBackMessage(path) });
-      return { ok: true, commit: res.commit || null, base64 };
+      return { ok: true, commit: res.commit || null, base64, left };
     } catch (err) {
       if (err.status !== 422 && err.status !== 409) throw err;
       refused = err;
@@ -267,6 +269,8 @@ export const NOT_BROUGHT_BACK_LEAD = 'The page was not brought back.';
 /** How long until the site has it again, said the same in both places: mostly some seconds, now and then a minute or two. */
 export const BACK_WITHIN = 'usually in under a minute';
 export const BROUGHT_BACK = `Brought back. It is going live, ${BACK_WITHIN}.`;
+/** Said after it when the page is back and a link to it is not: a page was changed at that place since. */
+export const leftWords = (n) => (n ? ` Its link is not back on ${n === 1 ? 'one page, which was' : `${n} pages, which were`} changed since. Add it there in Site menu or on the page.` : '');
 const NONE = 'No deleted page was found.';
 const OLDER = 'Show older';
 const OLDER_READING = 'Reading…';
@@ -281,6 +285,7 @@ export async function bringPageBack(deps, row) {
   const { gh, repo, branch, root = '', hosts = [], sending, watch, wait, at = '' } = deps;
   const r = await sending(() => bringBack({ gh, repo, branch, root, hosts, ...row, ...(wait ? { wait } : {}) }));
   if (!r.ok) return takenWords(r, root);
+  row.left = r.left || 0;
   let text = null;
   try { text = decodeContent(r.base64); } catch { /* a page that is not UTF-8: watched by its address alone */ }
   watch({ path: row.path, url: at || encodeURI(addressOf(row.path, root)), text, sha: r.commit?.sha, still: !!at || Date.now() - (Date.parse(row.when) || 0) < 180000 });
@@ -323,7 +328,7 @@ export async function deletedPagesPanel(deps) {
         return;
       }
       el.querySelector('.kiln-dp-note')?.remove();
-      el.querySelector('small').textContent = why || BROUGHT_BACK;
+      el.querySelector('small').textContent = why || BROUGHT_BACK + leftWords(row.left);
       el.querySelector('.kiln-hist-acts').remove();
       el.tabIndex = -1;
       el.focus({ preventScroll: true });

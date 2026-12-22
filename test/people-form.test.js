@@ -80,7 +80,7 @@ test('people: the sign-in address is the one the site has, and nothing asks for 
 test('a tool ticked after "Reviewer preset" makes an editor again; the preset alone makes a comment-only seat', () => {
   assert.deepEqual(seatOf({ preset: 'review', features: ['comments'] }), { mode: 'review' });
   assert.deepEqual(seatOf({ preset: 'review', features: ['comments', 'blocks'] }), {}, 'the form shows two tools, so the person gets two');
-  assert.deepEqual(seatOf({ preset: 'review', features: [] }), {});
+  assert.deepEqual(seatOf({ preset: 'review', features: [] }), { mode: 'review' }, 'never more than the form shows');
   assert.deepEqual(seatOf({ features: ['comments'] }), {});
   assert.deepEqual(seatOf({ suggest: true, preset: 'review', features: ['comments'] }), { mode: 'suggest' });
 });
