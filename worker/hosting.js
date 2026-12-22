@@ -449,6 +449,26 @@ export const GATE_PATHS = ['/members/*', '/api/member-redeem-google', '/*%*'];
 /** True when these published files include a members area. */
 export const hasMembersArea = (files) => (files || []).some(f => String(f.path).startsWith('/members/'));
 
+/**
+ * Whether the site in `repo` has pages under members/, from its files on GitHub: 'yes', 'no', or 'unknown' when GitHub did
+ * not say. For a site Astro builds the built pages are read as well. Asked before a site leaves our hosting: the gate is
+ * ours, and on a host of the person's own the same files are pages like any other.
+ */
+export async function membersAreaIn({ token, repo }) {
+  const area = (tree) => hasMembersArea(publishedFiles(tree.entries).files);
+  try {
+    const tree = await readTree({ token, repo });
+    if (tree.state === 'empty') return 'no';
+    if (tree.state !== 'ok') return 'unknown';
+    if (area(tree)) return 'yes';
+    const kind = await builtKind({ token, repo, entries: tree.entries });
+    if (kind && kind.refuse === 'github') return 'unknown';
+    if (!kind || kind.refuse || !kind.hasFile) return 'no';
+    const built = await readTree({ token, repo, branch: BUILT_BRANCH });
+    return built.state === 'ok' ? (area(built) ? 'yes' : 'no') : built.state === 'empty' ? 'no' : 'unknown';
+  } catch { return 'unknown'; }
+}
+
 /** This service's own address as a hosted site's gate should call it, or '' when it is not set. */
 export function serviceAddress(env) {
   const url = String((env && env.HOSTING_SERVICE_URL) || '').trim().replace(/\/+$/, '');
