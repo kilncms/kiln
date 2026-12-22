@@ -76,6 +76,10 @@ export function decodeContent(b64) {
 
 // ─── File operations ─────────────────────────────────────────────────────────
 
+// A file that begins with a byte order mark (EF BB BF, "77u/" in base64). Decoding takes the mark off the
+// text, so whoever writes the whole file back has to be told that it was there.
+const hasMark = (b64) => /^\s*77u\//.test(b64);
+
 export async function getFile(gh, repo, path, ref, bust = false) {
   // `bust`: skip every cache between us and GitHub. The contents API serves
   // read-after-write STALE blobs for a few seconds after a commit — a retry
@@ -86,9 +90,9 @@ export async function getFile(gh, repo, path, ref, bust = false) {
   // so a large HTML page stays editable instead of silently reading as empty.
   if (data.content === undefined || data.content === '') {
     const blob = await gh.request('GET', `/repos/${repo}/git/blobs/${data.sha}`);
-    return { text: decodeContent(blob.content), sha: data.sha };
+    return { text: decodeContent(blob.content), sha: data.sha, ...(hasMark(blob.content) ? { bom: true } : {}) };
   }
-  return { text: decodeContent(data.content), sha: data.sha };
+  return { text: decodeContent(data.content), sha: data.sha, ...(hasMark(data.content) ? { bom: true } : {}) };
 }
 
 /** Try candidate paths in order; return the first that exists. */
@@ -210,12 +214,17 @@ export async function commitFiles(gh, repo, branch, files, message, { inlineText
  * if the branch has moved meanwhile the move is refused, nothing is live, and
  * HeadMoved is thrown: the caller reads again from the new head.
  *
- * files: [{ path, text } | { path, base64 } | { path, gone: true }], the last
- * for a file the commit takes away. A text rides in the request
+ * files: [{ path, text } | { path, base64 } | { path, gone: true } | { path, sha }],
+ * the last two for a file the commit takes away, and for one that becomes a
+ * version the repository holds already. A text rides in the request
  * that builds the tree (see `inlineText` above); a base64 file is sent as an
  * object of its own. `sent` (a Map, path → the sha GitHub gave for it) is
  * looked in first and filled in as those are sent, so a second try with the
  * same Map sends no picture twice.
+ *
+ * When the last step, the move of the branch, fails in any other way, the
+ * error carries the commit (`err.commit`): GitHub may have made the move and
+ * only its answer been lost, and the caller can look.
  */
 export class HeadMoved extends Error {
   constructor(branch, cause) {
@@ -251,6 +260,7 @@ export async function commitFilesOn(gh, repo, branch, head, files, message, { se
   let size = 0;
   for (const f of files) {
     if (f.gone) { batches[0].push({ path: f.path, mode: '100644', type: 'blob', sha: null }); continue; }
+    if (f.sha && f.text === undefined && f.base64 === undefined) { batches[0].push({ path: f.path, mode: '100644', type: 'blob', sha: f.sha }); continue; }
     if (f.base64 === undefined && typeof f.text === 'string' && f.text) {
       if (size && size + f.text.length > TREE_TEXT_MAX) { batches.push([]); size = 0; }
       batches[batches.length - 1].push({ path: f.path, mode: '100644', type: 'blob', content: f.text });
@@ -280,6 +290,7 @@ export async function commitFilesOn(gh, repo, branch, head, files, message, { se
       { sha: commit.sha });
   } catch (err) {
     if (isHeadMoved(err)) throw new HeadMoved(branch, err);
+    err.commit = commit;
     throw err;
   }
   return commit;

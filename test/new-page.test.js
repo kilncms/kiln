@@ -185,6 +185,19 @@ test('main.js: a site with templates is made from them as before; one without, f
   assert.match(make, /draft: \(html, keys\) => aiDraft\(html, \[keys\.body\]\)/);
   // the menu is offered to someone who may change it on every page
   assert.match(own, /hasFeature\('menu'\) && pageInScope\(''\)/);
+  // what the two kinds do is said once it is known which site this is; before that, only that we are looking
+  assert.match(make, /id="kiln-np-postsays">\$\{cfg\.sandbox \? NEW_POST_SAYS : '&nbsp;'\}/);
+  assert.match(make, /id="kiln-np-wait" role="status"\$\{cfg\.sandbox \? ' hidden' : ''\}>Looking at your site…/);
+  assert.match(own, /if \(s\.templates\) \{ tell\(NEW_POST_SAYS, NEW_PAGE_SAYS\); return; \}/);
+  assert.match(main, /NEW_POST_SAYS = 'Appears in the journal automatically\.'/, 'a site with templates reads what it always read');
+  // only pages this person may change are offered, and the same rule goes with the save
+  assert.match(own, /mine: canChange/);
+  assert.match(make, /starts: chosen\.compare, list: chosen\.list, seen: chosen\.seen, mine: canChange/);
+  // where the link is, is said from what was written; an answer that never came is told as that
+  assert.match(done, /const inMenu = menuWords\(made\.menu\)/);
+  assert.doesNotMatch(done, /on every page/);
+  assert.match(make, /err\.unsure \|\| stopped\(err, 'created'/);
+  assert.match(done, /err\.unsure \|\| stopped\(err\)/);
   // Undo takes files away, which the service allows the owner alone
   assert.match(done, /const canUndo = mode !== 'editor'/);
   // an Undo that did not happen leaves the way to the page as it was; one that did leaves no button to a page that is gone

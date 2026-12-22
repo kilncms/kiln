@@ -86,16 +86,22 @@ setup. **New post or page** makes the new one from a page the site already has:
 
 - **Start from** lists up to six of the site's pages. The new page keeps the header, menu,
   footer and styles of the one picked, with a title and a text to click on. That page's
-  own text, pictures, description, forms and scripts are left out.
+  own text, pictures, description, forms and scripts are left out. Somebody who may change
+  only some folders is offered the pages in them, and the new page goes there too.
 - **Listed on** (posts) is the site's blog page when it is a plain list we can add to, or
   a new page called Blog. The newest post goes first, with its date.
+- **One line about it** is the page's description for search results. For a post it is also
+  shown on the blog page, and the label says so when it is.
 - **Add it to the menu** is there when the menu can be edited in Kiln (`data-cms-menu`) by
-  the person signed in. Otherwise the last step shows the address to paste into a link.
+  the person signed in. One change writes the link into up to 100 pages, the home page first,
+  and the last step says how many pages have it. When the menu is not changed, the last step
+  shows the address to paste into a link.
 
 Everything is saved as one commit. An address that is already taken is refused. The owner
-can press **Undo** right after, and all of it is taken back. Later, **Page settings** has
-**Delete this page**; its line in the blog list and its link in the menu are then taken off
-separately. A sitemap or feed file on the site is not changed.
+can press **Undo** right after: the new pages go, and the changed ones are again the files
+they were. Later, **Page settings** has **Delete this page**; its line in the blog list and
+its link in the menu are then taken off separately. A sitemap or feed file on the site is not
+changed, and a picture that a page's styles put behind its banner stays.
 
 ## The API, and safe AI write access
 

@@ -77,7 +77,7 @@ import { noteList, noteCopy, fileTrue, noteInside, noteAs, beginInside, settleIn
 import { writeInside, rememberInside } from './keep-inside.js';
 import { keepLink, LINK_KEPT } from './keep-link.js';
 import { readyPage, kilnFilesOn, missingWords, noPostList } from './new-page.js';
-import { lookAtSite, offers, createNew, takeBack, inFolders } from './new-from-site.js';
+import { lookAtSite, offers, createNew, takeBack, inFolders, lineLabel, menuWords } from './new-from-site.js';
 import { pageAddress } from './page-address.js';
 import { takeBase, readAttrs } from './baselines.js';
 import { notDone, whyNot, said } from './plain-failure.js';
@@ -7148,20 +7148,25 @@ function watchDeploy(sha, committedText, desc = 'Your page edit', set = null) {
 
 // ─── New post / new page ─────────────────────────────────────────────────────
 
+// What the two kinds are, on a site with templates and in the demo.
+const NEW_POST_SAYS = 'Appears in the journal automatically.';
+const NEW_PAGE_SAYS = 'A standalone page (e.g. /services.html). Add it to the menu afterwards.';
+
 function newContent() {
   const m = modal(`
     <h3>Create something new</h3>
     <div class="kiln-roles">
       <label class="kiln-role"><input type="radio" name="kiln-new-kind" value="post" checked>
-        <span><strong>Blog post</strong><br><small id="kiln-np-postsays">Appears in the journal automatically.</small></span></label>
+        <span><strong>Blog post</strong><br><small id="kiln-np-postsays">${cfg.sandbox ? NEW_POST_SAYS : '&nbsp;'}</small></span></label>
       <label class="kiln-role"><input type="radio" name="kiln-new-kind" value="page">
-        <span><strong>Page</strong><br><small id="kiln-np-pagesays">A standalone page (e.g. /services.html). Add it to the menu afterwards.</small></span></label>
+        <span><strong>Page</strong><br><small id="kiln-np-pagesays">${cfg.sandbox ? NEW_PAGE_SAYS : '&nbsp;'}</small></span></label>
     </div>
     <label>Title <input type="text" id="kiln-np-title" placeholder="What's it called?"></label>
+    <p class="kiln-np-step" id="kiln-np-wait" role="status"${cfg.sandbox ? ' hidden' : ''}>Looking at your site…</p>
     <div id="kiln-np-own" hidden>
       <label>Start from <select id="kiln-np-start"></select></label>
       <label id="kiln-np-listed">Listed on <select id="kiln-np-list"></select></label>
-      <label>One line about it, for search results (optional) <input type="text" id="kiln-np-line" maxlength="200"></label>
+      <label><span id="kiln-np-linesays">${lineLabel('page', false)}</span> <input type="text" id="kiln-np-line" maxlength="200"></label>
       <label class="kiln-np-check" id="kiln-np-menuwrap"><input type="checkbox" id="kiln-np-menu" checked> <span></span></label>
     </div>
     ${!cfg.sandbox && hasFeature('ai') ? `<label>Brief: let AI draft the content (optional)
@@ -7250,12 +7255,12 @@ function newContent() {
       if (chosen) {
         const made = await createNew({
           gh: state.gh, repo: cfg.repo, branch, root, kind, title, slug, line: chosen.line, date: kind === 'post' ? dateHere() : '',
-          start: chosen.start, starts: chosen.starts, list: chosen.list, menuKey: chosen.menuKey, origin: location.origin, ready,
+          start: chosen.start, starts: chosen.compare, list: chosen.list, seen: chosen.seen, mine: canChange, menuKey: chosen.menuKey, origin: location.origin, ready,
           draft: (html, keys) => aiDraft(html, [keys.body]),
           onStep: (step) => { status.textContent = step.step === 'menu' ? `Putting it in the menu… ${step.done}/${step.of}` : ownerWords('Saving to GitHub…', state.kept); },
         });
         _sitePagesCache = null;
-        newIsMade({ m, body, made, kind, title, branch, draftFailed, inMenu: made.menuPages > 0, newList: kind === 'post' && !chosen.list });
+        newIsMade({ m, body, made, kind, title, branch, draftFailed });
         return;
       }
       if (kind === 'post') {
@@ -7314,7 +7319,7 @@ function newContent() {
       // The form again, with what was typed, and why it did not go through.
       body.style.display = 'none';
       form.style.display = '';
-      m.querySelector('#kiln-np-said').textContent = stopped(err, 'created', typedIn(form)) || notDone('Nothing was created.', err);
+      m.querySelector('#kiln-np-said').textContent = err.unsure || stopped(err, 'created', typedIn(form)) || notDone('Nothing was created.', err);
     } finally { sent(); }
   };
 }
@@ -7325,12 +7330,17 @@ function dateHere() {
   try { return new Date().toLocaleDateString(document.documentElement.lang || 'en-US', how); } catch { return new Date().toLocaleDateString('en-US', how); }
 }
 
+/** May this person change that file (its path in the repository)? The owner may change them all. */
+const canChange = (path) => mode !== 'editor' || pageInScope(path);
+
 /**
  * The part of "New post or page" for a site with no templates: which of the
  * site's own pages to start from, which page a post is listed on, and whether
  * the menu gets a link. It stays hidden on a site that has templates, where
- * nothing is different. `chosen(kind)` waits for the look at the site and
- * answers with what is chosen, or null on a site with templates.
+ * nothing is different. Until the site has been read the form says only that
+ * we are looking, since what the two kinds do is not the same on both.
+ * `chosen(kind)` waits for the look at the site and answers with what is
+ * chosen, or null on a site with templates.
  */
 function ownPagesForm(form) {
   const at = (id) => form.querySelector(`#kiln-np-${id}`);
@@ -7341,6 +7351,7 @@ function ownPagesForm(form) {
   const menuKey = hasFeature('menu') && pageInScope('') ? [...state.fields.fields.values()].find(f => f.kind === 'menu')?.key || null : null;
   let site = null;
   const asked = new Map();   // kind → its offers
+  let onList = true;         // does the chosen blog page show the one line about a post?
   const look = () => {
     if (!site) { site = lookAtSite(base); site.catch(() => { site = null; }); }
     return site;
@@ -7348,7 +7359,7 @@ function ownPagesForm(form) {
   const offersFor = (kind) => {
     if (!asked.has(kind)) {
       const p = look().then(s => (s.templates ? null : offers({ ...base, site: s, kind, here: state.page?.path?.startsWith(root) ? state.page.path.slice(root.length) : '',
-        menuHrefs: [...document.querySelectorAll('nav a[href], header a[href], [data-cms-menu] a[href]')].filter(a => !a.closest(KILN_CHROME)).map(a => a.getAttribute('href')) })));
+        mine: canChange, menuHrefs: [...document.querySelectorAll('nav a[href], header a[href], [data-cms-menu] a[href]')].filter(a => !a.closest(KILN_CHROME)).map(a => a.getAttribute('href')) })));
       asked.set(kind, p);
       p.catch(() => asked.delete(kind));
     }
@@ -7358,26 +7369,34 @@ function ownPagesForm(form) {
   const menuLine = () => {
     const post = kindNow() === 'post';
     at('menuwrap').hidden = !menuKey || (post && at('list').value !== '');
+    at('linesays').textContent = lineLabel(kindNow(), at('list').value === '' || onList);
     at('menuwrap').querySelector('span').textContent = post ? 'Add the new blog page to the menu' : 'Add it to the menu';
   };
+  // What the two kinds are, once it is known which kind of site this is.
+  const tell = (post, page) => { at('postsays').textContent = post; at('pagesays').textContent = page; at('wait').hidden = true; };
   const show = async () => {
     const kind = kindNow();
     try {
       const s = await look();
-      if (s.templates || kindNow() !== kind) return;
-      at('postsays').textContent = 'Goes on your blog page, newest first.';
-      at('pagesays').textContent = `A page of its own, such as ${inFolders(s.pages) ? '/services/' : '/services.html'}.`;
+      if (s.templates) { tell(NEW_POST_SAYS, NEW_PAGE_SAYS); return; }
+      if (kindNow() !== kind) return;
+      tell('Goes on your blog page, newest first.', `A page of its own, such as ${inFolders(s.pages) ? '/services/' : '/services.html'}.`);
       at('own').hidden = false;
       at('listed').hidden = kind !== 'post';
       for (const id of ['start', 'list']) { at(id).disabled = true; at(id).innerHTML = option('', 'Looking at your pages…'); }
       menuLine();
       const o = await offersFor(kind);
       if (kindNow() !== kind) return;
-      at('start').innerHTML = o.starts.map(p => option(p.rel, p.label === p.href ? p.href : `${p.label} (${p.href})`, p.picked)).join('');
+      at('start').innerHTML = o.starts.map(p => option(p.rel, p.label === p.href ? p.href : `${p.label} (${p.href})`, p.picked)).join('') || option('', 'None of the pages you can change');
+      onList = o.list ? o.list.line : true;
       at('list').innerHTML = (o.list ? option(o.list.rel, `${o.list.label} (${o.list.href})`, true) : '') + option('', 'A new page called Blog', !o.list);
       for (const id of ['start', 'list']) at(id).disabled = false;
       menuLine();
-    } catch (err) { console.warn('[kiln] looking at the site for a new page', err); }   // asked again, and told, when Create is pressed
+    } catch (err) {
+      // Asked again, and told, when Create is pressed.
+      console.warn('[kiln] looking at the site for a new page', err);
+      if (!at('wait').hidden) tell('Goes on the blog page, newest first.', 'A page of its own.');
+    }
   };
   form.querySelectorAll('input[name="kiln-new-kind"]').forEach(r => { r.addEventListener('change', show); });
   at('list').addEventListener('change', menuLine);
@@ -7388,22 +7407,23 @@ function ownPagesForm(form) {
       if (!o) return null;
       if (at('start').disabled) await show();
       const start = at('start').value || o.starts.find(p => p.picked)?.rel;
-      if (!start) throw said('No page of this site can be used to start a new one from');
+      if (!start) throw said(mode === 'editor' ? 'None of the pages you can change can be used to start a new one from, so please ask the site’s owner' : 'No page of this site can be used to start a new one from');
       const list = kind === 'post' ? at('list').value || null : null;
-      return { start, starts: o.starts.map(p => p.rel), list, line: at('line').value.trim(), menuKey: menuKey && !at('menuwrap').hidden && at('menu').checked ? menuKey : null };
+      return { start, compare: o.compare, seen: o.seen, list, line: at('line').value.trim(), menuKey: menuKey && !at('menuwrap').hidden && at('menu').checked ? menuKey : null };
     },
   };
 }
 
 /** A new page or post is saved: when it is live, how to link to it when the menu does not, and Undo. */
-function newIsMade({ m, body, made, kind, title, branch, draftFailed, inMenu, newList }) {
-  const { href, listHref } = made;
+function newIsMade({ m, body, made, kind, title, branch, draftFailed }) {
+  const { href, listHref, newList } = made;
+  const inMenu = menuWords(made.menu);
   const entry = { type: 'url', target: href, desc: `New ${kind} “${title}”`, sha: made.commit.sha };
   journalAdd(entry);
   // An invited editor cannot take a file away (the service refuses it), so Undo is the owner's.
   const canUndo = mode !== 'editor';
-  const where = newList ? `It is on your new blog page, <strong>${escapeHtml(listHref)}</strong>${inMenu ? ', which is in the menu on every page' : ''}.`
-    : kind === 'post' ? `It is first on <strong>${escapeHtml(listHref)}</strong>.` : inMenu ? 'It is in the menu on every page.' : '';
+  const where = newList ? `It is on your new blog page, <strong>${escapeHtml(listHref)}</strong>${inMenu ? `, which is ${inMenu}` : ''}.`
+    : kind === 'post' ? `It is first on <strong>${escapeHtml(listHref)}</strong>.` : inMenu ? `It is ${inMenu}.` : '';
   // What nothing leads to yet: the page itself, or the blog page made for a post.
   const unlinked = inMenu ? '' : newList ? listHref : kind === 'page' ? href : '';
   body.innerHTML = `<h3>“${escapeHtml(title)}”</h3>
@@ -7441,7 +7461,7 @@ function newIsMade({ m, body, made, kind, title, branch, draftFailed, inMenu, ne
     } catch (err) {
       console.error('[kiln] undo new', err);
       undo.disabled = false; open.disabled = shut;
-      status.textContent = stopped(err) || notDone('It was not undone.', err);
+      status.textContent = err.unsure || stopped(err) || notDone('It was not undone.', err);
     }
   };
   const started = Date.now();
