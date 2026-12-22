@@ -10,7 +10,7 @@ import os from 'node:os';
 import { findBrowser, loadPlaywright, startBrowser } from '../cli/render.mjs';
 import { changeMenu } from '../cli/menus.mjs';
 import { getPatiently, hiddenEmail, extractRefs, cleanPage } from '../cli/rescue.mjs';
-import { applyLearned, causesOf, changePage, checkLines, comparedLine, distance, forceOf, learn, lostParts, missingLines, newRules, openChecker, replayOf, shapeOf, stampPage, treeOf, unstampPage } from '../cli/visible.mjs';
+import { applyLearned, causesOf, changePage, checkLines, compareAll, comparedLine, distance, forceOf, learn, lostParts, missingLines, newRules, openChecker, replayOf, shapeOf, stampPage, treeOf, unstampPage } from '../cli/visible.mjs';
 
 const TMP = mkdtempSync(path.join(os.tmpdir(), 'kiln-visible-'));
 after(() => rmSync(TMP, { recursive: true, force: true }));
@@ -404,4 +404,12 @@ test('visible, in a browser: a folder named from where the command runs (--out=s
   const report = readFileSync(path.join(TMP, 'beside', 'RESCUE-REPORT.md'), 'utf8');
   assert.ok(!/did not come across|do not show/.test(report), report);
   for (const href of ['', 'still/']) assert.equal(readFileSync(path.join(TMP, 'beside', href, 'index.html'), 'utf8'), readFileSync(path.join(looks.with.dir, href, 'index.html'), 'utf8'), 'the same pages as with the folder named in full');
+});
+
+test("the old site's own phone menu is not tried out or written into a copy unless it is asked for (it could show what the old site kept hidden)", async () => {
+  const asked = [], page = { id: 'a', url: 'https://old.example/', href: '/', html: '<!doctype html><body><p>Hello</p></body>', stamped: '<!doctype html><body><p data-kx="0">Hello</p></body>' };
+  const run = async (o) => { try { await compareAll({ checker: { original: async (w) => { asked.push(w.menu); throw new Error('far enough'); } }, rules: [], pages: [page], clean: (_, h) => h, fetch: async () => {}, until: Date.now() + 5000, ...o }); } catch { /* only what the browser was asked for counts here */ } };
+  await run({}); await run({ menus: true }); await run({ menus: true, shim: false });
+  assert.deepEqual(asked, [false, true, false]);
+  assert.doesNotMatch(readFileSync(new URL('../cli/rescue.mjs', import.meta.url), 'utf8'), /menus: true/);
 });

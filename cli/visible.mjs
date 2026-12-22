@@ -1348,17 +1348,19 @@ export async function openChecker({ browser: which, held = () => null, out, shee
  *   fetch   (numberedHtml, url) → brings in the files the page now names
  *   until   the time (ms) after which no more pages are opened
  *   shim    whether the copy may have the small script that opens tabs and accordions
+ *   menus   whether the old site's own phone menu is tried out and written into the copy (menus.mjs). Off: it can still
+ *           show a link the old site kept hidden, and `kiln rescue` leaves it out until it cannot
  *
  * Answers { pages: Map(id → { html, parts, sheet, opens, missing, before,
  * after, original, checked, error }), rules, unchecked }. html is the page as
  * read with the changes in it (null when there are none).
  */
-export async function compareAll({ checker, rules, pages, clean, fetch: bring, until, shim = true, atOnce = 3, say = () => {}, now = Date.now }) {
+export async function compareAll({ checker, rules, pages, clean, fetch: bring, until, shim = true, menus = false, atOnce = 3, say = () => {}, now = Date.now }) {
   const out = new Map(), taught = [], waiting = [...pages];
   let used = 0;
   const one = async (p) => {
     const stamped = stampPage(p.html), tree = treeOf(stamped);
-    const orig = await checker.original({ url: p.url, stamped, drawn: p.drawn, menu: shim });
+    const orig = await checker.original({ url: p.url, stamped, drawn: p.drawn, menu: shim && menus });
     const first = await checker.copy(clean(p.id, stamped, { sheet: false }), p.href);
     let ch = planChanges({ orig, copy: first, tree, rules, shim });
     const planned = ch, before = distance(orig, first, tree) + costOf(unseenPieces(ch, null));
@@ -1381,7 +1383,7 @@ export async function compareAll({ checker, rules, pages, clean, fetch: bring, u
     ch = bestOf.ch;
     taught.push({ tree, orig, copy: first, changes: ch || newChanges() });
     const base = ch ? changePage(stamped, ch) : stamped;
-    const menu = shim ? await menuFor(p, base, orig, { sheet: !!ch && usesSheet(ch) }) : null;
+    const menu = shim && menus ? await menuFor(p, base, orig, { sheet: !!ch && usesSheet(ch) }) : null;
     const sum = (x) => ({ wide: { chars: x.wide.chars, pictures: x.wide.pictures, height: x.wide.height }, narrow: { chars: x.narrow.chars, pictures: x.narrow.pictures, height: x.narrow.height } });
     out.set(p.id, { checked: true, html: ch || menu?.plan ? unstampPage(menu?.plan ? changeMenu(base, menu.plan).html : base) : null, menu, parts: ch ? changedParts(ch) : 0, sheet: !!ch && (usesSheet(ch)), uses: ch ? [...new Set([...[...ch.force.values()].flat(), ...ch.made.map(m => m.shown).filter(Boolean)])] : [], opens: ch ? ch.opens.length : 0,
       missing: missingLines({ href: p.href, orig, copy: bestOf.look, tree: bestOf.shape, there: checker.has, pieces: unseenPieces(planned, bestOf.ch ? bestOf.look : null) }), original: sum(orig), before: sum(first), after: sum(bestOf.look), distance: [before, bestOf.d] });
@@ -1415,7 +1417,7 @@ export async function compareAll({ checker, rules, pages, clean, fetch: bring, u
     const stamped = stampPage(p.html), ch = applyLearned(stamped, learned);
     const base = isEmpty(ch) ? stamped : changePage(stamped, ch);
     let menu = null, html = base;
-    if (shim) for (const f of fitted) { const plan = carryMenu(f.plan, f.html, base); if (plan) { menu = { state: f.state, plan, label: f.label, carried: true }; html = changeMenu(base, plan).html; break; } }
+    if (shim && menus) for (const f of fitted) { const plan = carryMenu(f.plan, f.html, base); if (plan) { menu = { state: f.state, plan, label: f.label, carried: true }; html = changeMenu(base, plan).html; break; } }
     out.set(p.id, { ...(out.get(p.id) || {}), href: p.href, checked: false, menu, html: isEmpty(ch) && !menu ? null : unstampPage(html), parts: changedParts(ch), sheet: ch.force.size > 0, uses: [...new Set([...ch.force.values()].flat())], opens: 0, missing: [], doubt: ch.doubt });
   }
   return { pages: out, unchecked: rest.map(p => p.href), learned };
