@@ -413,7 +413,7 @@ const LONG = Array.from({ length: 7 }, (_, n) => `<section><h2>Part ${n + 1}</h2
 const TURN = `const go = (list, i) => list.forEach((e, j) => e.classList.toggle('on', j === i));`;
 const HERO = `<div class="hero"><h1>Over the picture</h1></div>`, BAR = `.hero{height:500px;background:#234;color:#fff;padding-top:100px}.bar{position:fixed;top:0;left:0;right:0;height:60px;z-index:5;transition:all .3s}.bar a{color:#fff;margin:20px;line-height:60px}`, LINKS = '<a href="/">Start here</a><a href="/arrows/">Rooms</a>';
 const MOVES = {
-  '/': page('Moves', `<p>${['timer', 'arrows', 'dots', 'fade', 'swap', 'calm', 'body', 'self', 'style', 'hard', 'more'].map(x => `<a href="/${x}/">${x}</a>`).join(' ')}</p>`),
+  '/': page('Moves', `<p>${['timer', 'arrows', 'dots', 'fade', 'swap', 'calm', 'body', 'self', 'style', 'hard', 'more', 'widget', 'cycle'].map(x => `<a href="/${x}/">${x}</a>`).join(' ')}</p>`),
   // a script writes the reviews and the dots, and a timer changes them
   '/timer/': page('Timer', `<section class="t"><h2>Guests say</h2><div id="stage"></div><div id="dots"></div></section><section><h2>After it</h2><p>What follows the reviews on this page.</p></section>`,
     '#stage{position:relative;min-height:120px}.review{position:absolute;inset:0;opacity:0;transition:opacity .4s}.review.on{opacity:1;position:relative}#dots button{width:12px;height:12px;padding:0;border:0;background:#ccc}#dots button.on{background:#c00}',
@@ -447,9 +447,17 @@ dots.addEventListener('click', (e) => { const i = [...dots.children].indexOf(e.t
   '/hard/': page('Hard', `<header class="bar">${LINKS}</header>${HERO}${LONG}`, BAR, `const b = document.querySelector('.bar'); addEventListener('scroll', () => { const y = Math.min(1, scrollY / 900); b.style.background = 'rgba(255, 248, 232, ' + (y - scrollY / 1e6) + ')'; b.querySelectorAll('a').forEach(a => a.style.color = 'rgb(' + [1, 1, 1].map(() => Math.round(255 - 220 * y + scrollY / 1000)) + ')'); });`),
   // a button that shows more of the same: found, named and left as it is
   '/more/': page('More', `<section><h2>Our walks</h2><div class="walks">${[0, 1, 2, 3].map(n => `<div class="walk${n < 2 ? ' on' : ''}"><p>${says(n)}</p></div>`).join('')}</div><button class="m">Show the rest</button></section>`, '.walk{display:none}.walk.on{display:block}', `document.querySelector('.m').onclick = () => document.querySelectorAll('.walk').forEach(e => e.classList.add('on'));`),
+  // a review widget: the reviews, and the style sheet that makes cards of them, both come from its script
+  '/widget/': page('Widget', `<section><h2>Reviews</h2><div class="w"></div></section>${LONG}`, '',
+    `const s = document.createElement('style'); s.textContent = '.wg-in{overflow:hidden;width:600px;max-width:100%}.wg-row{display:flex;transition:transform .4s}.wg{flex:0 0 100%;box-sizing:border-box;padding:24px;background:#dfe8d8}.wg p{font-size:19px}.never-there{color:red}'; document.head.append(s);
+document.querySelector('.w').innerHTML = '<div class="wg-in"><div class="wg-row">' + ${JSON.stringify([0, 1, 2, 3].map(n => `<div class="wg"><p>${says(n)}</p></div>`).join(''))} + '</div></div>'; let at = 0; setInterval(() => { at = (at + 1) % 4; document.querySelector('.wg-row').style.transform = 'translateX(-' + at * 100 + '%)'; }, 5000);`),
+  // a slider that puts a hidden double of the tallest part first, to keep the height
+  '/cycle/': page('Cycle', `<section><h2>Letters we got</h2><div class="cy">${[0, 1, 2, 3].map(n => `<div class="sl"><p>${says(n)}</p></div>`).join('')}</div></section>${LONG}`, '.cy{position:relative}.sl{background:#eee;padding:20px}',
+    `const box = document.querySelector('.cy'), l = [...box.children], d = l[2].cloneNode(true); d.style.visibility = 'hidden'; d.classList.add('sentinel'); box.prepend(d); let at = 0;
+const show = () => l.forEach((e, i) => { e.style.cssText = 'position:absolute;left:0;top:0;width:100%;box-sizing:border-box;visibility:' + (i === at ? 'visible' : 'hidden') + ';display:' + (i === at ? 'block' : 'none'); }); show(); setInterval(() => { at = (at + 1) % 4; show(); }, 5000);`),
 };
 for (const k of Object.keys(MOVES)) MOVES[k] = MOVES[k].replace(/<p><a href="\/">Home[\s\S]*?<\/p>/, '<p><a href="/">Home</a></p>');
-const SETS = { timer: 4, arrows: 4, dots: 3, fade: 3, swap: 3 };
+const SETS = { timer: 4, arrows: 4, dots: 3, fade: 3, swap: 3, widget: 4, cycle: 4 };
 let moved = null, shut = null;
 after(() => shut?.());
 const watched = () => (moved ||= (async () => {
@@ -502,6 +510,10 @@ test('moves, in a browser: parts that take turns by a timer, by arrows, by dots,
     assert.ok(got.moves && got.end[1] <= got.edge + 45 && got.bottom <= got.next + 1 && got.page <= got.room, `${at} ${JSON.stringify(got)}`);
     await p.close();
   }
+  const p = await m.open('bare', '/widget/', 1440);
+  assert.deepEqual(await p.$$eval('.wg', l => l.map(e => getComputedStyle(e).backgroundColor + getComputedStyle(e.firstChild).fontSize)), Array(4).fill('rgb(223, 232, 216)19px'), 'the look a script gave them comes along');
+  await p.close();
+  assert.ok(!/never-there/.test(readFileSync(path.join(m.bare.dir, 'widget/index.html'), 'utf8')), 'and nothing else of its style sheet');
   const html = readFileSync(path.join(m.shim.dir, 'arrows/index.html'), 'utf8');
   assert.ok(!html.includes('aria-hidden') && !/data-kx/.test(html), 'a slide that can be reached is not hidden from a screen reader');
   assert.match(readFileSync(path.join(m.unchecked.dir, 'arrows/index.html'), 'utf8'), /aria-hidden/);
