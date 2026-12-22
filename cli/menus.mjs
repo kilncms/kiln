@@ -324,29 +324,39 @@ export function menuInPage() {
 
   /** The parts of the open menu that open more of it: each is pressed, and what that changes is told like the menu itself. */
   async function inner({ most = 14, time = 5000 } = {}) {
-    const end = Date.now() + time, out = [], stay = [], groups = new Map(), inBox = box;
+    const end = Date.now() + time, out = [], stay = [], groups = new Map(), also = new Map(), inBox = box;
     const dark = [...inBox.querySelectorAll('a[href]')].filter(a => !shown(a) && squash(a.textContent));
     for (const a of dark.slice(0, 200)) {
-      let t = null, p = a.parentElement;
+      let t = null, p = a.parentElement, more = [];
       for (; p && inBox.contains(p) && !t; p = p.parentElement) {
         if (p.closest('details:not([open])')) break;
         const c = [...p.querySelectorAll('button, [role=button], [aria-expanded], a, summary, i, span, div, svg')].filter(e => !e.contains(a) && shown(e) && (e.matches('button, [role=button], [aria-expanded], a') || getComputedStyle(e).cursor === 'pointer') && !e.matches('summary'));
         t = c.find(e => e.hasAttribute('aria-expanded') && !real(e)) || c.find(e => e.matches('button, [role=button]')) || c.find(e => !real(e)) || c[0] || null;
+        if (t) more = c.filter(e => e !== t && num(e) !== null && !real(e) && e.getBoundingClientRect().width < 90).reverse().slice(0, 2);   // the small arrow in or beside it
       }
       if (!t) { stay.push(a); continue; }
       groups.set(t, [...(groups.get(t) || []), a]);
+      also.set(t, more);
     }
-    const menuT = T, menuS = S, where = location.href;
-    for (const [t, links] of groups) {
+    const menuT = T, menuS = S, where = location.href, before = [...inBox.querySelectorAll('a[href]')].filter(shown);
+    for (const [first, links] of groups) {
       if (out.length >= most || Date.now() > end || location.href !== where) { stay.push(...links); continue; }
-      if (num(t) === null || !t.isConnected) { stay.push(...links); continue; }
-      t.scrollIntoView({ block: 'nearest', behavior: 'instant' });
-      T = t; noisy = new Map(); S = snap();
-      const veils = hidersOf(links);
-      const shownBefore = [...inBox.querySelectorAll(ITEMS)].filter(e => shown(e));
-      go(t);
-      let open = [];
-      for (let i = 0; i < 8; i++) { await sleep(70); finish(); open = links.filter(a => a.isConnected && shown(a)); if (open.length && i > 1) break; }
+      let t = first, open = [], veils = [], shownBefore = [];
+      const arrows = also.get(first) || [], says = (e) => /toggle|arrow|caret|chevron|expand|plus|sub-?menu/i.test(e.getAttribute('class') || '');
+      for (const way of first.tagName === 'A' && arrows.some(says) ? [...arrows.filter(says), first] : [first, ...arrows]) {
+        if (num(way) === null || !way.isConnected) continue;
+        t = way;
+        t.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+        T = t; noisy = new Map(); S = snap();
+        veils = hidersOf(links);
+        shownBefore = [...inBox.querySelectorAll(ITEMS)].filter(e => shown(e));
+        go(t);
+        for (let i = 0; i < 6; i++) { await sleep(70); finish(); open = links.filter(a => a.isConnected && shown(a)); if (open.length && i > 1) break; }
+        if (open.length || !inBox.isConnected || Date.now() > end) break;
+        // a press that shut the whole menu: opened again for the next
+        if (!before.some(shown)) { go(menuT); for (let i = 0; i < 6 && !before.some(shown); i++) { await sleep(70); finish(); } }
+      }
+      if (T === menuT) { stay.push(...links); continue; }
       if (!open.length || !inBox.isConnected) {
         const drawn = inBox.isConnected ? [...inBox.querySelectorAll('a[href]')].filter(a => !S.was.has(a) && shown(a)) : [];
         if (!drawn.length) { stay.push(...links); continue; }
@@ -370,6 +380,12 @@ export function menuInPage() {
     return [...hiders];
   }
 
+  /** The classes of the page and its header, which a script of the old site may set by the width of the window: { number: classes }. */
+  function standing() {
+    const of = new Set([document.documentElement, document.body]);
+    for (const h of [...document.querySelectorAll('header, [role=banner], nav')].slice(0, 6)) { for (let e = h; e; e = e.parentElement) of.add(e); for (const e of [...h.querySelectorAll('[class]')].slice(0, 200)) of.add(e); }
+    return Object.fromEntries([...of].filter(e => num(e) !== null).map(e => [num(e), e.getAttribute('class') || '']));
+  }
   /** The menu a computer shows: the links at the top of the page. Read at the width of a computer. */
   function wideMenu() {
     const links = [...document.querySelectorAll('a[href], header button, nav button')].filter(a => { const r = a.getBoundingClientRect(); return r.top + scrollY < 260 && r.top + scrollY > -5 && shown(a) && squash(a.innerText) && squash(a.innerText).length < 40 && r.height < 100 && !a.closest('footer') && num(a) !== null; });
@@ -420,7 +436,7 @@ export function menuInPage() {
   /** A place outside the open menu a finger could press, or null. */
   const outside = () => { const b = document.querySelector('[data-kiln-menu-box]'), t = document.querySelector('[data-kiln-menu-toggle]'); for (const y of [0.97, 0.8, 0.6]) for (const x of [0.97, 0.03, 0.5]) { const e = document.elementFromPoint(innerWidth * x, innerHeight * y); if (e && b && !b.contains(e) && !(t && t.contains(e)) && !e.closest('a, button, input')) return { x: innerWidth * x, y: innerHeight * y }; } return null; };
 
-  window.__kilnMenu = { ready, go: () => go(), opened, told, inner, wideMenu, measure, looks, reach, spot, state, outside, rest: finish, shown: (id) => { const e = byId(id); return !!e && shown(e); } };
+  window.__kilnMenu = { ready, go: () => go(), opened, told, inner, standing, wideMenu, measure, looks, reach, spot, state, outside, rest: finish, shown: (id) => { const e = byId(id); return !!e && shown(e); } };
 }
 
 // ─── what the copy is given ──────────────────────────────────────────────────
@@ -524,9 +540,32 @@ export function planMenu(menu, have, { stand = [] } = {}) {
   return plan;
 }
 
-/** A plain menu from the links a computer shows; `button`: the number of the page's own menu button, or null to be given one. */
-export const plainPlan = (list, button) => ({ sets: new Map(), styles: new Map(), css: '', marks: new Map([[list, { 'data-kiln-menu-list': '' }], ...(button !== null ? [[button, { 'data-kiln-menu-toggle': '' }]] : [])]), pieces: button !== null ? [] : [{ parent: 'body', after: null, state: 'menu', kind: 'button', html: MADE }] });
-const MADE = '<button type="button" data-kiln-menu-toggle data-kiln-menu-made aria-label="Menu" aria-expanded="false"><span></span><span></span><span></span></button>';
+/**
+ * A plain menu from the links a computer shows. button: the number of the
+ * page's own menu button, or null to be given one, which stands in the row of
+ * the menu (row: the number of the part the menu is in) or in the page's corner.
+ */
+export const plainPlan = (list, button, row = null) => ({ sets: new Map(), styles: new Map(), css: '', marks: new Map([[list, { 'data-kiln-menu-list': '' }], ...(button !== null ? [[button, { 'data-kiln-menu-toggle': '' }]] : [])]),
+  pieces: button !== null ? [] : [{ parent: row ?? 'body', after: row !== null ? list : null, state: 'menu', kind: 'button', html: `<button type="button" data-kiln-menu-toggle data-kiln-menu-made="${row !== null ? 'row' : 'corner'}" aria-label="Menu" aria-expanded="false"><span></span><span></span><span></span></button>` }] });
+
+/**
+ * The page with the classes a computer gets, and what of them a phone gets
+ * instead (state "narrow", up to the width `under`). A theme's script sets
+ * them by the width of the window, and the page itself comes with one of the
+ * two, whichever the server had kept: without this the header of the other
+ * width is broken.
+ */
+export function withWidths(plan, widths) {
+  if (!widths?.parts.length) return plan;
+  const out = { ...plan, base: new Map(), sets: new Map([...plan.sets].map(([k, v]) => [k, { ...v }])), marks: new Map(plan.marks) };
+  for (const { k, wide, narrow } of widths.parts) {
+    out.base.set(k, [...wide.map(c => `+${c}`), ...narrow.map(c => `-${c}`)]);
+    out.sets.set(k, { ...out.sets.get(k), narrow: { c: [...narrow.map(c => `+${c}`), ...wide.map(c => `-${c}`)] } });
+  }
+  out.marks.set(widths.root, { ...out.marks.get(widths.root), 'data-kiln-menu-under': String(widths.under) });
+  return out;
+}
+const NOTHING = () => ({ sets: new Map(), marks: new Map(), styles: new Map(), pieces: [], css: '' });
 
 const px = (v) => { const m = /^(-?[\d.]+)px$/.exec(v || ''); return m ? Number(m[1]) : null; };
 const KEEP_HIDDEN = new Set(['display', 'visibility', 'opacity', 'max-height', 'height', 'transform', 'clip-path', 'content-visibility', 'pointer-events']);
@@ -618,6 +657,7 @@ export function changeMenu(stamped, plan) {
   }
   if (plan.css && body) { const t = late(`<style data-kiln-menu-css>${plan.css.replace(/<\/style/gi, '')}</style>`); t.parentNode = body; body.childNodes.push(t); }
   const on = (k, fn) => { const n = by.get(k); if (n) fn(n); else missing.push(k); };
+  for (const [k, c] of plan.base || []) on(k, n => { const had = classes(getAttr(n, 'class')), off = c.filter(x => x[0] === '-').map(x => x.slice(1)), add = c.filter(x => x[0] === '+').map(x => x.slice(1)); putAttr(n, 'class', [...had.filter(x => !off.includes(x)), ...add.filter(x => !had.includes(x))].join(' ')); });
   for (const [k, m] of plan.marks) on(k, n => { for (const [name, v] of Object.entries(m)) putAttr(n, name, v); });
   for (const [k, s] of plan.styles) on(k, n => { const st = parseStyle(getAttr(n, 'style')); for (const [p, v] of Object.entries(s)) st.set(p, v); putAttr(n, 'style', styleText(st)); });
   for (const [k, s] of plan.sets) on(k, n => putAttr(n, 'data-kiln-menu-set', JSON.stringify(s)));
@@ -664,12 +704,12 @@ export function carryMenu(plan, fromHtml, toHtml) {
   const a = ways(fromHtml), b = ways(toHtml), to = (k) => (k === null || k === 'body' || /^m/.test(k) ? k : b.back.get(a.by.get(k)));
   let lost = 0;
   const map = (m, must) => { const out = new Map(); for (const [k, v] of m) { const t = to(k); if (t === undefined) { if (must(v)) return null; lost++; continue; } out.set(t, v); } return out; };
-  const marks = map(plan.marks, v => ['data-kiln-menu-toggle', 'data-kiln-menu-box', 'data-kiln-menu-list'].some(n => n in v));
-  const sets = map(plan.sets, () => false);
+  const marks = map(plan.marks, v => ['data-kiln-menu-toggle', 'data-kiln-menu-box', 'data-kiln-menu-list', 'data-kiln-menu-under'].some(n => n in v));
+  const sets = map(plan.sets, () => false), base = plan.base ? map(plan.base, () => false) : undefined;
   if (!marks || lost > Math.max(2, (plan.marks.size + plan.sets.size) * 0.15)) return null;
   const pieces = [];
   for (const p of plan.pieces) { const parent = to(p.parent), after = to(p.after); if (parent === undefined) return null; pieces.push({ ...p, parent, after: after ?? null }); }
-  return { ...plan, marks, sets, pieces };
+  return { ...plan, marks, sets, pieces, ...(base ? { base } : {}) };
 }
 
 // ─── in the browser ──────────────────────────────────────────────────────────
@@ -684,11 +724,15 @@ export function carryMenu(plan, fromHtml, toHtml) {
 export async function trialMenu(page, { stamped, wideSeen }) {
   const run = (fn, ...a) => page.evaluate(([f, x]) => window.__kilnMenu[f](...x), [fn, a]);
   const pair = () => page.evaluate((h) => { window.__kilnSeen.pair(h); }, stamped);
-  const wide = await run('wideMenu').catch(() => null);
+  const top = () => page.evaluate(() => scrollTo({ top: 0, behavior: 'instant' }));
+  await top();
+  await page.waitForTimeout(120);
+  const wide = await run('wideMenu').catch(() => null), before = await run('standing');
   await page.setViewportSize(PHONE);
   await page.waitForTimeout(350);
   await pair();
-  await page.evaluate(() => scrollTo({ top: 0, behavior: 'instant' }));
+  await top();
+  const widths = await widthsOf(page, before, () => run('standing')).catch(() => null);
   let asIs = false;
   if (wide) { const m = await run('measure', wide.links.map(l => l.id)); asIs = Object.values(m.parts).filter(p => p.hit).length * 2 >= wide.links.length; }
   const known = (wide?.links || []).map(l => l.text.toLowerCase());
@@ -705,9 +749,28 @@ export async function trialMenu(page, { stamped, wideSeen }) {
     const told = await run('told');
     if (told.box === null || told.toggle === null || told.links.length < 1) { await page.keyboard.press('Escape').catch(() => {}); continue; }
     const more = await run('inner').catch(() => ({ subs: [], stay: [] }));
-    return { state: 'opened', label: at.label, ...told, ...more, wide, asIs };
+    return { state: 'opened', label: at.label, ...told, ...more, wide, asIs, widths };
   }
-  return { state: button ? 'shut' : 'none', button, label: button?.label || '', wide, asIs };
+  return { state: button ? 'shut' : 'none', button, label: button?.label || '', wide, asIs, widths };
+}
+
+/** Which classes differ between a computer (`before`) and a phone, and up to what width the phone's hold: { root, under, parts: [{ k, wide, narrow }] }, or null. */
+async function widthsOf(page, before, standing) {
+  const now = await standing(), parts = [];
+  for (const k of Object.keys(now)) {
+    if (before[k] === undefined || before[k] === now[k]) continue;
+    const a = classes(before[k]), b = classes(now[k]), wide = a.filter(c => !b.includes(c)), narrow = b.filter(c => !a.includes(c));
+    if (wide.length || narrow.length) parts.push({ k, wide, narrow });
+  }
+  if (!parts.length) return null;
+  const is = async (w) => { await page.setViewportSize({ width: w, height: PHONE.height }); await page.waitForTimeout(160); return standing(); };
+  let low = PHONE.width, high = 1440;
+  while (high - low > 3) { const w = Math.round((low + high) / 2), s = await is(w); if (parts.every(({ k, narrow, wide }) => { const c = classes(s[k]); return narrow.every(x => c.includes(x)) && !wide.some(x => c.includes(x)); })) low = w; else high = w; }
+  // what does not come back is no matter of the width
+  await page.setViewportSize({ width: 1440, height: 900 }); await page.waitForTimeout(200);
+  const again = await standing(), true_ = parts.filter(({ k }) => again[k] === before[k]);
+  await page.setViewportSize(PHONE); await page.waitForTimeout(300);
+  return true_.length ? { root: Object.keys(now)[0], under: low, parts: true_ } : null;
 }
 
 /** How near a try comes: every link of the original's menu there, where it was, looking as it did, none of it left when it is shut. Bigger is better, 100 is all. */
@@ -731,6 +794,7 @@ export async function fitMenu({ menu, html, make, bench, already = false }) {
   if (!menu) return { state: 'unknown', plan: null };
   const tried = [], have = new Map([...attrsByNumber(html), ...(menu.early ? attrsByNumber(menu.early.html) : [])]);
   const attempt = async (name, plan, want) => {
+    plan = plan && withWidths(plan, menu.widths);
     const h = plan ? changeMenu(html, plan).html : html;
     const r = await bench.run(settle(await make(h)), { ...want, wire: !!plan || already });
     const diff = want.looks ? lookDiff(want.looks, r.looks || {}, { box: want.box }) : new Map();
@@ -741,8 +805,8 @@ export async function fitMenu({ menu, html, make, bench, already = false }) {
   };
   if (menu.state === 'opened') {
     const want = { toggle: menu.toggle, box: menu.box, links: menu.links, ids: menu.ids, looks: menu.looks, subs: (menu.subs || []).map(s => ({ t: s.t, links: s.links.map(l => l.id), back: s.back })) };
-    const own = /^m/.test(menu.toggle) ? null : await attempt('as it is', null, { ...want, subs: [] });
-    if (own && own.score >= 85) return { state: already ? 'works' : 'own', plan: null, label: menu.label, score: own.score, tried };
+    const own = /^m/.test(menu.toggle) ? null : await attempt('as it is', menu.widths ? NOTHING() : null, { ...want, subs: [] });
+    if (own && own.score >= 85) return { state: already ? 'works' : 'own', plan: own.plan, label: menu.label, score: own.score, tried };
     let best = await attempt('the press', planMenu(menu, have), want);
     if (best.score < 97 && best.diff.size) {
       // (looks that hang on each other: what is left after the first is set once more)
@@ -760,15 +824,24 @@ export async function fitMenu({ menu, html, make, bench, already = false }) {
     }
   }
   // no menu of the original's own to open: one made from the links a computer shows
-  if (!menu.wide || menu.wide.links.length < 2 || (menu.asIs && menu.state !== 'opened')) return { state: menu.state === 'opened' || menu.state === 'shut' ? 'shut' : 'none', plan: null, label: menu.label, asIs: !!menu.asIs, tried };
+  if (!menu.wide || menu.wide.links.length < 2 || (menu.asIs && menu.state !== 'opened')) return { state: menu.state === 'opened' || menu.state === 'shut' ? 'shut' : 'none', plan: menu.widths ? withWidths(NOTHING(), menu.widths) : null, label: menu.label, asIs: !!menu.asIs, tried };
   const own = menu.state === 'opened' ? menu.toggle : menu.button && menu.button.score >= 7 ? menu.button.k : null;
-  for (const button of own !== null && !/^m/.test(own) ? [own, null] : [null]) {
-    const t = await attempt('a plain menu', plainPlan(menu.wide.k, button), { toggle: button, texts: menu.wide.links.map(l => l.text), ids: [], subs: [] });
+  let row = null;
+  walk(parse(String(html)), n => { if (n.attrs && getAttr(n, STAMP) === menu.wide.k && n.parentNode?.attrs) row = getAttr(n.parentNode, STAMP) ?? null; });
+  const ways = [...(own !== null && !/^m/.test(own) ? [[own]] : []), ...(row !== null ? [[null, row]] : []), [null, null]], put = [];
+  for (const [button, at = null] of ways) {
+    const t = await attempt('a plain menu', plainPlan(menu.wide.k, button, at), { toggle: button, texts: menu.wide.links.map(l => l.text), ids: [], subs: [] });
     const n = (t.r.texts || []).filter(Boolean).length;
     tried[tried.length - 1] = `a plain menu ${n}/${menu.wide.links.length}`;
-    if (t.r.toggle && n * 10 >= menu.wide.links.length * 7) return { state: 'plain', plan: t.plan, label: button !== null ? menu.label : 'Menu', made: button === null, never: menu.state === 'none', score: 0, clean: t.r.clean, tried };
+    if (!t.r.toggle || n * 10 < menu.wide.links.length * 7) continue;
+    const got = { state: 'plain', plan: t.plan, label: button !== null ? menu.label : 'Menu', made: button === null, never: menu.state === 'none', score: 0, clean: t.r.clean, tried };
+    if (button !== null) return got;
+    // a button of our own: where it covers nothing and pushes nothing down
+    put.push({ got, bad: (t.r.spot?.over || 0) * 100 + Math.max(0, (t.r.spot?.grew || 0) - 14) });
+    if (put.at(-1).bad === 0) break;
   }
-  return { state: 'shut', plan: null, label: menu.label, tried };
+  if (put.length) return put.sort((a, b) => a.bad - b.bad)[0].got;
+  return { state: 'shut', plan: menu.widths ? withWidths(NOTHING(), menu.widths) : null, label: menu.label, tried };
 }
 
 // ─── what the report says ────────────────────────────────────────────────────

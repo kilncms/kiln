@@ -1415,7 +1415,7 @@ export async function rescueCmd(startUrl, args = {}) {
   // comparing. A big or slow site then ends as a copy of what was read by
   // then, and not as no copy at all.
   const share = (part) => (Number(args['max-minutes']) > 0 ? startedAt + Number(args['max-minutes']) * 60000 * part : Infinity);
-  let compared = null;   // what the comparing found; set once the files are there
+  let compared = null, sandboxed = null;   // what the comparing found; set once the files are there
   const stopReading = share(args.render ? 0.66 : 0.5), stopFiles = share(0.8), stopAll = share(0.95);
   let outOfTime = false;
   // --delay=0 asks for no waiting, and that goes for the second tries too
@@ -1773,7 +1773,7 @@ export async function rescueCmd(startUrl, args = {}) {
     else {
       const minutes = Number(args['check-minutes']) > 0 ? Number(args['check-minutes']) : 8;
       hr(`Comparing with the original (at most ${minutes} minutes)`);
-      info(checker.sandboxed ? 'the browser keeps each page of the old site in a sandbox' : 'this machine does not let the browser keep pages in a sandbox: it runs without');
+      sandboxed = checker.sandboxed;
       // the files a mended page names (a gallery's pictures): one page's at a time
       let turn = Promise.resolve();
       const bring = (html, url) => (turn = turn.catch(() => {}).then(async () => {
@@ -1889,7 +1889,7 @@ export async function rescueCmd(startUrl, args = {}) {
   const menuPages = [...pages.keys()].filter(said).map(id => ({ href: fileToHref(pageMap.get(id)), menu: fitted(id) }));
   if (compared) { const V = await import('./visible.mjs'); compareSays = V.comparedLine(compared); checkSays = [...V.checkLines(compared), ...menuLines(menuPages)]; }
   const plainSays = renderer ? [] : staticLostLines(hrefPages, origin, { menuLine: menuLineOf(menus.filter(m => !said(m.id))) });
-  printReport({ compareSays, checkSays, menuSaid: new Set(menuPages.map(m => m.href)), outOfTime, minutes: args['max-minutes'], origin, out, pages, pageMap, failedPages, unvisited, dry: false, scripts, cruft, kinds, previews, shown,
+  printReport({ sandboxed, compareSays, checkSays, menuSaid: new Set(menuPages.map(m => m.href)), outOfTime, minutes: args['max-minutes'], origin, out, pages, pageMap, failedPages, unvisited, dry: false, scripts, cruft, kinds, previews, shown,
     localized: [...downloads.keys()], localizedBytes: totalBytes, planned: localize.length,
     offOrigin: [...offOrigin], skippedAssets, tally, rendered: !!args.render, left, wantKiln, tryOut, firstTitle,
     requests: renderer?.requests, sitemapNote, plainLost: plainSays, blank, elsewhere, ...shared, oldHead,
@@ -1967,6 +1967,8 @@ function printReport(r) {
     hr(r.dry ? 'Report (trial run, nothing copied)' : 'Report');
     console.log(text(skippedShort).split('\n').map(l => `  ${l}`).join('\n'));
     if (!r.dry) (r.blank?.drawn ? info : ok)(`full report saved to ${path.join(r.out, 'RESCUE-REPORT.md')}`);
+    if (r.sandboxed === false) info('This machine does not let a browser keep the pages it opens in a sandbox, so the old site was opened without one.');
+    if (r.sandboxed) info('Each page of the old site was opened in the browser\'s own sandbox.');
   };
   const fontsLeft = fontsLeftOf(r.offOrigin, r.skippedAssets, r.localized);
   const fromFontService = (u) => fontsLeft.some(f => f.url === u);

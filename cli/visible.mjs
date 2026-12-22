@@ -1236,7 +1236,7 @@ export async function openChecker({ browser: which, held = () => null, out, shee
       await page.waitForTimeout(150);
       const opened = await within(12000, page.evaluate(() => window.__kilnSeen.openers())).catch(() => []);
       held_still = true;
-      const pressed = menu ? await within(22000, trialMenu(page, { stamped, wideSeen: Object.entries(seen.wide.parts).filter(([, v]) => v.see === 2).map(([k]) => k) })).catch(() => null) : null;
+      const pressed = menu ? await within(25000, trialMenu(page, { stamped, wideSeen: Object.entries(seen.wide.parts).filter(([, v]) => v.see === 2).map(([k]) => k) })).catch(() => null) : null;
       return { ...seen, ...seenWide, missing, openers: opened, menu: pressed };
     } finally { await ctx.close().catch(() => {}); }
   }
@@ -1292,6 +1292,15 @@ export async function openChecker({ browser: which, held = () => null, out, shee
         const before = await run('state'), shut = await run('measure', of, texts);
         // the menu a visitor would see without having pressed anything
         out.early = (want.links || []).filter(l => l.hit && shut.parts[l.id]?.hit).length * 2 > (want.links || []).filter(l => l.hit).length || (texts.length > 0 && shut.texts.filter(Boolean).length * 2 > texts.length);
+        if (toggle === null) out.spot = await page.evaluate((s) => {
+          const b = document.querySelector(s);
+          if (!b) return null;
+          const r = b.getBoundingClientRect(), shown = [...document.querySelectorAll('a, button, img, svg, input, h1, h2, p, span')].filter(e => !b.contains(e) && !e.contains(b) && (/^(IMG|SVG|INPUT|A|BUTTON)$/i.test(e.tagName) || (!e.children.length && e.textContent.trim())));
+          const over = shown.filter(e => { const q = e.getBoundingClientRect(), cs = getComputedStyle(e); return cs.visibility !== 'hidden' && Number(cs.opacity) > 0.1 && q.width > 1 && q.height > 1 && q.height < 200 && Math.min(q.right, r.right) - Math.max(q.left, r.left) > 4 && Math.min(q.bottom, r.bottom) - Math.max(q.top, r.top) > 4; }).length;
+          const row = b.parentElement === document.body ? document.body : b.parentElement, tall = () => row.getBoundingClientRect().height, h = tall();
+          b.style.setProperty('display', 'none', 'important'); const without = tall(); b.style.removeProperty('display');
+          return { over: over + (r.left < 0 || r.right > innerWidth ? 1 : 0), grew: h - without };
+        }, made);
         out.toggle = await press();
         if (!out.toggle) return out;
         const m = await run('measure', of, texts);

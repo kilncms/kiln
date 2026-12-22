@@ -431,6 +431,8 @@ function walk(node, fn) {
  *   data-kiln-menu-close    a button that closes
  *   data-kiln-menu-sub, -part, -back   what opens a part of the menu, what is only there then, what goes back
  *   data-kiln-menu-list     the menu a computer shows, from which a plain one is drawn when the old site's own could not be opened
+ *   data-kiln-menu-under    the widest window that gets the state "narrow": the classes the old site's script gave its header on a phone
+ *   data-kiln-menu-made     a button of our own: "row" stands beside the menu it opens, "corner" at the top of the page
  *   data-kiln-menu-narrow   a button that is only there while the menu a computer shows is not
  * Everything it changes is put back when the menu closes.
  */
@@ -439,7 +441,8 @@ export const MENU_SHIM = `/* Kiln menu: opens and closes the phone menu on a pag
   var D = document, W = window, opened = {}, undo = {}, drawn = null, wide = 0;
   function all(sel, from) { return Array.prototype.slice.call((from || D).querySelectorAll(sel)); }
   var toggles = all('[data-kiln-menu-toggle]'), list = D.querySelector('[data-kiln-menu-list]');
-  if (!toggles.length) return;
+  var root = D.querySelector('[data-kiln-menu-under]'), under = root ? Number(root.getAttribute('data-kiln-menu-under')) : 0;
+  if (!toggles.length && !under) return;
   function real(el) { return el.tagName === 'A' && !/^(#?$|javascript:)/i.test((el.getAttribute('href') || '').trim()); }
   function seen(el) { var r = el.getBoundingClientRect(); return r.width > 1 && r.height > 1 && W.getComputedStyle(el).visibility !== 'hidden'; }
   function put(el, name, value) { if (/^(on|src|href$|action$|formaction$|xlink)/i.test(name)) return; if (value === null) el.removeAttribute(name); else el.setAttribute(name, value); }
@@ -463,11 +466,11 @@ export const MENU_SHIM = `/* Kiln menu: opens and closes the phone menu on a pag
   }
   function set(state, on) {
     if (!!opened[state] === on) return;
-    if (state === 'menu' && !on) Object.keys(opened).forEach(function (k) { if (k !== 'menu') set(k, false); });
+    if (state === 'menu' && !on) Object.keys(opened).forEach(function (k) { if (k !== 'menu' && k !== 'narrow') set(k, false); });
     opened[state] = on;
     var main = state === 'menu';
     if (on) {
-      wide = W.innerWidth;
+      if (main) wide = W.innerWidth;
       var back = undo[state] = [];
       all('[data-kiln-menu-set]').forEach(function (e) { var o; try { o = JSON.parse(e.getAttribute('data-kiln-menu-set'))[state]; } catch (x) { return; } if (o) change(e, o, back); });
       if (main && list) draw();
@@ -495,7 +498,7 @@ export const MENU_SHIM = `/* Kiln menu: opens and closes the phone menu on a pag
     paper = paper || rgb(W.getComputedStyle(D.body).backgroundColor) || [255, 255, 255];
     cs = W.getComputedStyle(first);
     [cs.color, W.getComputedStyle(D.body).color, 'rgb(17, 17, 17)', 'rgb(255, 255, 255)'].forEach(function (c) { var v = rgb(c); if (!ink && v && apart(v, paper) >= 4.5) ink = v; });
-    for (e = button; e && e !== D.body; e = e.parentElement) { var r = e.getBoundingClientRect(); if (r.height < 180 && r.top < 60) low = Math.max(low, r.bottom); }
+    for (e = button.parentElement === D.body ? bar() || button : button; e && e !== D.body; e = e.parentElement) { var r = e.getBoundingClientRect(); if (r.height < 180) low = Math.max(low, r.bottom); }
     low = Math.max(0, Math.round(low));
     drawn = D.createElement('nav');
     drawn.setAttribute('data-kiln-menu-box', '');
@@ -519,6 +522,7 @@ export const MENU_SHIM = `/* Kiln menu: opens and closes the phone menu on a pag
     });
     D.body.appendChild(drawn);
   }
+  function bar() { return D.querySelector('header, [role=banner], nav'); }
   /* A button of our own, and one a script of the old site made: there while the menu a computer shows is not. */
   function fit() {
     if (opened.menu) return;
@@ -527,13 +531,16 @@ export const MENU_SHIM = `/* Kiln menu: opens and closes the phone menu on a pag
     all('[data-kiln-menu-made]').forEach(function (b) {
       if (there) return;
       b.removeAttribute('style');
-      var bar = D.querySelector('header, [role=banner], nav'), box = bar && bar.getBoundingClientRect(), y = box && box.height > 30 && box.height < 160 && box.top > -5 && box.top < 60 ? box.top + W.pageYOffset + (box.height - 44) / 2 : 10;
-      var free = [W.innerWidth - 56, 12].filter(function (x) {
-        return [4, 22, 40].every(function (d) { var e = D.elementFromPoint(x + d, y - W.pageYOffset + 22); return !e || e === b || b.contains(e) || !(e.closest('a, button, img, svg, input') || (e.children.length === 0 && e.textContent.trim())); });
-      })[0];
-      if (free !== undefined) { b.style.position = 'absolute'; b.style.top = Math.max(4, Math.round(y)) + 'px'; b.style[free > 100 ? 'right' : 'left'] = '12px'; }
-      else { b.style.position = 'relative'; b.style.width = '100%'; }
-      b.style.color = W.getComputedStyle(bar && all('a', bar).filter(seen)[0] || D.body).color;
+      var top = bar(), box = top && top.getBoundingClientRect();
+      if (b.getAttribute('data-kiln-menu-made') === 'corner') {
+        b.style.position = 'absolute';
+        b.style.top = Math.max(4, Math.round(box && box.height > 30 && box.height < 160 ? box.top + W.pageYOffset + (box.height - 44) / 2 : 10)) + 'px';
+        b.style.right = '8px';
+      }
+      /* the colour of a link beside it that has no colour behind it, and can be read */
+      var e, paper = null, own = all('a', top || D.body).filter(function (a) { return seen(a) && a.textContent.trim() && !rgb(W.getComputedStyle(a).backgroundColor); });
+      for (e = b.parentElement === D.body ? top : b.parentElement; e && !paper && e !== D.body; e = e.parentElement) paper = rgb(W.getComputedStyle(e).backgroundColor);
+      own.concat(links, [D.body]).some(function (a) { var c = W.getComputedStyle(a).color, v = rgb(c); if (!v || (paper && apart(v, paper) < 3)) return false; b.style.color = c; return true; });
     });
   }
 
@@ -565,16 +572,19 @@ export const MENU_SHIM = `/* Kiln menu: opens and closes the phone menu on a pag
     if ((ev.key === 'Enter' || ev.key === ' ') && t && t.matches && t.matches('[data-kiln-menu-toggle],[data-kiln-menu-sub]') && plain(t)) { ev.preventDefault(); t.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })); }
   });
   /* turned on its side, or a wider window: a menu whose button is gone is shut */
+  function size() { if (under) set('narrow', W.innerWidth <= under); }
   W.addEventListener('resize', function () {
-    if (opened.menu && W.innerWidth !== wide) { set('menu', false); if (toggles.some(seen)) set('menu', true); }
+    if (opened.menu && W.innerWidth !== wide) { set('menu', false); size(); if (toggles.some(seen)) set('menu', true); }
+    else size();
     fit();
   });
+  size();
   fit();
   W.addEventListener('load', fit);
 })();
 `;
 export const MENU_STYLE = '<style data-kiln-menu>[data-kiln-menu-panel]:not([data-kiln-open]),[data-kiln-menu-part]:not([data-kiln-open]),[data-kiln-menu-away][data-kiln-open],[data-kiln-menu-narrow][data-kiln-off]{display:none!important}'
-  + '[data-kiln-menu-made]{display:flex;flex-direction:column;justify-content:center;align-items:center;gap:5px;width:44px;height:44px;margin:0;padding:0;border:0;background:none;cursor:pointer;z-index:99999}[data-kiln-menu-made] span{display:block;width:24px;height:2px;background:currentColor}</style>';
+  + '[data-kiln-menu-made]{display:flex;flex:none;flex-direction:column;justify-content:center;align-items:center;gap:5px;width:44px;height:44px;margin:0;padding:0;border:0;background:none;color:inherit;cursor:pointer;z-index:99999}[data-kiln-menu-made] span{display:block;width:24px;height:2px;margin:0;background:currentColor}</style>';
 
 /**
  * Put what the menu button revealed back into the frozen page, closed, and
