@@ -159,12 +159,15 @@ click a word at once, with nothing published. When you are happy, delete
 What you give up, said plainly:
 
 - **Anything that needed the app to keep running.** Forms sent by script,
-  sign-in, search, shopping carts, filters, tabs, carousels, animated counters,
-  and anything loaded from a database. They are still drawn and no longer work.
+  sign-in, search, shopping carts, filters, animated counters, and anything
+  loaded from a database. They are still drawn and no longer work.
   `RESCUE-REPORT.md` in the folder lists each one, page by page. On Kiln Cloud
   you can add a new [form](#forms) that works without the app.
-- **The phone menu**, unless you pass `--menu-shim`, which adds one small
-  script (`assets/kiln-menu.js`) that opens and closes it.
+- **Sliders that change by themselves.** Reviews or pictures that took turns
+  stand in a row that a visitor moves by hand.
+- **The phone menu, tabs and accordions**, unless you pass `--menu-shim`, which
+  adds two small scripts of ours that open and close them. Where the menu
+  could not be made to open, the report says so.
 - **The way back.** From here on the site is changed in Kiln or by editing the
   HTML. If you go back to the AI builder and export again, you copy it again and
   your Kiln edits are not in the new export.
