@@ -22,6 +22,7 @@ const HEADER_RULES = 100;             // addresses in _headers
 const STATUS = /^\+?0*(200|301|302|303|307|308)$/;
 const NAMES = /:[A-Za-z]\w*/g;
 const IS_ADDRESS = /^(\S+:\/\/|\/)/;
+const HEADER_NO_SPACE = /^(?!https?:)[!#$%&'*+.^_`|~0-9A-Za-z-]+:(?!\/\/)\S*:\/\//i;   // "Access-Control-Allow-Origin:https://…", which reads as an address
 const HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
 
 /** Why a line is left out, as its site's owner reads it beside the line. */
@@ -40,6 +41,7 @@ export const WHY = {
   many_addresses: 'There are more addresses in the file than the 100 we can use.',
   no_address: 'It has to stand under the address it is for.',
   header: 'A line under an address is a name, a colon and a value.',
+  space: 'Put a space after the colon.',
   nothing: 'Nothing we can use stands under it.',
   refused: 'Our hosting refused it.',
 };
@@ -72,7 +74,7 @@ export function redirectsThatFit(text) {
   for (const line of linesOf(text)) {
     const rule = line.trim();
     if (!rule || rule.startsWith('#')) { if (rule.length <= LINE) kept.push(line); continue; }
-    const words = rule.replace(/\s+#.*$/, '');   // what follows a # on the line is a note
+    const words = rule.replace(/\s#.*$/, '').trimEnd();   // what follows a # on the line is a note
     const why = (() => {
       if (words.length > LINE) return 'long';
       const parts = words.split(/\s+/);
@@ -107,6 +109,7 @@ export function headersThatFit(text, most = HEADER_RULES) {
   for (const line of linesOf(text)) {
     const rule = line.trim();
     if (!rule || rule.startsWith('#')) { if (rule.length <= LINE) (at && !at.skip ? at.lines : kept).push(line); continue; }
+    if (HEADER_NO_SPACE.test(rule)) { if (!at?.skip) out.push({ line: said(rule), why: 'space' }); continue; }   // Cloudflare refuses it; what stands below it still belongs to the address above
     if (IS_ADDRESS.test(rule)) {
       close();
       const path = address(rule);
@@ -128,16 +131,19 @@ export const refusedLines = (words) => [...new Set([...String(words).matchAll(/\
 
 /**
  * The text that was sent, without those lines: { text, out }. An address of `_headers` goes with what stands under it,
- * which would otherwise belong to the address above.
+ * which would otherwise belong to the address above, and one with nothing left under it goes too: Cloudflare refuses it.
  */
-export function withoutLines(text, numbers, { headers = false } = {}) {
+export function withoutLines(sent, numbers, { headers = false } = {}) {
   const refused = new Set(numbers), out = [], kept = [];
   let skip = false;
-  String(text).split('\n').forEach((line, i) => {
+  String(sent).split('\n').forEach((line, i) => {
     const rule = line.trim(), is = rule && !rule.startsWith('#');
     if (headers && is && IS_ADDRESS.test(rule)) skip = refused.has(i + 1);
     if (is && refused.has(i + 1)) { out.push({ line: said(rule), why: 'refused' }); return; }
     if (!skip || !is) kept.push(line);
   });
-  return { text: kept.join('\n'), out };
+  const text = kept.join('\n');
+  if (!headers || !out.length) return { text, out };
+  const fit = headersThatFit(text);
+  return { text: fit.text, out: [...out, ...fit.out] };
 }

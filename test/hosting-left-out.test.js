@@ -11,7 +11,7 @@ import { withFetch } from './worker-harness.js';
 import { fakeGitHub } from './github-fake.js';
 import { fakeCloudflare } from './cloudflare-fake.js';
 import { readRedirects, readHeaders } from './cloudflare-settings.js';
-import { deploySite, leftOutShown, hostingSentence, HostingError } from '../worker/hosting.js';
+import { deploySite, leftOutShown, pastTheGate, hostingSentence, HostingError } from '../worker/hosting.js';
 import { redirectsThatFit, headersThatFit, refusedLines, withoutLines, WHY } from '../worker/settings-files.js';
 
 const REPO = 'ada/shop', NAME = 'shop-1';
@@ -68,6 +68,24 @@ test('_headers: what Cloudflare refuses is left out, an address with what stands
   assert.deepEqual([read.invalid.length, read.rules.length, read.rules.at(-1)], [0, 100, { path: '/*', headers: { 'x-robots-tag': 'noindex' }, unset: [] }]);
 });
 
+test('_headers: a line with no space before its address is named as that, and the lines below it stay', () => {
+  const fit = headersThatFit('/*\n  Access-Control-Allow-Origin:https://shop.example\n  X-Frame-Options: DENY\n  X-Robots-Tag: noindex\nhttps://site.example/*\n  X-B: 1');
+  assert.equal(fit.text, '/*\n  X-Frame-Options: DENY\n  X-Robots-Tag: noindex\nhttps://site.example/*\n  X-B: 1');
+  assert.deepEqual(fit.out, [{ line: 'Access-Control-Allow-Origin:https://shop.example', why: 'space' }]); assert.equal(WHY.space, 'Put a space after the colon.');
+});
+
+test('no line a customer can write keeps the service busy: the two files are read in no time, whatever is in them', async () => {
+  const n = 100000;
+  for (const text of [`/a${' '.repeat(n)}/b`, `/a${'\t'.repeat(n)}#`, `/a ${'# '.repeat(n / 2)}`, `/*\n X-A: 1${'\n'.repeat(n)} X-B: 2`, '/'.repeat(n), ':a'.repeat(n / 2), `! ${' '.repeat(n)}x`, `X-A:${'b:/'.repeat(n / 3)}`, `/${'*'.repeat(n)} /b 200`, `/${':a/'.repeat(n / 3)} /${':a/'.repeat(9)} 200`, `/a /${'%25'.repeat(n / 3)} 200`]) {
+    const from = performance.now();
+    redirectsThatFit(text); headersThatFit(text); headersThatFit(`/*\n${text}`); pastTheGate(text); withoutLines(text, [1, 2], { headers: true });
+    assert.ok(performance.now() - from < 1000, `${text.slice(0, 12)}: ${Math.round(performance.now() - from)} ms`);
+  }
+  const w = world(site({ _headers: `/*\n  X-A: 1${'\n'.repeat(n)}  X-B: 2` })), from = performance.now();
+  assert.equal((await w.go({ preview: true })).state, 'live');
+  assert.ok(performance.now() - from < 2000);
+});
+
 test('whatever is made up, what we send is taken by Cloudflare\'s own reader', () => {
   let seed = 11;
   const rnd = (n) => { seed = (seed + 0x6D2B79F5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) % n; }, one = (a) => a[rnd(a.length)];
@@ -99,7 +117,8 @@ test('refused for what nobody foresaw: the lines Cloudflare names go, an unusual
   assert.deepEqual([out.left_out.redirects.out, out.left_out.headers.out], [[{ line: '/strange /c', why: 'refused' }], [{ line: '/strange', why: 'refused' }]]);
   assert.ok(w.cf.serve(NAME, '/fine (1).pdf')); assert.equal(w.cf.serve(NAME, '/we\\ird.pdf'), null);
   assert.deepEqual(refusedLines('Invalid _redirects configuration:\nLine 6: Valid status codes are 200. Got 0.\nLine 8: x\nLine 6: y'), [6, 8]);
-  assert.deepEqual(withoutLines('/a\n  X: 1\n/b\n  X: 2', [2], { headers: true }).text, '/a\n/b\n  X: 2');
+  // An address with nothing left under it goes too: Cloudflare would refuse it next, by the number of the address below it.
+  assert.deepEqual(withoutLines('/a\n  X: 1\n/b\n  X: 2', [2], { headers: true }), { text: '/b\n  X: 2', out: [{ line: 'X: 1', why: 'refused' }, { line: '/a', why: 'nothing' }] });
 });
 
 test('refused, and not for anything we can take out: the reason is a lasting one, in words the owner can act on; a bad moment of Cloudflare\'s is not', async () => {

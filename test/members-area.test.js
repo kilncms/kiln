@@ -92,8 +92,10 @@ test('membersArea: one function says whether a site has members pages, from a re
 });
 
 test('pastTheGate: a rule that would hand a members page out at another address is not sent along; every other rule is', () => {
-  const kept = ['# old addresses', '/old /new 301', '/club /members/ 302', '/app/* /app.html 200', '/shop https://shop.example/x 200', ''];
-  const not = ['/open /members/index.html 200', '/open2 /%6Dembers/plans 200', '/open3 /Members/plans 200!', '/x/* /:splat 200', '/y /a/../members/plans 200', '/z //members/plans 200'];
+  const kept = ['# old addresses', '/old /new 301', '/club /members/ 302', '/app/* /app.html 200', '/shop https://shop.example/x 200', '/blog/* /news/:splat 200', '/p/:year/:slug /posts/:year/:slug 200', '/a* /b/:splat 301', '/q/* /find?q=:splat 200', ''];
+  const not = ['/open /members/index.html 200', '/open2 /%6Dembers/plans 200', '/open3 /Members/plans 200!', '/x/* /:splat 200', '/y /a/../members/plans 200', '/z //members/plans 200',
+    // What the address fills in is a piece of a word: /old../members/plans would be answered with /new/../members/plans.
+    '/old* /new/:splat 200', '/blog* /news:splat 200', '/b/:year-:month/:slug /posts/:year/:month/:slug 200', '/s/* //new/:splat 200', '/t/* /%2e%2e/:splat?% 200', '/u /%6Dembers/plans?% 200'];
   assert.equal(pastTheGate([...kept, ...not].join('\n')), kept.join('\n'));
   assert.equal(pastTheGate(not.join('\n'), false), not.join('\n'), 'a site with no members pages is as it was');
   assert.equal(pastTheGate(null), null);
@@ -391,6 +393,7 @@ test('found open, and the closing copy does not go up, or its commit cannot be m
     assert.equal(res.status, 409); assert.equal(res.json.code, 'still_open'); assert.equal(res.json.error, areaSentence('still_open')); assert.doesNotMatch(res.json.error, /closed|Nobody/);
     assert.equal(res.json.area.closing, 'open', what);
     assert.match(w.notes.join('\n'), /was not private and is NOT CLOSED YET/); assert.doesNotMatch(w.notes.join('\n'), /It was closed again/);
+    assert.doesNotMatch(w.notes.join('\n').replace(/=\r?\n/g, ''), /lets nobody in/, 'the pages were handed out without asking the gate, so a shut gate is no comfort');
     assert.equal((await w.open('/members/')).status, 200, 'and that is how it is');
     assert.equal((await look(w)).json.area.closing, 'open');
     w.fixed = true;
@@ -473,6 +476,44 @@ test('a copy that was running brings the gate back with its secret: the five-min
   w.cf.alsoRefuse({ deploy: 'Something new.' });
   await fiveMinutes(w);
   assert.notEqual((await w.open('/members/plans', { cookies: mo })).status, 200);
+});
+
+test('switched on again while the run is at the site, or while it still reads the note of the closing before: the area does not stay shut', { skip: d1Skip }, async () => {
+  const shutOnce = async () => {
+    const w = await world({ files: { ...site(), ...area2 } }), mo = await asMember(w);
+    w.cf.alsoRefuse({ deploy: 'Something new.' }); await off(w, 'keep'); swapped(w);
+    assert.equal((await w.open('/members/plans', { cookies: mo })).status, 503); assert.ok(owedNow(w));
+    w.cf.alsoRefuse(null);
+    return { w, open: async () => (await w.open('/members/plans', { cookies: mo })).status };
+  };
+  // The run has the site in hand, and goes on when the owner's copy, with the gate open again, has just gone up.
+  const a = await shutOnce(), inner = a.w.handler;
+  let put, begun; const putDone = new Promise(r => { put = r; }), listed = new Promise(r => { begun = r; });
+  a.w.handler = async (url, init = {}) => {
+    if (/api\.github\.com/.test(url)) await new Promise(r => setTimeout(r, 10));
+    const r = await inner(url, init);
+    if (/api\.cloudflare\.com/.test(url) && init.method === 'PUT') put();
+    return r;
+  };
+  await a.w.go(async () => {
+    const run = sweepHosting(a.w.env, { hasAccess: () => true, installationToken: async () => { begun(); await putDone; return 'inst-token'; } });
+    await listed;
+    const res = await worker.fetch(new Request(`${SERVICE}/cloud/sites/members`, { method: 'POST', headers: { Authorization: 'Bearer tok', 'Content-Type': 'application/json' }, body: JSON.stringify({ id: 'site1', action: 'on', alone: true }) }), a.w.env);
+    assert.equal(res.status, 200);
+    await run;
+  });
+  assert.equal(await a.open(), 200, 'the owner who came first is not shut out');
+  // KV answers the old note for up to a minute, and GitHub has a bad moment: shut by mistake, and open again by itself.
+  const b = await shutOnce(), note = owedNow(b.w);
+  assert.equal((await press(b.w)).status, 200); assert.equal(await b.open(), 200);
+  b.w.env.KILN.map.set('memclose:site1', note);
+  const quiet = b.w.handler; let bad = true;
+  b.w.handler = async (url, init = {}) => (bad && /git\/trees\//.test(url) ? jsonRes({}, 502) : quiet(url, init));
+  await fiveMinutes(b.w);
+  assert.equal(await b.open(), 503); assert.equal((await hostingRow(b.w.env, 'site1')).commit_sha, null);
+  bad = false; b.w.env.KILN.map.delete('memclose:site1');
+  for (let i = 0; i < 2; i++) { b.w.env.kiln_cloud.exec('UPDATE hosting SET updated_at = updated_at - 600000, checked_at = 0'); await fiveMinutes(b.w); }
+  assert.equal(await b.open(), 200);
 });
 
 test('switched on while the copy does not go up: not up yet, and what holds it', { skip: d1Skip }, async () => {
