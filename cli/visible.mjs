@@ -1213,7 +1213,8 @@ export async function openChecker({ browser: which, held = () => null, out, shee
         if (!drawn && first && q.isNavigationRequest() && q.frame() === page.mainFrame()) { first = false; return route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: stamped }); }
         if (q.method() === 'GET' && ['stylesheet', 'image', 'font'].includes(q.resourceType())) { const f = held(u); if (f) return answer(route, f); }
         // the page may not leave for another one while it is being looked at
-        if (q.isNavigationRequest() && q.frame() === page.mainFrame() && (held_still || (!first && !drawn))) return route.abort();
+        // (an answer with no content leaves the page where it is; a refused one puts an error page in its place)
+        if (q.isNavigationRequest() && q.frame() === page.mainFrame() && (held_still || (!first && !drawn))) return route.fulfill({ status: 204 });
         return route.continue();
       }));
       await page.goto(url, { waitUntil: 'load', timeout }).catch(async (e) => { if (!/Timeout/i.test(e.message)) throw e; });
@@ -1236,7 +1237,7 @@ export async function openChecker({ browser: which, held = () => null, out, shee
       await page.waitForTimeout(150);
       const opened = await within(12000, page.evaluate(() => window.__kilnSeen.openers())).catch(() => []);
       held_still = true;
-      const pressed = menu ? await within(25000, trialMenu(page, { stamped, wideSeen: Object.entries(seen.wide.parts).filter(([, v]) => v.see === 2).map(([k]) => k) })).catch(() => null) : null;
+      const pressed = menu ? await within(25000, trialMenu(page, { stamped, wideSeen: Object.entries(seen.wide.parts).filter(([, v]) => v.see === 2).map(([k]) => k) })).catch((e) => ({ state: 'unknown', error: String(e.message).split('\n')[0] })) : null;
       return { ...seen, ...seenWide, missing, openers: opened, menu: pressed };
     } finally { await ctx.close().catch(() => {}); }
   }
@@ -1383,7 +1384,7 @@ export async function compareAll({ checker, rules, pages, clean, fetch: bring, u
     const base = ch ? changePage(stamped, ch) : stamped;
     const menu = shim ? await menuFor(p, base, orig, { sheet: !!ch && usesSheet(ch) }) : null;
     const sum = (x) => ({ wide: { chars: x.wide.chars, pictures: x.wide.pictures, height: x.wide.height }, narrow: { chars: x.narrow.chars, pictures: x.narrow.pictures, height: x.narrow.height } });
-    out.set(p.id, { checked: true, html: ch || menu?.plan ? unstampPage(menu?.plan ? changeMenu(base, menu.plan).html : base) : null, menu, parts: ch ? changedParts(ch) : 0, sheet: !!ch && (usesSheet(ch)), uses: ch ? [...new Set([...[...ch.force.values()].flat(), ...ch.made.map(m => m.shown).filter(Boolean)])] : [], opens: ch ? ch.opens.length : 0,
+    out.set(p.id, { checked: true, base, html: ch || menu?.plan ? unstampPage(menu?.plan ? changeMenu(base, menu.plan).html : base) : null, menu, parts: ch ? changedParts(ch) : 0, sheet: !!ch && (usesSheet(ch)), uses: ch ? [...new Set([...[...ch.force.values()].flat(), ...ch.made.map(m => m.shown).filter(Boolean)])] : [], opens: ch ? ch.opens.length : 0,
       missing: missingLines({ href: p.href, orig, copy: bestOf.look, tree: bestOf.shape, there: checker.has, pieces: unseenPieces(planned, bestOf.ch ? bestOf.look : null) }), original: sum(orig), before: sum(first), after: sum(bestOf.look), distance: [before, bestOf.d] });
   };
   // The phone menu. Most pages of a site have the same one, so what fits one page is tried on the next.
@@ -1393,7 +1394,7 @@ export async function compareAll({ checker, rules, pages, clean, fetch: bring, u
     try {
       b = await checker.bench(p.href);
       const got = await within(45000, fitMenu({ menu: orig.menu, html: base, bench: b, already: /\sdata-kiln-menu-toggle[\s=>]/.test(base), make: async (h) => { await bring(h, p.url); return clean(p.id, h, o); } }));
-      if (got.plan) fitted.push({ plan: got.plan, html: base, state: got.state, label: got.label });
+      if (got.plan && ['works', 'plain', 'own'].includes(got.state)) fitted.push({ plan: got.plan, html: base, state: got.state, label: got.label, never: got.never });
       return got;
     } catch (e) { return { state: 'unknown', plan: null, error: String(e.message).split('\n')[0] }; }
     finally { await b?.close(); }
@@ -1410,12 +1411,21 @@ export async function compareAll({ checker, rules, pages, clean, fetch: bring, u
     }
   };
   await Promise.all(Array.from({ length: Math.min(atOnce, pages.length) }, worker));
+  // a page whose menu could not be tried, or did not come right, gets the one that did on another page of the site
+  const carried = (base) => { for (const f of fitted) { const plan = carryMenu(f.plan, f.html, base); if (plan) return { menu: { state: f.state, plan, label: f.label, never: f.never, carried: true }, html: changeMenu(base, plan).html }; } return null; };
+  if (shim) for (const p of pages) {
+    const at = out.get(p.id);
+    if (!at?.checked || !at.menu || !['unknown', 'shut'].includes(at.menu.state)) continue;
+    const got = carried(at.base);
+    if (got) { at.menu = got.menu; at.html = unstampPage(got.html); }
+  }
+  for (const at of out.values()) delete at.base;
   const learned = learn(taught), rest = [...waiting, ...pages.filter(p => out.get(p.id)?.checked === false)];
   for (const p of rest) {
     const stamped = stampPage(p.html), ch = applyLearned(stamped, learned);
     const base = isEmpty(ch) ? stamped : changePage(stamped, ch);
     let menu = null, html = base;
-    if (shim) for (const f of fitted) { const plan = carryMenu(f.plan, f.html, base); if (plan) { menu = { state: f.state, plan, label: f.label, carried: true }; html = changeMenu(base, plan).html; break; } }
+    if (shim) ({ menu, html } = carried(base) || { menu, html });
     out.set(p.id, { ...(out.get(p.id) || {}), href: p.href, checked: false, menu, html: isEmpty(ch) && !menu ? null : unstampPage(html), parts: changedParts(ch), sheet: ch.force.size > 0, uses: [...new Set([...ch.force.values()].flat())], opens: 0, missing: [], doubt: ch.doubt });
   }
   return { pages: out, unchecked: rest.map(p => p.href), learned };

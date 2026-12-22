@@ -428,6 +428,7 @@ function walk(node, fn) {
  *   data-kiln-menu-set      {state: {c: classes on and off, s: style, a: attributes, t: words}}, state "menu" or a part of it ("s1")
  *   data-kiln-menu-away     a part that is not there while that state is on
  *   data-kiln-menu-box      the open menu: a press outside it, or on a link in it, closes
+ *   data-kiln-menu-top      a part the browser itself draws over the page ("popover", or "modal" for a <dialog>)
  *   data-kiln-menu-close    a button that closes
  *   data-kiln-menu-sub, -part, -back   what opens a part of the menu, what is only there then, what goes back
  *   data-kiln-menu-list     the menu a computer shows, from which a plain one is drawn when the old site's own could not be opened
@@ -479,6 +480,9 @@ export const MENU_SHIM = `/* Kiln menu: opens and closes the phone menu on a pag
       if (main && drawn) { drawn.parentNode.removeChild(drawn); drawn = null; }
     }
     all(main ? '[data-kiln-menu-panel],[data-kiln-menu-away="menu"]' : '[data-kiln-menu-part="' + state + '"],[data-kiln-menu-away="' + state + '"]').forEach(function (p) { put(p, 'data-kiln-open', on ? '' : null); });
+    if (main) all('[data-kiln-menu-top]').forEach(function (e) {
+      try { if (e.getAttribute('data-kiln-menu-top') === 'modal') { if (on) e.showModal(); else e.close(); } else if (on) e.showPopover(); else e.hidePopover(); } catch (x) {}
+    });
     if (main) all('[data-kiln-menu-swap]').forEach(function (e) {
       var now = e.getAttribute('class') || '';
       e.setAttribute('class', e.getAttribute('data-kiln-menu-swap'));
@@ -492,7 +496,7 @@ export const MENU_SHIM = `/* Kiln menu: opens and closes the phone menu on a pag
   function light(v) { return v.slice(0, 3).map(function (x) { x /= 255; return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4); }).reduce(function (n, x, i) { return n + x * [0.2126, 0.7152, 0.0722][i]; }, 0); }
   function apart(a, b) { var x = light(a), y = light(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); }
   function draw() {
-    var button = toggles.filter(seen)[0] || toggles[0], links = all('a[href], button', list), first = links[0], ink = null, paper = null, e, cs, low = 0;
+    var button = toggles.filter(seen)[0] || toggles[0], links = all('a[href], button', list).filter(function (a) { return a.hasAttribute('href') || a.parentElement !== list && a.parentElement.querySelector('a[href]'); }), first = links[0], ink = null, paper = null, e, cs, low = 0;
     if (!first) return;
     for (e = button; e && !paper; e = e.parentElement) { paper = rgb(W.getComputedStyle(e).backgroundColor); if (e === button) paper = null; }
     paper = paper || rgb(W.getComputedStyle(D.body).backgroundColor) || [255, 255, 255];
@@ -561,6 +565,7 @@ export const MENU_SHIM = `/* Kiln menu: opens and closes the phone menu on a pag
     if (t.closest('[data-kiln-menu-toggle]')) { ev.preventDefault(); set('menu', !opened.menu); return; }
     if (!opened.menu) return;
     if (t.closest('[data-kiln-menu-close]')) { ev.preventDefault(); set('menu', false); return; }
+    if (t.matches('dialog[data-kiln-menu-top=modal]')) { x = t.getBoundingClientRect(); if (ev.clientX < x.left || ev.clientX > x.right || ev.clientY < x.top || ev.clientY > x.bottom) { set('menu', false); return; } }
     var panel = t.closest('[data-kiln-menu-panel]'), box = t.closest('[data-kiln-menu-box]'), btn = t.closest('button');
     if (!panel && !box) { if (D.querySelector('[data-kiln-menu-box]')) set('menu', false); return; }
     if ((panel && !box && panel.getAttribute('data-kiln-menu-panel') === 'backdrop') || t.closest('a[href]') ||

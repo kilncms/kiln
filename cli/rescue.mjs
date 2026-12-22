@@ -1851,7 +1851,8 @@ export async function rescueCmd(startUrl, args = {}) {
   // others the marks are made from the page alone, as themes write their menus.
   const fitted = (id) => compared?.pages?.get(id)?.menu || null;
   const settled = (id) => ['works', 'own', 'plain'].includes(fitted(id)?.state);
-  const said = (id) => settled(id) || fitted(id)?.state === 'shut' || (fitted(id)?.state === 'none' && !menus.some(m => m.id === id && m.known));
+  const theme = (id) => menus.find(m => m.id === id);
+  const said = (id) => settled(id) || fitted(id)?.state === 'shut' || (fitted(id)?.state === 'none' && !theme(id)?.known) || (fitted(id)?.state === 'unknown' && !theme(id)?.found);
   const plainShim = !!args['menu-shim'] && menus.some(m => m.known && !settled(m.id));
   const shimmed = plainShim || [...pages.keys()].some(id => fitted(id)?.plan) || [...pages.values()].some(p => p.rendered?.menu?.shimmed);
   let menuStyle = '', left = 0;
@@ -1887,7 +1888,7 @@ export async function rescueCmd(startUrl, args = {}) {
 
   let compareSays = '', checkSays = [];
   const menuPages = [...pages.keys()].filter(said).map(id => ({ href: fileToHref(pageMap.get(id)), menu: fitted(id) }));
-  if (compared) { const V = await import('./visible.mjs'); compareSays = V.comparedLine(compared); checkSays = [...V.checkLines(compared), ...menuLines(menuPages)]; }
+  if (compared) { const V = await import('./visible.mjs'); compareSays = V.comparedLine(compared); checkSays = [...V.checkLines(compared), ...menuLines(menuPages, pages.size)]; }
   const plainSays = renderer ? [] : staticLostLines(hrefPages, origin, { menuLine: menuLineOf(menus.filter(m => !said(m.id))) });
   printReport({ sandboxed, compareSays, checkSays, menuSaid: new Set(menuPages.map(m => m.href)), outOfTime, minutes: args['max-minutes'], origin, out, pages, pageMap, failedPages, unvisited, dry: false, scripts, cruft, kinds, previews, shown,
     localized: [...downloads.keys()], localizedBytes: totalBytes, planned: localize.length,
