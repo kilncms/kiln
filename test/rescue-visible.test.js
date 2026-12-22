@@ -702,7 +702,7 @@ test('visible: a setting a script wrote for its style sheet is kept, one in pixe
   assert.deepEqual(wrote('--size: 40%', '--size: 90%'), [['narrow', { '--size': '90%' }], ['wide', { '--size': '40%' }]]);
   assert.deepEqual(wrote('--vh: 9px', '--vh: 8.44px'), []);
   assert.deepEqual(wrote('--header-height: 134px', '--header-height: 134px'), [['wide', { '--header-height': '134px' }]], 'the phone may have been told nothing new');
-  assert.deepEqual(wrote('grid-template-columns: repeat(3, 1fr); grid-column-gap: 3vw', 'grid-template-columns: repeat(2, 1fr); grid-column-gap: 3vw'), [['', { 'grid-column-gap': '3vw' }], ['narrow', { 'grid-template-columns': 'repeat(2, 1fr)' }], ['wide', { 'grid-template-columns': 'repeat(3, 1fr)' }]]);
+  assert.deepEqual(wrote('grid-template-columns: repeat(3, 1fr); grid-column-gap: 3vw', 'grid-template-columns: repeat(2, 1fr); grid-column-gap: 3vw'), [['narrow', { 'grid-template-columns': 'repeat(2, 1fr)' }], ['wide', { 'grid-template-columns': 'repeat(3, 1fr)' }], ['', { 'grid-column-gap': '3vw' }]]);
   assert.deepEqual(wrote('', ''), []);
 });
 
