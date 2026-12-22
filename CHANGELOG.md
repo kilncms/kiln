@@ -32,6 +32,12 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Monday's email to the operator leaves the operator's own paid sites out of its money and out of who began to pay, as the admin's Money page does. Where a week ago their share was not kept yet, the email says so and gives no figure.
 - The emails about moving a site, connecting a domain, forwarding mail and a domain registered through us name the day in the operator's time zone (`OPERATOR_TIMEZONE`), as the hosting emails do. So do the sentences beside them in the dashboard, the Change plan dialog, the drafts the operator sends, and the notes to the operator about a move, a domain or a removed site. They counted it in UTC and could name the day after.
 
+## [0.19.34] - 2026-12-21
+
+### Fixed
+
+- The loader of 0.19.33 asked for the second script (`kiln-features.js`: galleries, events, tag filters, documents, forms) on pages that have none of these, and not on pages that do, so they did not run for visitors. A site updated to 0.19.33 needs this version: `npx github:kilncms/kiln#release update`, or Update in the dashboard.
+
 ## [0.19.33] - 2026-12-21
 
 ### Added
@@ -1200,7 +1206,6 @@ wrong sign-in code is counted before the security log's line is written.
   the privacy page says so. A self-hosted service keeps both off; whoever runs
   one and switches them on should say so on their own privacy page.
 
-
 ## [0.11.0] - 2026-11-26
 
 ### Added
@@ -1284,7 +1289,6 @@ wrong sign-in code is counted before the security log's line is written.
 - The page a person reads when an address has asked for more than eight
   sign-in links in a day says so in plainer words.
 
-
 ## [0.10.5] - 2026-11-26
 
 ### Added
@@ -1334,7 +1338,6 @@ wrong sign-in code is counted before the security log's line is written.
 - **Five wrong codes void the code and no longer the link in the same
   email.** The link cannot be guessed and only the inbox has it; voiding it
   let whoever asked for an email cancel it for the person it went to.
-
 
 ## [0.10.4] - 2026-11-24
 
