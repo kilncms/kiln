@@ -125,6 +125,16 @@ async function paid(w, siteId, price, type = 'customer.subscription.created') {
   const header = `t=${now},v1=${createHmac('sha256', 'whsec').update(`${now}.${body}`).digest('hex')}`;
   return hushed(() => withFetch(w.hub.handler, async () => (await worker.fetch(new Request('https://worker.example/cloud/webhook/stripe', { method: 'POST', headers: { 'Stripe-Signature': header }, body }), w.env)).status));
 }
+/** The signed notice of a finished payment page, for `plan`; `trial`: a card taken in the free days, nothing due today. */
+async function checkoutDone(w, siteId, plan, { trial = false } = {}) {
+  const now = Math.floor(Date.now() / 1000);
+  const body = JSON.stringify({ id: `evt_co_${++seq}`, object: 'event', type: 'checkout.session.completed', created: now, data: { object: {
+    id: `cs_${siteId}`, object: 'checkout.session', mode: 'subscription', subscription: `sub_${siteId}`, customer: 'cus_1', client_reference_id: siteId,
+    payment_status: trial ? 'no_payment_required' : 'paid', amount_total: trial ? 0 : 1499, metadata: { site_id: siteId, plan, ...(trial ? { charges_on: String(Date.now() + 3 * 86400e3) } : {}) },
+  } } });
+  const header = `t=${now},v1=${createHmac('sha256', 'whsec').update(`${now}.${body}`).digest('hex')}`;
+  return hushed(() => withFetch(w.hub.handler, async () => (await worker.fetch(new Request('https://worker.example/cloud/webhook/stripe', { method: 'POST', headers: { 'Stripe-Signature': header }, body }), w.env)).status));
+}
 const decoded = (raw) => raw.replace(/=\r\n/g, '').replace(/=([0-9A-F]{2})/g, (_, h) => String.fromCharCode(parseInt(h, 16)));
 
 test('the words and the lists: six hosts, five publish from GitHub, a plan with no host or a host with no plan is refused', () => {
@@ -286,9 +296,48 @@ test('the notice on: no move for a kept site paid at the hosting price, nor for 
   addSite(w.env, { id: 'site-gh', plan: 'cloud', status: 'trialing' });
   assert.equal(await paid(w, 'site-1', 'price_managed'), 200);
   assert.equal(await paid(w, 'site-gh', 'price_cloud'), 200);
-  assert.deepEqual(row(w.env, 'site-1'), { plan: 'managed', kept: 1, chosen_plan: 'cloud', own_host: 'netlify', move_state: null });
-  assert.equal(row(w.env, 'site-gh').move_state, null);
+  assert.deepEqual(row(w.env, 'site-1'), { plan: 'managed', kept: 1, chosen_plan: 'hosting', own_host: 'netlify', move_state: null }, 'they chose hosting by paying for it');
+  assert.deepEqual([row(w.env, 'site-gh').move_state, row(w.env, 'site-gh').chosen_plan], [null, null]);
   assert.doesNotMatch(w.notes.map(decoded).join('\n'), /Own host/);
+});
+
+test('a site chosen for Kiln Cloud and paid at the hosting price: chosen hosting in the statement that records the payment, whichever notice comes first, also with a card in the free days', { skip: d1Skip }, async () => {
+  const seen = (w) => { const db = w.env.kiln_cloud, real = db.prepare, all = []; db.prepare = (sql) => { all.push(sql); return real(sql); }; return all; };
+  for (const [name, notice] of [['subscription', (w) => paid(w, 'site-1', 'price_managed')], ['checkout', (w) => checkoutDone(w, 'site-1', 'managed')], ['card', (w) => checkoutDone(w, 'site-1', 'managed', { trial: true })]]) {
+    const w = world(true);
+    keptSite(w.env, { id: 'site-1', host: 'netlify' });
+    const sql = seen(w);
+    assert.equal(await notice(w), 200, name);
+    assert.deepEqual(row(w.env, 'site-1'), { plan: 'managed', kept: 1, chosen_plan: 'hosting', own_host: 'netlify', move_state: null }, name);
+    const wrote = sql.filter(q => /^UPDATE sites SET/.test(q) && q.includes('chosen_plan = CASE'));
+    assert.ok(wrote.length && wrote.every(q => /stripe_subscription_id = \?/.test(q)), `${name}: one statement`);
+    assert.equal((await me(w)).json.sites.find(s => s.id === 'site-1').chosen_plan, 'hosting');
+  }
+  // Nothing chosen stays nothing chosen; the Kiln Cloud price leaves the choice; a site we do not keep, and the switch off, are not touched.
+  const w = world(true), off = world(false);
+  keptSite(w.env, { id: 'site-none', host: null });
+  keptSite(w.env, { id: 'site-cloud', host: 'netlify' });
+  addSite(w.env, { id: 'site-moved', plan: 'cloud', status: 'active' });
+  w.env.kiln_cloud.exec("UPDATE sites SET chosen_plan = 'cloud', own_host = 'netlify', move_state = 'done' WHERE id = 'site-moved'");
+  keptSite(off.env, { id: 'site-1', host: 'netlify' });
+  await paid(w, 'site-none', 'price_managed'); await checkoutDone(w, 'site-cloud', 'cloud'); await paid(w, 'site-moved', 'price_managed'); await paid(off, 'site-1', 'price_managed');
+  assert.deepEqual([row(w.env, 'site-none'), row(w.env, 'site-cloud'), row(w.env, 'site-moved'), row(off.env, 'site-1')].map(r => r.chosen_plan), [null, 'cloud', 'cloud', 'cloud']);
+});
+
+test('switched from hosting down to Kiln Cloud later: the choice is Kiln Cloud again with the move waiting, so the dashboard names the host', { skip: d1Skip }, async () => {
+  const w = world(true);
+  keptSite(w.env, { id: 'site-1', host: 'netlify' });
+  await paid(w, 'site-1', 'price_managed');
+  await paid(w, 'site-1', 'price_cloud', 'customer.subscription.updated');
+  assert.deepEqual(row(w.env, 'site-1'), { plan: 'cloud', kept: 1, chosen_plan: 'cloud', own_host: 'netlify', move_state: 'waiting' });
+});
+
+test('a payment is recorded on a database migration 0035 has not reached, with the switch on', { skip: d1Skip }, async () => {
+  const w = world(true);
+  keptSite(w.env, { id: 'site-1', host: undefined });
+  for (const c of ['chosen_plan', 'own_host', 'move_state']) w.env.kiln_cloud.exec(`ALTER TABLE sites DROP COLUMN ${c}`);
+  assert.equal(await paid(w, 'site-1', 'price_managed'), 200);
+  assert.equal(w.env.kiln_cloud.row("SELECT status FROM sites WHERE id = 'site-1'").status, 'active');
 });
 
 test('the notice off: a kept site paid at the Kiln Cloud price is written as today (plan cloud) with no move and no new line', { skip: d1Skip }, async () => {

@@ -8,7 +8,7 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
-- "Email me how Kiln works" on kilncms.com sends up to 60 emails an hour and 300 a day (it was 5 and 20). Past that an ask is kept and waits, and the five-minute job sends its email when there is room, the oldest first and each once; before, the person was thanked and nothing was kept. An email that finds no room in three days is not sent any more, and the address may ask again. `GET /admin/cloud/prospects` marks the ones that wait (`waiting`, on each row and as a count, in place of `refused`).
+- "Email me how Kiln works" on kilncms.com sends up to 20 emails an hour and 100 a day (it was 5 and 20). Past that an ask is kept and waits, and the five-minute job sends its email when there is room, the oldest first and each once; before, the person was thanked and nothing was kept. The answer is "Thanks. We'll email you soon.", whether the email goes now or later. At most 100 asks wait: past that the box says it is full, in the same words for every address, and gives hello@kilncms.com to write to. An email that finds no room in three days, or fails three times, is not sent any more, and the address may ask again. Somebody who signs up while they wait is not sent it. `GET /admin/cloud/prospects` marks the ones that wait (`waiting`, on each row and as a count, in place of `refused`).
 
 ### Added
 
@@ -16,9 +16,11 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
-- Signing in to the dashboard by email says when the email could not be sent, and offers Google and GitHub. It used to say "Check your email" all the same. At a site the page says nothing of it, as before, and no longer takes longer to answer when it has an email to send: only an address on the site's list has one, so either would tell who is on it.
+- Signing in to the dashboard by email says when the email could not be sent, and offers Google and GitHub. It used to say "Check your email" all the same. An email that did not go is not one of the address's three links in 15 minutes, and somebody whose address Cloudflare blocks is told to use another address, with no alert to the operator, since sending works. At a site the page says nothing of any of this, as before, and it no longer takes longer to answer when it has an email to send, or looks up less for an address on the site's list: either would tell who is on it.
+- A copied site that was chosen for Kiln Cloud and is then paid for on Kiln Cloud + hosting is recorded as chosen for hosting (`chosen_plan`), in the statement that records the payment. The dashboard went on saying that the customer's own host would publish it.
+- Moving a site to a host of the customer's own: when GitHub does not answer while the files are being copied, the sentence says that the files copied so far are kept. It said "Nothing was changed" beside the count of copied files.
 - Recent changes: an owner's own save counts as made in Kiln. It is under the owner's own name on GitHub and says "(via Kiln)" in its message, which is now read too, and never given out.
-- "Email me how Kiln works": an ask that could not be kept gives back its place, so the next try is not thanked with nothing sent.
+- "Email me how Kiln works": an ask that could not be kept gives back what it took, so the next try is not thanked with nothing sent. The scrambled copy of an address goes when its 30 days are over; it stayed a day longer.
 
 ## [0.19.32] - 2026-12-21
 

@@ -100,6 +100,8 @@ export const MOVE_SAID = Object.freeze({
  */
 export const domainOnKiln = (domain, host) => `Your own domain, ${domain}, is connected to Kiln. Please move your domain to ${hostName(host)} first, using the steps under Moving away on the site's row, then come back here.`;
 export const domainWaiting = (domain) => `Your own domain, ${domain}, is still being connected to Kiln. Please remove it on the site's row first, then come back here.`;
+/** `try_again` while the files are being copied, where "nothing was changed" would be false beside the count of files. */
+export const COPY_TRY_AGAIN = 'GitHub did not answer just now. The files copied so far are kept. Please carry on in a minute.';
 export const copyStopped = (done, all) => `The move stopped while copying (${done} of ${all} files). Your site is still up at its temporary address.`;
 export const notThisOne = (address, host, repo) => `We found a site at ${address}, but not this one yet. Please check that ${hostName(host)} is connected to ${repo}.`;
 
@@ -127,6 +129,7 @@ async function save(env, j, fields, now) {
 /** The sentence of the stop kept on the row, for a page opened after it happened. */
 function stopSaid(site, j) {
   if (j.stop === 'copy_stopped') return copyStopped(Number(j.files_done) || 0, Number(j.files_all) || 0);
+  if (j.stop === 'try_again' && j.step === 'copying') return COPY_TRY_AGAIN;
   if (j.stop === 'not_this_one') return notThisOne(j.host_origin || '', site.own_host, j.repo || '');
   return Object.hasOwn(MOVE_SAID, j.stop) ? MOVE_SAID[j.stop] : null;
 }
@@ -171,7 +174,7 @@ async function turnWait(env, j, now, { asked = true } = {}) {
 
 const answer = (status, body) => ({ status, body });
 const facts = (site, j, more = {}) => answer(200, { ok: true, ...more, move: moveFacts(site, j) });
-const stopped = (site, j, s) => answer(STATUS[s.code] || 409, { error: s.said, code: s.code, ...s.extra, move: moveFacts(site, j) });
+const stopped = (site, j, s) => answer(STATUS[s.code] || 409, { error: s.code === 'try_again' && j?.step === 'copying' ? COPY_TRY_AGAIN : s.said, code: s.code, ...s.extra, move: moveFacts(site, j) });
 
 /** The site's own domain while it is on Kiln (live, or waiting for its name servers), or null. */
 async function domainOnKilnRow(env, siteId) {

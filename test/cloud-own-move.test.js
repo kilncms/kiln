@@ -437,7 +437,7 @@ test('a page opened after a stop reads its sentence, for every stop kept on the 
   w.hub.failBlobAfter = 5;
   await name(w);
   assert.equal((await read(w)).json.move.said, copyStopped(5, 14));
-  for (const code of ['try_again', 'changed', 'too_big', 'file_too_big', 'not_empty']) {
+  for (const code of ['changed', 'too_big', 'file_too_big', 'not_empty']) {
     w.env.kiln_cloud.exec('UPDATE own_moves SET stop = ?', code);
     assert.equal((await read(w)).json.move.said, MOVE_SAID[code], code);
   }
@@ -445,6 +445,26 @@ test('a page opened after a stop reads its sentence, for every stop kept on the 
   assert.equal((await read(w)).json.move.said, null, 'a code with no sentence says nothing');
   w.env.kiln_cloud.exec('UPDATE own_moves SET stop = NULL');
   assert.equal((await read(w)).json.move.said, null);
+});
+
+test('GitHub not answering while the files are copied: the sentence says the files copied so far are kept, now and to a page opened later', { skip: d1Skip }, async () => {
+  const KEPT = 'GitHub did not answer just now. The files copied so far are kept. Please carry on in a minute.';
+  const w = world('on', { files: keptFiles(60) });
+  await start(w);
+  assert.equal((await name(w)).json.move.files.done, 24);
+  later(w);
+  const real = w.hub.handler;
+  w.hub.handler = (url, init) => (/\/git\/ref\/heads\//.test(String(url)) ? Promise.reject(new Error('socket hang up')) : real(url, init));
+  const r = await go(w);
+  assert.deepEqual([r.status, r.json.code, r.json.error], [503, 'try_again', KEPT]);
+  assert.deepEqual([r.json.move.files.done, r.json.move.said], [24, KEPT]);
+  assert.equal((await read(w)).json.move.said, KEPT);
+  w.hub.handler = real;
+  later(w);
+  assert.equal((await go(w)).json.move.files.done, 48);
+  // At any other step nothing was changed, and it says so.
+  w.env.kiln_cloud.exec("UPDATE own_moves SET step = 'install', stop = 'try_again'");
+  assert.equal((await read(w)).json.move.said, MOVE_SAID.try_again);
 });
 
 test('Carry on after a stop, and GitHub asks for time: the old stop is gone from the row', { skip: d1Skip }, async () => {

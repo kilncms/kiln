@@ -3334,8 +3334,8 @@ export async function keptOwnerAddress(env, { email, repo } = {}) {
   if (!env.kiln_cloud || !repo) return false;
   try {
     const found = await confirmedAccounts(env, email, { one: false });   // a site's sign-in: as it was, whatever ONE_ACCOUNT says
-    if (found.length !== 1) return false;
-    return !!(await env.kiln_cloud.prepare('SELECT id FROM sites WHERE account_id = ? AND lower(repo) = lower(?) AND kept = 1').bind(found[0].id, String(repo)).first());
+    // Asked for an address with no account too ('' is no account's id): one read fewer would tell that it has none.
+    return !!(await env.kiln_cloud.prepare('SELECT id FROM sites WHERE account_id = ? AND lower(repo) = lower(?) AND kept = 1').bind(found.length === 1 ? found[0].id : '', String(repo)).first());
   } catch { return false; }
 }
 
@@ -5856,8 +5856,14 @@ async function keepStripeCustomer(env, site, customer) {
  * been written to about that day); otherwise the day is the moment the
  * subscription ended, never later than now. Answers false when a later change
  * was applied already, and then changes nothing.
+ *
+ * `plan`: the plan this subscription pays for, where the notice says it. A site
+ * we keep that was chosen for Kiln Cloud (own-host.js, OWN_HOST_MOVE) and is
+ * paid at the hosting price is chosen for hosting from then on, in the same
+ * statement: written apart, a notice cut off between the two would leave the
+ * dashboard telling a paying hosting customer that their own host will publish.
  */
-async function applyStripeState(env, { site, subId, state, at, end = null }) {
+async function applyStripeState(env, { site, subId, state, at, end = null, plan = null }) {
   const lastKey = `stripeat:${subId}`;
   const last = Number(await env.KILN.get(lastKey)) || 0;
   if (at < last) return false;
@@ -5868,7 +5874,11 @@ async function applyStripeState(env, { site, subId, state, at, end = null }) {
     : state.access === 'no' ? 'access_until = MIN(COALESCE(access_until, ?), ?)'
     : 'access_until = ?';
   const untilArgs = state.access === 'no' ? [endedAt, endedAt] : [until];
-  await env.kiln_cloud.prepare(`UPDATE sites SET ${setUntil}, status = ?, stripe_subscription_id = ? WHERE id = ?`).bind(...untilArgs, state.status, String(subId), site.id).run();
+  const record = (more = '') => env.kiln_cloud.prepare(`UPDATE sites SET ${setUntil}, status = ?, stripe_subscription_id = ?${more} WHERE id = ?`).bind(...untilArgs, state.status, String(subId), site.id).run();
+  if (plan === 'managed' && state.access !== 'no' && ownHostMoveMode(env) !== 'off') {
+    try { await record(", chosen_plan = CASE WHEN kept = 1 AND chosen_plan = 'cloud' THEN 'hosting' ELSE chosen_plan END"); }
+    catch (e) { if (!notReady(e)) throw e; await record(); }   // a database migration 0035 has not reached: the payment is recorded all the same
+  } else await record();
   await env.KILN.put(lastKey, String(at), { expirationTtl: 400 * 86400 });
   return { status: state.status, until };
 }
@@ -5941,7 +5951,7 @@ async function stripeCheckoutDone(env, s, at) {
   // its subscription, which every free-days job leaves alone (no reminder, no expiry, no note), and Stripe
   // charges on that day. Only Stripe's signed notice gets here: nothing the browser says marks a card.
   const trial = nothingDue && Number(s.metadata && s.metadata.charges_on) > 0;
-  const applied = await applyStripeState(env, { site, subId, state: trial ? STRIPE_STATE.trialing : STRIPE_STATE.active, at });
+  const applied = await applyStripeState(env, { site, subId, state: trial ? STRIPE_STATE.trialing : STRIPE_STATE.active, at, plan: s.metadata && s.metadata.plan });
   if (applied && trial) await keepChargesOn(env, site.id, Number(s.metadata.charges_on));
   // The activity record (activity.js): a subscription that started, unless this site was already paid by it.
   // A card taken for the trial is not a subscription paid for yet: that is said once, at the first charge
@@ -5975,7 +5985,7 @@ async function stripeSubscriptionChanged(env, type, sub, at) {
   await keepStripeCustomer(env, site, idOf(sub.customer));
   const end = state.access === 'until' ? (secondsToMs(sub.cancel_at) ?? (sub.status === 'trialing' ? secondsToMs(sub.trial_end) : null) ?? periodEndOf(sub))
     : state.access === 'no' ? secondsToMs(sub.ended_at) : null;
-  const applied = await applyStripeState(env, { site, subId, state, at, end });
+  const applied = await applyStripeState(env, { site, subId, state, at, end, plan: planForPrice(env, priceOf(sub)) });
   if (!applied) return { ignored: 'older than the last change' };
   // In Stripe's trial (CARD_EARLY): the day of the first charge, as Stripe has it.
   if (state.status === 'trialing' && Number(sub.trial_end) > 0) await keepChargesOn(env, site.id, Number(sub.trial_end) * 1000);
@@ -6005,7 +6015,8 @@ async function stripeSubscriptionChanged(env, type, sub, at) {
   const own = paidPlan === 'cloud' && state.access === 'yes' ? await keptOwnHost(env, site.id) : null;
   if (own && !own.state) {
     try {
-      await env.kiln_cloud.prepare("UPDATE sites SET move_state = 'waiting' WHERE id = ? AND kept = 1 AND move_state IS NULL").bind(site.id).run();
+      // chosen_plan with it: a site that was paid at the hosting price before (applyStripeState) is chosen for Kiln Cloud again.
+      await env.kiln_cloud.prepare("UPDATE sites SET move_state = 'waiting', chosen_plan = 'cloud' WHERE id = ? AND kept = 1 AND move_state IS NULL").bind(site.id).run();
       moveNote = moveWaitingLine(own.host);
     } catch (e) {
       moveNote = `Own host: ${own.host || 'not given'}; paid at the Kiln Cloud price, and the move could not be marked waiting (${String(e?.message || e).slice(0, 120)}).`;
