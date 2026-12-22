@@ -17,11 +17,11 @@
  *
  * hosting.js does the copying; this file keeps the record (the `hosting` table,
  * migration 0005) and makes sure one site is copied by one thing at a time:
- * the lock is a row of `gates` (gates.js), `hostcopy:<site id>`. It was a key
- * of KV, which goes on answering what it held for up to a minute after it was
- * written or deleted: a change published seconds after a copy had ended was
- * told that the copy still ran and waited for the five-minute job, and two
- * copies could begin together.
+ * the lock is a row of `gates` (gates.js hold), `hostcopy:<site id>`, and for a
+ * preview `pvcopy:<site id>:<alias>`. They were keys of KV, which goes on
+ * answering what it held for up to a minute after it was written or deleted: a
+ * change published seconds after a copy had ended was told that the copy still
+ * ran and waited for the five-minute job, and two copies could begin together.
  * cloud.js decides who may ask, and passes in `hasAccess` (may this site be
  * edited right now) and the App's token.
  *
@@ -29,16 +29,14 @@
  * that migration has not reached has no previews, and nothing here fails.
  *
  * KV:
- *   pvlock:<site id>:<alias>     '1'   one copy at a time for a preview (TTL 5 min)
- *   pvwant:<site id>:<alias>     the commit a notice named while that copy ran (TTL 5 min)
  *   pvcount:<site id>:<hour>     how many copies of previews the site got in that hour (TTL 2 hours)
  *   copyform                     {form,since}  since when this service makes copies of COPY_FORM: a site copied before that is copied again (kept for good)
  */
 
 import { noteSecurity } from './security-log.js';
 import { noteProblem } from './problems.js';
-import { take } from './gates.js';
-import { hostingOn, siteName, siteAddress, deploySite, removeSite, hostingSentence, HostingError, isPreviewBranch, previewAlias, previewName, BUILT_BRANCH, buildShown, buildFailed, rulesOutSentence } from './hosting.js';
+import { hold, noteUntil } from './gates.js';
+import { hostingOn, siteName, siteAddress, deploySite, removeSite, hostingSentence, HostingError, isPreviewBranch, previewAlias, previewName, BUILT_BRANCH, buildShown, buildFailed, leftOutShown } from './hosting.js';
 import { closingsOwed, finishClosing, forgetClosing, gateAnswers } from './members-area.js';
 import { gh, refPath, VIA_KILN } from './prepare.js';
 import { keepEditorsCurrent, finishCare, setPreviews } from './lookafter.js';
@@ -53,8 +51,8 @@ const MOVED = 'moved';
  * finished in 21 days: its temporary address is down and nothing is published there until it is switched to hosting. */
 export const PARKED = 'parked';
 
-const LOCK_S = 300;
 const COPY_LOCK_MS = 2 * 60 * 1000;          // a copy holds its site this long from its last sign of life
+const PREVIEW_LOCK_MS = 5 * 60 * 1000;       // and a preview's its preview
 // One publish goes on to a newer change this many times at most. After GitHub's notice is answered Cloudflare lets the
 // work run about 30 seconds more, and every file sent is a request of the run's, so no copy begins late or after much.
 const COPIES_AT_ONCE = 4;
@@ -75,8 +73,8 @@ const HOUR_MS = 60 * 60 * 1000;
 const SUGGESTION_AHEAD = 50;                 // commits a preview's branch is ahead of the site's own branch at most
 const SUGGESTION_BEHIND = 20;                // and behind it at most
 const copyKey = (id) => `hostcopy:${id}`;
-const previewLock = (id, alias) => `pvlock:${id}:${alias}`;
-const previewWant = (id, alias) => `pvwant:${id}:${alias}`;
+const previewKey = (id, alias) => `pvcopy:${id}:${alias}`;
+const previewWant = (id, alias) => `pvwant:${id}:${alias}`;   // a mark in `gates`: a notice came while that copy ran
 const previewCount = (id, now = Date.now()) => `pvcount:${id}:${Math.floor(now / HOUR_MS)}`;
 
 const hex = (buf) => [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
@@ -116,14 +114,18 @@ export function publicHosting(row, { repo, endsAt = null, planEnded = null, time
     out.build = buildShown(row, { repo });
     if (out.error && out.build.sentence && (row.reason === 'needs_build_file' || row.reason === 'building')) out.error = out.build.sentence;
   }
-  // Lines of the site's _redirects that its last copy left out (hosting.js pastTheGate).
+  // What the site's last copy left out: files, and lines of its _redirects and _headers (hosting.js leftOutShown).
   if (row.rules_out && row.state !== 'ended') {
-    try { const { n, lines } = JSON.parse(row.rules_out); out.rules_out = { sentence: rulesOutSentence(n), lines }; } catch { /* nothing to show */ }
+    try { const left = leftOutShown(JSON.parse(row.rules_out)); if (left.length) out.left_out = left; } catch { /* nothing to show */ }
   }
   return out;
 }
-/** What is kept of those lines: how many, and the first five, none of them longer than a person reads. */
-const rulesKept = (lines) => (lines && lines.length ? JSON.stringify({ n: lines.length, lines: lines.slice(0, 5).map(l => l.slice(0, 300)) }) : null);
+/** What is kept of that, from deploySite's answer: of each kind how many, and the first five, none longer than a person reads. */
+function leftOutKept({ skipped = [], left_out: left = {} }) {
+  const kinds = { ...left, ...(skipped.length ? { files: { out: skipped.map(f => ({ line: f.path, why: f.why })) } } : {}) };
+  const kept = Object.entries(kinds).map(([what, { whole, out = [] }]) => [what, whole ? { whole } : { n: out.length, lines: out.slice(0, 5).map(l => ({ ...l, line: l.line.slice(0, 300) })) }]);
+  return kept.length ? JSON.stringify(Object.fromEntries(kept)) : null;
+}
 
 async function save(env, siteId, fields) {
   const cols = Object.keys(fields);
@@ -166,31 +168,8 @@ function buildFields(row, out, now) {
   return { ...base, build_state: known && row.build_state === 'failed' ? 'failed' : null, build_wanted_sha: b.source, build_wanted_at: known ? row.build_wanted_at : now };
 }
 
-/**
- * The lock of one site's copying, or null while another copy holds it. `still(sure)` says it is held by this copy yet and
- * holds it for longer; it asks the database when half a minute has gone by, and always when `sure`. False means the time
- * ran out and another copy has begun. `drop` lets it go, and never takes away a lock that is another's by now.
- */
-async function takeCopy(env, siteId) {
-  const db = env.kiln_cloud, key = copyKey(siteId);
-  let until = Date.now() + COPY_LOCK_MS;
-  try { if (!(await take(db, key, { until }))) return null; }
-  catch (e) {
-    if (!/no such table/i.test(String(e?.message || e))) throw e;
-    return { still: async () => true, drop: async () => {} };   // a database migration 0029 has not reached: sites are copied as ever, with nothing to hold them by
-  }
-  return {
-    still: async (sure = false) => {
-      if (!sure && until - Date.now() > COPY_LOCK_MS - 30000) return true;
-      const next = Math.max(Date.now() + COPY_LOCK_MS, until + 1);
-      const r = await db.prepare('UPDATE gates SET until = ? WHERE key = ? AND until = ?').bind(next, key, until).run();
-      if (!r?.meta?.changes) return false;
-      until = next;
-      return true;
-    },
-    drop: async () => { await db.prepare('DELETE FROM gates WHERE key = ? AND until = ?').bind(key, until).run(); },
-  };
-}
+/** The lock of one site's copying, or null while another copy holds it (gates.js hold). */
+const takeCopy = (env, siteId) => hold(env.kiln_cloud, copyKey(siteId), COPY_LOCK_MS);
 
 /**
  * After a look at a site (`out` is deploySite's answer): is there something newer to copy? `asked` is the commit a
@@ -332,7 +311,7 @@ async function record(env, { site, row, out }) {
   if (out.members === 'left_out') console.warn(JSON.stringify({ evt: 'hosting_members_left_out', repo: site.repo, name: row.name }));
   await saveBuilt(env, site.id, { state: 'live', reason: null, branch: out.branch, commit_sha: out.commit, files: out.files, deployed_at: Math.max(Date.now(), Number(row.deployed_at || 0) + 1), checked_at: Date.now() }, build);   // never the moment of the copy before: a caller tells a new copy by it
   // Written only when it is another answer than the copy before gave. A database migration 0044 has not reached goes without.
-  const rules = rulesKept(out.rules_out);
+  const rules = leftOutKept(out);
   if (rules !== (row.rules_out ?? null)) { try { await save(env, site.id, { rules_out: rules }); } catch { /* nobody is told */ } }
   if (row.state === 'ended') await noteActivity(env, { site_id: site.id, kind: 'hosting_up', by: 'kiln' });   // its hosting had come down, and this put it up again
 }
@@ -452,8 +431,8 @@ async function suggestion({ token, repo, branch }) {
 
 /**
  * Put one branch of a hosted site up as its preview, and record it. One copy
- * at a time for a preview: a notice that arrives while a copy runs leaves the
- * commit it named, and the running copy goes round once more for it. The row
+ * at a time for a preview: a notice that arrives while a copy runs leaves a
+ * mark, and the running copy goes round once more for it. The row
  * is written before the first copy, so no Worker is ever up without one. A
  * site that has five previews already loses the one changed longest ago
  * first, and the database itself refuses a sixth row, so branches pushed at
@@ -465,17 +444,26 @@ async function suggestion({ token, repo, branch }) {
  * that was up before stays as it was. Never throws.
  */
 async function putPreview(env, { site, token, branch, sha = null }) {
+  const want = previewWant(site.id, previewAlias(branch));
+  /** Has a notice come since this was last asked? The mark is taken away with the asking. */
+  const wanted = async () => { try { return !!(await env.kiln_cloud.prepare('DELETE FROM gates WHERE key = ? AND until > ?').bind(want, Date.now()).run())?.meta?.changes; } catch { return false; } };
+  const out = await copyPreview(env, { site, token, branch, sha, want, wanted });
+  // One that came after the copy last asked and before its lock was let go.
+  if (out.state !== 'live' || !(await wanted())) return out;
+  const next = await copyPreview(env, { site, token, branch, want, wanted });
+  return next.state === 'live' ? next : out;
+}
+async function copyPreview(env, { site, token, branch, sha = null, want, wanted }) {
   const alias = previewAlias(branch), name = previewName(env, site, branch);
-  const lock = previewLock(site.id, alias), want = previewWant(site.id, alias);
+  // The mark is left before the lock is asked for, so either this call gets the lock, or the copy that holds it finds the mark.
+  let lock = null;
   try {
-    if (await env.KILN.get(lock)) {
-      if (sha) await env.KILN.put(want, sha, { expirationTtl: LOCK_S });
-      return { state: 'busy' };
-    }
+    if (sha) { try { await noteUntil(env.kiln_cloud, want, Date.now() + PREVIEW_LOCK_MS); } catch { /* a database without `gates` */ } }
+    lock = await hold(env.kiln_cloud, previewKey(site.id, alias), PREVIEW_LOCK_MS);
+    if (!lock) return { state: 'busy' };
   } catch { return { state: 'failed' }; }
   try {
-    await env.KILN.put(lock, '1', { expirationTtl: LOCK_S });
-    await env.KILN.delete(want);   // what was asked for until now is what the copy below reads
+    await wanted();   // what was asked for until now is what the copy below reads
     const one = env.kiln_cloud.prepare('SELECT * FROM previews WHERE site_id = ? AND alias = ?').bind(site.id, alias);
     let row;
     try { row = await one.first(); } catch { return { state: 'off' }; }   // migration 0010 has not reached this database: no previews
@@ -529,6 +517,7 @@ async function putPreview(env, { site, token, branch, sha = null }) {
       if (round) {
         checked = await suggestion({ token, repo: site.repo, branch });
         if (!checked.ok) { refused(checked); break; }   // what went up a moment ago was looked at and stays
+        if (checked.head === out.commit) break;         // the notice was of the very commit that is up
       }
       const made = await copies();
       if (made >= PREVIEW_COPIES_PER_HOUR) {
@@ -556,9 +545,7 @@ async function putPreview(env, { site, token, branch, sha = null }) {
         return { state: 'full' };
       }
       row = { ...row, branch, name, commit_sha: out.commit, deployed_at: now };
-      const wanted = await env.KILN.get(want);
-      if (!wanted || wanted === out.commit) break;
-      await env.KILN.delete(want);
+      if (!(await wanted())) break;
     }
     return { state: 'live', url: out.url, commit: out.commit };
   } catch (e) {
@@ -566,7 +553,7 @@ async function putPreview(env, { site, token, branch, sha = null }) {
     await noteProblem(env, { kind: 'hosting_failed', site_id: site.id, detail: 'preview' });   // the problem tally (problems.js)
     return { state: 'failed' };
   } finally {
-    try { await env.KILN.delete(lock); } catch { /* it runs out by itself */ }
+    try { await lock.drop(); } catch { /* it runs out by itself */ }
   }
 }
 
@@ -778,7 +765,7 @@ export async function sweepHosting(env, { installationToken, hasAccess, endsAt =
       const address = siteAddress(env, r.name);
       // That copy is up already, and an area that had been found open answers a stranger no more.
       let up = !!c.sha && r.state === 'live' && r.commit_sha === c.sha && !(c.open && await gateAnswers([address]) === 'open');
-      if (up) await forgetClosing(env, c.id);
+      if (up) await forgetClosing(env, c.id, { up: r.deployed_at });
       else {
         const token = await installationToken(env, r.repo);
         if (!token) continue;
