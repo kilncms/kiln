@@ -6,6 +6,8 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.19.37] - 2026-12-22
+
 ### Added
 
 - `kiln rescue --menu-shim`: the phone menu of the copy opens as it did on the old site. While the old site is open beside the copy, its menu button is pressed at the width of a phone, and the copy's button does the same with one small script: a panel that is there already, one that slides in, one that is drawn only when it is pressed, one that the old script puts somewhere else on the page as it opens (Webflow, and themes that keep the phone menu at the end of the page), and the lists inside it, also a list in a list, and a folder that waits away from its button and has a way back (Squarespace). It closes by its button, a link, Escape and a press outside.
