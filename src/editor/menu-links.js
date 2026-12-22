@@ -82,6 +82,26 @@ export function menuLinks(inner) {
 }
 
 /**
+ * What to cut from a menu to take out each link whose address `gone(href)` says is no more: [{ start, end }]. A link goes
+ * with what set it apart from the one before it, or from the one after it when it was the first. One that shares its
+ * list item with other links (a menu that opens under it) stays.
+ */
+export function menuCuts(inner, gone) {
+  inner = String(inner);
+  const items = read(inner), found = [];
+  items.forEach((it, i) => {
+    if (!gone(it.href) || (it.chain.length === 1 && it.a.parentNode.tagName === 'li' && anchorsIn(it.a.parentNode).length > 1)) return;
+    const before = items[i - 1], after = items[i + 1];
+    const joins = (from, to) => from <= to && !inner.slice(from, to).includes('<');
+    if (before && joins(before.end, it.start)) found.push({ start: before.end, end: it.end });
+    else if (after && joins(it.end, after.start)) found.push({ start: it.start, end: after.start });
+    else found.push({ start: it.start - /\s*$/.exec(inner.slice(0, it.start))[0].length, end: it.end });
+  });
+  // Two that touch (the page is in the menu twice, side by side) are one cut.
+  return found.reduce((cuts, c) => { const last = cuts[cuts.length - 1]; if (last && c.start <= last.end) last.end = Math.max(last.end, c.end); else cuts.push(c); return cuts; }, []);
+}
+
+/**
  * Which of this page's links each link of the dialog's page is: by address
  * and words, then by address, then by words, and last by its place when both
  * menus have as many links. -1 where this page has no such link.

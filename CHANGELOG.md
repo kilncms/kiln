@@ -31,6 +31,10 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A failed payment is written to the activity record once, whichever of Stripe's two notices comes first, so "two or more failed in 24 hours" counts it. When "past due" came first, no line was written.
 - Monday's email to the operator leaves the operator's own paid sites out of its money and out of who began to pay, as the admin's Money page does. Where a week ago their share was not kept yet, the email says so and gives no figure.
 - The emails about moving a site, connecting a domain, forwarding mail and a domain registered through us name the day in the operator's time zone (`OPERATOR_TIMEZONE`), as the hosting emails do. So do the sentences beside them in the dashboard, the Change plan dialog, the drafts the operator sends, and the notes to the operator about a move, a domain or a removed site. They counted it in UTC and could name the day after.
+- On our hosting, an address that is not there, or a page that was deleted, showed an empty white page on a site with no `404.html`. It shows a small page with the site's name, "This page isn't here" and a link to the home page now, in the site's language where we have the words. Nothing is added to the site's own files, and a site with a `404.html` keeps its own. Every hosted site gets it by itself over the days after the release.
+- On our hosting, a change published while an earlier one was still going up could wait up to five minutes. It goes up right after the earlier one now, always the newest last, and one that still could not go is taken up within a minute.
+- The editor: "usually under a minute", said while a change goes live, gives way to "longer than usual this time" once it has taken longer.
+- Deleting a page left its link in the menu and its card on the blog page. The question before the delete offers to take those out too, ticked, in the same change, and **Bring it back** puts them back with the page.
 
 ## [0.19.34] - 2026-12-21
 

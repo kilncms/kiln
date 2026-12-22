@@ -349,9 +349,9 @@ test('switched off while the copy without the pages does not go up: "closing" an
 
 test('closing while another copy of the site is running is owed too, and an area whose copy went up at once owes nothing', { skip: d1Skip }, async () => {
   const w = await world({ files: { ...site(), ...area2 } });
-  w.env.KILN.map.set('hostlock:site1', '1');
+  w.env.kiln_cloud.exec("INSERT INTO gates (key, n, until) VALUES ('hostcopy:site1', 1, ?)", Date.now() + 60000);
   assert.equal((await off(w, 'keep')).json.area.closing, 'guarded');
-  w.env.KILN.map.delete('hostlock:site1');
+  w.env.kiln_cloud.exec("DELETE FROM gates WHERE key = 'hostcopy:site1'");
   await fiveMinutes(w);
   assert.equal('closing' in (await look(w)).json.area, false);
   const v = await world({ files: { ...site(), ...area2 } });

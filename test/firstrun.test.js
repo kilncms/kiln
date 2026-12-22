@@ -6,7 +6,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { publishLabel, editCommitMessage, goingLiveLabel, guideStep, guideCardCopy, diffSnippet, placeTip, sideForHeading, initGuide, guideSync, guidePublished, guideUndone, tipWords, guideSaid, TIP_OVER_ROW } from '../src/editor/firstrun.js';
+import { publishLabel, editCommitMessage, goingLiveLabel, TAKES, sayLonger, guideStep, guideCardCopy, diffSnippet, placeTip, sideForHeading, initGuide, guideSync, guidePublished, guideUndone, tipWords, guideSaid, TIP_OVER_ROW } from '../src/editor/firstrun.js';
 
 test('publishLabel: says how many edits will go out', () => {
   assert.equal(publishLabel(0), 'Publish');                 // an upload with no field edit still publishes
@@ -28,6 +28,28 @@ test('editCommitMessage: the message a page publish has always had', () => {
     'Edit blog/post.html: post_title, post_body, +gallery_1 (via Kiln)');
   // A part with more than one change (its words and its link) is named once.
   assert.equal(editCommitMessage('about.html', ['cta', 'cta']), 'Edit about.html: cta (via Kiln)');
+});
+
+test('goingLiveLabel: a change that has been on its way for longer than a minute is not called "usually under a minute"', () => {
+  const now = 1e12, at = (s, more = {}) => ({ desc: 'Your page edit', started: now - s * 1000, ...more });
+  assert.equal(goingLiveLabel([at(50)], now), '“Your page edit” is going live… usually under a minute');
+  assert.equal(goingLiveLabel([at(80)], now), '“Your page edit” is going live… longer than usual this time');
+  assert.equal(goingLiveLabel([at(5), at(80)], now), '2 changes are going live… longer than usual this time');
+  assert.equal(goingLiveLabel([at(80, { going: 'Your 3 pages are going live… usually under a minute' })], now), 'Your 3 pages are going live… longer than usual this time');
+  // A page brought back is only looked for after a while, and its line says about two minutes.
+  const back = at(100, { going: 'Brought back. “/a.html” is going live… about two minutes', notYet: now - 10000 });
+  assert.equal(goingLiveLabel([back], now), back.going);
+  assert.equal(goingLiveLabel([{ ...back, notYet: now - 80000 }], now), 'Brought back. “/a.html” is going live… longer than usual this time');
+});
+
+test('the dialog of a new page: "usually takes under a minute" gives way once it has taken longer', () => {
+  const said = { textContent: TAKES.replace(/<[^>]+>/g, '') };
+  const status = { querySelector: (sel) => (sel === `.${/class="([^"]+)"/.exec(TAKES)[1]}` ? said : null) };
+  sayLonger(status, 1e12 - 50000, 1e12);
+  assert.equal(said.textContent, 'which usually takes under a minute');
+  sayLonger(status, 1e12 - 80000, 1e12);
+  assert.equal(said.textContent, 'which is taking longer than usual this time');
+  sayLonger({ querySelector: () => null }, 0, 1e12);   // a dialog that says something else by now
 });
 
 test('goingLiveLabel: after "Published." the wait for the host is not called publishing again', () => {

@@ -337,7 +337,7 @@ test('the editor: offered after the site’s pages in Search & jump, and right a
 
 test('History of a page that was deleted once: the delete is a line in it, not an error', () => {
   const hist = main.slice(main.indexOf('async function historyPanel('), main.indexOf('function olderVersionsControl('));
-  assert.match(hist, /const event = pageEvent\(c\.commit\.message\);/);
+  assert.match(hist, /const event = pageEvent\(c\.commit\.message, state\.page\.path\);/);
   // one part's history steps over the time the page was not there
   const part = main.slice(main.indexOf('async function fieldHistoryPanel('), main.indexOf('function histPreview('));
   assert.match(part, /err\.status === 404/);

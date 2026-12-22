@@ -92,7 +92,7 @@ test('previews: a suggestion pushed to a hosted site goes up at an address of it
     assert.equal(w.cf.serve(site, '/index.html').bytes.toString(), pages['index.html'], 'the site itself is as it was');
 
     // Nothing under members/ is in it, and it has no gate and no program at all.
-    assert.deepEqual(Object.keys(up.manifest).sort(), ['/about.html', '/index.html']);
+    assert.deepEqual(Object.keys(up.manifest).sort(), ['/404.html', '/about.html', '/index.html'], 'its pages, and ours for an address that is not there');
     assert.equal((await w.cf.visit(PV, new Request('https://pv.example/members/minutes'))).status, 404);
     assert.equal(up.module, null);
     assert.equal(up.meta.main_module, undefined);

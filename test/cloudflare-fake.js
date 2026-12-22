@@ -88,7 +88,15 @@ export function fakeCloudflare({ account = 'acct-hosting', token = 'cf-token', b
         fetch: async (req) => {
           let path; try { path = decodeURIComponent(new URL(req.url).pathname); } catch { return new Response('Bad Request', { status: 400 }); }
           const f = s.manifest[path] || s.manifest[`${path}.html`] || (path.endsWith('/') ? s.manifest[`${path}index.html`] : null);
-          if (!f) return new Response('Not Found', { status: 404 });
+          if (!f) {
+            // `not_found_handling: '404-page'`: the 404.html nearest to the address, going up its folders. Otherwise nothing at all.
+            for (let at = path; s.config.not_found_handling === '404-page' && at.includes('/');) {
+              at = at.slice(0, at.lastIndexOf('/'));
+              const page = s.manifest[`${at}/404.html`];
+              if (page) return new Response(stored.get(page.hash).bytes, { status: 404, headers: { 'Content-Type': stored.get(page.hash).type } });
+            }
+            return new Response(null, { status: 404 });
+          }
           const kept = stored.get(f.hash);
           return new Response(kept && kept.bytes !== undefined ? kept.bytes : kept, { status: 200, headers: { 'Cache-Control': 'public, max-age=0, must-revalidate' } });
         },

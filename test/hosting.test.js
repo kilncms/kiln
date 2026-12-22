@@ -196,7 +196,8 @@ test('hosting: when a copy fails part-way, visitors keep getting the site as it 
 test('hosting: a site with no 404 page and no settings files, a settings file that is not text, and taking a site down', async () => {
   const w = world({ 'index.html': '<h1>x</h1>', '_headers': Buffer.from([0xff, 0xfe, 0x00]) });
   await withFetch(w.handler, async () => { assert.equal((await go(w)).state, 'live'); });
-  assert.deepEqual(w.cf.scripts.get('club-12345678').config, { html_handling: 'auto-trailing-slash', not_found_handling: 'none' });
+  assert.deepEqual(w.cf.scripts.get('club-12345678').config, { html_handling: 'auto-trailing-slash', not_found_handling: '404-page' });
+  assert.ok(w.cf.serve('club-12345678', '/404.html'), 'our page for an address that is not there (hosting-not-found.test.js)');
   await withFetch(w.handler, async () => {
     assert.equal(await removeSite(w.env, 'club-12345678'), true);
     assert.equal(w.cf.scripts.size, 0);
@@ -242,7 +243,7 @@ test('hosting: a group of files that cross the slice of the encoder reaches Clou
       received.push({ hash, name: file.name, bytes: Buffer.from(text, 'base64') });
     }
   });
-  assert.equal(received.length, 5);
+  assert.equal(received.length, 6, 'the five files, and our page for an address that is not there');
   for (const [p, body] of Object.entries(files)) {
     const want = Buffer.from(body);
     const got = received.filter(r => r.bytes.equals(want));
