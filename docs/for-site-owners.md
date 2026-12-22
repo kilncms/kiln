@@ -432,6 +432,17 @@ Two things worth knowing:
   restore any of them. A restore is shown on the page itself first (Keep or
   Cancel), per section or whole page, so it looks as the site will look, fade-ins
   and all. Undoing a publish that added a section removes it again.
+- **Deleted pages** — a page you delete in **Page settings** can be brought back,
+  right away in the dialog that says it was deleted, or later from **Search & jump**,
+  where **Deleted pages** comes after the site's pages. It lists each deleted page
+  with its address, who deleted it and when. **Bring it back** puts the page's file
+  back exactly as it was, as one new commit, and the site rebuilds with it. If there
+  is a page at that address again, nothing is written over. Pages deleted on GitHub
+  or by a push are listed too. Comments, drafts and scheduled changes for the page
+  wait for it; one whose time has passed goes out within five minutes of the page
+  coming back (up to 14 days after its time), and the list says so first. Links to
+  the page that you took out of the menu or other pages are yours to put back. Only
+  the site's owner can delete a page, and only the owner sees this list.
 - **Site-wide tools** — the **Site menu** edits navigation across every page in one
   commit; **Find & replace** changes a phrase everywhere; **Page settings** edits
   title, description, and social image; **+ New** creates posts and pages from your

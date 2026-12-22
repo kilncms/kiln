@@ -186,6 +186,18 @@ function matchSort(q, rows) {
     .sort((a, b) => b.s - a.s).map(x => x.r);
 }
 
+/**
+ * After the pages that are there, the way to the ones that are not
+ * (deleted-pages.js), for whoever may bring one back. Listed with nothing
+ * typed and for words that ask for it; when no page is what was typed it
+ * comes last, since the page looked for may be a deleted one.
+ */
+const GONE = { name: 'Deleted pages', text: 'Deleted pages, removed pages: bring back, restore, recover, undelete, trash', hint: 'bring one back' };
+const goneRow = () => (deps.openDeleted && !generated() ? [{ ...GONE, run: deps.openDeleted }] : []);
+
+/** The list of pages is read again the next time it is opened: a page was brought back. */
+export function forgetPages() { pagesPromise = null; }
+
 /** Menu actions the signed-in user can see right now (gating stays single-sourced on the buttons). */
 function actionRows() {
   const rows = [];
@@ -313,7 +325,10 @@ function render() {
     }
   };
   add('Actions', matchSort(q, actionRows()).slice(0, 8));
-  add('Pages', matchSort(q, pageRows()).slice(0, 8));
+  const there = matchSort(q, pageRows()).slice(0, 8);
+  const gone = goneRow();
+  const asked = !q || (gone.length && GONE.text.toLowerCase().includes(q.toLowerCase()));
+  add('Pages', asked ? [...there, ...gone] : there);
   add('On this page', matchSort(q, fieldRows()).slice(0, 8).map(r => found(q, r)));
   if (q) add('Elsewhere on this page', elsewhereRows(q));
   if (q.length >= 3 && deps.state.gh) {
@@ -322,6 +337,7 @@ function render() {
       + `<button type="button" class="kiln-pal-item" role="option" data-i="${items.length - 1}">`
       + `<span class="kiln-pal-name">Search site text for “${deps.escapeHtml(q)}” ↵</span></button>`;
   }
+  if (!asked && !there.length && pages && q.length >= 3) add('Not on the site now', gone);
   if (!items.length) html = `<div class="kiln-pal-note">${!pages && deps.state.gh ? 'Loading pages…' : 'Nothing matches.'}</div>`;
   listEl.innerHTML = html;
   sel = 0;

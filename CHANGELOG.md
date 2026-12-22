@@ -26,6 +26,12 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Recent changes: an owner's own save counts as made in Kiln. It is under the owner's own name on GitHub and says "(via Kiln)" in its message, which is now read too, and never given out.
 - "Email me how Kiln works": an ask that could not be kept gives back what it took, so the next try is not thanked with nothing sent. The scrambled copy of an address goes when its 30 days are over; it stayed a day longer.
 
+- The editor: a deleted page can be brought back. "Deleted pages" comes after the site's pages in Search & jump, for whoever may delete a page (the site's owner). It lists each page's address, who deleted it and when, with "Bring it back", and the dialog right after a delete has the same button. The page's file is written back exactly as it was before the delete, as one new change ("Bring back about.html (via Kiln)"), and the editor watches the site for it as after a publish. A page made at that address since is never written over. Pages deleted on GitHub or by a push are listed too. The list reads the newest 300 changes and goes further back with "Show older". A scheduled change that waits for a deleted page is said on its row. On a site built from content files nothing changes: a removed entry is still brought back from History.
+
+
+- The editor said "History keeps it recoverable" when a page was deleted, and History could not bring it back, since it is opened from the page. What it says now names Deleted pages.
+- History of a page that was deleted once and is there again: the delete is a line in the list ("Deleted this page") with no buttons that could only fail, and the history of one part of such a page can be read.
+
 ## [0.19.32] - 2026-12-21
 
 ### Changed
