@@ -400,7 +400,7 @@ const takeUpAgain = (plan, pastDue, before = '') => (pastDue
  * live at, if it is. `timeZone`: the operator's, which the day is counted in,
  * as in the email about the failed payment before it (cardFailedMail).
  */
-export function editingStoppedMail({ origin, plan, repo, endsAt, pastDue = false, dashboard, kept = false, domain = null, registered = null, timeZone = 'UTC' }) {
+export function editingStoppedMail({ origin, plan, repo, endsAt, pastDue = false, dashboard, kept = false, domain = null, registered = null, timeZone = DAY_ZONE }) {
   const host = hostOf(origin), day = dayWords(endsAt, timeZone);
   return message(`Editing is off for ${host}, and the site stays online until ${day}`, [
     'Hello,',
@@ -440,7 +440,7 @@ export function cardFailedMail({ origin, stopsAt = null, downAt = null, isDown =
 }
 
 /** Sent once, seven days before a site Kiln hosts comes down because its paid plan has ended. `timeZone`: as in editingStoppedMail. */
-export function hostingEndingMail({ origin, plan, repo, endsAt, pastDue = false, dashboard, kept = false, domain = null, registered = null, timeZone = 'UTC' }) {
+export function hostingEndingMail({ origin, plan, repo, endsAt, pastDue = false, dashboard, kept = false, domain = null, registered = null, timeZone = DAY_ZONE }) {
   const host = hostOf(origin), day = dayWords(endsAt, timeZone);
   return message(`${host} comes down on ${day}`, [
     'Hello,',
