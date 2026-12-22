@@ -263,6 +263,17 @@ test('the menu: the link is put on every page and on the new one, in the same co
   });
 });
 
+test('the menu: a new page’s link stands before the button at the end of the menu, on a page whose button is outside the list too', () => {
+  const link = { label: 'Visit', target: 'visit.html', href: '/visit.html' };
+  const nav = (inner) => `<html><body><nav data-cms-menu="main">${inner}</nav></body></html>`;
+  assert.equal(withMenuLink(nav('<a href="index.html">Home</a> <a class="btn" href="members.html">Members</a>'), 'index.html', 'main', link),
+    nav('<a href="index.html">Home</a> <a href="visit.html">Visit</a> <a class="btn" href="members.html">Members</a>'));
+  assert.equal(withMenuLink(nav('<ul><li><a href="index.html">Home</a></li></ul><a class="cta" href="book.html">Book now</a>'), 'index.html', 'main', link),
+    nav('<ul><li><a href="index.html">Home</a></li> <li><a href="visit.html">Visit</a></li></ul><a class="cta" href="book.html">Book now</a>'));
+  assert.equal(withMenuLink(nav('<a href="index.html">Home</a> <a href="contact.html">Contact</a>'), 'index.html', 'main', link),
+    nav('<a href="index.html">Home</a> <a href="contact.html">Contact</a> <a href="visit.html">Visit</a>'));
+});
+
 test('somebody publishes while the page is being made: it is made again on top of that, and nothing of theirs is lost', async () => {
   await onSite(byHand(), async ({ git, create }) => {
     let once = true;

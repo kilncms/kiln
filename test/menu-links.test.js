@@ -14,7 +14,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { menuLinks, rewriteMenu, matchLinks } from '../src/editor/menu-links.js';
+import { menuLinks, rewriteMenu, matchLinks, placeForNew, placeInRows } from '../src/editor/menu-links.js';
 import { saveMenuEverywhere, menuInner, MENU_SAME } from '../src/editor/menu-save.js';
 import { applyEdits } from '../src/engine.js';
 
@@ -196,4 +196,35 @@ test('menu save: the Site menu tool writes no link by itself', () => {
   assert.match(tool, /menuLinks\(innerHtml\)/);
   assert.doesNotMatch(tool, /<a href="\$\{|newInner|DOMParser/, 'the menu is not built afresh from words and addresses');
   assert.match(tool, /if \(!commit && same\) \{ status\.textContent = MENU_SAME; return; \}/);
+});
+
+// ─── Where a new link goes ───────────────────────────────────────────────────
+
+const withNew = (inner) => { const rows = rowsOf(inner); rows.splice(placeForNew(inner), 0, { label: 'Visit', href: '/visit.html', from: null }); return rewriteMenu(inner, menuLinks(inner), rows); };
+
+test('menu links: a new one goes behind the last ordinary link, before a button at the end, written like its neighbours', () => {
+  assert.equal(withNew(HOME), HOME.replace('Our story</a>\n', 'Our story</a>\n        <a href="/visit.html">Visit</a>\n'));
+  // the button stands outside the list: the new link goes into the list
+  assert.equal(withNew('<ul class="nav">\n  <li class="item"><a href="/">Home</a></li>\n  <li class="item"><a href="/shop">Shop</a></li>\n</ul>\n<a class="btn btn-primary" href="/book">Book now</a>'),
+    '<ul class="nav">\n  <li class="item"><a href="/">Home</a></li>\n  <li class="item"><a href="/shop">Shop</a></li>\n  <li class="item"><a href="/visit.html">Visit</a></li>\n</ul>\n<a class="btn btn-primary" href="/book">Book now</a>');
+  // a builder's button, marked on the item; and two of them
+  assert.match(withNew('<li><a href="/">Home</a></li> <li class="menu-item nav-button"><a href="/b">Book</a></li>'), /Home<\/a><\/li> <li><a href="\/visit\.html">Visit<\/a><\/li> <li class="menu-item nav-button">/);
+  assert.match(withNew('<a href="/">Home</a> <a role="button" href="/in">Sign in</a> <a class="cta" href="/go">Start</a>'), /^<a href="\/">Home<\/a> <a href="\/visit\.html">Visit<\/a> <a role="button"/);
+});
+
+test('menu links: where no button is clear at the end, a new one goes last, as before', () => {
+  for (const inner of ['<a href="/">Home</a> <a href="/contact">Contact</a>', '<a class="btn" href="/">Home</a> <a class="btn" href="/b">Boats</a>', '<a class="btn" href="/book">Book</a> <a href="/b">Boats</a>', '<a href="/">Home</a> <a class="contacta current" href="/c">Contact</a>']) {
+    assert.match(withNew(inner), /<a [^>]*href="\/visit\.html">Visit<\/a>$/, inner);
+  }
+});
+
+test('Site menu: a row that is added stands before the button, wherever the rows were moved', () => {
+  const at = placeForNew(HOME), r = rowsOf(HOME);
+  assert.equal(at, 4);
+  assert.equal(placeInRows(r, at), 4);
+  assert.equal(placeInRows([...r.slice(0, 4), { label: 'New', from: null }, r[4]], at), 5, 'a second one behind the first');
+  assert.equal(placeInRows([r[4], ...r.slice(0, 4)], at), 5, 'the button was moved to the front');
+  assert.equal(placeInRows([r[4]], at), 1);
+  const dialog = main.slice(main.indexOf('function menuEditor()'), main.indexOf('// ─── People & access (admin only)'));
+  assert.doesNotMatch(dialog, /template/i, 'nothing about templates');
 });

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
-import { hasGrant, offersMakeEditable, helpUrl, EDITOR_DEFAULT_FEATURES } from '../src/editor/grants.js';
+import { hasGrant, offersMakeEditable, offersNewPage, offersMenu, helpUrl, EDITOR_DEFAULT_FEATURES } from '../src/editor/grants.js';
 
 const editor = (over = {}) => ({ mode: 'editor', sandbox: false, features: null, scopeMode: null, pageInScope: true, ...over });
 
@@ -59,4 +59,47 @@ test('help: the menu opens the guide for whoever is signed in, in a new tab', ()
   assert.ok(main.includes("window.open(helpLink(), '_blank', 'noopener')"), 'a new tab that cannot reach back into the editor');
   const palette = readFileSync(new URL('../src/editor/palette.js', import.meta.url), 'utf8');
   for (const id of ['kiln-help', 'kiln-makeblock', 'kiln-addsection']) assert.ok(palette.includes(`{ id: '${id}'`), `${id} can be found from Search`);
+});
+
+// ─── Tools that could only refuse ────────────────────────────────────────────
+
+test('New post or page and Site menu are not offered to an editor the service would refuse', () => {
+  const who = (scope, over = {}) => ({ mode: 'editor', sandbox: false, granted: true, scope, ...over });
+  const cases = [
+    // scope, a new page, the menu
+    [{ paths: [''], keys: [] }, true, true],
+    [{ paths: [], keys: [] }, true, true],
+    [undefined, true, true],
+    [{ paths: ['about.html'], keys: [] }, false, false],
+    [{ paths: ['about/index.html', 'visit.html'] }, false, false],
+    [{ paths: ['blog'] }, true, false],
+    [{ paths: ['about.html', 'blog/'] }, true, false],
+    [{ paths: [''], keys: ['hero_'] }, false, false],
+    [{ paths: [''], mode: 'suggest' }, false, false],
+    [{ paths: [''], mode: 'review' }, false, false],
+  ];
+  for (const [scope, page, menu] of cases) {
+    assert.equal(offersNewPage(who(scope)), page, 'new page: ' + JSON.stringify(scope));
+    assert.equal(offersMenu(who(scope)), menu, 'menu: ' + JSON.stringify(scope));
+  }
+  assert.equal(offersNewPage(who({ paths: [''] }, { granted: false })), false);
+  assert.equal(offersMenu(who({ paths: [''] }, { granted: false })), false);
+  for (const over of [{ mode: 'admin' }, { sandbox: true }]) assert.deepEqual([offersNewPage(who(null, { granted: false, ...over })), offersMenu(who(null, { granted: false, ...over }))], [true, true]);
+});
+
+test('the menu itself leaves them out: applyFeatureGating, run for an editor kept to one page and for one with a folder', async () => {
+  const { readFileSync } = await import('node:fs');
+  const main = readFileSync(new URL('../src/editor/main.js', import.meta.url), 'utf8');
+  const src = main.slice(main.indexOf('function applyFeatureGating()'), main.indexOf('/** A group of the menu with none of its items'));
+  const shown = (scope) => {
+    const els = Object.fromEntries(['kiln-newpost', 'kiln-menu', 'kiln-history'].map(id => [id, { style: {}, dataset: {} }]));
+    const args = { cfg: {}, mode: 'editor', state: { page: { path: 'about.html' }, scope }, document: { getElementById: (id) => els[id] || null }, hideEmptyGroups() {}, isSuggestMode: () => scope.mode === 'suggest', offersNewPage, offersMenu,
+      hasFeature: (f) => hasGrant({ mode: 'editor', features: scope.features }, f), fetchScheduled: async () => {} };
+    new Function(...Object.keys(args), `${src}\napplyFeatureGating();`)(...Object.values(args));
+    return Object.keys(els).filter(id => els[id].style.display !== 'none');
+  };
+  const features = ['newpost', 'menu', 'history'];
+  assert.deepEqual(shown({ features, paths: ['about.html'] }), ['kiln-history']);
+  assert.deepEqual(shown({ features, paths: ['blog'] }), ['kiln-newpost', 'kiln-history']);
+  assert.deepEqual(shown({ features, paths: [''] }), ['kiln-newpost', 'kiln-menu', 'kiln-history']);
 });
