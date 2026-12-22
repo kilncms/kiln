@@ -4967,6 +4967,20 @@ function suggestWriteViolation(method, path, body) {
   return null;
 }
 
+/**
+ * The file a request to a repository's contents names, as GitHub reads it: everything after the first /contents/ of
+ * that repository, decoded once. A folder of a site may be called "contents" too. null for a name that is not a plain
+ * path to a file (an empty or a dot segment, a backslash, a control character, or text that cannot be decoded).
+ */
+function contentsFile(cleanPath, repo) {
+  const before = `/repos/${repo}/contents/`;
+  if (!cleanPath.startsWith(before)) return null;
+  let file;
+  try { file = decodeURIComponent(cleanPath.slice(before.length)); } catch { return null; }
+  if (/[\\\u0000-\u001f\u007f]/.test(file) || file.split('/').some(s => !s || s === '.' || s === '..')) return null;
+  return file;
+}
+
 // Path traversal guard (ALL methods, editors and owners): the allowlist and
 // the owner's repository check match on the raw path, but GitHub's fetch
 // collapses `..` — so `/repos/OWNER/A/contents/../../B/…` passes a
@@ -5235,8 +5249,10 @@ async function ghProxy(request, env, ghPath) {
     if (deny) return json({ error: deny }, 403);
   }
 
-  if (request.method === 'PUT' && cleanPath.includes('/contents/')) {
-    const filePath = decodeURIComponent(cleanPath.split('/contents/')[1] || '');
+  if (request.method === 'PUT') {
+    // The one PUT the allowlist has: a file, named by the whole of what follows the repository's /contents/.
+    const filePath = contentsFile(cleanPath, sess.repo);
+    if (!filePath) return json({ error: 'bad path' }, 400);
     if (isSensitivePath(filePath)) return json({ error: 'forbidden path for editor' }, 403);
     if (!pathInScope(filePath, sess.paths)) return json({ error: 'outside your editing scope', path: filePath }, 403);
     // File-type gate: an editor writes pages, stylesheets and a short list of
