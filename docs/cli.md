@@ -59,7 +59,7 @@ says that it was not compared.
 | `--no-check` | Leaves the comparing out. What a script of the old site took off the page, such as a link for staff, can then show in the copy. |
 | `--check-minutes N` | How long the comparing may take (8). Pages it does not reach are mended from what the others showed, and the report lists them. |
 | `--max-minutes N` | How long the whole run may take. A big or slow site then ends as a copy of what was read by then. |
-| `--menu-shim` | Lets the copy have two small scripts of Kiln's own: one opens the phone menu, one opens tabs and accordions. Without it, tabs and accordions stand open. |
+| `--menu-shim` | Lets the copy have two small scripts of Kiln's own. One opens the phone menu. The other opens tabs and accordions, moves a row of slides with the old site's arrows and dots, and changes the header once the page is scrolled, where the old header did. Without it, tabs and accordions stand open, a row of slides is moved by hand, and such a header scrolls away with the page. |
 
 ## If your AI built a React app
 
@@ -82,13 +82,14 @@ click a word straight away, with nothing published.
 
 What it costs: the copy is a picture of the app at one moment. Anything the
 app did with script afterwards stops: forms that were sent by script, sign-in,
-search, carts, filters, tabs, carousels, counters, anything read from a
-database when the page loads. `RESCUE-REPORT.md` lists every form and control
+search, carts, filters, counters, anything read from a database when the
+page loads. A slider that changes by itself becomes a row that a visitor moves
+by hand. `RESCUE-REPORT.md` lists every form and control
 that stopped, and every page that came out differently on a second visit.
 On Kiln Cloud you can add a new [form](for-site-owners.md#forms) that works
 without the app.
-`--menu-shim` adds one small script so the phone menu still opens. After
-copying, the site is edited in Kiln, not in the AI builder: a new export from
+`--menu-shim` adds two small scripts, so the phone menu, tabs and accordions
+still open. After copying, the site is edited in Kiln, not in the AI builder: a new export from
 the builder would have to be copied again.
 
 ## Keeping a site up to date

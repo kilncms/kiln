@@ -441,7 +441,10 @@ export function sightOf(told, { kept = [], drawn = false } = {}) {
   // words that change by themselves are left to the page: they changed more than once while nobody touched it
   for (const [k, m] of told.said) { const p = parts.get(k); if (!p) continue; const l = [m.wide, m.narrow].filter(Boolean); p.moves = l.some(x => x.length > 2); p.said = JSON.parse((l[0] || m.state || ['[]']).at(-1)); }
   // (a part that holds pieces a script drew, and nothing of its own, is in `whole` alone)
-  return { parts, loose, quiet: new Set(told.quiet || []), kept: new Set(kept), here: new Set(told.here), drawn };
+  // everything that was read or shown anywhere: a box in which words took turns is a row of all of them in the copy
+  const every = new Set([...parts.values()].flatMap(p => [...p.texts, ...p.whole])), drawings = new Set([...parts.values()].flatMap(p => [...p.srcs].map(stem)));
+  for (const v of told.list) { if (!v.kind) every.add(plain(v.t)); if (v.src) drawings.add(stem(v.src)); }
+  return { parts, loose, every, drawings, quiet: new Set(told.quiet || []), kept: new Set(kept), here: new Set(told.here), drawn };
 }
 
 /** The topmost parts under `k` with something in them, nothing of which was ever in sight. */
@@ -472,7 +475,7 @@ export const saidBy = (page, k) => { const p = page.get(k); return p ? inner(p.n
 export function verdict({ was, now, page, url = 'http://x/', known = nothingHid() }) {
   const out = nothingHid(), loose = new Map(was.loose), ok = new Set(), never = new Map(), seenPart = (k) => was.parts.get(k);
   const holds = (k) => under(page, k).some(x => was.parts.has(x) || was.kept.has(x) || ok.has(x));
-  const absent = (k) => !was.here.has(k), gone = (k) => !was.drawn && absent(k), drawnPart = (k) => /^[xym]/.test(k);
+  const absent = (k) => !was.here.has(k), gone = (k) => !was.drawn && absent(k), drawnPart = (k) => /^[xymzw]/.test(k), turned = (k) => /^z/.test(k);
   const take = (key) => { const n = loose.get(key) || 0; if (n > 0) loose.set(key, n - 1); return n > 0; };
   const redrawn = (k, x) => {
     if (!absent(k) && !drawnPart(k)) return false;
@@ -493,6 +496,7 @@ export function verdict({ was, now, page, url = 'http://x/', known = nothingHid(
     // hidden already, and in sight all the same: a rule of the site's own is stronger
     for (let up = k; up !== null && up !== undefined; up = page.get(up)?.up) if (known.never.has(up)) { out.firm.add(up); return; }
     const p = seenPart(k), kept = was.kept.has(k);
+    if (turned(k)) { const w = plain(x.t); if (x.kind === 'picture' ? was.drawings.has(stem(x.src || part.src)) : !x.kind && (was.every.has(w) || (w.length >= 12 && [...was.every].some(t => t.includes(w))))) { ok.add(k); return; } }
     if (x.kind === 'option') { const at = optionList(page, k); if (!was.parts.has(at) && !was.kept.has(at) && !drawnPart(k)) return; if (!p && !kept && !redrawn(k, x) && was.parts.has(optionList(page, k)) && !gone(optionList(page, k))) out.options.add(k); else ok.add(k); return; }
     if (!x.kind) {
       const w = plain(x.t);
@@ -510,6 +514,7 @@ export function verdict({ was, now, page, url = 'http://x/', known = nothingHid(
       return;
     }
     if (p || kept) { ok.add(k); if (x.kind === 'field' && x.t && p && p.field !== null && plain(p.field) !== plain(x.t) && wordy(x.t)) out.fields.set(k, p.field); return; }
+    if (drawnPart(k) && redrawn(k, x)) { ok.add(k); return; }
     if (x.kind === 'back' || x.kind === 'press') { if (!holds(k) && !under(page, k).some(c => c !== k && page.get(c)?.content)) never.set(k, x.t); return; }
     if (redrawn(k, x)) { ok.add(k); return; }
     never.set(k, x.t);

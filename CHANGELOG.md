@@ -10,6 +10,11 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Copying an old site: the phone menu of the copy opens. While the old site is open beside the copy, its menu button is pressed at the width of a phone, and the copy's button does the same with one small script: a panel that is there already, one that slides in, one that is drawn only when it is pressed, and the menus inside it. It closes by its button, a link, Escape and a press outside. When the old menu cannot be opened, or the old site has none on a phone, the copy gets a plain one with the links of the menu a computer shows. A link that is only an icon has its name there.
 
+### Changed
+
+- The report of `kiln rescue` says only what was looked at: each page at the top and scrolled down, what changes by itself, and the arrows and dots. What was found and could not be brought over is named by page and heading, such as a button that shows more of a list. Pages that could not be watched are listed.
+- The report of a copy in the dashboard is in an owner's words. The home page is called the home page, and the names of files and tags are gone.
+
 ### Fixed
 
 - When a sign-in has ended, **Sign in again** brings an invited editor, and an owner without GitHub, to the site's sign-in card and back to the page they were on. It sent everybody to Google, also a person who signs in with a link sent by email.
@@ -23,6 +28,11 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Copying an old site: the page on a computer is compared before and after the phone menu is put in, by where everything stands and by picture, and the phone menu is left out when it would change it. What the old script drew for the menu waits at the end of the page until the menu is opened.
 - Copying an old site: a link added in Site menu shows in the phone menu when the old script gave each link a style of its own or measured the menu's height. Where the phone menu has its own list of links, the report says so.
 - Copying an old site: a header that the old site's script arranged by the width of the window (Astra, a much used WordPress theme, does this) is right on a computer and on a phone. It was right at one of the two.
+- `kiln rescue` finds what a page of the old site shows only after a while, or when an arrow or a dot is pressed: guest reviews that change by themselves, pictures that fade into each other, words that take turns in one box. It goes by what the page does, not by the names of sliders. In the copy they stand in a row that a visitor moves by hand, and none lies over another. With `--menu-shim` the old site's own arrows and dots move that row. Clocks, counters, a changing word in a heading, adverts and cookie notices are left as they are.
+- `kiln rescue --menu-shim`: a header that changes once the page is scrolled, such as white words that turn dark on a solid ground, does the same in the copy, and changes back at the top.
+- Reviews and other parts that a script put on the old page keep their look. The style rules that script wrote for them come into the copy with them.
+- A header whose change on scrolling cannot be written down, or any such header in a copy made without `--menu-shim`, scrolls away with the page. It stayed over the page in white words on white.
+- A part that a script fills and that would stand in the copy as a long heap of plain words is left out and named in the report.
 
 ## [0.19.35] - 2026-12-22
 

@@ -15,6 +15,7 @@
     "rescue.mjs",
     "render.mjs",
     "visible.mjs",
+    "moves.mjs",
     "menus.mjs",
     "seen.mjs",
     "new.mjs",

@@ -29,6 +29,7 @@ import { parse, parseFragment, serialize } from 'parse5';
 import { startBrowser, findBrowser, loadPlaywright, MENU_SHIM, MENU_STYLE, NO_BROWSER, NO_PLAYWRIGHT } from './render.mjs';
 import { carryMenu, changeMenu, differs, fitMenu, hanging, menuInPage, parseStyle, still, trialMenu, withoutMenu } from './menus.mjs';
 import { addHid, applyHid, bestOrder, changedPoints, hiddenLines, inkWatch, isNothing, nothingHid, partsOf, seenInPage, sightOf, teach, under, untaught, verdict } from './seen.mjs';
+import { barFaults, barLines, heaps, leftLines, letGo, MOVE_SHIM, movesInPage, planBars, planMoves, rowFaults } from './moves.mjs';
 
 export const WIDE = { width: 1440, height: 900 };
 export const NARROW = { width: 390, height: 844 };
@@ -62,7 +63,7 @@ export function stampPage(html) {
 }
 
 /** The page without the numbers. */
-export const unstampPage = (html) => String(html).replace(/ data-kx="[\w-]*"/g, '');
+export const unstampPage = (html) => String(html).replace(/ data-kxm?="[\w-]*"/g, '');
 
 /** What the comparing needs to know of the numbered page: each element's parent, tag, class, style and own words. */
 export function treeOf(stamped) {
@@ -73,7 +74,7 @@ export function treeOf(stamped) {
     let up = el.parentNode;
     while (up && (!up.attrs || getAttr(up, STAMP) === undefined)) up = up.parentNode;
     const parent = up ? getAttr(up, STAMP) : null;
-    by.set(k, { tag: el.tagName, parent, cls: getAttr(el, 'class') || '', style: getAttr(el, 'style') || '', hidden: getAttr(el, 'hidden') !== undefined, kids: [],
+    by.set(k, { tag: el.tagName, parent, cls: getAttr(el, 'class') || '', style: getAttr(el, 'style') || '', hidden: getAttr(el, 'hidden') !== undefined, mark: getAttr(el, 'data-kxm') || '', kids: [],
       elements: (el.childNodes || []).filter(c => c.tagName).length, words: (el.childNodes || []).filter(c => c.nodeName === '#text').map(c => c.value).join(' ').replace(/\s+/g, ' ').trim() });
     if (parent !== null) by.get(parent)?.kids.push(k);
   });
@@ -139,13 +140,19 @@ export function inPage() {
     }
   }
 
-  /** Look at the page as it stands. `near`: only at what is around the window. `end`: the page has settled. */
-  function scan({ near = false, end = false } = {}) {
+  /**
+   * Look at the page as it stands. `near`: only at what is around the window.
+   * `end`: the page has settled. `only`: write down nothing but these elements
+   * and what is in them, as parts that came to be seen later (moves.mjs).
+   */
+  function scan({ near = false, end = false, only = null } = {}) {
     finish();
     const W = document.documentElement.clientWidth || innerWidth, sx = scrollX, sy = scrollY;
     const strip = { l: 0, t: 0, r: W, b: 1e9 };
     const visit = (el, up) => {
       if (SKIP.has(el.tagName)) return;
+      const told = !only || only.some(o => o.contains(el));
+      if (!told && !only.some(o => el.contains(o))) return;
       const cs = getComputedStyle(el), r = el.getBoundingClientRect();
       if (near && !isBig(el) && r.width * r.height > 0 && (r.bottom < -300 || r.top > innerHeight + 300)) return;
       const off = [];
@@ -197,10 +204,13 @@ export function inPage() {
         display: cs.display, transform: cs.transform === 'none' ? '' : cs.transform, clipPath: cs.clipPath === 'none' ? '' : cs.clipPath, filter: cs.filter === 'none' ? '' : cs.filter,
         out: fixed && !(top && scrollY < 5) || notice ? 1 : 0, cls: classOf(el), style: el.getAttribute('style') || '', hid: el.hasAttribute('hidden') ? 1 : 0 };
       // a clone a slider made carries the number of what it was made from: together they are one part
-      if (!was || now.see > was.see || (now.see === was.see && now.full >= was.full - 0.01 && !(CLONE.test(now.cls) && !CLONE.test(was.cls)))) {
+      if (!told) { /* only passed through */ } else if (!was || now.see > was.see || (now.see === was.see && now.full >= was.full - 0.01 && !(CLONE.test(now.cls) && !CLONE.test(was.cls)))) {
         if (was && was.out === 0 && now.out === 1 && was.see >= now.see) { was.end = now.end; } else best.set(key, now);
       } else if (end) was.end = Math.max(was.at === scan.n ? was.end : 0, see);
-      best.get(key).at = scan.n;
+      if (told) {
+        if (only && now.see === 2 && best.get(key).see === 2) { best.get(key).later = 1; best.get(key).end = 2; }
+        best.get(key).at = scan.n;
+      }
       if (cs.display === 'none') return;
       const next = { hidden, visible, fixed, notice, top, byHand: up.byHand || byHand, op: full, clip: byHand ? null : inner, clipPos: byHand && placed ? null : cutsX || cutsY ? (placed ? inner : up.clipPos) : (placed ? clip : up.clipPos) };
       for (const c of el.children) visit(c, next);
@@ -399,7 +409,39 @@ export function inPage() {
         made.push({ k, after: prev ? prev.getAttribute(K) : null, html: h, words: s.words.slice(0, 160), pictures: s.pictures, chars: s.chars });
       }
     }
-    return { fills, made, forms, moves };
+    return { fills, made, forms, moves, look: lookOf([...fills.map(f => document.querySelector(`[${K}="${f.k}"]`)), ...pieces.map(p => p.el)].filter(Boolean), src) };
+  }
+
+  /**
+   * The rules a script wrote for the pieces it put there. They stand in a
+   * style sheet the page did not come with, so without them the pieces would
+   * come across as a heap of plain words. Only what fits one of the pieces is
+   * taken, with the movements (@keyframes) those rules name.
+   */
+  function lookOf(els, src) {
+    if (!els.length) return '';
+    const came = new Set([...src.querySelectorAll('style')].map(s => s.textContent.trim())), links = new Set([...src.querySelectorAll('link[href]')].map(l => { try { return new URL(l.getAttribute('href'), document.baseURI).href; } catch { return ''; } }));
+    const parts = els.flatMap(e => [e, ...e.querySelectorAll('*')]).slice(0, 4000), frames = new Map(), out = [];
+    const fits = (sel) => { try { const s = sel.replace(/::?(before|after|placeholder|marker|selection|first-letter|first-line|-webkit-[\w-]+|-moz-[\w-]+)/g, '').replace(/:(hover|focus|focus-visible|focus-within|active|visited)\b/g, '').replace(/(^|[\s,>+~(])(?=[,)]|$)/g, '$1*'); return parts.some(e => e.matches(s)); } catch { return false; } };
+    const full = (text, base) => text.replace(/url\((["']?)(?!data:|#|https?:|blob:)([^"')]+)\1\)/g, (_, q, u) => { try { return `url("${new URL(u, base).href}")`; } catch { return 'none'; } });
+    const walk = (rules, base) => {
+      let s = '';
+      for (const r of rules) {
+        if (/<\/?style|@import/i.test(r.cssText)) continue;
+        if (r instanceof CSSKeyframesRule) frames.set(r.name, r.cssText);
+        else if (r instanceof CSSStyleRule) { if (fits(r.selectorText)) s += `${full(r.cssText, base)}\n`; }
+        else if (r.cssRules) { const inner = walk(r.cssRules, base); if (inner) s += r.conditionText !== undefined ? `${r instanceof CSSMediaRule ? '@media' : r instanceof CSSSupportsRule ? '@supports' : '@container'} ${r.conditionText} {\n${inner}}\n` : inner; }
+      }
+      return s;
+    };
+    for (const s of [...document.styleSheets, ...(document.adoptedStyleSheets || [])]) {
+      const o = s.ownerNode;
+      if (s.disabled || (o && (o.tagName === 'LINK' ? links.has(s.href) : came.has(o.textContent.trim()) && o.textContent.trim()))) continue;
+      try { const t = walk(s.cssRules, s.href || document.baseURI); if (t) out.push(s.media?.mediaText ? `@media ${s.media.mediaText} {\n${t}}\n` : t); } catch { /* a sheet of another address that may not be read */ }
+    }
+    let text = out.join('');
+    for (const [name, css] of frames) if (new RegExp(`animation[^;}]*\\b${name.replace(/[^\w-]/g, '.')}\\b`).test(text)) text += `${css}\n`;
+    return text.length > 200000 ? '' : text;
   }
 
   /** Which of the pieces `added` found are seen at the width the page has now. */
@@ -518,7 +560,7 @@ export function inPage() {
     return e && c >= 15 ? e.getAttribute(K) : null;
   }
 
-  window.__kilnSeen = { tour, scan, told, pair, pairFirst, added, addresses, sliders, openers, cover, stillSeen, clear: () => best.clear() };
+  window.__kilnSeen = { tour, scan, told, pair, pairFirst, added, addresses, sliders, openers, cover, stillSeen, piece, clear: () => best.clear(), help: { finish, clippedAway, squash, isBig, NOTICE, CLONE } };
 }
 
 // ─── what is missing, and why ────────────────────────────────────────────────
@@ -725,7 +767,7 @@ export const OPEN_SHIM = `/* Kiln: opens and closes the tabs and accordions of a
     if ((ev.key === 'Enter' || ev.key === ' ') && t && t.matches && t.matches('[data-kiln-opens]') && plain(t)) { ev.preventDefault(); press(t); }
   });
 })();
-`;
+` + MOVE_SHIM;
 export const OPEN_CSS = `/* Tabs and accordions: what assets/kiln-open.js opens and closes. */
 [data-kiln-panel][data-kiln-open] {
   display: var(--kiln-as, block) !important;
@@ -745,11 +787,16 @@ export const OPEN_CSS = `/* Tabs and accordions: what assets/kiln-open.js opens 
 
 // ─── changing the page ───────────────────────────────────────────────────────
 
-const newChanges = () => ({ replay: new Map(), force: new Map(), pictures: new Map(), backs: new Map(), moves: [], fills: [], made: [], drop: new Set(), opens: [], never: new Set() });
-const isEmpty = (c) => !c.replay.size && !c.force.size && !c.pictures.size && !c.backs.size && !c.moves.length && !c.fills.length && !c.made.length && !c.drop.size && !c.opens.length;
+const newChanges = () => ({ replay: new Map(), force: new Map(), pictures: new Map(), backs: new Map(), moves: [], fills: [], made: [], drop: new Set(), opens: [], never: new Set(), rows: [], swaps: [], bars: new Map(), script: false, look: '' });
+const isEmpty = (c) => !c.rows.length && !c.swaps.length && !c.bars.size && !c.replay.size && !c.force.size && !c.pictures.size && !c.backs.size && !c.moves.length && !c.fills.length && !c.made.length && !c.drop.size && !c.opens.length;
 
 /** A page of the copy with the style and the script its phone menu needs, as rescue.mjs wireKiln writes them. */
 const withMenu = (html) => (/assets\/kiln-menu\.js/.test(html) ? html : html.replace(/<\/head>/i, () => `${MENU_STYLE}</head>`).replace(/<\/body>(?![\s\S]*<\/body>)/i, () => '<script src="/assets/kiln-menu.js" defer></script></body>'));
+
+/** The same for the script that opens tabs, turns the header and moves the rows. */
+const withOpen = (html) => (/assets\/kiln-open\.js/.test(html) ? html : html.replace(/<\/body>(?![\s\S]*<\/body>)/i, () => '<script src="/assets/kiln-open.js" defer></script></body>'));
+/** Does a page with these changes need that script? */
+const usesScript = (c) => c.opens.length > 0 || c.bars.size > 0 || (c.script && c.rows.some(r => r.goes.length > 0));
 
 /** The numbered page with the changes made in it. Addresses are written in full: cleaning the page turns them into the copy's own. */
 export function changePage(stamped, ch) {
@@ -815,8 +862,14 @@ export function changePage(stamped, ch) {
     n.childNodes.splice(i, 0, ...kids);
     if (kids.length) at.set(spot, kids[kids.length - 1]);
   }
+  if (ch.look && (ch.fills.length || ch.made.length)) {
+    let head = null;
+    walk(doc, n => { if (!head && n.tagName === 'head') head = n; });
+    if (head) head.childNodes.push({ nodeName: 'style', tagName: 'style', attrs: [{ name: 'data-kiln-look', value: '' }], namespaceURI: head.namespaceURI, parentNode: head, childNodes: [{ nodeName: '#text', value: `\n${ch.look}` }] });
+  }
+  if (ch.rows?.length || ch.swaps?.length || ch.bars?.size) changeMoves(doc, by, ch, { cut, grow });
   for (const k of ch.drop) { const n = by.get(k); if (n) cut(n); }
-  for (const [k, ids] of ch.force) { const n = by.get(k); if (n && ids.length) putAttr(n, 'data-kiln-shown', ids.join(' ')); }
+  for (const [k, ids] of ch.force) { const n = by.get(k); if (n && ids.length) addShown(n, ids); }
   ch.opens.forEach((o, i) => {
     const t = by.get(o.t), p = by.get(o.p);
     if (!t || !p) return;
@@ -832,6 +885,45 @@ export function changePage(stamped, ch) {
   return serialize(doc);
 }
 
+const addShown = (n, ids) => putAttr(n, 'data-kiln-shown', [...new Set([...(getAttr(n, 'data-kiln-shown') || '').split(/\s+/).filter(Boolean), ...ids])].join(' '));
+/** The part of changePage for what moves (moves.mjs planMoves, planBars): rows, the arrows beside them, words that took turns, and a header that changes. */
+function changeMoves(doc, by, ch, { cut, grow }) {
+  const mark = new Map();
+  walk(doc, n => { const m = n.attrs && getAttr(n, 'data-kxm'); if (m) mark.set(m, n); });
+  const at = (k) => by.get(k) || mark.get(k);
+  for (const r of ch.rows || []) {
+    const slides = r.slides.map(s => at(s.k)), first = slides[0], up = first?.parentNode;
+    if (!up || slides.some(s => !s || s.parentNode !== up)) continue;
+    r.slides.forEach((s, i) => {
+      const n = slides[i];
+      for (const a of ['hidden', 'inert', 'aria-hidden']) dropAttr(n, a);
+      if (s.cls !== null) {     // the classes it had while it showed
+        const list = (t) => String(t || '').split(/\s+/).filter(Boolean), on = list(s.cls).filter(c => !/clone|duplicate/i.test(c));
+        if (on.join(' ') !== list(getAttr(n, 'class')).join(' ')) { if (on.length) putAttr(n, 'class', on.join(' ')); else dropAttr(n, 'class'); }
+      }
+      addShown(n, r.ids.slides.get(s.k) || []);
+    });
+    for (const k of r.drop) { const n = at(k); if (n) cut(n); }
+    for (const k of r.hide) { const n = at(k); if (n) addShown(n, [r.sheet]); }
+    let row = up;
+    if (r.wrap) {               // a heading or the arrows stand among the slides: they stay where they are
+      row = { nodeName: 'div', tagName: 'div', attrs: [{ name: STAMP, value: `w-${r.id}` }], namespaceURI: up.namespaceURI, childNodes: [], parentNode: up };
+      up.childNodes.splice(up.childNodes.indexOf(first), 0, row);
+      for (const n of slides) { cut(n); n.parentNode = row; row.childNodes.push(n); }
+    }
+    putAttr(row, 'data-kiln-row', r.id);
+    addShown(row, r.ids.row);
+    if (ch.script) for (const g of r.goes) { const n = at(g.k); if (n && g.cls !== undefined && g.cls !== (getAttr(n, 'class') || '')) putAttr(n, 'class', g.cls); if (n) putAttr(n, 'data-kiln-goes', `${r.id} ${g.to !== undefined ? g.to : g.by > 0 ? '+1' : '-1'}`); }
+  }
+  (ch.swaps || []).forEach((s, i) => {
+    const n = at(s.k);
+    if (!n) return;
+    n.childNodes = grow(n, `<div data-kiln-row="z${i}" data-kiln-shown="${s.row}">${s.states.map(h => `<div data-kiln-shown="${s.slide}">${h}</div>`).join('')}</div>`, `z${i}`);
+    addShown(n, [s.box]);
+  });
+  for (const [k, l] of ch.bars || []) { const n = by.get(k); if (n) putAttr(n, 'data-kiln-scrolled', JSON.stringify(l.map(({ at: y, only, add, off, style, set }) => ({ at: y, ...(only ? { only } : {}), add, off, style, set })))); }
+}
+
 const wordsOnly = (html) => { let t = ''; walk(parseFragment(String(html)), n => { if (n.nodeName === '#text') t += n.value + ' '; }); return t.replace(/\s+/g, ' ').trim(); };
 
 /**
@@ -845,6 +937,11 @@ export function planChanges({ orig, copy, tree, rules, force = false, shim = tru
   const ch = before || newChanges();
   const seenCopyWords = new Map();
   const inSlider = new Set();
+  // what takes turns, and what changes on the header (moves.mjs): decided before, once for the page
+  if (!before) { ch.script = shim; ch.rows = [...orig.moves?.rows || []]; ch.swaps = [...orig.moves?.swaps || []]; if (shim) ch.bars = planBars(orig, tree);
+    for (const r of ch.rows) if (r.dots && tree.has(r.dots.k) && !ch.fills.some(f => f.k === r.dots.k)) ch.fills.push({ ...r.dots, words: '', pictures: 0, chars: 0 }); }
+  for (const r of ch.rows) { if (!r.wrap) inSlider.add(r.p); for (const s of r.slides) inSlider.add(s.k); }
+  for (const l of orig.moves?.left || []) for (const k of l.keys) inSlider.add(k);
 
   if (!force) {
     // a loading screen that its script would have taken away
@@ -877,6 +974,7 @@ export function planChanges({ orig, copy, tree, rules, force = false, shim = tru
     };
     const filled = new Set();
     for (const f of orig.added?.fills || []) { ch.fills.push(f); filled.add(f.k); }
+    ch.look = orig.added?.look || '';
     for (const m of orig.added?.made || []) {
       if (filled.has(m.k) || (!m.pictures && has(m.k, m.words))) continue;
       const kids = tree.get(m.k)?.kids || [];
@@ -993,7 +1091,7 @@ export function planChanges({ orig, copy, tree, rules, force = false, shim = tru
 export function tooMuch(orig, now, first) {
   const out = [];
   for (const w of WIDTHS) for (const [k, c] of Object.entries(now[w].parts)) {
-    if (!isContent(c) || first[w].parts[k]?.see === 2 || /^[xy]/.test(k)) continue;
+    if (!isContent(c) || first[w].parts[k]?.see === 2 || /^[xyzw]/.test(k)) continue;
     const o = orig[w].parts[k];
     if (!o || !o.see) out.push({ k, w, chars: c.chars + (c.kind || c.bg ? 150 : 0) });
   }
@@ -1010,8 +1108,8 @@ export function lessOf(ch, extra, tree) {
 /** The pieces a script made (ch.fills and ch.made) that nobody sees in the copy at any width. `copy` null: none of them is in it. */
 export function unseenPieces(ch, copy) {
   if (!ch) return [];
-  const all = [...ch.fills.map((f, i) => ({ ...f, id: `x${i}-`, own: f.k })), ...ch.made.map((m, i) => ({ ...m, id: `y${i}-` }))];
-  return all.filter(p => !copy || !WIDTHS.some(w => Object.entries(copy[w].parts).some(([k, v]) => (k.startsWith(p.id) || (k === p.own && (v.chars > 0 || v.bg))) && isContent(v))));
+  const all = [...ch.fills.map((f, i) => ({ ...f, id: `x${i}-`, own: f.k })).filter(f => f.chars || f.pictures || f.chars === undefined), ...ch.made.map((m, i) => ({ ...m, id: `y${i}-` }))];
+  return all.filter(p => !copy || !WIDTHS.some(w => Object.entries(copy[w].parts).some(([k, v]) => (k.startsWith(p.id) || (ch.swaps || []).some((s, i) => k.startsWith(`z${i}-`) && p.html?.includes(`data-kxm="${s.k}"`)) || (k === p.own && (v.chars > 0 || v.bg))) && isContent(v))));
 }
 const costOf = (pieces) => pieces.reduce((n, p) => n + (p.chars || 0) + 150 * (p.pictures || 0), 0);
 
@@ -1039,9 +1137,12 @@ const quoted = (s, n = 60) => { const t = String(s || '').replace(/\s+/g, ' ').t
  * is that file in the copy? A picture whose file is there did come across,
  * however slowly the browser showed it, and is never called missing.
  */
-export function missingLines({ href, orig, copy, tree, pieces = [], there = () => false }) {
+export function missingLines({ href, orig, copy, tree, pieces = [], left = [], there = () => false }) {
   const L = [], where = named(href), groups = new Map(), counted = new Set();
   const heading = headings(tree, orig.wide.parts);
+  // what takes turns and stayed as it was has a sentence of its own
+  for (const l of left) for (const x of l.keys) (function all(k) { counted.add(k); (tree.get(k)?.kids || []).forEach(all); })(x);
+  L.push(...leftLines(left, { where, heading }));
   for (const w of WIDTHS) for (const { k, why } of lostParts(orig[w].parts, copy[w].parts, tree)) {
     if (counted.has(k)) continue;
     counted.add(k);
@@ -1121,7 +1222,10 @@ const kindOf = (tree, v) => {
 export function learn(pages) {
   const byClass = new Map(), byKind = new Map(), bad = new Set(), badKind = new Set(), near = new Set();
   const count = (m, key, what) => { if (!m.has(key)) m.set(key, new Map()); m.get(key).set(what, (m.get(key).get(what) || 0) + 1); };
+  const turns = new Set(pages.flatMap(p => (p.changes.rows || []).flatMap(r => [r.p, ...r.slides.map(s => s.k)]).map(k => p.tree.get(k))));
   for (const { tree, orig, copy, changes } of pages) for (const [k, v] of tree) {
+    // parts that take turns teach nothing about a page nobody watched
+    if (turns.has(v)) { for (const c of listOf(v.cls)) { bad.add(c); near.add(c); } badKind.add(kindOf(tree, v)); continue; }
     const r = changes.replay.get(k), f = changes.force.get(k), list = listOf(v.cls);
     const what = r && !Object.values(r.style).some(x => /px|matrix|%/.test(String(x))) ? { replay: { add: r.add, off: r.off, style: r.style, unhide: r.unhide } } : null;
     const both = what || f ? JSON.stringify({ ...what, ...(f ? { force: f } : {}) }) : '';
@@ -1136,15 +1240,27 @@ export function learn(pages) {
   const agreed = (m, no) => new Map([...m].filter(([c, w]) => !no.has(c) && w.size === 1 && [...w.values()][0] >= 2).map(([c, w]) => [c, JSON.parse([...w.keys()][0])]));
   const fades = agreed(byClass, bad);
   for (const c of fades.keys()) if (GENERAL.test(c)) fades.delete(c);
-  return { fades, parts: agreed(byKind, badKind), near };
+  return { fades, parts: agreed(byKind, badKind), near, bars: learnBars(pages) };
+}
+const barKind = (tree, v) => (/^(html|body)$/.test(v.tag) ? v.tag : kindOf(tree, v));
+/** What changes on the header as the page is scrolled, where at least two pages were opened and all that have such a part agree. Map of kind → the changes. */
+function learnBars(pages) {
+  const says = new Map();
+  for (const { changes, tree } of pages) for (const k of changes.bars?.keys() || []) says.set(barKind(tree, tree.get(k)), null);
+  if (!says.size) return says;
+  const heard = new Map();
+  for (const { changes, tree } of pages) for (const [k, v] of tree) { const kind = barKind(tree, v); if (says.has(kind)) { if (!heard.has(kind)) heard.set(kind, []); heard.get(kind).push(JSON.stringify(changes.bars?.get(k) || null)); } }
+  for (const [kind, l] of heard) if (l.length > 1 && l[0] !== 'null' && l.every(x => x === l[0])) says.set(kind, JSON.parse(l[0])); else says.delete(kind);
+  return says;
 }
 
 /** The changes for a page nobody opened, from what `learn` answered; `doubt`: how many parts were left hidden that a script may show. */
-export function applyLearned(stamped, { fades, parts, near }) {
+export function applyLearned(stamped, { fades, parts, near, bars = new Map() }) {
   const ch = newChanges();
   ch.doubt = 0;
-  if (!fades.size && !parts.size && !near.size) return ch;
+  if (!fades.size && !parts.size && !near.size && !bars.size) return ch;
   const tree = treeOf(stamped);
+  if (bars.size) for (const [k, v] of tree) { const l = bars.get(barKind(tree, v)); if (l) ch.bars.set(k, l); }
   for (const [k, v] of tree) {
     const list = listOf(v.cls), l = parts.get(kindOf(tree, v)) || fades.get(list.find(c => fades.has(c)));
     if (!l) { if (list.some(c => near.has(c))) ch.doubt++; continue; }
@@ -1154,10 +1270,12 @@ export function applyLearned(stamped, { fades, parts, near }) {
   return ch;
 }
 
-const usesSheet = (c) => c.force.size > 0 || c.opens.length > 0 || c.made.some(m => m.shown);
+const usesSheet = (c) => c.rows.length > 0 || c.swaps.length > 0 || c.force.size > 0 || c.opens.length > 0 || c.made.some(m => m.shown);
 
 /** How many parts a page's changes made visible, for the report. */
-export const changedParts = (ch) => ch.replay.size + [...ch.force.keys()].filter(k => !ch.replay.has(k)).length + ch.pictures.size + ch.backs.size + ch.moves.length + ch.fills.length + ch.made.length;
+export const changedParts = (ch) => ch.replay.size + [...ch.force.keys()].filter(k => !ch.replay.has(k)).length + ch.pictures.size + ch.backs.size + ch.moves.length + ch.fills.length + ch.made.length + (ch.rows?.length || 0) + (ch.swaps?.length || 0);
+/** The rules a page's changes use. */
+const rulesOf = (ch) => [...new Set([...[...ch.force.values()].flat(), ...ch.made.map(m => m.shown), ...ch.rows.flatMap(r => [...r.ids.row, ...[...r.ids.slides.values()].flat(), r.hide.length ? r.sheet : '']), ...ch.swaps.flatMap(s => [s.row, s.slide, s.box])].filter(Boolean))];
 
 // ─── the browser ─────────────────────────────────────────────────────────────
 
@@ -1190,11 +1308,14 @@ export async function openChecker({ browser: which, held = () => null, out, shee
   const context = async () => {
     const c = await browser.newContext({ viewport: WIDE, userAgent: ua, reducedMotion: 'no-preference', serviceWorkers: 'block', ignoreHTTPSErrors: true, bypassCSP: true });
     await c.addInitScript(inPage);
+    await c.addInitScript(movesInPage);
     await c.addInitScript(menuInPage);
     await c.addInitScript(seenInPage);
     return c;
   };
   // Whatever goes wrong with one request ends that request, never the run.
+  // what one page taught about the next: where its header changes, and which parts do not answer to anything
+  const habits = { guess: { wide: 0, narrow: 0 }, still: {} };
   const calmly = (handle) => async (route) => { try { await handle(route); } catch { await route.abort().catch(() => {}); } };
   const answer = (route, f) => route.fulfill({ status: 200, body: f.buf, contentType: f.ct || 'application/octet-stream', headers: { 'access-control-allow-origin': '*' } });
 
@@ -1224,10 +1345,11 @@ export async function openChecker({ browser: which, held = () => null, out, shee
       const page = await ctx.newPage(), kept = new Set();
       await inkWatch(page);
       page.on('dialog', d => d.dismiss().catch(() => {}));
-      let first = true, held_still = false;
+      let first = true, held_still = false, hands = false;
       await ctx.route('**/*', calmly((route) => {
         const q = route.request(), u = q.url();
         if (COUNTERS.test(u)) return route.abort();
+        if (hands && !/^(GET|HEAD|OPTIONS)$/.test(q.method())) return route.abort();     // nothing is sent while the page is tried out
         if (!drawn && first && q.isNavigationRequest() && q.frame() === page.mainFrame()) { first = false; return route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: stamped }); }
         if (q.method() === 'GET' && ['stylesheet', 'image', 'font'].includes(q.resourceType())) { const f = held(u); if (f) return answer(route, f); }
         // the page may not leave for another one while it is being looked at
@@ -1242,14 +1364,17 @@ export async function openChecker({ browser: which, held = () => null, out, shee
       const still = await page.evaluate(() => (document.scrollingElement || document.documentElement).scrollHeight <= innerHeight + 5);
       if (still) { await page.mouse.move(600, 400); for (let i = 0; i < 12; i++) { await page.mouse.wheel(0, 700); await page.waitForTimeout(90); } }
       let missing = [];
-      const seenWide = {};
+      const seenWide = {}, moved = {};
       const seen = await bothWidths(page, { pause: 110, settle: 900, each: async (w, when) => {
         if (when === 'before') { if (drawn && w === 'wide') await page.evaluate((h) => window.__kilnSeen.pairFirst(h), stamped); if (!drawn) { const gone = new Set(await page.evaluate((h) => window.__kilnSeen.pair(h), stamped)); missing = w === 'wide' ? [...gone] : missing.filter(k => gone.has(k)); } }
+        if (when === 'after') { hands = true; moved[w] = await watchMoves(page, w, drawn ? '' : stamped); hands = false; }
         if (when !== 'more') return {};
-        const more = { sliders: await page.evaluate(() => window.__kilnSeen.sliders()) };
+        const more = { ...moved[w], sliders: await page.evaluate(() => window.__kilnSeen.sliders()) };
         await page.evaluate((s) => window.__kilnEyes.patient(s), w);
-        for (const k of await page.evaluate((ks) => { const E = window.__kilnEyes; return [...E.within(ks), ...E.turns()]; }, more.sliders.flatMap(s => s.slides))) kept.add(k);
-        if (w === 'wide') { seenWide.added = drawn ? { fills: [], made: [], forms: [], moves: [] } : await page.evaluate((h) => { const S = window.__kilnSeen; const gone = S.pair(h); return { ...S.added(h), gone }; }, stamped); seenWide.addresses = await page.evaluate(() => window.__kilnSeen.addresses()); if (seenWide.added.gone) missing = seenWide.added.gone; }
+        // (the slides of a slider and the parts that were seen to take turns: a visitor comes to all of them)
+        const turned = (moved[w]?.moves?.sets || []).filter(s => s.moved).flatMap(s => s.slides.filter(x => x.seen).map(x => x.k));
+        for (const k of await page.evaluate((ks) => { const E = window.__kilnEyes; return [...E.within(ks), ...E.turns()]; }, [...more.sliders.flatMap(s => s.slides), ...turned])) kept.add(k);
+        if (w === 'wide') { seenWide.added = drawn ? { fills: [], made: [], forms: [], moves: [], look: '' } : await page.evaluate((h) => { const S = window.__kilnSeen; const gone = S.pair(h); return { ...S.added(h), gone }; }, stamped); seenWide.addresses = await page.evaluate(() => window.__kilnSeen.addresses()); if (seenWide.added.gone) missing = seenWide.added.gone; }
         else if (!drawn) (await page.evaluate(() => window.__kilnSeen.stillSeen())).forEach((yes, i) => { if (!yes && seenWide.added.made[i]) seenWide.added.made[i].wide = true; });
         return more;
       } });
@@ -1268,8 +1393,18 @@ export async function openChecker({ browser: which, held = () => null, out, shee
     } finally { await ctx.close().catch(() => {}); }
   }
 
+  /** What moves on the page as it is open now, and what changes on its header as it is scrolled (moves.mjs), at one width. */
+  async function watchMoves(page, w, stamped) {
+    if (w === 'wide' && stamped) await page.evaluate((h) => { window.__kilnSeen.pair(h); }, stamped).catch(() => {});
+    const scroll = await within(8000, page.evaluate((o) => window.__kilnMoves.scrolled(o), { guess: habits.guess[w] })).catch(() => null);
+    if (scroll?.rules.length) habits.guess[w] = Math.max(...scroll.rules.map(r => r.at));
+    const moves = await within(12000, page.evaluate((o) => window.__kilnMoves.watch(o), { known: { still: habits.still } })).catch(() => null);
+    for (const s of moves?.sets || []) if (s.moved) habits.still[s.kind] = -1000; else if (!s.whole) habits.still[s.kind] = (habits.still[s.kind] || 0) + 1;
+    return { scroll, moves };
+  }
+
   /** The copy, as a visitor sees it. html is the numbered copy of one page; its files are read from the copy's folder. */
-  async function copy(html, href = '/', { at = 'http://copy.kiln.invalid', known = [] } = {}) {
+  async function copy(html, href = '/', { at = 'http://copy.kiln.invalid', known = [], down = null } = {}) {
     const ctx = await context();
     try {
       const page = await ctx.newPage();
@@ -1278,7 +1413,7 @@ export async function openChecker({ browser: which, held = () => null, out, shee
       await page.goto(at + href, { waitUntil: 'load', timeout }).catch((e) => { if (!/Timeout/i.test(e.message)) throw e; });
       await page.evaluate(() => (document.fonts ? Promise.race([document.fonts.ready.then(() => true), new Promise(r => setTimeout(r, 1500))]) : true)).catch(() => {});
       await page.evaluate((ks) => window.__kilnEyes.know(ks), known);
-      const seen = await bothWidths(page, { pause: 15, settle: 60, each: async (w, when) => (when === 'more' ? { cover: await page.evaluate(() => window.__kilnSeen.cover()) } : {}) });
+      const seen = await bothWidths(page, { pause: 15, settle: 60, each: async (w, when) => (when === 'more' ? { cover: await page.evaluate(() => window.__kilnSeen.cover()), bars: down?.[w] ? await page.evaluate((y) => window.__kilnMoves.barsAt(y), down[w]) : [] } : {}) });
       // the folded parts of the copy, opened as a visitor would
       if (/<details|data-kiln-opens/.test(html)) {
         await page.setViewportSize(WIDE);
@@ -1293,8 +1428,8 @@ export async function openChecker({ browser: which, held = () => null, out, shee
         if (COUNTERS.test(u.href)) return route.abort();
         if (u.origin !== at) return route.continue();
         if (route.request().isNavigationRequest() && route.request().frame() === page.mainFrame()) return route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: html() });
-        if (u.pathname === '/assets/kiln-open.js') return route.fulfill({ status: 200, contentType: 'text/javascript', body: OPEN_SHIM });
         if (u.pathname === '/assets/kiln-menu.js') return route.fulfill({ status: 200, contentType: 'text/javascript', body: MENU_SHIM });
+        if (u.pathname === '/assets/kiln-open.js') return route.fulfill({ status: 200, contentType: 'text/javascript', body: OPEN_SHIM });
         if (sheetAt && u.pathname === `/${sheetAt}`) return route.fulfill({ status: 200, contentType: 'text/css', body: sheet() });
         let file; try { file = path.join(out, decodeURIComponent(u.pathname)); } catch { return route.fulfill({ status: 404, body: '' }); }
         if (!file.startsWith(path.resolve(out) + path.sep) || !statSync(file, { throwIfNoEntry: false })?.isFile()) return route.fulfill({ status: 404, body: '' });
@@ -1449,24 +1584,46 @@ export async function compareAll({ checker, rules, pages, clean, fetch: bring, u
     const { stamped } = p, tree = treeOf(stamped);
     const orig = await checker.original({ url: p.url, stamped, drawn: p.drawn, menu: shim && menus });
     const was = sightOf(orig.eyes, { kept: orig.kept, drawn: !!p.drawn }), known = [...was.parts.keys()];
-    const first = await checker.copy(clean(p.id, stamped, { sheet: false }), p.href, { known });
+    const down = { wide: orig.wide.scroll?.y, narrow: orig.narrow.scroll?.y }, seeing = { known, down };
+    const first = await checker.copy(clean(p.id, stamped, { sheet: false }), p.href, seeing);
+    const moves = orig.moves = planMoves({ orig, first, tree, rules, shim });
     let ch = planChanges({ orig, copy: first, tree, rules, shim });
     const planned = ch, before = distance(orig, first, tree) + costOf(unseenPieces(ch, null));
     let bestOf = { d: before, look: first, ch: null, shape: tree };
+    let shape = tree;     // the parts may stand in other places once the page is changed
+    const dressed = (h, o, c) => { const html = clean(p.id, h, o); return c && usesScript(c) ? withOpen(html) : html; };
+    const make = async (c) => { const h = changePage(stamped, c); shape = treeOf(h); await bring(h, p.url); return checker.copy(dressed(h, { sheet: usesSheet(c) }, c), p.href, seeing); };
     if (!isEmpty(ch)) {
-      let shape = tree;     // the parts may stand in other places once the page is changed
-      const make = async (c) => { const h = changePage(stamped, c); shape = treeOf(h); await bring(h, p.url); return checker.copy(clean(p.id, h, { sheet: usesSheet(c) }), p.href, { known }); };
       const far = (l) => distance(orig, l, shape) + costOf(unseenPieces(planned, l)) + tooMuch(orig, l, first).reduce((n, x) => n + x.chars, 0);
       let look = await make(ch), d = far(look);
+      // a row that did not come out right is taken back, and the report says what the visitor misses
+      let faults = moves.faults = [];
+      const heap = new Set(heaps(ch.fills, orig, look));
+      if (heap.size) { ch = { ...copyChanges(ch), fills: ch.fills.filter(f => !heap.has(f)) }; look = await make(ch); d = far(look); }
+      moves.faults = faults = rowFaults(ch.rows, orig, look, shape);
+      const wrong = new Set(faults.map(f => f.id));
+      if (wrong.size) {
+        for (const x of ch.rows.filter(x => wrong.has(x.id) && !(heap.size && faults.some(f => f.id === x.id && f.why === 'not there')))) moves.left.push({ id: x.id, k: x.p, n: x.slides.length, how: x.how, words: x.words, keys: x.slides.map(s => s.k), more: false });
+        ch.rows = moves.rows = ch.rows.filter(x => !wrong.has(x.id));
+        look = await make(ch); d = far(look);
+      }
       const extra = tooMuch(orig, look, first);
       if (extra.length) { ch = lessOf(ch, extra, shape); look = await make(ch); d = far(look); }
-      const gain = ch.opens.length || [...ch.force.values()].length ? 60 : 0;    // what a visitor can reach now does not show in the count
+      const gain = (ch.opens.length || [...ch.force.values()].length || ch.bars.size ? 60 : 0) + (ch.rows.length || ch.swaps.length ? 260 : 0);    // what a visitor can reach now does not show in the count
       if (d <= before + gain) bestOf = { d, look, ch, shape };
       const more = planChanges({ orig, copy: look, tree: shape, rules, shim, force: true, before: copyChanges(ch) });
       if (JSON.stringify([...more.force]) !== JSON.stringify([...ch.force])) {
         look = await make(more); d = far(look);
         if (d < bestOf.d || (bestOf.ch === null && d <= before + gain)) bestOf = { d, look, ch: more, shape };
       }
+    }
+    // a header that does not look further down the page as it did on the old site scrolls away with the page
+    const stiff = barFaults(orig, bestOf.look).filter(f => f.why !== 'gone' && f.k !== null && tree.has(f.k));
+    if (stiff.length) {
+      const c = bestOf.ch ? copyChanges(bestOf.ch) : newChanges();
+      for (const f of stiff) c.force.set(f.k, [...new Set([...(c.force.get(f.k) || []), letGo(f, rules)])]);
+      const look = await make(c);
+      bestOf = { ...bestOf, look, ch: c, shape };
     }
     ch = bestOf.ch;
     taught.push({ tree, orig, copy: first, changes: ch || newChanges() });
@@ -1483,27 +1640,28 @@ export async function compareAll({ checker, rules, pages, clean, fetch: bring, u
       hid = next;
       base = applyHid(mended, hid);
       await bring(base, p.url);
-      look = await checker.copy(clean(p.id, base, { sheet: true }), p.href, { known });
+      look = await checker.copy(dressed(base, { sheet: true }, ch), p.href, seeing);
     }
-    const sheet = () => (!!ch && usesSheet(ch)) || !isNothing(hid);
-    const menu = shim && menus ? await menuFor(p, base, orig, { was, judge }) : null;
+    const sheet = () => (!!ch && usesSheet(ch)) || !isNothing(hid), bars = barFaults(orig, look), trial = { was, judge, dress: (h) => dressed(h, { sheet: true }, ch) };
+    const menu = shim && menus ? await menuFor(p, base, orig, trial) : null;
     if (menu?.hid && !bare) hid = addHid(hid, menu.hid);
     const done = applyHid(menu?.plan ? changeMenu(base, menu.plan).html : base, hid);
     const hidden = hiddenWords(hid, partsOf(mended));
     if (menu?.kept) menu.kept = menu.kept.filter(t => !hidden.some(h => h.includes(t)));
     seenOn.push({ page: partsOf(mended), url: p.url, was, hid });
     const sum = (x) => ({ wide: { chars: x.wide.chars, pictures: x.wide.pictures, height: x.wide.height }, narrow: { chars: x.narrow.chars, pictures: x.narrow.pictures, height: x.narrow.height } });
-    out.set(p.id, { checked: true, href: p.href, base, hid, bare, trial: { was, judge, menu: orig.menu }, html: ch || menu?.plan || !isNothing(hid) || p.drawn ? unstampPage(done) : null, menu, hidden, parts: ch ? changedParts(ch) : 0, sheet: sheet(), uses: ch ? [...new Set([...[...ch.force.values()].flat(), ...ch.made.map(m => m.shown).filter(Boolean)])] : [], opens: ch ? ch.opens.length : 0,
-      missing: missingLines({ href: p.href, orig, copy: look, tree: bestOf.shape, there: checker.has, pieces: unseenPieces(planned, bestOf.ch ? bestOf.look : null) }), original: sum(orig), before: sum(first), after: sum(look), distance: [before, bestOf.d] });
+    out.set(p.id, { checked: true, href: p.href, blind: !orig.wide.moves || !orig.narrow.moves, base, hid, bare, trial: { ...trial, menu: orig.menu }, html: ch || menu?.plan || !isNothing(hid) || p.drawn ? unstampPage(done) : null, menu, hidden, parts: ch ? changedParts(ch) : 0, sheet: sheet(), uses: ch ? rulesOf(ch) : [], opens: ch ? ch.opens.length : 0, script: !!ch && usesScript(ch), rows: ch ? ch.rows.length + ch.swaps.length : 0,
+      later: moves.later, faults: moves.faults || [], bars, took: { wide: (orig.wide.scroll?.took || 0) + (orig.wide.moves?.took || 0), narrow: (orig.narrow.scroll?.took || 0) + (orig.narrow.moves?.took || 0) },
+      missing: missingLines({ href: p.href, orig, copy: look, tree: bestOf.shape, there: checker.has, left: moves.left, pieces: unseenPieces(planned, bestOf.ch ? bestOf.look : null) }), original: sum(orig), before: sum(first), after: sum(look), distance: [before, bestOf.d] });
   };
   // The phone menu. Most pages of a site have the same one, so what fits one page is tried on the next.
   const fitted = [];
-  const menuFor = async (p, base, orig, { was, judge, given = null }) => {
+  const menuFor = async (p, base, orig, { was, judge, dress, given = null }) => {
     const sofar = {};
     let b;
     try {
       b = await checker.bench(p.href);
-      const got = await within(60000, fitMenu({ menu: orig.menu, html: base, bench: b, was, judge, given, sofar, already: /\sdata-kiln-menu-toggle[\s=>]/.test(base), make: async (h) => { await bring(h, p.url); return clean(p.id, h, { sheet: true }); } }));
+      const got = await within(60000, fitMenu({ menu: orig.menu, html: base, bench: b, was, judge, given, sofar, already: /\sdata-kiln-menu-toggle[\s=>]/.test(base), make: async (h) => { await bring(h, p.url); return dress(h); } }));
       if (got.plan && ['works', 'plain', 'own'].includes(got.state) && !given) fitted.push({ plan: got.plan, want: got.want, html: base, state: got.state, label: got.label, never: got.never });
       return got;
     } catch (e) { return { state: 'unknown', plan: null, hid: sofar.hid || nothingHid(), button: !!(orig.menu?.toggle || orig.menu?.button), error: String(e.message).split('\n')[0] }; }
@@ -1532,12 +1690,14 @@ export async function compareAll({ checker, rules, pages, clean, fetch: bring, u
     if (got.plan && got.state === given.state) { at.menu = got; at.hid = addHid(at.hid, got.hid); at.html = unstampPage(applyHid(changeMenu(at.base, got.plan).html, at.hid)); at.sheet = true; at.hidden = hiddenWords(at.hid, partsOf(at.base)); }
   }
   // pages nobody opened: what the opened ones say of the same parts
-  const learned = learn(taught), known = teach(seenOn), rest = [...waiting, ...all.filter(p => out.get(p.id)?.checked === false)];
+  const learned = learn(taught);
+  if (!shim) learned.bars = new Map();
+  const known = teach(seenOn), rest = [...waiting, ...all.filter(p => out.get(p.id)?.checked === false)];
   for (const p of rest) {
     const ch = applyLearned(p.stamped, learned), page = partsOf(p.stamped), { hid, strange } = seenOn.length ? untaught(page, p.url, known) : { hid: nothingHid(), strange: true };
     const base = applyHid(isEmpty(ch) ? p.stamped : changePage(p.stamped, ch), hid), given = shim && menus && !strange ? carried(base) : null;
     const same = isEmpty(ch) && isNothing(hid) && !given && !(shim && menus && p.drawn);
-    out.set(p.id, { ...(out.get(p.id) || {}), href: p.href, checked: false, strange: strange && seenOn.length > 0, menu: given ? { state: given.state, plan: given.plan, label: given.label, never: given.never, carried: true } : null, html: same ? null : unstampPage(given ? changeMenu(base, given.plan).html : base), hidden: hiddenWords(hid, page), parts: changedParts(ch), sheet: ch.force.size > 0 || !isNothing(hid), uses: [...new Set([...ch.force.values()].flat())], opens: 0, missing: [], doubt: ch.doubt });
+    out.set(p.id, { ...(out.get(p.id) || {}), href: p.href, checked: false, strange: strange && seenOn.length > 0, menu: given ? { state: given.state, plan: given.plan, label: given.label, never: given.never, carried: true } : null, html: same ? null : unstampPage(given ? changeMenu(base, given.plan).html : base), hidden: hiddenWords(hid, page), parts: changedParts(ch), sheet: ch.force.size > 0 || !isNothing(hid), uses: rulesOf(ch), opens: 0, script: usesScript(ch), bars: [], missing: [], doubt: ch.doubt });
   }
   for (const at of out.values()) { delete at.base; delete at.trial; delete at.hid; }
   return { pages: out, unchecked: rest.map(p => p.href), learned };
@@ -1549,7 +1709,7 @@ function hidesTooMuch(hid, page, list) {
   const lost = new Set([...hid.never.keys()].flatMap(k => under(page, k))), size = (l) => l.reduce((n, x) => n + (x.kind ? 0 : x.t.length), 0), whole = size(list);
   return whole > 500 && size(list.filter(x => lost.has(x.k))) > whole * 0.6;
 }
-const copyChanges = (c) => ({ replay: new Map(c.replay), force: new Map(c.force), pictures: new Map(c.pictures), backs: new Map(c.backs), moves: [...c.moves], fills: [...c.fills], made: [...c.made], drop: new Set(c.drop), opens: [...c.opens], never: new Set(c.never) });
+const copyChanges = (c) => ({ replay: new Map(c.replay), force: new Map(c.force), pictures: new Map(c.pictures), backs: new Map(c.backs), moves: [...c.moves], fills: [...c.fills], made: [...c.made], drop: new Set(c.drop), opens: [...c.opens], never: new Set(c.never), rows: [...c.rows], swaps: [...c.swaps], bars: new Map(c.bars), script: c.script, look: c.look });
 
 /**
  * The lines for the report's "What to check": what did not come across, by
@@ -1559,13 +1719,15 @@ const copyChanges = (c) => ({ replay: new Map(c.replay), force: new Map(c.force)
 export function checkLines(r) {
   if (!r) return [];
   if (r.error) return [`- This copy was not compared with the original in a browser, so look at each page yourself: parts the old site showed with a script may be missing, and parts it took away with one may show. ${r.error}`];
-  const L = [], all = [...r.pages.values()], missing = all.flatMap(p => p.missing);
+  const L = [], all = [...r.pages.values()], missing = [...barLines(all.filter(p => p.bars?.length), named), ...all.flatMap(p => p.missing)];
   for (const m of missing.slice(0, 40)) L.push(`- ${m}`);
   if (missing.length > 40) L.push(`- And ${missing.length - 40} more parts like these.`);
   L.push(...hiddenLines([...r.pages.values()].map(p => ({ href: p.href, hidden: p.hidden, opened: p.checked }))));
   const bare = all.filter(p => p.bare).map(p => p.href), strange = all.filter(p => p.strange).map(p => p.href), some = (l) => `${l.slice(0, 8).join(', ')}${l.length > 8 ? ` and ${l.length - 8} more` : ''}`;
   if (bare.length) L.push(`- Look at ${some(bare)} beside the old page: most of its words did not show on the old site while we had it open. The copy shows all of them, so it may show something the old site kept hidden.`);
   if (strange.length) L.push(`- Look at the top of ${some(strange)}: it is not like the top of the pages we opened, so we could not tell whether the old site kept a part of it hidden.`);
+  const blind = all.filter(p => p.checked && p.blind);
+  if (blind.length) L.push(`- What changes by itself or by a press was not looked at on ${blind.slice(0, 8).map(p => named(p.href)).join(', ')}${blind.length > 8 ? ` and ${blind.length - 8} more` : ''}, for want of time. If a slider stands there on the old site, compare the two yourself.`);
   if (r.unchecked.length) {
     const u = r.unchecked;
     L.push(`- ${u.length === 1 ? 'One page was' : `${u.length} pages were`} copied and not compared with the original, for want of time or because ${u.length === 1 ? 'it' : 'one'} did not open: ${u.slice(0, 8).join(', ')}${u.length > 8 ? ` and ${u.length - 8} more` : ''}. Look at ${u.length === 1 ? 'it' : 'a few of them'} yourself.`);
@@ -1578,7 +1740,7 @@ export function checkLines(r) {
 /** The line at the top of the report that says the comparing was done. '' when it was not. */
 export function comparedLine(r) {
   if (!r || r.error) return '';
-  const all = [...r.pages.values()], done = all.filter(p => p.checked).length, missing = all.reduce((n, p) => n + p.missing.length, 0), opens = all.reduce((n, p) => n + p.opens, 0);
+  const all = [...r.pages.values()], done = all.filter(p => p.checked).length, missing = all.reduce((n, p) => n + p.missing.length, 0) + barLines(all.filter(p => p.bars?.length), named).length, rows = all.reduce((n, p) => n + (p.rows || 0), 0), opens = all.reduce((n, p) => n + p.opens, 0);
   if (!done) return '';
-  return `- Compared with the original: ${done === all.length ? (done === 1 ? 'the page was' : `all ${done} pages were`) : `${done} of the ${all.length} pages were`} opened in a browser beside the old one, at the width of a computer and of a phone. ${missing ? `What did not come across is under "What to check" below (${missing}).` : 'Everything a visitor sees on the old one shows in the copy.'}${opens ? ` ${opens} tab${opens === 1 ? '' : 's'} or folded part${opens === 1 ? '' : 's'} can be opened, through a small script of Kiln's own, assets/kiln-open.js.` : ''}`;
+  return `- Compared with the original: ${done === all.length ? (done === 1 ? 'the page was' : `all ${done} pages were`) : `${done} of the ${all.length} pages were`} opened in a browser beside the old one, at the width of a computer and of a phone, at the top and scrolled down. We also waited for what changes by itself, and pressed the arrows and dots beside it. ${missing ? `What did not come across is under "What to check" below (${missing}).` : `On ${done === 1 ? 'that page' : 'those pages'} we found nothing that shows on the old site and is missing from the copy.`}${rows ? ` ${rows === 1 ? 'One set' : `${rows} sets`} of parts that took turns on the old site (a slider, reviews that change by themselves) ${rows === 1 ? 'stands' : 'stand'} in a row now, and a visitor moves it by hand.` : ''}${opens ? ` ${opens} tab${opens === 1 ? '' : 's'} or folded part${opens === 1 ? '' : 's'} can be opened, through a small script of Kiln's own, assets/kiln-open.js.` : ''}`;
 }
