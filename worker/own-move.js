@@ -36,7 +36,7 @@ import { visit, refusedAddress } from './sitecheck.js';
 import { inKeepOrg, KEPT_REPO_DAYS } from './keeps.js';
 import { publishesFromGitHub, OWN_HOSTS, OWN_HOST_SAID } from './own-host.js';
 import { OVERLAP_MS, REDIRECT_MS } from './own-moved.js';
-import { kilnAddress } from './hosting.js';
+import { kilnAddress, publishedFiles, hasMembersArea } from './hosting.js';
 import { waitAsked } from './files-in.js';
 
 export const CONFIG_FILE = 'assets/kiln-config.js';
@@ -91,6 +91,7 @@ export const MOVE_SAID = Object.freeze({
   try_again: 'GitHub did not answer just now. Nothing was changed. Please try again in a minute.',
   billing_try_again: 'We could not check the payment with Stripe just now. Nothing was changed. Please try again in a minute.',
   changed: 'Your repository changed while we were copying, so we stopped and changed nothing more in it. Your site is still up at its temporary address. Please write to hello@kilncms.com and we will help.',
+  members_area: 'Some of this site\'s pages are only for its members, and a host of your own would show them to everybody. On Kiln Cloud + hosting they stay private. If you would like the site on your own host, please write to hello@kilncms.com.',
   not_found: 'That site is not one of yours.',
 });
 /**
@@ -106,7 +107,7 @@ export const copyStopped = (done, all) => `The move stopped while copying (${don
 export const notThisOne = (address, host, repo) => `We found a site at ${address}, but not this one yet. Please check that ${hostName(host)} is connected to ${repo}.`;
 
 const STATUS = { paid_first: 403, not_kept: 409, not_cloud: 409, github_host: 409, needs_github: 409, bad_repo: 400, in_keep_org: 400, repo_taken: 409, not_installed: 409,
-  not_yours: 403, has_domain: 409, domain_waiting: 409, kiln_address: 400, not_empty: 409, too_big: 409, file_too_big: 409, pages_shared: 409, billing_try_again: 503, bad_address: 400, same_address: 400, address_taken: 409, not_yet: 409, started: 409, try_again: 503, copy_stopped: 502, not_found: 404, bad_host: 400, not_this_one: 409, changed: 409, check_try_again: 503 };
+  not_yours: 403, has_domain: 409, domain_waiting: 409, kiln_address: 400, not_empty: 409, too_big: 409, file_too_big: 409, pages_shared: 409, billing_try_again: 503, bad_address: 400, same_address: 400, address_taken: 409, not_yet: 409, started: 409, try_again: 503, copy_stopped: 502, not_found: 404, bad_host: 400, not_this_one: 409, changed: 409, check_try_again: 503, members_area: 409 };
 
 class Stop extends Error {
   constructor(code, error, extra = {}) { super(code); this.code = code; this.said = error || MOVE_SAID[code] || MOVE_SAID.try_again; this.extra = extra; }
@@ -444,6 +445,9 @@ async function ownerIsTheirs(ctx, owner) {
 async function sourceFiles(keep, from, sha) {
   const t = await treeOf(keep, from, sha);
   if (t.truncated) throw new Stop('too_big');
+  // Pages for members only are kept private by our hosting alone. Refused before the payment (cloud.js /cloud/checkout, own-moved.js);
+  // here too, before a file is copied and again when files changed since, for a site paid for or given such pages after that.
+  if (hasMembersArea(publishedFiles(t.entries).files)) throw new Stop('members_area');
   const files = t.entries.filter(e => e.type === 'blob' && (e.mode === '100644' || e.mode === '100755') && e.path !== CONFIG_FILE && !e.path.startsWith('.github/workflows/'))
     .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   if (files.length > MOST_FILES) throw new Stop('too_big');

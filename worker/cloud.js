@@ -136,7 +136,7 @@ import { usagePage, markPublished } from './usage.js';
 import { securityOn, noteSecurity, securityPage } from './security-log.js';
 import { problemsOn, noteProblem, forgetProblems, problemsPage } from './problems.js';
 import { featuresOn, noteFeature, forgetFeatureUse, featuresPage } from './feature-use.js';
-import { switchPlan, previewPlan, movedThenCancelled, endMoveWait } from './own-moved.js';
+import { switchPlan, previewPlan, movedThenCancelled, endMoveWait, moveWaits } from './own-moved.js';
 import { ownHostMailFacts } from './own-host.js';
 import { addressConfirmOn, cardEarlyOn, cardFailedNoteOn, cameFromPagesOn, editorDaysOn, firstQuestionsOn, notReady, autoNotesOn, autoNotesMode, usageReceiverOn, oneAccountOn, ownHostMoveMode, ownHostMoveFor } from './engage.js';
 import { ownHostPick, checkoutPlan, publishesFromGitHub, moveWaitingLine, OWN_HOST_SAID } from './own-host.js';
@@ -148,7 +148,7 @@ import { countPublish, forgetEditorDays, editorDaysBySite } from './editor-days.
 import { alertPayments, alertStripeRefused } from './alerts.js';   // alerts.js imports notifyOwner from here
 import { cardFailed, sendCardFailed, cardNotesSent, cardNoteAt } from './card-failed.js';   // the customer's email when a charge fails (CARD_FAILED_NOTE)
 import { ownerAlertsOn, alertSubscribed, alertCancelling, alertSaidWhyCancelled, alertPaymentFailed, neverPublished, alertFirstPublish, alertStartsLimit } from './owner-alerts.js';   // owner-alerts.js imports notifyOwner and needsYouToday from here
-import { hostingOn, hostingSentence, hostingLook, membersGateOn, previewPattern, serviceAddress, siteName, siteAddress } from './hosting.js';
+import { hostingOn, hostingSentence, hostingLook, membersGateOn, membersAreaIn, previewPattern, serviceAddress, siteName, siteAddress } from './hosting.js';
 import { publishingLook, publishSignal, noteMade, madeFor, HOST_GUIDES } from './host-signals.js';
 import { readLive, liveMatch } from './live-match.js';
 import { keepsReady, inKeepOrg, keepSentence, keptSite, keptIds, keptNames, keptRemovedNote, keptStandsKey, startKept, freeDaysSentence, keptFilesLink, keptFilesName, keepToken, STARTS_AN_HOUR } from './keeps.js';
@@ -3968,11 +3968,13 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     // `welcome`: whether to ask this person the three first questions, and the choices they made (first-answers.js).
     // Left out while FIRST_QUESTIONS is off, so the dashboard draws as it did.
     const welcome = await welcomeFor(env, sess.account_id, { sites: rows.length });
+    // `change_plan`: POST /cloud/sites/plan here knows a preview, which changes nothing. The service before it had the same
+    // path and made the change at once, so the dashboard shows Change plan only where this is said.
     // `forms`: forms on customers' sites can be made (FORMS, forms.js); left out while they cannot, and the dashboard shows no Forms section.
     // `address`: whether to ask this person for an address, the one waiting for its link, and whether the one in
     // use is confirmed (address.js). Left out while ADDRESS_CONFIRM is off.
     const address = await addressFor(env, sess.account_id);
-    return json({ account, operator: isCloudAdmin(sess, env), run_by: operatorFirst(env) || null, ...(welcome ? { welcome } : {}), ...(address ? { address } : {}), ...(setUp ? { set_up: setUp } : {}), sites: rows, ...(filesUploadOn(env) ? { files_upload: true } : {}), billing: billingOn(env), mail: customerMailOn(env), prepare: can, firstpass: can, editor_latest: editors.latest, hosting: can && hostingOn(env), domains, forwarding, keeps: can && keepsReady(env), brings: can && bringOn(env), looks: true, registers, ...(billingOn(env) && yearlyOn(env) ? { yearly: true } : {}), ...(cloudYearlyOn(env) ? { yearly_cloud: true } : {}), ...(ownHost ? { own_host_move: true } : {}), ...(formsOn(env) ? { forms: true } : {}) });
+    return json({ account, operator: isCloudAdmin(sess, env), run_by: operatorFirst(env) || null, ...(welcome ? { welcome } : {}), ...(address ? { address } : {}), ...(setUp ? { set_up: setUp } : {}), sites: rows, ...(filesUploadOn(env) ? { files_upload: true } : {}), billing: billingOn(env), mail: customerMailOn(env), prepare: can, firstpass: can, editor_latest: editors.latest, hosting: can && hostingOn(env), domains, forwarding, keeps: can && keepsReady(env), brings: can && bringOn(env), looks: true, registers, ...(billingOn(env) && yearlyOn(env) ? { yearly: true } : {}), ...(cloudYearlyOn(env) ? { yearly_cloud: true } : {}), ...(ownHost ? { own_host_move: true } : {}), ...(ownHost && billingOn(env) ? { change_plan: true } : {}), ...(formsOn(env) ? { forms: true } : {}) });
   }
 
   // Which repositories Kiln's GitHub App can reach for the person signed in:
@@ -4341,11 +4343,14 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     return json(out.body, out.status);
   }
 
-  // Change plan (own-moved.js): POST /cloud/sites/plan {site, plan, preview: true} answers what a change between Kiln Cloud
+  // Change plan (own-moved.js): POST /cloud/sites/plan {site, to, preview: true} answers what a change between Kiln Cloud
   // and Kiln Cloud + hosting would do and cost, and changes nothing; without `preview` it makes the change at Stripe, by
   // the period the site is paid by, writes the plan and puts a site up on our hosting where that is what was bought.
   // `host` (a site we keep) and `address` (one with its own repository) say where it goes on Kiln Cloud. Only for the
   // signed-in owner, and only while OWN_HOST_MOVE is on for their account: otherwise not read, as before.
+  // The plan is sent as `to`. Up to 0.19.32 this path read `plan`, knew no `preview` and changed the plan at once: it
+  // refuses a request with no `plan`, so a page that asks what a change costs is never charged by a service set back to it.
+  // `plan` is still read here.
   if (sess && path === '/cloud/sites/plan' && request.method === 'POST' && await ownHostMoveFor(env, sess.account_id)) {
     const sent = await request.clone().json().catch(() => ({})) || {};
     const siteId = typeof sent.site === 'string' ? sent.site : '';
@@ -4356,7 +4361,7 @@ export async function handleCloud(request, env, url, path, tools = {}) {
       if (asked.response) return asked.response;
     }
     const installationToken = tools && typeof tools.installationToken === 'function' ? tools.installationToken : null;
-    const what = { accountId: sess.account_id, siteId, plan: sent.plan, host: sent.host, address: sent.address };
+    const what = { accountId: sess.account_id, siteId, plan: sent.to ?? sent.plan, host: sent.host, address: sent.address };
     if (sent.preview === true) {
       const out = await previewPlan(env, { ...what, appToken: installationToken ? (repo) => installationToken(env, repo) : null, prices: await knownPrices(env, { later: tools.later }).catch(() => []) });
       return json(out.body, out.status, { 'Cache-Control': 'no-store' });
@@ -5360,6 +5365,15 @@ export async function handleCloud(request, env, url, path, tools = {}) {
       }
       sold = { ...site, plan: want };
     }
+    // A site we keep, sold Kiln Cloud, goes to a host of the person's own next, where pages for members only would be
+    // open to everybody (own-move.js refuses to copy them). Said before the payment. Not known is not no.
+    if (sold.plan === 'cloud' && Number(site.kept) === 1 && await ownHostMoveFor(env, sess.account_id)) {
+      let key = null;
+      try { key = tools && typeof tools.installationToken === 'function' ? await tools.installationToken(env, site.repo) : null; } catch { key = null; }
+      const area = key ? await membersAreaIn({ token: key, repo: site.repo }) : 'unknown';
+      if (area === 'yes') return json({ error: MOVE_SAID.members_area, code: 'members_area' }, 409);
+      if (area !== 'no') return json({ error: MOVE_SAID.check_try_again, code: 'check_try_again' }, 503);
+    }
     if (await lastCheckout(env, site) === 'paid') return json({ error: CHECKOUT_CONFIRMING, code: 'payment_confirming' }, 409);
     const checkout = await startCheckout(env, sold, { email: await accountEmail(env, sess.account_id), period, accountId: sess.account_id });
     return checkout ? json({ url: checkout }) : json({ error: 'The payment page could not be opened just now. Nothing was charged. Try again in a minute, and write to hello@kilncms.com if it keeps happening.', code: 'billing_not_configured' }, 503);
@@ -6032,7 +6046,8 @@ async function stripeSubscriptionChanged(env, type, sub, at) {
   if (own && !own.state) {
     try {
       // chosen_plan with it: a site that was paid at the hosting price before (applyStripeState) is chosen for Kiln Cloud again.
-      await env.kiln_cloud.prepare("UPDATE sites SET move_state = 'waiting', chosen_plan = 'cloud' WHERE id = ? AND kept = 1 AND move_state IS NULL").bind(site.id).run();
+      // A wait it had before is gone on from (own-moved.js waitFrom).
+      await (await moveWaits(env, site.id)).run();
       moveNote = moveWaitingLine(own.host);
     } catch (e) {
       moveNote = `Own host: ${own.host || 'not given'}; paid at the Kiln Cloud price, and the move could not be marked waiting (${String(e?.message || e).slice(0, 120)}).`;
@@ -6089,6 +6104,10 @@ async function stripePaymentFailed(env, inv, at) {
   // A subscription the site has left behind (it was paid again later by another one): Stripe trying its old bill
   // once more is nothing the site, its owner or the operator needs to hear of (as in stripeSubscriptionChanged).
   if (site.stripe_subscription_id && site.stripe_subscription_id !== subId) return { ignored: 'not the subscription this site is paid by now' };
+  // The bill of a plan change (own-moved.js switchPlan) is not a renewal: Stripe makes the change only when it is paid, so
+  // a declined card leaves the subscription as it was, paid up, and the person was told in the dialog. Should the
+  // subscription itself be past due, customer.subscription.updated says so and is what counts.
+  if (inv.billing_reason === 'subscription_update') return { ignored: 'the bill of a plan change' };
   const applied = await applyStripeState(env, { site, subId, state: STRIPE_STATE.past_due, at });
   // The customer's own email (card-failed.js, CARD_FAILED_NOTE) waits for the five-minute job. Also when this notice
   // came after a newer one: Stripe's "past due" can get here first, and the job looks at how the bill stands then.

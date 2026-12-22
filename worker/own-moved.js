@@ -26,7 +26,7 @@
  * (own-move.js), so only a domain connected some other way after the move is held here, and the log says so. The repository Kiln kept the files in is not touched here: the operator's
  * note at the move (own-move.js afterDone) says it may go by hand after 30 days, as for a kept site that is removed.
  */
-import { hostingOn, redirectSite, removeSite, movedTarget, kilnAddress, siteAddress, siteName, hostingSentence } from './hosting.js';
+import { hostingOn, redirectSite, removeSite, movedTarget, kilnAddress, siteAddress, siteName, hostingSentence, membersAreaIn } from './hosting.js';
 import { domainComesDown, forgetPreviews, MOVED_OVERLAP_MS, PARKED, hostingRow, publishSite } from './hosted.js';
 import { domainRow } from './domain.js';
 import { refusedAddress } from './sitecheck.js';
@@ -321,14 +321,49 @@ async function moveNotice(env, r, { now, waitingAt }) {
  * its clocks are cleared, and a temporary address that came down is marked `failed`, which the five-minute sweep
  * publishes again from the files we keep (`ended` instead, for switchPlan, which publishes at once). Only a site whose
  * move waits is touched. Answers whether its address had come down.
+ *
+ * When the wait began, when its notice went, and when it ended (`move_tried_at`) stay on the row of a site that waits no
+ * more: a later wait goes on from there (waitFrom).
  */
 export async function endMoveWait(env, siteId, { now = Date.now(), parkedTo = 'failed' } = {}) {
   const parked = (await hostingRow(env, siteId).catch(() => null))?.state === PARKED;
   const res = await env.kiln_cloud.batch([
-    env.kiln_cloud.prepare("UPDATE sites SET move_state = NULL, chosen_plan = 'hosting', move_waiting_at = NULL, move_parked_at = NULL, move_notice_at = NULL, move_tried_at = NULL WHERE id = ? AND kept = 1 AND move_state = 'waiting'").bind(siteId),
+    env.kiln_cloud.prepare("UPDATE sites SET move_state = NULL, chosen_plan = 'hosting', move_parked_at = NULL, move_tried_at = ? WHERE id = ? AND kept = 1 AND move_state = 'waiting'").bind(now, siteId),
     env.kiln_cloud.prepare(`UPDATE hosting SET state = ?, reason = NULL, updated_at = ? WHERE site_id = ? AND state = '${PARKED}' AND EXISTS (SELECT 1 FROM sites WHERE id = ? AND move_state IS NULL AND chosen_plan = 'hosting')`).bind(parkedTo, now, siteId, siteId),
   ]);
   return parked && Number(res?.[1]?.meta?.changes ?? 1) > 0;
+}
+
+/**
+ * Where a wait that begins at `now` starts to count: { waitingAt, noticeAt }, both null for a site that never waited. The
+ * WAIT_DAYS are given once: a site that went up to our hosting and comes down again goes on from the day its last wait
+ * had reached, and each day it was on our hosting in between gives one back. Up and straight down again gives nothing.
+ */
+export function waitFrom(site, now) {
+  const ended = Number(site?.move_tried_at) || 0;
+  const counted = (since, most) => (Number(since) > 0 && ended >= Number(since) ? Math.min(ended - Number(since), most) - Math.max(0, now - ended) : 0);
+  const waited = counted(site?.move_waiting_at, WAIT_MS), told = counted(site?.move_notice_at, NOTICE_LEAD_MS);
+  return waited > 0 ? { waitingAt: now - waited, noticeAt: told > 0 ? now - told : null } : { waitingAt: null, noticeAt: null };
+}
+/** When the address of a wait that starts at `now` comes down: day 21, and 7 days after the notice, which goes on day 14 or now. */
+function waitStops({ waitingAt, noticeAt }, now) {
+  if (!waitingAt) return now + WAIT_MS;
+  return Math.max(now, waitingAt + WAIT_MS, (noticeAt || Math.max(now, waitingAt + NOTICE_DAY * DAY_MS)) + NOTICE_LEAD_MS);
+}
+/** The last wait of a site that does not wait now. A database without its columns (0038, 0039) has none. */
+async function lastWait(env, siteId) {
+  try { return await env.kiln_cloud.prepare('SELECT move_waiting_at, move_notice_at, move_tried_at FROM sites WHERE id = ?').bind(siteId).first() || null; }
+  catch (e) { if (/no such column/i.test(String(e?.message || e))) return null; throw e; }
+}
+/**
+ * The statement that starts the wait of a site we keep, paid at the Kiln Cloud price: the change below and Stripe's
+ * notice (cloud.js) both run it, and whichever comes second changes nothing.
+ */
+export async function moveWaits(env, siteId, now = Date.now()) {
+  const last = await lastWait(env, siteId), w = waitFrom(last, now);
+  const clocks = last ? ', move_waiting_at = ?, move_notice_at = ?, move_parked_at = NULL, move_tried_at = NULL' : '';
+  return env.kiln_cloud.prepare(`UPDATE sites SET move_state = 'waiting', chosen_plan = 'cloud'${clocks} WHERE id = ? AND kept = 1 AND move_state IS NULL`)
+    .bind(...(last ? [w.waitingAt, w.noticeAt] : []), siteId);
 }
 
 // ─── Change plan: the price switch on a running subscription (S3b, and Change plan in the dashboard) ────────────────
@@ -346,8 +381,11 @@ export async function endMoveWait(env, siteId, { now = Date.now(), parkedTo = 'f
 //
 // The money first, then the row. Stripe refusing, or a card declined, changes nothing anywhere. Once Stripe has made the
 // change the row is written at once; if that fails, Stripe's notice (stripeSubscriptionChanged) writes the same plan
-// when it comes, and Stripe sends it again until it is taken, so the row and Stripe do not stay apart. Nothing here
-// takes a site down or deletes a file.
+// when it comes, and Stripe sends it again until it is taken. The notice writes the plan and starts or ends a wait; what
+// else put_up and own_host write is left to the operator, who is told what (leftToWrite). Nothing here takes a site down
+// or deletes a file.
+//
+// A site with pages for its members only does not leave our hosting (membersAreaIn): the sign-in in front of them is ours.
 
 /** The words a refusal of POST /cloud/sites/plan carries. */
 export const PLAN_SAID = Object.freeze({
@@ -365,16 +403,18 @@ export const PLAN_SAID = Object.freeze({
   other_site: 'That address shows a site made with Kiln, but not this one. Please check the address, and that your host publishes this site\'s GitHub repository.',
   has_new_domain: 'This site\'s yearly plan came with a domain name that we registered for you, so its plan cannot be changed here. Please write to hello@kilncms.com and we will sort it out with you.',
   billing_try_again: 'We could not reach Stripe just now. Nothing was changed. Please try again in a minute.',
-  charge_failed: 'The payment for the change did not go through, so nothing was charged and the plan was not changed. Please check your card under Manage billing, then try again.',
+  // The subscription is paid by the card it was bought with; one that is only added in Stripe's pages is not used for it (seen in Stripe's sandbox).
+  charge_failed: 'The payment for the change did not go through, so nothing was charged and the plan was not changed. To pay with another card, press Manage billing, open the plan under Overview, press Change payment method, choose the card and press Save: a card that is only added there is not used.',
+  needs_bank: 'Your bank asks you to confirm this payment, and that step cannot be done here. Nothing was charged and the plan was not changed. Please write to hello@kilncms.com and we will find another way with you.',
   check_try_again: 'We could not check your site just now. Nothing was changed. Please try again in a minute.',
-  look_again: 'These figures are from a while ago, so nothing was changed. Please look at the new ones.',
-  not_known: 'We asked Stripe for the change and got no answer, so we do not know yet whether it was made. Please load this page again in a few minutes: it shows the plan the site is on. You are not charged twice for the same change.',
+  look_again: 'The figures you saw are from a while ago. Please look at the new ones first.',
+  not_known: 'We asked Stripe for the change and do not know yet whether it was made. Please load this page again in a few minutes: it shows the plan the site is on. You are not charged twice for the same change.',
   address_taken: 'Another site already has the address our hosting would give this one. Please write to hello@kilncms.com and we will sort it out.',
   refused: 'Stripe did not accept the change, so nothing was changed. Please write to hello@kilncms.com and we will sort it out.',
 });
 const planRefused = (code, status, extra = {}) => ({ status, body: { error: PLAN_SAID[code] || MOVE_SAID[code], code, ...extra } });
 /** What Stripe's own answers mean for the person. */
-const STRIPE_SAID = Object.freeze({ billing_unreachable: ['billing_try_again', 503], charge_failed: ['charge_failed', 402], not_known: ['not_known', 503], ending: ['ending', 409], past_due: ['past_due', 409], look_again: ['look_again', 409], not_running: ['not_subscribed', 409] });
+const STRIPE_SAID = Object.freeze({ billing_unreachable: ['billing_try_again', 503], charge_failed: ['charge_failed', 402], needs_bank: ['needs_bank', 402], not_known: ['not_known', 503], ending: ['ending', 409], past_due: ['past_due', 409], look_again: ['look_again', 409], not_running: ['not_subscribed', 409] });
 const stripeRefused = (state) => planRefused(...(STRIPE_SAID[state] || ['refused', 502]));
 /** How long a preview's figures may be used for the change. */
 export const PREVIEW_MS = 30 * 60 * 1000;
@@ -426,6 +466,11 @@ async function planChange(env, { accountId, siteId, plan, host = null, address =
     const named = ownHostNamed(host) || site.own_host;
     if (came) return no('has_new_domain', 409, { domain: came });
     if (d) return { refused: { status: 409, body: d.state === 'live' ? { error: domainOnKiln(d.name, named), code: 'has_domain', domain: d.name } : { error: domainWaiting(d.name), code: 'domain_waiting', domain: d.name } } };
+    // Pages for members only are private on our hosting and nowhere else. Not known is not no.
+    const token = await filesToken(appToken, site.repo);
+    const area = token ? await membersAreaIn({ token, repo: site.repo }) : 'unknown';
+    if (area === 'yes') return no('members_area', 409);
+    if (area !== 'no') return !token && !kept ? { refused: { status: 409, body: { error: hostingSentence('no_access'), code: 'no_access' } } } : no('check_try_again', 503);
   }
   if (way === 'move') {
     out.host = ownHostNamed(host) || site.own_host;
@@ -447,20 +492,38 @@ async function planChange(env, { accountId, siteId, plan, host = null, address =
   }
   if (way === 'put_up') {
     // Nothing is charged for a site we could not put up: our hosting is on, its address is free, our app reaches the files.
-    out.temp = hostingOn(env) ? siteAddress(env, siteName(env, { repo: site.repo, id: site.id })) : null;
+    try { out.temp = await addressWithUs(env, site); } catch { return no('check_try_again', 503); }
     if (!out.temp) return { refused: { status: 503, body: { error: hostingSentence('not_set_up'), code: 'not_set_up' } } };
-    let other = null, token = null;
+    let other = null;
     try { other = await env.kiln_cloud.prepare('SELECT id FROM sites WHERE origin = ? AND id <> ?').bind(out.temp, site.id).first(); } catch { return no('check_try_again', 503); }
     if (other) return no('address_taken', 409);
-    try { token = typeof appToken === 'function' ? await appToken(site.repo) : null; } catch { token = null; }
-    if (!token) return { refused: { status: 409, body: { error: hostingSentence('no_access'), code: 'no_access' } } };
+    if (!(await filesToken(appToken, site.repo))) return { refused: { status: 409, body: { error: hostingSentence('no_access'), code: 'no_access' } } };
   }
   return out;
 }
+/** Our app's key to a repository, or null when it cannot reach it. */
+async function filesToken(appToken, repo) {
+  try { return typeof appToken === 'function' ? await appToken(repo) || null : null; } catch { return null; }
+}
+/** The address of ours a site goes up at: the one it has (a moved site keeps the name it had with us), or the one it would get. Null when we host nothing. */
+async function addressWithUs(env, site) {
+  if (!hostingOn(env)) return null;
+  const h = await hostingRow(env, site.id);
+  return (h && h.url) || siteAddress(env, siteName(env, { repo: site.repo, id: site.id }));
+}
 const ownHostNamed = (host) => (typeof host === 'string' && host ? host : null);
 
+/** The days a site we keep stays up at our address while it is moved, in a sentence: counted on from a wait it had before. */
+async function waitSaid(env, site, now) {
+  const w = waitFrom(await lastWait(env, site.id).catch(() => null), now), at = bare(site.origin);
+  if (!w.waitingAt) return `The site stays up at ${at} for ${WAIT_DAYS} days while you do that. After that the address stops showing it until the move is finished. We write to you before that, and the files stay with us.`;
+  const stops = waitStops(w, now);
+  if (stops - now < DAY_MS) return `The ${WAIT_DAYS} days we keep the site up for a move were used before, so ${at} stops showing it within a day, until the move is finished. The files stay with us.`;
+  return `The site stays up at ${at} until ${dateWords(stops)} while you do that, because some of the ${WAIT_DAYS} days for a move were used before. After that the address stops showing it until the move is finished. The files stay with us.`;
+}
+
 /** What changes for the site, in sentences, for each way. */
-async function changesFor(env, c) {
+async function changesFor(env, c, now) {
   const { site, way, to, temp, host } = c;
   if (way === 'put_up') return [
     `We put ${site.repo} up on our hosting, at ${bare(temp)}. Each change you publish in Kiln goes there as well.`,
@@ -474,7 +537,7 @@ async function changesFor(env, c) {
   }
   if (way === 'move') return [
     `${host === 'other_github' ? 'Your own host' : ownHostName(host)} publishes the site. We move its files into your GitHub account and you connect your host to them. The steps are on the site's page after the change.`,
-    `The site stays up at ${bare(site.origin)} for ${WAIT_DAYS} days while you do that. After that the address stops showing it until the move is finished. We write to you before that, and the files stay with us.`,
+    await waitSaid(env, site, now),
   ];
   const h = await hostingRow(env, site.id).catch(() => null);
   return [
@@ -483,25 +546,26 @@ async function changesFor(env, c) {
   ];
 }
 
-/** The money in one or two sentences, from Stripe's own figures; where Stripe gave none, what happens and no guess. */
+/** The money in one or two sentences, from Stripe's own figures. A charge always has one (previewPlan); a credit without one is said with no guess. */
 function moneySaid({ want, seen, price, period }) {
   const every = price ? `${moneyWords(price.cents)} a ${period}` : null, day = seen.renews ? dateWords(seen.renews) : null, name = PLAN_NAMES[want];
   const then = every && day ? ` From ${day} it is ${every}.` : '';
   if (seen.trialing) return `Nothing is charged today.${every && day ? ` Your first payment is on ${day}, and it is ${every}.` : ''}`;
   if (want === 'managed') {
-    if (!seen.charge) return `You pay for ${name} from today${day ? ` to ${day}` : ''}, and Stripe takes off what you have already paid.${then}`;
-    return seen.charge.cents > 0 ? `That is ${name} from today${day ? ` to ${day}` : ''}, less what you have already paid for those days.${then}` : `Nothing is charged today.${then}`;
+    return seen.charge.cents > 0 ? `We charge ${moneyWords(seen.charge.cents, seen.currency)} to your card when you press the button. That is ${name}${day ? ` until ${day}` : ''}, less what you have already paid for those days.${then}` : `Nothing is charged today.${then}`;
   }
-  if (!seen.credit) return `Nothing is charged today. Stripe takes what you have already paid for the days left off your next payments.${then}`;
+  // The credit can be more than one payment, so the new price is not promised for a day.
+  const later = every ? ` Once the credit is used up, it is ${every}.` : '';
+  if (!seen.credit) return `Nothing is charged today. What you have already paid for the days left is a credit: it comes off your next payments, and is not paid back to your card.${later}`;
   const next = seen.next ? ` The next one is ${moneyWords(seen.next.cents, seen.currency)} on ${dateWords(seen.next.on)}.` : '';
-  return `Nothing is charged today. ${moneyWords(seen.credit.cents, seen.currency)} that you have paid for the days left comes off your next payments, and is not paid back to your card.${next}${every ? ` After that it is ${every}.` : ''}`;
+  return `Nothing is charged today. ${moneyWords(seen.credit.cents, seen.currency)} that you have paid for the days left comes off your next payments, and is not paid back to your card.${next}${later}`;
 }
 
 /**
  * POST /cloud/sites/plan {site, plan, preview: true} (cloud.js): what the change would do and cost. Changes nothing,
  * here or at Stripe. Answers { ok, preview: { from, to, period, at, today, credit, next, renews, say, changes } }, with
- * `today` { cents, currency, text } or null where Stripe gave no figure for certain, or a refusal { error, code }.
- * `prices` is what this service sells (knownPrices).
+ * `today` { cents, currency, text }, or a refusal { error, code }: also when something is to be charged and Stripe gave no
+ * figure for it, so nobody presses without having seen it. `prices` is what this service sells (knownPrices).
  */
 export async function previewPlan(env, { accountId, siteId, plan, host = null, address = null, appToken = null, prices = [], now = Date.now() } = {}) {
   const c = await planChange(env, { accountId, siteId, plan, host, address, appToken, now });
@@ -510,14 +574,18 @@ export async function previewPlan(env, { accountId, siteId, plan, host = null, a
   const seen = await stripePreviewChange(env, c.sub, c.price, { up: c.want === 'managed', at });
   if (!seen.ok) return stripeRefused(seen.state);
   if (seen.state === 'same') return planRefused('catching_up', 409);
+  if (c.want === 'managed' && !seen.trialing && !seen.charge) {
+    console.warn(JSON.stringify({ evt: 'plan_preview_no_figure', site: c.site.id }));
+    return planRefused('billing_try_again', 503);
+  }
   const money = (cents) => ({ cents, currency: seen.currency, text: moneyWords(cents, seen.currency) });
   const price = sitePrice(prices, c.want, c.period);
-  const today = seen.trialing || c.want === 'cloud' ? money(0) : seen.charge ? money(seen.charge.cents) : null;
+  const today = money(seen.trialing || c.want === 'cloud' ? 0 : seen.charge.cents);
   return { status: 200, body: { ok: true, preview: {
     from: { plan: c.site.plan, name: PLAN_NAMES[c.site.plan] || null, price: sitePrice(prices, c.site.plan, c.period) },
     to: { plan: c.want, name: PLAN_NAMES[c.want], price },
     period: c.period, at, today, credit: seen.credit ? money(seen.credit.cents) : null, next: seen.next ? { ...money(seen.next.cents), on: seen.next.on } : null, renews: seen.renews,
-    say: moneySaid({ want: c.want, seen, price, period: c.period }), changes: await changesFor(env, c),
+    say: moneySaid({ want: c.want, seen, price, period: c.period }), changes: await changesFor(env, c, now),
     ...(c.host ? { host: c.host } : {}), ...(c.to ? { address: c.to.where } : {}),
   } } };
 }
@@ -530,10 +598,10 @@ async function recordPlan(env, c, now) {
   if (c.way === 'put_up') return db.batch([
     db.prepare(`UPDATE hosting SET state = 'ended', reason = NULL, deployed_at = NULL, updated_at = ? WHERE site_id = ? AND state = '${MOVED}'`).bind(now, id),
     db.prepare(`UPDATE sites SET plan = 'managed', move_state = NULL ${on} AND kept = 0`).bind(...mine)]);
-  if (c.way === 'move') return db.prepare(`UPDATE sites SET plan = 'cloud', chosen_plan = 'cloud', own_host = ?, move_state = COALESCE(move_state, 'waiting') ${on} AND kept = 1`).bind(c.host, ...mine).run();
+  if (c.way === 'move') return db.batch([await moveWaits(env, id, now), db.prepare(`UPDATE sites SET plan = 'cloud', chosen_plan = 'cloud', own_host = ? ${on} AND kept = 1`).bind(c.host, ...mine)]);
   return db.batch([
     db.prepare(`UPDATE sites SET plan = 'cloud', origin = ?, move_state = 'done' ${on} AND kept = 0`).bind(c.to.origin, ...mine),
-    db.prepare(`UPDATE hosting SET state = '${MOVED}', reason = NULL, wanted_sha = NULL, updated_at = ? WHERE site_id = ? AND state NOT IN ('removing', 'ended')`).bind(now, id),
+    db.prepare(`UPDATE hosting SET state = '${MOVED}', reason = NULL, wanted_sha = NULL, updated_at = ? WHERE site_id = ? AND state <> 'removing'`).bind(now, id),   // 'ended' too: a site that came back and never went up again still has its old copy there, and only a moved row is taken down
     db.prepare(`INSERT INTO own_moves (site_id, account_id, step, repo, host_origin, seen_at, started_at, updated_at, done_at) VALUES (?, ?, 'done', ?, ?, ?, ?, ?, ?)
       ON CONFLICT(site_id) DO UPDATE SET step = 'done', stop = NULL, files_done = 0, files_all = 0, repo = excluded.repo, host_origin = excluded.host_origin, seen_at = excluded.seen_at, updated_at = excluded.updated_at, done_at = excluded.done_at, redirect_at = NULL, down_at = NULL, tried_at = NULL`)
       .bind(id, c.site.account_id, c.site.repo, c.to.where, now, now, now, now)]);
@@ -543,8 +611,9 @@ async function recordPlan(env, c, now) {
  * POST /cloud/sites/plan {site, plan, at?, host?, address?} (cloud.js; the signed-in owner, only while OWN_HOST_MOVE is on
  * for the account): the change itself. Up is charged now (Stripe invoices the days left at once, and makes the change only
  * when that charge goes through); down is a credit on the next invoices; in a trial nothing is charged either way (review
- * M4). `at` is the preview's, so what is charged is what was shown. `putUp(site)` puts a site up on our hosting
- * (cloud.js putOnHosting). Answers { status, body: { ok, plan, period, back_up, stripe, recorded, hosting? } }.
+ * M4). `at` is the preview's, so what is charged is what was shown: without one nothing is charged and the answer is
+ * `look_again`. `putUp(site)` puts a site up on our hosting (cloud.js putOnHosting). Answers { status, body: { ok, plan,
+ * period, back_up, stripe, recorded, charged?, hosting? } }, with `charged` { cents, currency, text } as Stripe's invoice has it.
  */
 export async function switchPlan(env, { accountId, siteId, plan, host = null, address = null, at = null, installationToken = null, putUp = null, now = Date.now() } = {}) {
   const from = at === null || at === undefined ? null : Number(at);
@@ -556,7 +625,10 @@ export async function switchPlan(env, { accountId, siteId, plan, host = null, ad
   const changed = await stripeChangePrice(env, sub, c.price, want, { chargeNow: want === 'managed', at: from });
   if (!changed.ok) {
     console.warn(JSON.stringify({ evt: 'plan_switch_refused', site: site.id, state: changed.state }));
-    if (changed.state === 'not_known') await tellOperator(env, c, 'Kiln: a plan change with no answer from Stripe', ['Stripe was asked to change the plan and gave no answer, and could not be asked again. Its notice writes the plan if the change was made. Please look at the subscription in Stripe.']);
+    // The same press sent twice at once: the first one is being made, and tells the operator itself if it has to.
+    if (changed.state === 'not_known' && !changed.running) await tellOperator(env, c, 'Kiln: a plan change with no answer from Stripe', [
+      `Stripe was asked to change the plan from ${PLAN_NAMES[site.plan] || site.plan} to ${PLAN_NAMES[want]}, and we do not know whether it did.`,
+      'Please look at the subscription in Stripe in a few minutes. If it still has the old price, nothing was changed and nothing is left to do.', 'If it has the new price:', ...leftToWrite(c)]);
     return stripeRefused(changed.state);
   }
   // From here the money is settled, so nothing below may answer that nothing was changed.
@@ -565,7 +637,7 @@ export async function switchPlan(env, { accountId, siteId, plan, host = null, ad
     // A move that finished while Stripe was asked made this site one with its own repository: read again, never assumed.
     if (c.way === 'wait_ends') {
       const fresh = await env.kiln_cloud.prepare('SELECT kept, repo, origin, move_state FROM sites WHERE id = ?').bind(site.id).first();
-      if (fresh && Number(fresh.kept) !== 1) { Object.assign(site, fresh); c.way = 'put_up'; }
+      if (fresh && Number(fresh.kept) !== 1) { Object.assign(site, fresh); c.way = 'put_up'; c.temp = await addressWithUs(env, site).catch(() => null); }
     }
     await recordPlan(env, c, now);
   } catch (e) {
@@ -591,13 +663,29 @@ export async function switchPlan(env, { accountId, siteId, plan, host = null, ad
     try { put = typeof putUp === 'function' ? await putUp({ id: site.id, repo: site.repo, origin: site.origin, plan: 'managed', status: site.status, access_until: site.access_until }) : null; } catch { put = null; }
     backUp = put?.status === 200 && put.body?.ok === true;
     // Not up yet: its own host still shows the site, and the site's page says why and has the button to put it up.
-    hosting = { up: backUp, address: c.temp || null, ...(backUp ? {} : { error: put?.body?.error || null }) };
+    hosting = { up: backUp, address: put?.body?.hosting?.url || c.temp || null, ...(backUp ? {} : { error: put?.body?.error || null }) };
   }
   await tellOperator(env, c, `Kiln: a plan was changed to ${PLAN_NAMES[want]}`, [
     `From ${PLAN_NAMES[site.plan] || site.plan} to ${PLAN_NAMES[want]}, paid by the ${period}.`,
-    ...(recorded ? [] : ['Stripe made the change and the site\'s row could not be written. Stripe\'s notice writes the plan. Please check the site\'s row in a few minutes.']),
+    ...(recorded ? [] : ['Stripe made the change and the site\'s row could not be written.', ...leftToWrite(c)]),
     ...(hosting && !hosting.up ? [`It is not up on our hosting yet: ${hosting.error || 'no answer'}`] : [])]);
-  return { status: 200, body: { ok: true, plan: want, period, back_up: backUp, stripe: changed.state, recorded, ...(hosting ? { hosting } : {}) } };
+  const charged = changed.paid && changed.paid.cents > 0 ? { ...changed.paid, text: moneyWords(changed.paid.cents, changed.paid.currency) } : null;
+  return { status: 200, body: { ok: true, plan: want, period, back_up: backUp, stripe: changed.state, recorded, ...(charged ? { charged } : {}), ...(hosting ? { hosting } : {}) } };
+}
+/**
+ * For the operator, when Stripe has the new price and our row was not written by the change: what Stripe's notice writes
+ * by itself, and what is left to do by hand. The notice writes the plan and starts or ends a wait, and nothing else.
+ */
+function leftToWrite(c) {
+  const { way, site } = c, button = 'Put it on Kiln\'s hosting';
+  if (way === 'wait_ends') return ['Stripe\'s notice writes the plan, ends the wait and puts the address back up. Nothing is left to do but to look at the site in a few minutes.'];
+  if (way === 'move') return ['Stripe\'s notice writes the plan and marks the move as waiting. It does not write the host they chose.', `What to do: if own_host on the site's row is not ${c.host}, please write it there. Without it the move does not start.`];
+  if (way === 'put_up') return site.move_state === 'done'
+    ? ['Stripe\'s notice writes the plan and nothing else. The site would then pay for our hosting and still count as moved away: the button to host it does nothing, and its address with us comes down 37 days after it moved.',
+      `What to do: in the database, set move_state to NULL on the site's row in sites, and state to 'ended' on its row in hosting. Then ask them to press ${button} on the site's page.`]
+    : ['Stripe\'s notice writes the plan and nothing else. The site would then pay for our hosting and not be on it.', `What to do: when the site's row says managed, ask them to press ${button} on the site's page.`];
+  return ['Stripe\'s notice writes the plan and nothing else. The site would then stay on our hosting for good at the Kiln Cloud price.',
+    `What to do: in the database, set origin to ${c.to.origin} and move_state to 'done' on the site's row in sites, and state to '${MOVED}' on its row in hosting. Then add its row to own_moves: step 'done', repo ${site.repo}, host_origin ${c.to.where}, and done_at the moment you do it.`];
 }
 async function tellOperator(env, c, subject, lines) {
   try { await notifyOwner(env, subject, [...lines, `Site: ${c.site.repo || c.site.id} (${c.site.origin || 'origin unknown'})`]); } catch { /* the change stands either way */ }

@@ -3,8 +3,9 @@
  * stripePreviewChange and stripeChangePrice): every state a paid site can be in, each way between Kiln Cloud and Kiln
  * Cloud + hosting, what Stripe is asked for and when, and what becomes of the site when either half fails.
  *
- * Over a SQLite-backed D1 stand-in and a Stripe stand-in that keeps one subscription for each id and counts what it
- * charged. Nothing is sent anywhere.
+ * Over a SQLite-backed D1 stand-in and a Stripe stand-in that keeps one subscription for each id, counts what it charged,
+ * and treats an Idempotency-Key as Stripe's docs say: the first answer is saved and sent again, and while the first request
+ * still runs the second is told 409. Nothing is sent anywhere.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -59,14 +60,21 @@ const host = (env, id = 'site-1') => { const h = env.kiln_cloud.row('SELECT * FR
 const everything = (env) => JSON.stringify([env.kiln_cloud.db.prepare('SELECT * FROM sites').all(), env.kiln_cloud.db.prepare('SELECT * FROM hosting').all(), env.kiln_cloud.db.prepare('SELECT * FROM own_moves').all()]);
 
 /** Stripe: one subscription, which counts what it charged and what it credited, by the second as Stripe does. */
-function stripe({ price = 'price_cloud', status = 'active', ending = false, currency = 'usd', post = null, preview = null, down = false, pages = {}, trialEnd = null, start = START, end = END } = {}) {
-  const s = { price, charged: [], credited: [], calls: [], keys: new Set(), gets: 0 };
+function stripe({ price = 'price_cloud', status = 'active', ending = false, currency = 'usd', post = null, preview = null, down = false, pages = {}, trialEnd = null, start = START, end = END, files = ['index.html'], slow = 0 } = {}) {
+  const s = { price, charged: [], credited: [], calls: [], saved: new Map(), running: new Set(), gets: 0, invoice: null };
   const sub = () => ({ id: 'sub_site-1', status, currency, cancel_at_period_end: ending, trial_end: trialEnd ? trialEnd / 1000 : null, metadata: { site_id: 'site-1' }, customer: 'cus_1',
     items: { data: [{ id: 'si_1', price: { id: s.price }, current_period_start: start / 1000, current_period_end: end / 1000 }] } });
+  const answer = (status, body, more = {}) => new Response(body, { status, headers: { 'Content-Type': 'application/json', ...more } });
   const split = (to, at) => { const left = (end / 1000 - at) / ((end - start) / 1000); return [-Math.round(CENTS[s.price] * left), Math.round(CENTS[to] * left)]; };
   s.sub = sub;
   s.handler = async (url, init = {}) => {
     const u = new URL(String(url)), m = init.method || 'GET', body = init.body && typeof init.body === 'string' ? new URLSearchParams(init.body) : init.body instanceof URLSearchParams ? init.body : null;
+    if (u.hostname === 'api.github.com') {
+      if (!files) return jsonRes({ message: 'Server Error' }, 500);
+      if (/\/git\/ref\//.test(u.pathname)) return jsonRes({ object: { sha: 'h1' } });
+      if (/\/git\/trees\//.test(u.pathname)) return jsonRes({ tree: files.map(path => ({ type: 'blob', path, sha: 's1', size: 10, mode: '100644' })), truncated: false });
+      return jsonRes({ default_branch: 'main' });
+    }
     if (u.hostname !== 'api.stripe.com') {
       if (pages[u.href] !== undefined) return new Response(pages[u.href], { status: 200, headers: { 'Content-Type': 'text/html' } });
       if (u.hostname.endsWith('.example')) return new Response('nothing', { status: 404 });
@@ -74,7 +82,7 @@ function stripe({ price = 'price_cloud', status = 'active', ending = false, curr
     }
     s.calls.push({ m, path: u.pathname, body: body ? Object.fromEntries(body) : null, key: new Headers(init.headers || {}).get('Idempotency-Key') });
     if (down) throw new Error('unreachable');
-    if (m === 'GET') { s.gets++; return jsonRes(sub()); }
+    if (m === 'GET') { s.gets++; return jsonRes({ ...sub(), ...(u.searchParams.getAll('expand[]').includes('latest_invoice') ? { latest_invoice: s.invoice } : {}) }); }
     if (u.pathname === '/v1/invoices/create_preview') {
       if (preview) return preview();
       const [credit, debit] = split(body.get('subscription_details[items][0][price]'), Number(body.get('subscription_details[proration_date]')));
@@ -84,13 +92,24 @@ function stripe({ price = 'price_cloud', status = 'active', ending = false, curr
       return jsonRes({ currency, amount_due: Math.max(0, lines.reduce((n, l) => n + l.amount, 0)), lines: { data: lines, has_more: false } });
     }
     const key = new Headers(init.headers || {}).get('Idempotency-Key');
-    if (key && s.keys.has(key)) return jsonRes(sub());
+    if (key && s.running.has(key)) return jsonRes({ error: { type: 'invalid_request_error', code: 'idempotency_key_in_use' } }, 409);
+    if (key && s.saved.has(key)) { const [status, text] = s.saved.get(key); return answer(status, text, { 'Idempotent-Replayed': 'true' }); }
+    if (key) s.running.add(key);
+    try {
+      if (slow) await new Promise(r => setTimeout(r, slow));
+      const res = await change(body), text = await res.text();
+      if (key) s.saved.set(key, [res.status, text]);
+      return answer(res.status, text);
+    } finally { s.running.delete(key); }
+  };
+  const change = async (body) => {
     if (post) { const out = await post(s, body); if (out) return out; }
-    if (key) s.keys.add(key);
     const to = body.get('items[0][price]');
     if (status !== 'trialing') {
       const [credit, debit] = split(to, Number(body.get('proration_date')) || T0 / 1000);
-      (body.get('proration_behavior') === 'always_invoice' ? s.charged : s.credited).push(credit + debit);
+      const now = body.get('proration_behavior') === 'always_invoice';
+      (now ? s.charged : s.credited).push(credit + debit);
+      if (now) s.invoice = { id: `in_${s.charged.length}`, status: 'paid', billing_reason: 'subscription_update', created: (Number(body.get('proration_date')) || T0 / 1000) + 5, amount_paid: credit + debit, currency };
     }
     s.price = to;
     return jsonRes(sub());
@@ -100,12 +119,12 @@ function stripe({ price = 'price_cloud', status = 'active', ending = false, curr
 }
 const token = async () => 'ghs_app';
 const ask = (env, s, o) => hushed(() => withFetch(s.handler, () => previewPlan(env, { accountId: 'acct-1', siteId: 'site-1', prices: PRICES, appToken: token, now: T0, ...o })));
-const press = (env, s, o) => hushed(() => withFetch(s.handler, () => switchPlan(env, { accountId: 'acct-1', siteId: 'site-1', installationToken: token, putUp: async () => ({ status: 200, body: { ok: true } }), now: T0, ...o })));
+const press = (env, s, o) => hushed(() => withFetch(s.handler, () => switchPlan(env, { accountId: 'acct-1', siteId: 'site-1', installationToken: token, putUp: async () => ({ status: 200, body: { ok: true } }), now: T0, at: T0, ...o })));
 const TAGS = '<!doctype html><html><head><title>Oak</title></head><body><h1>Oak</h1><script src="/assets/kiln-config.js"></script><script src="/assets/kiln.js"></script></body></html>';
 const oakAt = (at, repo = 'ada/oak') => ({ [`${at}/`]: TAGS, [`${at}/assets/kiln-config.js`]: `window.KILN_CONFIG = { repo: "${repo}", branch: "main" };` });
-/** Stripe's signed notice of the subscription as it stands. */
-async function notice(env, s, at) {
-  const text = JSON.stringify({ id: `evt_${at}`, type: 'customer.subscription.updated', created: Math.floor(at / 1000), data: { object: s.sub() } });
+/** Stripe's signed notice of the subscription as it stands, or of `object`. */
+async function notice(env, s, at, type = 'customer.subscription.updated', object = s.sub()) {
+  const text = JSON.stringify({ id: `evt_${type}_${at}`, type, created: Math.floor(at / 1000), data: { object } });
   const t = Math.floor(Date.now() / 1000), v1 = createHmac('sha256', env.STRIPE_WEBHOOK_SECRET).update(`${t}.${text}`).digest('hex');
   return hushed(() => withFetch(s.handler, () => worker.fetch(new Request('https://worker.example/cloud/webhook/stripe', { method: 'POST', headers: { 'stripe-signature': `t=${t},v1=${v1}` }, body: text }), env)));
 }
@@ -119,7 +138,7 @@ test('up, a site on its own host: the preview says today\'s charge to the cent a
   const p = seen.body.preview;
   assert.deepEqual([p.from, p.to, p.period, p.at], [{ plan: 'cloud', name: 'Kiln Cloud', price: { cents: 499, period: 'month' } }, { plan: 'managed', name: 'Kiln Cloud + hosting', price: { cents: 1499, period: 'month' } }, 'month', T0]);
   assert.deepEqual(p.today, { cents: 500, currency: 'usd', text: '$5.00' }, 'half a month of $14.99 less half a month of $4.99');
-  assert.equal(p.say, 'That is Kiln Cloud + hosting from today to January 5, 2027, less what you have already paid for those days. From January 5, 2027 it is $14.99 a month.');
+  assert.equal(p.say, 'We charge $5.00 to your card when you press the button. That is Kiln Cloud + hosting until January 5, 2027, less what you have already paid for those days. From January 5, 2027 it is $14.99 a month.');
   assert.equal(p.changes.length, 3);
   assert.match(p.changes[0], /^We put ada\/oak up on our hosting, at .+\.kiln-sites\.workers\.dev\./);
   assert.match(p.changes[1], /^www\.oak\.example and your own host are not changed\./);
@@ -131,6 +150,7 @@ test('up, a site on its own host: the preview says today\'s charge to the cent a
   const out = await press(env, s, { plan: 'managed', at: p.at, now: T0 + 5 * 60e3, putUp: async (site) => { up.push(site); return { status: 200, body: { ok: true } }; } });
   assert.deepEqual([out.status, out.body.ok, out.body.plan, out.body.recorded, out.body.hosting.up], [200, true, 'managed', true, true]);
   assert.deepEqual(s.charged, [p.today.cents], 'what was shown is what was charged, five minutes later too');
+  assert.deepEqual(out.body.charged, { cents: 500, currency: 'usd', text: '$5.00' }, 'said again from the invoice Stripe made');
   assert.equal(s.changes()[0].body.proration_date, String(T0 / 1000));
   assert.deepEqual(up.map(x => [x.id, x.plan, x.repo]), [['site-1', 'managed', 'ada/oak']]);
   assert.deepEqual([row(env).plan, row(env).origin, row(env).move_state], ['managed', 'https://www.oak.example', null], 'its own address stays the one on record');
@@ -199,7 +219,7 @@ test('down, a site we keep: its host is asked for first; then it waits for its m
   const p = (await ask(env, s, { plan: 'cloud', host: 'netlify' })).body.preview;
   assert.equal(everything(env), before);
   assert.deepEqual([p.host, p.today.cents, p.credit, p.next], ['netlify', 0, { cents: 500, currency: 'usd', text: '$5.00' }, { cents: 0, currency: 'usd', text: '$0.00', on: END }]);
-  assert.equal(p.say, 'Nothing is charged today. $5.00 that you have paid for the days left comes off your next payments, and is not paid back to your card. The next one is $0.00 on January 5, 2027. After that it is $4.99 a month.');
+  assert.equal(p.say, 'Nothing is charged today. $5.00 that you have paid for the days left comes off your next payments, and is not paid back to your card. The next one is $0.00 on January 5, 2027. Once the credit is used up, it is $4.99 a month.');
   assert.match(p.changes[0], /^Netlify publishes the site\./);
   assert.match(p.changes[1], /stays up at .+ for 21 days/);
   out = await press(env, s, { plan: 'cloud', host: 'netlify', at: p.at });
@@ -323,7 +343,7 @@ test('by the year stays by the year, with a credit bigger than the next payment 
   put(env, 'kept', { billing_period: 'year', own_host: 'netlify' });
   let p = (await ask(env, s, { plan: 'cloud' })).body.preview;
   assert.deepEqual([p.period, p.credit.cents, p.next.cents], ['year', 8000, 0]);
-  assert.match(p.say, /\$80\.00 that you have paid for the days left comes off your next payments, and is not paid back to your card\. The next one is \$0\.00 on October 9, 2027\. After that it is \$49\.99 a year\.$/);
+  assert.match(p.say, /\$80\.00 that you have paid for the days left comes off your next payments, and is not paid back to your card\. The next one is \$0\.00 on October 9, 2027\. Once the credit is used up, it is \$49\.99 a year\.$/);
   await press(env, s, { plan: 'cloud', at: p.at });
   assert.equal(s.price, 'price_cloud_year');
   env = world(); s = stripe({ price: 'price_cloud_year', start, end }); put(env, 'own', { billing_period: 'year' });
@@ -338,14 +358,14 @@ test('a figure Stripe did not give is never made up; a payment abroad is said in
   for (const preview of [() => jsonRes({ error: { message: 'no' } }, 400), () => jsonRes({}), () => jsonRes({ currency: 'usd', amount_due: 1999, lines: { data: [{ amount: -250, proration: true }, { amount: 1499, proration: false }] } })]) {
     const env = world(), s = stripe({ preview });
     put(env, 'own');
-    const p = (await ask(env, s, { plan: 'managed' })).body.preview;
-    assert.equal(p.today, null);
-    assert.equal(p.say, 'You pay for Kiln Cloud + hosting from today to January 5, 2027, and Stripe takes off what you have already paid. From January 5, 2027 it is $14.99 a month.');
+    const before = everything(env), out = await ask(env, s, { plan: 'managed' });
+    assert.deepEqual([out.status, out.body.code, out.body.error], [503, 'billing_try_again', PLAN_SAID.billing_try_again], 'a charge with no figure is not offered');
+    assert.deepEqual([s.changes(), everything(env)], [[], before]);
   }
   const env = world(), s = stripe({ price: 'price_managed', preview: () => jsonRes({ error: {} }, 500) });
   put(env, 'kept', { own_host: 'netlify' });
   const p = (await ask(env, s, { plan: 'cloud' })).body.preview;
-  assert.deepEqual([p.credit, p.next, p.say], [null, null, 'Nothing is charged today. Stripe takes what you have already paid for the days left off your next payments. From January 5, 2027 it is $4.99 a month.']);
+  assert.deepEqual([p.credit, p.next, p.say], [null, null, 'Nothing is charged today. What you have already paid for the days left is a credit: it comes off your next payments, and is not paid back to your card. Once the credit is used up, it is $4.99 a month.']);
   const env2 = world(), s2 = stripe({ currency: 'eur' });
   put(env2, 'own');
   assert.equal((await ask(env2, s2, { plan: 'managed' })).body.preview.today.text, '€5.00');
@@ -363,7 +383,7 @@ test('a declined card, Stripe refusing and Stripe away change nothing; two press
   const env = world(), s = stripe();
   put(env, 'own');
   const both = await hushed(() => withFetch(s.handler, () => Promise.all([1, 2].map(() => switchPlan(env, { accountId: 'acct-1', siteId: 'site-1', plan: 'managed', at: T0, installationToken: token, putUp: async () => ({ status: 200, body: { ok: true } }), now: T0 })))));
-  assert.ok(both.every(o => o.status === 200 || o.body.code === 'same'));
+  assert.ok(both.every(o => o.status === 200 || ['same', 'not_known'].includes(o.body.code)), JSON.stringify(both));
   assert.equal(s.charged.length, 1);
   assert.equal(new Set(s.changes().map(c => c.key)).size, 1, 'the same Idempotency-Key');
   const env2 = world(), s2 = stripe();
@@ -381,9 +401,15 @@ test('no answer from Stripe to the change: it is asked what became of it, and "n
   put(env, 'own');
   assert.equal((await press(env, s, { plan: 'managed', at: T0 })).status, 200);
   assert.deepEqual([row(env).plan, s.charged.length], ['managed', 1]);
-  // It was not made.
-  env = world(); s = stripe({ post: () => jsonRes({}, 500) }); put(env, 'own');
-  assert.deepEqual([(await press(env, s, { plan: 'managed', at: T0 })).body.code, row(env).plan], ['billing_try_again', 'cloud']);
+  // The old price is still there, and the change may still be on its way: neither made nor not made is said.
+  for (const post of [() => jsonRes({}, 500), () => { throw new Error('timeout'); }, () => jsonRes({ error: { type: 'invalid_request_error', code: 'lock_timeout' } }, 429), () => jsonRes({ error: { type: 'idempotency_error' } }, 400)]) {
+    env = world(); s = stripe({ post }); put(env, 'own');
+    const out = await press(env, s, { plan: 'managed', at: T0 });
+    assert.deepEqual([out.status, out.body.code, row(env).plan], [503, 'not_known', 'cloud']);
+  }
+  // Too many requests: refused before anything was done.
+  env = world(); s = stripe({ post: () => jsonRes({ error: { type: 'invalid_request_error', code: 'rate_limit' } }, 429) }); put(env, 'own');
+  assert.equal((await press(env, s, { plan: 'managed', at: T0 })).body.code, 'billing_try_again');
   // Nobody can say: not called unchanged, the operator is told, and Stripe's notice writes the row when it comes.
   env = world(); s = stripe({ post: (me, body) => { me.price = body.get('items[0][price]'); me.gone = true; throw new Error('timeout'); } }); put(env, 'own');
   const real = s.handler;
@@ -432,14 +458,231 @@ test('the route: a preview, a change, and another account\'s site; a site in its
   const live = { start: Date.now() - 15 * DAY, end: Date.now() + 15 * DAY };
   const env = world(), s = stripe({ price: 'price_managed', ...live });
   put(env, 'kept', { own_host: 'netlify' });
-  let out = await call(env, s, { site: 'site-1', plan: 'cloud', preview: true });
+  let out = await call(env, s, { site: 'site-1', to: 'cloud', preview: true });
   assert.equal(out.status, 200, JSON.stringify(out.body));
   assert.deepEqual([out.body.preview.to.plan, s.changes().length, row(env).plan], ['cloud', 0, 'managed']);
-  out = await call(env, s, { site: 'site-1', plan: 'cloud', at: out.body.preview.at });
+  assert.equal((await call(env, s, { site: 'site-1', preview: true })).body.code, 'bad_plan');
+  assert.equal((await call(env, s, { site: 'site-1', plan: 'cloud', preview: true })).status, 200, 'the plan under its older name is read too');
+  out = await call(env, s, { site: 'site-1', to: 'cloud', at: out.body.preview.at });
   assert.deepEqual([out.status, out.body.ok, row(env).plan], [200, true, 'cloud']);
   put(env, 'own', { id: 'site-9', account_id: 'acct-9' });
   assert.equal((await call(env, s, { site: 'site-9', plan: 'managed', preview: true })).status, 404);
   put(env, 'own', { id: 'site-2', repo: 'bob/oak', origin: 'https://bob.example' });
   out = await call(env, s, { site: 'site-2', plan: 'managed', preview: true });
   assert.deepEqual([out.status, out.body.code], [403, 'not_yours']);
+});
+
+// ─── The strict review of 21 December 2026 ──────────────────────────────────────────────────────────────────────────
+
+test('/cloud/me says change_plan only where a preview changes nothing: with the switch on and Stripe there', { skip: d1Skip }, async () => {
+  const says = async (extra, drop) => {
+    const env = world(extra), s = stripe();
+    if (drop) delete env[drop];
+    put(env, 'own');
+    const res = await hushed(() => withFetch(s.handler, () => worker.fetch(new Request('https://worker.example/cloud/me', { headers: { Authorization: 'Bearer tok', Origin: 'https://app.example' } }), env)));
+    const body = await res.json();
+    return [body.own_host_move, body.change_plan];
+  };
+  assert.deepEqual(await says({}), [true, true]);
+  assert.deepEqual(await says({ OWN_HOST_MOVE: 'off' }), [undefined, undefined]);
+  assert.deepEqual(await says({}, 'STRIPE_SECRET_KEY'), [true, undefined]);
+});
+
+test('a declined card on the way up: Stripe\'s notice of that bill does not touch the site; a renewal that fails still does', { skip: d1Skip }, async () => {
+  const NOW = Date.now(), env = world({ CARD_FAILED_NOTE: 'on', ACTIVITY_RECORD: 'on' });
+  const s = stripe({ start: NOW - 15 * DAY, end: NOW + 15 * DAY, post: () => jsonRes({ error: { type: 'card_error', code: 'card_declined' } }, 402) });
+  put(env, 'own');
+  const before = everything(env);
+  assert.equal((await press(env, s, { plan: 'managed', at: NOW, now: NOW })).body.code, 'charge_failed');
+  const bill = (billing_reason) => ({ id: 'in_9', billing_reason, status: 'open', parent: { subscription_details: { subscription: 'sub_site-1', metadata: { site_id: 'site-1' } } } });
+  const told = env.sent.length;
+  assert.equal((await notice(env, s, NOW + 1000, 'invoice.payment_failed', bill('subscription_update'))).status, 200);
+  assert.deepEqual([everything(env), env.sent.length], [before, told], 'still active, nobody is written to');
+  assert.equal((await ask(env, s, { plan: 'managed', now: NOW + 60e3 })).status, 200, 'and the change can be tried again');
+  await notice(env, s, NOW + 2000, 'invoice.payment_failed', bill('subscription_cycle'));
+  assert.equal(row(env).status, 'past_due');
+});
+
+test('a press from before a later change is answered by Stripe from memory: what stands at Stripe counts, and the person sees new figures', { skip: d1Skip }, async () => {
+  // Up, down, and the first press once more: hosting is not had at the Kiln Cloud price.
+  let env = world(), s = stripe({ pages: oakAt('https://www.oak.example') });
+  put(env, 'own');
+  assert.equal((await press(env, s, { plan: 'managed', at: T0 })).status, 200);
+  assert.equal((await press(env, s, { plan: 'cloud', at: T0 + 60e3, now: T0 + 60e3 })).status, 200);
+  let out = await press(env, s, { plan: 'managed', at: T0, now: T0 + 5 * 60e3 });
+  assert.deepEqual([out.status, out.body.code, row(env).plan, s.price, s.charged.length], [409, 'look_again', 'cloud', 'price_cloud', 1]);
+  out = await press(env, s, { plan: 'managed', at: T0 + 5 * 60e3, now: T0 + 5 * 60e3 });
+  assert.deepEqual([out.status, row(env).plan, s.price, s.charged.length], [200, 'managed', 'price_managed', 2], 'new figures, and it is charged');
+  // The reverse, a site we keep: not said to be on Kiln Cloud while hosting is paid.
+  env = world(); s = stripe({ price: 'price_managed' });
+  put(env, 'kept', { own_host: 'netlify' });
+  await press(env, s, { plan: 'cloud', at: T0 });
+  await press(env, s, { plan: 'managed', at: T0 + 60e3, now: T0 + 60e3 });
+  out = await press(env, s, { plan: 'cloud', at: T0, now: T0 + 5 * 60e3 });
+  assert.deepEqual([out.body.code, row(env).plan, row(env).move_state, s.price], ['look_again', 'managed', null, 'price_managed']);
+  // A yes from memory, and Stripe away right after it: not called done.
+  env = world(); s = stripe(); put(env, 'own');
+  s.saved.set(`plan:sub_site-1:price_managed:${T0 / 1000}`, [200, JSON.stringify({ id: 'sub_site-1' })]);
+  const real = s.handler; let gets = 0;
+  s.handler = (u, i = {}) => { if (String(u).includes('api.stripe.com') && (i.method || 'GET') === 'GET' && ++gets > 1) throw new Error('away'); return real(u, i); };
+  assert.deepEqual([(await press(env, s, { plan: 'managed', at: T0 })).body.code, row(env).plan], ['not_known', 'cloud']);
+});
+
+test('the same press twice at once: one charge, and the second is not told that nothing was changed', { skip: d1Skip }, async () => {
+  const env = world(), s = stripe({ slow: 30 });
+  put(env, 'own');
+  const [a, b] = await hushed(() => withFetch(s.handler, () => Promise.all([1, 2].map(() => switchPlan(env, { accountId: 'acct-1', siteId: 'site-1', plan: 'managed', at: T0, installationToken: token, putUp: async () => ({ status: 200, body: { ok: true } }), now: T0 })))));
+  assert.equal(a.status, 200);
+  assert.deepEqual([b.status, b.body.code, b.body.error], [503, 'not_known', PLAN_SAID.not_known]);
+  assert.deepEqual([s.charged, row(env).plan], [[500], 'managed']);
+  assert.ok(!env.sent.some(m => /no answer from Stripe/.test(m.raw)), 'the operator has nothing to look into');
+});
+
+test('nobody is charged an amount they were not shown: up without the moment of a preview looks again; in the free days, and down, nothing is charged and it goes through', { skip: d1Skip }, async () => {
+  const env = world(), s = stripe();
+  put(env, 'own');
+  for (const at of [null, undefined]) {
+    const out = await press(env, s, { plan: 'managed', at });
+    assert.deepEqual([out.status, out.body.code, s.changes(), row(env).plan], [409, 'look_again', [], 'cloud']);
+  }
+  const env2 = world(), s2 = stripe({ status: 'trialing', trialEnd: T0 + 4 * DAY });
+  put(env2, 'own', { status: 'trialing' });
+  assert.deepEqual([(await press(env2, s2, { plan: 'managed', at: null })).status, s2.charged], [200, []]);
+  const env3 = world(), s3 = stripe({ price: 'price_managed' });
+  put(env3, 'kept', { own_host: 'netlify' });
+  assert.deepEqual([(await press(env3, s3, { plan: 'cloud', at: null })).status, s3.charged], [200, []]);
+});
+
+test('a declined card that was put right: the same press gets the saved decline from Stripe, so new figures are asked for, and they go through', { skip: d1Skip }, async () => {
+  let good = false;
+  const env = world(), s = stripe({ post: () => (good ? null : jsonRes({ error: { type: 'card_error', code: 'card_declined', decline_code: 'generic_decline' } }, 402)) });
+  put(env, 'own');
+  const out = await press(env, s, { plan: 'managed', at: T0 });
+  assert.deepEqual([out.status, out.body.code, out.body.error], [402, 'charge_failed', PLAN_SAID.charge_failed]);
+  assert.match(PLAN_SAID.charge_failed, /Manage billing.+Overview.+Change payment method.+Save/);
+  good = true;
+  const again = await press(env, s, { plan: 'managed', at: T0, now: T0 + 60e3 });
+  assert.deepEqual([again.status, again.body.code, s.charged, row(env).plan], [409, 'look_again', [], 'cloud'], 'not called declined: nothing was tried');
+  const p = (await ask(env, s, { plan: 'managed', now: T0 + 60e3 })).body.preview;
+  assert.notEqual(p.at, T0);
+  assert.equal((await press(env, s, { plan: 'managed', at: p.at, now: T0 + 70e3 })).status, 200);
+  assert.deepEqual([s.charged, row(env).plan], [[p.today.cents], 'managed']);
+});
+
+test('a card the bank wants confirmed: said as that, and not as a card to check', { skip: d1Skip }, async () => {
+  // The first is what Stripe's sandbox answers for a card that needs the bank, with no decline_code.
+  for (const error of [{ type: 'card_error', code: 'subscription_payment_intent_requires_action' }, { type: 'card_error', code: 'card_declined', decline_code: 'authentication_required' }]) {
+    const env = world(), s = stripe({ post: () => jsonRes({ error }, 402) });
+    put(env, 'own');
+    const out = await press(env, s, { plan: 'managed' });
+    assert.deepEqual([out.status, out.body.code, out.body.error, row(env).plan], [402, 'needs_bank', PLAN_SAID.needs_bank, 'cloud']);
+  }
+});
+
+test('a site that moved and comes back keeps the address it had with us: in the preview, in the answer, and in the check that it is free', { skip: d1Skip }, async () => {
+  const env = world(), s = stripe(), had = 'https://robin-bakes-site1.kiln-sites.workers.dev';
+  put(env, 'own', { move_state: 'done', own_host: 'netlify', repo: 'ada/my-new-site', hosting: 'moved' });
+  env.kiln_cloud.exec("UPDATE hosting SET name = 'robin-bakes-site1', url = ?", had);
+  assert.match((await ask(env, s, { plan: 'managed' })).body.preview.changes[0], /^We put ada\/my-new-site up on our hosting, at robin-bakes-site1\.kiln-sites\.workers\.dev\./);
+  addSite(env, { id: 'other', account_id: 'acct-1', repo: 'ada/other', origin: had, plan: 'cloud', status: 'active' });
+  assert.equal((await ask(env, s, { plan: 'managed' })).body.code, 'address_taken');
+  env.kiln_cloud.exec("DELETE FROM sites WHERE id = 'other'");
+  assert.deepEqual((await press(env, s, { plan: 'managed' })).body.hosting, { up: true, address: had });
+  assert.equal(host(env).url, had);
+});
+
+test('a site with pages for its members does not leave our hosting: refused in the preview and in the change, before Stripe is asked; not known is not no', { skip: d1Skip }, async () => {
+  const pages = oakAt('https://www.oak.example'), over = { kept: { own_host: 'netlify' }, hosted: { origin: 'https://www.oak.example' } };
+  for (const shape of ['kept', 'hosted']) {
+    for (const [files, appToken, status, code, words] of [[['index.html', 'members/index.html'], token, 409, 'members_area', MOVE_SAID.members_area], [null, token, 503, 'check_try_again', PLAN_SAID.check_try_again],
+      [['index.html'], async () => null, ...(shape === 'kept' ? [503, 'check_try_again', PLAN_SAID.check_try_again] : [409, 'no_access', hostingSentence('no_access')])]]) {
+      const env = world(), s = stripe({ price: 'price_managed', pages, files });
+      put(env, shape, over[shape]);
+      const before = everything(env);
+      for (const out of [await ask(env, s, { plan: 'cloud', appToken }), await press(env, s, { plan: 'cloud', installationToken: appToken })]) assert.deepEqual([out.status, out.body.code, out.body.error], [status, code, words], shape);
+      assert.deepEqual([s.calls, everything(env)], [[], before]);
+    }
+    // A file that only looks like it is no members area, and up is never held up by one.
+    const env = world(), s = stripe({ price: 'price_managed', pages, files: ['index.html', 'members.html', 'blog/members/index.html'] });
+    put(env, shape, over[shape]);
+    assert.equal((await ask(env, s, { plan: 'cloud' })).status, 200);
+  }
+  const env = world(), s = stripe({ files: ['index.html', 'members/index.html'] });
+  put(env, 'own');
+  assert.equal((await ask(env, s, { plan: 'managed' })).status, 200);
+});
+
+test('the 21 days are given once: up and straight down again goes on from where the wait stopped, and a day on our hosting gives one back', { skip: d1Skip }, async () => {
+  const run = (env, s, now) => hushed(() => withFetch(s.handler, () => unfinishedMoves(env, { hasAccess: siteHasAccess, now })));
+  const env = world(), s = stripe({ price: 'price_managed', start: T0 - DAY, end: T0 + 400 * DAY });
+  put(env, 'kept', { own_host: 'netlify' });
+  env.kiln_cloud.exec("UPDATE accounts SET email = 'ada@oak.example'");
+  let now = T0;
+  const down = async () => {
+    const p = (await ask(env, s, { plan: 'cloud', now })).body.preview;
+    assert.equal((await press(env, s, { plan: 'cloud', at: p.at, now })).status, 200);
+    await notice(env, s, now + 1000);
+    return p.changes[1];
+  };
+  const up = async () => { assert.equal((await press(env, s, { plan: 'managed', at: now, now })).status, 200); };
+  assert.match(await down(), /for 21 days while you do that\./);
+  let live = 0;
+  for (let d = 0; d < 120; d++) {
+    now = T0 + d * DAY + 3600e3;
+    await run(env, s, now);
+    if (host(env).state === 'live') live++;
+    if (d % 20 === 19) { await up(); now += 60e3; await down(); }
+  }
+  assert.ok(live <= 22, `live ${live} of 120 days`);
+  // Its days are used up: the dialog says so, and a new month on our hosting gives them back.
+  env.kiln_cloud.exec("UPDATE hosting SET state = 'live'");
+  await up(); now += 60e3;
+  assert.match(await down(), /^The 21 days we keep the site up for a move were used before, so .+ stops showing it within a day, until the move is finished\./);
+  await up(); now += 5 * DAY;
+  assert.match(await down(), /^The site stays up at .+ until .+, 2027 while you do that, because some of the 21 days for a move were used before\./);
+  const half = { ...row(env) };
+  assert.equal(Math.round((now - half.move_waiting_at) / DAY), 16, 'five days on our hosting, five days back');
+  await up(); now += 40 * DAY;
+  assert.match(await down(), /for 21 days while you do that\./);
+  assert.deepEqual([row(env).move_waiting_at, row(env).move_notice_at, row(env).move_tried_at, row(env).move_state], [null, null, null, 'waiting']);
+});
+
+test('a site that came back and did not go up, then left again: its old copy comes down after all', { skip: d1Skip }, async () => {
+  const env = world(), s = stripe({ pages: oakAt('https://www.oak.example') });
+  put(env, 'own', { move_state: 'done', own_host: 'netlify', hosting: 'moved' });
+  env.kiln_cloud.exec("INSERT INTO own_moves (site_id, account_id, step, repo, host_origin, started_at, updated_at, done_at) VALUES ('site-1', 'acct-1', 'done', 'ada/oak', 'https://www.oak.example', 1, 1, ?)", T0 - 2 * DAY);
+  await press(env, s, { plan: 'managed', putUp: async () => ({ status: 409, body: { error: 'busy', code: 'busy' } }) });
+  assert.equal(host(env).state, 'ended');
+  assert.equal((await press(env, s, { plan: 'cloud', at: T0 + 60e3, now: T0 + 60e3 })).status, 200);
+  assert.equal(host(env).state, 'moved');
+  const job = (d) => hushed(() => withFetch(s.handler, () => afterMoves(env, { hasAccess: siteHasAccess, now: T0 + d * DAY })));
+  assert.equal((await job(8)).redirected, 1);
+  assert.equal((await job(38)).down, 1);
+  assert.equal(host(env), null);
+});
+
+test('the operator is told what Stripe\'s notice puts right and what it does not, and it is so', { skip: d1Skip }, async () => {
+  const cases = [
+    ['moving', {}, 'managed', 'price_cloud', /ends the wait and puts the address back up/, (r, h) => r.move_state === null],
+    ['kept', { own_host: 'netlify' }, 'cloud', 'price_managed', /own_host on the site's row is not netlify/, (r) => r.move_state === 'waiting'],
+    ['own', { move_state: 'done', hosting: 'moved' }, 'managed', 'price_cloud', /writes the plan and nothing else.+set move_state to NULL .+state to 'ended'/, (r, h) => r.move_state === 'done' && h.state === 'moved'],
+    ['own', {}, 'managed', 'price_cloud', /writes the plan and nothing else.+ask them to press Put it on Kiln's hosting/, (r, h) => h === null],
+    ['hosted', { origin: 'https://www.oak.example' }, 'cloud', 'price_managed', /writes the plan and nothing else.+stay on our hosting for good.+move_state to 'done'/, (r, h) => r.move_state === null && h.state === 'live'],
+  ];
+  const words = (env) => String(env.sent.at(-1).raw).replace(/=\r?\n/g, '').replace(/=([0-9A-F]{2})/g, (_, h) => String.fromCharCode(parseInt(h, 16))).replace(/\s+/g, ' ');
+  for (const [shape, over, plan, price, said, stands] of cases) for (const how of ['row', 'silent']) {
+    const env = world(), s = stripe({ price, pages: oakAt('https://www.oak.example') });
+    put(env, shape, over);
+    const real = env.kiln_cloud.prepare, answers = s.handler;
+    let sent = false;
+    if (how === 'row') env.kiln_cloud.prepare = (sql) => { if (/^UPDATE sites SET plan/.test(sql)) throw new Error('D1_ERROR: overloaded'); return real.call(env.kiln_cloud, sql); };
+    else s.handler = async (u, i = {}) => { const stripeHere = String(u).includes('api.stripe.com'); if (stripeHere && sent) throw new Error('away'); const out = await answers(u, i); if (stripeHere && i.method === 'POST') { sent = true; throw new Error('timeout'); } return out; };
+    const out = await press(env, s, { plan });
+    env.kiln_cloud.prepare = real; s.handler = answers;
+    assert.equal(how === 'row' ? out.body.recorded : out.body.code, how === 'row' ? false : 'not_known', `${shape} ${how}`);
+    assert.match(words(env), said, `${shape} ${how}`);
+    if (how === 'silent') assert.match(words(env), /If it still has the old price, nothing was changed/);
+    await notice(env, s, T0 + 60e3);
+    assert.ok(row(env).plan === plan && stands(row(env), host(env)), `${shape} ${how}: as the email says`);
+  }
 });

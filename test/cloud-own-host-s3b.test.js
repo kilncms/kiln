@@ -325,15 +325,18 @@ function stripeFake({ price = 'price_cloud', status = 'active', post = null, dow
   const calls = [];
   const handler = (url, init = {}) => {
     const u = new URL(String(url));
+    if (u.hostname === 'api.github.com') return cfOk();
     calls.push({ m: init.method || 'GET', path: u.pathname, body: init.body ? new URLSearchParams(String(init.body)) : null });
     if (u.hostname !== 'api.stripe.com') return cfOk();
     if (down) throw new Error('unreachable');
     if ((init.method || 'GET') === 'GET') return jsonRes({ id: u.pathname.split('/').pop(), status, items: { data: [{ id: 'si_1', price: { id: price } }] } });
-    return post ? post() : jsonRes({ id: 'sub', status });
+    if (post) return post();
+    price = new URLSearchParams(String(init.body)).get('items[0][price]');
+    return jsonRes({ id: 'sub', status });
   };
   return { calls, handler };
 }
-const switching = (env, fake, body, extra = {}) => hushed(() => withFetch(fake.handler, () => switchPlan(env, { accountId: 'acct-1', siteId: body.site, plan: body.plan, now: T0, ...extra })));
+const switching = (env, fake, body, extra = {}) => hushed(() => withFetch(fake.handler, () => switchPlan(env, { accountId: 'acct-1', siteId: body.site, plan: body.plan, at: T0, now: T0, installationToken: async () => 'ghs_app', ...extra })));
 
 test('the price switch: the item gets the other price by the same period at Stripe; the notice writes the plan; refusals and Stripe refusing change nothing', { skip: d1Skip }, async () => {
   const env = world('on', { STRIPE_PRICE_MANAGED_YEARLY: 'price_managed_year' });
@@ -345,7 +348,7 @@ test('the price switch: the item gets the other price by the same period at Stri
   const post = fake.calls.find(c => c.m === 'POST');
   assert.equal(post.path, '/v1/subscriptions/sub_site-1');
   // Review M4: up to hosting in a paid month is charged now, and made only when that charge goes through.
-  assert.deepEqual(Object.fromEntries(post.body), { 'items[0][id]': 'si_1', 'items[0][price]': 'price_managed', 'metadata[plan]': 'managed', proration_behavior: 'always_invoice', payment_behavior: 'error_if_incomplete' });
+  assert.deepEqual(Object.fromEntries(post.body), { 'items[0][id]': 'si_1', 'items[0][price]': 'price_managed', 'metadata[plan]': 'managed', proration_behavior: 'always_invoice', payment_behavior: 'error_if_incomplete', proration_date: String(T0 / 1000) });
   const s = env.kiln_cloud.row("SELECT * FROM sites WHERE id = 'site-1'");
   assert.equal(s.plan, 'managed', 'the plan on record is written at once; Stripe\'s notice writes the same one again');
   assert.equal(s.move_state, null, 'the wait is over: no reminders, no take-down');
@@ -405,14 +408,14 @@ test('the price switch puts a parked site back on Kiln\'s hosting: out of parked
   const h = env.kiln_cloud.row("SELECT * FROM hosting WHERE site_id = 'site-1'");
   assert.equal(h.state, 'failed', 'out of parked: the five-minute sweep publishes a failed row again');
   const s = env.kiln_cloud.row("SELECT * FROM sites WHERE id = 'site-1'");
-  assert.deepEqual([s.move_state, s.move_waiting_at, s.move_parked_at, s.chosen_plan], [null, null, null, 'hosting']);
+  assert.deepEqual([s.move_state, s.move_waiting_at, s.move_tried_at, s.move_parked_at, s.chosen_plan], [null, T0 - 22 * DAY, T0, null, 'hosting'], 'how long it waited stays on the row, for a later wait');
   // The job does not take it down again.
   assert.deepEqual((await job(env, T0 + DAY)).out, NONE);
 });
 
 test('the price switch\'s path: off, and "test" for somebody else, answer as a path the service does not have', { skip: d1Skip }, async () => {
   const ask = async (env, path) => {
-    const res = await hushed(() => withFetch(stripeFake().handler, () => worker.fetch(new Request(`https://worker.example${path}`, { method: 'POST', headers: { Authorization: 'Bearer tok', 'Content-Type': 'application/json', Origin: 'https://app.example' }, body: JSON.stringify({ site: 'site-1', plan: 'managed' }) }), env)));
+    const res = await hushed(() => withFetch(stripeFake().handler, () => worker.fetch(new Request(`https://worker.example${path}`, { method: 'POST', headers: { Authorization: 'Bearer tok', 'Content-Type': 'application/json', Origin: 'https://app.example' }, body: JSON.stringify({ site: 'site-1', plan: 'managed', at: Date.now() }) }), env)));
     return { status: res.status, text: await res.text() };
   };
   for (const mode of ['off', 'test']) {
@@ -510,7 +513,7 @@ test('review H2: the plan becomes hosting by Stripe\'s notice (a price changed i
   keptSite(env, 'site-k', { plan: 'managed', moveState: null, chosen: null, host: null });
   assert.equal((await stripeNotice(env, 'customer.subscription.updated', subAt('site-1', 'price_managed'))).status, 200);
   const s = env.kiln_cloud.row("SELECT * FROM sites WHERE id = 'site-1'");
-  assert.deepEqual([s.plan, s.move_state, s.chosen_plan, s.move_waiting_at, s.move_parked_at, s.move_notice_at], ['managed', null, 'hosting', null, null, null]);
+  assert.deepEqual([s.plan, s.move_state, s.chosen_plan, s.move_waiting_at, s.move_parked_at, s.move_notice_at], ['managed', null, 'hosting', T0 - 22 * DAY, null, T0 - 8 * DAY]);
   const h = env.kiln_cloud.row("SELECT * FROM hosting WHERE site_id = 'site-1'");
   assert.deepEqual([h.state, h.reason], ['failed', null], 'the five-minute sweep publishes a failed row again');
   assert.deepEqual((await job(env, T0)).out, NONE);
@@ -541,7 +544,7 @@ test('review M2-M4: no hosting price after the move; not Kiln Cloud while a doma
   // M2: moved. It can come back to our hosting (cloud-change-plan.test.js), and never without our app on its repository.
   keptSite(env, 'site-m', { moveState: 'done', state: 'moved', kept: 0 });
   let fake = stripeFake();
-  let out = await switching(env, fake, { site: 'site-m', plan: 'managed' });
+  let out = await switching(env, fake, { site: 'site-m', plan: 'managed' }, { installationToken: async () => null });
   assert.deepEqual([out.status, out.body.code], [409, 'no_access']);
   assert.deepEqual(fake.calls, []);
   // M3: a live domain on Kiln. The switch, then the payment page.

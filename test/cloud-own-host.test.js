@@ -22,6 +22,8 @@ import { ownHostMoveOn } from '../worker/engage.js';
 import { fakeKV, withFetch, jsonRes } from './worker-harness.js';
 import { cloudEnv, addSite, d1Skip } from './d1-fake.js';
 
+import { MOVE_SAID } from '../worker/own-move.js';
+
 const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
 const PEM = privateKey.export({ type: 'pkcs8', format: 'pem' });
 const SECRET = 'a-long-random-text-shared-with-the-runner';
@@ -32,7 +34,7 @@ const API = 'https://api.stripe.com/v1';
 
 /** GitHub, as far as starting an empty site and its copying job needs it (as in cloud-set-up-auto.test.js). */
 function fakeHub() {
-  const hub = { repos: new Map(), made: [], jobs: [], other: [], n: 0 };
+  const hub = { repos: new Map(), made: [], jobs: [], other: [], n: 0, kept: ['index.html'] };   // kept: the files of every site we keep, null for a GitHub that does not answer
   hub.handler = async (url, init) => {
     const u = new URL(url);
     if (u.hostname === 'api.stripe.com' && u.pathname === '/v1/checkout/sessions') return jsonRes({ id: 'cs_1', url: 'https://checkout.stripe.com/c/pay/cs_1' });
@@ -49,6 +51,8 @@ function fakeHub() {
       hub.repos.set(`kiln-sites/${body.name}`, new Map());
       return jsonRes({ full_name: `kiln-sites/${body.name}`, name: body.name, private: body.private === true, default_branch: 'main' }, 201);
     }
+    const at = p.match(/^\/repos\/kiln-sites\/site-[^/]+(\/git\/(?:ref|trees)\/.+)?$/);
+    if (at && m === 'GET') return !hub.kept ? jsonRes({}, 502) : !at[1] ? jsonRes({ default_branch: 'main' }) : at[1].startsWith('/git/ref/') ? jsonRes({ object: { sha: 'h1' } }) : jsonRes({ truncated: false, tree: hub.kept.map(path => ({ type: 'blob', path, sha: 's1', size: 10, mode: '100644' })) });
     if (p === JOBS && m === 'POST') { hub.jobs.push(body); return new Response(null, { status: 204 }); }
     const hit = p.match(/^\/repos\/(kiln-sites\/[^/]+)\/contents\/(.+)$/);
     const files = hit && hub.repos.get(hit[1]);
@@ -109,6 +113,7 @@ const same = (out) => {
 function keptSite(env, { id = 'site-1', host = 'netlify', plan = 'managed', status = 'trialing' } = {}) {
   addSite(env, { id, plan, status, kept: 1, repo: `kiln-sites/${id}`, origin: `https://${id}.kiln-sites.workers.dev` });
   if (host !== undefined) env.kiln_cloud.exec('UPDATE sites SET own_host = ?, chosen_plan = ? WHERE id = ?', host, host ? 'cloud' : null, id);
+  env.KILN.map.set(`itok:kiln-sites/${id}`, 'keep-token');
 }
 
 let seq = 0;
@@ -265,6 +270,19 @@ test('checkout on: Kiln Cloud for a site we keep whose host publishes from GitHu
     assert.equal(out.status, 400, `${site} ${q} ${out.text}`);
     assert.equal(out.json.code, code);
     assert.ok(!out.calls.some(c => c.url.startsWith(API)), 'Stripe is not asked');
+  }
+  // Pages for members only are private on our hosting alone: refused before the payment, by the month, the year, or from
+  // the plan on the row. On our hosting it is sold; when GitHub does not say, nothing is sold for a guess.
+  addSite(w.env, { id: 'site-again', plan: 'cloud', status: 'trialing', kept: 1, repo: 'kiln-sites/site-again', origin: 'https://again.kiln-sites.workers.dev' });
+  w.kv.map.set('itok:kiln-sites/site-again', 'keep-token');
+  for (const [files, status, code] of [[['index.html', 'members/index.html'], 409, 'members_area'], [null, 503, 'check_try_again']]) {
+    w.hub.kept = files;
+    for (const q of ['site=site-1&plan=cloud', 'site=site-1&plan=cloud&period=year', 'site=site-again']) {
+      const out = await checkout(w, q);
+      assert.deepEqual([out.status, out.json.code, out.json.error], [status, code, MOVE_SAID[code]], q);
+      assert.ok(!out.calls.some(c => c.url.startsWith(API)), 'Stripe is not asked');
+    }
+    assert.equal(sold((await checkout(w, 'site=site-1&plan=managed')).calls)['line_items[0][price]'], 'price_managed');
   }
   // A site not kept, with no plan=, is sold its own plan as today.
   assert.equal(sold((await checkout(w, 'site=site-gh')).calls)['line_items[0][price]'], 'price_cloud');

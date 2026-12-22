@@ -1279,3 +1279,18 @@ test('review L4: Kiln\'s own addresses are never the host\'s address, nor where 
   assert.deepEqual(await job(m, m.doneAt + 8 * DAY), { redirected: 1, down: 0, failed: 0 });
   assert.deepEqual(m.hub.cf, [], 'no upload');
 });
+
+test('a site with pages for its members: not one file is copied, whenever the pages came, and the stop says why', { skip: d1Skip }, async () => {
+  const w = world('on', { files: { ...keptFiles(), 'members/index.html': '<h1>Members</h1>' } });
+  await start(w);
+  const out = await name(w);
+  assert.deepEqual([out.status, out.json.code, out.json.error], [409, 'members_area', MOVE_SAID.members_area]);
+  assert.deepEqual([writesTo(w, TO), siteRow(w.env).kept, siteRow(w.env).origin], [[], 1, TEMP]);
+  assert.equal((await read(w)).json.move.said, MOVE_SAID.members_area, 'a page opened later reads why too');
+  // Given such pages after the copy: the move does not finish.
+  const w2 = world();
+  await start(w2); await name(w2); await copyAll(w2);
+  w2.source.write({ 'members/index.html': '<h1>Members</h1>' }, 'a members page');
+  const end = await host(w2);
+  assert.deepEqual([end.status, end.json.code, siteRow(w2.env).kept, w2.dest.read('members/index.html')], [409, 'members_area', 1, null]);
+});
