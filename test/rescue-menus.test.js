@@ -10,7 +10,7 @@ import os from 'node:os';
 import { findBrowser, loadPlaywright, startBrowser } from '../cli/render.mjs';
 import { attrsByNumber, carryMenu, changeMenu, graft, menuLines, opsOf, planMenu, unmarked, without } from '../cli/menus.mjs';
 import * as MENUS from '../cli/menus.mjs';
-import { changedPoints, goneFrom, leftOut, partsOf, saidBy, strangers } from '../cli/seen.mjs';
+import { changedPoints, leftOut, neverStood, partsOf, saidBy, strangers, toldOf } from '../cli/seen.mjs';
 import { withoutCommands } from '../worker/bring.js';
 import { stampPage, treeOf, unstampPage } from '../cli/visible.mjs';
 import { autotag } from '../src/autotag.js';
@@ -154,12 +154,21 @@ test('seen: what comes in sight when the menu opens and was not in the old open 
   assert.equal(strangers({ shut: [], open: look(html, url, ['Rye']), seen: anew, page, url }).length, 0);
 });
 
-test('seen: a link the old script took off its page is found with the row it stood in, and one it drew anew is not', () => {
-  const html = stampPage('<body><nav><ul><li><a href="/a/">A page</a></li><li><b>Staff</b><a href="/s/">Staff door</a></li><li><a href="/b/">Drawn anew</a></li></ul></nav></body>'), page = partsOf(html), k = (tag, words) => [...page].find(([, p]) => p.tag === tag && saidBy(page, [...page].find(([, q]) => q === p)[0]).includes(words))[0];
-  const nav = k('nav', 'Staff'), row = k('li', 'Staff'), away = new Set([row, k('b', 'Staff'), k('a', 'Staff'), k('a', 'Drawn')]), here = [...page.keys()].filter(x => !away.has(x)), url = 'https://old.example/';
-  assert.deepEqual(goneFrom({ seen: { here, links: [[null, 'drawnanew', 'https://old.example/b/']] }, page, url, roots: [nav] }), [row]);
-  assert.deepEqual(goneFrom({ seen: { here, links: [[null, 'drawnanew', 'https://old.example/b/'], [null, 'staffdoor', 'https://old.example/s/']] }, page, url, roots: [nav] }), []);
-  assert.deepEqual(goneFrom({ seen: { here }, page, url, roots: [nav] }), [], 'nothing is told of a page nobody asked');
+test('seen: what never had a place in the old menu is found with the row it stood in, words as well as links, and what a script drew anew is not', () => {
+  const html = stampPage('<body><nav><ul><li><a href="/a/">A page</a></li><li><b>Staff</b><a href="/s/">Staff door</a></li><li><a href="/b/">Drawn anew</a></li><li><a href="/c/">Bread</a><p>Trade price 1.10</p><select><option>One</option></select></li></ul></nav></body>'), page = partsOf(html), k = (tag, words) => [...page].filter(([x, p]) => p.tag === tag && saidBy(page, x).includes(words)).at(-1)[0];
+  const nav = k('nav', 'Staff'), row = k('li', 'Staff'), url = 'https://old.example/', away = [row, k('b', 'Staff'), k('a', 'Staff'), k('a', 'Drawn'), k('p', 'Trade')], stood = [...page.keys()].filter(x => !away.includes(x) && page.get(x).tag !== 'option');
+  const seen = { stood, list: [{ k: null, at: nav, kind: '', t: 'Drawn anew', h: 'https://old.example/b/' }], whole: [], links: [] }, of = (more = {}) => neverStood({ seen: { ...seen, ...more }, page, url, roots: [nav] });
+  assert.deepEqual(of(), [row, k('p', 'Trade')], 'a row whole, and in another only the words; an option has no place of its own');
+  assert.deepEqual(toldOf(page, of(), seen), ['Staff', 'Staff door', 'Trade price 1.10']);
+  assert.deepEqual(of({ links: [[null, 'staffdoor', 'https://old.example/s/']] }), [k('b', 'Staff'), k('p', 'Trade')], 'the link was drawn anew, the word beside it was not');
+  assert.deepEqual(neverStood({ seen: { list: [], whole: [] }, page, url, roots: [nav] }), [], 'nothing is told of a menu nobody looked at');
+});
+test('seen: a link whose address a script only hung something on, and a basket with another number, are no strangers', () => {
+  const html = stampPage('<body><nav><a href="/shop/">Shop</a><a href="/basket/">Basket (0)</a><a href="/door/">Door 12</a></nav></body>'), page = partsOf(html), url = 'https://old.example/', ks = [...page].filter(([, p]) => p.tag === 'a').map(([x]) => x), text = (i, t, h) => ({ k: ks[i], at: ks[i], a: ks[i], kind: '', i: 0, t, h });
+  const open = [text(0, 'Shop'), text(1, 'Basket (0)'), text(2, 'Door 12')], old = (...h) => ({ here: [...page.keys()], whole: [], list: [text(0, 'Shop', h[0]), text(1, 'Basket (2)', h[1]), text(2, 'Door 14', h[2])] });
+  const odd = (seen) => strangers({ shut: [], open, seen, page, url }).map(x => x.t);
+  assert.deepEqual(odd(old('https://old.example/shop/?ref=menu', 'https://old.example/basket/', 'https://old.example/door/')), ['Door 12']);
+  assert.deepEqual(odd(old('https://old.example/shop/sale/', 'https://old.example/checkout/', 'https://old.example/door/')), ['Shop', 'Basket (0)', 'Door 12'], 'another page is another page');
 });
 
 test('seen: two pictures are the same but for what changes on them, and what moves by itself does not count', () => {
@@ -189,7 +198,7 @@ test('menus: the report says where the menu was not tried, what is left out of i
   assert.match(text, /- Phone menu: \/a\/ has the same menu as a page we opened, and it was put in there too\. We did not open that page/);
   assert.ok(!L.some(l => /works/.test(l) && /not tried|\/a\//.test(l)), 'never "works" and "not tried" of one page');
   assert.match(text, /not tried on \/b\/, where the menu is not the same/);
-  assert.match(text, /"Trade prices", "Staff" are in the page, and we did not see them in the old site's open menu, so the menu of the copy leaves them out/);
+  assert.match(text, /"Trade prices", "Staff" are in the page, and we did not see them in the old site's open menu, so the phone menu of the copy leaves them out\. Look at the menu on a computer too: they may show there/);
   assert.match(text, /the list under "Cakes" does not open in the copy/);
   assert.match(text, /no time to open every list in the old menu, so "Rye" does not show/);
   assert.match(text, /another button that looks like one for a menu, "Shop categories"\. That one was not made to work/);
@@ -313,6 +322,13 @@ const FOUND = {
   tablet: { header: T + NAV('<li class="trade gone"><a href="/tablet/#t">Trade orders</a></li>'), css: `${Q}.trade{display:none}@media(min-width:700px){.trade{display:list-item}}`, js: TAKE + ROOMY },
   // a list that shows under a finger or the Tab key, with such a link in it
   finger: { header: T + NAV('<li class="has"><a href="/finger/#c">Cakes</a><ul class="low"><li><a href="/finger/#r">Rolls</a></li><li class="gone"><a href="/finger/#d">Dealer list</a></li></ul></li>'), css: `${Q}.low{display:none!important}.has:hover>.low,.has:focus-within>.low{display:block!important}`, js: TAKE + ROOMY },
+  // links and words the old site hides from outside the menu: by a name its script gives the page, by a style it writes, or only on a wider window
+  guest: { header: T + NAV('<li class="has"><a href="/guest/#c">Cakes</a><div class="low"><a href="/guest/#r">Rolls</a><p class="members"><a href="/guest/#d">Dealer list</a></p><p class="price">Trade price 1.10</p></div></li><li class="trade members"><a href="/guest/#t">Trade orders</a></li>'), css: `${Q}.low{display:none!important}.has:hover>.low,.has:focus-within>.low{display:block!important}.trade{display:none}@media(min-width:600px){.trade{display:list-item}}.is-guest .members{display:none!important}`, js: `document.body.classList.add('is-guest'); document.head.insertAdjacentHTML('beforeend', '<style>.price{display:none}</style>'); ${ROOMY}` },
+  // a link a tablet has and a phone has not, for everybody; and one the script puts in front of the others
+  more: { header: T + NAV('<li class="trade"><a href="/more/#t">Book a table</a></li>'), css: `${Q}.trade{display:none}@media(min-width:700px){.trade{display:list-item}}`, js: `document.querySelector('#p ul').insertAdjacentHTML('afterbegin', '<li><a href="/more/#x">Christmas offers</a></li>'); ${ROOMY}` },
+  // a button that signs out, in the header of a page without a phone menu, and one in a menu that only its name tells of
+  door: { header: '<button class="nav-btn nav-logout" id="nav-out"><i></i></button>', js: "document.getElementById('nav-out').onclick = () => fetch('/off?by=button');" },
+  names: { header: T + NAV('<li><button class="js-logout"><i>x</i></button><a class="done" href="/names/#i">Sign in again</a></li><li><button class="go">Session</button><a class="done" href="/names/#j">Again</a></li>'), css: `${Q}.done{display:none}`, js: `${ROOMY}document.querySelector('.js-logout').onclick = () => fetch('/off?by=name'); document.querySelector('.go').onclick = () => fetch('/api/logout?now=1');` },
   // a list that opens by a drawing
   drawing: { header: T + NAV('<li><a href="/drawing/#c">Cakes</a><svg class="ar" viewBox="0 0 9 9" width="24" height="24"><path d="M1 3l3 3 3-3"/></svg><ul class="low"><li><a href="/drawing/#r">Rolls</a></li></ul></li>'), css: `${Q}.q .low{display:none}.q .op>.low{display:block}.ar{cursor:pointer}`, js: `${ROOMY}document.querySelector('svg.ar').addEventListener('click', (e) => e.currentTarget.parentElement.classList.toggle('op'));` },
   // a list that waits beside the menu, in a menu whose look the script brings with it
@@ -329,7 +345,7 @@ const made = {};
 /** Each of the two sites is copied once, the way the service does it: a plain run, with --menu-shim, into a folder named from where it runs. */
 const ready = (which = 'site', SITE = SITES[which]) => (made[which] ||= (async () => {
   const got = [], site = await listen((req, res) => {
-    if (req.method !== 'GET' || /^\/(basket|off)/.test(req.url)) got.push(`${req.method} ${req.url}`);
+    if (req.method !== 'GET' || /^\/(basket|off|api)/.test(req.url)) got.push(`${req.method} ${req.url}`);
     const k = new URL(req.url, 'http://x').pathname.replace(/^\/|\/$/g, '') || Object.keys(SITE)[0];
     if (!SITE[k]) { res.writeHead(404).end(); return; }
     const html = doc({ title: k, all: Object.keys(SITE), ...SITE[k] });
@@ -596,17 +612,21 @@ test('menus, in a browser: the old site is sent nothing while its menu is tried,
 });
 test('menus, in a browser: a link the old script had taken away stays out of the open menu at the width of a tablet, under a finger and with the Tab key', { skip: SKIP, timeout: 900000 }, async () => {
   const { b, url, report } = await ready('found');
-  for (const [kind, width, gone, there] of [['tablet', 760, 'Trade orders', 'First'], ['finger', 390, 'Dealer list', 'Rolls'], ['finger', 760, 'Dealer list', 'Rolls']]) {
-    const page = await b.newPage({ viewport: { width, height: 844 } }), all = new Set(), look = async () => { await page.waitForTimeout(60); for (const w of await inSight(page)) all.add(w); };
+  for (const [kind, width, gone, there] of [['tablet', 760, 'Trade orders', 'First'], ['finger', 390, 'Dealer list', 'Rolls'], ['finger', 760, 'Dealer list', 'Rolls'], ['guest', 390, 'Dealer list', 'Rolls'], ['guest', 760, 'Dealer list', 'Rolls'], ['guest', 760, 'Trade orders', 'Rolls'], ['more', 390, 'Book a table', 'First'], ['more', 760, 'Trade orders', 'Book a table']]) {
+    const page = await b.newPage({ viewport: { width, height: 844 } }), all = new Set(), words = new Set(), look = async () => { await page.waitForTimeout(60); for (const w of await inSight(page)) all.add(w); for (const w of await page.evaluate(() => [...document.querySelectorAll('#p p')].filter(e => e.checkVisibility()).map(e => e.textContent.trim()))) words.add(w); };
     try {
       await page.goto(`${url}/${kind}/`); await press(page); await look();
       for (const a of await page.locator('#p li:visible').all()) { await a.hover({ timeout: 2000 }).catch(() => {}); await look(); }
       for (let i = 0; i < 9; i++) { await page.keyboard.press('Tab'); await look(); }
       assert.ok(all.has(there), `${kind} at ${width}: ${[...all]}`);
       assert.ok(!all.has(gone), `${kind} at ${width}: ${[...all]}`);
+      assert.ok(!words.has('Trade price 1.10'), `${kind} at ${width}: words that are no link`);
     } finally { await page.close(); }
   }
   assert.match(report, /"Trade orders".*in the page, and we did not see/);
+  assert.match(report, /"Trade price 1\.10"/);
+  assert.match(report, /"Christmas offers" was in the old site's menu, written there by a script, and is not in the copy's/);
+  assert.ok(!/"Rolls"[^.]*we did not see/.test(report), 'what opens under a finger is not said to be left out');
 });
 test('menus, in a browser: a list opens by a drawing, and one that waits beside the menu comes over it as broad as it was', { skip: SKIP, timeout: 900000 }, async () => {
   const { b, url, old } = await ready('found');

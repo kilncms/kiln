@@ -594,7 +594,13 @@ export function inPage() {
     return e && c >= 15 ? e.getAttribute(K) : null;
   }
 
-  window.__kilnSeen = { askedFor, tour, scan, told, pair, pairFirst, added, addresses, sliders, calledBy, openers, cover, stillSeen, piece, clear: () => best.clear(), help: { finish, clippedAway, squash, isBig, NOTICE, CLONE } };
+  /** What the page's script has written on these parts: { k: { cls, style, data } }. */
+  function wrote(ks) {
+    const out = {};
+    for (const k of ks) { const e = document.querySelector(`[data-kx="${k}"]`); if (e) out[k] = { cls: classOf(e), style: e.getAttribute('style') || '', data: dataOf(e) }; }
+    return out;
+  }
+  window.__kilnSeen = { askedFor, wrote, tour, scan, told, pair, pairFirst, added, addresses, sliders, calledBy, openers, cover, stillSeen, piece, clear: () => best.clear(), help: { finish, clippedAway, squash, isBig, NOTICE, CLONE } };
 }
 
 // ─── what is missing, and why ────────────────────────────────────────────────
@@ -713,43 +719,59 @@ const otherSize = (o, c) => [2, 3].some(i => Math.abs(o.box[i] - c.box[i]) > Mat
 const ALWAYS = -100000;
 /** Names that tell what a part is doing just now, not how wide the page is. */
 const DOING = /active|open|current|select|hover|focus|scroll|stick|clone|duplicate|load|ready|animat|visible|shown?|in-?view|lazy|slide|swiper|slick|expand|collaps/i;
+/** Between a phone (390) and a computer (1440) the old page is asked again what its script has written there: what fits a computer is too wide for a tablet. */
+const BETWEEN = [800, 1024, 1200], FROM = [0, 768, 1024, 1200, 1440];
+/** What one part says at each of the five widths, the phone first; where nobody asked in between, a computer's holds from 768 pixels on. */
+const fiveOf = (orig, k) => { const wide = orig.wide.parts[k], b = orig.between; return [orig.narrow.parts[k], ...BETWEEN.map(w => (b ? b[w]?.[k] || {} : wide)), wide]; };
+/** One value for each width, undefined where there is none → [{ w, v }]: from where to where each holds. w '' for every width, 'narrow', 'wide', or "1024-1199", "1200-". */
+export function spansOf(values) {
+  const out = [];
+  for (let i = 0; i < 5; i++) {
+    if (values[i] === undefined) continue;
+    let e = i; while (e < 4 && values[e + 1] === values[i]) e++;
+    out.push({ v: values[i], w: i === 0 ? (e === 4 ? '' : e === 0 ? 'narrow' : `0-${FROM[e + 1] - 1}`) : e === 4 ? (i === 1 ? 'wide' : `${FROM[i]}-`) : `${FROM[i]}-${FROM[e + 1] - 1}` });
+    i = e;
+  }
+  return out;
+}
+/** [{ k, w, name, v }] → [{ k, w, [as]: { name: v } }]: what one part is told at one width, together. */
+const gathered = (l, as) => { const by = new Map(); for (const { k, w, name, v } of l) { const key = `${k}|${w}`; if (!by.has(key)) by.set(key, { k, w, [as]: {} }); by.get(key)[as][name] = v; } return [...by.values()]; };
 /**
- * The classes the old site's script gives its parts at one width only (a phone
- * style that waits for "sqs-narrow-width", "is-mobile"): [{ k, w, c }].
+ * The classes the old site's script gives its parts at some widths only (a
+ * phone style that waits for "sqs-narrow-width", "is-mobile"): [{ k, w, c }].
  */
 export function widthClasses(orig, tree) {
   const out = [], all = (v) => String(v || '').split(/\s+/).filter(Boolean);
-  for (const w of WIDTHS) for (const [k, o] of Object.entries(orig[w].parts)) {
-    const there = orig[w === 'wide' ? 'narrow' : 'wide'].parts[k], own = tree.get(k);
-    if (!there || !own || there.cls === o.cls) continue;
-    const no = new Set([...all(own.cls), ...all(there.cls)]);
-    for (const c of all(o.cls)) if (!no.has(c) && !DOING.test(c)) out.push({ k, w, c });
+  for (const [k, own] of tree) {
+    const a = orig.wide.parts[k], b = orig.narrow.parts[k];
+    if (!a || !b || a.cls === b.cls) continue;
+    const at = fiveOf(orig, k).map(o => new Set(all(o?.cls))), first = new Set(all(own.cls));
+    for (const c of new Set(at.flatMap(s => [...s]))) if (!first.has(c) && !(at[0].has(c) && at[4].has(c)) && !DOING.test(c)) for (const { w } of spansOf(at.map(s => (s.has(c) ? 1 : undefined)))) out.push({ k, w, c });
   }
   return new Set(out.map(x => x.c)).size > 16 ? [] : out;
 }
 /**
  * The settings the old site's script writes on its parts: what the style sheet
  * reckons with ("--text-size: 26.6%") and how many stand beside each other
- * ("grid-template-columns: repeat(3, 1fr)"): [{ k, w, d }], w '' where both widths
+ * ("grid-template-columns: repeat(3, 1fr)"): [{ k, w, d }], w '' where all widths
  * have the same. A length in pixels that differs from width to width is left
  * out: it was reckoned for that one window.
  */
 export function wroteSettings(orig, tree) {
-  const out = [], of = (style) => new Map([...String(style || '').matchAll(/(?:^|;)\s*(--[\w-]+|grid(?:-[a-z]+)*|(?:column-|row-)?gap|columns|column-count|flex-(?:direction|wrap|flow)|justify-content|align-items|order)\s*:\s*([^;"{}<>]+)/g)].map(m => [m[1], m[2].trim()]));
+  const out = [], length = (v) => /\d(px|r?em|vh|vw)\b/.test(v || ''), of = (style) => new Map([...String(style || '').matchAll(/(?:^|;)\s*(--[\w-]+|grid(?:-[a-z]+)*|(?:column-|row-)?gap|columns|column-count|flex-(?:direction|wrap|flow)|justify-content|align-items|order)\s*:\s*([^;"{}<>]+)/g)].map(m => [m[1], m[2].trim()]));
   for (const [k, was] of tree) {
-    const [a, b] = WIDTHS.map(w => orig[w].parts[k]);
+    const a = orig.wide.parts[k], b = orig.narrow.parts[k];
     if ((!a || a.style === was.style) && (!b || b.style === was.style)) continue;
-    const own = of(was.style), at = [a, b].map(o => o && of(o.style)), both = {}, only = [{}, {}];
+    const own = of(was.style), five = fiveOf(orig, k).map(o => o && of(o.style)), at = b ? five : five.map(m => m || five[4]);
     for (const name of new Set(at.flatMap(m => (m ? [...m.keys()] : [])))) {
-      const v = at.map(m => m?.get(name));
-      const same = v[0] !== undefined && (v[0] === v[1] || !at[1]);
-      // a length that the style sheet reckons with and that a phone has too may be left from the wide window: for that one only
-      if (same) { if (v[0] !== own.get(name)) (/^--/.test(name) && /\d(px|r?em|vh|vw)\b/.test(v[0]) ? only[0] : both)[name] = v[0]; continue; }
-      v.forEach((x, i) => { if (x !== undefined && x !== own.get(name) && !/\d(px|r?em|vh|vw)\b/.test(x)) only[i][name] = x; });
+      let v = at.map(m => m?.get(name));
+      if (v.every(x => x === v[0])) {
+        // a length that the style sheet reckons with and that a phone has too may be left from the wide window: not for the phone
+        if (v[0] !== own.get(name)) out.push({ k, w: /^--/.test(name) && length(v[0]) ? 'wide' : '', name, v: v[0] });
+      } else if (!v.some(length)) for (const s of spansOf(v)) if (s.v !== own.get(name)) out.push({ k, w: s.w, name, v: s.v });
     }
-    for (const [w, d] of [['', both], [WIDTHS[0], only[0]], [WIDTHS[1], only[1]]]) if (Object.keys(d).length) out.push({ k, w, d });
   }
-  return out;
+  return gathered(out, 'd');
 }
 const share = (a, b) => (Math.max(0, Math.min(a[0] + a[2], b[0] + b[2]) - Math.max(a[0], b[0])) * Math.max(0, Math.min(a[1] + a[3], b[1] + b[3]) - Math.max(a[1], b[1]))) / Math.max(1, Math.min(a[2] * a[3], b[2] * b[3]));
 /** How much of these boxes lies on the one before or after it, 0 to 1. */
@@ -796,20 +818,15 @@ export function spreadOf({ p, kids, from }, box, parts) {
   return out;
 }
 
-/** The data attributes the old site's script writes where the style sheet asks for them ("data-gallery-images: 3"): [{ k, w, set }], w '' where both widths have the same. */
+/** The data attributes the old site's script writes where the style sheet asks for them ("data-gallery-images: 3"): [{ k, w, set }], w '' where all widths have the same. */
 export function wroteData(orig, tree, asked = []) {
   const out = [], names = new Set(asked);
   if (names.size) for (const [k, was] of tree) {
-    const at = WIDTHS.map(w => orig[w].parts[k]).map(o => o && (o.data || {})), all = [{}, {}, {}];
-    for (const name of new Set(at.flatMap(d => Object.keys(d || {})))) {
-      if (!names.has(name)) continue;
-      const v = at.map(d => d?.[name]);
-      const good = (x) => x !== undefined && x !== was.data?.[name] && !DOING.test(`${name} ${x}`);
-      if (v[0] === v[1] || !at[1]) { if (good(v[0])) all[2][name] = v[0]; } else v.forEach((x, i) => { if (good(x)) all[i][name] = x; });
-    }
-    [WIDTHS[0], WIDTHS[1], ''].forEach((w, i) => { if (Object.keys(all[i]).length) out.push({ k, w, set: all[i] }); });
+    const five = fiveOf(orig, k).map(o => o && (o.data || {})), at = five[0] ? five : five.map(d => d || five[4]);
+    for (const name of new Set(at.flatMap(d => Object.keys(d || {})))) if (names.has(name)) for (const { w, v } of spansOf(at.map(d => d?.[name]))) if (v !== was.data?.[name] && !DOING.test(`${name} ${v}`)) out.push({ k, w, name, v });
   }
-  return out.length > 400 ? [] : out;
+  const all = gathered(out, 'set');
+  return all.length > 400 ? [] : all;
 }
 /** How far the parts of a copy are from as wide, and their words from as large, as they were: the sum of the shares by which they differ, over both widths. */
 export function offLook(orig, copy) {
@@ -852,7 +869,6 @@ export function forceOf(ways, live) {
 
 // ─── the added style sheet ───────────────────────────────────────────────────
 
-const NARROW_AT = 767.98;
 /** The rules the copy needs, each once however many parts and pages use it. */
 export function newRules() {
   const ids = new Map();
@@ -871,7 +887,8 @@ export function newRules() {
       for (const r of ids.values()) {
         if (use && !use.has(r.id)) continue;
         const rule = `[data-kiln-shown~="${r.id}"] {\n${r.text}\n}`;
-        out.push(r.only === 'narrow' ? `@media (max-width: ${NARROW_AT}px) {\n${rule}\n}` : r.only === 'wide' ? `@media (min-width: 768px) {\n${rule}\n}` : rule);
+        const [from, to] = r.only === 'narrow' ? [0, 767] : r.only === 'wide' ? [768, 0] : r.only.split('-').map(Number);
+        out.push(r.only ? `@media ${[from && `(min-width: ${from}px)`, to && `(max-width: ${to}.98px)`].filter(Boolean).join(' and ')} {\n${rule}\n}` : rule);
       }
       return out.length ? `/* Parts one of the old site's scripts showed, found by opening the old page and this copy side by side. */\n${out.join('\n')}\n` : '';
     },
@@ -1444,6 +1461,7 @@ const rulesOf = (ch) => [...new Set([...[...ch.force.values()].flat(), ...ch.mad
 // ─── the browser ─────────────────────────────────────────────────────────────
 
 const TYPES = { '.css': 'text/css', '.js': 'text/javascript', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.avif': 'image/avif', '.woff2': 'font/woff2', '.woff': 'font/woff', '.ttf': 'font/ttf', '.otf': 'font/otf', '.ico': 'image/x-icon', '.mp4': 'video/mp4', '.webm': 'video/webm' };
+const EFFECT = /(^|[/_.?=&-])(log|sign)[-_]?(out|off)([/_.?=&-]|$)|[/_?=&-](empty|clear|delete|remove|destroy|unsubscribe|reset)([/_?=&-]|$)/i;
 const within = (ms, what) => { let t; return Promise.race([what, new Promise((_, no) => { t = setTimeout(() => no(new Error('it took too long')), ms); })]).finally(() => clearTimeout(t)); };
 
 /**
@@ -1514,6 +1532,7 @@ export async function openChecker({ browser: which, held = () => null, out, shee
         const q = route.request(), u = q.url();
         if (COUNTERS.test(u)) return route.abort();
         if ((hands || pressing) && !/^(GET|HEAD|OPTIONS)$/.test(q.method())) return route.abort();     // nothing is sent while the page is tried out
+        if ((hands || pressing) && /^(xhr|fetch|ping|eventsource|other)$/.test(q.resourceType()) && EFFECT.test(u.slice(u.indexOf('/', 8)))) return route.abort();       // nor asked for what signs out or empties
         if (!drawn && first && q.isNavigationRequest() && q.frame() === page.mainFrame()) { first = false; return route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: stamped }); }
         if (q.method() === 'GET' && ['stylesheet', 'image', 'font'].includes(q.resourceType())) { const f = held(u); if (f) return answer(route, f); }
         // the page may not leave for another one while it is being looked at
@@ -1537,6 +1556,13 @@ export async function openChecker({ browser: which, held = () => null, out, shee
         else if (!drawn) (await page.evaluate(() => window.__kilnSeen.stillSeen())).forEach((yes, i) => { if (!yes && seenWide.added.made[i]) seenWide.added.made[i].wide = true; });
         return more;
       } });
+      // what the script writes at a phone's or a computer's width is asked for in between too
+      const asks = treeOf(stamped), at = { ...seen }, told = [...widthClasses(at, asks), ...wroteSettings(at, asks), ...wroteData(at, asks, await page.evaluate(() => window.__kilnSeen.askedFor()))];
+      if (told.length) {
+        const ks = [...new Set(told.map(x => String(x.k)))];
+        seenWide.between = {};
+        for (const w of BETWEEN) { await page.setViewportSize({ width: w, height: WIDE.height }); await page.waitForTimeout(260); seenWide.between[w] = await page.evaluate((l) => window.__kilnSeen.wrote(l), ks); }
+      }
       await page.setViewportSize(WIDE);
       await page.waitForTimeout(150);
       const opened = await within(12000, page.evaluate(() => window.__kilnSeen.openers())).catch(() => []);
@@ -1559,7 +1585,7 @@ export async function openChecker({ browser: which, held = () => null, out, shee
       };
       return { ...all, leave, trial: async () => {
         pressing = true;
-        try { const t = await within(24000, trialMenu(page, { stamped, wideSeen })); return t.state === 'shut' ? await again().catch(() => t) : t; } finally { await leave(); }
+        try { const t = await within(32000, trialMenu(page, { stamped, wideSeen })); return t.state === 'shut' ? await again().catch(() => t) : t; } finally { await leave(); }
       } };
     } finally { if (!stays) await leave(); }
   }
@@ -1775,7 +1801,11 @@ export async function compareAll({ checker, rules, pages, clean, fetch: bring, u
       const c = bestOf.ch ? copyChanges(bestOf.ch) : { ...newChanges(), script: shim }, was = shape;
       const pictured = (w) => { const o = orig[w].parts, has = (k) => o[k]?.kind === 'picture' || !!o[k]?.bg || (tree.get(k)?.kids || []).some(has); return has; };
       for (const x of heap) for (const [k, d] of spreadOf(x, orig[x.w].parts[x.p].box, x.kids.map(k => ({ k, picture: pictured(x.w)(k) })))) c.force.set(k, [...new Set([...(c.force.get(k) || []), rules.name(d, x.w)])]);
-      const look = await make(c), left = heapsOf(orig, look, tree, taken), far = distance(orig, look, shape) + costOf(unseenPieces(planned, look));
+      let look = await make(c);
+      // a tile with nothing but a picture behind it is as high as the script made it
+      const low = heap.flatMap(x => x.kids.map((k, i) => ({ x, k, h: Math.round(x.from[i][3]) })).filter(({ k, h }) => (look[x.w].parts[k]?.box[3] || 0) < h * 0.7));
+      if (low.length) { for (const { x, k, h } of low) c.force.set(k, [...new Set([...(c.force.get(k) || []), rules.name({ 'min-height': `${h}px`, 'box-sizing': 'border-box' }, x.w)])]); look = await make(c); }
+      const left = heapsOf(orig, look, tree, taken), far = distance(orig, look, shape) + costOf(unseenPieces(planned, look));
       const tall = heap.some(x => { const a = orig[x.w].parts[x.p].box[3], b = look[x.w].parts[x.p]?.box[3] || 0; return b < a * 0.5 || b > a * 1.9 + 80; });
       if (process.env.KILN_SAY) console.error('  heap', heap.length, left.length, tall, far, bestOf.d);
       if (left.length < heap.length && !tall && far <= bestOf.d + 1) { bestOf = { ...bestOf, d: far, look, ch: c, shape }; heap = left; } else shape = was;
