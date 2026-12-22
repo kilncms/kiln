@@ -8574,6 +8574,9 @@ function pageSettingsPanel() {
   };
 }
 
+/** An address as a person reads it: “/über uns.html”, not its coded form. For text only, never for markup. */
+function saidAddress(url) { try { return decodeURI(url); } catch { return url; } }
+
 /** What deleted-pages.js needs of the editor, for its list and for "Bring it back" right after a delete. */
 function deletedDeps() {
   return { gh: state.gh, repo: cfg.repo, branch: cfg.branch || 'main', root: cfg.root || '', modal, escapeHtml, stopped, notDone,
@@ -8581,8 +8584,8 @@ function deletedDeps() {
     watch: ({ url, text, sha, still }) => {
       _sitePagesCache = null;
       forgetPages();
-      journalAdd({ type: text === null ? 'url' : 'compare', target: url, ...(text === null ? {} : { expect: djb2(text) }), desc: url, sha,
-        going: `Brought back. “${url}” is going live… usually under a minute`, ...(still ? { notYet: Date.now() + 90000 } : {}) });
+      journalAdd({ type: text === null ? 'url' : 'compare', target: url, ...(text === null ? {} : { expect: djb2(text) }), desc: saidAddress(url), sha,
+        going: `Brought back. “${saidAddress(url)}” is going live…${still ? ' about two minutes' : ' usually under a minute'}`, ...(still ? { notYet: Date.now() + 90000 } : {}) });
     } };
 }
 

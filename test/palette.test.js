@@ -63,3 +63,9 @@ test('search: without a repository to list, the site\'s pages are the ones this 
 test('search: the hints at the foot are for a keyboard, and are not shown where there is none', () => {
   assert.match(src, /class="kiln-pal-foot kiln-keys-only"/);
 });
+
+test('search: "Deleted pages" answers to its other names from the start of a word only', async () => {
+  const { asksForDeleted } = await import('../src/editor/palette.js');
+  for (const q of ['del', 'Deleted pages', 'restore', 'bring back', 'trash', 'recov', 'undelete']) assert.equal(asksForDeleted(q), true, q);
+  for (const q of ['cover', 'store', 'age', 'over', 'rash', 'lete']) assert.equal(asksForDeleted(q), false, q);
+});

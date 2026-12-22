@@ -193,6 +193,11 @@ function matchSort(q, rows) {
  * comes last, since the page looked for may be a deleted one.
  */
 const GONE = { name: 'Deleted pages', text: 'Deleted pages, removed pages: bring back, restore, recover, undelete, trash', hint: 'bring one back' };
+/** Do the typed words ask for it? From the start of a word only: "cover" is a part of the page, not "recover". */
+export function asksForDeleted(q) {
+  const typed = q.trim().toLowerCase(), text = GONE.text.toLowerCase();
+  return text.split(/[^a-z]+/).some(w => w && w.startsWith(typed)) || (typed.includes(' ') && text.includes(typed));
+}
 const goneRow = () => (deps.openDeleted && !generated() ? [{ ...GONE, run: deps.openDeleted }] : []);
 
 /** The list of pages is read again the next time it is opened: a page was brought back. */
@@ -327,7 +332,7 @@ function render() {
   add('Actions', matchSort(q, actionRows()).slice(0, 8));
   const there = matchSort(q, pageRows()).slice(0, 8);
   const gone = goneRow();
-  const asked = !q || (gone.length && GONE.text.toLowerCase().includes(q.toLowerCase()));
+  const asked = !q || (gone.length > 0 && asksForDeleted(q));
   add('Pages', asked ? [...there, ...gone] : there);
   add('On this page', matchSort(q, fieldRows()).slice(0, 8).map(r => found(q, r)));
   if (q) add('Elsewhere on this page', elsewhereRows(q));
