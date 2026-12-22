@@ -297,8 +297,8 @@ test('check: a trial that ended is said in a line of its own at the top, and the
   w = world(withKiln(), { site: { status: 'past_due', stripe_subscription_id: 'sub_1' } });
   w.env.kiln_cloud.exec('UPDATE sites SET access_until = 1 WHERE id = ?', 'site-1');
   r = await check(w);
-  assert.match(r.by.editing.detail, /because a payment did not go through\. Update your card under Manage billing/);
-  assert.deepEqual(r.by.editing.fix, { action: 'portal', label: 'Manage billing' });
+  assert.match(r.by.editing.detail, /because a payment did not go through\. Pay with a new card/);
+  assert.deepEqual(r.by.editing.fix, { action: 'portal', label: 'Update the card' });
 
   // Cancelled but paid up for now: editing is on, so there is no such line.
   w = world(withKiln(), { site: { status: 'canceled', stripe_subscription_id: 'sub_1' } });

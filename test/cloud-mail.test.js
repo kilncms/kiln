@@ -353,8 +353,8 @@ test('the words: a paid site whose plan ended is told the day it comes down, wha
   // A payment that failed: the plan is still there, so the card is put right, and nobody is sent to pay twice.
   const failed = [editingStoppedMail({ ...about, pastDue: true }), hostingEndingMail({ ...about, pastDue: true })];
   assert.match(failed[0].text, /The last payment for rosasbakery\.example has not gone through, so editing through Kiln is switched off for now\./);
-  assert.match(failed[0].text, /To turn editing back on and keep the site up, open Manage billing on your Kiln account page and update the card\./);
-  assert.match(failed[1].text, /To keep it up, open Manage billing on your Kiln account page before then and update the card\./);
+  assert.match(failed[0].text, /To turn editing back on and keep the site up, open your Kiln account page and press Update the card on the site's row\. On Stripe's page, press your plan, then Update payment method\. Add your card and press Pay and save\. That pays the open bill, and the new card is used from then on\./);
+  assert.match(failed[1].text, /To keep it up, open your Kiln account page before then and press Update the card on the site's row\. On Stripe's page, press your plan, then Update payment method\. Add your card and press Pay and save\. That pays the open bill, and the new card is used from then on\./);
   for (const m of failed) assert.doesNotMatch(m.text, /Subscribe/);
   for (const m of [stopped, soon, ...failed]) {
     assert.match(m.text, new RegExp(`\\n${DASH}\\n`), 'the dashboard is a line of its own');
@@ -411,7 +411,7 @@ test('a paid, hosted site whose plan ended: its owner is told once when editing 
     `Editing is off for club.example, and the site stays online until ${dayWords(again + 30 * DAY)}`,
     `club.example comes down on ${dayWords(again + 30 * DAY + 60e3)}`,
   ]);
-  assert.match(mail.out[2].text, /open Manage billing on your Kiln account page and update the card/);
+  assert.match(mail.out[2].text, /open your Kiln account page and press Update the card on the site's row/);
   assert.equal(mail.out.every(m => /club\.example/.test(m.subject)), true, 'nobody else was written to');
 });
 

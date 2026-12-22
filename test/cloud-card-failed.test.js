@@ -106,10 +106,10 @@ test('card failed: the email names the site, says what has not been switched off
 
 The last charge for club.example didn't go through. Nothing has been switched off yet, and you can keep editing. Editing stops on Monday, December 28 unless a payment goes through before then.
 
-To pay, open your Kiln account page and press Update the card on the site's row. That opens Stripe's billing page, where you can change your card and pay the open bill:
+To pay, open your Kiln account page and press Update the card on the site's row:
 https://app.kilncms.com
 
-Please pay the open bill there too. Changing the card may not pay it right away.
+On Stripe's page, press your plan, then Update payment method. Add your card and press Pay and save. That pays the open bill, and the new card is used from then on.
 
 If something else is going on, reply to this email and tell us.
 
@@ -155,7 +155,7 @@ test('card failed: Stripe is answered first, the five-minute job sends one email
   assert.deepEqual([m.to, m.from, m.replyTo], ['ben@example.com', { email: FROM, name: 'Kiln' }, REPLIES], 'the sender and reply address of every other email to a customer');
   assert.ok(m.text.includes(`Editing stops on ${dayWords(s.row().access_until, ZONE)} unless`), 'the day on the site\'s own row');
   assert.ok(Math.abs(s.row().access_until - Date.now() - PAST_DUE_GRACE_DAYS * DAY) < 60e3);
-  assert.ok(m.text.includes(`pay the open bill:\n${DASH}\n`));
+  assert.ok(m.text.includes(`press Update the card on the site's row:\n${DASH}\n`));
   assert.deepEqual(s.bills(), [['cardfail:site-1:in_1', 2]]);
   const line = s.env.kiln_cloud.row("SELECT account_id, site_id, \"by\", detail FROM activity WHERE kind = 'email_sent'");
   assert.deepEqual({ ...line }, { account_id: 'acct-ben', site_id: 'site-1', by: 'kiln', detail: '{"mail":"card-failed"}' });

@@ -520,7 +520,7 @@ export function domainWaitingLine({ name, seller = null }) {
 
 export function editingOffLine({ status, subscribed }) {
   if (status === 'past_due') {
-    return line('editing', false, 'Editing is switched off for this site, because a payment did not go through. Update your card under Manage billing to switch it back on. Your site and its files are untouched.', { fix: { action: 'portal', label: 'Manage billing' } });
+    return line('editing', false, 'Editing is switched off for this site, because a payment did not go through. Pay with a new card to switch it back on. Your site and its files are untouched.', { fix: { action: 'portal', label: 'Update the card' } });
   }
   return line('editing', false, `Editing is switched off for this site, because ${subscribed ? 'its plan has ended' : 'its free trial has ended'}. Subscribe to switch it back on. Your site and its files are untouched. The rest of this list still says how the site is set up.`, { fix: { action: 'subscribe', label: 'Subscribe' } });
 }
