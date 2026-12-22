@@ -87,7 +87,9 @@ export function menuInPage() {
       if (r.top > 260 && !fixed(el)) continue;
       const says = el.matches('button, summary, label, [role=button], [aria-expanded], [aria-haspopup], [aria-controls], [onclick], a:not([href]), a[href^="#"], a[href^="javascript"]');
       const cs = getComputedStyle(el);
-      if (!says && !(cs.cursor === 'pointer' && getComputedStyle(el.parentElement).cursor !== 'pointer')) continue;
+      // any other tag, when its own name or its one word says so
+      const tells = !el.querySelector('a[href]') && (/(menu|nav|navbar)[-_]?(button|btn|toggle|toggler|trigger|icon|open)|(toggle|open|btn|button)[-_]?(menu|nav)|hamburger|burger/i.test(`${el.id} ${el.getAttribute('class') || ''}`) || /^menu$/i.test(squash(el.innerText)));
+      if (!says && !tells && !(cs.cursor === 'pointer' && getComputedStyle(el.parentElement).cursor !== 'pointer')) continue;
       if (real(el) || !shown(el) || el.matches('input:not([type=checkbox]), select, textarea') || el.closest('form')) continue;
       if (el.closest('[id^="kiln-"], [class^="kiln-"]')) continue;     // our own editor, on a site that has it
       if (el.querySelectorAll('a[href]').length > 1 || el.querySelector('input:not([type=checkbox]), select, h1, h2, p')) continue;
@@ -122,7 +124,7 @@ export function menuInPage() {
   function snap() {
     finish();
     const was = new Map(), svg = new Map(), text = new Map(), sheets = new Map(), before = new Set();
-    for (const el of document.querySelectorAll('*')) { if (GONE.has(el.tagName)) continue; const r = el.getBoundingClientRect(); was.set(el, { a: attrsOf(el), vis: shown(el), top: r.top, area: r.width * r.height }); }
+    for (const el of document.querySelectorAll('*')) { if (GONE.has(el.tagName)) continue; const r = el.getBoundingClientRect(); was.set(el, { a: attrsOf(el), vis: shown(el), top: r.top, area: r.width * r.height, out: r.left >= innerWidth - 1 || r.right <= 1 || r.bottom <= 0 }); }
     const items = new Map();
     for (const el of document.querySelectorAll(ITEMS)) { const h = hit(el); items.set(el, h); if (h) before.add(`${words(el)}|${el.getAttribute('href') || ''}`); }
     for (const e of document.querySelectorAll(`svg[${K}]`)) if (e.getBoundingClientRect().top < innerHeight) svg.set(num(e), bare(e.innerHTML));
@@ -209,7 +211,7 @@ export function menuInPage() {
       seeds = top; box = common(seeds);
     }
     if (!box || isBig(box)) return 0;
-    const closed = (p) => { const w = S.was.get(p); return !w || !w.vis || w.area < 16; };
+    const closed = (p) => { const w = S.was.get(p); return !w || !w.vis || w.area < 16 || w.out; };
     while (box.parentElement && !isBig(box.parentElement) && !box.parentElement.contains(T) && closed(box.parentElement)) box = box.parentElement;
     if (box.tagName === 'A') box = box.parentElement;
     return f.length;
@@ -311,6 +313,8 @@ export function menuInPage() {
     const links = seen.map(e => ({ id: num(e), text: words(e).slice(0, 80), href: e.getAttribute('href') || '', hit: hit(e), box: rectOf(e) })).filter(l => l.id !== null);
     const around = []; for (let e = box.parentElement; e && !isBig(e); e = e.parentElement) if (num(e) !== null) around.push(num(e));
     const ids = [...around, ...parts(box).slice(0, 500).map(num), ...parts(T).slice(0, 30).map(num)].filter(k => k !== null);
+    // drawn over everything by the browser itself: opened the same way in the copy
+    const over = [...document.querySelectorAll('[popover], dialog')].filter(e => (e.contains(box) || box.contains(e) || !S.was.get(e)?.vis) && num(e) !== null).map(e => { try { return e.matches(':popover-open') ? { k: num(e), how: 'popover' } : e.matches('dialog:modal') ? { k: num(e), how: 'modal' } : null; } catch { return null; } }).filter(Boolean);
     const closers = [];
     for (const e of document.querySelectorAll('button, [role=button], a, div, span, svg')) {
       if (closers.length > 6 || T.contains(e) || num(e) === null || (S.items.get(e) && !box.contains(e)) || real(e) || closers.some(c => c.contains(e))) continue;
@@ -319,7 +323,7 @@ export function menuInPage() {
       const r = e.getBoundingClientRect();
       if (r.width < 160 && r.height < 90 && (e.matches('button, [role=button], a') || getComputedStyle(e).cursor === 'pointer')) closers.push(e);
     }
-    return { ...got, early, box: num(box), links, ids, looks: looks(ids), closers: closers.map(num), rect: rectOf(box), bg: bgOf(box), toggle: num(T), sig: sigOf(T), locked: /hidden|clip/.test(getComputedStyle(document.body).overflowY + getComputedStyle(document.documentElement).overflowY) || getComputedStyle(document.body).position === 'fixed', wide: innerWidth };
+    return { ...got, early, over, box: num(box), links, ids, looks: looks(ids), closers: closers.map(num), rect: rectOf(box), bg: bgOf(box), toggle: num(T), sig: sigOf(T), locked: /hidden|clip/.test(getComputedStyle(document.body).overflowY + getComputedStyle(document.documentElement).overflowY) || getComputedStyle(document.body).position === 'fixed', wide: innerWidth };
   }
 
   /** The parts of the open menu that open more of it: each is pressed, and what that changes is told like the menu itself. */
@@ -388,7 +392,10 @@ export function menuInPage() {
   }
   /** The menu a computer shows: the links at the top of the page. Read at the width of a computer. */
   function wideMenu() {
-    const links = [...document.querySelectorAll('a[href], header button, nav button')].filter(a => { const r = a.getBoundingClientRect(); return r.top + scrollY < 260 && r.top + scrollY > -5 && shown(a) && squash(a.innerText) && squash(a.innerText).length < 40 && r.height < 100 && !a.closest('footer') && num(a) !== null; });
+    let links = [...document.querySelectorAll('a[href], header button, nav button')].filter(a => { const r = a.getBoundingClientRect(); return r.top + scrollY < 260 && r.top + scrollY > -5 && shown(a) && squash(a.innerText) && squash(a.innerText).length < 40 && r.height < 100 && !a.closest('footer') && num(a) !== null; });
+    // those of the page's head, when it has one: links at the top of the page itself are no menu
+    const head = links.filter(a => a.closest('header, nav, [role=banner], [role=navigation]') && !a.closest('main article'));
+    if (head.length >= 2) links = head;
     let host = null, most = 1;
     for (const a of links) for (let p = a.parentElement, i = 0; p && !isBig(p) && i < 8; p = p.parentElement, i++) {
       const n = links.filter(x => p.contains(x)).length, r = p.getBoundingClientRect();
@@ -406,7 +413,7 @@ export function menuInPage() {
         if (num(c) !== null && c.tagName !== 'A' && c.tagName !== 'BUTTON' && in_.length >= 2 && (more === 0 || (more === 1 && in_.length >= 3))) { at = c; on = true; break; }
       }
     }
-    return at ? { k: num(at), links: links.filter(x => at.contains(x)).map(x => ({ id: num(x), text: squash(x.innerText) })) } : null;
+    return at ? { k: num(at), links: links.filter(x => at.contains(x)).map(x => ({ id: num(x), text: squash(x.innerText), to: !!x.getAttribute('href') })) } : null;
   }
 
   // ── in the copy ──
@@ -535,6 +542,12 @@ export function planMenu(menu, have, { stand = [] } = {}) {
     if (s.css) plan.css += `\n${s.css}`;
   });
   for (const k of menu.stay || []) set(k, 'menu', { s: firm(OPEN) });
+  for (const { k, how } of menu.over || []) {
+    mark(k, 'data-kiln-menu-top', how);
+    const at = plan.sets.get(k)?.menu;
+    if (at?.a) delete at.a.open;
+    if (how === 'modal') plan.shut = [...(plan.shut || []), k];
+  }
   // the button says itself whether the menu is open
   for (const at of plan.sets.values()) for (const o of Object.values(at)) if (o.a) delete o.a['aria-expanded'];
   return plan;
@@ -657,6 +670,7 @@ export function changeMenu(stamped, plan) {
   }
   if (plan.css && body) { const t = late(`<style data-kiln-menu-css>${plan.css.replace(/<\/style/gi, '')}</style>`); t.parentNode = body; body.childNodes.push(t); }
   const on = (k, fn) => { const n = by.get(k); if (n) fn(n); else missing.push(k); };
+  for (const k of plan.shut || []) on(k, n => dropAttr(n, 'open'));
   for (const [k, c] of plan.base || []) on(k, n => { const had = classes(getAttr(n, 'class')), off = c.filter(x => x[0] === '-').map(x => x.slice(1)), add = c.filter(x => x[0] === '+').map(x => x.slice(1)); putAttr(n, 'class', [...had.filter(x => !off.includes(x)), ...add.filter(x => !had.includes(x))].join(' ')); });
   for (const [k, m] of plan.marks) on(k, n => { for (const [name, v] of Object.entries(m)) putAttr(n, name, v); });
   for (const [k, s] of plan.styles) on(k, n => { const st = parseStyle(getAttr(n, 'style')); for (const [p, v] of Object.entries(s)) st.set(p, v); putAttr(n, 'style', styleText(st)); });
@@ -791,7 +805,7 @@ export function scoreOf(want, r) {
  * without a script), 'none' (there is no menu) or 'shut'.
  */
 export async function fitMenu({ menu, html, make, bench, already = false }) {
-  if (!menu) return { state: 'unknown', plan: null };
+  if (!menu || menu.state === 'unknown') return { state: 'unknown', plan: null, error: menu?.error };
   const tried = [], have = new Map([...attrsByNumber(html), ...(menu.early ? attrsByNumber(menu.early.html) : [])]);
   const attempt = async (name, plan, want) => {
     plan = plan && withWidths(plan, menu.widths);
@@ -824,16 +838,17 @@ export async function fitMenu({ menu, html, make, bench, already = false }) {
     }
   }
   // no menu of the original's own to open: one made from the links a computer shows
-  if (!menu.wide || menu.wide.links.length < 2 || (menu.asIs && menu.state !== 'opened')) return { state: menu.state === 'opened' || menu.state === 'shut' ? 'shut' : 'none', plan: menu.widths ? withWidths(NOTHING(), menu.widths) : null, label: menu.label, asIs: !!menu.asIs, tried };
+  const real = (menu.wide?.links || []).filter(l => l.to);
+  if (real.length < 2 || (menu.asIs && menu.state !== 'opened')) return { state: menu.state === 'opened' || menu.state === 'shut' ? 'shut' : 'none', plan: menu.widths ? withWidths(NOTHING(), menu.widths) : null, label: menu.label, asIs: !!menu.asIs, lost: !menu.asIs && (menu.wide?.links.length || 0) > 1, tried };
   const own = menu.state === 'opened' ? menu.toggle : menu.button && menu.button.score >= 7 ? menu.button.k : null;
   let row = null;
   walk(parse(String(html)), n => { if (n.attrs && getAttr(n, STAMP) === menu.wide.k && n.parentNode?.attrs) row = getAttr(n.parentNode, STAMP) ?? null; });
   const ways = [...(own !== null && !/^m/.test(own) ? [[own]] : []), ...(row !== null ? [[null, row]] : []), [null, null]], put = [];
   for (const [button, at = null] of ways) {
-    const t = await attempt('a plain menu', plainPlan(menu.wide.k, button, at), { toggle: button, texts: menu.wide.links.map(l => l.text), ids: [], subs: [] });
+    const t = await attempt('a plain menu', plainPlan(menu.wide.k, button, at), { toggle: button, texts: real.map(l => l.text), ids: [], subs: [] });
     const n = (t.r.texts || []).filter(Boolean).length;
-    tried[tried.length - 1] = `a plain menu ${n}/${menu.wide.links.length}`;
-    if (!t.r.toggle || n * 10 < menu.wide.links.length * 7) continue;
+    tried[tried.length - 1] = `a plain menu ${n}/${real.length}`;
+    if (!t.r.toggle || n * 10 < real.length * 7) continue;
     const got = { state: 'plain', plan: t.plan, label: button !== null ? menu.label : 'Menu', made: button === null, never: menu.state === 'none', score: 0, clean: t.r.clean, tried };
     if (button !== null) return got;
     // a button of our own: where it covers nothing and pushes nothing down
@@ -850,16 +865,18 @@ const whereList = (hrefs) => { const u = [...new Set(hrefs)].map(h => (h === '/'
 /**
  * The report's lines about the phone menu. menus: [{ href, menu }] with fitMenu's
  * answer for each page. Nothing is said of a page without a menu, or whose
- * menu a phone shows as it stands.
+ * menu a phone shows as it stands. total: how many pages the copy has.
  */
-export function menuLines(menus) {
+export function menuLines(menus, total = menus.length) {
   const of = (...s) => menus.filter(m => m.menu && s.includes(m.menu.state)), L = [];
-  const works = of('works', 'own'), plain = of('plain'), shut = of('shut'), label = (l) => (l.map(m => m.menu.label).find(Boolean) || 'Menu').replace(/[\s`*_<>[\]|]+/g, ' ').trim().slice(0, 40);
-  const all = works.length === menus.length ? (menus.length === 1 ? '' : ' on every page') : ` on ${whereList(works.map(m => m.href))}`;
+  const works = of('works', 'own'), plain = of('plain'), shut = of('shut', 'unknown'), label = (l) => (l.map(m => m.menu.label).find(Boolean) || 'Menu').replace(/[\s`*_<>[\]|]+/g, ' ').trim().slice(0, 40);
+  const all = works.length === total ? (total === 1 ? '' : ' on every page') : ` on ${whereList(works.map(m => m.href))}`;
   if (works.length) L.push(`- Phone menu: works${all}. The button "${label(works)}" opens it${works.some(m => m.menu.state === 'works') ? ' through assets/kiln-menu.js, a small script in the copy' : ' as it did on the old site'}.`);
-  const missed = plain.filter(m => !m.menu.never), never = plain.filter(m => m.menu.never), every = (l) => (l.length === menus.length && l.length > 1 ? 'every page' : whereList(l.map(m => m.href)));
+  const missed = plain.filter(m => !m.menu.never), never = plain.filter(m => m.menu.never), every = (l) => (l.length === total && total > 1 ? 'every page' : whereList(l.map(m => m.href)));
   if (missed.length) L.push(`- Phone menu: a plain one on ${every(missed)}. The old site's own phone menu could not be copied, so its button opens the links of the menu a computer shows, in the page's own colors. Look at it on a phone.`);
   if (never.length) L.push(`- Phone menu: the old site shows no menu on a phone, so visitors there could not reach its links. The copy has a menu button on ${every(never)}, only on a phone, which opens them. Look at it on a phone.`);
+  const lost = menus.filter(m => m.menu?.state === 'none' && m.menu.lost);
+  if (lost.length) L.push(`- Phone menu: none on ${every(lost)}, though a computer shows one there. Look at ${lost.length === 1 ? 'it' : 'them'} on a phone.`);
   if (shut.length) L.push(`- Phone menu: look at ${whereList(shut.map(m => m.href))} on a phone. The menu button there may not open the menu.`);
   return L;
 }
