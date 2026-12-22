@@ -33,7 +33,7 @@ const gitMode = (file) => spawnSync('git', ['-C', ROOT, 'ls-files', '-s', file],
 test('KLR-20 @kilncms/create packs with everything the wizard copies, a readme, the licence, and an executable bin', () => {
   const p = pack('cli');
   assert.equal(p.name, '@kilncms/create');   // never create-kiln: that name on npm is an unrelated project
-  for (const f of ['LICENSE', 'README.md', 'package.json', 'index.mjs', 'new.mjs', 'rescue.mjs', 'visible.mjs', 'menus.mjs', 'seen.mjs', 'telemetry.mjs', 'dist/kiln.js', 'dist/kiln-editor.js', 'dist/kiln-features.js', 'dist/VERSION',
+  for (const f of ['LICENSE', 'README.md', 'package.json', 'index.mjs', 'new.mjs', 'rescue.mjs', 'visible.mjs', 'moves.mjs', 'menus.mjs', 'seen.mjs', 'telemetry.mjs', 'dist/kiln.js', 'dist/kiln-editor.js', 'dist/kiln-features.js', 'dist/VERSION',
     'worker/index.js', 'worker/cloud.js', 'worker/source.js', 'worker/sanitize-guard.js', 'src/engine.js', 'src/file-policy.js', 'src/autotag.js',
     'templates/_headers', 'templates/members-login.html', 'templates/functions/_kiln.js', 'templates/functions/members/_middleware.js', 'templates/functions/api/member-redeem-google.js']) {
     assert.ok(p.files.includes(f), `missing from the tarball: ${f}`);
@@ -45,7 +45,7 @@ test('KLR-20 @kilncms/create packs with everything the wizard copies, a readme, 
   assert.deepEqual(manifest('cli').publishConfig, { access: 'public' });
   assert.match(readFileSync(path.join(ROOT, 'cli', 'index.mjs'), 'utf8'), /^#!\/usr\/bin\/env node\n/);
   // Packing leaves the folder as it was: nothing vendored stays to shadow the repository's own files.
-  assert.deepEqual(p.left, ['README.md', 'index.mjs', 'menus.mjs', 'new.mjs', 'package-lock.json', 'package.json', 'prepack.mjs', 'render.mjs', 'rescue.mjs', 'seen.mjs', 'telemetry.mjs', 'visible.mjs']);
+  assert.deepEqual(p.left, ['README.md', 'index.mjs', 'menus.mjs', 'moves.mjs', 'new.mjs', 'package-lock.json', 'package.json', 'prepack.mjs', 'render.mjs', 'rescue.mjs', 'seen.mjs', 'telemetry.mjs', 'visible.mjs']);
 });
 
 test('KLR-20 kiln-mcp and @kilncms/astro pack with licence and readme, and say where they come from', () => {
@@ -92,7 +92,7 @@ test('@kilncms/create: every file the tool loads from its own folder is in the p
   // `rescue --render` loads ./render.mjs when it is asked for; the file was not listed, so from npm that one command
   // would have stopped with "Cannot find module" while every other worked (found 2026-11-11, before the first publish).
   const files = new Set(manifest('cli').files);
-  for (const f of ['index.mjs', 'rescue.mjs', 'render.mjs', 'visible.mjs', 'menus.mjs', 'seen.mjs', 'new.mjs']) {
+  for (const f of ['index.mjs', 'rescue.mjs', 'render.mjs', 'visible.mjs', 'moves.mjs', 'menus.mjs', 'seen.mjs', 'new.mjs']) {
     if (!files.has(f)) continue;
     const text = readFileSync(path.join(ROOT, 'cli', f), 'utf8');
     for (const m of text.matchAll(/(?:from\s+|import\()\s*['"]\.\/([A-Za-z0-9_-]+\.mjs)['"]/g)) {
