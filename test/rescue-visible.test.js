@@ -10,7 +10,7 @@ import os from 'node:os';
 import { findBrowser, loadPlaywright, startBrowser } from '../cli/render.mjs';
 import { changeMenu } from '../cli/menus.mjs';
 import { getPatiently, hiddenEmail, extractRefs, cleanPage } from '../cli/rescue.mjs';
-import { applyLearned, causesOf, changePage, checkLines, compareAll, comparedLine, distance, forceOf, learn, lostParts, missingLines, newRules, openChecker, replayOf, shapeOf, stampPage, treeOf, unstampPage } from '../cli/visible.mjs';
+import { applyLearned, causesOf, changePage, checkLines, compareAll, comparedLine, distance, forceOf, learn, lostParts, missingLines, newRules, openChecker, replayOf, shapeOf, stampPage, treeOf, unstampPage, widthClasses } from '../cli/visible.mjs';
 
 const TMP = mkdtempSync(path.join(os.tmpdir(), 'kiln-visible-'));
 after(() => rmSync(TMP, { recursive: true, force: true }));
@@ -415,7 +415,7 @@ const LONG = Array.from({ length: 7 }, (_, n) => `<section><h2>Part ${n + 1}</h2
 const TURN = `const go = (list, i) => list.forEach((e, j) => e.classList.toggle('on', j === i));`;
 const HERO = `<div class="hero"><h1>Over the picture</h1></div>`, BAR = `.hero{height:500px;background:#234;color:#fff;padding-top:100px}.bar{position:fixed;top:0;left:0;right:0;height:60px;z-index:5;transition:all .3s}.bar a{color:#fff;margin:20px;line-height:60px}`, LINKS = '<a href="/">Start here</a><a href="/arrows/">Rooms</a>';
 const MOVES = {
-  '/': page('Moves', `<p>${['timer', 'arrows', 'dots', 'fade', 'swap', 'calm', 'body', 'self', 'style', 'hard', 'more', 'widget', 'cycle', 'names', 'tabs', 'loop', 'leave', 'now', 'items', 'pair'].map(x => `<a href="/${x}/">${x}</a>`).join(' ')}</p>`),
+  '/': page('Moves', `<p>${['timer', 'arrows', 'dots', 'fade', 'swap', 'calm', 'body', 'self', 'style', 'hard', 'more', 'widget', 'cycle', 'names', 'tabs', 'loop', 'leave', 'now', 'items', 'pair', 'wait', 'width'].map(x => `<a href="/${x}/">${x}</a>`).join(' ')}</p>`),
   // a script writes the reviews and the dots, and a timer changes them
   '/timer/': page('Timer', `<section class="t"><h2>Guests say</h2><div class="rv">Five stars from everybody who came</div><div id="stage" class="rv"></div><div id="dots"></div></section><section><h2>After it</h2><p>What follows the reviews on this page.</p></section>`,
     '#stage{position:relative;min-height:120px}.review{position:absolute;inset:0;opacity:0;transition:opacity .4s}.review.on{opacity:1;position:relative}#dots button{width:12px;height:12px;padding:0;border:0;background:#ccc}#dots button.on{background:#c00}',
@@ -464,6 +464,10 @@ const show = () => l.forEach((e, i) => { e.style.cssText = 'position:absolute;le
   '/loop/': page('Loop', `<section><h2>Letters we got</h2><div class="lw"><div class="lt">${[0, 1, 2, 3].map(n => `<div class="ls"><p>${says(n)}</p><b>Guest ${n + 1}</b></div>`).join('')}</div></div></section>${LONG}`,
     '.lw{overflow:hidden}.lt{display:flex;transform:translateX(-100%)}.ls{flex:0 0 100%;box-sizing:border-box;padding:20px;background:#eee}', `const t = document.querySelector('.lt'); setInterval(() => t.append(t.firstElementChild), 4000);`),
   // buttons that go to another page, beside parts that take turns; and a part further down that fades in
+  '/wait/': page('Wait', `<style>@keyframes hold { 0%, 99% { opacity: 0; } } @keyframes rise { 0% { opacity: 0; } 90% { opacity: 0; } to { opacity: 1; } }
+    .held { animation: hold 2s; } body[data-go] .held { animation: none; } .own { animation: rise 1s both; }</style><section class="held"><h2>What waits</h2><p>Out of sight until the script has started.</p></section><p class="own">It comes up by itself on the old site too.</p><script>document.body.dataset.go = 1;</script>`),
+  '/width/': page('Width', `<section><figure class="side"><img src="/pics/a.svg" alt="" width="600" height="300"><figcaption><h2>Beside it on a computer</h2><p>Under it on a phone, because a script says that the page is narrow.</p></figcaption></figure></section>`,
+    '.side:not(.narrow-look){display:flex}.side:not(.narrow-look)>*{width:50%}.side img{height:auto}.side.narrow-look img{width:100%}', `const f = document.querySelector('.side'), set = () => f.classList.toggle('narrow-look', f.offsetWidth < 600); set(); addEventListener('resize', set);`),
   '/leave/': page('Leave', `<section class="s"><h2>What they wrote</h2>${[0, 1, 2].map(n => `<div class="say${n ? '' : ' on'}"><p>${says(n)}</p></div>`).join('')}<a href="/arrows/"><button class="all">View all</button></a><button class="away">More of it</button><button class="n" aria-label="Next">&gt;</button></section>${LONG}<section class="late"><h2>Further down</h2><p>This part fades in when it is reached.</p></section>`,
     '.say{display:none;background:#eee;padding:20px}.say.on{display:block}.late{opacity:0}.late.in{opacity:1}', `${TURN} const l = document.querySelectorAll('.say'); let at = 0; document.querySelector('.n').onclick = () => go(l, at = (at + 1) % 3); document.querySelector('.away').onclick = () => { location.href = '/dots/'; };
 new IntersectionObserver(e => e.forEach(x => x.isIntersecting && x.target.classList.add('in'))).observe(document.querySelector('.late'));`),
@@ -622,6 +626,37 @@ test('moves, in a browser: a slider that moves its slides about has each of them
     assert.equal(await q.locator('.all[data-kiln-goes], .away[data-kiln-goes]').count(), 0);
     await p.close(); await q.close();
   }
+});
+
+test('visible, in a browser: what the style sheet keeps out of sight until the old script has started is there at once', { skip: SKIP, timeout: 300000 }, async () => {
+  const m = await watched();
+  for (const which of ['shim', 'bare']) for (const width of [1440, 390]) {
+    const p = await m.open(which, '/wait/', width);
+    assert.deepEqual(await p.evaluate(() => ['.held', '.own'].map(s => getComputedStyle(document.querySelector(s)).animationName)), ['none', 'rise'], `${width}, ${which}`);
+    assert.equal(await p.locator('.own[data-kiln-shown]').count(), 0);
+    await p.close();
+  }
+});
+
+test('visible, in a browser: a look the old site has at one width only, because its script says so, is there in the copy with the small script', { skip: SKIP, timeout: 300000 }, async () => {
+  const m = await watched(), look = (p) => p.evaluate(() => { const [a, b] = ['.side img', '.side figcaption'].map(s => document.querySelector(s).getBoundingClientRect()); return b.top >= a.bottom - 1 ? 'under' : 'beside'; });
+  for (const which of ['old', 'shim']) {
+    const p = await m.open(which, '/width/', 1440);
+    assert.equal(await look(p), 'beside', which);
+    await p.setViewportSize({ width: 390, height: 844 }); await p.waitForTimeout(100);
+    assert.equal(await look(p), 'under', which);
+    await p.setViewportSize({ width: 1440, height: 900 }); await p.waitForTimeout(100);
+    assert.equal(await look(p), 'beside', which);
+    await p.close();
+  }
+});
+
+test('visible: only a name that one width has and the page did not come with is taken for a look of that width', () => {
+  const tree = treeOf(stampPage('<body class="site"><figure class="pic"></figure></body>')), k = [...tree].find(([, v]) => v.tag === 'figure')[0], b = [...tree].find(([, v]) => v.tag === 'body')[0];
+  const at = (cls, body = 'site') => ({ parts: { [k]: seen({ cls }), [b]: seen({ cls: body }) } });
+  assert.deepEqual(widthClasses({ wide: at('pic loaded'), narrow: at('pic loaded sqs-narrow-width') }, tree), [{ k, w: 'narrow', c: 'sqs-narrow-width' }]);
+  assert.deepEqual(widthClasses({ wide: at('pic is-active', 'site is-desktop'), narrow: at('pic in-view') }, tree), [{ k: b, w: 'wide', c: 'is-desktop' }]);
+  assert.deepEqual(widthClasses({ wide: at('pic'), narrow: at('pic') }, tree), []);
 });
 
 test('moves, in a browser: a line that is true for one visit is not written in for everybody', { skip: SKIP, timeout: 300000 }, async () => {
