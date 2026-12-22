@@ -138,6 +138,9 @@ function utf8FromB64(b64) {
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
   return new TextDecoder().decode(bytes);
 }
+// An editor's page is judged as UTF-8 text, so it has to be that: a browser reads
+// a file with another encoding's mark (UTF-16) as another page than the one checked.
+const NOT_UTF8 = { error: 'This page’s file is not saved as plain UTF-8 text, so we cannot check it. Save it as UTF-8, or ask the site owner to make this change.', code: 'not_utf8' };
 function b64FromUtf8(text) {
   const bytes = new TextEncoder().encode(text);
   let bin = '';
@@ -1897,6 +1900,12 @@ async function runDueSchedules(env) {
           const { html } = applyEdits(source, v.edits);
           content = b64FromUtf8(html);
         }
+        // The content guard, on the whole page as it would go out: each part was
+        // checked when this was scheduled, and parts can add up to more.
+        if (v.admin === false) {
+          const bad = checkDocumentWrite(curJson ? utf8FromB64(curJson.content) : null, utf8FromB64(content));
+          if (bad) { console.log(`[kiln-cron] ${k.name} not published: it would add ${bad.split(':')[0]} to the page`); await publishNotTaken(env, target, 'scheduled'); await drop(k.name); continue; }
+        }
         // Section scope, held again now: the page as it would go out changes
         // only the parts the author may edit today. Otherwise it never goes out.
         if (sectionKeys && !KILN_BRANCH_RE.test(String(v.branch))) {
@@ -3139,6 +3148,7 @@ async function sourceRevertSet(request, env, body) {
         if (cur && cur.content.replace(/\s/g, '') === o.restore) { same.push(o.file); continue; }
         // The same content guard as the one-file revert: nothing that runs which the file does not have now. Fails closed.
         if (!actor.admin) {
+          if (isHtmlPath(o.file) && strictUtf8FromB64(o.old.content) === null) return json({ ...NOT_UTF8, file: o.file }, 403);
           const bad = checkDocumentWrite(cur ? utf8FromB64(cur.content) : null, utf8FromB64(o.old.content));
           if (bad) return json({ error: 'That version would add scripts to the page, so only the site owner can restore it.', detail: bad, code: 'adds_scripts', file: o.file }, 403);
           if (hasSectionLimit(actor.keys) && isHtmlPath(o.file) && !KILN_BRANCH_RE.test(branch)) {
@@ -3406,6 +3416,7 @@ async function sourceRevert(request, env) {
       // file may carry no executable markup the current one does not already
       // have. Undoing a text edit passes untouched. Fails CLOSED.
       if (!actor.admin) {
+        if (isHtmlPath(p.file) && strictUtf8FromB64(old.content) === null) return json({ ...NOT_UTF8, file: p.file }, 403);
         const bad = checkDocumentWrite(cur ? utf8FromB64(cur.content) : null, utf8FromB64(old.content));
         if (bad) return json({ error: 'That version would add scripts to the page, so only the site owner can restore it.', detail: bad }, 403);
         // Section scope: putting an HTML page back changes only the editor's parts of it.
@@ -5253,6 +5264,7 @@ async function ghProxy(request, env, ghPath) {
       const curSha = parsedBody.sha;
       try { newHtml = utf8FromB64(parsedBody.content); }
       catch { return json({ error: 'unreadable write body' }, 400); }
+      if (strictUtf8FromB64(parsedBody.content) === null) return json({ ...NOT_UTF8, path: filePath }, 403);
       let oldHtml = null;
       if (curSha) {
         try {
@@ -5609,6 +5621,7 @@ async function commitDiffInScope(env, itok, sess, bodyText, { branch } = {}) {
     const blobText = async (sha) => utf8FromB64(await blobB64(sha));
     for (const p of changed) {
       if (!isHtmlPath(p) || !after.has(p)) continue; // removals need no content check
+      if (strictUtf8FromB64(await blobB64(after.get(p))) === null) return json({ ...NOT_UTF8, path: p }, 403);
       const newHtml = await blobText(after.get(p));
       const oldHtml = before.has(p) ? await blobText(before.get(p)) : null;
       let bad = checkDocumentWrite(oldHtml, newHtml);

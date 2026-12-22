@@ -24,7 +24,9 @@
   window.KILN_VERSION = (typeof __KILN_VERSION__ !== 'undefined') ? __KILN_VERSION__ : 'dev';
   var ADMIN_KEY = 'kiln_admin';
   var EDITOR_KEY = 'kiln_editor';
-  var scriptSrc = (document.currentScript && document.currentScript.src) || '/assets/kiln.js';
+  // Only a real script says where Kiln's files are: a picture named "currentScript" can stand in its place.
+  var self = document.currentScript;
+  var scriptSrc = (self && /^script$/i.test(self.nodeName) && self.src) || '/assets/kiln.js';
 
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', boot);
