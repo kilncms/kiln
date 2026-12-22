@@ -227,3 +227,16 @@ test('a Google account or an emailed address with no Kiln account of its own is 
   assert.equal((await finish(env, 'tok-x', key, s.code, true)).status, 410);
   assert.equal(row(env, "SELECT signin_email FROM accounts WHERE id = 'acct-x'").signin_email, 'rosa@bakery.example');
 });
+
+test('the operator who came in by Google is not a customer in their own lists: their GitHub account is still theirs', { skip: d1Skip }, async () => {
+  const env = world(); env.CLOUD_ADMIN_GOOGLE = '111222333444555666777';
+  addAccount(env, { id: 'op', github_login: 'boss', github_id: Number(ADMIN) });
+  addAccount(env, { id: 'op-g', google_sub: '111222333444555666777', google_email: 'boss@example.com' });
+  addAccount(env, { id: 'cus', github_login: 'rosa', github_id: 7 });
+  signedIn(env, 'gh', { account_id: 'op', login: 'boss', uid: Number(ADMIN), gh: 'gho_x' });
+  signedIn(env, 'goog', { account_id: 'op-g', google: { sub: '111222333444555666777', email: 'boss@example.com', name: 'Boss' } });
+  const seen = async (token) => { const r = await withFetch(async () => jsonRes({}, 404), () => req(env, '/admin/cloud/overview', { headers: { Authorization: `Bearer ${token}`, Origin: DASH } })); assert.equal(r.status, 200); return JSON.stringify((await r.json()).customers); };
+  const list = JSON.parse(await seen('goog')), own = list.find(c => c.id === 'op' || c.account_id === 'op');
+  assert.equal(own?.operator, true, JSON.stringify(own).slice(0, 300));
+  assert.equal(await seen('goog'), await seen('gh'), 'the same lists whichever way they came in');
+});

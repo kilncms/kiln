@@ -85,6 +85,12 @@ test('GitHub is busy when a kept sign-in is renewed: the person is not signed ou
   let res = await withFetch(async () => jsonRes(BUSY, 429), renew);
   assert.equal(res.status, 503);
   assert.ok(e.KILN.map.has('sid:s1'), 'the sign-in stands');
+  // The same when the body carries an `error`: a 429 or a 5xx is about GitHub, never about the sign-in.
+  for (const [status, body] of [[429, { error: 'too many requests' }], [500, { status: 500, error: 'Internal Server Error' }], [503, { error: 'unavailable' }]]) {
+    res = await withFetch(async () => jsonRes(body, status), renew);
+    assert.deepEqual([res.status, await res.json()], [503, { error: 'refresh_unavailable' }], String(status));
+    assert.ok(e.KILN.map.has('sid:s1'), String(status));
+  }
   res = await withFetch(async () => jsonRes({ error: 'bad_refresh_token' }), renew);
   assert.equal(res.status, 401);
   assert.equal(e.KILN.map.has('sid:s1'), false);

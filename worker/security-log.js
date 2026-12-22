@@ -30,7 +30,7 @@
  *                    (index.js, the editor door); site, repo (cloud.js ownedSite); people (cloud.js peopleSite:
  *                    GitHub says the owner of the site row can no longer push to its repository); admin (the admin routes)
  *   bad_signature    a message claiming to be from Stripe or GitHub whose signature failed. stripe, github
- *   operator_signin  the operator signed in to the dashboard, about the operator only. github
+ *   operator_signin  the operator signed in to the dashboard, about the operator only. github, google
  */
 
 export const SECURITY_KINDS = Object.freeze(['rate_limited', 'wrong_code', 'cross_account', 'bad_signature', 'operator_signin']);
