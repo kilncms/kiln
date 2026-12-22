@@ -28,6 +28,7 @@ import path from 'node:path';
 import { parse, parseFragment, serialize } from 'parse5';
 import { startBrowser, findBrowser, loadPlaywright, MENU_SHIM, MENU_STYLE, NO_BROWSER, NO_PLAYWRIGHT } from './render.mjs';
 import { carryMenu, changeMenu, fitMenu, menuInPage, parseStyle, still, trialMenu } from './menus.mjs';
+import { inkWatch, seenInPage } from './seen.mjs';
 import { barFaults, barLines, heaps, leftLines, letGo, MOVE_SHIM, movesInPage, planBars, planMoves, rowFaults, topOf } from './moves.mjs';
 
 export const WIDE = { width: 1440, height: 900 };
@@ -1498,13 +1499,15 @@ export async function openChecker({ browser: which, held = () => null, out, shee
    * The original, as a visitor sees it. page: { url, stamped, drawn, menu }. With
    * `drawn` the site draws its pages itself, so it is asked for the page again
    * and the parts are matched by their place; else the browser is handed the
-   * numbered page in place of the document. With `menu` its phone menu is
-   * pressed at the very end, when nothing else is looked at any more.
+   * numbered page in place of the document. With `menu` the page stays open and
+   * the answer has trial(), which presses its phone menu when all else is done,
+   * and leave(), which closes it.
    */
   async function original({ url, stamped, drawn = false, menu = false }) {
-    const ctx = await context();
+    const ctx = await context(), leave = () => ctx.close().catch(() => {});
+    let stays = false, pressing = false;
     try {
-      const page = await ctx.newPage();
+      let page = await ctx.newPage();
       page.on('dialog', d => d.dismiss().catch(() => {}));
       let first = true, held_still = false, hands = false;
       await ctx.route('**/*', calmly((route) => {
@@ -1514,7 +1517,7 @@ export async function openChecker({ browser: which, held = () => null, out, shee
         if (!drawn && first && q.isNavigationRequest() && q.frame() === page.mainFrame()) { first = false; return route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: stamped }); }
         if (q.method() === 'GET' && ['stylesheet', 'image', 'font'].includes(q.resourceType())) { const f = held(u); if (f) return answer(route, f); }
         // the page may not leave for another one while it is being looked at
-        if (q.isNavigationRequest() && q.frame() === page.mainFrame() && (held_still || hands || (!first && !drawn))) return route.abort('aborted');       // (with any other reason the browser puts a page of its own in the place of this one)
+        if (q.isNavigationRequest() && q.frame() === page.mainFrame() && (held_still || hands || pressing || (!first && !drawn))) return pressing ? route.fulfill({ status: 204 }) : route.abort('aborted');       // (204 leaves the page where it is, and so does this reason; with any other the browser puts a page of its own in its place)
         return route.continue();
       }));
       await page.goto(url, { waitUntil: 'load', timeout }).catch(async (e) => { if (!/Timeout/i.test(e.message)) throw e; });
@@ -1538,9 +1541,27 @@ export async function openChecker({ browser: which, held = () => null, out, shee
       await page.waitForTimeout(150);
       const opened = await within(12000, page.evaluate(() => window.__kilnSeen.openers())).catch(() => []);
       held_still = true;
-      const pressed = menu ? await within(25000, trialMenu(page, { stamped, wideSeen: Object.entries(seen.wide.parts).filter(([, v]) => v.see === 2).map(([k]) => k) })).catch(() => null) : null;
-      return { ...seen, ...seenWide, missing, openers: opened, menu: pressed };
-    } finally { await ctx.close().catch(() => {}); }
+      const all = { ...seen, ...seenWide, missing, openers: opened };
+      if (!menu) return all;
+      stays = true;
+      const wideSeen = Object.entries(seen.wide.parts).filter(([, v]) => v.see === 2).map(([k]) => k);
+      // (what was pressed before can have left the menu's own script half way: a button that opens nothing is asked once more in a page fresh from the old site)
+      const again = async () => {
+        await page.close().catch(() => {});
+        pressing = held_still = hands = false; first = true;
+        page = await ctx.newPage();
+        page.on('dialog', d => d.dismiss().catch(() => {}));
+        await page.setViewportSize(WIDE);
+        await page.goto(url, { waitUntil: 'load', timeout: 12000 }).catch(() => {});
+        await page.waitForLoadState('networkidle', { timeout: 2000 }).catch(() => {});
+        pressing = held_still = true;
+        return within(20000, trialMenu(page, { stamped, wideSeen }));
+      };
+      return { ...all, leave, trial: async () => {
+        pressing = true;
+        try { const t = await within(24000, trialMenu(page, { stamped, wideSeen })); return t.state === 'shut' ? await again().catch(() => t) : t; } finally { await leave(); }
+      } };
+    } finally { if (!stays) await leave(); }
   }
 
   /** What moves on the page as it is open now, and what changes on its header as it is scrolled (moves.mjs), at one width. */
@@ -1580,55 +1601,73 @@ export async function openChecker({ browser: which, held = () => null, out, shee
       }));
 
   /**
-   * Where a phone menu is tried: one page of the copy at the width of a phone.
-   * run(html, want) presses the button and answers what a visitor then sees;
-   * want: { toggle, links, ids, texts, subs, wire }.
+   * Where a phone menu is tried: one page of the copy. run(html, want) presses
+   * the button at the width of a phone and answers what stands where then;
+   * want: { toggle, links, ids, looks, subs, wire }. shows(html, want) answers
+   * what a person can make out with the menu shut and open: [{ shut, open }] at
+   * the width of a phone, and of a computer where that has the button too
+   * (`wide`), with `places`, where everything stands with the menu shut.
    */
   async function bench(href = '/', at = 'http://copy.kiln.invalid') {
-    const ctx = await context(), page = await ctx.newPage();
+    const ctx = await context();
+    await ctx.addInitScript(seenInPage);
+    const page = await ctx.newPage();
+    await inkWatch(page);
     let html = '';
     await serveCopy(ctx, page, () => html, at);
-    const run = (fn, ...a) => page.evaluate(([f, x]) => window.__kilnMenu[f](...x), [fn, a]);
+    const run = (fn, ...a) => page.evaluate(([f, x]) => window.__kilnMenu[f](...x), [fn, a]), eyes = (fn, ...a) => page.evaluate(([f, x]) => window.__kilnEyes[f](...x), [fn, a]);
     const wait = (ms) => page.waitForTimeout(ms);
+    const open = async (h, wire, size) => {
+      html = wire ? withMenu(h) : h;
+      await page.setViewportSize(size);
+      await page.mouse.move(0, 0);
+      await page.goto(at + href, { waitUntil: 'load', timeout }).catch((e) => { if (!/Timeout/i.test(e.message)) throw e; });
+      await page.evaluate(() => (document.fonts ? Promise.race([document.fonts.ready.then(() => true), new Promise(r => setTimeout(r, 1500))]) : true)).catch(() => {});
+      await wait(60);
+    };
+    const press = async (toggle) => { const s = toggle === null ? null : await run('spot', toggle); if (!s || !s.shown) return false; await page.mouse.click(s.x, s.y); await wait(90); await run('rest'); await wait(60); await run('rest'); return true; };
+    const into = async (s) => { await page.evaluate((id) => document.querySelector(`[data-kx="${id}"]`)?.click(), s.t); await wait(60); await run('rest'); };
+    const back = async (s) => { await page.evaluate(([id, back]) => (document.querySelector(`[data-kiln-menu-back][data-kx="${back}"]`) || document.querySelector(`[data-kx="${id}"]`))?.click(), [s.t, s.back]); await wait(30); };
     return {
       close: () => ctx.close().catch(() => {}),
+      async shows(h, { toggle = null, box = null, subs = [], wire = false, ask = false } = {}) {
+        const out = Object.assign([], { places: {} }), take = async () => { const { list } = await eyes('told'); await eyes('clear'); return list; };
+        for (const [w, size] of [['narrow', NARROW], ['wide', WIDE]]) {
+          await open(h, wire, size);
+          out.places[w] = await eyes('places');
+          if (toggle === null) continue;
+          await eyes('note', { ask });
+          const shut = await take();
+          if (!await press(toggle)) continue;
+          await eyes('note', { ask });
+          await page.evaluate(([id, o]) => { const b = document.querySelector(`[data-kx="${id}"]`); return b && window.__kilnEyes.folds(b, o); }, [box, { ask }]);
+          for (const s of subs) { await into(s); await eyes('note', { ask }); await back(s); }
+          const seen = await take();
+          // once more with it shut: what moves by itself is no matter of the menu
+          if (wire) { await page.keyboard.press('Escape'); await wait(60); await run('rest'); } else await press(toggle);
+          await eyes('note', { ask });
+          out.push({ wide: w === 'wide', shut: [...shut, ...await take()], open: seen });
+        }
+        return out;
+      },
       async run(h, want) {
-        html = want.wire ? withMenu(h) : h;
-        await page.setViewportSize(NARROW);
-        await page.goto(at + href, { waitUntil: 'load', timeout }).catch((e) => { if (!/Timeout/i.test(e.message)) throw e; });
-        await page.evaluate(() => (document.fonts ? Promise.race([document.fonts.ready.then(() => true), new Promise(r => setTimeout(r, 1500))]) : true)).catch(() => {});
-        await wait(60);
-        const links = (want.links || []).map(l => l.id), of = [...new Set([...links, ...(want.subs || []).flatMap(s => s.links)])], texts = want.texts || [];
-        const toggle = want.toggle ?? null, made = '[data-kiln-menu-made]';
-        const spot = async () => (toggle !== null ? run('spot', toggle) : page.evaluate((s) => { const e = document.querySelector(s); if (!e) return null; const r = e.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2, shown: r.width > 0, free: true }; }, made));
-        const press = async () => { const s = await spot(); if (!s || !s.shown) return false; await page.mouse.click(s.x, s.y); await wait(90); await run('rest'); await wait(60); await run('rest'); return true; };
-        const out = { toggle: false, parts: {}, texts: [], subs: [], unreached: [] };
-        const before = await run('state'), shut = await run('measure', of, texts);
+        await open(h, want.wire, NARROW);
+        const links = want.links.map(l => l.id), of = [...new Set([...links, ...want.subs.flatMap(s => s.links)])], out = { toggle: false, parts: {}, subs: [], unreached: [] };
+        const shut = await run('measure', of);
         // the menu a visitor would see without having pressed anything
-        out.early = (want.links || []).filter(l => l.hit && shut.parts[l.id]?.hit).length * 2 > (want.links || []).filter(l => l.hit).length || (texts.length > 0 && shut.texts.filter(Boolean).length * 2 > texts.length);
-        if (toggle === null) out.spot = await page.evaluate((s) => {
-          const b = document.querySelector(s);
-          if (!b) return null;
-          const r = b.getBoundingClientRect(), shown = [...document.querySelectorAll('a, button, img, svg, input, h1, h2, p, span')].filter(e => !b.contains(e) && !e.contains(b) && (/^(IMG|SVG|INPUT|A|BUTTON)$/i.test(e.tagName) || (!e.children.length && e.textContent.trim())));
-          const over = shown.filter(e => { const q = e.getBoundingClientRect(), cs = getComputedStyle(e); return cs.visibility !== 'hidden' && Number(cs.opacity) > 0.1 && q.width > 1 && q.height > 1 && q.height < 200 && Math.min(q.right, r.right) - Math.max(q.left, r.left) > 4 && Math.min(q.bottom, r.bottom) - Math.max(q.top, r.top) > 4; }).length;
-          const row = b.parentElement === document.body ? document.body : b.parentElement, tall = () => row.getBoundingClientRect().height, h = tall();
-          b.style.setProperty('display', 'none', 'important'); const without = tall(); b.style.removeProperty('display');
-          return { over: over + (r.left < 0 || r.right > innerWidth ? 1 : 0), grew: h - without };
-        }, made);
-        out.toggle = await press();
+        out.early = want.links.filter(l => l.hit && shut.parts[l.id]?.hit).length * 2 > want.links.filter(l => l.hit).length;
+        out.toggle = await press(want.toggle);
         if (!out.toggle) return out;
-        const m = await run('measure', of, texts);
-        out.parts = m.parts; out.texts = m.texts;
-        if (want.looks) out.looks = await run('looks', want.ids);
-        if (!Object.values(m.parts).some(p => p.hit) && !m.texts.some(Boolean)) return out;
-        for (const s of want.subs || []) {
+        const m = await run('measure', of);
+        out.parts = m.parts;
+        out.looks = await run('looks', want.ids);
+        if (!Object.values(m.parts).some(p => p.hit)) return out;
+        for (const s of want.subs) {
           if (!s.links.length) { out.subs.push(true); continue; }
-          await page.evaluate((id) => document.querySelector(`[data-kx="${id}"]`)?.click(), s.t);
-          await wait(60); await run('rest');
+          await into(s);
           const got = await run('measure', s.links);
           out.subs.push(Object.values(got.parts).filter(p => p.shown).length * 2 >= s.links.length);
-          await page.evaluate(([id, back]) => (document.querySelector(`[data-kiln-menu-back][data-kx="${back}"]`) || document.querySelector(`[data-kx="${id}"]`))?.click(), [s.t, s.back]);
-          await wait(30);
+          await back(s);
         }
         // a small phone: every link can still be brought into view
         await page.setViewportSize({ width: NARROW.width, height: 460 });
@@ -1638,9 +1677,8 @@ export async function openChecker({ browser: which, held = () => null, out, shee
         if (want.wire) {
           await page.keyboard.press('Escape');
           await wait(60); await run('rest');
-          const after = await run('measure', of, texts);
-          out.stays = Object.values(after.parts).filter(p => p.hit).length > Object.values(shut.parts).filter(p => p.hit).length + 1 || after.texts.filter(Boolean).length > shut.texts.filter(Boolean).length + 1;
-          out.clean = before === await run('state');
+          const after = await run('measure', of);
+          out.stays = Object.values(after.parts).filter(p => p.hit).length > Object.values(shut.parts).filter(p => p.hit).length + 1;
         }
         return out;
       },
@@ -1662,19 +1700,25 @@ export async function openChecker({ browser: which, held = () => null, out, shee
  *   fetch   (numberedHtml, url) → brings in the files the page now names
  *   until   the time (ms) after which no more pages are opened
  *   shim    whether the copy may have the small script that opens tabs and accordions
- *   menus   whether the old site's own phone menu is tried out and written into the copy (menus.mjs). Off: it can still
- *           show a link the old site kept hidden, and `kiln rescue` leaves it out until it cannot
+ *   menus   whether the old site's own phone menu is tried out for the copy (menus.mjs). It changes nothing else: each page
+ *           has a `menu` more, and its html is the same with it and without
+ *   stop    the time after which nothing at all is begun: what the menus take is added to `until` up to here
  *
  * Answers { pages: Map(id → { html, parts, sheet, opens, missing, before,
  * after, original, checked, error }), rules, unchecked }. html is the page as
- * read with the changes in it (null when there are none).
+ * read with the changes in it (null when there are none). menu: fitMenu's answer,
+ * with `marked`, the numbered page with the menu in it, for menus.mjs graft.
  */
-export async function compareAll({ checker, rules, pages, clean, fetch: bring, until, shim = true, menus = false, atOnce = 3, say = () => {}, now = Date.now }) {
+export async function compareAll({ checker, rules, pages, clean, fetch: bring, until, stop = until, shim = true, menus = false, atOnce = 3, say = () => {}, now = Date.now }) {
   const out = new Map(), taught = [], waiting = [...pages];
-  let used = 0;
+  let used = 0, spent = 0;
+  /** Compare one page. With menus: what is needed to try its menu afterwards. */
   const one = async (p) => {
     const stamped = stampPage(p.html), tree = treeOf(stamped);
     const orig = await checker.original({ url: p.url, stamped, drawn: p.drawn, menu: shim && menus });
+    try { return await compare(p, stamped, tree, orig); } catch (e) { orig.leave?.(); throw e; }
+  };
+  const compare = async (p, stamped, tree, orig) => {
     const down = { wide: orig.wide.scroll?.y, narrow: orig.narrow.scroll?.y };
     const first = await checker.copy(clean(p.id, stamped, { sheet: false }), p.href, undefined, { down });
     const moves = orig.moves = planMoves({ orig, first, tree, rules, shim });
@@ -1748,44 +1792,53 @@ export async function compareAll({ checker, rules, pages, clean, fetch: bring, u
     ch = bestOf.ch;
     taught.push({ tree, orig, copy: first, changes: ch || newChanges() });
     const base = ch ? changePage(stamped, ch) : stamped;
-    const menu = shim && menus ? await menuFor(p, base, orig, { sheet: !!ch && usesSheet(ch) }) : null;
     const sum = (x) => ({ wide: { chars: x.wide.chars, pictures: x.wide.pictures, height: x.wide.height }, narrow: { chars: x.narrow.chars, pictures: x.narrow.pictures, height: x.narrow.height } });
-    out.set(p.id, { checked: true, href: p.href, blind: !orig.wide.moves || !orig.narrow.moves, html: ch || menu?.plan ? unstampPage(menu?.plan ? changeMenu(base, menu.plan).html : base) : null, menu, parts: ch ? changedParts(ch) : 0, sheet: !!ch && (usesSheet(ch)), uses: ch ? rulesOf(ch) : [], opens: ch ? ch.opens.length : 0, script: !!ch && usesScript(ch), rows: ch ? ch.rows.length + ch.swaps.length : 0,
+    out.set(p.id, { checked: true, href: p.href, blind: !orig.wide.moves || !orig.narrow.moves, html: ch ? unstampPage(base) : null, menu: null, parts: ch ? changedParts(ch) : 0, sheet: !!ch && (usesSheet(ch)), uses: ch ? rulesOf(ch) : [], opens: ch ? ch.opens.length : 0, script: !!ch && usesScript(ch), rows: ch ? ch.rows.length + ch.swaps.length : 0,
       later: moves.later, faults: moves.faults || [], bars, took: { wide: (orig.wide.scroll?.took || 0) + (orig.wide.moves?.took || 0), narrow: (orig.narrow.scroll?.took || 0) + (orig.narrow.moves?.took || 0) },
       missing: missingLines({ href: p.href, orig, copy: bestOf.look, tree: bestOf.shape, there: checker.has, heap, left: moves.left, pieces: unseenPieces(planned, bestOf.ch ? bestOf.look : null) }), original: sum(orig), before: sum(first), after: sum(bestOf.look), distance: [before, bestOf.d] });
+    return orig.trial ? { orig, base, ch } : null;
   };
-  // The phone menu. Most pages of a site have the same one, so what fits one page is tried on the next.
-  const fitted = [];
-  const menuFor = async (p, base, orig, o) => {
+  // The phone menu, once the page itself is done with. Most pages of a site have the same one.
+  const fitted = [], unknown = [];
+  const menuFor = async (p, { orig, base, ch }) => {
     let b;
     try {
+      const menu = await orig.trial();
       b = await checker.bench(p.href);
-      const got = await within(45000, fitMenu({ menu: orig.menu, html: base, bench: b, already: /\sdata-kiln-menu-toggle[\s=>]/.test(base), make: async (h) => { await bring(h, p.url); return clean(p.id, h, o); } }));
-      if (got.plan) fitted.push({ plan: got.plan, html: base, state: got.state, label: got.label });
-      return got;
-    } catch (e) { return { state: 'unknown', plan: null, error: String(e.message).split('\n')[0] }; }
-    finally { await b?.close(); }
+      const got = await within(40000, fitMenu({ menu, html: base, url: p.url, bench: b, already: /\sdata-kiln-menu-toggle[\s=>]/.test(base), make: async (h) => { await bring(h, p.url); const html = clean(p.id, h, { sheet: !!ch && usesSheet(ch) }); return ch && usesScript(ch) ? withOpen(html) : html; } }));
+      if (got.state === 'works' || got.state === 'own') fitted.push({ got, plan: got.plan, toggle: menu.toggle, box: menu.box, html: base, url: p.url, links: menu.links.map(l => l.id).concat(...(menu.subs || []).map(s => s.links.map(l => l.id))) });
+      return got.plan ? { ...got, marked: changeMenu(base, got.plan).html } : got;
+    } catch (e) { unknown.push({ p, base }); return { state: 'unknown', plan: null, button: true, error: String(e.message).split('\n')[0] }; }
+    finally { orig.leave(); await b?.close(); }
+  };
+  /** For a page whose menu was not tried: the one of a page where it was, when the two are the same. */
+  const carried = (p, base) => {
+    const all = fitted.map(f => ({ f, c: carryMenu(f, base, p.url) })).filter(x => x.c).sort((x, y) => x.c.out.length - y.c.out.length)[0];
+    if (!all) return { state: 'untried', plan: null };
+    const { state, label } = all.f.got;
+    return { state, label, plan: all.c.plan, out: all.c.out, carried: true, ...(all.c.plan ? { marked: changeMenu(base, all.c.plan).html } : {}) };
   };
   const worker = async () => {
     for (;;) {
       const p = waiting.shift();
       if (!p) return;
-      if (now() > until) { waiting.unshift(p); return; }
-      const t0 = now();
-      try { await within(90000, one(p)); }
-      catch (e) { out.set(p.id, { checked: false, html: null, parts: 0, sheet: false, uses: [], opens: 0, missing: [], error: String(e.message).split('\n')[0] }); }
+      if (now() > Math.max(until, Math.min(stop, until + spent / atOnce))) { waiting.unshift(p); return; }
+      const t0 = now(), job = one(p);
+      let left = null;
+      try { left = await within(90000, job); }
+      catch (e) { out.set(p.id, { checked: false, html: null, parts: 0, sheet: false, uses: [], opens: 0, missing: [], error: String(e.message).split('\n')[0] }); job.then(l => l?.orig.leave(), () => {}); }
+      if (left) { const t1 = now(); out.get(p.id).menu = await menuFor(p, left); spent += now() - t1; }
       say(p, out.get(p.id), ++used, now() - t0);
     }
   };
   await Promise.all(Array.from({ length: Math.min(atOnce, pages.length) }, worker));
+  if (fitted.length) for (const { p, base } of unknown) out.get(p.id).menu = carried(p, base);
   const learned = learn(taught);
   const rest = [...waiting, ...pages.filter(p => out.get(p.id)?.checked === false)];
   for (const p of rest) {
     const stamped = stampPage(p.html), ch = applyLearned(stamped, learned, { shim });
     const base = isEmpty(ch) ? stamped : changePage(stamped, ch);
-    let menu = null, html = base;
-    if (shim && menus) for (const f of fitted) { const plan = carryMenu(f.plan, f.html, base); if (plan) { menu = { state: f.state, plan, label: f.label, carried: true }; html = changeMenu(base, plan).html; break; } }
-    out.set(p.id, { ...(out.get(p.id) || {}), href: p.href, checked: false, menu, html: isEmpty(ch) && !menu ? null : unstampPage(html), parts: changedParts(ch), sheet: ch.force.size > 0, uses: rulesOf(ch), opens: 0, script: usesScript(ch), bars: [], missing: [], doubt: ch.doubt });
+    out.set(p.id, { ...(out.get(p.id) || {}), href: p.href, checked: false, menu: fitted.length ? carried(p, base) : null, html: isEmpty(ch) ? null : unstampPage(base), parts: changedParts(ch), sheet: ch.force.size > 0, uses: rulesOf(ch), opens: 0, script: usesScript(ch), bars: [], missing: [], doubt: ch.doubt });
   }
   return { pages: out, unchecked: rest.map(p => p.href), learned };
 }

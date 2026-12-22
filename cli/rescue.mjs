@@ -10,7 +10,7 @@
  *        [--delay=ms] [--max-asset-mb=N] [--max-total-mb=N]
  *        [--keep-scripts] [--no-tag] [--dry]
  *        [--menu-shim] [--render [--browser=path]] [--try]
- *        [--no-check] [--check-minutes=N] [--max-minutes=N]
+ *        [--no-check] [--no-menu-check] [--check-minutes=N] [--max-minutes=N]
  *
  * --render is for sites drawn by JavaScript (Lovable, v0, Bolt and other React
  * apps): each page is opened in a browser already on this machine and saved as
@@ -32,7 +32,7 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parse, serialize } from 'parse5';
-import { menuLines, settle, still } from './menus.mjs';
+import { graft, menuLines, still } from './menus.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 // git checkout: assets live one level up; published create-kiln: vendored next to us
@@ -423,7 +423,11 @@ export function cleanPage(html, opts = {}) {
   // parts the old site kept hidden until a script showed them (see REVEAL)
   const shownNodes = new Set();
   let needSheet = false, head = null;
+  // (what the old script drew for its menu is written down as it stood when it showed: menus.mjs)
+  const drawn = new Set();
+  if (/data-kiln-menu-piece/.test(html)) walkTree(doc, n => { if (n.tagName === 'template' && getAttr(n, 'data-kiln-menu-piece') !== undefined) walkTree(n, c => drawn.add(c)); });
   const reveal = (n) => {
+    if (drawn.has(n)) return;
     const cls = classesOf(n);
     let next = cls, did = false;
     for (const r of REVEAL) {
@@ -1401,7 +1405,7 @@ export async function rescueCmd(startUrl, args = {}) {
   try {
     if (!startUrl) throw new Error('missing url');
     start = new URL(/^https?:\/\//i.test(startUrl) ? startUrl : `https://${startUrl}`);
-  } catch { fail('Usage: kiln rescue <url> [--out=dir] [--max-pages=N] [--delay=ms] [--max-asset-mb=N] [--max-total-mb=N] [--keep-scripts] [--no-tag] [--dry] [--menu-shim] [--render [--browser=path]] [--try] [--no-check] [--check-minutes=N] [--max-minutes=N]'); info('What each option does: npx github:kilncms/kiln#release rescue --help'); process.exit(1); }
+  } catch { fail('Usage: kiln rescue <url> [--out=dir] [--max-pages=N] [--delay=ms] [--max-asset-mb=N] [--max-total-mb=N] [--keep-scripts] [--no-tag] [--dry] [--menu-shim] [--render [--browser=path]] [--try] [--no-check] [--no-menu-check] [--check-minutes=N] [--max-minutes=N]'); info('What each option does: npx github:kilncms/kiln#release rescue --help'); process.exit(1); }
   let origin = start.origin;
   const out = args.out || `rescued-${start.hostname}`;
   const maxPages = Math.max(1, Number(args['max-pages']) || 50);
@@ -1788,7 +1792,7 @@ export async function rescueCmd(startUrl, args = {}) {
       const stray = (e) => warn(`the comparing met an error and went on: ${String(e?.message || e).split('\n')[0]}`);
       process.on('unhandledRejection', stray); process.on('uncaughtException', stray);
       try {
-        compared = await V.compareAll({ checker, rules, pages: list, until: Math.min(Date.now() + minutes * 60000, stopAll), shim: !!args['menu-shim'],
+        compared = await V.compareAll({ checker, rules, pages: list, until: Math.min(Date.now() + minutes * 60000, stopAll), shim: !!args['menu-shim'], menus: !args['no-menu-check'], stop: stopAll,
           clean: (id, html, o) => cleanPage(html, { baseUrl: pages.get(id).url, pageMap, assetMap, folder, ...o }).html, fetch: bring,
           say: (p, r, n, ms) => console.log(`\r  [${n}/${list.length}] ${p.href}  ${r.checked ? `${r.menu ? `phone menu ${r.menu.state}${r.menu.tried?.length ? ` (${r.menu.tried.join(', ')})` : ''}${r.menu.error ? ` (${r.menu.error})` : ''}, ` : ''}${r.parts ? `${r.parts} part${r.parts === 1 ? '' : 's'} made visible` : 'the same'}${r.missing.length ? `, ${r.missing.length} still missing` : ''}  (${['wide', 'narrow'].map(w => `${w === 'wide' ? 'computer' : 'phone'}: letters ${r.before[w].chars}>${r.after[w].chars} of ${r.original[w].chars}, pictures ${r.before[w].pictures}>${r.after[w].pictures} of ${r.original[w].pictures}, height ${r.before[w].height}>${r.after[w].height} of ${r.original[w].height}`).join('; ')}${r.rows ? `; ${r.rows} moved by hand` : ''}${r.faults.length ? `; row taken back: ${r.faults.map(f => `${f.w} ${f.why}`).join(', ')}` : ''}${r.bars.length ? `; bar ${r.bars.map(b => `${b.w} ${b.why}`).join(', ')}` : ''}; watched ${((r.took.wide + r.took.narrow) / 1000).toFixed(1)} s; ${Math.round(ms / 1000)} s)` : `not compared: ${r.error}`}`) });
         const uses = new Set();
@@ -1850,10 +1854,20 @@ export async function rescueCmd(startUrl, args = {}) {
   // Pages opened in a browser were given their menu there (menus.mjs). For the
   // others the marks are made from the page alone, as themes write their menus.
   const fitted = (id) => compared?.pages?.get(id)?.menu || null;
-  const settled = (id) => ['works', 'own', 'plain'].includes(fitted(id)?.state);
-  const said = (id) => settled(id) || fitted(id)?.state === 'shut' || (fitted(id)?.state === 'none' && !menus.some(m => m.id === id && m.known));
+  const settled = (id) => ['works', 'own'].includes(fitted(id)?.state);
+  const theme = (id) => menus.find(m => m.id === id);
+  // the menu is put into the finished page as text, so that nothing else of the page is another with it than without it
+  const withMenu = new Map();
+  for (const [id, p] of pages) {
+    const at = fitted(id), fix = mended.get(id);
+    if (!at?.marked) continue;
+    const done = graft(readFileSync(path.join(out, pageMap.get(id)), 'utf8'), cleanPage(at.marked, { baseUrl: p.url, pageMap, assetMap, keepScripts, folder, sheet: !!fix?.sheet }).html);
+    if (done) withMenu.set(id, done); else Object.assign(at, { state: 'shut', why: 'other', button: true, carried: false });
+  }
+  for (const m of menus) if (m.known && fitted(m.id)?.state === 'shut') fitted(m.id).theme = true;
+  const said = (id) => settled(id) || fitted(id)?.state === 'shut' || (['none', 'unknown', 'untried'].includes(fitted(id)?.state) && !theme(id)?.known && (fitted(id).state !== 'untried' || !!theme(id)?.found || !!pages.get(id).rendered?.menu));
   const plainShim = !!args['menu-shim'] && menus.some(m => m.known && !settled(m.id));
-  const shimmed = plainShim || [...pages.keys()].some(id => fitted(id)?.plan) || [...pages.values()].some(p => p.rendered?.menu?.shimmed);
+  const shimmed = plainShim || [...pages.keys()].some(id => withMenu.has(id)) || [...pages.values()].some(p => p.rendered?.menu?.shimmed);
   let menuStyle = '', left = 0;
   if (shimmed) {
     const { MENU_SHIM, MENU_STYLE } = await import('./render.mjs');
@@ -1865,7 +1879,7 @@ export async function rescueCmd(startUrl, args = {}) {
     const raw = readFileSync(fp, 'utf8');
     // a plain copy: mark the menu button and what it opens, for assets/kiln-menu.js
     const marked = plainShim && !settled(id) ? plainMenu(raw, { apply: true }) : null;
-    const wired = wireKiln(marked?.known ? marked.html : settle(raw), { kiln: wantKiln, menuStyle: fitted(id)?.plan || p.rendered?.menu?.shimmed || marked?.known ? menuStyle : '', opens: !!(mended.get(id)?.opens || mended.get(id)?.script) });
+    const wired = wireKiln(withMenu.get(id) || (marked?.known ? marked.html : raw), { kiln: wantKiln, menuStyle: withMenu.has(id) || p.rendered?.menu?.shimmed || marked?.known ? menuStyle : '', opens: !!(mended.get(id)?.opens || mended.get(id)?.script) });
     if (wired !== raw) writeFileSync(fp, wired);
     if (!keepScripts) left += appScripts(wired);
   }
@@ -1887,7 +1901,7 @@ export async function rescueCmd(startUrl, args = {}) {
 
   let compareSays = '', checkSays = [];
   const menuPages = [...pages.keys()].filter(said).map(id => ({ href: fileToHref(pageMap.get(id)), menu: fitted(id) }));
-  if (compared) { const V = await import('./visible.mjs'); compareSays = V.comparedLine(compared); checkSays = [...V.checkLines(compared), ...menuLines(menuPages)]; }
+  if (compared) { const V = await import('./visible.mjs'); compareSays = V.comparedLine(compared); checkSays = [...V.checkLines(compared), ...menuLines(menuPages, pages.size)]; }
   const plainSays = renderer ? [] : staticLostLines(hrefPages, origin, { menuLine: menuLineOf(menus.filter(m => !said(m.id))) });
   printReport({ sandboxed, compareSays, checkSays, menuSaid: new Set(menuPages.map(m => m.href)), outOfTime, minutes: args['max-minutes'], origin, out, pages, pageMap, failedPages, unvisited, dry: false, scripts, cruft, kinds, previews, shown,
     localized: [...downloads.keys()], localizedBytes: totalBytes, planned: localize.length,
