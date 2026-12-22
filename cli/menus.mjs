@@ -912,11 +912,16 @@ export function graft(page, marked) {
   return puts.sort((x, y) => y[0] - x[0]).reduce((t, [i, s]) => t.slice(0, i) + s + t.slice(i), text);
 }
 
-/** What is not the same on one look at a page as on another: what came, what went, what moved and what is covered now. Lists of window.__kilnEyes.places. */
+/**
+ * What is not the same on one look at a page as on another: what came, what
+ * went, what moved and what is covered now. Lists of window.__kilnEyes.places.
+ * What moves by itself (`m`) stands elsewhere at every look, and that says
+ * nothing about the page.
+ */
 export function differs(a, b) {
   const by = (l) => new Map(l.map((x, i) => [x.k !== null ? `${x.k}|${x.kind}|${x.i}|${x.t}` : `${x.t}|${i}`, x])), x = by(a), y = by(b), out = [];
-  for (const [k, p] of x) { const q = y.get(k); if (!q || p.b.some((v, i) => Math.abs(v - q.b[i]) > 3) || (p.o && !q.o)) out.push(p.t || k); }
-  for (const [k, q] of y) if (!x.has(k)) out.push(q.t || k);
+  for (const [k, p] of x) { const q = y.get(k); if (q ? !p.m && !q.m && (p.b.some((v, i) => Math.abs(v - q.b[i]) > 3) || (p.o && !q.o)) : !p.m) out.push(p.t || k); }
+  for (const [k, q] of y) if (!x.has(k) && !q.m) out.push(q.t || k);
   return out;
 }
 
