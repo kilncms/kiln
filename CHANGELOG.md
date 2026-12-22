@@ -20,6 +20,7 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `kiln rescue`: a size the old site's script wrote on a part for its style sheet to reckon with is kept. Such words came out several times too large, on Squarespace sites above all.
 - `kiln rescue`: the number of pictures beside each other in a gallery whose script sets it is kept, for the computer and for the phone. Such a gallery came out as one tall stack.
 - `kiln rescue`: a gallery whose script gives each picture its place, laid like bricks, stands in as many columns as before. Its pictures lay on top of one another. Where such parts cannot be laid out, the report names them.
+- `kiln rescue`: on some sites with several pages, what was learned on one page could not be used on the next, and the comparison with the old site stopped for the whole copy. It goes on now.
 
 ## [0.19.36] - 2026-12-22
 
