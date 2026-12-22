@@ -557,7 +557,7 @@ const OWNER = [
   [/,? through (?:a small script of Kiln's own, )?assets\/kiln-[a-z]+\.js(?:, a small script of Kiln's own,?)?/g, ''],
   [/ \(the canonical link and og:url, \d+ in all\)/g, ''],
   [/ \(wp-login, wp-admin\)/g, ''],
-  [/(^|[\s(])\/(?=[\s,.;:)]|$)/gm, '$1the home page'],
+  [/((?:\b(?:on|and|to|at|of|from)|,) |\()\/(?=[\s,.;:)]|$)/gm, '$1the home page'],
 ];
 export const inOwnersWords = (text) => OWNER.reduce((t, [from, to]) => t.replace(from, to), String(text || ''));
 

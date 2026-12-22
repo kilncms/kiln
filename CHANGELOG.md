@@ -6,6 +6,22 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `kiln rescue` finds what a page of the old site shows only after a while, or when an arrow or a dot is pressed: guest reviews that change by themselves, pictures that fade into each other, words that take turns in one box. It goes by what the page does, not by the names of sliders. In the copy they stand in a row that a visitor moves by hand, and none lies over another. With `--menu-shim` the old site's own arrows and dots move that row. Clocks, counters, a changing word in a heading, adverts and cookie notices are left as they are.
+- `kiln rescue --menu-shim`: a header that changes once the page is scrolled, such as white words that turn dark on a solid ground, does the same in the copy, and changes back at the top.
+- Reviews and other parts that a script put on the old page keep their look. The style rules that script wrote for them come into the copy with them.
+
+### Changed
+
+- The report of `kiln rescue` says only what was looked at: each page at the top and scrolled down, what changes by itself, and the arrows and dots. What was found and could not be brought over is named by page and heading, such as a button that shows more of a list. Pages that could not be watched are listed.
+- The report of a copy in the dashboard is in an owner's words. The home page is called the home page, and the names of files and tags are gone.
+
+### Fixed
+
+- A header whose change on scrolling cannot be written down, or any such header in a copy made without `--menu-shim`, scrolls away with the page. It stayed over the page in white words on white.
+- A part that a script fills and that would stand in the copy as a long heap of plain words is left out and named in the report.
+
 ## [0.19.35] - 2026-12-22
 
 ### Added

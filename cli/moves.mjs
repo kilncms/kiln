@@ -92,6 +92,9 @@ export function movesInPage() {
   const LINE = 'h1, h2, h3, h4, h5, h6, p, a, button, label';
   const NOT_IN = 'svg, table, select, picture, video, nav, dialog, [role=dialog], [role=alertdialog], [aria-modal=true], [role=menu], [role=menubar], [role=listbox]';
   const HEADER = 'header, nav, [role=banner], [role=navigation]';
+  const CODE = 'style, script, noscript, template';
+  /** The words of a part, without the style sheets and scripts that stand in it. */
+  const textOf = (el) => { let t = ''; const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT); for (let n = w.nextNode(); n && t.length < 4000; n = w.nextNode()) if (!n.parentElement.closest(CODE)) t += `${n.nodeValue} `; return squash(t); };
   const words = (t) => (t ? t.split(' ').length : 0);
   const noted = (el) => { for (let e = el; e && !isBig(e); e = e.parentElement) if (NOTICE.test(`${e.id || ''} ${e.getAttribute('class') || ''}`)) return true; return false; };
   const fixedIn = (el) => { for (let e = el; e && !isBig(e); e = e.parentElement) if (getComputedStyle(e).position === 'fixed') return true; return false; };
@@ -106,11 +109,11 @@ export function movesInPage() {
     }
     return w;
   }
-  const byHand = (p) => { for (let e = p; e && !isBig(e); e = e.parentElement) { const cs = getComputedStyle(e); if (/auto|scroll/.test(cs.overflowX) && e.scrollWidth > e.clientWidth + 1) return true; } return false; };
+  const byHand = (p) => { for (let e = p; e && !isBig(e); e = e.parentElement) { const cs = getComputedStyle(e); if ((/auto|scroll/.test(cs.overflowX) && e.scrollWidth > e.clientWidth + 1) || (/auto|scroll/.test(cs.overflowY) && e.scrollHeight > e.clientHeight + 1)) return true; } return false; };
   const pictures = (s) => [s, ...s.querySelectorAll('img, video, [style*="background"]')].filter(e => /^(IMG|VIDEO)$/.test(e.tagName) || /url\(/.test(getComputedStyle(e).backgroundImage));
   const srcOf = (e) => (/^(IMG|VIDEO)$/.test(e.tagName) ? e.currentSrc || e.getAttribute('src') || e.getAttribute('data-src') || '' : getComputedStyle(e).backgroundImage);
   /** The part of a slide that says whether it shows: its first words or picture. */
-  const leafOf = (s) => { if (/^(IMG|VIDEO)$/.test(s.tagName)) return s; for (const e of s.querySelectorAll('*')) if (/^(IMG|VIDEO)$/.test(e.tagName) || [...e.childNodes].some(c => c.nodeType === 3 && squash(c.nodeValue).length > 1)) return e.closest('svg') ? s : e; return s; };
+  const leafOf = (s) => { if (/^(IMG|VIDEO)$/.test(s.tagName)) return s; for (const e of s.querySelectorAll('*')) if (e.matches(CODE)) continue; else if (/^(IMG|VIDEO)$/.test(e.tagName) || [...e.childNodes].some(c => c.nodeType === 3 && squash(c.nodeValue).length > 1)) return e.closest('svg') ? s : e; return s; };
   const alike = (p) => {
     const by = new Map();
     for (const c of p.children) {
@@ -159,8 +162,10 @@ export function movesInPage() {
       g.seen.add(s.same);
     }
     g.most = Math.max(g.most, top.length);
-    if (g.base === undefined) g.base = state; else if (state !== g.state && state) { g.moved = true; if (g.state && g.state.split(',').some(n => !state.split(',').includes(n))) g.turns = true; }
+    if (top.some(a => top.some(b => b.r.top > a.r.bottom - 4 && Math.abs(b.r.left - a.r.left) > 4))) g.grid = true;      // in several lines: no row
+    if (g.base === undefined) g.base = state; else if (state !== g.state && state) { if (state !== g.last) g.moved = true; if (g.last && g.last.split(',').some(n => !state.split(',').includes(n))) g.turns = true; }
     g.state = state;
+    if (state) g.last = state;
     if (fresh.length) S.scan({ only: fresh });
     return state;
   }
@@ -186,13 +191,14 @@ export function movesInPage() {
       if (kids.filter(c => named.has(keyOf(c))).length > 1) continue;
       const g = { p, slides: [], seen: new Set(), most: 0, moved: false, turns: false, acts: [] }, had = new Map();
       for (const el of kids) {
-        const text = squash(el.textContent), pics = pictures(el);
+        const text = textOf(el), pics = pictures(el);
         if (text.length < 2 && !pics.length) continue;
         const what = `${text}|${pics.map(srcOf).join()}`, n = g.slides.length;
-        const same = had.has(what) ? had.get(what) : CLONE.test(el.getAttribute('class') || '') && had.size ? -1 : n;
-        if (same === n) had.set(what, n);
-        g.slides.push({ el, n, same, text, pics: pics.length, leaf: leafOf(el), at: null });
+        g.slides.push({ el, n, same: n, what, text, pics: pics.length, leaf: leafOf(el), at: null });
       }
+      // a slider's own doubles: of two alike the one the page came with counts
+      const came = (s) => (s.el.hasAttribute(K) || !!s.el.querySelector(`[${K}]`) ? 0 : 1);
+      for (const s of [...g.slides].sort((a, b) => came(a) - came(b) || a.n - b.n)) { if (had.has(s.what)) s.same = had.get(s.what); else if (CLONE.test(s.el.getAttribute('class') || '') && had.size) s.same = -1; else had.set(s.what, s.n); }
       if (had.size < 2) continue;
       // a word or a figure that changes by itself stays as it is: it is watched, so that none of the others is taken for a part that is missing
       g.small = !!p.closest(LINE) || g.slides.every(s => !s.pics && (words(s.text) <= 3 || getComputedStyle(s.el).display === 'inline'));
@@ -342,7 +348,8 @@ export function movesInPage() {
   }
   const floating = (e) => { const cs = getComputedStyle(e); if (cs.position !== 'fixed' && !e.matches('dialog[open]')) return false; const r = e.getBoundingClientRect(); return cs.display !== 'none' && cs.visibility === 'visible' && Number(cs.opacity) > 0.05 && r.width * r.height > 400; };
   function tell(g) {
-    const id = `m${++made}`, on = g.slides.filter(s => s.at), first = on[0], real_ = g.slides.filter(s => s.same === s.n);
+    const id = `m${++made}`, on = g.slides.filter(s => s.at), first = on[0], num = (s) => Number(s.el.getAttribute(K) ?? NaN), real_ = g.slides.filter(s => s.same === s.n);
+    if (real_.every(s => num(s) >= 0)) real_.sort((a, b) => num(a) - num(b));       // in the order of the page, whatever a slider did to it
     const others = [...g.p.children].filter(c => !g.slides.some(s => s.el === c) && !/^(SCRIPT|STYLE|TEMPLATE|LINK|NOSCRIPT)$/.test(c.tagName) && getComputedStyle(c).display !== 'none').length;
     const near = on.filter(s => s !== first && s.at.x > first.at.r - 1).sort((a, b) => a.at.x - b.at.x)[0];
     const index = (state) => { const n = Number(state.split(',')[0]); return real_.findIndex(s => s.n === g.slides[n]?.same); };
@@ -351,9 +358,15 @@ export function movesInPage() {
       const acts = g.acts.filter(a => a.t === t).map(a => [index(a.from), index(a.to)]).filter(([a, b]) => a >= 0 && b >= 0);
       if (!acts.length) continue;
       const by = acts.map(([a, b]) => (b - a + many) % many), row = [...t.parentElement.children].filter(x => x.tagName === t.tagName);
-      if (row.length === many) goes.push({ k: keyOf(t, `${id}c${goes.length}`), to: row.indexOf(t), label: squash(t.textContent) });
+      if (row.length === many) goes.push({ k: keyOf(t, `${id}c${goes.length}`), to: acts[acts.length - 1][1] });
       else if (many > 2 ? by.every(x => x === 1) : /next|right|›|→|>|»/i.test(`${t.getAttribute('aria-label')} ${t.getAttribute('class')} ${t.textContent}`)) goes.push({ k: keyOf(t, `${id}c${goes.length}`), by: 1 });
       else if (by.every(x => x === many - 1)) goes.push({ k: keyOf(t, `${id}c${goes.length}`), by: -1 });
+    }
+    // the dot of the part that showed just then did nothing when it was pressed: it is the one left over
+    const dot = goes.length === many - 1 && many > 2 && goes.every(x => x.to !== undefined) && new Set(goes.map(x => x.to)).size === many - 1 && document.querySelector(`[${K}="${goes[0].k}"], [${M}="${goes[0].k}"]`);
+    if (dot) {
+      const idle = [...dot.parentElement.children].filter(x => x.tagName === dot.tagName && !goes.some(y => y.k === (x.getAttribute(K) ?? x.getAttribute(M)))), free = real_.findIndex((s, i) => !goes.some(x => x.to === i));
+      if (idle.length === 1 && free >= 0) goes.push({ k: keyOf(idle[0], `${id}c${goes.length}`), to: free });
     }
     // the dot of the first part is the lit one, as when the page opens
     const spots = goes.filter(x => x.to !== undefined), now_ = index(g.state), clsOf = (x) => document.querySelector(`[${K}="${x.k}"], [${M}="${x.k}"]`)?.getAttribute('class') || '';
@@ -363,9 +376,21 @@ export function movesInPage() {
     let dots = null;
     const box = [...new Set(g.acts.map(a => a.t))].find(t => !t.hasAttribute(K) && t.parentElement.hasAttribute(K) && ![...t.parentElement.children].some(c => c.hasAttribute(K)))?.parentElement;
     if (box && goes.length && !g.p.contains(box) && !box.contains(g.p) && !squash(box.textContent).replace(/\W/g, '')) dots = { k: box.getAttribute(K), html: S.piece(box, true) };
-    return { id, dots, moved: g.moved, turns: g.turns, whole: whole(g), how: g.how || '', kind: kind(g), many: g.most, others, p: keyOf(g.p, `${id}p`),
-      slides: g.slides.map(s => ({ k: keyOf(s.el, `${id}s${s.n}`), n: s.n, same: s.same, seen: s.same >= 0 && g.seen.has(s.same), first: g.base.split(',').includes(String(s.n)), cls: s.at && s.el.hasAttribute(K) | s.el.hasAttribute(M) ? s.cls : null, was: s.el.getAttribute('class') || '', display: s.at?.display || '', words: s.text.slice(0, 80), pics: s.pics, img: /^(IMG|VIDEO)$/.test(s.el.tagName) })),
+    return { id, dots, moved: g.moved && !!g.how, turns: g.turns && !g.grid, more: !g.turns, whole: whole(g), how: g.how || '', kind: kind(g), many: g.most, others, p: keyOf(g.p, `${id}p`),
+      slides: once(g.slides.map(s => ({ k: keyOf(s.el, `${id}s${s.n}`), n: s.n, same: s.same, seen: s.same >= 0 && g.seen.has(s.same), first: g.base.split(',').includes(String(s.n)), cls: s.at && s.el.hasAttribute(K) | s.el.hasAttribute(M) ? s.cls : null, was: s.el.getAttribute('class') || '', display: s.at?.display || '', words: s.text.slice(0, 80), pics: s.pics, img: /^(IMG|VIDEO)$/.test(s.el.tagName) }))),
       at: first ? { w: Math.round(first.at.w), h: Math.round(Math.max(...on.map(s => s.at.h))), own: Math.round(Math.max(...on.map(s => s.at.own))), left: Math.round(first.at.left), room: Math.round(first.at.room), track: first.at.track, gap: near && g.most > 1 ? Math.max(0, Math.min(200, Math.round(near.at.x - first.at.r))) : 0 } : null, goes };
+  }
+  /** A slider's doubles carry the number of what they were made from: one part, seen when any of them was. */
+  function once(list) {
+    const by = new Map();
+    for (const x of list) {
+      const h = by.get(x.k);
+      if (!h) { by.set(x.k, x); continue; }
+      h.seen ||= x.seen; h.first ||= x.first;
+      if (h.same !== h.n && x.same === x.n) h.same = h.n;
+      if (h.cls === null && x.cls !== null) Object.assign(h, { cls: x.cls, was: x.was, display: x.display });
+    }
+    return [...by.values()];
   }
   function tellSwap(b, s) {
     const all = [...s.states], heads = all.map(([t]) => LETTERS(t));
@@ -533,7 +558,8 @@ export function planMoves({ orig, first = null, tree, rules, shim = true }) {
   for (const s of all.values()) {
     const any = [s.wide, s.narrow].filter(Boolean), told = any.find(x => x.moved && x.turns) || any.find(x => x.moved);
     if (!told) continue;
-    const seen = new Set(any.flatMap(x => x.slides.filter(y => y.seen).map(y => y.k))), real = told.slides.filter(x => x.same === x.n && seen.has(x.k)), numbered = told.slides.filter(x => own(tree, x.k));
+    if (told.slides.some(x => own(tree, x.k))) told.slides = told.slides.filter(x => own(tree, x.k) || x.same === x.n);      // doubles a script made are not in the copy
+    const seen = new Set(any.flatMap(x => x.slides.filter(y => y.seen).map(y => y.k))), real = told.slides.filter(x => x.same === x.n && seen.has(x.k)).sort((a, b) => (Number(a.k) - Number(b.k)) || 0), numbered = told.slides.filter(x => own(tree, x.k));
     const p = numbered.length === told.slides.length ? tree.get(told.slides[0].k).parent : told.p, id = told.id;
     if (real.length < 2) continue;
     const made = !numbered.length, with_ = any.find(x => x.goes.length) || told;
@@ -546,7 +572,7 @@ export function planMoves({ orig, first = null, tree, rules, shim = true }) {
       if (o && o.see === 2) { if (!x.first || o.later) out.later[w].push(k); if (good) o.end = 2; }
       else if (s[w]) { out.later[w].push(k); if (good) orig[w].parts[k] = { ...(o || orig[w === 'wide' ? 'narrow' : 'wide'].parts[k]), see: 1, later: 1 }; }
     }
-    if (!good) { out.left.push({ id, k: p, n: real.length, how: told.how, words: real.find(x => !x.first)?.words || '', keys: told.slides.map(x => x.k), more: !told.turns }); continue; }
+    if (!good) { out.left.push({ id, k: p, n: real.length, how: told.how, words: real.find(x => !x.first)?.words || '', keys: told.slides.map(x => x.k), more: told.more }); continue; }
     for (const x of told.slides) if (own(tree, x.k)) for (const k of under(tree, x.k)) mine.add(k);
     const ids = { row: [], slides: new Map(real.map(x => [x.k, []])) };
     for (const w of WIDTHS) {
@@ -558,7 +584,7 @@ export function planMoves({ orig, first = null, tree, rules, shim = true }) {
       for (const x of real) { const l = ids.slides.get(x.k), n = name(slideDecls(g, x.display, x.img, !(shim && with_.goes.length) && !real.some(y => y.pics))); if (!l.includes(n)) l.push(n); }
     }
     if (told.slides.some(x => x.same === x.n && !seen.has(x.k))) out.left.push({ id, k: p, n: real.length, how: told.how, words: '', keys: [], part: true });
-    out.rows.push({ id, p, wrap: told.others > 0, how: told.how, ids, goes: with_.goes, dots: shim ? with_.dots : null, words: real.find(x => !x.first)?.words || '',
+    out.rows.push({ id, p, size: Object.fromEntries(WIDTHS.map(w => [w, s[w]?.at?.own || 0])), wrap: told.others > 0, how: told.how, ids, goes: with_.goes, dots: shim ? with_.dots : null, words: real.find(x => !x.first)?.words || '',
       slides: real.map(x => ({ k: x.k, cls: x.cls, was: x.was })), drop: told.slides.filter(x => x.same !== x.n).map(x => x.k), hide: told.slides.filter(x => x.same === x.n && !seen.has(x.k)).map(x => x.k), sheet: rules.name({ display: 'none' }) });
   }
   // sliders known by their library: every slide of theirs shows in the copy's row
@@ -631,6 +657,8 @@ export function rowFaults(rows, orig, copy, tree) {
     if (slides.some(k => k === undefined)) { out.push({ id: r.id, w, why: 'not there' }); break; }
     const boxes = slides.map(k => parts[k]).filter(v => v && v.see);
     if (!boxes.length) continue;                                  // the whole set is out of sight at this width
+    const tall = r.size?.[w];
+    if (tall && Math.max(...boxes.map(b => b.box[3])) > tall * 1.8 + 120) { out.push({ id: r.id, w, why: 'it came without its look' }); continue; }
     const says = (k) => under(tree, k).some(x => parts[x]?.see === 2 && (parts[x].chars || parts[x].kind || parts[x].bg));
     if (r.ids.row.length && slides.some(k => !says(k)) && says(slides[0])) { out.push({ id: r.id, w, why: 'a slide is not seen' }); continue; }
     if (boxes.some((a, i) => boxes.some((b, j) => j > i && over(a.box, b.box) > 0.1 * Math.min(a.box[2] * a.box[3], b.box[2] * b.box[3])))) { out.push({ id: r.id, w, why: 'slides over each other' }); continue; }
@@ -646,6 +674,15 @@ export function rowFaults(rows, orig, copy, tree) {
   }
   return out;
 }
+
+/**
+ * Parts a script filled that came without the script's own style sheet, and stand in the copy as a heap
+ * far taller than what the visitor saw. Such a heap does not come across: the report names it instead.
+ */
+export const heaps = (fills, orig, copy) => fills.filter(f => WIDTHS.some(w => {
+  const o = orig[w].parts[f.k]?.box, c = copy[w].parts[f.k]?.box;
+  return o && c && o[3] > 20 && c[3] > o[3] * 1.6 + 200;
+}));
 
 /** The small script of Kiln's own that does it in the copy (part of assets/kiln-open.js). */
 export const MOVE_SHIM = `
@@ -723,7 +760,7 @@ export function leftLines(left, { where, heading }) {
     const at = heading(l.k), said = String(l.words || '').replace(/\s+/g, ' ').trim();
     const n = `${at ? `Under "${at}" on` : 'On'} ${where}`;
     if (l.part) return `${n}, the old site shows more parts one after the other than could be looked at. The copy has the first ${l.n} of them.`;
-    if (l.more) return `${n}, more shows on the old site when a button is pressed${said ? ` ("${said.slice(0, 50)}")` : ''}. That does not show in the copy.`;
+    if (l.more && l.how === 'press') return `${n}, more shows on the old site when a button is pressed${said ? ` ("${said.slice(0, 50)}")` : ''}. That does not show in the copy.`;
     return `${n}, the old site shows ${l.n > 1 ? `${l.n} parts` : 'parts'} one after the other${l.how === 'press' ? ', when a button is pressed' : ', by itself'}. The copy shows only the first${said ? `; the next one begins "${said.slice(0, 50)}"` : ''}.`;
   });
 }
