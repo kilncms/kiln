@@ -434,7 +434,8 @@ function walk(node, fn) {
  *   data-kiln-menu-list     the menu a computer shows, from which a plain one is drawn when the old site's own could not be opened
  *   data-kiln-menu-under    the widest window that gets the state "narrow": the classes the old site's script gave its header on a phone
  *   data-kiln-menu-made     a button of our own: "row" stands beside the menu it opens, "corner" at the top of the page
- *   data-kiln-menu-narrow   a button that is only there while the menu a computer shows is not
+ *   data-kiln-menu-narrow   a button that is only there while the menu a computer shows is not, or, with a number, in a window no wider than that
+ *   data-kiln-menu-skip     a part whose words the old site showed to nobody: a plain menu leaves it out
  * Everything it changes is put back when the menu closes.
  */
 export const MENU_SHIM = `/* Kiln menu: opens and closes the phone menu on a page copied by "kiln rescue --menu-shim". */
@@ -465,6 +466,17 @@ export const MENU_SHIM = `/* Kiln menu: opens and closes the phone menu on a pag
       if (turned.length && now === then) put(e, 'class', cls);
     });
   }
+  /* A link the owner added: when each of its neighbours is given the same by the opening menu, so is this one. */
+  function mine(e) { try { return JSON.parse(e.getAttribute('data-kiln-menu-set')).menu || null; } catch (x) { return null; } }
+  function said(o) { return o && JSON.stringify([(o.c || []).slice().sort(), Object.keys(o.s || {}).filter(function (p) { return !/delay/.test(p); }).sort().map(function (p) { return [p, o.s[p]]; })]); }
+  function added(a, back) {
+    var li = a.parentElement, e = li && li.tagName === 'LI' && li.children.length === 1 ? li : a, near, inner;
+    if (a.hasAttribute('data-kiln-menu-set') || e.hasAttribute('data-kiln-menu-set') || a.hasAttribute('data-kiln-menu-skip')) return;
+    near = Array.prototype.filter.call(e.parentElement.children, function (x) { return x !== e && x.tagName === e.tagName; });
+    function like(el, list) { var o = list.length > 1 && list[0] && mine(list[0]); if (o && list.every(function (x) { return x && said(mine(x)) === said(o); })) change(el, { c: o.c, s: o.s }, back); }
+    like(e, near.filter(function (x) { return x.hasAttribute('data-kiln-menu-set') || !x.querySelector('[data-kiln-menu-skip]'); }));
+    if (e !== a) { inner = near.map(function (x) { return x.querySelector('a[href]'); }).filter(function (x) { return x && !x.hasAttribute('data-kiln-menu-skip'); }); like(a, inner); }
+  }
   function set(state, on) {
     if (!!opened[state] === on) return;
     if (state === 'menu' && !on) Object.keys(opened).forEach(function (k) { if (k !== 'menu' && k !== 'narrow') set(k, false); });
@@ -474,6 +486,7 @@ export const MENU_SHIM = `/* Kiln menu: opens and closes the phone menu on a pag
       if (main) wide = W.innerWidth;
       var back = undo[state] = [];
       all('[data-kiln-menu-set]').forEach(function (e) { var o; try { o = JSON.parse(e.getAttribute('data-kiln-menu-set'))[state]; } catch (x) { return; } if (o) change(e, o, back); });
+      if (main) all('a[href]', D.querySelector('[data-kiln-menu-box]') || D.createElement('i')).forEach(function (a) { added(a, back); });
       if (main && list) draw();
     } else {
       (undo[state] || []).reverse().forEach(function (f) { f(); });
@@ -495,8 +508,9 @@ export const MENU_SHIM = `/* Kiln menu: opens and closes the phone menu on a pag
   function rgb(c) { var m = /rgba?\\(([^)]+)\\)/.exec(c || ''), v = m ? m[1].split(/[ ,/]+/).map(Number) : null; return v && (v.length < 4 || v[3] > 0.5) ? v : null; }
   function light(v) { return v.slice(0, 3).map(function (x) { x /= 255; return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4); }).reduce(function (n, x, i) { return n + x * [0.2126, 0.7152, 0.0722][i]; }, 0); }
   function apart(a, b) { var x = light(a), y = light(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); }
+  function worded(a) { var c = a.cloneNode(true); all('[data-kiln-menu-skip]', c).forEach(function (x) { x.parentNode.removeChild(x); }); return c.textContent; }
   function draw() {
-    var button = toggles.filter(seen)[0] || toggles[0], links = all('a[href], button', list).filter(function (a) { return a.hasAttribute('href') || a.parentElement !== list && a.parentElement.querySelector('a[href]'); }), first = links[0], ink = null, paper = null, e, cs, low = 0;
+    var button = toggles.filter(seen)[0] || toggles[0], links = all('a[href], button', list).filter(function (a) { return !a.hasAttribute('data-kiln-menu-skip') && (a.hasAttribute('href') || a.parentElement !== list && a.parentElement.querySelector('a[href]')); }), first = links[0], ink = null, paper = null, e, cs, low = 0;
     if (!first) return;
     for (e = button; e && !paper; e = e.parentElement) { paper = rgb(W.getComputedStyle(e).backgroundColor); if (e === button) paper = null; }
     paper = paper || rgb(W.getComputedStyle(D.body).backgroundColor) || [255, 255, 255];
@@ -512,7 +526,7 @@ export const MENU_SHIM = `/* Kiln menu: opens and closes the phone menu on a pag
     if (CSS.supports && CSS.supports('max-height', '100dvh')) drawn.style.maxHeight = 'calc(100dvh - ' + low + 'px)';
     var had = {};
     links.forEach(function (a) {
-      var words = (a.textContent || a.getAttribute('aria-label') || '').replace(/\\s+/g, ' ').trim(), href = a.getAttribute('href'), deep = 0, p;
+      var words = (worded(a) || a.getAttribute('aria-label') || '').replace(/\\s+/g, ' ').trim(), href = a.getAttribute('href'), deep = 0, p;
       if (!words || had[words + '|' + href]) return;
       had[words + '|' + href] = 1;
       for (p = a.parentElement; p && p !== list; p = p.parentElement) if (/^(UL|OL)$/.test(p.tagName)) deep++;
@@ -531,7 +545,7 @@ export const MENU_SHIM = `/* Kiln menu: opens and closes the phone menu on a pag
   function fit() {
     if (opened.menu) return;
     var links = list ? all('a[href]', list) : [], there = links.length > 0 && links.filter(function (a) { var r = a.getBoundingClientRect(); return seen(a) && r.right > 0 && r.left < W.innerWidth; }).length * 2 >= links.length;
-    all('[data-kiln-menu-narrow]').forEach(function (b) { put(b, 'data-kiln-off', list && there ? '' : null); });
+    all('[data-kiln-menu-narrow]').forEach(function (b) { var most = Number(b.getAttribute('data-kiln-menu-narrow')); put(b, 'data-kiln-off', (most ? W.innerWidth > most : list && there) ? '' : null); });
     all('[data-kiln-menu-made]').forEach(function (b) {
       if (there) return;
       b.removeAttribute('style');
