@@ -650,10 +650,11 @@ export async function memberSecret(env, siteId) {
  * cookie neither (the gate asks for it before anything else, and has since there is a gate). One small request that needs
  * nothing of the site's files, for when the copy without the members pages cannot be made (members-area.js). The site
  * serves everything else as before. The next copy that goes up brings a gate with its secret, or no members pages at all.
+ * False when there was no secret to take away: it is shut already, or never had a gate.
  */
 export async function shutGate(env, name) {
-  try { await cloudflare(env, 'DELETE', `/workers/scripts/${encodeURIComponent(name)}/secrets/KILN_MEMBER_SECRET`); }
-  catch (e) { if (!(e instanceof HostingError && e.code === 'cloudflare_missing')) throw e; }   // it has none: shut already, or never had a gate
+  try { await cloudflare(env, 'DELETE', `/workers/scripts/${encodeURIComponent(name)}/secrets/KILN_MEMBER_SECRET`); return true; }
+  catch (e) { if (e instanceof HostingError && e.code === 'cloudflare_missing') return false; throw e; }
 }
 
 /** What a person reads when a hosted site has members pages and the gate cannot be switched on. */

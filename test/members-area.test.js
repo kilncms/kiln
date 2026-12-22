@@ -17,7 +17,7 @@ import { fakeGitHub } from './github-fake.js';
 import { fakeCloudflare } from './cloudflare-fake.js';
 import { byHand } from './new-page-sites.js';
 import { membersArea, hasMembersArea, membersAreaIn, pastTheGate, leftOutRules, deploySite } from '../worker/hosting.js';
-import { publishSite, sweepHosting, hostingRow, publicHosting } from '../worker/hosted.js';
+import { publishSite, publishOwed, sweepHosting, hostingRow, publicHosting } from '../worker/hosted.js';
 import { areaPages, gateAnswers, areaSentence, SIGN_IN_SCRIPT, SIGN_IN_WAYS, SWAP_MS } from '../worker/members-area.js';
 import { forgetHostSignals } from '../worker/host-signals.js';
 
@@ -476,6 +476,34 @@ test('a copy that was running brings the gate back with its secret: the five-min
   w.cf.alsoRefuse({ deploy: 'Something new.' });
   await fiveMinutes(w);
   assert.notEqual((await w.open('/members/plans', { cookies: mo })).status, 200);
+});
+
+test('a copy under way when the area is shut does not go up: no member is let back in, and the copy without the pages follows', { skip: d1Skip }, async () => {
+  const w = await world({ files: { ...site(), ...area2 } }), mo = await asMember(w), inner = w.handler;
+  const member = async () => (await w.open('/members/plans', { cookies: mo })).status;
+  w.gh.commit({ 'about.html': 'A change that takes a while to go up' });
+  let closed = null;
+  w.handler = async (url, init = {}) => {
+    if (!closed && /assets-upload-session$/.test(url)) { closed = {}; await new Promise(r => setTimeout(r, 5)); closed = await off(w, 'keep'); }
+    return inner(url, init);
+  };
+  const out = await w.go(() => publishSite(w.env, { site: { id: 'site1', repo: REPO }, token: 'inst-token' }));
+  assert.deepEqual([closed.status, closed.json.area.closing, out.state], [200, 'guarded', 'busy']);
+  assert.equal(await member(), 503, 'the older copy, with the gate and its secret, stopped');
+  w.handler = inner;
+  await w.go(() => publishOwed(w.env, { installationToken: async () => 'inst-token', hasAccess: () => true }));
+  assert.equal(await member(), 404);
+});
+
+test('called closed once, an area whose copy is still held stays called that while the run goes on trying', { skip: d1Skip }, async () => {
+  const w = await world({ files: { ...site(), ...area2 } });
+  w.cf.alsoRefuse({ deploy: 'Something new.' });
+  await off(w, 'keep');
+  assert.equal((await look(w)).json.area.closing, 'guarded');
+  swapped(w);
+  assert.equal('closing' in (await look(w)).json.area, false);
+  await fiveMinutes(w);
+  assert.ok(owedNow(w)); assert.equal('closing' in (await look(w)).json.area, false);
 });
 
 test('switched on again while the run is at the site, or while it still reads the note of the closing before: the area does not stay shut', { skip: d1Skip }, async () => {
