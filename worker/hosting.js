@@ -465,7 +465,7 @@ export function pastTheGate(text, hasMembers = true) {
   if (!text || !hasMembers) return text;
   return String(text).split('\n').filter(line => {
     const [from, to, status] = line.trim().split(/\s+/);
-    if (!from || from.startsWith('#') || !/^200\b/.test(status || '')) return true;
+    if (!from || from.startsWith('#') || Number(String(status ?? '').replace(/!$/, '')) !== 200) return true;   // as Cloudflare reads it: 0200 and 2e2 are 200 too
     let target = to.replace(/^https?:\/\/[^/]*/i, '');
     for (let i = 0; i < 3; i++) { try { target = decodeURIComponent(target); } catch { break; } }
     const parts = target.toLowerCase().split(/[?#]/)[0].split(/[/\\]+/).filter(p => p && p !== '.');

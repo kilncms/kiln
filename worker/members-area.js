@@ -88,9 +88,10 @@ export const SIGN_IN_WAYS = `<p id="kiln-m-msg" role="status">Sign in with the e
 export const SIGN_IN_SCRIPT = `(function () {
   var msg = document.getElementById('kiln-m-msg'), ways = document.getElementById('kiln-m-ways');
   var to = new URLSearchParams(location.search).get('to') || '/members/';
-  // Only an address on this same site: "//evil.com" and "/\\evil.com" lead off it.
-  if (!/^\\/(?![/\\\\])/.test(to)) to = '/members/';
-  function cfg() { return window.KILN || {}; }
+  // Only a members page of this site: a browser reads "//evil.com", "/\\evil.com" and "/<tab>/evil.com" as another one.
+  if (!/^\\/members(?:[/?#]|$)/.test(to)) to = '/members/';
+  // Only settings a script wrote count: an element called KILN can stand in their place.
+  function cfg() { return {}.toString.call(window.KILN) === '[object Object]' ? window.KILN : {}; }
   function say(words, busy) { msg.textContent = words; ways.hidden = !!busy; }
   function post(url, body, headers) {
     headers = headers || {}; headers['Content-Type'] = 'application/json';

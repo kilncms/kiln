@@ -180,7 +180,7 @@ test('drafts: the service lets an editor with the Drafts tool write over a draft
   const env = editorEnv({ features: ['draft'] });
   const path = `/gh/repos/${REPO}/contents/${PAGE}`;
   await withFetch((u, init) => {
-    if (u.endsWith('/git/blobs/draftsha')) return jsonRes({ content: b64(OLD) });
+    if (u.endsWith(`/contents/${PAGE}?ref=${DRAFT_BRANCH}`)) return jsonRes({ sha: 'draftsha', content: b64(OLD) });
     if (u.endsWith(`/contents/${PAGE}`) && init.method === 'PUT') return jsonRes({ commit: { sha: 'd'.repeat(40) } });
     return undefined;
   }, async (calls) => {

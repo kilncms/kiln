@@ -77,7 +77,9 @@ const CODE_ATTR = /^(?:[@:#*([]|_$|x-|v-|(?:data-|x-)?(?:ng|hx)[-:_])/;
 // Attributes that only change how a frame or a form looks. All its others count.
 const LOOKS_ATTR = /^(?:class|style|title|lang|dir|role|width|height|loading|hidden|tabindex|aria-.*|data-cms.*)$/;
 // What a brand-new page's own <script src> may carry beside the address.
-const PLAIN_SCRIPT_ATTR = /^(?:src|defer|async|type|nomodule|crossorigin|integrity|id|class)$/;
+const PLAIN_SCRIPT_ATTR = /^(?:src|defer|async|type|nomodule|crossorigin|integrity|id|class|charset|nonce|fetchpriority|referrerpolicy|data-cfasync|data-wp-strategy)$/;
+// An element with one of these names stands in for the page's own Kiln settings (`window.KILN`).
+const KILN_NAME = /^(?:KILN|KILN_VERSION|__KILN_\w+)$/;
 // What a form's service acts on: a field that is filled in before the visitor
 // types ("_cc", "_next") says where the form's answers go too.
 const FIELD_TAGS = new Set(['input', 'button', 'select', 'textarea']);
@@ -130,9 +132,9 @@ function risksOf(tag, attrs, text = '', foreign = false) {
     // The same CSS, kept on another site.
     if (LOADING_REL.test(get('rel') || '') && !onThisSite(get('href') || '')) add(`link:${get('rel')}:${get('href')}`, { fresh: true });
   } else if (FRAMING_TAGS.has(tag)) {
-    add(`tag:${tag}:${written(attrs.filter(a => !LOOKS_ATTR.test(a.name.toLowerCase()))).trim()}`, { base: tag === 'base' && get('href') != null });
+    add(`tag:${tag}:${written(attrs.filter(a => !LOOKS_ATTR.test(a.name.toLowerCase()))).trim()}`, { base: tag === 'base' && get('href') != null && !onThisSite(get('href')) });
   } else if (FIELD_TAGS.has(tag)) {
-    if (get('name')) add(`field:${tag}:${written(attrs.filter(a => FIELD_ATTR.test(a.name.toLowerCase()))).trim()}`);
+    if (get('name')) add(`field:${tag}:${written(attrs.filter(a => FIELD_ATTR.test(a.name.toLowerCase()))).trim()}`, { again: true });
   } else if (ANIMATION_TAGS.has(tag)) {
     // SVG animation can rewrite another attribute (a link's href) after the
     // page loads, from values the URL check below never sees.
@@ -146,6 +148,7 @@ function risksOf(tag, attrs, text = '', foreign = false) {
   }
   for (const a of attrs) {
     const name = a.name.toLowerCase();
+    if ((name === 'id' || name === 'name') && KILN_NAME.test(a.value.trim())) add('name:' + a.value.trim());
     if (name.startsWith('on')) add('on:' + name + '=' + a.value);
     else if (name === 'srcdoc' || name === 'formaction') add(name + ':' + a.value);
     else if (URL_ATTRS.test(name) && isDangerousUrl(a.value)) add('url:' + String(a.value).trim());
@@ -159,7 +162,12 @@ function risksOf(tag, attrs, text = '', foreign = false) {
 
 const TAG_START = /<[a-z]/gi;
 const LONGEST_TAG = 8192;
-const MOST_READ = 5e6;   // characters read tag by tag in one text; no real page comes near it
+const MOST_READ = 5e6;   // characters of one page read a second time, all its levels together; no real page comes near it
+const EACH_TAG = 40;     // and what reading one tag costs beside its length, in characters
+const MOST_LEVELS = 4;   // a <noscript> in a <textarea> in a …: how deep a page is followed
+const LONGEST_PLACE = 20_000;   // and how long the way to a place inside <template>s may be written
+/** Nobody's page: what is left of it is not read, and the write is refused. */
+const UNREAD = { say: 'unread:too much markup in quotes, comments, scripts or one inside the other', never: true };
 
 /** The start tag that begins at `at` in `text`, read as if nothing stood before it: { tagName, attrs, length }, or null when it never ends. */
 function tagAt(text, at) {
@@ -180,10 +188,9 @@ function tagAt(text, at) {
  * comment, in a script, in a quoted value. `except` holds the places of tags
  * that are accounted for; `whole` takes a script's text with its tag.
  */
-function tagsIn(text, { except = new Set(), whole = false } = {}) {
+function tagsIn(text, { except = new Set(), whole = false, budget = { read: 0 } } = {}) {
   const tokens = [];
   const lower = whole ? text.toLowerCase() : '';
-  let read = 0;
   for (const { index } of text.matchAll(TAG_START)) {
     if (except.has(index)) continue;
     const tag = tagAt(text, index);
@@ -192,9 +199,8 @@ function tagsIn(text, { except = new Set(), whole = false } = {}) {
       end = lower.indexOf('</' + tag.tagName, index);
       if (end === -1) end = text.length;
     }
-    read += (tag ? tag.length : LONGEST_TAG) + end - index;
-    // Nobody's page: what is left of it is not read, and the write is refused.
-    if (read > MOST_READ) { tokens.push({ say: 'unread:too much markup in quotes, comments or scripts', never: true }); break; }
+    budget.read += (tag ? tag.length : LONGEST_TAG) + end - index + EACH_TAG;
+    if (budget.read > MOST_READ) { tokens.push(UNREAD); break; }
     if (tag) for (const t of risksOf(tag.tagName, tag.attrs, text.slice(index, end))) tokens.push({ ...t, where: 'unseen' });
   }
   return tokens;
@@ -205,9 +211,14 @@ function tagsIn(text, { except = new Set(), whole = false } = {}) {
  * of, each with `where` it stands when that is somewhere markup does not run
  * (a <template>, a <noscript>): the same markup brought out from there is
  * another thing. Tags in the text that the tree does not have come last.
+ * `level` is how many raw-text elements this text stands in, and `budget` is
+ * shared by all of a page's levels: reading each of them again from the start
+ * would take a page of a few hundred kilobytes longer than the service has.
  */
-function tokensOf(text, read, where = '') {
+function tokensOf(text, read, where = '', level = 0, budget = { read: 0 }) {
   const tokens = [];
+  if (level) budget.read += text.length;
+  if (level > MOST_LEVELS || budget.read > MOST_READ || where.length > LONGEST_PLACE) return [UNREAD];
   const seen = new Set();   // where in `text` the tags of the tree's elements begin
   const visit = (n, at) => {
     let inner = at;
@@ -229,15 +240,16 @@ function tokensOf(text, read, where = '') {
       // them is never seen above. But the editor reads a field's contents as
       // markup wherever it moves them (a resumed draft, a restored version),
       // so what they hold is checked as markup too.
-      if (RAW_TEXT_TAGS.has(tag)) tokens.push(...tokensOf(textOf(n), parseFragment, `${at}<${tag}>`));
+      if (RAW_TEXT_TAGS.has(tag)) for (const t of tokensOf(textOf(n), parseFragment, `${at}<${tag}>`, level + 1, budget)) tokens.push(t);
       if (n.content) inner = `${at}<template${written(attrs)}>`;
+      if (inner.length > LONGEST_PLACE) { tokens.push(UNREAD); return; }
     }
     for (const c of n.childNodes || []) visit(c, at);
     // Descend into <template> content too — a payload can hide there.
     if (n.content) visit(n.content, inner);
   };
   visit(read(text, { sourceCodeLocationInfo: true }), where);
-  tokens.push(...tagsIn(text, { except: seen }));
+  for (const t of tagsIn(text, { except: seen, budget })) tokens.push(t);
   return tokens;
 }
 

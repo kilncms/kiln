@@ -18,7 +18,8 @@
 (function () {
   'use strict';
 
-  var cfg = window.KILN || {};
+  // Only settings a script wrote count: an element called KILN can stand in their place.
+  var cfg = {}.toString.call(window.KILN) === '[object Object]' ? window.KILN : {};
   // Build stamp (see scripts/build.mjs). Exposed so `kiln doctor` can read the
   // deployed version off the page and flag when a newer editor is available.
   window.KILN_VERSION = (typeof __KILN_VERSION__ !== 'undefined') ? __KILN_VERSION__ : 'dev';
