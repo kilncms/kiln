@@ -40,6 +40,27 @@ comment threads that are kept as shown, and any links to the old sign-in, so
 nothing stops silently. On Kiln Cloud you can add a new
 [form](for-site-owners.md#forms) to do the job of a contact form that stopped.
 
+### The copy is compared with the original
+
+A copy has no scripts, so whatever a script of the old site showed would stay
+hidden in it: sections that fade in as you scroll, a gallery a script fills,
+pictures that load late. After copying, `kiln rescue` opens each page beside
+the old one in a browser, at the width of a computer and of a phone, scrolls to
+the end, and makes visible in the copy what a visitor saw on the old site.
+Menus, dialogs and cookie notices stay shut. What still did not come across is
+named in the report under **What to check**.
+
+This needs Chrome (or Edge, Brave or Chromium) and `npm install
+playwright-core`. Without them the copy is made all the same, and the report
+says that it was not compared.
+
+| Option | What it does |
+| --- | --- |
+| `--no-check` | Leaves the comparing out. |
+| `--check-minutes N` | How long the comparing may take (8). Pages it does not reach are mended from what the others showed, and the report lists them. |
+| `--max-minutes N` | How long the whole run may take. A big or slow site then ends as a copy of what was read by then. |
+| `--menu-shim` | Lets the copy have two small scripts of Kiln's own: one opens the phone menu, one opens tabs and accordions. Without it, tabs and accordions stand open. |
+
 ## If your AI built a React app
 
 Lovable, v0 and Bolt usually build a React app. The file the server sends is

@@ -40,6 +40,8 @@ export const BROUGHT_DAYS = 30;         // how long one free copy of a site stan
 export const MOST_ANSWER = 300000;      // bytes of the job's answer
 export const MOST_REPORT = 20000;       // characters of the report that are kept
 export const HOST_SECONDS = 20;        // how long the owner's mail waits for the site to go up, where the work goes on after the answer
+// How long is waited before the job is asked for again, when GitHub was busy or did not answer (ms).
+export const START_WAITS = [1500, 5000];
 const SWEEP_AT_ONCE = 10;
 const LOCK_S = 60;
 
@@ -329,22 +331,31 @@ export async function copyOf(env, { accountId, id, now = Date.now() } = {}) {
 /**
  * Starts the job for one row of `conversions`. true when GitHub took it. A
  * 401 means the remembered token is dead: it is forgotten (keeps.js) and the
- * start is tried once more with a new one. When GitHub still did not take it,
- * the row is failed with `no_job`, the operator is told, and the site and its
+ * start is tried once more with a new one. When GitHub is busy (429), fails on
+ * its side (500 and up) or does not answer, it is asked again after each of
+ * START_WAITS. That cannot make two copies: the job looks for its own id in
+ * the repository before it writes. When GitHub still did not take it, the row
+ * is failed with `no_job`, the operator is told, and the site and its
  * repository are left as they are.
  */
 async function startJob(env, { job, address, repo, worker, sign, pkcs1, note, now }) {
   const where = `/repos/${convertRepo(env)}/actions/workflows/${convertWorkflow(env)}/dispatches`;
+  const start = async () => gh(await keepToken(env, { sign, pkcs1 }), 'POST', where,
+    { ref: 'main', inputs: { job, address, repo, back: `${worker}/cloud/convert/done`, pages: String(MOST_PAGES) } });
   let detail;
-  try {
-    const start = async () => gh(await keepToken(env, { sign, pkcs1 }), 'POST', where,
-      { ref: 'main', inputs: { job, address, repo, back: `${worker}/cloud/convert/done`, pages: String(MOST_PAGES) } });
-    let r = await start();
-    // 401: the remembered token is dead before its 50 minutes are over. It is forgotten, and the start is tried once more with a new one.
-    if (r.status === 401) { await forgetKeepToken(env); r = await start(); }
-    if (r.ok) return true;
-    detail = `POST ${where} answered ${r.status}`;
-  } catch (e) { detail = String((e && (e.detail || e.message)) || e).slice(0, 300); }
+  for (let n = 0; ; n++) {
+    let passing = true;   // a trouble that may be over in a moment
+    try {
+      let r = await start();
+      // 401: the remembered token is dead before its 50 minutes are over. It is forgotten, and the start is tried once more with a new one.
+      if (r.status === 401) { await forgetKeepToken(env); r = await start(); }
+      if (r.ok) return true;
+      detail = `POST ${where} answered ${r.status}`;
+      passing = r.status === 429 || r.status >= 500;
+    } catch (e) { detail = String((e && (e.detail || e.message)) || e).slice(0, 300); }
+    if (!passing || n >= START_WAITS.length) break;
+    await new Promise(done => setTimeout(done, START_WAITS[n]));
+  }
   console.warn(JSON.stringify({ evt: 'bring_job_not_started', job, repo, detail }));
   await noteProblem(env, { kind: 'copy_failed', repo, detail: 'not_started' });   // the problem tally (problems.js)
   try { await env.kiln_cloud.prepare("UPDATE conversions SET state = 'failed', reason = 'no_job', done_at = ?, updated_at = ? WHERE id = ? AND state = 'copying'").bind(now, now, job).run(); }
@@ -481,6 +492,30 @@ export async function bringAgain(env, { accountId, id, worker, sign, pkcs1 = nul
   }
 }
 
+/**
+ * A copy that stopped for no reason of the old site's ('tool': GitHub had not
+ * finished making the repository, a download broke off, the machine went away)
+ * is started once more by itself before anybody is told that it stopped. The
+ * second start is a row of its own with the same `tries`, so it takes none of
+ * the person's three, and it is how a stop is known to be the second one.
+ * true when the job was started. Never throws.
+ */
+async function startedAgain(env, row, { site, worker, sign, pkcs1, note, now }) {
+  try {
+    const had = await env.kiln_cloud.prepare('SELECT COUNT(*) n FROM conversions WHERE site_id = ? AND tries = ?').bind(row.site_id, row.tries).first();
+    if (Number(had && had.n) !== 1) return false;
+    const job = newJob(), at = Math.max(now, Number(row.created_at || 0) + 1);
+    await writeRow(env, { job, siteId: row.site_id, accountId: row.account_id, address: row.address, branch: row.branch, tries: Number(row.tries) || 1, now: at, operator: byOperator(row) });
+    // what the site's owner had published when the operator's redo started goes with it (publishedMeanwhile)
+    if (byOperator(row)) { try { const was = await env.KILN.get(redoKey(row.id)); if (was) await env.KILN.put(redoKey(job), was, { expirationTtl: 2 * 86400 }); } catch { /* the redo goes on */ } }
+    console.warn(JSON.stringify({ evt: 'bring_started_again', job, after: row.id, repo: site.repo }));
+    return await startJob(env, { job, address: row.address, repo: site.repo, worker, sign, pkcs1, note, now: at });
+  } catch (e) {
+    console.warn(JSON.stringify({ evt: 'bring_not_started_again', job: row.id, detail: String((e && e.message) || e).slice(0, 300) }));
+    return false;
+  }
+}
+
 // ─── The job's answer ─────────────────────────────────────────────────────────
 
 /** The report as the dashboard shows it: without the steps written for a person at a terminal, and no longer than it may be. */
@@ -609,7 +644,9 @@ async function putUpAndTell(env, row, { site, pages, dashboard, trialDays, host,
  * it up. The copy is done either way.
  *
  * Answers { status, body }. A wrong or missing signature is 401 and changes
- * nothing. An answer for a job that is not being copied any more (a second
+ * nothing. A copy that stopped for no reason of the old site's is started once
+ * more first (startedAgain): `again: true`, and nobody is written to.
+ * An answer for a job that is not being copied any more (a second
  * delivery, a try that was given up on, a job nobody knows) is 200 with
  * `already: true` and changes nothing.
  */
@@ -650,6 +687,7 @@ export async function copyAnswered(env, { body, signature, worker, dashboard = '
   const took = await env.kiln_cloud.prepare("UPDATE conversions SET state = ?, reason = ?, pages = ?, rendered = ?, report = ?, done_at = ?, updated_at = ? WHERE id = ? AND state = 'copying'")
     .bind(state, reason, pages, rendered, cutReport(said.report), now, now, job).run();
   if (!changed(took)) return { status: 200, body: { ok: true, already: true } };
+  if (site && reason === 'tool' && await startedAgain(env, row, { site, worker, sign, pkcs1, note, now })) return { status: 200, body: { ok: true, state, again: true } };
   if (site && state === 'done' && byOperator(row)) await publishedMeanwhile(env, row, site, note);
   if (site && state === 'done' && typeof host === 'function') {
     const waits = typeof later === 'function';
@@ -659,7 +697,7 @@ export async function copyAnswered(env, { body, signature, worker, dashboard = '
   if (site && state === 'failed') await copyFailed(failed, row, reason);
   if (reason === 'tool') {
     try { await note(`Kiln's copy of ${row.address} stopped`, [`Job: ${job}`, `Repository: ${site.repo}`, `What the job said: ${String(said.reason || 'nothing').replace(/\s+/g, ' ').slice(0, 300)}`, `Try: ${row.tries} of ${MOST_TRIES}`,
-      ...(byOperator(row) ? [STARTED_BY_OPERATOR] : [])]); }
+      'This try had been started a second time by itself, and it stopped again.', ...(byOperator(row) ? [STARTED_BY_OPERATOR] : [])]); }
     catch { /* the row says it */ }
   } else if (state === 'failed' && byOperator(row)) {
     // Its owner got no mail (tellOwner), so the operator is told of every try of theirs that did not work, whatever the reason.
