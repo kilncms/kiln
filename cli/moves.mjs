@@ -750,8 +750,9 @@ export const MOVE_SHIM = `
     }
   }
   function look() {
-    var y = window.pageYOffset, small = narrow.matches;
-    function want(b) { return y >= b.r.at && (!b.r.only || (b.r.only === 'narrow') === small); }
+    var y = window.pageYOffset, small = narrow.matches, wide = window.innerWidth;
+    function fits(o) { if (!o) return true; if (o === 'narrow' || o === 'wide') return (o === 'narrow') === small; o = o.split('-'); return wide >= Number(o[0]) && (!o[1] || wide < Number(o[1]) + 1); }
+    function want(b) { return y >= b.r.at && fits(b.r.only); }
     bars.forEach(function (b) { if (b.on && !want(b)) change(b, false); });
     bars.forEach(function (b) { if (!b.on && want(b)) change(b, true); });
   }
