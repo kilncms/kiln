@@ -6,7 +6,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { signInAddress, addedWords, clearPerson } from '../src/editor/people-form.js';
+import { seatOf, signInAddress, addedWords, clearPerson } from '../src/editor/people-form.js';
 import { missingPerson, PEOPLE_WORDS } from '../src/editor/first-edits.js';
 
 const main = readFileSync(new URL('../src/editor/main.js', import.meta.url), 'utf8');
@@ -29,7 +29,7 @@ function form(values) {
 async function add(values, { answer = { ok: true }, clipboard = [] } = {}) {
   const src = main.slice(main.indexOf("  m.querySelector('#kiln-p-add').onclick = async () => {"), main.indexOf('// ─── History (per-page restore points)')).replace(/\}\s*$/, '');
   const m = form(values), sent = [];
-  const args = { m, cfg: { repo: 'acme/site' }, missingPerson, ask: async (path, o) => { sent.push(o.body); return answer; }, clearPerson, addedWords, signInAddress, escapeHtml: String,
+  const args = { m, cfg: { repo: 'acme/site' }, missingPerson, ask: async (path, o) => { sent.push(o.body); return answer; }, clearPerson, seatOf, addedWords, signInAddress, escapeHtml: String,
     location: { origin: 'https://hill.example' }, navigator: { clipboard: { writeText: async (t) => { if (!clipboard) throw new Error('no'); clipboard.push(t); } } }, refreshPeople() { m.refreshed = true; } };
   new Function(...Object.keys(args), src)(...Object.values(args));
   await m.els['#kiln-p-add'].onclick();
@@ -75,4 +75,12 @@ test('people: the sign-in address is the one the site has, and nothing asks for 
   assert.match(PEOPLE_WORDS.signInMail, /or with a link we send to the address you add/);
   assert.doesNotMatch(PEOPLE_WORDS.signIn, /link/);
   assert.match(panel, /\(await workerHealth\(\)\)\?\.emailSignIn \? PEOPLE_WORDS\.signInMail : PEOPLE_WORDS\.signIn/);
+});
+
+test('a tool ticked after "Reviewer preset" makes an editor again; the preset alone makes a comment-only seat', () => {
+  assert.deepEqual(seatOf({ preset: 'review', features: ['comments'] }), { mode: 'review' });
+  assert.deepEqual(seatOf({ preset: 'review', features: ['comments', 'blocks'] }), {}, 'the form shows two tools, so the person gets two');
+  assert.deepEqual(seatOf({ preset: 'review', features: [] }), {});
+  assert.deepEqual(seatOf({ features: ['comments'] }), {});
+  assert.deepEqual(seatOf({ suggest: true, preset: 'review', features: ['comments'] }), { mode: 'suggest' });
 });

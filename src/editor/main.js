@@ -176,7 +176,7 @@ const BACK_KEY = 'kiln_signin_back';   // sessionStorage: this tab left through 
 // The worker's /healthz answer, asked once per page (workerHealth). Up here: init() asks it while the editor starts.
 let healthzAsk = null;
 
-import { addedWords, clearPerson, signInAddress } from './people-form.js';
+import { addedWords, clearPerson, seatOf, signInAddress } from './people-form.js';
 import { SANITIZE, CONTAINER_SANITIZE, BLOCK_SANITIZE, OWN_SANITIZE, RESTORE_CHECK } from './sanitize.js';
 import { nthLike } from './own-sections.js';
 
@@ -7970,7 +7970,7 @@ async function invitePanel() {
     let data;
     try {
       data = await ask('/admin/people', { method: 'POST', body: { repo: cfg.repo, email, name, role, days, paths, keys, features,
-        ...(suggestOnly ? { mode: 'suggest' } : m.dataset.mode === 'review' ? { mode: 'review' } : {}) } });
+        ...seatOf({ preset: m.dataset.mode, suggest: suggestOnly, features }) } });
     } catch (err) {
       // What was typed stays in the form.
       m.querySelector('#kiln-gstatus').textContent = stopped(err, 'added', typedIn(m)) || notDone('That person was not added.', err);
