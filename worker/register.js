@@ -47,6 +47,7 @@ import { domainsOn, prepareDomain, saveDomain, domainRow } from './domain.js';
 import { hostingRow } from './hosted.js';
 import { subscriptionOf, subscriptionSql } from './billing.js';
 import { customerMailOn, mailAddress, addressSql, sendOnce, nameYoursMail, nameNewsMail, nameRunsOutMail, dateWords } from './mail.js';
+import { operatorTimeZone } from './customer-card.js';
 
 const CF = 'https://api.cloudflare.com/client/v4';
 const HOUR = 3600 * 1000;
@@ -770,13 +771,13 @@ export async function settle(env, row, { notify = null, up = () => false, now = 
           `Domain: ${row.name}`,
           `Site: ${s.repo || 'not known'} (${row.site_id})`,
           `First year: ${usd(fresh.price_first)}. Each year after that: ${usd(fresh.price_renew)}.`,
-          `Runs until: ${dateWords(runsUntil)}`,
+          `Runs until: ${dayFor(env, runsUntil)}`,
           `Registrations written in the last 24 hours: ${n}. The limit (REGISTER_DAILY_MAX) is ${dailyMax(env)}.`,
           standInAsked(env) ? 'This was the stand-in on the test service: no name was registered and nothing was charged.' : 'Cloudflare charges the first year to the hosting account.',
         ]);
         try {
           if (customerMailOn(env) && mailAddress(s.email)) {
-            await sendOnce(env, `name-yours:${row.id}`, s.email, nameYoursMail({ name: row.name, origin: s.origin, runsUntil, dashboard: env.CLOUD_DASHBOARD || 'https://app.kilncms.com' }));
+            await sendOnce(env, `name-yours:${row.id}`, s.email, nameYoursMail({ name: row.name, origin: s.origin, runsUntil, dashboard: env.CLOUD_DASHBOARD || 'https://app.kilncms.com', timeZone: operatorTimeZone(env) }));
           }
         } catch { /* the name is theirs all the same; the dashboard says so */ }
         await ontoSite(env, fresh, { up, now });
@@ -929,6 +930,8 @@ const LATER = {
 };
 const untilOf = (row) => Number(row.expires_at) || (Number(row.registered_at) ? Number(row.registered_at) + TIMES.yearMs : null);
 const leaveFrom = (row) => (Number(row.registered_at) || Number(row.created_at) || 0) + TIMES.leaveAfterMs;
+/** A day in a sentence here, for the operator and the customer alike: the operator's day, as in Kiln's emails. */
+const dayFor = (env, ms) => dateWords(ms, operatorTimeZone(env));
 const dashboardOf = (env) => env.CLOUD_DASHBOARD || 'https://app.kilncms.com';
 const siteWords = (site, row) => `Site: ${site && site.repo ? site.repo : site ? 'not known' : 'removed'} (${row.site_id})`;
 const siteRow = async (env, id) => { try { return (await env.kiln_cloud.prepare('SELECT * FROM sites WHERE id = ?').bind(id).first()) || null; } catch { return null; } };
@@ -1000,7 +1003,7 @@ async function renewalTo(env, row, want, { notify = null, site = null, now = Dat
     want ? 'The yearly plan this name came with is paid again, so the name should renew.' : 'The yearly plan this name came with is canceled, unpaid or gone, so the name must stop renewing.',
     `Kiln asked Cloudflare to switch renewal ${word}. Cloudflare answered: ${said}. Read back, it showed: ${showed}.`,
     `In Cloudflare's dashboard, Kiln Hosting account: Domains, Manage domains, ${row.name}, Configuration. Switch auto-renew ${word} there.`,
-    want ? `Until it reads on, the name runs out${runs ? ` on ${dateWords(runs)}` : ' at the end of its year'}.` : `Until it reads off, Cloudflare charges the hosting account for another year${runs ? ` on ${dateWords(runs)}` : ' when this one ends'}.`,
+    want ? `Until it reads on, the name runs out${runs ? ` on ${dayFor(env, runs)}` : ' at the end of its year'}.` : `Until it reads off, Cloudflare charges the hosting account for another year${runs ? ` on ${dayFor(env, runs)}` : ' when this one ends'}.`,
     'Kiln tries again tomorrow and writes to you once a day until Cloudflare shows it changed.',
   ]);
   return 'failed';
@@ -1085,7 +1088,7 @@ export async function sweepRenewals(env, { notify = null, access = () => false, 
           await tell(`${r.name} ran out`, [
             `Domain: ${r.name}`,
             siteWords(site, r),
-            `It was not renewing and its year ended on ${dateWords(until)}. Where the account has an address, its owner was written to 30 days and 7 days before.`,
+            `It was not renewing and its year ended on ${dayFor(env, until)}. Where the account has an address, its owner was written to 30 days and 7 days before.`,
             put ? 'Kiln put the site\'s set-up for this domain away.' : 'The site had no set-up for this domain to put away.',
             `Nothing was deleted at Cloudflare. Remove the zone of ${r.name} in its dashboard when you are sure nobody needs its records.`,
           ]);
@@ -1099,7 +1102,7 @@ export async function sweepRenewals(env, { notify = null, access = () => false, 
             const email = await addressOf(env, r.account_id);
             if (customerMailOn(env) && mailAddress(email)) {
               const res = await sendOnce(env, `name-runs-out:${which}:${r.id}:${new Date(until).toISOString().slice(0, 10)}`, email,
-                nameRunsOutMail({ name: r.name, runsUntil: until, origin: site && site.origin, dashboard: dashboardOf(env) }));
+                nameRunsOutMail({ name: r.name, runsUntil: until, origin: site && site.origin, dashboard: dashboardOf(env), timeZone: operatorTimeZone(env) }));
               if (res && res.ok) out.reminded++;
               await db.prepare('UPDATE registrations SET reminded_at = ? WHERE id = ?').bind(now, r.id).run();
             }
@@ -1115,7 +1118,7 @@ export async function sweepRenewals(env, { notify = null, access = () => false, 
             await tell(`${r.name} may leave from today`, [
               `Domain: ${r.name}`,
               siteWords(site, r),
-              `Its owner asked on ${dateWords(Number(r.leave_asked_at))} to take it away, and was told we would email on ${dateWords(from)} with what to do next.`,
+              `Its owner asked on ${dayFor(env, Number(r.leave_asked_at))} to take it away, and was told we would email on ${dayFor(env, from)} with what to do next.`,
               'Follow "Handing a domain over to a customer who leaves" in the playbook.',
             ]);
           }
@@ -1150,8 +1153,8 @@ export async function registeredFor(env, siteId) {
     return r ? { name: r.name, until: untilOf(r) } : null;
   } catch { return null; }
 }
-/** What the answer to removing a site says of the name Kiln registered for it. */
-export const removedNote = ({ name, until }) => registerSentence('site_removed', { name, time: dateWords(until) });
+/** What the answer to removing a site says of the name Kiln registered for it. `timeZone`: the operator's, as in every day here (dayFor). */
+export const removedNote = ({ name, until }, timeZone) => registerSentence('site_removed', { name, time: dateWords(until, timeZone) });
 
 /**
  * "Take this name with me". The registration is found by account: by `name`,
@@ -1175,14 +1178,14 @@ export async function leaveName(env, accountId, { site = null, name = null } = {
     await teller(env, notify)(`The owner of ${row.name} wants to take it away`, [
       `Domain: ${row.name}`,
       siteWords(await siteRow(env, row.site_id), row),
-      `Registered: ${dateWords(Number(row.registered_at) || now)}. The rules for domain names let it leave from ${dateWords(from)}.`,
+      `Registered: ${dayFor(env, Number(row.registered_at) || now)}. The rules for domain names let it leave from ${dayFor(env, from)}.`,
       early
-        ? `That day has not come. The customer was told we will email on ${dateWords(from)} with what to do next. Kiln writes to you again on that day.`
+        ? `That day has not come. The customer was told we will email on ${dayFor(env, from)} with what to do next. Kiln writes to you again on that day.`
         : 'It may leave now. The customer was told a person at Kiln will email within three working days with a code. Follow "Handing a domain over to a customer who leaves" in the playbook.',
     ]);
   }
   const fresh = (await rowById(env, row.id)) || row;
-  return { status: 200, body: { ok: true, when: early ? 'later' : 'now', sentence: registerSentence(early ? 'leave_early' : 'leave_now', { name: row.name, time: dateWords(from) }), registration: publicRegistration(fresh) } };
+  return { status: 200, body: { ok: true, when: early ? 'later' : 'now', sentence: registerSentence(early ? 'leave_early' : 'leave_now', { name: row.name, time: dayFor(env, from) }), registration: publicRegistration(fresh) } };
 }
 
 // ─── The operator's three actions ─────────────────────────────────────────────
@@ -1254,7 +1257,7 @@ export async function markRegistered(env, { id = null } = {}, { up = () => false
   let told = false;
   try {
     const email = await addressOf(env, row.account_id), site = await siteRow(env, row.site_id);
-    if (customerMailOn(env) && mailAddress(email)) told = !!(await sendOnce(env, `name-yours:${row.id}`, email, nameYoursMail({ name: row.name, origin: site && site.origin, runsUntil, dashboard: dashboardOf(env) }))).ok;
+    if (customerMailOn(env) && mailAddress(email)) told = !!(await sendOnce(env, `name-yours:${row.id}`, email, nameYoursMail({ name: row.name, origin: site && site.origin, runsUntil, dashboard: dashboardOf(env), timeZone: operatorTimeZone(env) }))).ok;
   } catch { told = false; }
   const went = await ontoSite(env, fresh, { up, now });
   return { status: 200, body: { ok: true, registration: operatorForm(await operatorRow(env, row.id)), cloudflare, customer_told: told, on_site: !!went.done, ...(went.done ? {} : { waiting_for: went.why || 'not known' }) } };

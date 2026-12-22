@@ -17,7 +17,7 @@ import { PARKED, siteForHostingAddress } from '../worker/hosted.js';
 import { siteHasAccess } from '../worker/cloud.js';
 import { siteName, siteAddress, hostingSentence } from '../worker/hosting.js';
 import { stripeChangePrice } from '../worker/billing.js';
-import { fakeKV, withFetch, jsonRes } from './worker-harness.js';
+import { otherDay, fakeKV, withFetch, jsonRes } from './worker-harness.js';
 import { cloudEnv, addSite, d1Skip } from './d1-fake.js';
 
 const DAY = 86400 * 1000;
@@ -657,6 +657,11 @@ test('the 21 days are given once: up and straight down again goes on from where 
   await up(); now += 60e3;
   assert.match(await down(), /^The 21 days we keep the site up for a move were used before, so .+ stops showing it within a day, until the move is finished\./);
   await up(); now += 5 * DAY;
+  // The day in it is the operator's: of these three zones, one or two are always on another day than UTC.
+  const inZone = async (zone) => { env.OPERATOR_TIMEZONE = zone; return (await ask(env, s, { plan: 'cloud', now })).body.preview.changes[1]; };
+  const days = [await inZone('UTC'), await inZone('Pacific/Kiritimati'), await inZone('Pacific/Pago_Pago')];
+  delete env.OPERATOR_TIMEZONE;
+  assert.ok(new Set(days).size > 1, days.join(' '));
   assert.match(await down(), /^The site stays up at .+ until .+, 2027 while you do that, because some of the 21 days for a move were used before\./);
   const half = { ...row(env) };
   assert.equal(Math.round((now - half.move_waiting_at) / DAY), 16, 'five days on our hosting, five days back');
@@ -703,4 +708,16 @@ test('the operator is told what Stripe\'s notice puts right and what it does not
     await notice(env, s, T0 + 60e3);
     assert.ok(row(env).plan === plan && stands(row(env), host(env)), `${shape} ${how}: as the email says`);
   }
+});
+
+test('every day the dialog names is the operator\'s day, as in our emails: the next payment, and how long a site we keep stays up', { skip: d1Skip }, async () => {
+  const say = async (zone) => {
+    const env = world({ OPERATOR_TIMEZONE: zone }), s = stripe({ price: 'price_managed' });
+    put(env, 'kept');
+    return (await ask(env, s, { plan: 'cloud', host: 'netlify' })).body.preview.say;
+  };
+  const there = otherDay(END), dated = (zone) => new Date(END).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric', timeZone: zone });
+  assert.ok((await say('UTC')).includes(` on ${dated('UTC')}.`));
+  assert.ok((await say(there)).includes(` on ${dated(there)}.`));
+  assert.notEqual(dated(there), dated('UTC'));
 });

@@ -266,3 +266,20 @@ test('cancel_why says the paid-up day when the site has one, and the end of the 
   assert.equal(noteFacts(env, who, { ...site, status: 'active' }, { trialDays: 7, dashboard: 'https://app.example' }).paid_until, null);
   assert.equal(noteFacts(env, who, { ...site, access_until: null }, { trialDays: 7, dashboard: 'https://app.example' }).paid_until, null);
 });
+
+test('every day in a draft is the operator\'s day: the end of the free days, the day editing stops, and the last paid day', () => {
+  const evening = Date.UTC(2026, 11, 12, 1, 30), D = 86400000, opts = { trialDays: 7, dashboard: 'https://app.example' };   // the evening of Friday, December 11 in Atlanta
+  const base = { id: 's1', name: 'Shop', created_at: evening - 7 * D, access_until: evening };
+  const facts = (site, env = {}) => noteFacts({ OPERATOR_NAME: 'Olive Example', ...env }, { name: 'Ada Example', sites: [site] }, site, opts);
+  const free = { ...base, status: 'trialing', access_until: null };
+  const freeCancel = { ...base, status: 'canceled', subscription_id: 'sub_1', paid_until: null };
+  const paid = { ...freeCancel, created_at: evening - 90 * D, paid_until: evening };
+  const late = { ...paid, status: 'past_due' };
+  for (const [zone, day] of [[undefined, 'Friday, December 11'], ['Europe/London', 'Saturday, December 12']]) {
+    const env = zone ? { OPERATOR_TIMEZONE: zone } : {};
+    assert.equal(facts(free, env).day, day);
+    assert.equal(facts(freeCancel, env).free_until, day);
+    assert.equal(facts(paid, env).paid_until, day);
+    assert.equal(facts(late, env).stops_day, day);
+  }
+});

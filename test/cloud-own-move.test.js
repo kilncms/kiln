@@ -26,7 +26,7 @@ import { refusedAddress } from '../worker/sitecheck.js';
 import { siteHasAccess, noticeEndingHosting } from '../worker/cloud.js';
 import { keepEditorsCurrent, setPreviews, finishCare } from '../worker/lookafter.js';
 import { KILN_TAGS } from '../worker/prepare.js';
-import { fakeKV, withFetch, jsonRes } from './worker-harness.js';
+import { otherDay, fakeKV, withFetch, jsonRes } from './worker-harness.js';
 import { cloudEnv, addSite, addAccount, d1Skip } from './d1-fake.js';
 import { fakeGitHub } from './github-fake.js';
 import { fakeCloudflare } from './cloudflare-fake.js';
@@ -287,6 +287,7 @@ test('"test": a copy, a checkout and a notice for an account that is not a test 
 
 test('every step: start, name the repository, the checks, the copy, the host, the look, and the one statement', { skip: d1Skip }, async () => {
   const w = world('on');
+  w.env.OPERATOR_TIMEZONE = otherDay();
   w.kv.map.set(`people:${FROM}`, JSON.stringify([{ email: 'bo@example.com', name: 'Bo', role: 'editor', days: 30 }]));
   const hostingBefore = { ...w.env.kiln_cloud.db.prepare('SELECT * FROM hosting').get() };
 
@@ -338,6 +339,9 @@ test('every step: start, name the repository, the checks, the copy, the host, th
   const said = w.notes.map(decoded).join('\n');
   assert.match(said, /has moved to ada\/oak-bakery, and Netlify publishes it at https:\/\/oak-bakery\.netlify\.app/);
   assert.match(said, /Kiln did not touch it/);
+  // The days in it are the operator's.
+  const dayThere = (days) => new Intl.DateTimeFormat('en-CA', { timeZone: w.env.OPERATOR_TIMEZONE }).format(m.done_at + days * 86400e3);
+  assert.ok(said.includes(`keeps the copy up until ${dayThere(7)}, then`) && said.includes(`which is from ${dayThere(30)}.`), said);
 
   // Again: nothing more is written, no second note, the same answer.
   const writes = w.hub.writes.length, notes = w.notes.length;

@@ -95,9 +95,10 @@ export function dayWords(ms, timeZone = 'UTC') {
   try { return say(timeZone); } catch { return say('UTC'); }
 }
 
-/** "November 13, 2027": a day with its year. */
-export function dateWords(ms) {
-  return new Date(ms).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+/** "November 13, 2027": a day with its year. In UTC, as a registry gives the day a domain runs out, or in `timeZone`. */
+export function dateWords(ms, timeZone = 'UTC') {
+  const say = (zone) => new Date(ms).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric', timeZone: zone });
+  try { return say(timeZone); } catch { return say('UTC'); }
 }
 
 const hostOf = (origin) => { try { return new URL(origin).host; } catch { return String(origin || 'your site'); } };
@@ -141,7 +142,7 @@ const KEPT_FILES = "We keep your site's files. You can download them from the si
 const liveAtDomain = (domain) => `Your site is at ${domain}. When the site comes down, ${domain} stops showing it, and email at ${domain} keeps working. If you would rather move, press Moving away on the site's row on your Kiln account page for the three steps.`;
 
 // One more sentence for a site whose domain Kiln registered (register.js): `registered` is { name, until }, the name and the day its year ends.
-const staysRegistered = ({ name, until }) => `${name} stays registered until ${dateWords(until)}. Reply to this email and we hand it over to you at no charge.`;
+const staysRegistered = ({ name, until }, timeZone) => `${name} stays registered until ${dateWords(until, timeZone)}. Reply to this email and we hand it over to you at no charge.`;
 
 const whyLine = (host) => `You are getting this because ${host} was added to Kiln Cloud with this email address. Reply to this email to reach a person.`;
 
@@ -336,10 +337,10 @@ export function trialEndingMail({ origin, plan, endsAt, dashboard, kept = false,
  * own host is not finished. A service mail like the trial-ending ones: sent once (own-moved.js, by sendOnce) whatever
  * the automatic notes' settings, with their footer and the postal address, and no stop link. The words are the ones on
  * the wording page. `stopsAt`: the moment the address stops (ms). `site`: the site's name (its address when it has
- * none). `filesMoved` with `repo`: the files are in the person's own repository already.
+ * none). `filesMoved` with `repo`: the files are in the person's own repository already. `timeZone`: as in editingStoppedMail.
  */
-export function moveStopsMail({ origin, site = null, stopsAt, filesMoved = false, repo = null, dashboard = null, operator = null, first = null, ending = false }) {
-  const host = hostOf(origin), day = dayWords(stopsAt), label = site || host;
+export function moveStopsMail({ origin, site = null, stopsAt, filesMoved = false, repo = null, dashboard = null, operator = null, first = null, ending = false, timeZone }) {
+  const host = hostOf(origin), day = dayWords(stopsAt, timeZone), label = site || host;
   const link = (words) => (dashboard ? `${words}:\n${dashboard}` : `${words}.`);
   return message(`${label}'s temporary address stops on ${day}`, [
     greet(first),
@@ -406,7 +407,7 @@ export function editingStoppedMail({ origin, plan, repo, endsAt, pastDue = false
     // With a domain of its own, the last paragraph says how to move, so this one does not say it a second time.
     `${kept ? KEPT_FILES : `Everything on the site is still in your own GitHub repository${repo ? ` (${repo})` : ''}.`}${domain ? '' : ' If you would rather move the site to another host, you can do that at any time.'}`,
     ...(domain ? [liveAtDomain(domain)] : []),
-    ...(registered && registered.name ? [staysRegistered(registered)] : []),
+    ...(registered && registered.name ? [staysRegistered(registered, timeZone)] : []),
   ], whyLine(host));
 }
 
@@ -446,7 +447,7 @@ export function hostingEndingMail({ origin, plan, repo, endsAt, pastDue = false,
       ? `If you do nothing, the site goes offline on ${day}. Nothing is lost. ${KEPT_FILES} You can subscribe later and put the site back up, or move it to another host.`
       : `If you do nothing, the site goes offline on ${day}. Nothing is lost. Every file stays in your own GitHub repository${repo ? ` (${repo})` : ''}, so you can subscribe later and put the site back up, or move it to another host.`,
     ...(domain ? [liveAtDomain(domain)] : []),
-    ...(registered && registered.name ? [staysRegistered(registered)] : []),
+    ...(registered && registered.name ? [staysRegistered(registered, timeZone)] : []),
   ], whyLine(host));
 }
 
@@ -460,7 +461,7 @@ const count = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
  * it); `records` the records Kiln kept, each with its `kind`; `givesUpAt`
  * (ms) the day the set-up is put away if the name servers are not changed.
  */
-export function domainNameServersMail({ origin, name, nameServers = [], seller = null, helpUrl = null, records = [], givesUpAt = null, dashboard }) {
+export function domainNameServersMail({ origin, name, nameServers = [], seller = null, helpUrl = null, records = [], givesUpAt = null, dashboard, timeZone }) {
   const host = hostOf(origin);
   const at = seller?.name || 'the company you bought the domain from';
   const mail = records.filter(r => r && r.kind === 'mail').length;
@@ -477,7 +478,7 @@ export function domainNameServersMail({ origin, name, nameServers = [], seller =
     `Until that change takes hold, your site and your email keep working exactly where they are now. It takes from a few minutes to a day. We check for the change ourselves, put your site at ${name}, and write to you again when it is live.`,
     kept,
     dashboard,
-    ...(givesUpAt ? [`If the name servers are not changed by ${dayWords(givesUpAt)}, we put this set-up away. Nothing of yours is changed by that, and you can start again any time.`] : []),
+    ...(givesUpAt ? [`If the name servers are not changed by ${dayWords(givesUpAt, timeZone)}, we put this set-up away. Nothing of yours is changed by that, and you can start again any time.`] : []),
   ], whyLine(host));
 }
 
@@ -511,11 +512,11 @@ export function domainLiveMail({ name, address, tempUrl = null, oneAddress = fal
  * person is written to. Kiln's company holds the name for the customer to
  * use, and the email says so in the words the confirming press used.
  */
-export function nameYoursMail({ name, origin = null, runsUntil = null, dashboard }) {
+export function nameYoursMail({ name, origin = null, runsUntil = null, dashboard, timeZone }) {
   return message(`${name} is yours`, [
     'Hello,',
     `${name} is yours. We are putting your site on it now. That usually takes a few minutes and sometimes up to an hour. You will get an email when it is live.`,
-    ...(runsUntil ? [`Registered through Kiln until ${dateWords(runsUntil)}. It renews by itself while your yearly plan is paid.`] : []),
+    ...(runsUntil ? [`Registered through Kiln until ${dateWords(runsUntil, timeZone)}. It renews by itself while your yearly plan is paid.`] : []),
     'The name is registered to Wilder Idea LLC, the company behind Kiln, for you to use. It is yours to take with you: when you ask, we hand it over at no charge. The rules for domain names allow that from 60 days after it is registered.',
     'If your plan ends, the name stops renewing and stays registered until the end of its year. Ask us before then and we hand it over to you at no charge.',
     'The site\'s row on your Kiln account page shows the name.',
@@ -537,8 +538,8 @@ export function nameNewsMail({ kind, name, sentence, origin = null, dashboard })
 }
 
 /** Sent 30 days and again 7 days before a name Kiln registered runs out, when it will not renew. */
-export function nameRunsOutMail({ name, runsUntil, origin = null, dashboard }) {
-  const day = dateWords(runsUntil);
+export function nameRunsOutMail({ name, runsUntil, origin = null, dashboard, timeZone }) {
+  const day = dateWords(runsUntil, timeZone);
   return message(`${name} runs out on ${day}`, [
     'Hello,',
     `${name} runs out on ${day} and will not renew. To keep it, pay for a yearly plan again or ask us to hand it over. After that day the name can be lost for good.`,
@@ -568,7 +569,7 @@ export function forwardOnMail({ address, inbox, dashboard }) {
  * beside an address that works, `keeps` is { address, inbox } of the one that
  * works, and the mail says that it keeps working.
  */
-export function forwardWaitingMail({ address, inbox, givesUpAt = null, dashboard, keeps = null }) {
+export function forwardWaitingMail({ address, inbox, givesUpAt = null, dashboard, keeps = null, timeZone }) {
   return message(`${address} is waiting for ${inbox} to confirm`, [
     'Hello,',
     `You asked us to forward ${address} to the inbox ${inbox}. That has not started yet, because the inbox has not confirmed.`,
@@ -576,7 +577,7 @@ export function forwardWaitingMail({ address, inbox, givesUpAt = null, dashboard
     `Cloudflare, the company that carries the mail, sent an email to ${inbox}. Whoever reads that inbox needs to open that email and press the button in it. That is the only step. We then switch the forwarding on and write to you when it is done.`,
     'If the email is not there, look in the spam folder. To have it sent again, open your Kiln account page and press "Send it again" on the site\'s row.',
     dashboard,
-    ...(givesUpAt ? [`If the inbox has not confirmed by ${dayWords(givesUpAt)}, we stop waiting. Nothing of yours is changed by that, and you can ask again from your Kiln account page any time.`] : []),
+    ...(givesUpAt ? [`If the inbox has not confirmed by ${dayWords(givesUpAt, timeZone)}, we stop waiting. Nothing of yours is changed by that, and you can ask again from your Kiln account page any time.`] : []),
   ], whyLine(String(address).split('@')[1]));
 }
 
@@ -585,7 +586,7 @@ export function forwardWaitingMail({ address, inbox, givesUpAt = null, dashboard
  * the two name servers again, the seller's page, and the day the set-up is
  * put away. The fields are the ones domainNameServersMail takes.
  */
-export function domainReminderMail({ origin, name, nameServers = [], seller = null, helpUrl = null, givesUpAt = null, dashboard }) {
+export function domainReminderMail({ origin, name, nameServers = [], seller = null, helpUrl = null, givesUpAt = null, dashboard, timeZone }) {
   const at = seller?.name || 'the company you bought the domain from';
   return message(`${name} is still waiting for its two name servers`, [
     'Hello,',
@@ -593,7 +594,7 @@ export function domainReminderMail({ origin, name, nameServers = [], seller = nu
     ...nameServers,
     ...(helpUrl ? [seller?.name ? `The domain was bought at ${seller.name}. This page explains how to change its name servers:` : 'This page explains how to change a domain\'s name servers:', helpUrl] : []),
     `Until that change takes hold, your site and your email keep working exactly where they are now. We check for the change ourselves and write to you when your site is live at ${name}.`,
-    ...(givesUpAt ? [`If the name servers are not changed by ${dayWords(givesUpAt)}, we put this set-up away. Nothing of yours is changed by that, and you can start again any time.`] : []),
+    ...(givesUpAt ? [`If the name servers are not changed by ${dayWords(givesUpAt, timeZone)}, we put this set-up away. Nothing of yours is changed by that, and you can start again any time.`] : []),
     `If you no longer want to use ${name}, you can stop the set-up on the site's row on your Kiln account page.`,
     dashboard,
   ], whyLine(hostOf(origin)));

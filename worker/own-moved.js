@@ -37,6 +37,7 @@ import { publishesFromGitHub, ownHostName, MOVE_WAIT_DAYS, MOVE_OVERLAP_DAYS } f
 import { domainOnKilnRow, domainOnKiln, domainWaiting, ownHostAddress, hostServes, MOVE_SAID } from './own-move.js';
 import { accountAddress, mailAddress, sendOnce, moveStopsMail, dateWords } from './mail.js';
 import { moveNoteFacts, operatorName, firstName } from './operator-write.js';
+import { operatorTimeZone } from './customer-card.js';
 import { notifyOwner } from './cloud.js';   // cloud.js imports this file too: only functions cross, and they are called later
 
 const DAY_MS = 86400 * 1000;
@@ -306,7 +307,7 @@ async function moveNotice(env, r, { now, waitingAt }) {
   try { first = firstName((await env.kiln_cloud.prepare('SELECT name FROM accounts WHERE id = ?').bind(r.account_id).first())?.name) || null; } catch { first = null; }
   // S3c (re-check RL2): a subscription set to end (cancelled, still paid up) cannot switch plans (PLAN_SAID.ending), so its notice says to resume the subscription first.
   const mail = moveStopsMail({ origin: r.origin, site: r.site_name || null, stopsAt: Math.max(waitingAt + WAIT_MS, now + NOTICE_LEAD_MS), filesMoved: facts.files_moved, repo: facts.repo, ending: r.status === 'canceled',
-    dashboard: env.CLOUD_DASHBOARD || 'https://app.kilncms.com', operator: operatorName(env) || null, first });
+    dashboard: env.CLOUD_DASHBOARD || 'https://app.kilncms.com', operator: operatorName(env) || null, first, timeZone: operatorTimeZone(env) });
   // Keyed by the wait, so a later wait (switched to hosting and back) gets its own notice.
   const sent = await sendOnce(env, `move-stops:${r.site_id}:${waitingAt}`, to, mail, { site_id: r.site_id });
   if (!sent.ok && sent.reason !== 'already sent') { console.warn(JSON.stringify({ evt: 'own_waiting_notice_not_sent', site: r.site_id, reason: sent.reason || null })); return false; }
@@ -519,7 +520,7 @@ async function waitSaid(env, site, now) {
   if (!w.waitingAt) return `The site stays up at ${at} for ${WAIT_DAYS} days while you do that. After that the address stops showing it until the move is finished. We write to you before that, and the files stay with us.`;
   const stops = waitStops(w, now);
   if (stops - now < DAY_MS) return `The ${WAIT_DAYS} days we keep the site up for a move were used before, so ${at} stops showing it within a day, until the move is finished. The files stay with us.`;
-  return `The site stays up at ${at} until ${dateWords(stops)} while you do that, because some of the ${WAIT_DAYS} days for a move were used before. After that the address stops showing it until the move is finished. The files stay with us.`;
+  return `The site stays up at ${at} until ${dateWords(stops, operatorTimeZone(env))} while you do that, because some of the ${WAIT_DAYS} days for a move were used before. After that the address stops showing it until the move is finished. The files stay with us.`;
 }
 
 /** What changes for the site, in sentences, for each way. */
@@ -550,9 +551,9 @@ async function changesFor(env, c, now) {
 const tooSmall = (seen) => seen.currency === 'usd' && !!seen.charge && seen.charge.cents > 0 && seen.charge.cents < 50;
 
 /** The money in one or two sentences, from Stripe's own figures. A charge always has one (previewPlan); a credit without one is said with no guess. */
-function moneySaid({ want, seen, price, period }) {
+function moneySaid({ want, seen, price, period, timeZone }) {
   // Tax comes on top of our prices, where there is any.
-  const every = price ? `${moneyWords(price.cents)} a ${period}, plus any tax` : null, day = seen.renews ? dateWords(seen.renews) : null, name = PLAN_NAMES[want];
+  const every = price ? `${moneyWords(price.cents)} a ${period}, plus any tax` : null, day = seen.renews ? dateWords(seen.renews, timeZone) : null, name = PLAN_NAMES[want];
   const then = every && day ? ` From ${day} it is ${every}.` : '';
   if (seen.trialing) return `Nothing is charged today.${every && day ? ` Your first payment is on ${day}, and it is ${every}.` : ''}`;
   if (want === 'managed') {
@@ -562,7 +563,7 @@ function moneySaid({ want, seen, price, period }) {
   // The credit can be more than one payment, so the new price is not promised for a day.
   const later = every ? ` Once the credit is used up, it is ${every}.` : '';
   if (!seen.credit) return `Nothing is charged today. What you have already paid for the days left is a credit: it comes off your next payments, and is not paid back to your card.${later}`;
-  const next = seen.next ? ` The next one is ${moneyWords(seen.next.cents, seen.currency)} on ${dateWords(seen.next.on)}.` : '';
+  const next = seen.next ? ` The next one is ${moneyWords(seen.next.cents, seen.currency)} on ${dateWords(seen.next.on, timeZone)}.` : '';
   return `Nothing is charged today. ${moneyWords(seen.credit.cents, seen.currency)} that you have paid for the days left comes off your next payments, and is not paid back to your card.${next}${later}`;
 }
 
@@ -590,7 +591,7 @@ export async function previewPlan(env, { accountId, siteId, plan, host = null, a
     from: { plan: c.site.plan, name: PLAN_NAMES[c.site.plan] || null, price: sitePrice(prices, c.site.plan, c.period) },
     to: { plan: c.want, name: PLAN_NAMES[c.want], price },
     period: c.period, at, today, credit: seen.credit ? money(seen.credit.cents) : null, next: seen.next ? { ...money(seen.next.cents), on: seen.next.on } : null, renews: seen.renews,
-    say: moneySaid({ want: c.want, seen, price, period: c.period }), changes: await changesFor(env, c, now),
+    say: moneySaid({ want: c.want, seen, price, period: c.period, timeZone: operatorTimeZone(env) }), changes: await changesFor(env, c, now),
     ...(c.host ? { host: c.host } : {}), ...(c.to ? { address: c.to.where } : {}),
   } } };
 }

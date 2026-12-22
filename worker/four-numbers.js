@@ -56,7 +56,7 @@
 
 import { activityOn } from './activity.js';
 import { subscriptionOf, neverCharged, billingOn, stripeCall } from './billing.js';
-import { easternDay, totalsOn } from './daily-totals.js';
+import { easternDay, totalsOn, ownShare } from './daily-totals.js';
 
 const DAY = 86400e3;
 const HOUR = 3600e3;
@@ -296,9 +296,16 @@ export async function fourNumbers(env, { now = Date.now(), rows = [], customers 
   };
 }
 
+/** The ids of the operator's own accounts, by the rule the admin page has: theirs, or one marked as theirs. */
+export const ownAccounts = (customers) => customers.filter(c => c.operator || c.off_list?.reason === 'mine').map(c => c.id);
+
 /**
  * Money a month now and at the week's start, and what moved it, for Monday's
- * mail. Now is every site with status `active`, as the Money page counts it.
+ * mail. Now is every site with status `active`, as the Money page counts it,
+ * and as on that page the sites of the operator's own accounts (`own`, their
+ * ids) are in none of it. What they added at the week's start is kept beside
+ * the daily totals; where it was not and they had paid sites, `before` is null
+ * and `before_own` says so, since the line holds every site.
  * The week starts at the daily totals' line for the Eastern day seven days ago
  * (its own `at`, written near that day's midnight): `before` is that line's
  * money, and new and cancelled are counted from that moment, so nothing falls
@@ -310,19 +317,29 @@ export async function fourNumbers(env, { now = Date.now(), rows = [], customers 
  * costs cannot be read. `fees` is the kept copy of Stripe's charges and fees
  * (keptStripeFees), null where nobody can pay.
  */
-export async function weekMoney(env, { now = Date.now(), rows = [], price } = {}) {
+export async function weekMoney(env, { now = Date.now(), rows = [], price, own = [] } = {}) {
+  const ours = new Set(own);
   let from = now - 7 * DAY, before = null;
-  const nowMoney = cents(rows.filter(s => s.status === 'active').reduce((m, s) => m + price(s.plan, s.billing_period), 0));
-  if (totalsOn(env)) {
-    try {
-      const r = await env.kiln_cloud.prepare('SELECT mrr_cents, at FROM daily_totals WHERE day = ?').bind(easternDay(from)).first();
-      if (r) { before = cents(Number(r.mrr_cents) / 100); if (Number(r.at) > 0 && Number(r.at) < now) from = Number(r.at); }
-    } catch { before = null; }
-  }
+  const nowMoney = cents(rows.filter(s => s.status === 'active' && !ours.has(s.account_id)).reduce((m, s) => m + price(s.plan, s.billing_period), 0));
   let lines = null, record = 'off';
   try { lines = await paidLines(env); record = lines ? 'on' : 'off'; }
   catch (e) { warn('activity_not_read', e); record = 'not_read'; }
   const rowById = new Map(rows.map(r => [r.id, r]));
+  const isOurs = (l) => ours.has(l.account_id ?? rowById.get(l.site_id)?.account_id);
+  let beforeOwn = false;
+  if (totalsOn(env)) {
+    try {
+      const r = await env.kiln_cloud.prepare('SELECT mrr_cents, at FROM daily_totals WHERE day = ?').bind(easternDay(from)).first();
+      if (r) {
+        if (Number(r.at) > 0 && Number(r.at) < now) from = Number(r.at);
+        const share = ours.size ? await ownShare(env, easternDay(now - 7 * DAY)) : 0;
+        // Not kept that day: nothing to take off when the operator had no paid site, now or then.
+        const paid = share === null && (rows.some(s => s.status === 'active' && ours.has(s.account_id)) || [...payingAt(lines, from).values()].some(p => ours.has(p.account_id)));
+        if (paid) beforeOwn = true; else before = cents((Number(r.mrr_cents) - (share || 0)) / 100);
+      }
+    } catch { before = null; }
+  }
+  if (lines) lines = lines.filter(l => !isOurs(l));
   const sum = (list) => {
     let money = 0, unknown = 0;
     for (const l of list) { const m = siteMoney(price, rowById, l.site_id, l); if (m === null) unknown++; else money += m; }
@@ -335,7 +352,7 @@ export async function weekMoney(env, { now = Date.now(), rows = [], price } = {}
   const worth = (t) => { let m = 0; for (const [id, p] of payingAt(lines, t)) { const v = siteMoney(price, rowById, id, p); if (v !== null) m += v; } return m; };
   const other = fresh && ended ? cents(worth(now) - worth(from) - fresh.money + ended.money) : null;
   const costs = await readCosts(env);
-  return { now: nowMoney, before, fresh, ended, other, record, costs: costs ? costs.total : null, after_costs: costs ? cents(nowMoney - costs.total) : null, fees: await keptStripeFees(env) };
+  return { now: nowMoney, before, ...(beforeOwn ? { before_own: true } : {}), fresh, ended, other, record, costs: costs ? costs.total : null, after_costs: costs ? cents(nowMoney - costs.total) : null, fees: await keptStripeFees(env) };
 }
 
 // ─── The operator's fixed monthly costs ─────────────────────────────────────

@@ -371,7 +371,7 @@ const FEES_WHY = {
 export function moneyLines(m) {
   const n = m.numbers;
   const out = ['Money:'];
-  out.push(`- Money a month: ${usd(m.now)} now, ${m.before === null || m.before === undefined ? 'not known seven days ago (no daily totals for that day)' : `${usd(m.before)} seven days ago`}`);
+  out.push(`- Money a month: ${usd(m.now)} now, ${m.before === null || m.before === undefined ? `not known seven days ago (${m.before_own ? 'what your own sites added that day was not kept yet' : 'no daily totals for that day'})` : `${usd(m.before)} seven days ago`}`);
   if (m.fresh && m.ended) {
     const moved = [`${m.fresh.n} new${m.fresh.n ? ` (${movedBy(m.fresh, 1)})` : ''}`, `${m.ended.n} cancelled${m.ended.n ? ` (${movedBy(m.ended, -1)})` : ''}`];
     if (m.other !== null && m.other !== undefined && Math.abs(m.other) >= 0.01) moved.push(`plan changes and other ${signed(m.other)}`);

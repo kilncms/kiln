@@ -14,7 +14,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import worker from '../worker/index.js';
-import { fakeKV, withFetch } from './worker-harness.js';
+import { otherDay, fakeKV, withFetch } from './worker-harness.js';
 import { cloudEnv, addSite, d1Skip, schemaFiles } from './d1-fake.js';
 import { fakeGitHub } from './github-fake.js';
 import { fakeCloudflare, fakeLookups } from './cloudflare-fake.js';
@@ -714,7 +714,7 @@ async function changing(w) {
 }
 
 test('five-minute job: a change that waits is reminded about after 7 days and dropped after 30, and the address that works is never switched off', { skip: d1Skip }, async () => {
-  const w = world();
+  const ZONE = otherDay(), w = world({ env: { OPERATOR_TIMEZONE: ZONE } });   // the day is the operator's
   await withFetch(w.handler, async () => {
     await changing(w);
     const was = await rowOf(w.env);
@@ -726,7 +726,8 @@ test('five-minute job: a change that waits is reminded about after 7 days and dr
     assert.deepEqual(await sweepForwards(w.env), { ...NONE, looked: 1 }, 'the reminder goes once');
     const remind = w.mails().at(-1);
     assert.deepEqual([remind.to, remind.subject], [INBOX, `${POST} is waiting for ${OTHER} to confirm`]);
-    assert.equal(remind.text, forwardWaitingMail({ address: POST, inbox: OTHER, givesUpAt: since + 30 * DAY, dashboard: 'https://app.example', keeps: { address: HELLO, inbox: INBOX } }).text);
+    assert.ok(remind.text.includes(`has not confirmed by ${dayWords(since + 30 * DAY, ZONE)},`), remind.text);
+    assert.equal(remind.text, forwardWaitingMail({ timeZone: ZONE, address: POST, inbox: OTHER, givesUpAt: since + 30 * DAY, dashboard: 'https://app.example', keeps: { address: HELLO, inbox: INBOX } }).text);
     const keeps = `Until it does, mail sent to ${HELLO} keeps arriving in the inbox ${INBOX}, as it does today.`;
     assert.ok(remind.text.includes(keeps));
     plain(keeps);
@@ -1108,7 +1109,7 @@ test('five-minute job: an inbox that has confirmed gets its rule, the address is
 });
 
 test('five-minute job: after 7 days the owner is reminded once, and after 30 days the address is marked off with a sentence and nothing more is asked', { skip: d1Skip }, async () => {
-  const w = world();
+  const ZONE = otherDay(), w = world({ env: { OPERATOR_TIMEZONE: ZONE } });   // the day is the operator's
   await withFetch(w.handler, async (calls) => {
     await waiting(w);
     longAgo(w.env, 6);
@@ -1119,7 +1120,8 @@ test('five-minute job: after 7 days the owner is reminded once, and after 30 day
     assert.deepEqual(await sweepForwards(w.env), { looked: 1, on: 0, reminded: 0, gaveUp: 0, failed: 0 });
     assert.equal(w.mails().length, 1);
     assert.equal(w.mails()[0].to, INBOX);
-    assert.equal(w.mails()[0].text, forwardWaitingMail({ address: HELLO, inbox: INBOX, givesUpAt: row.created_at + 30 * DAY, dashboard: 'https://app.example' }).text);
+    assert.ok(w.mails()[0].text.includes(`has not confirmed by ${dayWords(row.created_at + 30 * DAY, ZONE)},`), w.mails()[0].text);
+    assert.equal(w.mails()[0].text, forwardWaitingMail({ timeZone: ZONE, address: HELLO, inbox: INBOX, givesUpAt: row.created_at + 30 * DAY, dashboard: 'https://app.example' }).text);
     longAgo(w.env, 30);
     await hush(async () => assert.deepEqual(await sweepForwards(w.env), { looked: 1, on: 0, reminded: 0, gaveUp: 1, failed: 0 }));
     const off = await rowOf(w.env);

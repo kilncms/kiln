@@ -43,9 +43,9 @@ function world(extra = {}) {
 }
 
 let seq = 0;
-const stripeEvent = (env, type, object, { secret = 'whsec' } = {}) => {
+const stripeEvent = (env, type, object, { secret = 'whsec', made = 0 } = {}) => {   // `made`: seconds from now it was made at
   const t = Math.floor(Date.now() / 1000);
-  const body = JSON.stringify({ id: `evt_alert_${++seq}`, object: 'event', type, created: t, data: { object } });
+  const body = JSON.stringify({ id: `evt_alert_${++seq}`, object: 'event', type, created: t + made, data: { object } });
   const header = `t=${t},v1=${createHmac('sha256', secret).update(`${t}.${body}`).digest('hex')}`;
   return worker.fetch(new Request('https://worker.example/cloud/webhook/stripe', { method: 'POST', headers: { 'Stripe-Signature': header }, body }), env);
 };
@@ -106,6 +106,29 @@ test('two failed payments within a day are one alert naming both sites; one is n
   for (const part of ['What happened.', 'What it affects. 2 sites', 'First thing to do.', 'ada/club', 'uma/cafe']) assert.ok(text.includes(part), part);
   // A day later those two are no longer within a day of each other.
   assert.equal(await alertPayments(env, { now: Date.now() + 25 * HOUR }), false);
+});
+
+test('a failed payment is written down once, whichever of Stripe\'s two notices comes first, and counts for the alert', { skip: d1Skip }, async () => {
+  const SITES = [['site-1', 'sub_club'], ['site-2', 'sub_cafe']];
+  const sub = (siteId, subId, status, made) => ['customer.subscription.updated', { id: subId, object: 'subscription', status, metadata: { site_id: siteId }, latest_invoice: `in_${subId}` }, { made }];
+  const bill = (siteId, subId, made, over = {}) => ['invoice.payment_failed', { id: `in_${subId}`, object: 'invoice', billing_reason: 'subscription_cycle', parent: { subscription_details: { subscription: subId, metadata: { site_id: siteId } } }, ...over }, { made }];
+  const failures = (env) => env.kiln_cloud.all("SELECT site_id FROM activity WHERE kind = 'payment_failed' ORDER BY id").map(r => r.site_id);
+  const run = async (each) => {
+    const w = world();
+    w.env.kiln_cloud.exec("UPDATE sites SET status = 'active'");
+    await quiet(async () => { for (const [site, id] of SITES) for (const e of each(site, id)) assert.equal((await stripeEvent(w.env, ...e)).status, 200); });
+    return { failures: failures(w.env), alerts: subjects(alerted(w.mail)) };
+  };
+  const both = { failures: ['site-1', 'site-2'], alerts: ['Kiln alert: payments failing, 2 in 24 hours'] };
+  // The charge fails a second before the subscription is past due. In that order, the other way round, and with "past due" said once more.
+  assert.deepEqual(await run((s, id) => [bill(s, id, -5), sub(s, id, 'past_due', -4)]), both);
+  assert.deepEqual(await run((s, id) => [sub(s, id, 'past_due', -4), bill(s, id, -5)]), both);
+  assert.deepEqual(await run((s, id) => [sub(s, id, 'past_due', -4), bill(s, id, -4), sub(s, id, 'past_due', -3)]), both, 'made in the same second');
+  // Paid again before the late notice came: nothing is failing. The bill of a plan change is no failed payment in any order.
+  const none = { failures: [], alerts: [] };
+  assert.deepEqual(await run((s, id) => [sub(s, id, 'past_due', -4), sub(s, id, 'active', -3), bill(s, id, -5)]), none);
+  assert.deepEqual(await run((s, id) => [sub(s, id, 'past_due', -4), bill(s, id, -5, { billing_reason: 'subscription_update' })]), none);
+  assert.deepEqual(await run((s, id) => [bill(s, id, -5, { billing_reason: 'subscription_update' })]), none);
 });
 
 test("a message from Stripe with a wrong signature is an alert, once an hour, and only while the security log is on", { skip: d1Skip }, async () => {

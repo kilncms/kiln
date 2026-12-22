@@ -311,7 +311,7 @@ async function person(env, id) {
   if (ownHostMoveMode(env) !== 'off' && sites.some(s => s.move_state === 'waiting' || s.move_state === 'done') && await ownHostMoveFor(env, account)) {
     try {
       const moves = new Map(((await db.prepare('SELECT site_id, step, repo, host_origin, copy_commit, done_at FROM own_moves WHERE account_id = ?').bind(account).all())?.results || []).map(m => [m.site_id, m]));
-      for (const s of sites) if (s.move_state === 'waiting' || s.move_state === 'done') s.own_move = moveNoteFacts(s, moves.get(s.id) || null);
+      for (const s of sites) if (s.move_state === 'waiting' || s.move_state === 'done') s.own_move = moveNoteFacts(s, moves.get(s.id) || null, operatorTimeZone(env));
     } catch { /* no facts: the notes about the move keep their square brackets and do not go */ }
   }
   // When Kiln emailed them by itself about a payment that failed (card-failed.js), so a note about it follows that one up.
@@ -326,8 +326,8 @@ async function person(env, id) {
 
 const MOVE_DAY_MS = 86400 * 1000;
 const bareOrigin = (o) => String(o || '').replace(/^https?:\/\//i, '').replace(/\/+$/, '') || null;
-/** What the notes about a move say (S3b), from the site's row and its own_moves row (null before the move started). */
-export function moveNoteFacts(site, m) {
+/** What the notes about a move say (S3b), from the site's row and its own_moves row (null before the move started). `timeZone`: the operator's. */
+export function moveNoteFacts(site, m, timeZone) {
   const host = ownHostName(site.own_host);
   const repo = m?.repo && ['install', 'copying', 'host', 'checking', 'done'].includes(m.step) ? m.repo : null;
   const there = repo || 'your new repository';
@@ -341,9 +341,9 @@ export function moveNoteFacts(site, m) {
   return {
     state: site.move_state, host, repo, step,
     files_moved: !!(m && (m.copy_commit || ['host', 'checking', 'done'].includes(m.step))),
-    stops_day: waiting ? dayWords(waiting + MOVE_WAIT_DAYS * MOVE_DAY_MS) : null,
+    stops_day: waiting ? dayWords(waiting + MOVE_WAIT_DAYS * MOVE_DAY_MS, timeZone) : null,
     address: site.move_state === 'done' ? bareOrigin(m?.host_origin) : null,
-    until_day: done ? dayWords(done + MOVE_OVERLAP_DAYS * MOVE_DAY_MS) : null,
+    until_day: done ? dayWords(done + MOVE_OVERLAP_DAYS * MOVE_DAY_MS, timeZone) : null,
   };
 }
 
@@ -361,6 +361,7 @@ function factsFor(env, who, site, { trialDays, dashboard, told = null, asked = n
   const origin = site?.origin ? String(site.origin).replace(/\/+$/, '') : null;
   // Cancelled during the free days with a card added early, before any charge: nothing was paid, so no paid-until day.
   const freeCancel = neverCharged(site, Number(trialDays) || 7);
+  const dayOf = (ms) => dayWords(Number(ms), operatorTimeZone(env));   // every day in a draft is the operator's day, as in the list beside it and in Kiln's own emails
   return {
     first: firstName(who.name) || null,
     operator: firstName(operatorName(env)) || null,
@@ -369,13 +370,13 @@ function factsFor(env, who, site, { trialDays, dashboard, told = null, asked = n
     site_origin: origin,
     // Where the editor opens: on the site itself when its files are on GitHub, from the dashboard when Kiln keeps them.
     editor_link: site ? (site.kept || !origin ? dashboard : `${origin}/kiln`) : null,
-    day: freeDaysEnd ? dayWords(freeDaysEnd) : null,
-    stops_day: site?.status === 'past_due' && Number(site.access_until) ? dayWords(Number(site.access_until), operatorTimeZone(env)) : null,   // the operator's day, as in Kiln's own email about it (card-failed.js)
-    ...(site?.card_note_at ? { card_note_day: dayWords(site.card_note_at, operatorTimeZone(env)), editing_off: Number(site.access_until) <= Date.now() } : {}),
+    day: freeDaysEnd ? dayOf(freeDaysEnd) : null,
+    stops_day: site?.status === 'past_due' && Number(site.access_until) ? dayOf(site.access_until) : null,
+    ...(site?.card_note_at ? { card_note_day: dayOf(site.card_note_at), editing_off: Number(site.access_until) <= Date.now() } : {}),
     // The last day a cancelled site is paid for (its `access_until`), for the note that asks why they cancelled.
-    paid_until: !freeCancel && site?.status === 'canceled' && Number(site.access_until) ? dayWords(Number(site.access_until)) : null,
+    paid_until: !freeCancel && site?.status === 'canceled' && Number(site.access_until) ? dayOf(site.access_until) : null,
     // For such a site instead: the day its free days end (its `access_until`), and the note says no charge was made.
-    free_cancel: freeCancel, free_until: freeCancel ? dayWords(Number(site.access_until)) : null,
+    free_cancel: freeCancel, free_until: freeCancel ? dayOf(site.access_until) : null,
     price: site?.plan === 'managed' ? '$14.99' : '$4.99',
     dashboard,
     published: !!site?.last_publish,

@@ -38,6 +38,7 @@ import { publishesFromGitHub, OWN_HOSTS, OWN_HOST_SAID } from './own-host.js';
 import { OVERLAP_MS, REDIRECT_MS } from './own-moved.js';
 import { kilnAddress, publishedFiles, hasMembersArea } from './hosting.js';
 import { waitAsked } from './files-in.js';
+import { dayIn, operatorTimeZone } from './customer-card.js';
 
 export const CONFIG_FILE = 'assets/kiln-config.js';
 /** What GitHub's own form may put in a new repository. Anything else in it, and the repository is not empty. */
@@ -675,7 +676,7 @@ async function afterDone(env, ctx, j, { first, from = null, late = false }) {
   try { if (ctx.freeDays) await ctx.freeDays({ origin: originOf(j.host_origin), repoId: Number.isInteger(j.repo_id) ? j.repo_id : null, ghId: Number(ctx.account?.github_id) || null }); }
   catch (e) { console.warn(JSON.stringify({ evt: 'own_move_free_days', site: j.site_id, err: String(e?.message || e).slice(0, 200) })); }
   if (first && old && ctx.note) {
-    const done = Number(j.done_at || Date.now()), dayOf = (ms) => new Date(done + ms).toISOString().slice(0, 10);
+    const done = Number(j.done_at || Date.now()), dayOf = (ms) => dayIn(done + ms, operatorTimeZone(env));
     const day = dayOf(KEPT_REPO_DAYS * 86400 * 1000);
     try {
       await ctx.note(`Moved to its own host: ${j.repo}`, [
