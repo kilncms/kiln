@@ -30,7 +30,7 @@
  */
 
 import { planPrepare, publicPlan, prepareSentence, withKilnTags, SETUP_COMMAND, settingsEntry, withPreview } from './prepare.js';
-import { publishedFiles, hasMembersArea, MEMBERS_OFF_SENTENCE } from './hosting.js';
+import { membersArea, MEMBERS_OFF_SENTENCE } from './hosting.js';
 
 const GH = 'https://api.github.com';
 const UA = 'kiln-cloud';
@@ -187,12 +187,13 @@ export const MEMBERS_NO_SIGNIN_SENTENCE = 'This site has pages under members/, b
 async function membersLine(plan, { token, repo, on }) {
   if (!token || !plan.treeSha) return null;
   const tree = await treeOf(token, repo, plan);
-  const files = tree ? publishedFiles(tree).files : null;
-  if (!files || !hasMembersArea(files)) return null;
+  const area = tree ? membersArea(tree) : null;
+  if (!area || !area.private) return null;
+  if (area.state === 'closed') return line('members', true, 'The members area is switched off. Its pages are kept with the site\'s files, and nobody can open them.');
   if (!on) return line('members', false, MEMBERS_OFF_SENTENCE);
   // The gate sends whoever is not signed in to the sign-in page at the top of the site. Without that page they land on nothing.
-  if (!files.some(f => String(f.path) === '/members-login.html')) return line('members', false, MEMBERS_NO_SIGNIN_SENTENCE);
-  return line('members', true, 'This site has pages under members/. Only the people on the site\'s list of members can open them, after they sign in with Google. Kiln\'s hosting takes care of that, so there is nothing for you to set up.');
+  if (!area.sign_in) return line('members', false, MEMBERS_NO_SIGNIN_SENTENCE);
+  return line('members', true, 'This site has pages under members/. Only the people on the site\'s list of members can open them, after they sign in with Google or with a link sent to their email. Kiln\'s hosting takes care of that, so there is nothing for you to set up.');
 }
 
 /**

@@ -610,9 +610,17 @@ Anything under `/members/` — pages and files like PDFs — can be gated behind
 sign-in, checked at the edge before the file is served. No database, no per-seat
 pricing; members are just entries in your People list.
 
-Setup is copying one directory of Cloudflare Pages Functions into your site and
-setting two secrets; [members-area.md](members-area.md) has the exact steps. After that, add members by email in People & access and point
-them at [for-members.md](for-members.md).
+On Kiln Cloud + hosting, look for **Members area** under People on your site's page in the
+dashboard. **Make a members area** gives your site a first members page and a page to sign
+in at, both in your site's own look. Then **Invite a person** as a member, and send them
+the address of your members area. In the editor, **New post or page** makes more members
+pages: choose **Members only**. **Switch off** closes the area again, with its pages kept
+where nobody can open them, or deleted. Nothing in it is ever shown to a visitor who has
+not signed in.
+
+On Cloudflare Pages, setup is copying one directory of functions into your site and
+setting two secrets. [members-area.md](members-area.md) has the exact steps, for both.
+Send new members [for-members.md](for-members.md).
 
 Gated pages and files are sent with `Cache-Control: private, no-store`, so neither a
 shared cache nor the browser keeps a copy after a member signs out. If you set up the

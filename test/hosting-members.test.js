@@ -407,7 +407,7 @@ test('members on hosting: "Check this site" says of a hosted site with members p
   const on = await look(club, { membersOn: true });
   assert.equal(on.line.ok, true);
   assert.equal(on.line.title, 'The members area is switched on');
-  assert.equal(on.line.detail, 'This site has pages under members/. Only the people on the site\'s list of members can open them, after they sign in with Google. Kiln\'s hosting takes care of that, so there is nothing for you to set up.');
+  assert.equal(on.line.detail, 'This site has pages under members/. Only the people on the site\'s list of members can open them, after they sign in with Google or with a link sent to their email. Kiln\'s hosting takes care of that, so there is nothing for you to set up.');
   assert.equal(on.ids.at(-1), 'members', 'it is the last line');
 
   const off = await look(club, { membersOn: false });

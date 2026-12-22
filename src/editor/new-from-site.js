@@ -28,6 +28,7 @@ import { said } from './plain-failure.js';
 import { menuLinks, rewriteMenu } from './menu-links.js';
 import { menuInner, MENU_PAGES_MAX } from './menu-save.js';
 import { pageFrom, markMenu, readTitle, suits, oneLine } from './page-from-page.js';
+import { membersArea } from '../members-area.js';
 import { addPost, readList, listAddress, ownCard, placeOf, linkTo } from './post-list.js';
 
 /** No more pages than this are offered to start from; each is read to see whether it suits. */
@@ -266,14 +267,17 @@ async function wasMade({ gh, repo, branch, head, err, isThere, wait }) {
  *   menuKey    the menu that is given a link to the new page, or null
  *   ready      readyPage with this site's Kiln files (new-page.js)
  *   draft      async (html, keys) => html: the AI draft, when one was asked for
+ *   members    a page for members only: it goes in the folder members/, which the site guards
  */
-export async function createNew({ gh, repo, branch, root = '', kind, title, line = '', slug, date = '', start, starts = [], list = null, seen = null, mine = () => true, menuKey = null, origin = '', ready = (h) => h, draft = async (h) => h, onStep = () => {}, wait = later }) {
+export async function createNew({ gh, repo, branch, root = '', kind, title, line = '', slug, date = '', start, starts = [], list = null, seen = null, mine = () => true, menuKey = null, origin = '', ready = (h) => h, draft = async (h) => h, members = false, onStep = () => {}, wait = later }) {
   let words = null;   // the page's words are drafted once, however many tries the commit takes
   let before = seen && new Set(seen);
   for (let t = 1; ; t++) {
     onStep({ step: 'reading' });
     const site = await lookAtSite({ gh, repo, branch, root });
     if (!site.whole) throw said('This site has too many files for us to be sure the address is free');
+    // Switched off or taken away since the box was filled: the page would not be where members can open it.
+    if (members && membersArea([...site.files.keys()].map(path => ({ path }))).state !== 'on') throw said('This site’s members area has been switched off, so please choose Everyone or switch it on first');
     before = before || new Set(site.pages);
     const read = reader({ gh, repo, root, sha: site.head.sha });
     const redirects = site.files.has('_redirects') ? await read('_redirects') || '' : '';
@@ -286,7 +290,7 @@ export async function createNew({ gh, repo, branch, root = '', kind, title, line
         if (html && readList(html, p, places)?.kind === 'ours' && takesPost(html, p, places)) { on = p; break; }
       }
     }
-    const top = topFor(start, (p) => mine(root + p));
+    const top = members && kind === 'page' ? 'members/' : topFor(start, (p) => mine(root + p));
     const listRel = kind !== 'post' ? null : on || listFile({ files: site.files, folders, redirects, top });
     const rel = newFile({ kind, slug, folders, list: listRel, top });
     const href = hrefOf(rel);

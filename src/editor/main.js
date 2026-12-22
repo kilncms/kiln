@@ -78,6 +78,7 @@ import { writeInside, rememberInside } from './keep-inside.js';
 import { keepLink, LINK_KEPT } from './keep-link.js';
 import { readyPage, kilnFilesOn, missingWords, noPostList } from './new-page.js';
 import { lookAtSite, offers, createNew, takeBack, inFolders, lineLabel, menuWords } from './new-from-site.js';
+import { guardedNow, inMembersArea } from '../members-area.js';
 import { pageAddress } from './page-address.js';
 import { takeBase, readAttrs } from './baselines.js';
 import { notDone, whyNot, said } from './plain-failure.js';
@@ -2136,6 +2137,15 @@ function galleryOptionsPanel(container, key) {
   };
 }
 
+/**
+ * The folder a picture put at `el` goes in. On a members page that is members/files/, where a document goes too, so
+ * only members can open it. The header, the footer and the menu are on the public pages as well, so theirs is not.
+ */
+function picturesAt(el) {
+  const shared = el instanceof Element && el.closest('header, footer, nav, [data-cms-partial]');
+  return inMembersArea(location.pathname) && !shared ? 'members/files' : 'assets/uploads';
+}
+
 function addGalleryPhotos(container, key, add) {
   const input = document.createElement('input');
   input.type = 'file';
@@ -2158,10 +2168,11 @@ function addGalleryPhotos(container, key, add) {
         } else {
           const slug = files[i].name.replace(/\.[^.]+$/, '').toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'photo';
           const name = `${slug}-${Date.now().toString(36)}-${i}.${scaled.ext}`;
-          const repoPath = (cfg.root ? cfg.root.replace(/\/+$/, '') + '/' : '') + `assets/uploads/${name}`;
+          const at = picturesAt(container);
+          const repoPath = (cfg.root ? cfg.root.replace(/\/+$/, '') + '/' : '') + `${at}/${name}`;
           stageBinary(repoPath, scaled.base64);   // committed with Publish, not now
           img.src = URL.createObjectURL(scaled.blob);
-          img.setAttribute('data-kiln-src', `/assets/uploads/${name}`);
+          img.setAttribute('data-kiln-src', `/${at}/${name}`);
         }
         const cap = document.createElement('figcaption');
         cap.setAttribute('data-cms', 'gallery_caption');
@@ -3170,10 +3181,11 @@ async function resampleToDisplay(img, key, cssWidth, stage = true) {
     const prev = img.getAttribute('data-kiln-src');
     if (prev && safeUrl(prev) !== master) state.pendingBinaries.delete((cfg.root ? cfg.root.replace(/\/+$/, '') + '/' : '') + prev.replace(/^\//, ''));
     const name = `img-${Date.now().toString(36)}.${scaled.ext}`;
-    const repoPath = (cfg.root ? cfg.root.replace(/\/+$/, '') + '/' : '') + `assets/uploads/${name}`;
+    const at = picturesAt(img);
+    const repoPath = (cfg.root ? cfg.root.replace(/\/+$/, '') + '/' : '') + `${at}/${name}`;
     stageBinary(repoPath, base64);   // committed with Publish, not now
     img.src = URL.createObjectURL(blob);
-    img.setAttribute('data-kiln-src', `/assets/uploads/${name}`);
+    img.setAttribute('data-kiln-src', `/${at}/${name}`);
     if (stage) stageImageEl(img, key);
     setStatus(`Sized to ${cssWidth}px, and the file was remade at that size (${Math.round(blob.size / 1024)} KB). Publish to put it live.`, 'saved');
   } catch (err) {
@@ -3357,14 +3369,15 @@ async function addImageWithMaster(img, key, file) {
   const root = cfg.root ? cfg.root.replace(/\/+$/, '') + '/' : '';
   // Master (kept forever, referenced by data-kiln-master).
   const master = await bitmapToScaled(bmp, masterW);
-  const masterUrl = `/assets/uploads/master-${stamp}.${master.ext}`;   // named for what the browser made of it
-  stageBinary(root + `assets/uploads/master-${stamp}.${master.ext}`, master.base64);
+  const at = picturesAt(img);
+  const masterUrl = `/${at}/master-${stamp}.${master.ext}`;   // named for what the browser made of it
+  stageBinary(root + `${at}/master-${stamp}.${master.ext}`, master.base64);
   img.setAttribute('data-kiln-master', masterUrl);
   masterBitmaps.set(masterUrl, bmp);   // so a resize before publish resamples from it
   // Display copy at the on-page size.
   const display = await bitmapToScaled(bmp, displayW);
-  const dispUrl = `/assets/uploads/img-${stamp}.${display.ext}`;
-  stageBinary(root + `assets/uploads/img-${stamp}.${display.ext}`, display.base64);
+  const dispUrl = `/${at}/img-${stamp}.${display.ext}`;
+  stageBinary(root + `${at}/img-${stamp}.${display.ext}`, display.base64);
   img.src = URL.createObjectURL(display.blob);
   img.setAttribute('data-kiln-src', dispUrl);
   img.classList.add('kiln-modified');
@@ -3460,8 +3473,9 @@ async function stageImageSwap(img, key, { blob, base64, ext }, originalName) {
   }
   const slug = (String(originalName).replace(/\.[^.]+$/, '').toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'image');
   const name = `${slug}-${Date.now().toString(36)}.${ext}`;
-  const repoPath = (cfg.root ? cfg.root.replace(/\/+$/, '') + '/' : '') + `assets/uploads/${name}`;
-  const urlPath = `/assets/uploads/${name}`;
+  const at = picturesAt(img);
+  const repoPath = (cfg.root ? cfg.root.replace(/\/+$/, '') + '/' : '') + `${at}/${name}`;
+  const urlPath = `/${at}/${name}`;
   stageBinary(repoPath, base64);   // committed with Publish, not now
   // Show the LOCAL image immediately — the real URL only exists after the
   // next deploy, so pointing at it now would render a broken image.
@@ -3523,8 +3537,9 @@ function insertInlineImage(el) {
       }
       const slug = (file.name.replace(/\.[^.]+$/, '').toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'image');
       const name = `${slug}-${Date.now().toString(36)}.${ext}`;
-      const repoPath = (cfg.root ? cfg.root.replace(/\/+$/, '') + '/' : '') + `assets/uploads/${name}`;
-      const urlPath = `/assets/uploads/${name}`;
+      const at = picturesAt(el);
+      const repoPath = (cfg.root ? cfg.root.replace(/\/+$/, '') + '/' : '') + `${at}/${name}`;
+      const urlPath = `/${at}/${name}`;
       stageBinary(repoPath, base64);   // committed with Publish, not now
       const blobUrl = URL.createObjectURL(blob);
       masterBitmaps.set(urlPath, await createImageBitmap(blob));   // pre-publish resizes read this
@@ -3570,7 +3585,7 @@ function uploadAnyFile() {
         let bin = '';
         for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.subarray(i, i + 0x8000));
         const safe = file.name.toLowerCase().replace(/[^a-z0-9.]+/g, '-');
-        const gated = location.pathname.startsWith('/members');
+        const gated = inMembersArea(location.pathname);
         const dir = gated ? 'members/files' : 'assets/files';
         const repoPath = (cfg.root ? cfg.root.replace(/\/+$/, '') + '/' : '') + `${dir}/${safe}`;
         stageBinary(repoPath, btoa(bin));   // committed with Publish, not now
@@ -7060,8 +7075,10 @@ function runJournal() {
       let live = false;
       try {
         if (e.type === 'url') {
-          live = (await fetch(`${e.target}${e.target.includes('?') ? '&' : '?'}kilncb=${Date.now()}`,
-            { method: 'HEAD', cache: 'no-store' })).ok;
+          const r = await fetch(`${e.target}${e.target.includes('?') ? '&' : '?'}kilncb=${Date.now()}`,
+            { method: 'HEAD', cache: 'no-store' });
+          if (behindSignIn(r)) continue;   // a members page, and this browser is not signed in there: it cannot be seen from here
+          live = r.ok;
         } else {
           // A new address each time, so no copy kept on the way is what answers.
           const served = async () => {
@@ -7162,6 +7179,7 @@ function newContent() {
         <span><strong>Page</strong><br><small id="kiln-np-pagesays">${cfg.sandbox ? NEW_PAGE_SAYS : '&nbsp;'}</small></span></label>
     </div>
     <label>Title <input type="text" id="kiln-np-title" placeholder="What's it called?"></label>
+    <label id="kiln-np-whowrap" hidden>Who can open it <select id="kiln-np-who"><option value="">Everyone</option><option value="members">Members only</option></select></label>
     <p class="kiln-np-step" id="kiln-np-wait" role="status"${cfg.sandbox ? ' hidden' : ''}>Looking at your site…</p>
     <div id="kiln-np-own" hidden>
       <label>Start from <select id="kiln-np-start"></select></label>
@@ -7197,7 +7215,8 @@ function newContent() {
     const date = new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' });
     const root = cfg.root ? cfg.root.replace(/\/+$/, '') + '/' : '';
     const branch = cfg.branch || 'main';
-    const href = kind === 'post' ? `/blog/${slug}.html` : `/${slug}.html`;
+    const members = !!own && own.members(kind);
+    const href = kind === 'post' ? `/blog/${slug}.html` : `/${members ? 'members/' : ''}${slug}.html`;
     const body = progress;
     form.style.display = 'none';
     body.style.display = '';
@@ -7256,7 +7275,7 @@ function newContent() {
         const made = await createNew({
           gh: state.gh, repo: cfg.repo, branch, root, kind, title, slug, line: chosen.line, date: kind === 'post' ? dateHere() : '',
           start: chosen.start, starts: chosen.compare, list: chosen.list, seen: chosen.seen, mine: canChange, menuKey: chosen.menuKey, origin: location.origin, ready,
-          draft: (html, keys) => aiDraft(html, [keys.body]),
+          draft: (html, keys) => aiDraft(html, [keys.body]), members,
           onStep: (step) => { status.textContent = step.step === 'menu' ? `Putting it in the menu… ${step.done}/${step.of}` : ownerWords('Saving to GitHub…', state.kept); },
         });
         _sitePagesCache = null;
@@ -7299,6 +7318,7 @@ function newContent() {
         if (!document.body.contains(m)) return;
         try {
           const r = await fetch(`${href}?kilncb=${Date.now()}`, { method: 'HEAD', cache: 'no-store' });
+          if (behindSignIn(r)) { membersCanOpen(status, openBtn, href); return; }
           if (r.ok) {
             status.innerHTML = `<strong>Live ✓</strong> Open it and click into the text to write.${
               kind === 'page' ? ' Then add it to your navigation via <strong>Site menu</strong>.' : ''}`;
@@ -7322,6 +7342,15 @@ function newContent() {
       m.querySelector('#kiln-np-said').textContent = err.unsure || stopped(err, 'created', typedIn(form)) || notDone('Nothing was created.', err);
     } finally { sent(); }
   };
+}
+
+/** The site answered with its members' sign-in page: this browser is not signed in there, so whether the page is up yet cannot be seen from here. */
+function behindSignIn(r) { return r.redirected && /^\/members-login(\.html)?$/.test(new URL(r.url).pathname); }
+/** Said then, with the way in: the sign-in page takes the person editing the site through by itself. */
+function membersCanOpen(status, open, href) {
+  status.textContent = 'Saved ✓ Only members can open it. It is at its address in a minute.';
+  open.disabled = false;
+  open.onclick = () => { window.location.assign(href); };
 }
 
 /** Today, as this site's visitors would write it. */
@@ -7365,6 +7394,10 @@ function ownPagesForm(form) {
     }
     return asked.get(kind);
   };
+  // A site with a members area that is guarded at this moment: a page can be made for members only. On a members page that is what is picked.
+  let guarded = false;
+  const who = () => { at('whowrap').hidden = !(guarded && kindNow() === 'page' && canChange(`${root}members/index.html`)); };
+  look().then(s => guardedNow(s.files.keys())).then(yes => { guarded = yes; if (yes && inMembersArea(location.pathname)) { at('who').value = 'members'; form.querySelector('input[name="kiln-new-kind"][value="page"]').click(); } who(); }).catch(() => {});
   const option = (value, label, picked) => `<option value="${escapeHtml(value)}"${picked ? ' selected' : ''}>${escapeHtml(label)}</option>`;
   const menuLine = () => {
     const post = kindNow() === 'post';
@@ -7398,10 +7431,11 @@ function ownPagesForm(form) {
       if (!at('wait').hidden) tell('Goes on the blog page, newest first.', 'A page of its own.');
     }
   };
-  form.querySelectorAll('input[name="kiln-new-kind"]').forEach(r => { r.addEventListener('change', show); });
+  form.querySelectorAll('input[name="kiln-new-kind"]').forEach(r => { r.addEventListener('change', show); r.addEventListener('change', who); });
   at('list').addEventListener('change', menuLine);
   show();
   return {
+    members: (kind) => kind === 'page' && !at('whowrap').hidden && at('who').value === 'members',
     chosen: async (kind) => {
       const o = await offersFor(kind);
       if (!o) return null;
@@ -7470,6 +7504,7 @@ function newIsMade({ m, body, made, kind, title, branch, draftFailed }) {
     try {
       const r = await fetch(`${href}?kilncb=${Date.now()}`, { method: 'HEAD', cache: 'no-store' });
       if (undone) return;
+      if (behindSignIn(r)) { membersCanOpen(status, open, href); return; }
       if (r.ok) {
         status.innerHTML = '<strong>Live ✓</strong> Open it and click into the text to write.';
         open.disabled = false;

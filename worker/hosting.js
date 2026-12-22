@@ -41,6 +41,7 @@
 
 import { gh, refPath, prepareSentence, readAstroSettings } from './prepare.js';
 import { detectGenerators } from '../src/adapters/detect.js';
+import { membersArea, SIGN_IN_FILE, FIRST_PAGE, CLOSED_FILE } from '../src/members-area.js';
 import { dayWords } from './mail.js';
 import { MEMBERS_GATE_MODULE } from './members-gate.js';
 
@@ -300,7 +301,8 @@ async function settingsText(token, repo, entry) {
  * (membersGateOn), the files under members/ are LEFT OUT of what is published and
  * the answer carries `members: 'left_out'`, so the caller can tell the owner
  * that those pages are not on the site yet. They are never served open. `siteId` is what the site's member secret is made
- * from; without one the Worker's name stands in.
+ * from; without one the Worker's name stands in. A members area its owner closed (membersArea below) is left out
+ * the same way, its sign-in page too, and the answer carries `members: 'closed'`.
  *
  * `branch` names another branch than the default one to copy, and `preview`
  * says the Worker is a preview of it: the files under members/ are then left
@@ -351,8 +353,9 @@ export async function deploySite(env, { token, repo, name, first = false, siteId
   // Members-only pages are never put up without their gate. Where this service cannot switch the gate on,
   // they are left out of what is published, so nobody without the right can open them (tried for real on
   // the test service: a page under members/ that is uploaded as a plain file is served to everybody).
-  const gate = !preview && membersGateOn(env), hadMembers = hasMembersArea(all.files);
-  const files = hadMembers && !gate ? all.files.filter(f => !String(f.path).startsWith('/members/')) : all.files;
+  const area = membersArea(tree.entries), hadMembers = hasMembersArea(all.files), closed = area.state === 'closed';
+  const gate = !preview && !closed && membersGateOn(env);
+  const files = hadMembers && !gate ? all.files.filter(f => !String(f.path).startsWith('/members/') && !(closed && f.path === `/${SIGN_IN_FILE}`)) : all.files;
   if (!files.some(f => f.path === '/index.html')) return say({ state: 'no_home', branch: tree.branch, head: tree.head });
   if (files.length > LIMITS.files) return say({ state: 'too_big', branch: tree.branch, head: tree.head, fileCount: files.length });
 
@@ -392,10 +395,10 @@ export async function deploySite(env, { token, repo, name, first = false, siteId
   const config = { html_handling: 'auto-trailing-slash', not_found_handling: manifest['/404.html'] ? '404-page' : 'none' };
   const ownHeaders = await settingsText(token, repo, headers);
   const headersText = preview ? `${ownHeaders ? `${ownHeaders.replace(/\s+$/, '')}\n\n` : ''}${PREVIEW_HEADERS}` : ownHeaders;
-  const redirectsText = await settingsText(token, repo, redirects);
+  const redirectsText = pastTheGate(await settingsText(token, repo, redirects), hadMembers);
   if (headersText) config._headers = headersText;
   if (redirectsText) config._redirects = redirectsText;
-  const members = hadMembers ? (gate ? 'on' : 'left_out') : null;
+  const members = hadMembers ? (gate ? 'on' : closed ? 'closed' : 'left_out') : null;
   const meta = {
     compatibility_date: COMPATIBILITY_DATE,
     assets: { jwt: done, config },
@@ -446,8 +449,29 @@ export const GATE_FILE = 'members-gate.js';
  */
 export const GATE_PATHS = ['/members/*', '/api/member-redeem-google', '/*%*'];
 
+/** What a members area is, in one place for the hosting, the dashboard and the editor (src/members-area.js). */
+export { membersArea, SIGN_IN_FILE, FIRST_PAGE, CLOSED_FILE };
+
 /** True when these published files include a members area. */
-export const hasMembersArea = (files) => (files || []).some(f => String(f.path).startsWith('/members/'));
+export const hasMembersArea = (files) => membersArea(files).private;
+
+/**
+ * A site's `_redirects` without the lines that would show a members page at another address. A rule that answers 200
+ * hands out one file at another file's address, and the gate stands in front of the members addresses only, so such a
+ * rule would walk past it: one that names a members address, or one whose target begins with something the visitor's
+ * own address fills in. Every other line stays as it is, an ordinary redirect to a members page too.
+ */
+export function pastTheGate(text, hasMembers = true) {
+  if (!text || !hasMembers) return text;
+  return String(text).split('\n').filter(line => {
+    const [from, to, status] = line.trim().split(/\s+/);
+    if (!from || from.startsWith('#') || !/^200\b/.test(status || '')) return true;
+    let target = to.replace(/^https?:\/\/[^/]*/i, '');
+    for (let i = 0; i < 3; i++) { try { target = decodeURIComponent(target); } catch { break; } }
+    const parts = target.toLowerCase().split(/[?#]/)[0].split(/[/\\]+/).filter(p => p && p !== '.');
+    return !(parts.includes('members') || parts.includes('..') || /[:*]/.test(parts[0] || ''));
+  }).join('\n');
+}
 
 /**
  * Whether the site in `repo` has pages under members/, from its files on GitHub: 'yes', 'no', or 'unknown' when GitHub did

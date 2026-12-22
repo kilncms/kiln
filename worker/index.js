@@ -32,6 +32,7 @@
  *                           confirms an address, address.js, a Confirm button: that link signs nobody in)
  *   POST /email/open, /email/code → the sign-in, by the link or by the code
  *   POST /members/check    {sid, origin} → is this member sign-in still on the list
+ *   POST /members/pass     {repo} → for the owner or an editor signed in at the site: the one-time code a member gets
  *   ANY  /gh/*             session + path-scoped GitHub API proxy (editors)
  *   GET  /api/v1/pages     list editable pages            (Bearer API token)
  *   GET  /api/v1/fields    read a page's fields as JSON   (Bearer API token)
@@ -69,7 +70,8 @@
  *   rname:<repo>  {id,at}            which repository a name is (lowercased); see "Repository identity"
  *   rsee:<repo>   {id,name}          GitHub's last answer for a name  (TTL 10 min)
  *   rmove:<id>    {id,to,at,done,cursor?}  how far an unfinished move has got; gone when it is done
- *   msess:<sid>   {repo,email,origin,rid?}  a member's sign-in on a site, so removal can end it
+ *   msess:<sid>   {repo,email,origin,rid?,pass?,os?}  a member's sign-in on a site, so removal can end it; pass: it is
+ *                 the owner's or an editor's, let in with the sign-in they edit with (os: the owner's, ends with it)
  *   esess:<id>  {repo,name,role,email,paths,rid?}  (TTL = person.days; rid = the id of the repository it is for)
  *   atok:<sha>  {id,repo,name,paths,keys,readonly,created,exp,rid?}  API token, keyed by SHA-256(secret)  (TTL = days)
  *   itok:<repo> cached installation token    (TTL 50 min)
@@ -467,6 +469,7 @@ async function routeRequest(request, env, ctx) {
         mayChange: () => requirePush(request, owner.sess.repo, env), refused: () => forbidden(request, env, owner.sess.repo) }));
     }
     if (path === '/members/check' && request.method === 'POST') return await memberCheck(request, env);
+    if (path === '/members/pass' && request.method === 'POST') return (await workLimited(request, env)) || await cors(env, request, await memberPass(request, env));
     if (path === '/admin/people' && request.method === 'GET') return await cors(env, request, await peopleList(request, env, url));
     if (path === '/admin/people' && request.method === 'POST') return await cors(env, request, await used(request, env, (b) => (b?.role === 'editor' ? 'invite_editor' : b?.role === 'member' ? 'invite_member' : null), () => peopleUpsert(request, env)));
     if (path === '/admin/people/remove' && request.method === 'POST') return await cors(env, request, await peopleRemove(request, env));
@@ -4423,14 +4426,14 @@ async function googleClaim(request, env) {
   // cookie. The cookie itself is signed by the site and cannot be taken back;
   // this record can, and the gate asks about it (memberCheck).
   let sid;
-  if (session && data.repo && data.email) {
+  if (session && data.repo && (data.email || data.pass)) {
     sid = crypto.randomUUID().replaceAll('-', '');
     const days = Number(data.days) === 0 ? 0 : Math.min(Math.max(Number(data.days) || 30, 1), 360);
     // Filed under the name the repository's things are under, with the id of
     // that repository: each check asks whether the name still answers as it.
     const { home } = await shelf(env, data.repo);
     const rid = await idOnRecord(env, home);
-    await env.KILN.put(`msess:${sid}`, JSON.stringify({ repo: home, email: data.email, origin: data.origin, ...(rid !== null && { rid }) }),
+    await env.KILN.put(`msess:${sid}`, JSON.stringify({ repo: home, email: data.email || null, origin: data.origin, ...(data.pass && { pass: data.pass, ...(data.os && { os: data.os }) }), ...(rid !== null && { rid }) }),
       days ? { expirationTtl: days * 24 * 3600 } : undefined);
   }
   return json({ ok: true, name: data.name, days: data.days, ...(sid ? { sid } : {}) });
@@ -4456,8 +4459,37 @@ async function memberCheck(request, env) {
   if (!(await stillItsRepo(env, `msess:${sid}`, sess))) return json({ ok: false });
   // A Cloud site whose plan has ended keeps no members area running either.
   if (await repoPlanEnded(env, sess.repo)) return json({ ok: false });
-  const listed = (await getPeople(env, sess.repo)).some(p => p.email === sess.email && p.role === 'member');
+  // The owner, let in with the sign-in they edit the site with (memberPass): it stands while that sign-in does.
+  if (sess.pass === 'owner') return json({ ok: OWNER_SESSION_RE.test(sess.os || '') && !!(await env.KILN.get(`osess:${sess.os}`)) });
+  const listed = (await getPeople(env, sess.repo)).some(p => p.email === sess.email && (sess.pass === 'editor' ? readsMembers(p) : p.role === 'member'));
   return json({ ok: listed });
+}
+
+/** May this person on a site's list open its members pages to edit them: an editor whose pages take in the folder members/. */
+const readsMembers = (p) => p.role === 'editor' && pathInScope('members/index.html', p.paths);
+
+/**
+ * POST /members/pass {repo} → { ok, code }. The people who edit a site have to open its members pages to edit them, and
+ * the gate knows members only. So the site's sign-in page for members asks here, with the sign-in the browser already
+ * holds for the editor: the owner's (a session kept here, never a bare GitHub token), or an invited editor's whose
+ * pages take in members/. The answer is the same one-time code a member gets (signInAtSite), for the address the
+ * browser says it is at and no other, and only when that address is known to be this repository's site: an address
+ * this service cannot place gets none. What it opens lasts a day at most and is asked about every few minutes like a
+ * member's (memberCheck): it ends when the owner signs out, and when the editor is removed or kept to other pages.
+ */
+async function memberPass(request, env) {
+  const { repo } = await request.json().catch(() => ({}));
+  const origin = request.headers.get('Origin') || '';
+  const no = () => json({ error: 'not signed in to this site', code: 'no_pass' }, 403);
+  if (typeof repo !== 'string' || !/^[\w.-]+\/[\w.-]+$/.test(repo) || !/^https:\/\/[^/\s]+$/.test(origin)) return no();
+  if (!(await repoForOrigin(env, origin)) || !(await originServesRepo(env, origin, repo))) return no();
+  const actor = await authActor(request, env, repo);
+  if (!actor || await repoPlanEnded(env, repo)) return no();
+  const os = actor.admin ? request.headers.get('X-Kiln-Session') : null;
+  if (actor.admin ? !(owners.get(request) && OWNER_SESSION_RE.test(os || '')) : !(actor.email && pathInScope('members/index.html', actor.paths))) return no();
+  const code = crypto.randomUUID().replaceAll('-', '');
+  await env.KILN.put(`gcode:${code}`, JSON.stringify({ name: actor.name, days: 1, repo, origin, email: actor.admin ? null : actor.email, pass: actor.admin ? 'owner' : 'editor', ...(os && { os }) }), { expirationTtl: 300 });
+  return json({ ok: true, code });
 }
 
 /** End every member sign-in one person holds on one repo's site. */
