@@ -305,7 +305,8 @@ const settle = (up) => (up ? 'always_invoice' : 'create_prorations');
  * item, price and moment the change itself sends). `up`: to the dearer plan, charged at once. `at` (ms) is the moment
  * the days left are counted from; the change is then made with the same one, so the figures are the same to the cent.
  * Answers { ok: false, state } as stripeChangePrice does, { ok: true, state: 'same' }, or { ok: true, state: 'preview',
- * trialing, currency, renews (ms), charge, credit, next } where
+ * trialing, currency, paysIn, renews (ms), charge, credit, next } where
+ *   paysIn: the currency the person is charged in when it is another one (Stripe's figures stay in `currency`), or null
  *   charge  { cents }: what is taken from the card today, or null when Stripe's answer does not say it for certain
  *   credit  { cents }: what is credited for the days left (down), or null
  *   next    { cents, on }: the next payment as it will be after the credit (down), or null
@@ -317,7 +318,9 @@ export async function stripePreviewChange(env, subscriptionId, priceId, { up = f
   if (!priceId) return { ok: false, state: 'change_refused' };
   if (priceIdOf(cur.item) === priceId) return { ok: true, state: 'same' };
   const ends = Number(cur.trialing ? cur.sub.trial_end : cur.item.current_period_end ?? cur.sub.current_period_end) || 0;
-  const out = { ok: true, state: 'preview', trialing: cur.trialing, currency: String(cur.sub.currency || 'usd').toLowerCase(), renews: ends ? ends * 1000 : null, charge: null, credit: null, next: null };
+  const out = { ok: true, state: 'preview', trialing: cur.trialing, currency: String(cur.sub.currency || 'usd').toLowerCase(), paysIn: null, renews: ends ? ends * 1000 : null, charge: null, credit: null, next: null };
+  const shown = String(cur.sub.presentment_details?.presentment_currency || '').toLowerCase();
+  if (shown && shown !== out.currency) out.paysIn = shown;
   if (cur.trialing) return out;
   const res = await stripeCall(env, 'POST', '/invoices/create_preview', { subscription: subscriptionId,
     subscription_details: { items: [{ id: cur.item.id, price: priceId }], proration_behavior: settle(up), proration_date: Math.floor(at / 1000) } });

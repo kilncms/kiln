@@ -393,7 +393,7 @@ export const PLAN_SAID = Object.freeze({
   bad_plan: 'Please choose Kiln Cloud or Kiln Cloud + hosting.',
   not_subscribed: 'This site has no subscription to change. Please press Subscribe on the site\'s page instead.',
   ending: 'This subscription is cancelled and runs to the end of the time you have paid for. Please resume it under Manage billing first, then change the plan here.',
-  past_due: 'The last payment for this site did not go through. Please update your card under Manage billing first, then change the plan here.',
+  past_due: 'The last payment for this site did not go through. Please pay with a new card first, then change the plan here.',
   same: 'The site is on that plan already. Nothing was changed.',
   catching_up: 'Stripe has this change already, and this page has not caught up yet. Please load it again in a minute.',
   no_price: 'That plan is not sold by the year here, so nothing was changed. Please write to hello@kilncms.com and we will change it for you.',
@@ -548,11 +548,12 @@ async function changesFor(env, c, now) {
 
 /** The money in one or two sentences, from Stripe's own figures. A charge always has one (previewPlan); a credit without one is said with no guess. */
 function moneySaid({ want, seen, price, period }) {
-  const every = price ? `${moneyWords(price.cents)} a ${period}` : null, day = seen.renews ? dateWords(seen.renews) : null, name = PLAN_NAMES[want];
+  // Tax comes on top of our prices, where there is any.
+  const every = price ? `${moneyWords(price.cents)} a ${period}, plus any tax` : null, day = seen.renews ? dateWords(seen.renews) : null, name = PLAN_NAMES[want];
   const then = every && day ? ` From ${day} it is ${every}.` : '';
   if (seen.trialing) return `Nothing is charged today.${every && day ? ` Your first payment is on ${day}, and it is ${every}.` : ''}`;
   if (want === 'managed') {
-    return seen.charge.cents > 0 ? `We charge ${moneyWords(seen.charge.cents, seen.currency)} to your card when you press the button. That is ${name}${day ? ` until ${day}` : ''}, less what you have already paid for those days.${then}` : `Nothing is charged today.${then}`;
+    return seen.charge.cents > 0 ? `We charge ${moneyWords(seen.charge.cents, seen.currency)} to your card when you press the button${seen.paysIn ? `, in ${seen.paysIn.toUpperCase()} at the exchange rate of the day` : ''}. That is ${name}${day ? ` until ${day}` : ''}, less what you have already paid for those days.${then}` : `Nothing is charged today.${then}`;
   }
   // The credit can be more than one payment, so the new price is not promised for a day.
   const later = every ? ` Once the credit is used up, it is ${every}.` : '';
