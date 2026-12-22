@@ -73,7 +73,7 @@ export function treeOf(stamped) {
     let up = el.parentNode;
     while (up && (!up.attrs || getAttr(up, STAMP) === undefined)) up = up.parentNode;
     const parent = up ? getAttr(up, STAMP) : null;
-    by.set(k, { tag: el.tagName, parent, cls: getAttr(el, 'class') || '', style: getAttr(el, 'style') || '', hidden: getAttr(el, 'hidden') !== undefined, mark: getAttr(el, 'data-kxm') || '', kids: [],
+    by.set(k, { tag: el.tagName, parent, cls: getAttr(el, 'class') || '', style: getAttr(el, 'style') || '', hidden: getAttr(el, 'hidden') !== undefined, mark: getAttr(el, 'data-kxm') || '', kids: [], data: Object.fromEntries(el.attrs.filter(a => /^data-/.test(a.name)).map(a => [a.name, a.value])),
       elements: (el.childNodes || []).filter(c => c.tagName).length, words: (el.childNodes || []).filter(c => c.nodeName === '#text').map(c => c.value).join(' ').replace(/\s+/g, ' ').trim() });
     if (parent !== null) by.get(parent)?.kids.push(k);
   });
@@ -127,6 +127,19 @@ export function inPage() {
 
   const blurred = (f) => { const m = /blur\(([\d.]+)px\)/.exec(f || ''); return (m && parseFloat(m[1]) >= 5) || /opacity\(0(\.0\d*)?%?\)/.test(f || ''); };
   const backgroundOf = (cs) => { const m = /url\("?((?!data:)[^")]+)"?\)/.exec(cs.backgroundImage || ''); return m ? m[1] : ''; };
+
+  /** The short data attributes of a part: a style sheet may reckon with them. */
+  function dataOf(el) {
+    const out = {}; let n = 0;
+    for (const a of el.attributes) if (a.name.startsWith('data-') && !/^data-(k|cms)/.test(a.name) && a.value.length < 25 && n++ < 24) out[a.name] = a.value;
+    return n ? out : 0;
+  }
+  /** The names of the data attributes the style sheets of the page ask for. */
+  function askedFor() {
+    const out = new Set(), walk = (rules) => { for (const r of rules) { if (r.selectorText) for (const m of r.selectorText.matchAll(/\[(data-[\w-]+)/g)) out.add(m[1]); if (r.cssRules?.length) walk(r.cssRules); } };
+    for (const s of document.styleSheets) { try { walk(s.cssRules); } catch { /* a sheet that may not be read */ } }
+    return [...out];
+  }
 
   const held = new WeakMap();    // the animation of the style sheet that keeps a part out of sight for a while, by name
   /** How long an animation keeps its part out of sight before anything of it shows, in milliseconds. */
@@ -220,7 +233,8 @@ export function inPage() {
       if (told) {
         if (only && now.see === 2 && best.get(key).see === 2) { best.get(key).later = 1; best.get(key).end = 2; }
         const b = best.get(key);
-        b.at = scan.n; b.anim = cs.animationName; b.fs = words ? parseFloat(cs.fontSize) || 0 : 0; b.held = held.get(el) === cs.animationName ? 1 : 0;
+        b.at = scan.n; b.anim = cs.animationName; b.fs = words ? parseFloat(cs.fontSize) || 0 : 0;
+        b.data = dataOf(el); b.held = held.get(el) === cs.animationName ? 1 : 0;
       }
       if (cs.display === 'none') return;
       const next = { hidden, visible, fixed, notice, top, byHand: up.byHand || byHand, op: full, clip: byHand ? null : inner, clipPos: byHand && placed ? null : cutsX || cutsY ? (placed ? inner : up.clipPos) : (placed ? clip : up.clipPos) };
@@ -579,7 +593,7 @@ export function inPage() {
     return e && c >= 15 ? e.getAttribute(K) : null;
   }
 
-  window.__kilnSeen = { tour, scan, told, pair, pairFirst, added, addresses, sliders, calledBy, openers, cover, stillSeen, piece, clear: () => best.clear(), help: { finish, clippedAway, squash, isBig, NOTICE, CLONE } };
+  window.__kilnSeen = { askedFor, tour, scan, told, pair, pairFirst, added, addresses, sliders, calledBy, openers, cover, stillSeen, piece, clear: () => best.clear(), help: { finish, clippedAway, squash, isBig, NOTICE, CLONE } };
 }
 
 // ─── what is missing, and why ────────────────────────────────────────────────
@@ -713,13 +727,14 @@ export function widthClasses(orig, tree) {
   return new Set(out.map(x => x.c)).size > 16 ? [] : out;
 }
 /**
- * The settings the old site's script writes on its parts for the style sheet to
- * reckon with ("--text-size: 26.6%"): [{ k, w, d }], w '' where both widths
+ * The settings the old site's script writes on its parts: what the style sheet
+ * reckons with ("--text-size: 26.6%") and how many stand beside each other
+ * ("grid-template-columns: repeat(3, 1fr)"): [{ k, w, d }], w '' where both widths
  * have the same. A length in pixels that differs from width to width is left
  * out: it was reckoned for that one window.
  */
 export function wroteSettings(orig, tree) {
-  const out = [], of = (style) => new Map([...String(style || '').matchAll(/(?:^|;)\s*(--[\w-]+)\s*:\s*([^;"{}<>]+)/g)].map(m => [m[1], m[2].trim()]));
+  const out = [], of = (style) => new Map([...String(style || '').matchAll(/(?:^|;)\s*(--[\w-]+|grid(?:-[a-z]+)*|(?:column-|row-)?gap|columns|column-count|flex-(?:direction|wrap|flow)|justify-content|align-items|order)\s*:\s*([^;"{}<>]+)/g)].map(m => [m[1], m[2].trim()]));
   for (const [k, was] of tree) {
     const [a, b] = WIDTHS.map(w => orig[w].parts[k]);
     if ((!a || a.style === was.style) && (!b || b.style === was.style)) continue;
@@ -732,6 +747,21 @@ export function wroteSettings(orig, tree) {
     for (const [w, d] of [['', both], [WIDTHS[0], only[0]], [WIDTHS[1], only[1]]]) if (Object.keys(d).length) out.push({ k, w, d });
   }
   return out;
+}
+/** The data attributes the old site's script writes where the style sheet asks for them ("data-gallery-images: 3"): [{ k, w, set }], w '' where both widths have the same. */
+export function wroteData(orig, tree, asked = []) {
+  const out = [], names = new Set(asked);
+  if (names.size) for (const [k, was] of tree) {
+    const at = WIDTHS.map(w => orig[w].parts[k]).map(o => o && (o.data || {})), all = [{}, {}, {}];
+    for (const name of new Set(at.flatMap(d => Object.keys(d || {})))) {
+      if (!names.has(name)) continue;
+      const v = at.map(d => d?.[name]);
+      const good = (x) => x !== undefined && x !== was.data?.[name] && !DOING.test(`${name} ${x}`);
+      if (v[0] === v[1] || !at[1]) { if (good(v[0])) all[2][name] = v[0]; } else v.forEach((x, i) => { if (good(x)) all[i][name] = x; });
+    }
+    [WIDTHS[0], WIDTHS[1], ''].forEach((w, i) => { if (Object.keys(all[i]).length) out.push({ k, w, set: all[i] }); });
+  }
+  return out.length > 400 ? [] : out;
 }
 /** How far the parts of a copy are from as wide, and their words from as large, as they were: the sum of the shares by which they differ, over both widths. */
 export function offLook(orig, copy) {
@@ -1483,7 +1513,8 @@ export async function openChecker({ browser: which, held = () => null, out, shee
       await serveCopy(ctx, page, () => html, at);
       await page.goto(at + href, { waitUntil: 'load', timeout }).catch((e) => { if (!/Timeout/i.test(e.message)) throw e; });
       await page.evaluate(() => (document.fonts ? Promise.race([document.fonts.ready.then(() => true), new Promise(r => setTimeout(r, 1500))]) : true)).catch(() => {});
-      return await bothWidths(page, { pause: 15, settle: 60, each: async (w, when) => (when === 'more' ? { cover: await page.evaluate(() => window.__kilnSeen.cover()), bars: down?.[w] ? await page.evaluate((y) => window.__kilnMoves.barsAt(y), down[w]) : [] } : {}) });
+      const asked = await page.evaluate(() => window.__kilnSeen.askedFor());
+      return Object.assign(await bothWidths(page, { pause: 15, settle: 60, each: async (w, when) => (when === 'more' ? { cover: await page.evaluate(() => window.__kilnSeen.cover()), bars: down?.[w] ? await page.evaluate((y) => window.__kilnMoves.barsAt(y), down[w]) : [] } : {}) }), { asked });
     } finally { await ctx.close().catch(() => {}); }
   }
   /** Answer for the copy's own address: the page from `html()`, everything else from the copy's folder. */
@@ -1628,20 +1659,21 @@ export async function compareAll({ checker, rules, pages, clean, fetch: bring, u
         if (d < bestOf.d || (bestOf.ch === null && d <= before + gain)) bestOf = { d, look, ch: more, shape };
       }
     }
-    // what the old site's script told its own style sheet: settings it wrote on the parts, and names it gives them at one width only
-    // (the small script gives those names in the copy). Kept where the copy then looks more like the old site.
-    const names = shim ? widthClasses(orig, tree) : [], settings = wroteSettings(orig, tree);
-    for (const some of names.length && settings.length ? [[names, settings], [names, []], [[], settings]] : names.length || settings.length ? [[names, settings]] : []) {
+    // what the old site's script told its own style sheet: settings and data attributes it wrote on the parts, and names it gives them
+    // at one width only (the small script gives those in the copy). Kept where the copy then looks more like the old site.
+    const names = shim ? widthClasses(orig, tree) : [], data = shim ? wroteData(orig, tree, first.asked) : [], settings = wroteSettings(orig, tree), tries = new Set();
+    for (const [n, a, d] of [[1, 1, 1], [1, 0, 1], [0, 0, 1], [1, 0, 0], [0, 1, 0]]) {
+      const some = [n ? names : [], a ? data : [], d ? settings : []], key = some.map(x => x.length).join();
+      if (key === '0,0,0' || tries.has(key)) continue;
+      tries.add(key);
       const c = bestOf.ch ? copyChanges(bestOf.ch) : { ...newChanges(), script: shim }, was = shape;
-      for (const x of some[0]) {
-        const l = [...(c.bars.get(x.k) || [])], i = l.findIndex(b => b.at === ALWAYS && b.only === x.w);
-        if (i < 0) l.unshift({ at: ALWAYS, only: x.w, add: [x.c], off: [], style: {}, set: {} }); else l[i] = { ...l[i], add: [...l[i].add, x.c] };
-        c.bars.set(x.k, l);
-      }
-      for (const x of some[1]) c.force.set(x.k, [...new Set([...(c.force.get(x.k) || []), rules.name(x.d, x.w)])]);
-      const look = await make(c), d = distance(orig, look, shape) + costOf(unseenPieces(planned, look));
-      if (process.env.KILN_SAY) console.error('  told', some.map(x => x.length), d, bestOf.d, offLook(orig, look), offLook(orig, bestOf.look));
-      if (d <= bestOf.d + 0.5 && offLook(orig, look) < offLook(orig, bestOf.look) - 0.2) { bestOf = { ...bestOf, d, look, ch: c, shape }; break; }
+      const tell = (k, w, f) => { const l = [...(c.bars.get(k) || [])], i = l.findIndex(b => b.at === ALWAYS && (b.only || '') === w); if (i < 0) l.unshift(f({ at: ALWAYS, only: w, add: [], off: [], style: {}, set: {} })); else l[i] = f(l[i]); c.bars.set(k, l); };
+      for (const x of some[0]) tell(x.k, x.w, b => ({ ...b, add: [...b.add, x.c] }));
+      for (const x of some[1]) tell(x.k, x.w, b => ({ ...b, set: { ...b.set, ...x.set } }));
+      for (const x of some[2]) c.force.set(x.k, [...new Set([...(c.force.get(x.k) || []), rules.name(x.d, x.w)])]);
+      const look = await make(c), far = distance(orig, look, shape) + costOf(unseenPieces(planned, look));
+      if (process.env.KILN_SAY) console.error('  told', key, far, bestOf.d, offLook(orig, look), offLook(orig, bestOf.look));
+      if (far <= bestOf.d + 0.5 && offLook(orig, look) < offLook(orig, bestOf.look) - 0.2) { bestOf = { ...bestOf, d: far, look, ch: c, shape }; break; }
       shape = was;
     }
     // a header that does not look further down the page as it did on the old site scrolls away with the page
