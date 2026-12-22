@@ -10,7 +10,7 @@ import os from 'node:os';
 import { findBrowser, loadPlaywright, startBrowser } from '../cli/render.mjs';
 import { changeMenu } from '../cli/menus.mjs';
 import { getPatiently, hiddenEmail, extractRefs, cleanPage } from '../cli/rescue.mjs';
-import { applyLearned, causesOf, changePage, checkLines, compareAll, comparedLine, distance, forceOf, heapsOf, learn, lostParts, missingLines, newRules, openChecker, replayOf, shapeOf, spansOf, spreadOf, stampPage, treeOf, unstampPage, widthClasses, wroteData, wroteSettings } from '../cli/visible.mjs';
+import { applyLearned, causesOf, changePage, checkLines, compareAll, comparedLine, distance, forceOf, heapsOf, keptClasses, learn, lostParts, missingLines, newRules, openChecker, replayOf, shapeOf, spansOf, spreadOf, stampPage, treeOf, unstampPage, widthClasses, wroteData, wroteSettings } from '../cli/visible.mjs';
 
 const TMP = mkdtempSync(path.join(os.tmpdir(), 'kiln-visible-'));
 after(() => rmSync(TMP, { recursive: true, force: true }));
@@ -415,7 +415,7 @@ const LONG = Array.from({ length: 7 }, (_, n) => `<section><h2>Part ${n + 1}</h2
 const TURN = `const go = (list, i) => list.forEach((e, j) => e.classList.toggle('on', j === i));`;
 const HERO = `<div class="hero"><h1>Over the picture</h1></div>`, BAR = `.hero{height:500px;background:#234;color:#fff;padding-top:100px}.bar{position:fixed;top:0;left:0;right:0;height:60px;z-index:5;transition:all .3s}.bar a{color:#fff;margin:20px;line-height:60px}`, LINKS = '<a href="/">Start here</a><a href="/arrows/">Rooms</a>';
 const MOVES = {
-  '/': page('Moves', `<p>${['timer', 'arrows', 'dots', 'fade', 'swap', 'calm', 'body', 'self', 'style', 'hard', 'more', 'widget', 'cycle', 'names', 'tabs', 'loop', 'leave', 'now', 'items', 'pair', 'wait', 'width', 'steps', 'bricks', 'tiles'].map(x => `<a href="/${x}/">${x}</a>`).join(' ')}</p>`),
+  '/': page('Moves', `<p>${['timer', 'arrows', 'dots', 'fade', 'swap', 'calm', 'body', 'self', 'style', 'hard', 'more', 'widget', 'cycle', 'names', 'tabs', 'loop', 'leave', 'now', 'items', 'pair', 'wait', 'width', 'steps', 'once', 'bricks', 'tiles', 'sized'].map(x => `<a href="/${x}/">${x}</a>`).join(' ')}</p>`),
   // a script writes the reviews and the dots, and a timer changes them
   '/timer/': page('Timer', `<section class="t"><h2>Guests say</h2><div class="rv">Five stars from everybody who came</div><div id="stage" class="rv"></div><div id="dots"></div></section><section><h2>After it</h2><p>What follows the reviews on this page.</p></section>`,
     '#stage{position:relative;min-height:120px}.review{position:absolute;inset:0;opacity:0;transition:opacity .4s}.review.on{opacity:1;position:relative}#dots button{width:12px;height:12px;padding:0;border:0;background:#ccc}#dots button.on{background:#c00}',
@@ -470,6 +470,11 @@ const show = () => l.forEach((e, i) => { e.style.cssText = 'position:absolute;le
     '.side:not(.narrow-look){display:flex}.side:not(.narrow-look)>*{width:50%}.side img{height:auto}.side.narrow-look img{width:100%}.sized{font-size:calc(var(--share, 4) * 10px)}.grid{display:grid}.grid img{width:100%;height:auto}.count p{width:100%;float:left}.count[data-stand="2"] p{width:50%}', `const g = document.querySelector('.grid'); g.style.gridTemplateColumns = 'repeat(3, 1fr)'; document.querySelector('.count').dataset.stand = 2; document.querySelector('.sized').style.cssText = '--share: 1.6; --seen-at: ' + innerWidth + 'px'; const f = document.querySelector('.side'), set = () => f.classList.toggle('narrow-look', f.offsetWidth < 600); set(); addEventListener('resize', set);`),
   '/steps/': page('Steps', `<section class="row">${['Birmingham', 'Wolverhampton', 'Southampton', 'Peterborough', 'Middlesbrough'].map(t => `<div class="card">${t}</div>`).join('')}</section><section class="side"><figure><img src="/pics/a.svg" alt="" width="600" height="300"></figure><p>Beside the picture on a big window only, for as long as the script says that it is one.</p></section>`,
     '.row{display:grid;gap:16px;grid-template-columns:repeat(var(--n,1),minmax(230px,1fr))}.card{background:#eee;padding:20px 12px;font-size:20px}.side figure{margin:0}.side img{max-width:100%;height:auto}.roomy .side{display:flex}.roomy .side>*{flex:0 0 560px}', `const say = () => { const w = innerWidth; document.querySelector('.row').style.setProperty('--n', w > 1300 ? 5 : w > 1150 ? 4 : w > 700 ? 2 : 1); document.body.classList.toggle('roomy', w > 1150); document.body.classList.toggle('handy', w <= 1150); }; say(); addEventListener('resize', say);`),
+  '/once/': page('Once', `<section class="row">${['Rye', 'Oat', 'Malt', 'Barley', 'Spelt'].map(t => `<div class="card">${t} loaf, baked every day but Monday</div>`).join('')}</section><section class="pair"><p>Beside the other on a computer.</p><p>Under it on a phone.</p></section>`,
+    '.row{display:grid;gap:16px}.card{background:#eee;padding:20px 12px;min-width:180px}.wide-look .pair{display:flex;gap:20px}.wide-look .pair p{flex:0 0 420px}', `const w = innerWidth; document.querySelector('.row').style.gridTemplateColumns = 'repeat(' + (w > 1200 ? 5 : w > 700 ? 2 : 1) + ', 1fr)'; if (w > 1200) document.body.classList.add('wide-look');`),
+  '/sized/': page('Sized', `<div class="wall">${[260, 0, 210, 260, 0, 230].map((h) => (h ? `<a class="tile" href="/tiles/" aria-label="A picture" data-h="${h}" style="background-image:url('/pics/c.svg')"></a>` : '<div class="tile"><p>Words on a tile, two lines or three of them in all.</p></div>')).join('')}</div><p>What comes after.</p>`,
+    '.wall{position:relative}.tile{position:absolute;box-sizing:border-box;background-size:cover;background-color:#eee}',
+    `const lay = () => { const wall = document.querySelector('.wall'), n = wall.clientWidth > 700 ? 3 : 1, g = 16, w = (wall.clientWidth - g * (n - 1)) / n, at = Array(n).fill(0); for (const f of wall.children) { f.style.width = w + 'px'; if (f.dataset.h) f.style.height = f.dataset.h + 'px'; const i = at.indexOf(Math.min(...at)); f.style.left = i * (w + g) + 'px'; f.style.top = at[i] + 'px'; at[i] += f.offsetHeight + g; } wall.style.height = Math.max(...at) - g + 'px'; }; addEventListener('load', lay); addEventListener('resize', lay);`),
   '/tiles/': page('Tiles', `<div class="wall">${[260, 150, 210, 260, 180].map((h, i) => `<div class="tile" style="position:absolute;height:${h}px${i % 2 ? '' : ";background-image:url('/pics/c.svg')"}">${i % 2 ? '<p>Words on a tile, two lines or three of them in all.</p>' : ''}</div>`).join('')}</div><p>What comes after.</p>`,
     '.wall{position:relative}.tile{padding:14px;box-sizing:border-box;background-size:cover;background-color:#eee}',
     `const lay = () => { const wall = document.querySelector('.wall'), n = wall.clientWidth > 700 ? 3 : 1, g = 16, w = (wall.clientWidth - g * (n - 1)) / n, at = Array(n).fill(0); for (const f of wall.children) { f.style.width = w + 'px'; const i = at.indexOf(Math.min(...at)); f.style.left = i * (w + g) + 'px'; f.style.top = at[i] + 'px'; at[i] += f.offsetHeight + g; } wall.style.height = Math.max(...at) - g + 'px'; }; addEventListener('load', lay); addEventListener('resize', lay);`),
@@ -673,7 +678,37 @@ test('visible, in a browser: what a script writes for a big window does not reac
       await p.close();
     }
     assert.ok(at.shim.over <= Math.max(0, at.old.over), `${width}: ${JSON.stringify(at)}`);
-    if (![700, 1180, 1280].includes(width)) assert.deepEqual([at.shim.n, at.shim.flex], [at.old.n, at.old.flex], String(width));
+    if (![700, 1180].includes(width)) assert.deepEqual([at.shim.n, at.shim.flex], [at.old.n, at.old.flex], String(width));
+  }
+});
+
+test('visible, in a browser: what a script reads off the window once, as the page comes, is what a phone gets when the page comes to a phone', { skip: SKIP, timeout: 300000 }, async () => {
+  const m = await watched();
+  for (const width of [390, 700, 800, 1024, 1280, 1440]) {
+    const at = {};
+    for (const which of ['old', 'shim']) {
+      const p = await m.open(which, '/once/', width);
+      at[which] = await p.evaluate(() => ({ over: Math.max(0, document.documentElement.scrollWidth - innerWidth), n: new Set([...document.querySelectorAll('.card')].map(e => Math.round(e.getBoundingClientRect().left))).size, beside: getComputedStyle(document.querySelector('.pair')).display }));
+      await p.close();
+    }
+    if (width === 1280) at.old.n = at.shim.n;       // (the last step is taken at 1440)
+    assert.deepEqual(at.shim, at.old, String(width));
+  }
+});
+
+test('visible: a class that stays when the window is made narrower is one to ask about, one that comes and goes is not', () => {
+  const part = (cls) => ({ cls, style: '', data: {} }), tree = new Map([['1', { cls: 'page', kids: [] }], ['2', { cls: '', kids: [] }]]);
+  const orig = { wide: { parts: { 1: part('page js desk is-loaded'), 2: part('wide') } }, narrow: { parts: { 1: part('page js desk is-loaded'), 2: part('') } } };
+  assert.deepEqual(keptClasses(orig, tree), [{ k: '1', c: 'js' }, { k: '1', c: 'desk' }]);
+});
+
+test('visible, in a browser: tiles whose size and place the script writes, pictures and words by turns, stand under and beside each other', { skip: SKIP, timeout: 300000 }, async () => {
+  const m = await watched();
+  for (const width of [1440, 390]) {
+    const p = await m.open('shim', '/sized/', width), at = await p.evaluate(() => [...document.querySelectorAll('.tile')].map(e => { const r = e.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom].map(Math.round); }));
+    for (const [i, b] of at.entries()) { assert.ok(b[2] - b[0] > 250 && b[3] - b[1] > 40, `${width}: ${i}: ${b}`); for (const c of at.slice(i + 1)) assert.ok(b[2] <= c[0] + 1 || c[2] <= b[0] + 1 || b[3] <= c[1] + 1 || c[3] <= b[1] + 1, `${width}: ${b} on ${c}`); }
+    assert.equal(new Set(at.map(b => b[0])).size, width === 390 ? 1 : 3, `${width}: as many columns`);
+    await p.close();
   }
 });
 
@@ -688,9 +723,9 @@ test('visible, in a browser: a tile with only a picture behind it keeps its heig
 
 test('visible: from the widths the old page was asked at comes from where to where each thing holds', () => {
   assert.deepEqual(spansOf([1, 1, 1, 1, 1]), [{ v: 1, w: '' }]);
-  assert.deepEqual(spansOf([1, 2, 2, 4, 5]), [{ v: 1, w: 'narrow' }, { v: 2, w: '768-1199' }, { v: 4, w: '1200-1439' }, { v: 5, w: '1440-' }]);
+  assert.deepEqual(spansOf([1, 2, 2, 4, 5]), [{ v: 1, w: 'narrow' }, { v: 2, w: '768-1279' }, { v: 4, w: '1280-1439' }, { v: 5, w: '1440-' }]);
   assert.deepEqual(spansOf([undefined, 3, 3, 3, 3]), [{ v: 3, w: 'wide' }]);
-  assert.deepEqual(spansOf([7, 7, undefined, 7, 7]), [{ v: 7, w: '0-1023' }, { v: 7, w: '1200-' }]);
+  assert.deepEqual(spansOf([7, 7, undefined, 7, 7]), [{ v: 7, w: '0-1023' }, { v: 7, w: '1280-' }]);
   const rules = newRules(); rules.name({ '--n': '4' }, '1200-1439'); rules.name({ '--n': '5' }, '1440-'); rules.name({ '--n': '1' }, 'narrow'); rules.name({ '--n': '2' }, 'wide');
   assert.deepEqual(rules.css().match(/@media[^{]*/g).map(x => x.trim()), ['@media (min-width: 1200px) and (max-width: 1439.98px)', '@media (min-width: 1440px)', '@media (max-width: 767.98px)', '@media (min-width: 768px)']);
 });

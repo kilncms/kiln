@@ -198,7 +198,7 @@ test('menus: the report says where the menu was not tried, what is left out of i
   assert.match(text, /- Phone menu: \/a\/ has the same menu as a page we opened, and it was put in there too\. We did not open that page/);
   assert.ok(!L.some(l => /works/.test(l) && /not tried|\/a\//.test(l)), 'never "works" and "not tried" of one page');
   assert.match(text, /not tried on \/b\/, where the menu is not the same/);
-  assert.match(text, /"Trade prices", "Staff" are in the page, and we did not see them in the old site's open menu, so the phone menu of the copy leaves them out\. Look at the menu on a computer too: they may show there/);
+  assert.match(text, /"Trade prices", "Staff" are in the page, and we did not see them when we opened the old site's menu, so the phone menu of the copy leaves them out\. Look at the menu on a computer too: they may show there/);
   assert.match(text, /the list under "Cakes" does not open in the copy/);
   assert.match(text, /no time to open every list in the old menu, so "Rye" does not show/);
   assert.match(text, /we did not find what opens "Oat rolls" in the old site's menu, so it may not show in the phone menu of the copy/);
@@ -339,18 +339,35 @@ const FOUND = {
   // a list that waits beside the menu, in a menu whose look the script brings with it
   beside: { header: T + NAV('<li><button class="more">Cakes</button><div class="low"><button class="shut-it">Back</button><a href="/beside/#r">Rolls</a><a href="/beside/#w">Wedding cake</a></div></li>'), css: `${Q}.low{position:absolute;top:0;left:0;width:100%;height:100%;background:#135;transform:translateX(100%);visibility:hidden}.op>.low{transform:none;visibility:visible}`, js: `const look = new CSSStyleSheet(); look.replaceSync('@media(max-width:799px){.q.o{display:block;position:fixed;top:60px;left:0;bottom:0;width:320px;overflow:hidden;background:#246;padding:20px;letter-spacing:1px}}'); document.adoptedStyleSheets = [look]; ${ROOMY}const l = document.querySelector('.more').parentElement; document.querySelector('.more').onclick = () => l.classList.add('op'); document.querySelector('.shut-it').onclick = () => l.classList.remove('op');` },
 };
+/** What the third look at the menus found: words written over, looks that hide, many lists and lists that take their time, and presses with effects. */
+const DARK = ['top:-9999px;position:absolute', 'display:inline-block;transform:translateY(-3000px)', 'opacity:.01', 'position:absolute;clip:rect(0,0,0,0)', 'clip-path:inset(100%)', 'position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(1px,1px,1px,1px)', 'position:absolute;left:-9999px'];
+const WAYS = {
+  // the script writes other words over some in a list under a finger, and over a line only a tablet has
+  words: { header: T + NAV('<li class="has"><a href="/words/#c">Cakes</a><div class="low"><a href="/words/#r">Rolls</a><p class="cost">Trade price 1.10</p></div></li><li class="call"><a href="/words/#n">Staff line 0199</a></li>'), css: `${Q}.low{display:none!important}.has:hover>.low,.has:focus-within>.low{display:block!important}.call{display:none}@media(min-width:700px){.call{display:list-item}}`, js: `document.querySelector('.cost').textContent = 'Price 2.20'; document.querySelector('.call a').textContent = 'Call us'; ${ROOMY}` },
+  // links the script hides by a look that leaves them their place
+  dark: { header: T + NAV(DARK.map((_, i) => `<li><a class="d${i}" href="/dark/#${i}">Secret ${i}</a></li>`).join('')), css: `${Q}${DARK.map((d, i) => `.out .d${i}{${d}}`).join('')}`, js: `document.body.classList.add('out'); ${ROOMY}` },
+  // more lists under a finger than there are fingers, and one with two more inside each other
+  many: { header: T + NAV(Array.from({ length: 13 }, (_, i) => `<li class="has"><a href="/many/#c${i}">Kind ${i}</a><ul class="low"><li><a href="/many/#r${i}">Loaf ${i}</a></li>${i === 5 ? '<li class="has"><a href="/many/#x">Inner</a><ul class="low"><li class="has"><a href="/many/#y">Deeper</a><ul class="low"><li><a href="/many/#z">Deepest</a></li></ul></li></ul></li>' : ''}</ul></li>`).join('')), css: `${Q}.q .low{display:none}.q .has:hover>.low,.q .has:focus-within>.low{display:block}`, js: ROOMY },
+  // lists that open and shut only after a while; and menu links that come in one after the other, the last of them lower than the window
+  slow: { header: T + NAV(['Rye', 'Oat', 'Malt', 'Fig'].map(n => `<li class="has"><a href="/slow/#${n}">${n}</a><button class="more">+</button><ul class="low"><li><a href="/slow/#${n}l">${n} loaf</a></li></ul></li>`).join('')), css: `${Q}.q .low{max-height:0;overflow:hidden;display:block;transition:max-height .5s}.q .op>.low{max-height:200px}`, js: `${ROOMY}document.querySelectorAll('.more').forEach(b => b.onclick = () => setTimeout(() => b.parentNode.classList.toggle('op'), 400));` },
+  row: { header: T + NAV(Array.from({ length: 16 }, (_, i) => `<li><a href="/row/#${i}">Stop ${i}</a></li>`).join('')), css: `${Q}.q.o{max-height:260px;overflow-y:auto}.q li{opacity:0;padding:5px}.q li.on{opacity:1}@media(min-width:800px){.q li{opacity:1}}`, js: `${ROOMY}document.querySelector('.t').addEventListener('click', () => document.querySelectorAll('#p li').forEach((l, i) => setTimeout(() => l.classList.add('on'), 90 * i)));` },
+  // buttons of lists whose names sound like an effect
+  called: { header: T + NAV(['reset-list btn', 'toggle remove-all-styles', 'js-login-logout-toggle'].map((c, i) => `<li><button class="${c}">Kind ${i}</button><ul class="low"><li><a href="/called/#l${i}">Loaf ${i}</a></li></ul></li>`).join('')), css: `${Q}.q .low{display:none}.q .op>.low{display:block}`, js: `${ROOMY}document.querySelectorAll('.q button').forEach(b => b.onclick = () => b.parentNode.classList.toggle('op'));` },
+  // buttons nothing tells of, that ask for what empties and signs out by a picture, a script, another window and an address
+  asks: { header: T + NAV(['×', 'Salir', 'End visit', 'Start over', 'Other'].map((t, i) => `<li><button id="a${i}">${t}</button><a class="done" href="/asks/#d${i}">Done ${i}</a></li>`).join('')), css: `${Q}.done{display:none}`, js: `${ROOMY}const on = (i, f) => { document.getElementById('a' + i).onclick = f; }; on(0, () => fetch('/cart/clear.js')); on(1, () => { new Image().src = '/logout?now=1'; }); on(2, () => { const s = document.createElement('script'); s.src = '/session/logout.js'; document.body.append(s); }); on(3, () => fetch('/cart/change?line=1&quantity=0')); on(4, () => { open('/signout'); location.href = '/logout'; });` },
+};
 // Seven pages with time to open only three, on a theme that names each page on <body> and has an id on the part around the menu only.
 const BODIES = Object.fromEntries(['one', 'two', 'three', 'four', 'five', 'six', 'seven'].map((n) => [n, { body: ` class="inner tmpl-${n}"`, header: `<div id="masthead">${T}${NAV('<li><a href="/two/">Two</a></li>')}</div>`, css: `${Q}@media(max-width:799px){.going .q{display:block;position:absolute;top:60px;left:0;right:0;background:#246;z-index:3}}`, js: "document.querySelector('.t').onclick = () => document.body.classList.toggle('going');" }]));
 const ARGS = { later: ['--check-minutes=0.02'], bodies: ['--check-minutes=0.02'] };
 /** "-off": the same site copied without trying its menus. */
-const SITES = { site: SITE, keeps: KEEPS, traps: TRAPS, later: LATER, 'site-off': SITE, 'keeps-off': KEEPS, 'traps-off': TRAPS, moved: MOVED, 'moved-off': MOVED, found: FOUND, bodies: BODIES };
+const SITES = { site: SITE, keeps: KEEPS, traps: TRAPS, later: LATER, 'site-off': SITE, 'keeps-off': KEEPS, 'traps-off': TRAPS, moved: MOVED, 'moved-off': MOVED, found: FOUND, ways: WAYS, bodies: BODIES };
 const listen = (fn) => new Promise(r => { const s = http.createServer(fn); s.listen(0, '127.0.0.1', () => r({ url: `http://127.0.0.1:${s.address().port}`, close: () => { s.closeAllConnections?.(); s.close(); } })); });
 
 const made = {};
 /** Each of the two sites is copied once, the way the service does it: a plain run, with --menu-shim, into a folder named from where it runs. */
 const ready = (which = 'site', SITE = SITES[which]) => (made[which] ||= (async () => {
   const got = [], site = await listen((req, res) => {
-    if (req.method !== 'GET' || /^\/(basket|off|api)/.test(req.url)) got.push(`${req.method} ${req.url}`);
+    if (req.method !== 'GET' || /^\/(basket|off|api|cart|logout|session|signout)/.test(req.url)) got.push(`${req.method} ${req.url}`);
     const k = new URL(req.url, 'http://x').pathname.replace(/^\/|\/$/g, '') || Object.keys(SITE)[0];
     if (!SITE[k]) { res.writeHead(404).end(); return; }
     const html = doc({ title: k, all: Object.keys(SITE), ...SITE[k] });
@@ -663,6 +680,47 @@ test('menus, in a browser: a folder away from its button opens, and goes back', 
   assert.match(html('folder'), /<div[^>]*data-folder="\/none"[^>]*data-kiln-menu-out/, 'what nothing opened stays out');
   assert.ok(!/"(Houses|Gardens|Back)"/.test(report));
 });
+test('menus, in a browser: words and links the old site never let anybody see stay out of the menu, under a finger, by the Tab key and on a tablet', { skip: SKIP, timeout: 900000 }, async () => {
+  const { b, url, report } = await ready('ways');
+  for (const [kind, not, there] of [['words', /Trade price|Staff line/, 'Rolls'], ['dark', /Secret/, 'First']]) for (const width of [390, 760]) {
+    const page = await b.newPage({ viewport: { width, height: 844 } }), all = new Set(), look = async () => { await page.waitForTimeout(60); for (const w of await page.evaluate(() => [...document.querySelectorAll('#p a, #p p')].filter(e => { const r = e.getBoundingClientRect(), o = document.elementFromPoint(r.left + 3, r.top + r.height / 2); return e.checkVisibility() && Number(getComputedStyle(e).opacity) > 0.05 && r.width > 2 && e.contains(o); }).map(e => e.textContent.trim()))) all.add(w); };
+    try {
+      await page.goto(`${url}/${kind}/`); await press(page); await look();
+      for (const a of await page.locator('#p li:visible').all()) { await a.hover({ timeout: 2000 }).catch(() => {}); await look(); }
+      for (let i = 0; i < 9; i++) { await page.keyboard.press('Tab'); await look(); }
+      assert.ok(all.has(there), `${kind} at ${width}: ${[...all]}`);
+      assert.deepEqual([...all].filter(w => not.test(w)), [], `${kind} at ${width}`);
+    } finally { await page.close(); }
+  }
+  for (const w of ['Trade price 1.10', 'Staff line 0199']) assert.ok(report.includes(`"${w}"`), `the report names ${w}`);
+});
+test('menus, in a browser: every list under a finger is there, however many and however deep', { skip: SKIP, timeout: 900000 }, async () => {
+  const { b, url, report } = await ready('ways'), page = await b.newPage({ viewport: { width: 390, height: 844 } }), all = new Set(), look = async () => { await page.waitForTimeout(40); for (const w of await inSight(page)) all.add(w); };
+  try {
+    await page.goto(`${url}/many/`); await press(page);
+    for (let i = 0; i < 13; i++) { await page.locator('#p > ul > .has').nth(i).locator('> a').hover(); await look(); if (i === 5) for (const t of ['Inner', 'Deeper']) { await page.locator('#p a', { hasText: t }).hover(); await look(); } }
+    for (const w of [...Array.from({ length: 13 }, (_, i) => `Loaf ${i}`), 'Deeper', 'Deepest']) assert.ok(all.has(w), `${w} in ${[...all]}`);
+  } finally { await page.close(); }
+  assert.deepEqual(report.split('\n').filter(l => /"(Loaf \d+|Deeper|Deepest)"/.test(l)), []);
+});
+test('menus, in a browser: lists that take their time, lists whose buttons have odd names, and links that come in one by one are all in the copy', { skip: SKIP, timeout: 900000 }, async () => {
+  const { b, url } = await ready('ways');
+  for (const [kind, buttons, links] of [['slow', '.more', ['Rye loaf', 'Oat loaf', 'Malt loaf', 'Fig loaf']], ['called', '#p li > button', ['Loaf 0', 'Loaf 1', 'Loaf 2']]]) {
+    const page = await b.newPage({ viewport: { width: 390, height: 844 } }), flat = () => page.evaluate(() => [...document.querySelectorAll('.low a')].filter(a => { const r = a.getBoundingClientRect(), e = document.elementFromPoint(r.left + 3, r.top + r.height / 2); return a.checkVisibility() && a.contains(e); }).map(a => a.textContent));
+    try {
+      await page.goto(`${url}/${kind}/`); await press(page); assert.deepEqual(await flat(), [], `${kind}: shut at first`);
+      for (const [i, l] of links.entries()) { await page.locator(buttons).nth(i).click(); await page.waitForTimeout(700); assert.ok((await flat()).includes(l), `${kind}: ${l}`); await page.locator(buttons).nth(i).click(); await page.waitForTimeout(700); assert.deepEqual(await flat(), [], `${kind}: ${l} shuts again`); }
+    } finally { await page.close(); }
+  }
+  const page = await b.newPage({ viewport: { width: 390, height: 844 } });
+  try { await page.goto(`${url}/row/`); await press(page); assert.equal(await page.evaluate(() => [...document.querySelectorAll('#p li')].filter(e => e.checkVisibility({ opacityProperty: true })).length), 20); } finally { await page.close(); }
+});
+test('menus, in a browser: nothing that empties or signs out is asked for, by a picture, a script, another window or an address', { skip: SKIP, timeout: 900000 }, async () => {
+  const { got, b, url } = await ready('ways');
+  assert.deepEqual(got, []);
+  const page = await b.newPage({ viewport: { width: 390, height: 844 } });
+  try { await page.goto(`${url}/asks/`); await press(page); assert.ok(holds(await inSight(page), 'asks'), 'and its menu still works in the copy'); } finally { await page.close(); }
+});
 test('menus, in a browser: a list opens by a drawing, and one that waits beside the menu comes over it as broad as it was', { skip: SKIP, timeout: 900000 }, async () => {
   const { b, url, old } = await ready('found');
   for (const [kind, opener, link] of [['drawing', 'svg.ar', 'Rolls'], ['beside', '.more', 'Wedding cake']]) {
@@ -691,7 +749,7 @@ test('menus, in a browser: a menu that opens by a name on <body> works on a page
 test('menus, in a browser: a menu that opens without a script is left as it is, and the report names what it shows beyond the old one', { skip: SKIP, timeout: 900000 }, async () => {
   const { html, report } = await ready('traps');
   assert.ok(!html('check').includes('data-kiln-menu-'));
-  assert.match(report, /- Phone menu: it shows "Trade door", which we did not see in the old site's open menu/);
+  assert.match(report, /- Phone menu: it shows "Trade door", which we did not see when we opened the old site's menu/);
 });
 test('menus, in a browser: a page there was no time to open has the menu, without the link no tried page showed, and the report names it', { skip: SKIP, timeout: 900000 }, async () => {
   const { report, said, html } = await ready('later'), closed = Object.keys(LATER).filter(n => !new RegExp(`\\] /${n === 'one' ? '' : `${n}/`}  phone menu works`).test(said));

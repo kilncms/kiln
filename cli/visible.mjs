@@ -720,9 +720,9 @@ const ALWAYS = -100000;
 /** Names that tell what a part is doing just now, not how wide the page is. */
 const DOING = /active|open|current|select|hover|focus|scroll|stick|clone|duplicate|load|ready|animat|visible|shown?|in-?view|lazy|slide|swiper|slick|expand|collaps/i;
 /** Between a phone (390) and a computer (1440) the old page is asked again what its script has written there: what fits a computer is too wide for a tablet. */
-const BETWEEN = [800, 1024, 1200], FROM = [0, 768, 1024, 1200, 1440];
+const BETWEEN = [800, 1024, 1280], FROM = [0, 768, 1024, 1280, 1440];
 /** What one part says at each of the five widths, the phone first; where nobody asked in between, a computer's holds from 768 pixels on. */
-const fiveOf = (orig, k) => { const wide = orig.wide.parts[k], b = orig.between; return [orig.narrow.parts[k], ...BETWEEN.map(w => (b ? b[w]?.[k] || {} : wide)), wide]; };
+const fiveOf = (orig, k) => { const wide = orig.wide.parts[k], b = orig.between; return [b?.[NARROW.width] ? b[NARROW.width][k] || {} : orig.narrow.parts[k], ...BETWEEN.map(w => (b ? b[w]?.[k] || {} : wide)), wide]; };
 /** One value for each width, undefined where there is none → [{ w, v }]: from where to where each holds. w '' for every width, 'narrow', 'wide', or "1024-1199", "1200-". */
 export function spansOf(values) {
   const out = [];
@@ -749,6 +749,17 @@ export function widthClasses(orig, tree) {
     for (const c of new Set(at.flatMap(s => [...s]))) if (!first.has(c) && !(at[0].has(c) && at[4].has(c)) && !DOING.test(c)) for (const { w } of spansOf(at.map(s => (s.has(c) ? 1 : undefined)))) out.push({ k, w, c });
   }
   return new Set(out.map(x => x.c)).size > 16 ? [] : out;
+}
+/** Classes a script gave a part, and that it kept when the window was made narrower: [{ k, c }]. It may have asked for the width once, as the page came. */
+export function keptClasses(orig, tree) {
+  const out = [], all = (v) => String(v || '').split(/\s+/).filter(Boolean);
+  for (const [k, own] of tree) {
+    const a = orig.wide.parts[k], b = orig.narrow.parts[k];
+    if (!a || !b || a.cls === own.cls) continue;
+    const first = new Set(all(own.cls)), low = new Set(all(b.cls));
+    for (const c of all(a.cls)) if (!first.has(c) && low.has(c) && !DOING.test(c)) out.push({ k: String(k), c });
+  }
+  return out.slice(0, 300);
 }
 /**
  * The settings the old site's script writes on its parts: what the style sheet
@@ -781,13 +792,15 @@ const heaped = (boxes) => { let n = 0; boxes.forEach((b, i) => { if ([boxes[i - 
  * bricks), which lie on one another in the copy: [{ p, w, kids, from, to }].
  */
 export function heapsOf(orig, copy, tree, not = new Set()) {
-  const out = [];
+  // (one whose size the script wrote too has none left in the copy)
+  const out = [], sunk = (b) => Math.min(b[2], b[3]) < 4;
   for (const w of WIDTHS) for (const [p, v] of tree) {
     if (v.kids.length < 2 || not.has(p)) continue;
-    const o = orig[w].parts, c = copy[w].parts, kids = v.kids.filter(k => o[k] && c[k] && !not.has(k) && !o[k].out && o[k].see && c[k].see && o[k].full > 0.15 && Math.min(o[k].box[2], o[k].box[3], c[k].box[2], c[k].box[3]) > 24);
+    const o = orig[w].parts, c = copy[w].parts, kids = v.kids.filter(k => o[k] && c[k] && !not.has(k) && !o[k].out && o[k].see && o[k].full > 0.15 && Math.min(o[k].box[2], o[k].box[3]) > 24 && (sunk(c[k].box) || (c[k].see && Math.min(c[k].box[2], c[k].box[3]) > 24)));
     if (kids.length < 2 || kids.length > 200 || !o[p] || o[p].box[2] < 60) continue;
     const from = kids.map(k => o[k].box), to = kids.map(k => c[k].box);
-    if (heaped(from) > 0 || heaped(to) < 0.6 || o[p].box[3] < 24) continue;
+    const stand = to.filter(b => !sunk(b));
+    if (heaped(from) > 0 || (heaped(stand) * stand.length + (to.length - stand.length > 1 ? to.length - stand.length : 0)) / to.length < 0.6 || o[p].box[3] < 24) continue;
     out.push({ p, w, kids, from, to });
   }
   return out;
@@ -1461,7 +1474,9 @@ const rulesOf = (ch) => [...new Set([...[...ch.force.values()].flat(), ...ch.mad
 // ─── the browser ─────────────────────────────────────────────────────────────
 
 const TYPES = { '.css': 'text/css', '.js': 'text/javascript', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.avif': 'image/avif', '.woff2': 'font/woff2', '.woff': 'font/woff', '.ttf': 'font/ttf', '.otf': 'font/otf', '.ico': 'image/x-icon', '.mp4': 'video/mp4', '.webm': 'video/webm' };
-const EFFECT = /(^|[/_.?=&-])(log|sign)[-_]?(out|off)([/_.?=&-]|$)|[/_?=&-](empty|clear|delete|remove|destroy|unsubscribe|reset)([/_?=&-]|$)/i;
+const EFFECT = /(^|[/_.?=&-])(log|sign)[-_]?(out|off)([/_.?=&-]|$)|[/_?=&-](empty|clear|delete|remove|destroy|unsubscribe|reset)([/_.?=&-]|$)|\/(cart|basket|bag)\/(change|add|update)|[?&](quantity|qty)=/i;
+/** Is something asked for that signs out, empties or changes? A picture or a style sheet of that name is only a file. */
+const effects = (u) => { const p = u.slice(u.indexOf('/', 8)); return EFFECT.test(p) && !/\.(css|png|jpe?g|gif|svg|webp|avif|ico|woff2?|ttf|otf)(\?v(er)?=[\w.-]*)?$/i.test(p); };
 const within = (ms, what) => { let t; return Promise.race([what, new Promise((_, no) => { t = setTimeout(() => no(new Error('it took too long')), ms); })]).finally(() => clearTimeout(t)); };
 
 /**
@@ -1496,21 +1511,21 @@ export async function openChecker({ browser: which, held = () => null, out, shee
   };
   // Whatever goes wrong with one request ends that request, never the run.
   // what one page taught about the next: where its header changes, and which parts do not answer to anything
-  const habits = { guess: { wide: 0, narrow: 0 }, still: {} };
+  const habits = { guess: { wide: 0, narrow: 0 }, still: {}, once: 0 };
   const calmly = (handle) => async (route) => { try { await handle(route); } catch { await route.abort().catch(() => {}); } };
   const answer = (route, f) => route.fulfill({ status: 200, body: f.buf, contentType: f.ct || 'application/octet-stream', headers: { 'access-control-allow-origin': '*' } });
 
   /** The two widths of one open page: what is seen at each. */
-  const bothWidths = async (page, { pause, settle, each = async () => ({}) }) => {
-    const out = {};
-    for (const [w, size] of [['wide', WIDE], ['narrow', NARROW]]) {
-      if (w === 'narrow') { await page.setViewportSize(size); await page.waitForTimeout(Math.min(settle, 300)); await page.evaluate(() => window.__kilnSeen.clear()); }
-      await each(w, 'before');
-      await page.evaluate((o) => window.__kilnSeen.tour(o), { pause, settle });
-      await each(w, 'after');
-      out[w] = { ...await page.evaluate(() => window.__kilnSeen.told()), ...await each(w, 'more') };
-    }
-    return out;
+  const oneWidth = async (page, w, { pause, settle, each = async () => ({}) }) => {
+    await each(w, 'before');
+    await page.evaluate((o) => window.__kilnSeen.tour(o), { pause, settle });
+    await each(w, 'after');
+    return { ...await page.evaluate(() => window.__kilnSeen.told()), ...await each(w, 'more') };
+  };
+  const bothWidths = async (page, o) => {
+    const wide = await oneWidth(page, 'wide', o);
+    await page.setViewportSize(NARROW); await page.waitForTimeout(Math.min(o.settle, 300)); await page.evaluate(() => window.__kilnSeen.clear());
+    return { wide, narrow: await oneWidth(page, 'narrow', o) };
   };
 
   /**
@@ -1522,7 +1537,7 @@ export async function openChecker({ browser: which, held = () => null, out, shee
    * and leave(), which closes it.
    */
   async function original({ url, stamped, drawn = false, menu = false }) {
-    const ctx = await context(), leave = () => ctx.close().catch(() => {});
+    const ctx = await context(), news = [], leave = () => ctx.close().catch(() => {});
     let stays = false, pressing = false;
     try {
       let page = await ctx.newPage();
@@ -1532,13 +1547,37 @@ export async function openChecker({ browser: which, held = () => null, out, shee
         const q = route.request(), u = q.url();
         if (COUNTERS.test(u)) return route.abort();
         if ((hands || pressing) && !/^(GET|HEAD|OPTIONS)$/.test(q.method())) return route.abort();     // nothing is sent while the page is tried out
-        if ((hands || pressing) && /^(xhr|fetch|ping|eventsource|other)$/.test(q.resourceType()) && EFFECT.test(u.slice(u.indexOf('/', 8)))) return route.abort();       // nor asked for what signs out or empties
+        if ((hands || pressing) && effects(u)) return route.abort('aborted');       // nor asked for what signs out or empties
+        if ((hands || pressing) && q.isNavigationRequest() && !q.frame().parentFrame() && q.frame() !== page.mainFrame()) return route.abort('aborted');       // nor is another window opened
         if (!drawn && first && q.isNavigationRequest() && q.frame() === page.mainFrame()) { first = false; return route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: stamped }); }
         if (q.method() === 'GET' && ['stylesheet', 'image', 'font'].includes(q.resourceType())) { const f = held(u); if (f) return answer(route, f); }
         // the page may not leave for another one while it is being looked at
         if (q.isNavigationRequest() && q.frame() === page.mainFrame() && (held_still || hands || pressing || (!first && !drawn))) return pressing ? route.fulfill({ status: 204 }) : route.abort('aborted');       // (204 leaves the page where it is, and so does this reason; with any other the browser puts a page of its own in its place)
         return route.continue();
       }));
+      // The same page as it comes to a window of this width: loaded there. A script may measure the window once, and never again.
+      const freshAt = async (width) => {
+        const c = await context(); news.push(c);
+        const p = await c.newPage();
+        let come = false, given = false;
+        p.on('dialog', d => d.dismiss().catch(() => {}));
+        await c.route('**/*', calmly((route) => {
+          const q = route.request(), u = q.url(), main = q.isNavigationRequest() && q.frame() === p.mainFrame();
+          if (COUNTERS.test(u) || (come && (!/^(GET|HEAD|OPTIONS)$/.test(q.method()) || main || effects(u)))) return route.abort('aborted');
+          if (main && !drawn) { if (given) return route.abort('aborted'); given = true; return route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: stamped }); }
+          if (q.method() === 'GET' && ['stylesheet', 'image', 'font'].includes(q.resourceType())) { const f = held(u); if (f) return answer(route, f); }
+          return route.continue();
+        }));
+        await p.setViewportSize(width === NARROW.width ? NARROW : { width, height: WIDE.height });
+        await p.goto(url, { waitUntil: 'load', timeout: 12000 }).catch((e) => { if (!/Timeout/i.test(e.message)) throw e; });
+        await p.waitForLoadState('networkidle', { timeout: 2000 }).catch(() => {});
+        come = true;
+        const pair = () => p.evaluate(([h, first]) => { first ? window.__kilnSeen.pairFirst(h) : window.__kilnSeen.pair(h); }, [stamped, drawn]);
+        await pair();
+        await p.evaluate((o) => window.__kilnSeen.tour(o), { pause: 40, settle: 300 });
+        if (!drawn) await pair();
+        return p;
+      };
       await page.goto(url, { waitUntil: 'load', timeout }).catch(async (e) => { if (!/Timeout/i.test(e.message)) throw e; });
       await page.waitForLoadState('networkidle', { timeout: 3500 }).catch(() => {});
       await page.evaluate(() => (document.fonts ? Promise.race([document.fonts.ready.then(() => true), new Promise(r => setTimeout(r, 2000))]) : true)).catch(() => {});
@@ -1547,7 +1586,7 @@ export async function openChecker({ browser: which, held = () => null, out, shee
       if (still) { await page.mouse.move(600, 400); for (let i = 0; i < 12; i++) { await page.mouse.wheel(0, 700); await page.waitForTimeout(90); } }
       let missing = [];
       const seenWide = {}, moved = {};
-      const seen = await bothWidths(page, { pause: 110, settle: 900, each: async (w, when) => {
+      const how = { pause: 110, settle: 900, each: async (w, when) => {
         if (when === 'before') { if (drawn && w === 'wide') await page.evaluate((h) => window.__kilnSeen.pairFirst(h), stamped); if (!drawn) { const gone = new Set(await page.evaluate((h) => window.__kilnSeen.pair(h), stamped)); missing = w === 'wide' ? [...gone] : missing.filter(k => gone.has(k)); } }
         if (when === 'after') { hands = true; moved[w] = await watchMoves(page, w, drawn ? '' : stamped); hands = false; }
         if (when !== 'more') return {};
@@ -1555,14 +1594,36 @@ export async function openChecker({ browser: which, held = () => null, out, shee
         if (w === 'wide') { seenWide.added = drawn ? { fills: [], made: [], forms: [], moves: [], look: '' } : await page.evaluate((h) => { const S = window.__kilnSeen; const gone = S.pair(h); return { ...S.added(h), gone }; }, stamped); seenWide.addresses = await page.evaluate(() => window.__kilnSeen.addresses()); if (seenWide.added.gone) missing = seenWide.added.gone; }
         else if (!drawn) (await page.evaluate(() => window.__kilnSeen.stillSeen())).forEach((yes, i) => { if (!yes && seenWide.added.made[i]) seenWide.added.made[i].wide = true; });
         return more;
-      } });
+      } }, seen = await bothWidths(page, how);
       // what the script writes at a phone's or a computer's width is asked for in between too
-      const asks = treeOf(stamped), at = { ...seen }, told = [...widthClasses(at, asks), ...wroteSettings(at, asks), ...wroteData(at, asks, await page.evaluate(() => window.__kilnSeen.askedFor()))];
-      if (told.length) {
-        const ks = [...new Set(told.map(x => String(x.k)))];
-        seenWide.between = {};
-        for (const w of BETWEEN) { await page.setViewportSize({ width: w, height: WIDE.height }); await page.waitForTimeout(260); seenWide.between[w] = await page.evaluate((l) => window.__kilnSeen.wrote(l), ks); }
+      const asks = treeOf(stamped), names = await page.evaluate(() => window.__kilnSeen.askedFor()), tells = (at) => [...widthClasses(at, asks), ...wroteSettings(at, asks), ...wroteData(at, asks, names)], told = tells(seen);
+      // (a class that is there at both widths, and not on a phone the page was loaded on: asked on the first pages of a site, whose others do the same)
+      let kept = told.length || habits.once < 2 ? keptClasses(seen, asks) : [], one = null;
+      const wrote = (p, ks) => p.evaluate((l) => window.__kilnSeen.wrote(l), ks), come = (w) => within(24000, freshAt(w)).catch(() => null);
+      if (kept.length && !told.length) {
+        one = await come(NARROW.width);
+        const v = one && await wrote(one, [...new Set(kept.map(x => x.k))]).catch(() => null);
+        kept = v ? kept.filter(({ k, c }) => v[k] && !String(v[k].cls || '').split(/\s+/).includes(c)) : [];
+        if (!kept.length) habits.once++;
       }
+      if (told.length || kept.length) {
+        const ks = [...new Set([...told, ...kept].map(x => String(x.k)))];
+        seenWide.between = {};
+        const widths = [NARROW.width, ...BETWEEN], fresh = await Promise.all(widths.map((w, i) => (i === 0 && one) || come(w)));
+        for (const [i, w] of widths.entries()) {
+          let v = fresh[i] && await wrote(fresh[i], ks).catch(() => null);
+          if (!v && i) { await page.setViewportSize({ width: w, height: WIDE.height }); await page.waitForTimeout(260); v = await wrote(page, ks); }
+          if (v) seenWide.between[w] = v;
+        }
+        // a phone that has the page of a computer, because the window was made narrower after it was loaded, is looked at once more as it comes to a phone
+        const phone = seenWide.between[NARROW.width], parts = phone && { ...seen.narrow.parts, ...Object.fromEntries(Object.entries(phone).filter(([k]) => seen.narrow.parts[k]).map(([k, v]) => [k, { ...seen.narrow.parts[k], ...v }])) };
+        if (phone && JSON.stringify(tells({ ...seen, narrow: { ...seen.narrow, parts } })) !== JSON.stringify(told)) {
+          const was = page;
+          page = fresh[0];
+          try { await page.evaluate(() => { scrollTo({ top: 0, behavior: 'instant' }); window.__kilnSeen.clear(); }); seen.narrow = await oneWidth(page, 'narrow', how); } catch { /* as it was */ } finally { page = was; }
+        }
+      }
+      await Promise.all(news.splice(0).map(c => c.close().catch(() => {})));
       await page.setViewportSize(WIDE);
       await page.waitForTimeout(150);
       const opened = await within(12000, page.evaluate(() => window.__kilnSeen.openers())).catch(() => []);
@@ -1577,17 +1638,18 @@ export async function openChecker({ browser: which, held = () => null, out, shee
         pressing = held_still = hands = false; first = true;
         page = await ctx.newPage();
         page.on('dialog', d => d.dismiss().catch(() => {}));
-        await page.setViewportSize(WIDE);
+        await page.setViewportSize(NARROW);       // (and as it comes to a phone)
         await page.goto(url, { waitUntil: 'load', timeout: 12000 }).catch(() => {});
         await page.waitForLoadState('networkidle', { timeout: 2000 }).catch(() => {});
         pressing = held_still = true;
-        return within(20000, trialMenu(page, { stamped, wideSeen }));
+        await page.setViewportSize(WIDE); await page.waitForTimeout(200);
+        return within(24000, trialMenu(page, { stamped, wideSeen }));
       };
       return { ...all, leave, trial: async () => {
         pressing = true;
-        try { const t = await within(32000, trialMenu(page, { stamped, wideSeen })); return t.state === 'shut' ? await again().catch(() => t) : t; } finally { await leave(); }
+        try { const t = await within(42000, trialMenu(page, { stamped, wideSeen })); return t.state === 'shut' ? await again().catch(() => t) : t; } finally { await leave(); }
       } };
-    } finally { if (!stays) await leave(); }
+    } finally { for (const c of news) await c.close().catch(() => {}); if (!stays) await leave(); }
   }
 
   /** What moves on the page as it is open now, and what changes on its header as it is scrolled (moves.mjs), at one width. */
@@ -1660,6 +1722,8 @@ export async function openChecker({ browser: which, held = () => null, out, shee
     const leave = async (s) => { await page.evaluate(([id, back]) => (document.querySelector(`[data-kiln-menu-back][data-kx="${back}"]`) || document.querySelector(`[data-kx="${id}"]`))?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })), [s.t, s.back]); await wait(30); };
     return {
       close: () => ctx.close().catch(() => {}),
+      /** Which of these parts the copy keeps from sight by their own look, with its menu open. */
+      async hidden(h, toggle, ks) { await open(h, true, NARROW); await press(toggle); return eyes('hidden', ks); },
       async shows(h, { toggle = null, box = null, subs = [], wire = false, ask = false } = {}) {
         const out = Object.assign([], { places: {} }), take = async () => { const { list } = await eyes('told'); await eyes('clear'); return list; };
         for (const [w, size] of [['narrow', NARROW], ['wide', WIDE]]) {

@@ -48,8 +48,8 @@ export function menuInPage() {
   const GONE = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'LINK', 'META', 'HEAD', 'TITLE', 'BASE']);
   /** What is never pressed on somebody's site, even to see whether a list opens. */
   const HARM = /\b(log|sign)[\s-]?(out|off)\b|\bdelete\b|\b(empty|clear|remove|discard)\b.{0,12}\b(all|basket|cart|bag|list|item|account|everything|order)\b|\breset\b.{0,12}\b(order|basket|cart|list|all)\b|abmelden|ausloggen|l\u00f6schen|d[e\u00e9]connexion|cerrar sesi[o\u00f3]n|uitloggen|\besci\b|\bsair\b|wyloguj|logg?a? ut\b/i;
-  const HARMS = /(log|sign)[-_]?(out|off)([^a-z]|$)|(empty|clear|delete|remove|reset)[-_]?(cart|basket|bag|order|all|list|account)/i;
-  const harms = (el) => HARM.test(`${el.textContent.length < 80 ? el.textContent : ''} ${el.getAttribute('aria-label') || ''} ${el.getAttribute('title') || ''}`) || HARMS.test([el, ...el.querySelectorAll('*')].slice(0, 6).map(e => `${e.id} ${e.getAttribute('class') || ''} ${e.getAttribute('name') || ''} ${e.getAttribute('data-action') || ''} ${e.getAttribute('onclick') || ''}`).join(' '));
+  const HARMS = /(log|sign)[-_]?(out|off)([^a-z]|$)|(empty|clear|delete|remove|reset|cancel)[-_]?(the[-_]?)?(cart|basket|bag|order|account)([^a-z]|$)/i, TOGGLES = /toggle|menu|drop|(log|sign)[-_]?in/i;
+  const harms = (el) => HARM.test(`${el.textContent.length < 80 ? el.textContent : ''} ${el.getAttribute('aria-label') || ''} ${el.getAttribute('title') || ''}`) || HARMS.test([el, ...el.querySelectorAll('*')].slice(0, 6).map(e => `${`${e.id} ${e.getAttribute('class') || ''}`.split(/\s+/).filter(c => !TOGGLES.test(c)).join(' ')} ${e.getAttribute('name') || ''} ${e.getAttribute('data-action') || ''} ${e.getAttribute('onclick') || ''}`).join(' '));
   const NOTICE = /cookie|consent|gdpr|ccpa|onetrust|(^|[\s_-])(cky|cmplz|cc-window|iubenda|didomi|osano|termly|usercentrics)|intercom|crisp-client|tawk|drift-|hubspot-messages|newsletter|popup-modal|chat-?widget/i;
   const ITEMS = 'a, button, [role=button], [role=menuitem], summary';
   const PROPS = ['display', 'position', 'top', 'right', 'bottom', 'left', 'z-index', 'visibility', 'opacity', 'transform', 'translate', 'clip-path', 'overflow-x', 'overflow-y', 'flex-direction', 'flex-wrap', 'flex-grow', 'justify-content', 'align-items', 'align-self', 'row-gap', 'column-gap', 'order',
@@ -212,8 +212,8 @@ export function menuInPage() {
   const common = (els) => { let a = els[0]; for (const e of els) while (a && !a.contains(e)) a = a.parentElement; return a; };
   /** Wait until what the press opened has come to rest. How many links it shows, and is it a menu? `known`: the words of the menu a computer shows. */
   async function opened(known, most = 1500) {
-    let last = '', f = [];
-    const end = Date.now() + most;
+    let last = '', f = [], end = Date.now() + most, had = 0;
+    const start = Date.now();
     await sleep(120);
     for (let still = 0; Date.now() < end && still < 2;) {
       await sleep(110); finish();
@@ -221,7 +221,9 @@ export function menuInPage() {
       const now = f.map(e => { const r = e.getBoundingClientRect(); return `${Math.round(r.left)},${Math.round(r.top)}`; }).join(' ');
       still = f.length && now === last ? still + 1 : 0;
       last = now;
-      if (!f.length && Date.now() > end - most + 900) break;
+      // (links that come one after the other are waited for as long as they come)
+      if (f.length > had) { had = f.length; end = Math.min(Math.max(end, Date.now() + 500), start + most + 2500); }
+      if (!f.length && Date.now() > start + 900) break;
     }
     const links = f.filter(e => e.tagName === 'A'), match = f.filter(e => known.includes(words(e).toLowerCase())).length;
     if (!(links.length >= 2 || (links.length === 1 && f.length >= 2) || (f.length && match >= 1))) return 0;
@@ -238,6 +240,9 @@ export function menuInPage() {
     const closed = (p) => { const w = S.was.get(p); return !w || !w.vis || w.area < 16 || w.out; };
     while (box.parentElement && !isBig(box.parentElement) && !box.parentElement.contains(T) && closed(box.parentElement)) box = box.parentElement;
     if (box.tagName === 'A') box = box.parentElement;
+    // (and those that still come in, lower in the menu than the window shows)
+    const dark = () => [...box.querySelectorAll('a[href], button')].filter(e => !shown(e)).length;
+    for (let left = dark(), late = Date.now() + 2600; left && Date.now() < late;) { await sleep(240); finish(); const now = dark(); if (now >= left) break; left = now; }
     return f.length;
   }
 
@@ -401,15 +406,18 @@ export function menuInPage() {
   }
 
   /** The parts of the open menu that open more of it: each is pressed, and what that changes is told like the menu itself. */
-  let folded = [];
-  /** The links with a place in a list of the menu that no press, finger or key brought in sight. */
-  const missed = () => [...new Set(folded.filter(a => a.isConnected && !known(a)).map(a => squash(a.textContent).slice(0, 40)))];
-  async function inner({ most = 40, time = 9000 } = {}) {
-    const end = Date.now() + time, out = [], late = [], used = new Set(), inBox = box;
-    // (a list folded to no height still has its links laid out below it)
-    const flat = (a) => { for (let e = a.parentElement; e && inBox.contains(e); e = e.parentElement) if (e.getBoundingClientRect().height < 3 && getComputedStyle(e).overflowY !== 'visible') return true; return false; };
-    // (nor is one in sight that waits beside the window)
-    const aside = (a) => { const r = a.getBoundingClientRect(); return r.right <= 1 || r.left >= innerWidth - 1; }, lit = (a) => shown(a) && !flat(a) && !aside(a);
+  let folded = [], unopened = [];
+  // (a list folded to no height still has its links laid out below it)
+  const flat = (a) => { for (let e = a.parentElement; e && box.contains(e); e = e.parentElement) if (e.getBoundingClientRect().height < 3 && getComputedStyle(e).overflowY !== 'visible') return true; return false; };
+  // (nor is one in sight that waits beside the window, unless its row can be pushed aside with a finger)
+  const swiped = (a) => { for (let e = a.parentElement; e && box.contains(e); e = e.parentElement) if (e.scrollWidth > e.clientWidth + 2 && /auto|scroll/.test(getComputedStyle(e).overflowX)) { const r = e.getBoundingClientRect(); return r.right > 1 && r.left < innerWidth - 1 && r.width > 40; } return false; };
+  const aside = (a) => { const r = a.getBoundingClientRect(); return (r.right <= 1 || r.left >= innerWidth - 1) && !swiped(a); }, lit = (a) => shown(a) && !flat(a) && !aside(a);
+  /** The links with a place in a list of the menu that no press, finger or key brought in sight; also those that came by themselves, so that nothing is known to open them. */
+  const missed = () => [...new Set(folded.filter(a => a.isConnected && dim.includes(a)).map(a => squash(a.textContent).slice(0, 40)))];
+  /** The links there was no time to open, and that did not come under a finger or by the Tab key after that. */
+  const late = () => [...new Set(unopened.filter(a => a.isConnected && !known(a)).map(a => squash(a.textContent).slice(0, 40)))];
+  async function inner({ most = 40, time = 12000 } = {}) {
+    const end = Date.now() + time, out = [], late = [], tabs = [], used = new Set(), inBox = box;
     const dark = [...inBox.querySelectorAll('a[href]')].filter(a => !lit(a) && squash(a.textContent));
     folded = dark.filter(a => shown(a) && (flat(a) || aside(a)));
     // a <details> that shows its links by itself needs nothing; one that waits for its script is pressed like any other
@@ -426,9 +434,9 @@ export function menuInPage() {
       }
       return null;
     };
-    const sorted = (links, within) => { const groups = new Map(), also = new Map();
+    const sorted = (links, within) => { const groups = new Map(), also = new Map(), rest = new Map();
     for (const a of links) {
-      let t = null, p = a.parentElement, more = [], d = null;
+      let t = null, p = a.parentElement, more = [], beside = [], d = null;
       for (let e = p; e && inBox.contains(e); e = e.parentElement) if (e.tagName === 'DETAILS' && !e.open) d = e;
       if (d) { const s = [...d.children].find(x => x.tagName === 'SUMMARY'); if (!s || num(s) === null || !lit(s) || unaided(d)) continue; t = s; }
       if (!t) t = tied(a, within);
@@ -436,19 +444,22 @@ export function menuInPage() {
         const c = [...p.querySelectorAll('button, [role=button], [aria-expanded], a, label, summary, i, span, div, svg')].filter(e => !e.contains(a) && lit(e) && (e.matches('button, [role=button], [aria-expanded], a, label, [class*="toggle" i]') || getComputedStyle(e).cursor === 'pointer') && !e.matches('summary'));
         t = c.find(e => e.hasAttribute('aria-expanded') && !real(e)) || c.find(e => e.matches('button, [role=button]')) || c.find(e => !real(e)) || c[0] || null;
         if (t) more = c.filter(e => e !== t && num(e) !== null && !real(e) && e.getBoundingClientRect().width < 90).reverse().slice(0, 2);   // the small arrow in or beside it
+        if (t) beside = c.filter(e => e !== t && !more.includes(e) && num(e) !== null && !real(e) && e.matches('button, [role=button], [role=tab], [aria-expanded], a, label') && !/close|search|theme|dark|lang|schlie|such|ferm|cerrar/i.test(`${words(e)} ${e.getAttribute('aria-label') || ''} ${e.getAttribute('class') || ''}`)).slice(0, 7);   // (a tab, or "Show all")
       }
       if (!t || used.has(t)) continue;
       groups.set(t, [...(groups.get(t) || []), a]);
-      also.set(t, more);
+      also.set(t, more); rest.set(t, beside);
     }
-    return { groups, also }; };
+    return { groups, also, rest }; };
     const menuT = T, menuS = S, where = location.href, before = [...inBox.querySelectorAll('a[href]')].filter(shown);
-    const through = async ({ groups, also }, within = null, deep = 0) => { for (const [first, links] of groups) {
+    const through = async ({ groups, also, rest }, within = null, deep = 0) => { for (const [first, links] of groups) {
       if (out.length >= most || Date.now() > end || location.href !== where) { late.push(...links.filter(a => !known(a))); continue; }
       let t = first, press = go, name = '', open = [], veils = new Map(), shownBefore = [];
       const arrows = also.get(first) || [], says = (e) => /toggle|arrow|caret|chevron|expand|plus|sub-?menu/i.test(e.getAttribute('class') || '');
-      for (const way of first.tagName === 'A' && arrows.some(says) ? [...arrows.filter(says), first] : [first, ...arrows]) {
-        if (num(way) === null || !way.isConnected || harms(way)) continue;
+      const near = first.tagName === 'A' && arrows.some(says) ? [...arrows.filter(says), first] : [first, ...arrows], beside = (rest.get(first) || []).filter(e => !near.includes(e));
+      for (const way of [...near, ...beside]) {
+        if (num(way) === null || !way.isConnected || harms(way) || used.has(way)) continue;
+        const quick = beside.includes(way);
         t = way;
         name = [t, t.parentElement?.querySelector('a, span')].map(e => (e && e.querySelector('*') ? squash(e.innerText) : e && squash(e.textContent)) || '').find(s => /[^\W_]{2}|[^\x00-\x7f]{2}/.test(s)) || t.getAttribute('aria-label') || '';
         t.scrollIntoView({ block: 'nearest', behavior: 'instant' });
@@ -458,8 +469,8 @@ export function menuInPage() {
         // (a script that hears both the finger and the click of one press opens and shuts the list again: then the click alone)
         for (press of [go, (e) => e.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))]) {
           press(t);
-          for (let i = 0; i < 6; i++) { await sleep(70); finish(); open = links.filter(a => a.isConnected && lit(a)); if (open.length && i > 1) break; }
-          if (open.length || !inBox.isConnected || !before.some(shown) || location.href !== where || real(t)) break;
+          for (let i = 0; i < (quick ? 3 : press === go && !real(t) ? 14 : 6); i++) { await sleep(70); finish(); open = links.filter(a => a.isConnected && lit(a)); if (open.length && i > 1) break; }
+          if (open.length || !inBox.isConnected || !before.some(shown) || location.href !== where || real(t) || quick) break;
         }
         if (open.length || !inBox.isConnected || Date.now() > end || (within !== null && !before.some(shown))) break;
         // a press that shut the whole menu: opened again for the next
@@ -483,37 +494,49 @@ export function menuInPage() {
       const lists = new Set(); for (const a of open) for (let e = a, on = true; on && e && e !== inBox; e = e.parentElement) { lists.add(e); if ((veils.get(a) || []).includes(num(e))) for (const x of parts(e).slice(0, 200)) lists.add(x); }
       // only what the press showed: a link beside it that stayed out of sight is none of its
       used.add(t); folded = folded.filter(a => !open.includes(a));
+      const had = shownBefore.filter(e => e.tagName === 'A');
       const at = out.push({ t: num(t), within, native, link: real(t), name: name.slice(0, 40), hiders: [...new Set(open.flatMap(a => veils.get(a) || []))], ...got, looks: looks([...lists].map(num).filter(k => k !== null)), back: back ? num(back) : null, links: open.map(a => ({ id: num(a), text: words(a).slice(0, 80) })).filter(l => l.id !== null) }) - 1;
       // a list in the list: its button is in sight only now
       const inside = links.filter(a => a.isConnected && !lit(a));
       if (deep < 3 && inside.length) await through(sorted(inside, t), at, deep + 1);
       press(back && !hit(t) ? back : t);
-      for (let i = 0; i < 5; i++) { await sleep(60); finish(); if (!open.some(lit)) break; }
+      for (let i = 0; i < 14; i++) { await sleep(60); finish(); if (!open.some(lit) || (i > 4 && had.some(e => e.isConnected && !lit(e)))) break; }
       if (t.tagName === 'SUMMARY') for (let i = 0; i < 8 && t.parentElement.open; i++) await sleep(60);
+      // a tab shuts by another tab alone, and that is not said of a list here: the first one is shown again, and the report names the others
+      const lost = had.filter(e => e.isConnected && !lit(e));
+      if (lost.length && open.some(lit)) {
+        out.length = at; tabs.push((/[^\W_]{2}|[^\x00-\x7f]{2}/.test(words(t)) ? squash(words(t)) : name).slice(0, 40));
+        for (const e of [first, ...beside, ...arrows]) { if (e === t || !e.isConnected || harms(e) || real(e)) continue; go(e); for (let i = 0; i < 3; i++) { await sleep(60); finish(); } if (lost.every(lit)) break; }
+      }
+      // what the press did not show may wait for the next one beside it
+      const more = links.filter(a => a.isConnected && !lit(a) && !known(a)), next = [first, ...beside].filter(e => !used.has(e) && e !== first);
+      if (beside.includes(t) && more.length && more.length < links.length && next.length) { groups.set(next[0], [...(groups.get(next[0]) || []), ...more]); rest.set(next[0], next.slice(1)); }
     } };
     await through(sorted(dark.slice(0, 200)));
     T = menuT; S = menuS;
     // what no press showed is not shown in the copy either, only told
-    const say = (l) => [...new Set(l.map(a => squash(a.textContent).slice(0, 40)))];
-    folded = folded.filter(a => !late.includes(a));
-    return { subs: out, late: say(late) };
+    folded = folded.filter(a => !late.includes(a)); unopened = late;
+    return { subs: out, tabs };
   }
   // ── what waits for a finger or the Tab key ──
   let waiting = [], dim = [];
-  /** How many places there are to point at, beside links of the menu nobody saw yet. */
-  function waits(most = 10) {
-    waiting = []; dim = [...box.querySelectorAll('a[href], button')].filter(a => !shown(a) && squash(a.textContent) && !known(a));
-    for (const a of dim) for (let p = a.parentElement; p && box.contains(p) && waiting.length < most; p = p.parentElement) {
-      const c = [...p.querySelectorAll('a, button, [role=button], [tabindex], span, p, div')].filter(e => !e.contains(a) && shown(e)), e = c.find(x => x.matches('a, button, [role=button], [tabindex]')) || c[0];
+  /** How many places there are to point at, beside links of the menu nobody saw yet. `from`: the one pointed at now, whose list may hold others. */
+  function waits(from = -1, most = 60) {
+    const come = [];
+    if (from < 0) { waiting = []; dim = [...box.querySelectorAll('a[href], button')].filter(a => !lit(a) && squash(a.textContent) && (folded.includes(a) || !known(a))); }
+    for (const a of dim) for (let p = a.parentElement; p && box.contains(p) && waiting.length + come.length < most; p = p.parentElement) {
+      const c = [...p.querySelectorAll('a, button, [role=button], [tabindex], span, p, div')].filter(e => !e.contains(a) && lit(e)), e = c.find(x => x.matches('a, button, [role=button], [tabindex]')) || c[0];
       if (!e) continue;
-      if (!waiting.includes(e)) waiting.push(e);
+      if (!waiting.includes(e) && !come.includes(e)) come.push(e);
       break;
     }
+    // (a list in a list comes right after the one it is in, while that is open)
+    waiting.splice(from + 1, 0, ...come);
     return waiting.length;
   }
-  const point = (i) => { const e = waiting[i]; if (!e.isConnected) return null; e.scrollIntoView({ block: 'nearest', behavior: 'instant' }); const r = e.getBoundingClientRect(); return { x: r.left + Math.min(r.width / 2, 40), y: r.top + r.height / 2 }; };
-  const holdOn = (i) => { document.activeElement?.blur?.(); if (i >= 0) waiting[i].focus({ preventScroll: true }); };
-  const came = () => { finish(); const n = dim.length; dim = dim.filter(a => !shown(a)); return dim.length < n; };
+  const point = (i) => { const e = waiting[i]; if (!e?.isConnected) return null; e.scrollIntoView({ block: 'nearest', behavior: 'instant' }); const r = e.getBoundingClientRect(); return { x: r.left + Math.min(r.width / 2, 40), y: r.top + r.height / 2 }; };
+  const holdOn = (i) => { document.activeElement?.blur?.(); if (i >= 0) waiting[i]?.focus({ preventScroll: true }); };
+  const came = () => { finish(); const n = dim.length; dim = dim.filter(a => !lit(a)); return dim.length < n; };
   /** The parts between these links and the menu that keep them out of sight. */
   function hidersOf(links) {
     const hiders = new Set();
@@ -576,7 +599,7 @@ export function menuInPage() {
   /** Is a part with this tag and these classes in sight? */
   const there = (sig) => [...document.querySelectorAll(sig.tag)].some(e => squash(e.getAttribute('class')) === sig.cls && shown(e));
 
-  window.__kilnMenu = { unveil, saw: () => saw(box), there, breadth: () => (box && shown(box) ? Math.round(box.getBoundingClientRect().width) : 0), ready, go: () => go(), opened, told, inner, missed, waits, point, holdOn, came, wideMenu, measure, looks, reach, spot, state, outside, rest: finish, shown: (id) => { const e = byId(id); return !!e && shown(e); } };
+  window.__kilnMenu = { unveil, saw: () => saw(box), there, breadth: () => (box && shown(box) ? Math.round(box.getBoundingClientRect().width) : 0), ready, go: () => go(), opened, told, inner, missed, late, waits, point, holdOn, came, wideMenu, measure, looks, reach, spot, state, outside, rest: finish, shown: (id) => { const e = byId(id); return !!e && shown(e); } };
 }
 
 // ─── what the copy is given ──────────────────────────────────────────────────
@@ -1017,18 +1040,20 @@ export async function trialMenu(page, { stamped, wideSeen }) {
     await page.evaluate(() => window.__kilnEyes.clear());
     await run('unveil');
     await run('saw');
-    const more = await run('inner').catch(() => ({ subs: [], late: [] })), size = {}, sight = () => page.evaluate(() => window.__kilnEyes.told());
+    const more = await run('inner').catch(() => ({ subs: [] })), size = {}, sight = () => page.evaluate(() => window.__kilnEyes.told());
     // (a list may open under a finger or by the Tab key alone)
-    for (let i = 0, n = await run('waits').catch(() => 0); i < n; i++) {
+    for (let i = 0, end = Date.now() + 10000, n = await run('waits').catch(() => 0); i < n && Date.now() < end; i++) {
       const p = await run('point', i).catch(() => null);
+      let more = false;
       if (!p) continue;
       await page.mouse.move(p.x, p.y); await page.waitForTimeout(90);
-      if (await run('came')) await run('saw');
+      if (await run('came')) { more = true; await run('saw'); }
       await run('holdOn', i).catch(() => {}); await page.waitForTimeout(50);
-      if (await run('came')) await run('saw');
-      if (i === n - 1) { await page.mouse.move(0, 0); await run('holdOn', -1).catch(() => {}); }
+      if (await run('came')) { more = true; await run('saw'); }
+      if (more) n = await run('waits', i).catch(() => n);
     }
-    const seen = await sight(), missed = await run('missed').catch(() => []);
+    await page.mouse.move(0, 0); await run('holdOn', -1).catch(() => {});
+    const seen = await sight(), missed = await run('missed').catch(() => []), late = await run('late').catch(() => []);
     // a button a computer shows too: what the menu shows there, and how broad it is
     const open = () => run('go').catch(() => {}), there = async (width, height = PHONE.height) => { await page.setViewportSize({ width, height }); await page.waitForTimeout(160); return run('there', at.sig).catch(() => false); };
     await open(); await page.waitForTimeout(150);
@@ -1049,7 +1074,7 @@ export async function trialMenu(page, { stamped, wideSeen }) {
       while (high - low > 2) { const w = Math.round((low + high) / 2); if (await there(w)) low = w; else high = w; }
       size.under = low;
     }
-    return { state: 'opened', label: at.label, ...told, ...more, missed, ...size, wide, asIs, seen };
+    return { state: 'opened', label: at.label, ...told, ...more, missed, late, ...size, wide, asIs, seen };
   }
   return { state: button ? 'shut' : 'none', button, label: button?.label || '', wide, asIs };
 }
@@ -1138,17 +1163,22 @@ export async function fitMenu({ menu, html, url, make, bench, already = false })
   }
   // nothing in it the old site's open menu did not show
   const out = new Set();
-  let plan = best.plan, places = null, absent = [];
+  let plan = best.plan, places = null, absent = [], sight = '';
   // (what never had a place in the old menu goes first: in the copy it may wait for a finger, the Tab key or a wider window)
   {
-    const page = partsOf(built(plan)), lost = neverStood({ seen: ever, page, url, roots: [menu.box, ...(plan.moves || []).map(m => m.k)], stop: [menu.toggle] }), said = toldOf(page, lost, ever);
+    const page = partsOf(built(plan)), never = (kept) => neverStood({ seen: ever, page, url, roots: [menu.box, ...(plan.moves || []).map(m => m.k)], stop: [menu.toggle], kept });
+    let lost = never([]);
+    // (what the copy keeps from sight as the old site did is no matter: words for a screen reader)
+    const veil = new Set(ever.veiled || []), dim = [...new Set(lost.flatMap(k => under(page, k)))].filter(k => veil.has(k));
+    if (dim.length) lost = never(await bench.hidden(await make(built(plan)), want.toggle, dim));
+    const said = toldOf(page, lost, ever);
     for (const t of said) out.add(t);
     if (lost.length) { plan = without(plan, lost); tried.push(`never in the old menu: ${said.join(' / ').slice(0, 90)}`); }
   }
   for (let i = 0; ; i++) {
     const page = partsOf(built(plan)), now = await extra(built(plan), page, true);
     if (!now.odd.length) {
-      places = now.places;
+      places = now.places; sight = tight(now.open.map(x => x.t).join('|'));
       // (a link the script put into the menu, and that is not in the copy's)
       const parts = [menu.box, ...(plan.moves || []).map(m => m.k)].filter(k => page.has(k)), inIt = new Set(parts.flatMap(k => under(page, k))), there = tight([...parts.map(k => saidBy(page, k)), ...now.open.map(x => x.t)].join('|'));
       absent = [...new Set(menu.seen.list.filter(v => v.h && !v.kind && inIt.has(v.at) && /[\p{L}\p{N}]{2}/u.test(v.t) && !there.includes(tight(v.t))).map(v => v.t))];
@@ -1171,9 +1201,9 @@ export async function fitMenu({ menu, html, url, make, bench, already = false })
   let off = [];
   for (let i = 0; i < 2; i++) { const was = (await bare()).places; off = [...differs(was.wide, places.wide), ...(early ? [] : differs(was.narrow, places.narrow))]; if (!off.length) break; }
   if (off.length) { tried.push(`not used: the page itself changed (${off.slice(0, 3).join(' / ').slice(0, 80)})`); return answer({ state: 'shut', why: 'other' }); }
-  const wide = (menu.wide?.links || []).map(l => l.id), subs = [...plan.marks.values()].map(v => v['data-kiln-menu-sub']).filter(Boolean);
+  const left = attrsUnder(built(plan)), wide = (menu.wide?.links || []).map(l => l.id), subs = [...plan.marks.values()].map(v => v['data-kiln-menu-sub']).filter(Boolean);
   return answer({ state: 'works', plan, absent, score: best.score, unreached: best.r.unreached?.length || 0, out: [...out].filter(t => t && !(menu.late || []).some(l => t.startsWith(l))),
-    closed: (menu.subs || []).filter((s, i) => best.r.subs?.[i] === false && (s.native || subs.includes(`s${i + 1}`))).map(s => s.name).filter(Boolean), apart: wide.length > 1 && !menu.links.some(l => wide.includes(l.id)) });
+    closed: (menu.subs || []).filter((s, i) => best.r.subs?.[i] === false && (s.native || subs.includes(`s${i + 1}`) || s.links.some(l => left.has(l.id) && !sight.includes(tight(l.text))))).map(s => s.name).concat(menu.tabs || []).filter(Boolean), apart: wide.length > 1 && !menu.links.some(l => wide.includes(l.id)) });
 }
 
 // ─── what the report says ────────────────────────────────────────────────────
@@ -1204,9 +1234,9 @@ export function menuLines(menus, total = menus.length) {
   if (lost.length) L.push(`- Phone menu: the old site shows no menu button on a phone on ${whereList(lost.map(m => m.href))}, though a computer shows a menu there. Look at ${one(lost, 'it', 'them')} on a phone.`);
   // what is not as a visitor of the old site had it, once each
   const out = [...new Set(say('out', [...works, ...alike]))], absent = say('absent'), shows = say('shows'), closed = say('closed'), late = say('late'), missed = say('missed').filter(x => !out.includes(x)), others = say('others');
-  if (out.length) L.push(`- Phone menu: ${names(out)} ${one(out, 'is', 'are')} in the page, and we did not see ${one(out, 'it', 'them')} in the old site's open menu, so the phone menu of the copy leaves ${one(out, 'it', 'them')} out.${[...works, ...alike].some(m => m.menu.out?.length && !m.menu.apart) ? ` Look at the menu on a computer too: ${one(out, 'it', 'they')} may show there.` : ''}`);
+  if (out.length) L.push(`- Phone menu: ${names(out)} ${one(out, 'is', 'are')} in the page, and we did not see ${one(out, 'it', 'them')} when we opened the old site's menu, so the phone menu of the copy leaves ${one(out, 'it', 'them')} out.${[...works, ...alike].some(m => m.menu.out?.length && !m.menu.apart) ? ` Look at the menu on a computer too: ${one(out, 'it', 'they')} may show there.` : ''}`);
   if (absent.length) L.push(`- Phone menu: ${names(absent)} ${one(absent, 'was', 'were')} in the old site's menu, written there by a script, and ${one(absent, 'is', 'are')} not in the copy's. Add ${one(absent, 'it', 'them')} in Site menu if you want ${one(absent, 'it', 'them')} back.`);
-  if (shows.length) L.push(`- Phone menu: it shows ${names(shows)}, which we did not see in the old site's open menu. Take ${one(shows, 'it', 'them')} out of the menu if ${one(shows, 'it is', 'they are')} not for visitors.`);
+  if (shows.length) L.push(`- Phone menu: it shows ${names(shows)}, which we did not see when we opened the old site's menu. Take ${one(shows, 'it', 'them')} out of the menu if ${one(shows, 'it is', 'they are')} not for visitors.`);
   if (closed.length) L.push(`- Phone menu: the list under ${names(closed)} does not open in the copy.`);
   if (late.length) L.push(`- Phone menu: there was no time to open every list in the old menu, so ${names(late)} ${one(late, 'does', 'do')} not show in it.`);
   if (missed.length) L.push(`- Phone menu: we did not find what opens ${names(missed)} in the old site's menu, so ${one(missed, 'it', 'they')} may not show in the phone menu of the copy.`);
