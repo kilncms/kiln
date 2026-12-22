@@ -1756,13 +1756,16 @@ export async function rescueCmd(startUrl, args = {}) {
   mkdirSync(path.join(out, 'assets', 'rescued'), { recursive: true });
   const leftBehind = new Set();     // same-site files the copy loads from the old site
   const written = new Set();
+  const coming = new Map();         // address → being fetched now, whichever page of the comparing asked first
   const writeFiles = () => { for (const [key, d] of downloads) {
     if (written.has(key)) continue;
-    written.add(key);
-    const dest = path.join(out, assetMap.get(key));
-    if (d.ct.includes('text/css') || /\.css$/i.test(new URL(key).pathname)) {
+    const dest = path.join(out, assetMap.get(key)), css = d.ct.includes('text/css') || /\.css$/i.test(new URL(key).pathname);
+    // (the pictures a style sheet names may still be on their way: then it is written now and once more when they are here)
+    const early = css && coming.size > 0;
+    if (!early) written.add(key);
+    if (css) {
       const r = rewriteCssUrls(d.buf.toString('utf8'), { base: key, assetMap, sameDir: true });
-      r.leftBehind.forEach(u => leftBehind.add(u));
+      if (!early) r.leftBehind.forEach(u => leftBehind.add(u));
       writeFileSync(dest, r.css);
     } else writeFileSync(dest, d.buf);
   } };
@@ -1786,7 +1789,7 @@ export async function rescueCmd(startUrl, args = {}) {
       hr(`Comparing with the original (at most ${minutes} minutes)`);
       sandboxed = checker.sandboxed;
       // the files a mended page names (a gallery's pictures): a few at once, and a page that names none new waits for nobody
-      const coming = new Map(), lane = lanes(delay > 250 ? 1 : 4);     // coming: address → being fetched now, whichever page asked first
+      const lane = lanes(delay > 250 ? 1 : 4);
       const bring = async (html, url) => {
         const found = extractRefs(html, url), all = [...new Set([...found.assets, ...found.linked])], theirs = all.filter(k => coming.has(k)).map(k => coming.get(k));
         const refs = all.filter(k => !coming.has(k) && !downloads.has(k) && !failedFiles.has(k));
@@ -1815,6 +1818,7 @@ export async function rescueCmd(startUrl, args = {}) {
         const n = [...compared.pages.values()].filter(r => r.checked).length;
         ok(`compared ${n} of ${list.length} page${list.length === 1 ? '' : 's'}: ${[...mended.values()].reduce((t, r) => t + r.parts, 0)} parts made visible`);
       } catch (e) { compared = { error: `The comparing stopped: ${String(e.message).split('\n')[0]}.` }; mended.clear(); sheetText = SHOWN_CSS; warn(compared.error); }
+      if (!coming.size) { nameFiles(); writeFiles(); }
       await Promise.race([checker.close(), sleep(5000)]);
       process.off('unhandledRejection', stray); process.off('uncaughtException', stray);
     }
