@@ -538,8 +538,28 @@ async function startedAgain(env, row, { site, worker, sign, pkcs1, note, now }) 
 export function cutReport(report) {
   if (typeof report !== 'string') return '';
   const at = report.search(/^## Next steps/m);
-  return withoutCommands(at >= 0 ? report.slice(0, at) : report).trimEnd().slice(0, MOST_REPORT);
+  return inOwnersWords(withoutCommands(at >= 0 ? report.slice(0, at) : report)).trimEnd().slice(0, MOST_REPORT);
 }
+
+/**
+ * What is left of the report in the words of somebody who owns a shop and not
+ * a server: the names of files and tags go, since an owner can do nothing with
+ * them, and a page is called what an owner calls it. What a sentence says
+ * about the site stays. cli/rescue.mjs, visible.mjs and menus.mjs write the
+ * sentences; test/bring.test.js holds the two together.
+ */
+const OWNER = [
+  [/ \(\/[\w./-]*\.xml\)/g, ''],
+  [/ \(and [\d,]+ leftover tags? of the tool that built the site\)/g, ''],
+  [/^- The picture for link previews \(og:image, twitter:image\) is in the copy, and the pages name it.*$/gm, '- The picture that shows when somebody shares a link to your site is in the copy. It does not show in shared links yet.'],
+  [/^- The picture for link previews \(og:image, twitter:image\) is written with this site's full address, (\S+?)\/assets\/rescued\/\S*, because.*$/gm, '- The picture that shows when somebody shares a link to your site is in the copy. It shows in shared links once this copy is live at $1.'],
+  [/ Some are kept visible by one small style sheet added to the copy, [^ ]+, and its first lines say what it is for\./g, ''],
+  [/,? through (?:a small script of Kiln's own, )?assets\/kiln-[a-z]+\.js(?:, a small script of Kiln's own,?)?/g, ''],
+  [/ \(the canonical link and og:url, \d+ in all\)/g, ''],
+  [/ \(wp-login, wp-admin\)/g, ''],
+  [/(^|[\s(])\/(?=[\s,.;:)]|$)/gm, '$1the home page'],
+];
+export const inOwnersWords = (text) => OWNER.reduce((t, [from, to]) => t.replace(from, to), String(text || ''));
 
 /**
  * The report is written by a tool for a person at a terminal, and some of its

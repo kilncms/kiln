@@ -1790,16 +1790,16 @@ export async function rescueCmd(startUrl, args = {}) {
       try {
         compared = await V.compareAll({ checker, rules, pages: list, until: Math.min(Date.now() + minutes * 60000, stopAll), shim: !!args['menu-shim'],
           clean: (id, html, o) => cleanPage(html, { baseUrl: pages.get(id).url, pageMap, assetMap, folder, ...o }).html, fetch: bring,
-          say: (p, r, n, ms) => console.log(`\r  [${n}/${list.length}] ${p.href}  ${r.checked ? `${r.menu ? `phone menu ${r.menu.state}${r.menu.tried?.length ? ` (${r.menu.tried.join(', ')})` : ''}${r.menu.error ? ` (${r.menu.error})` : ''}, ` : ''}${r.parts ? `${r.parts} part${r.parts === 1 ? '' : 's'} made visible` : 'the same'}${r.missing.length ? `, ${r.missing.length} still missing` : ''}  (${['wide', 'narrow'].map(w => `${w === 'wide' ? 'computer' : 'phone'}: letters ${r.before[w].chars}>${r.after[w].chars} of ${r.original[w].chars}, pictures ${r.before[w].pictures}>${r.after[w].pictures} of ${r.original[w].pictures}, height ${r.before[w].height}>${r.after[w].height} of ${r.original[w].height}`).join('; ')}; ${Math.round(ms / 1000)} s)` : `not compared: ${r.error}`}`) });
+          say: (p, r, n, ms) => console.log(`\r  [${n}/${list.length}] ${p.href}  ${r.checked ? `${r.menu ? `phone menu ${r.menu.state}${r.menu.tried?.length ? ` (${r.menu.tried.join(', ')})` : ''}${r.menu.error ? ` (${r.menu.error})` : ''}, ` : ''}${r.parts ? `${r.parts} part${r.parts === 1 ? '' : 's'} made visible` : 'the same'}${r.missing.length ? `, ${r.missing.length} still missing` : ''}  (${['wide', 'narrow'].map(w => `${w === 'wide' ? 'computer' : 'phone'}: letters ${r.before[w].chars}>${r.after[w].chars} of ${r.original[w].chars}, pictures ${r.before[w].pictures}>${r.after[w].pictures} of ${r.original[w].pictures}, height ${r.before[w].height}>${r.after[w].height} of ${r.original[w].height}`).join('; ')}${r.rows ? `; ${r.rows} moved by hand` : ''}${r.bars.length ? `; bar ${r.bars.map(b => `${b.w} ${b.why}`).join(', ')}` : ''}; watched ${((r.took.wide + r.took.narrow) / 1000).toFixed(1)} s; ${Math.round(ms / 1000)} s)` : `not compared: ${r.error}`}`) });
         const uses = new Set();
-        let opens = 0;
+        let opens = 0, script = false;
         for (const [id, r] of compared.pages) {
           if (r.html) mended.set(id, r);
           for (const u of r.uses || []) uses.add(u);
-          opens += r.opens || 0;
+          opens += r.opens || 0; script ||= !!r.html && !!r.script;
         }
         sheetText = SHOWN_CSS + rules.css(uses) + (opens ? V.OPEN_CSS : '');
-        if (opens) { mkdirSync(path.join(out, 'assets'), { recursive: true }); writeFileSync(path.join(out, 'assets', 'kiln-open.js'), V.OPEN_SHIM); }
+        if (opens || script) { mkdirSync(path.join(out, 'assets'), { recursive: true }); writeFileSync(path.join(out, 'assets', 'kiln-open.js'), V.OPEN_SHIM); }
         const n = [...compared.pages.values()].filter(r => r.checked).length;
         ok(`compared ${n} of ${list.length} page${list.length === 1 ? '' : 's'}: ${[...mended.values()].reduce((t, r) => t + r.parts, 0)} parts made visible`);
       } catch (e) { compared = { error: `The comparing stopped: ${String(e.message).split('\n')[0]}.` }; mended.clear(); sheetText = SHOWN_CSS; warn(compared.error); }
@@ -1865,7 +1865,7 @@ export async function rescueCmd(startUrl, args = {}) {
     const raw = readFileSync(fp, 'utf8');
     // a plain copy: mark the menu button and what it opens, for assets/kiln-menu.js
     const marked = plainShim && !settled(id) ? plainMenu(raw, { apply: true }) : null;
-    const wired = wireKiln(marked?.known ? marked.html : settle(raw), { kiln: wantKiln, menuStyle: fitted(id)?.plan || p.rendered?.menu?.shimmed || marked?.known ? menuStyle : '', opens: !!mended.get(id)?.opens });
+    const wired = wireKiln(marked?.known ? marked.html : settle(raw), { kiln: wantKiln, menuStyle: fitted(id)?.plan || p.rendered?.menu?.shimmed || marked?.known ? menuStyle : '', opens: !!(mended.get(id)?.opens || mended.get(id)?.script) });
     if (wired !== raw) writeFileSync(fp, wired);
     if (!keepScripts) left += appScripts(wired);
   }
