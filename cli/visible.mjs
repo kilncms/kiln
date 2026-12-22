@@ -220,7 +220,7 @@ export function inPage() {
       if (told) {
         if (only && now.see === 2 && best.get(key).see === 2) { best.get(key).later = 1; best.get(key).end = 2; }
         const b = best.get(key);
-        b.at = scan.n; b.anim = cs.animationName; b.held = held.get(el) === cs.animationName ? 1 : 0;
+        b.at = scan.n; b.anim = cs.animationName; b.fs = words ? parseFloat(cs.fontSize) || 0 : 0; b.held = held.get(el) === cs.animationName ? 1 : 0;
       }
       if (cs.display === 'none') return;
       const next = { hidden, visible, fixed, notice, top, byHand: up.byHand || byHand, op: full, clip: byHand ? null : inner, clipPos: byHand && placed ? null : cutsX || cutsY ? (placed ? inner : up.clipPos) : (placed ? clip : up.clipPos) };
@@ -712,14 +712,36 @@ export function widthClasses(orig, tree) {
   }
   return new Set(out.map(x => x.c)).size > 16 ? [] : out;
 }
-/** How far the parts of a copy are from as wide as they were: the sum of the shares by which they differ, over both widths. */
-export function offWidth(orig, copy) {
+/**
+ * The settings the old site's script writes on its parts for the style sheet to
+ * reckon with ("--text-size: 26.6%"): [{ k, w, d }], w '' where both widths
+ * have the same. A length in pixels that differs from width to width is left
+ * out: it was reckoned for that one window.
+ */
+export function wroteSettings(orig, tree) {
+  const out = [], of = (style) => new Map([...String(style || '').matchAll(/(?:^|;)\s*(--[\w-]+)\s*:\s*([^;"{}<>]+)/g)].map(m => [m[1], m[2].trim()]));
+  for (const [k, was] of tree) {
+    const [a, b] = WIDTHS.map(w => orig[w].parts[k]);
+    if ((!a || a.style === was.style) && (!b || b.style === was.style)) continue;
+    const own = of(was.style), at = [a, b].map(o => o && of(o.style)), both = {}, only = [{}, {}];
+    for (const name of new Set(at.flatMap(m => (m ? [...m.keys()] : [])))) {
+      const v = at.map(m => m?.get(name));
+      if (v[0] !== undefined && (v[0] === v[1] || !at[1])) { if (v[0] !== own.get(name)) both[name] = v[0]; continue; }
+      v.forEach((x, i) => { if (x !== undefined && x !== own.get(name) && !/\d(px|r?em|vh|vw)\b/.test(x)) only[i][name] = x; });
+    }
+    for (const [w, d] of [['', both], [WIDTHS[0], only[0]], [WIDTHS[1], only[1]]]) if (Object.keys(d).length) out.push({ k, w, d });
+  }
+  return out;
+}
+/** How far the parts of a copy are from as wide, and their words from as large, as they were: the sum of the shares by which they differ, over both widths. */
+export function offLook(orig, copy) {
   let d = 0;
   for (const w of WIDTHS) for (const [k, o] of Object.entries(orig[w].parts)) {
     const c = copy[w].parts[k];
-    if (!c || o.see !== 2 || c.see !== 2 || o.out || o.box[2] < 20) continue;
+    if (!c || o.see !== 2 || c.see !== 2 || o.out) continue;
     const by = Math.abs(o.box[2] - c.box[2]);
-    if (by > Math.max(6, o.box[2] * 0.05)) d += Math.min(1, by / Math.max(o.box[2], c.box[2]));
+    if (o.box[2] >= 20 && by > Math.max(6, o.box[2] * 0.05)) d += Math.min(1, by / Math.max(o.box[2], c.box[2]));
+    if (o.fs && c.fs && Math.abs(o.fs - c.fs) > o.fs * 0.1) d += Math.abs(o.fs - c.fs) / Math.max(o.fs, c.fs);
   }
   return d;
 }
@@ -1606,18 +1628,21 @@ export async function compareAll({ checker, rules, pages, clean, fetch: bring, u
         if (d < bestOf.d || (bestOf.ch === null && d <= before + gain)) bestOf = { d, look, ch: more, shape };
       }
     }
-    // what the old site looks like at one width only, because its script tells the page how wide it is: the small script tells it in the copy
-    const told = shim ? widthClasses(orig, tree) : [];
-    if (told.length) {
+    // what the old site's script told its own style sheet: settings it wrote on the parts, and names it gives them at one width only
+    // (the small script gives those names in the copy). Kept where the copy then looks more like the old site.
+    const names = shim ? widthClasses(orig, tree) : [], settings = wroteSettings(orig, tree);
+    for (const some of names.length && settings.length ? [[names, settings], [names, []], [[], settings]] : names.length || settings.length ? [[names, settings]] : []) {
       const c = bestOf.ch ? copyChanges(bestOf.ch) : { ...newChanges(), script: shim }, was = shape;
-      for (const x of told) {
+      for (const x of some[0]) {
         const l = [...(c.bars.get(x.k) || [])], i = l.findIndex(b => b.at === ALWAYS && b.only === x.w);
         if (i < 0) l.unshift({ at: ALWAYS, only: x.w, add: [x.c], off: [], style: {}, set: {} }); else l[i] = { ...l[i], add: [...l[i].add, x.c] };
         c.bars.set(x.k, l);
       }
+      for (const x of some[1]) c.force.set(x.k, [...new Set([...(c.force.get(x.k) || []), rules.name(x.d, x.w)])]);
       const look = await make(c), d = distance(orig, look, shape) + costOf(unseenPieces(planned, look));
-      if (d <= bestOf.d + 0.5 && offWidth(orig, look) < offWidth(orig, bestOf.look) - 0.2) bestOf = { ...bestOf, d, look, ch: c, shape };
-      else shape = was;
+      if (process.env.KILN_SAY) console.error('  told', some.map(x => x.length), d, bestOf.d, offLook(orig, look), offLook(orig, bestOf.look));
+      if (d <= bestOf.d + 0.5 && offLook(orig, look) < offLook(orig, bestOf.look) - 0.2) { bestOf = { ...bestOf, d, look, ch: c, shape }; break; }
+      shape = was;
     }
     // a header that does not look further down the page as it did on the old site scrolls away with the page
     const stiff = barFaults(orig, bestOf.look).filter(f => f.why !== 'gone' && f.k !== null && tree.has(f.k));
