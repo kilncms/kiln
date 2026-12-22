@@ -287,8 +287,7 @@ export function movesInPage() {
    * answer to anything on two pages before; they are not pressed again.
    */
   async function watch({ most = 5000, known = {} } = {}) {
-    let looked = 0;
-    const t0 = real.perf(), left = () => most - (real.perf() - t0 - looked), was = { y: scrollY, big: [document.documentElement, document.body].map(e => [e, e.getAttribute('class'), e.getAttribute('style')]) };
+    const t0 = real.perf(), left = () => most - (real.perf() - t0), was = { y: scrollY, big: [document.documentElement, document.body].map(e => [e, e.getAttribute('class'), e.getAttribute('style')]) };
     const over = new Set([...document.querySelectorAll('body *')].filter(e => floating(e)));
     const found = sets(), gs = found.filter(g => !g.small), small = found.filter(g => g.small);
     for (const g of found) look(g);
@@ -298,13 +297,6 @@ export function movesInPage() {
     eye.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['class', 'style', 'hidden', 'src'] });
     const onScroll = () => { stirred = true; };
     addEventListener('scroll', onScroll, true);
-    // what comes in sight while this goes on was seen (seen.mjs), and the looking takes nothing from the time to watch.
-    // Parts with a number are asked for afterwards; those a script drew are gone by then.
-    const eyes = async () => {
-      const at = [...gs.filter(g => g.moved && g.slides.some(x => !x.el.hasAttribute(K))).map(g => g.p), ...swaps.keys()].filter(e => e.isConnected), t = real.perf();
-      if (window.__kilnEyes && at.length) await window.__kilnEyes.note('open', { inside: at });
-      looked += real.perf() - t;
-    };
     const again = () => { const before = gs.map(g => g.state).join('/'); for (const g of found) if (!g.gone) look(g); return gs.map(g => g.state).join('/') !== before; };
     /** Wait as a visitor would, until nothing changes any more or all has come round. */
     const wait = async (idle, of) => {
@@ -319,7 +311,6 @@ export function movesInPage() {
         await rest();
         const t = targets; targets = new Set();
         const moved = again(), other = swapped([...t].filter(Boolean), found);
-        if (moved || other) await eyes();
         quiet = moved || other ? 0 : quiet + by;
         if (of.filter(g => g.moved).every(whole) && [...swaps.values()].every(s => s.round || s.states.size < 1) && (of.some(g => g.moved) || [...swaps.values()].some(s => s.round))) break;
       }
@@ -342,7 +333,7 @@ export function movesInPage() {
         if (whole(g) && new Set(g.acts.map(a => a.t)).size > n + 3) break;
         for (let i = 0; i < n + 1 && left() > 200; i++) {
           const before = g.state, had = g.seen.size;
-          press(t); await rest(); again(); await eyes();
+          press(t); await rest(); again();
           if (g.state === before || !g.state) { if (!i) idle++; break; }
           g.how ||= 'press';
           g.acts.push({ t, from: before, to: g.state });
