@@ -6,6 +6,15 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- The emails about a hosted site that is coming down, and the line on a site that was taken down, name the day in the operator's time zone (`OPERATOR_TIMEZONE`), as the failed-payment email does. They counted it in UTC and could name the day after.
+- A failed payment tells the operator once, whichever of Stripe's two notices comes first. When the subscription's "past due" came before the failed charge, no alert was sent.
+- The daily totals keep what the operator's own paid sites add to each day (`own_mrr_cents` in `GET /admin/cloud/totals`, null for the days before this), so the admin's money history can leave them out as its other figures do.
+- The editor: a form that was removed and could not be switched off is said, with "Try again". It went on taking entries from anybody who had the page open, and nothing said so.
+- The editor: removing or changing a form that was pasted without its `</form>` takes the form alone. It took everything after it in the same part of the page too.
+- The editor: no blank band under the buttons of "There's a saved draft of this page".
+
 ## [0.19.33] - 2026-12-21
 
 ### Added
@@ -30,12 +39,6 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
-- The emails about a hosted site that is coming down, and the line on a site that was taken down, name the day in the operator's time zone (`OPERATOR_TIMEZONE`), as the failed-payment email does. They counted it in UTC and could name the day after.
-- A failed payment tells the operator once, whichever of Stripe's two notices comes first. When the subscription's "past due" came before the failed charge, no alert was sent.
-- The daily totals keep what the operator's own paid sites add to each day (`own_mrr_cents` in `GET /admin/cloud/totals`, null for the days before this), so the admin's money history can leave them out as its other figures do.
-- The editor: a form that was removed and could not be switched off is said, with "Try again". It went on taking entries from anybody who had the page open, and nothing said so.
-- The editor: removing or changing a form that was pasted without its `</form>` takes the form alone. It took everything after it in the same part of the page too.
-- The editor: no blank band under the buttons of "There's a saved draft of this page".
 - The limit on how many sign-in emails one connection may have sent counts an IPv6 connection by the block it is given (its /64), as the home page's email box and forms do. It counted each address by itself, and one host has as many of those as it likes.
 - Signing in to the dashboard by email says when the email could not be sent, and offers Google and GitHub. It used to say "Check your email" all the same. An email that did not go is not one of the address's three links in 15 minutes, and somebody whose address Cloudflare blocks is told to use another address, with no alert to the operator, since sending works. At a site the page says nothing of any of this, as before, and it no longer takes longer to answer when it has an email to send, or looks up less for an address on the site's list: either would tell who is on it.
 - A copied site that was chosen for Kiln Cloud and is then paid for on Kiln Cloud + hosting is recorded as chosen for hosting (`chosen_plan`), in the statement that records the payment. The dashboard went on saying that the customer's own host would publish it.
