@@ -52,7 +52,7 @@ test('a page brought back: the list and the notice say the same time, and none t
   // main.js's own function, run with stand-ins for what it reads around it
   const source = `${MAIN.slice(MAIN.indexOf('function deletedDeps(')).split('\n}\n')[0]}\n}`;
   const said = [];
-  const around = { state: {}, cfg: {}, modal: 0, escapeHtml: 0, stopped: 0, notDone: 0, whileSending: 0, fetchScheduled: 0, forgetPages: () => {}, djb2: () => 1, saidAddress: (u) => u, journalAdd: (e) => said.push(e), BACK_WITHIN };
+  const around = { state: {}, cfg: {}, location: { host: 'acme.test' }, modal: 0, escapeHtml: 0, stopped: 0, notDone: 0, whileSending: 0, fetchScheduled: 0, forgetPages: () => {}, djb2: () => 1, saidAddress: (u) => u, journalAdd: (e) => said.push(e), BACK_WITHIN };
   const deps = new Function(...Object.keys(around), `let _sitePagesCache;\n${source}\nreturn deletedDeps();`)(...Object.values(around));
   deps.watch({ url: '/classes/', text: 'x', sha: 'a', still: false });
   deps.watch({ url: '/classes/', text: 'x', sha: 'a', still: true });

@@ -513,7 +513,7 @@ const WORKER_FILES = [
   ['src', 'github.js'],
   ['src', 'members-area.js'],
   // members-area.js makes the members pages the way the editor makes a page from one of the site's own
-  ...['menu-links.js', 'menu-save.js', 'new-from-site.js', 'new-page.js', 'page-from-page.js', 'plain-failure.js', 'post-list.js', 'sign-in-ended.js'].map(f => ['src', 'editor', f]),
+  ...['menu-links.js', 'menu-save.js', 'new-from-site.js', 'new-page.js', 'new-words.js', 'page-from-page.js', 'plain-failure.js', 'post-list.js', 'sign-in-ended.js'].map(f => ['src', 'editor', f]),
   ...['astro.js', 'detect.js', 'frontmatter.js', 'index.js', 'json-splice.js', 'markdown.js', 'pictures.js', 'pointer.js', 'toml-splice.js', 'yaml-splice.js'].map(f => ['src', 'adapters', f]),
 ];
 /** What the worker's own package.json must list for wrangler to bundle it. */
