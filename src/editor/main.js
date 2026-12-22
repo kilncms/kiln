@@ -77,6 +77,7 @@ import { noteList, noteCopy, fileTrue, noteInside, noteAs, beginInside, settleIn
 import { writeInside, rememberInside } from './keep-inside.js';
 import { keepLink, LINK_KEPT } from './keep-link.js';
 import { readyPage, kilnFilesOn, missingWords, noPostList } from './new-page.js';
+import { lookAtSite, offers, createNew, takeBack, inFolders } from './new-from-site.js';
 import { pageAddress } from './page-address.js';
 import { takeBase, readAttrs } from './baselines.js';
 import { notDone, whyNot, said } from './plain-failure.js';
@@ -7152,11 +7153,17 @@ function newContent() {
     <h3>Create something new</h3>
     <div class="kiln-roles">
       <label class="kiln-role"><input type="radio" name="kiln-new-kind" value="post" checked>
-        <span><strong>Blog post</strong><br><small>Appears in the journal automatically.</small></span></label>
+        <span><strong>Blog post</strong><br><small id="kiln-np-postsays">Appears in the journal automatically.</small></span></label>
       <label class="kiln-role"><input type="radio" name="kiln-new-kind" value="page">
-        <span><strong>Page</strong><br><small>A standalone page (e.g. /services.html). Add it to the menu afterwards.</small></span></label>
+        <span><strong>Page</strong><br><small id="kiln-np-pagesays">A standalone page (e.g. /services.html). Add it to the menu afterwards.</small></span></label>
     </div>
     <label>Title <input type="text" id="kiln-np-title" placeholder="What's it called?"></label>
+    <div id="kiln-np-own" hidden>
+      <label>Start from <select id="kiln-np-start"></select></label>
+      <label id="kiln-np-listed">Listed on <select id="kiln-np-list"></select></label>
+      <label>One line about it, for search results (optional) <input type="text" id="kiln-np-line" maxlength="200"></label>
+      <label class="kiln-np-check" id="kiln-np-menuwrap"><input type="checkbox" id="kiln-np-menu" checked> <span></span></label>
+    </div>
     ${!cfg.sandbox && hasFeature('ai') ? `<label>Brief: let AI draft the content (optional)
       <textarea id="kiln-np-brief" rows="2" maxlength="2000" style="width:100%;font:inherit;resize:vertical"
         placeholder="One line on what it should say, e.g. 'Announcing our fall pie menu'"></textarea></label>` : ''}
@@ -7173,6 +7180,7 @@ function newContent() {
   form.append(...formBody.childNodes);
   formBody.append(form, progress);
   form.querySelector('#kiln-np-title').focus();
+  const own = cfg.sandbox ? null : ownPagesForm(form);
   m.querySelector('#kiln-np-go').onclick = async () => {
     const title = m.querySelector('#kiln-np-title').value.trim();
     const kind = m.querySelector('input[name="kiln-new-kind"]:checked').value;
@@ -7200,8 +7208,10 @@ function newContent() {
     // written or the attempt has failed (sending.js).
     const sent = cfg.sandbox ? () => {} : state.sending.start();
     try {
+      // A site with no templates: made from one of its own pages (new-from-site.js).
+      const chosen = await own.chosen(kind);
       const filePath = root + href.slice(1);
-      const exists = await getFile(state.gh, cfg.repo, filePath, branch).catch(err => {
+      const exists = chosen ? null : await getFile(state.gh, cfg.repo, filePath, branch).catch(err => {
         if (err.status === 404) return null;
         throw err;
       });
@@ -7213,11 +7223,11 @@ function newContent() {
       // escaped like the title, so they ride the same pipeline as everything
       // else. Any failure degrades to creating the page un-filled.
       let draftFailed = '';
-      const aiDraft = async (html) => {
+      const aiDraft = async (html, only = null) => {
         if (!brief) return html;
         const skip = new Set(['post_title', 'post_date', 'page_title']);
         const fillable = [...indexHtml(html).fields.values()]
-          .filter(f => f.kind === 'field' && f.inner && !skip.has(f.key))
+          .filter(f => f.kind === 'field' && f.inner && !skip.has(f.key) && (!only || only.includes(f.key)))
           .slice(0, 20)
           .map(f => ({ key: f.key, hint: humanizeKey(f.key) }));
         if (!fillable.length) return html;
@@ -7225,7 +7235,8 @@ function newContent() {
         const r = await draftFill(brief, fillable);
         status.textContent = ownerWords('Saving to GitHub…', state.kept);
         if (r.error) { draftFailed = r.error; return html; }
-        const edits = Object.entries(r.fields).map(([key, text]) => ({ key, html: escapeHtml(text) }));
+        const edits = Object.entries(r.fields).map(([key, text]) => ({ key,
+          html: only ? String(text).split(/\n\s*\n/).filter(p => p.trim()).map(p => `<p>${escapeHtml(p.trim())}</p>`).join('\n') : escapeHtml(text) }));
         return edits.length ? applyEdits(html, edits).html : html;
       };
 
@@ -7236,6 +7247,17 @@ function newContent() {
       // character set and loads Kiln, from where this site's pages load it.
       const kilnFiles = kilnFilesOn([...document.scripts].map(s => s.getAttribute('src')), location.href);
       const ready = (html) => readyPage(html, kilnFiles).html;
+      if (chosen) {
+        const made = await createNew({
+          gh: state.gh, repo: cfg.repo, branch, root, kind, title, slug, line: chosen.line, date: kind === 'post' ? dateHere() : '',
+          start: chosen.start, starts: chosen.starts, list: chosen.list, menuKey: chosen.menuKey, origin: location.origin, ready,
+          draft: (html, keys) => aiDraft(html, [keys.body]),
+          onStep: (step) => { status.textContent = step.step === 'menu' ? `Putting it in the menu… ${step.done}/${step.of}` : ownerWords('Saving to GitHub…', state.kept); },
+        });
+        _sitePagesCache = null;
+        newIsMade({ m, body, made, kind, title, branch, draftFailed, inMenu: made.menuPages > 0, newList: kind === 'post' && !chosen.list });
+        return;
+      }
       if (kind === 'post') {
         const tpl = await need('_templates/post.html', 'post');
         const cardTpl = await need('_templates/post-card.html', 'card');
@@ -7295,6 +7317,150 @@ function newContent() {
       m.querySelector('#kiln-np-said').textContent = stopped(err, 'created', typedIn(form)) || notDone('Nothing was created.', err);
     } finally { sent(); }
   };
+}
+
+/** Today, as this site's visitors would write it. */
+function dateHere() {
+  const how = { year: 'numeric', month: 'long', day: 'numeric' };
+  try { return new Date().toLocaleDateString(document.documentElement.lang || 'en-US', how); } catch { return new Date().toLocaleDateString('en-US', how); }
+}
+
+/**
+ * The part of "New post or page" for a site with no templates: which of the
+ * site's own pages to start from, which page a post is listed on, and whether
+ * the menu gets a link. It stays hidden on a site that has templates, where
+ * nothing is different. `chosen(kind)` waits for the look at the site and
+ * answers with what is chosen, or null on a site with templates.
+ */
+function ownPagesForm(form) {
+  const at = (id) => form.querySelector(`#kiln-np-${id}`);
+  const root = cfg.root ? cfg.root.replace(/\/+$/, '') + '/' : '';
+  const base = { gh: state.gh, repo: cfg.repo, branch: cfg.branch || 'main', root };
+  const kindNow = () => form.querySelector('input[name="kiln-new-kind"]:checked').value;
+  // The link in the menu is written into every page, so only someone who may change them all is offered it.
+  const menuKey = hasFeature('menu') && pageInScope('') ? [...state.fields.fields.values()].find(f => f.kind === 'menu')?.key || null : null;
+  let site = null;
+  const asked = new Map();   // kind → its offers
+  const look = () => {
+    if (!site) { site = lookAtSite(base); site.catch(() => { site = null; }); }
+    return site;
+  };
+  const offersFor = (kind) => {
+    if (!asked.has(kind)) {
+      const p = look().then(s => (s.templates ? null : offers({ ...base, site: s, kind, here: state.page?.path?.startsWith(root) ? state.page.path.slice(root.length) : '',
+        menuHrefs: [...document.querySelectorAll('nav a[href], header a[href], [data-cms-menu] a[href]')].filter(a => !a.closest(KILN_CHROME)).map(a => a.getAttribute('href')) })));
+      asked.set(kind, p);
+      p.catch(() => asked.delete(kind));
+    }
+    return asked.get(kind);
+  };
+  const option = (value, label, picked) => `<option value="${escapeHtml(value)}"${picked ? ' selected' : ''}>${escapeHtml(label)}</option>`;
+  const menuLine = () => {
+    const post = kindNow() === 'post';
+    at('menuwrap').hidden = !menuKey || (post && at('list').value !== '');
+    at('menuwrap').querySelector('span').textContent = post ? 'Add the new blog page to the menu' : 'Add it to the menu';
+  };
+  const show = async () => {
+    const kind = kindNow();
+    try {
+      const s = await look();
+      if (s.templates || kindNow() !== kind) return;
+      at('postsays').textContent = 'Goes on your blog page, newest first.';
+      at('pagesays').textContent = `A page of its own, such as ${inFolders(s.pages) ? '/services/' : '/services.html'}.`;
+      at('own').hidden = false;
+      at('listed').hidden = kind !== 'post';
+      for (const id of ['start', 'list']) { at(id).disabled = true; at(id).innerHTML = option('', 'Looking at your pages…'); }
+      menuLine();
+      const o = await offersFor(kind);
+      if (kindNow() !== kind) return;
+      at('start').innerHTML = o.starts.map(p => option(p.rel, p.label === p.href ? p.href : `${p.label} (${p.href})`, p.picked)).join('');
+      at('list').innerHTML = (o.list ? option(o.list.rel, `${o.list.label} (${o.list.href})`, true) : '') + option('', 'A new page called Blog', !o.list);
+      for (const id of ['start', 'list']) at(id).disabled = false;
+      menuLine();
+    } catch (err) { console.warn('[kiln] looking at the site for a new page', err); }   // asked again, and told, when Create is pressed
+  };
+  form.querySelectorAll('input[name="kiln-new-kind"]').forEach(r => { r.addEventListener('change', show); });
+  at('list').addEventListener('change', menuLine);
+  show();
+  return {
+    chosen: async (kind) => {
+      const o = await offersFor(kind);
+      if (!o) return null;
+      if (at('start').disabled) await show();
+      const start = at('start').value || o.starts.find(p => p.picked)?.rel;
+      if (!start) throw said('No page of this site can be used to start a new one from');
+      const list = kind === 'post' ? at('list').value || null : null;
+      return { start, starts: o.starts.map(p => p.rel), list, line: at('line').value.trim(), menuKey: menuKey && !at('menuwrap').hidden && at('menu').checked ? menuKey : null };
+    },
+  };
+}
+
+/** A new page or post is saved: when it is live, how to link to it when the menu does not, and Undo. */
+function newIsMade({ m, body, made, kind, title, branch, draftFailed, inMenu, newList }) {
+  const { href, listHref } = made;
+  const entry = { type: 'url', target: href, desc: `New ${kind} “${title}”`, sha: made.commit.sha };
+  journalAdd(entry);
+  // An invited editor cannot take a file away (the service refuses it), so Undo is the owner's.
+  const canUndo = mode !== 'editor';
+  const where = newList ? `It is on your new blog page, <strong>${escapeHtml(listHref)}</strong>${inMenu ? ', which is in the menu on every page' : ''}.`
+    : kind === 'post' ? `It is first on <strong>${escapeHtml(listHref)}</strong>.` : inMenu ? 'It is in the menu on every page.' : '';
+  // What nothing leads to yet: the page itself, or the blog page made for a post.
+  const unlinked = inMenu ? '' : newList ? listHref : kind === 'page' ? href : '';
+  body.innerHTML = `<h3>“${escapeHtml(title)}”</h3>
+    <p class="kiln-np-step" id="kiln-np-status" role="status">Saved ✓ The site is rebuilding, which usually takes under a minute. You can close this window.</p>
+    ${where ? `<p class="kiln-np-step">${where}</p>` : ''}
+    ${draftFailed ? `<p class="kiln-np-step">The AI did not write a draft, so the ${kind} was created without one. ${escapeHtml(draftFailed)}</p>` : ''}
+    ${unlinked ? `<label>To link to ${newList ? 'the blog page' : 'it'}, select some words on a page, press the link button and paste this
+      <span class="kiln-linkrow"><input type="text" id="kiln-np-address" readonly value="${escapeHtml(unlinked)}"><button class="kiln-btn-ghost" id="kiln-np-copy">Copy</button></span></label>` : ''}
+    <div class="kiln-modal-actions">
+      ${canUndo ? '<button class="kiln-btn-ghost" id="kiln-np-undo">Undo</button>' : ''}
+      <button class="kiln-btn-ghost" data-close>Close</button>
+      <button class="kiln-btn-publish" id="kiln-np-open" disabled>Open it →</button>
+    </div>`;
+  const status = body.querySelector('#kiln-np-status'), open = body.querySelector('#kiln-np-open'), undo = body.querySelector('#kiln-np-undo');
+  let undone = false;
+  const copy = body.querySelector('#kiln-np-copy');
+  if (copy) copy.onclick = async () => {
+    const box = body.querySelector('#kiln-np-address');
+    try { await navigator.clipboard.writeText(unlinked); copy.textContent = 'Copied ✓'; } catch { box.select(); }
+  };
+  if (undo) undo.onclick = async () => {
+    const shut = open.disabled;
+    undo.disabled = true; open.disabled = true;
+    status.textContent = 'Undoing…';
+    try {
+      const r = await whileSending(() => takeBack({ gh: state.gh, repo: cfg.repo, branch, made: made.made, title, kind }));
+      if (!r.ok) { open.disabled = shut; status.textContent = 'Somebody has changed this since, so Undo would take their work away too. Nothing was changed.'; return; }
+      undone = true;
+      _sitePagesCache = null;
+      journalSave(journalAll().filter(e => e.sha !== entry.sha));
+      undo.remove(); open.remove();
+      body.querySelectorAll('p:not(#kiln-np-status), label').forEach(el => el.remove());
+      status.textContent = `Undone. The ${kind} is taken away again, and the rest of the site is as it was.`;
+      setStatus('Undone', 'saved'); setStatusIdle();
+    } catch (err) {
+      console.error('[kiln] undo new', err);
+      undo.disabled = false; open.disabled = shut;
+      status.textContent = stopped(err) || notDone('It was not undone.', err);
+    }
+  };
+  const started = Date.now();
+  const poll = async () => {
+    if (undone || !document.body.contains(m)) return;
+    try {
+      const r = await fetch(`${href}?kilncb=${Date.now()}`, { method: 'HEAD', cache: 'no-store' });
+      if (undone) return;
+      if (r.ok) {
+        status.innerHTML = '<strong>Live ✓</strong> Open it and click into the text to write.';
+        open.disabled = false;
+        open.onclick = () => { window.location.assign(href); };
+        return;
+      }
+    } catch { /* asked again */ }
+    if (Date.now() - started > 5 * 60 * 1000) { status.textContent = 'The site is still rebuilding. The page shows up at its address when that is done.'; return; }
+    setTimeout(poll, 5000);
+  };
+  poll();
 }
 
 // ─── Menu editor ─────────────────────────────────────────────────────────────
@@ -11879,6 +12045,7 @@ img.kiln-field:hover{outline-style:solid;filter:brightness(.9)}
 .kiln-summary{cursor:pointer;font-size:13px;color:#6b7280;padding:4px 0;font-weight:600}
 .kiln-linkrow{display:flex;gap:8px;margin-top:8px}
 .kiln-linkrow input{flex:1;font-size:12px;color:#374151}
+.kiln-linkrow .kiln-btn-ghost{color:#1c1c28;border:1.5px solid #e5e7eb;background:#f9fafb;border-radius:10px;margin-top:4px;flex:none}
 .kiln-inv-ok{font-size:13px;color:#059669;margin-top:12px}
 .kiln-hr{border:none;border-top:1px solid #f3f4f6;margin:18px 0 10px}
 /* A clearly-clickable "pick from a list" button — the ghost style was too muted to read as an action. */
@@ -11904,6 +12071,9 @@ img.kiln-field:hover{outline-style:solid;filter:brightness(.9)}
 .kiln-fr-place span{display:inline-block;min-width:38px;color:#9ca3af}
 .kiln-fr-place mark{background:#fef3c7;color:#111827;border-radius:3px;padding:0 2px}
 .kiln-dim{color:#9ca3af;font-size:12px;margin-top:10px;line-height:1.5}
+.kiln-modal-body label.kiln-np-check{display:flex;gap:8px;align-items:center;font-weight:normal;cursor:pointer}
+.kiln-np-check input{margin:0;flex:none}
+#kiln-np-own[hidden],#kiln-np-own [hidden]{display:none!important}
 .kiln-np-step{font-size:13px;color:#4b5563;min-height:20px;line-height:1.5}
 /* Suggestions: the review queue + the little open-count badge on its button. */
 #kiln-sug-badge{display:inline-flex;align-items:center;justify-content:center;min-width:17px;height:17px;

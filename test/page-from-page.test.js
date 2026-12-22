@@ -122,6 +122,9 @@ test('one uploaded page: its menu leads back to the parts it had, and a script a
   const nav = one(r.html, n => n.tagName === 'nav');
   assert.deepEqual(findAll(nav, n => n.tagName === 'a').map(a => attrOf(a, 'href')), ['/#about', '/#lessons', '/#contact']);
   assert.equal(textOf(one(r.html, n => n.tagName === 'body')), 'Mara Okafor About Lessons Contact Opening hours Start writing here. Mara Okafor');
+  // the title where the page had its own, the text in one of its sections and not in the band at the top
+  assert.ok(classesOf(one(r.html, n => n.tagName === 'h1').parentNode).includes('hero'));
+  assert.ok(classesOf(one(r.html, n => attrOf(n, 'data-cms') === 'page_body')).includes('wrap'));
   assert.match(r.html, /gtag\('config','G-1'\)/, 'the site\'s own counter is the site\'s');
   assert.doesNotMatch(r.html, /getElementById\('contact'\)|<form|nineteen/);
   assert.match(r.html, /js\/menu\.js/);

@@ -237,7 +237,9 @@ function readParts(doc, known, { dated = false } = {}) {
   const out = (n) => stays(n) || pageOnly(n) || ['form', 'nav', 'table', 'figure', 'blockquote', 'button', 'select'].includes(n.tagName) || SILENT.has(n.tagName);
   // Three or more blocks of one kind side by side are cards: a place in one of them is a narrow place.
   const kindOf = (n) => `${n.tagName}.${classesOf(n).filter(c => !/\d/.test(c)).sort().join('.')}`;
-  const isCard = (n) => !['p', 'li', 'br'].includes(n.tagName) && !HEADING.test(n.tagName) && isEl(n.parentNode) && n !== region
+  // (The sections a page is made of, one under the other, are not.)
+  const isSection = (n) => n.tagName === 'section' || namesOf(n).some(c => /(?:^|[-_])(?:section|strip|row)(?:$|[-_])/i.test(c));
+  const isCard = (n) => !['p', 'li', 'br'].includes(n.tagName) && !isSection(n) && !HEADING.test(n.tagName) && isEl(n.parentNode) && n !== region
     && (attrOf(n.parentNode, 'data-cms-repeat') !== undefined || els(n.parentNode).filter(s => kindOf(s) === kindOf(n) && shows(s)).length >= 3 && !!classesOf(n).length);
 
   // The block with the most running text of its own.

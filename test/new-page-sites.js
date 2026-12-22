@@ -116,7 +116,7 @@ function single(id, when, title) {
 // ─── A builder's page, everything in divs ────────────────────────────────────
 
 const sqPage = ({ title, id, sections, extra = '' }) => `<!doctype html><html lang="en"><head><title>${title} — Fern Studio</title>
-<meta itemprop="name" content="${title} — Fern Studio"><meta itemprop="url" content="https://www.fern.example/${id}"><meta itemprop="description" content="About ${title}">
+<meta name="viewport" content="width=device-width, initial-scale=1"><meta itemprop="name" content="${title} — Fern Studio"><meta itemprop="url" content="https://www.fern.example/${id}"><meta itemprop="description" content="About ${title}">
 <meta property="og:title" content="${title} — Fern Studio"><meta property="og:image" content="https://images.fern.example/${id}.jpg">
 <link rel="stylesheet" href="/s/site.css"></head>
 <body id="collection-${id}" class="tweak-global header-overlay">
@@ -168,7 +168,7 @@ export const byHand = () => ({
 
 export const onePage = () => ({
   'index.html': `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><title>Mara Okafor, piano lessons</title>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Mara Okafor, piano lessons</title>
 <meta name="description" content="Piano lessons in the north of the city.">
 <link rel="canonical" href="https://mara.example/"><link rel="stylesheet" href="css/site.css">
 <script async src="https://www.googletagmanager.com/gtag/js?id=G-1"></script><script>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments)}gtag('js',new Date());gtag('config','G-1');</script>
