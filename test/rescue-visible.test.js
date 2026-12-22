@@ -92,6 +92,15 @@ test('visible: what is still missing is named in plain words, one line for a gal
   assert.ok(!/[\u2013\u2014]/.test(checkLines(r).join() + comparedLine(r)));
 });
 
+test('visible: a picture whose file is in the copy is never called missing, one whose file is not there is', () => {
+  const tree = treeOf(stampPage('<body><h2>Soak</h2><img src="/a.jpg"><img src="/b.jpg"></body>')), [a, b] = [...tree].filter(([, v]) => v.tag === 'img').map(([k]) => k);
+  const pic = (more) => seen({ kind: 'picture', nw: 800, src: 'https://old.example/a.jpg', ...more }), late = { see: 1, end: 1, nw: 0 };
+  const orig = { wide: { parts: { [a]: pic(), [b]: pic() }, height: 900, chars: 0 }, narrow: { parts: {}, height: 900, chars: 0 } };
+  const copy = { wide: { parts: { [a]: pic({ ...late, src: 'http://copy/assets/rescued/a.jpg' }), [b]: pic({ ...late, src: 'http://copy/b.jpg' }) }, height: 900, chars: 0 }, narrow: { parts: {}, height: 900, chars: 0 } };
+  assert.deepEqual(missingLines({ href: '/', orig, copy, tree, there: (u) => u.endsWith('/rescued/a.jpg') }), ['A picture under "Soak" on the home page did not come across.']);
+  assert.deepEqual(missingLines({ href: '/', orig, copy, tree, there: () => true }), []);
+});
+
 test('visible: a page nobody opened gets what the others taught, and only when every part agreed', () => {
   const page = (body) => { const stamped = stampPage(`<body>${body}</body>`); return { stamped, tree: treeOf(stamped) }; };
   const { tree } = page('<p class="up">One</p><p class="up">Two</p><p class="menu">Three</p><p class="menu">Four</p>');
@@ -235,8 +244,8 @@ async function look(dir, href, checker) {
   const at = (w) => ({ words: Object.values(r[w].parts).filter(p => p.see === 2).map(p => p.words).join(' '), pictures: Object.values(r[w].parts).filter(p => p.see === 2 && (p.kind === 'picture' || p.bg)).length, cover: r[w].cover, locked: r[w].locked });
   return { wide: at('wide'), narrow: at('narrow') };
 }
-const run = (args) => new Promise((resolve) => {
-  const child = spawn(process.execPath, [fileURLToPath(new URL('../cli/index.mjs', import.meta.url)), 'rescue', ...args], { env: { ...process.env, NO_COLOR: '1', KILN_TELEMETRY: '0' } });
+const run = (args, cwd = process.cwd()) => new Promise((resolve) => {
+  const child = spawn(process.execPath, [fileURLToPath(new URL('../cli/index.mjs', import.meta.url)), 'rescue', ...args], { cwd, env: { ...process.env, NO_COLOR: '1', KILN_TELEMETRY: '0' } });
   let out = '';
   child.stdout.on('data', d => { out += d; }); child.stderr.on('data', d => { out += d; });
   child.on('close', code => resolve({ code, out }));
@@ -344,4 +353,13 @@ test('visible, in a browser: a page with nothing to mend is written as it was', 
   const [now, was] = ['with', 'unchecked'].map(n => readFileSync(path.join(looks[n].dir, 'still/index.html'), 'utf8').replace(/<script[^>]*kiln-[^>]*><\/script>|<link[^>]*rescued[^>]*>/g, ''));
   assert.equal(now, was);
   assert.match(looks.with.out + readFileSync(path.join(looks.with.dir, 'RESCUE-REPORT.md'), 'utf8'), /all 6 pages were opened in a browser beside the old one/);
+});
+
+test('visible, in a browser: a folder named from where the command runs (--out=site) is compared like any other, and no picture that came across is called missing', { skip: SKIP, timeout: 240000 }, async () => {
+  await ready();
+  const r = await run([site.url, '--out=beside', '--delay=0', '--menu-shim'], TMP);
+  assert.equal(r.code, 0, r.out);
+  const report = readFileSync(path.join(TMP, 'beside', 'RESCUE-REPORT.md'), 'utf8');
+  assert.ok(!/did not come across|do not show/.test(report), report);
+  for (const href of ['', 'still/']) assert.equal(readFileSync(path.join(TMP, 'beside', href, 'index.html'), 'utf8'), readFileSync(path.join(looks.with.dir, href, 'index.html'), 'utf8'), 'the same pages as with the folder named in full');
 });
