@@ -46,8 +46,8 @@ that publish back as one more ordinary commit and returns the edits to the page.
 - **Site-wide** — **Site menu** edits navigation across every page in one commit;
   **Find & replace** changes a phrase everywhere at once; **Page settings** edits the
   title, description, and social image; **+ New** creates posts and pages from your
-  `_templates/`. The owner can delete a page there, and bring it back from **Deleted
-  pages** in Search & jump.
+  `_templates/`, or from one of the site's own pages when there are none. The owner
+  can delete a page there, and bring it back from **Deleted pages** in Search & jump.
 - **Together** — editors see who else is online and on which page; conflicting edits
   to the same field get an explicit warning with both versions kept. **💬 Comments**
   pin review threads to any element on the live page (resolve, reopen, badges), and a
@@ -78,6 +78,24 @@ card with `{{title}}/{{href}}/{{date}}` placeholders), and give your blog index 
 `data-cms-list="post_list"` container. The **+ New post** button clones the template and
 splices a card into the index as ONE atomic commit (Git Data API), so the site never
 deploys half-written. The new post page is itself click-editable.
+
+## New posts and pages without templates
+
+A site with none of `_templates/page.html`, `post.html` and `post-card.html` needs no
+setup. **New post or page** makes the new one from a page the site already has:
+
+- **Start from** lists up to six of the site's pages. The new page keeps the header, menu,
+  footer and styles of the one picked, with a title and a text to click on. That page's
+  own text, pictures, description, forms and scripts are left out.
+- **Listed on** (posts) is the site's blog page when it is a plain list we can add to, or
+  a new page called Blog. The newest post goes first, with its date.
+- **Add it to the menu** is there when the menu can be edited in Kiln (`data-cms-menu`) by
+  the person signed in. Otherwise the last step shows the address to paste into a link.
+
+Everything is saved as one commit. An address that is already taken is refused. The owner
+can press **Undo** right after, and all of it is taken back. Later, **Page settings** has
+**Delete this page**; its line in the blog list and its link in the menu are then taken off
+separately. A sitemap or feed file on the site is not changed.
 
 ## The API, and safe AI write access
 
