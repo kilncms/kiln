@@ -14,6 +14,7 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Change plan, going up: a credit from an earlier change that no bill has used yet is named, and that it comes off the next payments.
 - A picture added on a members page was kept in `assets/uploads/`, where anybody with its address could open it. It goes to `members/files/` now, where documents went already. One in the header, the footer or the menu, which the public pages show too, stays in `assets/uploads/`. Pictures added before this stay where they are.
 - On our hosting, a line of `_redirects` that shows one page at the address of another (status 200) and leads into `members/` is left out, so it cannot hand out a members page.
 - On our hosting, an address with more than one slash before `members` is sent to its plain form before anything is served.

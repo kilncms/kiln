@@ -310,6 +310,7 @@ const settle = (up) => (up ? 'always_invoice' : 'create_prorations');
  *   charge  { cents }: what is taken from the card today, or null when Stripe's answer does not say it for certain
  *   credit  { cents }: what is credited for the days left (down), or null
  *   next    { cents, on }: the next payment as it will be after the credit (down), or null
+ *   waiting { cents }: a credit from an earlier change down that no bill has used yet (up), or null
  * In Stripe's trial nothing was charged yet, so nothing is asked: `renews` is the day of the first charge.
  */
 export async function stripePreviewChange(env, subscriptionId, priceId, { up = false, at = Date.now() } = {}) {
@@ -332,6 +333,7 @@ export async function stripePreviewChange(env, subscriptionId, priceId, { up = f
   if (up) {
     // Only an invoice of nothing but the days left is what is charged today; one with the renewal in it is the next bill.
     if (forDaysLeft.length === lines.length) out.charge = { cents: Math.max(0, Number(inv.amount_due)) };
+    out.waiting = await creditWaiting(env, cur.sub);
     return out;
   }
   // The credit with the tax that comes on top of it, where there is any, as the invoice counts it.
@@ -339,6 +341,20 @@ export async function stripePreviewChange(env, subscriptionId, priceId, { up = f
   if (forDaysLeft.length && sum <= 0) out.credit = { cents: Math.abs(sum) };
   if (out.renews && forDaysLeft.length < lines.length) out.next = { cents: Math.max(0, Number(inv.amount_due)), on: out.renews };
   return out;
+}
+
+/**
+ * What an earlier change down credited that no bill has used yet: { cents }, or null when there is none or Stripe does not
+ * say. It waits for the next renewal, and a change up does not use it.
+ */
+async function creditWaiting(env, sub) {
+  const customer = typeof sub.customer === 'string' ? sub.customer : sub.customer?.id;
+  if (!customer) return null;
+  const res = await stripeCall(env, 'GET', `/invoiceitems?pending=true&limit=100&customer=${encodeURIComponent(customer)}`);
+  if (!res.ok || !Array.isArray(res.body?.data) || res.body.has_more === true) return null;
+  const mine = res.body.data.filter((i) => i && (i.parent?.subscription_details?.subscription ?? i.subscription) === sub.id && String(i.currency || '').toLowerCase() === String(sub.currency || '').toLowerCase());
+  const sum = mine.reduce((n, i) => n + (Number(i.amount) || 0), 0);
+  return sum < 0 ? { cents: -sum } : null;
 }
 
 /**

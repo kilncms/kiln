@@ -555,10 +555,11 @@ function moneySaid({ want, seen, price, period, timeZone }) {
   // Tax comes on top of our prices, where there is any.
   const every = price ? `${moneyWords(price.cents)} a ${period}, plus any tax` : null, day = seen.renews ? dateWords(seen.renews, timeZone) : null, name = PLAN_NAMES[want];
   const then = every && day ? ` From ${day} it is ${every}.` : '';
+  const left = seen.waiting ? ` Your credit of ${moneyWords(seen.waiting.cents, seen.currency)} from the last change stays, and comes off your next payments.` : '';
   if (seen.trialing) return `Nothing is charged today.${every && day ? ` Your first payment is on ${day}, and it is ${every}.` : ''}`;
   if (want === 'managed') {
-    if (tooSmall(seen)) return `Nothing is charged today. ${moneyWords(seen.charge.cents, seen.currency)} for ${name}${day ? ` until ${day}` : ' for the days left'} is too little to charge by itself, so it is added to your next payment.${then}`;
-    return seen.charge.cents > 0 ? `We charge ${moneyWords(seen.charge.cents, seen.currency)} to your card when you press the button${seen.paysIn ? `, in ${seen.paysIn.toUpperCase()} at the exchange rate of the day` : ''}. That is ${name}${day ? ` until ${day}` : ''}, less what you have already paid for those days.${then}` : `Nothing is charged today.${then}`;
+    if (tooSmall(seen)) return `Nothing is charged today. ${moneyWords(seen.charge.cents, seen.currency)} for ${name}${day ? ` until ${day}` : ' for the days left'} is too little to charge by itself, so it is added to your next payment.${then}${left}`;
+    return seen.charge.cents > 0 ? `We charge ${moneyWords(seen.charge.cents, seen.currency)} to your card when you press the button${seen.paysIn ? `, in ${seen.paysIn.toUpperCase()} at the exchange rate of the day` : ''}. That is ${name}${day ? ` until ${day}` : ''}, less what you have already paid for those days.${then}${left}` : `Nothing is charged today.${then}${left}`;
   }
   // The credit can be more than one payment, so the new price is not promised for a day.
   const later = every ? ` Once the credit is used up, it is ${every}.` : '';
