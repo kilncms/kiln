@@ -100,7 +100,7 @@ test('questions: no browser box is left where the four were', () => {
   // deleting a page
   const settings = main.slice(main.indexOf('function pageSettingsPanel('), main.indexOf('function findReplacePanel('));
   assert.equal(/\b(confirm|prompt)\(/.test(settings), false);
-  assert.match(settings, /askFirst\(modal, ownDialogCopy\('delete-page', \{ path: state\.page\.path, listed \}\)\)/);
+  assert.match(settings, /askFirst\(modal, ownDialogCopy\('delete-page', \{ path: state\.page\.path, listed, links \}\)\)/);
   // signing out, from the menu and from the top bar, and whatever kind of edit is waiting
   assert.equal(/confirm\('Discard your unpublished edits and sign out\?'\)/.test(main), false);
   assert.match(main, /fab\.querySelector\('#kiln-signout'\)\.onclick = close\(signOut\);/);
@@ -135,7 +135,7 @@ test('after a page is deleted: one dialog that says what happens and can take it
   // Page settings goes, the dialog is told, and unless the page was brought back the person leaves for the home page
   const settings = main.slice(main.indexOf('function pageSettingsPanel('), main.indexOf('function findReplacePanel('));
   const after = settings.slice(settings.indexOf("state.gh.request('DELETE'"));
-  assert.match(after, /const gone = ownDialogCopy\('page-deleted', \{ path: state\.page\.path, listed \}\);\s+if \(m\.isConnected\) m\._kilnClose\(\);/);
+  assert.match(after, /const gone = ownDialogCopy\('page-deleted', \{ path: state\.page\.path, listed, took \}\);\s+if \(m\.isConnected\) m\._kilnClose\(\);/);
   assert.match(after, /tell\(modal, gone, \(\) => bringPageBack\([\s\S]{0,240}\.then\(\(did\) => \{ if \(did !== 'other'\) location\.href = '\/'; \}\);/);
   assert.doesNotMatch(settings, /Deleted ✓|next deploy|Open Site menu to remove its link/);
 });

@@ -22,13 +22,25 @@ export function publishLabel(n, { suggest = false } = {}) {
  * The status line while a publish is on its way to the site. The publish
  * itself has already been confirmed ("Published. Undo"), so this must not go
  * back to saying "Publishing": what is still happening is the host building.
- * `waiting` are the journal entries not yet seen on the site ({ desc }).
+ * `waiting` are the journal entries not yet seen on the site ({ desc, started }).
+ * Once one has waited longer than "under a minute" can still be true for, the
+ * line stops saying so.
  */
-export function goingLiveLabel(waiting) {
+export function goingLiveLabel(waiting, now = Date.now()) {
+  const slow = waiting.some(e => takesLong(Math.max(Number(e.started) || now, Number(e.notYet) || 0), now));
   // A watch that brings its own line says it (a set: "Your 2 pages are going live…").
-  if (waiting.length === 1 && typeof waiting[0].going === 'string' && waiting[0].going) return waiting[0].going;
+  if (waiting.length === 1 && typeof waiting[0].going === 'string' && waiting[0].going) return slow ? waiting[0].going.replace(/… .*$/, `… ${LONGER}`) : waiting[0].going;
   const what = waiting.length === 1 ? `“${waiting[0].desc}” is` : `${waiting.length} changes are`;
-  return `${what} going live… usually under a minute`;
+  return `${what} going live… ${slow ? LONGER : 'usually under a minute'}`;
+}
+const LONGER = 'longer than usual this time';
+/** Has a change that was saved at `started` been on its way for longer than "usually under a minute" allows? */
+const takesLong = (started, now) => now - started > 75 * 1000;
+/** How long the site takes to show a new page, in the dialog that waits for it, and the words once it has taken longer. */
+export const TAKES = '<span class="kiln-takes">which usually takes under a minute</span>';
+export function sayLonger(status, started, now = Date.now()) {
+  const said = takesLong(started, now) && status.querySelector('.kiln-takes');
+  if (said) said.textContent = 'which is taking longer than usual this time';
 }
 
 /**

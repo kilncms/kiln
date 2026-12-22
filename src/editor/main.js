@@ -50,7 +50,7 @@ import { initTheme, openThemePanel } from './theme.js';
 import { initComments, openComments, commentsTick, resumeComment, typedComment } from './comments.js';
 import { initAssist, openAssistMenu, assistAltText, draftFill } from './assist.js';
 import { initBlocks } from './blocks.js';
-import { publishLabel, editCommitMessage, setCommitMessage, setCommitLine, goingLiveLabel, initGuide, guideSync, guidePublished, guideUndone, guideWaiting, START_URL, START_LABEL } from './firstrun.js';
+import { publishLabel, editCommitMessage, setCommitMessage, setCommitLine, goingLiveLabel, TAKES, sayLonger, initGuide, guideSync, guidePublished, guideUndone, guideWaiting, START_URL, START_LABEL } from './firstrun.js';
 import { revertPublish, publishRecord, restage } from './undo-publish.js';
 import { latestStamp, isStale, UPDATE_COMMAND } from './update-check.js';
 import { hasGrant, offersMakeEditable, helpUrl, startLine } from './grants.js';
@@ -109,7 +109,8 @@ import { missingEvent, missingPerson, scheduleTitle, pickBarWords, removedHold, 
 import { ownerWords } from './kept-words.js';
 import { demoSays, demoShort, DEMO_DRAFT_SAVED, DEMO_HISTORY_EMPTY, DEMO_HISTORY_NOTE,
   historyEntry, withEntry, undoChanges, goBackChanges, partVersions, hasPublished, HISTORY_MAX, DEMO_HISTORY_CAP } from './tryout.js';
-import { offersDeletedPages, deletedPagesPanel, bringPageBack, pageEvent, NOT_BROUGHT_BACK_LEAD } from './deleted-pages.js';
+import { offersDeletedPages, deletedPagesPanel, bringPageBack, pageEvent, deletedPath, broughtBackPath, NOT_BROUGHT_BACK_LEAD } from './deleted-pages.js';
+import { linksOffered, deleteWithLinks } from './page-links.js';
 import { commitPager, addPartRows, OLDER_LABEL, OLDER_LOADING, OLDER_FAILED, FIRST_OF_PAGE, FIRST_OF_PART } from './older-versions.js';
 
 // Only settings a script wrote count: an element called KILN can stand in their place.
@@ -7313,7 +7314,7 @@ function newContent() {
         `New ${kind}: ${title} (via Kiln)`);
 
       journalAdd({ type: 'url', target: href, desc: `New ${kind} “${title}”`, sha: commit.sha });
-      status.innerHTML = `Saved ✓ The site is rebuilding, which usually takes under a minute.<br>
+      status.innerHTML = `Saved ✓ The site is rebuilding, ${TAKES}.<br>
         ${draftFailed ? `<small>The AI did not write a draft, so the ${kind} was created without one. ${escapeHtml(draftFailed)}</small><br>` : ''}
         <small>Safe to close this window: Kiln keeps watching in the background and the link below
         starts working the moment the ${kind} is live${kind === 'page' && !members ? ', then add it to your navigation via <strong>Site menu</strong>' : ''}.</small>`;
@@ -7335,6 +7336,7 @@ function newContent() {
           status.textContent = 'Still building. Kiln keeps watching in the background. The page WILL appear; check the journal/menu in a minute.';
           return;
         }
+        sayLonger(status, started);
         setTimeout(poll, 5000);
       };
       poll();
@@ -7469,7 +7471,7 @@ function newIsMade({ m, body, made, kind, title, branch, draftFailed }) {
   // What nothing leads to yet: the page itself, or the blog page made for a post.
   const unlinked = inMenu ? '' : newList ? listHref : kind === 'page' ? href : '';
   body.innerHTML = `<h3>“${escapeHtml(title)}”</h3>
-    <p class="kiln-np-step" id="kiln-np-status" role="status">Saved ✓ The site is rebuilding, which usually takes under a minute. You can close this window.</p>
+    <p class="kiln-np-step" id="kiln-np-status" role="status">Saved ✓ The site is rebuilding, ${TAKES}. You can close this window.</p>
     ${where ? `<p class="kiln-np-step">${where}</p>` : ''}
     ${draftFailed ? `<p class="kiln-np-step">The AI did not write a draft, so the ${kind} was created without one. ${escapeHtml(draftFailed)}</p>` : ''}
     ${unlinked ? `<label>To link to ${newList ? 'the blog page' : 'it'}, select some words on a page, press the link button and paste this
@@ -7521,6 +7523,7 @@ function newIsMade({ m, body, made, kind, title, branch, draftFailed }) {
       }
     } catch { /* asked again */ }
     if (Date.now() - started > 5 * 60 * 1000) { status.textContent = 'The site is still rebuilding. The page shows up at its address when that is done.'; return; }
+    sayLonger(status, started);
     setTimeout(poll, 5000);
   };
   poll();
@@ -8000,8 +8003,11 @@ function describeCommit(msg) {
     return 'Edited ' + keys.slice(0, 3).join(', ') + (keys.length > 3 ? ` and ${keys.length - 3} more` : '');
   }
   if ((m = first.match(/^Upload (\d+) file/))) return `Added ${m[1]} photo${+m[1] > 1 ? 's' : ''} or file${+m[1] > 1 ? 's' : ''}`;
-  const event = pageEvent(first);
+  const event = pageEvent(first, state.page?.path);
   if (event) return event === 'gone' ? 'Deleted this page' : 'Brought this page back';
+  // Another page's delete took the links to it out here, or its return put them back (page-links.js).
+  if (deletedPath(first)) return `Took out the links to ${deletedPath(first)}, which was deleted`;
+  if (broughtBackPath(first)) return `Put back the links to ${broughtBackPath(first)}`;
   if (/^(Undo|Restore) .*\(via Kiln\)$/.test(first)) return 'Went back to an earlier version';
   if (/^Publish draft/.test(first)) return 'Published a saved draft';
   if (/^Publish scheduled/.test(first)) return 'A scheduled publish went live';
@@ -8384,7 +8390,7 @@ async function historyPanel(resume = null) {
   const addRow = (c) => {
     const i = shown++;
     // The page was not there after a delete, and not before it was brought back (deleted-pages.js).
-    const event = pageEvent(c.commit.message);
+    const event = pageEvent(c.commit.message, state.page.path);
     const div = document.createElement('div');
     div.className = 'kiln-inv-row kiln-hist-row';
     const when = new Date(c.commit.author.date).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
@@ -8617,20 +8623,30 @@ function pageSettingsPanel() {
     const status = m.querySelector('#kiln-ps-status');
     // One dialog of the editor's own (own-dialogs.js): what happens, and the
     // file's name typed into it before the button does anything.
-    if (!(await askFirst(modal, ownDialogCopy('delete-page', { path: state.page.path, listed })))) return;
+    // What leads to it is looked up first: the question offers to take that out too (page-links.js).
+    const what = { gh: state.gh, repo: cfg.repo, branch: cfg.branch || 'main', root: cfg.root || '', path: state.page.path, hosts: [location.host] };
+    delBtn.disabled = true;
+    status.textContent = 'Looking for links to this page…';
+    const links = listed ? await linksOffered({ ...what, text: state.page.text }).catch(() => null) : null;
+    delBtn.disabled = false;
+    status.textContent = '';
+    if (!m.isConnected) return;
+    const asked = await askFirst(modal, ownDialogCopy('delete-page', { path: state.page.path, listed, links }));
+    if (!asked) return;
     status.textContent = 'Deleting…';
     (async () => {
       try {
         const file = await getFile(state.gh, cfg.repo, state.page.path, cfg.branch || 'main');
-        await whileSending(() => state.gh.request('DELETE', `/repos/${cfg.repo}/contents/${state.page.path.split('/').map(encodeURIComponent).join('/')}`,
+        const took = asked.ticked ? await whileSending(() => deleteWithLinks(what)) : null;
+        if (!took) await whileSending(() => state.gh.request('DELETE', `/repos/${cfg.repo}/contents/${state.page.path.split('/').map(encodeURIComponent).join('/')}`,
           { message: `Delete ${state.page.path} (via Kiln)`, sha: file.sha, branch: cfg.branch || 'main' }));
         // The page is gone, so the panel that offered Publish and Delete for it
         // goes too. One dialog says what happens next (own-dialogs.js), and
         // however it is put away the person leaves for the home page.
-        const gone = ownDialogCopy('page-deleted', { path: state.page.path, listed });
+        const gone = ownDialogCopy('page-deleted', { path: state.page.path, listed, took });
         if (m.isConnected) m._kilnClose();
         // "Bring it back" there leaves them where they are: on the page, which is a page again.
-        tell(modal, gone, () => bringPageBack({ ...deletedDeps(), at: location.pathname }, { path: state.page.path, blob: file.sha })
+        tell(modal, gone, () => bringPageBack({ ...deletedDeps(), at: location.pathname }, { path: state.page.path, blob: file.sha, sha: took?.commit.sha })
           .catch(err => notDone(NOT_BROUGHT_BACK_LEAD, err))).then((did) => { if (did !== 'other') location.href = '/'; });
       } catch (err) { status.textContent = stopped(err, 'deleted') || notDone('The page was not deleted.', err); }
     })();
@@ -8642,7 +8658,7 @@ function saidAddress(url) { try { return decodeURI(url); } catch { return url; }
 
 /** What deleted-pages.js needs of the editor, for its list and for "Bring it back" right after a delete. */
 function deletedDeps() {
-  return { gh: state.gh, repo: cfg.repo, branch: cfg.branch || 'main', root: cfg.root || '', modal, escapeHtml, stopped, notDone,
+  return { gh: state.gh, repo: cfg.repo, branch: cfg.branch || 'main', root: cfg.root || '', hosts: [location.host], modal, escapeHtml, stopped, notDone,
     sending: whileSending, schedules: fetchScheduled,
     watch: ({ url, text, sha, still }) => {
       _sitePagesCache = null;

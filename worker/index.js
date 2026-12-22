@@ -108,7 +108,7 @@ import { featuresOn, noteFeature, pruneFeatureUse } from './feature-use.js';
 import { noteEditorDay, pruneEditorDays } from './editor-days.js';
 import { alertsOn, alertSecurity, alertPublishes, alertTest } from './alerts.js';
 import { ownerAlertsOn, morningSummary, alertSignInMail } from './owner-alerts.js';
-import { handleGithubWebhook, sweepHosting, previewDecided } from './hosted.js';
+import { handleGithubWebhook, sweepHosting, publishOwed, previewDecided } from './hosted.js';
 import { VIA_KILN } from './prepare.js';
 import { keepsReady, keptStands } from './keeps.js';
 import { bringOn } from './bring.js';
@@ -156,12 +156,16 @@ const EVERY_MINUTE = '* * * * *';
 
 export default {
   async scheduled(event, env) {
-    // The every-minute trigger does one thing: it looks whether an inbox that a
+    // The every-minute trigger does two things. A change to a hosted site that
+    // could not go up with the copy that was running is copied now (hosted.js
+    // publishOwed); one copy of a site runs at a time, whichever trigger asks.
+    // And it looks whether an inbox that a
     // forwarded email address waits for has pressed the button in Cloudflare's
     // email. A person presses it and writes to the new address straight away,
     // and until the rule is made that mail bounces. On the minutes the
     // five-minute trigger runs too, that one looks, so the two never meet.
     if (event?.cron === EVERY_MINUTE) {
+      if (hostingOn(env)) await cronJob('hosting_owed', () => publishOwed(env, { installationToken, hasAccess: siteHasAccess }));
       if (new Date(Number(event.scheduledTime) || Date.now()).getUTCMinutes() % 5 === 0) return;
       await cronJob('forwards', () => sweepForwards(env));
       return;
