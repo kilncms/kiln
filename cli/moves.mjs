@@ -490,7 +490,9 @@ export function movesInPage() {
       let lo = 0, hi = y;
       if (guess && guess < y && await on(guess + 2)) { hi = guess; if (guess > 4 && await on(guess - 3)) hi = guess - 3; else lo = guess; }
       for (let n = 0; n < 11 && hi - lo > 2; n++) { const mid = Math.floor((lo + hi) / 2); if (await on(mid)) hi = mid; else lo = mid; }
-      for (const [e, d] of found) out.rules.push({ k: e.getAttribute(K), at: hi, ...d });
+      // top: how the same things are at the top, for a script may have put them that way when the page opened
+      const then = (now, was) => Object.fromEntries(Object.keys(now).map(p => [p, was[p] ?? null]));
+      for (const [e, d] of found) out.rules.push({ k: e.getAttribute(K), at: hi, ...d, top: { add: d.off, off: d.add, style: then(d.style, top.get(e).style), set: then(d.set, top.get(e).set) } });
     }
     await goTo(0);
     out.took = Math.round(real.perf() - t0);
@@ -620,9 +622,21 @@ export function planBars(orig, tree) {
   const out = new Map();
   for (const w of WIDTHS) for (const { k, at, ...r } of orig[w].scroll?.rules || []) {
     if (!own(tree, k)) continue;
-    const l = out.get(k) || [], same = l.find(x => Math.abs(x.at - at) < 6 && JSON.stringify([x.add, x.off, x.style, x.set]) === JSON.stringify([r.add, r.off, r.style, r.set]));
+    const l = out.get(k) || [], same = l.find(x => Math.abs(x.at - at) < 6 && JSON.stringify([x.add, x.off, x.style, x.set, x.top]) === JSON.stringify([r.add, r.off, r.style, r.set, r.top]));
     if (same) same.only = ''; else l.push({ at, only: w, ...r });
     out.set(k, l);
+  }
+  return out;
+}
+
+/** How a part stands at the top of the page, of what `planBars` found on it. What the two widths do not agree on is left as it came. */
+export function topOf(list) {
+  const out = { add: [], off: [], style: {}, set: {} }, tops = list.map(l => l.top).filter(Boolean);
+  const one = (name, p) => { const v = tops.filter(t => p in t[name]).map(t => t[name][p]); return v.every(x => x === v[0]); };
+  for (const t of tops) {
+    for (const c of t.add) if (!out.add.includes(c) && !tops.some(x => x.off.includes(c))) out.add.push(c);
+    for (const c of t.off) if (!out.off.includes(c) && !tops.some(x => x.add.includes(c))) out.off.push(c);
+    for (const name of ['style', 'set']) for (const [p, v] of Object.entries(t[name])) if (one(name, p)) out[name][p] = v;
   }
   return out;
 }

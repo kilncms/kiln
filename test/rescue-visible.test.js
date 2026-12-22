@@ -415,7 +415,7 @@ const LONG = Array.from({ length: 7 }, (_, n) => `<section><h2>Part ${n + 1}</h2
 const TURN = `const go = (list, i) => list.forEach((e, j) => e.classList.toggle('on', j === i));`;
 const HERO = `<div class="hero"><h1>Over the picture</h1></div>`, BAR = `.hero{height:500px;background:#234;color:#fff;padding-top:100px}.bar{position:fixed;top:0;left:0;right:0;height:60px;z-index:5;transition:all .3s}.bar a{color:#fff;margin:20px;line-height:60px}`, LINKS = '<a href="/">Start here</a><a href="/arrows/">Rooms</a>';
 const MOVES = {
-  '/': page('Moves', `<p>${['timer', 'arrows', 'dots', 'fade', 'swap', 'calm', 'body', 'self', 'style', 'hard', 'more', 'widget', 'cycle'].map(x => `<a href="/${x}/">${x}</a>`).join(' ')}</p>`),
+  '/': page('Moves', `<p>${['timer', 'arrows', 'dots', 'fade', 'swap', 'calm', 'body', 'self', 'style', 'hard', 'more', 'widget', 'cycle', 'staff', 'names'].map(x => `<a href="/${x}/">${x}</a>`).join(' ')}</p>`),
   // a script writes the reviews and the dots, and a timer changes them
   '/timer/': page('Timer', `<section class="t"><h2>Guests say</h2><div id="stage"></div><div id="dots"></div></section><section><h2>After it</h2><p>What follows the reviews on this page.</p></section>`,
     '#stage{position:relative;min-height:120px}.review{position:absolute;inset:0;opacity:0;transition:opacity .4s}.review.on{opacity:1;position:relative}#dots button{width:12px;height:12px;padding:0;border:0;background:#ccc}#dots button.on{background:#c00}',
@@ -457,6 +457,16 @@ document.querySelector('.w').innerHTML = '<div class="wg-in"><div class="wg-row"
   '/cycle/': page('Cycle', `<section><h2>Letters we got</h2><div class="cy">${[0, 1, 2, 3].map(n => `<div class="sl"><p>${says(n)}</p></div>`).join('')}</div></section>${LONG}`, '.cy{position:relative}.sl{background:#eee;padding:20px}',
     `const box = document.querySelector('.cy'), l = [...box.children], d = l[2].cloneNode(true); d.style.visibility = 'hidden'; d.classList.add('sentinel'); box.prepend(d); let at = 0;
 const show = () => l.forEach((e, i) => { e.style.cssText = 'position:absolute;left:0;top:0;width:100%;box-sizing:border-box;visibility:' + (i === at ? 'visible' : 'hidden') + ';display:' + (i === at ? 'block' : 'none'); }); show(); setInterval(() => { at = (at + 1) % 4; show(); }, 5000);`),
+  // a line for staff in a part that takes turns, in a box whose words change, and in one a script drew: the old site's script takes each away
+  '/staff/': page('Staff', `<section class="s"><h2>What they wrote</h2>${[0, 1, 2, 3].map(n => `<div class="say${n ? '' : ' on'}"><p>${says(n)}</p><p class="only">Staff line number ${n}</p></div>`).join('')}<button class="n" aria-label="Next">&gt;</button></section><section><h2>Kind words</h2><div class="card"><p class="q">${says(0)}</p><p class="only">Staff line of the card</p></div></section><section><h2>Drawn</h2><div class="w"></div></section>${LONG}`,
+    '.say{display:none;background:#eee;padding:20px}.say.on{display:block}.card{padding:20px;background:#eee}.wg-in{overflow:hidden;width:600px;max-width:100%}.wg-row{display:flex}.wg{flex:0 0 100%;padding:24px;box-sizing:border-box}',
+    `${TURN} document.querySelector('.w').innerHTML = '<div class="wg-in"><div class="wg-row">' + [0, 1, 2].map(n => '<div class="wg"><p>A drawn review, and it is number ' + n + ' of three</p><p class="only">Staff line that was drawn ' + n + '</p></div>').join('') + '</div></div>';
+document.querySelectorAll('.only').forEach(e => { e.style.display = 'none'; });
+const l = document.querySelectorAll('.say'); let at = 0, c = 0; document.querySelector('.n').onclick = () => go(l, at = (at + 1) % 4);
+const all = ${JSON.stringify([0, 1, 2].map(says))}; setInterval(() => { c = (c + 1) % 3; document.querySelector('.q').textContent = all[c]; document.querySelector('.wg-row').style.transform = 'translateX(-' + c * 100 + '%)'; }, 4000);`),
+  // one name over the picture, another once the page is scrolled
+  '/names/': page('Names', `<header class="bar">${LINKS}<b class="n1">First name</b><b class="n2">Second name</b></header>${HERO}${LONG}`, `${BAR} .n1{color:#fff}.n2{color:#222}.bar.solid{background:#fff8e8}.bar.solid a{color:#222}`,
+    `const b = document.querySelector('.bar'), set = () => { const on = scrollY > 80; b.classList.toggle('solid', on); b.querySelector('.n1').style.display = on ? 'none' : 'inline'; b.querySelector('.n2').style.display = on ? 'inline' : 'none'; }; set(); addEventListener('scroll', set);`),
 };
 for (const k of Object.keys(MOVES)) MOVES[k] = MOVES[k].replace(/<p><a href="\/">Home[\s\S]*?<\/p>/, '<p><a href="/">Home</a></p>');
 const SETS = { timer: 4, arrows: 4, dots: 3, fade: 3, swap: 3, widget: 4, cycle: 4 };
@@ -565,6 +575,29 @@ test('moves, in a browser: a header whose change cannot be written down, or a co
     await old.close(); await now.close();
   }
   assert.match(m.shim.report, /the bar at the top of the page \/hard\/ stays in sight on the old site/i);
+});
+
+test('moves, in a browser: a line the old site took away stays out of sight in every part that takes turns, and the rest of the part shows', { skip: SKIP, timeout: 300000 }, async () => {
+  const m = await watched();
+  for (const which of ['shim', 'bare']) for (const width of [1440, 390]) {
+    const p = await m.open(which, '/staff/', width), at = `${width}, ${which}`;
+    const got = await p.evaluate(() => [...document.querySelectorAll('p')].filter(e => e.checkVisibility({ opacityProperty: true, visibilityProperty: true })).map(e => e.textContent).filter(Boolean));
+    assert.deepEqual(got.filter(t => /staff/i.test(t)), [], at);
+    assert.equal(await p.locator('[data-kiln-row]').count(), 3, at);
+    for (const n of [0, 1, 2, 3]) assert.equal(got.filter(t => t === says(n)).length, n < 3 ? 2 : 1, `${says(n)} ${at}`);
+    for (const n of [0, 1, 2]) assert.ok(got.some(t => t.endsWith(`number ${n} of three`)), at);
+    await p.close();
+  }
+});
+
+test('moves, in a browser: a header that has another name once the page is scrolled has it in the copy, and only then', { skip: SKIP, timeout: 300000 }, async () => {
+  const m = await watched(), names = (p, y) => p.evaluate(async (to) => { scrollTo(0, to + 100); await new Promise(r => setTimeout(r, 60)); scrollTo(0, to); await new Promise(r => setTimeout(r, 450)); return [...document.querySelectorAll('.bar b')].filter(e => e.checkVisibility()).map(e => e.textContent); }, y);
+  for (const width of [1440, 390]) {
+    const old = await m.open('old', '/names/', width), now = await m.open('shim', '/names/', width), bare = await m.open('bare', '/names/', width);
+    for (const y of [0, 400, 0]) assert.deepEqual(await names(now, y), await names(old, y), `${width}, ${y} down`);
+    assert.deepEqual(await names(bare, 0), ['First name'], `${width}, without the script`);
+    for (const p of [old, now, bare]) await p.close();
+  }
 });
 
 test('moves, in a browser: the report says what was looked at, and names what was found and not mended by page and heading', { skip: SKIP, timeout: 300000 }, async () => {

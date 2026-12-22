@@ -29,7 +29,7 @@ import { parse, parseFragment, serialize } from 'parse5';
 import { startBrowser, findBrowser, loadPlaywright, MENU_SHIM, MENU_STYLE, NO_BROWSER, NO_PLAYWRIGHT } from './render.mjs';
 import { carryMenu, changeMenu, differs, fitMenu, hanging, menuInPage, parseStyle, still, trialMenu, withoutMenu } from './menus.mjs';
 import { addHid, applyHid, bestOrder, changedPoints, hiddenLines, inkWatch, isNothing, nothingHid, partsOf, seenInPage, sightOf, teach, under, untaught, verdict } from './seen.mjs';
-import { barFaults, barLines, heaps, leftLines, letGo, MOVE_SHIM, movesInPage, planBars, planMoves, rowFaults } from './moves.mjs';
+import { barFaults, barLines, heaps, leftLines, letGo, MOVE_SHIM, movesInPage, planBars, planMoves, rowFaults, topOf } from './moves.mjs';
 
 export const WIDE = { width: 1440, height: 900 };
 export const NARROW = { width: 390, height: 844 };
@@ -796,25 +796,31 @@ const withMenu = (html) => (/assets\/kiln-menu\.js/.test(html) ? html : html.rep
 /** The same for the script that opens tabs, turns the header and moves the rows. */
 const withOpen = (html) => (/assets\/kiln-open\.js/.test(html) ? html : html.replace(/<\/body>(?![\s\S]*<\/body>)/i, () => '<script src="/assets/kiln-open.js" defer></script></body>'));
 /** Does a page with these changes need that script? */
-const usesScript = (c) => c.opens.length > 0 || c.bars.size > 0 || (c.script && c.rows.some(r => r.goes.length > 0));
+const usesScript = (c) => c.opens.length > 0 || (c.script && (c.bars.size > 0 || c.rows.some(r => r.goes.length > 0)));
 
 /** The numbered page with the changes made in it. Addresses are written in full: cleaning the page turns them into the copy's own. */
 export function changePage(stamped, ch) {
   const doc = parse(String(stamped)), by = new Map();
   walk(doc, n => { const k = n.attrs && getAttr(n, STAMP); if (k !== undefined && k !== null) by.set(k, n); });
   const cut = (n) => { const kids = n.parentNode?.childNodes, i = kids ? kids.indexOf(n) : -1; if (i >= 0) kids.splice(i, 1); };
-  for (const [k, r] of ch.replay) {
-    const n = by.get(k);
-    if (!n) continue;
+  const replay = (n, r) => {
     const cls = (getAttr(n, 'class') || '').split(/\s+/).filter(c => c && !r.off.includes(c));
     for (const c of r.add) if (!cls.includes(c)) cls.push(c);
-    if (r.add.length || r.off.length) putAttr(n, 'class', cls.join(' '));
+    if (r.add.length || r.off.some(c => (getAttr(n, 'class') || '').split(/\s+/).includes(c))) { if (cls.length) putAttr(n, 'class', cls.join(' ')); else dropAttr(n, 'class'); }
     if (r.unhide) dropAttr(n, 'hidden');
     if (Object.keys(r.style).length) {
       const st = parseStyle(getAttr(n, 'style'));
       for (const [p, v] of Object.entries(r.style)) { if (v === null) st.delete(p); else st.set(p, v); }
       if (st.size) putAttr(n, 'style', styleText(st)); else dropAttr(n, 'style');
     }
+  };
+  for (const [k, r] of ch.replay) { const n = by.get(k); if (n) replay(n, r); }
+  // a header stands as it does at the top of the old page; what changes further down is written on it below (changeMoves)
+  for (const [k, l] of ch.bars || []) {
+    const n = by.get(k), top = topOf(l);
+    if (!n) continue;
+    replay(n, top);
+    for (const [p, v] of Object.entries(top.set)) if (/^(data|aria)-/.test(p)) { if (v === null) dropAttr(n, p); else putAttr(n, p, v); }
   }
   for (const [k, p] of ch.pictures) {
     const n = by.get(k);
@@ -921,7 +927,7 @@ function changeMoves(doc, by, ch, { cut, grow }) {
     n.childNodes = grow(n, `<div data-kiln-row="z${i}" data-kiln-shown="${s.row}">${s.states.map(h => `<div data-kiln-shown="${s.slide}">${h}</div>`).join('')}</div>`, `z${i}`);
     addShown(n, [s.box]);
   });
-  for (const [k, l] of ch.bars || []) { const n = by.get(k); if (n) putAttr(n, 'data-kiln-scrolled', JSON.stringify(l.map(({ at: y, only, add, off, style, set }) => ({ at: y, ...(only ? { only } : {}), add, off, style, set })))); }
+  if (ch.script) for (const [k, l] of ch.bars || []) { const n = by.get(k); if (n) putAttr(n, 'data-kiln-scrolled', JSON.stringify(l.map(({ at: y, only, add, off, style, set }) => ({ at: y, ...(only ? { only } : {}), add, off, style, set })))); }
 }
 
 const wordsOnly = (html) => { let t = ''; walk(parseFragment(String(html)), n => { if (n.nodeName === '#text') t += n.value + ' '; }); return t.replace(/\s+/g, ' ').trim(); };
@@ -938,7 +944,7 @@ export function planChanges({ orig, copy, tree, rules, force = false, shim = tru
   const seenCopyWords = new Map();
   const inSlider = new Set();
   // what takes turns, and what changes on the header (moves.mjs): decided before, once for the page
-  if (!before) { ch.script = shim; ch.rows = [...orig.moves?.rows || []]; ch.swaps = [...orig.moves?.swaps || []]; if (shim) ch.bars = planBars(orig, tree);
+  if (!before) { ch.script = shim; ch.rows = [...orig.moves?.rows || []]; ch.swaps = [...orig.moves?.swaps || []]; ch.bars = planBars(orig, tree);
     for (const r of ch.rows) if (r.dots && tree.has(r.dots.k) && !ch.fills.some(f => f.k === r.dots.k)) ch.fills.push({ ...r.dots, words: '', pictures: 0, chars: 0 }); }
   for (const r of ch.rows) { if (!r.wrap) inSlider.add(r.p); for (const s of r.slides) inSlider.add(s.k); }
   for (const l of orig.moves?.left || []) for (const k of l.keys) inSlider.add(k);
@@ -1255,8 +1261,9 @@ function learnBars(pages) {
 }
 
 /** The changes for a page nobody opened, from what `learn` answered; `doubt`: how many parts were left hidden that a script may show. */
-export function applyLearned(stamped, { fades, parts, near, bars = new Map() }) {
+export function applyLearned(stamped, { fades, parts, near, bars = new Map() }, { shim = true } = {}) {
   const ch = newChanges();
+  ch.script = shim;
   ch.doubt = 0;
   if (!fades.size && !parts.size && !near.size && !bars.size) return ch;
   const tree = treeOf(stamped);
@@ -1367,10 +1374,10 @@ export async function openChecker({ browser: which, held = () => null, out, shee
       const seenWide = {}, moved = {};
       const seen = await bothWidths(page, { pause: 110, settle: 900, each: async (w, when) => {
         if (when === 'before') { if (drawn && w === 'wide') await page.evaluate((h) => window.__kilnSeen.pairFirst(h), stamped); if (!drawn) { const gone = new Set(await page.evaluate((h) => window.__kilnSeen.pair(h), stamped)); missing = w === 'wide' ? [...gone] : missing.filter(k => gone.has(k)); } }
-        if (when === 'after') { hands = true; moved[w] = await watchMoves(page, w, drawn ? '' : stamped); hands = false; }
+        // what comes in only while a visitor stays is waited for first: after that the page's clock is run ahead and things are pressed
+        if (when === 'after') { await page.evaluate((s) => window.__kilnEyes.patient(s), w); hands = true; moved[w] = await watchMoves(page, w, drawn ? '' : stamped); hands = false; }
         if (when !== 'more') return {};
         const more = { ...moved[w], sliders: await page.evaluate(() => window.__kilnSeen.sliders()) };
-        await page.evaluate((s) => window.__kilnEyes.patient(s), w);
         // (the slides of a slider and the parts that were seen to take turns: a visitor comes to all of them)
         const turned = (moved[w]?.moves?.sets || []).filter(s => s.moved).flatMap(s => s.slides.filter(x => x.seen).map(x => x.k));
         for (const k of await page.evaluate((ks) => { const E = window.__kilnEyes; return [...E.within(ks), ...E.turns()]; }, [...more.sliders.flatMap(s => s.slides), ...turned])) kept.add(k);
@@ -1691,10 +1698,9 @@ export async function compareAll({ checker, rules, pages, clean, fetch: bring, u
   }
   // pages nobody opened: what the opened ones say of the same parts
   const learned = learn(taught);
-  if (!shim) learned.bars = new Map();
   const known = teach(seenOn), rest = [...waiting, ...all.filter(p => out.get(p.id)?.checked === false)];
   for (const p of rest) {
-    const ch = applyLearned(p.stamped, learned), page = partsOf(p.stamped), { hid, strange } = seenOn.length ? untaught(page, p.url, known) : { hid: nothingHid(), strange: true };
+    const ch = applyLearned(p.stamped, learned, { shim }), page = partsOf(p.stamped), { hid, strange } = seenOn.length ? untaught(page, p.url, known) : { hid: nothingHid(), strange: true };
     const base = applyHid(isEmpty(ch) ? p.stamped : changePage(p.stamped, ch), hid), given = shim && menus && !strange ? carried(base) : null;
     const same = isEmpty(ch) && isNothing(hid) && !given && !(shim && menus && p.drawn);
     out.set(p.id, { ...(out.get(p.id) || {}), href: p.href, checked: false, strange: strange && seenOn.length > 0, menu: given ? { state: given.state, plan: given.plan, label: given.label, never: given.never, carried: true } : null, html: same ? null : unstampPage(given ? changeMenu(base, given.plan).html : base), hidden: hiddenWords(hid, page), parts: changedParts(ch), sheet: ch.force.size > 0 || !isNothing(hid), uses: rulesOf(ch), opens: 0, script: usesScript(ch), bars: [], missing: [], doubt: ch.doubt });
