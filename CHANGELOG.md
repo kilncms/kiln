@@ -28,6 +28,7 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The page to sign in at (`/kiln`) says on each button who it is for, as it is on that site. A site whose files we keep offers its owner Google and email, and no GitHub button. It told every owner to use GitHub or Google, though an owner with only an email address signs in by email. A way the service has not switched on is not shown (`GET /healthz?repo=`).
 - A header that shows one name or logo over the picture and another once the page is scrolled shows the right one at the top of a copy. Both could stand there at once.
 - A header whose change on scrolling cannot be written down, or any such header in a copy made without `--menu-shim`, scrolls away with the page. It stayed over the page in white words on white.
+- Tabs in a copy: the tab that was open first loses its look when another one is pressed. Two of them looked open.
 - A part that a script fills and that would stand in the copy as a long heap of plain words is left out and named in the report.
 
 ## [0.19.35] - 2026-12-22

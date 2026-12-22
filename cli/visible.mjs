@@ -521,11 +521,20 @@ export function inPage() {
     const where = location.href.split('#')[0];
     const num = (el) => (el ? el.getAttribute(K) : null);
     const classes = (els) => new Map(els.map(e => [e, classOf(e)]));
+    // the tab that is open when the page comes is looked at first, before a press shuts it
+    const isOn = (x) => (x.tab && (x.t.getAttribute('aria-selected') === 'true' || shown(x.p)) ? 1 : 0), lit = new Map();
+    list.sort((a, b) => isOn(b) - isOn(a));
     for (const { t, p, tab } of list.slice(0, most)) {
       if (Date.now() > stop || location.href.split('#')[0] !== where) break;
       if (num(t) === null) continue;
       const group = tab ? t.closest('[role=tablist], ul, .nav, .tabs') : null;
-      if (tab && (t.getAttribute('aria-selected') === 'true' || shown(p))) { if (p && num(p) !== null) out.push({ t: num(t), p: num(p), tab: true, group: num(group) || 'g', on: true, swaps: [] }); continue; }
+      if (tab && (t.getAttribute('aria-selected') === 'true' || shown(p))) {
+        if (p && num(p) === null || !p) continue;
+        const o = { t: num(t), p: num(p), tab: true, group: num(group) || 'g', on: true, swaps: [] }, els = [t, ...t.querySelectorAll('*'), ...(t.parentElement !== group ? [t.parentElement] : []), p].filter(e => num(e) !== null);
+        out.push(o);
+        if (!lit.has(o.group)) lit.set(o.group, { o, was: classes(els) });
+        continue;
+      }
       if (p && shown(p)) continue;
       const item = p ? (() => { let a = t.parentElement; while (a && !a.contains(p)) a = a.parentElement; return a && list.filter(x => a.contains(x.t)).length === 1 && !isBig(a) ? a : null; })() : null;
       const chain = []; if (p) for (let a = p; a && a !== item && !a.contains(t); a = a.parentElement) chain.push(a);
@@ -535,7 +544,9 @@ export function inPage() {
       let panel = p;
       for (let i = 0; i < 6; i++) { await sleep(70); finish(); panel = target(t) || p; if (shown(panel) && reads(panel) > 1) break; }
       if (!panel || !shown(panel) || reads(panel) < 2 || panel.contains(t) || floats(panel)) continue;
-      const outer = num(panel) !== null ? panel : null;
+      const outer = num(panel) !== null ? panel : null, first = tab && lit.get(num(group) || 'g');
+      // what the open tab looks like once another is pressed
+      if (first && !first.o.swaps.length) first.o.swaps = [...first.was].filter(([e, c]) => classOf(e) !== c).map(([e]) => ({ k: num(e), cls: classOf(e) }));
       const fresh = outer && !panel.querySelector(`[${K}]`) && panel.children.length ? piece(panel, true) : '';
       if (outer) out.push({ t: num(t), p: num(panel), tab, group: tab ? num(group) || 'g' : '', on: false, display: getComputedStyle(panel).display, fresh, words: squash(panel.innerText).slice(0, 80),
         swaps: watch.filter(e => classOf(e) !== was.get(e)).map(e => ({ k: num(e), cls: classOf(e) })) });
