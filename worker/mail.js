@@ -8,7 +8,7 @@
  *                    the site comes down, and what keeps it up
  *   comes down soon  seven days before that day
  *   payment failed   a charge did not go through: the day editing stops if
- *                    none does, and where to update the card (card-failed.js)
+ *                    none does, and where the bill is paid (card-failed.js)
  *   name servers     a hosted site that is being put on its owner's own
  *                    domain: the two name servers to enter where the domain
  *                    was bought
@@ -89,9 +89,10 @@ export async function accountAddress(env, accountId) {
   catch { return null; }
 }
 
-/** "Tuesday, November 17": the day alone, the same for everyone who reads it. */
-export function dayWords(ms) {
-  return new Date(ms).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'UTC' });
+/** "Tuesday, November 17": the day alone, the same for everyone who reads it. In UTC, or in `timeZone` (UTC where that is no zone). */
+export function dayWords(ms, timeZone = 'UTC') {
+  const say = (zone) => new Date(ms).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', timeZone: zone });
+  try { return say(timeZone); } catch { return say('UTC'); }
 }
 
 /** "November 13, 2027": a day with its year. */
@@ -402,17 +403,24 @@ export function editingStoppedMail({ origin, plan, repo, endsAt, pastDue = false
 }
 
 /**
- * Sent once for a bill that could not be charged (card-failed.js). `stopsAt`: the day editing stops if nothing is
- * paid (ms), or null when it has stopped already (a bill that failed after an earlier one was never paid).
+ * Sent once for a bill that could not be charged (card-failed.js). `stopsAt`: when editing stops if nothing is
+ * paid (ms), or null when it has stopped already (a bill that failed after an earlier one was never paid). Then, for
+ * a site Kiln hosts, `downAt` is when the site comes down (ms), and `isDown` says it has. `timeZone`: the
+ * operator's, which the days are counted in, as in the operator's own alert.
+ * The button opens Stripe's billing portal (cloud.js billingPage), which takes a new card and lists the open bill to
+ * be paid. Stripe does not say that a new card pays an open bill at once, so the email asks for both.
  */
-export function cardFailedMail({ origin, stopsAt = null, dashboard }) {
+export function cardFailedMail({ origin, stopsAt = null, downAt = null, isDown = false, dashboard, timeZone = 'UTC' }) {
   const host = hostOf(origin);
+  const hosting = isDown ? " The site is offline too. Once a payment goes through, press Put it back up on the site's row on your Kiln account page."
+    : downAt ? ` We still host the site. It comes down on ${dayWords(downAt, timeZone)} unless a payment goes through before then.` : '';
   return message(`Your Kiln payment for ${host} didn't go through`, [
     'Hello,',
     stopsAt
-      ? `The last charge for ${host} didn't go through. Nothing has been switched off yet, and you can keep editing. If no payment has gone through by ${dayWords(stopsAt)}, editing stops until one does.`
-      : `The last charge for ${host} didn't go through. Editing is off for now, and it comes back as soon as a payment goes through.`,
-    `To update your card, open your Kiln account page and press Update the card on the site's row:\n${dashboard}`,
+      ? `The last charge for ${host} didn't go through. Nothing has been switched off yet, and you can keep editing. Editing stops on ${dayWords(stopsAt, timeZone)} unless a payment goes through before then.`
+      : `The last charge for ${host} didn't go through. Editing is off for now, and it comes back once a payment goes through.${hosting}`,
+    `To pay, open your Kiln account page and press Update the card on the site's row. That opens Stripe's billing page, where you can change your card and pay the open bill:\n${dashboard}`,
+    'Please pay the open bill there too. Changing the card may not pay it right away.',
     'If something else is going on, reply to this email and tell us.',
   ], whyLine(host));
 }

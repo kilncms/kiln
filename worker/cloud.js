@@ -6071,10 +6071,13 @@ async function stripePaymentFailed(env, inv, at) {
   const subId = idOf(details.subscription) || idOf(inv.subscription);
   const site = subId ? await stripeSite(env, details.metadata && details.metadata.site_id, subId) : null;
   if (!site) return { ignored: 'no subscription this service knows' };
+  // A subscription the site has left behind (it was paid again later by another one): Stripe trying its old bill
+  // once more is nothing the site, its owner or the operator needs to hear of (as in stripeSubscriptionChanged).
+  if (site.stripe_subscription_id && site.stripe_subscription_id !== subId) return { ignored: 'not the subscription this site is paid by now' };
   const applied = await applyStripeState(env, { site, subId, state: STRIPE_STATE.past_due, at });
   // The customer's own email (card-failed.js, CARD_FAILED_NOTE) waits for the five-minute job. Also when this notice
   // came after a newer one: Stripe's "past due" can get here first, and the job looks at how the bill stands then.
-  // First of what follows, so a database that fails here leaves Stripe's next try nothing to say twice.
+  // It never throws: a bill that could not be put down is one the operator is asked to write about, as before.
   const emails = cardFailedNoteOn(env) && (applied || site.stripe_subscription_id === subId) ? await cardFailed(env, { site, invoice: inv, operatorId: await operatorAccountId(env) }) : false;
   if (!applied) return { ignored: 'older than the last change' };
   await noteActivity(env, { account_id: site.account_id, site_id: site.id, kind: 'payment_failed', by: 'stripe' });

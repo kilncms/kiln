@@ -248,22 +248,30 @@ export async function stripeCancel(env, subscriptionId) {
 export const PAST_DUE_GRACE_DAYS = 7;
 
 /**
- * Is a bill that could not be charged still to be paid (card-failed.js)? 'owed' while its invoice is open and its
- * subscription runs; 'not_owed' once it was paid or written off, or the subscription ended or is not the one that
- * was billed; 'unknown' when Stripe cannot be asked or does not say. Two reads; changes nothing, never throws.
+ * Is a bill that could not be charged still to be paid (card-failed.js)? Two reads; changes nothing, never throws.
+ *   'owed'      its invoice is open, and its subscription is past due or unpaid and goes on;
+ *   'not_owed'  it was paid or written off, Stripe has no such bill, or its subscription is over, set to end, in good
+ *               standing, or not the one that was billed;
+ *   'refused'   this key may not read invoices or subscriptions (a restricted key without them, or no valid key);
+ *   'unknown'   Stripe did not say: no answer, too many requests, its own trouble, or no key here.
  */
 export async function stripeBillOwed(env, invoiceId, subscriptionId) {
   if (!env?.STRIPE_SECRET_KEY || !invoiceId || !subscriptionId) return 'unknown';
-  const within = { timeoutMs: 10000 };
-  const inv = await stripeCall(env, 'GET', `/invoices/${encodeURIComponent(invoiceId)}`, null, within);
-  if (!inv.ok || typeof inv.body?.status !== 'string') return 'unknown';
+  const read = async (path) => {
+    const r = await stripeCall(env, 'GET', path, null, { timeoutMs: 10000 });
+    if (r.ok && typeof r.body?.status === 'string') return { body: r.body };
+    return { says: r.status === 404 ? 'not_owed' : r.status === 401 || r.status === 403 ? 'refused' : 'unknown' };
+  };
+  const inv = await read(`/invoices/${encodeURIComponent(invoiceId)}`);
+  if (!inv.body) return inv.says;
   if (inv.body.status !== 'open') return 'not_owed';
   const billed = inv.body.parent?.subscription_details?.subscription ?? inv.body.subscription;
   const billedId = typeof billed === 'string' ? billed : billed?.id || null;
   if (billedId && billedId !== subscriptionId) return 'not_owed';
-  const sub = await stripeCall(env, 'GET', `/subscriptions/${encodeURIComponent(subscriptionId)}`, null, within);
-  if (!sub.ok || typeof sub.body?.status !== 'string') return 'unknown';
-  return ['canceled', 'incomplete', 'incomplete_expired'].includes(sub.body.status) ? 'not_owed' : 'owed';
+  const sub = await read(`/subscriptions/${encodeURIComponent(subscriptionId)}`);
+  if (!sub.body) return sub.says;
+  if (sub.body.cancel_at_period_end || Number(sub.body.cancel_at)) return 'not_owed';
+  return ['past_due', 'unpaid'].includes(sub.body.status) ? 'owed' : 'not_owed';
 }
 
 /**
