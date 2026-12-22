@@ -45,6 +45,7 @@ export const HOST_SECONDS = 20;        // how long the owner's mail waits for th
 export const START_WAITS = [1500, 5000];
 const SWEEP_AT_ONCE = 10;
 const LOCK_S = 60;
+const AGAIN_WAIT_MS = 1500;
 
 // ─── Settings ─────────────────────────────────────────────────────────────────
 
@@ -499,21 +500,35 @@ export async function bringAgain(env, { accountId, id, worker, sign, pkcs1 = nul
  * is started once more by itself before anybody is told that it stopped. The
  * second start is a row of its own with the same `tries`, so it takes none of
  * the person's three, and it is how a stop is known to be the second one.
- * true when the job was started. Never throws.
+ * 'started'; 'theirs' when somebody pressed "Try again" at this very moment,
+ * so that two jobs never write into one repository; 'not_started' when GitHub
+ * would not start it, which startJob has told the operator; 'error' when
+ * something else went wrong; '' when this was the second start already. Never
+ * throws.
  */
 async function startedAgain(env, row, { site, worker, sign, pkcs1, note, now }) {
+  const lock = `bringlock:${row.site_id}`;
+  let mine = false;
   try {
     const had = await env.kiln_cloud.prepare('SELECT COUNT(*) n FROM conversions WHERE site_id = ? AND tries = ?').bind(row.site_id, row.tries).first();
-    if (Number(had && had.n) !== 1) return false;
+    if (Number(had && had.n) !== 1) return '';
+    // The lock of "Try again". A mark can be left over from a minute ago, so the newest copy says whether somebody is at it.
+    const newest = async () => (await lastCopy(env, row.site_id))?.id === row.id;
+    if (await env.KILN.get(lock)) { if (await newest()) await new Promise(r => setTimeout(r, AGAIN_WAIT_MS)); }
+    if (!(await newest())) return 'theirs';
+    mine = true;
+    await env.KILN.put(lock, '1', { expirationTtl: LOCK_S });
     const job = newJob(), at = Math.max(now, Number(row.created_at || 0) + 1);
     await writeRow(env, { job, siteId: row.site_id, accountId: row.account_id, address: row.address, branch: row.branch, tries: Number(row.tries) || 1, now: at, operator: byOperator(row) });
     // what the site's owner had published when the operator's redo started goes with it (publishedMeanwhile)
     if (byOperator(row)) { try { const was = await env.KILN.get(redoKey(row.id)); if (was) await env.KILN.put(redoKey(job), was, { expirationTtl: 2 * 86400 }); } catch { /* the redo goes on */ } }
     console.warn(JSON.stringify({ evt: 'bring_started_again', job, after: row.id, repo: site.repo }));
-    return await startJob(env, { job, address: row.address, repo: site.repo, worker, sign, pkcs1, note, now: at });
+    return await startJob(env, { job, address: row.address, repo: site.repo, worker, sign, pkcs1, note, now: at }) ? 'started' : 'not_started';
   } catch (e) {
     console.warn(JSON.stringify({ evt: 'bring_not_started_again', job: row.id, detail: String((e && e.message) || e).slice(0, 300) }));
-    return false;
+    return 'error';
+  } finally {
+    if (mine) try { await env.KILN.delete(lock); } catch { /* it runs out by itself in a minute */ }
   }
 }
 
@@ -688,7 +703,8 @@ export async function copyAnswered(env, { body, signature, worker, dashboard = '
   const took = await env.kiln_cloud.prepare("UPDATE conversions SET state = ?, reason = ?, pages = ?, rendered = ?, report = ?, done_at = ?, updated_at = ? WHERE id = ? AND state = 'copying'")
     .bind(state, reason, pages, rendered, cutReport(said.report), now, now, job).run();
   if (!changed(took)) return { status: 200, body: { ok: true, already: true } };
-  if (site && reason === 'tool' && await startedAgain(env, row, { site, worker, sign, pkcs1, note, now })) return { status: 200, body: { ok: true, state, again: true } };
+  const again = site && reason === 'tool' ? await startedAgain(env, row, { site, worker, sign, pkcs1, note, now }) : '';
+  if (again === 'started' || again === 'theirs') return { status: 200, body: { ok: true, state, again: true } };
   if (site && state === 'done' && byOperator(row)) await publishedMeanwhile(env, row, site, note);
   if (site && state === 'done' && typeof host === 'function') {
     const waits = typeof later === 'function';
@@ -696,9 +712,9 @@ export async function copyAnswered(env, { body, signature, worker, dashboard = '
     if (waits) later(work); else await work;
   } else if (site) await tellOwner(env, row, { site, state, reason, pages, dashboard, trialDays });
   if (site && state === 'failed') await copyFailed(failed, row, reason);
-  if (reason === 'tool') {
+  if (reason === 'tool' && again !== 'not_started') {   // the start that did not work was told by startJob
     try { await note(`Kiln's copy of ${row.address} stopped`, [`Job: ${job}`, `Repository: ${site.repo}`, `What the job said: ${String(said.reason || 'nothing').replace(/\s+/g, ' ').slice(0, 300)}`, `Try: ${row.tries} of ${MOST_TRIES}`,
-      'This try had been started a second time by itself, and it stopped again.', ...(byOperator(row) ? [STARTED_BY_OPERATOR] : [])]); }
+      ...(again === '' ? ['This try had been started a second time by itself, and it stopped again.'] : []), ...(byOperator(row) ? [STARTED_BY_OPERATOR] : [])]); }
     catch { /* the row says it */ }
   } else if (state === 'failed' && byOperator(row)) {
     // Its owner got no mail (tellOwner), so the operator is told of every try of theirs that did not work, whatever the reason.

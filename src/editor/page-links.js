@@ -52,10 +52,10 @@ export function linksOn(html, rel, { place, places, hosts = [] }) {
 }
 const without = (html, { menu, list }) => cut(html, [...menu, ...list].map(c => ({ ...c, text: '' })));
 
-/** The site's pages by place, and the page's own; null for the home page, which is where everything leads. */
+/** The site's pages by place, and the page's own; null for the home page, which is where everything leads, and for one with another file at the same address (about.html beside about/index.html): the links go on working. */
 function about(site, rel, hosts) {
   const place = placeAt(rel);
-  return place ? { place, hosts, places: new Set([...site.pages, rel].map(placeAt)) } : null;
+  return place && !site.pages.some(p => p !== rel && placeAt(p) === place) ? { place, hosts, places: new Set([...site.pages, rel].map(placeAt)) } : null;
 }
 
 /**
@@ -144,16 +144,18 @@ export async function linksBack({ gh, repo, root: at0 = '', path, gone, head, ho
   const places = new Set([...was.keys()].filter(p => p.startsWith(root) && isOwnPage(p.slice(root.length))).map(p => placeAt(p.slice(root.length))));
   const at = { place, places, hosts };
   const files = [];
+  let left = 0;   // pages where the place of the link can no longer be told
   for (const [p, sha] of was) {
     if (p === path || !then.has(p) || then.get(p) === sha || !now.has(p) || now.get(p) === sha) continue;
     if (now.get(p) === then.get(p)) { files.push({ path: p, sha }); continue; }
     const [before, today] = await Promise.all([readable(gh, repo, p, c.parents[0].sha), readable(gh, repo, p, head.sha)]);
-    if (!before || !today) continue;
+    if (!before || !today) { left++; continue; }
     const on = linksOn(before.text, p.slice(root.length), at);
     // Put in again by hand since: it is not given a second one.
     const there = linksOn(today.text, p.slice(root.length), at);
     const text = putBackInto(today.text, before.text, [...(there.menu.length ? [] : on.menu), ...(there.list.length ? [] : on.list)]);
-    if (text !== null && text !== today.text) files.push({ path: p, text: whole(today, text) });
+    if (text === null) left++;
+    else if (text !== today.text) files.push({ path: p, text: whole(today, text) });
   }
-  return files;
+  return Object.assign(files, { left });
 }

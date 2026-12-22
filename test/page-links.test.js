@@ -13,7 +13,7 @@ import { fakeGitHub } from './github-fake.js';
 import { withFetch } from './worker-harness.js';
 import { menuCuts } from '../src/editor/menu-links.js';
 import { linksOffered, deleteWithLinks, linksOn, tookLinks } from '../src/editor/page-links.js';
-import { bringBack, pageEvent, deletedPath } from '../src/editor/deleted-pages.js';
+import { bringBack, leftWords, pageEvent, deletedPath } from '../src/editor/deleted-pages.js';
 import { ownDialogCopy } from '../src/editor/own-dialogs.js';
 
 const page = (menu, main) => `<!doctype html>\n<html><body>\n<nav data-cms-menu="menu">${menu}</nav>\n<main data-cms="body">${main}</main>\n</body></html>\n`;
@@ -163,4 +163,23 @@ test('History of another page: the change is not that page’s own delete', () =
   assert.equal(pageEvent(m, 'about.html'), 'gone');
   assert.equal(pageEvent(m, 'one.html'), '');
   assert.equal(pageEvent(m), 'gone');
+});
+
+test('a page with another file at the same address keeps its links: they go on working', async () => {
+  const { run } = start({ ...FILES, 'about/index.html': page(MENU, '<p>Us, too</p>') });
+  await run(async (at) => assert.equal(await linksOffered({ ...at, path: 'about.html', text: FILES['about.html'] }), null));
+});
+
+test('brought back: pages where the place of the link was changed since are counted and said', async () => {
+  const { g, run } = start();
+  await run(async (at) => {
+    const parent = g.head();
+    const { commit } = await deleteWithLinks({ ...at, path: 'about.html' });
+    g.commit({ 'index.html': page('<b>Another menu</b>', '<p>x</p>') });
+    const back = await bringBack({ ...at, path: 'about.html', sha: commit.sha, when: '2026-12-01T00:00:00Z', from: [parent], wait });
+    assert.deepEqual([back.ok, back.left], [true, 1]);
+  });
+  assert.equal(leftWords(0), '');
+  assert.match(leftWords(1), /not back on one page, which was changed since\. Add it there/);
+  assert.match(leftWords(3), /not back on 3 pages, which were changed since/);
 });
