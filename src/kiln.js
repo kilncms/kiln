@@ -92,11 +92,16 @@
     // a visitor would have to know to go to /kiln and sign in.
   }
 
+  /** One of Kiln's other scripts, from beside this one. A script added like this never holds the page up. */
+  function add(file) {
+    var s = document.createElement('script');
+    s.src = scriptSrc.replace(/kiln(\.min)?\.js([?#].*)?$/, file);
+    document.head.appendChild(s);
+  }
+
   function loadEditor(mode) {
     window.__KILN_MODE = mode;
-    var s = document.createElement('script');
-    s.src = scriptSrc.replace(/kiln(\.min)?\.js([?#].*)?$/, 'kiln-editor.js');
-    document.head.appendChild(s);
+    add('kiln-editor.js');
   }
 
   /**
@@ -105,11 +110,7 @@
    * page actually uses one of them.
    */
   function loadFeaturesIfUsed() {
-    if (!document.querySelector('[data-kiln-tags],[data-kiln-filters],[data-kiln-gallery],[data-kiln-events],.kiln-doc,form.kiln-form[data-kiln-form]')) return;
-    var s = document.createElement('script');
-    s.src = scriptSrc.replace(/kiln(\.min)?\.js([?#].*)?$/, 'kiln-features.js');
-    s.defer = true;
-    document.head.appendChild(s);
+    if (!document.querySelector('[data-kiln-tags],[data-kiln-filters],[data-kiln-gallery],[data-kiln-events],.kiln-doc,form.kiln-form[data-kiln-form]')) add('kiln-features.js');
   }
 
   /** The dedicated Kiln entry page, served at /kiln (kiln.html at the site root). */
@@ -175,8 +176,8 @@
   function renderLoginInterface() {
     if (!cfg.worker) {
       document.body.innerHTML =
-        '<p style="font:15px/1.5 -apple-system,BlinkMacSystemFont,sans-serif;padding:2rem;color:#444">' +
-        'Kiln isn’t configured for this site yet (missing <code>worker</code> URL in kiln-config.js).</p>';
+        '<p style="font:15px sans-serif;padding:2rem">' +
+        'Kiln is not set up here yet: kiln-config.js has no <code>worker</code>.</p>';
       return;
     }
     var returnTo = cfg.home || '/';
