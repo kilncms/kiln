@@ -403,5 +403,7 @@ test('visible, in a browser: a folder named from where the command runs (--out=s
   assert.equal(r.code, 0, r.out);
   const report = readFileSync(path.join(TMP, 'beside', 'RESCUE-REPORT.md'), 'utf8');
   assert.ok(!/did not come across|do not show/.test(report), report);
-  for (const href of ['', 'still/']) assert.equal(readFileSync(path.join(TMP, 'beside', href, 'index.html'), 'utf8'), readFileSync(path.join(looks.with.dir, href, 'index.html'), 'utf8'), 'the same pages as with the folder named in full');
+  // (three pages are looked at side by side, and a rule is named s1, s2... by the page that needed it first: the names may change places from run to run)
+  const page = (...at) => { const names = []; return readFileSync(path.join(...at, 'index.html'), 'utf8').replace(/(?<=data-kiln-shown=")[^"]*/g, v => v.split(' ').map(n => { if (!names.includes(n)) names.push(n); return `rule ${names.indexOf(n) + 1}`; }).join(' ')); };
+  for (const href of ['', 'still/']) assert.equal(page(TMP, 'beside', href), page(looks.with.dir, href), 'the same pages as with the folder named in full');
 });
