@@ -269,7 +269,7 @@ test('site: the people count and roles (never who), the recent commits, hosting,
   assert.equal(r.body.added_way, 'starter');
   assert.deepEqual(r.body.people, { count: 3, roles: { editor: 2, member: 1 } });
   assert.equal(r.body.commits.length, 10);
-  assert.deepEqual(Object.keys(r.body.commits[0]).sort(), ['at', 'author', 'kiln', 'url']);
+  assert.deepEqual(Object.keys(r.body.commits[0]).sort(), ['at', 'author', 'did', 'kiln', 'url', 'who']);
   assert.equal(r.body.commits[1].kiln, true);
   assert.equal(r.body.hosting.state, 'live');
   assert.equal(r.body.hosting.url, 'https://ada-start.kiln.site');
