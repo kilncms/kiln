@@ -35,7 +35,13 @@ export function goingLiveLabel(waiting, now = Date.now()) {
 }
 const LONGER = 'longer than usual this time';
 /** Has a change that was saved at `started` been on its way for longer than "usually under a minute" allows? */
-export const takesLong = (started, now = Date.now()) => now - started > 75 * 1000;
+const takesLong = (started, now) => now - started > 75 * 1000;
+/** How long the site takes to show a new page, in the dialog that waits for it, and the words once it has taken longer. */
+export const TAKES = '<span class="kiln-takes">which usually takes under a minute</span>';
+export function sayLonger(status, started, now = Date.now()) {
+  const said = takesLong(started, now) && status.querySelector('.kiln-takes');
+  if (said) said.textContent = 'which is taking longer than usual this time';
+}
 
 /**
  * The commit message a page publish gets; `keys` are the edited fields, in

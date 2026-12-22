@@ -50,7 +50,7 @@ import { initTheme, openThemePanel } from './theme.js';
 import { initComments, openComments, commentsTick, resumeComment, typedComment } from './comments.js';
 import { initAssist, openAssistMenu, assistAltText, draftFill } from './assist.js';
 import { initBlocks } from './blocks.js';
-import { publishLabel, editCommitMessage, setCommitMessage, setCommitLine, goingLiveLabel, takesLong, initGuide, guideSync, guidePublished, guideUndone, guideWaiting, START_URL, START_LABEL } from './firstrun.js';
+import { publishLabel, editCommitMessage, setCommitMessage, setCommitLine, goingLiveLabel, TAKES, sayLonger, initGuide, guideSync, guidePublished, guideUndone, guideWaiting, START_URL, START_LABEL } from './firstrun.js';
 import { revertPublish, publishRecord, restage } from './undo-publish.js';
 import { latestStamp, isStale, UPDATE_COMMAND } from './update-check.js';
 import { hasGrant, offersMakeEditable, helpUrl, startLine } from './grants.js';
@@ -7348,13 +7348,6 @@ function newContent() {
       m.querySelector('#kiln-np-said').textContent = err.unsure || stopped(err, 'created', typedIn(form)) || notDone('Nothing was created.', err);
     } finally { sent(); }
   };
-}
-
-/** How long the site takes to show a new page, in the dialog that waits for it, and the words once it has taken longer. */
-const TAKES = '<span class="kiln-takes">which usually takes under a minute</span>';
-function sayLonger(status, started) {
-  const said = takesLong(started) && status.querySelector('.kiln-takes');
-  if (said) said.textContent = 'which is taking longer than usual this time';
 }
 
 /** The site answered with its members' sign-in page: this browser is not signed in there, so whether the page is up yet cannot be seen from here. */

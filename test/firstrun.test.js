@@ -6,7 +6,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { publishLabel, editCommitMessage, goingLiveLabel, guideStep, guideCardCopy, diffSnippet, placeTip, sideForHeading, initGuide, guideSync, guidePublished, guideUndone, tipWords, guideSaid, TIP_OVER_ROW } from '../src/editor/firstrun.js';
+import { publishLabel, editCommitMessage, goingLiveLabel, TAKES, sayLonger, guideStep, guideCardCopy, diffSnippet, placeTip, sideForHeading, initGuide, guideSync, guidePublished, guideUndone, tipWords, guideSaid, TIP_OVER_ROW } from '../src/editor/firstrun.js';
 
 test('publishLabel: says how many edits will go out', () => {
   assert.equal(publishLabel(0), 'Publish');                 // an upload with no field edit still publishes
@@ -40,6 +40,16 @@ test('goingLiveLabel: a change that has been on its way for longer than a minute
   const back = at(100, { going: 'Brought back. “/a.html” is going live… about two minutes', notYet: now - 10000 });
   assert.equal(goingLiveLabel([back], now), back.going);
   assert.equal(goingLiveLabel([{ ...back, notYet: now - 80000 }], now), 'Brought back. “/a.html” is going live… longer than usual this time');
+});
+
+test('the dialog of a new page: "usually takes under a minute" gives way once it has taken longer', () => {
+  const said = { textContent: TAKES.replace(/<[^>]+>/g, '') };
+  const status = { querySelector: (sel) => (sel === `.${/class="([^"]+)"/.exec(TAKES)[1]}` ? said : null) };
+  sayLonger(status, 1e12 - 50000, 1e12);
+  assert.equal(said.textContent, 'which usually takes under a minute');
+  sayLonger(status, 1e12 - 80000, 1e12);
+  assert.equal(said.textContent, 'which is taking longer than usual this time');
+  sayLonger({ querySelector: () => null }, 0, 1e12);   // a dialog that says something else by now
 });
 
 test('goingLiveLabel: after "Published." the wait for the host is not called publishing again', () => {
