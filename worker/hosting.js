@@ -44,6 +44,7 @@ import { detectGenerators } from '../src/adapters/detect.js';
 import { membersArea, SIGN_IN_FILE, FIRST_PAGE, CLOSED_FILE } from '../src/members-area.js';
 import { dayWords } from './mail.js';
 import { MEMBERS_GATE_MODULE } from './members-gate.js';
+import { notFoundPage, NOT_FOUND_FILE, HOME_BYTES } from './not-found.js';
 
 const CF = 'https://api.cloudflare.com/client/v4';
 const COMPATIBILITY_DATE = '2026-06-01';
@@ -186,6 +187,12 @@ export async function fingerprint(sha, path) {
   return hex(await crypto.subtle.digest('SHA-256', data)).slice(0, 32);
 }
 
+/** A file of ours that goes up beside the site's own: its text stands in for git's id, so the same text is sent once. */
+async function ourFile(path, text) {
+  const bytes = new TextEncoder().encode(text);
+  return { path, sha: `ours:${hex(await crypto.subtle.digest('SHA-256', bytes))}`, size: bytes.byteLength, bytes };
+}
+
 /** The list Cloudflare is handed ({ '/path': { hash, size } }), and which file each fingerprint is. */
 export async function buildManifest(files) {
   const manifest = {}, byHash = new Map();
@@ -218,9 +225,10 @@ async function cloudflare(env, method, path, { json, form, bearer } = {}) {
 
 /**
  * A repository's files at the head of `branch`, or of its default branch when none is named: { state, branch, head, entries }.
- * When `commit` is given, the files are that commit's, and where the branch points now is not asked.
+ * When `commit` is given, the files are that commit's, and where the branch points now is not asked. When the head is
+ * `have`, the listing is not read and the state is 'same'.
  */
-export async function readTree({ token, repo, branch: named = null, commit = null }) {
+export async function readTree({ token, repo, branch: named = null, commit = null, have = null }) {
   const meta = await gh(token, 'GET', `/repos/${repo}`);
   if ([401, 403, 404].includes(meta.status)) return { state: 'no_access' };
   if (!meta.ok) return { state: 'github' };
@@ -231,6 +239,7 @@ export async function readTree({ token, repo, branch: named = null, commit = nul
     if (ref.status === 404 || ref.status === 409) return { state: 'empty', branch };
     if (!ref.ok) return { state: 'github' };
     head = (await ref.json())?.object?.sha;
+    if (have && head === have) return { state: 'same', branch, head };
   }
   const listing = await gh(token, 'GET', `/repos/${repo}/git/trees/${head}?recursive=1`);
   if (!listing.ok) return { state: 'github' };
@@ -282,6 +291,23 @@ async function inTurnBySize(items, sizeOf, fn) {
   return out;
 }
 
+/**
+ * The page for an address that is not there (not-found.js), for a site with no /404.html of its own, or null for a site
+ * that has one. Its words come from the home page, so that one file is read for every copy; the bytes that were read are
+ * kept on the file's entry, and are sent from there when Cloudflare asks for it. A home page that cannot be read costs
+ * the site its name on that page, never the copy.
+ */
+async function notFoundFor({ token, repo, files, called }) {
+  if (files.length >= LIMITS.files || files.some(f => f.path === NOT_FOUND_FILE)) return null;
+  const home = files.find(f => f.path === '/index.html');
+  let text = null;
+  if (home.size <= HOME_BYTES) {
+    try { home.bytes = await fileBytes(token, repo, home.sha); text = new TextDecoder().decode(home.bytes); }
+    catch { text = null; }
+  }
+  return ourFile(NOT_FOUND_FILE, notFoundPage({ home: text, name: called }));
+}
+
 async function settingsText(token, repo, entry) {
   if (!entry || Number(entry.size) > LIMITS.settingsBytes) return null;
   try { return new TextDecoder('utf-8', { fatal: true }).decode(await fileBytes(token, repo, entry.sha)); }
@@ -324,12 +350,23 @@ async function settingsText(token, repo, entry) {
  * the commit of the built branch that is up already, so nothing is sent. What
  * is published is the built branch as it is: its files under members/ are
  * guarded or left out exactly as a plain site's are, and its `_headers` and
- * `_redirects` are the ones in the built branch.
+ * `_redirects` are the ones in the built branch. For a plain site `have` is
+ * the commit that is up, and 'same' says the branch still stands there.
+ *
+ * A site with no /404.html is given a small page of ours for the addresses
+ * that are not there (notFoundFor above); `called` is the name on the site's
+ * row, for a home page that says none. It is not one of the site's files, so
+ * it is not in `files` or `sent`.
+ *
+ * `still` is asked before each group of files is sent, and, with true, at the
+ * last moment before the deploy: may this copy go on? When it may not (another
+ * copy of the site has begun meanwhile), it stops with the HostingError
+ * 'overtaken' and deploys nothing, so an older copy never replaces a newer one.
  */
-export async function deploySite(env, { token, repo, name, first = false, siteId = null, branch = null, commit = null, preview = false, have = null }) {
+export async function deploySite(env, { token, repo, name, first = false, siteId = null, branch = null, commit = null, preview = false, have = null, called = '', still = async () => true }) {
   if (!hostingOn(env)) throw new HostingError('not_set_up');
   const started = Date.now();
-  let tree = await readTree({ token, repo, branch, commit });
+  let tree = await readTree({ token, repo, branch, commit, have });
   if (tree.state !== 'ok') return tree;
   let built = null;
   if (!branch && !commit && !preview) {
@@ -360,11 +397,13 @@ export async function deploySite(env, { token, repo, name, first = false, siteId
   if (!files.some(f => f.path === '/index.html')) return say({ state: 'no_home', branch: tree.branch, head: tree.head });
   if (files.length > LIMITS.files) return say({ state: 'too_big', branch: tree.branch, head: tree.head, fileCount: files.length });
 
-  const { manifest, byHash } = await buildManifest(files);
+  const missing = await notFoundFor({ token, repo, files, called });
+  const { manifest, byHash } = await buildManifest(missing ? [...files, missing] : files);
   const script = `/workers/scripts/${encodeURIComponent(name)}`;
   const session = (await cloudflare(env, 'POST', `${script}/assets-upload-session`, { json: { manifest } })).result || {};
   const buckets = session.buckets || [];
-  const wanted = buckets.reduce((n, b) => n + b.length, 0);
+  const ours = missing ? manifest[missing.path].hash : null;
+  const wanted = buckets.reduce((n, b) => n + b.filter(h => h !== ours).length, 0);
   if (wanted > LIMITS.newFiles) return say({ state: 'too_big', branch: tree.branch, head: tree.head, fileCount: files.length, newFiles: wanted });
 
   // With nothing to send, the first answer already carries the token that
@@ -375,12 +414,15 @@ export async function deploySite(env, { token, repo, name, first = false, siteId
   // file is its text (inside its File), never its bytes beside it. A group is still sent in one request, as
   // Cloudflare lays the groups out, so a whole group's text is held, and held once more while it is written out.
   let bytesSent = 0, largest = 0;
+  const mayGoOn = async (last) => { if (!(await still(last))) throw new HostingError('overtaken'); };
   for (const bucket of buckets) {
+    await mayGoOn(false);
     let groupBytes = 0;
     const parts = await inTurnBySize(bucket, (hash) => byHash.get(hash)?.size || 0, async (hash) => {
       const f = byHash.get(hash);
       if (!f) throw new HostingError('cloudflare', `asked for a file that is not in the list: ${hash}`);
-      const bytes = await fileBytes(token, repo, f.sha);
+      const bytes = f.bytes || await fileBytes(token, repo, f.sha);
+      f.bytes = null;
       groupBytes += bytes.byteLength;
       return { hash, file: new File(base64Pieces(bytes), hash, { type: contentType(f.path) }) };
     });
@@ -393,7 +435,7 @@ export async function deploySite(env, { token, repo, name, first = false, siteId
   }
   if (!done) throw new HostingError('cloudflare', 'every file was sent but Cloudflare did not say the set is complete');
 
-  const config = { html_handling: 'auto-trailing-slash', not_found_handling: manifest['/404.html'] ? '404-page' : 'none' };
+  const config = { html_handling: 'auto-trailing-slash', not_found_handling: manifest[NOT_FOUND_FILE] ? '404-page' : 'none' };
   const ownHeaders = await settingsText(token, repo, headers);
   const headersText = preview ? `${ownHeaders ? `${ownHeaders.replace(/\s+$/, '')}\n\n` : ''}${PREVIEW_HEADERS}` : ownHeaders;
   const ownRedirects = await settingsText(token, repo, redirects);
@@ -418,6 +460,7 @@ export async function deploySite(env, { token, repo, name, first = false, siteId
   const metadata = new FormData();
   metadata.append('metadata', JSON.stringify(meta));
   if (members === 'on') metadata.append(GATE_FILE, new File([MEMBERS_GATE_MODULE], GATE_FILE, { type: 'application/javascript+module' }), GATE_FILE);
+  await mayGoOn(true);
   await cloudflare(env, 'PUT', script, { form: metadata });
   // A new Worker has no address until it is switched on. Asked once; asking
   // again later would only repeat it.

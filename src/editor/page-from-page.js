@@ -492,6 +492,12 @@ function readHomeTitle(title, doc) {
   return { site, join: only ? joins[0] : ' | ', end: !(only && pieces[0] === site) };
 }
 
+/** What a site calls itself, from the file of its home page alone: og:site_name, or the name in its title. '' when neither says. */
+export function siteNameOf(html) {
+  const doc = parse(html), title = titleIn(doc);
+  return ogName(doc) || (title && readHomeTitle(title, doc)?.site) || '';
+}
+
 function rewriteHead(html, known, { title, description, href, origin, kind, home }) {
   const doc = parse(html, { sourceCodeLocationInfo: true });
   const head = find(doc, n => n.tagName === 'head');
