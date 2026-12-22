@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseBlockManifest, blockTitleFromPath, collectCmsKeys, uniquifyCmsKeys, nearGaps, yieldsTo, clearOf } from '../src/editor/blocks.js';
+import { parseBlockManifest, blockTitleFromPath, collectCmsKeys, uniquifyCmsKeys, nearGaps, yieldsTo, clearOf, toShow } from '../src/editor/blocks.js';
 import { readFileSync } from 'node:fs';
 import { indexHtml, insertAfterNthTag } from '../src/engine.js';
 
@@ -173,4 +173,21 @@ test('a tap on a part of one line opens the part: no divider comes up over the w
   const boxes = [{ top: 195, bottom: 239 }, { top: 287, bottom: 331 }], words = { top: 217, bottom: 247 };
   assert.deepEqual(clearOf(nearGaps(2, 1), boxes, words), [1], 'the one below the text still shows');
   assert.deepEqual(clearOf([0, 1], boxes, { top: 239, bottom: 287 }), [0, 1], 'words that only touch a divider are not under it');
+});
+
+test('a small picture of a slider shows the slide that is up, and what waits to fade in is shown', () => {
+  const stage = {}, box = (left, top, w = 600, h = 200) => ({ left, top, right: left + w, bottom: top + h });
+  const part = (name, hidden, laid, { classes = ['review'], tag = 'DIV', of = stage, drawn = laid } = {}) => ({ name, hidden, laid, drawn, of, sort: { tag, classes } });
+  const shown = (...parts) => toShow(parts).map(p => p.name);
+  // nine reviews in one place, the second is up
+  assert.deepEqual(shown(...Array.from({ length: 9 }, (_, i) => part(i, i !== 1, box(0, 0), { classes: i === 1 ? ['review', 'active'] : ['review'], drawn: box(0, i === 1 ? 0 : 14) }))), []);
+  assert.deepEqual(shown(part('a', true, box(0, 0)), part('b', true, box(0, 0)), part('c', true, box(0, 0))), ['a'], 'none is up: the first');
+  // slides in a row, each moved back over the first
+  assert.deepEqual(shown(part('a', false, box(0, 0)), part('b', true, box(600, 0), { drawn: box(0, 0) }), part('c', true, box(1200, 0), { drawn: box(0, 0) })), []);
+  // lines and cards that wait: one under the other, side by side, and drawn a little lower than they will be
+  assert.deepEqual(shown(part('a', false, box(0, 0, 600, 24)), part('b', true, box(0, 24, 600, 24), { drawn: box(0, 48, 600, 24) }), part('c', false, box(0, 48, 600, 24))), ['b']);
+  assert.deepEqual(shown(part('a', true, box(0, 0, 200)), part('b', true, box(210, 0, 200)), part('c', true, box(420, 0, 200))), ['a', 'b', 'c']);
+  // words that fade in over a picture are not a slide of it
+  assert.deepEqual(shown(part('photo', false, box(0, 0), { tag: 'IMG', classes: [] }), part('words', true, box(0, 0), { classes: ['over'] })), ['words']);
+  assert.deepEqual(shown(part('photo', false, box(0, 0), { classes: ['bg'] }), part('words', true, box(0, 0), { classes: ['over'] })), ['words']);
 });

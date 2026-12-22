@@ -6365,6 +6365,147 @@ async function runForms(browser, size) {
   }
 }
 
+/**
+ * What is made from a site's own pages ("made from own pages"), on a stand-in for a copied site: every page starts
+ * with a small label in capitals, and the home page has reviews that lie over each other, one of them up.
+ *   - New post or page: the new page's text is in the style of the running text, and looks the same while it is typed
+ *     and once it is kept, a list and a heading made in a paragraph too;
+ *   - + Add section: the small picture shows the one review a visitor sees, and what waits to fade in.
+ */
+async function runFromOwnPages(browser, size) {
+  const phone = size.width < 600;
+  const scope = `${size.width}x${size.height} made from own pages`;
+  const WORKER = 'https://worker.invalid', REPO = 'acme/site', S = '1'.repeat(64);
+  const CSS = `body{margin:0;font:18px/1.6 Georgia,serif;color:#222}header,main,footer{padding:24px 6vw}nav a{margin-right:16px}h1{font-size:2.2em}h2{font-size:1.5em}
+    .tx-1{font:600 12px/1.4 Arial,sans-serif;letter-spacing:.3em;text-transform:uppercase;color:#a67c00}.tx-2{font-size:15px;color:#777}.copy{color:#234;max-width:34em}
+    .stage{position:relative;min-height:220px}.review{position:absolute;inset:0;opacity:0;transform:translateY(14px)}.review.on{opacity:1;transform:none}
+    .fade{opacity:0;transform:translateY(28px)}`;
+  const SAY = 'We keep the house open all year, and the fire is lit from the first cold evening until the spring comes round again.';
+  const wrap = (title, main) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${title} | Mill</title><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/mill.css"></head><body><header><nav data-cms-menu="main"><a href="/">Home</a><a href="/house.html">The house</a><a href="/rules.html">Rules</a><a href="/food.html">Food</a></nav></header><main>${main}</main><footer><p>The Mill, 1 River Road</p></footer><script src="/assets/kiln-config.js"></script><script src="/assets/kiln.js" defer></script></body></html>`;
+  const reviews = ['one', 'two', 'three', 'four', 'five'].map((n, i) => `<div class="review${i === 1 ? ' on' : ''}"><blockquote>Guest ${n} says that it was the best stay of the year.</blockquote><cite>Guest ${n}</cite></div>`).join('');
+  const text = (t, more = '') => wrap(t, `<p class="tx-1">Good to know</p><h1>${t}</h1><p class="tx-2">Last updated in July</p><h2>First</h2><p class="copy">${SAY} ${SAY}</p><h2>Second</h2><p class="copy">${SAY}</p>${more}<div data-cms="note"><p class="tx-1">Before you come</p></div>`);
+  const w = { files: {
+    'index.html': wrap('Home', `<section><p class="tx-1">Welcome</p><h1>The Mill</h1><p class="copy">${SAY}</p></section><section><h2>What guests say</h2><div class="stage">${reviews}</div></section><section><h2 class="fade">Come and see</h2><p class="copy fade">${SAY}</p></section>`),
+    'house.html': text('The house'), 'rules.html': text('Rules', `<p class="lede fade">${SAY} ${SAY} ${SAY} ${SAY}</p>`), 'food.html': text('Food'),
+  }, trees: [], blocked: [], errors: [] };
+  const context = await browser.newContext({ viewport: size, isMobile: phone, hasTouch: phone });
+  await context.addInitScript(([S, repo]) => { try { localStorage.setItem('kiln_guide', '1'); localStorage.setItem('kiln_admin', JSON.stringify({ session: S, login: 'erik', repo, exp: Date.now() + 9e9 })); } catch { /* ignore */ } }, [S, REPO]);
+  await context.route('**/*', async (route) => {
+    const req = route.request(), u = new URL(req.url()), m = req.method(), p = decodeURIComponent(u.pathname);
+    const json = (body, status = 200) => route.fulfill({ status, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': ORIGIN }, body: JSON.stringify(body) });
+    if (u.origin === ORIGIN) {
+      if (p.endsWith('kiln-config.js')) return route.fulfill({ contentType: 'text/javascript', body: `window.KILN = { repo: '${REPO}', branch: 'main', worker: '${WORKER}', styles: [] };` });
+      if (p === '/mill.css') return route.fulfill({ contentType: 'text/css', body: CSS });
+      const f = w.files[p === '/' ? 'index.html' : p.slice(1)];
+      return f ? route.fulfill({ contentType: 'text/html', body: f }) : route.continue();
+    }
+    if (u.protocol === 'data:' || u.protocol === 'blob:') return route.continue();
+    if (u.origin === 'https://raw.githubusercontent.com') return route.abort();
+    if (u.origin !== WORKER) return refuse(route, w.blocked);
+    if (m === 'OPTIONS') return route.fulfill({ status: 204, headers: { 'Access-Control-Allow-Origin': ORIGIN, 'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-Kiln-Session, Accept', 'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, OPTIONS' } });
+    if (p === '/healthz') return json({ ok: true, modes: ['html', 'source'], adapters: ['astro'], ownerSessions: true });
+    if (p === '/auth/session') return json({ ok: true, role: 'owner', login: 'erik', repo: REPO, exp: Date.now() + 9e9 });
+    if (p === '/presence') return json({ ok: true, others: [], online: [], scope: null });
+    if (!p.startsWith('/gh/')) return json({ ok: true, items: [], comments: [], suggestions: [], schedules: [], people: [] });
+    const at = `/gh/repos/${REPO}`;
+    if (p === '/gh/user') return json({ login: 'erik' });
+    if (p.startsWith(`${at}/contents/`)) { const f = w.files[p.slice(`${at}/contents/`.length)]; return f ? json({ sha: `s${f.length}`, content: Buffer.from(f).toString('base64'), encoding: 'base64' }) : json({ message: 'Not Found' }, 404); }
+    if (p === `${at}/git/ref/heads/main`) return json({ object: { sha: 'head' } });
+    if (p.startsWith(`${at}/git/commits/`) && m === 'GET') return json({ sha: 'head', tree: { sha: 'tree' } });
+    if (p.startsWith(`${at}/git/trees`) && m === 'GET') return json({ sha: 'tree', truncated: false, tree: Object.entries(w.files).map(([path, f]) => ({ path, type: 'blob', sha: `s${f.length}`, size: f.length })) });
+    if (p === `${at}/git/trees`) { w.trees.push(JSON.parse(req.postData() || '{}')); return json({ sha: 'tree2' }, 201); }
+    if (p === `${at}/git/commits`) return json({ sha: 'commit1', tree: { sha: 'tree2' } }, 201);
+    if (p.startsWith(`${at}/git/refs/`)) { for (const t of w.trees.at(-1)?.tree || []) if (typeof t.content === 'string') w.files[t.path] = t.content; return json({ object: { sha: 'commit1' } }); }
+    if (p.includes('/deployments')) return json([]);
+    if (p.endsWith('/status')) return json({ total_count: 0 });
+    return json({ message: 'Not Found' }, 404);
+  });
+  const page = await context.newPage();
+  page.on('pageerror', (e) => w.errors.push(String(e)));
+  page.on('dialog', (d) => d.accept().catch(() => {}));
+  const press = (l) => (phone ? l.tap() : l.click());
+  const shot = async (step) => { if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `own-${step}-${size.width}.png`) }); };
+  const go = async (file) => { await page.goto(new URL(`/${file}`, ORIGIN).href, { waitUntil: 'load' }); await page.locator('#kiln-fab').waitFor({ state: 'visible', timeout: 15000 }); await page.waitForTimeout(700); };
+  /** How each line of a part is drawn: its words, capitals, letters, color and size. */
+  const looks = (part) => part.evaluate((el) => [...el.querySelectorAll('p, li, h2, h3')].filter(n => n.textContent.trim() && ![...n.children].some(c => /^(P|LI|UL|OL|H2|H3)$/.test(c.tagName))).map(n => { const c = getComputedStyle(n); return [n.textContent.trim(), c.textTransform, c.letterSpacing, c.color, c.fontSize, c.fontFamily, c.marginTop].join(' '); }));
+  try {
+    // ── a new page ──
+    await go('rules.html');
+    await press(page.locator('#kiln-fab'));
+    await page.waitForTimeout(300);
+    await press(page.locator('#kiln-newpost').filter({ visible: true }).first());
+    await page.locator('#kiln-np-title').waitFor({ state: 'visible', timeout: 5000 });
+    await page.locator('input[name="kiln-new-kind"][value="page"]').check({ force: true });
+    await page.locator('#kiln-np-start').waitFor({ state: 'visible', timeout: 8000 });
+    await page.locator('#kiln-np-title').fill('Getting here');
+    await press(page.locator('#kiln-np-go'));
+    for (let i = 0; i < 80 && !w.trees.length; i++) await page.waitForTimeout(100);
+    await page.waitForTimeout(500);
+    const file = Object.keys(w.files).find(f => /getting-here/.test(f)), body = /data-cms="page_body"[^>]*>([\s\S]*?)<\/div>/.exec(w.files[file] || '')?.[1] || '';
+    check(scope, 'a new page\'s text is in the style of the page\'s running text, not in that of the small label at its top or of words that wait to fade in', body.trim() === '<p class="copy"><br></p>', body.trim());
+    if (file) {
+      await go(file);
+      const part = page.locator('[data-cms="page_body"]');
+      await press(part);
+      await page.waitForTimeout(400);
+      await page.keyboard.type('We are a short walk from the station.');
+      const line = await looks(part);
+      check(scope, 'and what is typed there is no line in capitals', line.length === 1 && / none normal rgb\(34, 51, 68\) 18px /.test(line[0]), line.join(' | '));
+      await shot('new-page');
+      await press(page.locator('#kiln-toolbar .kiln-tb-save'));
+      await page.waitForTimeout(300);
+    }
+    // ── a list under a label ──
+    await go('house.html');
+    const note = page.locator('[data-cms="note"]');
+    await note.scrollIntoViewIfNeeded();
+    await press(note);
+    await page.waitForTimeout(400);
+    await note.evaluate((el) => { const t = el.querySelector('p').firstChild, s = getSelection(); s.setBaseAndExtent(t, t.length, t, t.length); });
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('Bring boots');
+    await press(page.locator('#kiln-toolbar [data-cmd="insertUnorderedList"]'));
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('Bring a torch');
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('See you soon');
+    await page.waitForTimeout(200);
+    const typed = await looks(note);
+    await shot('list-typed');
+    await press(page.locator('#kiln-toolbar .kiln-tb-save'));
+    await page.waitForTimeout(400);
+    const kept = await looks(note);
+    await shot('list-kept');
+    check(scope, 'a list looks the same while it is typed and once it is kept', kept.length === 4 && JSON.stringify(typed) === JSON.stringify(kept), `${typed.join(' | ')} THEN ${kept.join(' | ')}`);
+    check(scope, 'nothing of how it was drawn is kept', !/style=|<font/.test(await note.innerHTML()), await note.innerHTML());
+    check(scope, 'and is not in the capitals of the label it was made under', kept.filter(l => /^Bring/.test(l)).every(l => / none normal /.test(l)), kept.join(' | '));
+    // ── a section with slides ──
+    await go('index.html');
+    await page.locator('.kiln-block-gap button').first().evaluate(b => b.click());
+    const cards = page.locator('.kiln-own-sec');
+    await cards.first().waitFor({ state: 'visible', timeout: 8000 });
+    const pictureOf = async (words) => {
+      const c = cards.filter({ hasText: words }).first();
+      await c.scrollIntoViewIfNeeded();
+      await page.waitForTimeout(900);
+      return c.evaluate((el) => { const d = el.querySelector('iframe')?.contentDocument; return !d ? null : [...d.querySelectorAll('.kiln-added .review, .kiln-added .fade')].filter(n => Number(getComputedStyle(n).opacity) > 0.05).map(n => n.textContent.trim().slice(0, 12)); });
+    };
+    const guests = await pictureOf('What guests say');
+    await shot('sections');
+    check(scope, 'the small picture of slides that lie over each other shows the one that is up', JSON.stringify(guests) === '["Guest two sa"]', JSON.stringify(guests));
+    check(scope, 'and the picture of a section that waits to fade in shows it all', (await pictureOf('Come and see'))?.length === 2);
+    await cards.filter({ hasText: 'What guests say' }).first().click({ force: true });
+    await page.waitForTimeout(500);
+    const added = await page.locator('main .kiln-added .review').evaluateAll(els => els.filter(n => Number(getComputedStyle(n).opacity) > 0.05).length);
+    await page.locator('main .kiln-added').first().scrollIntoViewIfNeeded().catch(() => {});
+    await shot('section-added');
+    check(scope, 'and so does the copy that was added', added === 1, `${added} shown`);
+    check(scope, 'no script errors', w.errors.length === 0, w.errors.join(' | ').slice(0, 200));
+    check(scope, 'nothing outside the local server was needed', w.blocked.length === 0, w.blocked.slice(0, 3).join(', '));
+  } finally { await context.close(); }
+}
+
 const browser = await engine.launch();
 const guarded = async (label, fn) => {
   if (ONLY && !label.includes(ONLY)) return;
@@ -6424,6 +6565,8 @@ try {
   for (const size of [SIZES[0], SIZES[1]]) await guarded(`${size.width}x${size.height} owner       `, () => runOwner(browser, size));
   // forms: Add a section offers Form only when the service says forms are on; the panel, the page's plain form, Publish, a refusal, a phone
   for (const size of SIZES.slice(0, 3)) await guarded(`${size.width}x${size.height} forms       `, () => runForms(browser, size));
+  // a new page's text, a list under a small label, and the pictures in "Add a section", on a site whose pages start with a label in capitals
+  for (const size of [SIZES[0], SIZES[1]]) await guarded(`${size.width}x${size.height} made from own pages`, () => runFromOwnPages(browser, size));
 } finally { await browser.close(); }
 
 console.log(lines.join('\n'));

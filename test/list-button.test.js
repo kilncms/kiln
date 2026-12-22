@@ -166,7 +166,7 @@ test('the editor: the buttons, Backspace, Undo and what is kept all go through t
   const main = readFileSync(new URL('../src/editor/main.js', import.meta.url), 'utf8');
   assert.match(main, /if \(oneBlock\) \{ setStatus\(NO_LIST_HERE, 'idle'\); el\.focus\(\); return; \}\s*\n\s*el\.focus\(\);\s*\n\s*pressList\(el, cmd, browserList\(\)\);/);
   assert.match(main, /e\.inputType === 'deleteContentBackward' \? richPartAt\(e\.target\) : null;/);
-  assert.match(main, /if \(el\) afterUndo\(el, e\.inputType, browserList\(\)\);/);
+  assert.match(main, /afterUndo\(el, e\.inputType, browserList\(\)\);\s*\n\s*showAsKept\(el\);/);
   assert.match(main, /if \(holdsBlocks\(el\.tagName\)\) return tidyTyped\(box, state\.active === el \? openedWith : \{\}\)\.innerHTML;/);
   const open = main.slice(main.indexOf('function withOpenBox('), main.indexOf('function openListHtml('));
   assert.equal(open.match(/heldHtml\(el/g).length, 4, 'the copy kept in the browser while typing, and what it is compared with');
