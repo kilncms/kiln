@@ -10,7 +10,7 @@ import os from 'node:os';
 import { findBrowser, loadPlaywright, startBrowser } from '../cli/render.mjs';
 import { attrsByNumber, carryMenu, changeMenu, graft, menuLines, opsOf, planMenu, unmarked, without } from '../cli/menus.mjs';
 import * as MENUS from '../cli/menus.mjs';
-import { changedPoints, leftOut, partsOf, strangers } from '../cli/seen.mjs';
+import { changedPoints, goneFrom, leftOut, partsOf, saidBy, strangers } from '../cli/seen.mjs';
 import { withoutCommands } from '../worker/bring.js';
 import { stampPage, treeOf, unstampPage } from '../cli/visible.mjs';
 import { autotag } from '../src/autotag.js';
@@ -154,6 +154,14 @@ test('seen: what comes in sight when the menu opens and was not in the old open 
   assert.equal(strangers({ shut: [], open: look(html, url, ['Rye']), seen: anew, page, url }).length, 0);
 });
 
+test('seen: a link the old script took off its page is found with the row it stood in, and one it drew anew is not', () => {
+  const html = stampPage('<body><nav><ul><li><a href="/a/">A page</a></li><li><b>Staff</b><a href="/s/">Staff door</a></li><li><a href="/b/">Drawn anew</a></li></ul></nav></body>'), page = partsOf(html), k = (tag, words) => [...page].find(([, p]) => p.tag === tag && saidBy(page, [...page].find(([, q]) => q === p)[0]).includes(words))[0];
+  const nav = k('nav', 'Staff'), row = k('li', 'Staff'), away = new Set([row, k('b', 'Staff'), k('a', 'Staff'), k('a', 'Drawn')]), here = [...page.keys()].filter(x => !away.has(x)), url = 'https://old.example/';
+  assert.deepEqual(goneFrom({ seen: { here, links: [[null, 'drawnanew', 'https://old.example/b/']] }, page, url, roots: [nav] }), [row]);
+  assert.deepEqual(goneFrom({ seen: { here, links: [[null, 'drawnanew', 'https://old.example/b/'], [null, 'staffdoor', 'https://old.example/s/']] }, page, url, roots: [nav] }), []);
+  assert.deepEqual(goneFrom({ seen: { here }, page, url, roots: [nav] }), [], 'nothing is told of a page nobody asked');
+});
+
 test('seen: two pictures are the same but for what changes on them, and what moves by itself does not count', () => {
   const pic = (...on) => { const data = new Uint8Array(400); for (const i of on) data[i * 4] = 200; return { w: 10, h: 10, n: 4, data }; }, all = [{ l: 0, t: 0, r: 10, b: 10 }];
   assert.equal(changedPoints(pic(1, 2, 3), pic(), pic(1, 2, 3), all), 3);
@@ -201,7 +209,7 @@ const KINDS = ['class', 'style', 'far', 'side', 'drawn', 'body', 'native', 'subs
 const NAMES = ['First', 'Second', 'Third', 'Fourth'], HREFS = ['/', '/class/', '/style/', '/far/'];
 const li = NAMES.map((n, i) => `<li><a href="${HREFS[i]}">${n}</a></li>`).join('');
 const BASE = 'body{margin:0;font:18px/1.5 sans-serif}header{display:flex;justify-content:space-between;align-items:center;height:60px;padding:0 16px;background:#123;position:relative}header a{color:#fff}ul{list-style:none;margin:0;padding:0}.wide ul{display:flex;gap:20px}main{padding:20px;min-height:1500px}.b{width:44px;height:44px;background:none;border:0;color:#fff;font-size:24px}@media(min-width:800px){.b{display:none}}@media(max-width:799px){.wide{display:none}}';
-const doc = ({ header, css = '', js = '', after = '', title, all = KINDS }) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${title}</title><meta name="viewport" content="width=device-width, initial-scale=1"><style>${BASE}${css}</style></head><body><header><a href="/" class="logo">Bakery</a>${header}</header><main><h1>Page ${title}</h1><p>Bread, buns and good coffee, every day from seven.</p><p>${all.map(k => `<a href="/${k}/">Go to ${k}</a>`).join(' ')}</p></main>${after}<script>${js}</script></body></html>`;
+const doc = ({ header, css = '', js = '', after = '', title, all = KINDS, body = '' }) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${title}</title><meta name="viewport" content="width=device-width, initial-scale=1"><style>${BASE}${css}</style></head><body${body}><header><a href="/" class="logo">Bakery</a>${header}</header><main><h1>Page ${title}</h1><p>Bread, buns and good coffee, every day from seven.</p><p>${all.map(k => `<a href="/${k}/">Go to ${k}</a>`).join(' ')}</p></main>${after}<script>${js}</script></body></html>`;
 const WIDE = `<nav class="wide"><ul>${li}</ul></nav>`, B = (more = '') => `<button class="b" id="b" aria-label="Open the menu" ${more}>&#9776;</button>`;
 const PANEL = '.p{position:absolute;top:60px;left:0;right:0;background:#246;padding:12px}.p a{display:block;padding:10px;color:#fff}';
 const on = (what) => `const b = document.getElementById('b'), p = document.getElementById('p'); b.addEventListener('click', () => { ${what} });`;
@@ -296,15 +304,32 @@ const MOVED = {
   badge: { header: T + NAV('<li class="end"><a href="/badge/#g">Give</a></li>'), css: `${Q}@media(max-width:799px){.q.o{position:fixed;bottom:0}.end{position:absolute;bottom:10px}}.made-by{position:fixed;bottom:0;left:0;right:0;height:70px;background:#000;color:#fff;z-index:9}`, js: OPENS, after: '<div class="made-by">Made with love</div>' },
   tick: { header: T + NAV(`<li><input type="checkbox" id="k" class="box"><label class="plus" for="k">Cakes</label>${LOW}</li>`), css: `${Q}.box,.low{display:none}.box:checked~.low{display:block}`, js: SOFT + OPENS.replace(/for \(const x.*/, '') },
 };
-const ARGS = { later: ['--check-minutes=0.02'] };
+// What a review of the menus found: a site is not to notice that its menu was tried, and what its script took away stays away at any width and under any finger.
+const ROOMY = 'const p = document.getElementById("p"); document.querySelector(".t").onclick = () => p.classList.toggle("o");';
+const FOUND = {
+  // every press tells the old site something, and the menu holds buttons that do things
+  send: { header: T + NAV('<li><button class="clear">Empty the basket</button><a class="done" href="/send/#u">Undo</a></li><li><button class="off">Sign out</button><a class="done" href="/send/#i">Sign in again</a></li>'), css: `${Q}.done{display:none}`, js: `${ROOMY}document.querySelector('.t').addEventListener('click', () => fetch('/pressed', { method: 'POST', body: 'x' })); document.querySelector('.clear').onclick = () => fetch('/basket/empty'); document.querySelector('.off').onclick = () => fetch('/off');` },
+  // a link only a tablet has, which the script takes away for whoever is not signed in
+  tablet: { header: T + NAV('<li class="trade gone"><a href="/tablet/#t">Trade orders</a></li>'), css: `${Q}.trade{display:none}@media(min-width:700px){.trade{display:list-item}}`, js: TAKE + ROOMY },
+  // a list that shows under a finger or the Tab key, with such a link in it
+  finger: { header: T + NAV('<li class="has"><a href="/finger/#c">Cakes</a><ul class="low"><li><a href="/finger/#r">Rolls</a></li><li class="gone"><a href="/finger/#d">Dealer list</a></li></ul></li>'), css: `${Q}.low{display:none!important}.has:hover>.low,.has:focus-within>.low{display:block!important}`, js: TAKE + ROOMY },
+  // a list that opens by a drawing
+  drawing: { header: T + NAV('<li><a href="/drawing/#c">Cakes</a><svg class="ar" viewBox="0 0 9 9" width="24" height="24"><path d="M1 3l3 3 3-3"/></svg><ul class="low"><li><a href="/drawing/#r">Rolls</a></li></ul></li>'), css: `${Q}.q .low{display:none}.q .op>.low{display:block}.ar{cursor:pointer}`, js: `${ROOMY}document.querySelector('svg.ar').addEventListener('click', (e) => e.currentTarget.parentElement.classList.toggle('op'));` },
+  // a list that waits beside the menu, in a menu whose look the script brings with it
+  beside: { header: T + NAV('<li><button class="more">Cakes</button><div class="low"><button class="shut-it">Back</button><a href="/beside/#r">Rolls</a><a href="/beside/#w">Wedding cake</a></div></li>'), css: `${Q}.low{position:absolute;top:0;left:0;width:100%;height:100%;background:#135;transform:translateX(100%);visibility:hidden}.op>.low{transform:none;visibility:visible}`, js: `const look = new CSSStyleSheet(); look.replaceSync('@media(max-width:799px){.q.o{display:block;position:fixed;top:60px;left:0;bottom:0;width:320px;overflow:hidden;background:#246;padding:20px;letter-spacing:1px}}'); document.adoptedStyleSheets = [look]; ${ROOMY}const l = document.querySelector('.more').parentElement; document.querySelector('.more').onclick = () => l.classList.add('op'); document.querySelector('.shut-it').onclick = () => l.classList.remove('op');` },
+};
+// Seven pages with time to open only three, on a theme that names each page on <body> and has an id on the part around the menu only.
+const BODIES = Object.fromEntries(['one', 'two', 'three', 'four', 'five', 'six', 'seven'].map((n) => [n, { body: ` class="inner tmpl-${n}"`, header: `<div id="masthead">${T}${NAV('<li><a href="/two/">Two</a></li>')}</div>`, css: `${Q}@media(max-width:799px){.going .q{display:block;position:absolute;top:60px;left:0;right:0;background:#246;z-index:3}}`, js: "document.querySelector('.t').onclick = () => document.body.classList.toggle('going');" }]));
+const ARGS = { later: ['--check-minutes=0.02'], bodies: ['--check-minutes=0.02'] };
 /** "-off": the same site copied without trying its menus. */
-const SITES = { site: SITE, keeps: KEEPS, traps: TRAPS, later: LATER, 'site-off': SITE, 'keeps-off': KEEPS, 'traps-off': TRAPS, moved: MOVED, 'moved-off': MOVED };
+const SITES = { site: SITE, keeps: KEEPS, traps: TRAPS, later: LATER, 'site-off': SITE, 'keeps-off': KEEPS, 'traps-off': TRAPS, moved: MOVED, 'moved-off': MOVED, found: FOUND, bodies: BODIES };
 const listen = (fn) => new Promise(r => { const s = http.createServer(fn); s.listen(0, '127.0.0.1', () => r({ url: `http://127.0.0.1:${s.address().port}`, close: () => { s.closeAllConnections?.(); s.close(); } })); });
 
 const made = {};
 /** Each of the two sites is copied once, the way the service does it: a plain run, with --menu-shim, into a folder named from where it runs. */
 const ready = (which = 'site', SITE = SITES[which]) => (made[which] ||= (async () => {
-  const site = await listen((req, res) => {
+  const got = [], site = await listen((req, res) => {
+    if (req.method !== 'GET' || /^\/(basket|off)/.test(req.url)) got.push(`${req.method} ${req.url}`);
     const k = new URL(req.url, 'http://x').pathname.replace(/^\/|\/$/g, '') || Object.keys(SITE)[0];
     if (!SITE[k]) { res.writeHead(404).end(); return; }
     const html = doc({ title: k, all: Object.keys(SITE), ...SITE[k] });
@@ -326,7 +351,7 @@ const ready = (which = 'site', SITE = SITES[which]) => (made[which] ||= (async (
   });
   const b = await startBrowser(pw, browser.path);
   ends.push(() => b.close(), () => copy.close());
-  return { said, dir, b, url: copy.url, old: site.url, html: (k) => readFileSync(path.join(dir, k, 'index.html'), 'utf8'), report: readFileSync(path.join(dir, 'RESCUE-REPORT.md'), 'utf8') };
+  return { said, got, dir, b, url: copy.url, old: site.url, html: (k) => readFileSync(path.join(dir, k, 'index.html'), 'utf8'), report: readFileSync(path.join(dir, 'RESCUE-REPORT.md'), 'utf8') };
 })());
 
 const WORDS = { subs: ['First', 'Fourth'] };
@@ -564,6 +589,50 @@ for (const kind of Object.keys(MOVED)) {
     } finally { await page.close(); await was.close(); }
   });
 }
+test('menus, in a browser: the old site is sent nothing while its menu is tried, and no button that empties or signs out is pressed', { skip: SKIP, timeout: 900000 }, async () => {
+  const { got, report } = await ready('found');
+  assert.deepEqual(got, []);
+  assert.match(report, /Phone menu: works/);
+});
+test('menus, in a browser: a link the old script had taken away stays out of the open menu at the width of a tablet, under a finger and with the Tab key', { skip: SKIP, timeout: 900000 }, async () => {
+  const { b, url, report } = await ready('found');
+  for (const [kind, width, gone, there] of [['tablet', 760, 'Trade orders', 'First'], ['finger', 390, 'Dealer list', 'Rolls'], ['finger', 760, 'Dealer list', 'Rolls']]) {
+    const page = await b.newPage({ viewport: { width, height: 844 } }), all = new Set(), look = async () => { await page.waitForTimeout(60); for (const w of await inSight(page)) all.add(w); };
+    try {
+      await page.goto(`${url}/${kind}/`); await press(page); await look();
+      for (const a of await page.locator('#p li:visible').all()) { await a.hover({ timeout: 2000 }).catch(() => {}); await look(); }
+      for (let i = 0; i < 9; i++) { await page.keyboard.press('Tab'); await look(); }
+      assert.ok(all.has(there), `${kind} at ${width}: ${[...all]}`);
+      assert.ok(!all.has(gone), `${kind} at ${width}: ${[...all]}`);
+    } finally { await page.close(); }
+  }
+  assert.match(report, /"Trade orders".*in the page, and we did not see/);
+});
+test('menus, in a browser: a list opens by a drawing, and one that waits beside the menu comes over it as broad as it was', { skip: SKIP, timeout: 900000 }, async () => {
+  const { b, url, old } = await ready('found');
+  for (const [kind, opener, link] of [['drawing', 'svg.ar', 'Rolls'], ['beside', '.more', 'Wedding cake']]) {
+    const boxes = [];
+    for (const [at, first] of [[old, '.t'], [url, '[data-kiln-menu-toggle]']]) {
+      const page = await b.newPage({ viewport: { width: 390, height: 844 } });
+      try {
+        await page.goto(`${at}/${kind}/`); await page.locator(first).click(); await page.waitForTimeout(400);
+        assert.ok(!(await inSight(page)).includes(link), `${kind}: shut until it is asked for`);
+        await page.locator(opener).click(); await page.waitForTimeout(400);
+        assert.ok((await inSight(page)).includes(link), `${kind}: it opens`);
+        boxes.push(await page.evaluate(() => { const r = document.querySelector('.low').getBoundingClientRect(); return [r.left, r.top, r.width].map(Math.round); }));
+      } finally { await page.close(); }
+    }
+    assert.ok(boxes[0].every((n, i) => Math.abs(n - boxes[1][i]) <= 3), `${kind}: ${boxes.join(' / ')}`);
+  }
+});
+test('menus, in a browser: a menu that opens by a name on <body> works on a page there was no time to open', { skip: SKIP, timeout: 900000 }, async () => {
+  const { b, url, report } = await ready('bodies');
+  assert.match(report, /have the same menu as a page we opened/);
+  for (const n of Object.keys(BODIES)) {
+    const page = await b.newPage({ viewport: { width: 390, height: 844 } });
+    try { await page.goto(`${url}/${n}/`); assert.deepEqual(await inSight(page), []); await press(page); assert.ok(holds(await inSight(page), n), `${n}: ${await inSight(page)}`); } finally { await page.close(); }
+  }
+});
 test('menus, in a browser: a menu that opens without a script is left as it is, and the report names what it shows beyond the old one', { skip: SKIP, timeout: 900000 }, async () => {
   const { html, report } = await ready('traps');
   assert.ok(!html('check').includes('data-kiln-menu-'));
