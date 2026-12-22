@@ -45,6 +45,7 @@ import { indexHtml, applyEdits } from '../engine.js';
 import { getFile, branchHead, commitFilesOn, HeadMoved } from '../github.js';
 import { listAsFile, ListLoss } from './list-as-file.js';
 import { savedPage, savedMore } from './saved-edits.js';
+import { MEMBER_FILES } from '../members-area.js';
 
 /** No more files than this are written in one set. */
 export const SET_FILES_MAX = 100;
@@ -133,16 +134,18 @@ function readCopy(copy) {
 const valuesOf = (edits) => edits.map(e => String(e.html ?? e.value ?? ''));
 
 /**
- * A new picture or file is kept under this folder of the site, and a change
- * names it by this address on the site itself: the same words in an address
- * on another site are not one of its uploads.
+ * A new picture or file is kept under one of these two folders of the site (on
+ * a members page it is the second), and a change names it by this address on
+ * the site itself: the same words in an address on another site are not one of
+ * its uploads.
  */
-const UPLOAD = /(^|[\s"'(=,])(\/assets\/uploads\/([^\s"'<>?#),]+))/g;
-const UPLOADS_AT = 'assets/uploads/';
-/** The name of the upload this file of the repository is, or null: the folder may sit under the site's own folder. */
+const UPLOAD = /(^|[\s"'(=,])(\/((?:assets\/uploads|members\/files)\/[^\s"'<>?#),]+))/g;
+const UPLOADS_AT = ['assets/uploads/', MEMBER_FILES];
+/** The upload this file of the repository is, as 'assets/uploads/a.webp', or null: the folder may sit under the site's own folder. */
 function uploadName(path) {
-  const i = typeof path === 'string' ? path.lastIndexOf(UPLOADS_AT) : -1;
-  return i === 0 || (i > 0 && path[i - 1] === '/') ? path.slice(i + UPLOADS_AT.length) : null;
+  if (typeof path !== 'string') return null;
+  const i = Math.max(...UPLOADS_AT.map(at => path.lastIndexOf(at)));
+  return i === 0 || (i > 0 && path[i - 1] === '/') ? path.slice(i) : null;
 }
 
 /**

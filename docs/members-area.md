@@ -31,8 +31,11 @@ shows **Members area** under People.
 3. In the editor, **New post or page** asks who can open a new page: **Members only** puts
    it in the members area. A picture or a document added to a members page is kept there
    too.
-4. **Switch off** closes the area. Its pages are kept in the site's files where nobody can
-   open them, or deleted. Kept pages come back as they were when it is switched on again.
+4. **Switch off** closes the area. Its pages are kept in the site's files, where our hosting
+   shows them to nobody, or deleted. Kept pages come back as they were when it is switched on
+   again. The dashboard says the area is closed once nobody is let in any more. If the site
+   could not be copied without the pages at once, it says it is closing, and we try again
+   every five minutes until it is done, also when the plan has ended.
 
 The pages and the gate go up in one upload. When the gate cannot go up, the pages stay
 behind and their addresses answer "not found". That holds at the site's temporary address
@@ -40,10 +43,16 @@ and at its own domain, and a preview never carries members pages. As soon as the
 made, we ask for its first page without a sign-in, at each address of the site. If the
 page were ever handed out, the area would be closed again at once.
 
+When the page to sign in at (`/members-login.html`) is taken out of the site's files,
+nobody can sign in. The dashboard says so, and one button puts the page back.
+
+A line of the site's `_redirects` file that could show a members page at another address is
+left out of what we publish. The site's page in the dashboard names the line.
+
 It is refused, and nothing is changed, when somebody else could show the pages: the
 repository on GitHub is public, GitHub Pages publishes it, or its owner has not said that
-no other host does. It is also refused when the site already has a folder named `members`
-or a page of its own at `/members-login.html`.
+no other host does. It is also refused when the site already has a folder of that name
+spelled another way (`Members`) or a page of its own at `/members-login.html`.
 
 **By hand.** Pages put under `members/` in the site's files are guarded in the same way,
 with the switch on or off. Copy `templates/members-login.html` to the top of the site, so
@@ -58,9 +67,10 @@ ones included, so that a move can be refused while it has.
 ## Who may open the pages
 
 Members on the site's People list, until the day set for them. The site's owner, and
-every editor who may change the whole site or the pages under `members/`, open the
+every editor whose pages take in all of `members/`, open the
 members pages with the sign-in they edit with: the sign-in page takes them through by
-itself. An editor kept to other pages is turned away at the pages, but every invited
+itself, for as long as they may change the site. An editor kept to other pages, or to some
+of the members pages, is turned away at the pages, but every invited
 editor can read the files of the whole site in the editor, members pages included.
 
 ## Setup on Cloudflare Pages

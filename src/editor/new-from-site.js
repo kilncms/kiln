@@ -250,6 +250,25 @@ async function wasMade({ gh, repo, branch, head, err, isThere, wait }) {
   return looked ? false : null;
 }
 
+/** Switched off or taken away since the box was filled: a page for members only would not be where members can open it. */
+export function stillForMembers(files) {
+  if (membersArea([...files.keys()].map(path => ({ path }))).state !== 'on') throw said('This site’s members area has been switched off, so please choose Everyone or switch it on first');
+}
+
+/**
+ * The tick "Add it to the menu" while the answer to "Who can open it" changes. The menu is on the public pages, so a
+ * page for members only starts without a link there, which would show everybody its title; the person may tick it all
+ * the same. Everyone again: the tick is as it was. Answers a function that is told whether it is for members only now.
+ */
+export function menuTick(box) {
+  let members = false, before = true;
+  return (now) => {
+    if (now === members) return;
+    members = now;
+    if (now) { before = box.checked; box.checked = false; } else box.checked = before;
+  };
+}
+
 /**
  * Make it. Answers { href, listHref, newList, menuPages, menu, commit, made },
  * where `made` is what takeBack needs and `menu` says which pages have the
@@ -276,8 +295,7 @@ export async function createNew({ gh, repo, branch, root = '', kind, title, line
     onStep({ step: 'reading' });
     const site = await lookAtSite({ gh, repo, branch, root });
     if (!site.whole) throw said('This site has too many files for us to be sure the address is free');
-    // Switched off or taken away since the box was filled: the page would not be where members can open it.
-    if (members && membersArea([...site.files.keys()].map(path => ({ path }))).state !== 'on') throw said('This site’s members area has been switched off, so please choose Everyone or switch it on first');
+    if (members) stillForMembers(site.files);
     before = before || new Set(site.pages);
     const read = reader({ gh, repo, root, sha: site.head.sha });
     const redirects = site.files.has('_redirects') ? await read('_redirects') || '' : '';
