@@ -218,8 +218,14 @@ export function seenInPage() {
   }
   const sure = (v) => !!(v.yes || (v.geo && !v.no) || v.unsure);
   const keyOf = (x) => `${x.k ?? `u${x.at}`}|${x.kind}|${x.i}|${x.t}|${x.h}|${x.kind === 'picture' ? x.src : ''}`;
-  /** Look at the whole page, and write down what is in sight. `ask`: what the layout cannot settle is asked of the picture; else it is only marked. */
-  async function note({ ask = true } = {}) {
+  /**
+   * Look at the whole page, and write down what is in sight. `ask`: what the
+   * layout cannot settle is asked of the picture; else it is only marked.
+   * When the picture says no of a part that nothing lies over, the page is
+   * looked at afresh a moment later (`again`): a menu that is still being
+   * opened may be drawn anew, or stand elsewhere, by then.
+   */
+  async function note({ ask = true, again = false } = {}) {
     const list = look(), times = new Map(), whole = new Map(), open = [];
     stack(list);
     standing(list);
@@ -231,11 +237,12 @@ export function seenInPage() {
       if (x.geo) v.geo = 1;
       else if (!x.doubt) v.yes = 1;
       else if (!ask) v.unsure = 1;
-      else if (!v.yes) { if (v.no < 2 && open.length < 160) open.push({ x, v }); else if (v.no < 1) v.yes = 1; }
+      else if (!v.yes) { if (again && x.over) continue; if (v.no < 2 && open.length < 160) open.push({ x, v }); else if (v.no < 1) v.yes = 1; }
     }
     if (open.length) {
       const yes = await picture(open.map(a => a.x));
       open.forEach((a, i) => { if (yes.has(i)) a.v.yes = 1; else a.v.no++; });
+      if (!again && open.some((a, i) => !yes.has(i) && !a.x.over)) { await new Promise(r => setTimeout(r, 400)); await note({ ask, again: true }); }
     }
     // what each part says, of the words a visitor could make out: a script may have put every letter in a part of its own
     for (const x of list) if (!x.kind && x.at !== null && sure(recs.get(keyOf(x)))) whole.set(x.at, (whole.get(x.at) || '') + plain(x.t));
