@@ -6,6 +6,19 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.19.40] - 2026-12-22
+
+### Fixed
+
+- Signing in with GitHub works while GitHub turns the service away for a few minutes. GitHub limits how often one internet address may ask it for a person's sign-in, and a Cloudflare Worker shares its address with every other Worker in the same city. A refusal like that is now asked again from another city at once (`worker/github-token.js`, and the small service `worker/other-city/` behind the optional `ELSEWHERE` binding). It holds for the dashboard, for connecting a GitHub account and for signing in on a site. A service of your own without the binding asks again from where it is, as before.
+- A busy GitHub no longer signs a site's owner out. When a kept sign-in was renewed and GitHub answered "too many requests", the answer was taken for a no and the sign-in was ended. Now it stands, and is renewed the next time.
+
+### Added
+
+- The operator's pages can also be opened with one Google account, known by Google's number for it (the secret `CLOUD_ADMIN_GOOGLE`). Unset, only the GitHub person can, as before.
+
+### Changed
+
 - The email to a customer whose card is declined (`CARD_FAILED_NOTE`) is on, on staging and production. The privacy page lists what is kept for it since the same day.
 
 ## [0.19.39] - 2026-12-22
