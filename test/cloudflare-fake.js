@@ -5,7 +5,11 @@
  * as the real service did when it was tried (2026-11-12): it keeps every file
  * it was ever sent by fingerprint, asks only for the ones it lacks, takes the
  * site's _headers and _redirects text as settings, and switches to a new set
- * of files only at the deploy.
+ * of files only at the deploy. It refuses what the real one was seen to refuse
+ * (2026-12-21): a list with one name in it that does not decode as an address
+ * (10304, and it does not say which), and a deploy with one line in _headers
+ * or _redirects that it does not take (100324, each line by its number). What
+ * else it may refuse one day a test can set: `alsoRefuse`.
  *
  * It also holds the account's zones, for a site on its owner's own domain
  * (worker/domain.js): making a zone (it waits, with two name servers), the
@@ -36,6 +40,7 @@
  * `fakeLookups` at the end stands in for the registry (RDAP) and the public
  * DNS over HTTPS. Not a test file.
  */
+import { readRedirects, readHeaders } from './cloudflare-settings.js';
 const jsonRes = (obj, status = 200) => new Response(JSON.stringify(obj), { status, headers: { 'Content-Type': 'application/json' } });
 const ok = (result, status = 200) => jsonRes({ success: true, errors: [], messages: [], result }, status);
 const no = (status, code, message) => jsonRes({ success: false, errors: [{ code, message }], result: null }, status);
@@ -52,7 +57,7 @@ export function fakeCloudflare({ account = 'acct-hosting', token = 'cf-token', b
   const addresses = new Map();   // email → { id, tag, email, verified, created, modified }: the inboxes the account may forward to
   const confirmations = [];      // every inbox Cloudflare "sent" its email with the button to, in order
   const calls = [];
-  let fail = null;
+  let fail = null, also = {};
   let n = 0;
   const api = {
     account, token, stored, scripts, calls, zones, workerDomains, addresses, confirmations,
@@ -61,6 +66,8 @@ export function fakeCloudflare({ account = 'acct-hosting', token = 'cf-token', b
     /** The forwarding rules of a zone, without the built-in catch-all. */
     rulesOf: (name) => [...(api.zoneOf(name)?.mail?.rules.values() || [])].filter(r => r.matchers?.[0]?.type !== 'all'),
     failOn: (fn) => { fail = fn; },
+    /** Refusals nobody foresaw: { name: (path) => bool, line: (text, file) => bool, deploy: a message }. */
+    alsoRefuse: (what) => { also = what || {}; },
     /** A Worker that is up, for a test that needs one and does not copy any files. */
     addScript: (name) => { scripts.set(name, { manifest: {}, config: {}, message: '', address: true, deploys: 1 }); },
     /** What a scan finds at a domain: [{ type, name, content, priority? }]. */
@@ -127,6 +134,8 @@ export function fakeCloudflare({ account = 'acct-hosting', token = 'cf-token', b
         if (auth !== token) return no(403, 10000, 'Authentication error');
         const { manifest } = JSON.parse(init.body);
         for (const [p, f] of Object.entries(manifest)) if (!p.startsWith('/') || !/^[0-9a-f]{32}$/.test(f.hash) || typeof f.size !== 'number') return no(400, 10021, `bad manifest entry ${p}`);
+        const decodes = (p) => { try { decodeURIComponent(p); return true; } catch { return false; } };
+        if (Object.keys(manifest).some(p => !decodes(p) || also.name?.(p))) return no(400, 10304, 'Invalid manifest: Manifest path must be URI encoded.: invalid manifest file - check the request details and try again.');
         const need = [...new Set(Object.values(manifest).map(f => f.hash))].filter(h => !stored.has(h));
         const id = ++n;
         if (!need.length) { complete.set(`done-${id}`, { script: m[1], manifest }); return ok({ jwt: `done-${id}`, buckets: [] }); }
@@ -173,12 +182,27 @@ export function fakeCloudflare({ account = 'acct-hosting', token = 'cf-token', b
         if (first && !module) return no(400, 10021, 'run_worker_first needs a Worker script');
         const bindings = meta.bindings || [];
         if (bindings.some(b => !b.name || !b.type || ((b.type === 'plain_text' || b.type === 'secret_text') && typeof b.text !== 'string'))) return no(400, 10021, 'a binding is not complete');
+        for (const [file, read] of [['_redirects', readRedirects], ['_headers', readHeaders]]) {
+          const text = meta.assets.config?.[file] || '';
+          const bad = [...read(text).invalid, ...text.split('\n').flatMap((l, i) => (also.line?.(l, file) ? [{ line: i + 1, message: 'We do not take this.' }] : []))];
+          if (bad.length) return no(400, 100324, `Invalid ${file} configuration:\n${bad.map(b => `Line ${b.line}: ${b.message}`).join('\n')}`);
+        }
+        if (also.deploy) return no(400, 10021, also.deploy);
         const was = scripts.get(m[1]);
         scripts.set(m[1], {
           manifest: set.manifest, config: meta.assets.config || {}, message: meta.annotations?.['workers/message'] || '', address: was?.address || false, deploys: (was?.deploys || 0) + 1,
           meta, parts: [...init.body.keys()], module, bindings,
         });
         return ok({ id: m[1] });
+      }
+      // A secret taken away: the site goes on with the same files and the same program, which no longer gets it.
+      if ((m = /^\/workers\/scripts\/([^/]+)\/secrets\/([^/]+)$/.exec(path)) && method === 'DELETE') {
+        if (auth !== token) return no(403, 10000, 'Authentication error');
+        const s = scripts.get(m[1]);
+        if (!s) return no(404, 10007, 'workers.api.error.script_not_found');
+        if (!(s.bindings || []).some(b => b.type === 'secret_text' && b.name === m[2])) return no(404, 10056, 'workers.api.error.binding_not_found');
+        s.bindings = s.bindings.filter(b => b.name !== m[2]);
+        return ok(null);
       }
       if ((m = /^\/workers\/scripts\/([^/]+)\/subdomain$/.exec(path)) && method === 'POST') {
         if (!scripts.has(m[1])) return no(404, 10007, 'workers.api.error.script_not_found');

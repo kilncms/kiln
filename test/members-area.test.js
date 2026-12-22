@@ -18,7 +18,7 @@ import { fakeCloudflare } from './cloudflare-fake.js';
 import { byHand } from './new-page-sites.js';
 import { membersArea, hasMembersArea, membersAreaIn, pastTheGate, leftOutRules, deploySite } from '../worker/hosting.js';
 import { publishSite, sweepHosting, hostingRow, publicHosting } from '../worker/hosted.js';
-import { areaPages, gateAnswers, areaSentence, SIGN_IN_SCRIPT, SIGN_IN_WAYS } from '../worker/members-area.js';
+import { areaPages, gateAnswers, areaSentence, SIGN_IN_SCRIPT, SIGN_IN_WAYS, SWAP_MS } from '../worker/members-area.js';
 import { forgetHostSignals } from '../worker/host-signals.js';
 
 const SERVICE = 'https://worker.example';
@@ -63,6 +63,8 @@ const ask = (w, method, path, body, token = 'tok') => w.go(async () => {
 const look = (w) => ask(w, 'GET', '/cloud/sites/members?site=site1');
 const press = (w, said = {}) => ask(w, 'POST', '/cloud/sites/members', { id: 'site1', action: 'on', alone: true, ...said });
 const off = (w, pages) => ask(w, 'POST', '/cloud/sites/members', { id: 'site1', action: 'off', pages });
+/** The half minute after a copy, in which Cloudflare may still answer from the one before, has gone by. */
+const swapped = (w, ms = SWAP_MS) => w.env.kiln_cloud.exec("UPDATE gates SET until = until - ? WHERE key LIKE 'memswap:%'", ms);
 const cookiesOf = (res) => res.headers.getSetCookie().map(c => c.split(';')[0]).join('; ');
 /** A member (or whoever `code` is for) with this site's cookies. */
 const redeem = async (w, code) => cookiesOf(await w.open('/api/member-redeem-google', { method: 'POST', body: JSON.stringify({ code }), headers: { 'Content-Type': 'application/json' } }));
@@ -102,8 +104,8 @@ test('pastTheGate: a rule that would hand a members page out at another address 
 test('a line of _redirects left out because of the members pages is told on the site\'s page, with the line itself, until it is gone', { skip: d1Skip }, async () => {
   // Where the service offers no members area too: the pages were put there by hand.
   const w = await world({ settings: { MEMBERS_AREA: 'off' }, files: { ...site(), 'members-login.html': 'x', 'members/index.html': secret, '_redirects': '/old /new 301\n/blog/* /:splat 200\n' } });
-  const shown = async () => (await ask(w, 'GET', '/cloud/me')).json.sites[0].hosting.rules_out;
-  assert.deepEqual(await shown(), { sentence: "We left one line of the site's _redirects file out, because it could show a members page to somebody who is not signed in.", lines: ['/blog/* /:splat 200'] });
+  const shown = async () => (await ask(w, 'GET', '/cloud/me')).json.sites[0].hosting.left_out;
+  assert.deepEqual(await shown(), [{ what: 'members', sentence: "We left one line of the site's _redirects file out, because it could show a members page to somebody who is not signed in.", lines: [{ line: '/blog/* /:splat 200' }], more: 0 }]);
   assert.equal(w.cf.scripts.get(NAME).config._redirects.trim(), '/old /new 301');
   w.gh.commit({ '_redirects': '/old /new 301\n' });
   await w.go(() => publishSite(w.env, { site: { id: 'site1', repo: REPO }, token: 'inst-token' }));
@@ -114,10 +116,17 @@ test('a line of _redirects left out because of the members pages is told on the 
   const out = await w.go(() => publishSite(w.env, { site: { id: 'site1', repo: REPO }, token: 'inst-token' }));
   assert.deepEqual([out.state, out.error ?? null, await shown()], ['live', null, undefined]);
   assert.equal(w.cf.serve(NAME, '/new.html') !== null, true);
-  // Many lines: five of them, and how many there are.
-  const row = { state: 'live', url: AT, rules_out: JSON.stringify({ n: 7, lines: ['/a /members/a 200'] }) };
-  assert.match(publicHosting(row, { repo: REPO }).rules_out.sentence, /^We left 7 lines of the site's _redirects file out, because they could/);
-  assert.equal('rules_out' in publicHosting({ ...row, state: 'ended', reason: 'plan_ended' }, { repo: REPO }), false);
+  assert.equal('left_out' in publicHosting({ state: 'ended', reason: 'plan_ended', url: AT, rules_out: JSON.stringify({ members: { n: 1, lines: [{ line: '/a /members/a 200' }] } }) }, { repo: REPO }), false);
+});
+
+test('files and lines our hosting does not take are told on the site\'s page: of each kind the first five with the reason, and how many more', { skip: d1Skip }, async () => {
+  const w = await world({ files: { ...site(), '100% true.pdf': 'x', _redirects: Array.from({ length: 7 }, (_, i) => `/a${i} /b 200!`).join('\n'), _headers: '/*\n  X-A 1\n  X-B: 2' } });
+  const h = (await ask(w, 'GET', '/cloud/me')).json.sites[0].hosting;
+  assert.equal(h.state, 'live');
+  assert.deepEqual(h.left_out.map(l => [l.what, l.lines.length, l.more]), [['redirects', 5, 2], ['headers', 1, 0], ['files', 1, 0]]);
+  assert.match(h.left_out[0].sentence, /^We left 7 lines of the site's _redirects file out/);
+  assert.deepEqual(h.left_out[0].lines[0], { line: '/a0 /b 200!', why: 'The status has to be 200, 301, 302, 303, 307 or 308.' });
+  assert.deepEqual([h.left_out[2].lines[0].line, /Rename it/.test(h.left_out[2].lines[0].why)], ['100% true.pdf', true]);
 });
 
 // ─── Switched off ────────────────────────────────────────────────────────────
@@ -291,6 +300,7 @@ test('switched off with the pages kept: they stay in the files, nobody can open 
   // A new copy for any other reason leaves them out as well, and so does a preview.
   const again = await w.go(() => deploySite(w.env, { token: 'inst-token', repo: REPO, name: NAME, siteId: 'site1' }));
   assert.equal(again.members, 'closed');
+  swapped(w);
   const back = await press(w);
   assert.equal(back.json.area.state, 'on'); assert.equal(w.gh.read('members/plans.html'), secret); assert.equal(w.gh.read('members/index.html'), 'first');
   assert.equal(w.gh.read('members/.closed'), null);
@@ -338,6 +348,8 @@ test('switched off while the copy without the pages does not go up: "closing" an
     w.refuse = false;
     await run();
     assert.deepEqual([(await w.open('/members/plans', { cookies: mo })).status, owedNow(w), told], [404, undefined, [REPO]], `${pages}, plan ended: ${ended}`);
+    assert.equal((await look(w)).json.area.closing, 'guarded', 'up, and for half a minute more an address may still answer from the copy before');
+    swapped(w);
     const area = (await look(w)).json.area;
     assert.equal('closing' in area, false); assert.equal(area.state, pages === 'keep' ? 'closed' : 'none');
     // Nothing is owed any more, so a site whose plan has ended is left alone again.
@@ -353,10 +365,13 @@ test('closing while another copy of the site is running is owed too, and an area
   assert.equal((await off(w, 'keep')).json.area.closing, 'guarded');
   w.env.kiln_cloud.exec("DELETE FROM gates WHERE key = 'hostcopy:site1'");
   await fiveMinutes(w);
+  swapped(w);
   assert.equal('closing' in (await look(w)).json.area, false);
   const v = await world({ files: { ...site(), ...area2 } });
-  const res = await off(v, 'keep');
-  assert.equal('closing' in res.json.area, false); assert.equal(owedNow(v), undefined);
+  await off(v, 'keep');
+  assert.equal(owedNow(v), undefined);
+  swapped(v);
+  assert.equal('closing' in (await look(v)).json.area, false);
   assert.match(v.notes.join('\n'), /members area closed for ada\/club/);
 });
 
@@ -384,9 +399,103 @@ test('found open, and the closing copy does not go up, or its commit cannot be m
     await fiveMinutes(w, { hasAccess: () => false, closed: (s) => told.push(s.repo) });
     assert.equal((await w.open('/members/')).status, 404); assert.deepEqual([told, owedNow(w)], [[REPO], undefined]);
     assert.ok(w.gh.read('members/.closed'));
+    swapped(w);
     const area = (await look(w)).json.area;
     assert.deepEqual([area.state, 'closing' in area], ['closed', false]);
   }
+});
+
+test('"Closed" is said only when the copy has had half a minute to be everywhere, and then after several looks in a row', { skip: d1Skip }, async () => {
+  const w = await world({ files: { ...site(), ...area2 } });
+  assert.equal((await off(w, 'keep')).json.area.closing, 'guarded', 'the copy is up, and an address may still answer from the one before');
+  assert.equal((await press(w)).json.code, 'still_closing');
+  // As it was seen: "not found" and the sign-in page by turns, seconds after each other.
+  const inner = w.handler; let n = 0;
+  w.handler = (url, init) => (url === `${AT}/members/` && ++n % 3 === 0 ? new Response(null, { status: 302, headers: { Location: '/members-login.html?to=%2Fmembers%2F' } }) : inner(url, init));
+  swapped(w);
+  assert.equal((await look(w)).json.area.closing, 'guarded', 'the third look in a row was let on to the sign-in page');
+  assert.equal(n, 3);
+  w.handler = inner;
+  assert.equal('closing' in (await look(w)).json.area, false);
+  // Long after, one look is enough, and a copy made for another reason does not bring "closing" back.
+  swapped(w, 10 * 60 * 1000);
+  await w.go(() => publishSite(w.env, { site: { id: 'site1', repo: REPO }, token: 'inst-token' }));
+  const before = w.seen.length;
+  assert.equal('closing' in (await look(w)).json.area, false); assert.equal(w.seen.length - before, 1);
+});
+
+test('the last resort: whatever holds the copy, the gate lets nobody in from then on, the owner is told what stands in the way, and the copy follows', { skip: d1Skip }, async () => {
+  // Cloudflare refuses every copy for a reason nobody foresaw; the site has no home page any more; GitHub hands a file out no more.
+  const held = {
+    refused: (w) => w.cf.alsoRefuse({ deploy: 'Something new.' }),
+    no_home: (w) => w.gh.commit({ 'index.html': null }),
+    github: (w) => { const inner = w.handler; w.handler = async (url, init = {}) => (!w.free && /git\/blobs\//.test(url) && (init.method || 'GET') === 'GET' ? jsonRes({}, 502) : inner(url, init)); w.gh.commit({ 'new.html': 'new' }); },
+  };
+  for (const [what, hold] of Object.entries(held)) for (const pages of ['keep', 'delete']) {
+    const w = await world({ files: { ...site(), ...area2 } }), mo = await asMember(w), named = `${what}, ${pages}`;
+    assert.equal((await w.open('/members/plans', { cookies: mo })).status, 200);
+    hold(w);
+    const res = await off(w, pages);
+    assert.equal(res.status, 200, named);
+    for (const cookies of ['', mo]) for (const p of ['/members/', ...SPELLINGS('plans')]) {
+      const r = await w.open(p, { cookies });
+      assert.notEqual(r.status, 200, `${named} ${p}`); assert.equal((await r.text()).includes(secret), false, p);
+    }
+    assert.equal(await redeem(w, '1'.repeat(32)), '', 'and nobody can sign in anew');
+    assert.equal((await w.open('/')).status, 200, 'the rest of the site is as it was');
+    assert.equal(res.json.area.closing, 'guarded'); assert.ok(res.json.area.stuck?.length > 40, named);
+    assert.match(w.notes.join('\n'), /not up yet\. Until it is, the gate of the pages lets nobody in/, named);
+    swapped(w);
+    const area = (await look(w)).json.area;
+    assert.deepEqual([area.state, 'closing' in area, 'stuck' in area], [pages === 'keep' ? 'closed' : 'none', false, false], named);
+    assert.ok(owedNow(w), 'the copy without the pages is still owed');
+    const told = [];
+    await fiveMinutes(w, { closed: (s) => told.push(s.repo) });
+    assert.deepEqual(told, [], named); assert.equal((await w.open('/members/plans', { cookies: mo })).status, 503);
+    // What stood in the way is gone: the copy goes up, and with it the gate and the files.
+    w.free = true; w.cf.alsoRefuse(null); if (what === 'no_home') w.gh.commit({ 'index.html': '<h1>Home</h1>' });
+    await fiveMinutes(w, { closed: (s) => told.push(s.repo) });
+    assert.deepEqual([told, owedNow(w), (await w.open('/members/plans', { cookies: mo })).status], [[REPO], undefined, 404], named);
+  }
+});
+
+test('a copy that was running brings the gate back with its secret: the five-minute run shuts it again', { skip: d1Skip }, async () => {
+  const w = await world({ files: { ...site(), ...area2 } }), mo = await asMember(w);
+  w.cf.alsoRefuse({ deploy: 'Something new.' });
+  await off(w, 'keep');
+  // The copy that was under way when the area was closed ends after it: the pages, with their gate.
+  const at = w.gh.head(); w.cf.alsoRefuse(null);
+  const older = [...w.gh.commits.keys()].find(sha => sha !== at);
+  await w.go(() => deploySite(w.env, { token: 'inst-token', repo: REPO, name: NAME, siteId: 'site1', commit: older }));
+  assert.equal((await w.open('/members/plans', { cookies: mo })).status, 200);
+  swapped(w);
+  assert.equal((await look(w)).json.area.closing, 'guarded', 'and it is not called closed');
+  w.cf.alsoRefuse({ deploy: 'Something new.' });
+  await fiveMinutes(w);
+  assert.notEqual((await w.open('/members/plans', { cookies: mo })).status, 200);
+});
+
+test('switched on while the copy does not go up: not up yet, and what holds it', { skip: d1Skip }, async () => {
+  const w = await world();
+  w.cf.alsoRefuse({ deploy: 'Something new.' });
+  const res = await press(w);
+  assert.deepEqual([res.status, res.json.area.state, res.json.area.guarded], [200, 'on', null]);
+  assert.match(res.json.area.stuck, /^Our hosting does not take this site's files/);
+  w.cf.alsoRefuse(null);
+  await fiveMinutes(w);
+  const area = (await look(w)).json.area;
+  assert.deepEqual([area.guarded, 'stuck' in area], [true, false]);
+});
+
+test('one change to an area at a time, exactly: of two presses at the same moment one is made, and the next is not told "busy"', { skip: d1Skip }, async () => {
+  const w = await world(), before = w.gh.commits.size;
+  const both = await w.go(() => Promise.all([1, 2].map(async () => {
+    const res = await worker.fetch(new Request(`${SERVICE}/cloud/sites/members`, { method: 'POST', headers: { Authorization: 'Bearer tok', 'Content-Type': 'application/json' }, body: JSON.stringify({ id: 'site1', action: 'on', alone: true }) }), w.env);
+    return (await res.json()).code || 'made';
+  })));
+  assert.deepEqual(both.sort(), ['busy', 'made']); assert.equal(w.gh.commits.size, before + 1);
+  assert.equal((await off(w, 'keep')).status, 200, 'the lock went with the press');
+  assert.deepEqual([...w.env.KILN.map.keys()].filter(k => /^mem(lock|area)/.test(k)), []);
 });
 
 // ─── The page to sign in at has gone ─────────────────────────────────────────
@@ -467,7 +576,9 @@ test('no pass: without a sign-in, a member\'s, an editor kept to other pages, an
     assert.notEqual((await pass(w, who, more)).status, 200, JSON.stringify([who, more]));
   }
   signedIn(w, { paths: ['blog'] });
-  assert.equal((await pass(w, EDITOR)).status, 403);
+  const kept = await pass(w, EDITOR);
+  assert.deepEqual([kept.status, kept.json.code], [403, 'other_pages'], 'and told why');
+  assert.equal((await pass(w, 'a'.repeat(64))).json.code, 'no_pass', 'anybody else is told nothing');
   // Let in as an editor of the whole site, then kept to the blog.
   signedIn(w);
   const cookies = await redeem(w, (await pass(w, EDITOR)).json.code);
@@ -547,6 +658,25 @@ test('the sign-in page a site we host gets works as the one in templates/ does',
   assert.ok(template.includes(SIGN_IN_SCRIPT));
   for (const id of ['kiln-m-msg', 'kiln-m-ways', 'kiln-m-google', 'kiln-m-email']) for (const html of [template, SIGN_IN_WAYS]) assert.equal(html.split(`id="${id}"`).length, 2, id);
   assert.doesNotThrow(() => new Function(SIGN_IN_SCRIPT));
+});
+
+test('the sign-in page, run: an editor kept to other pages reads why it did not open, also after a reload; somebody else reads what always stood there', async () => {
+  const ASK = 'Sign in with the email address the owner of this site added for you.';
+  const visit = async (answer, session = new Map(), held = { kiln_editor: JSON.stringify({ session: 'e'.repeat(64) }) }) => {
+    const msg = { textContent: ASK }, els = { 'kiln-m-msg': msg, 'kiln-m-ways': {}, 'kiln-m-google': {}, 'kiln-m-email': {} }, gone = [];
+    const store = { getItem: (k) => session.get(k) ?? null, setItem: (k, v) => session.set(k, String(v)) };
+    const fetched = async (url) => ({ json: async () => (url.endsWith('/members/pass') ? answer : { ok: true, name: 'Ed' }) });
+    new Function('window', 'document', 'location', 'history', 'localStorage', 'sessionStorage', 'fetch', SIGN_IN_SCRIPT)({ KILN: { repo: REPO, worker: SERVICE } },
+      { readyState: 'complete', getElementById: (id) => els[id] }, { search: '', hash: '', pathname: '/members-login', replace: (to) => gone.push(to) }, {}, { getItem: (k) => held[k] ?? null }, store, fetched);
+    await new Promise(r => setTimeout(r, 5));
+    return { said: msg.textContent, ways: !els['kiln-m-ways'].hidden, gone, session };
+  };
+  const no = await visit({ error: 'x', code: 'other_pages' });
+  assert.match(no.said, /^Your sign-in as an editor does not open the members pages\. Ask the owner/); assert.deepEqual([no.ways, no.gone], [true, []]);
+  assert.equal((await visit({ error: 'x', code: 'other_pages' }, no.session)).said, no.said, 'opened again within the minute');
+  assert.equal((await visit({ error: 'x', code: 'no_pass' })).said, ASK);
+  assert.equal((await visit({ error: 'x', code: 'other_pages' }, new Map(), {})).said, ASK, 'nobody is signed in');
+  assert.deepEqual((await visit({ ok: true, code: 'c'.repeat(32) })).gone, ['/members/']);
 });
 
 test('gateAnswers: guarded only when every address turns a stranger away to its own sign-in page; one open door is the answer', async () => {
