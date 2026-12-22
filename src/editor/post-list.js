@@ -91,6 +91,21 @@ export function readList(html, rel, places) {
   return got ? { kind: 'theirs', posts: got.to } : null;
 }
 
+/** Where the cards of the post at `place` stand on a page that lists posts, each with the space before it: [{ start, end }]. */
+export function postCuts(html, rel, places, place) {
+  const cutOf = (at, from = 0) => ({ start: from + at.startOffset - /\s*$/.exec(html.slice(from, from + at.startOffset))[0].length, end: from + at.endOffset });
+  const own = indexHtml(html).fields.get(POST_LIST);
+  if (own?.inner && (own.kind === 'list' || own.kind === 'repeat')) {
+    const inside = parseFragment(html.slice(own.inner.start, own.inner.end), { sourceCodeLocationInfo: true });
+    // A card is the post's own when every page of the site it leads to is that post.
+    const leads = (c) => [c, ...findAll(c, () => true)].filter(n => n.tagName === 'a').map(a => placeOf(attrOf(a, 'href'), rel)).filter(p => p && places.has(p));
+    return els(inside).filter(c => c.sourceCodeLocation && leads(c).length && leads(c).every(p => p === place)).map(c => cutOf(c.sourceCodeLocation, own.inner.start));
+  }
+  if (!listAddress(rel) && !/<body\b[^>]*\bclass\s*=\s*["'][^"']*\bblog\b/i.test(html)) return [];
+  const got = findCards(parse(html, { sourceCodeLocationInfo: true }), rel, places);
+  return got ? got.cards.filter((c, i) => got.to[i] === place && c.sourceCodeLocation).map(c => cutOf(c.sourceCodeLocation)) : [];
+}
+
 /** A card on a list page we made: the post's title, linked, its date, and its one line when it has one. */
 export function ownCard({ title, href, date, line = '' }) {
   return `
