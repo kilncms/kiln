@@ -162,7 +162,7 @@ test('built site: the built pages go up, and nothing of the source does', { skip
   assert.equal(served(w, '/index.html'), built()['index.html']);
   assert.equal(served(w, '/kiln.html'), built()['kiln.html']);
   assert.equal(served(w, '/assets/kiln-config.js'), built()['assets/kiln-config.js']);
-  assert.deepEqual(Object.keys(up(w).manifest).sort(), ['/_astro/site.css', '/assets/kiln-config.js', '/index.html', '/kiln.html'], 'exactly the built branch');
+  assert.deepEqual(Object.keys(up(w).manifest).sort(), ['/404.html', '/_astro/site.css', '/assets/kiln-config.js', '/index.html', '/kiln.html'], 'exactly the built branch, and our page for an address that is not there');
   for (const file of ['/package.json', '/package-lock.json', '/astro.config.mjs', '/src/pages/index.astro', '/public/kiln.html', `/${BUILD_FILE}`]) assert.equal(served(w, file), null, `${file} is not on the site`);
   await withFetch(w.handler, async () => {
     const h = await hosting(w.env);
