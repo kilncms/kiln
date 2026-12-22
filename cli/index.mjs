@@ -958,7 +958,7 @@ function helpText() {
                      --out <dir>  --max-pages <n>  --delay <ms>  --dry  --no-tag  --keep-scripts  --no-check
                      --max-asset-mb <n>  largest file to copy, in MB (20; Cloudflare Pages takes 25 at most)
                      --max-total-mb <n>  in all, in MB (250)  --max-minutes <n>  --check-minutes <n>
-                     --render [--browser <path>] [--menu-shim]  for a site drawn by JavaScript
+                     --render [--browser <path>] [--menu-shim [--no-menu-check]]  for a site drawn by JavaScript
                      --try     also set the copy up to try editing on this computer
   telemetry <word>  Anonymous usage counts: off, on, or status. ${telemetry.DOCS}
 
