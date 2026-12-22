@@ -73,7 +73,7 @@ Toolbar / menu features (each grantable per-editor to invited editors):
 - `/api/member-redeem-google.js` — exchanges the worker's one-time Google code for a site session cookie
 - Cross-tenant guard: a member of site A can't redeem into site B (repo/origin binding)
 - On Kiln's hosting: the same gate in the site's Worker (`worker/members-gate.js`); the owner makes, opens and closes the area from the dashboard (`worker/members-area.js`, `MEMBERS_AREA`)
-- `/members/pass` — the owner, and an editor whose pages include `members/`, open the members pages with the sign-in they edit with
+- `/members/pass` — the owner, and an editor whose pages take in all of `members/`, open the members pages with the sign-in they edit with
 
 ## 6. Kiln Cloud / Managed billing (`worker/cloud.js`)
 

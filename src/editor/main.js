@@ -77,8 +77,9 @@ import { noteList, noteCopy, fileTrue, noteInside, noteAs, beginInside, settleIn
 import { writeInside, rememberInside } from './keep-inside.js';
 import { keepLink, LINK_KEPT } from './keep-link.js';
 import { readyPage, kilnFilesOn, missingWords, noPostList } from './new-page.js';
-import { lookAtSite, offers, createNew, takeBack, inFolders, lineLabel, menuWords } from './new-from-site.js';
-import { guardedNow, inMembersArea } from '../members-area.js';
+import { lookAtSite, offers, createNew, takeBack, inFolders, lineLabel, menuWords, menuTick, stillForMembers } from './new-from-site.js';
+import { pageMoved } from './page-from-page.js';
+import { guardedNow, inMembersArea, isSignInPage } from '../members-area.js';
 import { pageAddress } from './page-address.js';
 import { takeBase, readAttrs } from './baselines.js';
 import { notDone, whyNot, said } from './plain-failure.js';
@@ -7299,8 +7300,10 @@ function newContent() {
         if (!newIndex.applied.length) throw said(noPostList({ blocks: [...indexHtml(blogIndex.text).fields.values()].some(f => f.kind === 'repeat') }));
         files.push({ path: filePath, text: postHtml }, { path: root + 'blog/index.html', text: newIndex.html });
       } else {
+        if (members) stillForMembers((await lookAtSite({ gh: state.gh, repo: cfg.repo, branch, root })).files);
         const tpl = await need('_templates/page.html', 'page');
-        const pageHtml = ready(await aiDraft(applyEdits(tpl.text, [
+        // The template is written for a page at the top of the site; one for members only is a folder down.
+        const pageHtml = ready(await aiDraft(applyEdits(members ? pageMoved(tpl.text, 'page.html', 'members/page.html') : tpl.text, [
           { key: 'page_title', html: escapeHtml(title) },
         ]).html.replaceAll('{{title}}', escapeHtml(title))));
         files.push({ path: filePath, text: pageHtml });
@@ -7313,7 +7316,7 @@ function newContent() {
       status.innerHTML = `Saved ✓ The site is rebuilding, which usually takes under a minute.<br>
         ${draftFailed ? `<small>The AI did not write a draft, so the ${kind} was created without one. ${escapeHtml(draftFailed)}</small><br>` : ''}
         <small>Safe to close this window: Kiln keeps watching in the background and the link below
-        starts working the moment the ${kind} is live${kind === 'page' ? ', then add it to your navigation via <strong>Site menu</strong>' : ''}.</small>`;
+        starts working the moment the ${kind} is live${kind === 'page' && !members ? ', then add it to your navigation via <strong>Site menu</strong>' : ''}.</small>`;
       const started = Date.now();
       const poll = async () => {
         if (!document.body.contains(m)) return;
@@ -7322,7 +7325,7 @@ function newContent() {
           if (behindSignIn(r)) { membersCanOpen(status, openBtn, href); return; }
           if (r.ok) {
             status.innerHTML = `<strong>Live ✓</strong> Open it and click into the text to write.${
-              kind === 'page' ? ' Then add it to your navigation via <strong>Site menu</strong>.' : ''}`;
+              kind === 'page' && !members ? ' Then add it to your navigation via <strong>Site menu</strong>.' : ''}`;
             openBtn.disabled = false;
             openBtn.onclick = () => { window.location.assign(href); };
             return;
@@ -7346,7 +7349,7 @@ function newContent() {
 }
 
 /** The site answered with its members' sign-in page: this browser is not signed in there, so whether the page is up yet cannot be seen from here. */
-function behindSignIn(r) { return r.redirected && /^\/members-login(\.html)?$/.test(new URL(r.url).pathname); }
+function behindSignIn(r) { return r.redirected && isSignInPage(new URL(r.url).pathname); }
 /** Said then, with the way in: the sign-in page takes the person editing the site through by itself. */
 function membersCanOpen(status, open, href) {
   status.textContent = 'Saved ✓ Only members can open it. It is at its address in a minute.';
@@ -7395,9 +7398,12 @@ function ownPagesForm(form) {
     }
     return asked.get(kind);
   };
-  // A site with a members area that is guarded at this moment: a page can be made for members only. On a members page that is what is picked.
+  // A site with a members area that is guarded at this moment: a page can be made for members only, by whoever may add
+  // one in members/. On a members page that is what is picked.
   let guarded = false;
-  const who = () => { at('whowrap').hidden = !(guarded && kindNow() === 'page' && canChange(`${root}members/index.html`)); };
+  const forMembers = (kind) => kind === 'page' && !at('whowrap').hidden && at('who').value === 'members';
+  const tick = menuTick(at('menu'));
+  const who = () => { at('whowrap').hidden = !(guarded && kindNow() === 'page' && canChange(`${root}members/`)); tick(forMembers(kindNow())); };
   look().then(s => guardedNow(s.files.keys())).then(yes => { guarded = yes; if (yes && inMembersArea(location.pathname)) { at('who').value = 'members'; form.querySelector('input[name="kiln-new-kind"][value="page"]').click(); } who(); }).catch(() => {});
   const option = (value, label, picked) => `<option value="${escapeHtml(value)}"${picked ? ' selected' : ''}>${escapeHtml(label)}</option>`;
   const menuLine = () => {
@@ -7434,9 +7440,10 @@ function ownPagesForm(form) {
   };
   form.querySelectorAll('input[name="kiln-new-kind"]').forEach(r => { r.addEventListener('change', show); r.addEventListener('change', who); });
   at('list').addEventListener('change', menuLine);
+  at('who').addEventListener('change', who);
   show();
   return {
-    members: (kind) => kind === 'page' && !at('whowrap').hidden && at('who').value === 'members',
+    members: forMembers,
     chosen: async (kind) => {
       const o = await offersFor(kind);
       if (!o) return null;

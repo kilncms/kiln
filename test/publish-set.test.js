@@ -456,6 +456,21 @@ test('set: a picture counts as there under a site folder, when the part named it
   assert.deepEqual((await plan({ edits: { photo: { attrs: { src: '/img/elsewhere.png', alt: 'A hill' } } } })).left, [], 'any other address is left alone');
 });
 
+test('set: a picture or a document put on a members page is looked for where those are kept, and the page never goes live without it', async () => {
+  const html = '<!doctype html>\n<html><body><div data-cms="body">Old</div><img data-cms="photo" src="/img/old.jpg" alt=""></body></html>';
+  const plan = (value, { files = [], pictures = [], page = 'members/plans.html' } = {}) => planSet({
+    copies: [{ ts: 1, page: { path: page }, edits: { photo: { attrs: { src: value } } } }], files: new Map([[page, 'sha-a'], ...files.map(f => [f, 'sha'])]), pictures, read: async () => html });
+  const why = async (...a) => (await plan(...a)).left.map(l => l.reason);
+  assert.deepEqual(await why('/members/files/new.webp'), ['picture_gone']);
+  assert.deepEqual((await plan('/members/files/new.webp')).files, []);
+  assert.deepEqual(await why('/members/files/new.webp', { pictures: [{ path: 'members/files/new.webp', base64: B64('n') }] }), []);
+  assert.deepEqual(await why('/members/files/new.webp', { files: ['public/members/files/new.webp'], page: 'public/members/plans.html' }), []);
+  // The same name in the other folder is another picture, whichever way round.
+  assert.deepEqual(await why('/members/files/new.webp', { files: ['assets/uploads/new.webp'] }), ['picture_gone']);
+  assert.deepEqual(await why('/assets/uploads/new.webp', { files: ['members/files/new.webp'] }), ['picture_gone']);
+  assert.deepEqual(await why('/members/plans.html'), [], 'an address of a page is not one of these');
+});
+
 test('set: the sheet and the done line say why a change with a lost picture still waits', () => {
   assert.equal(setSheet.PICTURE_GONE_TEXT, 'This change added a picture this browser no longer holds. Open the page and add it again.');
   assert.equal(setSheet.setDoneText({ pages: 2, left: [{ reason: 'picture_gone' }] }), 'Published 2 pages as one change. 1 edit is still waiting: this browser no longer holds the picture it added.');

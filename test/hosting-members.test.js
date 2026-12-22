@@ -239,6 +239,30 @@ test('members on hosting: a members address written with %-codes is sent to its 
   });
 });
 
+test('members on hosting: a file whose name needs a code in its address opens for a member, and the address is never sent on to itself', async () => {
+  const names = ['a&b.pdf', 'a+b.pdf', 'a;b.pdf', 'a,b.pdf', 'a=b.pdf', 'a@b.pdf', 'a:b.pdf', 'a$b.pdf', 'a#b.pdf', 'what?.pdf', 'Q&A + notes.pdf', '100% true.pdf', 'café.pdf'];
+  const w = world({ ...club, ...Object.fromEntries(names.map(n => [`members/files/${n}`, `THE FILE ${n}`])) });
+  await w.deploy();
+  await withService(service(), async () => {
+    const cookies = cookiesFrom(await w.cf.visit(NAME, ask('/api/member-redeem-google', { method: 'POST', body: { code: CODE } })));
+    for (const n of names) {
+      const at = `/members/files/${encodeURIComponent(n)}`;
+      const res = await w.cf.visit(NAME, ask(at, { cookies }));
+      assert.deepEqual([res.status, await res.text()], [200, `THE FILE ${n}`], n);
+      const no = await w.cf.visit(NAME, ask(at));
+      assert.equal(no.status, 302, `${n}: a stranger is sent to sign in`); assert.match(no.headers.get('Location'), /\/members-login\.html\?to=/);
+      // On Cloudflare Pages it is the same door: what is under /members/ already goes on to the gate as it is written.
+      let on = 0;
+      await pagesDoor({ request: ask(at), next: () => { on++; return new Response(''); } });
+      assert.equal(on, 1, n);
+      // Written so that only its beginning is hidden, it is sent to a form that is not sent on again.
+      const plain = new URL((await w.cf.visit(NAME, ask(at.replace('/members', '/%6Dembers')))).headers.get('Location'));
+      assert.ok(plain.pathname.startsWith('/members/files/'), n);
+      assert.notEqual((await w.cf.visit(NAME, ask(plain.pathname, { cookies }))).status, 308, n);
+    }
+  });
+});
+
 test('members on hosting: when the service cannot be reached, the last yes holds for up to an hour, and then the gate closes', async () => {
   const w = world(club);
   await w.deploy();

@@ -302,7 +302,8 @@ async function settingsText(token, repo, entry) {
  * the answer carries `members: 'left_out'`, so the caller can tell the owner
  * that those pages are not on the site yet. They are never served open. `siteId` is what the site's member secret is made
  * from; without one the Worker's name stands in. A members area its owner closed (membersArea below) is left out
- * the same way, its sign-in page too, and the answer carries `members: 'closed'`.
+ * the same way, its sign-in page too, and the answer carries `members: 'closed'`. `rules_out` are the lines of its
+ * `_redirects` that were left out because of its members pages (pastTheGate).
  *
  * `branch` names another branch than the default one to copy, and `preview`
  * says the Worker is a preview of it: the files under members/ are then left
@@ -395,7 +396,8 @@ export async function deploySite(env, { token, repo, name, first = false, siteId
   const config = { html_handling: 'auto-trailing-slash', not_found_handling: manifest['/404.html'] ? '404-page' : 'none' };
   const ownHeaders = await settingsText(token, repo, headers);
   const headersText = preview ? `${ownHeaders ? `${ownHeaders.replace(/\s+$/, '')}\n\n` : ''}${PREVIEW_HEADERS}` : ownHeaders;
-  const redirectsText = pastTheGate(await settingsText(token, repo, redirects), hadMembers);
+  const ownRedirects = await settingsText(token, repo, redirects);
+  const redirectsText = pastTheGate(ownRedirects, hadMembers), rulesOut = leftOutRules(ownRedirects, hadMembers);
   if (headersText) config._headers = headersText;
   if (redirectsText) config._redirects = redirectsText;
   const members = hadMembers ? (gate ? 'on' : closed ? 'closed' : 'left_out') : null;
@@ -424,7 +426,7 @@ export async function deploySite(env, { token, repo, name, first = false, siteId
   // One line for each copy that ends, with its size, so a fault of the service can be set beside what was being copied.
   console.log(JSON.stringify({ evt: 'hosting_copied', repo, files: files.length, sent: wanted, bytes: bytesSent, groups: buckets.length, largest, ms: Date.now() - started }));
   // A built site's commit is the source commit its pages were built from: that is the one its owner knows.
-  return say({ state: 'live', url: siteAddress(env, name), commit: built ? built.from || built.source : tree.head, branch: tree.branch, files: files.length, sent: wanted, skipped, ...(members ? { members } : {}) });
+  return say({ state: 'live', url: siteAddress(env, name), commit: built ? built.from || built.source : tree.head, branch: tree.branch, files: files.length, sent: wanted, skipped, ...(members ? { members } : {}), ...(rulesOut.length ? { rules_out: rulesOut } : {}) });
 }
 
 // ── The members area ───────────────────────────────────────────────────────
@@ -463,15 +465,20 @@ export const hasMembersArea = (files) => membersArea(files).private;
  */
 export function pastTheGate(text, hasMembers = true) {
   if (!text || !hasMembers) return text;
-  return String(text).split('\n').filter(line => {
-    const [from, to, status] = line.trim().split(/\s+/);
-    if (!from || from.startsWith('#') || Number(String(status ?? '').replace(/!$/, '')) !== 200) return true;   // as Cloudflare reads it: 0200 and 2e2 are 200 too
-    let target = to.replace(/^https?:\/\/[^/]*/i, '');
-    for (let i = 0; i < 3; i++) { try { target = decodeURIComponent(target); } catch { break; } }
-    const parts = target.toLowerCase().split(/[?#]/)[0].split(/[/\\]+/).filter(p => p && p !== '.');
-    return !(parts.includes('members') || parts.includes('..') || /[:*]/.test(parts[0] || ''));
-  }).join('\n');
+  return String(text).split('\n').filter(line => !walksPast(line)).join('\n');
 }
+function walksPast(line) {
+  const [from, to, status] = line.trim().split(/\s+/);
+  if (!from || from.startsWith('#') || Number(String(status ?? '').replace(/!$/, '')) !== 200) return false;   // as Cloudflare reads it: 0200 and 2e2 are 200 too
+  let target = to.replace(/^https?:\/\/[^/]*/i, '');
+  for (let i = 0; i < 3; i++) { try { target = decodeURIComponent(target); } catch { break; } }
+  const parts = target.toLowerCase().split(/[?#]/)[0].split(/[/\\]+/).filter(p => p && p !== '.');
+  return parts.includes('members') || parts.includes('..') || /[:*]/.test(parts[0] || '');
+}
+/** The lines pastTheGate leaves out, for the site's owner to read. */
+export const leftOutRules = (text, hasMembers = true) => (text && hasMembers ? String(text).split('\n').filter(walksPast).map(l => l.trim()) : []);
+/** What the owner reads above those lines. */
+export const rulesOutSentence = (n) => `We left ${n === 1 ? 'one line' : `${n} lines`} of the site's _redirects file out, because ${n === 1 ? 'it' : 'they'} could show a members page to somebody who is not signed in.`;
 
 /**
  * Whether the site in `repo` has pages under members/, from its files on GitHub: 'yes', 'no', or 'unknown' when GitHub did

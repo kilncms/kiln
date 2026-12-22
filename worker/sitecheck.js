@@ -189,7 +189,7 @@ async function membersLine(plan, { token, repo, on }) {
   const tree = await treeOf(token, repo, plan);
   const area = tree ? membersArea(tree) : null;
   if (!area || !area.private) return null;
-  if (area.state === 'closed') return line('members', true, 'The members area is switched off. Its pages are kept with the site\'s files, and nobody can open them.');
+  if (area.state === 'closed') return line('members', true, 'The members area is switched off. Its pages are kept with the site\'s files and left out of what we publish.');
   if (!on) return line('members', false, MEMBERS_OFF_SENTENCE);
   // The gate sends whoever is not signed in to the sign-in page at the top of the site. Without that page they land on nothing.
   if (!area.sign_in) return line('members', false, MEMBERS_NO_SIGNIN_SENTENCE);
