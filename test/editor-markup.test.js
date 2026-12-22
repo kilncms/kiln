@@ -112,3 +112,25 @@ test('an owner\'s own save is not held to any of this', async () => {
     assert.match(git.read('index.html'), /mine\(\)/);
   }
 });
+
+test('a page in a folder called "contents" is judged by its whole name, by both ways a page is saved', async () => {
+  const evil = page('<script>run()</script>');
+  for (const how of WAYS) for (const path of ['a.css/contents/new.html', 'contents/new.html', 'blog/contents/contents/new.html']) {
+    const git = site(), before = git.head();
+    const bad = await save(git, editor(), how, path, evil);
+    assert.equal(bad.status, 403, `${how}, ${path}: ${JSON.stringify(bad.json)}`);
+    assert.match(bad.json.error, /cannot add scripts/);
+    assert.equal(git.head(), before);
+    const good = await save(git, editor(), how, path, page(''));
+    assert.ok(good.status < 300, `${how}, ${path}: ${JSON.stringify(good.json)}`);
+  }
+});
+
+test('a write whose address is not a plain path to a file is refused before anything is asked of GitHub', async () => {
+  for (const tail of ['a.css//new.html', 'new.html/', '/new.html', 'a%5Cnew.html', 'new.html%00.css', 'new.html%0A', '%E0%A4%A']) {
+    const git = site(), before = git.head();
+    const r = await withFetch(git.handler, () => call(editor(), 'PUT', `/gh/repos/${REPO}/contents/${tail}`, { body: { message: 'x', content: b64(page('')), branch: 'main' } }));
+    assert.ok(r.status === 400 || r.status === 403, `${tail}: ${r.status} ${JSON.stringify(r.json)}`);
+    assert.equal(git.head(), before);
+  }
+});
