@@ -423,7 +423,11 @@ export function cleanPage(html, opts = {}) {
   // parts the old site kept hidden until a script showed them (see REVEAL)
   const shownNodes = new Set();
   let needSheet = false, head = null;
+  // (what the old script drew for its menu is written down as it stood when it showed: menus.mjs)
+  const drawn = new Set();
+  if (/data-kiln-menu-piece/.test(html)) walkTree(doc, n => { if (n.tagName === 'template' && getAttr(n, 'data-kiln-menu-piece') !== undefined) walkTree(n, c => drawn.add(c)); });
   const reveal = (n) => {
+    if (drawn.has(n)) return;
     const cls = classesOf(n);
     let next = cls, did = false;
     for (const r of REVEAL) {
