@@ -1096,8 +1096,9 @@ async function runSafetyNet(browser, size) {
           primary: b.classList.contains('kiln-btn-publish'), inside: r.left >= c.left - 0.5 && r.right <= c.right + 0.5 && r.bottom <= c.bottom + 0.5 };
       });
       const over = bs.some((a, i) => bs.some((o, j) => j > i && !(a.r <= o.l || o.r <= a.l || a.b <= o.t || o.b <= a.t)));
-      return { bs, over };
+      return { bs, over, under: Math.round(c.bottom - Math.max(...bs.map(b => b.b))) };
     });
+    check(scope, 'no blank band under the draft\'s choices', lay.under <= 32, `${lay.under}px`);
     check(scope, 'the draft\'s choices are each on one line, inside the dialog, none on another', lay.bs.length >= 3 && lay.bs.every(b => b.lines === 1 && b.inside) && !lay.over,
       lay.bs.map(b => `${b.name}:${b.lines}${b.inside ? '' : ' outside'}`).join(', '));
     check(scope, '"Resume draft" is the one plain primary choice, and the last', lay.bs.filter(b => b.primary).map(b => b.name).join() === 'Resume draft' && lay.bs[lay.bs.length - 1].name === 'Resume draft');
@@ -5568,7 +5569,7 @@ async function runForms(browser, size) {
       Object.defineProperty(window, 'visualViewport', { configurable: true, get: () => kb });
       window.__uiKeyboard = (px) => { up = px; kb.dispatchEvent(new Event('resize')); };
     }, [{ session: S1, login: 'erik', repo: REPO, exp: Date.now() + 180 * DAY }, phone]);
-    const w = { answer, gets: 0, posts: [], backs: [], checks: [], kept: [], told: [], conflicts: [], elsewhere: null, failPut: false, clock: 100, refusal: null, formsHost: [], puts: [], blocked: [], dialogs: [], current: start || source, sha: 'sha0' };
+    const w = { answer, gets: 0, posts: [], backs: [], checks: [], kept: [], told: [], conflicts: [], elsewhere: null, failPut: false, failOff: 0, clock: 100, refusal: null, formsHost: [], puts: [], blocked: [], dialogs: [], current: start || source, sha: 'sha0' };
     await context.route('**/*', async (route) => {
       const req = route.request();
       const u = new URL(req.url());
@@ -5598,6 +5599,7 @@ async function runForms(browser, size) {
         for (const verb of ['off', 'on', 'unmake']) {
           if (typeof body[verb] !== 'string') continue;
           w.told.push({ [verb]: body[verb], after: w.puts.length });
+          if (verb === 'off' && w.failOff > 0) { w.failOff--; return json({ error: 'busy' }, 503); }
           if (verb === 'unmake') { w.kept = w.kept.filter(x => x.id !== body[verb]); return json({ ok: true, id: body[verb], unmade: true }); }
           const wasOff = !!w.kept.find(x => x.id === body[verb])?.off;
           w.kept = w.kept.map(x => (x.id === body[verb] ? { ...x, off: verb === 'off', updated_at: w.clock + 1 } : x));
@@ -5988,12 +5990,28 @@ async function runForms(browser, size) {
     await page.waitForTimeout(300);
     check(scope, 'Undo brings the form back, and Redo removes it again', back === 1 && (await formsShown()) === 0, `${back} after Undo, ${await formsShown()} after Redo`);
     const putsBefore = w.puts.length;
+    w.failOff = 2;   // the service does not answer the first two times it is told
     await publish();
     await until(() => w.told.length >= 1);
     const sent3 = w.puts.length > putsBefore ? Buffer.from(w.puts.at(-1).content, 'base64').toString() : 'data-kiln-form (no commit)';
     check(scope, 'Publish commits the page without the form or its section, and only then tells the service, which closes the form', w.puts.length === putsBefore + 1 && !sent3.includes('data-kiln-form') && !sent3.includes('kiln-form-section')
       && JSON.stringify(w.told) === JSON.stringify([{ off: ID, after: putsBefore + 1 }]), `${w.puts.length - putsBefore} commit(s); told ${JSON.stringify(w.told)}`);
-    await shot(page, '15-removed-and-published');
+    const settled = async (fn, ms = 8000) => { const t = Date.now(); while (!(await fn()) && Date.now() - t < ms) await page.waitForTimeout(150); };
+    await settled(async () => (await page.locator('#kiln-modal #kiln-form-off').count()) > 0);
+    await page.waitForTimeout(400);
+    const stillOn = [await words(card(page).locator('h3')), await words(card(page).locator('.kiln-modal-actions'))];
+    check(scope, 'a form that could not be switched off is said, with a way to try again', stillOn[0] === 'The form you removed still takes entries' && stillOn[1] === 'Close Try again' && !w.kept.find(x => x.id === ID)?.off, stillOn.join(' | '));
+    await shot(page, '15-still-takes-entries');
+    const tryAgain = card(page).locator('#kiln-form-off');
+    if (await tryAgain.count()) await press(page, tryAgain);
+    await settled(async () => (await card(page).locator('#kiln-form-problem').isVisible().catch(() => false)));
+    check(scope, 'tried again and failed again: the dialog says so and keeps the button', /^We could not switch it off just now\./.test(await words(card(page).locator('#kiln-form-problem'))) && (await tryAgain.count()) === 1 && await tryAgain.isEnabled());
+    await shot(page, '15b-still-takes-entries-again');
+    if (await tryAgain.count()) await press(page, tryAgain);
+    await settled(async () => (await words(card(page).locator('h3'))) === 'The form is switched off');
+    check(scope, 'tried once more: the form is off at the service, and the dialog says so', (await words(card(page).locator('h3'))) === 'The form is switched off' && (await words(card(page).locator('.kiln-modal-actions'))) === 'Done'
+      && w.told.length === 3 && w.told.every(t => t.off === ID) && w.kept.find(x => x.id === ID)?.off === true, `"${await words(card(page).locator('h3'))}"; told ${JSON.stringify(w.told)}`);
+    await shot(page, '15c-removed-and-published');
     await page.keyboard.press('Escape');
     check(scope, 'no script errors', errors.length === 0, errors.join(' | ').slice(0, 200));
     check(scope, 'nothing outside the local server, the worker and the forms address was needed', w.blocked.length === 0, w.blocked.slice(0, 3).join(', '));
@@ -6093,6 +6111,33 @@ async function runForms(browser, size) {
         && w.posts.length === 1 && w.posts[0].form.off === undefined && (await page.locator('#kiln-modal').count()) === 0 && w.dialogs.length === 0,
         `${w.puts.length} commit(s), told ${JSON.stringify(w.told)}, ${w.posts.length} kept, ${await page.locator('#kiln-modal').count()} dialog(s) "${await words(card(page).locator('h3'))}"`);
       await shot(page, '22-switched-off-and-published');
+      check(scope, 'no script errors', errors.length === 0, errors.join(' | ').slice(0, 200));
+    } finally { await context.close(); }
+  }
+
+  // ── 12. a form pasted without its </form>, with more of the page after it: removing it takes the form alone ──
+  {
+    const pasted = panel.formHtml({ id: ID, fields: NEWER, button: 'Send it' }, `${FORMS}/f/${ID}`).replace(/\s*<\/form>\s*$/, '');
+    const start = source.replace(/<\/main>/i, `<section><div>${pasted}<h2 id="after-form">Opening hours</h2><p>Monday to Friday</p></div></section></main>`);
+    const { context, page, w, errors } = await open(service(false), start);
+    try {
+      await page.waitForTimeout(1500);
+      const f = page.locator(`form.kiln-form[data-kiln-form="${ID}"]`), after = page.locator('#after-form');
+      check(scope, 'a form that is never closed holds what follows it, as the browser reads the page', (await f.locator('#after-form').count()) === 1);
+      await f.locator('button[type="submit"]').scrollIntoViewIfNeeded();
+      await press(page, f.locator('button[type="submit"]'));
+      await card(page).waitFor({ state: 'visible', timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(400);
+      const gone = card(page).locator('#kiln-form-remove');
+      if (await gone.count()) { await gone.scrollIntoViewIfNeeded(); await press(page, gone); }
+      await page.locator('#kiln-modal').waitFor({ state: 'detached', timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(300);
+      check(scope, 'removed, the form goes and what follows it stays on screen', (await f.count()) === 0 && (await after.count()) === 1 && await after.isVisible(), `${await f.count()} form(s), ${await after.count()} heading(s) after it`);
+      await shot(page, '23-never-closed-removed');
+      await publishOn(page);
+      await untilOn(page, () => w.puts.length >= 1);
+      const sent = w.puts.length ? Buffer.from(w.puts.at(-1).content, 'base64').toString() : '';
+      check(scope, 'published, the file has lost the form and nothing else', !!sent && sent.replace(/\s+/g, '') === start.replace(pasted, '').replace(/\s+/g, ''), `${start.length - pasted.length} characters expected, ${sent.length} sent`);
       check(scope, 'no script errors', errors.length === 0, errors.join(' | ').slice(0, 200));
     } finally { await context.close(); }
   }

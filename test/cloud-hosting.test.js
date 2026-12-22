@@ -390,7 +390,7 @@ test('hosting: a site that was paid for comes down thirty days after its plan en
     assert.deepEqual({ state: row(w.env).state, reason: row(w.env).reason, deployed_at: row(w.env).deployed_at }, { state: 'ended', reason: 'plan_ended', deployed_at: null });
     const down = (await standing(w.env)).hosting;
     assert.equal(down.state, 'ended');
-    assert.equal(down.error, `Kiln took this site down from its hosting because its plan ended on ${dayWords(over)}. Your repository still has everything. To put the site back, subscribe again and then press the button to put it up.`);
+    assert.equal(down.error, `Kiln took this site down from its hosting because its plan ended on ${dayWords(over, 'America/New_York')}. Your repository still has everything. To put the site back, subscribe again and then press the button to put it up.`);
     assert.equal('ends_at' in down, false, 'a site that is down has no day to come down on');
     assert.equal(/[—–]|!/.test(down.error), false);
     await sweep(w.env);
@@ -437,7 +437,7 @@ test('hosting: with an owner to write to, the sweep leaves a paid site up until 
     await sweep(w.env);
     assert.equal(w.cf.scripts.size, 1, 'still up: the notice goes first');
     assert.equal(row(w.env).state, 'live');
-    assert.deepEqual(toOwner(), [`club.example comes down on ${dayWords(Date.now() + 7 * day)}`], 'written to once, with a day a week on');
+    assert.deepEqual(toOwner(), [`club.example comes down on ${dayWords(Date.now() + 7 * day, 'America/New_York')}`], 'written to once, with a day a week on');
     assert.equal(toOperator().length, 0);
     const shown = (await standing(w.env)).hosting.ends_at;
     assert.ok(Math.abs(shown - (Date.now() + 7 * day)) < 60e3, 'the dashboard names the same day');

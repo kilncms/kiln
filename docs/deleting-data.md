@@ -31,6 +31,7 @@ request is answered is the operator's promise to make, in the privacy policy.
 | Scheduled publishes: who, the edits | KV `sched:…` | 14 days after they fire |
 | A line of the operator's "Needs you" that the operator hid: its kind, an account id, a site id | KV `nhide:…` | 30 days |
 | The operator's own fixed monthly costs, each a name and dollars a month (nothing about any person) | KV `ops:costs` | until the operator changes them |
+| What the operator's own paid sites add to each day's money, one amount a day (nothing about any customer) | KV `totals:own` | 400 days |
 | What customers were charged, Stripe's fees and what is left, as three totals for each of three windows (nothing about any person or payment) | KV `ops:stripe-fees` | replaced once a day |
 | API tokens: a label, folders | KV `atok:…` | After their days; never when 0 |
 | When a site address was first registered (for the trial) | KV `firstseen:<origin>` | Never |

@@ -17,6 +17,7 @@ import { mailAddress, dayWords, siteAddedMail, siteStartedMail, siteCopiedMail, 
 import { fakeKV, withFetch, jsonRes } from './worker-harness.js';
 import { cloudEnv, addSite, d1Skip } from './d1-fake.js';
 
+const ZONE = 'America/New_York';   // the operator's, when OPERATOR_TIMEZONE is not set: the hosting emails count their day in it
 const DAY = 86400e3;
 const DASH = 'https://app.example';
 const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -383,7 +384,7 @@ test('a paid, hosted site whose plan ended: its owner is told once when editing 
   assert.deepEqual(await noticeEndingHosting(env, now), { sent: 1, undated: 0 });
   assert.equal(mail.out.length, 1);
   assert.equal(mail.out[0].to, 'ada@example.com');
-  assert.equal(mail.out[0].subject, `Editing is off for club.example, and the site stays online until ${dayWords(until + 30 * DAY)}`);
+  assert.equal(mail.out[0].subject, `Editing is off for club.example, and the site stays online until ${dayWords(until + 30 * DAY, ZONE)}`);
   assert.match(mail.out[0].text, /still in your own GitHub repository \(ada\/club\)/);
   // five minutes later, the next day, and on day 22: nothing more
   for (const later of [5 * 60e3, DAY, 22.9 * DAY]) assert.equal((await noticeEndingHosting(env, now + later)).sent, 0);
@@ -392,7 +393,7 @@ test('a paid, hosted site whose plan ended: its owner is told once when editing 
   const day23 = until + 23 * DAY;
   assert.equal((await noticeEndingHosting(env, day23 - 60e3)).sent, 0, 'not before day 23');
   assert.equal((await noticeEndingHosting(env, day23 + 60e3)).sent, 1);
-  assert.equal(mail.out[1].subject, `club.example comes down on ${dayWords(until + 30 * DAY)}`);
+  assert.equal(mail.out[1].subject, `club.example comes down on ${dayWords(until + 30 * DAY, ZONE)}`);
   for (const later of [day23 + 5 * 60e3, day23 + 3 * DAY, until + 29.9 * DAY]) assert.equal((await noticeEndingHosting(env, later)).sent, 0);
   // on the day itself the sweep takes it down; nothing is written then, or after
   assert.equal((await noticeEndingHosting(env, until + 30 * DAY + 60e3)).sent, 0);
@@ -408,8 +409,8 @@ test('a paid, hosted site whose plan ended: its owner is told once when editing 
   assert.equal((await noticeEndingHosting(env, again + 23 * DAY + 60e3)).sent, 1);
   assert.equal((await noticeEndingHosting(env, again + 25 * DAY)).sent, 0);
   assert.deepEqual(subjects(mail).slice(2), [
-    `Editing is off for club.example, and the site stays online until ${dayWords(again + 30 * DAY)}`,
-    `club.example comes down on ${dayWords(again + 30 * DAY + 60e3)}`,
+    `Editing is off for club.example, and the site stays online until ${dayWords(again + 30 * DAY, ZONE)}`,
+    `club.example comes down on ${dayWords(again + 30 * DAY + 60e3, ZONE)}`,
   ]);
   assert.match(mail.out[2].text, /open your Kiln account page and press Update the card on the site's row/);
   assert.equal(mail.out.every(m => /club\.example/.test(m.subject)), true, 'nobody else was written to');
@@ -423,7 +424,7 @@ test('a paid, hosted site first seen in its last week gets the second message al
   assert.equal((await noticeEndingHosting(env, now)).sent, 1);
   assert.equal((await noticeEndingHosting(env, now + 5 * 60e3)).sent, 0);
   // Its own day is five days off. The notice went today, so the site has a week from today.
-  assert.deepEqual(subjects(mail), [`late.example comes down on ${dayWords(now + 7 * DAY)}`]);
+  assert.deepEqual(subjects(mail), [`late.example comes down on ${dayWords(now + 7 * DAY, ZONE)}`]);
 });
 
 test('a paid site never comes down before its owner has had the last notice for a week, where there is someone to write to', { skip: d1Skip }, async () => {
@@ -437,7 +438,7 @@ test('a paid site never comes down before its owner has had the last notice for 
   // Not ready: the notice has to go first, and it will name a day a week on.
   assert.deepEqual(await hostingDownAt(env, site(), { now }), { at: now + 7 * DAY, ready: false });
   assert.equal((await noticeEndingHosting(env, now)).sent, 1);
-  assert.deepEqual(subjects(mail), [`club.example comes down on ${dayWords(now + 7 * DAY)}`]);
+  assert.deepEqual(subjects(mail), [`club.example comes down on ${dayWords(now + 7 * DAY, ZONE)}`]);
   // Told: ready, and the day is a week after the notice went (the marker holds the real time it went).
   const told = Number(env.KILN.map.get(`mail:hosting-ending:club:${until}`));
   assert.ok(told >= now && told <= Date.now());
@@ -618,4 +619,23 @@ test('a site Kiln took down tells an owner who has not subscribed to subscribe f
   // The same for a plan that ended.
   assert.match(hostingSentence('plan_ended'), /To put the site back, subscribe again and then press the button to put it up\.$/);
   assert.match(hostingSentence('plan_ended', { paid: true, kept: true }), /Kiln keeps your site's files\. Now that the site is subscribed again, press the button to put it up\.$/);
+});
+
+test('the two emails about a hosted site coming down count its day as the failed-payment email does: in the operator\'s time zone', { skip: d1Skip }, async () => {
+  // 01:30 UTC is the evening before in New York, so the two zones name different days. Editing stopped on such a moment.
+  const until = Date.UTC(2026, 11, 22, 1, 30), down = until + 30 * DAY;   // down: Wednesday, January 20, 8:30 pm in New York
+  const words = { origin: 'https://club.example', plan: 'managed', repo: 'ada/club', endsAt: down, dashboard: 'https://app.example' };
+  for (const make of [editingStoppedMail, hostingEndingMail]) {
+    assert.match(make({ ...words, timeZone: 'America/New_York' }).subject, /Wednesday, January 20$/);
+    assert.doesNotMatch(make({ ...words, timeZone: 'America/New_York' }).text, /January 21/);
+    assert.match(make(words).subject, /Thursday, January 21$/, 'no zone given: UTC, as before');
+  }
+  for (const [zone, day] of [[undefined, 'Wednesday, January 20'], ['Europe/Paris', 'Thursday, January 21']]) {
+    const mail = box();
+    const env = cloud(mail, { ...HOSTS, ...(zone ? { OPERATOR_TIMEZONE: zone } : {}) });
+    hosted(env, 'club', { until, status: 'past_due' });
+    assert.equal((await noticeEndingHosting(env, until + 60e3)).sent, 1);
+    assert.equal((await noticeEndingHosting(env, until + 23 * DAY + 60e3)).sent, 1);
+    assert.deepEqual(subjects(mail), [`Editing is off for club.example, and the site stays online until ${day}`, `club.example comes down on ${day}`], String(zone));
+  }
 });
