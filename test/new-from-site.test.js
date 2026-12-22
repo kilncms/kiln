@@ -9,9 +9,10 @@ import { makeGh } from '../src/github.js';
 import { indexHtml } from '../src/engine.js';
 import { readyPage } from '../src/editor/new-page.js';
 import { pageAddress } from '../src/editor/page-address.js';
-import { lookAtSite, offers, createNew, takeBack, isOwnPage, isTaken, startPages, inFolders, listFile, newFile, hrefOf, withMenuLink } from '../src/editor/new-from-site.js';
+import { lookAtSite, offers, createNew, takeBack, isOwnPage, isTaken, startPages, inFolders, listFile, newFile, hrefOf, withMenuLink, menuWords, lineLabel } from '../src/editor/new-from-site.js';
 import { fakeGitHub } from './github-fake.js';
-import { REPO, editorEnv, withFetch, call } from './worker-harness.js';
+import { REPO, SESSION, ORIGIN, editorEnv, fakeKV, withFetch, call } from './worker-harness.js';
+import { cloudEnv, addSite, d1Skip } from './d1-fake.js';
 import { wordpress, squarespace, byHand, onePage, TEMPLATED } from './new-page-sites.js';
 
 const field = (html, key) => { const f = indexHtml(html).fields.get(key); return f?.inner ? html.slice(f.inner.start, f.inner.end) : undefined; };
@@ -52,7 +53,7 @@ test('the box, for a post: one of the site\'s own posts to start from, and the b
   await onSite(wordpress(), async ({ offer }) => {
     const { starts, list } = await offer('post');
     assert.equal(starts.find(s => s.picked).rel, '2024/03/a-second-oven/index.html');
-    assert.deepEqual(list, { rel: 'blog/index.html', href: '/blog/', label: 'Blog' });
+    assert.deepEqual(list, { rel: 'blog/index.html', href: '/blog/', label: 'Blog', line: true });
   });
   await onSite(byHand(), async ({ offer }) => assert.equal((await offer('post')).list, null));
   await onSite(onePage(), async ({ offer }) => assert.deepEqual((await offer('page')).starts, [{ rel: 'index.html', href: '/', label: 'Home page', picked: true }]));
@@ -229,6 +230,193 @@ test('names for the list page and the files', () => {
   assert.equal(hrefOf('über uns/index.html'), '/%C3%BCber%20uns/');
 });
 
+// ─── How many pages have the link ────────────────────────────────────────────
+
+const NAV = '<nav data-cms-menu="nav"><a href="/">Home</a> <a href="/p1.html">One</a></nav>';
+const flat = (t, i, nav = NAV) => `<!doctype html><html><head><title>${t} | Acme</title></head><body><header>${nav}</header><main><h1>${t}</h1><p>Words of page number ${i}, which are not the same as those of any other page here at all.</p></main><footer><p>Acme</p></footer></body></html>`;
+const manyPages = (n, nav = () => NAV) => Object.fromEntries(Array.from({ length: n }, (_, i) => [i ? `p${i}.html` : 'index.html', flat(i ? `Page ${i}` : 'Home', i, nav(i))]));
+const withLink = (git) => git.paths().filter(p => />Brand new<\/a>/.test(git.read(p)));
+
+test('the menu: "every page" is said only when it is so, and else on how many', async () => {
+  await onSite(manyPages(5), async ({ git, create }) => {
+    const r = await create('page', 'Brand new', { menuKey: 'nav' });
+    assert.deepEqual(r.menu, { on: 6, of: 6, linked: 5 });
+    assert.equal(withLink(git).length, 6);
+    assert.equal(menuWords(r.menu), 'in the menu on every page');
+  });
+  // more pages than one change writes: the home page and the one it was made from are among those that get it, and so is the new one
+  await onSite(manyPages(130), async ({ git, create }) => {
+    const r = await create('page', 'Brand new', { menuKey: 'nav', start: 'p99.html' });
+    assert.deepEqual(r.menu, { on: 101, of: 131, linked: 100 });
+    const has = withLink(git);
+    assert.equal(has.length, 101);
+    for (const p of ['index.html', 'p99.html', 'brand-new.html']) assert.ok(has.includes(p), p);
+    assert.equal(menuWords(r.menu), 'in the menu on 101 of the site’s 131 pages');
+  });
+  assert.equal(menuWords(null), '');
+  assert.equal(menuWords({ on: 1, of: 4, linked: 0 }), '', 'the new page alone does not lead to itself');
+});
+
+test('the menu: the new page has the link too when it is made from a page whose menu lacks only the mark, and pages without it are not counted as having it', async () => {
+  const some = manyPages(10, i => (i % 2 ? NAV.replace(' data-cms-menu="nav"', '') : NAV));
+  await onSite(some, async ({ git, create }) => {
+    const r = await create('page', 'Brand new', { menuKey: 'nav', start: 'p1.html' });
+    assert.ok(withLink(git).includes('brand-new.html'));
+    assert.deepEqual(r.menu, { on: 6, of: 11, linked: 5 });
+    assert.doesNotMatch(git.read('p1.html'), /data-cms-menu|Brand new/, 'a page that is there keeps what it had');
+  });
+});
+
+// ─── Only what this person may change ────────────────────────────────────────
+
+test('an editor kept to some folders is offered pages and a list from inside them; what is outside still tells what the site\'s pages share', async () => {
+  const inside = (dir) => (p) => p.startsWith(dir);
+  await onSite(wordpress(), async ({ offer, git, create }) => {
+    const { starts, compare } = await offer('page', { mine: inside('services/'), here: 'about/index.html' });
+    assert.deepEqual(starts.map(s => s.rel).sort(), ['services/cakes/wedding/index.html', 'services/index.html']);
+    assert.equal(starts.filter(s => s.picked).length, 1);
+    assert.ok(compare.includes('about/index.html') && compare.includes(starts[0].rel));
+    assert.equal((await offer('post', { mine: inside('services/') })).list, null, 'a list they may not change is not offered');
+    assert.equal((await offer('post', { mine: inside('blog/') })).list.rel, 'blog/index.html');
+    assert.deepEqual((await offer('page', { mine: () => false })).starts, []);
+    // and an address they may not write to is told before anything is sent
+    const before = git.commits.size;
+    await assert.rejects(create('page', 'Winter', { mine: inside('blog/') }), (e) => e.said && /^\/winter\/ is outside the pages you can change/.test(e.message));
+    assert.equal(git.commits.size, before);
+  });
+  await onSite(byHand(), async ({ offer }) => {
+    assert.deepEqual((await offer('page', { mine: p => p === 'public/prices.html' })).starts.map(s => s.rel), ['prices.html'], 'paths are the repository\'s, with the site\'s folder in them');
+  }, { root: 'public/' });
+});
+
+// ─── Two at once ─────────────────────────────────────────────────────────────
+
+test('two first posts at once: the second goes on the blog the first one made, and names itself by the address it got', async () => {
+  for (const [site, listed] of [[byHand, 'blog.html'], [onePage, 'blog.html']]) {
+    await onSite(site(), async ({ git, create, offer }) => {
+      const seen = (await offer('post')).seen;
+      let once = true;
+      const real = git.handler;
+      const drafts = [];
+      const draft = async (html, keys) => { drafts.push(keys.body); return html.replace('Start writing here.', 'Drafted words.'); };
+      const between = async (url, init) => {
+        if (once && init.method === 'POST' && url.endsWith('/git/commits')) { once = false; await withFetch(real, () => create('post', 'Theirs')); }
+        return real(url, init);
+      };
+      const r = await withFetch(between, () => create('post', 'Mine', { origin: 'https://mara.example', draft, menuKey: null, seen }));
+      assert.deepEqual([r.href, r.listHref, r.newList], ['/blog/mine.html', '/blog.html', false]);
+      assert.deepEqual(git.paths().filter(p => /blog|posts|mine|theirs/.test(p)), [listed, 'blog/mine.html', 'blog/theirs.html']);
+      const list = field(git.read(listed), 'post_list');
+      assert.ok(list.indexOf('Mine') !== -1 && list.indexOf('Mine') < list.indexOf('Theirs'));
+      const mine = git.read('blog/mine.html');
+      assert.equal(drafts.length, 1, 'the words are drafted once');
+      assert.match(field(mine, 'post_body'), /Drafted words\./);
+      const canon = /rel="canonical" href="([^"]*)"/.exec(mine)?.[1];
+      if (canon) assert.equal(new URL(canon, 'https://mara.example').pathname, '/blog/mine.html');
+    });
+  }
+});
+
+test('a blog made after the box was opened is used; one that was there, and not chosen, is not', async () => {
+  await onSite(byHand(), async ({ git, create, offer }) => {
+    const seen = (await offer('post')).seen;
+    await create('post', 'Theirs');
+    const r = await create('post', 'Mine', { list: null, seen });
+    assert.equal(r.listHref, '/blog.html');
+    const apart = await create('post', 'Apart', { list: null, seen: (await offer('post')).seen });
+    assert.deepEqual([apart.listHref, apart.newList], ['/posts.html', true]);
+    assert.ok(git.read('posts/apart.html'));
+  });
+});
+
+test('an address that changes between two tries is the address the page itself names', async () => {
+  const site = { ...onePage() };
+  site['index.html'] = site['index.html'].replace('</title>', '</title><link rel="canonical" href="https://mara.example/"><meta property="og:url" content="https://mara.example/">');
+  await onSite(site, async ({ git, create }) => {
+    let once = true;
+    const real = git.handler;
+    // somebody puts a page of another kind at /blog.html meanwhile: ours moves on to /posts.html
+    const between = async (url, init) => { if (once && init.method === 'POST' && url.endsWith('/git/commits')) { once = false; git.commit({ 'blog.html': '<html><body><h1>Shop</h1></body></html>' }); } return real(url, init); };
+    const r = await withFetch(between, () => create('post', 'Mine', { origin: 'https://mara.example' }));
+    assert.equal(r.href, '/posts/mine.html');
+    assert.match(git.read('posts/mine.html'), /rel="canonical" href="https:\/\/mara\.example\/posts\/mine\.html"/);
+    assert.match(git.read('posts/mine.html'), /og:url" content="https:\/\/mara\.example\/posts\/mine\.html"/);
+  });
+});
+
+// ─── What the one line is for ────────────────────────────────────────────────
+
+test('the label of the one line says where it is shown', async () => {
+  assert.equal(lineLabel('page', true), 'One line about it, for search results (optional)');
+  assert.equal(lineLabel('post', true), 'One line about it, for the blog page and search results (optional)');
+  assert.equal(lineLabel('post', false), 'One line about it, for search results (optional)');
+  // a copied blog whose cards have no line of text does not show one
+  const bare = wordpress();
+  bare['blog/index.html'] = bare['blog/index.html'].replace(/<div class="entry-(?:summary|content)"[\s\S]*?<\/div>/g, '').replace(/<p[^>]*>(?:(?!<\/p>)[\s\S])*<\/p>/g, m => (/href/.test(m) ? m : ''));
+  await onSite(bare, async ({ offer, create, git }) => {
+    const { list } = await offer('post');
+    assert.equal(list.line, false);
+    await create('post', 'Hot buns', { line: 'Out at four.' });
+    assert.match(git.read('blog/index.html'), /Hot buns/);
+    assert.doesNotMatch(git.read('blog/index.html'), /Out at four\./);
+  });
+});
+
+// ─── The bytes ───────────────────────────────────────────────────────────────
+
+test('a byte order mark on a page that gets the menu link stays, and Undo puts the very same files back', async () => {
+  const site = Object.fromEntries(Object.entries(manyPages(3)).map(([p, t]) => [p, (p === 'p2.html' ? '' : '\ufeff') + t.replace(/></g, '>\r\n<')]));
+  await onSite(site, async ({ git, create, base }) => {
+    const filesNow = () => git.trees.get(git.commits.get(git.head()).tree);
+    const was = JSON.stringify([...filesNow()].sort());
+    const starts = (p) => git.blobs.get(filesNow().get(p).sha)[0] === 0xef;
+    const r = await create('page', 'Brand new', { menuKey: 'nav' });
+    assert.deepEqual(['index.html', 'p1.html', 'p2.html', 'brand-new.html'].map(starts), [true, true, false, false]);
+    assert.match(git.read('index.html'), /Brand new/);
+    assert.deepEqual(await takeBack({ ...base, made: r.made, title: 'Brand new', kind: 'page' }).then(x => x.ok), true);
+    assert.equal(JSON.stringify([...filesNow()].sort()), was);
+  });
+});
+
+// ─── An answer that is lost ──────────────────────────────────────────────────
+
+/** GitHub takes the move of the branch and its answer never arrives; `then` changes what is asked after that. */
+const losing = (git, then = () => null) => { let lost = false; return async (url, init) => {
+  if (init.method === 'PATCH' && !lost) { lost = true; await git.handler(url, init); return new Response('{"message":"x"}', { status: 502 }); }
+  return (lost && then(url, init)) || git.handler(url, init);
+}; };
+const wait = async () => {};
+
+test('GitHub\'s last answer is lost: the page is looked for before anything is said, and it can be undone', async () => {
+  await onSite(byHand(), async ({ git, create, base }) => {
+    const had = git.paths();
+    const r = await withFetch(losing(git), () => create('post', 'Winter', { wait }));
+    assert.equal(r.href, '/blog/winter.html');
+    assert.equal(r.commit.sha, git.head());
+    const undone = await withFetch(losing(git), () => takeBack({ ...base, made: r.made, title: 'Winter', kind: 'post', wait }));
+    assert.equal(undone.ok, true);
+    assert.deepEqual(git.paths(), had);
+  });
+  // somebody else publishes right after: it is there all the same
+  await onSite(byHand(), async ({ git, create }) => {
+    let pushed = false;
+    const r = await withFetch(losing(git, () => { if (!pushed) { pushed = true; git.commit({ 'prices.html': 'later' }); } }), () => create('page', 'Winter', { wait }));
+    assert.equal(r.href, '/winter.html');
+  });
+});
+
+test('no answer, and the page is not there: the failure is told as it was; no way to look: that is told too', async () => {
+  await onSite(byHand(), async ({ git, create }) => {
+    git.failOn((m, p) => m === 'PATCH' && p.startsWith('/git/refs'));
+    await assert.rejects(create('page', 'Winter', { wait }), (e) => e.status === 500 && !e.unsure);
+    git.failOn(null);
+    assert.equal(git.read('winter.html'), null);
+    let gone = false;
+    const dead = async (url, init) => { if (init.method === 'PATCH') { gone = true; await git.handler(url, init); } if (gone) throw new TypeError('Failed to fetch'); return git.handler(url, init); };
+    await assert.rejects(withFetch(dead, () => create('page', 'Winter', { wait })), (e) => /^We could not tell whether \/winter\.html was created/.test(e.unsure));
+  });
+});
+
 // ─── An invited editor, by the service's own handlers ────────────────────────
 
 /** The editor's way to GitHub: through the service, with an editor session. */
@@ -294,4 +482,60 @@ test('the service: the page a commit names as its start lets a new page carry th
   await assert.rejects(send({}, site, pg('Home', OWN), says('about/index.html'), 'index.html'), BLOCKED, 'an existing page');
   // with templates, the templates decide, as they always have
   await assert.rejects(send({}, { ...site, '_templates/page.html': pg('T') }, pg('N', OWN), says('about/index.html')), BLOCKED, 'a site with templates');
+});
+
+test('an editor kept to a folder makes a post from the start they are offered, by the service\'s own handlers', async () => {
+  await asEditor(wordpress(), { paths: ['blog'] }, async (on) => {
+    const mine = (p) => p === 'blog' || p.startsWith('blog/');
+    const base = { gh: on.gh, repo: REPO };
+    const first = await offers({ ...base, site: await lookAtSite({ ...base, branch: 'main' }), kind: 'post', mine });
+    assert.deepEqual(first.starts.map(s => s.rel), ['blog/index.html'], 'the blog page is all they have');
+    on.git.commit({ 'blog/one/index.html': wordpress()['2024/03/a-second-oven/index.html'].replace(/\.\.\/\.\.\/\.\.\//g, '../../') });
+    const o = await offers({ ...base, site: await lookAtSite({ ...base, branch: 'main' }), kind: 'post', mine });
+    assert.deepEqual([o.starts.find(s => s.picked).rel, o.list.rel], ['blog/one/index.html', 'blog/index.html']);
+    const r = await createNew({ ...base, branch: 'main', kind: 'post', title: 'Hot buns', slug: 'hot-buns', date: DATE, start: 'blog/one/index.html', starts: o.compare, list: o.list.rel, mine, ready: (h) => readyPage(h).html });
+    assert.equal(r.href, '/blog/hot-buns/');
+    assert.match(on.git.read('blog/hot-buns/index.html'), /classList\.toggle/);
+  });
+});
+
+test('an editor kept to a folder: the new page, and a new blog, go in that folder, where the service lets them', async () => {
+  await asEditor(wordpress(), { paths: ['services'] }, async (on) => {
+    const mine = (p) => p === 'services' || p.startsWith('services/');
+    const base = { gh: on.gh, repo: REPO };
+    const make = async (kind, title, slug) => {
+      const o = await offers({ ...base, site: await lookAtSite({ ...base, branch: 'main' }), kind, mine });
+      return createNew({ ...base, branch: 'main', kind, title, slug, date: DATE, start: o.starts.find(s => s.picked).rel, starts: o.compare, list: o.list?.rel || null, seen: o.seen, mine, ready: (h) => readyPage(h).html });
+    };
+    assert.equal((await make('page', 'Bread rolls', 'bread-rolls')).href, '/services/bread-rolls/');
+    assert.match(on.git.read('services/bread-rolls/index.html'), /href="\.\.\/\.\.\/wp-content\/themes/);
+    const post = await make('post', 'First', 'first');
+    assert.deepEqual([post.href, post.listHref], ['/services/blog/first/', '/services/blog/']);
+    const next = await make('post', 'Second', 'second');
+    assert.deepEqual([next.listHref, next.newList], ['/services/blog/', false], 'and the next post finds it');
+  });
+});
+
+test('the owner of a site whose files we keep: a post, a page in the menu, and Undo of both, by the service\'s own handlers', { skip: d1Skip }, async () => {
+  const site = manyPages(3);
+  const git = fakeGitHub({ repo: REPO, files: site });
+  const env = cloudEnv(fakeKV(), {});
+  env.kiln_cloud.exec("INSERT INTO accounts (id, github_login, email, name, google_sub, created_at) VALUES ('acct-g', NULL, 'rosa@example.com', 'Rosa Diaz', 'g-1', 1)");
+  addSite(env, { id: 'site-k', account_id: 'acct-g', repo: REPO, origin: ORIGIN, plan: 'managed', status: 'active' });
+  env.kiln_cloud.exec("UPDATE sites SET kept = 1 WHERE id = 'site-k'");
+  env.KILN.map.set(`itok:${REPO}`, 'inst-1');
+  env.KILN.map.set(`osess:${SESSION}`, JSON.stringify({ v: 1, kept: true, account_id: 'acct-g', login: 'Rosa Diaz', email: 'rosa@example.com', repo: REPO, rid: null, origin: ORIGIN, created: Date.now() }));
+  const gh = { request: async (method, path, body) => {
+    const r = await call(env, method, `/gh${path}`, { body });
+    if (r.status >= 400) throw Object.assign(new Error(r.json?.error || String(r.status)), { status: r.status, data: r.json });
+    return r.json;
+  } };
+  await withFetch(git.handler, async () => {
+    const was = git.commits.get(git.head()).tree;
+    const post = await makePage({ gh }, { kind: 'post', title: 'First', slug: 'first' });
+    const page = await makePage({ gh }, { menuKey: 'nav' });
+    assert.ok(git.read('blog/first.html') && git.read('opening-hours.html'));
+    for (const [x, kind] of [[page, 'page'], [post, 'post']]) assert.equal((await takeBack({ gh, repo: REPO, branch: 'main', made: x.made, title: 'x', kind })).ok, true);
+    assert.equal(git.commits.get(git.head()).tree, was, 'the very same files');
+  });
 });

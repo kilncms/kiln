@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parse } from 'parse5';
-import { pageFrom, relocate, relativeTo, inSrcset, readTitle, suits, find, findAll, attrOf, classesOf, textOf, WRITE_HERE } from '../src/editor/page-from-page.js';
+import { pageFrom, relocate, relativeTo, inSrcset, readTitle, suits, markMenu, find, findAll, attrOf, classesOf, textOf, WRITE_HERE } from '../src/editor/page-from-page.js';
 import { indexHtml } from '../src/engine.js';
 import { wordpress, squarespace, byHand, onePage, LONG } from './new-page-sites.js';
 
@@ -190,4 +190,86 @@ test('another page that happens to say the same does not make those words the si
   const site = byHand();
   site['prices.html'] = site['boats.html'].replace('Our boats', 'Prices');
   for (const from of ['boats.html', 'prices.html']) assert.doesNotMatch(make(site, from, 'x.html').html, /rowing boats|All of them float/);
+});
+
+// ─── A page whose heading stands outside <main>, or in one of several sections ───
+
+const TOP = '<header class="top"><a class="logo" href="/">Acme</a><nav data-cms-menu="nav"><a href="/">Home</a><a href="/about.html">About</a><a href="/team.html">Team</a><a href="/news.html">News</a></nav></header>';
+const FOOT = '<footer><p>Acme, 1 Road</p></footer>';
+const LOADS = '<script>menuToggle()</script><script src="/assets/kiln.js" defer></script>';
+const page = (t, body) => `<!doctype html><html><head><title>${t} | Acme</title></head><body>${body}</body></html>`;
+const told = (t) => `OLDTEXT ${t} and a good many more words, so that this is the running text of this page, told at some length.`;
+const SHAPES = {
+  'a banner with the heading and a photo, then <main>': (t) => page(t, `${TOP}<section class="hero"><h1>OLDHEAD ${t}</h1><img src="/img/OLDPIC-${t}.jpg"><p>OLDLEAD ${t}</p></section><main><p>${told(t)}</p></main>${FOOT}${LOADS}`),
+  'the same, all in one wrapper': (t) => page(t, `<div id="page">${TOP}<div class="page-title"><h1>OLDHEAD ${t}</h1></div><main><div class="wrap"><p>${told(t)}</p></div></main><div class="cta"><p>OLDAFTER ${t}</p></div>${FOOT}${LOADS}</div>`),
+  'the banner beside a wrapper with the header in it': (t) => page(t, `<div class="banner"><h1>OLDHEAD ${t}</h1><img src="/img/OLDPIC-${t}.jpg"></div><div id="wrap">${TOP}<div class="text"><p>${told(t)}</p></div>${FOOT}${LOADS}</div>`),
+  'plain sections, one subheading the same on every page': (t) => page(t, `${TOP}<section><h1>OLDHEAD ${t}</h1><p>OLDLEAD ${t}</p></section><section><h2>OLDSUB</h2><p>${told(t)}</p></section><section><img src="/img/OLDPIC-${t}.jpg"></section>${FOOT}${LOADS}`),
+};
+const several = (f) => ({ source: f('About'), others: ['Home', 'Team', 'Prices'].map(f), from: 'about.html', fromHref: '/about.html' });
+const alone = (f) => ({ source: f('Home'), others: [], from: 'index.html', fromHref: '/' });
+const newOne = (from) => pageFrom({ ...from, to: 'new.html', href: '/new.html', title: 'Opening hours' });
+
+for (const [shape, f] of Object.entries(SHAPES)) {
+  test(`the old heading, picture and words go, and the site's parts stay: ${shape}`, () => {
+    for (const from of [several(f), alone(f)]) {
+      const html = newOne(from).html;
+      assert.deepEqual([...new Set(html.match(/OLD[A-Z]+/g) || [])], [], html);
+      assert.equal(findAll(doc(html), n => /^h[1-6]$/.test(n.tagName)).length, 1, 'one heading');
+      const [top, head] = ['Acme Home About Team News', 'Opening hours'];
+      assert.equal(textOf(one(html, n => n.tagName === 'body')), `${(shape.startsWith('the banner beside') ? [head, top] : [top, head]).join(' ')} ${WRITE_HERE} Acme, 1 Road`, html);
+      assert.match(html, /menuToggle\(\)[\s\S]*assets\/kiln\.js/);
+      assert.equal(field(html, 'page_title'), 'Opening hours');
+    }
+  });
+}
+
+test('a <header> with both the menu and the page\'s own heading: the menu and the site\'s name stay, the heading is the new one', () => {
+  const f = (t) => page(t, `<header class="masthead"><div class="bar"><a class="logo" href="/">Acme</a><nav data-cms-menu="nav"><a href="/">Home</a><a href="/about.html">About</a></nav></div><div class="intro"><h1>OLDHEAD ${t}</h1><img src="/img/OLDPIC-${t}.jpg"></div></header><main><p>${told(t)}</p></main>${FOOT}${LOADS}`);
+  const html = newOne(several(f)).html;
+  assert.doesNotMatch(html, /OLD/);
+  assert.equal(textOf(one(html, n => n.tagName === 'body')), `Acme Home About Opening hours ${WRITE_HERE} Acme, 1 Road`);
+  assert.equal(findAll(doc(html), n => n.tagName === 'h1').length, 1);
+});
+
+test('with other pages to go by, a part beside <main> that is the old page\'s own goes too', () => {
+  const f = (t) => page(t, `${TOP}<div class="strip"><img src="/img/OLDPIC-${t}.jpg"></div><main><h1>OLDHEAD ${t}</h1><p>${told(t)}</p></main><div class="cta"><p>OLDAFTER ${t}</p></div><div class="ring"><p>Ring us any day, we like to hear from you.</p></div><aside><p>OLDASIDE ${t}</p></aside><aside class="b"><div><p>Open from seven, closed on Mondays.</p></div><p>OLDNOTE ${t}</p></aside>${FOOT}${LOADS}`);
+  const html = newOne(several(f)).html;
+  assert.doesNotMatch(html, /OLD/);
+  assert.match(html, /Ring us any day[\s\S]*Open from seven/, 'what every page has stays');
+  // one page alone says nothing about which of its parts are the site's: a strip we cannot tell apart is left
+  assert.match(newOne(alone(f)).html, /Ring us any day/);
+});
+
+test('the site\'s own name as a heading above <main> is not the page\'s heading', () => {
+  for (const name of ['<div class="site-title"><h1>Acme</h1></div>', '<div><h1><a href="/">Acme</a></h1></div>', '<header><h1>Acme</h1><nav><a href="/">Home</a><a href="/b.html">B</a></nav></header>']) {
+    const f = (t) => page(t, `${name}<main><h2>OLDHEAD ${t}</h2><p>${told(t)}</p></main>${FOOT}${LOADS}`);
+    for (const from of [several(f), alone(f)]) {
+      const html = newOne(from).html;
+      assert.match(html, /<h1>(?:<a href="\/">)?Acme/, name);
+      assert.doesNotMatch(html, /OLD/);
+      assert.equal(textOf(one(html, n => n.tagName === 'main')), `Opening hours ${WRITE_HERE}`);
+    }
+  }
+});
+
+test('the title: "Home" is not the site\'s name, wherever it stands', () => {
+  const f = (title) => `<!doctype html><html><head><title>${title}</title></head><body>${TOP}<main><h1>Hello</h1><p>${told('x')}</p></main>${FOOT}</body></html>`;
+  const from = (title, others = []) => /<title>(.*?)<\/title>/.exec(pageFrom({ source: f(title), others, from: 'index.html', fromHref: '/', to: 'new.html', href: '/new.html', title: 'Brand new' }).html)[1];
+  assert.equal(from('Home | Acme'), 'Brand new | Acme');
+  assert.equal(from('Acme | Home'), 'Acme | Brand new');
+  assert.equal(from('Homepage – Acme'), 'Brand new – Acme');
+  assert.equal(from('Accueil - Acme'), 'Brand new - Acme');
+  assert.equal(from('Home'), 'Brand new');
+  assert.equal(from('Acme | Fine bread'), 'Brand new | Acme');
+  // the piece that is written in the page's header is the name, not the line about it
+  assert.equal(from('Fine bread | Acme'), 'Brand new | Acme');
+  assert.equal(from('Home | Acme', [f('Home | Bakers').replace('Hello', 'Other')]), 'Brand new | Acme');
+});
+
+test('a menu that is marked on other pages and not on the one it is made from takes the mark', () => {
+  const f = (t, mark) => page(t, `${mark ? TOP : TOP.replace(' data-cms-menu="nav"', '')}<main><h1>${t}</h1><p>${told(t)}</p></main>${FOOT}`);
+  const marked = markMenu(f('New', false), 'nav', [f('Home', false), f('Team', true)]);
+  assert.equal(marked, f('New', true));
+  assert.equal(markMenu(f('New', true), 'nav', [f('Team', true)]), f('New', true), 'it has it');
+  assert.equal(markMenu(f('New', false).replace('News', 'Shop'), 'nav', [f('Team', true)]), f('New', false).replace('News', 'Shop'), 'another menu is left alone');
 });

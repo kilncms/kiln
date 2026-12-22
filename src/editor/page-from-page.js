@@ -170,6 +170,8 @@ const TEXT_NAME = /^(?:entry|post|page|article|section|hero|content|card|single|
 // Parts that go with one post or page, whatever the site's other pages have.
 const PAGE_ONLY = /(?:^|[-_])(?:comments?|respond|related|share|sharing|sharedaddy|social-share|author-(?:box|bio)|post-navigation|posts-navigation|pagination|paging|breadcrumbs?|entry-footer|entry-meta|post-meta|item-pagination)(?:$|[-_])/i;
 const SITE_ROLES = new Set(['banner', 'navigation', 'contentinfo', 'dialog', 'search']);
+// What the part with the site's own name in it is called.
+const LOGO = /(?:^|[-_])(?:logo|brand|branding|wordmark|site-?(?:title|name)|blog-?(?:title|name))(?:$|[-_])/i;
 const linksIn = (n) => findAll(n, x => x.tagName === 'a' && attrOf(x, 'href') !== undefined).length;
 const pageOnly = (n) => namesOf(n).some(x => PAGE_ONLY.test(x));
 const holdsNav = (n) => !!find(n, x => x.tagName === 'nav' || attrOf(x, 'role') === 'navigation') || linksIn(n) >= 3;
@@ -188,6 +190,14 @@ function namedSite(n) {
   return namesOf(n).some(x => SITE_NAME.test(x) && !TEXT_NAME.test(x));
 }
 
+/** Is this heading the site's name, and not what the page is about? It is a link as a whole, is called a logo, or is what the pages' titles have in common. */
+function isSiteName(h, siteName) {
+  const link = find(h, x => x.tagName === 'a' && !/^#/.test(attrOf(x, 'href') || '#'));
+  if (link && textOf(link) === textOf(h)) return true;
+  for (let x = h, i = 0; isEl(x) && i < 4; x = x.parentNode, i++) if (x.tagName === 'a' || namesOf(x).some(c => LOGO.test(c))) return true;
+  return !!siteName && textOf(h).toLowerCase() === siteName.toLowerCase();
+}
+
 /** Reads a page's own content out of it: where it is, its heading, the block that holds its text, its date. Null when nothing can be told. */
 function readParts(doc, known, { dated = false } = {}) {
   const body = bodyOf(doc);
@@ -195,20 +205,31 @@ function readParts(doc, known, { dated = false } = {}) {
   const prints = known.count ? printsOf(body) : new Map();
   const shared = (n) => mostHave(known, prints.get(n));
 
-  const main = find(body, n => (n.tagName === 'main' || attrOf(n, 'role') === 'main') && letters(n) > 0);
+  let main = find(body, n => (n.tagName === 'main' || attrOf(n, 'role') === 'main') && letters(n) > 0);
+  const siteName = siteNameIn(doc, known);
+  const heads = findAll(body, n => n.tagName === 'h1' && letters(n) > 0);
+  // One <header> with the menu and the page's own heading in it is not the site's as a whole; the parts of it that are, are told apart inside it.
+  const mixed = (n) => known.count > 0 && n.tagName !== 'nav' && holdsNav(n) && heads.length > 0 && heads.every(h => within(n, h) && !shared(h) && !isSiteName(h, siteName));
+  const inMixed = (n) => { for (let x = n.parentNode; isEl(x) && x !== body; x = x.parentNode) if (x.tagName === 'header' && mixed(x)) return true; return false; };
   // Outside <main>, a part is the site's by its name, or because other pages have it. A wrapper of nothing but such parts is one too.
   const memo = new Map();
   const isSite = (n) => {
     if (memo.has(n)) return memo.get(n);
     let yes = false;
     if (shows(n)) {
-      yes = namedSite(n) || (shared(n) && !pageOnly(n));
+      yes = !mixed(n) && ((namedSite(n) && (!inMixed(n) || holdsNav(n))) || (shared(n) && !pageOnly(n)));
       if (!yes && !textBeside(n)) { const inside = els(n).filter(shows); yes = inside.length > 0 && inside.every(isSite); }
     }
     memo.set(n, yes);
     return yes;
   };
   const textBeside = (n) => kids(n).some(c => c.nodeName === '#text' && c.value.trim());
+
+  // The page's own heading, in <main> or not: its words are nowhere else on the site.
+  const ownHead = (h) => { for (let x = h; x && x !== body; x = x.parentNode) if (isSite(x)) return false; return !isSiteName(h, siteName); };
+  const holdsHead = (n) => heads.some(h => within(n, h) && ownHead(h));
+  // A banner with the heading and a photo in it, and then <main>: the page's content is the two together.
+  if (main && !heads.some(h => within(main, h)) && holdsHead(body)) main = null;
 
   let region = main;
   if (!region) {
@@ -218,16 +239,33 @@ function readParts(doc, known, { dated = false } = {}) {
       if (!own.length) return null;
       const holders = own.filter(n => findAll(n, isSite).length > 0 && !['p', 'ul', 'ol', 'table'].includes(n.tagName));
       const total = own.reduce((s, n) => s + letters(n), 0);
-      const next = own.length === 1 && !textBeside(region) ? own[0] : holders.find(n => letters(n) * 2 > total);
+      const next = own.length === 1 && !textBeside(region) ? own[0] : holders.find(n => letters(n) * 2 > total && !own.some(o => o !== n && holdsHead(o)));
       if (!next || !['div', 'section', 'article', 'form', 'center'].includes(next.tagName) || (own.length === 1 && !holders.length)) break;
       region = next;
     }
   }
 
+  // The content, and every wrapper in it that has the site's header, menu or footer straight inside: there the site's parts stand between the page's own.
+  const frame = (n) => {
+    if (n === region) return true;
+    if (!isEl(n) || !within(region, n) || ['main', 'section', 'article'].includes(n.tagName) || isSite(n)) return false;
+    return (mixed(n) || els(n).some(c => isSite(c) && (holdsNav(c) || (c.tagName === 'footer' && !known.count) || (['header', 'footer'].includes(c.tagName) && shared(c))))) && frame(n.parentNode);
+  };
+
+  // Beside the content: a banner, a call to action. With other pages to go by, what they do not have is the old page's own, and goes with it.
+  const strays = [];
+  const stray = (n) => {
+    // A side column is the site's by its name, but not one that says something else on every page.
+    if (!shows(n) || (isSite(n) && !(n.tagName === 'aside' && known.count > 1 && !shared(n)))) return;
+    if (!pageOnly(n) && find(n, x => x !== n && x.tagName !== 'a' && isSite(x) && (namedSite(x) || letters(x) >= 20))) els(n).forEach(stray);
+    else if (pageOnly(n) || !holdsNav(n)) strays.push(n);
+  };
+  if (known.count) for (let x = region; x !== body && isEl(x.parentNode); x = x.parentNode) for (const s of els(x.parentNode)) if (s !== x) stray(s);
+
   // Inside the content: what stays all the same. A whole block that other pages have too (a "Call us" band), or the site's own header or footer when they lie in here.
   const stays = (n) => {
     if (!isEl(n) || !shows(n) || pageOnly(n)) return false;
-    if (!main) { if (n.parentNode === region && isSite(n)) return true; }
+    if (!main) { if (frame(n.parentNode) && isSite(n)) return true; }
     else if (n.parentNode === region || n.parentNode?.parentNode === region) {
       if (n.tagName === 'header' && find(n, x => x.tagName === 'nav')) return true;
       if (n.tagName === 'footer' && !known.count && holdsNav(n)) return true;
@@ -258,10 +296,10 @@ function readParts(doc, known, { dated = false } = {}) {
   const best = (list) => list.reduce((a, b) => (!a || b.size > a.size ? b : a), null);
   const chosen = best(blocks.filter(b => !b.card));
 
-  const headingIn = (root, test) => find(root, n => test(n.tagName) && letters(n) > 0 && !inAny(n, root, out) && !inCardUnder(n));
+  const headingIn = (root, test) => find(root, n => test(n.tagName, n) && letters(n) > 0 && !inAny(n, root, out) && !inCardUnder(n));
   const inAny = (n, root, test) => { for (let x = n.parentNode; x && x !== root.parentNode; x = x.parentNode) if (x !== root && isEl(x) && test(x)) return true; return false; };
   const inCardUnder = (n) => { for (let x = n; x && x !== region; x = x.parentNode) if (isCard(x)) return true; return false; };
-  let title = headingIn(region, t => t === 'h1') || (chosen && headingIn(chosen.n, t => HEADING.test(t))) || headingIn(region, t => HEADING.test(t));
+  let title = headingIn(region, (t, n) => t === 'h1' && !isSiteName(n, siteName)) || (chosen && headingIn(chosen.n, t => HEADING.test(t))) || headingIn(region, t => HEADING.test(t));
   // Any heading does for the title only when it stands before the text.
   if (title && title.tagName !== 'h1' && chosen && !within(chosen.n, title) && (title.sourceCodeLocation?.startOffset ?? 0) > (chosen.n.sourceCodeLocation?.startOffset ?? 0)) title = null;
 
@@ -285,7 +323,7 @@ function readParts(doc, known, { dated = false } = {}) {
     while (date && date.parentNode.tagName === 'a') date = date.parentNode;
     if (date && within(host, date) && host !== region && !within(host, title)) date = null;
   }
-  return { body, region, title, host, date, stays, isSite, chosen, main, cards: blocks.filter(b => b.card).length, form: !!formIn(region) };
+  return { body, region, title, host, date, stays, isSite, frame, strays, chosen, main, cards: blocks.filter(b => b.card).length, form: !!formIn(region) };
 }
 
 // ─── The content, made new ───────────────────────────────────────────────────
@@ -318,6 +356,7 @@ function rewriteContent(html, parts, { title, date, kind, list }) {
   walk(body, n => {
     if (!isEl(n)) return;
     if (n === region || path.has(n)) return;
+    if (parts.strays.includes(n)) return false;
     if (within(region, n)) { if (n.parentNode && path.has(n.parentNode) && !parts.stays(n)) return false; }
     for (const m of MARKS.slice(0, 4)) if (attrOf(n, m)) used.add(attrOf(n, m));
   });
@@ -368,7 +407,7 @@ function rewriteContent(html, parts, { title, date, kind, list }) {
       }
       if (isEl(c) && (parts.stays(c) || c.tagName === 'style' || c.tagName === 'link')) continue;
       // Scripts side by side with the menu and the footer are judged one by one (rewriteWorkings), with the head's.
-      if (c.tagName === 'script' && n === region && !parts.main) continue;
+      if (c.tagName === 'script' && !parts.main && parts.frame(n)) continue;
       if (c.nodeName === '#text' && !c.value.trim()) continue;
       if (!loc) { if (isEl(c)) prune(c); continue; }
       const gone = without(html, c);
@@ -385,6 +424,7 @@ function rewriteContent(html, parts, { title, date, kind, list }) {
       cuts.push({ start: at, end: at, text: `\n${inHost.join('\n')}` });
     }
   })(region);
+  for (const n of parts.strays) { const c = without(html, n); if (c) cuts.push(c); }
   if (region.sourceCodeLocation?.startTag) {
     const set = region.tagName === 'body' ? {} : { ...unmarked(region), ...lessNumbers(region) };
     if (Object.keys(set).length) cuts.push({ start: region.sourceCodeLocation.startTag.startOffset, end: region.sourceCodeLocation.startTag.endOffset, text: startTag(html, region, set) });
@@ -397,7 +437,8 @@ function rewriteContent(html, parts, { title, date, kind, list }) {
   if (region === body && body.sourceCodeLocation?.startTag && Object.keys(lessNumbers(body)).length) cuts.push({ start: body.sourceCodeLocation.startTag.startOffset, end: body.sourceCodeLocation.startTag.endOffset, text: startTag(html, body, lessNumbers(body)) });
 
   const ids = new Set();   // the places in the content a link of the menu may point at
-  walk(region, n => { if (isEl(n) && n !== region && parts.stays(n)) return false; if (isEl(n)) for (const a of ['id', 'name']) if (attrOf(n, a) && (a === 'id' || n.tagName === 'a')) ids.add(attrOf(n, a)); });
+  const idsOf = (root) => walk(root, n => { if (isEl(n) && n !== root && parts.stays(n)) return false; if (isEl(n)) for (const a of ['id', 'name']) if (attrOf(n, a) && (a === 'id' || n.tagName === 'a')) ids.add(attrOf(n, a)); });
+  [region, ...parts.strays].forEach(idsOf);
   const frame = new Set();   // …but "Skip to content" still leads to the content
   for (let x = region; isEl(x); x = x.parentNode) if (attrOf(x, 'id')) frame.add(attrOf(x, 'id'));
   const gone = new Set(ids);
@@ -409,6 +450,8 @@ function rewriteContent(html, parts, { title, date, kind, list }) {
 // ─── The head ────────────────────────────────────────────────────────────────
 
 const metaName = (n) => (attrOf(n, 'name') || attrOf(n, 'property') || (attrOf(n, 'itemprop') ? `itemprop:${attrOf(n, 'itemprop')}` : '') || attrOf(n, 'http-equiv') || '').toLowerCase();
+// What a home page is called. It is never the name of the site.
+const HOME_WORD = /^(?:home|home[ -]?page|start|start[ -]?page|main(?: page)?|index|welcome|startseite|willkommen|accueil|bienvenue|inicio|página principal|início|página inicial|hem|hjem|etusivu|strona główna|главная|ホーム|首页|首頁)$/i;
 const BETWEEN = /\s+(?:[|–—\-·•»:/~]|&#8211;)\s+/;
 
 /** A page's title taken apart: { own, site, join }, where `site` is the piece the site's other pages' titles have too. */
@@ -421,10 +464,32 @@ export function readTitle(title, others = [], siteName = '') {
   }
   const pieces = t.split(BETWEEN), joins = t.match(new RegExp(BETWEEN, 'g'));
   const last = pieces[pieces.length - 1], first = pieces[0];
-  const known = (p) => (siteName && p === siteName) || others.some(o => { const q = oneLine(o).split(BETWEEN); return oneLine(o) !== t && (q[0] === p || q[q.length - 1] === p); });
+  const known = (p) => !HOME_WORD.test(p) && ((siteName && p === siteName) || others.some(o => { const q = oneLine(o).split(BETWEEN); return oneLine(o) !== t && (q[0] === p || q[q.length - 1] === p); }));
   if (known(last)) return { own: t.slice(0, t.length - last.length - joins[joins.length - 1].length), site: last, join: joins[joins.length - 1], end: true };
   if (known(first)) return { own: t.slice(first.length + joins[0].length), site: first, join: joins[0], end: false };
   return { own: t, site: '', join: '' };
+}
+
+const titleIn = (doc) => { const head = find(doc, n => n.tagName === 'head'), t = head && find(head, n => n.tagName === 'title'); return t ? oneLine(kids(t).map(c => c.value || '').join('')) : ''; };
+const ogName = (doc) => oneLine(attrOf(find(doc, n => n.tagName === 'meta' && metaName(n) === 'og:site_name') || {}, 'content') || '');
+/** The site's name as far as the titles of its pages tell it, or ''. */
+const siteNameIn = (doc, known) => ogName(doc) || readTitle(titleIn(doc), known.titles).site;
+
+/**
+ * The home page's title, read with no other page's to go by: { site, join, end } or null. "Home" is not
+ * the site's name, so "Home | Acme" says Acme; of what is left the piece that is also the link home in the
+ * page's header is the name, and else the first.
+ */
+function readHomeTitle(title, doc) {
+  const pieces = title.split(BETWEEN), joins = title.match(new RegExp(BETWEEN, 'g')) || [];
+  const names = pieces.filter(p => p.length <= 40 && !HOME_WORD.test(p));
+  if (!names.length) return null;
+  const top = findAll(doc, n => (n.tagName === 'a' && /^(?:\.?\/|\.|(?:\.?\/)?index\.html?)$/i.test((attrOf(n, 'href') || '').trim())) || namesOf(n).some(c => LOGO.test(c)))
+    .flatMap(n => [textOf(n), ...findAll(n, x => x.tagName === 'img').map(x => oneLine(attrOf(x, 'alt')))]).map(t => t.toLowerCase());
+  const site = names.find(p => top.includes(p.toLowerCase())) || names[0];
+  const rest = pieces.filter(p => p !== site);
+  const only = rest.length > 0 && rest.every(p => HOME_WORD.test(p));
+  return { site, join: only ? joins[0] : ' | ', end: !(only && pieces[0] === site) };
 }
 
 function rewriteHead(html, known, { title, description, href, origin, kind, home }) {
@@ -435,12 +500,12 @@ function rewriteHead(html, known, { title, description, href, origin, kind, home
   // Some builders leave a meta line in the body: those are read too.
   const metas = findAll(doc, n => n.tagName === 'meta');
   const titleEl = all.find(n => n.tagName === 'title');
-  const was = titleEl ? oneLine(kids(titleEl).map(c => c.value || '').join('')) : '';
-  const siteName = oneLine(attrOf(metas.find(n => metaName(n) === 'og:site_name') || {}, 'content') || '');
+  const was = titleIn(doc);
+  const siteName = ogName(doc);
   let read = readTitle(was, known.titles, siteName);
   if (!read.site && siteName) read = { site: siteName, join: ' | ', end: true };
   // One page alone, the site's home page: its title is the nearest thing to the site's name.
-  else if (!read.site && home && was) { const first = was.split(BETWEEN)[0]; if (first.length <= 40) read = { site: first, join: ' | ', end: true }; }
+  else if (!read.site && home && was) read = readHomeTitle(was, doc) || read;
   const full = !read.site || read.site === title ? title : read.end === false ? `${read.site}${read.join}${title}` : `${title}${read.join}${read.site}`;
   if (titleEl?.sourceCodeLocation) cuts.push({ start: titleEl.sourceCodeLocation.startOffset, end: titleEl.sourceCodeLocation.endOffset, text: `<title>${escText(full)}</title>` });
 
@@ -643,6 +708,30 @@ function rewriteAddresses(html, { from, to, fromHref, ids, frame, home }) {
     }
   });
   return cut(html, cuts);
+}
+
+/**
+ * The page with the mark of the menu `key` put on it, when it has that menu and only the mark is missing:
+ * one part of it reads the same as the menu that is marked on one of `samples` (other pages of the site).
+ * The page itself when it has the mark, or no such part.
+ */
+export function markMenu(html, key, samples) {
+  if (indexHtml(html).fields.has(key)) return html;
+  const doc = parse(html, { sourceCodeLocationInfo: true });
+  const body = bodyOf(doc);
+  if (!body) return html;
+  const here = printsOf(body);
+  const marked = (n) => { for (let x = n; isEl(x); x = x.parentNode) if (MARKS.some(m => attrOf(x, m) !== undefined)) return true; return false; };
+  for (const s of samples) {
+    const other = bodyOf(parse(String(s)));
+    const menu = other && find(other, n => attrOf(n, 'data-cms-menu') === key);
+    const print = menu && printsOf(other).get(menu);
+    const same = print ? [...here].filter(([, p]) => p === print).map(([n]) => n) : [];
+    if (same.length !== 1 || marked(same[0]) || !same[0].sourceCodeLocation?.startTag) continue;
+    const loc = same[0].sourceCodeLocation.startTag;
+    return cut(html, [{ start: loc.startOffset, end: loc.endOffset, text: startTag(html, same[0], { 'data-cms-menu': key }) }]);
+  }
+  return html;
 }
 
 // ─── The whole of it ─────────────────────────────────────────────────────────
