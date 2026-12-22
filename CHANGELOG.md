@@ -6,16 +6,19 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `kiln rescue --menu-shim`: the phone menu of the copy opens as it did on the old site. While the old site is open beside the copy, its menu button is pressed at the width of a phone, and the copy's button does the same with one small script: a panel that is there already, one that slides in, one that is drawn only when it is pressed, and the lists inside it. It closes by its button, a link, Escape and a press outside.
+- What comes in sight when the copy's menu opens must have been in sight in the old site's open menu: the same part, with the same words, at the same address. A link for staff or a "Log out" that a script had taken away is left out of the open menu and named in the report. Where that cannot be done, or the old menu does not open, the copy is made as before.
+- Nothing else of the page is touched by the menu. The page is, letter for letter, the one that is made without it, with the menu's own marks added. A page there was no time to open gets the menu when its menu is the same as on a page where it was tried, without any part that is not. The other pages are named in the report.
+- `kiln rescue --no-menu-check` leaves the trying of the menu out.
+
 ## [0.19.36] - 2026-12-22
 
 ### Added
 
 - `kiln rescue` finds what a page of the old site shows only after a while, or when an arrow or a dot is pressed: guest reviews that change by themselves, pictures that fade into each other, words that take turns in one box. It goes by what the page does, not by the names of sliders. In the copy they stand in a row that a visitor moves by hand, and none lies over another. With `--menu-shim` the old site's own arrows and dots move that row. Clocks, counters, a changing word in a heading, adverts, cookie notices and lines that are true for one visit ("booked an hour ago", "good evening") are left as they are.
 - `kiln rescue --menu-shim`: a header that changes once the page is scrolled, such as white words that turn dark on a solid ground, does the same in the copy, and changes back at the top.
-- `kiln rescue --menu-shim`: the phone menu of the copy opens as it did on the old site. While the old site is open beside the copy, its menu button is pressed at the width of a phone, and the copy's button does the same with one small script: a panel that is there already, one that slides in, one that is drawn only when it is pressed, and the lists inside it. It closes by its button, a link, Escape and a press outside.
-- What comes in sight when the copy's menu opens must have been in sight in the old site's open menu: the same part, with the same words, at the same address. A link for staff or a "Log out" that a script had taken away is left out of the open menu and named in the report. Where that cannot be done, or the old menu does not open, the copy is made as before.
-- Nothing else of the page is touched by the menu. The page is, letter for letter, the one that is made without it, with the menu's own marks added. A page there was no time to open gets the menu when its menu is the same as on a page where it was tried, without any part that is not. The other pages are named in the report.
-- `kiln rescue --no-menu-check` leaves the trying of the menu out.
 - Reviews and other parts that a script put on the old page keep their look. The style rules that script wrote for them come into the copy with them.
 
 - `kiln rescue --menu-shim` opens tabs whose buttons name the part they open, also where the old page did not mark them as tabs. Only the first tab could be read in the copy.
