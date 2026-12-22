@@ -7,7 +7,8 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import os from 'node:os';
-import { findBrowser, loadPlaywright } from '../cli/render.mjs';
+import { findBrowser, loadPlaywright, startBrowser } from '../cli/render.mjs';
+import { changeMenu } from '../cli/menus.mjs';
 import { getPatiently, hiddenEmail, extractRefs, cleanPage } from '../cli/rescue.mjs';
 import { applyLearned, causesOf, changePage, checkLines, comparedLine, distance, forceOf, learn, lostParts, missingLines, newRules, openChecker, replayOf, shapeOf, stampPage, treeOf, unstampPage } from '../cli/visible.mjs';
 
@@ -92,18 +93,68 @@ test('visible: what is still missing is named in plain words, one line for a gal
   assert.ok(!/[\u2013\u2014]/.test(checkLines(r).join() + comparedLine(r)));
 });
 
+test('visible: a picture whose file is in the copy is never called missing, one whose file is not there is', () => {
+  const tree = treeOf(stampPage('<body><h2>Soak</h2><img src="/a.jpg"><img src="/b.jpg"></body>')), [a, b] = [...tree].filter(([, v]) => v.tag === 'img').map(([k]) => k);
+  const pic = (more) => seen({ kind: 'picture', nw: 800, src: 'https://old.example/a.jpg', ...more }), late = { see: 1, end: 1, nw: 0 };
+  const orig = { wide: { parts: { [a]: pic(), [b]: pic() }, height: 900, chars: 0 }, narrow: { parts: {}, height: 900, chars: 0 } };
+  const copy = { wide: { parts: { [a]: pic({ ...late, src: 'http://copy/assets/rescued/a.jpg' }), [b]: pic({ ...late, src: 'http://copy/b.jpg' }) }, height: 900, chars: 0 }, narrow: { parts: {}, height: 900, chars: 0 } };
+  assert.deepEqual(missingLines({ href: '/', orig, copy, tree, there: (u) => u.endsWith('/rescued/a.jpg') }), ['A picture under "Soak" on the home page did not come across.']);
+  assert.deepEqual(missingLines({ href: '/', orig, copy, tree, there: () => true }), []);
+});
+
 test('visible: a page nobody opened gets what the others taught, and only when every part agreed', () => {
   const page = (body) => { const stamped = stampPage(`<body>${body}</body>`); return { stamped, tree: treeOf(stamped) }; };
   const { tree } = page('<p class="up">One</p><p class="up">Two</p><p class="menu">Three</p><p class="menu">Four</p>');
   const k = [...tree].filter(([, v]) => v.tag === 'p').map(([x]) => x);
   const parts = Object.fromEntries(k.map((x, i) => [x, seen(i === 3 ? { see: 0, off: ['display'] } : {})]));
   const replay = new Map([k[0], k[1], k[2]].map((x, i) => [x, { add: [i < 2 ? 'on' : 'open'], off: [], style: {}, unhide: false }]));
-  const learned = learn([{ tree, orig: { wide: { parts } }, changes: { replay, force: new Map() } }]);
-  assert.deepEqual([...learned.keys()], ['up'], 'a class that is hidden in one place for good teaches nothing');
+  const before = { parts: Object.fromEntries(k.map(x => [x, seen({ see: 0, op: 0, off: ['opacity'] })])) };
+  const learned = learn([{ tree, orig: { wide: { parts } }, copy: { wide: before, narrow: before }, changes: { replay, force: new Map() } }]);
+  assert.deepEqual([...learned.fades.keys()], ['up'], 'a class that is hidden in one place for good teaches nothing');
   const next = page('<h1 class="up big">Not opened</h1><p class="menu">Shut</p>');
   const html = unstampPage(changePage(next.stamped, applyLearned(next.stamped, learned)));
   assert.match(html, /<h1 class="up big on">/);
   assert.match(html, /<p class="menu">/);
+});
+
+test('visible: words the old site kept hidden stay hidden on a page nobody opened, and the page is named', () => {
+  const page = (body) => { const stamped = stampPage(`<body><main>${body}</main></body>`); return { stamped, tree: treeOf(stamped) }; };
+  // on the opened page a script takes "hidden" off two offers, and "open" goes on two more
+  const { tree } = page('<div class="promo hidden"><p>One</p></div><div class="promo hidden"><p>Two</p></div><p class="hidden">Three</p><p class="hidden">Four</p><div class="note"><p>Five</p></div><div class="note"><p>Six</p></div>');
+  const parts = Object.fromEntries([...tree].filter(([, v]) => v.cls).map(([k]) => [k, seen()])), was = { parts: Object.fromEntries(Object.keys(parts).map(k => [k, seen({ see: 0, off: ['display'] })])) };
+  const replay = new Map(Object.keys(parts).map(k => [k, tree.get(k).cls === 'note' ? { add: ['open'], off: [], style: {}, unhide: false } : { add: [], off: ['hidden'], style: {}, unhide: false }]));
+  const learned = learn([{ tree, orig: { wide: { parts } }, copy: { wide: was, narrow: was }, changes: { replay, force: new Map() } }]);
+  const next = page('<div class="promo hidden"><p>Free delivery</p></div><p class="hidden">Staff only: the wholesale price</p><p class="promo hidden">Not said yet</p><div class="promo hidden staff"><p>For staff</p></div><aside><div class="note"><p>Kept back</p></div></aside><div class="note"><p>Known</p></div>');
+  const ch = applyLearned(next.stamped, learned), html = unstampPage(changePage(next.stamped, ch));
+  assert.match(html, /<div class="promo"><p>Free delivery/, 'the same part in the same place is shown as on the pages that were opened');
+  assert.match(html, /<div class="note open"><p>Known/);
+  for (const kept of ['<p class="hidden">Staff only', '<p class="promo hidden">Not said yet', '<div class="promo hidden staff"><p>For staff', '<div class="note"><p>Kept back']) assert.ok(html.includes(kept), `${kept} was shown`);
+  assert.equal(ch.doubt, 4);
+  const says = checkLines({ pages: new Map([['a', { checked: false, href: '/price.html', missing: [], doubt: ch.doubt }]]), unchecked: ['/price.html'] }).join('\n');
+  assert.match(says, /Hidden parts on \/price\.html: the copy leaves them hidden/);
+  assert.ok(!says.includes('Staff'), 'the hidden words are not in the report either');
+});
+
+test('visible: what a script drew goes into the copy with nothing in it that a browser runs', () => {
+  const evil = '<p onclick="a()">Words</p><a href="javascript:alert(1)">One</a><a href=" java\nscript:alert(1)">Two</a><a href="&#106;avascript:alert(1)">Three</a><iframe srcdoc="<script>parent.a=1<\/script>words"></iframe><iframe src="https://maps.example/1" srcdoc="<p>x"></iframe><iframe src="data:text/html,<script>1<\/script>"></iframe>'
+    + '<img src="/x.png" onerror="a()"><svg><a xlink:href="javascript:a()"><text>Four</text></a><animate attributeName="href" values="#;javascript:a()"></animate><script>a()<\/script></svg><form action="javascript:a()"><button formaction="javascript:a()">Go</button></form><template><b onmouseover="a()">Five</b></template><script>a()<\/script><a href="/kept.html" title="javascript: the book">Six</a>';
+  const stamped = stampPage('<body><main><div></div></main></body>'), k = (tag) => [...treeOf(stamped)].find(([, v]) => v.tag === tag)[0];
+  const none = { replay: new Map(), force: new Map(), pictures: new Map(), backs: new Map(), moves: [], drop: new Set(), opens: [] };
+  const pages = [changePage(stamped, { ...none, fills: [{ k: k('div'), html: evil }], made: [{ k: k('main'), after: null, html: evil }] }),
+    changeMenu(stamped, { sets: new Map(), marks: new Map(), styles: new Map(), css: '', pieces: [{ parent: k('main'), after: null, kind: '', state: 'menu', html: `<nav>${evil}</nav>` }] }).html];
+  for (const html of pages) {
+    assert.ok(!/\son\w+=|srcdoc|<script|data:text/i.test(html), html);
+    assert.ok(!/(href|values|action)="[^"]*script:/i.test(html), html);
+    for (const words of ['Words', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'https://maps.example/1', 'href="/kept.html" title="javascript: the book"']) assert.ok(html.includes(words), `${words} went too`);
+  }
+});
+
+test('rescue: the browser is asked to keep its sandbox, and starts without it on a machine that refuses', async () => {
+  const asked = [], pw = (refuses) => ({ chromium: { launch: async (o) => { asked.push(o.chromiumSandbox); if (refuses && o.chromiumSandbox) throw new Error('No usable sandbox!'); return {}; } } });
+  assert.equal((await startBrowser(pw(false), '/browser')).sandboxed, true);
+  assert.equal((await startBrowser(pw(true), '/browser')).sandboxed, false);
+  assert.deepEqual(asked, [true, true, false]);
+  await assert.rejects(startBrowser({ chromium: { launch: async () => { throw new Error('gone'); } } }, '/browser'), /gone/);
 });
 
 test('rescue: an address Cloudflare hides comes back, in the words and in the link', () => {
@@ -235,8 +286,8 @@ async function look(dir, href, checker) {
   const at = (w) => ({ words: Object.values(r[w].parts).filter(p => p.see === 2).map(p => p.words).join(' '), pictures: Object.values(r[w].parts).filter(p => p.see === 2 && (p.kind === 'picture' || p.bg)).length, cover: r[w].cover, locked: r[w].locked });
   return { wide: at('wide'), narrow: at('narrow') };
 }
-const run = (args) => new Promise((resolve) => {
-  const child = spawn(process.execPath, [fileURLToPath(new URL('../cli/index.mjs', import.meta.url)), 'rescue', ...args], { env: { ...process.env, NO_COLOR: '1', KILN_TELEMETRY: '0' } });
+const run = (args, cwd = process.cwd()) => new Promise((resolve) => {
+  const child = spawn(process.execPath, [fileURLToPath(new URL('../cli/index.mjs', import.meta.url)), 'rescue', ...args], { cwd, env: { ...process.env, NO_COLOR: '1', KILN_TELEMETRY: '0' } });
   let out = '';
   child.stdout.on('data', d => { out += d; }); child.stderr.on('data', d => { out += d; });
   child.on('close', code => resolve({ code, out }));
@@ -344,4 +395,13 @@ test('visible, in a browser: a page with nothing to mend is written as it was', 
   const [now, was] = ['with', 'unchecked'].map(n => readFileSync(path.join(looks[n].dir, 'still/index.html'), 'utf8').replace(/<script[^>]*kiln-[^>]*><\/script>|<link[^>]*rescued[^>]*>/g, ''));
   assert.equal(now, was);
   assert.match(looks.with.out + readFileSync(path.join(looks.with.dir, 'RESCUE-REPORT.md'), 'utf8'), /all 6 pages were opened in a browser beside the old one/);
+});
+
+test('visible, in a browser: a folder named from where the command runs (--out=site) is compared like any other, and no picture that came across is called missing', { skip: SKIP, timeout: 240000 }, async () => {
+  await ready();
+  const r = await run([site.url, '--out=beside', '--delay=0', '--menu-shim'], TMP);
+  assert.equal(r.code, 0, r.out);
+  const report = readFileSync(path.join(TMP, 'beside', 'RESCUE-REPORT.md'), 'utf8');
+  assert.ok(!/did not come across|do not show/.test(report), report);
+  for (const href of ['', 'still/']) assert.equal(readFileSync(path.join(TMP, 'beside', href, 'index.html'), 'utf8'), readFileSync(path.join(looks.with.dir, href, 'index.html'), 'utf8'), 'the same pages as with the folder named in full');
 });

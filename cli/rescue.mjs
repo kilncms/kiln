@@ -32,6 +32,7 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parse, serialize } from 'parse5';
+import { menuLines, settle, still } from './menus.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 // git checkout: assets live one level up; published create-kiln: vendored next to us
@@ -275,7 +276,8 @@ function baseOf(doc, pageUrl) {
 const CSS_IMPORT_RE = /(@import\s+)(['"])([^'"]+)\2/gi;   // @import "x": the form with no url()
 export const cssUrls = (css) => {
   const out = [];
-  for (const m of css.matchAll(/url\(\s*(['"]?)([^'")\s][^'")]*)\1\s*\)/gi)) out.push(m[2]);
+  // url(#n), or url(%23n) inside a drawing written into the style sheet, names a part of that drawing and no file
+  for (const m of css.matchAll(/url\(\s*(['"]?)([^'")\s][^'")]*)\1\s*\)/gi)) if (!/^(#|%23)/.test(m[2])) out.push(m[2]);
   for (const m of css.matchAll(CSS_IMPORT_RE)) out.push(m[3]);
   return out;
 };
@@ -355,7 +357,7 @@ export function rewriteCssUrls(css, opts = {}) {
   const offOrigin = new Set(), leftBehind = new Set();
   // one address → what the copy should say in its place, or null to leave it
   const to = (ref) => {
-    if (/^(data:|blob:|#)/i.test(ref)) return null;
+    if (/^(data:|blob:|#|%23)/i.test(ref)) return null;
     let u; try { u = new URL(ref, base); } catch { return null; }
     if (!/^https?:$/.test(u.protocol)) return null;
     const local = assetMap.get(siteKey(u, base));
@@ -1107,7 +1109,7 @@ export function leftOutLine(signin = [], feeds = []) {
   if (signin.length) parts.push(`${signin.length} sign-in or admin address${signin.length === 1 ? '' : 'es'} of the old site (wp-login, wp-admin)`);
   if (feeds.length) parts.push(`${feeds.length} feed${feeds.length === 1 ? '' : 's'}`);
   if (!parts.length) return '';
-  return `- Left out on purpose: ${parts.join(' and ')}. These belong to the machinery of the old site and are not pages to read, so the rescue did not open them. Take the links to them out of the pages.`;
+  return `- Left out on purpose: ${parts.join(' and ')}. These belong to the machinery of the old site and are not pages to read, so they were not opened. Take the links to them out of the pages.`;
 }
 
 /**
@@ -1139,6 +1141,9 @@ export function missingLines(gone) {
   return L;
 }
 
+/** What to do about a form of the old site. The dashboard shows all but the last sentence, which is for a copy someone runs on their own (worker/bring.js). */
+const FORMS_TO_DO = 'With Kiln Cloud you can add a form that works on the same page: in the editor, press "Add a section" and choose Form. On a copy you run yourself, point the old form at a form service, or replace it with an email link.';
+
 /**
  * What stopped working when the pages were frozen, as report lines.
  * pages: [{ href, rendered }] where rendered is what render.mjs returned.
@@ -1153,7 +1158,7 @@ export function lostLines(pages) {
 
   const forms = list.flatMap(p => p.rendered.lost.forms.map(f => ({ ...f, href: p.href })));
   if (forms.length) {
-    L.push(`- Forms: ${forms.length}. A form the app sent by script now sends nowhere. Point each one at a form service, or replace it with an email link.`);
+    L.push(`- Forms: ${forms.length}. A form the app sent by script now sends nowhere. ${FORMS_TO_DO}`);
     for (const [k, hrefs] of group(forms, f => `"${f.label}" (${f.fields} field${f.fields === 1 ? '' : 's'}${f.action ? `, posts to ${f.action}` : ''})`)) L.push(`  - ${k} on ${where(hrefs)}`);
   } else L.push('- Forms: none.');
 
@@ -1165,9 +1170,9 @@ export function lostLines(pages) {
     for (const [k, hrefs] of g) { if (n++ === 40) { L.push(`  - and ${g.size - 40} more`); break; } L.push(`  - ${k} on ${where(hrefs)}`); }
   } else L.push('- Controls that needed script: none.');
 
-  const withMenu = list.filter(p => p.rendered.menu?.found);
+  const withMenu = list.filter(p => p.rendered.menu?.found && !p.menuSaid);
   const shimmed = withMenu.filter(p => p.rendered.menu.shimmed);
-  if (!withMenu.length) L.push('- Phone menu: no menu button found.');
+  if (!withMenu.length) { if (!list.some(p => p.menuSaid)) L.push('- Phone menu: no menu button found.'); }
   else if (shimmed.length === withMenu.length) L.push(`- Phone menu: works. The button "${withMenu[0].rendered.menu.label}" opens it through assets/kiln-menu.js, a small script of Kiln's own, on ${where(shimmed.map(p => p.href))}.`);
   else if (shimmed.length) L.push(`- Phone menu: works on ${where(shimmed.map(p => p.href))}. On ${where(withMenu.filter(p => !p.rendered.menu.shimmed).map(p => p.href))} the button could not be made to work: add the links to the page by hand.`);
   else if (list.some(p => p.rendered.menu?.tried)) L.push(`- Phone menu: the button "${withMenu[0].rendered.menu.label}" does not open, and --menu-shim could not work out what it shows. Add the links to the page by hand.`);
@@ -1246,7 +1251,7 @@ export function staticLostLines(pages, origin, opts = {}) {
     // the number is the number of lines under it: one form on four pages is one form
     const forms = group(dead, f => `"${f.label}" (${f.fields} field${f.fields === 1 ? '' : 's'}${f.action ? `, posted to ${f.action}` : ''})`);
     const onPages = new Set(dead.map(f => f.href)).size;
-    L.push(`- Forms that posted into the old site: ${forms.size}${onPages > 1 ? `, on ${onPages} pages` : ''}. They now send nowhere. Point each one at a form service, or replace it with an email link.`);
+    L.push(`- Forms that posted into the old site: ${forms.size}${onPages > 1 ? `, on ${onPages} pages` : ''}. They still show on the page, and what a visitor sends with them goes nowhere. ${FORMS_TO_DO}`);
     for (const [k, hrefs] of forms) L.push(`  - ${k} on ${where(hrefs)}`);
   } else L.push('- Forms that posted into the old site: none.');
   if (outside.length) {
@@ -1288,7 +1293,7 @@ export function fontServiceLines(left = []) {
   const said = names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1] : names[0];
   const WHY = {
     lent: 'This service lends its fonts to the account that pays for them, so they may not be copied. Keep that account open, or choose another font for the site.',
-    unread: 'The page asks for it in a way the rescue does not follow. It still works. To stop depending on the service, save the file into the site and point the page at it.',
+    unread: 'The page asks for it in a way that could not be followed. It still works. To stop depending on the service, save the file into the site and point the page at it.',
   };
   const L = ['## Fonts that still come from a font service', '',
     `This copy still depends on ${said} for ${left.length === 1 ? 'one file' : left.length + ' files'}: the fonts themselves, or the style sheets that name them. The pages look right for as long as the service answers, and they show another typeface if it ever stops. None of this depends on the old site, so switching it off changes nothing here.`, ''];
@@ -1301,7 +1306,7 @@ export function fontServiceLines(left = []) {
 export function notCopiedOf(skippedAssets, leftBehind = []) {
   const out = new Map();
   for (const s of skippedAssets) if (!out.has(s.url)) out.set(s.url, s);
-  for (const u of leftBehind) if (!out.has(u)) out.set(u, { url: u, reason: 'a kind of file the rescue does not copy' });
+  for (const u of leftBehind) if (!out.has(u)) out.set(u, { url: u, reason: 'a kind of file that is not copied' });
   return [...out.values()];
 }
 
@@ -1326,7 +1331,7 @@ function stillThereLines(notCopied, again) {
   if (again.capped) L.push(`- ${capped.length} ${capped.length === 1 ? 'was' : 'were'} left out because the copy reached its limit of ${mb(again.maxTotalBytes)} for the whole run.`);
   if (tooBig.length) L.push(`- ${tooBig.length} ${tooBig.length === 1 ? 'was' : 'were'} bigger than the limit of ${mb(again.maxAssetBytes)} for one file.`);
   const other = n - capped.length - tooBig.length;
-  if (other) L.push(`- ${other} could not be downloaded, or ${other === 1 ? 'is' : 'are'} a kind of file the rescue does not copy (the reason is given for each one below).`);
+  if (other) L.push(`- ${other} could not be downloaded, or ${other === 1 ? 'is' : 'are'} a kind of file that is not copied (the reason is given for each one below).`);
   L.push('', n > 15 ? 'The 15 largest:' : (n === 1 ? 'The file:' : 'The files, largest first:'), '');
   const sorted = [...notCopied].sort((a, b) => (b.bytes || 0) - (a.bytes || 0));
   for (const f of sorted.slice(0, 15)) {
@@ -1410,7 +1415,7 @@ export async function rescueCmd(startUrl, args = {}) {
   // comparing. A big or slow site then ends as a copy of what was read by
   // then, and not as no copy at all.
   const share = (part) => (Number(args['max-minutes']) > 0 ? startedAt + Number(args['max-minutes']) * 60000 * part : Infinity);
-  let compared = null;   // what the comparing found; set once the files are there
+  let compared = null, sandboxed = null;   // what the comparing found; set once the files are there
   const stopReading = share(args.render ? 0.66 : 0.5), stopFiles = share(0.8), stopAll = share(0.95);
   let outOfTime = false;
   // --delay=0 asks for no waiting, and that goes for the second tries too
@@ -1521,7 +1526,7 @@ export async function rescueCmd(startUrl, args = {}) {
       }
       if (r.status >= 400) { skip(id, `the site answered with an error (HTTP ${r.status})`); continue; }
       if (r.html === undefined) { skip(id, `it is not a page (${(r.contentType || '').split(';')[0]})`); continue; }
-      html = r.html; landedUrl = r.url; rendered = r;
+      html = keepScripts ? r.html : serialize(still(r.html, { page: true })); landedUrl = r.url; rendered = r;
     } else {
       let res;
       try { res = await getPatiently(origin + id, waits(...(tried === 1 ? [2000, 8000, 20000] : [1500, 5000]))); }
@@ -1639,11 +1644,11 @@ export async function rescueCmd(startUrl, args = {}) {
   for (const [from, to] of aliases) if (!pageMap.has(from) && pageMap.has(to)) pageMap.set(from, pageMap.get(to));
 
   // what stopped working, read from the pages themselves; --render builds a richer one
-  const hrefPages = [...pages].map(([id, p]) => ({ href: fileToHref(pageMap.get(id)), html: p.html }));
+  const hrefPages = [...pages].map(([id, p]) => ({ id, href: fileToHref(pageMap.get(id)), html: p.html }));
   // the phone menu of a plain copy: the script that ran its button is taken out
-  const menus = renderer || keepScripts ? [] : hrefPages.map(p => { const m = plainMenu(p.html); return { href: p.href, found: m.found, known: m.known, label: m.label }; });
-  const menuLine = plainMenuLine(menus, !!args['menu-shim'], { shim: againCommand(startUrl, args, ['menu-shim']), render: againCommand(startUrl, args, ['render', 'menu-shim']) });
-  const plainLost = renderer ? [] : staticLostLines(hrefPages, origin, { menuLine });
+  const menus = renderer || keepScripts ? [] : hrefPages.map(p => { const m = plainMenu(p.html); return { id: p.id, href: p.href, found: m.found, known: m.known, label: m.label }; });
+  const menuLineOf = (menus) => plainMenuLine(menus, !!args['menu-shim'], { shim: againCommand(startUrl, args, ['menu-shim']), render: againCommand(startUrl, args, ['render', 'menu-shim']) });
+  const plainLost = renderer ? [] : staticLostLines(hrefPages, origin, { menuLine: menuLineOf(menus) });
   // what the dry run and the real run both say
   const shared = {
     folder, outside: [...outside], maxPages, wantKiln: !args['no-tag'], shop: shopOf(hrefPages), shopLooks: renderer || keepScripts ? null : shopChangesOf(hrefPages),
@@ -1768,6 +1773,7 @@ export async function rescueCmd(startUrl, args = {}) {
     else {
       const minutes = Number(args['check-minutes']) > 0 ? Number(args['check-minutes']) : 8;
       hr(`Comparing with the original (at most ${minutes} minutes)`);
+      sandboxed = checker.sandboxed;
       // the files a mended page names (a gallery's pictures): one page's at a time
       let turn = Promise.resolve();
       const bring = (html, url) => (turn = turn.catch(() => {}).then(async () => {
@@ -1784,7 +1790,7 @@ export async function rescueCmd(startUrl, args = {}) {
       try {
         compared = await V.compareAll({ checker, rules, pages: list, until: Math.min(Date.now() + minutes * 60000, stopAll), shim: !!args['menu-shim'],
           clean: (id, html, o) => cleanPage(html, { baseUrl: pages.get(id).url, pageMap, assetMap, folder, ...o }).html, fetch: bring,
-          say: (p, r, n, ms) => console.log(`\r  [${n}/${list.length}] ${p.href}  ${r.checked ? `${r.parts ? `${r.parts} part${r.parts === 1 ? '' : 's'} made visible` : 'the same'}${r.missing.length ? `, ${r.missing.length} still missing` : ''}  (${['wide', 'narrow'].map(w => `${w === 'wide' ? 'computer' : 'phone'}: letters ${r.before[w].chars}>${r.after[w].chars} of ${r.original[w].chars}, pictures ${r.before[w].pictures}>${r.after[w].pictures} of ${r.original[w].pictures}, height ${r.before[w].height}>${r.after[w].height} of ${r.original[w].height}`).join('; ')}; ${Math.round(ms / 1000)} s)` : `not compared: ${r.error}`}`) });
+          say: (p, r, n, ms) => console.log(`\r  [${n}/${list.length}] ${p.href}  ${r.checked ? `${r.menu ? `phone menu ${r.menu.state}${r.menu.tried?.length ? ` (${r.menu.tried.join(', ')})` : ''}${r.menu.error ? ` (${r.menu.error})` : ''}, ` : ''}${r.parts ? `${r.parts} part${r.parts === 1 ? '' : 's'} made visible` : 'the same'}${r.missing.length ? `, ${r.missing.length} still missing` : ''}  (${['wide', 'narrow'].map(w => `${w === 'wide' ? 'computer' : 'phone'}: letters ${r.before[w].chars}>${r.after[w].chars} of ${r.original[w].chars}, pictures ${r.before[w].pictures}>${r.after[w].pictures} of ${r.original[w].pictures}, height ${r.before[w].height}>${r.after[w].height} of ${r.original[w].height}`).join('; ')}; ${Math.round(ms / 1000)} s)` : `not compared: ${r.error}`}`) });
         const uses = new Set();
         let opens = 0;
         for (const [id, r] of compared.pages) {
@@ -1841,8 +1847,13 @@ export async function rescueCmd(startUrl, args = {}) {
 
   // ── Kiln's script tags and bundles, so the copy is ready to edit once pushed ──
   const wantKiln = !args['no-tag'];
-  const plainShim = !!args['menu-shim'] && menus.some(m => m.known);
-  const shimmed = plainShim || [...pages.values()].some(p => p.rendered?.menu?.shimmed);
+  // Pages opened in a browser were given their menu there (menus.mjs). For the
+  // others the marks are made from the page alone, as themes write their menus.
+  const fitted = (id) => compared?.pages?.get(id)?.menu || null;
+  const settled = (id) => ['works', 'own', 'plain'].includes(fitted(id)?.state);
+  const said = (id) => settled(id) || fitted(id)?.state === 'shut' || (fitted(id)?.state === 'none' && !menus.some(m => m.id === id && m.known));
+  const plainShim = !!args['menu-shim'] && menus.some(m => m.known && !settled(m.id));
+  const shimmed = plainShim || [...pages.keys()].some(id => fitted(id)?.plan) || [...pages.values()].some(p => p.rendered?.menu?.shimmed);
   let menuStyle = '', left = 0;
   if (shimmed) {
     const { MENU_SHIM, MENU_STYLE } = await import('./render.mjs');
@@ -1853,12 +1864,12 @@ export async function rescueCmd(startUrl, args = {}) {
     const fp = path.join(out, pageMap.get(id));
     const raw = readFileSync(fp, 'utf8');
     // a plain copy: mark the menu button and what it opens, for assets/kiln-menu.js
-    const marked = plainShim ? plainMenu(raw, { apply: true }) : null;
-    const wired = wireKiln(marked?.known ? marked.html : raw, { kiln: wantKiln, menuStyle: p.rendered?.menu?.shimmed || marked?.known ? menuStyle : '', opens: !!mended.get(id)?.opens });
+    const marked = plainShim && !settled(id) ? plainMenu(raw, { apply: true }) : null;
+    const wired = wireKiln(marked?.known ? marked.html : settle(raw), { kiln: wantKiln, menuStyle: fitted(id)?.plan || p.rendered?.menu?.shimmed || marked?.known ? menuStyle : '', opens: !!mended.get(id)?.opens });
     if (wired !== raw) writeFileSync(fp, wired);
     if (!keepScripts) left += appScripts(wired);
   }
-  if (plainShim) ok('added a small script that opens the phone menu (assets/kiln-menu.js)');
+  if (shimmed) ok('added a small script that opens the phone menu (assets/kiln-menu.js)');
   let tryOut = false;
   if (wantKiln) {
     const bundles = ['kiln.js', 'kiln-editor.js', 'kiln-features.js'];
@@ -1875,11 +1886,13 @@ export async function rescueCmd(startUrl, args = {}) {
   }
 
   let compareSays = '', checkSays = [];
-  if (compared) { const V = await import('./visible.mjs'); compareSays = V.comparedLine(compared); checkSays = V.checkLines(compared); }
-  printReport({ compareSays, checkSays, outOfTime, minutes: args['max-minutes'], origin, out, pages, pageMap, failedPages, unvisited, dry: false, scripts, cruft, kinds, previews, shown,
+  const menuPages = [...pages.keys()].filter(said).map(id => ({ href: fileToHref(pageMap.get(id)), menu: fitted(id) }));
+  if (compared) { const V = await import('./visible.mjs'); compareSays = V.comparedLine(compared); checkSays = [...V.checkLines(compared), ...menuLines(menuPages)]; }
+  const plainSays = renderer ? [] : staticLostLines(hrefPages, origin, { menuLine: menuLineOf(menus.filter(m => !said(m.id))) });
+  printReport({ sandboxed, compareSays, checkSays, menuSaid: new Set(menuPages.map(m => m.href)), outOfTime, minutes: args['max-minutes'], origin, out, pages, pageMap, failedPages, unvisited, dry: false, scripts, cruft, kinds, previews, shown,
     localized: [...downloads.keys()], localizedBytes: totalBytes, planned: localize.length,
     offOrigin: [...offOrigin], skippedAssets, tally, rendered: !!args.render, left, wantKiln, tryOut, firstTitle,
-    requests: renderer?.requests, sitemapNote, plainLost, blank, elsewhere, ...shared, oldHead,
+    requests: renderer?.requests, sitemapNote, plainLost: plainSays, blank, elsewhere, ...shared, oldHead,
     notCopied: notCopiedOf(skippedAssets, leftBehind),
     again: { url: startUrl, args, totalBytes, maxAssetBytes, maxTotalBytes, capped } });
   sayBlank();
@@ -1919,7 +1932,7 @@ function printReport(r) {
   if (r.sitemapNote) {
     const sm = r.sitemapNote, was = (n) => (n === 1 ? 'was' : 'were');
     const files = sm.skipped
-      ? ` The list is split into several files: ${sm.read} ${was(sm.read)} read and ${sm.skipped} more ${was(sm.skipped)} not, because the rescue reads only so many in one run.`
+      ? ` The list is split into several files: ${sm.read} ${was(sm.read)} read and ${sm.skipped} more ${was(sm.skipped)} not, because only so many are read in one run.`
       : sm.read > 1 ? ` The list is split into ${sm.read} files, and all of them were read.` : '';
     lines.push(`- The site's own list of its pages (${sm.path}) names ${sm.found} page${sm.found === 1 ? '' : 's'}.${files}`);
   }
@@ -1954,6 +1967,8 @@ function printReport(r) {
     hr(r.dry ? 'Report (trial run, nothing copied)' : 'Report');
     console.log(text(skippedShort).split('\n').map(l => `  ${l}`).join('\n'));
     if (!r.dry) (r.blank?.drawn ? info : ok)(`full report saved to ${path.join(r.out, 'RESCUE-REPORT.md')}`);
+    if (r.sandboxed === false) info('This machine does not let a browser keep the pages it opens in a sandbox, so the old site was opened without one.');
+    if (r.sandboxed) info('Each page of the old site was opened in the browser\'s own sandbox.');
   };
   const fontsLeft = fontsLeftOf(r.offOrigin, r.skippedAssets, r.localized);
   const fromFontService = (u) => fontsLeft.some(f => f.url === u);
@@ -1978,7 +1993,7 @@ function printReport(r) {
   lines.push(...blankLines(r.blank));
   if (!r.dry) lines.push(...notCopiedLines(notCopied, r.again), ...fontServiceLines(fontsLeft));
   let check = [];
-  if (r.rendered) check = lostLines([...r.pages].map(([id, p]) => ({ href: fileToHref(r.pageMap.get(id)), rendered: p.rendered, compared: !!r.compareSays })));
+  if (r.rendered) check = lostLines([...r.pages].map(([id, p]) => ({ href: fileToHref(r.pageMap.get(id)), rendered: p.rendered, compared: !!r.compareSays, menuSaid: r.menuSaid?.has(fileToHref(r.pageMap.get(id))) })));
   else if (r.plainLost?.length) check = [...r.plainLost];
   // what the comparing found missing comes first in "What to check"
   if (r.checkSays?.length) {
