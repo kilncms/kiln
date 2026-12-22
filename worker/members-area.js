@@ -34,6 +34,7 @@
  * `gates` (gates.js):
  *   memarea:<site id>    one change to an area at a time
  *   memswap:<site id>    until when a copy without the pages, or a shut gate, may not be at every address yet
+ *   memshut:<site id>    when its gate was last told to let nobody in: a copy that began before that does not go up (shutSince)
  *
  * Switching off always ends in closed. The way there is a copy of the site without the pages. When that copy cannot be
  * made, whatever the reason, the gate that is up is told to let nobody in (hosting.js shutGate), which needs nothing of
@@ -66,6 +67,7 @@ const lockKey = (id) => `memarea:${id}`;
  */
 export const SWAP_MS = 30 * 1000;
 const swapKey = (id) => `memswap:${id}`;
+const shutKey = (id) => `memshut:${id}`;
 const LATELY_MS = 5 * 60 * 1000;      // and for this long after it, one look is not enough
 const IN_A_ROW = 3;
 
@@ -465,12 +467,19 @@ async function shut(env, site) {
   try {
     const row = await upNow(env, site.id);
     if (!row?.name) return false;
-    await shutGate(env, row.name);
-    await swapping(env, site.id);
+    // Noted first, so that a copy under way, which holds the pages and a gate with its secret, stops before it goes up.
+    try { await noteUntil(env.kiln_cloud, shutKey(site.id), Date.now()); } catch { /* a database without `gates` */ }
+    const was = await shutGate(env, row.name);
+    // What is up is no copy of any commit now: whatever becomes of the area, the next look at the site copies it afresh, and a gate that should be open gets its secret back.
+    await env.kiln_cloud.prepare('UPDATE hosting SET commit_sha = NULL WHERE site_id = ?').bind(site.id).run();
+    if (was) await swapping(env, site.id);   // shut already: nothing changes at any address
     console.log(JSON.stringify({ evt: 'members_gate_shut', site: site.id }));
     return true;
   } catch (e) { console.warn(JSON.stringify({ evt: 'members_gate_not_shut', site: site.id, detail: String(e?.detail || e?.message || e).slice(0, 200) })); return false; }
 }
+
+/** Was the site's gate shut after `at`? A copy that began before that is of the site as it was with its members area (hosted.js publishSite). */
+export async function shutSince(env, id, at) { try { return await notedUntil(env.kiln_cloud, shutKey(id)) > at; } catch { return false; } }
 
 /** After an area was found open and a copy without it went up: is a stranger turned away at every address, several times in a row? Asked for ten seconds at most. */
 async function turnedAway(addresses, fetchImpl, wait = 1000) {
@@ -485,9 +494,14 @@ async function turnedAway(addresses, fetchImpl, wait = 1000) {
 /**
  * The five-minute run's part (hosted.js sweepHosting): a closing that is owed is done, with the commit first when that
  * could not be made. `owed` is from closingsOwed, `address` the site's own at our hosting. True when a copy without the
- * pages has gone up; an area that had been found open has to have stopped answering a stranger as well.
+ * pages has gone up; an area that had been found open has to have stopped answering a stranger as well. It waits its turn
+ * as every change to an area does: an owner who switches it on again at this moment is not shut out by it.
  */
-export async function finishClosing(env, { token, site, owed, address, publish }) {
+export async function finishClosing(env, at) {
+  const out = await alone(env, at.site, async () => ({ done: !!(await closingOf(env, at.site.id)) && await finish(env, at) }));
+  return out.done === true;
+}
+async function finish(env, { token, site, owed, address, publish }) {
   let { sha } = owed;
   if (!sha) {
     const now = await read({ token, repo: site.repo });

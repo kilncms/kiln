@@ -37,7 +37,7 @@ import { noteSecurity } from './security-log.js';
 import { noteProblem } from './problems.js';
 import { hold, noteUntil } from './gates.js';
 import { hostingOn, siteName, siteAddress, deploySite, removeSite, hostingSentence, HostingError, isPreviewBranch, previewAlias, previewName, BUILT_BRANCH, buildShown, buildFailed, leftOutShown } from './hosting.js';
-import { closingsOwed, finishClosing, forgetClosing, gateAnswers } from './members-area.js';
+import { closingsOwed, finishClosing, forgetClosing, gateAnswers, shutSince } from './members-area.js';
 import { gh, refPath, VIA_KILN } from './prepare.js';
 import { keepEditorsCurrent, finishCare, setPreviews } from './lookafter.js';
 import { domainRow, saveDomain, forgetDomain, detachDomain, removeWaitingDomain } from './domain.js';
@@ -224,7 +224,8 @@ async function siteCalled(env, siteId) {
  *
  * And none goes up out of order: a copy is always of where the branch stands
  * when it begins, one runs at a time, and one whose lock ran out and was taken
- * by another stops before its deploy (hosting.js, `still`).
+ * by another, or whose members area was shut meanwhile, stops before its
+ * deploy (hosting.js, `still`).
  *
  * A site Astro builds is copied from its built branch (hosting.js).
  * `onlyNew` is for a look nobody pressed a button for (a notice, the sweep,
@@ -253,14 +254,16 @@ export async function publishSite(env, { site, token, wanted = null, onlyNew = f
     }
     const called = await siteCalled(env, site.id);
     for (let n = 1; ; n++) {
-      const up = row.deployed_at ? (row.built ? row.built_sha : row.commit_sha) || null : null;
+      const up = row.deployed_at ? (row.built ? row.built_sha : row.commit_sha) || null : null, round = Date.now();
+      // Asked for the last time just before the deploy: not when the site's members area was shut meanwhile either.
+      const still = async (sure) => await lock.still(sure) && !(sure && await shutSince(env, site.id, round));
       let out;
       try {
-        out = await deploySite(env, { token, repo: site.repo, name: row.name, first: !row.deployed_at, siteId: site.id, have: onlyNew || n > 1 ? up : null, called, still: lock.still });
+        out = await deploySite(env, { token, repo: site.repo, name: row.name, first: !row.deployed_at, siteId: site.id, have: onlyNew || n > 1 ? up : null, called, still });
       } catch (e) {
         const reason = e instanceof HostingError ? e.code : 'cloudflare';
         console.warn(JSON.stringify({ evt: 'hosting_failed', repo: site.repo, name: row.name, reason, detail: e instanceof HostingError ? e.detail : String(e?.message || e).slice(0, 300) }));
-        if (reason === 'overtaken') return { state: 'busy' };   // the copy that has the lock now records how the site stands
+        if (reason === 'overtaken') return { state: 'busy' };   // the copy that has the lock now records how the site stands; after a shut gate the one that closes the area does (publishOwed, finishClosing)
         await noteProblem(env, { kind: 'hosting_failed', site_id: site.id, detail: reason });   // the problem tally (problems.js)
         await save(env, site.id, { state: 'failed', reason, ...(wanted && !row.wanted_sha ? { wanted_sha: wanted } : {}) });
         break;
@@ -448,8 +451,9 @@ async function putPreview(env, { site, token, branch, sha = null }) {
   /** Has a notice come since this was last asked? The mark is taken away with the asking. */
   const wanted = async () => { try { return !!(await env.kiln_cloud.prepare('DELETE FROM gates WHERE key = ? AND until > ?').bind(want, Date.now()).run())?.meta?.changes; } catch { return false; } };
   const out = await copyPreview(env, { site, token, branch, sha, want, wanted });
-  // One that came after the copy last asked and before its lock was let go.
-  if (out.state !== 'live' || !(await wanted())) return out;
+  // One that came after the copy last asked and before its lock was let go, or while a copy ran that failed. A mark this
+  // call left for a copy that is still running stays for that copy.
+  if (out.state === 'busy' || !(await wanted())) return out;
   const next = await copyPreview(env, { site, token, branch, want, wanted });
   return next.state === 'live' ? next : out;
 }

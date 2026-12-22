@@ -64,6 +64,8 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The report of a copy no longer says that a picture did not come across when it is in the copy.
 - `kiln rescue`: a part the old site kept hidden stays hidden on a page that was not opened for comparing, and what a script had drawn is copied without anything a browser would run. The browser that opens the old site runs in its sandbox.
 - The report an owner reads in the dashboard leaves out every sentence meant for somebody at a terminal, and says what can be done about a form that stopped working.
+- On our hosting, a redirect or a header for an address with letters beyond a to z, such as `/café`, works. It was sent as it stood in the file, and visitors' browsers ask for `/caf%C3%A9`.
+- On our hosting, a suggestion pushed while the copy of its preview before was failing is shown. It waited for the next push.
 
 ## [0.19.34] - 2026-12-21
 
