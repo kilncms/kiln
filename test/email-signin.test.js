@@ -370,7 +370,7 @@ test('the site\'s sign-in card and the members sign-in page offer the email link
   const { readFileSync } = await import('node:fs');
   const built = readFileSync(new URL('../dist/kiln.js', import.meta.url), 'utf8');
   assert.ok(built.indexOf('Get a sign-in link by email') > built.indexOf('Continue with Google'));
-  assert.match(built, /\/email\/login\?/);
+  assert.match(built, /"\/email"/);   // where each button leads is in sign-in-ended.test.js and owner-session-shim.test.js
   const members = readFileSync(new URL('../templates/members-login.html', import.meta.url), 'utf8');
   assert.ok(members.indexOf('Get a sign-in link by email') > members.indexOf('Continue with Google'));
   assert.match(members, /go\('email'\)/);
