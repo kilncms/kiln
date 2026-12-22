@@ -190,9 +190,9 @@ test('changes: the last ten commits, newest first, with when, who, whether Kiln 
     assert.equal(r.cache, 'no-store');
     assert.equal(r.json.changes.length, 10);
     assert.deepEqual(r.json.changes.slice(0, 3), [
-      { at: Date.UTC(2026, 10, 30, 1), author: 'Ana', kiln: true, url: 'https://github.com/ada/club/commit/c0' },
-      { at: Date.UTC(2026, 10, 29, 1), author: 'Ben', kiln: true, url: 'https://github.com/ada/club/commit/c1' },
-      { at: Date.UTC(2026, 10, 28, 1), author: 'Cara Ortiz', kiln: false, url: 'https://github.com/ada/club/commit/c2' },
+      { at: Date.UTC(2026, 10, 30, 1), author: 'Ana', kiln: true, who: null, did: null, url: 'https://github.com/ada/club/commit/c0' },
+      { at: Date.UTC(2026, 10, 29, 1), author: 'Ben', kiln: true, who: null, did: null, url: 'https://github.com/ada/club/commit/c1' },
+      { at: Date.UTC(2026, 10, 28, 1), author: 'Cara Ortiz', kiln: false, who: null, did: null, url: 'https://github.com/ada/club/commit/c2' },
     ]);
     for (const t of ['@example.com', 'secret message', 'login', 'noreply']) assert.equal(r.text.includes(t), false, t);
     // One read of the site's own repository, with the app's token for it.
@@ -266,18 +266,55 @@ test('changes: counted for each account, and refused past the count with the acc
 });
 
 test('publicChange: a commit with missing parts gives nulls, never another address', () => {
-  assert.deepEqual(publicChange({}), { at: null, author: null, kiln: false, url: null });
-  assert.deepEqual(publicChange({ html_url: 'https://evil.example/x', commit: { author: { name: ' (via Kiln)', date: '2026-01-01T00:00:00Z' } } }), { at: Date.UTC(2026, 0, 1), author: null, kiln: true, url: null });
+  assert.deepEqual(publicChange({}), { at: null, author: null, kiln: false, who: null, did: null, url: null });
+  assert.deepEqual(publicChange({ html_url: 'https://evil.example/x', commit: { author: { name: ' (via Kiln)', date: '2026-01-01T00:00:00Z' } } }), { at: Date.UTC(2026, 0, 1), author: null, kiln: true, who: null, did: null, url: null });
 });
 
 test('publicChange: an owner\'s own save says "(via Kiln)" at the end of its message\'s first line; it counts as made through Kiln, and the message is never given out', () => {
   const by = (message, name = 'Ada Moss') => publicChange({ commit: { message, author: { name, date: '2026-01-01T00:00:00Z' } } });
-  const said = { at: Date.UTC(2026, 0, 1), author: 'Ada Moss', url: null };
-  for (const yes of ['Edit index.html: hero (via Kiln)', 'Publish 3 pages together (via Kiln)\n\nabout.html\nindex.html', 'New opening hours (via Kiln)\r\n\r\nmore', 'Scheduled publish (via Kiln, scheduled)']) {
-    assert.deepEqual(by(yes), { ...said, kiln: true }, yes);
+  const said = { at: Date.UTC(2026, 0, 1), author: 'Ada Moss', who: null, did: null, url: null };
+  for (const [yes, did] of [['Edit index.html: hero (via Kiln)', 'changed the home page'], ['Publish 3 pages together (via Kiln)\n\nabout.html\nindex.html', 'changed 3 pages'], ['New opening hours (via Kiln)\r\n\r\nmore', null], ['Scheduled publish (via Kiln, scheduled)', null]]) {
+    assert.deepEqual(by(yes), { ...said, did, kiln: true }, yes);
   }
   for (const no of ['Fix the menu', 'Fix the menu\n\nEdit index.html: hero (via Kiln)', 'Revert "Edit index.html: hero (via Kiln)"', '(via Kiln) in the middle', '', undefined]) {
     assert.deepEqual(by(no), { ...said, kiln: false }, String(no));
   }
   assert.equal(by('Edit index.html', 'Ben (via Kiln)').kiln, true, 'the author\'s name still says it');
+});
+
+test('publicChange: who did it and what, for a copied site whose owner signed in by email: "us" for the copy and for getting it ready, though those commits carry the owner\'s own name, and "you" for the owner\'s edits', () => {
+  // An address that begins with the word Kiln is still a person's.
+  for (const name of ['rosa', 'kiln-fan-90de']) {
+    const me = { login: null, name, email: `${name}@example.com` };
+    const by = (message, over = {}) => { const { who, did } = publicChange({ commit: { message, author: { name: `${name} (via Kiln)`, email: 'kiln-editor@users.noreply.github.com', date: '2026-12-21T20:00:00Z', ...over } } }, { me, kept: true }); return { who, did }; };
+    for (const [message, did] of [['Your site, copied from https://old.example', 'copied the site'], ["This site's Kiln settings", 'got the editor ready'], ['Add Kiln to this site\n\n5 pages now load the editor.', 'added the editor'],
+      ['Mark a first pass of what can be edited\n\n40 pieces', 'marked what can be edited'], ['Say which character set each page is written in\n\n5 pages', 'made sure accents and quotes show right'], ['Update the Kiln editor', 'updated the editor']]) {
+      assert.deepEqual(by(message), { who: 'us', did }, message);
+      assert.deepEqual(by(message, { email: me.email }), { who: 'us', did }, `${message}, with the owner's own address`);
+    }
+    for (const [message, did] of [['Edit index.html: title (via Kiln)', 'changed the home page'], ['Edit opening-hours.html: intro, hours (via Kiln)', 'changed the \u201copening hours\u201d page'], ['Edit services/index.html: intro (via Kiln)', 'changed the \u201cservices\u201d page'],
+      ['Publish 1 page together (via Kiln)', 'changed one page'], ['Update menu on 5 pages (via Kiln)', 'changed the menu'], ['Upload 2 files (via Kiln)', 'added 2 files'], ['New page: Our team (via Kiln)', 'added a page'],
+      ['Delete old.html (via Kiln)', 'deleted the \u201cold\u201d page'], ['Undo "Edit index.html: title" (via Kiln)', 'undid a change'], ['Restore about.html to December 1 (via Kiln)', 'put back an earlier version of the \u201cabout\u201d page'], ['Something I typed myself (via Kiln)', null]]) {
+      assert.deepEqual(by(message), { who: 'you', did }, message);
+    }
+    // Somebody the owner invited is named, never "you" or "us".
+    assert.deepEqual(by('Edit index.html: title (via Kiln)', { name: 'Ben (via Kiln)' }), { who: null, did: 'changed the home page' });
+  }
+});
+
+test('publicChange: on a site in the owner\'s own GitHub, their commits are theirs by their GitHub account; the App and the name Kiln are us; with nobody asking, nobody is "you"', () => {
+  const c = (login, name, message = 'Fix the menu') => ({ author: login ? { login } : null, commit: { message, author: { name, date: '2026-12-21T20:00:00Z' } } });
+  const me = { login: 'Ada', name: 'Ada Moss', email: null };
+  assert.equal(publicChange(c('ada', 'A. Moss'), { me }).who, 'you');
+  assert.equal(publicChange(c('ben', 'Ada Moss'), { me }).who, null, 'a name alone, outside the editor, is not proof');
+  assert.equal(publicChange(c('ada', 'A. Moss')).who, null);
+  assert.equal(publicChange(c('kiln-cms[bot]', 'kiln-cms[bot]'), { me }).who, 'us');
+  assert.equal(publicChange(c(null, 'Kiln'), { me }).who, 'us');
+});
+
+test('changes: the person asking reads "you" on their own commits', { skip: d1Skip }, async () => {
+  const { env } = changesWorld();
+  await withFetch(github([commit(0, 'Ada', { author: { login: 'ada' } }), commit(1, 'Ben')]), async () => {
+    assert.deepEqual((await changes(env, 'site-ada')).json.changes.map(c => c.who), ['you', null]);
+  });
 });

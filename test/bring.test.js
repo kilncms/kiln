@@ -775,7 +775,7 @@ test('the mail for a copy that worked: how many pages, that the site is up and w
     'Hello,',
     'We copied 25 pages from www.oakbakery.com into a new site called Oak Bakery. Your old site was only read, and nothing on it was changed.',
     'The copy is up at its temporary address, https://oak-bakery-1a2b3c4d.kiln-sites.workers.dev. Open that address to see your site.',
-    "Then try one change: open your Kiln account page and press Open the editor on the site's row. There is no password. Click any outlined words or picture, change them, and press Publish.",
+    "Then try one change: open your Kiln account page and press Edit site on the site's row. There is no password. Click any outlined words or picture, change them, and press Publish.",
     'https://app.example',
     ...free,
     'The rest, when you need it:',

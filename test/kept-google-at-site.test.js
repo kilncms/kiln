@@ -2,7 +2,7 @@
  * "Continue with Google" on a site's own sign-in page, for the owner of a site
  * whose files Kiln keeps. That owner has no GitHub account, so once their
  * session has ended this button is their way back in at the site: they get
- * the same owner session "Open the editor" in the dashboard makes. Nobody
+ * the same owner session "Edit site" in the dashboard makes. Nobody
  * else gets one: not another Google person, not the owner of a different kept
  * site, and nobody at all at a site Kiln does not keep the files of. Google
  * and GitHub are stand-ins: nothing touches the network.
@@ -91,7 +91,7 @@ test('the owner of a site Kiln keeps presses Continue with Google at the site an
   assert.equal('token' in made, false, 'no GitHub token in it');
   assert.deepEqual(sessions(env, 'esess:'), [], 'no editor session beside it');
 
-  // It is the session "Open the editor" in the dashboard makes: the same record, made by the same code.
+  // It is the session "Edit site" in the dashboard makes: the same record, made by the same code.
   const dash = await withFetch(outside(ROSA), async () => (await worker.fetch(new Request('https://worker.example/cloud/sites/editor', {
     method: 'POST', headers: { Authorization: 'Bearer rosa', 'Content-Type': 'application/json' }, body: JSON.stringify({ id: 'site-k' }),
   }), env)).json());
@@ -171,7 +171,7 @@ test('the owner is refused as the dashboard refuses, with a plain page that says
   env = world({ hosted: false });
   r = await comeBack(env, ROSA);
   plainPage(r, 409, 'Your site is not up at this address yet');
-  assert.ok(r.page.includes("This is your site, but it is not up at this address yet. Open your Kiln dashboard, press Put it on Kiln's hosting on the site's row, then press Open the editor there."), r.page);
+  assert.ok(r.page.includes("This is your site, but it is not up at this address yet. Open your Kiln dashboard, press Put it on Kiln's hosting on the site's row, then press Edit site there."), r.page);
   assert.deepEqual(sessions(env), []);
 
   // A sign-in link somebody wrote by hand, naming Rosa's repository and an address that is not her site: no session goes there.

@@ -89,8 +89,14 @@ export async function accountAddress(env, accountId) {
   catch { return null; }
 }
 
-/** "Tuesday, November 17": the day alone, the same for everyone who reads it. In UTC, or in `timeZone` (UTC where that is no zone). */
-export function dayWords(ms, timeZone = 'UTC') {
+/**
+ * The zone a day is named in where the caller gives none: the one the operator's days are counted in by default
+ * (customer-card.js operatorTimeZone, which a caller with the service's settings passes). In UTC an evening in the
+ * United States is already the next day, so an email would name another day than the dashboard and Stripe's page do.
+ */
+const DAY_ZONE = 'America/New_York';
+/** "Tuesday, November 17": the day alone, the same for everyone who reads it. In `timeZone` (UTC where that is no zone). */
+export function dayWords(ms, timeZone = DAY_ZONE) {
   const say = (zone) => new Date(ms).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', timeZone: zone });
   try { return say(timeZone); } catch { return say('UTC'); }
 }
@@ -128,12 +134,12 @@ function message(subject, paragraphs, why, { signed = false } = {}) {
 // `kept`: Kiln keeps the site's files (keeps.js), and its owner has never seen a repository.
 const hostedAfterEnding = (host, kept) => `Because we host ${host}, it will stay online for three days after that and then go offline. ${kept ? "We'll keep its files for 30 days in case you come back." : 'Its files stay in your repository, and subscribing puts it back online.'}`;
 // The same once they have ended. `downAt`: when the site goes offline (ms), or null where that is not known.
-const hostedAfterEnded = (host, kept, downAt) => {
+const hostedAfterEnded = (host, kept, downAt, timeZone = DAY_ZONE) => {
   const down = Number(downAt) > 0 ? Number(downAt) : null;
   const files = kept
-    ? (down ? `We'll keep its files until ${dateWords(down + 30 * DAY)}, and subscribing before then brings everything back.` : "We'll keep its files for 30 days after that, and subscribing before then brings everything back.")
+    ? (down ? `We'll keep its files until ${dateWords(down + 30 * DAY, timeZone)}, and subscribing before then brings everything back.` : "We'll keep its files for 30 days after that, and subscribing before then brings everything back.")
     : 'Its files stay in your repository, and subscribing before then brings it back online.';
-  return `${host} will stay ${down ? `online until ${dateWords(down)}` : 'online for three more days'} and then go offline. ${files}`;
+  return `${host} will stay ${down ? `online until ${dateWords(down, timeZone)}` : 'online for three more days'} and then go offline. ${files}`;
 };
 
 // Where the files of a site are that Kiln keeps the files of, in an email about a site that was paid for.
@@ -175,8 +181,8 @@ const ONE_CHANGE = 'Click any outlined words or picture, change them, and press 
  * anything on it can be changed. `operator`: the operator's name, when the
  * service has one.
  */
-export function siteAddedMail({ origin, plan, endsAt, dashboard, operator = null }) {
-  const host = hostOf(origin), day = dayWords(endsAt);
+export function siteAddedMail({ origin, plan, endsAt, dashboard, operator = null, timeZone = DAY_ZONE }) {
+  const host = hostOf(origin), day = dayWords(endsAt, timeZone);
   return message(`${host} is on Kiln: what to do next`, [
     'Hello,',
     `${host} is added to Kiln. The next step is to finish the set-up on the site's row on your Kiln account page. We add Kiln to the site and mark what can be edited, each as one change in your own repository.`,
@@ -238,12 +244,12 @@ export function accountsJoinedMail({ ways = [], dashboard, operator = null, by =
     : 'You are getting this because two Kiln accounts were joined into this one by a person signed in to both. Reply to this email to reach a person.');
 }
 
-export function siteStartedMail({ name, address, endsAt, dashboard, operator = null }) {
+export function siteStartedMail({ name, address, endsAt, dashboard, operator = null, timeZone = DAY_ZONE }) {
   const site = String(name || '').replace(/[\s\u0000-\u001f]+/g, ' ').trim() || 'Your new site';
-  const day = dayWords(endsAt), at = String(address).replace(/\/+$/, '');
+  const day = dayWords(endsAt, timeZone), at = String(address).replace(/\/+$/, '');
   return message(`${site} is started on Kiln: what to do next`, [
     'Hello,',
-    `${site} is started. Try one change now: open your Kiln account page and press Open the editor on the site's row. There is no password. ${ONE_CHANGE}`,
+    `${site} is started. Try one change now: open your Kiln account page and press Edit site on the site's row. There is no password. ${ONE_CHANGE}`,
     dashboard,
     ...keptFreeDays(day, daysOver(endsAt)),
     ...whatBroughtYou(operator),
@@ -266,9 +272,9 @@ const bareAddress = (address) => String(address || '').replace(/^https?:\/\//i, 
  * `from`: the old site's address. `pages`: how many pages were copied.
  * `endsAt`: when its free trial runs out (ms).
  */
-export function siteCopiedMail({ name, address, up = false, from, pages, endsAt, dashboard, operator = null, own = null }) {
+export function siteCopiedMail({ name, address, up = false, from, pages, endsAt, dashboard, operator = null, own = null, timeZone = DAY_ZONE }) {
   const site = String(name || '').replace(/[\s\u0000-\u001f]+/g, ' ').trim() || 'Your site';
-  const day = dayWords(endsAt), at = String(address).replace(/\/+$/, '');
+  const day = dayWords(endsAt, timeZone), at = String(address).replace(/\/+$/, '');
   return message('Your site is copied', [
     'Hello,',
     `We copied ${pagesWords(Number(pages) || 0)} from ${bareAddress(from)} into a new site called ${site}. Your old site was only read, and nothing on it was changed.`,
@@ -277,7 +283,7 @@ export function siteCopiedMail({ name, address, up = false, from, pages, endsAt,
     up
       ? `The copy is up at its temporary address, ${at}. Open that address to see your site.`
       : `The copy is not up yet. Open your Kiln account page and press Put it on Kiln's hosting on the site's row. The site is then up at its temporary address, ${at}, about a minute later.`,
-    `Then try one change: open your Kiln account page and press Open the editor on the site's row. There is no password. ${ONE_CHANGE}`,
+    `Then try one change: open your Kiln account page and press Edit site on the site's row. There is no password. ${ONE_CHANGE}`,
     dashboard,
     ...keptFreeDays(day, daysOver(endsAt), own),
     ...whatBroughtYou(operator),
@@ -313,8 +319,8 @@ export function copyFailedMail({ address, why, next, again = true, dashboard }) 
  * first name. `operator`: the operator's full name; the offer of another week is made only where there is one, since
  * a reply asking for it is work for a person (replies-in.js gives the days for a plain ask).
  */
-export function trialEndingMail({ origin, plan, endsAt, dashboard, kept = false, domain = null, published = null, operator = null, first = null, own = null }) {
-  const host = hostOf(origin), day = dayWords(endsAt), person = !!firstWord(operator);
+export function trialEndingMail({ origin, plan, endsAt, dashboard, kept = false, domain = null, published = null, operator = null, first = null, own = null, timeZone = DAY_ZONE }) {
+  const host = hostOf(origin), day = dayWords(endsAt, timeZone), person = !!firstWord(operator);
   const hosted = plan === 'managed' ? ` ${hostedAfterEnding(host, kept)}` : '';
   const said = published === false
     ? [
@@ -339,7 +345,7 @@ export function trialEndingMail({ origin, plan, endsAt, dashboard, kept = false,
  * the wording page. `stopsAt`: the moment the address stops (ms). `site`: the site's name (its address when it has
  * none). `filesMoved` with `repo`: the files are in the person's own repository already. `timeZone`: as in editingStoppedMail.
  */
-export function moveStopsMail({ origin, site = null, stopsAt, filesMoved = false, repo = null, dashboard = null, operator = null, first = null, ending = false, timeZone }) {
+export function moveStopsMail({ origin, site = null, stopsAt, filesMoved = false, repo = null, dashboard = null, operator = null, first = null, ending = false, timeZone = DAY_ZONE }) {
   const host = hostOf(origin), day = dayWords(stopsAt, timeZone), label = site || host;
   const link = (words) => (dashboard ? `${words}:\n${dashboard}` : `${words}.`);
   return message(`${label}'s temporary address stops on ${day}`, [
@@ -356,9 +362,9 @@ export function moveStopsMail({ origin, site = null, stopsAt, filesMoved = false
 }
 
 /** Sent once, when a free trial has run out and nobody subscribed. `downAt`: when a site Kiln hosts goes offline (ms). */
-export function trialEndedMail({ origin, plan, dashboard, kept = false, domain = null, operator = null, first = null, downAt = null }) {
+export function trialEndedMail({ origin, plan, dashboard, kept = false, domain = null, operator = null, first = null, downAt = null, timeZone = DAY_ZONE }) {
   const host = hostOf(origin);
-  const hosted = plan === 'managed' ? ` ${hostedAfterEnded(host, kept, downAt)}` : '';
+  const hosted = plan === 'managed' ? ` ${hostedAfterEnded(host, kept, downAt, timeZone)}` : '';
   return message(`Your Kiln trial for ${host} has ended`, [
     greet(first, true),
     `Your free trial for ${host} has ended, so editing through Kiln is now switched off. Nothing was charged. Your site and everything you published are unchanged.${hosted}`,
@@ -418,7 +424,7 @@ export function editingStoppedMail({ origin, plan, repo, endsAt, pastDue = false
  * operator's, which the days are counted in, as in the operator's own alert.
  * The button opens Stripe's billing portal (cloud.js billingPage); CARD_STEPS says which way there pays the open bill.
  */
-export function cardFailedMail({ origin, stopsAt = null, downAt = null, isDown = false, dashboard, timeZone = 'UTC' }) {
+export function cardFailedMail({ origin, stopsAt = null, downAt = null, isDown = false, dashboard, timeZone = DAY_ZONE }) {
   const host = hostOf(origin);
   const hosting = isDown ? " The site is offline too. Once a payment goes through, press Put it back up on the site's row on your Kiln account page."
     : downAt ? ` We still host the site. It comes down on ${dayWords(downAt, timeZone)} unless a payment goes through before then.` : '';
@@ -461,7 +467,7 @@ const count = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
  * it); `records` the records Kiln kept, each with its `kind`; `givesUpAt`
  * (ms) the day the set-up is put away if the name servers are not changed.
  */
-export function domainNameServersMail({ origin, name, nameServers = [], seller = null, helpUrl = null, records = [], givesUpAt = null, dashboard, timeZone }) {
+export function domainNameServersMail({ origin, name, nameServers = [], seller = null, helpUrl = null, records = [], givesUpAt = null, dashboard, timeZone = DAY_ZONE }) {
   const host = hostOf(origin);
   const at = seller?.name || 'the company you bought the domain from';
   const mail = records.filter(r => r && r.kind === 'mail').length;
@@ -569,7 +575,7 @@ export function forwardOnMail({ address, inbox, dashboard }) {
  * beside an address that works, `keeps` is { address, inbox } of the one that
  * works, and the mail says that it keeps working.
  */
-export function forwardWaitingMail({ address, inbox, givesUpAt = null, dashboard, keeps = null, timeZone }) {
+export function forwardWaitingMail({ address, inbox, givesUpAt = null, dashboard, keeps = null, timeZone = DAY_ZONE }) {
   return message(`${address} is waiting for ${inbox} to confirm`, [
     'Hello,',
     `You asked us to forward ${address} to the inbox ${inbox}. That has not started yet, because the inbox has not confirmed.`,
@@ -586,7 +592,7 @@ export function forwardWaitingMail({ address, inbox, givesUpAt = null, dashboard
  * the two name servers again, the seller's page, and the day the set-up is
  * put away. The fields are the ones domainNameServersMail takes.
  */
-export function domainReminderMail({ origin, name, nameServers = [], seller = null, helpUrl = null, givesUpAt = null, dashboard, timeZone }) {
+export function domainReminderMail({ origin, name, nameServers = [], seller = null, helpUrl = null, givesUpAt = null, dashboard, timeZone = DAY_ZONE }) {
   const at = seller?.name || 'the company you bought the domain from';
   return message(`${name} is still waiting for its two name servers`, [
     'Hello,',

@@ -79,7 +79,7 @@ const SENTENCES = {
   no_such_site: 'That site is not on this account. Reload this page to see your sites.',
   not_files: 'This site was not started from your files, so files cannot be sent to it. Reload this page.',
   plan_ended: 'Editing is switched off for this site, so its files cannot be changed. Subscribe for the site to switch it on again.',
-  already_in: 'The files of this site are in already. Open the editor on its row to change it.',
+  already_in: 'The files of this site are in already. Press Edit site on its row to change it.',
   no_more_tries: `Kiln has tried to take in the files of this site ${MOST_TRIES} times. Write to hello@kilncms.com and we will look at it with you.`,
   busy: 'Your files are still being saved from your last try, which can take up to ten minutes. Try again in a few minutes: the same site is used.',
   later: 'Kiln is saving a lot of files just now, and nothing was changed. Try again in an hour: the same site is used.',

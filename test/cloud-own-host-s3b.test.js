@@ -233,7 +233,7 @@ test('the notes: day 3 and day 10 reminders (the day-14 notice is a service mail
 
 test('the words: as the design writes them, in the voice; without the move\'s facts a note has square brackets and never goes', () => {
   const facts = { first: 'Ada', site_label: 'Oak Bakery', dashboard: 'https://app.kilncms.com', operator: 'Erik', operator_name: 'Erik Wilder', auto: true };
-  const move = moveNoteFacts({ own_host: 'netlify', move_state: 'waiting', move_waiting_at: Date.UTC(2026, 11, 6) }, { step: 'host', repo: 'erik/oak-bakery', copy_commit: 'c1' });
+  const move = moveNoteFacts({ own_host: 'netlify', move_state: 'waiting', move_waiting_at: Date.UTC(2026, 11, 6, 15) }, { step: 'host', repo: 'erik/oak-bakery', copy_commit: 'c1' });
   assert.equal(move.step, 'connecting Netlify to the repository erik/oak-bakery');
   assert.equal(move.stops_day, 'Sunday, December 27');
   const left = draftFor('move_step_left', { ...facts, move });
@@ -247,10 +247,10 @@ test('the words: as the design writes them, in the voice; without the move\'s fa
   assert.ok(stops.text.includes('Please reply to this email and let me know how I can help.\n\nThank you for being a Kiln customer!\n\nErik Wilder\nKiln'));
   assert.ok(stops.text.includes(POSTAL) && !stops.text.includes('/notes/stop'));
   assert.match(stops.text, /That address will stop showing the site on Sunday, December 27\.\n\nNothing is deleted\. Your site's files stay in your GitHub repository erik\/oak-bakery, and you can finish connecting your host on your Kiln account page at any time:\nhttps:\/\/app\.kilncms\.com\n\nIf you would like us to host the site instead, please open the site on that page, choose Plan, then press Change plan\. You see what it costs before anything changes, and we will keep the site up\./);
-  const early = moveNoteFacts({ own_host: 'netlify', move_state: 'waiting', move_waiting_at: Date.UTC(2026, 11, 6) }, null);
+  const early = moveNoteFacts({ own_host: 'netlify', move_state: 'waiting', move_waiting_at: Date.UTC(2026, 11, 6, 15) }, null);
   assert.equal(early.step, "connecting your GitHub account, so we can move the site's files into it");
   assert.match(moveStopsMail({ origin: 'https://oak.kiln-sites.workers.dev', site: 'Oak Bakery', stopsAt: Date.UTC(2026, 11, 27, 15), filesMoved: early.files_moved, repo: early.repo }).text, /Your site's files stay with us,/);
-  const moved = moveNoteFacts({ own_host: 'netlify', move_state: 'done', move_waiting_at: 1 }, { step: 'done', repo: 'erik/oak-bakery', host_origin: 'https://oak-bakery.netlify.app', done_at: Date.UTC(2026, 11, 9) });
+  const moved = moveNoteFacts({ own_host: 'netlify', move_state: 'done', move_waiting_at: 1 }, { step: 'done', repo: 'erik/oak-bakery', host_origin: 'https://oak-bakery.netlify.app', done_at: Date.UTC(2026, 11, 9, 15) });
   const done = draftFor('move_done', { ...facts, move: moved });
   assert.equal(done.subject, 'Oak Bakery is now published by Netlify');
   assert.match(done.text, /^Hi Ada!\n\nYour site has moved\. Oak Bakery's files are now in your GitHub repository erik\/oak-bakery, and Netlify publishes the site at oak-bakery\.netlify\.app\. Each edit you save in Kiln goes to that repository, and Netlify usually has it on the web within a minute\.\n\nThe temporary address will keep showing the copy until Wednesday, December 16, and after that it sends visitors to your new address for 30 days\.\n\nFrom now on, please sign in to the editor with your GitHub account\./);

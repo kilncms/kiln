@@ -463,7 +463,7 @@ test('the welcome mail for a site Kiln keeps: its name, that Kiln keeps its file
   assert.equal(m.subject, 'Oak Bakery is started on Kiln: what to do next');
   assert.equal(m.text, [
     'Hello,',
-    "Oak Bakery is started. Try one change now: open your Kiln account page and press Open the editor on the site's row. There is no password. Click any outlined words or picture, change them, and press Publish.",
+    "Oak Bakery is started. Try one change now: open your Kiln account page and press Edit site on the site's row. There is no password. Click any outlined words or picture, change them, and press Publish.",
     'https://app.example',
     "The site is free until Friday, November 20, and no card is needed for that time. To keep it after Friday, November 20, press Subscribe on the site's row. Kiln Cloud + hosting is $14.99 a month for the site, and you can cancel any time.",
     'If you do not subscribe by Friday, November 20, editing is switched off. The site then stays up at its temporary address for three more days and comes down after that. We keep its files for 30 days after that, and subscribing in that time puts the site back up.',

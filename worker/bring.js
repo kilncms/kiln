@@ -26,6 +26,7 @@
 import { gh, kilnConfigFile } from './prepare.js';
 import { previewPattern } from './hosting.js';
 import { keepsReady, keepOrg, keepToken, forgetKeepToken, cleanName, startKept, keptLook } from './keeps.js';
+import { operatorTimeZone } from './customer-card.js';
 import { sendOnce, trialEndsAt, siteCopiedMail, copyFailedMail, accountAddress, operatorFirst } from './mail.js';
 import { ownHostMailFacts } from './own-host.js';
 import { subscriptionSql } from './billing.js';
@@ -78,7 +79,7 @@ const SENTENCES = {
   no_job: "Kiln could not start copying the site just now. Wait a few minutes, then press Try again on the site's row.",
   no_such_site: 'That site is not on this account. Reload this page to see your sites.',
   no_copy: 'This site was not brought in from another address, so there is no copy to try again. Reload this page.',
-  copied: 'This site is already copied. Press Open the editor on its row to change it.',
+  copied: 'This site is already copied. Press Edit site on its row to change it.',
   still_copying: 'Kiln is still copying this site. Give it a few minutes, then reload this page.',
   no_more_tries: `Kiln has tried to copy this site ${MOST_TRIES} times. Write to hello@kilncms.com and we will look at it with you.`,
   busy: 'Kiln is already starting the copy. Give it a minute, then reload this page.',
@@ -539,7 +540,7 @@ async function tellOwner(env, row, { site, state, reason, pages = 0, dashboard, 
     const to = await ownerEmail(env, row.account_id);
     if (state === 'done') {
       // `up`: the site is on Kiln's hosting already, at `address`. Otherwise the mail says which button puts it up.
-      await sendOnce(env, `copied:${row.id}`, to, siteCopiedMail({ name: site.name, address: (up && address) || site.origin, up, from: row.address, pages, endsAt: trialEndsAt(site.created_at, trialDays), dashboard, operator: operatorFirst(env), own: site?.id ? await ownHostMailFacts(env, site.id) : null }), { site_id: site?.id });
+      await sendOnce(env, `copied:${row.id}`, to, siteCopiedMail({ name: site.name, address: (up && address) || site.origin, up, from: row.address, pages, endsAt: trialEndsAt(site.created_at, trialDays), dashboard, operator: operatorFirst(env), own: site?.id ? await ownHostMailFacts(env, site.id) : null, timeZone: operatorTimeZone(env) }), { site_id: site?.id });
     } else {
       // A try the operator started: when it fails its owner is not written to. The operator is (copyAnswered, sweepCopies).
       if (byOperator(row)) return;

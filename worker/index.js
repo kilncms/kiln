@@ -1166,8 +1166,8 @@ const OWNER_SCOPE = 'This sign-in is for one repository only, and this request i
 const ORIGIN_OFF = 'Editing through Kiln is switched off for this site address, so nothing was sent to GitHub.';
 const GITHUB_UNREACHABLE ='Kiln could not reach GitHub just now. Wait a moment and try again.';
 
-const KEPT_SIGNIN_ENDED = 'Your sign-in has ended. Open the editor again from your Kiln dashboard to keep editing.';
-const KEPT_ORIGIN = 'This sign-in belongs to another site address, so it cannot be used here. Open the editor again from your Kiln dashboard.';
+const KEPT_SIGNIN_ENDED = 'Your sign-in has ended. Press Edit site on your Kiln account page to keep editing.';
+const KEPT_ORIGIN = 'This sign-in belongs to another site address, so it cannot be used here. Press Edit site on your Kiln account page.';
 const KEPT_NOT_CHECKED = 'Kiln could not check your site just now. Wait a moment and try again.';
 const PLAN_ENDED_NO_PUBLISH = "This site's Kiln plan has ended, so nothing can be published through Kiln until it is renewed.";
 
@@ -3942,7 +3942,7 @@ async function signInAtSite(env, state, who) {
 
   // The owner of a site whose files Kiln keeps has no GitHub account, so this
   // button is their way back in at the site. They get the owner session that
-  // "Open the editor" in the dashboard makes (cloud.js, keptOwnerAtSite), and
+  // "Edit site" in the dashboard makes (cloud.js, keptOwnerAtSite), and
   // they get it whether or not they are also on the list of people. Nobody
   // else is answered there: they go on to the list, as before. Such an owner
   // is known by Google's id for them, or, after an email sign-in, by the
