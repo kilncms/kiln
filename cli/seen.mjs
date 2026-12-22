@@ -34,7 +34,7 @@ function walk(node, fn) {
 /** Runs in the original when its menu is tried, and in the copy: puts what looks on window.__kilnEyes. */
 export function seenInPage() {
   if (window.top !== window || window.__kilnEyes) return;
-  const K = 'data-kx', FAR = 1e9, DIM = 0.1;
+  const K = 'data-kx', FAR = 1e9, DIM = 0.1, DOES = 'a[href], button';
   const NOT = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'LINK', 'META', 'HEAD', 'TITLE', 'BASE', 'BR', 'WBR', 'SOURCE', 'TRACK', 'PARAM', 'DATALIST', 'OPTION', 'OPTGROUP']);
   const DRAWN = /^(IMG|SVG|VIDEO|CANVAS|IFRAME|EMBED|OBJECT|AUDIO|METER|PROGRESS)$/;
   const squash = (s) => String(s || '').replace(/\s+/g, ' ').trim(), plain = (s) => String(s || '').replace(/\s+/g, '').toLowerCase();
@@ -243,7 +243,8 @@ export function seenInPage() {
   }
 
   /** Everything in sight since the last clear(). `doubt`: only the picture could tell, and it was not asked. */
-  const told = () => ({ list: [...recs.values()].filter(sure).map(({ yes, no, geo, unsure, ...v }) => ({ ...v, doubt: !yes && !(geo && !no) })), whole: [...byPart].map(([k, s]) => [k, [...s]]), here: [...new Set([...document.querySelectorAll(`[${K}]`)].map(e => e.getAttribute(K)))] });
+  const told = () => ({ list: [...recs.values()].filter(sure).map(({ yes, no, geo, unsure, ...v }) => ({ ...v, doubt: !yes && !(geo && !no) })), whole: [...byPart].map(([k, s]) => [k, [...s]]), here: [...new Set([...document.querySelectorAll(`[${K}]`)].map(e => e.getAttribute(K)))],
+    links: [...document.querySelectorAll(DOES)].slice(0, 3000).map(e => [e.getAttribute(K), plain(e.textContent), e.tagName === 'A' ? e.href : '']) });
   const shown = (el) => { if (!el || !el.isConnected) return false; const r = el.getBoundingClientRect(); return r.width > 2 && r.height > 2 && el.checkVisibility({ opacityProperty: true, visibilityProperty: true }); };
   /** Open each folded <details> in `root` in turn, as a visitor may. */
   async function folds(root, o, most = 14) {
@@ -355,6 +356,29 @@ export function strangers({ shut, open, seen, page, url }) {
   };
   // (what shows with the menu shut is no matter of the menu, unless that could not be told for sure)
   return open.filter(x => before.get(key(x)) !== false && !fine(x)).map(x => ({ ...x, doubt: !!x.doubt || before.get(key(x)) === true }));
+}
+
+/**
+ * The links and buttons under these parts that the old site's script had taken
+ * out of its page by the time its menu was open ("Log out", for a visitor who
+ * is not signed in): the topmost part that went with each. They may be out of
+ * sight in the copy's menu until a finger, a key or a wider window brings them
+ * out. One the script drew anew, with the same words at the same address, is
+ * there. roots: the parts the menu is made of; stop: what is never left out.
+ */
+export function goneFrom({ seen, page, url, roots, stop = [] }) {
+  const here = new Set(seen.here), anew = new Set((seen.links || []).filter(([k]) => k === null || !page.has(k)).map(([, t, h]) => `${t}|${h}`)), out = new Set();
+  if (!seen.links) return [];
+  const does = (p) => p.href !== undefined || p.tag === 'button', all = roots.filter(k => page.has(k)).flatMap(k => under(page, k));
+  const ghost = (k) => { const p = page.get(k); return !here.has(k) && !/^m/.test(k) && !anew.has(`${plain(wordsIn(p.n))}|${p.href !== undefined ? full(p.href, url) : ''}`); };
+  for (const k of all) {
+    if (!does(page.get(k)) || !ghost(k) || stop.includes(k)) continue;
+    let top = k;
+    for (let up = page.get(k).up; up !== null && all.includes(up) && !roots.includes(up) && !here.has(up) && !under(page, up).some(x => stop.includes(x) || here.has(x) || (does(page.get(x)) && !ghost(x))); up = page.get(up).up) top = up;
+    out.add(top);
+  }
+  for (const k of [...out]) for (const x of under(page, k)) if (x !== k) out.delete(x);
+  return [...out];
 }
 
 /**

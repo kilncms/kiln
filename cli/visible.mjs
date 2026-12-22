@@ -1392,7 +1392,7 @@ export function learn(pages) {
     const r = changes.replay.get(k), f = changes.force.get(k), list = listOf(v.cls);
     const what = r && !Object.values(r.style).some(x => /px|matrix|%/.test(String(x))) ? { replay: { add: r.add, off: r.off, style: r.style, unhide: r.unhide } } : null;
     const both = what || f ? JSON.stringify({ ...what, ...(f ? { force: f } : {}) }) : '';
-    if (!both) { const o = orig.wide.parts[k]; if (!o || !o.see || o.off.length) { for (const c of list) bad.add(c); badKind.add(kindOf(tree, v)); } continue; }
+    if (!both) { const o = orig.wide.parts[k]; if (!o || !o.see || (o.off || []).length) { for (const c of list) bad.add(c); badKind.add(kindOf(tree, v)); } continue; }
     const was = [copy?.wide, copy?.narrow].map(w => w?.parts?.[k]?.off), off = was.every(Boolean) ? was.flat() : ['unknown'];
     const fades = off.length > 0 && off.every(x => x === 'opacity' || x === 'filter') && !(r && (r.off.length || r.unhide || 'display' in r.style || 'visibility' in r.style));
     if (fades) for (const c of list) count(byClass, c, both); else for (const c of list) bad.add(c);
@@ -1513,7 +1513,7 @@ export async function openChecker({ browser: which, held = () => null, out, shee
       await ctx.route('**/*', calmly((route) => {
         const q = route.request(), u = q.url();
         if (COUNTERS.test(u)) return route.abort();
-        if (hands && !/^(GET|HEAD|OPTIONS)$/.test(q.method())) return route.abort();     // nothing is sent while the page is tried out
+        if ((hands || pressing) && !/^(GET|HEAD|OPTIONS)$/.test(q.method())) return route.abort();     // nothing is sent while the page is tried out
         if (!drawn && first && q.isNavigationRequest() && q.frame() === page.mainFrame()) { first = false; return route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: stamped }); }
         if (q.method() === 'GET' && ['stylesheet', 'image', 'font'].includes(q.resourceType())) { const f = held(u); if (f) return answer(route, f); }
         // the page may not leave for another one while it is being looked at
@@ -1626,8 +1626,8 @@ export async function openChecker({ browser: which, held = () => null, out, shee
       await wait(60);
     };
     const press = async (toggle) => { const s = toggle === null ? null : await run('spot', toggle); if (!s || !s.shown) return false; await page.mouse.click(s.x, s.y); await wait(90); await run('rest'); await wait(60); await run('rest'); return true; };
-    const into = async (s) => { await page.evaluate((id) => document.querySelector(`[data-kx="${id}"]`)?.click(), s.t); await wait(60); await run('rest'); };
-    const back = async (s) => { await page.evaluate(([id, back]) => (document.querySelector(`[data-kiln-menu-back][data-kx="${back}"]`) || document.querySelector(`[data-kx="${id}"]`))?.click(), [s.t, s.back]); await wait(30); };
+    const into = async (s) => { await page.evaluate((id) => document.querySelector(`[data-kx="${id}"]`)?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })), s.t); await wait(60); await run('rest'); };
+    const back = async (s) => { await page.evaluate(([id, back]) => (document.querySelector(`[data-kiln-menu-back][data-kx="${back}"]`) || document.querySelector(`[data-kx="${id}"]`))?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })), [s.t, s.back]); await wait(30); };
     return {
       close: () => ctx.close().catch(() => {}),
       async shows(h, { toggle = null, box = null, subs = [], wire = false, ask = false } = {}) {
@@ -1666,7 +1666,7 @@ export async function openChecker({ browser: which, held = () => null, out, shee
           if (!s.links.length) { out.subs.push(true); continue; }
           await into(s);
           const got = await run('measure', s.links);
-          out.subs.push(Object.values(got.parts).filter(p => p.shown).length * 2 >= s.links.length);
+          out.subs.push(Object.values(got.parts).filter(p => p.shown && p.box[0] < NARROW.width - 4 && p.box[0] + p.box[2] > 4).length * 2 >= s.links.length);      // (beside the window is not open)
           await back(s);
         }
         // a small phone: every link can still be brought into view
