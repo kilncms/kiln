@@ -2,7 +2,8 @@
  * The page that lists a site's posts: finding it, and putting a new post on it.
  *
  * A page we made ourselves holds the list `post_list`, and a new card goes in
- * at its top. A blog that was copied in has a list of its own (a WordPress
+ * at its top. A site can mark a list of its own with that name; when it holds
+ * cards of the site's own, the new one is made like the first of those. A blog that was copied in has a list of its own (a WordPress
  * blog's articles, say). A new post is added to that one only when it is
  * plain which part it is and what each piece of a card is: the cards are of
  * one kind, side by side, and each has a heading that links to a post of this
@@ -91,6 +92,21 @@ export function readList(html, rel, places) {
   return got ? { kind: 'theirs', posts: got.to } : null;
 }
 
+/** Where the cards of the post at `place` stand on a page that lists posts, each with the space before it: [{ start, end }]. */
+export function postCuts(html, rel, places, place) {
+  const cutOf = (at, from = 0) => ({ start: from + at.startOffset - /\s*$/.exec(html.slice(from, from + at.startOffset))[0].length, end: from + at.endOffset });
+  const own = indexHtml(html).fields.get(POST_LIST);
+  if (own?.inner && (own.kind === 'list' || own.kind === 'repeat')) {
+    const inside = parseFragment(html.slice(own.inner.start, own.inner.end), { sourceCodeLocationInfo: true });
+    // A card is the post's own when every page of the site it leads to is that post.
+    const leads = (c) => [c, ...findAll(c, () => true)].filter(n => n.tagName === 'a').map(a => placeOf(attrOf(a, 'href'), rel)).filter(p => p && places.has(p));
+    return els(inside).filter(c => c.sourceCodeLocation && leads(c).length && leads(c).every(p => p === place)).map(c => cutOf(c.sourceCodeLocation, own.inner.start));
+  }
+  if (!listAddress(rel) && !/<body\b[^>]*\bclass\s*=\s*["'][^"']*\bblog\b/i.test(html)) return [];
+  const got = findCards(parse(html, { sourceCodeLocationInfo: true }), rel, places);
+  return got ? got.cards.filter((c, i) => got.to[i] === place && c.sourceCodeLocation).map(c => cutOf(c.sourceCodeLocation)) : [];
+}
+
 /** A card on a list page we made: the post's title, linked, its date, and its one line when it has one. */
 export function ownCard({ title, href, date, line = '' }) {
   return `
@@ -174,6 +190,21 @@ export function linkTo(html, rel, target, href) {
 }
 
 /**
+ * In a list named `post_list`, the first card that is the site's own and not
+ * one of ours: { html } of it, with where the first card of all begins (`at`).
+ * Null when the list holds none.
+ */
+function markedCards(html, rel, places) {
+  const own = indexHtml(html).fields.get(POST_LIST), from = own.inner.start;
+  const cards = els(parseFragment(html.slice(from, own.inner.end), { sourceCodeLocationInfo: true }))
+    .filter(c => { const l = c.sourceCodeLocation?.endTag && titleLink(c); return l && places.has(placeOf(attrOf(l.a, 'href'), rel)); });
+  const like = cards.find(c => !(c.tagName === 'article' && !classesOf(c).length && attrOf(titleLink(c).h, 'data-cms') === `${POST_LIST}_title`));
+  if (!like) return null;
+  const { startOffset, endOffset } = like.sourceCodeLocation;
+  return { html: html.slice(from + startOffset, from + endOffset), at: from + cards[0].sourceCodeLocation.startOffset, inRepeat: own.kind === 'repeat' };
+}
+
+/**
  * The list page with the new post's card first. Null when the page has no
  * list, or a card cannot be made the way its others are.
  */
@@ -181,7 +212,19 @@ export function addPost(html, rel, places, { title, target, href, date, line = '
   const list = readList(html, rel, places);
   if (!list) return null;
   const to = linkTo(html, rel, target, href);
+  const used = new Set(indexHtml(html).fields.keys());
+  const key = () => { let k = 'post_card', i = 2; while (used.has(k)) k = `post_card_${i++}`; used.add(k); return k; };
+  const before = (at, card) => {
+    const lead = /[ \t]*$/.exec(html.slice(0, at))[0];
+    return html.slice(0, at) + card + (html[at - lead.length - 1] === '\n' ? `\n${lead}` : '') + html.slice(at);
+  };
   if (list.kind === 'ours') {
+    const like = markedCards(html, rel, places);
+    const card = like && cardLike(like.html, rel, { title, href: to, date, line, inRepeat: like.inRepeat, key });
+    if (card) {
+      const out = before(like.at, card);
+      if (readList(out, rel, new Set([...places, placeOf(to, rel)])).posts[0] === placeOf(to, rel)) return out;
+    }
     const done = applyEdits(html, [{ key: POST_LIST, prepend: ownCard({ title, href: to, date, line }) }]);
     return done.applied.length ? done.html : null;
   }
@@ -190,13 +233,9 @@ export function addPost(html, rel, places, { title, target, href, date, line = '
   if (!first?.endTag) return null;
   let inRepeat = false;
   for (let x = box; x; x = x.parentNode) if (isEl(x) && attrOf(x, 'data-cms-repeat') !== undefined) inRepeat = true;
-  const used = new Set(indexHtml(html).fields.keys());
-  const key = () => { let k = 'post_card', i = 2; while (used.has(k)) k = `post_card_${i++}`; used.add(k); return k; };
   const card = cardLike(html.slice(first.startOffset, first.endOffset), rel, { title, href: to, date, line, inRepeat, key });
   if (!card) return null;
-  const lead = /[ \t]*$/.exec(html.slice(0, first.startOffset))[0];
-  const own = html[first.startOffset - lead.length - 1] === '\n';
-  const out = html.slice(0, first.startOffset) + card + (own ? `\n${lead}` : '') + html.slice(first.startOffset);
+  const out = before(first.startOffset, card);
   // Read again as it will be: the new post first, and every other card as it was.
   const after = findCards(parse(out, { sourceCodeLocationInfo: true }), rel, new Set([...places, placeOf(to, rel)]));
   return after && after.cards.length === cards.length + 1 && after.to[0] === placeOf(to, rel) ? out : null;

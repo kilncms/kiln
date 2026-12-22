@@ -50,10 +50,10 @@ import { initTheme, openThemePanel } from './theme.js';
 import { initComments, openComments, commentsTick, resumeComment, typedComment } from './comments.js';
 import { initAssist, openAssistMenu, assistAltText, draftFill } from './assist.js';
 import { initBlocks } from './blocks.js';
-import { publishLabel, editCommitMessage, setCommitMessage, setCommitLine, goingLiveLabel, initGuide, guideSync, guidePublished, guideUndone, guideWaiting, START_URL, START_LABEL } from './firstrun.js';
+import { publishLabel, editCommitMessage, setCommitMessage, setCommitLine, goingLiveLabel, TAKES, sayLonger, initGuide, guideSync, guidePublished, guideUndone, guideWaiting, START_URL, START_LABEL } from './firstrun.js';
 import { revertPublish, publishRecord, restage } from './undo-publish.js';
 import { latestStamp, isStale, UPDATE_COMMAND } from './update-check.js';
-import { hasGrant, offersMakeEditable, helpUrl, startLine } from './grants.js';
+import { hasGrant, offersMakeEditable, helpUrl, startLine, offersMenu, offersNewPage } from './grants.js';
 import { limitsSaid, nothingToChange } from './your-pages.js';
 import { addedSectionLine, scheduleHow, scheduledWhen } from './said-plainly.js';
 import { scheduleItem, scheduledRow, mergeScheduled, keepRecent, readRecent, cancelQuestion, cancelledLine, scheduledLine, LIST_TITLE, NOTHING_SCHEDULED, PUBLISH_FIRST, CANCEL_YES, CANCEL_NO } from './scheduled-changes.js';
@@ -78,14 +78,14 @@ import { writeInside, rememberInside } from './keep-inside.js';
 import { keepLink, LINK_KEPT } from './keep-link.js';
 import { readyPage, kilnFilesOn, missingWords, noPostList } from './new-page.js';
 import { lookAtSite, offers, createNew, takeBack, inFolders, lineLabel, menuWords, menuTick, stillForMembers } from './new-from-site.js';
-import { pageMoved } from './page-from-page.js';
+import { pageMoved, WRITE_HERE } from './page-from-page.js';
 import { guardedNow, inMembersArea, isSignInPage } from '../members-area.js';
 import { pageAddress } from './page-address.js';
 import { takeBase, readAttrs } from './baselines.js';
 import { notDone, whyNot, said } from './plain-failure.js';
 import { pictureNotAdded } from './picture-not-added.js';
 import { saveMenuEverywhere, menuStepText, MENU_SAME } from './menu-save.js';
-import { menuLinks, rewriteMenu } from './menu-links.js';
+import { menuLinks, rewriteMenu, placeForNew, placeInRows } from './menu-links.js';
 import { restoreMessage, restoreSheetLine, pageRestoredLine, restoreNote, restoreStart, restoreHolds, restoreMark, readRestoreMark, differsFromNow, historyIntro,
   RESTORE_KEPT, RESTORE_NOTHING_SHOWN, RESTORE_DEPLOY_NAME, RESTORE_NOT_WHOLE, RESTORE_SUGGEST_NOTE, RESTORE_SUGGEST_NOTHING, RESTORE_UNDONE, RESTORE_NOT_READ,
   NOT_BROUGHT_BACK, DEMO_NOT_BROUGHT_BACK } from './restore-page.js';
@@ -95,7 +95,10 @@ import { reachable, typing, isReachable, unreach, stripFocus, partLabel, lockedL
 import { linkDialogCopy, LINK_NEEDS_WORDS, fullAddress } from './link-dialog.js';
 import { stillThere, restLine, withLastLive, lineLeaves, LIVE_STAYS, LIVE_STAYS_PHONE, PUBLISHED_NOT_SEEN, PUBLISHED_NOT_WATCHED, SHARED_NOT_PUBLISHED } from './went-live.js';
 import { listAsFile, ListLoss, LIST_NOT_WHOLE, LIST_NOT_WHOLE_DRAFT } from './list-as-file.js';
-import { holdsBlocks, BLOCK_CMDS, NO_LIST_HERE, NO_FORMAT_HERE, NO_LIST_TITLE, wordsBefore, pointAfter, liftLists, holdsBlockMarkup, inlineHtml } from './one-paragraph.js';
+import { holdsBlocks, BLOCK_CMDS, NO_LIST_HERE, NO_FORMAT_HERE, NO_LIST_TITLE, holdsBlockMarkup, inlineHtml, isBlockTag } from './one-paragraph.js';
+import { richHtml, headingsOf } from './paste-rich.js';
+import { newWords, newDetails } from './new-words.js';
+import { pressList, afterUndo, backspaceInList, endOf, holdsLoose, tidyTyped, newSteps } from './list-button.js';
 import { askFirst, askWhich, tell, ownDialogCopy } from './own-dialogs.js';
 import { offersWholePage, wholePagePass, wholePageWrite, wholePageCopy, wholePageMessage, servesMarks, wholePageNote, fileIsBehind,
   WHOLE_PAGE_NOTE, WHOLE_PAGE_BUTTON, WHOLE_PAGE_READING, WHOLE_PAGE_SAVING, WHOLE_PAGE_SAVED, WHOLE_PAGE_RELOAD, WHOLE_PAGE_NOT_DONE, WHOLE_PAGE_WHY } from './whole-page.js';
@@ -109,7 +112,8 @@ import { missingEvent, missingPerson, scheduleTitle, pickBarWords, removedHold, 
 import { ownerWords } from './kept-words.js';
 import { demoSays, demoShort, DEMO_DRAFT_SAVED, DEMO_HISTORY_EMPTY, DEMO_HISTORY_NOTE,
   historyEntry, withEntry, undoChanges, goBackChanges, partVersions, hasPublished, HISTORY_MAX, DEMO_HISTORY_CAP } from './tryout.js';
-import { offersDeletedPages, deletedPagesPanel, bringPageBack, pageEvent, NOT_BROUGHT_BACK_LEAD } from './deleted-pages.js';
+import { offersDeletedPages, deletedPagesPanel, bringPageBack, BACK_WITHIN, pageEvent, deletedPath, broughtBackPath, NOT_BROUGHT_BACK_LEAD } from './deleted-pages.js';
+import { linksOffered, deleteWithLinks } from './page-links.js';
 import { commitPager, addPartRows, OLDER_LABEL, OLDER_LOADING, OLDER_FAILED, FIRST_OF_PAGE, FIRST_OF_PART } from './older-versions.js';
 
 // Only settings a script wrote count: an element called KILN can stand in their place.
@@ -175,7 +179,9 @@ const BACK_KEY = 'kiln_signin_back';   // sessionStorage: this tab left through 
 // The worker's /healthz answer, asked once per page (workerHealth). Up here: init() asks it while the editor starts.
 let healthzAsk = null;
 
-import { SANITIZE, CONTAINER_SANITIZE, BLOCK_SANITIZE, RESTORE_CHECK } from './sanitize.js';
+import { addedWords, clearPerson, seatOf, signInAddress } from './people-form.js';
+import { SANITIZE, CONTAINER_SANITIZE, BLOCK_SANITIZE, OWN_SANITIZE, RESTORE_CHECK } from './sanitize.js';
+import { nthLike } from './own-sections.js';
 
 // Any anchor opening a new tab gets rel="noopener" so the opened page can't
 // reach back through window.opener (reverse tabnabbing).
@@ -243,6 +249,7 @@ const state = {
 // stack works at the "committed change" level, like Canva's.
 const editHistory = { undo: [], redo: [] };
 let undoBucket = null;   // when set, stagePending records into this composite entry
+let openedWith = { loose: true, was: null, steps: newSteps() };   // the part being typed in, as it was opened (did it hold words in no paragraph?), and what the list buttons did (list-button.js)
 let activeOriginalHtml = null;   // the currently-edited element's own pre-edit HTML, as the file would hold it (for Esc)
 
 /** Group several stagePending calls into ONE undo entry (e.g. a multi-section restore). */
@@ -1233,6 +1240,11 @@ function applyFeatureGating() {
     const el = document.getElementById(id);
     if (el && !hasFeature(feat)) el.style.display = 'none';
   }
+  // Granted, and still nothing the service would take from them (grants.js): a page or a menu outside what is theirs.
+  for (const [id, feat, offers] of [['kiln-newpost', 'newpost', offersNewPage], ['kiln-menu', 'menu', offersMenu]]) {
+    const el = document.getElementById(id);
+    if (el && !offers({ mode, sandbox: cfg.sandbox, granted: hasFeature(feat), scope: state.scope })) el.style.display = 'none';
+  }
   // Draft/Schedule/Share-preview live in the pending-edits group; gate them too.
   // Suggest-mode editors lose Schedule (a schedule fires as a direct commit —
   // the worker rejects it anyway) and Share preview (their preview branch is
@@ -1487,8 +1499,19 @@ function markGalleryPhoto(img) {
   img.setAttribute('data-cms-attr', 'src');
 }
 
+/**
+ * A part that is one empty paragraph, as the text of a new page is, says
+ * "Start writing here." in the editor and only there (the style is this
+ * script's own): the page's file holds nothing a visitor would read.
+ */
+function markBlank(el) {
+  const p = el.children.length === 1 ? el.children[0] : null;
+  el.classList.toggle('kiln-blank', !!p && p.tagName === 'P' && !el.textContent.trim() && [...p.children].every(c => c.tagName === 'BR'));
+}
+
 function decorateField(el, key) {
   if (el.hasAttribute(SOURCE_ATTR)) return;   // §4.3: data-kiln-source wins, on every decorate path
+  markBlank(el);
   el.classList.add('kiln-field');
   el.title = fieldHint(key);
   reachable(el, restLabel(el, key));   // in the tab order, with a name (keyboard.js); taken off again before anything is published
@@ -1568,6 +1591,7 @@ function restLabel(el, key) {
 
 /** A part the person has stopped typing in: a button with a name again. */
 function atRest(el, key) {
+  markBlank(el);
   if (isReachable(el)) reachable(el, restLabel(el, key || el.getAttribute('data-cms')));
 }
 
@@ -2418,8 +2442,8 @@ function cleanBlocks(clone) {
   clone.querySelectorAll('.kiln-item-ctl, .kiln-ctl-cell, #kiln-toolbar, .kiln-repeat-add').forEach(n => n.remove());
   clone.querySelectorAll('[contenteditable]').forEach(n => n.removeAttribute('contenteditable'));
   stripFocus(clone);   // the tabindex, role and name the editor gave each part for the keyboard
-  clone.querySelectorAll('.kiln-field, .kiln-editing, .kiln-modified, .kiln-repeat-item, .kiln-row-editing, .kiln-flash, .kiln-dragging').forEach(n => {
-    n.classList.remove('kiln-field', 'kiln-editing', 'kiln-modified', 'kiln-repeat-item', 'kiln-row-editing', 'kiln-flash', 'kiln-dragging');
+  clone.querySelectorAll('.kiln-field, .kiln-editing, .kiln-modified, .kiln-repeat-item, .kiln-row-editing, .kiln-flash, .kiln-dragging, .kiln-blank').forEach(n => {
+    n.classList.remove('kiln-field', 'kiln-editing', 'kiln-modified', 'kiln-repeat-item', 'kiln-row-editing', 'kiln-flash', 'kiln-dragging', 'kiln-blank');
     if (n.getAttribute('class') === '') n.removeAttribute('class');
     if (n.hasAttribute('data-cms')) n.removeAttribute('title');
     n.removeAttribute('draggable');
@@ -2576,13 +2600,11 @@ function startEditing(el, key) {
   el.classList.add('kiln-editing');
   el.contentEditable = 'true';
   if (isReachable(el)) typing(el, readableName(key), !el.hasAttribute('data-cms-plain'));
+  // Enter makes a paragraph in every browser (Chrome and Firefox would make a <div>, which is not kept)
+  try { document.execCommand('defaultParagraphSeparator', false, 'p'); } catch { /* an older browser: tidyTyped reads a <div> as a paragraph */ }
   el.focus();
-  const range = document.createRange();
-  range.selectNodeContents(el);
-  range.collapse(false);
-  const sel = window.getSelection();
-  sel.removeAllRanges();
-  sel.addRange(range);
+  openedWith = { loose: holdsLoose(el), was: el.innerHTML, steps: newSteps() };
+  window.getSelection().collapse(...endOf(el));
   renderToolbar(el, key);
 }
 
@@ -2856,8 +2878,11 @@ document.addEventListener('keydown', (e) => {
 // words, with the formatting the toolbar itself offers and nothing else: no
 // heading, no paragraph of its own, no table, no picture, no class and no
 // style from the page it was copied from (one-paragraph.js). A richer part
-// takes paragraphs, lists and pictures as before, cleaned when the edit is kept.
+// takes headings, paragraphs, lists and pictures too, without the look they had
+// (paste-rich.js). Words with no formatting are the browser's own to paste.
 document.addEventListener('paste', (e) => {
+  const rich = e.clipboardData && richPartAt(e.target);
+  if (rich) { pasteRich(e, rich); return; }
   const el = state.active;
   if (!el || !el.isContentEditable || !e.clipboardData || !(e.target instanceof Node) || !el.contains(e.target)) return;
   if (el.hasAttribute('data-cms-plain') || holdsBlocks(el.tagName)) return;
@@ -2869,12 +2894,86 @@ document.addEventListener('paste', (e) => {
   if (put) document.execCommand('insertHTML', false, DOMPurify.sanitize(put, SANITIZE));
 }, true);
 
-/** Does this part, the editor's own controls aside, hold markup a single paragraph or heading cannot? */
-function blocksInside(el) {
-  if (holdsBlocks(el.tagName)) return false;
-  const copy = el.cloneNode(true);
-  copy.querySelectorAll('.kiln-item-ctl, .kiln-ctl-cell, .kiln-repeat-add, #kiln-toolbar').forEach(n => n.remove());
-  return holdsBlockMarkup(copy);
+// What was last copied out of a part here, as the part has it: pasted back, it
+// is that again, with the site's own styles and a picture not yet published.
+let copiedHere = null;   // { text, html }
+for (const type of ['copy', 'cut']) document.addEventListener(type, (e) => {
+  const sel = window.getSelection();
+  copiedHere = null;
+  if (!richPartAt(e.target) || !sel.rangeCount || sel.isCollapsed) return;
+  const range = sel.getRangeAt(0), box = document.createElement('div');
+  box.appendChild(range.cloneContents());
+  // With what the words stand in: the bold or the link around them, the list around its items
+  for (let n = range.commonAncestorContainer; n && !n.matches?.('[data-cms], .kiln-editing'); n = n.parentNode) {
+    if (n.nodeType !== 1) continue;
+    const list = /^(UL|OL)$/.test(n.tagName);
+    if (isBlockTag(n.tagName) && !list) break;
+    const around = n.cloneNode(false);
+    around.append(...box.childNodes);
+    box.append(around);
+    if (list) break;
+  }
+  copiedHere = { text: sel.toString(), html: box.innerHTML };
+}, true);
+
+function pasteRich(e, el) {
+  const pasted = e.clipboardData.getData('text/html');
+  if (!pasted) return;
+  const words = e.clipboardData.getData('text/plain'), same = (t) => String(t).replace(/\s+/g, ' ').trim();
+  const md = state.active !== el;
+  // A formatted text from a content file: what is kept as the file has it is not pasted over (guardKept says so)
+  if (md) { const r = window.getSelection().getRangeAt(0); if (!r.collapsed && [...el.querySelectorAll(`[${KEEP_ATTR}^="b"]`)].some(k => r.intersectsNode(k))) return; }
+  e.preventDefault();
+  const levels = [...document.querySelectorAll('h2, h3, h4, h5, h6')].filter(h => !h.closest('[id^="kiln-"]')).map(h => Number(h.tagName[1]));
+  const put = copiedHere && same(copiedHere.text) && same(copiedHere.text) === same(words) ? copiedHere.html
+    : richHtml(new DOMParser().parseFromString(pasted, 'text/html').body, { heading: headingsOf(levels), classes: !md && Array.isArray(cfg.styles) ? cfg.styles.map(s => s.class) : [], underline: !md })
+      || escapeHtml(words).trim().replace(/\r?\n/g, '<br>');
+  if (!put) return;
+  const sel = window.getSelection(), line = sel.anchorNode?.nodeType === 1 && sel.anchorNode !== el && !sel.anchorNode.textContent ? sel.anchorNode : null;
+  document.execCommand('insertHTML', false, DOMPurify.sanitize(put, SANITIZE));
+  // Firefox leaves the empty line that was pasted into below what came in. One Undo takes both back.
+  if (line?.isConnected && el.contains(line) && !line.textContent && !line.querySelector('img') && !line.contains(sel.anchorNode)) {
+    openedWith.steps.during.add(el.innerHTML);
+    document.execCommand('forwardDelete');
+    openedWith.steps.during.delete(el.innerHTML);
+  }
+}
+
+/** What the list buttons work with (list-button.js): the selection, the browser's own command, and what Undo is to do about them. */
+const browserList = () => ({ sel: window.getSelection(), exec: (cmd, value = null) => document.execCommand(cmd, false, value), again: (cmd, still) => setTimeout(() => { if (still()) document.execCommand(cmd); }, 0), steps: openedWith.steps });
+/** The rich part being typed in that `node` is in, or null. */
+function richPartAt(node) {
+  const el = state.active || (sourceActive?.rich ? sourceActive.el : null);
+  return el && el.isContentEditable && holdsBlocks(el.tagName) && !el.hasAttribute('data-cms-plain') && node instanceof Node && el.contains(node) ? el : null;
+}
+document.addEventListener('beforeinput', (e) => {
+  const el = e.inputType === 'deleteContentBackward' ? richPartAt(e.target) : null;
+  const cmd = el && backspaceInList(el, window.getSelection());
+  if (!cmd) return;
+  e.preventDefault();
+  pressList(el, cmd, browserList());
+}, true);
+document.addEventListener('input', (e) => {
+  const el = /^history/.test(e.inputType || '') ? richPartAt(e.target) : null;
+  if (el) afterUndo(el, e.inputType, browserList());
+}, true);
+
+/**
+ * The inside of `box`, a copy of the part `el`, as that part can hold it: in
+ * one paragraph, heading or line the blocks each Enter makes are line breaks
+ * (one-paragraph.js), and in a rich part a list or a paragraph the browser put
+ * inside another paragraph is out of it (list-button.js).
+ */
+function asHeld(box, el) {
+  if (holdsBlocks(el.tagName)) return tidyTyped(box, state.active === el ? openedWith : {}).innerHTML;
+  return holdsBlockMarkup(box) ? inlineHtml(box) : box.innerHTML;
+}
+/** The part's inside now, or `html` in its place, as the part can hold it; the editor's own controls aside. */
+function heldHtml(el, html = null) {
+  const box = el.cloneNode(html === null);
+  if (html !== null) box.innerHTML = html;
+  box.querySelectorAll('.kiln-item-ctl, .kiln-ctl-cell, .kiln-repeat-add, #kiln-toolbar').forEach(n => n.remove());
+  return el.hasAttribute('data-cms-plain') ? box.innerHTML : asHeld(box, el);
 }
 
 /** The committed value of a field's HTML (sanitized rich text, or escaped plain text). */
@@ -2902,8 +3001,8 @@ function commitEdit(el, key) {
   const linkKept = linked !== html;
   if (linkKept) html = DOMPurify.sanitize(linked, SANITIZE);
   // The page shows what will be published: what the sanitizer does not keep goes now.
-  // So does a block put inside one paragraph or heading (each Enter makes one): it is shown as the line breaks it is kept as.
-  if (linkKept || fieldValue(el.innerHTML, plain) !== el.innerHTML || (!plain && blocksInside(el))) writeInside(el, html);
+  // So does a block put inside one paragraph or heading (each Enter makes one): it is shown as what it is kept as.
+  if (linkKept || fieldValue(el.innerHTML, plain) !== el.innerHTML || (!plain && heldHtml(el) !== el.innerHTML)) writeInside(el, html);
   el.contentEditable = 'false';
   el.classList.remove('kiln-editing');
   el.closest('.kiln-repeat-item')?.classList.remove('kiln-row-editing');
@@ -2928,7 +3027,7 @@ function commitEdit(el, key) {
   // Unchanged is "reads as its baseline does", both as the file would hold them:
   // an animation that moved on while the field was open is not a change.
   const base = state.undoBase.get(key);
-  const unchanged = !repeat && base !== undefined && fieldValue(base, plain) === html && !hrefChanged;
+  const unchanged = !repeat && base !== undefined && fieldValue(heldHtml(el, base), plain) === html && !hrefChanged;
   if (unchanged) {
     if (state.pending.has(key)) {
       const prev = state.pending.get(key);
@@ -2980,10 +3079,7 @@ function committedHtml(el, plain = el.hasAttribute('data-cms-plain')) {
     img.setAttribute('src', img.getAttribute('data-kiln-src'));
     img.removeAttribute('data-kiln-src');
   });
-  // One paragraph, heading or line holds words and inline formatting only: a
-  // block inside it would end it early on the site (one-paragraph.js).
-  if (!holdsBlocks(el.tagName) && holdsBlockMarkup(clone)) return DOMPurify.sanitize(inlineHtml(clone), SANITIZE);
-  return DOMPurify.sanitize(clone.innerHTML, SANITIZE);
+  return DOMPurify.sanitize(asHeld(clone, el), SANITIZE);
 }
 
 /**
@@ -3534,7 +3630,7 @@ function insertInlineImage(el) {
           `<img src="data:${type};base64,${base64}" alt="" style="max-width:100%">`);
         const ins = [...el.querySelectorAll('img')].find(i => i.getAttribute('src')?.startsWith(`data:${type};base64,`));
         if (ins) inlineImgPopover(ins);
-        setStatus('Image added. Resize it now if you like, then Save and Publish', 'saved');
+        setStatus('Image added. Resize it now if you like, then press Done and Publish', 'saved');
         return;
       }
       const slug = (file.name.replace(/\.[^.]+$/, '').toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'image');
@@ -3550,7 +3646,7 @@ function insertInlineImage(el) {
         `<img src="${blobUrl}" data-kiln-src="${urlPath}" alt="" style="max-width:100%">`);
       const ins = el.querySelector(`img[src="${blobUrl}"]`);
       if (ins) inlineImgPopover(ins);
-      setStatus('Image inserted. Resize it now if you like, then Save and Publish', 'saved');
+      setStatus('Image added. Resize it now if you like, then press Done and Publish', 'saved');
     } catch (err) {
       console.error('[kiln] inline image', err);
       await sayPictureNotAdded(file, err);
@@ -3850,8 +3946,8 @@ function publishItems({ light = false } = {}) {
   state.pendingStructural.forEach((op, i) => {
     const [word, tone] = STRUCTURAL_WORDS[op.op] || ['Changed', 'plain'];
     const at = editHistory.undo.findIndex(e => e.steps.some(st => st.structural && st.structural.op === op));
-    items.push({ id: 'structure:' + i, key: op.key, label: readableName(op.key),
-      parts: [{ type: 'note', tone, text: `${word}: ${humanizeKey(op.key) || 'a section'}` }], warnings: [],
+    items.push({ id: 'structure:' + i, key: op.key, label: op.name ? 'New section' : readableName(op.key),
+      parts: [{ type: 'note', tone, text: `${word}: ${op.name || humanizeKey(op.key) || 'a section'}` }], warnings: [],
       drop: at === -1 ? null : () => {
         const [entry] = editHistory.undo.splice(at, 1);
         for (const st of [...entry.steps].reverse()) applyUndoStep(st, 'before');
@@ -5223,12 +5319,8 @@ async function startRichSource(el, ref, parsed) {
   try { document.execCommand('defaultParagraphSeparator', false, 'p'); } catch { /* an older browser: a DIV is read as a paragraph */ }
   el.addEventListener('beforeinput', guardKept);
   el.focus();
-  const range = document.createRange();
-  range.selectNodeContents(el);
-  range.collapse(false);
-  const sel = window.getSelection();
-  sel.removeAllRanges();
-  sel.addRange(range);
+  openedWith = { loose: holdsLoose(el), was: el.innerHTML, steps: newSteps() };
+  window.getSelection().collapse(...endOf(el));
   richToolbar(el, parsed);
 }
 
@@ -5258,7 +5350,8 @@ function commitRichSource(opts = {}) {
   const a = sourceActive;
   if (!a?.rich) return;
   const f = state.sourceFields.get(a.ref);
-  const r = f?.richPrep ? richPlan(a.el, f.richPrep) : { unchanged: true };
+  const held = tidyTyped(a.el.cloneNode(true), openedWith);   // the page can hold it so (list-button.js)
+  const r = f?.richPrep ? richPlan(held, f.richPrep) : { unchanged: true };
   if (r.error) {
     console.warn('[kiln] formatted text not written:', a.ref, r.error);
     if (!opts.away) { setStatus(planSentence(r.error), 'error', { hold: 12000 }); return; }
@@ -5278,6 +5371,7 @@ function commitRichSource(opts = {}) {
     if (pend) stageSourcePending(a.ref, null);   // back to how the file has it: nothing to publish
     return;
   }
+  if (held.innerHTML !== a.el.innerHTML) a.el.innerHTML = held.innerHTML;
   if (pend && pend.value === r.text) return;
   const entry = { value: r.text, md: true, html: a.el.innerHTML, words: sheetWords(a.el) };
   if (f.parsed.type) entry.type = f.parsed.type;
@@ -7310,10 +7404,10 @@ function newContent() {
       }
 
       const commit = await commitFiles(state.gh, cfg.repo, branch, files,
-        `New ${kind}: ${title} (via Kiln)`);
+        `New ${kind}: ${title} (via Kiln)\n\n${newDetails({ pages: [filePath], list: kind === 'post' ? `${root}blog/index.html` : '' })}`);
 
       journalAdd({ type: 'url', target: href, desc: `New ${kind} “${title}”`, sha: commit.sha });
-      status.innerHTML = `Saved ✓ The site is rebuilding, which usually takes under a minute.<br>
+      status.innerHTML = `Saved ✓ The site is rebuilding, ${TAKES}.<br>
         ${draftFailed ? `<small>The AI did not write a draft, so the ${kind} was created without one. ${escapeHtml(draftFailed)}</small><br>` : ''}
         <small>Safe to close this window: Kiln keeps watching in the background and the link below
         starts working the moment the ${kind} is live${kind === 'page' && !members ? ', then add it to your navigation via <strong>Site menu</strong>' : ''}.</small>`;
@@ -7335,6 +7429,7 @@ function newContent() {
           status.textContent = 'Still building. Kiln keeps watching in the background. The page WILL appear; check the journal/menu in a minute.';
           return;
         }
+        sayLonger(status, started);
         setTimeout(poll, 5000);
       };
       poll();
@@ -7362,6 +7457,9 @@ function dateHere() {
   const how = { year: 'numeric', month: 'long', day: 'numeric' };
   try { return new Date().toLocaleDateString(document.documentElement.lang || 'en-US', how); } catch { return new Date().toLocaleDateString('en-US', how); }
 }
+
+/** The addresses the site's menu and header lead to, as they are written. */
+const siteMenuHrefs = () => [...document.querySelectorAll('nav a[href], header a[href], [data-cms-menu] a[href]')].filter(a => !a.closest(KILN_CHROME)).map(a => a.getAttribute('href'));
 
 /** May this person change that file (its path in the repository)? The owner may change them all. */
 const canChange = (path) => mode !== 'editor' || pageInScope(path);
@@ -7392,7 +7490,7 @@ function ownPagesForm(form) {
   const offersFor = (kind) => {
     if (!asked.has(kind)) {
       const p = look().then(s => (s.templates ? null : offers({ ...base, site: s, kind, here: state.page?.path?.startsWith(root) ? state.page.path.slice(root.length) : '',
-        mine: canChange, menuHrefs: [...document.querySelectorAll('nav a[href], header a[href], [data-cms-menu] a[href]')].filter(a => !a.closest(KILN_CHROME)).map(a => a.getAttribute('href')) })));
+        mine: canChange, menuHrefs: siteMenuHrefs() })));
       asked.set(kind, p);
       p.catch(() => asked.delete(kind));
     }
@@ -7403,7 +7501,13 @@ function ownPagesForm(form) {
   let guarded = false;
   const forMembers = (kind) => kind === 'page' && !at('whowrap').hidden && at('who').value === 'members';
   const tick = menuTick(at('menu'));
-  const who = () => { at('whowrap').hidden = !(guarded && kindNow() === 'page' && canChange(`${root}members/`)); tick(forMembers(kindNow())); };
+  let pageNote = '', example = '/services.html';
+  const who = () => {
+    at('whowrap').hidden = !(guarded && kindNow() === 'page' && canChange(`${root}members/`));
+    const members = forMembers(kindNow());
+    tick(members);
+    if (pageNote) at('pagesays').textContent = members ? `A page only members can open, such as /members${example}.` : pageNote;
+  };
   look().then(s => guardedNow(s.files.keys())).then(yes => { guarded = yes; if (yes && inMembersArea(location.pathname)) { at('who').value = 'members'; form.querySelector('input[name="kiln-new-kind"][value="page"]').click(); } who(); }).catch(() => {});
   const option = (value, label, picked) => `<option value="${escapeHtml(value)}"${picked ? ' selected' : ''}>${escapeHtml(label)}</option>`;
   const menuLine = () => {
@@ -7413,14 +7517,15 @@ function ownPagesForm(form) {
     at('menuwrap').querySelector('span').textContent = post ? 'Add the new blog page to the menu' : 'Add it to the menu';
   };
   // What the two kinds are, once it is known which kind of site this is.
-  const tell = (post, page) => { at('postsays').textContent = post; at('pagesays').textContent = page; at('wait').hidden = true; };
+  const tell = (post, page) => { at('postsays').textContent = post; pageNote = page; who(); at('wait').hidden = true; };
   const show = async () => {
     const kind = kindNow();
     try {
       const s = await look();
       if (s.templates) { tell(NEW_POST_SAYS, NEW_PAGE_SAYS); return; }
       if (kindNow() !== kind) return;
-      tell('Goes on your blog page, newest first.', `A page of its own, such as ${inFolders(s.pages) ? '/services/' : '/services.html'}.`);
+      if (inFolders(s.pages)) example = '/services/';
+      tell('Goes on your blog page, newest first.', `A page of its own, such as ${example}.`);
       at('own').hidden = false;
       at('listed').hidden = kind !== 'post';
       for (const id of ['start', 'list']) { at(id).disabled = true; at(id).innerHTML = option('', 'Looking at your pages…'); }
@@ -7469,7 +7574,7 @@ function newIsMade({ m, body, made, kind, title, branch, draftFailed }) {
   // What nothing leads to yet: the page itself, or the blog page made for a post.
   const unlinked = inMenu ? '' : newList ? listHref : kind === 'page' ? href : '';
   body.innerHTML = `<h3>“${escapeHtml(title)}”</h3>
-    <p class="kiln-np-step" id="kiln-np-status" role="status">Saved ✓ The site is rebuilding, which usually takes under a minute. You can close this window.</p>
+    <p class="kiln-np-step" id="kiln-np-status" role="status">Saved ✓ The site is rebuilding, ${TAKES}. You can close this window.</p>
     ${where ? `<p class="kiln-np-step">${where}</p>` : ''}
     ${draftFailed ? `<p class="kiln-np-step">The AI did not write a draft, so the ${kind} was created without one. ${escapeHtml(draftFailed)}</p>` : ''}
     ${unlinked ? `<label>To link to ${newList ? 'the blog page' : 'it'}, select some words on a page, press the link button and paste this
@@ -7491,7 +7596,7 @@ function newIsMade({ m, body, made, kind, title, branch, draftFailed }) {
     undo.disabled = true; open.disabled = true;
     status.textContent = 'Undoing…';
     try {
-      const r = await whileSending(() => takeBack({ gh: state.gh, repo: cfg.repo, branch, made: made.made, title, kind }));
+      const r = await whileSending(() => takeBack({ gh: state.gh, repo: cfg.repo, branch, made: made.made, details: made.details, title, kind }));
       if (!r.ok) { open.disabled = shut; status.textContent = 'Somebody has changed this since, so Undo would take their work away too. Nothing was changed.'; return; }
       undone = true;
       _sitePagesCache = null;
@@ -7514,13 +7619,14 @@ function newIsMade({ m, body, made, kind, title, branch, draftFailed }) {
       if (undone) return;
       if (behindSignIn(r)) { membersCanOpen(status, open, href); return; }
       if (r.ok) {
-        status.innerHTML = '<strong>Live ✓</strong> Open it and click into the text to write.';
+        status.innerHTML = `<strong>Live ✓</strong> Open it and click “${WRITE_HERE}” to write.`;
         open.disabled = false;
         open.onclick = () => { window.location.assign(href); };
         return;
       }
     } catch { /* asked again */ }
     if (Date.now() - started > 5 * 60 * 1000) { status.textContent = 'The site is still rebuilding. The page shows up at its address when that is done.'; return; }
+    sayLonger(status, started);
     setTimeout(poll, 5000);
   };
   poll();
@@ -7552,8 +7658,7 @@ function menuEditor() {
 
   const m = modal(`
     <h3>Site menu</h3>
-    <p class="kiln-dim">Changes apply to <strong>every page</strong> of the site (and to the
-    templates, so new pages get the updated menu) in one saved change.</p>
+    <p class="kiln-dim">Changes are made on <strong>every page</strong> of the site, in one saved change.</p>
     <div id="kiln-menu-rows"></div>
     <button class="kiln-btn-ghost" id="kiln-menu-add">+ Add menu item</button>
     <div class="kiln-modal-actions">
@@ -7582,7 +7687,7 @@ function menuEditor() {
     });
   }
   render();
-  m.querySelector('#kiln-menu-add').onclick = () => { rows.push({ label: 'New item', href: '/', from: null }); render(); };
+  m.querySelector('#kiln-menu-add').onclick = () => { rows.splice(placeInRows(rows, placeForNew(innerHtml)), 0, { label: 'New item', href: '/', from: null }); render(); };
 
   m.querySelector('#kiln-menu-save').onclick = async () => {
     const status = m.querySelector('#kiln-menu-status');
@@ -7689,9 +7794,9 @@ async function invitePanel() {
   _sitePagesCache = null;   // fresh each time the panel opens
   const m = modal(`
     <h3>People &amp; access</h3>
-    <p class="kiln-dim" id="kiln-gstatus">Checking Google sign-in…</p>
+    <p class="kiln-dim" id="kiln-gstatus">Looking up who can sign in…</p>
     <div id="kiln-people-form" style="display:none">
-      <label>Google email <input type="email" id="kiln-p-email" placeholder="them@gmail.com"></label>
+      <label>Email <input type="email" id="kiln-p-email" placeholder="them@example.com"></label>
       <div class="kiln-2col">
         <label>Name <input type="text" id="kiln-p-name" placeholder="Claudia"></label>
         <label>Access (days) <input type="number" id="kiln-p-days" value="90" min="1" max="360"></label>
@@ -7699,7 +7804,7 @@ async function invitePanel() {
       <label style="font-weight:normal;display:inline-flex;gap:6px;align-items:center;margin:2px 0 4px"><input type="checkbox" id="kiln-p-never"> ${PEOPLE_WORDS.never}</label>
       <div class="kiln-roles">
         <label class="kiln-role"><input type="radio" name="kiln-p-role" value="editor" checked>
-          <span><strong>Editor</strong><br><small>Edits pages, images, posts. Signs in with their Google account.</small></span></label>
+          <span><strong>Editor</strong><br><small>Edits pages, images, posts.</small></span></label>
         <label class="kiln-role"><input type="radio" name="kiln-p-role" value="member">
           <span><strong>Member</strong><br><small>Views the members-only area and documents. Cannot edit. ${escapeHtml(ownerWords(PEOPLE_WORDS.membersRead, state.kept))}</small></span></label>
       </div>
@@ -7727,6 +7832,7 @@ async function invitePanel() {
       <div class="kiln-modal-actions" style="justify-content:flex-start;margin-top:8px">
         <button class="kiln-btn-publish" id="kiln-p-add">Add person</button>
       </div>
+      <div id="kiln-p-added" class="kiln-p-added" role="status" hidden></div>
       <div id="kiln-people-list" class="kiln-inv-list" style="margin-top:10px">Loading…</div>
     </div>
     <div class="kiln-modal-actions"><button class="kiln-btn-ghost" data-close>Close</button></div>`);
@@ -7746,7 +7852,7 @@ async function invitePanel() {
     { v: 'comments', label: 'Comments', def: false },
     // AI spends the owner's API credit, so the grant is opt-in — never a default.
     { v: 'ai', label: 'AI assist', def: false },
-    { v: 'blocks', label: 'Add sections (blocks)', def: false },
+    { v: 'blocks', label: 'Add sections', def: false },
   ];
   m.querySelector('#kiln-p-features').innerHTML = FEATURES.map(f =>
     `<label style="font-weight:normal;display:inline-flex;gap:6px;align-items:center;font-size:12.5px;margin:0">
@@ -7902,7 +8008,7 @@ async function invitePanel() {
         form.style.display = 'none';
         return;
       }
-      status.textContent = PEOPLE_WORDS.signIn;
+      status.textContent = (await workerHealth())?.emailSignIn ? PEOPLE_WORDS.signInMail : PEOPLE_WORDS.signIn;
       form.style.display = '';
       // AI assist is a tool only where the site has an AI key. A worker that
       // says it has none: the box is not offered. One that says nothing (every
@@ -7957,19 +8063,25 @@ async function invitePanel() {
     let data;
     try {
       data = await ask('/admin/people', { method: 'POST', body: { repo: cfg.repo, email, name, role, days, paths, keys, features,
-        ...(suggestOnly ? { mode: 'suggest' } : m.dataset.mode === 'review' ? { mode: 'review' } : {}) } });
+        ...seatOf({ preset: m.dataset.mode, suggest: suggestOnly, features }) } });
     } catch (err) {
       // What was typed stays in the form.
       m.querySelector('#kiln-gstatus').textContent = stopped(err, 'added', typedIn(m)) || notDone('That person was not added.', err);
       return;
     }
     if (data.ok) {
-      m.querySelector('#kiln-p-email').value = '';
-      m.querySelector('#kiln-p-name').value = '';
-      m.querySelector('#kiln-p-paths').value = '';
-      m.querySelector('#kiln-p-keys').value = '';
-      m.querySelector('#kiln-p-suggest').checked = false;
-      delete m.dataset.mode;
+      clearPerson(m);
+      // How they get in: the one thing the owner has to pass on.
+      const added = m.querySelector('#kiln-p-added');
+      added.innerHTML = `<p>${escapeHtml(addedWords({ name, email }))}</p>
+        <div><input type="text" readonly aria-label="The address to send" value="${escapeHtml(signInAddress(location.origin, cfg.entry))}"><button type="button" class="kiln-btn-publish">Copy</button></div>`;
+      added.hidden = false;
+      const adr = added.querySelector('input'), copy = added.querySelector('button');
+      copy.onclick = async () => {
+        try { await navigator.clipboard.writeText(adr.value); copy.textContent = 'Copied'; }
+        catch { adr.focus(); adr.select(); }   // no clipboard here: selected, to copy by hand
+      };
+      added.scrollIntoView({ block: 'center' });   // on a phone the bar with Close stands over the lower edge
       refreshPeople();
     }
   };
@@ -7993,6 +8105,8 @@ function describeCommit(msg) {
   // A set of pages published as one commit reads the same on each of its pages (firstrun.js setCommitLine).
   const set = setCommitLine(msg);
   if (set) return set;
+  const fresh = newWords(msg, state.page?.path);
+  if (fresh) return fresh;
   const first = String(msg).split('\n')[0];
   let m;
   if ((m = first.match(/^Edit [^:]+: (.+?) \(via Kiln\)$/))) {
@@ -8000,8 +8114,11 @@ function describeCommit(msg) {
     return 'Edited ' + keys.slice(0, 3).join(', ') + (keys.length > 3 ? ` and ${keys.length - 3} more` : '');
   }
   if ((m = first.match(/^Upload (\d+) file/))) return `Added ${m[1]} photo${+m[1] > 1 ? 's' : ''} or file${+m[1] > 1 ? 's' : ''}`;
-  const event = pageEvent(first);
+  const event = pageEvent(first, state.page?.path);
   if (event) return event === 'gone' ? 'Deleted this page' : 'Brought this page back';
+  // Another page's delete took the links to it out here, or its return put them back (page-links.js).
+  if (deletedPath(first)) return `Took out the links to ${deletedPath(first)}, which was deleted`;
+  if (broughtBackPath(first)) return `Put back the links to ${broughtBackPath(first)}`;
   if (/^(Undo|Restore) .*\(via Kiln\)$/.test(first)) return 'Went back to an earlier version';
   if (/^Publish draft/.test(first)) return 'Published a saved draft';
   if (/^Publish scheduled/.test(first)) return 'A scheduled publish went live';
@@ -8384,7 +8501,7 @@ async function historyPanel(resume = null) {
   const addRow = (c) => {
     const i = shown++;
     // The page was not there after a delete, and not before it was brought back (deleted-pages.js).
-    const event = pageEvent(c.commit.message);
+    const event = pageEvent(c.commit.message, state.page.path);
     const div = document.createElement('div');
     div.className = 'kiln-inv-row kiln-hist-row';
     const when = new Date(c.commit.author.date).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
@@ -8617,20 +8734,30 @@ function pageSettingsPanel() {
     const status = m.querySelector('#kiln-ps-status');
     // One dialog of the editor's own (own-dialogs.js): what happens, and the
     // file's name typed into it before the button does anything.
-    if (!(await askFirst(modal, ownDialogCopy('delete-page', { path: state.page.path, listed })))) return;
+    // What leads to it is looked up first: the question offers to take that out too (page-links.js).
+    const what = { gh: state.gh, repo: cfg.repo, branch: cfg.branch || 'main', root: cfg.root || '', path: state.page.path, hosts: [location.host] };
+    delBtn.disabled = true;
+    status.textContent = 'Looking for links to this page…';
+    const links = listed ? await linksOffered({ ...what, text: state.page.text }).catch(() => null) : null;
+    delBtn.disabled = false;
+    status.textContent = '';
+    if (!m.isConnected) return;
+    const asked = await askFirst(modal, ownDialogCopy('delete-page', { path: state.page.path, listed, links }));
+    if (!asked) return;
     status.textContent = 'Deleting…';
     (async () => {
       try {
         const file = await getFile(state.gh, cfg.repo, state.page.path, cfg.branch || 'main');
-        await whileSending(() => state.gh.request('DELETE', `/repos/${cfg.repo}/contents/${state.page.path.split('/').map(encodeURIComponent).join('/')}`,
+        const took = asked.ticked ? await whileSending(() => deleteWithLinks(what)) : null;
+        if (!took) await whileSending(() => state.gh.request('DELETE', `/repos/${cfg.repo}/contents/${state.page.path.split('/').map(encodeURIComponent).join('/')}`,
           { message: `Delete ${state.page.path} (via Kiln)`, sha: file.sha, branch: cfg.branch || 'main' }));
         // The page is gone, so the panel that offered Publish and Delete for it
         // goes too. One dialog says what happens next (own-dialogs.js), and
         // however it is put away the person leaves for the home page.
-        const gone = ownDialogCopy('page-deleted', { path: state.page.path, listed });
+        const gone = ownDialogCopy('page-deleted', { path: state.page.path, listed, took });
         if (m.isConnected) m._kilnClose();
         // "Bring it back" there leaves them where they are: on the page, which is a page again.
-        tell(modal, gone, () => bringPageBack({ ...deletedDeps(), at: location.pathname }, { path: state.page.path, blob: file.sha })
+        tell(modal, gone, () => bringPageBack({ ...deletedDeps(), at: location.pathname }, { path: state.page.path, blob: file.sha, sha: took?.commit.sha })
           .catch(err => notDone(NOT_BROUGHT_BACK_LEAD, err))).then((did) => { if (did !== 'other') location.href = '/'; });
       } catch (err) { status.textContent = stopped(err, 'deleted') || notDone('The page was not deleted.', err); }
     })();
@@ -8642,13 +8769,13 @@ function saidAddress(url) { try { return decodeURI(url); } catch { return url; }
 
 /** What deleted-pages.js needs of the editor, for its list and for "Bring it back" right after a delete. */
 function deletedDeps() {
-  return { gh: state.gh, repo: cfg.repo, branch: cfg.branch || 'main', root: cfg.root || '', modal, escapeHtml, stopped, notDone,
+  return { gh: state.gh, repo: cfg.repo, branch: cfg.branch || 'main', root: cfg.root || '', hosts: [location.host], modal, escapeHtml, stopped, notDone,
     sending: whileSending, schedules: fetchScheduled,
     watch: ({ url, text, sha, still }) => {
       _sitePagesCache = null;
       forgetPages();
       journalAdd({ type: text === null ? 'url' : 'compare', target: url, ...(text === null ? {} : { expect: djb2(text) }), desc: saidAddress(url), sha,
-        going: `Brought back. “${saidAddress(url)}” is going live…${still ? ' about two minutes' : ' usually under a minute'}`, ...(still ? { notYet: Date.now() + 90000 } : {}) });
+        going: `Brought back. “${saidAddress(url)}” is going live, ${BACK_WITHIN}`, ...(still ? { notYet: Date.now() + 90000 } : {}) });
     } };
 }
 
@@ -10067,7 +10194,7 @@ function siteStyles(cls) {
  * (sandbox: preview-only), and records one undo entry. Returns the staged op,
  * or null in the sandbox.
  */
-function stageSectionInsert({ node, html, key, anchor }) {
+function stageSectionInsert({ node, html, key, anchor, at = null, name = '' }) {
   const host = document.querySelector('main') || document.body;
   // The block picker is async — if the anchor section vanished meanwhile
   // (undo, another tab), fall back to the end of the page.
@@ -10076,14 +10203,15 @@ function stageSectionInsert({ node, html, key, anchor }) {
   // Live preview at the chosen spot; the same position is staged for the source.
   let op = null;
   if (anchor) {
-    const tag = anchor.tagName.toLowerCase();
-    const nth = domNth(anchor);
+    // `at`: the anchor's place as the page's file has it, and what it reads like there (own-sections.js).
+    const { tag, nth, like } = at || { tag: anchor.tagName.toLowerCase(), nth: domNth(anchor) };
     place();
-    op = { op: 'insertAfter', tag, nth, html, key };
+    op = { op: 'insertAfter', tag, nth, html, key, ...(like ? { like } : {}) };
   } else {
     place();
     op = { op: 'appendMain', html, key };
   }
+  if (name) op.name = name;
   if (!cfg.sandbox) { state.pendingStructural.push(op); refreshPublishButton(); }
   pushUndoEntry({ steps: [{ structural: { node, op: cfg.sandbox ? null : op, html, place } }] });
   node.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -10101,9 +10229,11 @@ function bootBlocks() {
       return r && r.width && r.height ? { top: r.top, bottom: r.bottom } : null;
     }).filter(Boolean),
     sanitizeBlock: (html) => DOMPurify.sanitize(html, BLOCK_SANITIZE),
+    sanitizeOwn: (html) => DOMPurify.sanitize(html, OWN_SANITIZE),
+    pageText: () => (state.page?.text ? applyStructural(state.page.text) : null),
+    menuHrefs: siteMenuHrefs,
     ghRequest: (method, path, body) => state.gh.request(method, path, body),
-    fetchFile: (p) => getFile(state.gh, cfg.repo, p, cfg.branch || 'main'),
-    putRepoFile: (path, opts) => whileSending(() => putFile(state.gh, cfg.repo, path, opts)) });
+    fetchFile: (p) => getFile(state.gh, cfg.repo, p, cfg.branch || 'main') });
 }
 
 function makeEditableMode() {
@@ -10359,7 +10489,8 @@ function applyStructural(text, ops) {
     else if (s.op === 'insertAfter') {
       // Place after the chosen element; if it can't be found in source anymore
       // (page changed underneath us), fall back to the end of <main>.
-      const out = insertAfterNthTag(t, s.tag, s.nth, s.html)
+      const at = s.like ? nthLike(t, s) : s;
+      const out = insertAfterNthTag(t, at.tag, at.nth, s.html)
         || appendIntoNthTag(t, 'main', 0, s.html) || appendIntoNthTag(t, 'body', 0, s.html);
       if (out) t = out;
     }
@@ -11104,17 +11235,8 @@ function renderToolbar(el, key, opts = {}) {
         return;
       } else if (BLOCK_CMDS.includes(cmd)) {
         if (oneBlock) { setStatus(NO_LIST_HERE, 'idle'); el.focus(); return; }
-        // The browser puts the cursor at the start of the line, and the list inside the paragraph it came from: both are put right
-        const sel = window.getSelection();
-        const at = sel.rangeCount && el.contains(sel.anchorNode)
-          ? [wordsBefore(el, sel.anchorNode, sel.anchorOffset), wordsBefore(el, sel.focusNode, sel.focusOffset)] : null;
-        document.execCommand(cmd, false, null);
-        liftLists(el);
         el.focus();
-        if (at) {
-          const a = pointAfter(el, at[0]), f = pointAfter(el, at[1]);
-          window.getSelection().setBaseAndExtent(a.node, a.offset, f.node, f.offset);
-        }
+        pressList(el, cmd, browserList());
         return;
       } else {
         document.execCommand(cmd, false, null);
@@ -11622,12 +11744,12 @@ function withOpenBox(pending) {
   const list = el.closest('[data-cms-repeat]');
   if (list) {
     const plain = el.hasAttribute('data-cms-plain');
-    const now = fieldValue(el.innerHTML, plain);
-    const before = typeof activeOriginalHtml === 'string' ? fieldValue(activeOriginalHtml, plain) : undefined;
+    const now = fieldValue(heldHtml(el), plain);
+    const before = typeof activeOriginalHtml === 'string' ? fieldValue(heldHtml(el, activeOriginalHtml), plain) : undefined;
     return openListEdit(pending, list.getAttribute('data-cms-repeat'), { now, before, listHtml: now === before ? null : openListHtml(list, el, now) });
   }
-  return openBoxEdit(pending, key, fieldValue(el.innerHTML, el.hasAttribute('data-cms-plain')),
-    state.undoBase.has(key) ? fieldValue(state.undoBase.get(key), el.hasAttribute('data-cms-plain')) : undefined);
+  return openBoxEdit(pending, key, fieldValue(heldHtml(el), el.hasAttribute('data-cms-plain')),
+    state.undoBase.has(key) ? fieldValue(heldHtml(el, state.undoBase.get(key)), el.hasAttribute('data-cms-plain')) : undefined);
 }
 /** The list as it would be staged, with the open box `el` holding `value` (the box's words as its field keeps them). */
 function openListHtml(list, el, value) {
@@ -11647,6 +11769,7 @@ function openListHtml(list, el, value) {
 const typingPause = afterLastKey(() => { if (state.active) refreshPublishButton(); }, TYPING_PAUSE);
 document.addEventListener('input', (e) => {
   if (!state.active || !state.active.contains(e.target)) return;
+  markBlank(state.active);
   typingPause.key();
 }, true);
 // The page is going, or going out of sight: at once, not after the short moment.
@@ -11941,7 +12064,7 @@ function injectStyles() {
 .kiln-fab-item:focus-visible,.kiln-fab-foot button:focus-visible{outline:2px solid var(--kiln-accent);outline-offset:-2px;color:#fff}
 .kiln-fab-group{display:flex;flex-direction:column;gap:2px;border-top:1px solid rgba(255,255,255,.07);margin-top:4px;padding-top:5px}
 .kiln-fab-group[hidden]{display:none}
-.kiln-fab-label{font:600 9.5px var(--kiln-font);letter-spacing:.09em;text-transform:uppercase;color:#6b7280;padding:2px 10px 4px}
+.kiln-fab-label{font:600 9.5px var(--kiln-font);letter-spacing:.09em;text-transform:uppercase;color:#9ca3af;padding:2px 10px 4px}
 .kiln-fab-danger{color:#f9a8a8}
 .kiln-fab-danger:hover{background:rgba(248,113,113,.16);color:#fff}
 .kiln-fab-primary{background:var(--kiln-accent);color:#fff;font-weight:600;text-align:center}
@@ -12080,7 +12203,7 @@ img.kiln-field:hover{outline-style:solid;filter:brightness(.9)}
   color:#1f2937;background:#f3f4f6;border:1px solid #cfd4db;font-weight:600}
 .kiln-modal-body .kiln-inv-row .kiln-btn-ghost:hover,.kiln-modal-body .kiln-hist-acts .kiln-btn-ghost:hover,.kiln-cmt-thread .kiln-btn-ghost:hover{
   color:#fff;background:var(--kiln-accent);border-color:var(--kiln-accent)}
-.kiln-hist-live{color:#059669;font-weight:700}
+.kiln-hist-live{color:#047857;font-weight:700}
 .kiln-pick-hover{outline:2px dashed #34d399!important;outline-offset:3px;cursor:copy!important}
 .kiln-spot-hover{outline:2px dashed var(--kiln-accent)!important;outline-offset:4px;cursor:copy!important;position:relative}
 .kiln-spot-hover::after{content:"new section goes here ↓";position:absolute;left:50%;bottom:-14px;transform:translateX(-50%);
@@ -12138,7 +12261,7 @@ img.kiln-field:hover{outline-style:solid;filter:brightness(.9)}
 .kiln-tab:hover{color:#111}
 .kiln-tab-on{color:var(--kiln-accent);border-bottom-color:var(--kiln-accent)}
 .kiln-hist-prev{color:#374151;font-size:13px}
-.kiln-modal-body h4{margin:16px 0 8px;font-size:11.5px;text-transform:uppercase;letter-spacing:.06em;color:#9ca3af}
+.kiln-modal-body h4{margin:16px 0 8px;font-size:11.5px;text-transform:uppercase;letter-spacing:.06em;color:#6b7280}
 .kiln-modal-body label{display:block;font-size:13px;color:#4b5563;margin-bottom:10px}
 .kiln-modal-body label[hidden]{display:none}
 .kiln-modal-body input[type=text],.kiln-modal-body input[type=email],.kiln-modal-body input[type=number]{
@@ -12178,12 +12301,12 @@ img.kiln-field:hover{outline-style:solid;filter:brightness(.9)}
 .kiln-role{display:flex;gap:10px;align-items:flex-start;border:1.5px solid #e5e7eb;border-radius:12px;
   padding:11px;cursor:pointer;transition:all .15s}
 .kiln-role:has(input:checked){border-color:var(--kiln-accent);background:#eef2ff}
-.kiln-role small{color:#6b7280;line-height:1.45}
+.kiln-role small{color:#4b5563;line-height:1.45}
 .kiln-summary{cursor:pointer;font-size:13px;color:#6b7280;padding:4px 0;font-weight:600}
 .kiln-linkrow{display:flex;gap:8px;margin-top:8px}
 .kiln-linkrow input{flex:1;font-size:12px;color:#374151}
 .kiln-linkrow .kiln-btn-ghost{color:#1c1c28;border:1.5px solid #e5e7eb;background:#f9fafb;border-radius:10px;margin-top:4px;flex:none}
-.kiln-inv-ok{font-size:13px;color:#059669;margin-top:12px}
+.kiln-inv-ok{font-size:13px;color:#047857;margin-top:12px}
 .kiln-hr{border:none;border-top:1px solid #f3f4f6;margin:18px 0 10px}
 /* A clearly-clickable "pick from a list" button — the ghost style was too muted to read as an action. */
 .kiln-btn-pick{display:inline-flex;align-items:center;gap:5px;margin-left:6px;padding:4px 11px;font:600 12px var(--kiln-font);
@@ -12200,14 +12323,14 @@ img.kiln-field:hover{outline-style:solid;filter:brightness(.9)}
 .kiln-inv-list{display:flex;flex-direction:column;gap:6px}
 .kiln-inv-row{display:flex;justify-content:space-between;align-items:center;border:1.5px solid #f3f4f6;
   border-radius:10px;padding:9px 12px;font-size:13px;gap:8px}
-.kiln-inv-row small{color:#9ca3af;display:block;margin-top:1px}
+.kiln-inv-row small{color:#6b7280;display:block;margin-top:1px}
 .kiln-fr-rule{margin:6px 0 0;font-size:12.5px}
 .kiln-fr-places{margin:2px 0 10px 10px;font-size:12.5px;line-height:1.5;color:#4b5563;overflow-wrap:anywhere}
 .kiln-fr-place{margin:4px 0 6px}
-.kiln-fr-places small{color:#9ca3af;display:block}
-.kiln-fr-place span{display:inline-block;min-width:38px;color:#9ca3af}
+.kiln-fr-places small{color:#6b7280;display:block}
+.kiln-fr-place span{display:inline-block;min-width:38px;color:#6b7280}
 .kiln-fr-place mark{background:#fef3c7;color:#111827;border-radius:3px;padding:0 2px}
-.kiln-dim{color:#9ca3af;font-size:12px;margin-top:10px;line-height:1.5}
+.kiln-dim{color:#6b7280;font-size:12px;margin-top:10px;line-height:1.5}
 .kiln-modal-body label.kiln-np-check{display:flex;gap:8px;align-items:center;font-weight:normal;cursor:pointer}
 .kiln-np-check input{margin:0;flex:none}
 #kiln-np-own[hidden],#kiln-np-own [hidden]{display:none!important}
@@ -12227,8 +12350,8 @@ img.kiln-field:hover{outline-style:solid;filter:brightness(.9)}
 .kiln-sug-diff{margin:0 8px 10px;border-top:1px solid #f3f4f6;padding-top:8px;font-size:12.5px;color:#374151}
 .kiln-sug-cols{display:grid;grid-template-columns:110px 1fr 1fr;gap:4px 10px;padding:4px 0;align-items:baseline}
 .kiln-sug-cols>span{overflow-wrap:anywhere}
-.kiln-sug-colhead{font:700 10.5px var(--kiln-font);text-transform:uppercase;letter-spacing:.05em;color:#9ca3af}
-.kiln-sug-before{color:#9ca3af;text-decoration:line-through;text-decoration-color:#fca5a5}
+.kiln-sug-colhead{font:700 10.5px var(--kiln-font);text-transform:uppercase;letter-spacing:.05em;color:#6b7280}
+.kiln-sug-before{color:#6b7280;text-decoration:line-through;text-decoration-color:#fca5a5}
 .kiln-sug-after{color:#065f46}
 .kiln-sug-decided{margin-top:12px}
 .kiln-sug-decided summary{cursor:pointer;font-size:12.5px;color:#6b7280;margin-bottom:6px}
@@ -12236,11 +12359,11 @@ img.kiln-field:hover{outline-style:solid;filter:brightness(.9)}
 .kiln-sug-preview-link{word-break:break-all;font-size:13.5px;color:var(--kiln-accent)}
 /* Theme panel: token rows grouped by kind. Value inputs stay compact — the
    global 100%-width modal input rule is overridden here. */
-.kiln-th-src,.kiln-th-hint{font-size:11px;color:#9ca3af;margin:2px 2px 4px;line-height:1.45}
+.kiln-th-src,.kiln-th-hint{font-size:11px;color:#6b7280;margin:2px 2px 4px;line-height:1.45}
 .kiln-th-row{display:flex;align-items:center;gap:10px;padding:6px 2px;border-bottom:1px solid #f3f4f6}
 .kiln-th-name,.kiln-th-fixed{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .kiln-th-name{flex:1;min-width:0;font:600 13px var(--kiln-font);color:#374151}
-.kiln-th-raw{display:block;font:400 10.5px ui-monospace,Menlo,monospace;color:#9ca3af;overflow:hidden;text-overflow:ellipsis}
+.kiln-th-raw{display:block;font:400 10.5px ui-monospace,Menlo,monospace;color:#6b7280;overflow:hidden;text-overflow:ellipsis}
 .kiln-th-swatch{flex:none;width:26px;height:26px;border-radius:8px;border:1px solid rgba(0,0,0,.14)}
 .kiln-th-row input,.kiln-th-select{margin:0;border:1.5px solid #e5e7eb;border-radius:8px;background:#fff}
 .kiln-th-row input[type=color]{flex:none;width:46px;height:30px;padding:1px 2px;cursor:pointer}
@@ -12266,6 +12389,7 @@ img.kiln-field:hover{outline-style:solid;filter:brightness(.9)}
 .kiln-ctl-cell .kiln-item-ctl{position:static;display:flex;flex-wrap:nowrap;max-width:none;opacity:0}
 .kiln-repeat-item:hover .kiln-ctl-cell .kiln-item-ctl{opacity:1}
 /* An empty field being edited must still show a caret and accept clicks. */
+.kiln-field.kiln-blank>p::before{content:"${WRITE_HERE}";float:left;height:0;pointer-events:none;font-style:italic}
 .kiln-editing:empty{min-width:70px;min-height:1.15em;display:inline-block}
 td.kiln-editing:empty,th.kiln-editing:empty{display:table-cell}
 .kiln-editing{caret-color:var(--kiln-accent)}
@@ -12385,7 +12509,7 @@ body:has(#kiln-topbar){padding-top:46px!important}
 .kiln-pal-hit{background:rgba(251,191,36,.4);color:#fff;border-radius:3px;padding:0 2px}
 .kiln-pal-note{color:#8b8e9c;font:12.5px var(--kiln-font);padding:12px 10px 6px}
 .kiln-pal-foot{color:#6b7280;font:11px var(--kiln-font);padding:8px 10px 2px;border-top:1px solid rgba(255,255,255,.07);margin-top:8px}
-.kiln-pal-kbd{float:right;color:#6b7280;font-size:10px;border:1px solid rgba(255,255,255,.16);border-radius:5px;padding:1px 5px;margin-top:1px}
+.kiln-pal-kbd{float:right;color:#9ca3af;font-size:10px;border:1px solid rgba(255,255,255,.16);border-radius:5px;padding:1px 5px;margin-top:1px}
 /* Comments: pins on the page, thread popover, composer, panel rows */
 #kiln-cmt-layer{position:fixed;inset:0;pointer-events:none;z-index:999998;font-family:var(--kiln-font)}
 .kiln-cmt-pin,.kiln-cmt-num{border-radius:50% 50% 50% 4px;background:var(--kiln-accent);color:#fff;display:flex;align-items:center;justify-content:center;font:700 11px var(--kiln-font)}
@@ -12397,7 +12521,7 @@ body:has(#kiln-topbar){padding-top:46px!important}
 #kiln-cmt-pop{max-height:70vh;overflow-y:auto;padding-top:20px}
 #kiln-cmt-composer textarea{width:100%;min-height:76px;padding:9px;border:1.5px solid #e5e7eb;border-radius:10px;font:13.5px/1.45 var(--kiln-font);resize:vertical;box-sizing:border-box}
 #kiln-cmt-composer textarea:focus,.kiln-cmt-reply input[type=text]:focus{outline:none;border-color:var(--kiln-accent)}
-.kiln-cmt-head small,.kiln-cmt-meta,.kiln-cmt-as{color:#9ca3af;font-size:11.5px}
+.kiln-cmt-head small,.kiln-cmt-meta,.kiln-cmt-as{color:#4b5563;font-size:11.5px}
 .kiln-cmt-as{display:block;margin:6px 0 2px}
 .kiln-cmt-thread{border:1.5px solid #eef0f3;border-radius:12px;padding:12px;margin:0 0 10px;font-size:13px}
 .kiln-cmt-done{opacity:.78;background:#fafbfc}
@@ -12431,7 +12555,20 @@ body:has(#kiln-topbar){padding-top:46px!important}
 .kiln-blk-meta{flex:1;min-width:0;font-size:13px}
 .kiln-blk-meta strong{display:block;color:#111827}
 .kiln-blk-meta small{display:block;color:#6b7280;margin-top:2px;overflow:hidden;text-overflow:ellipsis}
-.kiln-blk-ex{background:#0f172a;color:#e2e8f0;font:11px/1.55 ui-monospace,Menlo,monospace;padding:12px;border-radius:10px;overflow:auto;max-height:260px;white-space:pre}
+.kiln-p-added{margin-top:12px;padding:12px;border-radius:10px;background:#ecfdf5;border:1px solid #a7f3d0}
+.kiln-p-added p{margin:0 0 8px;font-size:13px;line-height:1.5;color:#065f46}
+.kiln-p-added div{display:flex;gap:8px}
+.kiln-p-added input{flex:1;min-width:0;margin:0}
+.kiln-own-from{font:600 13px var(--kiln-font);color:#374151;margin:16px 0 8px}
+.kiln-own-from:first-child{margin-top:4px}
+.kiln-own{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.kiln-own-sec{display:flex;flex-direction:column;text-align:left;background:#fff;border:1.5px solid #e5e7eb;border-radius:12px;padding:8px 8px 10px;cursor:pointer;font:13px/1.4 var(--kiln-font);color:#111827;min-width:0}
+.kiln-own-sec:hover,.kiln-own-sec:focus-visible{border-color:var(--kiln-accent);box-shadow:0 0 0 3px rgba(99,102,241,.16);outline:none}
+.kiln-own-pic{display:block;width:100%;overflow:hidden;border-radius:7px;position:relative;margin-bottom:8px;box-shadow:0 0 0 1px rgba(17,24,39,.07)}
+.kiln-own-pic iframe{border:0;position:absolute;top:0;left:0;max-width:none;transform-origin:0 0;pointer-events:none}
+.kiln-own-sec strong,.kiln-own-sec small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
+.kiln-own-sec small{color:#6b7280;margin-top:1px}
+@media(max-width:640px){.kiln-own{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:640px){.kiln-blk-row{flex-wrap:wrap}.kiln-blk-prev{width:100%}}
 /* ─── Phone-first chrome ─────────────────────────────────────────────────────
    Same components reshaped for thumbs: bottom sheets, ≥40px targets, a

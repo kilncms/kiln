@@ -25,7 +25,8 @@
  *
  * Everything but the dialog at the end runs in node (test/deleted-pages.test.js).
  */
-import { putBinaryFile, decodeContent } from '../github.js';
+import { putBinaryFile, decodeContent, branchHead, commitFilesOn, HeadMoved } from '../github.js';
+import { linksBack } from './page-links.js';
 import { lastChangeUrl } from './draft-state.js';
 import { placeSaid } from './your-pages.js';
 import { scheduledWhenLong } from './scheduled-changes.js';
@@ -49,9 +50,10 @@ export const deletedPath = (message) => named(/^Delete (.+) \(via Kiln\)$/, mess
 export const broughtBackPath = (message) => named(/^Bring back (.+) \(via Kiln\)$/, message);
 export const bringBackMessage = (path) => `Bring back ${path} (via Kiln)`;
 
-/** What a change in one page's own History did to the page as a whole: 'gone', 'back' or ''. */
-export function pageEvent(message) {
-  return deletedPath(message) ? 'gone' : broughtBackPath(message) ? 'back' : '';
+/** What a change in one page's own History did to the page `path` as a whole: 'gone', 'back' or ''. (The delete of another page may have taken a link out of it: '') */
+export function pageEvent(message, path = '') {
+  const gone = deletedPath(message), back = broughtBackPath(message);
+  return path && (gone || back) !== path ? '' : gone ? 'gone' : back ? 'back' : '';
 }
 
 /** Whoever may delete a page (Page settings offers it to the owner only) may bring one back, where pages are files. */
@@ -164,15 +166,17 @@ export function besideIt(path, root = '') {
 /**
  * Put a deleted page's file back as it was. A row of the list (`sha` the
  * delete, `when`, and `from` the changes to read the file at), or `blob`: the
- * very file, when it was deleted a moment ago.
+ * very file, when it was deleted a moment ago (`sha` is then the delete too,
+ * when it took the page's links out). The links a delete took out come back in
+ * the same change (page-links.js).
  *   { ok: true, commit, base64 }
  *   { ok: false, reason: 'taken', by }   there is a page at that address now, in the file `by`
  *   { ok: false, reason: 'back' }        the same page is there again already
  * Throws when it cannot be read or GitHub refuses for another reason. Nothing is written then.
  */
-export async function bringBack({ gh, repo, branch, path, root = '', sha: gone = '', when = '', from = [], blob = '', wait = (ms) => new Promise(r => setTimeout(r, ms)), attempts = 4 }) {
+export async function bringBack({ gh, repo, branch, path, root = '', sha: gone = '', when = '', from = [], blob = '', hosts = [], wait = (ms) => new Promise(r => setTimeout(r, ms)), attempts = 4 }) {
   let sha = blob, base64 = '';
-  if (gone) {
+  if (gone && !blob) {
     // Made anew after this delete and then deleted some other way (a push):
     // that later delete is the one to go back to before.
     const last = (await gh.request('GET', lastChangeUrl(repo, path, branch)))[0];
@@ -195,12 +199,27 @@ export async function bringBack({ gh, repo, branch, path, root = '', sha: gone =
   if (!base64) base64 = (await gh.request('GET', `/repos/${repo}/git/blobs/${sha}`)).content;
   base64 = base64.replace(/\s/g, '');
 
+  let left = 0;
+  if (gone) {
+    for (let t = 1; ; t++) {
+      const head = await branchHead(gh, repo, branch);
+      const links = await linksBack({ gh, repo, root, path, gone, head, hosts });
+      if (links === null && t < attempts) { await wait(500 * t * t); continue; }
+      left = links?.left || 0;
+      if (!links?.length) break;   // the page alone, below
+      const is = await ifThere(gh.request('GET', contents(repo, path, head.sha)));
+      if (is) return is.sha === sha ? { ok: false, reason: 'back' } : { ok: false, reason: 'taken', by: path };
+      try { return { ok: true, commit: await commitFilesOn(gh, repo, branch, head, [{ path, sha }, ...links], bringBackMessage(path)), base64, left }; }
+      catch (err) { if (!(err instanceof HeadMoved) || t >= attempts) throw err; }
+    }
+  }
+
   let refused = null, there = null;
   for (let i = 0; i < attempts; i++) {
     if (i) await wait(500 * i * i);
     try {
       const res = await putBinaryFile(gh, repo, path, { base64, branch, message: bringBackMessage(path) });
-      return { ok: true, commit: res.commit || null, base64 };
+      return { ok: true, commit: res.commit || null, base64, left };
     } catch (err) {
       if (err.status !== 422 && err.status !== 409) throw err;
       refused = err;
@@ -247,7 +266,11 @@ export function scheduledNote(schedules, path, now = Date.now()) {
 }
 
 export const NOT_BROUGHT_BACK_LEAD = 'The page was not brought back.';
-export const BROUGHT_BACK = 'Brought back. It is on the site again in about a minute.';
+/** How long until the site has it again, said the same in both places: mostly some seconds, now and then a minute or two. */
+export const BACK_WITHIN = 'usually in under a minute';
+export const BROUGHT_BACK = `Brought back. It is going live, ${BACK_WITHIN}.`;
+/** Said after it when the page is back and a link to it is not: a page was changed at that place since. */
+export const leftWords = (n) => (n ? ` Its link is not back on ${n === 1 ? 'one page, which was' : `${n} pages, which were`} changed since. Add it there in Site menu or on the page.` : '');
 const NONE = 'No deleted page was found.';
 const OLDER = 'Show older';
 const OLDER_READING = 'Reading…';
@@ -259,9 +282,10 @@ const OLDER_READING = 'Reading…';
  * back, or the sentence that says why it is not. Throws what bringBack throws.
  */
 export async function bringPageBack(deps, row) {
-  const { gh, repo, branch, root = '', sending, watch, wait, at = '' } = deps;
-  const r = await sending(() => bringBack({ gh, repo, branch, root, ...row, ...(wait ? { wait } : {}) }));
+  const { gh, repo, branch, root = '', hosts = [], sending, watch, wait, at = '' } = deps;
+  const r = await sending(() => bringBack({ gh, repo, branch, root, hosts, ...row, ...(wait ? { wait } : {}) }));
   if (!r.ok) return takenWords(r, root);
+  row.left = r.left || 0;
   let text = null;
   try { text = decodeContent(r.base64); } catch { /* a page that is not UTF-8: watched by its address alone */ }
   watch({ path: row.path, url: at || encodeURI(addressOf(row.path, root)), text, sha: r.commit?.sha, still: !!at || Date.now() - (Date.parse(row.when) || 0) < 180000 });
@@ -304,7 +328,7 @@ export async function deletedPagesPanel(deps) {
         return;
       }
       el.querySelector('.kiln-dp-note')?.remove();
-      el.querySelector('small').textContent = why || BROUGHT_BACK;
+      el.querySelector('small').textContent = why || BROUGHT_BACK + leftWords(row.left);
       el.querySelector('.kiln-hist-acts').remove();
       el.tabIndex = -1;
       el.focus({ preventScroll: true });

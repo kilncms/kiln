@@ -7,6 +7,7 @@
  *   previewNotice   GitHub says a branch the editor writes suggestions or shared
  *                   drafts to changed, or was deleted: its preview goes up
  *                   as a Worker of its own, or comes down
+ *   publishOwed     every minute: a change that came while a copy of the site ran and that the copy could not take along
  *   sweepHosting    every five minutes: finish what could not be done at once,
  *                   look whether a repository moved without a notice, take
  *                   down a site whose time on Kiln's hosting is over (a trial
@@ -15,7 +16,12 @@
  *                   (lookafter.js)
  *
  * hosting.js does the copying; this file keeps the record (the `hosting` table,
- * migration 0005) and makes sure one site is copied by one thing at a time.
+ * migration 0005) and makes sure one site is copied by one thing at a time:
+ * the lock is a row of `gates` (gates.js hold), `hostcopy:<site id>`, and for a
+ * preview `pvcopy:<site id>:<alias>`. They were keys of KV, which goes on
+ * answering what it held for up to a minute after it was written or deleted: a
+ * change published seconds after a copy had ended was told that the copy still
+ * ran and waited for the five-minute job, and two copies could begin together.
  * cloud.js decides who may ask, and passes in `hasAccess` (may this site be
  * edited right now) and the App's token.
  *
@@ -23,16 +29,15 @@
  * that migration has not reached has no previews, and nothing here fails.
  *
  * KV:
- *   hostlock:<site id>           '1'   one copy at a time for a site (TTL 5 min)
- *   pvlock:<site id>:<alias>     '1'   one copy at a time for a preview (TTL 5 min)
- *   pvwant:<site id>:<alias>     the commit a notice named while that copy ran (TTL 5 min)
  *   pvcount:<site id>:<hour>     how many copies of previews the site got in that hour (TTL 2 hours)
+ *   copyform                     {form,since}  since when this service makes copies of COPY_FORM: a site copied before that is copied again (kept for good)
  */
 
 import { noteSecurity } from './security-log.js';
 import { noteProblem } from './problems.js';
-import { hostingOn, siteName, siteAddress, deploySite, removeSite, hostingSentence, HostingError, isPreviewBranch, previewAlias, previewName, BUILT_BRANCH, buildShown, buildFailed, rulesOutSentence } from './hosting.js';
-import { closingsOwed, finishClosing, forgetClosing, gateAnswers } from './members-area.js';
+import { hold, noteUntil } from './gates.js';
+import { hostingOn, siteName, siteAddress, deploySite, removeSite, hostingSentence, HostingError, isPreviewBranch, previewAlias, previewName, BUILT_BRANCH, buildShown, buildFailed, leftOutShown } from './hosting.js';
+import { closingsOwed, finishClosing, forgetClosing, gateAnswers, shut, shutSince } from './members-area.js';
 import { gh, refPath, VIA_KILN } from './prepare.js';
 import { keepEditorsCurrent, finishCare, setPreviews } from './lookafter.js';
 import { domainRow, saveDomain, forgetDomain, detachDomain, removeWaitingDomain } from './domain.js';
@@ -46,7 +51,16 @@ const MOVED = 'moved';
  * finished in 21 days: its temporary address is down and nothing is published there until it is switched to hosting. */
 export const PARKED = 'parked';
 
-const LOCK_S = 300;
+const COPY_LOCK_MS = 2 * 60 * 1000;          // a copy holds its site this long from its last sign of life
+const PREVIEW_LOCK_MS = 5 * 60 * 1000;       // and a preview's its preview
+// One publish goes on to a newer change this many times at most. After GitHub's notice is answered Cloudflare lets the
+// work run about 30 seconds more, and every file sent is a request of the run's, so no copy begins late or after much.
+const COPIES_AT_ONCE = 4;
+const COPY_AGAIN_MS = 14 * 1000;
+const COPY_AGAIN_SENT = 200;
+const NEWEST = 'newest';                     // in `wanted_sha`: the branch has moved past what is up, wherever it stands by now
+const OWED_A_MINUTE = 5;                     // sites publishOwed copies in one run at most
+const COPY_FORM = 1;                         // raise it when what we add to every copy changes (1: the page for an address that is not there)
 const RETRY_AFTER_MS = 2 * 60 * 1000;        // a failed copy is tried again this long after it failed
 const SWEEP_PUBLISH = 5;                     // copies one sweep makes at most
 const SWEEP_BUILDS = 10;                     // built sites that wait for a build, looked at in one sweep at most
@@ -58,9 +72,9 @@ const PREVIEW_COPIES_PER_HOUR = 60;          // copies of previews one site gets
 const HOUR_MS = 60 * 60 * 1000;
 const SUGGESTION_AHEAD = 50;                 // commits a preview's branch is ahead of the site's own branch at most
 const SUGGESTION_BEHIND = 20;                // and behind it at most
-const lockKey = (id) => `hostlock:${id}`;
-const previewLock = (id, alias) => `pvlock:${id}:${alias}`;
-const previewWant = (id, alias) => `pvwant:${id}:${alias}`;
+const copyKey = (id) => `hostcopy:${id}`;
+const previewKey = (id, alias) => `pvcopy:${id}:${alias}`;
+const previewWant = (id, alias) => `pvwant:${id}:${alias}`;   // a mark in `gates`: a notice came while that copy ran
 const previewCount = (id, now = Date.now()) => `pvcount:${id}:${Math.floor(now / HOUR_MS)}`;
 
 const hex = (buf) => [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
@@ -100,14 +114,18 @@ export function publicHosting(row, { repo, endsAt = null, planEnded = null, time
     out.build = buildShown(row, { repo });
     if (out.error && out.build.sentence && (row.reason === 'needs_build_file' || row.reason === 'building')) out.error = out.build.sentence;
   }
-  // Lines of the site's _redirects that its last copy left out (hosting.js pastTheGate).
+  // What the site's last copy left out: files, and lines of its _redirects and _headers (hosting.js leftOutShown).
   if (row.rules_out && row.state !== 'ended') {
-    try { const { n, lines } = JSON.parse(row.rules_out); out.rules_out = { sentence: rulesOutSentence(n), lines }; } catch { /* nothing to show */ }
+    try { const left = leftOutShown(JSON.parse(row.rules_out)); if (left.length) out.left_out = left; } catch { /* nothing to show */ }
   }
   return out;
 }
-/** What is kept of those lines: how many, and the first five, none of them longer than a person reads. */
-const rulesKept = (lines) => (lines && lines.length ? JSON.stringify({ n: lines.length, lines: lines.slice(0, 5).map(l => l.slice(0, 300)) }) : null);
+/** What is kept of that, from deploySite's answer: of each kind how many, and the first five, none longer than a person reads. */
+function leftOutKept({ skipped = [], left_out: left = {} }) {
+  const kinds = { ...left, ...(skipped.length ? { files: { out: skipped.map(f => ({ line: f.path, why: f.why })) } } : {}) };
+  const kept = Object.entries(kinds).map(([what, { whole, out = [] }]) => [what, whole ? { whole } : { n: out.length, lines: out.slice(0, 5).map(l => ({ ...l, line: l.line.slice(0, 300) })) }]);
+  return kept.length ? JSON.stringify(Object.fromEntries(kept)) : null;
+}
 
 async function save(env, siteId, fields) {
   const cols = Object.keys(fields);
@@ -150,30 +168,83 @@ function buildFields(row, out, now) {
   return { ...base, build_state: known && row.build_state === 'failed' ? 'failed' : null, build_wanted_sha: b.source, build_wanted_at: known ? row.build_wanted_at : now };
 }
 
+/** The lock of one site's copying, or null while another copy holds it (gates.js hold). */
+const takeCopy = (env, siteId) => hold(env.kiln_cloud, copyKey(siteId), COPY_LOCK_MS);
+
+/**
+ * After a look at a site (`out` is deploySite's answer): is there something newer to copy? `asked` is the commit a
+ * notice named, if one did. Answers 'yes', 'no', or 'unknown' when GitHub did not say.
+ *
+ * The branch is asked where it stands now. A commit that was asked for and is neither that nor what was copied is an
+ * older one whose notice came late, unless GitHub says the copy is behind it: then the branch was answered from before
+ * the push.
+ */
+async function newerThan(out, { token, repo, asked }) {
+  const built = out.built || null;
+  const head = built ? built.head : out.head || out.commit || null;
+  const branch = built ? BUILT_BRANCH : out.branch;
+  if (!branch) return out.state === 'github' ? 'unknown' : 'no';
+  try {
+    const ref = await gh(token, 'GET', `/repos/${repo}/git/ref/heads/${refPath(branch)}`);
+    const now = ref.ok ? (await ref.json())?.object?.sha || null : null;
+    if (!now && ref.status !== 404 && ref.status !== 409) return 'unknown';
+    if (now && now !== head) return 'yes';
+    if (!asked || !head || asked === head || asked === NEWEST) return 'no';
+    // A built site: the commit named is one of its source, whose build is waited for (buildFields).
+    if (built) {
+      if (asked === built.source) return 'no';
+      const from = await gh(token, 'GET', `/repos/${repo}/git/ref/heads/${refPath(out.branch)}`);
+      return !from.ok ? 'unknown' : (await from.json())?.object?.sha === built.source ? 'no' : 'yes';
+    }
+    const res = await gh(token, 'GET', `/repos/${repo}/compare/${asked}...${head}`);
+    if (!res.ok) return res.status === 404 ? 'no' : 'unknown';
+    return (await res.json())?.status === 'behind' ? 'yes' : 'no';
+  } catch { return 'unknown'; }
+}
+
+/** What the site's owner calls it, for our page at an address that is not there. '' when no name is on record. */
+async function siteCalled(env, siteId) {
+  try { return (await env.kiln_cloud.prepare('SELECT name FROM sites WHERE id = ?').bind(siteId).first())?.name || ''; }
+  catch { return ''; }   // a database migration 0008 has not reached
+}
+
 /**
  * Copy a site's repository to its Worker now, and record how it went. One at
- * a time for a site: while another copy runs, the answer is { state: 'busy' }
- * (and a commit that was asked for is remembered, so it is not lost). Never
- * throws. `wanted` is the commit a push notice named, when there was one.
+ * a time for a site: while another copy runs, the answer is { state: 'busy' }.
+ * Never throws. `wanted` is the commit a push notice named, when there was one.
+ *
+ * No change is left behind. The commit a notice names is put on record before
+ * the lock is asked for, so either this call gets the lock, or the copy that
+ * holds it finds the commit there. A copy that ends asks whether the branch
+ * has moved on and goes again at once if it has, and it looks at the record
+ * once more after letting go, for a notice that came in between. It goes again
+ * a few times at most and never late in its time (COPIES_AT_ONCE and what
+ * follows it); what is left then stays on record, and publishOwed makes that
+ * copy within the minute.
+ *
+ * And none goes up out of order: a copy is always of where the branch stands
+ * when it begins, one runs at a time, and one whose lock ran out and was taken
+ * by another, or whose members area was shut meanwhile, stops before its
+ * deploy (hosting.js, `still`).
  *
  * A site Astro builds is copied from its built branch (hosting.js).
  * `onlyNew` is for a look nobody pressed a button for (a notice, the sweep,
- * "Build again"): the pages of such a site are then sent only when its built
- * branch has moved, and otherwise only the record of its build is brought up
- * to date. For a plain site `onlyNew` changes nothing.
+ * "Build again"): the pages are then sent only when the branch they come from
+ * has moved since the copy that is up, and otherwise only the record is
+ * brought up to date.
  */
 export async function publishSite(env, { site, token, wanted = null, onlyNew = false }) {
   if (!hostingOn(env)) return { state: 'failed', reason: 'not_set_up', error: hostingSentence('not_set_up') };
   let row = await hostingRow(env, site.id);
   // A site that moved to its own host (own-move.js): its temporary address keeps the last files it had, and nothing is copied there again.
   if (row?.state === MOVED || row?.state === PARKED) return publicHosting(row, { repo: site.repo });
-  let backUp = row?.state === 'ended';   // its hosting came down, and this puts it up again (the activity record)
-  if (await env.KILN.get(lockKey(site.id))) {
-    if (row && wanted && wanted !== row.commit_sha) await save(env, site.id, { wanted_sha: wanted });
-    return { state: 'busy' };
-  }
-  await env.KILN.put(lockKey(site.id), '1', { expirationTtl: LOCK_S });
+  const began = Date.now();
+  let lock = null, sent = 0;
   try {
+    if (row && wanted && wanted !== row.commit_sha) await save(env, site.id, { wanted_sha: wanted });
+    lock = await takeCopy(env, site.id);
+    if (!lock) return { state: 'busy' };
+    row = await hostingRow(env, site.id);   // read again: a copy may have ended between the first look and the lock
     if (!row) {
       const name = siteName(env, { repo: site.repo, id: site.id });
       const now = Date.now();
@@ -181,44 +252,48 @@ export async function publishSite(env, { site, token, wanted = null, onlyNew = f
         .bind(site.id, name, siteAddress(env, name), 'starting', now, now).run();
       row = await hostingRow(env, site.id);
     }
-    // Twice at most: a change that arrived while the first copy ran is
-    // published at once, not five minutes later.
-    for (let round = 0; round < 2; round++) {
+    const called = await siteCalled(env, site.id);
+    for (let n = 1; ; n++) {
+      const up = row.deployed_at ? (row.built ? row.built_sha : row.commit_sha) || null : null, round = Date.now();
+      // Asked for the last time just before the deploy: not when the site's members area was shut meanwhile either.
+      const still = async (sure) => await lock.still(sure) && !(sure && await shutSince(env, site.id, round));
       let out;
       try {
-        out = await deploySite(env, { token, repo: site.repo, name: row.name, first: !row.deployed_at, siteId: site.id, have: onlyNew && row.built && row.deployed_at ? row.built_sha || null : null });
+        out = await deploySite(env, { token, repo: site.repo, name: row.name, first: !row.deployed_at, siteId: site.id, have: onlyNew || n > 1 ? up : null, called, still });
       } catch (e) {
         const reason = e instanceof HostingError ? e.code : 'cloudflare';
         console.warn(JSON.stringify({ evt: 'hosting_failed', repo: site.repo, name: row.name, reason, detail: e instanceof HostingError ? e.detail : String(e?.message || e).slice(0, 300) }));
+        if (reason === 'overtaken') return { state: 'busy' };   // the copy that has the lock now records how the site stands; after a shut gate the one that closes the area does (publishOwed, finishClosing)
         await noteProblem(env, { kind: 'hosting_failed', site_id: site.id, detail: reason });   // the problem tally (problems.js)
-        await save(env, site.id, { state: 'failed', reason, ...(wanted ? { wanted_sha: wanted } : {}) });
+        await save(env, site.id, { state: 'failed', reason, ...(wanted && !row.wanted_sha ? { wanted_sha: wanted } : {}) });
         break;
       }
-      // What is on record about the build of a site Astro builds. A site that is
-      // no longer one (or that Kiln's hosting refuses) has that record cleared.
-      const build = out.built ? buildFields(row, out, Date.now()) : row.built ? NOT_BUILT : null;
-      if (out.state === 'same') {   // the pages that are up are the newest there are
-        await saveBuilt(env, site.id, { state: 'live', reason: null, branch: out.branch, wanted_sha: null, checked_at: Date.now() }, build);
-        break;
-      }
-      if (out.state !== 'live') {
-        await saveBuilt(env, site.id, { state: 'waiting', reason: out.state, branch: out.branch || row.branch || null, wanted_sha: null, checked_at: Date.now() }, build);
-        break;
-      }
-      // The site has pages under members/ and this service cannot guard them
-      // (hosting.js: membersGateOn). The owner reads it in "Check this site".
-      if (out.members === 'left_out') console.warn(JSON.stringify({ evt: 'hosting_members_left_out', repo: site.repo, name: row.name }));
-      await saveBuilt(env, site.id, { state: 'live', reason: null, branch: out.branch, commit_sha: out.commit, files: out.files, deployed_at: Math.max(Date.now(), Number(row.deployed_at || 0) + 1), checked_at: Date.now() }, build);   // never the moment of the copy before: a caller tells a new copy by it
-      // Written only when it is another answer than the copy before gave. A database migration 0044 has not reached goes without.
-      const rules = rulesKept(out.rules_out);
-      if (rules !== (row.rules_out ?? null)) { try { await save(env, site.id, { rules_out: rules }); } catch { /* nobody is told */ } }
-      if (backUp) { backUp = false; await noteActivity(env, { site_id: site.id, kind: 'hosting_up', by: 'kiln' }); }
+      await record(env, { site, row, out });
+      // Shut in the very moment this copy, which has the pages, went up: its gate is shut as well, and the copy without them comes next.
+      if (out.state === 'live' && out.members === 'on' && await shutSince(env, site.id, round)) await shut(env, site);
+      sent += out.sent || 0;
       row = await hostingRow(env, site.id);
-      // A built site's own branch is not what was copied, so a commit of it that a notice named is not owed a copy.
-      if (out.built) { if (row.wanted_sha) await save(env, site.id, { wanted_sha: null }); break; }
-      // Did something newer get asked for meanwhile?
-      if (!row.wanted_sha || row.wanted_sha === row.commit_sha) { if (row.wanted_sha) await save(env, site.id, { wanted_sha: null }); break; }
-      if (round === 0) await save(env, site.id, { wanted_sha: null });
+      if (!row || row.state === MOVED || row.state === PARKED || row.state === 'removing') break;
+      const asked = row.wanted_sha || null;
+      const newer = await newerThan(out, { token, repo: site.repo, asked });
+      const again = n < COPIES_AT_ONCE && Date.now() - began < COPY_AGAIN_MS && sent <= COPY_AGAIN_SENT;
+      if (newer === 'yes') {
+        if (again && await lock.still(true)) continue;
+        // Left for publishOwed. What is on record may name the very commit that has just gone up, so it is written anew.
+        await save(env, site.id, { wanted_sha: NEWEST });
+        break;
+      }
+      if (newer === 'unknown' && asked) break;   // stays on record: publishOwed asks again
+      // Only what was read above is taken off the record. A commit named since then stays, and is seen below.
+      if (asked) await env.kiln_cloud.prepare('UPDATE hosting SET wanted_sha = NULL WHERE site_id = ? AND wanted_sha = ?').bind(site.id, asked).run();
+      await lock.drop();
+      lock = null;
+      row = await hostingRow(env, site.id);
+      if (!row?.wanted_sha || !again) break;
+      lock = await takeCopy(env, site.id);
+      if (!lock) break;   // whoever has it sees to it
+      row = await hostingRow(env, site.id);
+      if (!row) break;
     }
     return publicHosting(await hostingRow(env, site.id), { repo: site.repo });
   } catch (e) {
@@ -226,8 +301,24 @@ export async function publishSite(env, { site, token, wanted = null, onlyNew = f
     await noteProblem(env, { kind: 'hosting_failed', site_id: site.id, detail: 'record' });   // the problem tally (problems.js)
     return { state: 'failed', reason: 'cloudflare', error: hostingSentence('cloudflare') };
   } finally {
-    try { await env.KILN.delete(lockKey(site.id)); } catch { /* it runs out by itself */ }
+    try { if (lock) await lock.drop(); } catch { /* it runs out by itself */ }
   }
+}
+/** Write down how one look at a site went (`out` is deploySite's answer, `row` the record before it). What was asked for is not touched here. */
+async function record(env, { site, row, out }) {
+  // What is on record about the build of a site Astro builds. A site that is
+  // no longer one (or that Kiln's hosting refuses) has that record cleared.
+  const build = out.built ? buildFields(row, out, Date.now()) : row.built ? NOT_BUILT : null;
+  if (out.state === 'same') return saveBuilt(env, site.id, { state: 'live', reason: null, branch: out.branch, checked_at: Date.now() }, build);   // the pages that are up are the newest there are
+  if (out.state !== 'live') return saveBuilt(env, site.id, { state: 'waiting', reason: out.state, branch: out.branch || row.branch || null, checked_at: Date.now() }, build);
+  // The site has pages under members/ and this service cannot guard them
+  // (hosting.js: membersGateOn). The owner reads it in "Check this site".
+  if (out.members === 'left_out') console.warn(JSON.stringify({ evt: 'hosting_members_left_out', repo: site.repo, name: row.name }));
+  await saveBuilt(env, site.id, { state: 'live', reason: null, branch: out.branch, commit_sha: out.commit, files: out.files, deployed_at: Math.max(Date.now(), Number(row.deployed_at || 0) + 1), checked_at: Date.now() }, build);   // never the moment of the copy before: a caller tells a new copy by it
+  // Written only when it is another answer than the copy before gave. A database migration 0044 has not reached goes without.
+  const rules = leftOutKept(out);
+  if (rules !== (row.rules_out ?? null)) { try { await save(env, site.id, { rules_out: rules }); } catch { /* nobody is told */ } }
+  if (row.state === 'ended') await noteActivity(env, { site_id: site.id, kind: 'hosting_up', by: 'kiln' });   // its hosting had come down, and this put it up again
 }
 
 /** The hosted sites of a repository that may be edited now (so: that are paid for or on trial). */
@@ -259,7 +350,7 @@ export async function pushNotice(env, { repo, sha, built = false }, { installati
       if (built ? !site.built : (sha && site.commit_sha === sha)) continue;
       const token = await installationToken(env, site.repo);
       if (!token) { if (!built) await save(env, site.id, { wanted_sha: sha || null }); continue; }   // the sweep tries again once the App can read it
-      const out = await publishSite(env, { site, token, wanted: built ? null : sha || null, onlyNew: true });
+      const out = await publishSite(env, { site, token, wanted: sha || null, onlyNew: true });
       if (out.state === 'live' && out.deployed_at !== site.deployed_at) published++;
     }
   } catch (e) {
@@ -345,8 +436,8 @@ async function suggestion({ token, repo, branch }) {
 
 /**
  * Put one branch of a hosted site up as its preview, and record it. One copy
- * at a time for a preview: a notice that arrives while a copy runs leaves the
- * commit it named, and the running copy goes round once more for it. The row
+ * at a time for a preview: a notice that arrives while a copy runs leaves a
+ * mark, and the running copy goes round once more for it. The row
  * is written before the first copy, so no Worker is ever up without one. A
  * site that has five previews already loses the one changed longest ago
  * first, and the database itself refuses a sixth row, so branches pushed at
@@ -358,17 +449,27 @@ async function suggestion({ token, repo, branch }) {
  * that was up before stays as it was. Never throws.
  */
 async function putPreview(env, { site, token, branch, sha = null }) {
+  const want = previewWant(site.id, previewAlias(branch));
+  /** Has a notice come since this was last asked? The mark is taken away with the asking. */
+  const wanted = async () => { try { return !!(await env.kiln_cloud.prepare('DELETE FROM gates WHERE key = ? AND until > ?').bind(want, Date.now()).run())?.meta?.changes; } catch { return false; } };
+  const out = await copyPreview(env, { site, token, branch, sha, want, wanted });
+  // One that came after the copy last asked and before its lock was let go, or while a copy ran that failed. A mark this
+  // call left for a copy that is still running stays for that copy.
+  if (out.state === 'busy' || !(await wanted())) return out;
+  const next = await copyPreview(env, { site, token, branch, want, wanted });
+  return next.state === 'live' ? next : out;
+}
+async function copyPreview(env, { site, token, branch, sha = null, want, wanted }) {
   const alias = previewAlias(branch), name = previewName(env, site, branch);
-  const lock = previewLock(site.id, alias), want = previewWant(site.id, alias);
+  // The mark is left before the lock is asked for, so either this call gets the lock, or the copy that holds it finds the mark.
+  let lock = null;
   try {
-    if (await env.KILN.get(lock)) {
-      if (sha) await env.KILN.put(want, sha, { expirationTtl: LOCK_S });
-      return { state: 'busy' };
-    }
+    if (sha) { try { await noteUntil(env.kiln_cloud, want, Date.now() + PREVIEW_LOCK_MS); } catch { /* a database without `gates` */ } }
+    lock = await hold(env.kiln_cloud, previewKey(site.id, alias), PREVIEW_LOCK_MS);
+    if (!lock) return { state: 'busy' };
   } catch { return { state: 'failed' }; }
   try {
-    await env.KILN.put(lock, '1', { expirationTtl: LOCK_S });
-    await env.KILN.delete(want);   // what was asked for until now is what the copy below reads
+    await wanted();   // what was asked for until now is what the copy below reads
     const one = env.kiln_cloud.prepare('SELECT * FROM previews WHERE site_id = ? AND alias = ?').bind(site.id, alias);
     let row;
     try { row = await one.first(); } catch { return { state: 'off' }; }   // migration 0010 has not reached this database: no previews
@@ -422,6 +523,7 @@ async function putPreview(env, { site, token, branch, sha = null }) {
       if (round) {
         checked = await suggestion({ token, repo: site.repo, branch });
         if (!checked.ok) { refused(checked); break; }   // what went up a moment ago was looked at and stays
+        if (checked.head === out.commit) break;         // the notice was of the very commit that is up
       }
       const made = await copies();
       if (made >= PREVIEW_COPIES_PER_HOUR) {
@@ -449,9 +551,7 @@ async function putPreview(env, { site, token, branch, sha = null }) {
         return { state: 'full' };
       }
       row = { ...row, branch, name, commit_sha: out.commit, deployed_at: now };
-      const wanted = await env.KILN.get(want);
-      if (!wanted || wanted === out.commit) break;
-      await env.KILN.delete(want);
+      if (!(await wanted())) break;
     }
     return { state: 'live', url: out.url, commit: out.commit };
   } catch (e) {
@@ -459,7 +559,7 @@ async function putPreview(env, { site, token, branch, sha = null }) {
     await noteProblem(env, { kind: 'hosting_failed', site_id: site.id, detail: 'preview' });   // the problem tally (problems.js)
     return { state: 'failed' };
   } finally {
-    try { await env.KILN.delete(lock); } catch { /* it runs out by itself */ }
+    try { await lock.drop(); } catch { /* it runs out by itself */ }
   }
 }
 
@@ -579,6 +679,54 @@ export async function handleGithubWebhook(request, env, ctx, tools) {
 }
 
 /**
+ * Every minute: the changes that came while a copy of their site ran and that
+ * the copy could not take along (publishSite), or whose copy was cut off. A
+ * site whose last copy failed waits for the five-minute job. While another
+ * copy of a site runs, nothing is done for it. Never throws.
+ */
+export async function publishOwed(env, { installationToken, hasAccess }) {
+  let published = 0;
+  if (!hostingOn(env) || !env.kiln_cloud) return { published };
+  try {
+    const rows = (await env.kiln_cloud.prepare(
+      `SELECT s.id, s.repo, s.status, s.access_until, s.plan, h.deployed_at FROM hosting h JOIN sites s ON s.id = h.site_id
+       WHERE h.wanted_sha IS NOT NULL AND h.wanted_sha <> COALESCE(h.commit_sha, '') AND h.state IN ('starting', 'live', 'waiting') ORDER BY h.updated_at LIMIT 50`).all())?.results || [];
+    for (const site of rows.filter(r => hasAccess(r)).slice(0, OWED_A_MINUTE)) {
+      const token = await installationToken(env, site.repo);
+      if (!token) continue;
+      const out = await publishSite(env, { site, token, onlyNew: true });
+      if (out.state === 'live' && out.deployed_at !== site.deployed_at) published++;
+    }
+  } catch (e) {
+    console.warn(JSON.stringify({ evt: 'hosting_owed_failed', detail: String(e?.message || e).slice(0, 300) }));
+  }
+  return { published };
+}
+
+/**
+ * What we add to every copy has changed (COPY_FORM), and a site gets it with
+ * its next copy. A site nobody edits would wait for the next update of its
+ * editor, or for ever where that is not kept current, so the five-minute job
+ * copies one such site a run, the one copied longest ago. Nothing of the site
+ * itself is sent again. Answers whether a site went up. Never throws.
+ */
+async function renewOneCopy(env, sites, { installationToken, now }) {
+  try {
+    const kept = await env.KILN.get('copyform', 'json');
+    // The first run with this form only notes the time: every copy from here on has it.
+    if (kept?.form !== COPY_FORM) { await env.KILN.put('copyform', JSON.stringify({ form: COPY_FORM, since: now })); return false; }
+    const before = sites.filter(s => Number(s.deployed_at) > 0 && Number(s.deployed_at) < Number(kept.since)).sort((a, b) => a.deployed_at - b.deployed_at);
+    for (const site of before) {
+      const token = await installationToken(env, site.repo);
+      if (!token) continue;
+      const out = await publishSite(env, { site, token });
+      return out.state === 'live' && out.deployed_at !== site.deployed_at;
+    }
+  } catch (e) { console.warn(JSON.stringify({ evt: 'hosting_renew_failed', detail: String(e?.message || e).slice(0, 200) })); }
+  return false;
+}
+
+/**
  * Every five minutes. First what is owed: a copy that failed, a first copy
  * that never finished, a commit a notice named that is not up, a Worker of a
  * removed site that is still there. Then the editor of a site or two is
@@ -623,7 +771,7 @@ export async function sweepHosting(env, { installationToken, hasAccess, endsAt =
       const address = siteAddress(env, r.name);
       // That copy is up already, and an area that had been found open answers a stranger no more.
       let up = !!c.sha && r.state === 'live' && r.commit_sha === c.sha && !(c.open && await gateAnswers([address]) === 'open');
-      if (up) await forgetClosing(env, c.id);
+      if (up) await forgetClosing(env, c.id, { up: r.deployed_at, owed: c });
       else {
         const token = await installationToken(env, r.repo);
         if (!token) continue;
@@ -702,9 +850,10 @@ export async function sweepHosting(env, { installationToken, hasAccess, endsAt =
       const ref = branch ? await gh(token, 'GET', `/repos/${r.repo}/git/ref/heads/${refPath(branch)}`) : null;
       head = ref && ref.ok ? (await ref.json())?.object?.sha : null;
     } catch { head = null; }
-    if (head && head !== r.commit_sha) { const out = await publishSite(env, { site: r, token, onlyNew: true }); if (out.state === 'live' && out.deployed_at !== r.deployed_at) published++; }
+    if (head && head !== r.commit_sha) { done.add(r.id); const out = await publishSite(env, { site: r, token, onlyNew: true }); if (out.state === 'live' && out.deployed_at !== r.deployed_at) published++; }
     else await save(env, r.id, { checked_at: Date.now() });
   }
+  if (published < SWEEP_PUBLISH && await renewOneCopy(env, live.filter(x => !done.has(x.id) && x.state === 'live'), { installationToken, now })) published++;
   return { published, looked, editors, cared };
 }
 

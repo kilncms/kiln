@@ -36,9 +36,6 @@ const KEPT = new Map([
   // People.
   ['Members-only pages are kept in your site’s GitHub repository, so every editor you invite can read them.',
     'Members-only pages are kept with the rest of your site’s files, so every editor you invite can read them.'],
-  // Add a section.
-  ['(<code>_blocks/</code> in the repository)', '(<code>_blocks/</code> in your site’s files)'],
-  ['at the repository root', 'at the top of your site’s files'],
 ]);
 
 /** Every sentence a kept owner reads differently, as [written, read] pairs (for the tests and the notes). */

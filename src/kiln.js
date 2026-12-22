@@ -195,11 +195,11 @@
     card.style.cssText = 'background:#fff;border-radius:18px;box-shadow:0 18px 56px rgba(0,0,0,.16);' +
       'padding:32px 28px;width:340px;max-width:100%;text-align:center;box-sizing:border-box';
     card.innerHTML =
-      '<div style="font-size:11px;letter-spacing:.2em;text-transform:uppercase;color:#a3a3ad;margin-bottom:8px">Kiln</div>' +
+      '<div style="font-size:11px;letter-spacing:.2em;text-transform:uppercase;color:#666;margin-bottom:8px">Kiln</div>' +
       '<h1 style="font-size:21px;line-height:1.2;margin:0 0 4px;color:#1c1c28">' + (location.hash === '#out' ? 'You are signed out' : 'Sign in to edit') + '</h1>' +
-      '<p style="font-size:13px;color:#888;margin:0 0 22px">' + esc(cfg.siteName || 'this site') + '</p>' +
+      '<p style="font-size:13px;color:#666;margin:0 0 22px">' + esc(cfg.siteName || 'this site') + '</p>' +
       '<div id="kiln-entry-btns"></div>' +
-      '<p style="font-size:11px;line-height:1.5;color:#b0b0b8;margin:20px 0 0">Site owners sign in with GitHub, ' +
+      '<p style="font-size:11px;line-height:1.5;color:#666;margin:20px 0 0">Site owners sign in with GitHub, ' +
       'or with Google if they have no GitHub account.</p>';
 
     var btns = card.querySelector('#kiln-entry-btns');
@@ -230,7 +230,7 @@
     a.onmouseenter = function () { a.style.borderColor = '#c7c7d0'; a.style.boxShadow = '0 2px 8px rgba(0,0,0,.06)'; };
     a.onmouseleave = function () { a.style.borderColor = '#e3e3e8'; a.style.boxShadow = 'none'; };
     a.innerHTML = icon + '<span style="flex:1"><strong style="display:block;font-size:14px;color:#1c1c28">' +
-      title + '</strong><small style="color:#999;font-size:11.5px">' + sub + '</small></span>';
+      title + '</strong><small style="color:#666;font-size:11.5px">' + sub + '</small></span>';
     a.onclick = function () { location.href = href; };
     return a;
   }

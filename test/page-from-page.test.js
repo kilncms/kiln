@@ -1,6 +1,7 @@
 /** A new page made from one of the site's own pages (src/editor/page-from-page.js). */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { parse } from 'parse5';
 import { pageFrom, relocate, relativeTo, inSrcset, readTitle, suits, markMenu, find, findAll, attrOf, classesOf, textOf, WRITE_HERE } from '../src/editor/page-from-page.js';
 import { indexHtml } from '../src/engine.js';
@@ -17,9 +18,9 @@ test('a copied WordPress page three folders down becomes a page at the top of th
   const site = wordpress();
   const r = make(site, 'services/cakes/wedding/index.html', 'opening-hours/index.html');
   assert.equal(field(r.html, 'page_title'), 'Opening hours');
-  assert.equal(field(r.html, 'page_body'), `<p class="has-medium-font-size">${WRITE_HERE}</p>`);
+  assert.equal(field(r.html, 'page_body'), '<p class="has-medium-font-size"><br></p>');
   // the theme's own heading and text blocks, with nothing of the old page in them
-  assert.equal(textOf(one(r.html, n => n.tagName === 'main')), `Opening hours ${WRITE_HERE}`);
+  assert.equal(textOf(one(r.html, n => n.tagName === 'main')), 'Opening hours');
   assert.ok(classesOf(one(r.html, n => n.tagName === 'h1')).includes('entry-title'));
   assert.ok(classesOf(one(r.html, n => attrOf(n, 'data-cms') === 'page_body')).includes('entry-content'));
   // header, menu and footer stay, and their addresses lead to the same places from the new folder
@@ -72,8 +73,8 @@ test('a post keeps the theme\'s place for the date; comments and the way to the 
   const r = make(wordpress(), '2024/03/a-second-oven/index.html', 'blog/hot-buns/index.html', { kind: 'post', title: 'Hot buns', date: 'December 21, 2026' });
   assert.equal(field(r.html, 'post_title'), 'Hot buns');
   assert.equal(field(r.html, 'post_date'), 'December 21, 2026');
-  assert.match(field(r.html, 'post_body'), /Start writing here\./);
-  assert.equal(textOf(one(r.html, n => n.tagName === 'main')), 'Hot buns December 21, 2026 Start writing here.');
+  assert.equal(field(r.html, 'post_body'), '<p><br></p>');
+  assert.equal(textOf(one(r.html, n => n.tagName === 'main')), 'Hot buns December 21, 2026');
   assert.match(r.html, /og:type" content="article"/);
   assert.doesNotMatch(r.html, /comment|post-navigation|Ann|2024/);
   assert.match(r.html, /href="\.\.\/\.\.\/wp-content\/themes/);
@@ -83,9 +84,9 @@ test('a builder\'s page with everything in divs: header, menu, footer and the ba
   const site = squarespace();
   const r = make(site, 'studio/index.html', 'prices/index.html', { title: 'Prices', origin: 'https://fern.example' });
   const body = one(r.html, n => n.tagName === 'body');
-  assert.equal(textOf(body), 'Fern Studio Work Studio Visit Prices Start writing here. Come and see the studio, any Friday. Ring the bell twice, we are at the back. Fern Studio, 4 Mill Lane');
+  assert.equal(textOf(body), 'Fern Studio Work Studio Visit Prices Come and see the studio, any Friday. Ring the bell twice, we are at the back. Fern Studio, 4 Mill Lane');
   assert.match(r.html, /<h1 style="white-space:pre-wrap;" data-cms="page_title">Prices<\/h1>/);
-  assert.match(field(r.html, 'page_body'), /<p class="sqsrte-large" style="white-space:pre-wrap;">Start writing here\.<\/p>/);
+  assert.match(field(r.html, 'page_body'), /<p class="sqsrte-large" style="white-space:pre-wrap;"><br><\/p>/);
   assert.ok(find(body, byClass('sqs-grid-12')), 'the builder\'s own columns are kept');
   assert.doesNotMatch(r.html, /header-nav-item--active|gtag|send_to|hero-|og:image/);
   assert.match(r.html, /site-bundle\.js/);
@@ -104,7 +105,7 @@ test('a page with no <main>, straight in the body: only what is between the menu
 <body>
 <div class="topnav"><a href="index.html">Home</a> <a href="boats.html">Boats</a> <a href="prices.html">Prices</a></div>
 <h1 data-cms="page_title">Opening hours</h1>
-<div data-cms="page_body"><p>Start writing here.</p></div>
+<div data-cms="page_body"><p><br></p></div>
 <div class="footer"><p>Lakeside Boats, on the water since 1981</p></div>
 <script src="assets/kiln-config.js"></script>
 <script src="assets/kiln.js" defer></script>
@@ -121,7 +122,7 @@ test('one uploaded page: its menu leads back to the parts it had, and a script a
   const r = make(site, 'index.html', 'opening-hours.html', { origin: 'https://mara.example' });
   const nav = one(r.html, n => n.tagName === 'nav');
   assert.deepEqual(findAll(nav, n => n.tagName === 'a').map(a => attrOf(a, 'href')), ['/#about', '/#lessons', '/#contact']);
-  assert.equal(textOf(one(r.html, n => n.tagName === 'body')), 'Mara Okafor About Lessons Contact Opening hours Start writing here. Mara Okafor');
+  assert.equal(textOf(one(r.html, n => n.tagName === 'body')), 'Mara Okafor About Lessons Contact Opening hours Mara Okafor');
   // the title where the page had its own, the text in one of its sections and not in the band at the top
   assert.ok(classesOf(one(r.html, n => n.tagName === 'h1').parentNode).includes('hero'));
   assert.ok(classesOf(one(r.html, n => attrOf(n, 'data-cms') === 'page_body')).includes('wrap'));
@@ -143,7 +144,7 @@ test('a name the page uses already in its footer is not used twice', () => {
   for (const k of Object.keys(site)) site[k] = site[k].replace('footer_find_us', 'page_body');
   const r = make(site, 'about/index.html', 'x/index.html');
   assert.equal(r.keys.body, 'page_body_2');
-  assert.match(field(r.html, 'page_body_2'), /Start writing here/);
+  assert.equal(field(r.html, 'page_body_2'), '<p class="has-medium-font-size"><br></p>');
   assert.equal(field(r.html, 'page_body'), '12 Hill Street, open from seven.');
 });
 
@@ -216,7 +217,7 @@ for (const [shape, f] of Object.entries(SHAPES)) {
       assert.deepEqual([...new Set(html.match(/OLD[A-Z]+/g) || [])], [], html);
       assert.equal(findAll(doc(html), n => /^h[1-6]$/.test(n.tagName)).length, 1, 'one heading');
       const [top, head] = ['Acme Home About Team News', 'Opening hours'];
-      assert.equal(textOf(one(html, n => n.tagName === 'body')), `${(shape.startsWith('the banner beside') ? [head, top] : [top, head]).join(' ')} ${WRITE_HERE} Acme, 1 Road`, html);
+      assert.equal(textOf(one(html, n => n.tagName === 'body')), `${(shape.startsWith('the banner beside') ? [head, top] : [top, head]).join(' ')} Acme, 1 Road`, html);
       assert.match(html, /menuToggle\(\)[\s\S]*assets\/kiln\.js/);
       assert.equal(field(html, 'page_title'), 'Opening hours');
     }
@@ -227,7 +228,7 @@ test('a <header> with both the menu and the page\'s own heading: the menu and th
   const f = (t) => page(t, `<header class="masthead"><div class="bar"><a class="logo" href="/">Acme</a><nav data-cms-menu="nav"><a href="/">Home</a><a href="/about.html">About</a></nav></div><div class="intro"><h1>OLDHEAD ${t}</h1><img src="/img/OLDPIC-${t}.jpg"></div></header><main><p>${told(t)}</p></main>${FOOT}${LOADS}`);
   const html = newOne(several(f)).html;
   assert.doesNotMatch(html, /OLD/);
-  assert.equal(textOf(one(html, n => n.tagName === 'body')), `Acme Home About Opening hours ${WRITE_HERE} Acme, 1 Road`);
+  assert.equal(textOf(one(html, n => n.tagName === 'body')), `Acme Home About Opening hours Acme, 1 Road`);
   assert.equal(findAll(doc(html), n => n.tagName === 'h1').length, 1);
 });
 
@@ -247,7 +248,7 @@ test('the site\'s own name as a heading above <main> is not the page\'s heading'
       const html = newOne(from).html;
       assert.match(html, /<h1>(?:<a href="\/">)?Acme/, name);
       assert.doesNotMatch(html, /OLD/);
-      assert.equal(textOf(one(html, n => n.tagName === 'main')), `Opening hours ${WRITE_HERE}`);
+      assert.equal(textOf(one(html, n => n.tagName === 'main')), 'Opening hours');
     }
   }
 });
@@ -272,4 +273,20 @@ test('a menu that is marked on other pages and not on the one it is made from ta
   assert.equal(marked, f('New', true));
   assert.equal(markMenu(f('New', true), 'nav', [f('Team', true)]), f('New', true), 'it has it');
   assert.equal(markMenu(f('New', false).replace('News', 'Shop'), 'nav', [f('Team', true)]), f('New', false).replace('News', 'Shop'), 'another menu is left alone');
+});
+
+test('a new page holds none of our words: a visitor gets the heading, and the editor alone shows where to write', () => {
+  for (const [site, from] of [[wordpress(), 'about/index.html'], [byHand(), 'boats.html'], [onePage(), 'index.html'], [squarespace(), 'studio/index.html']]) {
+    assert.ok(!make(site, from, 'x/index.html').html.includes(WRITE_HERE), from);
+  }
+  // the editor's own function, run on a part as the page has it and as it is typed in
+  const main = readFileSync(new URL('../src/editor/main.js', import.meta.url), 'utf8');
+  const markBlank = new Function(`${main.slice(main.indexOf('function markBlank(')).split('\n}\n')[0]}\n}\nreturn markBlank;`)();
+  const node = (tagName, words = '', children = []) => ({ tagName, textContent: words, children });
+  const blank = (el) => { const on = new Set(); el.classList = { toggle: (c, v) => (v ? on.add(c) : on.delete(c)) }; markBlank(el); return on.has('kiln-blank'); };
+  assert.equal(blank(node('DIV', '\n', [node('P', '', [node('BR')])])), true, 'the text of a new page');
+  assert.equal(blank(node('DIV', 'E', [node('P', 'E')])), false, 'from the first letter on');
+  assert.equal(blank(node('DIV', '', [node('P', '', [node('IMG')])])), false, 'a picture is something');
+  assert.equal(blank(node('DIV', '', [node('P'), node('P')])), false);
+  assert.equal(blank(node('H1')), false, 'a part that is one line keeps its own look');
 });

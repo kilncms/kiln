@@ -25,7 +25,7 @@ test('an empty form says what is missing, and where', () => {
   assert.deepEqual(missingEvent({ title: 'Sidewalk sale', date: '' }), { say: 'Choose the date of the event.', at: 'date' });
   assert.deepEqual(missingEvent({ title: '', date: '2026-10-17' }), { say: 'Give the event a title.', at: 'title' });
   assert.equal(missingEvent({ title: 'Sidewalk sale', date: '2026-10-17' }), null);
-  assert.deepEqual(missingPerson({ email: '' }), { say: 'Type the Google email address of the person to add.', at: 'email' });
+  assert.deepEqual(missingPerson({ email: '' }), { say: 'Type the email address of the person to add.', at: 'email' });
   assert.deepEqual(missingPerson({ email: 'pat at example' }), { say: 'An email address looks like name@example.com. This one is missing a part.', at: 'email' });
   assert.equal(missingPerson({ email: 'pat@example.com' }), null);
   for (const m of [missingEvent({}), missingEvent({ title: 'x' }), missingEvent({ date: 'x' }), missingPerson({}), missingPerson({ email: 'x' })]) plain(m.say);

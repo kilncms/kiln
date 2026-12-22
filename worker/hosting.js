@@ -44,6 +44,8 @@ import { detectGenerators } from '../src/adapters/detect.js';
 import { membersArea, SIGN_IN_FILE, FIRST_PAGE, CLOSED_FILE } from '../src/members-area.js';
 import { dayWords } from './mail.js';
 import { MEMBERS_GATE_MODULE } from './members-gate.js';
+import { notFoundPage, NOT_FOUND_FILE, HOME_BYTES } from './not-found.js';
+import { redirectsThatFit, headersThatFit, refusedLines, withoutLines, WHY } from './settings-files.js';
 
 const CF = 'https://api.cloudflare.com/client/v4';
 const COMPATIBILITY_DATE = '2026-06-01';
@@ -58,7 +60,8 @@ export const LIMITS = {
 };
 
 export class HostingError extends Error {
-  constructor(code, detail = '') { super(code); this.code = code; this.detail = String(detail).slice(0, 300); }
+  /** `status` and `said` are of an answer of Cloudflare's: its HTTP status, and all it said (`detail` is cut for the log). */
+  constructor(code, detail = '', { status = 0, said = detail } = {}) { super(code); this.code = code; this.detail = String(detail).slice(0, 300); this.status = status; this.said = String(said); }
 }
 
 /** True when this service is set up to host sites at all. */
@@ -156,7 +159,8 @@ const SETTINGS = new Set(['_headers', '_redirects', '_routes.json']);
  * (`entries`: { path, type, sha, size, mode }). The whole repository is the
  * site, as it is on a host that publishes a repository as it stands. Left out:
  * hidden files and folders, node_modules, functions/, and the three settings
- * files. A file Cloudflare would refuse for its size is left out and named.
+ * files. A file Cloudflare would refuse, for its size or its name, is left out
+ * and named: it refuses the whole list for one of them.
  */
 export function publishedFiles(entries) {
   const files = [], skipped = [];
@@ -172,11 +176,31 @@ export function publishedFiles(entries) {
       continue;
     }
     if (Number(e.size) > LIMITS.fileBytes) { skipped.push({ path: e.path, why: 'large' }); continue; }
+    if (!nameTaken(e.path)) { skipped.push({ path: e.path, why: 'name' }); continue; }
     files.push({ path: `/${e.path}`, sha: e.sha, size: Number(e.size) || 0 });
   }
   files.sort((a, b) => (a.path < b.path ? -1 : 1));
   return { files, headers, redirects, skipped };
 }
+
+/**
+ * True for a file name Cloudflare takes. It refuses a list (10304, "Manifest path must be URI encoded") with a name in it
+ * that does not decode as an address: one with a % that two hex digits do not follow ("100% true.pdf"), or whose codes
+ * are no letters. Sent with the % written as %25, the list is taken and the file then answers 404 at its own address,
+ * because the file server decodes an address once and looks for the name as it was listed (both tried on the real service
+ * on 2026-12-21). So such a file cannot be put up under its name. Every other name is served: Cloudflare's file server
+ * (workers-sdk, run by wrangler 4.160) was asked for names with ? # \ and control characters in them, with spaces at
+ * either end, with whole %-codes, and of 250 letters.
+ */
+const nameTaken = (path) => { try { decodeURIComponent(path); encodeURIComponent(path); return true; } catch { return false; } };
+
+/** A name nobody could have anything against, for when Cloudflare refuses a list and does not say for which name. */
+const plainName = (path) => path.length <= 1000 && path.split('/').every(part => part.length <= 255 && part === part.trim() && /^[\p{L}\p{M}\p{N}\p{P}\p{S} ]*$/u.test(part) && !/[%\\]/.test(part));
+
+/** Cloudflare refused what it was sent, and would refuse it again: not a fault of its own, nor a busy moment. */
+const refusedFor = (e) => e instanceof HostingError && e.status >= 400 && e.status < 500 && ![401, 403, 404, 408, 409, 425, 429].includes(e.status);
+/** That refusal under the code its sentence is said by (hostingSentence); every other error as it is. */
+const lasting = (e, code) => (refusedFor(e) ? new HostingError(code, e.detail, e) : e);
 
 const hex = (buf) => [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
 
@@ -184,6 +208,12 @@ const hex = (buf) => [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2
 export async function fingerprint(sha, path) {
   const data = new TextEncoder().encode(`git:${sha}.${extensionOf(path)}`);
   return hex(await crypto.subtle.digest('SHA-256', data)).slice(0, 32);
+}
+
+/** A file of ours that goes up beside the site's own: its text stands in for git's id, so the same text is sent once. */
+async function ourFile(path, text) {
+  const bytes = new TextEncoder().encode(text);
+  return { path, sha: `ours:${hex(await crypto.subtle.digest('SHA-256', bytes))}`, size: bytes.byteLength, bytes };
 }
 
 /** The list Cloudflare is handed ({ '/path': { hash, size } }), and which file each fingerprint is. */
@@ -211,18 +241,26 @@ async function cloudflare(env, method, path, { json, form, bearer } = {}) {
   try { data = await res.json(); } catch { /* an answer that is not JSON is a failure below */ }
   if (!res.ok || !data || data.success === false) {
     const why = (data?.errors || []).map(e => `${e.code || ''} ${e.message || ''}`.trim()).join('; ') || `status ${res.status}`;
-    throw new HostingError(res.status === 404 ? 'cloudflare_missing' : 'cloudflare', `${method} ${path}: ${why}`);
+    throw new HostingError(res.status === 404 ? 'cloudflare_missing' : 'cloudflare', `${method} ${path}: ${why}`, { status: res.status });
   }
   return { status: res.status, result: data.result };
 }
 
+/** Does GitHub's answer say that we may not read the repository? A 403 for too many requests in the hour does not: it passes by itself. */
+export async function noAccess(res) {
+  if (res.status !== 403) return res.status === 401 || res.status === 404;
+  if (res.headers.get('x-ratelimit-remaining') === '0' || res.headers.get('retry-after')) return false;
+  return !/rate limit/i.test(await res.clone().text().catch(() => ''));
+}
+
 /**
  * A repository's files at the head of `branch`, or of its default branch when none is named: { state, branch, head, entries }.
- * When `commit` is given, the files are that commit's, and where the branch points now is not asked.
+ * When `commit` is given, the files are that commit's, and where the branch points now is not asked. When the head is
+ * `have`, the listing is not read and the state is 'same'.
  */
-export async function readTree({ token, repo, branch: named = null, commit = null }) {
+export async function readTree({ token, repo, branch: named = null, commit = null, have = null }) {
   const meta = await gh(token, 'GET', `/repos/${repo}`);
-  if ([401, 403, 404].includes(meta.status)) return { state: 'no_access' };
+  if (await noAccess(meta)) return { state: 'no_access' };
   if (!meta.ok) return { state: 'github' };
   const branch = named || (await meta.json()).default_branch || 'main';
   let head = commit;
@@ -231,6 +269,7 @@ export async function readTree({ token, repo, branch: named = null, commit = nul
     if (ref.status === 404 || ref.status === 409) return { state: 'empty', branch };
     if (!ref.ok) return { state: 'github' };
     head = (await ref.json())?.object?.sha;
+    if (have && head === have) return { state: 'same', branch, head };
   }
   const listing = await gh(token, 'GET', `/repos/${repo}/git/trees/${head}?recursive=1`);
   if (!listing.ok) return { state: 'github' };
@@ -282,10 +321,29 @@ async function inTurnBySize(items, sizeOf, fn) {
   return out;
 }
 
+/**
+ * The page for an address that is not there (not-found.js), for a site with no /404.html of its own, or null for a site
+ * that has one. Its words come from the home page, so that one file is read for every copy; the bytes that were read are
+ * kept on the file's entry, and are sent from there when Cloudflare asks for it. A home page that cannot be read costs
+ * the site its name on that page, never the copy.
+ */
+async function notFoundFor({ token, repo, files, called }) {
+  if (files.length >= LIMITS.files || files.some(f => f.path === NOT_FOUND_FILE)) return null;
+  const home = files.find(f => f.path === '/index.html');
+  let text = null;
+  if (home.size <= HOME_BYTES) {
+    try { home.bytes = await fileBytes(token, repo, home.sha); text = new TextDecoder().decode(home.bytes); }
+    catch { text = null; }
+  }
+  return ourFile(NOT_FOUND_FILE, notFoundPage({ home: text, name: called }));
+}
+
+/** The text of one of the two settings files, or why it is left out whole: { text } or { whole: 'large' | 'not_text' }. The site still goes up. */
 async function settingsText(token, repo, entry) {
-  if (!entry || Number(entry.size) > LIMITS.settingsBytes) return null;
-  try { return new TextDecoder('utf-8', { fatal: true }).decode(await fileBytes(token, repo, entry.sha)); }
-  catch (e) { if (e instanceof HostingError) throw e; return null; }   // not text: left out, the site still goes up
+  if (!entry) return { text: null };
+  if (Number(entry.size) > LIMITS.settingsBytes) return { text: null, whole: 'large' };
+  try { return { text: new TextDecoder('utf-8', { fatal: true }).decode(await fileBytes(token, repo, entry.sha)) }; }
+  catch (e) { if (e instanceof HostingError) throw e; return { text: null, whole: 'not_text' }; }
 }
 
 /**
@@ -302,8 +360,12 @@ async function settingsText(token, repo, entry) {
  * the answer carries `members: 'left_out'`, so the caller can tell the owner
  * that those pages are not on the site yet. They are never served open. `siteId` is what the site's member secret is made
  * from; without one the Worker's name stands in. A members area its owner closed (membersArea below) is left out
- * the same way, its sign-in page too, and the answer carries `members: 'closed'`. `rules_out` are the lines of its
- * `_redirects` that were left out because of its members pages (pastTheGate).
+ * the same way, its sign-in page too, and the answer carries `members: 'closed'`.
+ *
+ * One bad thing never holds the rest: a file Cloudflare does not take is in `skipped`, and `left_out` says which lines of
+ * `_redirects` and `_headers` did not go up: { members } those that lead past the members gate (pastTheGate), and
+ * { redirects, headers } those our hosting cannot use (settings-files.js), as { whole } or { out: [{ line, why }] }. When
+ * Cloudflare refuses something nobody foresaw, the copy is tried again without it, as far as its answer says what it is.
  *
  * `branch` names another branch than the default one to copy, and `preview`
  * says the Worker is a preview of it: the files under members/ are then left
@@ -324,12 +386,23 @@ async function settingsText(token, repo, entry) {
  * the commit of the built branch that is up already, so nothing is sent. What
  * is published is the built branch as it is: its files under members/ are
  * guarded or left out exactly as a plain site's are, and its `_headers` and
- * `_redirects` are the ones in the built branch.
+ * `_redirects` are the ones in the built branch. For a plain site `have` is
+ * the commit that is up, and 'same' says the branch still stands there.
+ *
+ * A site with no /404.html is given a small page of ours for the addresses
+ * that are not there (notFoundFor above); `called` is the name on the site's
+ * row, for a home page that says none. It is not one of the site's files, so
+ * it is not in `files` or `sent`.
+ *
+ * `still` is asked before each group of files is sent, and, with true, at the
+ * last moment before the deploy: may this copy go on? When it may not (another
+ * copy of the site has begun meanwhile), it stops with the HostingError
+ * 'overtaken' and deploys nothing, so an older copy never replaces a newer one.
  */
-export async function deploySite(env, { token, repo, name, first = false, siteId = null, branch = null, commit = null, preview = false, have = null }) {
+export async function deploySite(env, { token, repo, name, first = false, siteId = null, branch = null, commit = null, preview = false, have = null, called = '', still = async () => true }) {
   if (!hostingOn(env)) throw new HostingError('not_set_up');
   const started = Date.now();
-  let tree = await readTree({ token, repo, branch, commit });
+  let tree = await readTree({ token, repo, branch, commit, have });
   if (tree.state !== 'ok') return tree;
   let built = null;
   if (!branch && !commit && !preview) {
@@ -354,17 +427,33 @@ export async function deploySite(env, { token, repo, name, first = false, siteId
   // Members-only pages are never put up without their gate. Where this service cannot switch the gate on,
   // they are left out of what is published, so nobody without the right can open them (tried for real on
   // the test service: a page under members/ that is uploaded as a plain file is served to everybody).
-  const area = membersArea(tree.entries), hadMembers = hasMembersArea(all.files), closed = area.state === 'closed';
+  const area = membersArea(tree.entries), hadMembers = hasMembersArea([...all.files, ...skipped]), closed = area.state === 'closed';
   const gate = !preview && !closed && membersGateOn(env);
-  const files = hadMembers && !gate ? all.files.filter(f => !String(f.path).startsWith('/members/') && !(closed && f.path === `/${SIGN_IN_FILE}`)) : all.files;
+  let files = hadMembers && !gate ? all.files.filter(f => !String(f.path).startsWith('/members/') && !(closed && f.path === `/${SIGN_IN_FILE}`)) : all.files;
   if (!files.some(f => f.path === '/index.html')) return say({ state: 'no_home', branch: tree.branch, head: tree.head });
   if (files.length > LIMITS.files) return say({ state: 'too_big', branch: tree.branch, head: tree.head, fileCount: files.length });
 
-  const { manifest, byHash } = await buildManifest(files);
+  const missing = await notFoundFor({ token, repo, files, called });
   const script = `/workers/scripts/${encodeURIComponent(name)}`;
-  const session = (await cloudflare(env, 'POST', `${script}/assets-upload-session`, { json: { manifest } })).result || {};
+  const list = async () => {
+    const made = await buildManifest(missing ? [...files, missing] : files);
+    return { ...made, session: (await cloudflare(env, 'POST', `${script}/assets-upload-session`, { json: { manifest: made.manifest } })).result || {} };
+  };
+  let listed;
+  try { listed = await list(); }
+  catch (e) {
+    // Refused for a name nobody foresaw, and Cloudflare does not say which: once more without every unusual one.
+    const odd = refusedFor(e) ? files.filter(f => !plainName(f.path)) : [];
+    const no = (x) => lasting(x, /manifest path/i.test(x?.said || '') ? 'refused_names' : 'refused');
+    if (!odd.length) throw no(e);
+    files = files.filter(f => plainName(f.path));
+    try { listed = await list(); } catch (again) { throw no(again); }
+    skipped.push(...odd.map(f => ({ path: f.path.slice(1), why: 'name_refused' })));
+  }
+  const { manifest, byHash, session } = listed;
   const buckets = session.buckets || [];
-  const wanted = buckets.reduce((n, b) => n + b.length, 0);
+  const ours = missing ? manifest[missing.path].hash : null;
+  const wanted = buckets.reduce((n, b) => n + b.filter(h => h !== ours).length, 0);
   if (wanted > LIMITS.newFiles) return say({ state: 'too_big', branch: tree.branch, head: tree.head, fileCount: files.length, newFiles: wanted });
 
   // With nothing to send, the first answer already carries the token that
@@ -375,12 +464,15 @@ export async function deploySite(env, { token, repo, name, first = false, siteId
   // file is its text (inside its File), never its bytes beside it. A group is still sent in one request, as
   // Cloudflare lays the groups out, so a whole group's text is held, and held once more while it is written out.
   let bytesSent = 0, largest = 0;
+  const mayGoOn = async (last) => { if (!(await still(last))) throw new HostingError('overtaken'); };
   for (const bucket of buckets) {
+    await mayGoOn(false);
     let groupBytes = 0;
     const parts = await inTurnBySize(bucket, (hash) => byHash.get(hash)?.size || 0, async (hash) => {
       const f = byHash.get(hash);
       if (!f) throw new HostingError('cloudflare', `asked for a file that is not in the list: ${hash}`);
-      const bytes = await fileBytes(token, repo, f.sha);
+      const bytes = f.bytes || await fileBytes(token, repo, f.sha);
+      f.bytes = null;
       groupBytes += bytes.byteLength;
       return { hash, file: new File(base64Pieces(bytes), hash, { type: contentType(f.path) }) };
     });
@@ -393,13 +485,14 @@ export async function deploySite(env, { token, repo, name, first = false, siteId
   }
   if (!done) throw new HostingError('cloudflare', 'every file was sent but Cloudflare did not say the set is complete');
 
-  const config = { html_handling: 'auto-trailing-slash', not_found_handling: manifest['/404.html'] ? '404-page' : 'none' };
-  const ownHeaders = await settingsText(token, repo, headers);
-  const headersText = preview ? `${ownHeaders ? `${ownHeaders.replace(/\s+$/, '')}\n\n` : ''}${PREVIEW_HEADERS}` : ownHeaders;
-  const ownRedirects = await settingsText(token, repo, redirects);
-  const redirectsText = pastTheGate(ownRedirects, hadMembers), rulesOut = leftOutRules(ownRedirects, hadMembers);
-  if (headersText) config._headers = headersText;
-  if (redirectsText) config._redirects = redirectsText;
+  const config = { html_handling: 'auto-trailing-slash', not_found_handling: manifest[NOT_FOUND_FILE] ? '404-page' : 'none' };
+  const ownHeaders = await settingsText(token, repo, headers), ownRedirects = await settingsText(token, repo, redirects);
+  const headersFit = headersThatFit(ownHeaders.text || '', preview ? 99 : 100), redirectsFit = redirectsThatFit(pastTheGate(ownRedirects.text, hadMembers) || '');
+  const toMembers = [ownRedirects.text, redirectsFit.text].flatMap(text => leftOutRules(text, hadMembers));
+  const headersText = preview ? `${headersFit.text.trimEnd()}\n\n${PREVIEW_HEADERS}`.trimStart() : headersFit.text;
+  const redirectsText = pastTheGate(redirectsFit.text, hadMembers);   // asked again of the very text that is sent
+  if (headersText.trim()) config._headers = headersText;
+  if (redirectsText.trim()) config._redirects = redirectsText;
   const members = hadMembers ? (gate ? 'on' : closed ? 'closed' : 'left_out') : null;
   const meta = {
     compatibility_date: COMPATIBILITY_DATE,
@@ -415,10 +508,21 @@ export async function deploySite(env, { token, repo, name, first = false, siteId
       { type: 'secret_text', name: 'KILN_MEMBER_SECRET', text: await memberSecret(env, siteId ?? name) },
     ];
   }
-  const metadata = new FormData();
-  metadata.append('metadata', JSON.stringify(meta));
-  if (members === 'on') metadata.append(GATE_FILE, new File([MEMBERS_GATE_MODULE], GATE_FILE, { type: 'application/javascript+module' }), GATE_FILE);
-  await cloudflare(env, 'PUT', script, { form: metadata });
+  for (let t = 1; ; t++) {
+    const metadata = new FormData();
+    metadata.append('metadata', JSON.stringify(meta));
+    if (members === 'on') metadata.append(GATE_FILE, new File([MEMBERS_GATE_MODULE], GATE_FILE, { type: 'application/javascript+module' }), GATE_FILE);
+    await mayGoOn(true);
+    try { await cloudflare(env, 'PUT', script, { form: metadata }); break; }
+    catch (e) {
+      // A line nobody foresaw: Cloudflare names it by its number in the text it was sent, and the copy goes up without it.
+      const file = refusedFor(e) ? /Invalid _(redirects|headers)\b/.exec(e.said)?.[1] : null;
+      const less = file && t < 4 ? withoutLines(config[`_${file}`] || '', refusedLines(e.said), { headers: file === 'headers' }) : null;
+      if (!less?.out.length) throw lasting(e, file ? `refused_${file}` : 'refused');
+      (file === 'headers' ? headersFit : redirectsFit).out.push(...less.out);
+      if (less.text.trim()) config[`_${file}`] = less.text; else delete config[`_${file}`];
+    }
+  }
   // A new Worker has no address until it is switched on. Asked once; asking
   // again later would only repeat it.
   if (first) await cloudflare(env, 'POST', `${script}/subdomain`, { json: { enabled: true, previews_enabled: false } });
@@ -426,7 +530,8 @@ export async function deploySite(env, { token, repo, name, first = false, siteId
   // One line for each copy that ends, with its size, so a fault of the service can be set beside what was being copied.
   console.log(JSON.stringify({ evt: 'hosting_copied', repo, files: files.length, sent: wanted, bytes: bytesSent, groups: buckets.length, largest, ms: Date.now() - started }));
   // A built site's commit is the source commit its pages were built from: that is the one its owner knows.
-  return say({ state: 'live', url: siteAddress(env, name), commit: built ? built.from || built.source : tree.head, branch: tree.branch, files: files.length, sent: wanted, skipped, ...(members ? { members } : {}), ...(rulesOut.length ? { rules_out: rulesOut } : {}) });
+  const left = Object.fromEntries([['members', { out: toMembers.map(line => ({ line })) }], ['redirects', { whole: ownRedirects.whole, out: redirectsFit.out }], ['headers', { whole: ownHeaders.whole, out: headersFit.out }]].filter(([, l]) => l.whole || l.out.length));
+  return say({ state: 'live', url: siteAddress(env, name), commit: built ? built.from || built.source : tree.head, branch: tree.branch, files: files.length, sent: wanted, skipped, ...(members ? { members } : {}), ...(Object.keys(left).length ? { left_out: left } : {}) });
 }
 
 // ── The members area ───────────────────────────────────────────────────────
@@ -460,8 +565,9 @@ export const hasMembersArea = (files) => membersArea(files).private;
 /**
  * A site's `_redirects` without the lines that would show a members page at another address. A rule that answers 200
  * hands out one file at another file's address, and the gate stands in front of the members addresses only, so such a
- * rule would walk past it: one that names a members address, or one whose target begins with something the visitor's
- * own address fills in. Every other line stays as it is, an ordinary redirect to a members page too.
+ * rule would walk past it: one that names a members address, one whose target begins with something the visitor's
+ * own address fills in, or one where that something is a piece of a word, which can hold a ".." that leads out again.
+ * Every other line stays as it is, an ordinary redirect to a members page too.
  */
 export function pastTheGate(text, hasMembers = true) {
   if (!text || !hasMembers) return text;
@@ -470,15 +576,42 @@ export function pastTheGate(text, hasMembers = true) {
 function walksPast(line) {
   const [from, to, status] = line.trim().split(/\s+/);
   if (!from || from.startsWith('#') || Number(String(status ?? '').replace(/!$/, '')) !== 200) return false;   // as Cloudflare reads it: 0200 and 2e2 are 200 too
-  let target = to.replace(/^https?:\/\/[^/]*/i, '');
-  for (let i = 0; i < 3; i++) { try { target = decodeURIComponent(target); } catch { break; } }
-  const parts = target.toLowerCase().split(/[?#]/)[0].split(/[/\\]+/).filter(p => p && p !== '.');
-  return parts.includes('members') || parts.includes('..') || /[:*]/.test(parts[0] || '');
+  const path = to.replace(/^https?:\/\/[^/]*/i, '').split(/[?#]/)[0];
+  const read = (p) => { for (let i = 0; i < 3; i++) { try { p = decodeURIComponent(p); } catch { break; } } return p; };
+  const parts = path.split('/').map(read).join('/').toLowerCase().split(/[/\\]+/).filter(p => p && p !== '.');
+  if (parts.includes('members') || parts.includes('..') || /[:*]/.test(parts[0] || '')) return true;
+  // What the visitor's address fills in may only be whole parts of an address. In "/old* /new/:splat" it is what comes
+  // after the letters "old", and /old../members/plans would then be answered with /new/../members/plans.
+  const whole = (a) => a.split('/').every(p => !/[*:]/.test(p) || p === '*' || /^:[A-Za-z]\w*$/.test(p));
+  return /:[A-Za-z]/.test(path) && (/^[/\\]{2}/.test(path) || !whole(from.split(/[?#]/)[0]) || !whole(path));
 }
 /** The lines pastTheGate leaves out, for the site's owner to read. */
 export const leftOutRules = (text, hasMembers = true) => (text && hasMembers ? String(text).split('\n').filter(walksPast).map(l => l.trim()) : []);
-/** What the owner reads above those lines. */
-export const rulesOutSentence = (n) => `We left ${n === 1 ? 'one line' : `${n} lines`} of the site's _redirects file out, because ${n === 1 ? 'it' : 'they'} could show a members page to somebody who is not signed in.`;
+
+/**
+ * What a copy left out, as its site's owner reads it, one entry for each kind: { what, sentence, lines: [{ line, why }], more }.
+ * `kept` is what hosted.js keeps of a copy's answer (leftOutKept): { kind: { n, whole, lines } }.
+ */
+export function leftOutShown(kept) {
+  const lines = (n) => (n === 1 ? 'one line' : `${n} lines`), it = (n) => (n === 1 ? 'it' : 'them');
+  const whole = (file, why) => `We left the site's ${file} file out, because it is ${why === 'large' ? 'larger than 100 KB' : 'not saved as UTF-8 text'}.`;
+  const says = {
+    members: (n) => `We left ${lines(n)} of the site's _redirects file out, because ${n === 1 ? 'it' : 'they'} could show a members page to somebody who is not signed in.`,
+    redirects: (n, all) => (all ? whole('_redirects', all) : `We left ${lines(n)} of the site's _redirects file out, because our hosting cannot use ${it(n)}.`),
+    headers: (n, all) => (all ? whole('_headers', all) : `We left ${lines(n)} of the site's _headers file out, because our hosting cannot use ${it(n)}.`),
+    files: (n) => `We left ${n === 1 ? 'one file' : `${n} files`} out of the site, because our hosting does not take ${it(n)}.`,
+  };
+  return Object.keys(says).filter(what => kept?.[what]).map(what => {
+    const { n = 0, whole: all = null, lines: some = [] } = kept[what];
+    return { what, sentence: says[what](n, all), lines: some.map(l => ({ line: l.line, ...(LEFT_WHY[l.why] ? { why: LEFT_WHY[l.why] } : {}) })), more: Math.max(0, n - some.length) };
+  });
+}
+const LEFT_WHY = {
+  ...WHY,
+  large: 'It is larger than 25 MB. Make it smaller, and it goes up with the next change.',
+  name: 'Its name has a % in it that our hosting does not take. Rename it, and it goes up with the next change.',
+  name_refused: 'Our hosting does not take its name. Rename it with letters, numbers and dashes, and it goes up with the next change.',
+};
 
 /**
  * Whether the site in `repo` has pages under members/, from its files on GitHub: 'yes', 'no', or 'unknown' when GitHub did
@@ -486,7 +619,7 @@ export const rulesOutSentence = (n) => `We left ${n === 1 ? 'one line' : `${n} l
  * ours, and on a host of the person's own the same files are pages like any other.
  */
 export async function membersAreaIn({ token, repo }) {
-  const area = (tree) => hasMembersArea(publishedFiles(tree.entries).files);
+  const area = (tree) => { const { files, skipped } = publishedFiles(tree.entries); return hasMembersArea([...files, ...skipped]); };   // a file our hosting leaves out may well go up on another host
   try {
     const tree = await readTree({ token, repo });
     if (tree.state === 'empty') return 'no';
@@ -517,6 +650,18 @@ export async function memberSecret(env, siteId) {
   const key = await crypto.subtle.importKey('raw', enc.encode(String(env.HOSTING_MEMBER_KEY)), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
   const sig = new Uint8Array(await crypto.subtle.sign('HMAC', key, enc.encode(String(siteId))));
   return [...sig].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+/**
+ * Shuts the gate of a site that is up: its secret is taken away, and a gate without one lets nobody in, a member with a
+ * cookie neither (the gate asks for it before anything else, and has since there is a gate). One small request that needs
+ * nothing of the site's files, for when the copy without the members pages cannot be made (members-area.js). The site
+ * serves everything else as before. The next copy that goes up brings a gate with its secret, or no members pages at all.
+ * False when there was no secret to take away: it is shut already, or never had a gate.
+ */
+export async function shutGate(env, name) {
+  try { await cloudflare(env, 'DELETE', `/workers/scripts/${encodeURIComponent(name)}/secrets/KILN_MEMBER_SECRET`); return true; }
+  catch (e) { if (e instanceof HostingError && e.code === 'cloudflare_missing') return false; throw e; }
 }
 
 /** What a person reads when a hosted site has members pages and the gate cannot be switched on. */
@@ -631,6 +776,10 @@ export function hostingSentence(code, { repo = 'the repository', planEnded = nul
     case 'build_server': return BUILD_REFUSALS.build_server;
     case 'build_tool': return BUILD_REFUSALS.build_tool;
     case 'astro_unusual': return prepareSentence('astro_unusual');
+    case 'refused_names': return `Our hosting does not take the name of one of this site's files, so nothing new goes up. The site is as it was. Write to hello@kilncms.com and we will look at it with you.`;
+    case 'refused_redirects': return `Our hosting does not take the site's _redirects file, so nothing new goes up. The site is as it was. Take out the lines you added last, or write to hello@kilncms.com and we will look at it with you.`;
+    case 'refused_headers': return `Our hosting does not take the site's _headers file, so nothing new goes up. The site is as it was. Take out the lines you added last, or write to hello@kilncms.com and we will look at it with you.`;
+    case 'refused': return `Our hosting does not take this site's files, so nothing new goes up. The site is as it was. Write to hello@kilncms.com and we will look at it with you.`;
     case 'github': return 'GitHub did not answer just now. The site is as it was. Kiln tries again by itself in a few minutes.';
     default: return 'Kiln could not put the new files up just now. The site is as it was. Kiln tries again by itself in a few minutes.';
   }

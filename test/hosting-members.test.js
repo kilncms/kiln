@@ -18,7 +18,7 @@ import { withFetch, fakeKV } from './worker-harness.js';
 import { fakeGitHub } from './github-fake.js';
 import { fakeCloudflare } from './cloudflare-fake.js';
 import { cloudEnv, addSite, d1Skip } from './d1-fake.js';
-import { deploySite, GATE_PATHS, GATE_FILE, memberSecret, membersGateOn, hasMembersArea, serviceAddress } from '../worker/hosting.js';
+import { deploySite, GATE_PATHS, GATE_FILE, memberSecret, membersGateOn, hasMembersArea, membersAreaIn, serviceAddress } from '../worker/hosting.js';
 import { MEMBERS_GATE_MODULE } from '../worker/members-gate.js';
 import { checkSite } from '../worker/sitecheck.js';
 import { gateModuleText, gateFile } from '../scripts/build-members-gate.mjs';
@@ -240,7 +240,7 @@ test('members on hosting: a members address written with %-codes is sent to its 
 });
 
 test('members on hosting: a file whose name needs a code in its address opens for a member, and the address is never sent on to itself', async () => {
-  const names = ['a&b.pdf', 'a+b.pdf', 'a;b.pdf', 'a,b.pdf', 'a=b.pdf', 'a@b.pdf', 'a:b.pdf', 'a$b.pdf', 'a#b.pdf', 'what?.pdf', 'Q&A + notes.pdf', '100% true.pdf', 'café.pdf'];
+  const names = ['a&b.pdf', 'a+b.pdf', 'a;b.pdf', 'a,b.pdf', 'a=b.pdf', 'a@b.pdf', 'a:b.pdf', 'a$b.pdf', 'a#b.pdf', 'what?.pdf', 'Q&A + notes.pdf', '20%25 off.pdf', 'a%20b.pdf', 'café.pdf'];
   const w = world({ ...club, ...Object.fromEntries(names.map(n => [`members/files/${n}`, `THE FILE ${n}`])) });
   await w.deploy();
   await withService(service(), async () => {
@@ -261,6 +261,20 @@ test('members on hosting: a file whose name needs a code in its address opens fo
       assert.notEqual((await w.cf.visit(NAME, ask(plain.pathname, { cookies }))).status, 308, n);
     }
   });
+});
+
+test('members on hosting: a name with a bare % is refused by Cloudflare with the whole list, so that file stays behind, is named, and the rest goes up', async () => {
+  const w = world({ ...club, '100% true.pdf': 'a', 'x%E9.pdf': 'b', 'members/files/50%.pdf': 'c', 'members/files/20%25 off.pdf': 'd' });
+  const out = await w.deploy();
+  assert.deepEqual([out.state, out.members, out.files], ['live', 'on', Object.keys(club).length + 1]);
+  assert.deepEqual(out.skipped, ['100% true.pdf', 'members/files/50%.pdf', 'x%E9.pdf'].map(path => ({ path, why: 'name' })));
+  assert.equal((await w.cf.visit(NAME, ask('/about'))).status, 200);
+  // The stand-in refuses such a name as the real service does, so the list above was one it takes.
+  const res = await w.cf.handler(`https://api.cloudflare.com/client/v4/accounts/${w.cf.account}/workers/scripts/x/assets-upload-session`, { method: 'POST', headers: { Authorization: `Bearer ${w.cf.token}` }, body: JSON.stringify({ manifest: { '/100% true.pdf': { hash: 'a'.repeat(32), size: 1 } } }) });
+  assert.equal(res.status, 400); assert.equal((await res.json()).errors[0].code, 10304);
+  // The only members page has such a name: the site still counts as one with pages for members, for a move to another host.
+  const only = world({ ...plain, 'members/50%.html': 'c' });
+  assert.equal(await withFetch(only.gh.handler, () => membersAreaIn({ token: 'inst-token', repo: REPO })), 'yes');
 });
 
 test('members on hosting: when the service cannot be reached, the last yes holds for up to an hour, and then the gate closes', async () => {
