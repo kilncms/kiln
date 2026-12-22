@@ -86,7 +86,7 @@ test('a page: one commit with one new file, at an address like the site\'s other
     const html = git.read('offnungszeiten-more/index.html');
     assert.equal(field(html, 'page_title'), 'Öffnungszeiten &amp; more');
     assert.match(html, /assets\/kiln\.js/);
-    assert.equal(git.commits.get(r.commit.sha).message, 'New page: Öffnungszeiten & more (via Kiln)\n\nMade from about/index.html');
+    assert.equal(git.commits.get(r.commit.sha).message, 'New page: Öffnungszeiten & more (via Kiln)\n\nPage: offnungszeiten-more/index.html\n\nMade from about/index.html');
   });
 });
 
@@ -379,7 +379,7 @@ test('two first posts at once: the second goes on the blog the first one made, a
       let once = true;
       const real = git.handler;
       const drafts = [];
-      const draft = async (html, keys) => { drafts.push(keys.body); return html.replace('Start writing here.', 'Drafted words.'); };
+      const draft = async (html, keys) => { drafts.push(keys.body); return html.replace('<p><br></p>', '<p>Drafted words.</p>'); };
       const between = async (url, init) => {
         if (once && init.method === 'POST' && url.endsWith('/git/commits')) { once = false; await withFetch(real, () => create('post', 'Theirs')); }
         return real(url, init);

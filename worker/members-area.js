@@ -191,7 +191,7 @@ export function areaPages({ texts, origin = '', worker, repo }) {
     // The buttons are the page's workings, not words to edit, so the block they are in is not marked.
     if (block && b.html.includes(block)) { first = a.html; door = b.html.replace(block, () => `<div>${SIGN_IN_WAYS}</div>`); break; }
   }
-  if (!first) { first = barePage(TITLE, '<div data-cms="page_body"><p>Start writing here.</p></div>'); door = barePage(TITLE, SIGN_IN_WAYS); }
+  if (!first) { first = barePage(TITLE, '<div data-cms="page_body"><p><br></p></div>'); door = barePage(TITLE, SIGN_IN_WAYS); }
   // The site's settings file says where the sign-in service is; should a page not load one, the page says it itself.
   const settings = `<script>window.KILN = window.KILN || ${JSON.stringify({ repo, worker }).replace(/</g, '\\u003c')};</script>`;
   return { first: readyPage(first).html, signIn: beforeBodyEnds(readyPage(door).html, `${settings}\n<script>\n${SIGN_IN_SCRIPT}\n</script>`) };

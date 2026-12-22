@@ -247,7 +247,9 @@ export function scheduledNote(schedules, path, now = Date.now()) {
 }
 
 export const NOT_BROUGHT_BACK_LEAD = 'The page was not brought back.';
-export const BROUGHT_BACK = 'Brought back. It is on the site again in about a minute.';
+/** How long until the site has it again, said the same in both places: mostly some seconds, now and then a minute or two. */
+export const BACK_WITHIN = 'usually in under a minute';
+export const BROUGHT_BACK = `Brought back. It is going live, ${BACK_WITHIN}.`;
 const NONE = 'No deleted page was found.';
 const OLDER = 'Show older';
 const OLDER_READING = 'Reading…';

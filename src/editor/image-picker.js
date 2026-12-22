@@ -251,7 +251,7 @@ export function imagePickerCss(mobileMq) {
   cursor:pointer;text-align:left;font-family:var(--kiln-font)}
 .kiln-pick-tile:hover,.kiln-pick-tile:focus-visible{border-color:var(--kiln-accent);box-shadow:0 0 0 3px rgba(99,102,241,.18);outline:none}
 .kiln-pick-pic{position:relative;display:flex;align-items:center;justify-content:center;aspect-ratio:4/3;border-radius:8px;overflow:hidden;
-  background:repeating-conic-gradient(#f3f4f6 0% 25%,#fff 0% 50%) 50%/16px 16px;font:11px/1.3 var(--kiln-font);color:#9ca3af;text-align:center}
+  background:repeating-conic-gradient(#f3f4f6 0% 25%,#fff 0% 50%) 50%/16px 16px;font:11px/1.3 var(--kiln-font);color:#4b5563;text-align:center}
 .kiln-pick-pic img{width:100%;height:100%;object-fit:cover;display:block}
 .kiln-pick-missing img{display:none}
 .kiln-pick-group{grid-column:1/-1;font:600 10.5px var(--kiln-font);letter-spacing:.08em;text-transform:uppercase;color:#6b7280;margin:6px 0 -2px}
