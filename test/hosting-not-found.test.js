@@ -129,3 +129,26 @@ test('not found: the words are in the language of the home page when we have the
   assert.match(notFoundPage({ home: '<title>Fine bread, baked each morning in the old mill by the river since 1962</title>', name: 'The Mill' }), /dir="auto">The Mill</, 'a title that is a sentence is not a name');
   assert.match(notFoundPage({ home: '<title>Bread since 1962</title><meta property="og:site_name" content="The Mill">' }), /dir="auto">The Mill</);
 });
+
+test('not found: a home page made to be slow or huge costs next to nothing, so it cannot hold up the other sites', () => {
+  const MB = 1024 * 1024, top = '<!doctype html><title>Club</title>';
+  const pages = {
+    'html tags that never end': '<html '.repeat(MB / 6), 'tags inside tags': top + '<b>'.repeat(MB / 3), 'formatting that never closes': top + '<b a=1>'.repeat(600) + '<p>x</p>'.repeat(9e4),
+    'comments that never end': top + '<!--'.repeat(MB / 4), 'metas': top + '<meta property="og:site_name" '.repeat(3e4), 'links home': top + '<a href="/" '.repeat(8e4), 'links': top + '<a href="/">'.repeat(8e4),
+    'one long title': `<title>${' - '.repeat(MB / 3)}`, 'one long name': `<meta property="og:site_name" content="${' '.repeat(MB - 60)}x">`, 'spaces': `<html${' '.repeat(MB)}lang`, 'an address of letters': top + `<a ${'x'.repeat(MB)}`,
+  };
+  for (const [what, home] of Object.entries(pages)) {
+    const from = process.cpuUsage();
+    assert.match(notFoundPage({ home, name: 'The Mill' }), /This page isn’t here/, what);
+    const { user, system } = process.cpuUsage(from);
+    assert.ok(user + system < 1.5e6, `${what}: ${Math.round((user + system) / 1000)} ms`);   // the old way took half a minute and more
+  }
+});
+
+test('not found: which half of a title is the name is told by the logo, and a name that did not survive is not shown', () => {
+  const page = (body) => `<html><head><title>Fresh bread &amp; cakes | Hill &amp; Dale</title></head><body>${body}</body></html>`;
+  assert.match(notFoundPage({ home: page('<a class="logo" href="/">Hill &amp; Dale</a>') }), /dir="auto">Hill &amp; Dale</);
+  assert.match(notFoundPage({ home: page('<a href="/"><img src="l.svg" alt="Hill &amp; Dale"></a>') }), /dir="auto">Hill &amp; Dale</);
+  assert.match(notFoundPage({ home: '<title>Caf\uFFFD Luna</title>', name: 'cafe-luna' }), /dir="auto">cafe-luna</);
+  assert.doesNotMatch(notFoundPage({ home: '<title>A<script>alert(1)</script></title><meta property="og:site_name" content="</title><img src=x onerror=1>">' }), /<script|<img/);
+});
