@@ -406,6 +406,161 @@ test('visible, in a browser: a folder named from where the command runs (--out=s
   for (const href of ['', 'still/']) assert.equal(readFileSync(path.join(TMP, 'beside', href, 'index.html'), 'utf8'), readFileSync(path.join(looks.with.dir, href, 'index.html'), 'utf8'), 'the same pages as with the folder named in full');
 });
 
+// ─── what moves, and what changes as the page is scrolled (cli/moves.mjs) ─────
+
+const says = (n) => ['The quietest week of our whole year, and the best bread.', 'We came for one night and stayed for three of them.', 'Our dog has asked to go back there ever since May.', 'The lake was warm and the people were warmer still.'][n];
+const LONG = Array.from({ length: 7 }, (_, n) => `<section><h2>Part ${n + 1}</h2><p>Some words that say what part ${n + 1} of the page is about.</p></section>`).join('');
+const TURN = `const go = (list, i) => list.forEach((e, j) => e.classList.toggle('on', j === i));`;
+const HERO = `<div class="hero"><h1>Over the picture</h1></div>`, BAR = `.hero{height:500px;background:#234;color:#fff;padding-top:100px}.bar{position:fixed;top:0;left:0;right:0;height:60px;z-index:5;transition:all .3s}.bar a{color:#fff;margin:20px;line-height:60px}`, LINKS = '<a href="/">Start here</a><a href="/arrows/">Rooms</a>';
+const MOVES = {
+  '/': page('Moves', `<p>${['timer', 'arrows', 'dots', 'fade', 'swap', 'calm', 'body', 'self', 'style', 'hard', 'more'].map(x => `<a href="/${x}/">${x}</a>`).join(' ')}</p>`),
+  // a script writes the reviews and the dots, and a timer changes them
+  '/timer/': page('Timer', `<section class="t"><h2>Guests say</h2><div id="stage"></div><div id="dots"></div></section><section><h2>After it</h2><p>What follows the reviews on this page.</p></section>`,
+    '#stage{position:relative;min-height:120px}.review{position:absolute;inset:0;opacity:0;transition:opacity .4s}.review.on{opacity:1;position:relative}#dots button{width:12px;height:12px;padding:0;border:0;background:#ccc}#dots button.on{background:#c00}',
+    `${TURN} stage.innerHTML = ${JSON.stringify([0, 1, 2, 3].map(n => `<div class="review"><blockquote>${says(n)}</blockquote><cite>Guest ${n + 1}</cite></div>`).join(''))}; dots.innerHTML = '<button aria-label="1"></button>'.repeat(4);
+let at = 0; const show = (i) => { at = i % 4; go(document.querySelectorAll('.review'), at); go(document.querySelectorAll('#dots button'), at); }; show(0); setInterval(() => show(at + 1), 6500);
+dots.addEventListener('click', (e) => { const i = [...dots.children].indexOf(e.target); if (i >= 0) show(i); });`),
+  // the parts are in the page; a heading and the arrows stand among them; nothing moves by itself
+  '/arrows/': page('Arrows', `<section class="s"><h2>What they wrote</h2>${[0, 1, 2, 3].map(n => `<div class="say${n ? '' : ' on'}"${n ? ' aria-hidden="true"' : ''}><p>${says(n)}</p></div>`).join('')}<button class="p" aria-label="Previous">&lt;</button><button class="n" aria-label="Next">&gt;</button></section>${LONG}`,
+    '.say{display:none;background:#eee;padding:20px}.say.on{display:block}',
+    `${TURN} const l = document.querySelectorAll('.say'); let at = 0; document.querySelector('.n').onclick = () => go(l, at = (at + 1) % 4); document.querySelector('.p').onclick = () => go(l, at = (at + 3) % 4);`),
+  // a strip of pictures moved by its transform, with dots
+  '/dots/': page('Dots', `<section><h2>The house</h2><div class="win"><div class="strip">${[1, 2, 3].map(n => `<figure><img src="/pics/g${n}.svg" alt="room ${n}"><figcaption>Caption of picture ${n}</figcaption></figure>`).join('')}</div></div><ul class="d">${'<li></li>'.repeat(3)}</ul></section>`,
+    '.win{overflow:hidden;max-width:600px}.strip{display:flex;transition:transform .5s}.strip figure{flex:0 0 100%;margin:0}.strip img{width:100%;height:240px}.d li{display:inline-block;width:14px;height:14px;background:#bbb;cursor:pointer}.d li.on{background:#000}',
+    `${TURN} const d = [...document.querySelectorAll('.d li')]; go(d, 0); d.forEach((e, i) => e.onclick = () => { go(d, i); document.querySelector('.strip').style.transform = 'translateX(-' + i * 100 + '%)'; });`),
+  // pictures that fade into each other behind words that stay
+  '/fade/': page('Fade', `<div class="top"><div class="pics">${[1, 2, 3].map(n => `<div class="pic${n === 1 ? ' on' : ''}" style="background-image:url(/pics/f${n}.svg)"><span class="cap">Season number ${n} by the lake</span></div>`).join('')}</div><h1>Stay with us</h1></div>${LONG}`,
+    '.top{position:relative;height:420px}.pics{position:absolute;inset:0}.pic{position:absolute;inset:0;background-size:cover;opacity:0;transition:opacity 1s}.pic.on{opacity:1}.cap{position:absolute;bottom:10px;left:10px}.top h1{position:relative;color:#fff}',
+    `${TURN} let at = 0; const turn = () => { at = (at + 1) % 3; go(document.querySelectorAll('.pic'), at); setTimeout(turn, 5000); }; setTimeout(turn, 5000);`),
+  // one box, and other words in it every few seconds
+  '/swap/': page('Swap', `<section><h2>Kind words</h2><div class="card"><p class="q">${says(0)}</p><p class="w">Guest number 1</p></div></section>${LONG}`, '.card{padding:20px;background:#eee}',
+    `const all = ${JSON.stringify([0, 1, 2].map(n => [says(n), `Guest named ${'ABC'[n]}`]))}; let at = 0; setInterval(() => { at = (at + 1) % 3; document.querySelector('.q').textContent = all[at][0]; document.querySelector('.w').textContent = all[at][1]; }, 4000);`),
+  // what is no set: a clock, a counter, a word in a heading, a notice, an advert
+  '/calm/': page('Calm', `<section><h1>We bake <span class="r"><b class="on">bread</b><b>cakes</b><b>pies</b></span></h1><p>It is <span id="clock">10:00:00</span> here.</p><p>Guests so far: <b id="n">12</b></p></section>
+<div class="cookie-notice"><div class="c on">We use cookies for this site to work.</div><div class="c">We use cookies to count our visitors.</div></div><div class="adsbygoogle"><div class="c on">Buy a very good hat from us today.</div><div class="c">Buy a very good coat from us today.</div></div>${LONG}`,
+    '.r b,.c{display:none}.r b.on{display:inline}.c.on{display:block}',
+    `${TURN} let at = 0; setInterval(() => { at++; go(document.querySelectorAll('.r b'), at % 3); document.querySelectorAll('.cookie-notice, .adsbygoogle').forEach(x => go(x.querySelectorAll('.c'), at % 2)); clock.textContent = '10:00:0' + at % 10; n.textContent = 12 + at; }, 2000);`),
+  // headers: changed by a class on <body>, by one of their own (and hidden on the way down), by their style, and in a way that cannot be written down
+  '/body/': page('Body', `<header class="bar">${LINKS}</header>${HERO}${LONG}`, `${BAR} body.down .bar{background:#fff8e8}body.down .bar a{color:#222}`, `addEventListener('scroll', () => document.body.classList.toggle('down', scrollY > 40));`),
+  '/self/': page('Self', `<header class="bar">${LINKS}</header>${HERO}${LONG}`, `${BAR} .bar.solid{background:#fff8e8}.bar.solid a{color:#222}.bar.away{transform:translateY(-100%)}`, `const b = document.querySelector('.bar'); let was = 0; addEventListener('scroll', () => { b.classList.toggle('solid', scrollY > 300); b.classList.toggle('away', scrollY > was && scrollY > 300); was = scrollY; });`),
+  '/style/': page('Style', `<div class="bar" style="color: #fff">${LINKS}</div>${HERO}${LONG}`, `${BAR.replace('.bar a{color:#fff;', '.bar a{color:inherit;')}`, `const b = document.querySelector('.bar'); addEventListener('scroll', () => { b.style.background = scrollY > 100 ? '#fff8e8' : ''; b.style.color = scrollY > 100 ? '#222' : '#fff'; });`),
+  '/hard/': page('Hard', `<header class="bar">${LINKS}</header>${HERO}${LONG}`, BAR, `const b = document.querySelector('.bar'); addEventListener('scroll', () => { const y = Math.min(1, scrollY / 900); b.style.background = 'rgba(255, 248, 232, ' + (y - scrollY / 1e6) + ')'; b.querySelectorAll('a').forEach(a => a.style.color = 'rgb(' + [1, 1, 1].map(() => Math.round(255 - 220 * y + scrollY / 1000)) + ')'); });`),
+  // a button that shows more of the same: found, named and left as it is
+  '/more/': page('More', `<section><h2>Our walks</h2><div class="walks">${[0, 1, 2, 3].map(n => `<div class="walk${n < 2 ? ' on' : ''}"><p>${says(n)}</p></div>`).join('')}</div><button class="m">Show the rest</button></section>`, '.walk{display:none}.walk.on{display:block}', `document.querySelector('.m').onclick = () => document.querySelectorAll('.walk').forEach(e => e.classList.add('on'));`),
+};
+for (const k of Object.keys(MOVES)) MOVES[k] = MOVES[k].replace(/<p><a href="\/">Home[\s\S]*?<\/p>/, '<p><a href="/">Home</a></p>');
+const SETS = { timer: 4, arrows: 4, dots: 3, fade: 3, swap: 3 };
+let moved = null, shut = null;
+after(() => shut?.());
+const watched = () => (moved ||= (async () => {
+  const server = http.createServer((req, res) => {
+    let p = new URL(req.url, 'http://x').pathname;
+    if (MOVES[`${p}/`]) p += '/';
+    const pic = /^\/pics\/\w+\.svg$/.test(p);
+    if (!MOVES[p] && !pic) { res.writeHead(404).end('no'); return; }
+    res.writeHead(200, { 'content-type': pic ? 'image/svg+xml' : 'text/html; charset=utf-8' }).end(pic ? svg('#468') : MOVES[p]);
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  const url = `http://127.0.0.1:${server.address().port}`, b = await pw.chromium.launch({ executablePath: browser.path, headless: true }), out = { url };
+  shut = async () => { await b.close(); server.closeAllConnections?.(); server.close(); };
+  await Promise.all([['shim', ['--menu-shim']], ['bare', []], ['unchecked', ['--no-check']]].map(async ([name, more]) => {
+    const dir = path.join(TMP, `moves-${name}`), r = await run([url, `--out=${dir}`, '--delay=0', ...more]);
+    assert.equal(r.code, 0, r.out);
+    if (process.env.KILN_SAY) console.log(r.out);
+    out[name] = { dir, out: r.out, report: readFileSync(path.join(dir, 'RESCUE-REPORT.md'), 'utf8') };
+  }));
+  /** A page of the original ("old") or of a copy, open at a width. */
+  out.open = async (which, href, width) => {
+    const p = await b.newPage({ viewport: { width, height: width > 700 ? 900 : 844 } });
+    if (which !== 'old') await p.route('**/*', (route) => { const u = new URL(route.request().url()).pathname, f = path.join(out[which].dir, u.endsWith('/') ? u + 'index.html' : u); return existsSync(f) && !/kiln(-editor|-features|-config)?\.js$/.test(f) ? route.fulfill({ path: f }) : route.fulfill({ status: 404, body: '' }); });
+    await p.goto((which === 'old' ? url : 'http://copy.kiln.invalid') + href);
+    return p;
+  };
+  return out;
+})());
+/** The bar at a place of the page: does it stay in sight, its ground, its ink. */
+const barAt = (p, y) => p.evaluate(async (to) => { scrollTo(0, Math.max(0, to + 200)); await new Promise(r => setTimeout(r, 60)); scrollTo(0, to); await new Promise(r => setTimeout(r, 450)); const e = document.querySelector('.bar'), r = e.getBoundingClientRect(); return { seen: r.bottom > 5, ground: getComputedStyle(e).backgroundColor.replace(/^rgba\(.*, 0\)$/, 'none'), ink: getComputedStyle(e.querySelector('a')).color }; }, y);
+
+test('moves, in a browser: parts that take turns by a timer, by arrows, by dots, fading, sliding or not displayed stand in a row that is moved by hand, and none lies over another', { skip: SKIP, timeout: 300000 }, async () => {
+  const m = await watched();
+  for (const which of ['shim', 'bare']) for (const [name, n] of Object.entries(SETS)) for (const width of [1440, 390]) {
+    const p = await m.open(which, `/${name}/`, width), at = `${name} at ${width}, ${which}`;
+    const got = await p.evaluate(() => {
+      const row = document.querySelector('[data-kiln-row]');
+      if (!row) return null;
+      const r = row.getBoundingClientRect(), box = (e) => { const x = e.getBoundingClientRect(); return [Math.round(x.left), Math.round(x.right), Math.round(x.top), Math.round(x.bottom)]; };
+      const next = row.closest('section, .top').nextElementSibling;
+      const words = (s) => [...s.querySelectorAll('p, blockquote, figcaption, .cap')].filter(e => e.checkVisibility({ opacityProperty: true, visibilityProperty: true })).map(e => e.textContent).join(' ');
+      const out = { slides: [...row.children].map(s => ({ box: box(s), words: words(s) })), wide: r.width, room: document.documentElement.clientWidth, page: document.documentElement.scrollWidth, bottom: r.bottom, next: next?.tagName === 'SECTION' ? next.getBoundingClientRect().top : 1e9, moves: row.scrollWidth > row.clientWidth };
+      row.scrollLeft = 1e6; out.end = box(row.lastElementChild); out.edge = r.right; return out;
+    });
+    assert.ok(got, `no row: ${at}`);
+    assert.equal(got.slides.length, n, at);
+    assert.equal(new Set(got.slides.map(s => s.words)).size, n, `each with its own words: ${at}`);
+    assert.ok(got.slides.every(s => s.words.length > 10 && s.box[1] - s.box[0] > 200 && s.box[3] - s.box[2] > 20), `${at} ${JSON.stringify(got)}`);
+    got.slides.forEach((s, i) => { if (i) assert.ok(s.box[0] >= got.slides[i - 1].box[1] - 1, `over each other: ${at}`); });
+    assert.ok(got.moves && got.end[1] <= got.edge + 45 && got.bottom <= got.next + 1 && got.page <= got.room, `${at} ${JSON.stringify(got)}`);
+    await p.close();
+  }
+  const html = readFileSync(path.join(m.shim.dir, 'arrows/index.html'), 'utf8');
+  assert.ok(!html.includes('aria-hidden') && !/data-kx/.test(html), 'a slide that can be reached is not hidden from a screen reader');
+  assert.match(readFileSync(path.join(m.unchecked.dir, 'arrows/index.html'), 'utf8'), /aria-hidden/);
+});
+
+test('moves, in a browser: the arrows and dots of the old site move the row, with the small script', { skip: SKIP, timeout: 300000 }, async () => {
+  const m = await watched(), at = (p) => p.evaluate(() => { const r = document.querySelector('[data-kiln-row]'), x = r.getBoundingClientRect().left; return [...r.children].findIndex(s => Math.abs(s.getBoundingClientRect().left - x) < 60); });
+  for (const width of [1440, 390]) {
+    let p = await m.open('shim', '/arrows/', width);
+    await p.click('.n'); await p.waitForTimeout(700); assert.equal(await at(p), 1);
+    await p.click('.p'); await p.waitForTimeout(700); assert.equal(await at(p), 0);
+    assert.ok(await p.isVisible('text=What they wrote'));
+    await p.close();
+    for (const [href, dot] of [['/dots/', '.d li'], ['/timer/', '#dots button']]) {
+      p = await m.open('shim', href, width);
+      await p.click(`${dot} >> nth=2`); await p.waitForTimeout(800);
+      assert.equal(await at(p), 2, `${href} at ${width}`);
+      assert.deepEqual(await p.$$eval(dot, l => l.map(e => e.classList.contains('on'))).then(l => l.indexOf(true)), 2, 'the dot of the part that shows is the lit one');
+      await p.close();
+    }
+  }
+  assert.ok(!readFileSync(path.join(m.bare.dir, 'timer/index.html'), 'utf8').includes('<button'), 'no dead dots without the script');
+});
+
+test('moves, in a browser: a clock, a counter, a word that changes in a heading, a notice and an advert are left as they are', { skip: SKIP, timeout: 300000 }, async () => {
+  const m = await watched(), body = (n) => readFileSync(path.join(m[n].dir, 'calm/index.html'), 'utf8').replace(/<script[^>]*kiln[^>]*><\/script>\s*/g, '').replace(/10:00:0\d|<b id="n">\d+/g, '');
+  assert.equal(body('shim'), body('unchecked'));
+  assert.ok(!/the page \/calm\//.test(m.shim.report), m.shim.report);
+});
+
+test('moves, in a browser: a header that turns solid once the page is scrolled does so in the copy, and back again at the top', { skip: SKIP, timeout: 300000 }, async () => {
+  const m = await watched();
+  for (const name of ['body', 'self', 'style']) for (const width of [1440, 390]) {
+    const old = await m.open('old', `/${name}/`, width), now = await m.open('shim', `/${name}/`, width);
+    for (const y of [0, name === 'self' ? 200 : 20, name === 'self' ? 360 : 160, 1100, 0]) assert.deepEqual(await barAt(now, y), await barAt(old, y), `${name} at ${width}, ${y} down`);
+    await old.close(); await now.close();
+  }
+  assert.ok(!/addEventListener\('scroll'/.test(readFileSync(path.join(m.shim.dir, 'body/index.html'), 'utf8')));
+});
+
+test('moves, in a browser: a header whose change cannot be written down, or a copy without the script, scrolls away with the page and looks the same at the top', { skip: SKIP, timeout: 300000 }, async () => {
+  const m = await watched();
+  for (const [which, names] of [['shim', ['hard']], ['bare', ['body', 'self', 'style', 'hard']]]) for (const name of names) for (const width of [1440, 390]) {
+    const old = await m.open('old', `/${name}/`, width), now = await m.open(which, `/${name}/`, width);
+    assert.deepEqual(await barAt(now, 0), await barAt(old, 0), `${name} at ${width}, ${which}`);
+    assert.equal((await barAt(now, 1100)).seen, false, `${name} at ${width}, ${which}`);
+    await old.close(); await now.close();
+  }
+  assert.match(m.shim.report, /the bar at the top of the page \/hard\/ stays in sight on the old site/i);
+});
+
+test('moves, in a browser: the report says what was looked at, and names what was found and not mended by page and heading', { skip: SKIP, timeout: 300000 }, async () => {
+  const m = await watched();
+  assert.match(m.shim.report, /Under "Our walks" on the page \/more\/, more shows on the old site when a button is pressed/);
+  assert.ok(!/Everything a visitor sees/.test(m.shim.report));
+  assert.match(m.shim.report, /at the top and scrolled down/);
+  assert.ok(!/[\u2013\u2014]/.test(m.shim.report));
+});
+
 test("the old site's own phone menu is not tried out or written into a copy unless it is asked for (it could show what the old site kept hidden)", async () => {
   const asked = [], page = { id: 'a', url: 'https://old.example/', href: '/', html: '<!doctype html><body><p>Hello</p></body>', stamped: '<!doctype html><body><p data-kx="0">Hello</p></body>' };
   const run = async (o) => { try { await compareAll({ checker: { original: async (w) => { asked.push(w.menu); throw new Error('far enough'); } }, rules: [], pages: [page], clean: (_, h) => h, fetch: async () => {}, until: Date.now() + 5000, ...o }); } catch { /* only what the browser was asked for counts here */ } };
