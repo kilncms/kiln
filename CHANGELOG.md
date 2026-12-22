@@ -6,10 +6,12 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.19.39] - 2026-12-22
+
 ### Fixed
 
 - `kiln rescue --menu-shim`: a page with a picture that floats up and down, or anything else that moves by itself, keeps its phone menu. The page is looked at with and without its menu, and may differ in nothing else; what moves stood elsewhere the second time, and on a slower computer the menu was refused for that.
-- `kiln rescue --menu-shim`: links of a phone menu that slides in are no longer left out on a slow computer. Whether a visitor can make out a part is asked of pictures of the open menu, and those could be taken while it was still moving. Only a still picture can say no now: where the picture moves, it is taken again.
+- `kiln rescue --menu-shim`: links of a phone menu that slides in are no longer left out on a slow computer. Whether a visitor can make out a part is asked of pictures of the open menu, and those could be taken while it was still moving. Only a still picture can say no now: where the picture moves, it is taken again, and of a part that nothing lies over the page is looked at afresh before the no counts.
 - `kiln rescue`: a server that is slow to send its pictures does not carry the comparing far past its time (`--check-minutes`), and a style sheet that is written while its pictures are still on their way is written once more when they are here.
 
 ## [0.19.38] - 2026-12-22
