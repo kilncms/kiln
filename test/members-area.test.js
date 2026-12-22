@@ -108,6 +108,12 @@ test('a line of _redirects left out because of the members pages is told on the 
   w.gh.commit({ '_redirects': '/old /new 301\n' });
   await w.go(() => publishSite(w.env, { site: { id: 'site1', repo: REPO }, token: 'inst-token' }));
   assert.equal(await shown(), undefined);
+  // A database migration 0044 has not reached: the site goes up as before, and nobody is told of the line.
+  w.env.kiln_cloud.exec('ALTER TABLE hosting DROP COLUMN rules_out');
+  w.gh.commit({ '_redirects': '/blog/* /:splat 200\n', 'new.html': 'new' });
+  const out = await w.go(() => publishSite(w.env, { site: { id: 'site1', repo: REPO }, token: 'inst-token' }));
+  assert.deepEqual([out.state, out.error ?? null, await shown()], ['live', null, undefined]);
+  assert.equal(w.cf.serve(NAME, '/new.html') !== null, true);
   // Many lines: five of them, and how many there are.
   const row = { state: 'live', url: AT, rules_out: JSON.stringify({ n: 7, lines: ['/a /members/a 200'] }) };
   assert.match(publicHosting(row, { repo: REPO }).rules_out.sentence, /^We left 7 lines of the site's _redirects file out, because they could/);
