@@ -59,7 +59,7 @@ function world({ mail = true } = {}) {
 
 const PLACE = { origin: ORIGIN, return_to: '/', repo: REPO };
 async function hit(w, method, path, form) {
-  const init = { method };
+  const init = { method, ...(w.ip ? { headers: { 'CF-Connecting-IP': w.ip } } : {}) };
   if (form) init.body = new URLSearchParams(form);
   return withFetch(github, async () => {
     const res = await worker.fetch(new Request(`https://worker.example${path}`, init), w.env);
@@ -333,6 +333,13 @@ test('one network address may have only so many sign-in emails sent in a minute,
   // An address that was refused here has not used up its own count.
   left = 5;
   for (let i = 0; i < 3; i++) assert.equal((await ask(w, 'nobody@example.com')).status, 200);
+});
+
+test('an IPv6 connection is counted by its block (/64): another address in it is not another connection', async () => {
+  const w = world(), keys = [];
+  w.env.RL_MAIL = { limit: async ({ key }) => { keys.push(key); return { success: true }; } };
+  for (const ip of ['2001:db8:1:2::1', '2001:db8:1:2:9:8:7:6', '2001:db8:1:3::1', '203.0.113.7']) { w.ip = ip; await ask(w, `nobody${keys.length}@example.com`); }
+  assert.deepEqual(keys, ['2001:db8:1:2::/64', '2001:db8:1:2::/64', '2001:db8:1:3::/64', '203.0.113.7']);
 });
 
 test('a worker that cannot send email says so plainly, and sends nothing', async () => {

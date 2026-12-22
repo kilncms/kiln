@@ -117,7 +117,7 @@ import { EMAIL_LINKS_PER_DAY, addressLinkOpen, confirmAddress, addressPages, pru
 import { addressConfirmOn, usageReceiverOn, prospectsOn, cardFailedNoteOn } from './engage.js';
 import { readPing, receivePing, runPublicNumbers, prunePings, weeklyPing, PING_MAX_BYTES } from './usage.js';
 import { pruneGates } from './gates.js';
-import { prospectsAsk, pruneProspects, sendWaitingProspects } from './prospects.js';
+import { connectionGroup, prospectsAsk, pruneProspects, sendWaitingProspects } from './prospects.js';
 import { formsPublic, pruneForms, formsOnlyHost, formsEditor, formsForOwner } from './forms.js';
 import { readBodyCapped } from './body.js';   // the body read with a cap on its size (also forms.js)
 import { githubTrouble, googleTrouble, troubleBody, troubleLog, githubSilent, GITHUB_DID_NOT_ANSWER, STALE_SIGN_IN, HALF_A_SIGN_IN, UNCONFIRMED_GOOGLE } from './signin-trouble.js';
@@ -363,7 +363,7 @@ async function routeRequest(request, env, ctx) {
         // While a typed address is sent a link to confirm it, giving one sends mail. That is also counted as the
         // sign-in links are (RL_MAIL, a minute at a time), so one machine cannot have Kiln write to address after address.
         if (path === '/cloud/account' && addressConfirmOn(env) && env.RL_MAIL) {
-          const { success } = await env.RL_MAIL.limit({ key: addressOf(request) });
+          const { success } = await env.RL_MAIL.limit({ key: connectionGroup(addressOf(request)) });
           if (!success) return tooOften(env, request, { limit: 'address' });
         }
       }
@@ -4187,7 +4187,7 @@ async function emailLoginSend(request, url, env, ctx = null) {
   // Sending is also counted for the network address the request comes from (RL_MAIL, a minute at a
   // time, as the other limits are), so one machine cannot have Kiln write to address after address.
   if (env.RL_MAIL) {
-    const { success } = await env.RL_MAIL.limit({ key: addressOf(request) });
+    const { success } = await env.RL_MAIL.limit({ key: connectionGroup(addressOf(request)) });
     if (!success) {
       await noteSecurity(env, { kind: 'rate_limited', repo: place.repo, detail: 'signin_network' });   // the security log (security-log.js)
       return privatePage(html(`<h1>Too many sign-in links from here</h1>
