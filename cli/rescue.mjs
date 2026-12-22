@@ -1107,7 +1107,7 @@ export function leftOutLine(signin = [], feeds = []) {
   if (signin.length) parts.push(`${signin.length} sign-in or admin address${signin.length === 1 ? '' : 'es'} of the old site (wp-login, wp-admin)`);
   if (feeds.length) parts.push(`${feeds.length} feed${feeds.length === 1 ? '' : 's'}`);
   if (!parts.length) return '';
-  return `- Left out on purpose: ${parts.join(' and ')}. These belong to the machinery of the old site and are not pages to read, so the rescue did not open them. Take the links to them out of the pages.`;
+  return `- Left out on purpose: ${parts.join(' and ')}. These belong to the machinery of the old site and are not pages to read, so they were not opened. Take the links to them out of the pages.`;
 }
 
 /**
@@ -1139,6 +1139,9 @@ export function missingLines(gone) {
   return L;
 }
 
+/** What to do about a form of the old site. The dashboard shows all but the last sentence, which is for a copy someone runs on their own (worker/bring.js). */
+const FORMS_TO_DO = 'With Kiln Cloud you can add a form that works on the same page: in the editor, press "Add a section" and choose Form. On a copy you run yourself, point the old form at a form service, or replace it with an email link.';
+
 /**
  * What stopped working when the pages were frozen, as report lines.
  * pages: [{ href, rendered }] where rendered is what render.mjs returned.
@@ -1153,7 +1156,7 @@ export function lostLines(pages) {
 
   const forms = list.flatMap(p => p.rendered.lost.forms.map(f => ({ ...f, href: p.href })));
   if (forms.length) {
-    L.push(`- Forms: ${forms.length}. A form the app sent by script now sends nowhere. Point each one at a form service, or replace it with an email link.`);
+    L.push(`- Forms: ${forms.length}. A form the app sent by script now sends nowhere. ${FORMS_TO_DO}`);
     for (const [k, hrefs] of group(forms, f => `"${f.label}" (${f.fields} field${f.fields === 1 ? '' : 's'}${f.action ? `, posts to ${f.action}` : ''})`)) L.push(`  - ${k} on ${where(hrefs)}`);
   } else L.push('- Forms: none.');
 
@@ -1246,7 +1249,7 @@ export function staticLostLines(pages, origin, opts = {}) {
     // the number is the number of lines under it: one form on four pages is one form
     const forms = group(dead, f => `"${f.label}" (${f.fields} field${f.fields === 1 ? '' : 's'}${f.action ? `, posted to ${f.action}` : ''})`);
     const onPages = new Set(dead.map(f => f.href)).size;
-    L.push(`- Forms that posted into the old site: ${forms.size}${onPages > 1 ? `, on ${onPages} pages` : ''}. They now send nowhere. Point each one at a form service, or replace it with an email link.`);
+    L.push(`- Forms that posted into the old site: ${forms.size}${onPages > 1 ? `, on ${onPages} pages` : ''}. They still show on the page, and what a visitor sends with them goes nowhere. ${FORMS_TO_DO}`);
     for (const [k, hrefs] of forms) L.push(`  - ${k} on ${where(hrefs)}`);
   } else L.push('- Forms that posted into the old site: none.');
   if (outside.length) {
@@ -1288,7 +1291,7 @@ export function fontServiceLines(left = []) {
   const said = names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1] : names[0];
   const WHY = {
     lent: 'This service lends its fonts to the account that pays for them, so they may not be copied. Keep that account open, or choose another font for the site.',
-    unread: 'The page asks for it in a way the rescue does not follow. It still works. To stop depending on the service, save the file into the site and point the page at it.',
+    unread: 'The page asks for it in a way that could not be followed. It still works. To stop depending on the service, save the file into the site and point the page at it.',
   };
   const L = ['## Fonts that still come from a font service', '',
     `This copy still depends on ${said} for ${left.length === 1 ? 'one file' : left.length + ' files'}: the fonts themselves, or the style sheets that name them. The pages look right for as long as the service answers, and they show another typeface if it ever stops. None of this depends on the old site, so switching it off changes nothing here.`, ''];
@@ -1301,7 +1304,7 @@ export function fontServiceLines(left = []) {
 export function notCopiedOf(skippedAssets, leftBehind = []) {
   const out = new Map();
   for (const s of skippedAssets) if (!out.has(s.url)) out.set(s.url, s);
-  for (const u of leftBehind) if (!out.has(u)) out.set(u, { url: u, reason: 'a kind of file the rescue does not copy' });
+  for (const u of leftBehind) if (!out.has(u)) out.set(u, { url: u, reason: 'a kind of file that is not copied' });
   return [...out.values()];
 }
 
@@ -1326,7 +1329,7 @@ function stillThereLines(notCopied, again) {
   if (again.capped) L.push(`- ${capped.length} ${capped.length === 1 ? 'was' : 'were'} left out because the copy reached its limit of ${mb(again.maxTotalBytes)} for the whole run.`);
   if (tooBig.length) L.push(`- ${tooBig.length} ${tooBig.length === 1 ? 'was' : 'were'} bigger than the limit of ${mb(again.maxAssetBytes)} for one file.`);
   const other = n - capped.length - tooBig.length;
-  if (other) L.push(`- ${other} could not be downloaded, or ${other === 1 ? 'is' : 'are'} a kind of file the rescue does not copy (the reason is given for each one below).`);
+  if (other) L.push(`- ${other} could not be downloaded, or ${other === 1 ? 'is' : 'are'} a kind of file that is not copied (the reason is given for each one below).`);
   L.push('', n > 15 ? 'The 15 largest:' : (n === 1 ? 'The file:' : 'The files, largest first:'), '');
   const sorted = [...notCopied].sort((a, b) => (b.bytes || 0) - (a.bytes || 0));
   for (const f of sorted.slice(0, 15)) {
@@ -1919,7 +1922,7 @@ function printReport(r) {
   if (r.sitemapNote) {
     const sm = r.sitemapNote, was = (n) => (n === 1 ? 'was' : 'were');
     const files = sm.skipped
-      ? ` The list is split into several files: ${sm.read} ${was(sm.read)} read and ${sm.skipped} more ${was(sm.skipped)} not, because the rescue reads only so many in one run.`
+      ? ` The list is split into several files: ${sm.read} ${was(sm.read)} read and ${sm.skipped} more ${was(sm.skipped)} not, because only so many are read in one run.`
       : sm.read > 1 ? ` The list is split into ${sm.read} files, and all of them were read.` : '';
     lines.push(`- The site's own list of its pages (${sm.path}) names ${sm.found} page${sm.found === 1 ? '' : 's'}.${files}`);
   }

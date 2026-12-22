@@ -531,10 +531,13 @@ export function cutReport(report) {
  * sentences tell the reader to run a command. A customer reading it in the
  * dashboard has no terminal, and the job has already made those choices for
  * them, so those sentences are left out: a block of commands, a sentence that
- * names an option of the tool (--render, --max-pages) or a command, and the
- * option's name in brackets after a sentence that is otherwise plain.
+ * names an option of the tool (--render, --max-pages) or a command, one that
+ * speaks of running the tool ("the rescue"), of what it needs on a computer, or
+ * of its own report file, one for a person who runs a copy on their own, and
+ * the option's name in brackets after a sentence that is otherwise plain. The
+ * tool writes what an owner has to know in sentences of their own.
  */
-const COMMAND = /--[a-z][a-z-]+|\bnpx\b|\bnpm install\b|\bgit (init|add|commit|push)\b|\bgh repo\b/;
+const COMMAND = /(^|[^\w-])--[a-z][a-z-]+|\bnpx\b|\bnpm (install|i)\b|\bnode_modules\b|\bgit (init|add|commit|push)\b|\bgh repo\b|\bthe rescue\b|\bkiln rescue\b|playwright|\bon this (machine|computer)\b|\bRESCUE-REPORT\b|\bcopy you run yourself\b|\bthe folder you ran it in\b/i;
 export function withoutCommands(text) {
   const out = [];
   let code = false;
