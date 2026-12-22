@@ -326,7 +326,7 @@ test('rescue: notCopiedLines names the biggest files, the command to copy them, 
   const L = notCopiedLines([
     { url: 'https://site.com/wp-content/uploads/hero.jpg', reason: 'the limit for the whole run was reached', bytes: 3 * MB, capped: true },
     { url: 'https://site.com/wp-content/uploads/film.mp4', reason: 'bigger than the limit for one file', bytes: 40 * MB, tooBig: true },
-    { url: 'https://site.com/menu.pdf', reason: 'a kind of file the rescue does not copy' },
+    { url: 'https://site.com/menu.pdf', reason: 'a kind of file that is not copied' },
   ], { url: 'https://site.com', args: { out: 'my copy', 'max-pages': '80', render: true }, totalBytes: 250 * MB, maxAssetBytes: 20 * MB, maxTotalBytes: 250 * MB, capped: true }).join('\n');
   assert.match(L, /## Files not copied/);
   assert.match(L, /3 files used by these pages were not copied/);
@@ -802,7 +802,7 @@ test('rescue: the count of forms is the number of forms listed', () => {
 
 test('rescue: a file the old site no longer has is listed as already missing, not as one that will disappear', () => {
   const gone = { url: 'https://site.com/app.png', reason: 'the old site no longer has it (HTTP 404)', missing: true };
-  const film = { url: 'https://site.com/film.mp4', reason: 'a kind of file the rescue does not copy' };
+  const film = { url: 'https://site.com/film.mp4', reason: 'a kind of file that is not copied' };
   const again = { url: 'https://site.com', args: {}, totalBytes: 0, maxAssetBytes: 20 * 1024 * 1024, maxTotalBytes: 250 * 1024 * 1024, capped: false };
   const only = notCopiedLines([gone], again).join('\n');
   assert.match(only, /## Files already missing on the old site\n\n1 file these pages ask for is already missing on the old site: it answered "not found" for it\./);
