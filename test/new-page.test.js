@@ -205,3 +205,32 @@ test('main.js: a site with templates is made from them as before; one without, f
   assert.match(done, /undo\.remove\(\); open\.remove\(\);/);
   assert.doesNotMatch(own + done, /Kiln (?:cannot|does|makes|will)/);
 });
+
+/** ownPagesForm itself, over a form of plain objects, on a site whose members area is guarded. */
+async function pageForm({ templates, folders = false }) {
+  const els = {}, el = (id) => (els[id] ||= { id, value: '', hidden: id === 'whowrap', textContent: '', innerHTML: '', on: [], addEventListener(_, f) { this.on.push(f); }, querySelector: () => ({ textContent: '' }) });
+  const kinds = ['post', 'page'].map(value => ({ value, checked: value === 'page', on: [], addEventListener(_, f) { this.on.push(f); } }));
+  const form = { querySelector: (q) => (q.startsWith('#kiln-np-') ? el(q.slice(9)) : kinds.find(k => k.checked)), querySelectorAll: () => kinds };
+  const given = {
+    cfg: { root: '', repo: 'a/b' }, state: { gh: {}, fields: { fields: new Map() }, page: null }, mode: 'owner', hasFeature: () => false, pageInScope: () => true, canChange: () => true, siteMenuHrefs: () => [], menuTick: () => () => {},
+    lookAtSite: async () => ({ templates, pages: [], files: new Map() }), offers: async () => ({ starts: [], list: null }), guardedNow: async () => true, inMembersArea: () => false, inFolders: () => folders, lineLabel: () => '', escapeHtml: String, location: { pathname: '/' },
+    NEW_POST_SAYS: 'Appears in the journal automatically.', NEW_PAGE_SAYS: /NEW_PAGE_SAYS = '([^']+)'/.exec(main)[1],
+  };
+  const own = main.slice(main.indexOf('function ownPagesForm('), main.indexOf('/** A new page or post is saved: when it is live'));
+  new Function(...Object.keys(given), `${own}\nreturn ownPagesForm;`)(...Object.values(given))(form);
+  await new Promise(r => setTimeout(r, 10));
+  const pick = (who) => { el('who').value = who; el('who').on.forEach(f => f()); return el('pagesays').textContent; };
+  return { shown: !el('whowrap').hidden, pick, kind: (value) => { kinds.forEach(k => { k.checked = k.value === value; }); kinds[0].on.forEach(f => f()); return el('pagesays').textContent; } };
+}
+test('New page, for members only: what stands beside Page says where it goes and nothing about the menu, and changes back', async () => {
+  for (const [site, plain, members] of [
+    [{ templates: true }, 'A standalone page (e.g. /services.html). Add it to the menu afterwards.', 'A page only members can open, such as /members/services.html.'],
+    [{ templates: false }, 'A page of its own, such as /services.html.', 'A page only members can open, such as /members/services.html.'],
+    [{ templates: false, folders: true }, 'A page of its own, such as /services/.', 'A page only members can open, such as /members/services/.'],
+  ]) {
+    const f = await pageForm(site);
+    assert.equal(f.shown, true);
+    assert.equal(f.pick(''), plain); assert.equal(f.pick('members'), members);
+    assert.equal(f.kind('post'), plain, 'a post is for everyone'); assert.equal(f.kind('page'), members); assert.equal(f.pick(''), plain);
+  }
+});
