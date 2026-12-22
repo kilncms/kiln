@@ -5282,7 +5282,7 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     if (action !== 'on' && action !== 'off') return json({ error: 'not found' }, 404);
     const change = { ...at, author: await commitAuthor(env, sess), publish: (sha) => publishSite(env, { site, token, wanted: sha }) };
     const out = action === 'on' ? await switchOn(env, { ...change, worker: selfOrigin(url, env), said: { alone: body.alone === true } }) : await switchOff(env, { ...change, pages: body.pages });
-    const retried = 'The copy of the site without those pages is not up yet. The five-minute run tries again until it is, and writes when it has gone up.';
+    const retried = `The copy of the site without those pages is not up yet. ${out.gateShut ? 'Until it is, the gate of the pages lets nobody in, members neither. ' : ''}The five-minute run tries again until it is, and writes when it has gone up.`;
     if (out.code === 'not_private') await notifyOwner(env, `Kiln: the members area of ${site.repo} was not private`, [`At ${addresses.join(' and ')}. It was closed again at once.`, `By: ${signedInAs(sess)}`]);
     if (out.code === 'still_open') {
       await notifyOwner(env, `Kiln: the members area of ${site.repo} was not private and is NOT CLOSED YET`, [`Somebody who is not signed in may be able to open its pages at ${addresses.join(' and ')}.`, out.sent ? 'The copy of the site without those pages went up, and an address still showed them a few seconds later. The five-minute run looks again and copies the site once more if it has to.' : retried, `By: ${signedInAs(sess)}`]);

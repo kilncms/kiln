@@ -516,6 +516,7 @@ npx wrangler secret list --env production</pre>
           <tr><td>"The Kiln app is not installed on that repository yet, or it was removed ..."</td><td>They must install the GitHub App on the repository again.</td></tr>
           <tr><td>"GitHub did not answer just now." or "Kiln could not put the new files up just now."</td><td>A passing fault. The site is as it was, and Kiln tries again in a few minutes.</td></tr>
           <tr><td>"This site has more files than Kiln's hosting takes on by itself."</td><td>Section 05.</td></tr>
+          <tr><td>"Our hosting does not take ... so nothing new goes up."</td><td>Cloudflare refused the copy for a reason we do not leave out by ourselves. The log line <code>hosting_failed</code> carries its words. A members area that was switched off is closed all the same.</td></tr>
         </tbody>
       </table></div>
       <ol class="steps">

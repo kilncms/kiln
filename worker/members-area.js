@@ -31,13 +31,22 @@
  *                        area (none while that commit could not be made), whether the area had been found open, and
  *                        whether the first copy without its pages did not go up
  *
+ * `gates` (gates.js):
+ *   memarea:<site id>    one change to an area at a time
+ *   memswap:<site id>    until when a copy without the pages, or a shut gate, may not be at every address yet
+ *
+ * Switching off always ends in closed. The way there is a copy of the site without the pages. When that copy cannot be
+ * made, whatever the reason, the gate that is up is told to let nobody in (hosting.js shutGate), which needs nothing of
+ * the site's files; the copy stays owed, and the five-minute run goes on trying both.
+ *
  * Nothing about a person is stored here: who may come in is the site's People list, as before.
  */
 
-import { hostingOn, membersGateOn, membersArea, readTree, builtKind, BUILT_BRANCH, SIGN_IN_FILE, FIRST_PAGE, CLOSED_FILE } from './hosting.js';
+import { hostingOn, membersGateOn, shutGate, hostingSentence, membersArea, readTree, builtKind, BUILT_BRANCH, SIGN_IN_FILE, FIRST_PAGE, CLOSED_FILE } from './hosting.js';
 import { isSignInPage } from '../src/members-area.js';
 import { gh, commitChange, prepareSentence, PrepareError, VIA_KILN } from './prepare.js';
 import { publishingLook } from './host-signals.js';
+import { hold, noteUntil, notedUntil } from './gates.js';
 import { branchHead, getFile } from '../src/github.js';
 import { lookAtSite, offers, hrefOf } from '../src/editor/new-from-site.js';
 import { pageFrom } from '../src/editor/page-from-page.js';
@@ -48,8 +57,17 @@ export const membersAreaOn = (env) => String((env && env.MEMBERS_AREA) || '').tr
 
 export const TITLE = 'Members';
 const HOSTS = { netlify: 'Netlify', vercel: 'Vercel', github_pages: 'GitHub Pages', cloudflare: 'Cloudflare', other: 'another host' };
-const LOCK_S = 120;
-const lockKey = (id) => `memlock:${id}`;
+const LOCK_MS = 2 * 60 * 1000;
+const lockKey = (id) => `memarea:${id}`;
+/**
+ * After a copy has gone up Cloudflare answers for a while now from the new one and now from the one before, address by
+ * address and moment by moment: for up to 25 seconds when it was watched (2026-12-21). So an area is not called closed
+ * before this much has gone by, and then only when several looks in a row are turned away.
+ */
+export const SWAP_MS = 30 * 1000;
+const swapKey = (id) => `memswap:${id}`;
+const LATELY_MS = 5 * 60 * 1000;      // and for this long after it, one look is not enough
+const IN_A_ROW = 3;
 
 /** What the owner reads for each way this ends without a change, or with one they should know of. */
 export function areaSentence(code, { repo = 'the repository', folder = 'members', files = 0, pages = 0, branch = 'main' } = {}) {
@@ -119,14 +137,14 @@ export const SIGN_IN_SCRIPT = `(function () {
       return true;
     });
   }
-  // Someone who edits this site and is signed in here already.
+  // Someone who edits this site and is signed in here already: true, false, or 'other' for an editor kept to other pages.
   function pass(keys) {
     var held = null, key = keys.shift();
     if (!key) return Promise.resolve(false);
     try { held = JSON.parse(localStorage.getItem(key)); } catch (e) { held = null; }
     if (!held || !/^[a-f0-9]{64}$/.test(held.session || '')) return pass(keys);
     return post(cfg().worker + '/members/pass', { repo: cfg().repo }, { 'X-Kiln-Session': held.session })
-      .then(function (d) { return d.ok ? redeem(d.code) : pass(keys); });
+      .then(function (d) { return d.ok ? redeem(d.code) : pass(keys).then(function (ok) { return ok || (d.code === 'other_pages' ? 'other' : false); }); });
   }
   function start() {
     var ask = msg.textContent, code = location.hash.match(/kiln-gcode=([a-f0-9]{32})/);
@@ -137,12 +155,16 @@ export const SIGN_IN_SCRIPT = `(function () {
         .catch(function () { say('We could not reach the site. Press a button to try again.'); });
       return;
     }
-    var last = 0;
-    try { last = Number(sessionStorage.getItem('kiln_m_pass')) || 0; } catch (e) { last = Date.now(); }
-    if (!cfg().worker || Date.now() - last < 60000) return;
+    var last = 0, was = '', other = 'Your sign-in as an editor does not open the members pages. Ask the owner of this site to let you change them too, or sign in with an address they added as a member.';
+    try { was = sessionStorage.getItem('kiln_m_pass') || ''; last = parseInt(was, 10) || 0; } catch (e) { last = Date.now(); }
+    if (!cfg().worker) return;
+    if (Date.now() - last < 60000) { if (/other/.test(was)) say(other); return; }
     try { if (!localStorage.getItem('kiln_admin') && !localStorage.getItem('kiln_editor')) return; sessionStorage.setItem('kiln_m_pass', String(Date.now())); } catch (e) { return; }
     say('Opening the members area…', true);
-    pass(['kiln_admin', 'kiln_editor']).then(function (ok) { if (!ok) say(ask); }).catch(function () { say(ask); });
+    pass(['kiln_admin', 'kiln_editor']).then(function (ok) {
+      if (ok === 'other') { say(other); try { sessionStorage.setItem('kiln_m_pass', Date.now() + ' other'); } catch (e) { /* said once */ } }
+      else if (!ok) say(ask);
+    }).catch(function () { say(ask); });
   }
   function go(way) {
     location.href = cfg().worker + '/' + way + '/login?origin=' + encodeURIComponent(location.origin) +
@@ -210,7 +232,8 @@ const asked = (token) => ({
 });
 
 /**
- * What a stranger gets at /members/ of each address: 'guarded' (sent to the sign-in page), 'gone' (not found), 'open'
+ * What a stranger gets at /members/ of each address: 'guarded' (sent to the sign-in page), 'gone' (not found, or a gate
+ * that lets nobody in), 'open'
  * (handed out: never by design), or null when an address did not answer. One 'open' among them is the answer; all have
  * to be guarded for 'guarded'.
  */
@@ -227,9 +250,24 @@ const answers = (addresses, fetchImpl) => Promise.all([...new Set(addresses.filt
         const to = new URL(res.headers.get('Location') || '', at);
         return to.origin === new URL(at).origin && isSignInPage(to.pathname) ? 'guarded' : null;
       }
+      // A gate that was shut (hosting.js shutGate) says it has no secret, to a member as to a stranger.
+      if (res.status === 503 && /^Members area not configured/.test(await res.text())) return 'gone';
       return res.ok ? 'open' : res.status === 404 ? 'gone' : null;
     } catch { return null; }
   }));
+
+/** The same asked `times` in a row, the looks a moment apart: the first in which an address does not turn everybody away, or else the last. */
+async function inARow(addresses, fetchImpl, times) {
+  let got = await answers(addresses, fetchImpl);
+  for (let t = 1; t < times && got.every(a => a === 'gone'); t++) { await new Promise(r => setTimeout(r, 400)); got = await answers(addresses, fetchImpl); }
+  return got;
+}
+
+/** How the site's hosting stands at this moment, or null when that cannot be read. */
+async function upNow(env, id) { try { return await env.kiln_cloud.prepare('SELECT name, state, reason, deployed_at FROM hosting WHERE site_id = ?').bind(id).first(); } catch { return null; } }
+/** What was up until now may still be answered for a while (SWAP_MS). */
+async function swapping(env, id) { try { await noteUntil(env.kiln_cloud, swapKey(id), Date.now() + SWAP_MS); } catch { /* a database without `gates`: the looks in a row have to do */ } }
+async function swapUntil(env, id) { try { return await notedUntil(env.kiln_cloud, swapKey(id)); } catch { return 0; } }
 
 /** The site's repository as it stands: { meta, tree, area, built } or { code }. */
 async function read({ token, repo }) {
@@ -255,7 +293,9 @@ const exposure = (meta, kept) => (kept ? null : meta.private !== true ? 'public_
  *   guarded   for an area that is on: true once a stranger is turned away at every address, false should one be let
  *             in, null while that cannot be told (it is still going up)
  *   closing   for an area that is closed or deleted, while an address still lets somebody in or the copy without the
- *             pages is owed: 'open' when a stranger is let in, 'guarded' when only members are
+ *             pages is owed, and until that copy is at every address: 'open' when a stranger is let in, 'guarded' when
+ *             only members are
+ *   stuck     while it is closing or going up: the sentence on what holds the site's copy, when its last one failed
  *   refused   { code, sentence }: why it cannot be switched on as things are
  *   exposed   { code, sentence }: an area that is on, or closed, whose files can be read somewhere else
  *   alone     true when the owner has to say that no other host publishes the repository; `hosts` those seen lately
@@ -267,18 +307,23 @@ export async function areaLook({ env, token, site, kept, hosting, addresses, fet
   const said = (code) => (code ? { code, sentence: areaSentence(code, words) } : null);
   const out = { state: area.state, pages: area.pages, files: area.files, address: `${addresses[0]}/members/`, ...(built ? { built: true } : {}) };
   const seen = exposure(meta, kept), owed = await closingOf(env, site.id);
+  const row = await upNow(env, site.id) || hosting;   // read here: a copy may have been made since the caller read it
+  const stuck = row && ['failed', 'waiting'].includes(row.state) && row.reason ? hostingSentence(row.reason, { repo: site.repo, kept }) : null;
   if (area.state === 'on') {
     const got = await gateAnswers(addresses, fetchImpl);
     out.guarded = got === 'guarded' ? true : got === 'open' ? false : null;
     if (owed && !owed.sha) out.closing = got === 'open' ? 'open' : 'guarded';   // found open, and not even the commit that closes it could be made yet
     if (seen) out.exposed = said(seen);
+    if (stuck && (out.closing || out.guarded === null)) out.stuck = stuck;
     return { area: out, branch: now.tree.branch };
   }
-  const up = !!hosting && !!hosting.deployed_at && hosting.state !== 'ended';
-  if (up && (owed || area.state === 'closed')) {
-    const got = await answers(addresses, fetchImpl);
+  const up = !!row && !!row.deployed_at && row.state !== 'ended';
+  const swapping = Math.max(await swapUntil(env, site.id), owed && up && row.deployed_at >= owed.at ? Number(row.deployed_at) + SWAP_MS : 0), lately = !!owed || swapping > Date.now() - LATELY_MS;
+  if (up && (lately || area.state === 'closed')) {
+    const got = await inARow(addresses, fetchImpl, lately ? IN_A_ROW : 1);
     if (got.includes('open')) out.closing = 'open';
-    else if (got.includes('guarded') || (owed && !got.every(a => a === 'gone'))) out.closing = 'guarded';
+    else if (got.includes('guarded') || swapping > Date.now() || (lately && !got.every(a => a === 'gone'))) out.closing = 'guarded';
+    if (stuck && out.closing) out.stuck = stuck;
   }
   if (area.state === 'closed' && seen) out.exposed = said(`closed_${seen}`);
   out.refused = said(area.state === 'folder' ? 'folder' : built ? 'built' : !up ? 'not_up' : seen || (area.state === 'none' && area.sign_in && !(await ourSignIn({ token, repo: site.repo, tree: now.tree })) ? 'signin_taken' : null));
@@ -316,19 +361,24 @@ export async function closingsOwed(env) {
     }
   } catch { return out; }
 }
-export async function forgetClosing(env, id) { try { await env.KILN.delete(closingKey(id)); } catch { /* the next run looks again */ } }
+/** `up`: when the copy without the pages went up, for one that somebody else made (GitHub's notice). */
+export async function forgetClosing(env, id, { up = 0 } = {}) {
+  if (Number(up) + SWAP_MS > Date.now()) await swapping(env, id);
+  try { await env.KILN.delete(closingKey(id)); } catch { /* the next run looks again */ }
+}
 
 const failed = (e) => (e instanceof PrepareError && ['moved', 'protected'].includes(e.code) ? e.code : 'github');
 
 /** Runs `fn` as the only change to this site's members area. Never throws: { code } when it could not be made. */
 async function alone(env, site, fn) {
-  if (await env.KILN.get(lockKey(site.id))) return { code: 'busy' };
-  await env.KILN.put(lockKey(site.id), '1', { expirationTtl: LOCK_S });
-  try { return await fn(); }
-  catch (e) {
+  let lock = null;
+  try {
+    lock = await hold(env.kiln_cloud, lockKey(site.id), LOCK_MS);
+    return lock ? await fn() : { code: 'busy' };
+  } catch (e) {
     console.warn(JSON.stringify({ evt: 'members_area_failed', site: site.id, detail: String(e?.detail || e?.message || e).slice(0, 300) }));
     return { code: failed(e) };
-  } finally { try { await env.KILN.delete(lockKey(site.id)); } catch { /* it runs out by itself */ } }
+  } finally { try { if (lock) await lock.drop(); } catch { /* it runs out by itself */ } }
 }
 
 /**
@@ -367,13 +417,15 @@ export async function switchOn(env, { token, site, kept, hosting, addresses, aut
       console.error(JSON.stringify({ evt: 'members_area_open', site: site.id }));
       // Owed from this moment: whatever fails from here on, the five-minute run closes it.
       await oweClosing(env, site.id, { open: true, late: true });
-      let sent = false;
-      try { sent = await takeDown(env, { site, commit: await commitClosed({ token, repo: site.repo, author, why: WAS_OPEN }), publish, open: true }); }
-      catch (e) { console.error(JSON.stringify({ evt: 'members_area_not_closed', site: site.id, detail: String(e?.detail || e?.message || e).slice(0, 300) })); }
-      const after = await afterClosing(env, { sent, look: () => areaLook({ env, token, site, kept, hosting, addresses, fetchImpl }) });
-      if (!after.area || after.area.closing) return { code: 'still_open', sent, ...(after.area ? { area: after.area } : {}) };
-      await forgetClosing(env, site.id);
-      return { code: 'not_private' };
+      let sent = false, gateShut = false;
+      try { ({ sent, gateShut } = await takeDown(env, { site, commit: await commitClosed({ token, repo: site.repo, author, why: WAS_OPEN }), publish, open: true })); }
+      catch (e) {
+        console.error(JSON.stringify({ evt: 'members_area_not_closed', site: site.id, detail: String(e?.detail || e?.message || e).slice(0, 300) }));
+        gateShut = await shut(env, site);
+      }
+      if (sent && await turnedAway(addresses, fetchImpl)) { await forgetClosing(env, site.id); return { code: 'not_private' }; }
+      const after = await areaLook({ env, token, site, kept, hosting, addresses, fetchImpl });
+      return { code: 'still_open', sent, gateShut, ...(after.area ? { area: { ...after.area, closing: after.area.closing || 'guarded' } } : {}) };
     }
     const after = await areaLook({ env, token, site, kept, hosting, addresses, fetchImpl });
     // Made, whatever GitHub answers now: the dashboard looks again.
@@ -397,21 +449,37 @@ async function commitClosed({ token, repo, author, why }) {
   }
 }
 
-/** Copies the site without the pages, after the commit that closed or deleted them. True when that very copy is up. */
+/** Copies the site without the pages, after the commit that closed or deleted them. `sent`: that very copy is up. When it is not, the gate is shut (`gateShut`). */
 async function takeDown(env, { site, commit, publish, open = false }) {
   const owe = (late) => oweClosing(env, site.id, { sha: commit.sha, ...(open ? { open } : {}), ...(late ? { late } : {}) });
   await owe(false);
   const out = await publish(commit.sha);
   const sent = out?.state === 'live' && out.commit === commit.sha;
-  if (!sent) await owe(true);
-  return sent;
+  if (sent) { await swapping(env, site.id); return { sent, gateShut: false }; }
+  await owe(true);
+  return { sent, gateShut: await shut(env, site) };
 }
 
-/** How the area stands after that: a copy that is up is at every address in seconds, so it is asked for up to three times. */
-async function afterClosing(env, { sent, look, wait = 1500 }) {
-  let now = await look();
-  for (let t = 0; t < 2 && sent && now.area?.closing; t++) { await new Promise(r => setTimeout(r, wait)); now = await look(); }
-  return now;
+/** The last resort: whatever holds the copy, nobody is let in from here on. True when that was done; never throws, and the five-minute run shuts it again. */
+async function shut(env, site) {
+  try {
+    const row = await upNow(env, site.id);
+    if (!row?.name) return false;
+    await shutGate(env, row.name);
+    await swapping(env, site.id);
+    console.log(JSON.stringify({ evt: 'members_gate_shut', site: site.id }));
+    return true;
+  } catch (e) { console.warn(JSON.stringify({ evt: 'members_gate_not_shut', site: site.id, detail: String(e?.detail || e?.message || e).slice(0, 200) })); return false; }
+}
+
+/** After an area was found open and a copy without it went up: is a stranger turned away at every address, several times in a row? Asked for ten seconds at most. */
+async function turnedAway(addresses, fetchImpl, wait = 1000) {
+  for (let t = 0, row = 0; t < 10; t++) {
+    if (t) await new Promise(r => setTimeout(r, wait));
+    row = (await answers(addresses, fetchImpl)).every(a => a === 'gone') ? row + 1 : 0;
+    if (row > IN_A_ROW) return true;
+  }
+  return false;
 }
 
 /**
@@ -423,12 +491,13 @@ export async function finishClosing(env, { token, site, owed, address, publish }
   let { sha } = owed;
   if (!sha) {
     const now = await read({ token, repo: site.repo });
-    if (now.code) return false;
+    if (now.code) { await shut(env, site); return false; }
     sha = ['on', 'no_sign_in'].includes(now.area.state) ? (await commitClosed({ token, repo: site.repo, why: WAS_OPEN })).sha : now.tree.head;
     await oweClosing(env, site.id, { at: owed.at, sha, open: true, late: true });
   }
   const out = await publish(sha);
-  if (!(out?.state === 'live' && out.deployed_at !== site.deployed_at)) return false;
+  if (!(out?.state === 'live' && out.deployed_at !== site.deployed_at)) { await shut(env, site); return false; }
+  await swapping(env, site.id);
   if (owed.open && await gateAnswers([address]) === 'open') return false;
   await forgetClosing(env, site.id);
   return true;
@@ -459,11 +528,11 @@ export async function switchOff(env, { token, site, kept, hosting, addresses, au
         message: `Members area and its pages deleted${VIA_KILN}`,
       });
     }
-    const sent = await takeDown(env, { site, commit, publish });
-    const after = await afterClosing(env, { sent, look: () => areaLook({ env, token, site, kept, hosting, addresses, fetchImpl }) });
-    if (after.area && !after.area.closing) await forgetClosing(env, site.id);
+    const { sent, gateShut } = await takeDown(env, { site, commit, publish });
+    const after = await areaLook({ env, token, site, kept, hosting, addresses, fetchImpl });
+    if (sent) await forgetClosing(env, site.id);   // up: what is left is the time it takes to be at every address
     // The change is made, whatever GitHub answers now: the dashboard looks again.
     const area = after.code ? {  state: pages === 'keep' ? 'closed' : 'none', pages: pages === 'keep' ? now.area.pages : 0, files: pages === 'keep' ? now.area.files : 0, address: `${addresses[0]}/members/`, refused: null, closing: 'guarded' } : after.area;
-    return { area, commit, sent, made: true };
+    return { area, commit, sent, gateShut, made: true };
   });
 }
