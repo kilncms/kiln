@@ -538,15 +538,16 @@ export async function alertReplied(env, accountId, { id, words, days = null } = 
 /**
  * The box on kilncms.com (prospects.js) used up the emails the whole service
  * may send in an hour or a day: told once for that window (`until`, when it
- * ends), with how many asks were waiting when this was written. Never throws.
+ * ends), with how many asks were waiting when this was written, and how many
+ * may. Never throws.
  */
-export async function alertProspectsLimit(env, { which = 'hour', most, until, waiting = 1 } = {}) {
+export async function alertProspectsLimit(env, { which = 'hour', most, until, waiting = 1, mostWaiting } = {}) {
   const span = which === 'day' ? 'day' : 'hour';
   const per = span === 'day' ? 'a day' : 'an hour';
   try {
     return await once(env, 'prospects_limit', [span, Number(until) || 0], `Kiln: the "Email me" box hit its limit of ${most} emails ${per}`, [
-      `The "Email me how Kiln works" box on kilncms.com has sent ${most} emails ${per}, its limit for the whole service.`,
-      `${plural(waiting, 'ask is', 'asks are')} waiting so far. Each is kept and gets its email by itself when there is room, the oldest first.`,
+      `The "Email me how Kiln works" box on kilncms.com has used up its ${most} emails ${per}, the limit for the whole service.`,
+      `${plural(waiting, 'ask is', 'asks are')} waiting so far. Each is kept and gets its email by itself when there is room, the oldest first. Up to ${mostWaiting} wait; past that the box says it is full and to write to hello@kilncms.com.`,
       `It sends again after ${whenWords(until, env)}. You are told this once each ${span}; the asks that wait are marked "waiting" in GET /admin/cloud/prospects.`,
       '',
       'If these are not real people asking, turn the box off: PROSPECTS = "off" in production, then release.',

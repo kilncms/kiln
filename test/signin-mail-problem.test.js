@@ -6,7 +6,10 @@
  * What the person is told: at the dashboard, where every address is sent a
  * link, that it did not go and which other ways in there are; at a site,
  * nothing, on the page or by the time it takes, since only an address on the
- * site's list has an email to fail. The operator is told once an hour.
+ * site's list has an email to fail. The operator is told once an hour, but
+ * not of an address on Cloudflare's list of blocked ones: sending works then,
+ * and the person at the dashboard is told to use another address. An email
+ * that did not go from the dashboard is not one of the address's links.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -128,4 +131,104 @@ test('a site: the answer does not wait for the email, so the time it takes does 
   const token = /email\/open\?t=([a-f0-9]{64})/.exec(sent[0].text)[1];
   const open = await withFetch(async () => undefined, async () => (await worker.fetch(new Request(`https://worker.example/email/open?t=${token}`), env)).text());
   assert.match(open, /This link signs in ada@example\.com\./, 'the link works');
+});
+
+const blocked = async () => { throw Object.assign(new Error('recipient is suppressed'), { code: 'E_RECIPIENT_SUPPRESSED' }); };
+const counts = (env) => [...env.KILN.map].filter(([k]) => /^ecount/.test(k)).map(([, v]) => JSON.parse(v).n);
+
+test('the dashboard: an email that did not go is not one of the address\'s three links, so nobody is told to use a link they never got', { skip: d1Skip }, async () => {
+  let mail = down;
+  const { env } = world((m) => mail(m));
+  for (let i = 0; i < 9; i++) assert.equal((await ask(env, { for: 'dashboard', email: 'eve@example.com' })).status, 503, `try ${i + 1}`);
+  assert.deepEqual(counts(env), [0, 0]);
+  mail = async () => ({});
+  for (let i = 0; i < 3; i++) {
+    const r = await ask(env, { for: 'dashboard', email: 'eve@example.com' });
+    assert.equal(r.status, 200);
+    assert.match(r.page, /name="code"/, 'with a code: the failed ones are not in the day\'s count either');
+  }
+  const over = await ask(env, { for: 'dashboard', email: 'eve@example.com' });
+  assert.equal(over.status, 429);
+  assert.match(over.page, /Use a link or code you already have/);
+  mail = down;
+  assert.deepEqual(counts(env), [3, 3]);
+});
+
+test('the dashboard: the key-value store takes one write a second for a key, so a count it would not take back at once is taken back a moment later', { skip: d1Skip }, async () => {
+  const { env } = world(down);
+  const put = env.KILN.put.bind(env.KILN), last = new Map();
+  env.KILN.put = async (k, v, o) => {
+    if (Date.now() - (last.get(k) ?? 0) < 1000) throw new Error('KV PUT failed: 429 Too Many Requests');
+    last.set(k, Date.now());
+    return put(k, v, o);
+  };
+  const later = [];
+  assert.equal((await ask(env, { for: 'dashboard', email: 'eve@example.com' }, { waitUntil: (p) => later.push(p) })).status, 503);
+  assert.deepEqual(counts(env), [1, 1]);
+  await Promise.all(later);
+  assert.deepEqual(counts(env), [0, 0]);
+});
+
+test('a site: an email that did not go counts all the same, or the limit would tell who is on the list', { skip: d1Skip }, async () => {
+  const { env } = world(down);
+  for (const email of ['ada@example.com', 'not@example.com']) {
+    const said = [];
+    for (let i = 0; i < 4; i++) said.push((await ask(env, { ...AT_SITE, email })).status);
+    assert.deepEqual(said, [200, 200, 200, 429], email);
+  }
+});
+
+test('the dashboard: an address Cloudflare blocks is no outage. The person is told to use another or Google, may try another at once, and the operator is not told that sending is down', { skip: d1Skip }, async () => {
+  const { env, alerts } = world(blocked);
+  await atHour(10, async () => {
+    for (let i = 0; i < 4; i++) {
+      const r = await ask(env, { for: 'dashboard', email: 'eve@example.com' });
+      assert.equal(r.status, 400);
+      assert.match(r.page, /We cannot send email to that address/);
+      assert.match(r.page, /Use another address, or go back to the Kiln dashboard and use Continue with Google/);
+      assert.match(r.page, /<form method="post" action="\/email\/login">/);
+      assert.doesNotMatch(r.page, /Check your email|on its way|name="code"|try again later/i);
+    }
+    assert.equal(alerts.length, 0);
+    assert.deepEqual(counts(env), [0, 0]);
+  });
+});
+
+test('a site: an address Cloudflare blocks is answered as every other, and the operator is not told that sending is down', { skip: d1Skip }, async () => {
+  const { env, alerts } = world(blocked);
+  await atHour(10, async () => {
+    const same = (r, email) => ({ ...r, page: r.page.replaceAll(email, 'ADDRESS').replace(/name="req" value="[a-f0-9]{64}"/, 'REQ') });
+    const on = same(await ask(env, { ...AT_SITE, email: 'ada@example.com' }), 'ada@example.com');
+    assert.deepEqual(on, same(await ask(env, { ...AT_SITE, email: 'not@example.com' }), 'not@example.com'));
+    assert.equal(on.status, 200);
+    assert.equal(alerts.length, 0);
+  });
+});
+
+test('a site: an address on the list, one that is not, one with a Kiln account and the owner\'s all cost the same reads before the answer', { skip: d1Skip }, async () => {
+  const { env } = world(async () => ({}));
+  const db = env.kiln_cloud;
+  addSite(env, { id: 'site-kept', repo: 'kiln-sites/oak', origin: 'https://oak.example', kept: 1 });
+  db.exec("INSERT INTO accounts (id, signin_email, created_at) VALUES ('acct-own', 'owner@example.com', 1), ('acct-else', 'else@example.com', 1)");
+  db.exec("UPDATE sites SET account_id = 'acct-own', kept = 1 WHERE id = 'site-7'");
+  let reads = [], answered = false;
+  const real = db.prepare, get = env.KILN.get.bind(env.KILN), put = env.KILN.put.bind(env.KILN);
+  const note = (what) => { if (!answered) reads.push(what); };
+  const hook = (sql, st) => ({ ...st, bind: (...a) => hook(sql, st.bind(...a)), first: async () => { note(sql); return st.first(); }, all: async () => { note(sql); return st.all(); }, run: async () => { note(sql); return st.run(); } });
+  db.prepare = (sql) => hook(sql, real(sql));
+  env.KILN.get = (k, ...a) => { note(`get ${k.split(':')[0]}`); return get(k, ...a); };
+  env.KILN.put = (k, ...a) => { note(`put ${k.split(':')[0]}`); return put(k, ...a); };
+  const cost = {};
+  for (const email of ['ada@example.com', 'not@example.com', 'else@example.com', 'owner@example.com']) {
+    reads = []; answered = false;
+    // What waitUntil is handed goes on after the answer; here it is held back until then.
+    const NOTIFY = env.NOTIFY; const later = [];
+    const r = await ask(env, { ...AT_SITE, email }, { waitUntil: (p) => later.push(p) });
+    answered = true;
+    assert.equal(r.status, 200);
+    await Promise.all(later);
+    env.NOTIFY = NOTIFY;
+    cost[email] = reads.filter(x => x !== 'put elink');   // written by the send, which runs beside the answer and is not waited for
+  }
+  for (const email of Object.keys(cost)) assert.deepEqual(cost[email], cost['ada@example.com'], email);
 });

@@ -4041,7 +4041,8 @@ const emailOff = (place) => `<h1>Email sign-in is not set up on this service</h1
   <p>This Kiln service cannot send email, so it cannot send sign-in links. ${place.for
     ? 'Go back to the Kiln dashboard and use Continue with Google or Continue with GitHub.'
     : "Go back and use Continue with Google, or ask the site's owner how to sign in."}</p>${place.for ? backToSite(place) : ''}`;
-/** The dashboard's only: any address may sign in there, so saying that an email did not go tells nobody anything about it. */
+/** These two are the dashboard's only: any address may sign in there, so saying that an email did not go tells nobody who is on a site's list. */
+const ADDRESS_BLOCKED = 'We cannot send email to that address, usually because an earlier email to it came back. Use another address, or go back to the Kiln dashboard and use Continue with Google or Continue with GitHub.';
 const emailNotSent = (place) => `<h1>We could not send the email</h1>
   <p>The email with your sign-in link could not be sent just now. Go back to the Kiln dashboard and use Continue with Google or Continue with GitHub, or try again later.</p>${backToSite(place)}`;
 const linkGone = (place) => `<h1>This sign-in link no longer works</h1>
@@ -4126,14 +4127,33 @@ async function emailLoginPage(url, env) {
 }
 
 /**
+ * Takes one link off a count of an address's links, for an email that did not
+ * go. The key-value store takes one write a second for a key and the count was
+ * written just now, so a refused write is made again a moment later, after the
+ * answer. Never throws: at worst the link stays counted.
+ */
+async function uncountLink(env, key, ctx) {
+  const less = async () => {
+    const c = await env.KILN.get(key, 'json');
+    if (c && c.until > Date.now() && c.n > 0) await env.KILN.put(key, JSON.stringify({ n: c.n - 1, until: c.until }), { expirationTtl: secondsLeft(c.until) });
+  };
+  try { await less(); }
+  catch { if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(new Promise(r => setTimeout(r, 1100)).then(less).catch(() => {})); }
+}
+
+/**
  * POST /email/login {origin, return_to, repo, email}: a link and a code are
  * sent when the address is on the site's list. The page that answers is the
  * same either way, so it tells nobody who is invited. That goes for an email
  * that could not be sent too: only an address on the list has an email to
  * fail, so at a site the page says nothing of it, and the send and what
  * follows a failure happen after the answer (ctx.waitUntil), where the time
- * they take tells nobody either. At the dashboard, where every address is sent
- * a link, the person is told and offered the other ways in.
+ * they take tells nobody either, and the same is read for every address before
+ * it. At the dashboard, where every address is sent a link, the person is told
+ * and offered the other ways in, and the email that did not go is taken off
+ * the address's counts: "use a link you already have" is said only to somebody
+ * who was sent one. (At a site it stays counted, or the limit would come sooner
+ * for an address that is not on the list.)
  */
 async function emailLoginSend(request, url, env, ctx = null) {
   const form = await request.formData().catch(() => null);
@@ -4182,9 +4202,13 @@ async function emailLoginSend(request, url, env, ctx = null) {
   const reqHash = await sha256Hex(req);
   const exp = now + EMAIL_SIGN_IN_SECONDS * 1000;
   // For the dashboard every address may sign in: a new one makes an account. At a site,
-  // the owner of a site whose files Kiln keeps may too (cloud.js, keptOwnerAtSite).
-  const person = place.for ? true
-    : (await getPeople(env, place.repo)).find(p => p.email === email) || await keptOwnerAddress(env, { email, repo: place.repo });
+  // the owner of a site whose files Kiln keeps may too (cloud.js, keptOwnerAtSite). Both are looked up
+  // for every address: a look skipped for one on the list would answer sooner and so tell who is on it.
+  let person = true;
+  if (!place.for) {
+    const [people, owner] = await Promise.all([getPeople(env, place.repo), keptOwnerAddress(env, { email, repo: place.repo })]);
+    person = people.some(p => p.email === email) || owner;
+  }
   if (person) {
     const token = randomHex(32);
     const code = linkOnly ? null : sixDigits();
@@ -4195,10 +4219,17 @@ async function emailLoginSend(request, url, env, ctx = null) {
       const went = await sendMail(env, email, place.for
         ? signInLinkMail({ dashboard: true, link: `${selfOrigin(url, env)}/email/open?t=${token}&for=dashboard`, code })
         : signInLinkMail({ site: siteWords(place.origin), link: `${selfOrigin(url, env)}/email/open?t=${token}`, code }), { repo: place.repo });   // a link that fails to send names its site in the problem tally
-      if (!went.ok) await alertSignInMail(env, { where: place.for ? 'the Kiln dashboard' : siteWords(place.origin), now });   // the operator, once an hour (owner-alerts.js)
-      return went.ok;
+      // The operator, once an hour (owner-alerts.js). Not for an address Cloudflare blocks: sending works then.
+      if (!went.ok && went.reason !== 'address blocked') await alertSignInMail(env, { where: place.for ? 'the Kiln dashboard' : siteWords(place.origin), now });
+      return went;
     };
-    if (place.for) { if (!(await send())) return privatePage(html(emailNotSent(place), 503)); }
+    if (place.for) {
+      const went = await send();
+      if (!went.ok) {
+        await Promise.all([countKey, dayKey].map(key => uncountLink(env, key, ctx)));
+        return went.reason === 'address blocked' ? emailAskPage(place, { note: ADDRESS_BLOCKED, email: typed }, 400) : privatePage(html(emailNotSent(place), 503));
+      }
+    }
     else if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(send().catch(e => console.warn(JSON.stringify({ evt: 'signin_mail_not_sent', detail: String(e?.message || e).slice(0, 160) }))));
     else await send();
   } else if (!linkOnly) {

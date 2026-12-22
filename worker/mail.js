@@ -649,10 +649,19 @@ export function customerMailOn(env) {
   return !!(env && env.NOTIFY && typeof env.NOTIFY.send === 'function' && mailAddress(env.CUSTOMER_MAIL_FROM));
 }
 
+// The codes of Cloudflare's sending service (developers.cloudflare.com/email-service/api/send-emails/workers-api, read 2026-12-21).
+/** The address is on Cloudflare's list of blocked ones (an email to it came back, or was called spam). Sending works; this address gets nothing. */
+export const addressBlocked = (e) => e?.code === 'E_RECIPIENT_SUPPRESSED';
+const DOWN = new Set(['E_DAILY_LIMIT_EXCEEDED', 'E_RATE_LIMIT_EXCEEDED', 'E_INTERNAL_SERVER_ERROR', 'E_ACCOUNT_SUSPENDED', 'E_EMAIL_SENDING_NOT_READY',
+  'E_SENDER_NOT_VERIFIED', 'E_SENDER_DOMAIN_NOT_AVAILABLE', 'E_SENDER_DOMAIN_NOT_CONFIGURED']);
+/** Nothing can be sent to anybody just now: the fault is not the address's. */
+export const sendingDown = (e) => DOWN.has(e?.code);
+
 /**
  * Send one message. Never throws and never fails the request or the cron run
  * it is part of: the answer says whether it went, and a failure leaves a line
- * for the operator.
+ * for the operator. `reason` is 'address blocked' when Cloudflare refuses
+ * the address itself (addressBlocked), which is no outage.
  */
 export async function sendMail(env, to, mail, { repo = null, site_id = null } = {}) {
   const address = mailAddress(to);
@@ -670,7 +679,7 @@ export async function sendMail(env, to, mail, { repo = null, site_id = null } = 
   } catch (e) {
     console.warn(JSON.stringify({ evt: 'customer_mail_failed', subject: String(mail.subject).slice(0, 80), err: String(e?.message || e).slice(0, 200) }));
     await noteProblem(env, { kind: 'email_not_sent', repo, site_id, detail: 'customer' });   // the problem tally (problems.js)
-    return { ok: false, reason: 'send failed' };
+    return { ok: false, reason: addressBlocked(e) ? 'address blocked' : 'send failed' };
   }
 }
 
