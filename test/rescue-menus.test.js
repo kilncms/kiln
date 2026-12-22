@@ -612,7 +612,7 @@ test('menus, in a browser: the old site is sent nothing while its menu is tried,
 });
 test('menus, in a browser: a link the old script had taken away stays out of the open menu at the width of a tablet, under a finger and with the Tab key', { skip: SKIP, timeout: 900000 }, async () => {
   const { b, url, report } = await ready('found');
-  for (const [kind, width, gone, there] of [['tablet', 760, 'Trade orders', 'First'], ['finger', 390, 'Dealer list', 'Rolls'], ['finger', 760, 'Dealer list', 'Rolls'], ['guest', 390, 'Dealer list', 'Rolls'], ['guest', 760, 'Dealer list', 'Rolls'], ['guest', 760, 'Trade orders', 'Rolls'], ['more', 390, 'Book a table', 'First'], ['more', 760, 'Trade orders', 'Book a table']]) {
+  for (const [kind, width, gone, there] of [['tablet', 760, 'Trade orders', 'First'], ['finger', 390, 'Dealer list', 'Rolls'], ['finger', 760, 'Dealer list', 'Rolls'], ['guest', 390, 'Dealer list', 'Rolls'], ['guest', 760, 'Dealer list', 'Rolls'], ['guest', 760, 'Trade orders', 'Rolls'], ['more', 390, 'Book a table', 'Christmas offers'], ['more', 760, 'Trade orders', 'Book a table']]) {
     const page = await b.newPage({ viewport: { width, height: 844 } }), all = new Set(), words = new Set(), look = async () => { await page.waitForTimeout(60); for (const w of await inSight(page)) all.add(w); for (const w of await page.evaluate(() => [...document.querySelectorAll('#p p')].filter(e => e.checkVisibility()).map(e => e.textContent.trim()))) words.add(w); };
     try {
       await page.goto(`${url}/${kind}/`); await press(page); await look();
@@ -625,7 +625,7 @@ test('menus, in a browser: a link the old script had taken away stays out of the
   }
   assert.match(report, /"Trade orders".*in the page, and we did not see/);
   assert.match(report, /"Trade price 1\.10"/);
-  assert.match(report, /"Christmas offers" was in the old site's menu, written there by a script, and is not in the copy's/);
+  assert.ok(!/written there by a script/.test(report), 'the copy has what the script put in front');
   assert.ok(!/"Rolls"[^.]*we did not see/.test(report), 'what opens under a finger is not said to be left out');
 });
 test('menus, in a browser: a list opens by a drawing, and one that waits beside the menu comes over it as broad as it was', { skip: SKIP, timeout: 900000 }, async () => {
