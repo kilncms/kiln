@@ -94,7 +94,7 @@ test('source mode, sign-in ended: the worker\'s 401 to a source commit is an end
   const counts = { edits: 0, source: pendingSource.size, structural: 0, files: 0 };
   const saved = draftHolds(stored(draftRecord(new Map(), pendingSource, NOW)), new Map(), pendingSource);
   const d = publishEnded({ way: 'google', counts, survives: whatSurvives(counts, { saved }) });
-  assert.equal(d.text, 'Nothing was published. Your 2 edits are saved in this browser and will be back on this page when you have signed in again with Google.');
+  assert.equal(d.text, 'Nothing was published. Your 2 edits are saved in this browser and will be back on this page when you have signed in again.');
   assert.equal(d.signIn, true);
   assert.equal(d.copy, false);
 });

@@ -126,7 +126,7 @@ test('clock: nothing is said on a site with no worker to sign in at, or on the d
 
 test('clock: the sentence is the editor\'s, not the shim\'s, and the shim stays small', () => {
   const sentence = endedNotice({ way: 'google' }).text;
-  assert.equal(sentence, 'Your sign-in to edit this site has ended, so please sign in again with Google.');
+  assert.equal(sentence, 'Your sign-in to edit this site has ended, so please sign in again.');
   assert.equal(/sign-in to edit this site has ended|has ended|Sign in again/.test(SHIM), false, 'no sentence about it in the script every visitor loads');
   // The editor shows that card when the shim left its marker, and nothing else.
   const main = readFileSync(path.join(ROOT, 'src', 'editor', 'main.js'), 'utf8');

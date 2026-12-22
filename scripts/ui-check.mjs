@@ -2828,7 +2828,7 @@ async function runSignInEnded(browser, size) {
   // ── page load: the worker does not know the stored sign-in ─────────────────
   await page.goto(URL_ARG, { waitUntil: 'load' });
   await notice.waitFor({ state: 'visible', timeout: 15000 }).catch(() => {});
-  check(scope, 'page load: the page says the sign-in has ended and how to get back in', (await words(notice.locator('p').first())) === 'Your sign-in to edit this site has ended, so please sign in again with Google.', await words(notice));
+  check(scope, 'page load: the page says the sign-in has ended and how to get back in', (await words(notice.locator('p').first())) === 'Your sign-in to edit this site has ended, so please sign in again.', await words(notice));
   check(scope, 'page load: the sign-in is dropped and the editor draws nothing', !(await stored()) && (await pencil.count()) === 0 && (await page.locator('style[data-kiln]').count()) === 0);
   if (await notice.count()) {
     const n = await box(notice);
@@ -2890,7 +2890,7 @@ async function runSignInEnded(browser, size) {
   worker.known.clear();
   await publishNow();
   check(scope, 'sign-in ended at Publish: a dialog says nothing was published and that the edit is saved',
-    (await words(dialog)) === '✕ Your sign-in has ended Nothing was published. Your edit is saved in this browser and will be back on this page when you have signed in again with Google. Not now Sign in again', await words(dialog));
+    (await words(dialog)) === '✕ Your sign-in has ended Nothing was published. Your edit is saved in this browser and will be back on this page when you have signed in again. Not now Sign in again', await words(dialog));
   if (await dialog.count()) {
     const c = await box(dialog);
     check(scope, 'sign-in ended at Publish: the dialog fits on screen', c.left >= 0 && c.top >= 0 && c.right <= size.width + 0.5 && c.bottom <= size.height + 0.5);
@@ -2904,6 +2904,12 @@ async function runSignInEnded(browser, size) {
   if (await status.locator('.kiln-status-act').count()) await press(status.locator('.kiln-status-act'));
   await page.waitForTimeout(300);
   if (await page.locator('#kiln-stop-go').count()) await press(page.locator('#kiln-stop-go'));
+  if (hasEntry) {   // the site's own card, where each person has their way in
+    const google = page.locator('#kiln-entry button', { hasText: 'Continue with Google' });
+    await google.waitFor({ state: 'visible', timeout: 15000 }).catch(() => {});
+    check(scope, 'signing in again goes to the sign-in card of the site, which offers a link by email too', new URL(page.url()).pathname.startsWith('/kiln') && (await page.locator('#kiln-entry button', { hasText: 'by email' }).count()) === 1, page.url());
+    if (await google.count()) await press(google);
+  }
   await page.waitForURL((u) => !u.hash.includes('kiln-esession'), { timeout: 15000 }).catch(() => {});
   await started();
   check(scope, 'signing in again comes back to the same page, without the browser asking about leaving', worker.signIns.length === 1 && worker.signIns[0] === new URL(URL_ARG).pathname && leaving.length === 0, `${worker.signIns.join(', ')}; ${leaving.length} prompts`);
@@ -3091,7 +3097,7 @@ async function runSignInEverywhere(browser, size) {
     await page.waitForTimeout(300);
   };
   const ENDED = '✕ Your sign-in has ended ';
-  const BACK = 'when you have signed in again with Google';
+  const BACK = 'when you have signed in again';
   /** The dialog says `text` (after its title), fits on screen, and offers the way back in. */
   const ended = async (name, text, buttons = 'Not now Sign in again') => {
     await told.waitFor({ state: 'visible', timeout: 5000 }).catch(() => {});
@@ -3105,6 +3111,8 @@ async function runSignInEverywhere(browser, size) {
   const notNow = async () => { if (await told.count()) await press(told.locator('[data-close]').last()); await page.waitForTimeout(300); };
   const signInAgain = async () => {
     if (await page.locator('#kiln-stop-go').count()) await press(page.locator('#kiln-stop-go'));
+    const google = page.locator('#kiln-entry button', { hasText: 'Continue with Google' });
+    if (await google.waitFor({ state: 'visible', timeout: 4000 }).then(() => true, () => false)) await press(google);   // the site's sign-in card, when it has one
     await page.waitForURL((u) => u.origin === ORIGIN && !u.hash.includes('kiln-esession'), { timeout: 15000 }).catch(() => {});
     await started();
   };
@@ -3118,7 +3126,7 @@ async function runSignInEverywhere(browser, size) {
     await fresh();
     end();
     await menu('kiln-history');
-    await ended(name, 'Please sign in again with Google to carry on.');
+    await ended(name, 'Please sign in again to carry on.');
     await shot('ended-history');
     await notNow();
     check(scope, `${name}: put away, the panel is still there and says why it is empty`, (await words(dialog)).includes('Page history') && (await words(page.locator('#kiln-hist-status'))) === 'Your sign-in has ended.', (await words(dialog)).slice(-120));
@@ -3311,7 +3319,7 @@ async function runSignInEverywhere(browser, size) {
     await press(page.locator('#kiln-toolbar [data-act="replace"]'));
     end();
     await press(page.locator('#kiln-pick-tab-site'));
-    await ended(name, 'Please sign in again with Google to carry on.');
+    await ended(name, 'Please sign in again to carry on.');
     await shot('ended-pictures');
     await notNow();
     check(scope, `${name}: put away, the picker is still there, says why the list is empty, and still offers an upload`, (await words(page.locator('#kiln-modal #kiln-pick-note'))) === 'Your sign-in has ended.'
@@ -3341,7 +3349,7 @@ async function runSignInEverywhere(browser, size) {
     await page.locator('#kiln-ps-title').fill('Muskrat and Rorke, summer');
     end();
     await press(page.locator('#kiln-ps-go'));
-    await ended(name, 'Nothing was published. Signing in again with Google loads this page afresh. What you typed here cannot be saved and will need typing again. Copy your text first to be sure of it.', 'Not now Copy my text Sign in again');
+    await ended(name, 'Nothing was published. Signing in again loads this page afresh. What you typed here cannot be saved and will need typing again. Copy your text first to be sure of it.', 'Not now Copy my text Sign in again');
     await shot('ended-page-settings');
     if (await page.locator('#kiln-stop-copy').count()) await press(page.locator('#kiln-stop-copy'));
     await page.waitForTimeout(300);
@@ -3360,7 +3368,7 @@ async function runSignInEverywhere(browser, size) {
     await page.locator('.kiln-menu-label').last().fill('Stockists');
     end();
     await press(page.locator('#kiln-menu-save'));
-    await ended(name, 'Nothing was saved. Signing in again with Google loads this page afresh. What you typed here cannot be saved and will need typing again. Copy your text first to be sure of it.', 'Not now Copy my text Sign in again');
+    await ended(name, 'Nothing was saved. Signing in again loads this page afresh. What you typed here cannot be saved and will need typing again. Copy your text first to be sure of it.', 'Not now Copy my text Sign in again');
     await shot('ended-site-menu');
     await notNow();
     check(scope, `${name}: put away, the rows are as they were typed`, (await page.locator('#kiln-modal .kiln-menu-label').last().inputValue().catch(() => '')) === 'Stockists'
@@ -3372,7 +3380,7 @@ async function runSignInEverywhere(browser, size) {
     await page.locator('#kiln-np-title').fill('Autumn drop');
     end();
     await press(page.locator('#kiln-np-go'));
-    await ended(name, 'Nothing was created. Signing in again with Google loads this page afresh. What you typed here cannot be saved and will need typing again. Copy your text first to be sure of it.', 'Not now Copy my text Sign in again');
+    await ended(name, 'Nothing was created. Signing in again loads this page afresh. What you typed here cannot be saved and will need typing again. Copy your text first to be sure of it.', 'Not now Copy my text Sign in again');
     await shot('ended-new-page');
     await notNow();
     check(scope, `${name}: put away, the title is still in its box and Create can be pressed again`, (await page.locator('#kiln-modal #kiln-np-title').inputValue().catch(() => '')) === 'Autumn drop'
@@ -3385,7 +3393,7 @@ async function runSignInEverywhere(browser, size) {
     await page.locator('#kiln-fr-repl').fill('Decatur');
     end();
     await press(page.locator('#kiln-fr-scan'));
-    await ended(name, 'Signing in again with Google loads this page afresh. What you typed here cannot be saved and will need typing again. Copy your text first to be sure of it.', 'Not now Copy my text Sign in again');
+    await ended(name, 'Signing in again loads this page afresh. What you typed here cannot be saved and will need typing again. Copy your text first to be sure of it.', 'Not now Copy my text Sign in again');
     await shot('ended-find-replace');
     await notNow();
     check(scope, `${name}: put away, both boxes are as they were typed`, (await page.locator('#kiln-modal #kiln-fr-find').inputValue().catch(() => '')) === 'Atlanta'
@@ -3404,7 +3412,7 @@ async function runSignInEverywhere(browser, size) {
     await page.waitForTimeout(1200);   // the editor's first look at whether the publish is live has been answered
     end();
     await press(status.locator('.kiln-status-act'));
-    await ended(name, 'Nothing was undone. Please sign in again with Google to carry on.');
+    await ended(name, 'Nothing was undone. Please sign in again to carry on.');
     await shot('ended-undo');
     check(scope, `${name}: the publish itself is as it was`, worker.puts.length === 1);
   });
@@ -3477,7 +3485,7 @@ async function runSignInEverywhere(browser, size) {
     await page.reload({ waitUntil: 'load' });
     const notice = page.locator('#kiln-notice');
     await notice.waitFor({ state: 'visible', timeout: 8000 }).catch(() => {});
-    check(scope, `${name}: the next page says the sign-in has ended, in the card the page-load path shows`, (await words(notice.locator('p').first())) === 'Your sign-in to edit this site has ended, so please sign in again with Google.'
+    check(scope, `${name}: the next page says the sign-in has ended, in the card the page-load path shows`, (await words(notice.locator('p').first())) === 'Your sign-in to edit this site has ended, so please sign in again.'
       && (await notice.getByRole('button', { name: 'Sign in again' }).count()) === 1, await words(notice));
     check(scope, `${name}: the sign-in is gone and the editor draws nothing`, !(await page.evaluate(() => localStorage.getItem('kiln_editor'))) && (await pencil.count()) === 0 && (await page.locator('style[data-kiln]').count()) === 0);
     await shot('ended-by-clock');

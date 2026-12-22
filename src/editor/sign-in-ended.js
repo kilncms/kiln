@@ -19,13 +19,13 @@
  */
 
 /**
- * How this person signs in: an invited editor with Google, the owner with
- * GitHub. An owner who has no GitHub account ('kept': Kiln keeps the site's
- * files, and the service's /auth/session answer says `kept: true`) signs in
- * the Google way, at the same address as an invited editor.
+ * How this person signs in: the owner with GitHub, an invited editor with
+ * Google or a link sent by email. So does an owner who has no GitHub account
+ * ('kept': we keep the site's files, and the service's /auth/session answer
+ * says `kept: true`). Which of the two is not known here, so no sentence
+ * names one, and the sign-in card at the site's /kiln offers both.
  */
-const WAYS = { google: 'Google', github: 'GitHub', kept: 'Google' };
-const wayName = (way) => WAYS[way] || WAYS.google;
+const withWhat = (way) => (way === 'github' ? ' with GitHub' : '');
 
 /** The way for this person: `mode` is 'admin' for the owner, `kept` an owner without GitHub. */
 export function wayOf({ mode = 'editor', kept = false } = {}) {
@@ -96,10 +96,13 @@ function rateLimited(data) {
 /**
  * Where "Sign in again" goes: the worker's own sign-in, coming back to the
  * page the person is on (`path` starts with "/"; both workers' sign-ins have
- * always taken any such path in return_to).
+ * always taken any such path in return_to). `entry` is the site's own sign-in
+ * card (/kiln, src/kiln.js), when it has one: an owner without GitHub and an
+ * invited editor go there, and pick the way they have.
  */
-export function signInUrl({ worker, origin, path, repo, way }) {
+export function signInUrl({ worker, origin, path, repo, way, entry = '' }) {
   const back = String(path || '/').startsWith('/') ? String(path || '/') : '/';
+  if (entry && way !== 'github') return `${origin}${entry}?to=${encodeURIComponent(back)}`;
   const q = `origin=${encodeURIComponent(origin)}&return_to=${encodeURIComponent(back)}`;
   // keep=server: the owner's GitHub token stays on the worker, which answers
   // with a session for this repository (a worker that does not know it ignores it).
@@ -129,7 +132,7 @@ export function endedNotice({ way, ownerMust = false, message = '', draft = fals
     };
   }
   return {
-    text: `Your sign-in to edit this site has ended, so please sign in again with ${wayName(way)}`
+    text: `Your sign-in to edit this site has ended, so please sign in again${withWhat(way)}`
       + (draft ? ' and the edits you had not published will be back on this page.' : '.'),
     detail: '',
     button: 'Sign in again',
@@ -264,10 +267,10 @@ export function publishEnded({ way, ownerMust = false, message = '', counts, sur
     return out;
   }
   if (!anything && !typed) {
-    out.text = `${lead}Please sign in again with ${wayName(way)} to carry on.`;
+    out.text = `${lead}Please sign in again${withWhat(way)} to carry on.`;
     return out;
   }
-  const back = `saved in this browser and will be back on this page when you have signed in again with ${wayName(way)}`;
+  const back = `saved in this browser and will be back on this page when you have signed in again${withWhat(way)}`;
   if (!anything && typed.kept) {
     out.text = `${lead}${Typed} is ${back}.`;
     return out;
@@ -276,7 +279,7 @@ export function publishEnded({ way, ownerMust = false, message = '', counts, sur
     out.text = `${lead}${editsAre(n)} ${back}${typed ? `, and so will ${typed.name}` : ''}.`;
     return out;
   }
-  const parts = [`${lead}Signing in again with ${wayName(way)} loads this page afresh.`];
+  const parts = [`${lead}Signing in again${withWhat(way)} loads this page afresh.`];
   if (n && survives.textKept) parts.push(`${editsAre(n)} saved in this browser and will be back.`);
   if (n && !survives.textKept) parts.push(`This browser could not save ${n === 1 ? 'your edit, so it' : 'your edits, so they'} will not be here afterwards.`);
   if (survives.structuralLost) parts.push('Parts you made editable, added or removed cannot be saved and will need doing again.');

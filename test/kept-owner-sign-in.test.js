@@ -56,7 +56,7 @@ test('kept owner: "Sign in again" leads to the Google sign-in, at the address an
 test('kept owner: a sign-in that has ended says what an invited editor is told', () => {
   for (const draft of [false, true]) {
     assert.deepEqual(endedNotice({ way: 'kept', draft }), endedNotice({ way: 'google', draft }));
-    assert.match(endedNotice({ way: 'kept', draft }).text, /please sign in again with Google/);
+    assert.match(endedNotice({ way: 'kept', draft }).text, /please sign in again/);
   }
   for (const counts of [staged(), staged({ edits: 2 }), staged({ edits: 1, files: 1 })]) {
     for (const saved of [false, true]) {
@@ -70,7 +70,7 @@ test('kept owner: a sign-in that has ended says what an invited editor is told',
   assert.equal(over.action, 'signin');
   assert.deepEqual(over.notice, endedNotice({ way: 'google', draft: true }));
   assert.match(onLoadFailure({ status: 401 }, { mode: 'admin' }).notice.text, /please sign in again with GitHub/);
-  assert.match(onLoadFailure({ status: 401 }, { mode: 'editor' }).notice.text, /please sign in again with Google/);
+  assert.match(onLoadFailure({ status: 401 }, { mode: 'editor' }).notice.text, /please sign in again/);
 });
 
 test('kept owner: where an invited editor is told to ask the site’s owner, they are sent to their dashboard', () => {

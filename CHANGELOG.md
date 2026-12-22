@@ -8,6 +8,7 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- When a sign-in has ended, **Sign in again** brings an invited editor, and an owner without GitHub, to the site's sign-in card and back to the page they were on. It sent everybody to Google, also a person who signs in with a link sent by email.
 - **New post or page**: the text of a new page is in the style most of the words of the page it is made from are in. It took the style of the first paragraph, and on a page that begins with a small label the new page's text came out tiny and in capitals. It is never the style of a label, a caption, a button, a line in capitals or words that wait for a script to show them.
 - The editor: a list, a heading or a line made under a small label looks the same while it is typed as once it is published. It showed in the label's capitals until **Done**.
 - **+ Add section**: the small picture of a section with slides that lie over each other, such as guest reviews, shows the one a visitor sees. All of them were printed over one another, in the picture and in the copy on the page. The copy of a slider that fades keeps one slide up when it is published.

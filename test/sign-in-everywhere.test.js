@@ -31,38 +31,38 @@ test('everywhere: the dialog for an ended sign-in names what was being done, and
   assert.deepEqual(schedule, {
     title: 'Your sign-in has ended',
     status: 'Not scheduled: your sign-in has ended.',
-    text: 'Nothing was scheduled. Your edit is saved in this browser and will be back on this page when you have signed in again with Google.',
+    text: 'Nothing was scheduled. Your edit is saved in this browser and will be back on this page when you have signed in again.',
     detail: '', signIn: true, copy: false, copyFirst: false,
   });
   assert.equal(schedule.title, publish.title);
   assert.equal(schedule.text.replace('scheduled', 'published'), publish.text, 'one sentence, one word apart');
-  assert.equal(ended('saved', staged({ edits: 2 })).text, 'Nothing was saved. Your 2 edits are saved in this browser and will be back on this page when you have signed in again with Google.');
+  assert.equal(ended('saved', staged({ edits: 2 })).text, 'Nothing was saved. Your 2 edits are saved in this browser and will be back on this page when you have signed in again.');
   assert.equal(ended('saved', staged({ edits: 2 })).status, 'Not saved: your sign-in has ended.');
 });
 
 test('everywhere: with nothing unpublished, what was being done is still named', () => {
   const comment = ended('posted', staged());
-  assert.equal(comment.text, 'Nothing was posted. Please sign in again with Google to carry on.');
+  assert.equal(comment.text, 'Nothing was posted. Please sign in again to carry on.');
   assert.equal(comment.status, 'Not posted: your sign-in has ended.');
   assert.equal(comment.signIn, true);
   // a publish with nothing to send is the one that does not speak of it (as before)
-  assert.equal(ended('published', staged()).text, 'Please sign in again with Google to carry on.');
+  assert.equal(ended('published', staged()).text, 'Please sign in again to carry on.');
 });
 
 test('everywhere: when something was only being read, the sentence does not speak of doing anything', () => {
   const idle = ended('', staged());
   assert.equal(idle.status, 'Your sign-in has ended.');
-  assert.equal(idle.text, 'Please sign in again with Google to carry on.');
+  assert.equal(idle.text, 'Please sign in again to carry on.');
   const withEdit = ended('', staged({ edits: 1 }));
   assert.equal(withEdit.status, 'Your sign-in has ended.');
-  assert.equal(withEdit.text, 'Your edit is saved in this browser and will be back on this page when you have signed in again with Google.');
+  assert.equal(withEdit.text, 'Your edit is saved in this browser and will be back on this page when you have signed in again.');
   // the same answer as `publishing: false`, which is how the owner's token running out has been told
   assert.deepEqual(withEdit, publishEnded({ way: 'google', counts: staged({ edits: 1 }), survives: whatSurvives(staged({ edits: 1 }), { saved: true }), publishing: false }));
 });
 
 test('everywhere: what cannot be kept, and an owner who has something to correct, are told as at Publish', () => {
   const unsaved = ended('scheduled', staged({ edits: 2 }), { saved: false });
-  assert.equal(unsaved.text, 'Nothing was scheduled. Signing in again with Google loads this page afresh. This browser could not save your edits, so they will not be here afterwards. Copy your text first to be sure of it.');
+  assert.equal(unsaved.text, 'Nothing was scheduled. Signing in again loads this page afresh. This browser could not save your edits, so they will not be here afterwards. Copy your text first to be sure of it.');
   assert.equal(unsaved.copyFirst, true);
   const owner = ended('sent', staged({ edits: 1 }), { saved: true }, { ownerMust: true, message: 'Run kiln doctor.' });
   assert.equal(owner.text, 'Nothing was sent. The site’s owner has something to correct before anyone can sign in again, so please ask them. Your edit is saved in this browser for a week: copy your text to keep it longer.');

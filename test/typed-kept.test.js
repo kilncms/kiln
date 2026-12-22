@@ -95,47 +95,47 @@ test('typed: a comment with nothing else unpublished is saved and will be back',
   assert.deepEqual(d, {
     title: 'Your sign-in has ended',
     status: 'Not posted: your sign-in has ended.',
-    text: 'Nothing was posted. Your comment is saved in this browser and will be back on this page when you have signed in again with Google.',
+    text: 'Nothing was posted. Your comment is saved in this browser and will be back on this page when you have signed in again.',
     detail: '', signIn: true, copy: false, copyFirst: false,
   });
   assert.equal(ended('saved', staged(), { name: TYPED.version, kept: true }).text,
-    'Nothing was saved. The name you typed is saved in this browser and will be back on this page when you have signed in again with Google.');
+    'Nothing was saved. The name you typed is saved in this browser and will be back on this page when you have signed in again.');
 });
 
 test('typed: with unpublished edits, both are said to come back, in one sentence', () => {
   assert.equal(ended('scheduled', staged({ edits: 1 }), { name: TYPED.schedule, kept: true }).text,
-    'Nothing was scheduled. Your edit is saved in this browser and will be back on this page when you have signed in again with Google, and so will the time you chose.');
+    'Nothing was scheduled. Your edit is saved in this browser and will be back on this page when you have signed in again, and so will the time you chose.');
   assert.equal(ended('sent', staged({ edits: 3 }), { name: TYPED.note, kept: true }).text,
-    'Nothing was sent. Your 3 edits are saved in this browser and will be back on this page when you have signed in again with Google, and so will your note.');
+    'Nothing was sent. Your 3 edits are saved in this browser and will be back on this page when you have signed in again, and so will your note.');
   assert.equal(ended('posted', staged({ edits: 1 }), { name: TYPED.reply, kept: true }).text,
-    'Nothing was posted. Your edit is saved in this browser and will be back on this page when you have signed in again with Google, and so will your reply.');
+    'Nothing was posted. Your edit is saved in this browser and will be back on this page when you have signed in again, and so will your reply.');
   // Publish itself, with a line typed under "What changed?"
   assert.equal(ended('published', staged({ edits: 1 }), { name: TYPED.note, kept: true }).text,
-    'Nothing was published. Your edit is saved in this browser and will be back on this page when you have signed in again with Google, and so will your note.');
+    'Nothing was published. Your edit is saved in this browser and will be back on this page when you have signed in again, and so will your note.');
 });
 
 test('typed: what the saved copy cannot hold is said before the person leaves, and copying comes first', () => {
   const panel = { name: 'what you typed here', kept: false };
   const alone = ended('published', staged(), panel);
-  assert.equal(alone.text, 'Nothing was published. Signing in again with Google loads this page afresh. What you typed here cannot be saved and will need typing again. Copy your text first to be sure of it.');
+  assert.equal(alone.text, 'Nothing was published. Signing in again loads this page afresh. What you typed here cannot be saved and will need typing again. Copy your text first to be sure of it.');
   assert.deepEqual([alone.signIn, alone.copy, alone.copyFirst], [true, true, true]);
   const withEdit = ended('saved', staged({ edits: 1 }), panel);
-  assert.equal(withEdit.text, 'Nothing was saved. Signing in again with Google loads this page afresh. Your edit is saved in this browser and will be back. What you typed here cannot be saved and will need typing again. Copy your text first to be sure of it.');
+  assert.equal(withEdit.text, 'Nothing was saved. Signing in again loads this page afresh. Your edit is saved in this browser and will be back. What you typed here cannot be saved and will need typing again. Copy your text first to be sure of it.');
   assert.equal(withEdit.copyFirst, true);
   // something only being read (a search across the site), with boxes filled in
-  assert.equal(ended('', staged(), panel).text, 'Signing in again with Google loads this page afresh. What you typed here cannot be saved and will need typing again. Copy your text first to be sure of it.');
+  assert.equal(ended('', staged(), panel).text, 'Signing in again loads this page afresh. What you typed here cannot be saved and will need typing again. Copy your text first to be sure of it.');
   // the browser could not write the copy at all: a comment is then not kept either
   const unsaved = ended('posted', staged(), { name: TYPED.comment, kept: false }, { saved: false });
-  assert.equal(unsaved.text, 'Nothing was posted. Signing in again with Google loads this page afresh. Your comment cannot be saved and will need typing again. Copy your text first to be sure of it.');
+  assert.equal(unsaved.text, 'Nothing was posted. Signing in again loads this page afresh. Your comment cannot be saved and will need typing again. Copy your text first to be sure of it.');
   assert.equal(unsaved.copyFirst, true);
 });
 
 test('typed: kept beside something that is not, each is said for itself', () => {
   const d = ended('posted', staged({ edits: 1, structural: 1 }), { name: TYPED.comment, kept: true });
-  assert.equal(d.text, 'Nothing was posted. Signing in again with Google loads this page afresh. Your edit is saved in this browser and will be back. Parts you made editable, added or removed cannot be saved and will need doing again. Your comment is saved in this browser and will be back. Copy your text first to be sure of it.');
+  assert.equal(d.text, 'Nothing was posted. Signing in again loads this page afresh. Your edit is saved in this browser and will be back. Parts you made editable, added or removed cannot be saved and will need doing again. Your comment is saved in this browser and will be back. Copy your text first to be sure of it.');
   assert.deepEqual([d.copy, d.copyFirst], [true, false]);
   const only = ended('posted', staged({ structural: 1 }), { name: TYPED.comment, kept: true }, { saved: true });
-  assert.equal(only.text, 'Nothing was posted. Signing in again with Google loads this page afresh. Parts you made editable, added or removed cannot be saved and will need doing again. Your comment is saved in this browser and will be back.');
+  assert.equal(only.text, 'Nothing was posted. Signing in again loads this page afresh. Parts you made editable, added or removed cannot be saved and will need doing again. Your comment is saved in this browser and will be back.');
   assert.deepEqual([only.copy, only.copyFirst], [true, false]);
 });
 

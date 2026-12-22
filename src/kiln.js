@@ -180,8 +180,9 @@
         'Kiln is not set up here yet: kiln-config.js has no <code>worker</code>.</p>';
       return;
     }
-    var returnTo = cfg.home || '/';
-    var q = 'origin=' + encodeURIComponent(location.origin) + '&return_to=' + encodeURIComponent(returnTo) +
+    // ?to=: the page of this site that sent the person here to sign in again, encoded as it came. The worker puts the site's own address before it.
+    var to = (/to=(%2F[^&]*)/.exec(location.search) || 0)[1] || encodeURIComponent(cfg.home || '/');
+    var q = 'origin=' + encodeURIComponent(location.origin) + '&return_to=' + to +
       '&repo=' + encodeURIComponent(cfg.repo || '');
 
     var wrap = document.createElement('div');
