@@ -60,10 +60,10 @@ const host = (env, id = 'site-1') => { const h = env.kiln_cloud.row('SELECT * FR
 const everything = (env) => JSON.stringify([env.kiln_cloud.db.prepare('SELECT * FROM sites').all(), env.kiln_cloud.db.prepare('SELECT * FROM hosting').all(), env.kiln_cloud.db.prepare('SELECT * FROM own_moves').all()]);
 
 /** Stripe: one subscription, which counts what it charged and what it credited, by the second as Stripe does. */
-function stripe({ price = 'price_cloud', status = 'active', ending = false, currency = 'usd', post = null, preview = null, down = false, pages = {}, trialEnd = null, start = START, end = END, files = ['index.html'], slow = 0 } = {}) {
+function stripe({ price = 'price_cloud', status = 'active', ending = false, currency = 'usd', post = null, preview = null, down = false, pages = {}, trialEnd = null, start = START, end = END, files = ['index.html'], slow = 0, over = {} } = {}) {
   const s = { price, charged: [], credited: [], calls: [], saved: new Map(), running: new Set(), gets: 0, invoice: null };
   const sub = () => ({ id: 'sub_site-1', status, currency, cancel_at_period_end: ending, trial_end: trialEnd ? trialEnd / 1000 : null, metadata: { site_id: 'site-1' }, customer: 'cus_1',
-    items: { data: [{ id: 'si_1', price: { id: s.price }, current_period_start: start / 1000, current_period_end: end / 1000 }] } });
+    items: { data: [{ id: 'si_1', price: { id: s.price }, current_period_start: start / 1000, current_period_end: end / 1000 }] }, ...over });
   const answer = (status, body, more = {}) => new Response(body, { status, headers: { 'Content-Type': 'application/json', ...more } });
   const split = (to, at) => { const left = (end / 1000 - at) / ((end - start) / 1000); return [-Math.round(CENTS[s.price] * left), Math.round(CENTS[to] * left)]; };
   s.sub = sub;
@@ -138,7 +138,7 @@ test('up, a site on its own host: the preview says today\'s charge to the cent a
   const p = seen.body.preview;
   assert.deepEqual([p.from, p.to, p.period, p.at], [{ plan: 'cloud', name: 'Kiln Cloud', price: { cents: 499, period: 'month' } }, { plan: 'managed', name: 'Kiln Cloud + hosting', price: { cents: 1499, period: 'month' } }, 'month', T0]);
   assert.deepEqual(p.today, { cents: 500, currency: 'usd', text: '$5.00' }, 'half a month of $14.99 less half a month of $4.99');
-  assert.equal(p.say, 'We charge $5.00 to your card when you press the button. That is Kiln Cloud + hosting until January 5, 2027, less what you have already paid for those days. From January 5, 2027 it is $14.99 a month.');
+  assert.equal(p.say, 'We charge $5.00 to your card when you press the button. That is Kiln Cloud + hosting until January 5, 2027, less what you have already paid for those days. From January 5, 2027 it is $14.99 a month, plus any tax.');
   assert.equal(p.changes.length, 3);
   assert.match(p.changes[0], /^We put ada\/oak up on our hosting, at .+\.kiln-sites\.workers\.dev\./);
   assert.match(p.changes[1], /^www\.oak\.example and your own host are not changed\./);
@@ -219,7 +219,7 @@ test('down, a site we keep: its host is asked for first; then it waits for its m
   const p = (await ask(env, s, { plan: 'cloud', host: 'netlify' })).body.preview;
   assert.equal(everything(env), before);
   assert.deepEqual([p.host, p.today.cents, p.credit, p.next], ['netlify', 0, { cents: 500, currency: 'usd', text: '$5.00' }, { cents: 0, currency: 'usd', text: '$0.00', on: END }]);
-  assert.equal(p.say, 'Nothing is charged today. $5.00 that you have paid for the days left comes off your next payments, and is not paid back to your card. The next one is $0.00 on January 5, 2027. Once the credit is used up, it is $4.99 a month.');
+  assert.equal(p.say, 'Nothing is charged today. $5.00 that you have paid for the days left comes off your next payments, and is not paid back to your card. The next one is $0.00 on January 5, 2027. Once the credit is used up, it is $4.99 a month, plus any tax.');
   assert.match(p.changes[0], /^Netlify publishes the site\./);
   assert.match(p.changes[1], /stays up at .+ for 21 days/);
   out = await press(env, s, { plan: 'cloud', host: 'netlify', at: p.at });
@@ -329,7 +329,7 @@ test('free days with a card in: nothing is charged or credited either way, and t
     const env = world(), s = stripe({ price, status: 'trialing', trialEnd: T0 + 4 * DAY });
     put(env, shape, { status: 'trialing', own_host: 'netlify' });
     const p = (await ask(env, s, { plan })).body.preview;
-    assert.deepEqual([p.today.cents, p.say], [0, `Nothing is charged today. Your first payment is on December 25, 2026, and it is ${words} a month.`]);
+    assert.deepEqual([p.today.cents, p.say], [0, `Nothing is charged today. Your first payment is on December 25, 2026, and it is ${words} a month, plus any tax.`]);
     assert.ok(!s.calls.some(c => c.path.includes('create_preview')));
     assert.equal((await press(env, s, { plan, at: p.at })).status, 200);
     assert.deepEqual([s.changes()[0].body.proration_behavior, s.changes()[0].body.proration_date, s.charged, s.credited], ['create_prorations', undefined, [], []]);
@@ -343,7 +343,7 @@ test('by the year stays by the year, with a credit bigger than the next payment 
   put(env, 'kept', { billing_period: 'year', own_host: 'netlify' });
   let p = (await ask(env, s, { plan: 'cloud' })).body.preview;
   assert.deepEqual([p.period, p.credit.cents, p.next.cents], ['year', 8000, 0]);
-  assert.match(p.say, /\$80\.00 that you have paid for the days left comes off your next payments, and is not paid back to your card\. The next one is \$0\.00 on October 9, 2027\. Once the credit is used up, it is \$49\.99 a year\.$/);
+  assert.match(p.say, /\$80\.00 that you have paid for the days left comes off your next payments, and is not paid back to your card\. The next one is \$0\.00 on October 9, 2027\. Once the credit is used up, it is \$49\.99 a year, plus any tax\.$/);
   await press(env, s, { plan: 'cloud', at: p.at });
   assert.equal(s.price, 'price_cloud_year');
   env = world(); s = stripe({ price: 'price_cloud_year', start, end }); put(env, 'own', { billing_period: 'year' });
@@ -365,7 +365,7 @@ test('a figure Stripe did not give is never made up; a payment abroad is said in
   const env = world(), s = stripe({ price: 'price_managed', preview: () => jsonRes({ error: {} }, 500) });
   put(env, 'kept', { own_host: 'netlify' });
   const p = (await ask(env, s, { plan: 'cloud' })).body.preview;
-  assert.deepEqual([p.credit, p.next, p.say], [null, null, 'Nothing is charged today. What you have already paid for the days left is a credit: it comes off your next payments, and is not paid back to your card. Once the credit is used up, it is $4.99 a month.']);
+  assert.deepEqual([p.credit, p.next, p.say], [null, null, 'Nothing is charged today. What you have already paid for the days left is a credit: it comes off your next payments, and is not paid back to your card. Once the credit is used up, it is $4.99 a month, plus any tax.']);
   const env2 = world(), s2 = stripe({ currency: 'eur' });
   put(env2, 'own');
   assert.equal((await ask(env2, s2, { plan: 'managed' })).body.preview.today.text, '€5.00');
@@ -567,6 +567,14 @@ test('a declined card that was put right: the same press gets the saved decline 
   assert.notEqual(p.at, T0);
   assert.equal((await press(env, s, { plan: 'managed', at: p.at, now: T0 + 70e3 })).status, 200);
   assert.deepEqual([s.charged, row(env).plan], [[p.today.cents], 'managed']);
+});
+
+test('somebody who pays in another currency than our prices is told so before the press', { skip: d1Skip }, async () => {
+  for (const [presentment_details, said] of [[{ presentment_currency: 'eur' }, 'We charge $5.00 to your card when you press the button, in EUR at the exchange rate of the day. That is'], [{ presentment_currency: 'usd' }, 'We charge $5.00 to your card when you press the button. That is'], [null, 'We charge $5.00 to your card when you press the button. That is']]) {
+    const env = world(), s = stripe({ over: { presentment_details } });
+    put(env, 'own');
+    assert.ok((await ask(env, s, { plan: 'managed' })).body.preview.say.startsWith(said), said);
+  }
 });
 
 test('a card the bank wants confirmed: said as that, and not as a card to check', { skip: d1Skip }, async () => {

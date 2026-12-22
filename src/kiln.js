@@ -26,7 +26,7 @@
   var EDITOR_KEY = 'kiln_editor';
   // Only a real script says where Kiln's files are: a picture named "currentScript" can stand in its place.
   var self = document.currentScript;
-  var scriptSrc = (self && /^script$/i.test(self.nodeName) && self.src) || '/assets/kiln.js';
+  var scriptSrc = (self && self.nodeName === 'SCRIPT' && self.src) || '/assets/kiln.js';
 
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', boot);
