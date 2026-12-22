@@ -161,7 +161,7 @@ test('own domain: a look says in a sentence what stands in the way, and asks nob
   await withFetch(w.handler, async () => {
     const { stop: s } = await stopOf(w);
     assert.equal(s.code, 'at_cloudflare');
-    assert.match(s.sentence, /hello@kilncms\.com/);
+    assert.match(s.sentence, /Transfer it to another domain company first/);
   });
   w = world({ domains: {} });
   await withFetch(w.handler, async () => { assert.deepEqual((await stopOf(w)).stop, { code: 'not_registered', sentence: domainSentence('not_registered', { name: N }) }); });
