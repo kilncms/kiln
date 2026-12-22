@@ -95,7 +95,9 @@ import { reachable, typing, isReachable, unreach, stripFocus, partLabel, lockedL
 import { linkDialogCopy, LINK_NEEDS_WORDS, fullAddress } from './link-dialog.js';
 import { stillThere, restLine, withLastLive, lineLeaves, LIVE_STAYS, LIVE_STAYS_PHONE, PUBLISHED_NOT_SEEN, PUBLISHED_NOT_WATCHED, SHARED_NOT_PUBLISHED } from './went-live.js';
 import { listAsFile, ListLoss, LIST_NOT_WHOLE, LIST_NOT_WHOLE_DRAFT } from './list-as-file.js';
-import { holdsBlocks, BLOCK_CMDS, NO_LIST_HERE, NO_FORMAT_HERE, NO_LIST_TITLE, wordsBefore, pointAfter, liftLists, holdsBlockMarkup, inlineHtml } from './one-paragraph.js';
+import { holdsBlocks, BLOCK_CMDS, NO_LIST_HERE, NO_FORMAT_HERE, NO_LIST_TITLE, holdsBlockMarkup, inlineHtml, isBlockTag } from './one-paragraph.js';
+import { richHtml, headingsOf } from './paste-rich.js';
+import { pressList, afterUndo, backspaceInList, endOf, holdsLoose, tidyTyped, newSteps } from './list-button.js';
 import { askFirst, askWhich, tell, ownDialogCopy } from './own-dialogs.js';
 import { offersWholePage, wholePagePass, wholePageWrite, wholePageCopy, wholePageMessage, servesMarks, wholePageNote, fileIsBehind,
   WHOLE_PAGE_NOTE, WHOLE_PAGE_BUTTON, WHOLE_PAGE_READING, WHOLE_PAGE_SAVING, WHOLE_PAGE_SAVED, WHOLE_PAGE_RELOAD, WHOLE_PAGE_NOT_DONE, WHOLE_PAGE_WHY } from './whole-page.js';
@@ -243,6 +245,7 @@ const state = {
 // stack works at the "committed change" level, like Canva's.
 const editHistory = { undo: [], redo: [] };
 let undoBucket = null;   // when set, stagePending records into this composite entry
+let openedWith = { loose: true, was: null, steps: newSteps() };   // the part being typed in, as it was opened (did it hold words in no paragraph?), and what the list buttons did (list-button.js)
 let activeOriginalHtml = null;   // the currently-edited element's own pre-edit HTML, as the file would hold it (for Esc)
 
 /** Group several stagePending calls into ONE undo entry (e.g. a multi-section restore). */
@@ -2576,13 +2579,11 @@ function startEditing(el, key) {
   el.classList.add('kiln-editing');
   el.contentEditable = 'true';
   if (isReachable(el)) typing(el, readableName(key), !el.hasAttribute('data-cms-plain'));
+  // Enter makes a paragraph in every browser (Chrome and Firefox would make a <div>, which is not kept)
+  try { document.execCommand('defaultParagraphSeparator', false, 'p'); } catch { /* an older browser: tidyTyped reads a <div> as a paragraph */ }
   el.focus();
-  const range = document.createRange();
-  range.selectNodeContents(el);
-  range.collapse(false);
-  const sel = window.getSelection();
-  sel.removeAllRanges();
-  sel.addRange(range);
+  openedWith = { loose: holdsLoose(el), was: el.innerHTML, steps: newSteps() };
+  window.getSelection().collapse(...endOf(el));
   renderToolbar(el, key);
 }
 
@@ -2856,8 +2857,11 @@ document.addEventListener('keydown', (e) => {
 // words, with the formatting the toolbar itself offers and nothing else: no
 // heading, no paragraph of its own, no table, no picture, no class and no
 // style from the page it was copied from (one-paragraph.js). A richer part
-// takes paragraphs, lists and pictures as before, cleaned when the edit is kept.
+// takes headings, paragraphs, lists and pictures too, without the look they had
+// (paste-rich.js). Words with no formatting are the browser's own to paste.
 document.addEventListener('paste', (e) => {
+  const rich = e.clipboardData && richPartAt(e.target);
+  if (rich) { pasteRich(e, rich); return; }
   const el = state.active;
   if (!el || !el.isContentEditable || !e.clipboardData || !(e.target instanceof Node) || !el.contains(e.target)) return;
   if (el.hasAttribute('data-cms-plain') || holdsBlocks(el.tagName)) return;
@@ -2869,12 +2873,86 @@ document.addEventListener('paste', (e) => {
   if (put) document.execCommand('insertHTML', false, DOMPurify.sanitize(put, SANITIZE));
 }, true);
 
-/** Does this part, the editor's own controls aside, hold markup a single paragraph or heading cannot? */
-function blocksInside(el) {
-  if (holdsBlocks(el.tagName)) return false;
-  const copy = el.cloneNode(true);
-  copy.querySelectorAll('.kiln-item-ctl, .kiln-ctl-cell, .kiln-repeat-add, #kiln-toolbar').forEach(n => n.remove());
-  return holdsBlockMarkup(copy);
+// What was last copied out of a part here, as the part has it: pasted back, it
+// is that again, with the site's own styles and a picture not yet published.
+let copiedHere = null;   // { text, html }
+for (const type of ['copy', 'cut']) document.addEventListener(type, (e) => {
+  const sel = window.getSelection();
+  copiedHere = null;
+  if (!richPartAt(e.target) || !sel.rangeCount || sel.isCollapsed) return;
+  const range = sel.getRangeAt(0), box = document.createElement('div');
+  box.appendChild(range.cloneContents());
+  // With what the words stand in: the bold or the link around them, the list around its items
+  for (let n = range.commonAncestorContainer; n && !n.matches?.('[data-cms], .kiln-editing'); n = n.parentNode) {
+    if (n.nodeType !== 1) continue;
+    const list = /^(UL|OL)$/.test(n.tagName);
+    if (isBlockTag(n.tagName) && !list) break;
+    const around = n.cloneNode(false);
+    around.append(...box.childNodes);
+    box.append(around);
+    if (list) break;
+  }
+  copiedHere = { text: sel.toString(), html: box.innerHTML };
+}, true);
+
+function pasteRich(e, el) {
+  const pasted = e.clipboardData.getData('text/html');
+  if (!pasted) return;
+  const words = e.clipboardData.getData('text/plain'), same = (t) => String(t).replace(/\s+/g, ' ').trim();
+  const md = state.active !== el;
+  // A formatted text from a content file: what is kept as the file has it is not pasted over (guardKept says so)
+  if (md) { const r = window.getSelection().getRangeAt(0); if (!r.collapsed && [...el.querySelectorAll(`[${KEEP_ATTR}^="b"]`)].some(k => r.intersectsNode(k))) return; }
+  e.preventDefault();
+  const levels = [...document.querySelectorAll('h2, h3, h4, h5, h6')].filter(h => !h.closest('[id^="kiln-"]')).map(h => Number(h.tagName[1]));
+  const put = copiedHere && same(copiedHere.text) && same(copiedHere.text) === same(words) ? copiedHere.html
+    : richHtml(new DOMParser().parseFromString(pasted, 'text/html').body, { heading: headingsOf(levels), classes: !md && Array.isArray(cfg.styles) ? cfg.styles.map(s => s.class) : [], underline: !md })
+      || escapeHtml(words).trim().replace(/\r?\n/g, '<br>');
+  if (!put) return;
+  const sel = window.getSelection(), line = sel.anchorNode?.nodeType === 1 && sel.anchorNode !== el && !sel.anchorNode.textContent ? sel.anchorNode : null;
+  document.execCommand('insertHTML', false, DOMPurify.sanitize(put, SANITIZE));
+  // Firefox leaves the empty line that was pasted into below what came in. One Undo takes both back.
+  if (line?.isConnected && el.contains(line) && !line.textContent && !line.querySelector('img') && !line.contains(sel.anchorNode)) {
+    openedWith.steps.during.add(el.innerHTML);
+    document.execCommand('forwardDelete');
+    openedWith.steps.during.delete(el.innerHTML);
+  }
+}
+
+/** What the list buttons work with (list-button.js): the selection, the browser's own command, and what Undo is to do about them. */
+const browserList = () => ({ sel: window.getSelection(), exec: (cmd, value = null) => document.execCommand(cmd, false, value), again: (cmd, still) => setTimeout(() => { if (still()) document.execCommand(cmd); }, 0), steps: openedWith.steps });
+/** The rich part being typed in that `node` is in, or null. */
+function richPartAt(node) {
+  const el = state.active || (sourceActive?.rich ? sourceActive.el : null);
+  return el && el.isContentEditable && holdsBlocks(el.tagName) && !el.hasAttribute('data-cms-plain') && node instanceof Node && el.contains(node) ? el : null;
+}
+document.addEventListener('beforeinput', (e) => {
+  const el = e.inputType === 'deleteContentBackward' ? richPartAt(e.target) : null;
+  const cmd = el && backspaceInList(el, window.getSelection());
+  if (!cmd) return;
+  e.preventDefault();
+  pressList(el, cmd, browserList());
+}, true);
+document.addEventListener('input', (e) => {
+  const el = /^history/.test(e.inputType || '') ? richPartAt(e.target) : null;
+  if (el) afterUndo(el, e.inputType, browserList());
+}, true);
+
+/**
+ * The inside of `box`, a copy of the part `el`, as that part can hold it: in
+ * one paragraph, heading or line the blocks each Enter makes are line breaks
+ * (one-paragraph.js), and in a rich part a list or a paragraph the browser put
+ * inside another paragraph is out of it (list-button.js).
+ */
+function asHeld(box, el) {
+  if (holdsBlocks(el.tagName)) return tidyTyped(box, state.active === el ? openedWith : {}).innerHTML;
+  return holdsBlockMarkup(box) ? inlineHtml(box) : box.innerHTML;
+}
+/** The part's inside now, or `html` in its place, as the part can hold it; the editor's own controls aside. */
+function heldHtml(el, html = null) {
+  const box = el.cloneNode(html === null);
+  if (html !== null) box.innerHTML = html;
+  box.querySelectorAll('.kiln-item-ctl, .kiln-ctl-cell, .kiln-repeat-add, #kiln-toolbar').forEach(n => n.remove());
+  return el.hasAttribute('data-cms-plain') ? box.innerHTML : asHeld(box, el);
 }
 
 /** The committed value of a field's HTML (sanitized rich text, or escaped plain text). */
@@ -2902,8 +2980,8 @@ function commitEdit(el, key) {
   const linkKept = linked !== html;
   if (linkKept) html = DOMPurify.sanitize(linked, SANITIZE);
   // The page shows what will be published: what the sanitizer does not keep goes now.
-  // So does a block put inside one paragraph or heading (each Enter makes one): it is shown as the line breaks it is kept as.
-  if (linkKept || fieldValue(el.innerHTML, plain) !== el.innerHTML || (!plain && blocksInside(el))) writeInside(el, html);
+  // So does a block put inside one paragraph or heading (each Enter makes one): it is shown as what it is kept as.
+  if (linkKept || fieldValue(el.innerHTML, plain) !== el.innerHTML || (!plain && heldHtml(el) !== el.innerHTML)) writeInside(el, html);
   el.contentEditable = 'false';
   el.classList.remove('kiln-editing');
   el.closest('.kiln-repeat-item')?.classList.remove('kiln-row-editing');
@@ -2928,7 +3006,7 @@ function commitEdit(el, key) {
   // Unchanged is "reads as its baseline does", both as the file would hold them:
   // an animation that moved on while the field was open is not a change.
   const base = state.undoBase.get(key);
-  const unchanged = !repeat && base !== undefined && fieldValue(base, plain) === html && !hrefChanged;
+  const unchanged = !repeat && base !== undefined && fieldValue(heldHtml(el, base), plain) === html && !hrefChanged;
   if (unchanged) {
     if (state.pending.has(key)) {
       const prev = state.pending.get(key);
@@ -2980,10 +3058,7 @@ function committedHtml(el, plain = el.hasAttribute('data-cms-plain')) {
     img.setAttribute('src', img.getAttribute('data-kiln-src'));
     img.removeAttribute('data-kiln-src');
   });
-  // One paragraph, heading or line holds words and inline formatting only: a
-  // block inside it would end it early on the site (one-paragraph.js).
-  if (!holdsBlocks(el.tagName) && holdsBlockMarkup(clone)) return DOMPurify.sanitize(inlineHtml(clone), SANITIZE);
-  return DOMPurify.sanitize(clone.innerHTML, SANITIZE);
+  return DOMPurify.sanitize(asHeld(clone, el), SANITIZE);
 }
 
 /**
@@ -5223,12 +5298,8 @@ async function startRichSource(el, ref, parsed) {
   try { document.execCommand('defaultParagraphSeparator', false, 'p'); } catch { /* an older browser: a DIV is read as a paragraph */ }
   el.addEventListener('beforeinput', guardKept);
   el.focus();
-  const range = document.createRange();
-  range.selectNodeContents(el);
-  range.collapse(false);
-  const sel = window.getSelection();
-  sel.removeAllRanges();
-  sel.addRange(range);
+  openedWith = { loose: holdsLoose(el), was: el.innerHTML, steps: newSteps() };
+  window.getSelection().collapse(...endOf(el));
   richToolbar(el, parsed);
 }
 
@@ -5258,7 +5329,8 @@ function commitRichSource(opts = {}) {
   const a = sourceActive;
   if (!a?.rich) return;
   const f = state.sourceFields.get(a.ref);
-  const r = f?.richPrep ? richPlan(a.el, f.richPrep) : { unchanged: true };
+  const held = tidyTyped(a.el.cloneNode(true), openedWith);   // the page can hold it so (list-button.js)
+  const r = f?.richPrep ? richPlan(held, f.richPrep) : { unchanged: true };
   if (r.error) {
     console.warn('[kiln] formatted text not written:', a.ref, r.error);
     if (!opts.away) { setStatus(planSentence(r.error), 'error', { hold: 12000 }); return; }
@@ -5278,6 +5350,7 @@ function commitRichSource(opts = {}) {
     if (pend) stageSourcePending(a.ref, null);   // back to how the file has it: nothing to publish
     return;
   }
+  if (held.innerHTML !== a.el.innerHTML) a.el.innerHTML = held.innerHTML;
   if (pend && pend.value === r.text) return;
   const entry = { value: r.text, md: true, html: a.el.innerHTML, words: sheetWords(a.el) };
   if (f.parsed.type) entry.type = f.parsed.type;
@@ -11104,17 +11177,8 @@ function renderToolbar(el, key, opts = {}) {
         return;
       } else if (BLOCK_CMDS.includes(cmd)) {
         if (oneBlock) { setStatus(NO_LIST_HERE, 'idle'); el.focus(); return; }
-        // The browser puts the cursor at the start of the line, and the list inside the paragraph it came from: both are put right
-        const sel = window.getSelection();
-        const at = sel.rangeCount && el.contains(sel.anchorNode)
-          ? [wordsBefore(el, sel.anchorNode, sel.anchorOffset), wordsBefore(el, sel.focusNode, sel.focusOffset)] : null;
-        document.execCommand(cmd, false, null);
-        liftLists(el);
         el.focus();
-        if (at) {
-          const a = pointAfter(el, at[0]), f = pointAfter(el, at[1]);
-          window.getSelection().setBaseAndExtent(a.node, a.offset, f.node, f.offset);
-        }
+        pressList(el, cmd, browserList());
         return;
       } else {
         document.execCommand(cmd, false, null);
@@ -11622,12 +11686,12 @@ function withOpenBox(pending) {
   const list = el.closest('[data-cms-repeat]');
   if (list) {
     const plain = el.hasAttribute('data-cms-plain');
-    const now = fieldValue(el.innerHTML, plain);
-    const before = typeof activeOriginalHtml === 'string' ? fieldValue(activeOriginalHtml, plain) : undefined;
+    const now = fieldValue(heldHtml(el), plain);
+    const before = typeof activeOriginalHtml === 'string' ? fieldValue(heldHtml(el, activeOriginalHtml), plain) : undefined;
     return openListEdit(pending, list.getAttribute('data-cms-repeat'), { now, before, listHtml: now === before ? null : openListHtml(list, el, now) });
   }
-  return openBoxEdit(pending, key, fieldValue(el.innerHTML, el.hasAttribute('data-cms-plain')),
-    state.undoBase.has(key) ? fieldValue(state.undoBase.get(key), el.hasAttribute('data-cms-plain')) : undefined);
+  return openBoxEdit(pending, key, fieldValue(heldHtml(el), el.hasAttribute('data-cms-plain')),
+    state.undoBase.has(key) ? fieldValue(heldHtml(el, state.undoBase.get(key)), el.hasAttribute('data-cms-plain')) : undefined);
 }
 /** The list as it would be staged, with the open box `el` holding `value` (the box's words as its field keeps them). */
 function openListHtml(list, el, value) {

@@ -12,13 +12,9 @@
  * instead (main.js `renderToolbar`), and nothing is changed.
  *
  * A part that can hold blocks (a `<div data-cms>` rich area, a table cell, a
- * list item) keeps both. Two things the browser gets wrong there are put
- * right: it nests the new list inside the paragraph it came from
- * (`<p><ul>…</ul></p>`), and it puts the cursor at the start of the line, so
- * the next words typed land in the wrong place.
+ * list item) keeps both; list-button.js makes the lists there.
  *
- * Pure, and tested in node (on test/tiny-dom.js); main.js does the reading
- * of the page and the setting of the cursor.
+ * Pure, and tested in node (on test/tiny-dom.js).
  */
 
 /** Elements that may hold paragraphs, lists and headings of their own. */
@@ -42,74 +38,31 @@ export const NO_FORMAT_HERE = 'This part of the page can’t be made a heading, 
 /** The button's own hint, read when the pointer rests on it. */
 export const NO_LIST_TITLE = 'A list can’t go in this part of the page';
 
-const isText = (n) => n && n.nodeType === 3;
-const isList = (n) => n && n.nodeType === 1 && /^(UL|OL)$/.test(n.tagName);
-const textLen = (n) => (n.data ?? n.nodeValue ?? '').length;
-
-/**
- * Where a point in `root` (a node and an offset, as a Range or a Selection
- * gives them) falls in its words, counted in characters. Kept before the
- * browser rebuilds the markup, so the point can be found again after.
- */
-export function wordsBefore(root, node, offset) {
-  let count = 0;
-  let done = false;
-  const walk = (n) => {
-    if (done) return;
-    if (n === node) {
-      if (isText(n)) count += offset;
-      else for (let i = 0; i < offset && i < n.childNodes.length; i++) walk(n.childNodes[i]);
-      done = true;
-      return;
-    }
-    if (isText(n)) { count += textLen(n); return; }
-    for (const c of n.childNodes || []) { walk(c); if (done) return; }
-  };
-  walk(root);
-  return count;
-}
-
-/** The point `count` characters into `root`'s words: { node, offset }, at the end of a run of words rather than the start of the next. */
-export function pointAfter(root, count) {
-  let left = count;
-  let last = null;
-  const walk = (n) => {
-    if (isText(n)) {
-      last = n;
-      if (left <= textLen(n)) return { node: n, offset: left };
-      left -= textLen(n);
-      return null;
-    }
-    for (const c of n.childNodes || []) { const hit = walk(c); if (hit) return hit; }
-    return null;
-  };
-  return walk(root) || (last ? { node: last, offset: textLen(last) } : { node: root, offset: (root.childNodes || []).length });
-}
-
-const empty = (p) => !p.textContent.replace(/[\s ​]/g, '')
+const empty = (p) => !p.textContent.replace(/[\s ​]/g, '')
   && !Array.from(p.childNodes || []).some(n => n.nodeType === 1 && n.tagName !== 'BR');
 
 /**
- * Lists the browser nested inside a paragraph (`<p><ul>…</ul></p>`, which no
- * browser keeps as written) are moved out of it, into the place where the
- * paragraph was. Words before and after the list stay in paragraphs of their
- * own; a paragraph left empty goes. Returns how many paragraphs were mended.
+ * What a browser put inside a paragraph or a heading that cannot be there (a
+ * list made of its line, `<p><ul>…</ul></p>`, and the paragraph typed after
+ * that list) is moved out of it, into the place where the paragraph was.
+ * Words before and after stay in paragraphs of their own; one left empty
+ * goes. Returns how many paragraphs were mended.
  */
-export function liftLists(root) {
+export function liftBlocks(root) {
   const paras = [];
-  const find = (n) => { for (const c of n.childNodes || []) { if (c.nodeType !== 1) continue; if (c.tagName === 'P') paras.push(c); find(c); } };
+  const find = (n) => { for (const c of n.childNodes || []) { if (c.nodeType !== 1) continue; if (/^(P|H[1-6])$/.test(c.tagName)) paras.push(c); find(c); } };
+  const isBlock = (n) => n.nodeType === 1 && isBlockTag(n.tagName);
   find(root);
   let mended = 0;
   for (const p of paras) {
-    if (!Array.from(p.childNodes).some(isList)) continue;
+    if (!Array.from(p.childNodes).some(isBlock)) continue;
     const parent = p.parentNode;
-    const pieces = [];
-    let cur = p.cloneNode(false);
+    let words = p.cloneNode(false);
+    const put = () => { if (!empty(words)) parent.insertBefore(words, p); words = p.cloneNode(false); };
     for (const n of Array.from(p.childNodes)) {
-      if (isList(n)) { pieces.push(cur, n); cur = p.cloneNode(false); } else cur.appendChild(n);
+      if (isBlock(n)) { put(); parent.insertBefore(n, p); } else words.appendChild(n);
     }
-    pieces.push(cur);
-    for (const piece of pieces) if (isList(piece) || !empty(piece)) parent.insertBefore(piece, p);
+    put();
     p.remove();
     mended++;
   }
@@ -135,6 +88,8 @@ const BLOCKS = new Set(['ADDRESS', 'ARTICLE', 'ASIDE', 'BLOCKQUOTE', 'BODY', 'CA
   'H5', 'H6', 'HEADER', 'HGROUP', 'HR', 'HTML', 'LI', 'MAIN', 'MENU', 'NAV', 'OL', 'P', 'PRE', 'SEARCH', 'SECTION',
   'SUMMARY', 'TABLE', 'TBODY', 'TFOOT', 'THEAD', 'TR', 'UL']);
 const CELLS = new Set(['TD', 'TH']);
+/** Does an element with this tag name (in capitals) begin and end lines of its own? */
+export const isBlockTag = (tag) => BLOCKS.has(tag) || CELLS.has(tag);
 /** Never brought in by a paste: pictures, embeds, code and form controls. */
 const NOT_PASTED = new Set(['IMG', 'PICTURE', 'SOURCE', 'SVG', 'MATH', 'VIDEO', 'AUDIO', 'IFRAME', 'OBJECT', 'EMBED',
   'CANVAS', 'SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'HEAD', 'TITLE', 'META', 'LINK', 'BASE', 'INPUT', 'SELECT',
@@ -169,14 +124,16 @@ export function holdsBlockMarkup(root) {
  * the site's class, a picture that was already in the line). With `strict`,
  * for what is pasted from elsewhere: only bold, italic, underline and links
  * are kept, with no class and no style; a link keeps its address and nothing
- * else; pictures, embeds and code are left out.
+ * else; pictures, embeds and code are left out. A rich part takes a little
+ * more: `special(element, inside)` gives the markup for one it knows ('' to
+ * leave it out), or null.
  */
-export function inlineHtml(root, { strict = false } = {}) {
+export function inlineHtml(root, { strict = false, special = null } = {}) {
   let out = '';
   let gap = '';   // what stands before the next words: nothing, a space or a line break
   const put = (s) => { if (out) out += gap; gap = ''; out += s; };
   const brk = () => { if (out) gap = '<br>'; };
-  const space = () => { if (out && !gap) gap = ' '; };
+  const space = () => { if (out && !gap && !/[ \t\r\n\f]$/.test(out)) gap = ' '; };
   const walk = (node) => {
     const kids = Array.from(node.childNodes || []);
     kids.forEach((c, at) => {
@@ -197,6 +154,8 @@ export function inlineHtml(root, { strict = false } = {}) {
         if (out) { out += (gap === '<br>' ? gap : '') + '<br>'; gap = ''; }
         return;
       }
+      const own = special ? special(c, () => inlineHtml(c, { strict, special })) : null;
+      if (own !== null) { if (own) put(own); return; }
       if (strict && NOT_PASTED.has(tag)) return;
       if (BLOCKS.has(tag)) {
         brk();
@@ -208,16 +167,20 @@ export function inlineHtml(root, { strict = false } = {}) {
         return;
       }
       if (CELLS.has(tag)) { space(); walk(c); space(); return; }
+      // The space at the edge of a bold word or a link is a space of the line: it stays, beside it.
+      const edge = (re) => { if (re.test(String(c.textContent || ''))) space(); };
       if (!strict) {
         let open = `<${tag.toLowerCase()}`;
         for (const a of Array.from(c.attributes || [])) open += ` ${a.name}="${escAttr(a.value)}"`;
+        edge(/^[ \t\r\n\f]/);
         put(VOID.has(tag) ? `${open}>` : `${open}>${inlineHtml(c)}</${tag.toLowerCase()}>`);
+        edge(/[ \t\r\n\f]$/);
         return;
       }
       // Pasted. What a word processor writes as a style is read as the formatting it stands for.
       const style = styleOf(c);
-      const bold = /font-weight\s*:\s*(bold|[6-9]00)/i.test(style), plainWeight = /font-weight\s*:\s*(normal|[1-4]00)/i.test(style);
-      const slanted = /font-style\s*:\s*italic/i.test(style);
+      const bold = /(?:^|[;\s])font-weight\s*:\s*(bold|[6-9]00)/i.test(style), plainWeight = /(?:^|[;\s])font-weight\s*:\s*(normal|[1-4]00)/i.test(style);
+      const slanted = /(?:^|[;\s])font-style\s*:\s*italic/i.test(style);
       let wrap = null;
       if (tag === 'A') {
         const href = (c.getAttribute('href') || '').trim();
@@ -227,8 +190,10 @@ export function inlineHtml(root, { strict = false } = {}) {
       } else if (bold) wrap = ['<strong>', '</strong>'];
       else if (slanted) wrap = ['<em>', '</em>'];
       if (!wrap) { walk(c); return; }
-      const inner = inlineHtml(c, { strict });
+      const inner = inlineHtml(c, { strict, special });
+      edge(/^[ \t\r\n\f]/);
       if (inner) put(wrap[0] + inner + wrap[1]);
+      edge(/[ \t\r\n\f]$/);
     });
   };
   walk(root);
