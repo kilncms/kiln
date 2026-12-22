@@ -6,6 +6,19 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Copying an old site: the phone menu of the copy opens. While the old site is open beside the copy, its menu button is pressed at the width of a phone, and the copy's button does the same with one small script: a panel that is there already, one that slides in, one that is drawn only when it is pressed, and the menus inside it. It closes by its button, a link, Escape and a press outside. When the old menu cannot be opened, or the old site has none on a phone, the copy gets a plain one with the links of the menu a computer shows. A link that is only an icon has its name there.
+
+### Fixed
+
+- Copying an old site: what the old site showed to nobody is not shown by the copy, on the whole page and in its phone menu. A copy has no scripts, so a trade price or a link for staff that a script had taken away stood in it again. While the old site is open we write down every part a visitor could make out, at the width of a computer and of a phone, with each menu and folded part open and under the pointer: words, pictures, form fields, choices in a list. What the copy shows beyond that is hidden at every width, and the report names it by page.
+- Copying an old site: where a script had put other words in a part ("Sign in" in place of "Welcome back, Anna"), the copy has the words that were seen. Words that change by themselves, such as a clock, stay as they were.
+- Copying an old site: on a page there was no time to open, a part of the header or menu that no opened page showed is hidden and named in the report. A page whose header is unlike the others gets no phone menu.
+- Copying an old site: the page on a computer is compared before and after the phone menu is put in, by where everything stands and by picture, and the phone menu is left out when it would change it. What the old script drew for the menu waits at the end of the page until the menu is opened.
+- Copying an old site: a link added in Site menu shows in the phone menu when the old script gave each link a style of its own or measured the menu's height. Where the phone menu has its own list of links, the report says so.
+- Copying an old site: a header that the old site's script arranged by the width of the window (Astra, a much used WordPress theme, does this) is right on a computer and on a phone. It was right at one of the two.
+
 ## [0.19.35] - 2026-12-22
 
 ### Added

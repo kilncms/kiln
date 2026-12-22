@@ -379,12 +379,14 @@ export function menuInPage() {
   /** The parts of the open menu that open more of it: each is pressed, and what that changes is told like the menu itself. */
   async function inner({ most = 40, time = 9000 } = {}) {
     const end = Date.now() + time, out = [], late = [], groups = new Map(), also = new Map(), inBox = box;
-    const dark = [...inBox.querySelectorAll('a[href]')].filter(a => !shown(a) && squash(a.textContent));
+    // (a list folded to no height still has its links laid out below it)
+    const flat = (a) => { for (let e = a.parentElement; e && inBox.contains(e); e = e.parentElement) if (e.getBoundingClientRect().height < 3 && getComputedStyle(e).overflowY !== 'visible') return true; return false; }, lit = (a) => shown(a) && !flat(a);
+    const dark = [...inBox.querySelectorAll('a[href]')].filter(a => !lit(a) && squash(a.textContent));
     for (const a of dark.slice(0, 200)) {
       let t = null, p = a.parentElement, more = [];
       for (; p && inBox.contains(p) && !t; p = p.parentElement) {
         if (p.closest('details:not([open])')) break;
-        const c = [...p.querySelectorAll('button, [role=button], [aria-expanded], a, summary, i, span, div, svg')].filter(e => !e.contains(a) && shown(e) && (e.matches('button, [role=button], [aria-expanded], a') || getComputedStyle(e).cursor === 'pointer') && !e.matches('summary'));
+        const c = [...p.querySelectorAll('button, [role=button], [aria-expanded], a, summary, i, span, div, svg')].filter(e => !e.contains(a) && shown(e) && (e.matches('button, [role=button], [aria-expanded], a, [class*="toggle" i]') || getComputedStyle(e).cursor === 'pointer') && !e.matches('summary'));
         t = c.find(e => e.hasAttribute('aria-expanded') && !real(e)) || c.find(e => e.matches('button, [role=button]')) || c.find(e => !real(e)) || c[0] || null;
         if (t) more = c.filter(e => e !== t && num(e) !== null && !real(e) && e.getBoundingClientRect().width < 90).reverse().slice(0, 2);   // the small arrow in or beside it
       }
@@ -395,7 +397,7 @@ export function menuInPage() {
     const menuT = T, menuS = S, where = location.href, before = [...inBox.querySelectorAll('a[href]')].filter(shown);
     for (const [first, links] of groups) {
       if (out.length >= most || Date.now() > end || location.href !== where) { late.push(...links.filter(a => !known(a))); continue; }
-      let t = first, open = [], veils = new Map(), shownBefore = [];
+      let t = first, press = go, open = [], veils = new Map(), shownBefore = [];
       const arrows = also.get(first) || [], says = (e) => /toggle|arrow|caret|chevron|expand|plus|sub-?menu/i.test(e.getAttribute('class') || '');
       for (const way of first.tagName === 'A' && arrows.some(says) ? [...arrows.filter(says), first] : [first, ...arrows]) {
         if (num(way) === null || !way.isConnected) continue;
@@ -404,8 +406,12 @@ export function menuInPage() {
         T = t; noisy = new Map(); S = snap();
         veils = new Map(links.map(a => [a, hidersOf([a])]));
         shownBefore = [...inBox.querySelectorAll(ITEMS)].filter(e => shown(e));
-        go(t);
-        for (let i = 0; i < 6; i++) { await sleep(70); finish(); open = links.filter(a => a.isConnected && shown(a)); if (open.length && i > 1) break; }
+        // (a script that hears both the finger and the click of one press opens and shuts the list again: then the click alone)
+        for (press of [go, (e) => e.click()]) {
+          press(t);
+          for (let i = 0; i < 6; i++) { await sleep(70); finish(); open = links.filter(a => a.isConnected && lit(a)); if (open.length && i > 1) break; }
+          if (open.length || !inBox.isConnected || !before.some(shown) || location.href !== where || real(t)) break;
+        }
         if (open.length || !inBox.isConnected || Date.now() > end) break;
         // a press that shut the whole menu: opened again for the next
         if (!before.some(shown)) { go(menuT); for (let i = 0; i < 6 && !before.some(shown); i++) { await sleep(70); finish(); } }
@@ -423,8 +429,8 @@ export function menuInPage() {
       const name = [t, t.parentElement?.querySelector('a, span')].map(e => (e && e.querySelector('*') ? squash(e.innerText) : e && squash(e.textContent)) || '').find(s => /[^\W_]{2}|[^\x00-\x7f]{2}/.test(s)) || t.getAttribute('aria-label') || '';
       // only what the press showed: a link beside it that stayed out of sight is none of its
       out.push({ t: num(t), link: real(t), name: name.slice(0, 40), hiders: [...new Set(open.flatMap(a => veils.get(a) || []))], ...got, back: back ? num(back) : null, links: open.map(a => ({ id: num(a), text: words(a).slice(0, 80) })).filter(l => l.id !== null) });
-      go(back && !shown(t) ? back : t);
-      for (let i = 0; i < 5; i++) { await sleep(60); finish(); if (!open.some(shown)) break; }
+      press(back && !shown(t) ? back : t);
+      for (let i = 0; i < 5; i++) { await sleep(60); finish(); if (!open.some(lit)) break; }
     }
     T = menuT; S = menuS;
     // what no press showed is not shown in the copy either, only told
