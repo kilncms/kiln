@@ -24,28 +24,28 @@ const TOKEN_URL = 'https://github.com/login/oauth/access_token';
 export const CITIES = Object.freeze(['enam', 'wnam', 'weur', 'apac']);
 /** Milliseconds before each round of asking from here (and then from every city). */
 export const ASK_WAITS = Object.freeze([0, 400, 1000, 2000]);
-/** One city that does not answer must not keep a person waiting. */
-const CITY_MS = 4000;
+/** A place that does not answer must not keep a person waiting. A renewal is given longer: its answer must not be lost. */
+const CITY_MS = 4000, LONG_MS = 10000;
 /** And after this long, whatever is left to try, the person is told to press once more. */
 const ALL_MS = 15000;
 
-/** GitHub looked at what was asked: a token, or an `error` that is about it. Anything else says nothing about the code. */
-const answered = (tok) => !!(tok && (tok.access_token || typeof tok.error === 'string'));
+/** GitHub looked at what was asked: a token, or an `error` that is about it. A 429 or a 5xx says nothing about it, whatever its body says. */
+const answered = (tok, status) => !!tok.access_token || (typeof tok.error === 'string' && status !== 429 && status < 500);
 
 /** One question to GitHub, from wherever this runs (other-city/index.js asks with it too). */
 export async function ask(body) {
   const res = await fetch(TOKEN_URL, {
-    method: 'POST', headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'User-Agent': UA }, body: JSON.stringify(body),
+    method: 'POST', headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'User-Agent': UA }, body: JSON.stringify(body), signal: AbortSignal.timeout(LONG_MS),
   });
   const tok = await res.json().catch(() => null);
   return { status: res.status, tok: tok && typeof tok === 'object' ? tok : {} };
 }
 
-async function askFrom(env, city, body) {
+async function askFrom(env, city, body, ms) {
   let timer;
   try {
     const there = env.ELSEWHERE.get(env.ELSEWHERE.idFromName(`github-token:${city}`), { locationHint: city });
-    const late = new Promise((_, no) => { timer = setTimeout(() => no(new Error('late')), CITY_MS); });
+    const late = new Promise((_, no) => { timer = setTimeout(() => no(new Error('late')), ms); });
     const res = await Promise.race([there.fetch('https://elsewhere.invalid/', { method: 'POST', body: JSON.stringify(body) }), late]);
     const out = await res.json();
     return { status: Number(out.status) || 0, tok: out.tok && typeof out.tok === 'object' ? out.tok : {} };
@@ -65,6 +65,7 @@ export async function askForToken(env, creds, body, { waits = ASK_WAITS, once = 
   const until = Date.now() + ALL_MS;
   let tok = {}, status = 0, tries = 0, from = 'here';
   const done = () => {
+    if (!answered(tok, status)) { const { error, ...rest } = tok; tok = rest; }   // so that nobody reads an `error` that is not about what was asked
     // How often GitHub turned the service away, for the operator: only when it did.
     if (tries > 1) console.warn(JSON.stringify({ evt: 'github_code_swap_asked_again', tries, status, from, ok: !!tok.access_token }));
     return { tok, status, tries, from };
@@ -74,17 +75,17 @@ export async function askForToken(env, creds, body, { waits = ASK_WAITS, once = 
     if (wait) await sleep(wait);
     tries++; from = 'here';
     try { ({ tok, status } = await ask(full)); } catch { tok = {}; status = 0; }
-    if (answered(tok)) return done();
+    if (answered(tok, status)) return done();
     // Only a plain "not now" may be asked again elsewhere when the asking itself may use something up.
     if (once && status !== 429) return done();
     if (!env.ELSEWHERE) continue;
     for (const city of CITIES) {
       if (Date.now() > until) break;
-      const out = await askFrom(env, city, full);
+      const out = await askFrom(env, city, full, once ? LONG_MS : CITY_MS);
       tries++;
       if (!out) { if (once) return done(); continue; }
       from = city; tok = out.tok; status = out.status;
-      if (answered(tok)) return done();
+      if (answered(tok, status)) return done();
       if (once && status !== 429) return done();
     }
   }

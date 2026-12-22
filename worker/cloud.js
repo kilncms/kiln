@@ -2991,6 +2991,9 @@ export function isCloudAdmin(sess, env) {
   return !!env.CLOUD_ADMIN && sess.login === env.CLOUD_ADMIN;
 }
 
+/** The operator's own account in the lists of customers: the GitHub one, also when they came in by Google and so by another account. */
+const ownAccount = async (sess, env) => (await operatorAccountId(env)) || sess.account_id;
+
 // When Kiln was added to each site's repository from the dashboard (or found
 // already there). The columns arrive with migration 0003; a database it has
 // not reached answers as if nothing were recorded, and nothing else changes.
@@ -5523,7 +5526,7 @@ export async function handleCloud(request, env, url, path, tools = {}) {
       // While AUTO_NOTES is on (or "mine"), what the automatic notes see of each person is collected on the same reading.
       const collected = autoNotesMode(env) !== 'off' ? [] : null;
       // The same reading the morning summary lists from (peopleNow), so the page and that mail name the same people.
-      try { people = await peopleNow(env, rows, { asking: sess.account_id, facts, collect: collected }); }
+      try { people = await peopleNow(env, rows, { asking: await ownAccount(sess, env), facts, collect: collected }); }
       // `customers_not_read` lets the admin page say so: without it a failed read looks the same as an older service.
       catch (e) { console.warn(JSON.stringify({ evt: 'cloud_customers_not_read', detail: String(e?.message || e).slice(0, 160) })); people = { customers_not_read: true }; }
       // Each customer's card, and what people said they came for, left for and asked for. Only added, and left
@@ -5700,7 +5703,7 @@ export async function handleCloud(request, env, url, path, tools = {}) {
       // Every note written to a customer and every reply, newest first, whatever AUTO_NOTES says (auto-notes-admin.js mailLog).
       'GET /admin/cloud/mail': async () => answering(async () => {
         const rows = await operatorSiteRows(env);
-        const { customers } = buildCustomers(await customerAccounts(env), rows, { asking: sess.account_id, card: await cardFactsOrNone(env) });
+        const { customers } = buildCustomers(await customerAccounts(env), rows, { asking: await ownAccount(sess, env), card: await cardFactsOrNone(env) });
         return mailLog(env, url.searchParams, { customers, rows, leftOut: customers.filter(c => c.operator || c.off_list).map(c => c.id) });
       }),
     }[`${request.method} ${path}`];
@@ -5717,7 +5720,7 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     if (path === '/admin/cloud/customers.csv' && request.method === 'GET') {
       if (!cardOn(env)) return json({ ok: true, recording: false });
       try {
-        const { customers } = buildCustomers(await customerAccounts(env), await operatorSiteRows(env), { asking: sess.account_id });
+        const { customers } = buildCustomers(await customerAccounts(env), await operatorSiteRows(env), { asking: await ownAccount(sess, env) });
         const timeZone = operatorTimeZone(env);
         // Two more columns while CAME_FROM_PAGES is on (they sit with the other came-from columns), and three more while
         // FIRST_QUESTIONS is on: what each person said on their first visit.

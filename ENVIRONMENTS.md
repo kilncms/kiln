@@ -500,7 +500,7 @@ and are never in a file. A self-hosted worker needs only the rows marked
 | `ALLOWED_ORIGINS` | variable | the site addresses allowed to sign in (comma-separated). Kiln Cloud sites are allowed from the database instead | you write it | everywhere (self-host too) |
 | `CLOUD_DASHBOARD` | variable | where a customer is sent after signing in to the dashboard (`/cloud/callback` for GitHub, `/google/callback` for Google) | the dashboard's address | staging, production |
 | `CLOUD_ADMIN` | variable | GitHub login of the operator, compared only when `CLOUD_ADMIN_ID` is not set | the owner's login | staging, production |
-| `CLOUD_ADMIN_ID` | variable | numeric GitHub id of the operator; when set, it alone decides | `gh api user --jq .id` | staging, production |
+| `CLOUD_ADMIN_ID` | variable | numeric GitHub id of the operator; when set, it alone decides for a GitHub sign-in | `gh api user --jq .id` | staging, production |
 | `CLOUD_ADMIN_GOOGLE` | secret | Google's own number for the one Google account that may also open the operator's pages. Unset, only the GitHub person can | the `google_sub` of that account in the database | production, optional |
 | `AI_MODEL` | variable | overrides the model AI assist uses | optional | where AI assist is on |
 | `NOTIFY_FROM` | variable | the From address on operator notes | optional; the default is `notify@kilncms.com` | with the `NOTIFY` binding |
