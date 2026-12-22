@@ -6,6 +6,10 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- `kiln rescue --menu-shim`: a page with a picture that floats up and down, or anything else that moves by itself, keeps its phone menu. The page is looked at with and without its menu, and may differ in nothing else; what moves stood elsewhere the second time, and on a slower computer the menu was refused for that.
+
 ## [0.19.38] - 2026-12-22
 
 ### Fixed

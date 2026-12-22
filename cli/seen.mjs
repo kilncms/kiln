@@ -283,8 +283,11 @@ export function seenInPage() {
   }
   /** Was this part, or anything in it, in sight before now? */
   const saw = (el) => { const ks = new Set([el, ...el.querySelectorAll('*')].map(e => e.getAttribute(K)).filter(k => k !== null)), t = squash(el.textContent); for (const v of recs.values()) if (sure(v) && (v.k !== null ? ks.has(v.k) : ks.size === 0 && v.t === t && v.h === (el.href || ''))) return true; return false; };
-  /** What stands where, for a page looked at twice. */
-  const places = () => { const l = look(); stack(l); return l.filter(x => !x.late).map(x => ({ k: x.k, t: x.t, kind: x.kind, i: x.i, b: x.b, o: !x.over })); };
+  /** The parts something moves, sizes or fades as we look: a picture that floats up and down stands elsewhere at every look. */
+  const GOES = /^(transform|translate|scale|rotate|offset(Distance|Path)|left|top|right|bottom|inset|margin|padding|width|height|max|min|fontSize|letterSpacing|lineHeight|gap|flex|opacity|visibility|display|clip)/;
+  const going = () => new Set(document.getAnimations().filter(a => { try { return a.playState === 'running' && a.effect.getKeyframes().some(f => Object.keys(f).some(p => GOES.test(p))); } catch { return false; } }).map(a => a.effect.target));
+  /** What stands where, for a page looked at twice. `m`: it moves by itself. */
+  const places = () => { const l = look(), on = going(), m = (el) => { for (let e = el; e && on.size; e = e.parentElement) if (on.has(e)) return true; return false; }; stack(l); return l.filter(x => !x.late).map(x => ({ k: x.k, t: x.t, kind: x.kind, i: x.i, b: x.b, o: !x.over, m: m(x.el) })); };
   window.__kilnEyes = { note, hidden, told, folds, saw, places, blank, clear: () => { recs.clear(); byPart.clear(); stood.clear(); veiled.clear(); owns.clear(); } };
 }
 

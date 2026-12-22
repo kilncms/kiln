@@ -351,6 +351,8 @@ const WAYS = {
   // lists that open and shut only after a while; and menu links that come in one after the other, the last of them lower than the window
   slow: { header: T + NAV(['Rye', 'Oat', 'Malt', 'Fig'].map(n => `<li class="has"><a href="/slow/#${n}">${n}</a><button class="more">+</button><ul class="low"><li><a href="/slow/#${n}l">${n} loaf</a></li></ul></li>`).join('')), css: `${Q}.q .low{max-height:0;overflow:hidden;display:block;transition:max-height .5s}.q .op>.low{max-height:200px}`, js: `${ROOMY}document.querySelectorAll('.more').forEach(b => b.onclick = () => setTimeout(() => b.parentNode.classList.toggle('op'), 400));` },
   row: { header: T + NAV(Array.from({ length: 16 }, (_, i) => `<li><a href="/row/#${i}">Stop ${i}</a></li>`).join('')), css: `${Q}.q.o{max-height:260px;overflow-y:auto}.q li{opacity:0;padding:5px}.q li.on{opacity:1}@media(min-width:800px){.q li{opacity:1}}`, js: `${ROOMY}document.querySelector('.t').addEventListener('click', () => document.querySelectorAll('#p li').forEach((l, i) => setTimeout(() => l.classList.add('on'), 90 * i)));` },
+  // a picture and a line of words that never stand still
+  floats: { header: T + NAV(''), css: `${Q}@keyframes up{from{transform:translateY(-140px)}to{transform:translateY(160px)}}@keyframes by{from{margin-left:0}to{margin-left:190px}}.fly{display:block;animation:up .73s linear infinite alternate}.run{animation:by 1.1s linear infinite alternate}`, js: ROOMY, after: '<div class="show"><img class="fly" width="90" height="60" alt="A loaf" src="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%2290%22 height=%2260%22%3E%3Crect width=%2290%22 height=%2260%22 fill=%22%23a63%22/%3E%3C/svg%3E"><p class="run">Fresh today</p></div>' },
   // buttons of lists whose names sound like an effect
   called: { header: T + NAV(['reset-list btn', 'toggle remove-all-styles', 'js-login-logout-toggle'].map((c, i) => `<li><button class="${c}">Kind ${i}</button><ul class="low"><li><a href="/called/#l${i}">Loaf ${i}</a></li></ul></li>`).join('')), css: `${Q}.q .low{display:none}.q .op>.low{display:block}`, js: `${ROOMY}document.querySelectorAll('.q button').forEach(b => b.onclick = () => b.parentNode.classList.toggle('op'));` },
   // buttons nothing tells of, that ask for what empties and signs out by a picture, a script, another window and an address
@@ -693,6 +695,25 @@ test('menus, in a browser: words and links the old site never let anybody see st
     } finally { await page.close(); }
   }
   for (const w of ['Trade price 1.10', 'Staff line 0199']) assert.ok(report.includes(`"${w}"`), `the report names ${w}`);
+});
+test('menus: what moves by itself is no sign that the menu changed the page, and everything else still is', () => {
+  const at = (k, y, more = {}) => ({ k, t: `part ${k}`, kind: 'text', i: 0, b: [0, y, 100, 20], o: true, m: false, ...more }), page = [at('1', 0), at('2', 40), at('3', 80, { m: true })];
+  assert.deepEqual(MENUS.differs(page, [at('1', 0), at('2', 40), at('3', 160, { m: true, o: false })]), []);
+  assert.deepEqual(MENUS.differs(page, [at('1', 0), at('2', 40), at('3', 95)]), [], 'it had come to rest in one of the two');
+  assert.deepEqual(MENUS.differs(page, page.slice(0, 2)), [], 'or was out of sight just then');
+  assert.deepEqual(MENUS.differs(page, [at('1', 0), at('2', 48), page[2]]), ['part 2']);
+  assert.deepEqual(MENUS.differs(page, [at('1', 0, { o: false }), page[1], page[2]]), ['part 1']);
+  assert.deepEqual(MENUS.differs(page, [page[1], page[2]]), ['part 1']);
+  assert.deepEqual(MENUS.differs(page, [...page, at('4', 120)]), ['part 4']);
+});
+test('menus, in a browser: a page with a picture that floats up and down keeps its phone menu', { skip: SKIP, timeout: 900000 }, async () => {
+  const { b, url, report } = await ready('ways'), page = await b.newPage({ viewport: { width: 390, height: 844 } });
+  try {
+    await page.goto(`${url}/floats/`); await press(page);
+    const seen = await inSight(page);
+    for (const w of ['First', 'Fourth']) assert.ok(seen.includes(w), `${w} in ${seen}`);
+    assert.doesNotMatch(report, /Phone menu: look at [^\n]*\/floats\//);
+  } finally { await page.close(); }
 });
 test('menus, in a browser: every list under a finger is there, however many and however deep', { skip: SKIP, timeout: 900000 }, async () => {
   const { b, url, report } = await ready('ways'), page = await b.newPage({ viewport: { width: 390, height: 844 } }), all = new Set(), look = async () => { await page.waitForTimeout(40); for (const w of await inSight(page)) all.add(w); };
