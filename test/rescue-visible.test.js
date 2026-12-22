@@ -403,13 +403,15 @@ test('visible, in a browser: a folder named from where the command runs (--out=s
   assert.equal(r.code, 0, r.out);
   const report = readFileSync(path.join(TMP, 'beside', 'RESCUE-REPORT.md'), 'utf8');
   assert.ok(!/did not come across|do not show/.test(report), report);
-  for (const href of ['', 'still/']) assert.equal(readFileSync(path.join(TMP, 'beside', href, 'index.html'), 'utf8'), readFileSync(path.join(looks.with.dir, href, 'index.html'), 'utf8'), 'the same pages as with the folder named in full');
+  // (three pages are looked at side by side, and a rule is named s1, s2... by the page that needed it first: the names may change places from run to run)
+  const page = (...at) => { const names = []; return readFileSync(path.join(...at, 'index.html'), 'utf8').replace(/(?<=data-kiln-shown=")[^"]*/g, v => v.split(' ').map(n => { if (!names.includes(n)) names.push(n); return `rule ${names.indexOf(n) + 1}`; }).join(' ')); };
+  for (const href of ['', 'still/']) assert.equal(page(TMP, 'beside', href), page(looks.with.dir, href), 'the same pages as with the folder named in full');
 });
 
-test("the old site's own phone menu is not tried out or written into a copy unless it is asked for (it could show what the old site kept hidden)", async () => {
+test("the old site's own phone menu is tried out in a copy that may have the small script for it, and kiln rescue asks for that", async () => {
   const asked = [], page = { id: 'a', url: 'https://old.example/', href: '/', html: '<!doctype html><body><p>Hello</p></body>', stamped: '<!doctype html><body><p data-kx="0">Hello</p></body>' };
   const run = async (o) => { try { await compareAll({ checker: { original: async (w) => { asked.push(w.menu); throw new Error('far enough'); } }, rules: [], pages: [page], clean: (_, h) => h, fetch: async () => {}, until: Date.now() + 5000, ...o }); } catch { /* only what the browser was asked for counts here */ } };
   await run({}); await run({ menus: true }); await run({ menus: true, shim: false });
   assert.deepEqual(asked, [false, true, false]);
-  assert.doesNotMatch(readFileSync(new URL('../cli/rescue.mjs', import.meta.url), 'utf8'), /menus: true/);
+  assert.match(readFileSync(new URL('../cli/rescue.mjs', import.meta.url), 'utf8'), /shim: !!args\['menu-shim'\], menus: true/);
 });

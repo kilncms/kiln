@@ -16,6 +16,7 @@
     "render.mjs",
     "visible.mjs",
     "menus.mjs",
+    "seen.mjs",
     "new.mjs",
     "telemetry.mjs",
     "prepack.mjs",
