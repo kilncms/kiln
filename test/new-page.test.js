@@ -167,3 +167,28 @@ test('main.js: every page it makes goes through readyPage, and a missing file or
   assert.match(make, /said\(noPostList\(/);
   assert.doesNotMatch(make, /see the docs|needs a data-cms-list/);
 });
+
+test('main.js: a site with templates is made from them as before; one without, from its own pages', () => {
+  const make = main.slice(main.indexOf('function newContent()'), main.indexOf('/** Today, as this site'));
+  const own = main.slice(main.indexOf('function ownPagesForm('), main.indexOf('function newIsMade('));
+  const done = main.slice(main.indexOf('function newIsMade('), main.indexOf('function menuEditor()'));
+  // the choice is made once, by whether the site has templates, before anything is read or written
+  assert.match(own, /s\.templates \? null : offers\(/);
+  assert.ok(make.indexOf('await own.chosen(kind)') < make.indexOf('commitFiles('));
+  assert.ok(make.indexOf('if (chosen) {') < make.indexOf("if (kind === 'post') {"));
+  assert.match(make, /chosen \? null : await getFile\(state\.gh, cfg\.repo, filePath, branch\)/, 'the look at the address a templated site has stays');
+  // the fields are out of sight until the site is known to have none
+  assert.match(make, /<div id="kiln-np-own" hidden>/);
+  assert.ok(own.indexOf('if (s.templates') < own.indexOf("at('own').hidden = false"));
+  // the page goes through readyPage like every other, and the draft fills only the new text
+  assert.match(make, /origin: location\.origin, ready,/);
+  assert.match(make, /draft: \(html, keys\) => aiDraft\(html, \[keys\.body\]\)/);
+  // the menu is offered to someone who may change it on every page
+  assert.match(own, /hasFeature\('menu'\) && pageInScope\(''\)/);
+  // Undo takes files away, which the service allows the owner alone
+  assert.match(done, /const canUndo = mode !== 'editor'/);
+  // an Undo that did not happen leaves the way to the page as it was; one that did leaves no button to a page that is gone
+  assert.equal(done.split('open.disabled = shut').length - 1, 2);
+  assert.match(done, /undo\.remove\(\); open\.remove\(\);/);
+  assert.doesNotMatch(own + done, /Kiln (?:cannot|does|makes|will)/);
+});
