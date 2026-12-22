@@ -66,6 +66,7 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The report an owner reads in the dashboard leaves out every sentence meant for somebody at a terminal, and says what can be done about a form that stopped working.
 - On our hosting, a redirect or a header for an address with letters beyond a to z, such as `/café`, works. It was sent as it stood in the file, and visitors' browsers ask for `/caf%C3%A9`.
 - On our hosting, a suggestion pushed while the copy of its preview before was failing is shown. It waited for the next push.
+- When GitHub takes no more requests for a while, the dashboard says that GitHub did not answer. It said the Kiln app was not installed on the repository.
 
 ## [0.19.34] - 2026-12-21
 

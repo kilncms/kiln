@@ -43,7 +43,7 @@
  * Nothing about a person is stored here: who may come in is the site's People list, as before.
  */
 
-import { hostingOn, membersGateOn, shutGate, hostingSentence, membersArea, readTree, builtKind, BUILT_BRANCH, SIGN_IN_FILE, FIRST_PAGE, CLOSED_FILE } from './hosting.js';
+import { hostingOn, membersGateOn, shutGate, hostingSentence, membersArea, readTree, builtKind, BUILT_BRANCH, SIGN_IN_FILE, FIRST_PAGE, CLOSED_FILE, noAccess } from './hosting.js';
 import { isSignInPage } from '../src/members-area.js';
 import { gh, commitChange, prepareSentence, PrepareError, VIA_KILN } from './prepare.js';
 import { publishingLook } from './host-signals.js';
@@ -274,7 +274,7 @@ async function swapUntil(env, id) { try { return await notedUntil(env.kiln_cloud
 /** The site's repository as it stands: { meta, tree, area, built } or { code }. */
 async function read({ token, repo }) {
   const res = await gh(token, 'GET', `/repos/${repo}`);
-  if ([401, 403, 404].includes(res.status)) return { code: 'no_access' };
+  if (await noAccess(res)) return { code: 'no_access' };
   if (!res.ok) return { code: 'github' };
   const meta = await res.json();
   const tree = await readTree({ token, repo, branch: meta.default_branch || 'main' });
@@ -320,7 +320,8 @@ export async function areaLook({ env, token, site, kept, hosting, addresses, fet
     return { area: out, branch: now.tree.branch };
   }
   const up = !!row && !!row.deployed_at && row.state !== 'ended';
-  const swapping = Math.max(await swapUntil(env, site.id), owed && up && row.deployed_at >= owed.at ? Number(row.deployed_at) + SWAP_MS : 0), lately = !!owed || swapping > Date.now() - LATELY_MS;
+  // A copy that went up after the closing began took the place of one with the pages, unless the gate was shut by then.
+  const swapping = Math.max(await swapUntil(env, site.id), owed && up && row.deployed_at >= owed.at && !(await shutThrough(env, site.id, owed)) ? Number(row.deployed_at) + SWAP_MS : 0), lately = !!owed || swapping > Date.now() - LATELY_MS;
   if (up && (lately || area.state === 'closed')) {
     const got = await inARow(addresses, fetchImpl, lately ? IN_A_ROW : 1);
     if (got.includes('open')) out.closing = 'open';
@@ -363,9 +364,9 @@ export async function closingsOwed(env) {
     }
   } catch { return out; }
 }
-/** `up`: when the copy without the pages went up, for one that somebody else made (GitHub's notice). */
-export async function forgetClosing(env, id, { up = 0 } = {}) {
-  if (Number(up) + SWAP_MS > Date.now()) await swapping(env, id);
+/** `up`: when the copy without the pages went up, for one that somebody else made (GitHub's notice), and `owed` the closing it ended. */
+export async function forgetClosing(env, id, { up = 0, owed = null } = {}) {
+  if (Number(up) + SWAP_MS > Date.now() && !(await shutThrough(env, id, owed))) await swapping(env, id);
   try { await env.KILN.delete(closingKey(id)); } catch { /* the next run looks again */ }
 }
 
@@ -462,14 +463,30 @@ async function takeDown(env, { site, commit, publish, open = false }) {
   return { sent, gateShut: await shut(env, site) };
 }
 
-/** The last resort: whatever holds the copy, nobody is let in from here on. True when that was done; never throws, and the five-minute run shuts it again. */
-async function shut(env, site) {
+/** When the site's gate was last shut, or 0. */
+async function shutAt(env, id) { try { return await notedUntil(env.kiln_cloud, shutKey(id)); } catch { return 0; } }
+/**
+ * Was the gate shut after the commit of this closing (`owed`) was made? Then no copy with the pages has let anybody in
+ * since (hosted.js publishSite), and the copy without them changes nothing at any address that has to be waited for.
+ */
+const shutThrough = async (env, id, owed) => !!owed?.sha && await shutAt(env, id) >= owed.at;
+
+/**
+ * The last resort: whatever holds the copy, nobody is let in from here on. True when that was done; never throws, and
+ * the five-minute run shuts it again. The note goes first, so that a copy under way, which holds the pages and a gate
+ * with its secret, stops before it goes up. No new note when it was shut before and nothing has gone up since: a copy
+ * under way then is the one without the pages.
+ */
+export async function shut(env, site) {
   try {
     const row = await upNow(env, site.id);
     if (!row?.name) return false;
-    // Noted first, so that a copy under way, which holds the pages and a gate with its secret, stops before it goes up.
-    try { await noteUntil(env.kiln_cloud, shutKey(site.id), Date.now()); } catch { /* a database without `gates` */ }
-    const was = await shutGate(env, row.name);
+    const note = async (at) => { try { await noteUntil(env.kiln_cloud, shutKey(site.id), at); } catch { /* a database without `gates` */ } };
+    const already = await shutAt(env, site.id) > (Number(row.deployed_at) || 0);
+    if (!already) await note(Date.now());
+    let was;
+    try { was = await shutGate(env, row.name); } catch (e) { if (!already) await note(0); throw e; }   // it is not shut, and is not called so
+    if (was && already) await note(Date.now());
     // What is up is no copy of any commit now: whatever becomes of the area, the next look at the site copies it afresh, and a gate that should be open gets its secret back.
     await env.kiln_cloud.prepare('UPDATE hosting SET commit_sha = NULL WHERE site_id = ?').bind(site.id).run();
     if (was) await swapping(env, site.id);   // shut already: nothing changes at any address
@@ -479,7 +496,7 @@ async function shut(env, site) {
 }
 
 /** Was the site's gate shut after `at`? A copy that began before that is of the site as it was with its members area (hosted.js publishSite). */
-export async function shutSince(env, id, at) { try { return await notedUntil(env.kiln_cloud, shutKey(id)) > at; } catch { return false; } }
+export const shutSince = async (env, id, at) => await shutAt(env, id) > at;
 
 /** After an area was found open and a copy without it went up: is a stranger turned away at every address, several times in a row? Asked for ten seconds at most. */
 async function turnedAway(addresses, fetchImpl, wait = 1000) {
@@ -509,9 +526,10 @@ async function finish(env, { token, site, owed, address, publish }) {
     sha = ['on', 'no_sign_in'].includes(now.area.state) ? (await commitClosed({ token, repo: site.repo, why: WAS_OPEN })).sha : now.tree.head;
     await oweClosing(env, site.id, { at: owed.at, sha, open: true, late: true });
   }
+  const wasShut = await shutThrough(env, site.id, owed);
   const out = await publish(sha);
   if (!(out?.state === 'live' && out.deployed_at !== site.deployed_at)) { await shut(env, site); return false; }
-  await swapping(env, site.id);
+  if (!wasShut) await swapping(env, site.id);
   if (owed.open && await gateAnswers([address]) === 'open') return false;
   await forgetClosing(env, site.id);
   return true;
