@@ -150,7 +150,7 @@ test('one press makes the area: two pages in the site\'s own look in one commit,
   assert.match(commit.message, /^Members area made \(via Kiln\)/);
   const first = w.gh.read('members/index.html'), door = w.gh.read('members-login.html');
   for (const html of [first, door]) { assert.match(html, /<h1[^>]*>Members<\/h1>/); assert.match(html, /kiln-config\.js/); assert.match(html, /kiln\.js/); assert.match(html, /class="topnav"/, 'it has the site\'s own top'); }
-  assert.match(first, /Start writing here\./);
+  assert.match(first, /<p[^>]*><br><\/p>/); assert.doesNotMatch(first, /Start writing here/, 'no words of ours on a page that is public to its members');
   assert.ok(door.includes(SIGN_IN_WAYS) && door.includes(SIGN_IN_SCRIPT));
   assert.doesNotMatch(door, /data-cms-repeat="post_list/, 'the buttons are not words to edit');
   assert.equal((await w.open('/members/')).headers.get('Location'), `${AT}/members-login.html?to=%2Fmembers%2F`);
@@ -537,7 +537,7 @@ test('a pass opens every members page, so an editor needs the whole of members/ 
 
 test('areaPages: a site none of whose pages can be read apart still gets two plain pages that work', () => {
   const { first, signIn } = areaPages({ texts: new Map([['index.html', '<p>x']]), worker: SERVICE, repo: 'a/</script>b' });
-  assert.match(first, /<h1 data-cms="page_title">Members<\/h1>/); assert.match(first, /Start writing here/); assert.match(first, /kiln\.js/);
+  assert.match(first, /<h1 data-cms="page_title">Members<\/h1>/); assert.match(first, /<div data-cms="page_body"><p><br><\/p><\/div>/); assert.match(first, /kiln\.js/);
   assert.ok(signIn.includes(SIGN_IN_SCRIPT)); assert.match(signIn, /window\.KILN = window\.KILN \|\| \{"repo":"a\/\\u003c\/script>b"/);
   assert.ok(signIn.indexOf('kiln-config.js') < signIn.indexOf('window.KILN ='), 'the site\'s own settings come first');
 });

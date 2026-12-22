@@ -555,19 +555,19 @@ export function publishSheetCss(mobileMq) {
 .kiln-ps-drop:hover,.kiln-ps-drop:focus-visible{color:#b91c1c;border-color:#fca5a5;background:#fef2f2;outline:none}
 .kiln-ps-sub{font:600 11.5px var(--kiln-font);color:#6b7280;margin:8px 0 3px}
 .kiln-ps-line{display:grid;grid-template-columns:46px 1fr;gap:8px;align-items:baseline;margin:3px 0}
-.kiln-ps-tag{font:600 9.5px var(--kiln-font);letter-spacing:.08em;text-transform:uppercase;color:#9ca3af}
+.kiln-ps-tag{font:600 9.5px var(--kiln-font);letter-spacing:.08em;text-transform:uppercase;color:#6b7280}
 .kiln-ps-text{font:13.5px/1.5 var(--kiln-font);overflow-wrap:anywhere}
 .kiln-ps-before{color:#6b7280}
 .kiln-ps-after{color:#111827}
 .kiln-ps-text del{background:#fee2e2;color:#991b1b;text-decoration:line-through;border-radius:4px;padding:0 3px}
 .kiln-ps-text ins{background:#dcfce7;color:#14532d;text-decoration:none;font-weight:600;border-radius:4px;padding:0 3px}
-.kiln-ps-none{color:#9ca3af;font-style:italic}
+.kiln-ps-none{color:#6b7280;font-style:italic}
 .kiln-ps-pics{display:flex;align-items:center;gap:12px;margin:4px 0 2px}
 .kiln-ps-thumb{margin:0;display:flex;flex-direction:column;align-items:center;gap:4px}
 .kiln-ps-thumb img,.kiln-ps-nopic{width:84px;height:64px;border-radius:9px;object-fit:cover;background:#f3f4f6;border:1px solid #e5e7eb;display:block}
-.kiln-ps-nopic{display:flex;align-items:center;justify-content:center;font:11px var(--kiln-font);color:#9ca3af}
-.kiln-ps-thumb figcaption{font:600 9.5px var(--kiln-font);letter-spacing:.08em;text-transform:uppercase;color:#9ca3af}
-.kiln-ps-arrow{color:#9ca3af;font-size:16px;margin-bottom:16px}
+.kiln-ps-nopic{display:flex;align-items:center;justify-content:center;font:11px var(--kiln-font);color:#4b5563}
+.kiln-ps-thumb figcaption{font:600 9.5px var(--kiln-font);letter-spacing:.08em;text-transform:uppercase;color:#6b7280}
+.kiln-ps-arrow{color:#6b7280;font-size:16px;margin-bottom:16px}
 .kiln-ps-note{font:13px/1.45 var(--kiln-font);color:#374151;margin:3px 0}
 .kiln-ps-note--add{color:#14532d}
 .kiln-ps-note--remove{color:#991b1b}

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseBlockManifest, blockTitleFromPath, collectCmsKeys, uniquifyCmsKeys, nearGaps, yieldsTo } from '../src/editor/blocks.js';
+import { parseBlockManifest, blockTitleFromPath, collectCmsKeys, uniquifyCmsKeys, nearGaps, yieldsTo, clearOf } from '../src/editor/blocks.js';
 import { readFileSync } from 'node:fs';
 import { indexHtml, insertAfterNthTag } from '../src/engine.js';
 
@@ -166,4 +166,11 @@ test('blocks: a divider gives way to the Undo, Redo and Publish row, the pencil 
   const css = readFileSync(new URL('../src/editor/main.js', import.meta.url), 'utf8');
   assert.ok(css.includes('.kiln-block-gap.kiln-gap-yield{visibility:hidden;pointer-events:none}'));
   assert.match(css, /heldBoxes: \(\) => \['#kiln-quick', '#kiln-fab', '#kiln-sandbox-banner'/);
+});
+
+test('a tap on a part of one line opens the part: no divider comes up over the words that were touched', () => {
+  // measured on a new page at 390 px: the heading's section ends at 217, its divider is 44 px high, the text is one line
+  const boxes = [{ top: 195, bottom: 239 }, { top: 287, bottom: 331 }], words = { top: 217, bottom: 247 };
+  assert.deepEqual(clearOf(nearGaps(2, 1), boxes, words), [1], 'the one below the text still shows');
+  assert.deepEqual(clearOf([0, 1], boxes, { top: 239, bottom: 287 }), [0, 1], 'words that only touch a divider are not under it');
 });
