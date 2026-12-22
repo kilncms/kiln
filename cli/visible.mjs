@@ -1335,7 +1335,7 @@ export async function openChecker({ browser: which, held = () => null, out, shee
     const ctx = await context(), leave = () => ctx.close().catch(() => {});
     let stays = false, pressing = false;
     try {
-      const page = await ctx.newPage();
+      let page = await ctx.newPage();
       page.on('dialog', d => d.dismiss().catch(() => {}));
       let first = true, held_still = false, hands = false;
       await ctx.route('**/*', calmly((route) => {
@@ -1373,7 +1373,22 @@ export async function openChecker({ browser: which, held = () => null, out, shee
       if (!menu) return all;
       stays = true;
       const wideSeen = Object.entries(seen.wide.parts).filter(([, v]) => v.see === 2).map(([k]) => k);
-      return { ...all, leave, trial: () => { pressing = true; return within(24000, trialMenu(page, { stamped, wideSeen })).finally(leave); } };
+      // (what was pressed before can have left the menu's own script half way: a button that opens nothing is asked once more in a page fresh from the old site)
+      const again = async () => {
+        await page.close().catch(() => {});
+        pressing = held_still = hands = false; first = true;
+        page = await ctx.newPage();
+        page.on('dialog', d => d.dismiss().catch(() => {}));
+        await page.setViewportSize(WIDE);
+        await page.goto(url, { waitUntil: 'load', timeout: 12000 }).catch(() => {});
+        await page.waitForLoadState('networkidle', { timeout: 2000 }).catch(() => {});
+        pressing = held_still = true;
+        return within(20000, trialMenu(page, { stamped, wideSeen }));
+      };
+      return { ...all, leave, trial: async () => {
+        pressing = true;
+        try { const t = await within(24000, trialMenu(page, { stamped, wideSeen })); return t.state === 'shut' ? await again().catch(() => t) : t; } finally { await leave(); }
+      } };
     } finally { if (!stays) await leave(); }
   }
 
