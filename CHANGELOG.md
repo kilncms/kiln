@@ -6,15 +6,19 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.19.36] - 2026-12-22
+
 ### Added
 
-- `kiln rescue` finds what a page of the old site shows only after a while, or when an arrow or a dot is pressed: guest reviews that change by themselves, pictures that fade into each other, words that take turns in one box. It goes by what the page does, not by the names of sliders. In the copy they stand in a row that a visitor moves by hand, and none lies over another. With `--menu-shim` the old site's own arrows and dots move that row. Clocks, counters, a changing word in a heading, adverts and cookie notices are left as they are.
+- `kiln rescue` finds what a page of the old site shows only after a while, or when an arrow or a dot is pressed: guest reviews that change by themselves, pictures that fade into each other, words that take turns in one box. It goes by what the page does, not by the names of sliders. In the copy they stand in a row that a visitor moves by hand, and none lies over another. With `--menu-shim` the old site's own arrows and dots move that row. Clocks, counters, a changing word in a heading, adverts, cookie notices and lines that are true for one visit ("booked an hour ago", "good evening") are left as they are.
 - `kiln rescue --menu-shim`: a header that changes once the page is scrolled, such as white words that turn dark on a solid ground, does the same in the copy, and changes back at the top.
 - `kiln rescue --menu-shim`: the phone menu of the copy opens as it did on the old site. While the old site is open beside the copy, its menu button is pressed at the width of a phone, and the copy's button does the same with one small script: a panel that is there already, one that slides in, one that is drawn only when it is pressed, and the lists inside it. It closes by its button, a link, Escape and a press outside.
 - What comes in sight when the copy's menu opens must have been in sight in the old site's open menu: the same part, with the same words, at the same address. A link for staff or a "Log out" that a script had taken away is left out of the open menu and named in the report. Where that cannot be done, or the old menu does not open, the copy is made as before.
 - Nothing else of the page is touched by the menu. The page is, letter for letter, the one that is made without it, with the menu's own marks added. A page there was no time to open gets the menu when its menu is the same as on a page where it was tried, without any part that is not. The other pages are named in the report.
 - `kiln rescue --no-menu-check` leaves the trying of the menu out.
 - Reviews and other parts that a script put on the old page keep their look. The style rules that script wrote for them come into the copy with them.
+
+- `kiln rescue --menu-shim` opens tabs whose buttons name the part they open, also where the old page did not mark them as tabs. Only the first tab could be read in the copy.
 
 ### Changed
 
@@ -30,6 +34,7 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The page to sign in at (`/kiln`) says on each button who it is for, as it is on that site. A site whose files we keep offers its owner Google and email, and no GitHub button. It told every owner to use GitHub or Google, though an owner with only an email address signs in by email. A way the service has not switched on is not shown (`GET /healthz?repo=`).
 - A header that shows one name or logo over the picture and another once the page is scrolled shows the right one at the top of a copy. Both could stand there at once.
 - A header whose change on scrolling cannot be written down, or any such header in a copy made without `--menu-shim`, scrolls away with the page. It stayed over the page in white words on white.
+- Tabs in a copy: the tab that was open first loses its look when another one is pressed. Two of them looked open.
 - A part that a script fills and that would stand in the copy as a long heap of plain words is left out and named in the report.
 
 ## [0.19.35] - 2026-12-22

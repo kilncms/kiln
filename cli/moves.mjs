@@ -197,6 +197,7 @@ export function movesInPage() {
       const kids = alike(p);
       if (!kids || !p.checkVisibility({ visibilityProperty: true, opacityProperty: true })) continue;
       if (kids.filter(c => named.has(keyOf(c))).length > 1) continue;
+      if (kids.filter(S.calledBy).length > 1) continue;       // tabs: a visitor picks one by its name, and the copy opens them by that (OPEN_SHIM)
       const g = { p, slides: [], seen: new Set(), most: 0, moved: false, turns: false, acts: [] }, had = new Map();
       for (const el of kids) {
         const text = textOf(el), pics = pictures(el);
@@ -223,7 +224,8 @@ export function movesInPage() {
   const kind = (g) => `${g.p.tagName}.${squash(g.p.getAttribute('class'))}>${g.slides[0].el.tagName}.${[...g.slides[0].el.classList][0] || ''}`;
 
   // ── the controls beside a set ──
-  const REFUSE = /\b(cart|bag|basket|buy|order|checkout|like|share|follow|play|pause|mute|delete|remove|submit|subscribe|send|sign|log ?in|close|menu|search|print|download|call|book|donate|vote)\b/i;
+  const REFUSE = new RegExp(`\\b(${['cart|bag|basket|buy|order|check ?out|pay|purchase|like|share|follow|play|pause|mute|delete|remove|submit|subscribe|unsubscribe|send|sign|log ?in|log ?out|log ?off|register|join|close|menu|search|print|download|upload|install|call|book|reserve|donate|vote|add|save|apply|confirm|cancel|ok|okay|yes|accept|allow|agree|deny|decline|reject|dismiss|cookies?|got it',
+    'anmelden|abmelden|kaufen|bestellen|warenkorb|buchen|reservieren|bezahlen|senden|absenden|akzeptieren|zustimmen|ablehnen|schliessen|suchen', 'acheter|panier|commander|payer|envoyer|accepter|refuser|fermer|connexion', 'comprar|carrito|pagar|enviar|reservar|aceptar|rechazar|cerrar|salir'].join('|')})\\b|l\u00f6schen|schlie\u00dfen|r\u00e9server|d\u00e9connexion`, 'i');
   function controls(g) {
     const out = [], box = g.p.getBoundingClientRect();
     for (let a = g.p, up = 0; a && !isBig(a) && up < 6 && out.length < 40; a = a.parentElement, up++) {
@@ -232,7 +234,8 @@ export function movesInPage() {
         if (out.includes(t) || g.p !== t.parentElement && g.slides.some(s => s.el.contains(t)) || g.slides.some(s => s.el === t) || t.closest(`svg *, form, ${HEADER}, dialog, [role=dialog], [data-kiln-menu-toggle]`)) continue;
         const cs = getComputedStyle(t);
         if (!t.matches('button, [role=button], [role=tab], [onclick], input[type=button]') && !(cs.cursor === 'pointer' && getComputedStyle(t.parentElement).cursor !== 'pointer')) continue;
-        if (t.tagName === 'A' && !/^(#|javascript:|$)/i.test(t.getAttribute('href') || '')) continue;
+        const link = t.closest('a[href]');       // it, or what holds it, goes to another page
+        if (link && !/^(#|javascript:|$)/i.test(link.getAttribute('href'))) continue;
         const r = t.getBoundingClientRect(), text = squash(t.textContent);
         if (r.width < 3 || r.height < 3 || cs.visibility !== 'visible' || t.disabled && !g.seen.size || (t.form && /submit/i.test(t.type || '')) || REFUSE.test(`${text} ${t.getAttribute('aria-label') || ''} ${t.title || ''}`) || NOTICE.test(`${t.id} ${t.getAttribute('class') || ''}`)) continue;
         const row = [...t.parentElement.children].filter(x => x.tagName === t.tagName).length === new Set(g.slides.map(s => s.same).filter(n => n >= 0)).size;
@@ -247,6 +250,10 @@ export function movesInPage() {
   // ── words a script puts in the place of others ──
   const swaps = new Map();       // the box → { states: Map(words → html), round }
   const LETTERS = (t) => t.replace(/[\d\s.,:/%-]+/g, '');
+  const bag = (t) => t.split(' ').sort().join(' ');
+  /** A short line that is true for one visitor or for this minute. It is never written into a page for everybody. */
+  const OF_NOW = /\b(ago|just now|right now|at the moment|today|tonight|tomorrow|good (morning|afternoon|evening|night)|welcome back|(open|closed) now|(we are|we're|currently) (open|closed)|(people|person|visitors?|guests?|others?|customers?|folks) (are|is|have|has|just)|(in|to) (their|your) (cart|basket|bag)|last (booked|bought|ordered)|just (booked|bought|ordered)|only (\w+ )?left|left in stock)\b/i;
+  const ofNow = (t) => words(t) <= 14 && OF_NOW.test(t);
   const steady = (el) => { let e = el; while (e && !isBig(e) && (/^(P|SPAN|B|I|EM|STRONG|A|CITE|Q|SMALL|H\d|IMG|BLOCKQUOTE|TIME|SVG)$/i.test(e.tagName) || /^inline/.test(getComputedStyle(e).display))) e = e.parentElement; return e; };
   function swapped(targets, gs) {
     let boxes = new Set();
@@ -261,7 +268,8 @@ export function movesInPage() {
     let any = false;
     for (const b of boxes) {
       if (swaps.size > 8 || !b.checkVisibility({ visibilityProperty: true, opacityProperty: true }) || noted(b) || fixedIn(b)) continue;
-      const text = squash(b.innerText), had = swaps.get(b) || { states: new Map(), round: false };
+      const had = swaps.get(b) || { states: new Map(), round: false }, now = squash(b.innerText);
+      const text = [...had.states.keys()].find(t => bag(t) === bag(now)) ?? now;       // the same words in another order: a slider that moves its slides about
       if (text.length > 1500) continue;
       if (had.states.has(text)) { if (had.states.size > 1) had.round = true; }
       else if (LETTERS(text).length >= 18 && words(text) > 3 && ![...had.states.keys()].some(t => LETTERS(t) === LETTERS(text))) { had.states.set(text, S.piece(b, true)); any = true; }
@@ -289,6 +297,8 @@ export function movesInPage() {
   async function watch({ most = 5000, known = {} } = {}) {
     const t0 = real.perf(), left = () => most - (real.perf() - t0), was = { y: scrollY, big: [document.documentElement, document.body].map(e => [e, e.getAttribute('class'), e.getAttribute('style')]) };
     const over = new Set([...document.querySelectorAll('body *')].filter(e => floating(e)));
+    const opens = window.open;
+    window.open = () => null;       // a press may not bring up another window
     const found = sets(), gs = found.filter(g => !g.small), small = found.filter(g => g.small);
     for (const g of found) look(g);
     swaps.clear();
@@ -342,6 +352,7 @@ export function movesInPage() {
       }
     }
     eye.disconnect();
+    window.open = opens;
     removeEventListener('scroll', onScroll, true);
     const out = { sets: gs.filter(g => !g.gone && !g.skipped).map(g => tell(g)),
       small: small.filter(g => g.moved).map(g => g.slides.map(s => keyOf(s.el)).filter(k => k !== null)),
@@ -362,19 +373,24 @@ export function movesInPage() {
     const near = on.filter(s => s !== first && s.at.x > first.at.r - 1).sort((a, b) => a.at.x - b.at.x)[0];
     const index = (state) => { const n = Number(state.split(',')[0]); return real_.findIndex(s => s.n === g.slides[n]?.same); };
     const goes = [], many = real_.length;
+    // dots often stand each in a list item of its own, and that item may wear the look of the lit one
+    const holder = (t) => (t.parentElement !== g.p && t.parentElement.children.length === 1 && t.parentElement.parentElement?.children.length > 1 ? t.parentElement : t);
+    const wears = (t) => { const h = holder(t); return h !== t && new Set([...h.parentElement.children].map(x => x.getAttribute('class') || '')).size > 1 ? h : t; };
     for (const t of new Set(g.acts.map(a => a.t))) {
       const acts = g.acts.filter(a => a.t === t).map(a => [index(a.from), index(a.to)]).filter(([a, b]) => a >= 0 && b >= 0);
       if (!acts.length) continue;
-      const by = acts.map(([a, b]) => (b - a + many) % many), row = [...t.parentElement.children].filter(x => x.tagName === t.tagName);
-      if (row.length === many) goes.push({ k: keyOf(t, `${id}c${goes.length}`), to: acts[acts.length - 1][1] });
-      else if (many > 2 ? by.every(x => x === 1) : /next|right|›|→|>|»/i.test(`${t.getAttribute('aria-label')} ${t.getAttribute('class')} ${t.textContent}`)) goes.push({ k: keyOf(t, `${id}c${goes.length}`), by: 1 });
+      const by = acts.map(([a, b]) => (b - a + many) % many), kin = holder(t), row = [...kin.parentElement.children].filter(x => x.tagName === kin.tagName);
+      const says = `${t.getAttribute('aria-label') || ''} ${t.getAttribute('class') || ''} ${kin.getAttribute('class') || ''} ${squash(t.textContent)}`, arrow = /(^|[^a-z])(next|prev[a-z]*|arrows?|right|left|forward|back)([^a-z]|$)|[›→>»‹←<«]/i.test(says.replace(/([a-z])([A-Z])/g, '$1 $2')) || new Set(acts.map(([, b]) => b)).size > 1;
+      if (row.length === many && !arrow) goes.push({ k: keyOf(wears(t), `${id}c${goes.length}`), to: acts[acts.length - 1][1] });
+      else if (many > 2 ? by.every(x => x === 1) : /next|right|›|→|>|»/i.test(says)) goes.push({ k: keyOf(t, `${id}c${goes.length}`), by: 1 });
       else if (by.every(x => x === many - 1)) goes.push({ k: keyOf(t, `${id}c${goes.length}`), by: -1 });
     }
     // the dot of the part that showed just then did nothing when it was pressed: it is the one left over
-    const dot = goes.length === many - 1 && many > 2 && goes.every(x => x.to !== undefined) && new Set(goes.map(x => x.to)).size === many - 1 && document.querySelector(`[${K}="${goes[0].k}"], [${M}="${goes[0].k}"]`);
+    const named_ = (k) => document.querySelector(`[${K}="${k}"], [${M}="${k}"]`), used = goes.map(x => named_(x.k));
+    const dot = goes.length === many - 1 && many > 2 && goes.every(x => x.to !== undefined) && new Set(goes.map(x => x.to)).size === many - 1 && used[0] && holder(used[0]);
     if (dot) {
-      const idle = [...dot.parentElement.children].filter(x => x.tagName === dot.tagName && !goes.some(y => y.k === (x.getAttribute(K) ?? x.getAttribute(M)))), free = real_.findIndex((s, i) => !goes.some(x => x.to === i));
-      if (idle.length === 1 && free >= 0) goes.push({ k: keyOf(idle[0], `${id}c${goes.length}`), to: free });
+      const idle = [...dot.parentElement.children].filter(x => x.tagName === dot.tagName && !used.some(u => x === u || x.contains(u))), free = real_.findIndex((s, i) => !goes.some(x => x.to === i));
+      if (idle.length === 1 && free >= 0) goes.push({ k: keyOf(dot === used[0] ? idle[0] : idle[0].firstElementChild || idle[0], `${id}c${goes.length}`), to: free });
     }
     // the dot of the first part is the lit one, as when the page opens
     const spots = goes.filter(x => x.to !== undefined), now_ = index(g.state), clsOf = (x) => document.querySelector(`[${K}="${x.k}"], [${M}="${x.k}"]`)?.getAttribute('class') || '';
@@ -403,10 +419,11 @@ export function movesInPage() {
   function tellSwap(b, s) {
     const all = [...s.states], heads = all.map(([t]) => LETTERS(t));
     // words that are typed letter by letter are one sentence and no set
-    if (heads.some((a, i) => heads.some((c, j) => i !== j && (c.startsWith(a) || a.startsWith(c)))) || all.reduce((n, [, h]) => n + h.length, 0) > 400000) return null;
+    if (heads.some((a, i) => heads.some((c, j) => i !== j && (c.startsWith(a) || a.startsWith(c)))) || all.reduce((n, [, h]) => n + h.length, 0) > 400000 || all.some(([t]) => ofNow(t))) return null;
     const cs = getComputedStyle(b);
     // the first words come round last
-    return { k: keyOf(b, `m${++made}p`), round: s.round, states: s.round ? [all[all.length - 1], ...all.slice(0, -1)].map(([, h]) => h) : all.map(([, h]) => h), words: all.map(([t]) => t.slice(0, 60)),
+    if (s.round) all.unshift(all.pop());
+    return { k: keyOf(b, `m${++made}p`), round: s.round, states: all.map(([, h]) => h), words: all.map(([t]) => t.slice(0, 60)),
       display: cs.display, dir: cs.flexDirection, gap: cs.gap, align: cs.alignItems, justify: cs.justifyContent, cols: cs.gridTemplateColumns };
   }
 

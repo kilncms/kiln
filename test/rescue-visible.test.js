@@ -415,7 +415,7 @@ const LONG = Array.from({ length: 7 }, (_, n) => `<section><h2>Part ${n + 1}</h2
 const TURN = `const go = (list, i) => list.forEach((e, j) => e.classList.toggle('on', j === i));`;
 const HERO = `<div class="hero"><h1>Over the picture</h1></div>`, BAR = `.hero{height:500px;background:#234;color:#fff;padding-top:100px}.bar{position:fixed;top:0;left:0;right:0;height:60px;z-index:5;transition:all .3s}.bar a{color:#fff;margin:20px;line-height:60px}`, LINKS = '<a href="/">Start here</a><a href="/arrows/">Rooms</a>';
 const MOVES = {
-  '/': page('Moves', `<p>${['timer', 'arrows', 'dots', 'fade', 'swap', 'calm', 'body', 'self', 'style', 'hard', 'more', 'widget', 'cycle', 'names'].map(x => `<a href="/${x}/">${x}</a>`).join(' ')}</p>`),
+  '/': page('Moves', `<p>${['timer', 'arrows', 'dots', 'fade', 'swap', 'calm', 'body', 'self', 'style', 'hard', 'more', 'widget', 'cycle', 'names', 'tabs', 'loop', 'leave', 'now', 'items', 'pair'].map(x => `<a href="/${x}/">${x}</a>`).join(' ')}</p>`),
   // a script writes the reviews and the dots, and a timer changes them
   '/timer/': page('Timer', `<section class="t"><h2>Guests say</h2><div class="rv">Five stars from everybody who came</div><div id="stage" class="rv"></div><div id="dots"></div></section><section><h2>After it</h2><p>What follows the reviews on this page.</p></section>`,
     '#stage{position:relative;min-height:120px}.review{position:absolute;inset:0;opacity:0;transition:opacity .4s}.review.on{opacity:1;position:relative}#dots button{width:12px;height:12px;padding:0;border:0;background:#ccc}#dots button.on{background:#c00}',
@@ -457,6 +457,26 @@ document.querySelector('.w').innerHTML = '<div class="wg-in"><div class="wg-row"
   '/cycle/': page('Cycle', `<section><h2>Letters we got</h2><div class="cy">${[0, 1, 2, 3].map(n => `<div class="sl"><p>${says(n)}</p></div>`).join('')}</div></section>${LONG}`, '.cy{position:relative}.sl{background:#eee;padding:20px}',
     `const box = document.querySelector('.cy'), l = [...box.children], d = l[2].cloneNode(true); d.style.visibility = 'hidden'; d.classList.add('sentinel'); box.prepend(d); let at = 0;
 const show = () => l.forEach((e, i) => { e.style.cssText = 'position:absolute;left:0;top:0;width:100%;box-sizing:border-box;visibility:' + (i === at ? 'visible' : 'hidden') + ';display:' + (i === at ? 'block' : 'none'); }); show(); setInterval(() => { at = (at + 1) % 4; show(); }, 5000);`),
+  // tabs: four buttons with names, each in a list item, and a part of the page for each
+  '/tabs/': page('Tabs', `<section><h2>What we cook</h2><ul class="tl">${['Starters', 'Breakfast', 'Lunch', 'Dinner'].map((t, n) => `<li><button class="tb${n ? '' : ' on'}" data-bs-target="#dish${n}">${t}</button></li>`).join('')}</ul><div class="tc">${[0, 1, 2, 3].map(n => `<div class="tp${n ? '' : ' on'}" id="dish${n}"><h3>Plate ${n}</h3><p>${says(n)}</p></div>`).join('')}</div></section>${LONG}`,
+    '.tl{display:flex;list-style:none}.tp{display:none}.tp.on{display:block}.tb.on{font-weight:bold}', `${TURN} const b = [...document.querySelectorAll('.tb')]; b.forEach((x, i) => x.onclick = () => { go(b, i); go(document.querySelectorAll('.tp'), i); });`),
+  // a slider that goes round and moves its slides about to do so
+  '/loop/': page('Loop', `<section><h2>Letters we got</h2><div class="lw"><div class="lt">${[0, 1, 2, 3].map(n => `<div class="ls"><p>${says(n)}</p><b>Guest ${n + 1}</b></div>`).join('')}</div></div></section>${LONG}`,
+    '.lw{overflow:hidden}.lt{display:flex;transform:translateX(-100%)}.ls{flex:0 0 100%;box-sizing:border-box;padding:20px;background:#eee}', `const t = document.querySelector('.lt'); setInterval(() => t.append(t.firstElementChild), 4000);`),
+  // buttons that go to another page, beside parts that take turns; and a part further down that fades in
+  '/leave/': page('Leave', `<section class="s"><h2>What they wrote</h2>${[0, 1, 2].map(n => `<div class="say${n ? '' : ' on'}"><p>${says(n)}</p></div>`).join('')}<a href="/arrows/"><button class="all">View all</button></a><button class="away">More of it</button><button class="n" aria-label="Next">&gt;</button></section>${LONG}<section class="late"><h2>Further down</h2><p>This part fades in when it is reached.</p></section>`,
+    '.say{display:none;background:#eee;padding:20px}.say.on{display:block}.late{opacity:0}.late.in{opacity:1}', `${TURN} const l = document.querySelectorAll('.say'); let at = 0; document.querySelector('.n').onclick = () => go(l, at = (at + 1) % 3); document.querySelector('.away').onclick = () => { location.href = '/dots/'; };
+new IntersectionObserver(e => e.forEach(x => x.isIntersecting && x.target.classList.add('in'))).observe(document.querySelector('.late'));`),
+  // lines that are true for one visitor or for this minute
+  '/now/': page('Now', `<section><h2>Come in</h2><div class="live"><p>We bake bread and cakes every day of the week</p></div></section>${LONG}`, '.live{padding:20px;background:#eee}',
+    `const l = ['Five folks have this room in their basket', 'Somebody in Atlanta booked this an hour ago', 'Good evening, visitor from Atlanta, come in']; let i = 0; const p = document.querySelector('.live p'); setInterval(() => { p.textContent = l[i++ % 3]; }, 3000);`),
+  // dots that stand each in a list item, and the item wears the look of the lit one
+  '/items/': page('Items', `<section><h2>Rooms</h2><div class="pics">${[0, 1, 2].map(n => `<div class="say${n ? '' : ' on'}"><p>${says(n)}</p></div>`).join('')}</div><ul class="dl">${[1, 2, 3].map(n => `<li class="${n === 1 ? 'lit' : 'dim'}"><button aria-label="${n}"></button></li>`).join('')}</ul></section>${LONG}`,
+    '.say{display:none;background:#eee;padding:20px}.say.on{display:block}.dl{display:flex;list-style:none}.dl button{width:14px;height:14px;padding:0;border:0;background:#ccc}.dl .lit button{background:#c00}',
+    `${TURN} const l = document.querySelectorAll('.pics .say'), d = [...document.querySelectorAll('.dl li')]; d.forEach((x, i) => x.firstChild.onclick = () => { go(l, i); d.forEach((y, j) => { y.className = j === i ? 'lit' : 'dim'; }); });`),
+  // two parts and two arrows
+  '/pair/': page('Pair', `<section class="s"><h2>What they wrote</h2>${[0, 1].map(n => `<div class="say${n ? '' : ' on'}"><p>${says(n)}</p></div>`).join('')}<button class="p" aria-label="Previous">&lt;</button><button class="n" aria-label="Next">&gt;</button></section>${LONG}`,
+    '.say{display:none;background:#eee;padding:20px}.say.on{display:block}', `${TURN} const l = document.querySelectorAll('.say'); let at = 0; for (const c of ['.p', '.n']) document.querySelector(c).onclick = () => go(l, at = 1 - at);`),
   // one name over the picture, another once the page is scrolled
   '/names/': page('Names', `<header class="bar">${LINKS}<b class="n1">First name</b><b class="n2">Second name</b></header>${HERO}${LONG}`, `${BAR} .n1{color:#fff}.n2{color:#222}.bar.solid{background:#fff8e8}.bar.solid a{color:#222}`,
     `const b = document.querySelector('.bar'), set = () => { const on = scrollY > 80; b.classList.toggle('solid', on); b.querySelector('.n1').style.display = on ? 'none' : 'inline'; b.querySelector('.n2').style.display = on ? 'inline' : 'none'; }; set(); addEventListener('scroll', set);`),
@@ -577,6 +597,46 @@ test('moves, in a browser: a header that has another name once the page is scrol
     for (const y of [0, 400, 0]) assert.deepEqual(await names(now, y), await names(old, y), `${width}, ${y} down`);
     assert.deepEqual(await names(bare, 0), ['First name'], `${width}, without the script`);
     for (const p of [old, now, bare]) await p.close();
+  }
+});
+
+test('moves, in a browser: tabs stay tabs, and each opens its own part', { skip: SKIP, timeout: 300000 }, async () => {
+  const m = await watched();
+  for (const width of [1440, 390]) {
+    const p = await m.open('shim', '/tabs/', width);
+    assert.equal(await p.locator('[data-kiln-row]').count(), 0);
+    assert.equal(await p.evaluate(() => [...document.querySelectorAll('.tp')].filter(e => e.checkVisibility()).length), 1, `${width}`);
+    for (const n of [1, 3, 0, 2]) { await p.locator('.tb').nth(n).click(); await p.waitForTimeout(80); assert.deepEqual(await p.evaluate(() => [...document.querySelectorAll('.tp')].filter(e => e.checkVisibility()).map(e => e.querySelector('h3').textContent)), [`Plate ${n}`], `${width}`); assert.deepEqual(await p.evaluate(() => [...document.querySelectorAll('.tb')].map(e => e.className)), [0, 1, 2, 3].map(i => (i === n ? 'tb on' : 'tb')), `the look of the open one, ${width}`); }
+    await p.close();
+  }
+});
+
+test('moves, in a browser: a slider that moves its slides about has each of them once; a page that a press would leave is watched and mended all the same', { skip: SKIP, timeout: 300000 }, async () => {
+  const m = await watched(), words = (p) => p.evaluate(() => document.body.innerText);
+  for (const which of ['shim', 'bare']) for (const width of [1440, 390]) {
+    const p = await m.open(which, '/loop/', width), t = await p.evaluate(() => document.body.textContent);
+    for (const n of [0, 1, 2, 3]) assert.equal(t.split(says(n)).length - 1, 1, `${says(n)} ${width}, ${which}`);
+    const q = await m.open(which, '/leave/', width), u = await words(q);
+    for (const n of [0, 1, 2]) assert.ok(u.includes(says(n)), `${says(n)} ${width}, ${which}`);
+    assert.equal(await q.evaluate(() => getComputedStyle(document.querySelector('.late')).opacity), '1', `${width}, ${which}`);
+    assert.equal(await q.locator('.all[data-kiln-goes], .away[data-kiln-goes]').count(), 0);
+    await p.close(); await q.close();
+  }
+});
+
+test('moves, in a browser: a line that is true for one visit is not written in for everybody', { skip: SKIP, timeout: 300000 }, async () => {
+  const m = await watched();
+  for (const which of ['shim', 'bare']) { const p = await m.open(which, '/now/', 1440); assert.equal(await p.locator('[data-kiln-row]').count(), 0); assert.ok((await p.evaluate(() => document.querySelectorAll('.live p').length)) === 1); await p.close(); }
+});
+
+test('moves, in a browser: dots in a list go each to its own part and the lit one follows; two arrows move two parts', { skip: SKIP, timeout: 300000 }, async () => {
+  const m = await watched(), shown = (p) => p.evaluate(() => { const r = document.querySelector('[data-kiln-row]'), x = r.getBoundingClientRect().left; return [...r.children].findIndex(s => Math.abs(s.getBoundingClientRect().left - x) < 4); });
+  for (const width of [1440, 390]) {
+    const p = await m.open('shim', '/items/', width);
+    for (const n of [2, 0, 1]) { await p.locator('.dl button').nth(n).click(); await p.waitForTimeout(900); assert.equal(await shown(p), n, `${width}`); assert.deepEqual(await p.evaluate(() => [...document.querySelectorAll('.dl li')].map(x => x.className)), [0, 1, 2].map(i => (i === n ? 'lit' : 'dim')), `${width}`); }
+    const q = await m.open('shim', '/pair/', width);
+    for (const [c, n] of [['.n', 1], ['.n', 0], ['.p', 1], ['.p', 0]]) { await q.locator(c).click(); await q.waitForTimeout(900); assert.equal(await shown(q), n, `${c} ${width}`); }
+    await p.close(); await q.close();
   }
 });
 
