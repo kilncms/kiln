@@ -479,6 +479,13 @@ export function inPage() {
     return out;
   }
 
+  /** The button that opens this part and has a name of its own, as a tab has; or null. The dots of a slider point at its slides too, and have a number or nothing on them. */
+  function calledBy(el) {
+    if (!el.id) return null;
+    const all = document.querySelectorAll(['aria-controls="', 'data-bs-target="#', 'data-target="#', 'href="#'].map(q => `[${q}${CSS.escape(el.id)}"]`).join());
+    return [...all].find(t => !el.contains(t) && !t.contains(el) && t.textContent.replace(/\b(go to|slide|page|item|review|testimonial|of|number)\b/gi, '').replace(/[\d\s.,:/%-]+/g, '').length > 1) || null;
+  }
+
   /**
    * Press each part that opens something on the page itself (an accordion, a
    * tab) and note what it opened. Menus, dialogs, links to other pages and
@@ -498,6 +505,11 @@ export function inPage() {
       || /menu|dialog|listbox|true/.test(t.getAttribute('aria-haspopup') || '') || (t.tagName === 'A' && !/^(#|javascript:|$)/i.test(t.getAttribute('href') || '')) || (!!t.form && /submit/i.test(t.type || ''));
     const list = [];
     for (const t of document.querySelectorAll('[role=tab], [aria-expanded=false], [data-toggle=collapse], [data-bs-toggle=collapse], [data-toggle=tab], [data-bs-toggle=tab]')) if (!barred(t)) list.push({ t, p: target(t), tab: t.matches('[role=tab], [data-toggle=tab], [data-bs-toggle=tab]') });
+    // tabs that say so nowhere: parts beside each other, each with a button that names it, and one of them shows
+    for (const box of new Set([...document.body.querySelectorAll('[id]')].map(e => e.parentElement))) {
+      const l = [...box.children].map(p => ({ t: calledBy(p), p })).filter(x => x.t);
+      if (l.length > 1 && l.filter(x => shown(x.p)).length === 1) for (const x of l) if (list.length < most && !barred(x.t) && !list.some(y => y.t === x.t || y.p === x.p)) list.push({ ...x, tab: true });
+    }
     // no word of what opens what: a hidden part with words in it, right after something that can be pressed
     for (const p of document.body.querySelectorAll(`[${K}]`)) {
       if (list.length >= most) break;
@@ -510,11 +522,20 @@ export function inPage() {
     const where = location.href.split('#')[0];
     const num = (el) => (el ? el.getAttribute(K) : null);
     const classes = (els) => new Map(els.map(e => [e, classOf(e)]));
+    // the tab that is open when the page comes is looked at first, before a press shuts it
+    const isOn = (x) => (x.tab && (x.t.getAttribute('aria-selected') === 'true' || shown(x.p)) ? 1 : 0), lit = new Map();
+    list.sort((a, b) => isOn(b) - isOn(a));
     for (const { t, p, tab } of list.slice(0, most)) {
       if (Date.now() > stop || location.href.split('#')[0] !== where) break;
       if (num(t) === null) continue;
       const group = tab ? t.closest('[role=tablist], ul, .nav, .tabs') : null;
-      if (tab && (t.getAttribute('aria-selected') === 'true' || shown(p))) { if (p && num(p) !== null) out.push({ t: num(t), p: num(p), tab: true, group: num(group) || 'g', on: true, swaps: [] }); continue; }
+      if (tab && (t.getAttribute('aria-selected') === 'true' || shown(p))) {
+        if (p && num(p) === null || !p) continue;
+        const o = { t: num(t), p: num(p), tab: true, group: num(group) || 'g', on: true, swaps: [] }, els = [t, ...t.querySelectorAll('*'), ...(t.parentElement !== group ? [t.parentElement] : []), p].filter(e => num(e) !== null);
+        out.push(o);
+        if (!lit.has(o.group)) lit.set(o.group, { o, was: classes(els) });
+        continue;
+      }
       if (p && shown(p)) continue;
       const item = p ? (() => { let a = t.parentElement; while (a && !a.contains(p)) a = a.parentElement; return a && list.filter(x => a.contains(x.t)).length === 1 && !isBig(a) ? a : null; })() : null;
       const chain = []; if (p) for (let a = p; a && a !== item && !a.contains(t); a = a.parentElement) chain.push(a);
@@ -524,7 +545,9 @@ export function inPage() {
       let panel = p;
       for (let i = 0; i < 6; i++) { await sleep(70); finish(); panel = target(t) || p; if (shown(panel) && reads(panel) > 1) break; }
       if (!panel || !shown(panel) || reads(panel) < 2 || panel.contains(t) || floats(panel)) continue;
-      const outer = num(panel) !== null ? panel : null;
+      const outer = num(panel) !== null ? panel : null, first = tab && lit.get(num(group) || 'g');
+      // what the open tab looks like once another is pressed
+      if (first && !first.o.swaps.length) first.o.swaps = [...first.was].filter(([e, c]) => classOf(e) !== c).map(([e]) => ({ k: num(e), cls: classOf(e) }));
       const fresh = outer && !panel.querySelector(`[${K}]`) && panel.children.length ? piece(panel, true) : '';
       if (outer) out.push({ t: num(t), p: num(panel), tab, group: tab ? num(group) || 'g' : '', on: false, display: getComputedStyle(panel).display, fresh, words: squash(panel.innerText).slice(0, 80),
         swaps: watch.filter(e => classOf(e) !== was.get(e)).map(e => ({ k: num(e), cls: classOf(e) })) });
@@ -545,7 +568,7 @@ export function inPage() {
     return e && c >= 15 ? e.getAttribute(K) : null;
   }
 
-  window.__kilnSeen = { tour, scan, told, pair, pairFirst, added, addresses, sliders, openers, cover, stillSeen, piece, clear: () => best.clear(), help: { finish, clippedAway, squash, isBig, NOTICE, CLONE } };
+  window.__kilnSeen = { tour, scan, told, pair, pairFirst, added, addresses, sliders, calledBy, openers, cover, stillSeen, piece, clear: () => best.clear(), help: { finish, clippedAway, squash, isBig, NOTICE, CLONE } };
 }
 
 // ─── what is missing, and why ────────────────────────────────────────────────
@@ -1345,7 +1368,7 @@ export async function openChecker({ browser: which, held = () => null, out, shee
         if (!drawn && first && q.isNavigationRequest() && q.frame() === page.mainFrame()) { first = false; return route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: stamped }); }
         if (q.method() === 'GET' && ['stylesheet', 'image', 'font'].includes(q.resourceType())) { const f = held(u); if (f) return answer(route, f); }
         // the page may not leave for another one while it is being looked at
-        if (q.isNavigationRequest() && q.frame() === page.mainFrame() && (held_still || (!first && !drawn))) return pressing ? route.fulfill({ status: 204 }) : route.abort();      // (204 leaves the page where it is)
+        if (q.isNavigationRequest() && q.frame() === page.mainFrame() && (held_still || hands || pressing || (!first && !drawn))) return pressing ? route.fulfill({ status: 204 }) : route.abort('aborted');       // (204 leaves the page where it is, and so does this reason; with any other the browser puts a page of its own in its place)
         return route.continue();
       }));
       await page.goto(url, { waitUntil: 'load', timeout }).catch(async (e) => { if (!/Timeout/i.test(e.message)) throw e; });
