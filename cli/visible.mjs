@@ -1816,7 +1816,8 @@ export async function openChecker({ browser: which, held = () => null, out, shee
 export async function compareAll({ checker, rules, pages, clean, fetch: files, until, stop = until, shim = true, menus = false, atOnce = 3, say = () => {}, now = Date.now }) {
   const out = new Map(), taught = [], waiting = [...pages], waits = new Map(pages.map(p => [p.id, waitsOf()]));
   let used = 0, spent = 0;
-  // (many pictures from a slow server are no fault of the page: the time they take is not held against it)
+  // (many pictures from a slow server are no fault of the page: the time they take is not held against it, as long as there is any)
+  const last = Math.min(stop, until + 90000);
   const bring = (p, h) => waits.get(p.id).wait(files(h, p.url));
   /** Compare one page. With menus: what is needed to try its menu afterwards. */
   const one = async (p) => {
@@ -1915,7 +1916,7 @@ export async function compareAll({ checker, rules, pages, clean, fetch: files, u
     try {
       const menu = await orig.trial();
       b = await checker.bench(p.href);
-      const got = await withinWork(40000, waits.get(p.id), fitMenu({ menu, html: base, url: p.url, bench: b, already: /\sdata-kiln-menu-toggle[\s=>]/.test(base), make: async (h) => { await bring(p, h); const html = clean(p.id, h, { sheet: !!ch && usesSheet(ch) }); return ch && usesScript(ch) ? withOpen(html) : html; } }), stop);
+      const got = await withinWork(40000, waits.get(p.id), fitMenu({ menu, html: base, url: p.url, bench: b, already: /\sdata-kiln-menu-toggle[\s=>]/.test(base), make: async (h) => { await bring(p, h); const html = clean(p.id, h, { sheet: !!ch && usesSheet(ch) }); return ch && usesScript(ch) ? withOpen(html) : html; } }), last);
       if (got.state === 'works' || got.state === 'own') fitted.push({ got, plan: got.plan, toggle: menu.toggle, box: menu.box, html: base, url: p.url, links: menu.links.map(l => l.id).concat(...(menu.subs || []).map(s => s.links.map(l => l.id))) });
       return got.plan ? { ...got, marked: changeMenu(base, got.plan).html } : got;
     } catch (e) { unknown.push({ p, base }); return { state: 'unknown', plan: null, button: true, error: String(e.message).split('\n')[0] }; }
@@ -1935,7 +1936,7 @@ export async function compareAll({ checker, rules, pages, clean, fetch: files, u
       if (now() > Math.max(until, Math.min(stop, until + spent / atOnce))) { waiting.unshift(p); return; }
       const t0 = now(), job = one(p);
       let left = null;
-      try { left = await withinWork(90000, waits.get(p.id), job, stop); }
+      try { left = await withinWork(90000, waits.get(p.id), job, last); }
       catch (e) { out.set(p.id, { checked: false, html: null, parts: 0, sheet: false, uses: [], opens: 0, missing: [], error: String(e.message).split('\n')[0] }); job.then(l => l?.orig.leave(), () => {}); }
       if (left) { const t1 = now(); out.get(p.id).menu = await menuFor(p, left); spent += now() - t1; }
       say(p, out.get(p.id), ++used, now() - t0);
