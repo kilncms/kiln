@@ -362,6 +362,13 @@ database_name = "kiln-cloud-staging"
 database_id = "153c3353-6e1e-4d18-a2b8-9f7b50f517ba"
 migrations_dir = "migrations"
 
+# GitHub asked from another city when it turns this one away (github-token.js). The class lives in a service of its own,
+# other-city/, so that this one can always be rolled back.
+[[env.staging.durable_objects.bindings]]
+name = "ELSEWHERE"
+class_name = "OtherCity"
+script_name = "kiln-other-city-staging"
+
 [env.staging.triggers]
 # Every five minutes: everything that is done on a timer. Every minute: only a hosted site's change that waits for its
 # copy, and the look at whether an inbox a forwarded address waits for has confirmed (index.js EVERY_MINUTE).
@@ -553,6 +560,13 @@ binding = "kiln_cloud"
 database_name = "kiln-cloud"
 database_id = "a00713f4-3838-49fd-9e53-58961b1feb2e"
 migrations_dir = "migrations"
+
+# GitHub asked from another city when it turns this one away (github-token.js). The class lives in a service of its own,
+# other-city/, so that this one can always be rolled back.
+[[env.production.durable_objects.bindings]]
+name = "ELSEWHERE"
+class_name = "OtherCity"
+script_name = "kiln-other-city"
 
 [env.production.triggers]
 # Every five minutes: everything that is done on a timer. Every minute: only a hosted site's change that waits for its

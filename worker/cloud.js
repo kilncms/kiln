@@ -149,6 +149,7 @@ import { autoOverview, withoutAutomatic, notesPage, saveNote, previewOf, custome
 import { askAddress, addressFor, withAddressStates } from './address.js';
 import { countPublish, forgetEditorDays, editorDaysBySite } from './editor-days.js';
 import { alertPayments, alertStripeRefused } from './alerts.js';   // alerts.js imports notifyOwner from here
+import { askForToken } from './github-token.js';   // GitHub asked for a person's token, from another city when it turns this one away
 import { cardFailed, sendCardFailed, writesAboutCard, cardNotesSent, cardNoteAt } from './card-failed.js';   // the customer's email when a charge fails (CARD_FAILED_NOTE)
 import { ownerAlertsOn, alertSubscribed, alertCancelling, alertSaidWhyCancelled, alertPaymentFailed, neverPublished, alertFirstPublish, alertStartsLimit } from './owner-alerts.js';   // owner-alerts.js imports notifyOwner and needsYouToday from here
 import { hostingOn, hostingSentence, hostingLook, membersGateOn, membersAreaIn, previewPattern, serviceAddress, siteName, siteAddress } from './hosting.js';
@@ -248,33 +249,15 @@ export async function ghWithNewToken(url, token, { waits = NEW_TOKEN_WAITS, slee
  * Please wait a few minutes"), a 5xx, or no answer. Asked once, a person
  * connecting GitHub was told it had failed, and the same steps half a minute
  * later went through (2026-12-07). A refusal like that comes before GitHub
- * looks at the code, so the code is still good and the swap is asked again a
- * few times, a little later each time. An answer that is about the code (it
- * carries `error`, such as `bad_verification_code`) or a token ends the asking.
- * Answers { tok, status, tries }: `tok` is GitHub's last answer ({} when it
- * was not JSON), `status` its HTTP status (0 when none came).
+ * looks at the code, so the code is still good and the swap is asked again,
+ * from other cities and then a little later (github-token.js). An answer that
+ * is about the code (it carries `error`, such as `bad_verification_code`) or a
+ * token ends the asking. Answers { tok, status, tries }: `tok` is GitHub's
+ * last answer ({} when it was not JSON), `status` its HTTP status (0 when none
+ * came).
  */
-const CODE_SWAP_WAITS = [0, 400, 1000, 2000];   // milliseconds before each try
-export async function githubCodeForToken(env, code, { waits = CODE_SWAP_WAITS, sleep = (ms) => new Promise(r => setTimeout(r, ms)) } = {}) {
-  const c = await creds(env);
-  let tok = {}, status = 0, tries = 0;
-  for (const wait of waits) {
-    if (wait) await sleep(wait);
-    tries++;
-    try {
-      const res = await fetch('https://github.com/login/oauth/access_token', {
-        method: 'POST', headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'User-Agent': UA },
-        body: JSON.stringify({ client_id: c.client_id, client_secret: c.client_secret, code }),
-      });
-      status = res.status;
-      tok = await res.json().catch(() => ({}));
-      if (!tok || typeof tok !== 'object') tok = {};
-    } catch { tok = {}; status = 0; continue; }
-    if (tok.access_token || typeof tok.error === 'string') break;
-  }
-  // How often GitHub made a person wait, for the operator: only when it did.
-  if (tries > 1) console.warn(JSON.stringify({ evt: 'github_code_swap_asked_again', tries, status, ok: !!tok.access_token }));
-  return { tok, status, tries };
+export async function githubCodeForToken(env, code, opts = {}) {
+  return askForToken(env, await creds(env), { code }, opts);
 }
 
 async function ghUser(token, { fresh = false } = {}) {
@@ -2992,13 +2975,17 @@ export async function moreFreeDays(env, siteId, { always = false, within = null,
  * for anyone to register. The login (CLOUD_ADMIN) is compared only when no id
  * is configured, so a worker set up before this keeps working until it is.
  * With an id configured, a session that carries none (signed in before the id
- * was recorded) is not the operator: sign in again.
+ * was recorded) is not the operator: sign in again. The operator may also sign
+ * in with one Google account, known by Google's number for it.
  */
 export function isCloudAdmin(sess, env) {
   if (!sess) return false;
-  // The operator is a GitHub person: a session that came in by Google or by email is never the operator, whatever
-  // GitHub account its Kiln account is connected to, also one that connected GitHub since (it then carries a login too).
-  if (withoutGitHub(sess) || sess.google || sess.byEmail) return false;
+  // A session that came in by email is never the operator, whatever its Kiln account is connected to. One that came in
+  // by Google is only when Google's own number for the person is the one set as CLOUD_ADMIN_GOOGLE (a secret): never by
+  // an address, and never because the account also has a GitHub person.
+  if (sess.byEmail) return false;
+  if (sess.google) { const sub = String(env.CLOUD_ADMIN_GOOGLE || '').trim(); return /^\d{6,}$/.test(sub) && String(sess.google.sub || '') === sub; }
+  if (withoutGitHub(sess)) return false;
   const id = String(env.CLOUD_ADMIN_ID || '').trim();
   if (id) return /^\d+$/.test(id) && sess.uid != null && String(sess.uid) === id;
   return !!env.CLOUD_ADMIN && sess.login === env.CLOUD_ADMIN;
@@ -3437,8 +3424,10 @@ export async function googleDashboardSignIn(env, state, { identity = null, page 
   try { account = await googleAccount(env, { sub, email, name, email_verified: info.email_verified, hd: typeof info.hd === 'string' ? info.hd : null }); }
   catch (e) { return refuse(ACCOUNT_NOT_READY, e && e.message); }
   const sid = uuid();
-  await env.KILN.put(`csess:${sid}`, JSON.stringify({ account_id: account.id, login: null, uid: null, gh: null, google: { sub, email, name } }), { expirationTtl: 30 * 24 * 3600 });
+  const signedIn = { account_id: account.id, login: null, uid: null, gh: null, google: { sub, email, name } };
+  await env.KILN.put(`csess:${sid}`, JSON.stringify(signedIn), { expirationTtl: 30 * 24 * 3600 });
   await noteSeen(env, account.id);
+  if (isCloudAdmin(signedIn, env)) await noteSecurity(env, { kind: 'operator_signin', account_id: account.id, detail: 'google' });
   if (account.joined) return alreadyHere(env, page, { dash, sid, way: 'google', account_id: account.id, sub, email, name });
   return Response.redirect(`${dash}#kc_token=${sid}`, 302);   // the dashboard reads and keeps this, as after a GitHub sign-in
 }

@@ -96,6 +96,7 @@ const WORKER_VERSION = '0.19.39';
 
 import { runAutoNotes, stopNotesPage, stopNotes } from './auto-notes.js';
 import { autoNotesMode } from './engage.js';
+import { askForToken } from './github-token.js';
 import { autoNotesPeople, githubCodeForToken } from './cloud.js';
 import { startedHere, signInOver, STARTED_ELSEWHERE } from './signin-trouble.js';
 import { handleCloud, selfOrigin, googleDashboardSignIn, emailDashboardSignIn, keptOwnerAtSite, keptOwnerAddress, expireStaleTrials, cloudSiteForOrigin, cloudOriginStanding, repoPlanEnded, userCanPush, userPushAnswer, ghWithNewToken, siteHasAccess, hostingDownAt, hostingEndReason, hostingEndedNote, membersClosedNote, noticeEndingHosting, sweepDomains, sweepForwards, markPrepared, markFirstPass } from './cloud.js';
@@ -1103,17 +1104,9 @@ async function authRefresh(request, env) {
   if (!sess) return json({ error: 'unknown session' }, 401);
 
   const creds = await env.KILN.get('app:creds', 'json');
-  const res = await fetch('https://github.com/login/oauth/access_token', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'User-Agent': UA },
-    body: JSON.stringify({
-      client_id: creds.client_id,
-      client_secret: creds.client_secret,
-      grant_type: 'refresh_token',
-      refresh_token: sess.refresh_token,
-    }),
-  });
-  const tok = await res.json();
+  const { tok } = await askForToken(env, creds, { grant_type: 'refresh_token', refresh_token: sess.refresh_token }, { once: true });
+  // GitHub turned the service away, or did not answer: that says nothing about the sign-in, so it stands and is asked for again.
+  if (!tok.error && !tok.access_token) return json({ error: 'refresh_unavailable' }, 503);
   if (tok.error || !tok.access_token) {
     await env.KILN.delete(`sid:${sid}`);
     return json({ error: 'refresh_failed', detail: tok.error_description || tok.error }, 401);
@@ -1307,16 +1300,8 @@ async function endOwnerSession(env, request, owner) {
 async function refreshAtGitHub(env, refreshToken) {
   const creds = await env.KILN.get('app:creds', 'json');
   if (!creds) return { unavailable: true };
-  let tok;
-  try {
-    const res = await fetch('https://github.com/login/oauth/access_token', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'User-Agent': UA },
-      body: JSON.stringify({ client_id: creds.client_id, client_secret: creds.client_secret, grant_type: 'refresh_token', refresh_token: refreshToken }),
-    });
-    if (res.status >= 500) return { unavailable: true };
-    tok = await res.json();
-  } catch { return { unavailable: true }; }
+  const { tok } = await askForToken(env, creds, { grant_type: 'refresh_token', refresh_token: refreshToken }, { once: true });
+  if (!tok.error && !tok.access_token) return { unavailable: true };   // turned away, or no answer: nothing about this sign-in
   if (!tok || tok.error || !tok.access_token) return { ended: true };
   return { tok };
 }
