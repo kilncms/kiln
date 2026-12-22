@@ -167,8 +167,8 @@ What you give up, said plainly:
   script of ours. With it, the menu button of the old site is pressed while the
   copy is compared with it, and the copy's button opens the same menu. A site
   whose menu cannot be opened gets a plain one with the same links.
-  A link the old menu showed to nobody, such as one for members, stays hidden,
-  and the report names it.
+  What the old site showed to nobody, in its menu or elsewhere on the page,
+  such as a link for members, stays hidden, and the report names it.
 - **The way back.** From here on the site is changed in Kiln or by editing the
   HTML. If you go back to the AI builder and export again, you copy it again and
   your Kiln edits are not in the new export.
