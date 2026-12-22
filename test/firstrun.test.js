@@ -30,6 +30,18 @@ test('editCommitMessage: the message a page publish has always had', () => {
   assert.equal(editCommitMessage('about.html', ['cta', 'cta']), 'Edit about.html: cta (via Kiln)');
 });
 
+test('goingLiveLabel: a change that has been on its way for longer than a minute is not called "usually under a minute"', () => {
+  const now = 1e12, at = (s, more = {}) => ({ desc: 'Your page edit', started: now - s * 1000, ...more });
+  assert.equal(goingLiveLabel([at(50)], now), '“Your page edit” is going live… usually under a minute');
+  assert.equal(goingLiveLabel([at(80)], now), '“Your page edit” is going live… longer than usual this time');
+  assert.equal(goingLiveLabel([at(5), at(80)], now), '2 changes are going live… longer than usual this time');
+  assert.equal(goingLiveLabel([at(80, { going: 'Your 3 pages are going live… usually under a minute' })], now), 'Your 3 pages are going live… longer than usual this time');
+  // A page brought back is only looked for after a while, and its line says about two minutes.
+  const back = at(100, { going: 'Brought back. “/a.html” is going live… about two minutes', notYet: now - 10000 });
+  assert.equal(goingLiveLabel([back], now), back.going);
+  assert.equal(goingLiveLabel([{ ...back, notYet: now - 80000 }], now), 'Brought back. “/a.html” is going live… longer than usual this time');
+});
+
 test('goingLiveLabel: after "Published." the wait for the host is not called publishing again', () => {
   assert.equal(goingLiveLabel([{ desc: 'Your page edit' }]), '“Your page edit” is going live… usually under a minute');
   assert.equal(goingLiveLabel([{ desc: 'a' }, { desc: 'b' }, { desc: 'c' }]), '3 changes are going live… usually under a minute');

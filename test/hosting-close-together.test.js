@@ -23,7 +23,7 @@ function world({ sites = 1 } = {}) {
   const cf = fakeCloudflare();
   const env = cloudEnv(fakeKV({ 'itok:ada/club': 'inst-token' }), { HOSTING_ACCOUNT_ID: cf.account, HOSTING_API_TOKEN: cf.token, HOSTING_SUBDOMAIN: 'kiln-sites', GH_WEBHOOK_SECRET: SECRET });
   const gh = fakeGitHub({ repo: 'ada/club', files: { 'index.html': page(0) } });
-  const w = { cf, env, gh, n: 0, on: null };
+  const w = { cf, env, gh, n: 0, on: null, went: [] };   // `went`: the home page after each deploy, in order
   for (let i = 1; i <= sites; i++) {
     addSite(env, { id: `site${i}`, plan: 'managed', status: 'active', repo: 'ada/club', origin: `https://club${i}.example` });
     env.kiln_cloud.exec('UPDATE sites SET firstpass_at = 1, stripe_subscription_id = ? WHERE id = ?', `sub_${i}`, `site${i}`);
@@ -36,6 +36,7 @@ function world({ sites = 1 } = {}) {
     if (method === 'POST' && /assets-upload-session$/.test(url)) { deployed = false; await w.on?.('copying'); }
     if (method === 'PUT' && /\/workers\/scripts\/[^/]+$/.test(url)) { await w.on?.('deploy'); deployed = true; }
     const res = (await cf.handler(url, init)) || await gh.handler(url, init);
+    if (method === 'PUT' && /\/workers\/scripts\/club-site1$/.test(url)) w.went.push(w.up());
     if (deployed && method === 'GET' && /\/git\/ref\/heads\/main$/.test(url)) { deployed = false; await w.on?.('look'); }
     return res;
   };
@@ -168,7 +169,7 @@ test('close together: a copy whose time ran out never puts its older files over 
     });
     await w.notice(w.change());
     await w.settle();
-    assert.equal(w.up(), page(2), 'the first copy stopped before its deploy');
+    assert.deepEqual(w.went, [page(0), page(2)], 'the first copy stopped before its deploy');
     assert.deepEqual([w.row().commit_sha, w.row().state, w.locked()], [w.gh.head(), 'live', false]);
   });
 });
