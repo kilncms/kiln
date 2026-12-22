@@ -12,6 +12,7 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `kiln rescue --menu-shim`: a site whose script tells the page how wide it is, so that a picture and its words stand under each other on a phone, does so in the copy too. The words stood squeezed beside the picture.
 - `kiln rescue`: a size the old site's script wrote on a part for its style sheet to reckon with is kept. Such words came out several times too large, on Squarespace sites above all.
 - `kiln rescue`: the number of pictures beside each other in a gallery whose script sets it is kept, for the computer and for the phone. Such a gallery came out as one tall stack.
+- `kiln rescue`: a gallery whose script gives each picture its place, laid like bricks, stands in as many columns as before. Its pictures lay on top of one another. Where such parts cannot be laid out, the report names them.
 
 ## [0.19.36] - 2026-12-22
 
