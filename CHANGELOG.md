@@ -6,6 +6,8 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.19.36] - 2026-12-22
+
 ### Added
 
 - `kiln rescue` finds what a page of the old site shows only after a while, or when an arrow or a dot is pressed: guest reviews that change by themselves, pictures that fade into each other, words that take turns in one box. It goes by what the page does, not by the names of sliders. In the copy they stand in a row that a visitor moves by hand, and none lies over another. With `--menu-shim` the old site's own arrows and dots move that row. Clocks, counters, a changing word in a heading, adverts, cookie notices and lines that are true for one visit ("booked an hour ago", "good evening") are left as they are.
