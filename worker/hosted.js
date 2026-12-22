@@ -37,7 +37,7 @@ import { noteSecurity } from './security-log.js';
 import { noteProblem } from './problems.js';
 import { hold, noteUntil } from './gates.js';
 import { hostingOn, siteName, siteAddress, deploySite, removeSite, hostingSentence, HostingError, isPreviewBranch, previewAlias, previewName, BUILT_BRANCH, buildShown, buildFailed, leftOutShown } from './hosting.js';
-import { closingsOwed, finishClosing, forgetClosing, gateAnswers, shutSince } from './members-area.js';
+import { closingsOwed, finishClosing, forgetClosing, gateAnswers, shut, shutSince } from './members-area.js';
 import { gh, refPath, VIA_KILN } from './prepare.js';
 import { keepEditorsCurrent, finishCare, setPreviews } from './lookafter.js';
 import { domainRow, saveDomain, forgetDomain, detachDomain, removeWaitingDomain } from './domain.js';
@@ -269,6 +269,8 @@ export async function publishSite(env, { site, token, wanted = null, onlyNew = f
         break;
       }
       await record(env, { site, row, out });
+      // Shut in the very moment this copy, which has the pages, went up: its gate is shut as well, and the copy without them comes next.
+      if (out.state === 'live' && out.members === 'on' && await shutSince(env, site.id, round)) await shut(env, site);
       sent += out.sent || 0;
       row = await hostingRow(env, site.id);
       if (!row || row.state === MOVED || row.state === PARKED || row.state === 'removing') break;
@@ -769,7 +771,7 @@ export async function sweepHosting(env, { installationToken, hasAccess, endsAt =
       const address = siteAddress(env, r.name);
       // That copy is up already, and an area that had been found open answers a stranger no more.
       let up = !!c.sha && r.state === 'live' && r.commit_sha === c.sha && !(c.open && await gateAnswers([address]) === 'open');
-      if (up) await forgetClosing(env, c.id, { up: r.deployed_at });
+      if (up) await forgetClosing(env, c.id, { up: r.deployed_at, owed: c });
       else {
         const token = await installationToken(env, r.repo);
         if (!token) continue;
