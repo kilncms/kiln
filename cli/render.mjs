@@ -470,7 +470,8 @@ export const MENU_SHIM = `/* Kiln menu: opens and closes the phone menu on a pag
   }
   function real(el) { return el.tagName === 'A' && !/^(#?$|javascript:)/i.test((el.getAttribute('href') || '').trim()); }
   function seen(el) { var r = el.getBoundingClientRect(); return r.width > 1 && r.height > 1 && W.getComputedStyle(el).visibility !== 'hidden'; }
-  function put(el, name, value) { if (/^(on|src|href$|action$|formaction$|xlink)/i.test(name)) return; if (value === null) el.removeAttribute(name); else el.setAttribute(name, value); }
+  /* (Chrome leaves an empty style behind when a style set by script is taken away unread) */
+  function put(el, name, value) { if (/^(on|src|href$|action$|formaction$|xlink)/i.test(name)) return; if (value === null) { el.getAttribute(name); el.removeAttribute(name); } else el.setAttribute(name, value); }
   function change(e, o, back) {
     var cls = e.getAttribute('class'), sty = e.getAttribute('style'), was = {}, words = null, turned = [];
     (o.c || []).forEach(function (c) { var n = c.slice(1), on = c.charAt(0) === '+'; if (e.classList.contains(n) !== on) { e.classList[on ? 'add' : 'remove'](n); turned.push([n, on]); } });
