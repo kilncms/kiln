@@ -482,7 +482,7 @@ export async function deploySite(env, { token, repo, name, first = false, siteId
   const ownHeaders = await settingsText(token, repo, headers), ownRedirects = await settingsText(token, repo, redirects);
   const headersFit = headersThatFit(ownHeaders.text || '', preview ? 99 : 100), redirectsFit = redirectsThatFit(pastTheGate(ownRedirects.text, hadMembers) || '');
   const toMembers = [ownRedirects.text, redirectsFit.text].flatMap(text => leftOutRules(text, hadMembers));
-  const headersText = preview ? `${headersFit.text.replace(/\s+$/, '')}\n\n${PREVIEW_HEADERS}`.trimStart() : headersFit.text;
+  const headersText = preview ? `${headersFit.text.trimEnd()}\n\n${PREVIEW_HEADERS}`.trimStart() : headersFit.text;
   const redirectsText = pastTheGate(redirectsFit.text, hadMembers);   // asked again of the very text that is sent
   if (headersText.trim()) config._headers = headersText;
   if (redirectsText.trim()) config._redirects = redirectsText;
@@ -558,8 +558,9 @@ export const hasMembersArea = (files) => membersArea(files).private;
 /**
  * A site's `_redirects` without the lines that would show a members page at another address. A rule that answers 200
  * hands out one file at another file's address, and the gate stands in front of the members addresses only, so such a
- * rule would walk past it: one that names a members address, or one whose target begins with something the visitor's
- * own address fills in. Every other line stays as it is, an ordinary redirect to a members page too.
+ * rule would walk past it: one that names a members address, one whose target begins with something the visitor's
+ * own address fills in, or one where that something is a piece of a word, which can hold a ".." that leads out again.
+ * Every other line stays as it is, an ordinary redirect to a members page too.
  */
 export function pastTheGate(text, hasMembers = true) {
   if (!text || !hasMembers) return text;
@@ -568,10 +569,14 @@ export function pastTheGate(text, hasMembers = true) {
 function walksPast(line) {
   const [from, to, status] = line.trim().split(/\s+/);
   if (!from || from.startsWith('#') || Number(String(status ?? '').replace(/!$/, '')) !== 200) return false;   // as Cloudflare reads it: 0200 and 2e2 are 200 too
-  let target = to.replace(/^https?:\/\/[^/]*/i, '');
-  for (let i = 0; i < 3; i++) { try { target = decodeURIComponent(target); } catch { break; } }
-  const parts = target.toLowerCase().split(/[?#]/)[0].split(/[/\\]+/).filter(p => p && p !== '.');
-  return parts.includes('members') || parts.includes('..') || /[:*]/.test(parts[0] || '');
+  const path = to.replace(/^https?:\/\/[^/]*/i, '').split(/[?#]/)[0];
+  const read = (p) => { for (let i = 0; i < 3; i++) { try { p = decodeURIComponent(p); } catch { break; } } return p; };
+  const parts = path.split('/').map(read).join('/').toLowerCase().split(/[/\\]+/).filter(p => p && p !== '.');
+  if (parts.includes('members') || parts.includes('..') || /[:*]/.test(parts[0] || '')) return true;
+  // What the visitor's address fills in may only be whole parts of an address. In "/old* /new/:splat" it is what comes
+  // after the letters "old", and /old../members/plans would then be answered with /new/../members/plans.
+  const whole = (a) => a.split('/').every(p => !/[*:]/.test(p) || p === '*' || /^:[A-Za-z]\w*$/.test(p));
+  return /:[A-Za-z]/.test(path) && (/^[/\\]{2}/.test(path) || !whole(from.split(/[?#]/)[0]) || !whole(path));
 }
 /** The lines pastTheGate leaves out, for the site's owner to read. */
 export const leftOutRules = (text, hasMembers = true) => (text && hasMembers ? String(text).split('\n').filter(walksPast).map(l => l.trim()) : []);
@@ -645,10 +650,11 @@ export async function memberSecret(env, siteId) {
  * cookie neither (the gate asks for it before anything else, and has since there is a gate). One small request that needs
  * nothing of the site's files, for when the copy without the members pages cannot be made (members-area.js). The site
  * serves everything else as before. The next copy that goes up brings a gate with its secret, or no members pages at all.
+ * False when there was no secret to take away: it is shut already, or never had a gate.
  */
 export async function shutGate(env, name) {
-  try { await cloudflare(env, 'DELETE', `/workers/scripts/${encodeURIComponent(name)}/secrets/KILN_MEMBER_SECRET`); }
-  catch (e) { if (!(e instanceof HostingError && e.code === 'cloudflare_missing')) throw e; }   // it has none: shut already, or never had a gate
+  try { await cloudflare(env, 'DELETE', `/workers/scripts/${encodeURIComponent(name)}/secrets/KILN_MEMBER_SECRET`); return true; }
+  catch (e) { if (e instanceof HostingError && e.code === 'cloudflare_missing') return false; throw e; }
 }
 
 /** What a person reads when a hosted site has members pages and the gate cannot be switched on. */
