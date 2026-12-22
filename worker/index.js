@@ -98,7 +98,7 @@ import { runAutoNotes, stopNotesPage, stopNotes } from './auto-notes.js';
 import { autoNotesMode } from './engage.js';
 import { autoNotesPeople, githubCodeForToken } from './cloud.js';
 import { startedHere, signInOver, STARTED_ELSEWHERE } from './signin-trouble.js';
-import { handleCloud, selfOrigin, googleDashboardSignIn, emailDashboardSignIn, keptOwnerAtSite, keptOwnerAddress, expireStaleTrials, cloudSiteForOrigin, cloudOriginStanding, repoPlanEnded, userCanPush, userPushAnswer, ghWithNewToken, siteHasAccess, hostingDownAt, hostingEndReason, hostingEndedNote, noticeEndingHosting, sweepDomains, sweepForwards, markPrepared, markFirstPass } from './cloud.js';
+import { handleCloud, selfOrigin, googleDashboardSignIn, emailDashboardSignIn, keptOwnerAtSite, keptOwnerAddress, expireStaleTrials, cloudSiteForOrigin, cloudOriginStanding, repoPlanEnded, userCanPush, userPushAnswer, ghWithNewToken, siteHasAccess, hostingDownAt, hostingEndReason, hostingEndedNote, membersClosedNote, noticeEndingHosting, sweepDomains, sweepForwards, markPrepared, markFirstPass } from './cloud.js';
 import { dailyCheckOn, runDailySiteChecks } from './daily-check.js';
 import { totalsOn } from './daily-totals.js';
 import { keepStripeFeesFresh } from './four-numbers.js';
@@ -202,7 +202,7 @@ export default {
       // A site being brought in whose copying job has said nothing for half an hour: given up on, its owner and the operator told (bring.js). It never throws either.
       await sweepBrings(env);
       return sweepHosting(env, { installationToken, hasAccess: siteHasAccess, endReason: hostingEndReason,
-        endsAt: (site) => hostingDownAt(env, site, { deployed: !!site.deployed_at }), ended: (site, reason, domain) => hostingEndedNote(env, site, reason, domain),
+        endsAt: (site) => hostingDownAt(env, site, { deployed: !!site.deployed_at }), ended: (site, reason, domain) => hostingEndedNote(env, site, reason, domain), closed: (site) => membersClosedNote(env, site),
         care: { prepared: (id, sha) => markPrepared(env, id, sha, 'kiln'), firstPass: (id, sha) => markFirstPass(env, id, sha, 'kiln') } });
     });
     // A site that moved to its own host (own-moved.js): its temporary address keeps the copy for 7 days, then sends
@@ -1605,6 +1605,17 @@ function pathInScope(filePath, paths) {
     const pre = String(p).replace(/^\/+/, '').replace(/\/+$/, '');
     return !pre || f === pre || f.startsWith(pre + '/');
   });
+}
+
+/**
+ * May an editor with these pages add a picture at this path, though it is outside them? A picture put on a members page
+ * is kept in members/files/, where only members can open it, and somebody who may edit one page of the area has to be
+ * able to put it there. A new file only (`adds`): one that is there already is never written over this way.
+ */
+function memberPictureAllowed(filePath, paths, adds) {
+  const m = /^((?:[^/]+\/)*members\/)files\/[^/]+$/.exec(String(filePath));
+  if (!m || !adds || !pathInScope(filePath, ['']) || editorFileKind(filePath) !== 'image' || !Array.isArray(paths)) return false;
+  return paths.some(p => `${String(p).replace(/^\/+/, '').replace(/\/+$/, '')}/`.startsWith(m[1]));
 }
 
 /** Normalize the `paths` field from the People form into a clean prefix array. */
@@ -4471,23 +4482,49 @@ async function memberCheck(request, env) {
   if (!(await stillItsRepo(env, `msess:${sid}`, sess))) return json({ ok: false });
   // A Cloud site whose plan has ended keeps no members area running either.
   if (await repoPlanEnded(env, sess.repo)) return json({ ok: false });
-  // The owner, let in with the sign-in they edit the site with (memberPass): it stands while that sign-in does.
-  if (sess.pass === 'owner') return json({ ok: OWNER_SESSION_RE.test(sess.os || '') && !!(await env.KILN.get(`osess:${sess.os}`)) });
+  // The owner, let in with the sign-in they edit the site with (memberPass): asked what the pass itself asked. When that
+  // cannot be told now, neither is a no: the gate keeps to its last yes for an hour at most.
+  if (sess.pass === 'owner') {
+    const stands = OWNER_SESSION_RE.test(sess.os || '') && await ownerStands(env, sess.os, sess.repo);
+    return stands === null ? json({ error: 'could not be checked just now' }, 503) : json({ ok: stands });
+  }
   const listed = (await getPeople(env, sess.repo)).some(p => p.email === sess.email && (sess.pass === 'editor' ? readsMembers(p) : p.role === 'member'));
   return json({ ok: listed });
 }
 
-/** May this person on a site's list open its members pages to edit them: an editor whose pages take in the folder members/. */
-const readsMembers = (p) => p.role === 'editor' && pathInScope('members/index.html', p.paths);
+/** Do these pages take in the whole folder members/? A pass opens all of it, so one page in it is not enough. */
+const allMembersPages = (paths) => pathInScope('members/', paths);
+/** May this person on a site's list open its members pages to edit them: an editor whose pages take in that folder. */
+const readsMembers = (p) => p.role === 'editor' && allMembersPages(p.paths);
+
+/**
+ * May the owner whose session this is still change `repo`? For a site we keep: does it still belong to their account
+ * (keptStands). For a repository of their own: does GitHub say they can push to it, with the session's own token, renewed
+ * when it has run out. true or false, or null when that could not be asked. One question to GitHub, so it is for the
+ * gate's look every few minutes (memberCheck) and not for a page view.
+ */
+async function ownerStands(env, id, repo) {
+  const sess = await env.KILN.get(`osess:${id}`, 'json');
+  if (!isOwnerRecord(sess) || ownerSessionEnds(sess) < Date.now()) return false;
+  if (isKeptSession(sess)) return (await keptRepoIs(env, sess, repo)) ? keptStands(env, sess) : false;
+  if (!(await ownerRepoMatches(env, sess, repo))) return false;
+  const fresh = await freshOwnerSession(env, id, sess);
+  if (fresh.refuse) return fresh.refuse.status === 503 ? null : false;
+  try {
+    const said = await pushAnswer(env, repo, fresh.sess.token);
+    return said.answer === 'yes' ? true : said.answer === 'failed' && githubSilent({ status: said.status, headers: said.headers }) ? null : false;
+  } catch { return null; }
+}
 
 /**
  * POST /members/pass {repo} → { ok, code }. The people who edit a site have to open its members pages to edit them, and
  * the gate knows members only. So the site's sign-in page for members asks here, with the sign-in the browser already
  * holds for the editor: the owner's (a session kept here, never a bare GitHub token), or an invited editor's whose
- * pages take in members/. The answer is the same one-time code a member gets (signInAtSite), for the address the
+ * pages take in the whole of members/. The answer is the same one-time code a member gets (signInAtSite), for the address the
  * browser says it is at and no other, and only when that address is known to be this repository's site: an address
  * this service cannot place gets none. What it opens lasts a day at most and is asked about every few minutes like a
- * member's (memberCheck): it ends when the owner signs out, and when the editor is removed or kept to other pages.
+ * member's (memberCheck): it ends when the owner signs out or may no longer change the site, and when the editor is
+ * removed or kept to other pages.
  */
 async function memberPass(request, env) {
   const { repo } = await request.json().catch(() => ({}));
@@ -4498,7 +4535,7 @@ async function memberPass(request, env) {
   const actor = await authActor(request, env, repo);
   if (!actor || await repoPlanEnded(env, repo)) return no();
   const os = actor.admin ? request.headers.get('X-Kiln-Session') : null;
-  if (actor.admin ? !(owners.get(request) && OWNER_SESSION_RE.test(os || '')) : !(actor.email && pathInScope('members/index.html', actor.paths))) return no();
+  if (actor.admin ? !(owners.get(request) && OWNER_SESSION_RE.test(os || '')) : !(actor.email && allMembersPages(actor.paths))) return no();
   const code = crypto.randomUUID().replaceAll('-', '');
   await env.KILN.put(`gcode:${code}`, JSON.stringify({ name: actor.name, days: 1, repo, origin, email: actor.admin ? null : actor.email, pass: actor.admin ? 'owner' : 'editor', ...(os && { os }) }), { expirationTtl: 300 });
   return json({ ok: true, code });
@@ -5297,7 +5334,8 @@ async function ghProxy(request, env, ghPath) {
     const filePath = contentsFile(cleanPath, sess.repo);
     if (!filePath) return json({ error: 'bad path' }, 400);
     if (isSensitivePath(filePath)) return json({ error: 'forbidden path for editor' }, 403);
-    if (!pathInScope(filePath, sess.paths)) return json({ error: 'outside your editing scope', path: filePath }, 403);
+    // GitHub writes over a file only for a request that names its version (`sha`), so one without it adds.
+    if (!pathInScope(filePath, sess.paths) && !memberPictureAllowed(filePath, sess.paths, !parsedBody?.sha)) return json({ error: 'outside your editing scope', path: filePath }, 403);
     // File-type gate: an editor writes pages, stylesheets and a short list of
     // inert uploads — never SVG/XML/XSL or anything else a browser or a build
     // would run. The type is judged from the path alone, so it is refused
@@ -5393,7 +5431,8 @@ async function ghProxy(request, env, ghPath) {
     if (tree.some(e => e && isSensitivePath(e.path))) {
       return json({ error: 'forbidden path for editor' }, 403);
     }
-    if (tree.some(e => e && (!e.path || !pathInScope(e.path, sess.paths)))) {
+    // Whether a picture for a members page is a new file is seen when the commit is made (commitDiffInScope).
+    if (tree.some(e => e && (!e.path || !(pathInScope(e.path, sess.paths) || memberPictureAllowed(e.path, sess.paths, true))))) {
       return json({ error: 'outside your editing scope' }, 403);
     }
     // No deletes: a `sha: null` entry removes the file at that path.
@@ -5630,7 +5669,7 @@ async function commitDiffInScope(env, itok, sess, bodyText, { branch } = {}) {
     for (const p of before.keys()) if (!after.has(p)) changed.add(p);
     for (const p of changed) {
       if (isSensitivePath(p)) return json({ error: 'commit touches a forbidden path', path: p }, 403);
-      if (!pathInScope(p, sess.paths)) return json({ error: 'commit touches a path outside your scope', path: p }, 403);
+      if (!pathInScope(p, sess.paths) && !memberPictureAllowed(p, sess.paths, !before.has(p))) return json({ error: 'commit touches a path outside your scope', path: p }, 403);
     }
     // No deletes, however the tree was built: a `sha: null` entry, or a tree
     // sent without its base so that every file it leaves out is gone.

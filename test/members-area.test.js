@@ -16,8 +16,8 @@ import { cloudEnv, addSite, d1Skip } from './d1-fake.js';
 import { fakeGitHub } from './github-fake.js';
 import { fakeCloudflare } from './cloudflare-fake.js';
 import { byHand } from './new-page-sites.js';
-import { membersArea, hasMembersArea, membersAreaIn, pastTheGate, deploySite } from '../worker/hosting.js';
-import { publishSite } from '../worker/hosted.js';
+import { membersArea, hasMembersArea, membersAreaIn, pastTheGate, leftOutRules, deploySite } from '../worker/hosting.js';
+import { publishSite, sweepHosting, hostingRow, publicHosting } from '../worker/hosted.js';
 import { areaPages, gateAnswers, areaSentence, SIGN_IN_SCRIPT, SIGN_IN_WAYS } from '../worker/members-area.js';
 import { forgetHostSignals } from '../worker/host-signals.js';
 
@@ -82,7 +82,7 @@ test('membersArea: one function says whether a site has members pages, from a re
   assert.deepEqual(of('members/index.html', 'members-login.html'), ['on', true]);
   assert.deepEqual(of('/members/index.html', '/members-login.html'), ['on', true], 'the published files, whose paths begin with a slash');
   assert.deepEqual(of('members/index.html', 'members-login.html', 'members/.closed'), ['closed', true], 'closed pages are private still, so a move to another host is refused as for any');
-  assert.deepEqual(of('members/index.html'), ['folder', true]);
+  assert.deepEqual(of('members/index.html'), ['no_sign_in', true], 'the gate stands, and nobody can sign in');
   assert.deepEqual(of('Members/index.html', 'members-login.html'), ['folder', false], 'the gate does not stand in front of a folder spelled another way, so it is never called an area');
   assert.deepEqual(of('members/.closed'), ['none', false], 'a mark with no pages beside it');
   assert.equal(hasMembersArea([{ path: '/members/a.pdf' }]), true);
@@ -95,6 +95,23 @@ test('pastTheGate: a rule that would hand a members page out at another address 
   assert.equal(pastTheGate([...kept, ...not].join('\n')), kept.join('\n'));
   assert.equal(pastTheGate(not.join('\n'), false), not.join('\n'), 'a site with no members pages is as it was');
   assert.equal(pastTheGate(null), null);
+  assert.deepEqual(leftOutRules([...kept, ...not].join('\r\n')), not, 'the owner can be told which');
+  assert.deepEqual([leftOutRules(not.join('\n'), false), leftOutRules(null)], [[], []]);
+});
+
+test('a line of _redirects left out because of the members pages is told on the site\'s page, with the line itself, until it is gone', { skip: d1Skip }, async () => {
+  // Where the service offers no members area too: the pages were put there by hand.
+  const w = await world({ settings: { MEMBERS_AREA: 'off' }, files: { ...site(), 'members-login.html': 'x', 'members/index.html': secret, '_redirects': '/old /new 301\n/blog/* /:splat 200\n' } });
+  const shown = async () => (await ask(w, 'GET', '/cloud/me')).json.sites[0].hosting.rules_out;
+  assert.deepEqual(await shown(), { sentence: "We left one line of the site's _redirects file out, because it could show a members page to somebody who is not signed in.", lines: ['/blog/* /:splat 200'] });
+  assert.equal(w.cf.scripts.get(NAME).config._redirects.trim(), '/old /new 301');
+  w.gh.commit({ '_redirects': '/old /new 301\n' });
+  await w.go(() => publishSite(w.env, { site: { id: 'site1', repo: REPO }, token: 'inst-token' }));
+  assert.equal(await shown(), undefined);
+  // Many lines: five of them, and how many there are.
+  const row = { state: 'live', url: AT, rules_out: JSON.stringify({ n: 7, lines: ['/a /members/a 200'] }) };
+  assert.match(publicHosting(row, { repo: REPO }).rules_out.sentence, /^We left 7 lines of the site's _redirects file out, because they could/);
+  assert.equal('rules_out' in publicHosting({ ...row, state: 'ended', reason: 'plan_ended' }, { repo: REPO }), false);
 });
 
 // ─── Switched off ────────────────────────────────────────────────────────────
@@ -211,7 +228,6 @@ test('should the hosting hand the new page out all the same, the area is closed 
 test('what is refused changes nothing: a folder of that name, a public repository, GitHub Pages, no word about other hosts, a site not up, one Astro builds, a page at the sign-in address', { skip: d1Skip }, async () => {
   const astro = { 'package.json': '{"dependencies":{"astro":"5"}}', 'astro.config.mjs': 'export default {}', 'package-lock.json': '{}', 'src/pages/index.astro': '---\n---', 'index.html': '<h1>x</h1>' };
   for (const [code, opts, said] of [
-    ['folder', { files: { ...site(), 'members/list.html': 'our members', 'members/a.jpg': 'x' } }],
     ['folder', { files: { ...site(), 'Members/list.html': 'our members' } }],
     ['public_repo', { meta: { private: false } }], ['public_repo', { meta: {} }],
     ['github_pages', { meta: { private: true, has_pages: true } }],
@@ -289,6 +305,124 @@ test('switched off with the pages deleted: they and the sign-in page leave the f
   }
 });
 
+// ─── Closed is said when it is so ────────────────────────────────────────────
+
+const area2 = { 'members-login.html': 'x', 'members/index.html': 'first', 'members/plans.html': secret };
+/** Cloudflare takes no upload while `w.refuse` is true. */
+const refusing = (w) => { const inner = w.handler; w.handler = async (url, init = {}) => (w.refuse && /api\.cloudflare\.com/.test(url) && (init.method || 'GET') !== 'GET' ? jsonRes({ success: false, errors: [{ code: 10000, message: 'down' }] }, 500) : inner(url, init)); w.refuse = true; return w; };
+const fiveMinutes = (w, { hasAccess = () => true, closed } = {}) => w.go(() => sweepHosting(w.env, { installationToken: async () => 'inst-token', hasAccess, closed }));
+const owedNow = (w) => w.env.KILN.map.get('memclose:site1');
+
+test('switched off while the copy without the pages does not go up: "closing" and not "closed", to the owner and to us, until the five-minute run has put it up', { skip: d1Skip }, async () => {
+  for (const pages of ['keep', 'delete']) for (const ended of [false, true]) {
+    const w = refusing(await world({ files: { ...site(), ...area2 } })), mo = await asMember(w);
+    const res = await off(w, pages);
+    assert.equal(res.status, 200);
+    assert.deepEqual([res.json.area.state, res.json.area.closing], [pages === 'keep' ? 'closed' : 'none', 'guarded']);
+    assert.equal((await w.open('/members/plans', { cookies: mo })).status, 200, 'and so it is: a member still gets the page');
+    assert.match(w.notes.join('\n'), /switched off for ada\/club, and not (closed|deleted) yet/);
+    assert.match(w.notes.join('\n'), /is not up yet/);
+    assert.equal((await look(w)).json.area.closing, 'guarded', 'said again at every look');
+    assert.equal((await press(w)).json.code, 'still_closing');
+    // The plan has ended meanwhile: closing is not put off for money.
+    if (ended) w.env.kiln_cloud.exec("UPDATE sites SET status = 'canceled' WHERE id = 'site1'");
+    const told = [], run = () => fiveMinutes(w, { hasAccess: () => !ended, closed: (s) => told.push(s.repo) });
+    await run();
+    assert.ok(owedNow(w), 'still refused, still owed'); assert.deepEqual(told, []);
+    w.refuse = false;
+    await run();
+    assert.deepEqual([(await w.open('/members/plans', { cookies: mo })).status, owedNow(w), told], [404, undefined, [REPO]], `${pages}, plan ended: ${ended}`);
+    const area = (await look(w)).json.area;
+    assert.equal('closing' in area, false); assert.equal(area.state, pages === 'keep' ? 'closed' : 'none');
+    // Nothing is owed any more, so a site whose plan has ended is left alone again.
+    const at = (await hostingRow(w.env, 'site1')).deployed_at;
+    await run();
+    assert.equal((await hostingRow(w.env, 'site1')).deployed_at, at);
+  }
+});
+
+test('closing while another copy of the site is running is owed too, and an area whose copy went up at once owes nothing', { skip: d1Skip }, async () => {
+  const w = await world({ files: { ...site(), ...area2 } });
+  w.env.KILN.map.set('hostlock:site1', '1');
+  assert.equal((await off(w, 'keep')).json.area.closing, 'guarded');
+  w.env.KILN.map.delete('hostlock:site1');
+  await fiveMinutes(w);
+  assert.equal('closing' in (await look(w)).json.area, false);
+  const v = await world({ files: { ...site(), ...area2 } });
+  const res = await off(v, 'keep');
+  assert.equal('closing' in res.json.area, false); assert.equal(owedNow(v), undefined);
+  assert.match(v.notes.join('\n'), /members area closed for ada\/club/);
+});
+
+test('found open, and the closing copy does not go up, or its commit cannot be made: nobody is told it is closed, and the run closes it', { skip: d1Skip }, async () => {
+  for (const what of ['copy', 'commit']) {
+    const w = await world();
+    w.gateless = true;
+    const inner = w.handler;
+    let puts = 0;
+    w.handler = async (url, init = {}) => {
+      if (w.fixed) return inner(url, init);
+      if (what === 'copy' && /api\.cloudflare\.com/.test(url) && init.method === 'PUT' && ++puts >= 2) return jsonRes({ success: false, errors: [{ code: 10000, message: 'down' }] }, 500);
+      if (what === 'commit' && w.gh.read('members/index.html') && /git\/trees$/.test(url)) return jsonRes({ message: 'down' }, 502);
+      return inner(url, init);
+    };
+    const res = await press(w);
+    assert.equal(res.status, 409); assert.equal(res.json.code, 'still_open'); assert.equal(res.json.error, areaSentence('still_open')); assert.doesNotMatch(res.json.error, /closed|Nobody/);
+    assert.equal(res.json.area.closing, 'open', what);
+    assert.match(w.notes.join('\n'), /was not private and is NOT CLOSED YET/); assert.doesNotMatch(w.notes.join('\n'), /It was closed again/);
+    assert.equal((await w.open('/members/')).status, 200, 'and that is how it is');
+    assert.equal((await look(w)).json.area.closing, 'open');
+    w.fixed = true;
+    w.env.kiln_cloud.exec("UPDATE sites SET status = 'canceled' WHERE id = 'site1'");
+    const told = [];
+    await fiveMinutes(w, { hasAccess: () => false, closed: (s) => told.push(s.repo) });
+    assert.equal((await w.open('/members/')).status, 404); assert.deepEqual([told, owedNow(w)], [[REPO], undefined]);
+    assert.ok(w.gh.read('members/.closed'));
+    const area = (await look(w)).json.area;
+    assert.deepEqual([area.state, 'closing' in area], ['closed', false]);
+  }
+});
+
+// ─── The page to sign in at has gone ─────────────────────────────────────────
+
+test('members/ without the page to sign in at: said as it is, one press puts it back, and it can be switched off either way', { skip: d1Skip }, async () => {
+  const files = { ...site(), 'members/index.html': 'first', 'members/plans.html': secret };
+  const w = await world({ files }), first = w.gh.read('members/index.html');
+  const before = (await look(w)).json.area;
+  assert.deepEqual([before.state, before.pages, before.refused, before.alone], ['no_sign_in', 2, null, true]);
+  assert.equal((await press(w, { alone: undefined })).json.code, 'other_host', 'asked as when it is made');
+  const res = await press(w);
+  assert.deepEqual([res.status, res.json.area.state, res.json.area.guarded], [200, 'on', true]);
+  assert.ok(w.gh.read('members-login.html').includes(SIGN_IN_SCRIPT));
+  assert.deepEqual([w.gh.read('members/plans.html'), w.gh.read('members/index.html')], [secret, first], 'the pages are as they were');
+  assert.match(w.gh.commits.get(w.gh.head()).message, /^Members area given the page to sign in at/);
+  assert.equal((await w.open('/members/plans', { cookies: await asMember(w) })).status, 200);
+  for (const [pages, state] of [['keep', 'closed'], ['delete', 'none']]) {
+    const v = await world({ files }), out = await off(v, pages);
+    assert.deepEqual([out.status, out.json.area.state], [200, state], pages);
+    assert.equal((await v.open('/members/plans')).status, 404);
+    assert.equal(v.gh.read('members/plans.html'), pages === 'keep' ? secret : null);
+  }
+  // Somebody else can read the files: nothing is put back, and it can be switched off all the same.
+  const p = await world({ files, meta: { private: false } });
+  assert.equal((await press(p)).json.code, 'public_repo');
+  assert.equal((await off(p, 'keep')).status, 200);
+  assert.doesNotMatch(Object.values(['folder', 'signin_taken'].map(c => areaSentence(c))).join(' '), /folder named members-login/);
+});
+
+test('closed, in a repository anybody can read or GitHub Pages publishes: one sentence, and it is true', { skip: d1Skip }, async () => {
+  const w = await world({ files: { ...site(), ...area2 } });
+  await off(w, 'keep');
+  w.gh.meta.private = false;
+  let { exposed } = (await look(w)).json.area;
+  assert.deepEqual(exposed, { code: 'closed_public_repo', sentence: 'Closed on your site, but anyone can still read its 2 pages in ada/club on GitHub. Make the repository private in its settings there.' });
+  Object.assign(w.gh.meta, { private: true, has_pages: true });
+  ({ exposed } = (await look(w)).json.area);
+  assert.equal(exposed.sentence, 'Closed on your site, but GitHub Pages publishes ada/club too and still shows its 2 pages to everybody. Switch it off in the repository\'s settings on GitHub.');
+  w.gh.meta.has_pages = false;
+  assert.equal('exposed' in (await look(w)).json.area, false);
+});
+
 // ─── The people who edit the site ────────────────────────────────────────────
 
 const pass = (w, session, { origin = AT, repo = REPO } = {}) => w.go(async () => {
@@ -337,6 +471,60 @@ test('no pass: without a sign-in, a member\'s, an editor kept to other pages, an
   w.env.kiln_cloud.exec("UPDATE sites SET status = 'canceled' WHERE id = 'site1'");
   assert.equal((await pass(w, EDITOR)).status, 403);
   assert.equal([...w.env.KILN.map.keys()].some(k => k.startsWith('gcode:')), false);
+});
+
+test('the owner\'s way in is asked again with what the pass itself asks: the right to change the repository, or the kept site still theirs', { skip: d1Skip }, async () => {
+  const mine = (answer) => { const w2 = {}; w2.is = answer; return w2; };
+  const w = await world({ files: { ...site(), ...members } }), inner = w.handler, git = mine('push');
+  let asks = 0;
+  w.handler = async (url, init = {}) => {
+    if (url === `https://api.github.com/repos/${REPO}` && /gho_x/.test(new Headers(init.headers).get('Authorization') || '')) {
+      asks++;
+      if (git.is === 'down') return jsonRes({}, 502);
+      if (git.is === 'limit') return jsonRes({}, 403, { 'x-ratelimit-remaining': '0' });
+      if (git.is === 'gone') return jsonRes({}, 404);
+      if (git.is === 'token') return jsonRes({}, 401);
+      return jsonRes({ id: 1, full_name: REPO, permissions: { push: git.is === 'push', pull: true } });
+    }
+    return inner(url, init);
+  };
+  signedIn(w);
+  const cookies = await redeem(w, (await pass(w, OWNER)).json.code);
+  asks = 0;
+  for (let i = 0; i < 3; i++) assert.equal((await w.open('/members/plans', { cookies })).status, 200);
+  assert.equal(asks, 0, 'a page view asks GitHub nothing');
+  assert.equal((await w.open('/members/plans', { cookies: unchecked(cookies) })).status, 200);
+  assert.equal(asks, 1, 'and the look every few minutes asks once');
+  // GitHub not answering is no answer: never a yes, and nobody is signed out by it.
+  for (const is of ['down', 'limit']) { git.is = is; const r = await w.open('/members/plans', { cookies: unchecked(cookies) }); assert.deepEqual([r.status, r.headers.getSetCookie().length], [503, 0], is); }
+  for (const is of ['pull', 'gone', 'token']) { git.is = is; assert.equal((await w.open('/members/plans', { cookies: unchecked(cookies) })).status, 302, is); }
+  git.is = 'push';
+  assert.equal((await w.open('/members/plans', { cookies: unchecked(cookies) })).status, 200);
+});
+
+test('the owner of a site we keep: their way in ends when the site is another account\'s', { skip: d1Skip }, async () => {
+  const w = await world({ files: { ...site(), ...members } });
+  signedIn(w);
+  w.env.kiln_cloud.exec("UPDATE sites SET kept = 1 WHERE id = 'site1'");
+  const { account_id } = await w.env.kiln_cloud.prepare('SELECT account_id FROM sites').first();
+  w.env.KILN.map.set(`osess:${OWNER}`, JSON.stringify({ v: 1, kept: true, account_id, login: 'Ada', email: 'a@example.com', repo: REPO, rid: null, origin: AT, created: Date.now() }));
+  const cookies = await redeem(w, (await pass(w, OWNER)).json.code);
+  assert.equal((await w.open('/members/plans', { cookies: unchecked(cookies) })).status, 200);
+  w.env.kiln_cloud.exec("UPDATE sites SET account_id = 'someone-else' WHERE id = 'site1'");
+  for (const k of [...w.env.KILN.map.keys()]) if (k.startsWith('keptup:')) w.env.KILN.map.delete(k);   // a yes is remembered for a minute
+  assert.equal((await w.open('/members/plans', { cookies: unchecked(cookies) })).status, 302);
+});
+
+test('a pass opens every members page, so an editor needs the whole of members/ for one', { skip: d1Skip }, async () => {
+  const w = await world({ files: { ...site(), ...members } });
+  for (const [paths, status] of [[[''], 200], [['members'], 200], [['blog', 'members/'], 200], [['members/index.html'], 403], [['members/board'], 403], [['member'], 403]]) {
+    signedIn(w, { paths });
+    assert.equal((await pass(w, EDITOR)).status, status, paths.join());
+  }
+  signedIn(w);
+  const cookies = await redeem(w, (await pass(w, EDITOR)).json.code);
+  signedIn(w, { paths: ['members/index.html'] });
+  assert.equal((await w.open('/members/plans', { cookies: unchecked(cookies) })).status, 302, 'kept to one page since');
 });
 
 // ─── The pages themselves ────────────────────────────────────────────────────

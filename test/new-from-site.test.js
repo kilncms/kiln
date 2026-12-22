@@ -10,10 +10,12 @@ import { makeGh } from '../src/github.js';
 import { indexHtml } from '../src/engine.js';
 import { readyPage } from '../src/editor/new-page.js';
 import { pageAddress } from '../src/editor/page-address.js';
-import { lookAtSite, offers, createNew, takeBack, isOwnPage, isTaken, startPages, inFolders, listFile, newFile, hrefOf, withMenuLink, menuWords, lineLabel } from '../src/editor/new-from-site.js';
+import { lookAtSite, offers, createNew, takeBack, isOwnPage, isTaken, startPages, inFolders, listFile, newFile, hrefOf, withMenuLink, menuWords, lineLabel, menuTick, stillForMembers } from '../src/editor/new-from-site.js';
+import { pageMoved } from '../src/editor/page-from-page.js';
 import { guardedNow, inMembersArea } from '../src/members-area.js';
 import { fakeGitHub } from './github-fake.js';
-import { REPO, SESSION, ORIGIN, editorEnv, fakeKV, withFetch, call } from './worker-harness.js';
+import { REPO, SESSION, ORIGIN, editorEnv, fakeKV, withFetch, call, SAMPLES } from './worker-harness.js';
+import { publishSet } from '../src/editor/publish-set.js';
 import { cloudEnv, addSite, d1Skip } from './d1-fake.js';
 import { wordpress, squarespace, byHand, onePage, TEMPLATED } from './new-page-sites.js';
 
@@ -126,15 +128,40 @@ test('a page for members only goes in members/, in the site\'s own shape, and is
 test('Members only is offered while the site turns a stranger away from its members area, and at no other time', async () => {
   const on = ['index.html', 'members-login.html', 'members/index.html'];
   const asked = [];
-  const site = (type) => async (url, how) => { asked.push([url, how.credentials, how.redirect]); if (!type) throw new Error('offline'); return { type }; };
-  assert.equal(await guardedNow(on, site('opaqueredirect')), true);
-  assert.deepEqual(asked, [['/members/', 'omit', 'manual']], 'asked as somebody who is not signed in');
-  for (const answer of ['basic', 'default', '']) assert.equal(await guardedNow(on, site(answer)), false);
+  const site = (to) => async (url, how) => { asked.push([url, how.credentials, how.redirect]); if (!to) throw new Error('offline'); return { redirected: to !== url, url: `https://a.example${to}` }; };
+  for (const door of ['/members-login.html?to=%2Fmembers%2F', '/members-login?to=%2Fmembers%2F']) assert.equal(await guardedNow(on, site(door)), true);
+  assert.deepEqual(asked[0], ['/members/', 'omit', undefined], 'asked as somebody who is not signed in');
+  // The page itself, or a host that writes the address another way and then shows it to everybody: files put there by hand on a host with no gate.
+  for (const answer of ['/members/', '/members', '/members/index.html', '/', '']) assert.equal(await guardedNow(on, site(answer)), false, answer);
   asked.length = 0;
-  for (const files of [[], ['index.html'], ['members/index.html'], ['members-login.html', 'members/a.html'], [...on, 'members/.closed']]) assert.equal(await guardedNow(files, site('opaqueredirect')), false);
+  for (const files of [[], ['index.html'], ['members/index.html'], ['members-login.html', 'members/a.html'], [...on, 'members/.closed']]) assert.equal(await guardedNow(files, site('/members-login.html')), false);
   assert.equal(asked.length, 0);
   for (const p of ['/members', '/members/', '/members/a.html']) assert.ok(inMembersArea(p), p);
   for (const p of ['/', '/membership/', '/members-login.html', '/members.html', '/a/members/']) assert.ok(!inMembersArea(p), p);
+});
+
+test('Add it to the menu: unticked while the page is for members only, ticked again by hand if the person wants, and as it was for everyone', () => {
+  for (const was of [true, false]) {
+    const box = { checked: was }, tick = menuTick(box);
+    tick(false); assert.equal(box.checked, was);
+    tick(true); assert.equal(box.checked, false);
+    tick(true); assert.equal(box.checked, false);
+    tick(false); assert.equal(box.checked, was);
+    tick(true); box.checked = true; tick(true); assert.equal(box.checked, true, 'ticked by hand it stays');
+    tick(false); assert.equal(box.checked, was);
+  }
+  const main = readFileSync(new URL('../src/editor/main.js', import.meta.url), 'utf8');
+  const own = main.slice(main.indexOf('function ownPagesForm('), main.indexOf('function newIsMade('));
+  assert.match(own, /const tick = menuTick\(at\('menu'\)\);/); assert.match(own, /at\('who'\)\.addEventListener\('change', who\)/);
+  assert.match(own, /canChange\(`\$\{root\}members\/`\)/, 'asked of who may add a page to members/, not of who may change one page in it');
+});
+
+test('a site with templates: a page for members only is made a folder down, and leads to its files from there', () => {
+  const html = '<!doctype html><html><head><title>{{title}}</title><link rel="stylesheet" href="style.css"><script src="/assets/kiln.js"></script></head><body><a href="about.html">About</a><a href="/x">x</a><a href="#top">Top</a><img src="assets/a.png" srcset="assets/a.png 1x, assets/b.png 2x"><h1 data-cms="page_title">T</h1></body></html>';
+  const out = pageMoved(html, 'page.html', 'members/page.html');
+  for (const has of ['href="../style.css"', 'src="/assets/kiln.js"', 'href="../about.html"', 'href="/x"', 'href="#top"', 'src="../assets/a.png"', '../assets/b.png 2x', '<title>{{title}}</title>']) assert.ok(out.includes(has), has);
+  assert.throws(() => stillForMembers(new Map([['members/index.html', 'a']])), /switched off/);
+  assert.doesNotThrow(() => stillForMembers(new Map([['members/index.html', 'a'], ['members-login.html', 'b']])));
 });
 
 test('in the editor: a picture or a document put on a members page is kept where only members can open it, one in the header is not', () => {
@@ -591,5 +618,26 @@ test('the owner of a site whose files we keep: a post, a page in the menu, and U
     assert.ok(git.read('blog/first.html') && git.read('opening-hours.html'));
     for (const [x, kind] of [[page, 'page'], [post, 'post']]) assert.equal((await takeBack({ gh, repo: REPO, branch: 'main', made: x.made, title: 'x', kind })).ok, true);
     assert.equal(git.commits.get(git.head()).tree, was, 'the very same files');
+  });
+});
+
+test('an editor who may change one members page can put a picture on it: a new file in members/files/, and nothing else outside their pages', async () => {
+  const site = { ...byHand(), 'members-login.html': 'x', 'members/plans.html': '<!doctype html><html><head><meta charset="utf-8"></head><body><img data-cms="photo" src="/a.png" alt=""></body></html>', 'members/files/there.png': 'THE OLD ONE' };
+  const png = Buffer.from(SAMPLES.png).toString('base64');
+  const put = (on, path, page = 'members/plans.html') => publishSet({ gh: on.gh, repo: REPO, branch: 'main', message: 'x', tries: 1, wait: async () => {},
+    copies: [{ ts: 1, page: { path: page }, edits: { photo: { attrs: { src: `/${path}` } } } }], pictures: [{ path, base64: png }] });
+  await asEditor(site, { paths: ['members/plans.html'] }, async (on) => {
+    await put(on, 'members/files/new.png');
+    assert.ok(on.git.paths().includes('members/files/new.png')); assert.match(on.git.read('members/plans.html'), /\/members\/files\/new\.png/);
+    const at = on.git.head();
+    // One that is there is never written over; another folder, another kind of file and a deeper folder stay closed.
+    for (const path of ['members/files/there.png', 'assets/uploads/new.png', 'members/other.png', 'members/files/a/b.png']) await assert.rejects(put(on, path), (e) => e.status === 403, path);
+    await assert.rejects(on.gh.request('POST', `/repos/${REPO}/git/trees`, { base_tree: 't', tree: [{ path: 'members/files/x.html', mode: '100644', type: 'blob', content: 'x' }] }), (e) => e.status === 403);
+    // The other way to write a file: with the version of one that is there, it would be written over.
+    await assert.rejects(on.gh.request('PUT', `/repos/${REPO}/contents/members/files/there.png`, { message: 'x', content: png, sha: 'a'.repeat(40) }), (e) => e.status === 403 && /outside your editing scope/.test(e.message));
+    assert.equal(on.git.head(), at); assert.equal(on.git.read('members/files/there.png'), 'THE OLD ONE');
+  });
+  await asEditor(site, { paths: ['about.html'] }, async (on) => {
+    await assert.rejects(on.gh.request('PUT', `/repos/${REPO}/contents/members/files/new.png`, { message: 'x', content: png }), (e) => e.status === 403);
   });
 });

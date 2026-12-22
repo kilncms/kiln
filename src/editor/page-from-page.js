@@ -710,6 +710,9 @@ function rewriteAddresses(html, { from, to, fromHref, ids, frame, home }) {
   return cut(html, cuts);
 }
 
+/** The page at `from` as it reads in the folder of `to`: every address in it leads where it led. Nothing else changes. */
+export const pageMoved = (html, from, to) => rewriteAddresses(html, { from, to, fromHref: '', ids: new Set(), frame: new Set(), home: false });
+
 /**
  * The page with the mark of the menu `key` put on it, when it has that menu and only the mark is missing:
  * one part of it reads the same as the menu that is marked on one of `samples` (other pages of the site).
