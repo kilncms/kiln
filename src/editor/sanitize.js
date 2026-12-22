@@ -75,3 +75,12 @@ export const BLOCK_SANITIZE = {
     'data-cms-repeat', 'data-cms-menu', 'data-cms-list',
     'data-kiln-gallery', 'data-kiln-events', 'data-kiln-filters', 'data-kiln-thumb'],
 };
+
+// A copy of a section the site already has (own-sections.js, which has taken
+// out what may not come along): what DOMPurify lets a page hold by itself,
+// drawings and films included, less what a form is made of and style blocks.
+export const OWN_SANITIZE = {
+  ADD_ATTR: RESTORE_CHECK.ADD_ATTR,
+  FORBID_TAGS: ['form', 'input', 'textarea', 'select', 'option', 'optgroup', 'style', 'dialog'],
+  ALLOWED_URI_REGEXP: KILN_URI_REGEXP,
+};

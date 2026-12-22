@@ -247,12 +247,16 @@ everything else).
 
 ## Inviting people
 
-Open **People & access** in the Kiln menu. Add a person by their Google email and
+Open **People & access** in the Kiln menu. Add a person by their email address and
 pick a role:
 
 - **Editor** — edits content inline, publishes. No GitHub account needed; they sign
-  in with Google at `yoursite.com/kiln`.
+  in at `yoursite.com/kiln`, with Google or, where your sign-in service sends email, with a
+  link sent to them.
 - **Member** — no editing; unlocks your gated `/members/` pages and files.
+
+No email goes out when you add somebody. The panel shows the address to send them, with a
+Copy button.
 
 For each person you also set:
 
@@ -272,7 +276,7 @@ For each person you also set:
   theme, whatever tools you grant them.
 - **Feature grants** (editors) — which menu tools they get: drafts, history, new
   posts, scheduling, the site menu, find & replace, AI assist, theme tokens,
-  adding sections from the [block library](#block-library), and **Make things
+  [adding sections](#adding-a-section), and **Make things
   editable** (the two tools "Make text/images editable" and "Add a gallery or
   events"; a suggest-only editor or a reviewer is never shown them. Where forms
   are on, the owner's menu calls the second tool "Add a section", and only the
@@ -519,11 +523,19 @@ files is enough (`npx github:kilncms/kiln#release update`, see
 can stay as it is. Kiln Cloud + hosting sites are updated for you. Kiln Cloud sites
 on your own host run the same update command.
 
-## Block library
+## Adding a section
 
 Hover the gap between two sections of a page and Kiln shows a slim **+ Add section**
-divider (plus one at the end of the page). Clicking it opens a picker of your site's
-**blocks** — ready-made sections that live as plain HTML files in a `_blocks/` folder
+divider (plus one after the last). Clicking it opens a picker with small pictures of
+the sections your site already has: this page's first, then those of other pages. Choose
+one and a copy of it goes where you clicked, with its words and pictures ready to be
+changed. Nothing is live until Publish, and Undo takes it away. A section with a form,
+a map or a video from another site in it is not offered, and a page with nothing to
+copy has no divider.
+
+### Block library
+
+A site can also keep **blocks**, which the picker shows first: ready-made sections that live as plain HTML files in a `_blocks/` folder
 at the repo root. Each file is one block: a single top-level element (typically a
 `<section>`) with normal `data-cms` annotations inside, optionally named by a
 first-line comment:
@@ -539,16 +551,15 @@ you see is what lands. Inserting stages the section like any other edit — noth
 live until Publish — and Kiln renames any `data-cms` key that would collide with one
 already on the page. Hovering a section Kiln added also offers **✕ Remove section**.
 
-Because editors can only insert what's in `_blocks/`, the library is how you keep
-pages on-brand: have whoever built the site (or an AI given
+The library is how you give editors sections made for the purpose: have whoever built the site (or an AI given
 [KILN_PROMPT.md](../KILN_PROMPT.md)) write a handful of approved sections once, and
-everyone composes from those. With no `_blocks/` folder yet, the picker explains the
-convention and offers to commit a starter block for you.
+everyone has those to choose from.
 
 Two things to know:
 
-- **The feature grant** — admins always have the block chrome. Invited editors need
-  the **Add sections (blocks)** tool ticked in People & access (off by default).
+- **The feature grant** — you always have it. Invited editors need the **Add sections**
+  tool ticked in People & access (off by default), and an editor limited to some parts
+  of pages, or to suggesting, is not shown it.
 - **Blocks are content-only** — `<script>` tags and event handler attributes are
   stripped when a block is inserted (and the worker refuses them server-side on
   editor publishes). Style blocks with your site's stylesheet; keep behavior in your

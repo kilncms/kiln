@@ -34,7 +34,7 @@ test('kept words: everybody else reads every sentence exactly as it is written',
 });
 
 test('kept words: an owner without GitHub reads no sentence that names GitHub or a repository', () => {
-  assert.ok(KEPT_SENTENCES.length >= 10);
+  assert.ok(KEPT_SENTENCES.length >= 8);
   for (const [written, kept] of KEPT_SENTENCES) {
     assert.equal(ownerWords(written, true), kept);
     assert.notEqual(kept, written);

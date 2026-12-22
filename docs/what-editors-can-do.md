@@ -61,8 +61,8 @@ that publish back as one more ordinary commit and returns the edits to the page.
   shows a side-by-side "now vs. then" preview before it stages.
 - **⌘K** — jump to any page, field, or tool, or search the site's text with
   in-context results.
-- **Sections & theme** — "+ Add section" composes pages from the repo's `_blocks/`
-  library (dev- or AI-authored, so everything stays on-brand), and the **Theme**
+- **Sections & theme** — "+ Add section" puts a copy of one of the site's own sections
+  where you ask, or a ready-made one from the repo's `_blocks/` library, and the **Theme**
   panel turns the site's `:root` CSS variables into color pickers and font menus —
   applied as byte-exact stylesheet commits.
 - **AI assist** (optional, bring your own key) — improve/shorten/retone/translate any

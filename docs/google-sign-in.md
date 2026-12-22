@@ -4,7 +4,7 @@ Back to the [README](../README.md). Sites on Kiln Cloud, with or without hosting
 
 ## What it gives you
 
-Open **People & access** in the Kiln menu and add someone by their Google email as an
+Open **People & access** in the Kiln menu and add someone by their email address as an
 **Editor** or **Member**, with an access duration you choose (**1–360 days**, or never
 expires). Editors can be scoped to specific pages and even specific sections — the picker
 shows each section with the first words of its content so you know what you're granting —

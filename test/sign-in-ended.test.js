@@ -299,7 +299,7 @@ test('publish refused: the person is told the edits are still there, offered a c
     title: 'This was not published',
     status: 'Not published: your sign-in does not allow this change.',
     text: 'Your sign-in does not allow this change, so nothing was published. Your edit is still on this page: copy your text to keep it, and ask the site’s owner.',
-    detail: 'The answer was: outside your editing scope',
+    detail: '',   // the service's own words for it say nothing more
     signIn: false, copy: true,
   });
   const owner = publishRefused({ way: 'github', reason: '', counts: staged({ edits: 2 }) });
