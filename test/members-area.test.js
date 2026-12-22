@@ -506,6 +506,52 @@ test('called closed once, an area whose copy is still held stays called that whi
   assert.ok(owedNow(w)); assert.equal('closing' in (await look(w)).json.area, false);
 });
 
+test('the five-minute run leaves the right copy alone while it is under way, and the area is called closed once', { skip: d1Skip }, async () => {
+  const w = await world({ files: { ...site(), ...area2 } }), mo = await asMember(w), inner = w.handler;
+  w.cf.alsoRefuse({ deploy: 'Something new.' });
+  await off(w, 'keep'); swapped(w);
+  assert.equal('closing' in (await look(w)).json.area, false);
+  w.cf.alsoRefuse(null);
+  let ran = false;
+  w.handler = async (url, init = {}) => {
+    if (!ran && /assets-upload-session$/.test(url)) { ran = true; await new Promise(r => setTimeout(r, 5)); await fiveMinutes(w); }
+    return inner(url, init);
+  };
+  const out = await w.go(() => publishSite(w.env, { site: { id: 'site1', repo: REPO }, token: 'inst-token' }));
+  assert.deepEqual([ran, out.state], [true, 'live']);
+  assert.equal((await w.open('/members/plans', { cookies: mo })).status, 404);
+  assert.equal('closing' in (await look(w)).json.area, false, 'from a shut gate to no pages: nothing to wait for');
+  await fiveMinutes(w);
+  assert.equal(owedNow(w), undefined); assert.equal('closing' in (await look(w)).json.area, false);
+});
+
+test('shut in the very moment a big copy with the pages goes up: its gate is shut at once as well', { skip: d1Skip }, async () => {
+  const w = await world({ files: { ...site(), ...area2 } }), mo = await asMember(w), inner = w.handler;
+  w.gh.commit(Object.fromEntries(Array.from({ length: 230 }, (_, i) => [`many/${i}.txt`, `file ${i}`])));   // so many that the next copy waits for the run
+  let closed = null;
+  w.handler = async (url, init = {}) => {
+    if (!closed && init.method === 'PUT' && /\/workers\/scripts\/[^/]+$/.test(url)) { closed = {}; await new Promise(r => setTimeout(r, 5)); closed = await off(w, 'keep'); }
+    return inner(url, init);
+  };
+  await w.go(() => publishSite(w.env, { site: { id: 'site1', repo: REPO }, token: 'inst-token' }));
+  assert.equal(closed.json.area.closing, 'guarded');
+  assert.equal((await w.open('/members/plans', { cookies: mo })).status, 503, 'the copy that slipped through lets nobody in');
+  assert.equal((await look(w)).json.area.closing, 'guarded', 'and it is not called closed until that is at every address');
+  w.handler = inner;
+  await w.go(() => publishOwed(w.env, { installationToken: async () => 'inst-token', hasAccess: () => true }));
+  assert.equal((await w.open('/members/plans', { cookies: mo })).status, 404);
+});
+
+test('GitHub taking no more requests for a while is not called a missing app, by the area or by the hosting', { skip: d1Skip }, async () => {
+  const w = await world({ files: { ...site(), ...area2 } }), inner = w.handler;
+  for (const [headers, body, code] of [[{ 'x-ratelimit-remaining': '0' }, {}, 'github'], [{ 'retry-after': '60' }, {}, 'github'], [{}, { message: 'You have exceeded a secondary rate limit.' }, 'github'], [{}, { message: 'Resource not accessible' }, 'no_access']]) {
+    w.handler = async (url, init = {}) => (/api\.github\.com\/repos\/ada\/club$/.test(url) ? jsonRes(body, 403, headers) : inner(url, init));
+    const res = await off(w, 'keep');
+    assert.equal(res.json.code, code, JSON.stringify(headers)); assert.equal(/not installed/.test(res.json.error || ''), code === 'no_access');
+    assert.equal((await w.go(() => deploySite(w.env, { token: 'inst-token', repo: REPO, name: NAME, siteId: 'site1' }))).state, code);
+  }
+});
+
 test('switched on again while the run is at the site, or while it still reads the note of the closing before: the area does not stay shut', { skip: d1Skip }, async () => {
   const shutOnce = async () => {
     const w = await world({ files: { ...site(), ...area2 } }), mo = await asMember(w);

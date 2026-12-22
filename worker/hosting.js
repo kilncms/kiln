@@ -246,6 +246,13 @@ async function cloudflare(env, method, path, { json, form, bearer } = {}) {
   return { status: res.status, result: data.result };
 }
 
+/** Does GitHub's answer say that we may not read the repository? A 403 for too many requests in the hour does not: it passes by itself. */
+export async function noAccess(res) {
+  if (res.status !== 403) return res.status === 401 || res.status === 404;
+  if (res.headers.get('x-ratelimit-remaining') === '0' || res.headers.get('retry-after')) return false;
+  return !/rate limit/i.test(await res.clone().text().catch(() => ''));
+}
+
 /**
  * A repository's files at the head of `branch`, or of its default branch when none is named: { state, branch, head, entries }.
  * When `commit` is given, the files are that commit's, and where the branch points now is not asked. When the head is
@@ -253,7 +260,7 @@ async function cloudflare(env, method, path, { json, form, bearer } = {}) {
  */
 export async function readTree({ token, repo, branch: named = null, commit = null, have = null }) {
   const meta = await gh(token, 'GET', `/repos/${repo}`);
-  if ([401, 403, 404].includes(meta.status)) return { state: 'no_access' };
+  if (await noAccess(meta)) return { state: 'no_access' };
   if (!meta.ok) return { state: 'github' };
   const branch = named || (await meta.json()).default_branch || 'main';
   let head = commit;
