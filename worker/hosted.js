@@ -448,8 +448,9 @@ async function putPreview(env, { site, token, branch, sha = null }) {
   /** Has a notice come since this was last asked? The mark is taken away with the asking. */
   const wanted = async () => { try { return !!(await env.kiln_cloud.prepare('DELETE FROM gates WHERE key = ? AND until > ?').bind(want, Date.now()).run())?.meta?.changes; } catch { return false; } };
   const out = await copyPreview(env, { site, token, branch, sha, want, wanted });
-  // One that came after the copy last asked and before its lock was let go.
-  if (out.state !== 'live' || !(await wanted())) return out;
+  // One that came after the copy last asked and before its lock was let go, or while a copy ran that failed. A mark this
+  // call left for a copy that is still running stays for that copy.
+  if (out.state === 'busy' || !(await wanted())) return out;
   const next = await copyPreview(env, { site, token, branch, want, wanted });
   return next.state === 'live' ? next : out;
 }

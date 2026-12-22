@@ -466,6 +466,8 @@ async function shut(env, site) {
     const row = await upNow(env, site.id);
     if (!row?.name) return false;
     await shutGate(env, row.name);
+    // What is up is no copy of any commit now: whatever becomes of the area, the next look at the site copies it afresh, and a gate that should be open gets its secret back.
+    await env.kiln_cloud.prepare('UPDATE hosting SET commit_sha = NULL WHERE site_id = ?').bind(site.id).run();
     await swapping(env, site.id);
     console.log(JSON.stringify({ evt: 'members_gate_shut', site: site.id }));
     return true;
@@ -485,9 +487,14 @@ async function turnedAway(addresses, fetchImpl, wait = 1000) {
 /**
  * The five-minute run's part (hosted.js sweepHosting): a closing that is owed is done, with the commit first when that
  * could not be made. `owed` is from closingsOwed, `address` the site's own at our hosting. True when a copy without the
- * pages has gone up; an area that had been found open has to have stopped answering a stranger as well.
+ * pages has gone up; an area that had been found open has to have stopped answering a stranger as well. It waits its turn
+ * as every change to an area does: an owner who switches it on again at this moment is not shut out by it.
  */
-export async function finishClosing(env, { token, site, owed, address, publish }) {
+export async function finishClosing(env, at) {
+  const out = await alone(env, at.site, async () => ({ done: !!(await closingOf(env, at.site.id)) && await finish(env, at) }));
+  return out.done === true;
+}
+async function finish(env, { token, site, owed, address, publish }) {
   let { sha } = owed;
   if (!sha) {
     const now = await read({ token, repo: site.repo });

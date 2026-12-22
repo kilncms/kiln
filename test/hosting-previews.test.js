@@ -194,6 +194,24 @@ test('previews: a push right after a copy is copied, though KV goes on answering
   });
 });
 
+test('previews: a push that comes while a copy runs is copied also when that copy fails', { skip: d1Skip }, async () => {
+  const w = world();
+  let failing = false;
+  const handler = async (url, init = {}) => {
+    if (!failing || init.method !== 'PUT' || !url.endsWith(`/workers/scripts/${PV}`)) return w.handler(url, init);
+    failing = false;
+    assert.deepEqual((await push(w, SUGGEST, { 'index.html': '<!doctype html><h1>Three</h1>' })).body, { ok: true, previews: 0 });
+    return new Response(JSON.stringify({ success: false, errors: [{ code: 1, message: 'away' }] }), { status: 500 });
+  };
+  await withFetch(handler, async () => {
+    await switchOn(w.env);
+    await push(w, SUGGEST, { 'index.html': '<!doctype html><h1>One</h1>' });
+    failing = true;
+    await push(w, SUGGEST, { 'index.html': '<!doctype html><h1>Two</h1>' });
+    assert.equal(served(w, '/index.html'), '<!doctype html><h1>Three</h1>');
+  });
+});
+
 test('previews: a push to any other branch puts nothing up', { skip: d1Skip }, async () => {
   const w = world();
   await withFetch(w.handler, async (calls) => {
