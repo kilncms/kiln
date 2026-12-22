@@ -10,11 +10,16 @@
  *        [--delay=ms] [--max-asset-mb=N] [--max-total-mb=N]
  *        [--keep-scripts] [--no-tag] [--dry]
  *        [--menu-shim] [--render [--browser=path]] [--try]
+ *        [--no-check] [--check-minutes=N] [--max-minutes=N]
  *
  * --render is for sites drawn by JavaScript (Lovable, v0, Bolt and other React
  * apps): each page is opened in a browser already on this machine and saved as
  * it looks once finished. See render.mjs. --try also writes a try-out config,
  * so the copy can be served locally and edited at once.
+ *
+ * When a browser and playwright-core are there, every page of the copy is then
+ * compared with the original as a visitor sees both, and parts only a script
+ * showed are made visible (visible.mjs). --no-check leaves that out.
  *
  * The pure helpers (pageIdentity, mapUrls, fileToHref, cleanPage,
  * rewriteCssUrls, extractRefs, sitemapPages, sitemapIndexChildren,
@@ -283,7 +288,7 @@ export const cssUrls = (css) => {
 export function extractRefs(html, pageUrl) {
   const doc = parse(html);
   const base = baseOf(doc, pageUrl);
-  const pages = new Set(), assets = new Set();
+  const pages = new Set(), assets = new Set(), linked = new Set();
   const left = { signin: new Set(), feeds: new Set() }, queryLinks = new Set();
   const asset = (val) => {
     if (!val || /^(data:|blob:|#)/i.test(String(val).trim())) return;
@@ -295,6 +300,11 @@ export function extractRefs(html, pageUrl) {
       case 'a': {
         const href = getAttr(n, 'href') || '';
         const id = pageIdentity(href, base);
+        // a small picture that opens the big one: the big one belongs to the site too
+        if (/\.(jpe?g|png|webp|avif|gif)(\?|#|$)/i.test(href)) {
+          let picture = false; walkTree(n, c => { if (c.tagName === 'img') picture = true; });
+          if (picture) { try { const u = new URL(href, base); if (/^https?:$/.test(u.protocol)) linked.add(siteKey(u, base)); } catch { /* skip */ } }
+        }
         if (!id || isFileId(id)) break;
         const u = new URL(href, base);
         const kind = leftOutKind(u);
@@ -326,7 +336,7 @@ export function extractRefs(html, pageUrl) {
     }
     if (n.attrs && getAttr(n, 'style')?.includes('url(')) cssUrls(getAttr(n, 'style')).forEach(asset);
   });
-  return { pages: [...pages], assets: [...assets], signin: [...left.signin], feeds: [...left.feeds], queryLinks: [...queryLinks] };
+  return { pages: [...pages], assets: [...assets], linked: [...linked], signin: [...left.signin], feeds: [...left.feeds], queryLinks: [...queryLinks] };
 }
 
 // ─── pure: CSS url() rewriting ───────────────────────────────────────────────
@@ -363,6 +373,20 @@ export function rewriteCssUrls(css, opts = {}) {
 // ─── pure: page cleaning ─────────────────────────────────────────────────────
 
 /**
+ * Cloudflare writes "[email protected]" where a page has an email address and
+ * keeps the address in code beside it, for a script of its own to put back.
+ * The code is hexadecimal: its first byte, taken off each of the others by an
+ * exclusive or. '' when it is not such a code.
+ */
+export function hiddenEmail(code) {
+  if (!/^([0-9a-f]{2}){4,}$/i.test(String(code || ''))) return '';
+  const b = Buffer.from(code, 'hex'), out = Buffer.alloc(b.length - 1);
+  for (let i = 1; i < b.length; i++) out[i - 1] = b[i] ^ b[0];
+  const s = out.toString('utf8');
+  return /^[^\s@<>"]+@[^\s@<>"]+$/.test(s) ? s : '';
+}
+
+/**
  * Clean one page: strip the builder's runtime (<script>s — JSON-LD survives if
  * it parses as JSON), preconnect/dns-prefetch/preload-as-script link tags, meta
  * generator, tracker iframes and noscript pixels, <base>; rewrite same-origin
@@ -372,7 +396,8 @@ export function rewriteCssUrls(css, opts = {}) {
  * address on the old site, so it keeps showing until that site is switched off.
  *
  * opts: { baseUrl, pageMap (identity → file), assetMap (assetKey → local path),
- *         keepScripts, folder }. folder ('/shop-demo') is the folder the site
+ *         keepScripts, folder, sheet }. sheet links the added style sheet
+ * (SHOWN_SHEET) whether or not the page has one of its known classes. folder ('/shop-demo') is the folder the site
  * lived in on its host: it becomes the top of the copy, so addresses inside
  * it lose its name, and a link to a page of the host outside it keeps its
  * full address on the old site. oldHead (returned) counts the canonical link
@@ -509,6 +534,9 @@ export function cleanPage(html, opts = {}) {
         // a style sheet or a font asked for early points at the copied file when there is one
         else if (rels.includes('preload') && (as === 'style' || as === 'font')) rwAttr(n, 'href', 'asset');
         else rwAttr(n, 'href', 'plain');
+        // the checksum was of the file as the old site has it, and ours has new
+        // addresses in it: a browser refuses a style sheet that does not match
+        if (assetMap && n.attrs && /assets\/rescued\//.test(getAttr(n, 'href') || '')) n.attrs = n.attrs.filter(a => a.name !== 'integrity' && !(a.name === 'crossorigin' && rels.includes('stylesheet')));
         break;
       }
       case 'meta': {
@@ -535,7 +563,11 @@ export function cleanPage(html, opts = {}) {
         if (TRACKER_RE.test(textOf(n))) { removals.push(n); cruft++; }
         break;
       case 'base': removals.push(n); cruft++; break;   // resolution already honored it
-      case 'a': rwAttr(n, 'href', 'page'); break;
+      case 'a': {
+        const hid = !opts.keepScripts && /\/cdn-cgi\/l\/email-protection#([0-9a-f]+)/i.exec(getAttr(n, 'href') || ''), mail = hid ? hiddenEmail(hid[1]) : '';
+        if (mail) setAttr(n, 'href', `mailto:${mail}`); else rwAttr(n, 'href', 'page');
+        break;
+      }
       case 'img': case 'source': {
         rwAttr(n, 'src', 'asset'); rwSrcset(n, 'srcset');
         for (const at of LAZY_SRC) rwAttr(n, at, 'asset');
@@ -584,6 +616,14 @@ export function cleanPage(html, opts = {}) {
         break;
       }
     }
+    if (n.attrs && !opts.keepScripts && getAttr(n, 'data-cfemail')) {
+      const mail = hiddenEmail(getAttr(n, 'data-cfemail'));
+      if (mail) {
+        n.childNodes = [{ nodeName: '#text', value: mail, parentNode: n }];
+        if (n.tagName === 'a' && /\/cdn-cgi\//.test(getAttr(n, 'href') || '')) setAttr(n, 'href', `mailto:${mail}`);
+        n.attrs = n.attrs.filter(a => a.name !== 'data-cfemail');
+      }
+    }
     if (n.attrs && getAttr(n, 'style')?.includes('url(')) setAttr(n, 'style', rwCssText(getAttr(n, 'style')));
   });
   for (const n of removals) {
@@ -591,12 +631,12 @@ export function cleanPage(html, opts = {}) {
     const i = kids ? kids.indexOf(n) : -1;
     if (i >= 0) kids.splice(i, 1);
   }
-  if (needSheet && head) {
+  if ((needSheet || opts.sheet) && head) {
     head.childNodes.push({ nodeName: 'link', tagName: 'link', namespaceURI: 'http://www.w3.org/1999/xhtml', childNodes: [], parentNode: head,
       attrs: [{ name: 'rel', value: 'stylesheet' }, { name: 'href', value: '/' + SHOWN_SHEET }] });
   }
   return { html: serialize(doc), scripts, cruft, kinds, previews, oldHead, offOrigin: [...offOrigin], leftBehind: [...leftBehind],
-    shown: { parts: shownNodes.size, sheet: needSheet } };
+    shown: { parts: shownNodes.size, sheet: needSheet || !!opts.sheet } };
 }
 
 // ─── pure: parts the old site showed with a script ──────────────────────────
@@ -862,6 +902,8 @@ export function wireKiln(html, opts = {}) {
     if (h !== -1) out = out.slice(0, h) + opts.menuStyle + out.slice(h);
     tags.push('<script src="/assets/kiln-menu.js" defer></script>');
   }
+  // tabs and accordions of a compared copy (visible.mjs)
+  if (opts.opens && !/assets\/kiln-open\.js/.test(out)) tags.push('<script src="/assets/kiln-open.js" defer></script>');
   if (opts.kiln !== false && !/assets\/kiln\.js/.test(out)) tags.push(...KILN_TAGS);
   if (!tags.length) return out;
   const block = tags.join('\n') + '\n';
@@ -875,7 +917,7 @@ export function appScripts(html) {
   walkTree(parse(html), node => {
     if (node.tagName !== 'script') return;
     if ((getAttr(node, 'type') || '').toLowerCase().includes('ld+json')) return;
-    if (/^\/assets\/kiln(-config|-menu)?\.js$/.test(getAttr(node, 'src') || '')) return;
+    if (/^\/assets\/kiln(-config|-menu|-open)?\.js$/.test(getAttr(node, 'src') || '')) return;
     n++;
   });
   return n;
@@ -1140,7 +1182,8 @@ export function lostLines(pages) {
     for (const p of changed) L.push(`  - ${p.href}: "${p.rendered.changed.was}" then "${p.rendered.changed.now}"`);
   } else L.push('- Pages that came out differently on a second visit: none.');
 
-  const invisible = list.filter(p => p.rendered.lost.invisible.length);
+  // (a page that was compared with its original has had these made visible, or named above)
+  const invisible = list.filter(p => p.rendered.lost.invisible.length && !p.compared);
   if (invisible.length) {
     L.push(`- Text that was invisible when the page was saved (it was waiting for an animation) on ${where(invisible.map(p => p.href))}:`);
     for (const p of invisible) for (const t of p.rendered.lost.invisible) L.push(`  - "${t}"`);
@@ -1319,6 +1362,26 @@ const get = (url) => fetch(url, {
   signal: AbortSignal.timeout(15000),
 });
 
+/**
+ * The same, for a site that does not answer the first time: tried again after
+ * each of `waits` (ms) when it was too slow, dropped the line, was busy (429)
+ * or failed on its side (500 and up). The last answer, or the last error, is
+ * what the caller gets. A busy site may name its own wait, up to a minute.
+ */
+const PASSING = new Set([408, 425, 429, 500, 502, 503, 504, 520, 521, 522, 523, 524]);
+export async function getPatiently(url, waits = [], deps = {}) {
+  const ask = deps.get || get, wait = deps.sleep || sleep;
+  for (let n = 0; ; n++) {
+    let res = null, err = null;
+    try { res = await ask(url); } catch (e) { err = e; }
+    const again = err ? !['ENOTFOUND', 'ERR_INVALID_URL'].includes(err.cause?.code) : PASSING.has(res.status);
+    if (!again || n >= waits.length) { if (err) throw err; return res; }
+    const asked = Number(res?.headers?.get?.('retry-after')) * 1000;
+    res?.body?.cancel?.().catch(() => {});
+    await wait(Math.max(waits[n], Math.min(60000, asked > 0 ? asked : 0)));
+  }
+}
+
 function assetFileName(key, ct) {
   const u = new URL(key);
   let base = fileSeg(u.pathname.split('/').pop() || '').slice(0, 60) || 'asset';
@@ -1333,13 +1396,25 @@ export async function rescueCmd(startUrl, args = {}) {
   try {
     if (!startUrl) throw new Error('missing url');
     start = new URL(/^https?:\/\//i.test(startUrl) ? startUrl : `https://${startUrl}`);
-  } catch { fail('Usage: kiln rescue <url> [--out=dir] [--max-pages=N] [--delay=ms] [--max-asset-mb=N] [--max-total-mb=N] [--keep-scripts] [--no-tag] [--dry] [--menu-shim] [--render [--browser=path]] [--try]'); info('What each option does: npx github:kilncms/kiln#release rescue --help'); process.exit(1); }
+  } catch { fail('Usage: kiln rescue <url> [--out=dir] [--max-pages=N] [--delay=ms] [--max-asset-mb=N] [--max-total-mb=N] [--keep-scripts] [--no-tag] [--dry] [--menu-shim] [--render [--browser=path]] [--try] [--no-check] [--check-minutes=N] [--max-minutes=N]'); info('What each option does: npx github:kilncms/kiln#release rescue --help'); process.exit(1); }
   let origin = start.origin;
   const out = args.out || `rescued-${start.hostname}`;
   const maxPages = Math.max(1, Number(args['max-pages']) || 50);
   const delay = args.delay !== undefined ? Math.max(0, Number(args.delay) || 0) : 250;
   const keepScripts = !!args['keep-scripts'];
   const dry = !!args.dry;
+  const startedAt = Date.now();
+  // --max-minutes: how long the whole run may take. No more pages are read
+  // after half of it (two thirds with --render, where a page brings its files
+  // along), no more files are copied after four fifths, and the rest is for the
+  // comparing. A big or slow site then ends as a copy of what was read by
+  // then, and not as no copy at all.
+  const share = (part) => (Number(args['max-minutes']) > 0 ? startedAt + Number(args['max-minutes']) * 60000 * part : Infinity);
+  let compared = null;   // what the comparing found; set once the files are there
+  const stopReading = share(args.render ? 0.66 : 0.5), stopFiles = share(0.8), stopAll = share(0.95);
+  let outOfTime = false;
+  // --delay=0 asks for no waiting, and that goes for the second tries too
+  const waits = (...ms) => (delay === 0 ? ms.map(() => 1) : ms);
   // WordPress media libraries outgrow the defaults: --max-asset-mb / --max-total-mb raise them
   const mbOf = (v) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? Math.round(n * 1024 * 1024) : 0; };
   const maxAssetBytes = mbOf(args['max-asset-mb']) || MAX_ASSET_BYTES;
@@ -1364,6 +1439,7 @@ export async function rescueCmd(startUrl, args = {}) {
   const aliases = new Map();        // redirect-target identity → crawled identity
   const failedPages = [];           // { path, reason }
   const assetRefs = new Set();      // assetKey strings, discovery order
+  const bigOnes = new Set();        // full-size pictures the small ones link to: copied last
   // The address given may only forward to the real one (a builder's subdomain
   // to the owner's domain, or to www). Follow that once, for the first page.
   const moved = (landedUrl) => {
@@ -1391,7 +1467,7 @@ export async function rescueCmd(startUrl, args = {}) {
     // under the folder count, and only a few of its child files are read.
     for (const at of folder ? [folder, ''] : ['']) for (const p of SITEMAP_PATHS) {
       let xml;
-      try { const res = await get(origin + at + p); if (!res.ok) continue; xml = await res.text(); } catch { continue; }
+      try { const res = await getPatiently(origin + at + p, waits(1500)); if (!res.ok) continue; xml = await res.text(); } catch { continue; }
       if (!/<(urlset|sitemapindex)[\s>]/i.test(xml)) continue;
       let children = sitemapIndexChildren(xml, origin);
       const under = (c) => { try { return inFolder(new URL(c).pathname, folder); } catch { return false; } };
@@ -1401,7 +1477,7 @@ export async function rescueCmd(startUrl, args = {}) {
       let read = 1;
       for (const c of children.slice(0, cap)) {
         await sleep(delay);
-        try { const r = await get(c); if (r.ok) { found.push(...sitemapPages(await r.text(), origin, folder)); read++; } } catch { /* skip this child */ }
+        try { const r = await getPatiently(c, waits(1500)); if (r.ok) { found.push(...sitemapPages(await r.text(), origin, folder)); read++; } } catch { /* skip this child */ }
       }
       return { path: at + p, read, skipped: Math.max(0, children.length - cap), pages: [...new Set(found)] };
     }
@@ -1414,6 +1490,7 @@ export async function rescueCmd(startUrl, args = {}) {
   const skip = (id, reason, more = {}) => { failedPages.push({ path: id, reason, ...more }); console.log(`         skipped: ${reason}`); };
   const movedAway = (id, to) => skip(id, `it has moved to another site, ${new URL(to).host}`, { movedTo: new URL(to).origin });
   while (queue.length && tried < maxPages) {
+    if (Date.now() > stopReading && pages.size) { outOfTime = true; warn(`stopped reading pages: the run may take ${args['max-minutes']} minutes in all (--max-minutes)`); break; }
     let id = queue.shift();
     if (pages.has(id)) continue;   // already kept under this address (a numbered address forwarded to it)
     if (tried) await sleep(delay);
@@ -1430,9 +1507,13 @@ export async function rescueCmd(startUrl, args = {}) {
         catch { /* the browser will say what is wrong with it */ }
         if (to) { movedAway(id, to); continue; }
       }
+      // a page that does not open the first time is opened once more (the first page twice more)
       let r;
-      try { r = await renderer.render(origin + id, { first: tried === 1 }); }
-      catch (e) { skip(id, String(e.message).split('\n')[0]); continue; }
+      for (const ms of [...waits(...(tried === 1 ? [3000, 15000] : [3000])), 0]) {
+        try { r = await renderer.render(origin + id, { first: tried === 1 }); } catch (e) { r = { reason: String(e.message).split('\n')[0] }; }
+        if (!ms || !(r.reason || PASSING.has(r.status))) break;
+        await sleep(ms);
+      }
       if (r.reason) { skip(id, r.reason); continue; }
       if (r.moved) { movedAway(id, r.moved); continue; }
       if (new URL(r.url).origin !== origin) {
@@ -1443,7 +1524,7 @@ export async function rescueCmd(startUrl, args = {}) {
       html = r.html; landedUrl = r.url; rendered = r;
     } else {
       let res;
-      try { res = await get(origin + id); }
+      try { res = await getPatiently(origin + id, waits(...(tried === 1 ? [2000, 8000, 20000] : [1500, 5000]))); }
       catch (e) { skip(id, e.name === 'TimeoutError' ? 'the site took too long to answer' : `it could not be reached (${String(e.cause?.code || e.message)})`); continue; }
       const landed = new URL(res.url);
       if (landed.origin !== origin && !moved(res.url) && !sameSite(landed, origin)) { movedAway(id, res.url); continue; }
@@ -1497,6 +1578,7 @@ export async function rescueCmd(startUrl, args = {}) {
     }
     for (const k of Object.keys(leftOut)) for (const a of refs[k]) if (inFolder(a.split('?')[0], folder)) leftOut[k].add(a);
     for (const a of refs.assets) assetRefs.add(a);
+    for (const a of refs.linked) bigOnes.add(a);
   }
   if (renderer) await renderer.close();
   const unvisited = queue.length;
@@ -1543,13 +1625,14 @@ export async function rescueCmd(startUrl, args = {}) {
   // host serves >3 assets (that's the site's real CDN, whatever it's called)
   const hostCount = new Map();
   for (const key of assetRefs) { const h = new URL(key).hostname; hostCount.set(h, (hostCount.get(h) || 0) + 1); }
-  const localize = [...assetRefs].filter(key => {
+  const isLocal = (key) => {
     const u = new URL(key);
     // a font service's style sheet and fonts are copied when its terms allow it, and never when they do not
     const fonts = fontService(u);
     if (fonts) return fonts.copy;
     return sameSite(u, origin) || BUILDER_CDN_RE.test(u.hostname) || hostCount.get(u.hostname) > 3;
-  });
+  };
+  const localize = [...new Set([...assetRefs, ...bigOnes])].filter(isLocal);
 
   // page identity → output file (aliases: both sides of a redirect are one page)
   const pageMap = mapUrls([...pages.keys()], folder);
@@ -1586,10 +1669,13 @@ export async function rescueCmd(startUrl, args = {}) {
   const downloads = new Map();      // assetKey → { buf, ct }
   const skippedAssets = [];         // { url, reason }
   let totalBytes = 0, capped = false;
+  const failedFiles = new Set();    // tried and not copied, so the comparing does not ask for them again
   const dlQueue = localize.map(key => ({ key, scan: true }));
-  while (dlQueue.length) {
+  const download = async () => { while (dlQueue.length) {
     const { key, scan } = dlQueue.shift();
-    if (downloads.has(key)) continue;
+    if (downloads.has(key) || failedFiles.has(key)) continue;
+    failedFiles.add(key);
+    if (!capped && Date.now() > stopFiles && !compared) { capped = true; warn(`stopped copying files: the run may take ${args['max-minutes']} minutes in all (--max-minutes). The files not copied yet stay on the old site.`); }
     if (capped) { skippedAssets.push({ url: key, reason: 'the limit for the whole run was reached', capped: true }); continue; }
     // the browser already fetched most of these while rendering: no second request
     const held = renderer?.cache.get(key);
@@ -1598,7 +1684,7 @@ export async function rescueCmd(startUrl, args = {}) {
     else {
       await sleep(delay);
       let res;
-      try { res = await get(key); }
+      try { res = await getPatiently(key, waits(1500, 5000)); }
       catch (e) { skippedAssets.push({ url: key, reason: e.name === 'TimeoutError' ? 'timeout' : String(e.cause?.code || e.message) }); continue; }
       // a file the old site itself no longer has was broken before the copy: the report says so in its own words
       if (res.status === 404 || res.status === 410) { skippedAssets.push({ url: key, reason: `the old site no longer has it (HTTP ${res.status})`, missing: true }); continue; }
@@ -1618,6 +1704,7 @@ export async function rescueCmd(startUrl, args = {}) {
       continue;
     }
     totalBytes += buf.length;
+    failedFiles.delete(key);
     downloads.set(key, { buf, ct });
     process.stdout.write(`\r  ${downloads.size}/${localize.length}+ downloaded (${mb(totalBytes)})   `);
     // one level deep: fonts/images referenced by a stylesheet we just localized
@@ -1632,7 +1719,8 @@ export async function rescueCmd(startUrl, args = {}) {
         } catch { /* skip */ }
       }
     }
-  }
+  } };
+  await download();
   console.log('');
   // the size of what the limit kept out, so the report can name the biggest
   // (a HEAD request each, for the first 50: it downloads nothing)
@@ -1645,20 +1733,74 @@ export async function rescueCmd(startUrl, args = {}) {
     } catch { /* size stays unknown */ }
   }
   const assetMap = new Map();
-  for (const [key, d] of downloads) assetMap.set(key, `assets/rescued/${assetFileName(key, d.ct)}`);
+  const nameFiles = () => { for (const [key, d] of downloads) if (!assetMap.has(key)) assetMap.set(key, `assets/rescued/${assetFileName(key, d.ct)}`); };
+  nameFiles();
 
   // ── write: assets (CSS rewritten), then cleaned pages ──
   mkdirSync(path.join(out, 'assets', 'rescued'), { recursive: true });
   const leftBehind = new Set();     // same-site files the copy loads from the old site
-  for (const [key, d] of downloads) {
+  const written = new Set();
+  const writeFiles = () => { for (const [key, d] of downloads) {
+    if (written.has(key)) continue;
+    written.add(key);
     const dest = path.join(out, assetMap.get(key));
     if (d.ct.includes('text/css') || /\.css$/i.test(new URL(key).pathname)) {
       const r = rewriteCssUrls(d.buf.toString('utf8'), { base: key, assetMap, sameDir: true });
       r.leftBehind.forEach(u => leftBehind.add(u));
       writeFileSync(dest, r.css);
     } else writeFileSync(dest, d.buf);
-  }
+  } };
+  writeFiles();
   ok(`localized ${downloads.size} assets (${mb(totalBytes)}) into ${path.join(out, 'assets', 'rescued')}/`);
+
+  // ── the copy beside the original, as a visitor sees both (visible.mjs) ──
+  // Before anything is written: what only a script showed is put into the page
+  // as it was read, and the page is then cleaned like any other.
+  let sheetText = SHOWN_CSS;
+  const mended = new Map();         // identity → { html, parts, sheet, opens } for pages that changed
+  if (!keepScripts && args.check !== false && !args['no-check']) {
+    const V = await import('./visible.mjs');
+    const rules = V.newRules();
+    const sheet = () => SHOWN_CSS + rules.css() + V.OPEN_CSS;
+    const checker = await V.openChecker({ browser: args.browser, out, sheet, sheetAt: SHOWN_SHEET,
+      held: (u) => { try { return downloads.get(siteKey(new URL(u), new URL(origin))) || renderer?.cache.get(assetKey(new URL(u))) || null; } catch { return null; } } });
+    if (checker.error) { compared = { error: checker.error }; if (args['check-minutes']) warn(checker.error); }
+    else {
+      const minutes = Number(args['check-minutes']) > 0 ? Number(args['check-minutes']) : 8;
+      hr(`Comparing with the original (at most ${minutes} minutes)`);
+      // the files a mended page names (a gallery's pictures): one page's at a time
+      let turn = Promise.resolve();
+      const bring = (html, url) => (turn = turn.catch(() => {}).then(async () => {
+        const found = extractRefs(html, url), refs = [...found.assets, ...found.linked].filter(k => !downloads.has(k) && !failedFiles.has(k));
+        for (const k of refs) { const h = new URL(k).hostname; if (!assetRefs.has(k)) { assetRefs.add(k); hostCount.set(h, (hostCount.get(h) || 0) + 1); } }
+        for (const k of refs) if (isLocal(k)) dlQueue.push({ key: k, scan: true });
+        if (!dlQueue.length) return;
+        await download(); nameFiles(); writeFiles();
+      }));
+      const list = [...pages].map(([id, p]) => ({ id, href: fileToHref(pageMap.get(id)), url: p.url, html: p.html, drawn: !!p.rendered }));
+      // whatever a strange page does to the browser, the copy itself is still made
+      const stray = (e) => warn(`the comparing met an error and went on: ${String(e?.message || e).split('\n')[0]}`);
+      process.on('unhandledRejection', stray); process.on('uncaughtException', stray);
+      try {
+        compared = await V.compareAll({ checker, rules, pages: list, until: Math.min(Date.now() + minutes * 60000, stopAll), shim: !!args['menu-shim'],
+          clean: (id, html, o) => cleanPage(html, { baseUrl: pages.get(id).url, pageMap, assetMap, folder, ...o }).html, fetch: bring,
+          say: (p, r, n, ms) => console.log(`\r  [${n}/${list.length}] ${p.href}  ${r.checked ? `${r.parts ? `${r.parts} part${r.parts === 1 ? '' : 's'} made visible` : 'the same'}${r.missing.length ? `, ${r.missing.length} still missing` : ''}  (${['wide', 'narrow'].map(w => `${w === 'wide' ? 'computer' : 'phone'}: letters ${r.before[w].chars}>${r.after[w].chars} of ${r.original[w].chars}, pictures ${r.before[w].pictures}>${r.after[w].pictures} of ${r.original[w].pictures}, height ${r.before[w].height}>${r.after[w].height} of ${r.original[w].height}`).join('; ')}; ${Math.round(ms / 1000)} s)` : `not compared: ${r.error}`}`) });
+        const uses = new Set();
+        let opens = 0;
+        for (const [id, r] of compared.pages) {
+          if (r.html) mended.set(id, r);
+          for (const u of r.uses || []) uses.add(u);
+          opens += r.opens || 0;
+        }
+        sheetText = SHOWN_CSS + rules.css(uses) + (opens ? V.OPEN_CSS : '');
+        if (opens) { mkdirSync(path.join(out, 'assets'), { recursive: true }); writeFileSync(path.join(out, 'assets', 'kiln-open.js'), V.OPEN_SHIM); }
+        const n = [...compared.pages.values()].filter(r => r.checked).length;
+        ok(`compared ${n} of ${list.length} page${list.length === 1 ? '' : 's'}: ${[...mended.values()].reduce((t, r) => t + r.parts, 0)} parts made visible`);
+      } catch (e) { compared = { error: `The comparing stopped: ${String(e.message).split('\n')[0]}.` }; mended.clear(); sheetText = SHOWN_CSS; warn(compared.error); }
+      await Promise.race([checker.close(), sleep(5000)]);
+      process.off('unhandledRejection', stray); process.off('uncaughtException', stray);
+    }
+  }
 
   hr('Cleaning pages');
   let scripts = 0, cruft = 0, previews = 0, oldHead = 0;
@@ -1666,7 +1808,9 @@ export async function rescueCmd(startUrl, args = {}) {
   const shown = [];   // per page: parts the old site showed with a script
   const offOrigin = new Set(skippedAssets.map(s => s.url));
   for (const [id, p] of pages) {
-    const cleaned = cleanPage(p.html, { baseUrl: p.url, pageMap, assetMap, keepScripts, folder });
+    const fix = mended.get(id);
+    const cleaned = cleanPage(fix?.html || p.html, { baseUrl: p.url, pageMap, assetMap, keepScripts, folder, sheet: !!fix?.sheet });
+    cleaned.shown.parts += fix?.parts || 0;
     scripts += cleaned.scripts; cruft += cleaned.cruft; previews += cleaned.previews; oldHead += cleaned.oldHead; addKinds(kinds, cleaned.kinds);
     cleaned.offOrigin.forEach(u => offOrigin.add(u));
     cleaned.leftBehind.forEach(u => leftBehind.add(u));
@@ -1677,7 +1821,7 @@ export async function rescueCmd(startUrl, args = {}) {
     console.log(`  ✓ ${file}  (${cleaned.scripts} scripts stripped)`);
   }
   // the one added style sheet, only when a page needs it
-  if (shown.some(p => p.sheet)) writeFileSync(path.join(out, SHOWN_SHEET), SHOWN_CSS);
+  if (shown.some(p => p.sheet)) writeFileSync(path.join(out, SHOWN_SHEET), sheetText);
 
   // ── auto-tag for Kiln editing ──
   let tally = null;
@@ -1710,7 +1854,7 @@ export async function rescueCmd(startUrl, args = {}) {
     const raw = readFileSync(fp, 'utf8');
     // a plain copy: mark the menu button and what it opens, for assets/kiln-menu.js
     const marked = plainShim ? plainMenu(raw, { apply: true }) : null;
-    const wired = wireKiln(marked?.known ? marked.html : raw, { kiln: wantKiln, menuStyle: p.rendered?.menu?.shimmed || marked?.known ? menuStyle : '' });
+    const wired = wireKiln(marked?.known ? marked.html : raw, { kiln: wantKiln, menuStyle: p.rendered?.menu?.shimmed || marked?.known ? menuStyle : '', opens: !!mended.get(id)?.opens });
     if (wired !== raw) writeFileSync(fp, wired);
     if (!keepScripts) left += appScripts(wired);
   }
@@ -1730,7 +1874,9 @@ export async function rescueCmd(startUrl, args = {}) {
     }
   }
 
-  printReport({ origin, out, pages, pageMap, failedPages, unvisited, dry: false, scripts, cruft, kinds, previews, shown,
+  let compareSays = '', checkSays = [];
+  if (compared) { const V = await import('./visible.mjs'); compareSays = V.comparedLine(compared); checkSays = V.checkLines(compared); }
+  printReport({ compareSays, checkSays, outOfTime, minutes: args['max-minutes'], origin, out, pages, pageMap, failedPages, unvisited, dry: false, scripts, cruft, kinds, previews, shown,
     localized: [...downloads.keys()], localizedBytes: totalBytes, planned: localize.length,
     offOrigin: [...offOrigin], skippedAssets, tally, rendered: !!args.render, left, wantKiln, tryOut, firstTitle,
     requests: renderer?.requests, sitemapNote, plainLost, blank, elsewhere, ...shared, oldHead,
@@ -1758,7 +1904,7 @@ function printReport(r) {
   const lines = [];
   lines.push(`# ${r.dry ? 'What would be copied from' : 'What was copied from'} ${r.origin}${r.folder ? r.folder + '/' : ''}`);
   lines.push('');
-  const more = r.unvisited ? ` ${r.unvisited} more address${r.unvisited === 1 ? ' was' : 'es were'} found and not tried, because the run was set to stop after ${r.maxPages} page${r.maxPages === 1 ? '' : 's'} (--max-pages). To copy ${r.unvisited === 1 ? 'it' : 'them'} too, run again with a bigger --max-pages.` : '';
+  const more = r.unvisited ? ` ${r.unvisited} more address${r.unvisited === 1 ? ' was' : 'es were'} found and not tried, because the run was set to ${r.outOfTime ? `take at most ${r.minutes} minutes (--max-minutes)` : `stop after ${r.maxPages} page${r.maxPages === 1 ? '' : 's'} (--max-pages)`}. To copy ${r.unvisited === 1 ? 'it' : 'them'} too, run again with a bigger ${r.outOfTime ? '--max-minutes' : '--max-pages'}.` : '';
   // Blank pages have a line of their own just below, and addresses that were
   // skipped have theirs further down, so this line counts what was copied.
   const noFile = r.pages.size - written;
@@ -1781,6 +1927,7 @@ function printReport(r) {
   lines.push(`- Scripts taken out: ${r.scripts}${r.cruft ? ` (and ${r.cruft} leftover tag${r.cruft === 1 ? '' : 's'} of the tool that built the site)` : ''}${kindsLine ? `. ${kindsLine}` : ''}`);
   const shownSays = shownLine(r.shown);
   if (shownSays) lines.push(shownSays);
+  if (r.compareSays) lines.push(r.compareSays);
   if (r.previews && r.folder) lines.push(`- The picture for link previews (og:image, twitter:image) is in the copy, and the pages name it by its place there, /assets/rescued/…. The services that draw previews need a full address, and the copy has none yet: the old site lived in the folder ${r.folder}/, and this copy is made to be the top of a site. When the copy is live, put its address in front on each page, like https://your-address/assets/rescued/….`);
   else if (r.previews) lines.push(`- The picture for link previews (og:image, twitter:image) is written with this site's full address, ${r.origin}/assets/rescued/…, because the services that draw previews need a full address. If the copy goes live at a different address, change it on each page.`);
   if (r.firstTitle) lines.push(`- Check this first: the first page is titled "${r.firstTitle}". If that is an error page, the address is wrong or the site is not published, and this is a copy of the error.`);
@@ -1830,11 +1977,15 @@ function printReport(r) {
   lines.push(...shopLines(r.shop), ...shopChangeLines(r.shopLooks));
   lines.push(...blankLines(r.blank));
   if (!r.dry) lines.push(...notCopiedLines(notCopied, r.again), ...fontServiceLines(fontsLeft));
-  if (r.rendered) {
-    lines.push(...lostLines([...r.pages].map(([id, p]) => ({ href: fileToHref(r.pageMap.get(id)), rendered: p.rendered }))));
-  } else if (r.plainLost?.length) {
-    lines.push(...r.plainLost);
+  let check = [];
+  if (r.rendered) check = lostLines([...r.pages].map(([id, p]) => ({ href: fileToHref(r.pageMap.get(id)), rendered: p.rendered, compared: !!r.compareSays })));
+  else if (r.plainLost?.length) check = [...r.plainLost];
+  // what the comparing found missing comes first in "What to check"
+  if (r.checkSays?.length) {
+    const at = check.findIndex(l => l.startsWith('- '));
+    if (at >= 0) check.splice(at, 0, ...r.checkSays); else check = ['## What to check', '', ...r.checkSays, ''];
   }
+  lines.push(...check);
   lines.push('## Next steps');
   lines.push('');
   if (r.blank?.drawn) {

@@ -14,7 +14,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, createHmac } from 'node:crypto';
 import worker from '../worker/index.js';
-import { copyAnswered, bringOn, convertRepo, convertWorkflow, cleanAddress, bringSentence, copySentence, copyTrouble, cutReport, signAnswer, signedRight, sweepCopies, MOST_TRIES, COPY_MINUTES, withoutCommands, shownCopy, MOST_PAGES } from '../worker/bring.js';
+import { START_WAITS, copyAnswered, bringOn, convertRepo, convertWorkflow, cleanAddress, bringSentence, copySentence, copyTrouble, cutReport, signAnswer, signedRight, sweepCopies, MOST_TRIES, COPY_MINUTES, withoutCommands, shownCopy, MOST_PAGES } from '../worker/bring.js';
 import { sweepBrings, accountAuthor } from '../worker/cloud.js';
 import { keepSentence } from '../worker/keeps.js';
 import { kilnConfigFile } from '../worker/prepare.js';
@@ -54,6 +54,7 @@ function fakeHub({ fail = null } = {}) {
       return jsonRes({ full_name: full, name: body.name, private: body.private === true, default_branch: 'main' }, 201);
     }
     if (p === JOBS && m === 'POST') {
+      if (hub.busy > 0) { hub.busy--; return jsonRes({ message: 'Server Error' }, 502); }
       if (hub.fail === 'job') return jsonRes({ message: 'Workflow does not have a workflow_dispatch trigger' }, 422);
       if (hub.fail === 'job401') { hub.refused = (hub.refused || 0) + 1; return jsonRes({ message: 'Bad credentials' }, 401); }
       hub.jobs.push(body);
@@ -600,9 +601,15 @@ test('a copy that did not work: failed with its reason, nothing written to the r
     [{ ok: false, reason: 'npm ERR! code 1' }, 'tool'], [{ ok: false }, 'tool'], [{ ok: true, pages: 0 }, 'nothing'], [{ ok: 'yes', pages: 9 }, 'tool']]) {
     const w = world({ mail: true });
     const { json } = await bring(w);
-    const r = await answer(w, { job: copies(w.env)[0].id, ...said });
+    let r = await answer(w, { job: copies(w.env)[0].id, ...said });
+    if (reason === 'tool') {
+      // it stopped for no reason of the old site's: started once more by itself, and nobody is told yet
+      assert.deepEqual([r.status, r.json, copies(w.env).length, copies(w.env)[1].state, copies(w.env)[1].tries, w.sent.length, w.notes.length], [200, { ok: true, state: 'failed', again: true }, 2, 'copying', 1, 0, 1]);
+      assert.equal((await ask(w, 'GET', '/cloud/me')).json.sites[0].bring.state, 'copying', 'the person sees a copy that is still being made');
+      r = await answer(w, { job: copies(w.env)[1].id, ...said });
+    }
     assert.deepEqual([r.status, r.json, r.calls.length], [200, { ok: true, state: 'failed' }, 0], reason);
-    assert.deepEqual([copies(w.env)[0].state, copies(w.env)[0].reason], ['failed', reason]);
+    assert.deepEqual([copies(w.env).at(-1).state, copies(w.env).at(-1).reason], ['failed', reason]);
     assert.equal(w.sent.length, 1);
     const trouble = copyTrouble(reason);
     const expected = copyFailedMail({ address: 'https://www.oakbakery.com', ...trouble, again: true, dashboard: 'https://app.example' });
@@ -612,6 +619,30 @@ test('a copy that did not work: failed with its reason, nothing written to the r
     assert.equal(w.notes.length, reason === 'tool' ? 2 : 1, 'the operator hears of a copy that stopped for a reason nobody named');
     assert.equal(sites(w.env).length, 1, 'the site stays, for another try');
   }
+});
+
+test('GitHub busy when the job is asked for: asked again after a wait, and the person sees a copy being made', { skip: d1Skip }, async () => {
+  const waits = START_WAITS.splice(0, START_WAITS.length, 1, 1);
+  try {
+    const w = world({ mail: true });
+    w.hub.busy = 2;
+    assert.equal((await bring(w)).status, 200);
+    assert.deepEqual([w.hub.busy, copies(w.env).length, copies(w.env)[0].state], [0, 1, 'copying']);
+    const down = world({ mail: true });
+    down.hub.busy = 9;
+    await bring(down);
+    assert.deepEqual([down.hub.busy, copies(down.env)[0].state, copies(down.env)[0].reason], [6, 'failed', 'no_job'], 'three times in all, then it says so');
+  } finally { START_WAITS.splice(0, START_WAITS.length, ...waits); }
+});
+
+test('a copy that stopped and was started again by itself: the second one finishes, and it took none of the three tries', { skip: d1Skip }, async () => {
+  const w = world({ mail: true });
+  await bring(w);
+  const said = { job: copies(w.env)[0].id, ok: false, reason: 'tool' };
+  assert.equal((await answer(w, said)).json.again, true);
+  assert.deepEqual([(await answer(w, said)).json, copies(w.env).length], [{ ok: true, already: true }, 2], 'the same answer sent twice starts nothing more');
+  assert.deepEqual((await answer(w, { job: copies(w.env)[1].id, ok: true, pages: 4, rendered: false, report: '' })).json, { ok: true, state: 'done' });
+  assert.deepEqual([copies(w.env).map(c => [c.state, c.tries]), w.sent.map(m => m.subject)], [[['failed', 1], ['done', 1]], ['Your site is copied']]);
 });
 
 test('a site removed while it was being copied: the answer fails the copy and nobody is written to', { skip: d1Skip }, async () => {
