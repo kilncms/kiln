@@ -1010,6 +1010,7 @@ function rescueHelpText() {
     --menu-shim          add a small script so the phone menu still opens, and one for tabs and
                          accordions when the copy was compared (with or without --render)
     --no-check           do not compare the copy with the original (see below)
+    --no-menu-check      do not try the old site's phone menu (with --menu-shim)
     --check-minutes <n>  the longest the comparing may take, in minutes (8)
     --max-minutes <n>    the longest the whole run may take, in minutes: a big or slow
                          site ends as a copy of what was read by then
