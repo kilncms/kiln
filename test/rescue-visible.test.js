@@ -10,7 +10,7 @@ import os from 'node:os';
 import { findBrowser, loadPlaywright, startBrowser } from '../cli/render.mjs';
 import { changeMenu } from '../cli/menus.mjs';
 import { getPatiently, hiddenEmail, extractRefs, cleanPage } from '../cli/rescue.mjs';
-import { applyLearned, causesOf, changePage, checkLines, compareAll, comparedLine, distance, forceOf, learn, lostParts, missingLines, newRules, openChecker, replayOf, shapeOf, stampPage, treeOf, unstampPage, widthClasses } from '../cli/visible.mjs';
+import { applyLearned, causesOf, changePage, checkLines, compareAll, comparedLine, distance, forceOf, learn, lostParts, missingLines, newRules, openChecker, replayOf, shapeOf, stampPage, treeOf, unstampPage, widthClasses, wroteSettings } from '../cli/visible.mjs';
 
 const TMP = mkdtempSync(path.join(os.tmpdir(), 'kiln-visible-'));
 after(() => rmSync(TMP, { recursive: true, force: true }));
@@ -466,8 +466,8 @@ const show = () => l.forEach((e, i) => { e.style.cssText = 'position:absolute;le
   // buttons that go to another page, beside parts that take turns; and a part further down that fades in
   '/wait/': page('Wait', `<style>@keyframes hold { 0%, 99% { opacity: 0; } } @keyframes rise { 0% { opacity: 0; } 90% { opacity: 0; } to { opacity: 1; } }
     .held { animation: hold 2s; } body[data-go] .held { animation: none; } .own { animation: rise 1s both; }</style><section class="held"><h2>What waits</h2><p>Out of sight until the script has started.</p></section><p class="own">It comes up by itself on the old site too.</p><script>document.body.dataset.go = 1;</script>`),
-  '/width/': page('Width', `<section><figure class="side"><img src="/pics/a.svg" alt="" width="600" height="300"><figcaption><h2>Beside it on a computer</h2><p>Under it on a phone, because a script says that the page is narrow.</p></figcaption></figure></section>`,
-    '.side:not(.narrow-look){display:flex}.side:not(.narrow-look)>*{width:50%}.side img{height:auto}.side.narrow-look img{width:100%}', `const f = document.querySelector('.side'), set = () => f.classList.toggle('narrow-look', f.offsetWidth < 600); set(); addEventListener('resize', set);`),
+  '/width/': page('Width', `<section><figure class="side"><img src="/pics/a.svg" alt="" width="600" height="300"><figcaption><h2>Beside it on a computer</h2><p>Under it on a phone, because a script says that the page is narrow.</p></figcaption></figure><p class="sized">Words whose size a script reckons.</p></section>`,
+    '.side:not(.narrow-look){display:flex}.side:not(.narrow-look)>*{width:50%}.side img{height:auto}.side.narrow-look img{width:100%}.sized{font-size:calc(var(--share, 4) * 10px)}', `document.querySelector('.sized').style.cssText = '--share: 1.6; --seen-at: ' + innerWidth + 'px'; const f = document.querySelector('.side'), set = () => f.classList.toggle('narrow-look', f.offsetWidth < 600); set(); addEventListener('resize', set);`),
   '/leave/': page('Leave', `<section class="s"><h2>What they wrote</h2>${[0, 1, 2].map(n => `<div class="say${n ? '' : ' on'}"><p>${says(n)}</p></div>`).join('')}<a href="/arrows/"><button class="all">View all</button></a><button class="away">More of it</button><button class="n" aria-label="Next">&gt;</button></section>${LONG}<section class="late"><h2>Further down</h2><p>This part fades in when it is reached.</p></section>`,
     '.say{display:none;background:#eee;padding:20px}.say.on{display:block}.late{opacity:0}.late.in{opacity:1}', `${TURN} const l = document.querySelectorAll('.say'); let at = 0; document.querySelector('.n').onclick = () => go(l, at = (at + 1) % 3); document.querySelector('.away').onclick = () => { location.href = '/dots/'; };
 new IntersectionObserver(e => e.forEach(x => x.isIntersecting && x.target.classList.add('in'))).observe(document.querySelector('.late'));`),
@@ -643,12 +643,22 @@ test('visible, in a browser: a look the old site has at one width only, because 
   for (const which of ['old', 'shim']) {
     const p = await m.open(which, '/width/', 1440);
     assert.equal(await look(p), 'beside', which);
+    assert.equal(await p.evaluate(() => getComputedStyle(document.querySelector('.sized')).fontSize), '16px', which);
     await p.setViewportSize({ width: 390, height: 844 }); await p.waitForTimeout(100);
     assert.equal(await look(p), 'under', which);
     await p.setViewportSize({ width: 1440, height: 900 }); await p.waitForTimeout(100);
     assert.equal(await look(p), 'beside', which);
     await p.close();
   }
+});
+
+test('visible: a setting a script wrote for its style sheet is kept, one in pixels of that one window is not', () => {
+  const tree = treeOf(stampPage('<body><p style="--own: 2; color: red">One</p></body>')), k = [...tree].find(([, v]) => v.tag === 'p')[0], at = (style) => ({ parts: { [k]: seen({ style }) } });
+  const wrote = (a, b) => wroteSettings({ wide: at(`--own: 2; color: red; ${a}`), narrow: at(`--own: 2; color: red; ${b}`) }, tree).map(x => [x.w, x.d]);
+  assert.deepEqual(wrote('--size: 26.6%', '--size: 26.6%'), [['', { '--size': '26.6%' }]]);
+  assert.deepEqual(wrote('--size: 40%', '--size: 90%'), [['wide', { '--size': '40%' }], ['narrow', { '--size': '90%' }]]);
+  assert.deepEqual(wrote('--vh: 9px', '--vh: 8.44px'), []);
+  assert.deepEqual(wrote('', ''), []);
 });
 
 test('visible: only a name that one width has and the page did not come with is taken for a look of that width', () => {

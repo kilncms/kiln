@@ -10,6 +10,7 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - `kiln rescue`: a page whose style sheet keeps everything out of sight until the old site's script has started, as Squarespace's does, no longer opens empty for two seconds. The parts are there at once.
 - `kiln rescue --menu-shim`: a site whose script tells the page how wide it is, so that a picture and its words stand under each other on a phone, does so in the copy too. The words stood squeezed beside the picture.
+- `kiln rescue`: a size the old site's script wrote on a part for its style sheet to reckon with is kept. Such words came out several times too large, on Squarespace sites above all.
 
 ## [0.19.36] - 2026-12-22
 
