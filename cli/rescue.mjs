@@ -432,7 +432,10 @@ export function cleanPage(html, opts = {}) {
       for (const c of r.on || []) if (!next.includes(c)) next.push(c);
       did = true;
     }
-    if (did) putAttr(n, 'class', next.join(' '));
+    // Elementor keeps every background picture below the first screen off (none, !important) until its script has added this class
+    const backs = cls.includes('e-parent') && cls.includes('e-con') && !cls.includes('e-lazyloaded');
+    if (backs) next = [...next, 'e-lazyloaded'];
+    if (did || backs) putAttr(n, 'class', next.join(' '));
     if (cls.some(c => REVEAL_BY_SHEET.includes(c))) { needSheet = true; did = true; }
     // WooCommerce writes opacity: 0 on a product's pictures and its script
     // fades them in: take the hidden start out of the part's own style

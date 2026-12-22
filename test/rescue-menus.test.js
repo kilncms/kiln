@@ -11,6 +11,9 @@ import { findBrowser, loadPlaywright, startBrowser } from '../cli/render.mjs';
 import { attrsByNumber, carryMenu, changeMenu, menuLines, opsOf, plainPlan, planMenu, settle } from '../cli/menus.mjs';
 import { stampPage, treeOf, unstampPage } from '../cli/visible.mjs';
 import { autotag } from '../src/autotag.js';
+import { applyEdits } from '../src/engine.js';
+import { menuInner } from '../src/editor/menu-save.js';
+import { menuLinks, rewriteMenu } from '../src/editor/menu-links.js';
 
 const TMP = mkdtempSync(path.join(os.tmpdir(), 'kiln-menus-'));
 const ends = [];
@@ -245,5 +248,24 @@ test('menus, in a browser: when the owner changes the menu of such a copy, a pla
     await page.goto(`${url}/broken/`); await press(page);
     const seen = (await inSight(page)).map(w => w.toLowerCase());
     assert.ok(seen.includes('cakes') && !seen.includes('third'), String(seen));
+  } finally { await page.close(); }
+});
+
+test('menus, in a browser: the editor changes the menu of such a copy as before, and its phone menu still opens', { skip: SKIP, timeout: 400000 }, async () => {
+  const { b, url, html } = await ready(), page = await b.newPage({ viewport: { width: 390, height: 844 } });
+  try {
+    for (const kind of ['width', 'class', 'far']) {
+      // what the editor's "Save to all pages" does with a page
+      const was = html(kind), inner = menuInner(was, 'main'), rows = menuLinks(inner);
+      assert.deepEqual(rows.map(l => l.label), NAMES, `${kind}: every link of the menu is there to change`);
+      const asked = [...rows.map((l, from) => ({ ...l, from })), { label: 'Cakes', href: '/cakes/', from: null }];
+      const res = applyEdits(was, [{ key: 'main', html: rewriteMenu(inner, rows, asked) }]), now = res.html ?? res.text ?? res;
+      assert.match(menuInner(now, 'main'), /<a href="\/cakes\/">Cakes<\/a>/);
+      await page.route(`**/${kind}/`, r => r.fulfill({ contentType: 'text/html', body: now }));
+      await page.goto(`${url}/${kind}/`); await press(page);
+      const seen = await inSight(page);
+      assert.ok(holds(seen, kind), `${kind}: ${seen}`);
+      if (kind === 'width') assert.ok(seen.includes('Cakes'), 'one menu for both widths shows the change on a phone');
+    }
   } finally { await page.close(); }
 });

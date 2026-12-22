@@ -940,6 +940,13 @@ test('rescue: a WordPress shop with plain addresses, living in a folder, comes o
 // ─── parts the old site showed with a script ────────────────────────────────
 import { shownLine, SHOWN_CSS, SHOWN_SHEET } from '../cli/rescue.mjs';
 
+test('cleanPage: a background picture Elementor loads late shows in the copy', () => {
+  const { html, shown } = cleanPage('<div class="elementor-element e-flex e-con e-parent" data-id="1"><h2>Explore</h2></div><div class="e-con e-child"></div>', { baseUrl: 'https://a.example/' });
+  assert.match(html, /<div class="elementor-element e-flex e-con e-parent e-lazyloaded" data-id="1">/);
+  assert.match(html, /<div class="e-con e-child">/);
+  assert.equal(shown.parts, 0, 'not counted as a part that was hidden');
+});
+
 test('cleanPage: an Elementor part that waits for a script to fade it in is shown', () => {
   const page = '<html><head></head><body><h1 class="elementor-element elementor-invisible elementor-widget" data-settings="{&quot;_animation&quot;:&quot;fadeIn&quot;}">Raining Offers</h1><p class="elementor-invisible">25% Off</p><script src="/el.js"></script></body></html>';
   const c = cleanPage(page, { baseUrl: SITE + '/' });
