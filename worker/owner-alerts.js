@@ -9,9 +9,11 @@
  * "on". Each is sent once: a mark in KV ("oalert:<kind>:<ids>", kept 400
  * days) is written BEFORE the send, so a notice that arrives twice, or two
  * requests at the same moment, cannot both send. A send that fails is not
- * tried again: the mark stands, and notifyOwner leaves a log line. Where the
- * mark cannot be read or written, nothing is sent. None of these throws, so
- * none can fail the request or the job it follows.
+ * tried again: the mark stands, and notifyOwner leaves a log line. A mark the
+ * database cannot take is kept in KV alone and the alert goes: one said twice
+ * is better than a failed payment nobody hears of. Where KV cannot be read or
+ * written either, nothing is sent. None of these throws, so none can fail the
+ * request or the job it follows.
  *
  *   alertSubscribed      a site began to be paid for                mark: site, subscription
  *   alertFirstPublish    the first change published on a site that
@@ -60,7 +62,8 @@ function notSent(kind, e) {
  * it. In the database it is one statement that checks and writes (gates.js),
  * so the same alert asked for twice at the same moment is sent once. The
  * key-value store keeps a copy: that is where the marks were before, and all
- * a database that migration 0029 has not reached can keep.
+ * there is while the database cannot take one (migration 0029 has not reached
+ * it, or it fails just now).
  */
 async function mark(env, key, now = Date.now()) {
   if (env.kiln_cloud) {
@@ -68,7 +71,7 @@ async function mark(env, key, now = Date.now()) {
       const mine = await take(env.kiln_cloud, key, { until: now + MARK_DAYS * 86400e3, now });
       if (mine) await env.KILN.put(key, String(now), { expirationTtl: MARK_DAYS * 86400 }).catch(() => {});
       return mine;
-    } catch (e) { if (!notReady(e)) throw e; }
+    } catch (e) { if (!notReady(e)) console.warn(JSON.stringify({ evt: 'owner_alert_mark_in_kv', detail: String(e?.message || e).slice(0, 160) })); }
   }
   await env.KILN.put(key, String(now), { expirationTtl: MARK_DAYS * 86400 });
   return true;

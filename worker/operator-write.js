@@ -33,7 +33,7 @@ import { subscriptionOf, neverCharged } from './billing.js';
 import { firstQuestionsOn, editorDaysOn, operatorCopyOn, ownHostMoveMode, ownHostMoveFor } from './engage.js';
 import { cardNotesSent, cardNoteAt } from './card-failed.js';
 import { ownHostName, MOVE_WAIT_DAYS, MOVE_OVERLAP_DAYS } from './own-host.js';
-import { Refusal, answering, chars, lineId, cardOn, addLine, sentBefore, wroteFromKilnAfter, dropLine, askedLine, hasAsked, tellAsked, clearNextStep, cardFieldsOf } from './customer-card.js';
+import { Refusal, answering, chars, lineId, cardOn, addLine, sentBefore, wroteFromKilnAfter, dropLine, askedLine, hasAsked, tellAsked, clearNextStep, cardFieldsOf, operatorTimeZone } from './customer-card.js';
 
 export const SUBJECT_MAX = 200;
 export const NOTE_MAX = 5000;
@@ -368,8 +368,8 @@ function factsFor(env, who, site, { trialDays, dashboard, told = null, asked = n
     // Where the editor opens: on the site itself when its files are on GitHub, from the dashboard when Kiln keeps them.
     editor_link: site ? (site.kept || !origin ? dashboard : `${origin}/kiln`) : null,
     day: freeDaysEnd ? dayWords(freeDaysEnd) : null,
-    stops_day: site?.status === 'past_due' && Number(site.access_until) ? dayWords(Number(site.access_until)) : null,
-    ...(site?.card_note_at ? { card_note_day: dayWords(site.card_note_at), editing_off: Number(site.access_until) <= Date.now() } : {}),
+    stops_day: site?.status === 'past_due' && Number(site.access_until) ? dayWords(Number(site.access_until), operatorTimeZone(env)) : null,   // the operator's day, as in Kiln's own email about it (card-failed.js)
+    ...(site?.card_note_at ? { card_note_day: dayWords(site.card_note_at, operatorTimeZone(env)), editing_off: Number(site.access_until) <= Date.now() } : {}),
     // The last day a cancelled site is paid for (its `access_until`), for the note that asks why they cancelled.
     paid_until: !freeCancel && site?.status === 'canceled' && Number(site.access_until) ? dayWords(Number(site.access_until)) : null,
     // For such a site instead: the day its free days end (its `access_until`), and the note says no charge was made.
