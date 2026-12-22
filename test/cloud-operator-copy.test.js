@@ -359,7 +359,14 @@ test('operator copy (B36): a try the operator started that fails sends its owner
     const w = world();
     const { job } = await copied(w, { done: false });
     const notes = w.notes.length;
-    assert.deepEqual((await answer(w, { job, ...said })).json, { ok: true, state: 'failed' }, reason);
+    let last = job;
+    if (reason === 'tool') {   // started once more by itself first, still as the operator's
+      assert.deepEqual((await answer(w, { job, ...said })).json, { ok: true, state: 'failed', again: true });
+      assert.equal(w.notes.length, notes);
+      last = tries(w.env).at(-1).id;
+      assert.notEqual(last, job);
+    }
+    assert.deepEqual((await answer(w, { job: last, ...said })).json, { ok: true, state: 'failed' }, reason);
     assert.equal(w.sent.length, 0, `no mail to its owner (${reason})`);
     const told = w.notes.slice(notes);
     assert.equal(told.length, 1, 'one note to the operator');

@@ -14,6 +14,7 @@
     "index.mjs",
     "rescue.mjs",
     "render.mjs",
+    "visible.mjs",
     "new.mjs",
     "telemetry.mjs",
     "prepack.mjs",

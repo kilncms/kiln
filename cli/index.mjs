@@ -955,9 +955,9 @@ function helpText() {
   new [dir]        Start a new site from a template.
                      --from <owner/repo>  --name <title>  --dry
   rescue <url>     Copy a website into a folder of plain HTML. "rescue --help" says more.
-                     --out <dir>  --max-pages <n>  --delay <ms>  --dry  --no-tag  --keep-scripts
+                     --out <dir>  --max-pages <n>  --delay <ms>  --dry  --no-tag  --keep-scripts  --no-check
                      --max-asset-mb <n>  largest file to copy, in MB (20; Cloudflare Pages takes 25 at most)
-                     --max-total-mb <n>  most to copy in all, in MB (250)
+                     --max-total-mb <n>  in all, in MB (250)  --max-minutes <n>  --check-minutes <n>
                      --render [--browser <path>] [--menu-shim]  for a site drawn by JavaScript
                      --try     also set the copy up to try editing on this computer
   telemetry <word>  Anonymous usage counts: off, on, or status. ${telemetry.DOCS}
@@ -1007,7 +1007,12 @@ function rescueHelpText() {
     --try                also set the copy up so you can try editing on this computer
     --render             for a site that draws its pages with JavaScript (see below)
     --browser <path>     with --render: the browser to use, if it is not found by itself
-    --menu-shim          add a small script so the phone menu still opens (with or without --render)
+    --menu-shim          add a small script so the phone menu still opens, and one for tabs and
+                         accordions when the copy was compared (with or without --render)
+    --no-check           do not compare the copy with the original (see below)
+    --check-minutes <n>  the longest the comparing may take, in minutes (8)
+    --max-minutes <n>    the longest the whole run may take, in minutes: a big or slow
+                         site ends as a copy of what was read by then
 
   A site that draws its pages with JavaScript (Lovable, v0, Bolt and other apps)
     The server of such a site sends a page with no words on it, and a script
@@ -1019,6 +1024,15 @@ function rescueHelpText() {
       2. The playwright-core package in the folder you run the command in:
            npm install playwright-core
          It is small and downloads no browser.
+
+  The copy is compared with the original
+    A copy has no scripts, so a part that a script showed (words that fade in
+    as the page scrolls, a gallery a script fills) would stay hidden in it.
+    With the same two things in place, every page is opened in the browser
+    beside the original, at the width of a computer and of a phone. What a
+    visitor sees on the original and not on the copy is made visible, and what
+    is still missing is named in RESCUE-REPORT.md. Without them the copy is
+    made all the same, and the report says that it was not compared.
 
   Examples
     npx github:kilncms/kiln#release rescue https://example.com
@@ -1610,7 +1624,7 @@ function installRoutes() {
 
 const [, , cmd, ...rest] = process.argv;
 // Flags accept --flag=value AND --flag value; bare flags become true.
-const VALUE_FLAGS = new Set(['site', 'repo', 'worker', 'from', 'name', 'out', 'delay', 'max-pages', 'max-asset-mb', 'max-total-mb', 'browser']);
+const VALUE_FLAGS = new Set(['site', 'repo', 'worker', 'from', 'name', 'out', 'delay', 'max-pages', 'max-asset-mb', 'max-total-mb', 'browser', 'check-minutes', 'max-minutes']);
 const args = {};
 const positional = [];
 for (let i = 0; i < rest.length; i++) {
