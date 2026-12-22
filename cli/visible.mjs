@@ -1405,7 +1405,7 @@ export async function openChecker({ browser: which, held = () => null, out, shee
     if (w === 'wide' && stamped) await page.evaluate((h) => { window.__kilnSeen.pair(h); }, stamped).catch(() => {});
     const scroll = await within(8000, page.evaluate((o) => window.__kilnMoves.scrolled(o), { guess: habits.guess[w] })).catch(() => null);
     if (scroll?.rules.length) habits.guess[w] = Math.max(...scroll.rules.map(r => r.at));
-    const moves = await within(12000, page.evaluate((o) => window.__kilnMoves.watch(o), { known: { still: habits.still } })).catch(() => null);
+    const moves = await within(16000, page.evaluate((o) => window.__kilnMoves.watch(o), { known: { still: habits.still } })).catch(() => null);
     for (const s of moves?.sets || []) if (s.moved) habits.still[s.kind] = -1000; else if (!s.whole) habits.still[s.kind] = (habits.still[s.kind] || 0) + 1;
     return { scroll, moves };
   }

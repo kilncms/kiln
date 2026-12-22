@@ -112,8 +112,13 @@ export function movesInPage() {
   const byHand = (p) => { for (let e = p; e && !isBig(e); e = e.parentElement) { const cs = getComputedStyle(e); if ((/auto|scroll/.test(cs.overflowX) && e.scrollWidth > e.clientWidth + 1) || (/auto|scroll/.test(cs.overflowY) && e.scrollHeight > e.clientHeight + 1)) return true; } return false; };
   const pictures = (s) => [s, ...s.querySelectorAll('img, video, [style*="background"]')].filter(e => /^(IMG|VIDEO)$/.test(e.tagName) || /url\(/.test(getComputedStyle(e).backgroundImage));
   const srcOf = (e) => (/^(IMG|VIDEO)$/.test(e.tagName) ? e.currentSrc || e.getAttribute('src') || e.getAttribute('data-src') || '' : getComputedStyle(e).backgroundImage);
-  /** The part of a slide that says whether it shows: its first words or picture. */
-  const leafOf = (s) => { if (/^(IMG|VIDEO)$/.test(s.tagName)) return s; for (const e of s.querySelectorAll('*')) if (e.matches(CODE)) continue; else if (/^(IMG|VIDEO)$/.test(e.tagName) || [...e.childNodes].some(c => c.nodeType === 3 && squash(c.nodeValue).length > 1)) return e.closest('svg') ? s : e; return s; };
+  /** The parts of a slide that say whether it shows: its words and pictures. One that shows is enough, for a slide may itself hold parts that take turns. */
+  const leavesOf = (s) => {
+    if (/^(IMG|VIDEO)$/.test(s.tagName)) return [s];
+    const out = new Set();
+    for (const e of s.querySelectorAll('*')) { if (out.size > 60) break; if (!e.matches(CODE) && (/^(IMG|VIDEO)$/.test(e.tagName) || [...e.childNodes].some(c => c.nodeType === 3 && squash(c.nodeValue).length > 1))) out.add(e.closest('svg') ? s : e); }
+    return out.size ? [...out] : [s];
+  };
   const alike = (p) => {
     const by = new Map();
     for (const c of p.children) {
@@ -128,15 +133,18 @@ export function movesInPage() {
     }
     return most;
   };
-  function shows(g, s, w) {
+  function inSight(leaf, p) {
     let op = 1;
-    for (let e = s.leaf; e && e !== g.p; e = e.parentElement) {
+    for (let e = leaf; e && e !== p; e = e.parentElement) {
       const cs = getComputedStyle(e);
-      if (cs.display === 'none' || clippedAway(cs, e.getBoundingClientRect())) return null;
-      if (e === s.leaf && cs.visibility !== 'visible') return null;
+      if (cs.display === 'none' || clippedAway(cs, e.getBoundingClientRect()) || (e === leaf && cs.visibility !== 'visible')) return false;
       op *= Number(cs.opacity);
+      if (op < 0.3) return false;
     }
-    if (op < 0.3) return null;
+    return true;
+  }
+  function shows(g, s, w) {
+    if (!s.leaves.some(e => inSight(e, g.p))) return null;
     const r = s.el.getBoundingClientRect();
     if (r.width < 4 || r.height < 4) return null;
     const x = Math.min(r.right, w.r) - Math.max(r.left, w.l), y = Math.min(r.bottom, w.b) - Math.max(r.top, w.t);
@@ -194,7 +202,7 @@ export function movesInPage() {
         const text = textOf(el), pics = pictures(el);
         if (text.length < 2 && !pics.length) continue;
         const what = `${text}|${pics.map(srcOf).join()}`, n = g.slides.length;
-        g.slides.push({ el, n, same: n, what, text, pics: pics.length, leaf: leafOf(el), at: null });
+        g.slides.push({ el, n, same: n, what, text, pics: pics.length, leaves: leavesOf(el), at: null });
       }
       // a slider's own doubles: of two alike the one the page came with counts
       const came = (s) => (s.el.hasAttribute(K) || !!s.el.querySelector(`[${K}]`) ? 0 : 1);
@@ -279,7 +287,8 @@ export function movesInPage() {
    * answer to anything on two pages before; they are not pressed again.
    */
   async function watch({ most = 5000, known = {} } = {}) {
-    const t0 = real.perf(), left = () => most - (real.perf() - t0), was = { y: scrollY, big: [document.documentElement, document.body].map(e => [e, e.getAttribute('class'), e.getAttribute('style')]) };
+    let looked = 0;
+    const t0 = real.perf(), left = () => most - (real.perf() - t0 - looked), was = { y: scrollY, big: [document.documentElement, document.body].map(e => [e, e.getAttribute('class'), e.getAttribute('style')]) };
     const over = new Set([...document.querySelectorAll('body *')].filter(e => floating(e)));
     const found = sets(), gs = found.filter(g => !g.small), small = found.filter(g => g.small);
     for (const g of found) look(g);
@@ -289,8 +298,13 @@ export function movesInPage() {
     eye.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['class', 'style', 'hidden', 'src'] });
     const onScroll = () => { stirred = true; };
     addEventListener('scroll', onScroll, true);
-    // what comes in sight while this goes on was seen (seen.mjs). Parts with a number are asked for afterwards; those a script drew are gone by then.
-    const eyes = async () => { if (window.__kilnEyes && (swaps.size || gs.some(g => g.moved && g.slides.some(s => !s.el.hasAttribute(K))))) await window.__kilnEyes.note('open'); };
+    // what comes in sight while this goes on was seen (seen.mjs), and the looking takes nothing from the time to watch.
+    // Parts with a number are asked for afterwards; those a script drew are gone by then.
+    const eyes = async () => {
+      const at = [...gs.filter(g => g.moved && g.slides.some(x => !x.el.hasAttribute(K))).map(g => g.p), ...swaps.keys()].filter(e => e.isConnected), t = real.perf();
+      if (window.__kilnEyes && at.length) await window.__kilnEyes.note('open', { inside: at });
+      looked += real.perf() - t;
+    };
     const again = () => { const before = gs.map(g => g.state).join('/'); for (const g of found) if (!g.gone) look(g); return gs.map(g => g.state).join('/') !== before; };
     /** Wait as a visitor would, until nothing changes any more or all has come round. */
     const wait = async (idle, of) => {

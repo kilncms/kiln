@@ -82,7 +82,7 @@ export function seenInPage() {
    * at the nearest numbered part around it, i which of its own pieces of text,
    * geo: it stands outside the window, so nothing could be asked of the picture.
    */
-  function look({ near = false } = {}) {
+  function look({ near = false, inside = null } = {}) {
     finish();
     const W = innerWidth, H = innerHeight, out = [], range = document.createRange();
     const put = (el, up, more, rects, ink = null) => {
@@ -95,7 +95,7 @@ export function seenInPage() {
       out.push({ el, k, at: k ?? up.at, kind: '', t: '', i: 0, src: '', h: a ? a.href : '', a: a ? a.getAttribute(K) : null, ...rest, b: [q.l, q.t + scrollY, q.r - q.l, q.b - q.t].map(Math.round), boxes, geo: !boxes.length, doubt: up.doubt || up.op < 0.3, ink, op: up.op, row: up.row });
     };
     const visit = (el, from) => {
-      if (NOT.has(el.tagName)) return;
+      if (NOT.has(el.tagName) || (inside && !inside.some(o => o.contains(el) || el.contains(o)))) return;
       const cs = getComputedStyle(el);
       if (cs.display === 'none' || cs.contentVisibility === 'hidden') return;
       const r = el.getBoundingClientRect(), big = isBig(el), tag = el.tagName.toUpperCase();
@@ -209,9 +209,9 @@ export function seenInPage() {
 
   const sure = (v) => !!(v.yes || (v.geo && !v.no));
   const keyOf = (x) => `${x.k ?? `u${x.at}`}|${x.kind}|${x.i}|${x.t}|${x.h}|${x.kind === 'picture' ? x.src : ''}`;
-  /** Look, and write down what is in sight. `state`: "wide" or "narrow" for the page at rest, any other word for one a visitor brought about. */
-  async function note(state = 'state', { near = false } = {}) {
-    const rest = state === 'wide' || state === 'narrow', list = look({ near }), times = new Map(), whole = new Map(), direct = new Map();
+  /** Look, and write down what is in sight. `inside`: only in these parts. `state`: "wide" or "narrow" for the page at rest, any other word for one a visitor brought about. */
+  async function note(state = 'state', { near = false, inside = null } = {}) {
+    const rest = state === 'wide' || state === 'narrow', list = look({ near, inside }), times = new Map(), whole = new Map(), direct = new Map();
     stack(list, rest);
     if (rest) deepest = Math.max(deepest, scrollY + innerHeight);
     const ask = [];

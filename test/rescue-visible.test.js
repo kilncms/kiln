@@ -417,10 +417,10 @@ const HERO = `<div class="hero"><h1>Over the picture</h1></div>`, BAR = `.hero{h
 const MOVES = {
   '/': page('Moves', `<p>${['timer', 'arrows', 'dots', 'fade', 'swap', 'calm', 'body', 'self', 'style', 'hard', 'more', 'widget', 'cycle', 'staff', 'names'].map(x => `<a href="/${x}/">${x}</a>`).join(' ')}</p>`),
   // a script writes the reviews and the dots, and a timer changes them
-  '/timer/': page('Timer', `<section class="t"><h2>Guests say</h2><div id="stage"></div><div id="dots"></div></section><section><h2>After it</h2><p>What follows the reviews on this page.</p></section>`,
+  '/timer/': page('Timer', `<section class="t"><h2>Guests say</h2><div class="rv">Five stars from everybody who came</div><div id="stage" class="rv"></div><div id="dots"></div></section><section><h2>After it</h2><p>What follows the reviews on this page.</p></section>`,
     '#stage{position:relative;min-height:120px}.review{position:absolute;inset:0;opacity:0;transition:opacity .4s}.review.on{opacity:1;position:relative}#dots button{width:12px;height:12px;padding:0;border:0;background:#ccc}#dots button.on{background:#c00}',
     `${TURN} stage.innerHTML = ${JSON.stringify([0, 1, 2, 3].map(n => `<div class="review"><blockquote>${says(n)}</blockquote><cite>Guest ${n + 1}</cite></div>`).join(''))}; dots.innerHTML = '<button aria-label="1"></button>'.repeat(4);
-let at = 0; const show = (i) => { at = i % 4; go(document.querySelectorAll('.review'), at); go(document.querySelectorAll('#dots button'), at); }; show(0); setInterval(() => show(at + 1), 6500);
+let at = 0; const show = (i) => { at = i % 4; go(document.querySelectorAll('.review'), at); go(document.querySelectorAll('#dots button'), at); }; show(2); setInterval(() => show(at + 1), 6500);
 dots.addEventListener('click', (e) => { const i = [...dots.children].indexOf(e.target); if (i >= 0) show(i); });`),
   // the parts are in the page; a heading and the arrows stand among them; nothing moves by itself
   '/arrows/': page('Arrows', `<section class="s"><h2>What they wrote</h2>${[0, 1, 2, 3].map(n => `<div class="say${n ? '' : ' on'}"${n ? ' aria-hidden="true"' : ''}><p>${says(n)}</p></div>`).join('')}<button class="p" aria-label="Previous">&lt;</button><button class="n" aria-label="Next">&gt;</button></section>${LONG}`,
