@@ -23,7 +23,7 @@ const REAL = {
   ai: ['Nothing here in the demo', 'this rewrites, shortens or translates the text you are editing, using the site owner’s own AI key'],
   alt: ['Nothing here in the demo', 'this writes the picture’s description for you, using the site owner’s own AI key'],
   theme: ['Nothing is saved in the demo', 'Apply puts these colors and sizes on every page'],
-  blocks: ['Nothing to add in the demo', 'this lists the ready-made sections the site’s owner has approved'],
+  blocks: ['Nothing to add in the demo', 'this shows the site’s own sections, and puts a copy of the one you choose on the page'],
 };
 
 /** What the demo says in place of `what` (a key of the list above). */

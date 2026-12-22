@@ -7985,7 +7985,7 @@ async function invitePanel() {
         try { await navigator.clipboard.writeText(adr.value); copy.textContent = 'Copied'; }
         catch { adr.focus(); adr.select(); }   // no clipboard here: selected, to copy by hand
       };
-      added.scrollIntoView({ block: 'nearest' });
+      added.scrollIntoView({ block: 'center' });   // on a phone the bar with Close stands over the lower edge
       refreshPeople();
     }
   };

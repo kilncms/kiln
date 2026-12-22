@@ -180,7 +180,9 @@ function writerFor(inner, items) {
 }
 
 /** What sets two links apart on this page, for a place the page has no gap of its own for. */
-function usualGap(gaps, lead) {
+function usualGap(all, lead) {
+  // The end of a list, before a button outside it, sets nothing apart: a link behind it would stand outside the list.
+  const gaps = all.filter(g => (g.match(/<\//g) || []).length === (g.match(/<[a-z]/gi) || []).length);
   if (gaps.length) {
     const seen = new Map();
     for (const g of gaps) seen.set(g, (seen.get(g) || 0) + 1);
