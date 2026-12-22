@@ -915,9 +915,10 @@ test('rescue: a WordPress shop with plain addresses, living in a folder, comes o
   assert.match(report, /- Phone menu: the button "Open menu" does not open the menu on a phone \(on \/\)\.[^\n]+ --out=[^\n]+ --max-pages=12 --delay=0 --menu-shim`/);
   assert.ok(report.indexOf('## This site is a shop') < report.indexOf('## What to check'), 'the shop paragraph is near the top');
 
-  // asked for, the menu script is added and the button and its box are marked
+  // asked for, the menu script is added and the button and its box are marked as the theme writes them
+  // (without the comparing: a browser that has seen the page answers for its menu, test/rescue-menus.test.js)
   const out2 = path.join(s.dir, 'copy-menu');
-  const r2 = await rescueRun([`${s.url}/demo/`, `--out=${out2}`, '--delay=0', '--menu-shim']);
+  const r2 = await rescueRun([`${s.url}/demo/`, `--out=${out2}`, '--delay=0', '--menu-shim', '--no-check']);
   assert.equal(r2.code, 0, r2.stdout);
   const html2 = readFileSync(path.join(out2, 'index.html'), 'utf8');
   assert.ok(existsSync(path.join(out2, 'assets', 'kiln-menu.js')), 'the menu script is in the copy');

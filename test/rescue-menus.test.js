@@ -236,7 +236,7 @@ const KEEPS = {
 const TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'text/javascript' };
 // Pages where a copy once showed what the old site showed to nobody. `.gone`: a script takes it out before anybody sees it; `.soft`: it stays, hidden, and only an open menu would show it.
 const TAKE = "document.querySelectorAll('.gone').forEach(e => e.remove());", RED = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="90" height="30"><rect width="90" height="30" fill="#c00"/></svg>')}`;
-const SOFT = "document.querySelectorAll('.soft').forEach(e => { e.style.display = 'none'; });";
+const SOFT = "document.querySelectorAll('.soft').forEach(e => { e.style.display = 'none'; });", PHONES = '@media(min-width:800px){.q{display:none}}@media(max-width:799px){.wide{display:none}}';
 const TRAPS = {
   // the script writes other words over those in the page, in the menu and beside it
   words: { header: T + NAV('<li class="who"><a href="/words/#a">Welcome back, Anna</a></li>'), css: Q, js: `document.querySelector('.who a').textContent = 'Sign in'; document.querySelector('.cost').textContent = 'From 19'; ${OPENS}`, after: '<p class="cost">Dealer price 12</p>' },
@@ -247,9 +247,9 @@ const TRAPS = {
   // there, and nobody could make it out: the plain menu is made without them
   looks: { header: `<nav class="wide"><ul>${li}${['opacity:.01', 'position:absolute;clip:rect(0,0,0,0)', 'color:#123', 'font-size:0', 'position:absolute;left:-9999px', 'filter:opacity(0)', 'color:transparent', 'display:inline-block;width:30px;overflow:hidden;text-indent:-999px', '-webkit-mask:linear-gradient(transparent,transparent);mask:linear-gradient(transparent,transparent)'].map((s, i) => `<li><a href="/looks/#${i}" style="${s}">Secret${i + 1}</a></li>`).join('')}<li class="cov"><a href="/looks/#c">Secret10</a></li></ul></nav>`, css: '.cov{position:relative}.cov::after{content:"";position:absolute;inset:0;background:#123}@media(max-width:799px){.wide{display:none}}' },
   // a menu that opens without a script
-  check: { header: `<input type="checkbox" id="c" style="position:absolute;opacity:0"><label class="t" for="c" aria-label="Menu">&#9776;</label>${NAV('<li class="soft"><a href="/check/#t">Trade door</a></li>')}`, css: `${Q}@media(max-width:799px){#c:checked~.q{display:block}}`, js: SOFT },
+  check: { header: `<input type="checkbox" id="c" style="position:absolute;opacity:0"><label class="t" for="c" aria-label="Menu">&#9776;</label>${WIDE}${NAV('<li class="soft"><a href="/check/#t">Trade door</a></li>')}`, css: `${Q}${PHONES}@media(max-width:799px){#c:checked~.q{display:block}}`, js: SOFT },
   // the same word where it is seen, and in the menu where it is not
-  again: { header: T + NAV('<li class="soft"><a href="/again/#in">Vouchers</a></li>'), css: Q, js: SOFT + OPENS, after: '<p><a href="/again/#out">Vouchers</a></p>' },
+  again: { header: WIDE + T + NAV('<li class="soft"><a href="/again/#in">Vouchers</a></li>'), css: Q + PHONES, js: SOFT + OPENS, after: '<p><a href="/again/#out">Vouchers</a></p>' },
   // a line the press adds, and a look for the last of the row
   last: { header: T + NAV(), css: `${Q}.q li:last-child a{background:rgb(212, 85, 10)}`, js: "const p = document.getElementById('p'); document.querySelector('.t').onclick = () => { if (p.classList.toggle('o')) p.firstElementChild.insertAdjacentHTML('beforeend', '<li class=\"call\"><a href=\"tel:1\">Call now</a></li>'); else p.querySelector('.call').remove(); };" },
   // a list folded to no height, opened by a part that is no button and does not look like one
@@ -482,6 +482,7 @@ for (const kind of Object.keys(TRAPS).filter(k => k !== 'looks')) {
       await page.goto(`${url}/${kind}/`);
       if (kind === 'check') { await page.locator('label.t').click(); assert.equal(await page.getByText('Trade door').isVisible(), false); return; }
       await press(page);
+      if (kind === 'again') assert.equal(await page.evaluate(() => [...document.querySelectorAll('a[href$="#in"]')].filter(a => a.checkVisibility()).length), 0, 'the same word at another address is no excuse');
       if (kind === 'things') assert.equal(await page.evaluate(() => [...document.querySelectorAll('nav input, nav select, nav img, .bf')].filter(e => e.checkVisibility() && e.getBoundingClientRect().height > 0).length), 0, 'no field, picture or written mark either');
       if (kind === 'fold') { await page.getByText('Cakes', { exact: true }).click(); await page.waitForTimeout(200); assert.ok((await inSight(page)).includes('Wedding cake'), 'the list opens in the copy'); }
       if (kind === 'icon') assert.ok((await inSight(page)).includes('Pictures of us'), 'the drawing has its name in the menu');
