@@ -47,6 +47,7 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Security
 
 - The check on what an invited editor saves reads a page the way today's browsers do. An invited editor may change the words of a site and may not put a script on it, and the service holds them to that on every save. The check could be got past by somebody who left the editor out and sent a page straight to the service: it read some pages differently from the browser that shows them. Now a page is refused when it is not plain UTF-8 text, when anything in it that can run, load or send a form elsewhere is not on the page already, wherever in the file it stands, and when markup that does nothing where it is would start to run. A scheduled change is held to the same check once more at the moment it goes out. What a site's owner saves is not limited by this, and an editor's ordinary changes are saved as before.
+- The same check goes by the whole name of the file, so a page in a folder called `contents` is held to it as every other page is.
 
 ## [0.19.32] - 2026-12-21
 
