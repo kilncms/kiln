@@ -55,6 +55,10 @@ test('owner session: the GitHub sign-in asks the worker to keep the token, for t
   const google = new URL(hrefs.find(h => /\/google\/login\?/.test(h)));
   assert.equal(google.searchParams.get('repo'), 'acme/site');
   assert.equal(google.searchParams.has('keep'), false, 'invited editors sign in as before');
+  const email = new URL(hrefs.find(h => /\/email\/login\?/.test(h)));
+  assert.equal(email.searchParams.get('repo'), 'acme/site');
+  assert.equal(email.searchParams.get('return_to'), '/');
+  assert.equal(email.searchParams.has('keep'), false);
 });
 
 test('owner session: the address the worker comes back to is read, stored with no token, and cleaned', () => {
