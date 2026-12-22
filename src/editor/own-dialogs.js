@@ -23,10 +23,14 @@
  * then the ordinary colour, not the red one.
  */
 
+/** Where the links to a page are, or were: "the menu and the blog list". */
+const wherefrom = ({ menu, list }) => [menu && 'the menu', list && 'the blog list'].filter(Boolean).join(' and ');
+
 /**
  * What a question says: { title, body, go, cancel } and, when something is
  * typed into it, `input`: { label } for a note, { label, match } for a name
- * that has to be typed before the button works.
+ * that has to be typed before the button works. `tick` is the words of a box
+ * that starts ticked: something done along with the yes.
  */
 export function ownDialogCopy(kind, info = {}) {
   if (kind === 'delete-thread') {
@@ -38,7 +42,8 @@ export function ownDialogCopy(kind, info = {}) {
   if (kind === 'delete-page') {
     const name = String(info.path || '').split('/').pop();
     return { title: 'Delete this page?',
-      body: `${info.path} comes off the site about a minute after it is deleted. You can bring it back ${info.listed === false ? 'in the dialog that follows' : 'from Deleted pages, in Search & jump'}. Its link in the menu is not removed: take that out in Site menu.`,
+      body: `${info.path} comes off the site about a minute after it is deleted. You can bring it back ${info.listed === false ? 'in the dialog that follows' : 'from Deleted pages, in Search & jump'}.${info.links ? '' : ' Its link in the menu is not removed: take that out in Site menu.'}`,
+      ...(info.links ? { tick: `Take it out of ${wherefrom(info.links)} too` } : {}),
       input: { label: `To confirm, type the page’s file name: ${name}`, match: name },
       cancel: 'Keep the page', go: 'Delete page' };
   }
@@ -47,7 +52,8 @@ export function ownDialogCopy(kind, info = {}) {
   // `other` undoes the delete there and then (deleted-pages.js).
   if (kind === 'page-deleted') {
     return { title: 'This page was deleted',
-      body: `${info.path} stays visible until your site’s host has published the change, which takes about a minute. Links to it on other pages are not removed: check your site menu, and any list of posts that names this page, and remove the link there.${info.listed === false ? '' : ' Search & jump lists it under Deleted pages from now on.'}`,
+      body: `${info.path} stays visible until your site’s host has published the change, which takes about a minute. ${info.took && (info.took.menu || info.took.list) ? `It is out of ${wherefrom(info.took)} too. A link to it in the text of another page stays, so take that out where you see one.`
+        : 'Links to it on other pages are not removed: check your site menu, and any list of posts that names this page, and remove the link there.'}${info.listed === false ? '' : ' Search & jump lists it under Deleted pages from now on.'}`,
       ok: 'Go to the home page', other: 'Bring it back', doing: 'Bringing it back…', last: true };
   }
   if (kind === 'sign-out') {
@@ -119,7 +125,8 @@ export function paragraphs(body) {
  * Ask. `modal` is main.js's dialog; the question goes over whatever panel is
  * open and gives it back when it is put away. Resolves with the answer
  * (answerOf), or null when it was put away any other way: the other button,
- * the ✕, Escape, a click outside.
+ * the ✕, Escape, a click outside. A question with a tick resolves with
+ * { answer, ticked } instead of the answer.
  */
 export function askFirst(modal, copy) {
   return new Promise((resolve) => {
@@ -129,6 +136,7 @@ export function askFirst(modal, copy) {
       ${paragraphs(copy.body)}
       ${copy.input ? `<label>${esc(copy.input.label)}
         <input type="text" id="kiln-ask-in" autocomplete="off" autocapitalize="off" spellcheck="false"></label>` : ''}
+      ${copy.tick ? `<label class="kiln-np-check"><input type="checkbox" id="kiln-ask-tick" checked> <span>${esc(copy.tick)}</span></label>` : ''}
       <div class="kiln-modal-actions">
         <button class="kiln-btn-ghost" data-close>${esc(copy.cancel)}</button>
         <button class="kiln-btn-publish${copy.risky === false ? '' : ' kiln-btn-risky'}" id="kiln-ask-go">${esc(copy.go)}</button>
@@ -145,7 +153,7 @@ export function askFirst(modal, copy) {
     go.onclick = () => {
       const a = answerOf(copy, input ? input.value : '');
       if (a === null) return;
-      answer = a;
+      answer = copy.tick ? { answer: a, ticked: m.querySelector('#kiln-ask-tick').checked } : a;
       m._kilnClose();
     };
     // The keyboard starts on the box when there is one, and otherwise on the
