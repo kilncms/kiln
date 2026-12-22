@@ -24,6 +24,7 @@ const PAGE = '<!doctype html><html><head><title>Hi</title></head><body><h1 data-
 /** GitHub accepts every write and answers blob reads from `blobs` (sha → text). */
 const acceptAll = (blobs = {}) => async (url, init) => {
   if (init.method === 'PUT' || init.method === 'POST' || init.method === 'PATCH') return jsonRes({ content: {}, commit: { sha: 'c1' }, sha: 'new' }, 201);
+  if (blobs.cur !== undefined && url.includes('/contents/')) return jsonRes({ sha: 'cur', content: b64(blobs.cur), encoding: 'base64' });
   const m = /\/git\/blobs\/(\w+)/.exec(url);
   if (m && blobs[m[1]] !== undefined) return jsonRes({ content: b64(blobs[m[1]]), encoding: 'base64' });
 };

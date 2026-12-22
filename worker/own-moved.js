@@ -546,6 +546,9 @@ async function changesFor(env, c, now) {
   ];
 }
 
+/** Stripe charges no less than $0.50: it takes nothing for a smaller bill and adds it to the next one. */
+const tooSmall = (seen) => seen.currency === 'usd' && !!seen.charge && seen.charge.cents > 0 && seen.charge.cents < 50;
+
 /** The money in one or two sentences, from Stripe's own figures. A charge always has one (previewPlan); a credit without one is said with no guess. */
 function moneySaid({ want, seen, price, period }) {
   // Tax comes on top of our prices, where there is any.
@@ -553,6 +556,7 @@ function moneySaid({ want, seen, price, period }) {
   const then = every && day ? ` From ${day} it is ${every}.` : '';
   if (seen.trialing) return `Nothing is charged today.${every && day ? ` Your first payment is on ${day}, and it is ${every}.` : ''}`;
   if (want === 'managed') {
+    if (tooSmall(seen)) return `Nothing is charged today. ${moneyWords(seen.charge.cents, seen.currency)} for ${name}${day ? ` until ${day}` : ' for the days left'} is too little to charge by itself, so it is added to your next payment.${then}`;
     return seen.charge.cents > 0 ? `We charge ${moneyWords(seen.charge.cents, seen.currency)} to your card when you press the button${seen.paysIn ? `, in ${seen.paysIn.toUpperCase()} at the exchange rate of the day` : ''}. That is ${name}${day ? ` until ${day}` : ''}, less what you have already paid for those days.${then}` : `Nothing is charged today.${then}`;
   }
   // The credit can be more than one payment, so the new price is not promised for a day.
@@ -581,7 +585,7 @@ export async function previewPlan(env, { accountId, siteId, plan, host = null, a
   }
   const money = (cents) => ({ cents, currency: seen.currency, text: moneyWords(cents, seen.currency) });
   const price = sitePrice(prices, c.want, c.period);
-  const today = money(seen.trialing || c.want === 'cloud' ? 0 : seen.charge.cents);
+  const today = money(seen.trialing || c.want === 'cloud' || tooSmall(seen) ? 0 : seen.charge.cents);
   return { status: 200, body: { ok: true, preview: {
     from: { plan: c.site.plan, name: PLAN_NAMES[c.site.plan] || null, price: sitePrice(prices, c.site.plan, c.period) },
     to: { plan: c.want, name: PLAN_NAMES[c.want], price },
@@ -670,7 +674,7 @@ export async function switchPlan(env, { accountId, siteId, plan, host = null, ad
     `From ${PLAN_NAMES[site.plan] || site.plan} to ${PLAN_NAMES[want]}, paid by the ${period}.`,
     ...(recorded ? [] : ['Stripe made the change and the site\'s row could not be written.', ...leftToWrite(c)]),
     ...(hosting && !hosting.up ? [`It is not up on our hosting yet: ${hosting.error || 'no answer'}`] : [])]);
-  const charged = changed.paid && changed.paid.cents > 0 ? { ...changed.paid, text: moneyWords(changed.paid.cents, changed.paid.currency) } : null;
+  const charged = changed.paid ? { ...changed.paid, text: moneyWords(changed.paid.cents, changed.paid.currency) } : null;
   return { status: 200, body: { ok: true, plan: want, period, back_up: backUp, stripe: changed.state, recorded, ...(charged ? { charged } : {}), ...(hosting ? { hosting } : {}) } };
 }
 /**

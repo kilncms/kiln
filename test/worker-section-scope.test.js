@@ -28,6 +28,7 @@ const edited = (edits) => applyEdits(PAGE, edits).html;
 const github = async (url, init) => {
   if (init.method !== 'GET') return jsonRes({ content: {}, commit: { sha: 'c1' }, sha: 'new' }, 201);
   if (/\/git\/blobs\/cur$/.test(url)) return jsonRes({ content: b64(PAGE), encoding: 'base64' });
+  if (/\/contents\/[^?]+\?ref=/.test(url)) return jsonRes({ sha: 'cur', content: b64(PAGE), encoding: 'base64' });
 };
 const put = (env, path, text, extra = {}) =>
   call(env, 'PUT', `/gh/repos/${REPO}/contents/${path}`, { body: { message: 'x', content: b64(text), branch: 'main', sha: 'cur', ...extra } });
@@ -85,7 +86,7 @@ test('PUT: a page that is not UTF-8 is refused safely', async () => {
   const latin1 = Buffer.concat([Buffer.from(PAGE.replace('Fresh', 'Fr')), Buffer.from([0xe9])]);
   await withFetch(async (url, init) => {
     if (init.method !== 'GET') return jsonRes({ commit: { sha: 'c1' } }, 201);
-    if (/\/git\/blobs\/cur$/.test(url)) return jsonRes({ content: latin1.toString('base64'), encoding: 'base64' });
+    if (/\/contents\/index\.html\?ref=main$/.test(url)) return jsonRes({ sha: 'cur', content: latin1.toString('base64'), encoding: 'base64' });
   }, async (calls) => {
     const r = await put(editorEnv(LIMITED), 'index.html', PAGE);
     assert.equal(r.status, 403);

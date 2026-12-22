@@ -111,7 +111,8 @@ import { demoSays, demoShort, DEMO_DRAFT_SAVED, DEMO_HISTORY_EMPTY, DEMO_HISTORY
 import { offersDeletedPages, deletedPagesPanel, bringPageBack, pageEvent, NOT_BROUGHT_BACK_LEAD } from './deleted-pages.js';
 import { commitPager, addPartRows, OLDER_LABEL, OLDER_LOADING, OLDER_FAILED, FIRST_OF_PAGE, FIRST_OF_PART } from './older-versions.js';
 
-const cfg = window.KILN || {};
+// Only settings a script wrote count: an element called KILN can stand in their place.
+const cfg = {}.toString.call(window.KILN) === '[object Object]' ? window.KILN : {};
 const mode = window.__KILN_MODE || 'admin';
 const ADMIN_KEY = 'kiln_admin';
 const EDITOR_KEY = 'kiln_editor';

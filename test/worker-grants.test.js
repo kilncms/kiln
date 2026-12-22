@@ -32,6 +32,7 @@ function twoCommits(before, after) {
   const stamp = { name: 'Sam (via Kiln)', email: 'kiln-editor@users.noreply.github.com' };
   return async (url, init) => {
     if (init.method !== 'GET') return jsonRes({ sha: h(9) }, 201);
+    if (/\/contents\/index\.html\?ref=/.test(url)) return jsonRes({ sha: 'x', content: b64(PAGE), encoding: 'base64' });
     if (/\/git\/ref\/heads\//.test(url)) return jsonRes({ object: { sha: h(1) } });
     if (url.endsWith(`/git/commits/${h(1)}`)) return jsonRes({ sha: h(1), tree: { sha: 'oldtree' }, parents: [] });
     if (url.endsWith(`/git/commits/${h(2)}`)) return jsonRes({ sha: h(2), tree: { sha: 'newtree' }, parents: [{ sha: h(1) }], author: stamp });
