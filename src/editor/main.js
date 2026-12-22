@@ -50,7 +50,7 @@ import { initTheme, openThemePanel } from './theme.js';
 import { initComments, openComments, commentsTick, resumeComment, typedComment } from './comments.js';
 import { initAssist, openAssistMenu, assistAltText, draftFill } from './assist.js';
 import { initBlocks } from './blocks.js';
-import { publishLabel, editCommitMessage, setCommitMessage, setCommitLine, goingLiveLabel, initGuide, guideSync, guidePublished, guideUndone, guideWaiting, START_URL, START_LABEL } from './firstrun.js';
+import { publishLabel, editCommitMessage, setCommitMessage, setCommitLine, goingLiveLabel, takesLong, initGuide, guideSync, guidePublished, guideUndone, guideWaiting, START_URL, START_LABEL } from './firstrun.js';
 import { revertPublish, publishRecord, restage } from './undo-publish.js';
 import { latestStamp, isStale, UPDATE_COMMAND } from './update-check.js';
 import { hasGrant, offersMakeEditable, helpUrl, startLine } from './grants.js';
@@ -7313,7 +7313,7 @@ function newContent() {
         `New ${kind}: ${title} (via Kiln)`);
 
       journalAdd({ type: 'url', target: href, desc: `New ${kind} “${title}”`, sha: commit.sha });
-      status.innerHTML = `Saved ✓ The site is rebuilding, which usually takes under a minute.<br>
+      status.innerHTML = `Saved ✓ The site is rebuilding, ${TAKES}.<br>
         ${draftFailed ? `<small>The AI did not write a draft, so the ${kind} was created without one. ${escapeHtml(draftFailed)}</small><br>` : ''}
         <small>Safe to close this window: Kiln keeps watching in the background and the link below
         starts working the moment the ${kind} is live${kind === 'page' && !members ? ', then add it to your navigation via <strong>Site menu</strong>' : ''}.</small>`;
@@ -7335,6 +7335,7 @@ function newContent() {
           status.textContent = 'Still building. Kiln keeps watching in the background. The page WILL appear; check the journal/menu in a minute.';
           return;
         }
+        sayLonger(status, started);
         setTimeout(poll, 5000);
       };
       poll();
@@ -7346,6 +7347,13 @@ function newContent() {
       m.querySelector('#kiln-np-said').textContent = err.unsure || stopped(err, 'created', typedIn(form)) || notDone('Nothing was created.', err);
     } finally { sent(); }
   };
+}
+
+/** How long the site takes to show a new page, in the dialog that waits for it, and the words once it has taken longer. */
+const TAKES = '<span class="kiln-takes">which usually takes under a minute</span>';
+function sayLonger(status, started) {
+  const said = takesLong(started) && status.querySelector('.kiln-takes');
+  if (said) said.textContent = 'which is taking longer than usual this time';
 }
 
 /** The site answered with its members' sign-in page: this browser is not signed in there, so whether the page is up yet cannot be seen from here. */
@@ -7469,7 +7477,7 @@ function newIsMade({ m, body, made, kind, title, branch, draftFailed }) {
   // What nothing leads to yet: the page itself, or the blog page made for a post.
   const unlinked = inMenu ? '' : newList ? listHref : kind === 'page' ? href : '';
   body.innerHTML = `<h3>“${escapeHtml(title)}”</h3>
-    <p class="kiln-np-step" id="kiln-np-status" role="status">Saved ✓ The site is rebuilding, which usually takes under a minute. You can close this window.</p>
+    <p class="kiln-np-step" id="kiln-np-status" role="status">Saved ✓ The site is rebuilding, ${TAKES}. You can close this window.</p>
     ${where ? `<p class="kiln-np-step">${where}</p>` : ''}
     ${draftFailed ? `<p class="kiln-np-step">The AI did not write a draft, so the ${kind} was created without one. ${escapeHtml(draftFailed)}</p>` : ''}
     ${unlinked ? `<label>To link to ${newList ? 'the blog page' : 'it'}, select some words on a page, press the link button and paste this
@@ -7521,6 +7529,7 @@ function newIsMade({ m, body, made, kind, title, branch, draftFailed }) {
       }
     } catch { /* asked again */ }
     if (Date.now() - started > 5 * 60 * 1000) { status.textContent = 'The site is still rebuilding. The page shows up at its address when that is done.'; return; }
+    sayLonger(status, started);
     setTimeout(poll, 5000);
   };
   poll();
