@@ -6,6 +6,12 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.19.34] - 2026-12-21
+
+### Fixed
+
+- The loader of 0.19.33 asked for the second script (`kiln-features.js`: galleries, events, tag filters, documents, forms) on pages that have none of these, and not on pages that do, so they did not run for visitors. A site updated to 0.19.33 needs this version: `npx github:kilncms/kiln#release update`, or Update in the dashboard.
+
 ## [0.19.33] - 2026-12-21
 
 ### Added

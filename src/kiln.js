@@ -110,7 +110,7 @@
    * page actually uses one of them.
    */
   function loadFeaturesIfUsed() {
-    if (!document.querySelector('[data-kiln-tags],[data-kiln-filters],[data-kiln-gallery],[data-kiln-events],.kiln-doc,form.kiln-form[data-kiln-form]')) add('kiln-features.js');
+    if (document.querySelector('[data-kiln-tags],[data-kiln-filters],[data-kiln-gallery],[data-kiln-events],.kiln-doc,form.kiln-form[data-kiln-form]')) add('kiln-features.js');
   }
 
   /** The dedicated Kiln entry page, served at /kiln (kiln.html at the site root). */
