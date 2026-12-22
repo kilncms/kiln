@@ -7,10 +7,11 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import os from 'node:os';
+import { crc32, deflateSync } from 'node:zlib';
 import { findBrowser, loadPlaywright, startBrowser } from '../cli/render.mjs';
 import { attrsByNumber, carryMenu, changeMenu, graft, menuLines, opsOf, planMenu, unmarked, without } from '../cli/menus.mjs';
 import * as MENUS from '../cli/menus.mjs';
-import { changedPoints, leftOut, neverStood, partsOf, saidBy, strangers, toldOf } from '../cli/seen.mjs';
+import { changedPoints, inkWatch, leftOut, neverStood, partsOf, saidBy, strangers, toldOf } from '../cli/seen.mjs';
 import { withoutCommands } from '../worker/bring.js';
 import { stampPage, treeOf, unstampPage } from '../cli/visible.mjs';
 import { autotag } from '../src/autotag.js';
@@ -695,6 +696,26 @@ test('menus, in a browser: words and links the old site never let anybody see st
     } finally { await page.close(); }
   }
   for (const w of ['Trade price 1.10', 'Staff line 0199']) assert.ok(report.includes(`"${w}"`), `the report names ${w}`);
+});
+test('seen: a part is not called hidden by pictures taken while the menu was still sliding in', async () => {
+  const W = 20, H = 10, png = (at) => {
+    const raw = Buffer.alloc(H * (W * 3 + 1)), part = (t, d) => { const b = Buffer.concat([Buffer.from(t), d]), n = Buffer.alloc(4), c = Buffer.alloc(4); n.writeUInt32BE(d.length); c.writeUInt32BE(crc32(b) >>> 0); return Buffer.concat([n, b, c]); }, head = Buffer.alloc(13);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) raw.fill(at(x, y), y * (W * 3 + 1) + 1 + x * 3, y * (W * 3 + 1) + 4 + x * 3);
+    head.writeUInt32BE(W, 0); head.writeUInt32BE(H, 4); head[8] = 8; head[9] = 2;
+    return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), part('IHDR', head), part('IDAT', deflateSync(raw)), part('IEND', Buffer.alloc(0))]);
+  };
+  // two words beside each other: the left one is seen, the right one never is; `moves`: how many pictures the left half is still in motion for
+  const ask = async (moves) => {
+    let gone = -1, n = 0, call = null; const waits = [];
+    const page = { exposeBinding: async (_, f) => { call = f; }, evaluate: async (_, x) => { gone = x; }, waitForTimeout: async (ms) => { waits.push(ms); }, screenshot: async () => { const t = n++; return png((x, y) => (x < 10 ? (t < moves ? (t * 60) % 256 : 255) - (gone === 0 || y > 5 ? 0 : 120) : 255) & 255); } };
+    await inkWatch(page);
+    const yes = await call(null, [[{ i: 0, boxes: [{ l: 0, t: 0, r: 10, b: 6 }] }, { i: 1, boxes: [{ l: 11, t: 0, r: 20, b: 6 }] }]]);
+    return { yes, waits: waits.length, n };
+  };
+  assert.deepEqual(await ask(0), { yes: [0], waits: 0, n: 3 }, 'a still picture is asked once, and its no counts');
+  const late = await ask(4);
+  assert.deepEqual([late.yes, late.waits > 0], [[0], true], 'one that moved is taken again');
+  assert.deepEqual((await ask(1000)).yes.includes(1), false);
 });
 test('menus: what moves by itself is no sign that the menu changed the page, and everything else still is', () => {
   const at = (k, y, more = {}) => ({ k, t: `part ${k}`, kind: 'text', i: 0, b: [0, y, 100, 20], o: true, m: false, ...more }), page = [at('1', 0), at('2', 40), at('3', 80, { m: true })];
