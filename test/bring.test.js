@@ -15,6 +15,9 @@ import assert from 'node:assert/strict';
 import { generateKeyPairSync, createHmac } from 'node:crypto';
 import worker from '../worker/index.js';
 import { START_WAITS, copyAnswered, bringOn, convertRepo, convertWorkflow, cleanAddress, bringSentence, copySentence, copyTrouble, cutReport, signAnswer, signedRight, sweepCopies, MOST_TRIES, COPY_MINUTES, withoutCommands, shownCopy, MOST_PAGES } from '../worker/bring.js';
+import { againCommand, blankLines, elsewhereOf, folderLines, fontServiceLines, leftOutLine, lostLines, notCopiedLines, plainMenuLine, renderCommand, staticLostLines } from '../cli/rescue.mjs';
+import { NO_BROWSER, NO_PLAYWRIGHT } from '../cli/render.mjs';
+import { checkLines } from '../cli/visible.mjs';
 import { sweepBrings, accountAuthor } from '../worker/cloud.js';
 import { keepSentence } from '../worker/keeps.js';
 import { kilnConfigFile } from '../worker/prepare.js';
@@ -886,6 +889,30 @@ test('the report a customer reads leaves out what only a person at a terminal co
   assert.equal(/--|npx|```|Next steps/.test(said), false);
   // a report with nothing of the kind is as it was
   assert.equal(withoutCommands('- Pages copied: 3.\n- Scripts taken out: 2.'), '- Pages copied: 3.\n- Scripts taken out: 2.');
+});
+
+test('whatever the copying tool writes, no sentence for a person at a terminal reaches an owner, and that person still gets the command', () => {
+  const again = { url: 'https://oakbakery.example', args: { out: 'site', 'menu-shim': true }, totalBytes: 9e6, maxAssetBytes: 2e7, maxTotalBytes: 25e7, capped: true };
+  const cmds = { shim: againCommand(again.url, {}, ['menu-shim']), render: againCommand(again.url, {}, ['render', 'menu-shim']) };
+  const lost = { forms: [{ label: 'Contact us', fields: 3, action: '' }], controls: [], styles: 0, invisible: [], shadow: 0, canvases: 0, blobs: 0 };
+  const whole = [
+    ...folderLines({ origin: 'https://host.example', folder: '/shop', outside: ['/'] }), leftOutLine(['/wp-login.php'], ['/feed/']),
+    elsewhereOf([{ movedTo: 'https://new.example' }], 1).sentence,
+    ...blankLines({ ids: ['/'], read: 1, drawn: true, command: renderCommand(again.url), rendered: false }),
+    ...notCopiedLines([{ url: 'https://a.example/a.mp4', reason: 'a kind of file that is not copied' }, { url: 'https://a.example/b.jpg', reason: 'the limit', bytes: 5, capped: true }], again),
+    ...fontServiceLines([{ url: 'https://fonts.example/a.css', name: 'Fonts', why: 'unread' }]),
+    ...staticLostLines([{ href: '/contact/', html: '<form action="/send"><input name="a"></form>' }], again.url, { menuLine: plainMenuLine([{ href: '/', found: true, known: false, label: 'Toggle menu' }], true, cmds) }),
+    plainMenuLine([{ href: '/', found: true, known: true, label: 'Menu' }], false, cmds),
+    ...lostLines([{ href: '/', rendered: { lost, menu: { found: true, label: 'Menu', shimmed: false, tried: true }, changed: null } }]),
+    ...checkLines({ error: NO_PLAYWRIGHT }), ...checkLines({ error: NO_BROWSER }),
+  ].join('\n');
+  assert.match(whole, /npx github:kilncms\/kiln#release rescue .*--menu-shim/, 'the command is there for who can use it');
+  assert.match(whole, /point the old form at a form service/);
+  const owner = cutReport(whole);
+  assert.equal(/--[a-z]|npx|npm|git |`|playwright|the rescue|\brescue\b|terminal|this machine|this computer|copy you run yourself/i.test(owner), false, owner);
+  // what an owner has to know is still there, whole
+  for (const says of ['With Kiln Cloud you can add a form that works on the same page: in the editor, press "Add a section" and choose Form.', 'so they were not opened. Take the links to them out of the pages.', '1 could not be downloaded, or is a kind of file that is not copied', 'It still works.']) assert.ok(owner.includes(says), says);
+  assert.ok(!/(^|\n)\s*[-*]\s*(\n|$)/.test(owner), 'no empty line of a list is left');
 });
 
 // ─── The answer route reads no more than it takes (security review 0.6.7, L1) ─
