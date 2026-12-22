@@ -519,7 +519,9 @@ export function verdict({ was, now, page, url = 'http://x/', known = nothingHid(
     if (redrawn(k, x)) { ok.add(k); return; }
     never.set(k, x.t);
   };
-  for (const x of now) if (x.k !== null) judge(x);
+  // (a list may hold several looks at the page: the same words of the same part are asked about once)
+  const once = new Map(now.filter(x => x.k !== null).map(x => [[x.k, x.kind, x.i, x.t, x.kind === 'picture' ? x.src : ''].join('|'), x]));
+  for (const x of once.values()) judge(x);
   // what a script took out of the page was in nobody's sight, whether or not a state we tried brings it back
   const covered = (k) => { for (let up = k; up !== null && up !== undefined; up = page.get(up)?.up) if (known.never.has(up)) return true; return false; };
   if (!was.drawn) for (const [k, part] of page) if (part.content && !covered(k) && gone(k) && !drawnPart(k) && !ok.has(k) && !never.has(k) && !was.parts.has(k)) judge({ k, kind: part.texts.length ? '' : FIELDS.test(part.tag) ? 'field' : 'picture', t: part.texts.join(' ') || part.words, src: part.src });
