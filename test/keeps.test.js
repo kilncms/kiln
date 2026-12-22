@@ -19,7 +19,7 @@ import { keepsOn, keepsReady, inKeepOrg, cleanName, siteSlug, keepKey, keepSente
 import { siteName, siteAddress } from '../worker/hosting.js';
 import { kilnConfigFile } from '../worker/prepare.js';
 import { siteStartedMail, siteAddedMail, POSTAL } from '../worker/mail.js';
-import { fakeKV, withFetch, jsonRes } from './worker-harness.js';
+import { otherDay, fakeKV, withFetch, jsonRes } from './worker-harness.js';
 import { cloudEnv, addSite, d1Skip } from './d1-fake.js';
 
 const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
@@ -404,7 +404,7 @@ test('the ordinary way to add a site refuses a repository in the organization wh
 });
 
 test('removing a kept site takes the row away, leaves the repository alone, and tells the operator it may be removed by hand after 30 days', { skip: d1Skip }, async () => {
-  const w = world();
+  const ZONE = otherDay(), w = world({ env: { OPERATOR_TIMEZONE: ZONE } });
   const { json } = await start(w);
   const { id, repo } = json.site;
   addSite(w.env);   // ada's ordinary site
@@ -424,7 +424,10 @@ test('removing a kept site takes the row away, leaves the repository alone, and 
   assert.ok(w.notes[0].includes(`Subject: Kiln no longer uses ${repo}`));
   assert.ok(w.notes[0].includes(`No site uses the repository ${repo} now. Kiln did not touch it.`));
   assert.ok(w.notes[0].includes('It may be removed by hand after 30 days'));
-  assert.ok(keptRemovedNote({ repo: 'kiln-sites/x', now: Date.UTC(2026, 0, 1) }).lines[2].endsWith('from 2026-01-31.'));
+  // The day is the operator's: midnight in London on the 31st is the evening of the 30th in Atlanta.
+  assert.ok(w.notes[0].includes(`which is from ${new Intl.DateTimeFormat('en-CA', { timeZone: ZONE }).format(Date.now() + 30 * 86400e3)}.`), w.notes[0]);
+  assert.ok(keptRemovedNote({ repo: 'kiln-sites/x', now: Date.UTC(2026, 0, 1) }).lines[2].endsWith('from 2026-01-30.'));
+  assert.ok(keptRemovedNote({ repo: 'kiln-sites/x', now: Date.UTC(2026, 0, 1), timeZone: 'UTC' }).lines[2].endsWith('from 2026-01-31.'));
   // an ordinary site is removed with no such note
   w.notes.length = 0;
   r = await ask(w, 'POST', '/cloud/sites/remove', { id: 'site-1' }, 'tok');

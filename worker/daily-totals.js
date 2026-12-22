@@ -72,6 +72,11 @@ export async function runDailyTotals(env, { now = Date.now(), store, ownAccounts
   return { ran: true, day, written };
 }
 
+/** What the operator's own sites added to one day's money, in cents; null where it was not kept or cannot be read. */
+export async function ownShare(env, day) {
+  try { const own = await ownByDay(env); return Number.isFinite(own[day]) ? own[day] : null; } catch { return null; }
+}
+
 /** What the operator's own sites added to each day's money: { 'YYYY-MM-DD': cents }. Empty where none is kept. */
 async function ownByDay(env) {
   const kept = await env.KILN.get(OWN_KEY, 'json');

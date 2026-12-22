@@ -23,6 +23,7 @@
 import { gh, refPath, inTurn, kilnConfigFile } from './prepare.js';
 import { hostingOn, siteName, siteAddress, previewPattern } from './hosting.js';
 import { noteProblem } from './problems.js';
+import { dayIn } from './customer-card.js';
 
 const CONFIG_FILE = 'assets/kiln-config.js';
 const DEFAULT_STARTER = 'kilncms/kiln-demo';
@@ -265,9 +266,9 @@ export function keptFilesName({ name = '', repo = '' } = {}) {
   return `${clean(name) || clean(String(repo).split('/').pop()) || 'site'}.zip`;
 }
 
-/** What the operator is told when a kept site is removed. Its repository is not touched. */
-export function keptRemovedNote({ repo, by = '', now = Date.now() }) {
-  const day = new Date(now + KEPT_REPO_DAYS * 86400 * 1000).toISOString().slice(0, 10);
+/** What the operator is told when a kept site is removed. Its repository is not touched. `timeZone`: the operator's, which the day is counted in. */
+export function keptRemovedNote({ repo, by = '', now = Date.now(), timeZone }) {
+  const day = dayIn(now + KEPT_REPO_DAYS * 86400 * 1000, timeZone);
   return {
     subject: `Kiln no longer uses ${repo}`,
     lines: [

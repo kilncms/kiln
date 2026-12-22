@@ -14,7 +14,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import worker from '../worker/index.js';
-import { fakeKV, withFetch, call } from './worker-harness.js';
+import { otherDay, fakeKV, withFetch, call } from './worker-harness.js';
 import { cloudEnv, addSite, d1Skip } from './d1-fake.js';
 import { fakeGitHub } from './github-fake.js';
 import { fakeCloudflare, fakeLookups } from './cloudflare-fake.js';
@@ -213,7 +213,7 @@ test('own domain: only the site\'s owner may ask, and a site whose editing is sw
 // ─── Setting it up ────────────────────────────────────────────────────────────
 
 test('own domain: the set-up makes everything ready, remembers it as waiting, and writes to the owner with the two name servers', { skip: d1Skip }, async () => {
-  const w = world({ env: { NOTIFY_TO: 'ops@example.com' } });
+  const ZONE = otherDay(), w = world({ env: { NOTIFY_TO: 'ops@example.com', OPERATOR_TIMEZONE: ZONE } });   // the day is the operator's
   let domain, zone;
   await withFetch(w.handler, async () => {
     const res = await setup(w.env, 'https://www.OakBakery.test/');
@@ -263,8 +263,9 @@ test('own domain: the set-up makes everything ready, remembers it as waiting, an
   const mail = w.mails()[0];
   assert.equal(mail.to, 'ada@example.com');
   assert.equal(mail.subject, `Two name servers to enter for ${N}`);
+  assert.ok(mail.text.includes(`are not changed by ${dayWords(domain.gives_up_at, ZONE)},`));
   assert.equal(mail.text, domainNameServersMail({
-    origin: 'https://club.example', name: N, nameServers: zone.name_servers, seller: { name: 'GoDaddy' }, helpUrl: GODADDY, records: domain.records, givesUpAt: domain.gives_up_at, dashboard: 'https://app.example',
+    origin: 'https://club.example', name: N, nameServers: zone.name_servers, seller: { name: 'GoDaddy' }, helpUrl: GODADDY, records: domain.records, givesUpAt: domain.gives_up_at, dashboard: 'https://app.example', timeZone: ZONE,
   }).text);
   for (const ns of zone.name_servers) assert.ok(mail.text.includes(`\n\n${ns}\n\n`), ns);
   assert.match(mail.text, /We copied 3 email records and 1 other record of oakbakery\.test/);
@@ -905,7 +906,7 @@ test('own domain: when the owner points a live domain\'s name servers elsewhere,
 });
 
 test('own domain: a set-up that waits gets one reminder after 14 days, and after 25 its waiting zone is removed, it is put away, and the owner is told', { skip: d1Skip }, async () => {
-  const w = world({ env: { NOTIFY_TO: 'ops@example.com' } });
+  const ZONE = otherDay(), w = world({ env: { NOTIFY_TO: 'ops@example.com', OPERATOR_TIMEZONE: ZONE } });   // the day is the operator's
   await withFetch(w.handler, async () => {
     await setup(w.env);
     const row = await domainRow(w.env, 'site1');
@@ -918,7 +919,7 @@ test('own domain: a set-up that waits gets one reminder after 14 days, and after
     assert.deepEqual([w.mails().length, mail.subject, mail.to], [2, `${N} is still waiting for its two name servers`, 'ada@example.com']);
     assert.ok(mail.text.includes(`\n\n${row.ns1}\n\n${row.ns2}\n\n`));
     assert.ok(mail.text.includes(`\n\n${GODADDY}\n\n`));
-    assert.ok(mail.text.includes(`If the name servers are not changed by ${dayWords(made + LIMITS.waitDays * DAY)}, we put this set-up away.`));
+    assert.ok(mail.text.includes(`If the name servers are not changed by ${dayWords(made + LIMITS.waitDays * DAY, ZONE)}, we put this set-up away.`));
     // Reminded once, however long it goes on waiting.
     for (const d of [15, 20, 24]) assert.deepEqual((await sweep(w.env, made + d * DAY)).out, tally({ looked: 1 }));
     assert.equal(w.mails().length, 2);

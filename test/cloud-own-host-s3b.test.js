@@ -664,3 +664,18 @@ test('Proof A through the real overview route: AUTO_NOTES "mine", OWN_HOST_MOVE 
   assert.deepEqual(await ready(await make('mine')), [['move_step_left', 'acct-1', 'site-1']]);
   assert.deepEqual(await ready(await make('off')), []);
 });
+
+test('the day a move\'s email and drafts name is the operator\'s day', { skip: d1Skip }, async () => {
+  // Day 21 is 3 in the afternoon of December 27 in London, and already December 28 on Kiritimati.
+  const env = world('on', { OPERATOR_TIMEZONE: 'Pacific/Kiritimati' });
+  keptSite(env, 'site-1');
+  await job(env, T0);
+  await job(env, T0 + 14 * DAY);
+  assert.equal(toCustomer(env)[0].subject, "Oak Bakery's temporary address stops on Monday, December 28");
+  const evening = Date.UTC(2026, 11, 7, 1, 30);   // the evening of December 6 in Atlanta
+  const waits = { own_host: 'netlify', move_state: 'waiting', move_waiting_at: evening };
+  assert.equal(moveNoteFacts(waits, null, 'America/New_York').stops_day, 'Sunday, December 27');
+  const done = { step: 'done', repo: 'ada/oak-bakery', host_origin: 'https://oak-bakery.netlify.app', done_at: evening };
+  assert.equal(moveNoteFacts({ ...waits, move_state: 'done' }, done, 'America/New_York').until_day, 'Sunday, December 13');
+  assert.equal((await notePerson(env, 'acct-1')).sites.find(s => s.id === 'site-1').own_move.stops_day, 'Monday, December 28');
+});

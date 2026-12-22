@@ -19,7 +19,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createHmac } from 'node:crypto';
 import worker from '../worker/index.js';
-import { fakeKV, withFetch, jsonRes } from './worker-harness.js';
+import { otherDay, fakeKV, withFetch, jsonRes } from './worker-harness.js';
 import { cloudEnv, addSite, d1Skip, schemaFiles } from './d1-fake.js';
 import { fakeGitHub } from './github-fake.js';
 import { fakeCloudflare } from './cloudflare-fake.js';
@@ -34,7 +34,9 @@ const REG = 'https://api.cloudflare.com/client/v4/accounts/acct-hosting/registra
 const WORKER = 'club-site1';
 const OPS = 'ops@example.com';
 const AT = '2026-11-13T10:00:00Z', UNTIL = '2027-11-13T10:00:00Z';
-const words = (ms) => new Date(ms).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+/** Every day here is the operator's, in a sentence, an email and a note alike: a zone that is on another day than UTC now. */
+const ZONE = otherDay();
+const words = (ms, timeZone = ZONE) => new Date(ms).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric', timeZone });
 const iso = (ms) => new Date(ms).toISOString();
 
 const SAYS = {
@@ -89,7 +91,7 @@ function world({ on = true, admin = 'ada', env: extra = {} } = {}) {
   const cf = fakeCloudflare();
   const reg = fakeRegistrar();
   const sent = [];
-  const env = cloudEnv(fakeKV({ 'itok:ada/club': 'inst-token' }), {
+  const env = cloudEnv(fakeKV({ 'itok:ada/club': 'inst-token' }), { OPERATOR_TIMEZONE: ZONE,
     HOSTING_ACCOUNT_ID: cf.account, HOSTING_API_TOKEN: cf.token, HOSTING_SUBDOMAIN: 'kiln-sites', CLOUD_DASHBOARD: 'https://app.example',
     STRIPE_PRICE_MANAGED: 'price_managed_m', STRIPE_PRICE_MANAGED_YEARLY: 'price_managed_y', CLOUD_ADMIN: admin,
     NOTIFY: { send: async (m) => { sent.push(m); return { messageId: '<1@kilncms.com>' }; } }, NOTIFY_TO: OPS, CUSTOMER_MAIL_FROM: 'hello@kilncms.com',
@@ -290,6 +292,9 @@ test('leave before day 60: the request is noted, the operator is told at once an
   assert.deepEqual([a.json.registration.name, a.json.registration.leave_asked, a.json.registration.leave_from], [N, true, from]);
   const b = await leave(w, { id: 'site1' });
   assert.equal(b.json.sentence, SAYS.early(words(from)));
+  const raw = w.sent.find(m => m.raw && w.subject(m).includes('wants to take it away')).raw;
+  const told = raw.slice(raw.indexOf('\r\n\r\n') + 4).replace(/=\r\n/g, '').replace(/=([0-9A-F]{2})/g, (_, h) => String.fromCharCode(parseInt(h, 16)));
+  assert.ok(told.includes(`Registered: ${words(r.registered_at)}.`) && told.includes(`email on ${words(from)} with`), told);
   assert.deepEqual(w.notes('wants to take it away'), [`The owner of ${N} wants to take it away`], 'a second press tells nobody again');
   await timer(w, NOW + DAY);
   assert.equal(w.notes('may leave').length, 0);
@@ -446,7 +451,9 @@ test('the emails about a site that comes down, and the answer to Remove, say tha
   const until = Date.parse(UNTIL);
   const about = { origin: 'https://club.example', plan: 'managed', repo: 'ada/club', endsAt: NOW + 7 * DAY, dashboard: 'https://app.example', domain: N };
   for (const mail of [hostingEndingMail, editingStoppedMail]) {
-    assert.ok(mail({ ...about, registered: { name: N, until } }).text.includes(SAYS.stays(N, words(until))));
+    assert.ok(mail({ ...about, registered: { name: N, until } }).text.includes(SAYS.stays(N, words(until, 'UTC'))), 'no zone given: UTC');
+    const there = otherDay(until);
+    assert.ok(mail({ ...about, timeZone: there, registered: { name: N, until } }).text.includes(SAYS.stays(N, words(until, there))));
     assert.equal(mail(about).text.includes('stays registered'), false);
   }
   const w = world();

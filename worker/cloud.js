@@ -144,7 +144,7 @@ import { ownHostMailFacts } from './own-host.js';
 import { addressConfirmOn, cardEarlyOn, cardFailedNoteOn, cameFromPagesOn, editorDaysOn, firstQuestionsOn, notReady, autoNotesOn, autoNotesMode, usageReceiverOn, oneAccountOn, ownHostMoveMode, ownHostMoveFor } from './engage.js';
 import { ownHostPick, checkoutPlan, publishesFromGitHub, moveWaitingLine, OWN_HOST_SAID } from './own-host.js';
 import { moveStart, moveNameRepo, moveGiveHost, moveGo, moveFacts, moveRow, changeOwnHost, MOVE_SAID, liveDomainOnKiln, domainOnKiln } from './own-move.js';
-import { fourNumbers, readCosts, saveCosts, keptStripeFees } from './four-numbers.js';
+import { ownAccounts, fourNumbers, readCosts, saveCosts, keptStripeFees } from './four-numbers.js';
 import { autoOverview, withoutAutomatic, notesPage, saveNote, previewOf, customerAuto, weekFacts, repliesWaiting, kilnSent, yesterdayStart, noteReadyLines, mailLog } from './auto-notes-admin.js';
 import { askAddress, addressFor, withAddressStates } from './address.js';
 import { countPublish, forgetEditorDays, editorDaysBySite } from './editor-days.js';
@@ -2288,7 +2288,7 @@ async function tellNameServers(env, accountId, site, row) {
     const d = publicDomain(row);
     await sendOnce(env, `domain-ns:${site.id}:${oneSetUp(row)}`, account.email, domainNameServersMail({
       origin: site.origin, name: d.name, nameServers: d.name_servers, seller: d.seller, helpUrl: d.seller?.help_url || sellerHelp(null).url,
-      records: d.records, givesUpAt: d.gives_up_at, dashboard: env.CLOUD_DASHBOARD || 'https://app.kilncms.com',
+      records: d.records, givesUpAt: d.gives_up_at, dashboard: env.CLOUD_DASHBOARD || 'https://app.kilncms.com', timeZone: operatorTimeZone(env),
     }));
   } catch { /* the set-up is made all the same, and the dashboard shows the two name servers */ }
 }
@@ -2562,7 +2562,7 @@ export async function sweepDomains(env, { now = Date.now() } = {}) {
       } else if (waited >= DOMAIN_REMIND_AFTER_DAYS * day && !r.reminded_at) {
         const d = publicDomain(r, { records: false });
         const sent = await tellAboutDomain(env, 'remind', s, r, domainReminderMail({
-          origin: r.origin, name, nameServers: d.name_servers, seller: d.seller, helpUrl: d.seller?.help_url || sellerHelp(null).url, givesUpAt: d.gives_up_at, dashboard,
+          origin: r.origin, name, nameServers: d.name_servers, seller: d.seller, helpUrl: d.seller?.help_url || sellerHelp(null).url, givesUpAt: d.gives_up_at, dashboard, timeZone: operatorTimeZone(env),
         }));
         if (sent.ok || sent.reason === 'already sent') {
           await saveDomain(env, s.id, { reminded_at: now, checked_at: now });
@@ -2705,7 +2705,7 @@ export async function sweepForwards(env, { now = Date.now() } = {}) {
       }
       if (live && waited >= MAIL_LIMITS.remindDays * day) {
         const sent = await tellAboutForward(env, 'remind', s, { created_at: w.since }, forwardWaitingMail({
-          address: w.address, inbox: w.inbox, givesUpAt: Number(w.since) + MAIL_LIMITS.giveUpDays * day, dashboard,
+          address: w.address, inbox: w.inbox, givesUpAt: Number(w.since) + MAIL_LIMITS.giveUpDays * day, dashboard, timeZone: operatorTimeZone(env),
           ...(w.change ? { keeps: { address: r.address, inbox: r.inbox } } : {}),
         }));
         if (sent.ok) out.reminded++;
@@ -5262,7 +5262,7 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     if (kept && site.repo) { try { await env.KILN.delete(keptStandsKey(sess.account_id, site.repo)); } catch { /* it is forgotten within the minute anyway */ } }
     if (site.repo) await env.KILN.put(`cloudgone:${String(site.repo).toLowerCase()}`, JSON.stringify({ at: Date.now() }));
     // The repository of a site Kiln kept the files of is never touched here. The operator is told that nothing uses it now.
-    if (kept && site.repo) { const told = keptRemovedNote({ repo: site.repo, by: signedInAs(sess) }); await notifyOwner(env, told.subject, told.lines); }
+    if (kept && site.repo) { const told = keptRemovedNote({ repo: site.repo, by: signedInAs(sess), timeZone: operatorTimeZone(env) }); await notifyOwner(env, told.subject, told.lines); }
     // Its forwarded email address was switched off with it (hosted.js forwardComesDown). A rule Cloudflare kept is the operator's to delete: one note says which.
     if (gone.forward?.left) { const told = forwardLeftNote({ address: gone.forward.address, site: site.repo || site.origin, by: signedInAs(sess) }); await notifyOwner(env, told.subject, told.lines); }
     return json({ ok: true, subscription: cancel.state, ...(cancel.ends_at ? { ends_at: cancel.ends_at } : {}), ...domainLeft(gone), ...(await nameLeft(env, site.id)) });
@@ -5732,7 +5732,7 @@ export async function handleCloud(request, env, url, path, tools = {}) {
       // and for a site Kiln kept the files of, the operator gets the note that names the day its repository may be deleted.
       if (kept && site.repo) { try { await env.KILN.delete(keptStandsKey(site.account_id, site.repo)); } catch { /* it is forgotten within the minute anyway */ } }
       if (site.repo) await env.KILN.put(`cloudgone:${String(site.repo).toLowerCase()}`, JSON.stringify({ at: Date.now() }));
-      if (kept && site.repo) { const told = keptRemovedNote({ repo: site.repo, by: `${signedInAs(sess)}, from the admin page` }); await notifyOwner(env, told.subject, told.lines); }
+      if (kept && site.repo) { const told = keptRemovedNote({ repo: site.repo, by: `${signedInAs(sess)}, from the admin page`, timeZone: operatorTimeZone(env) }); await notifyOwner(env, told.subject, told.lines); }
       if (gone.forward?.left) { const told = forwardLeftNote({ address: gone.forward.address, site: site.repo || site.origin, by: `${signedInAs(sess)}, from the admin page` }); await notifyOwner(env, told.subject, told.lines); }
       return json({ ok: true, subscription: cancel.state, ...domainLeft(gone), ...(await nameLeft(env, site.id)) });
     }
@@ -6157,8 +6157,16 @@ async function stripePaymentFailed(env, inv, at) {
   // came after a newer one: Stripe's "past due" can get here first, and the job looks at how the bill stands then.
   // It never throws: a bill that could not be put down is one the operator is asked to write about, as before.
   const emails = cardFailedNoteOn(env) && (applied || site.stripe_subscription_id === subId) ? await cardFailed(env, { site, invoice: inv, operatorId: await operatorAccountId(env) }) : false;
-  if (!applied) return { ignored: 'older than the last change' };
-  await noteActivity(env, { account_id: site.account_id, site_id: site.id, kind: 'payment_failed', by: 'stripe' });
+  // Written down here and nowhere else, so once whichever of the two notices is first. When "past due" was, this one changes
+  // nothing and only the record and the count of failures (alerts.js) are left to do. A site that is paid again by now has
+  // nothing failing, and its late notice is left out.
+  const failing = applied || (activityOn(env) && site.stripe_subscription_id === subId
+    && (await env.kiln_cloud.prepare('SELECT status FROM sites WHERE id = ?').bind(site.id).first())?.status === 'past_due');
+  if (failing) await noteActivity(env, { account_id: site.account_id, site_id: site.id, kind: 'payment_failed', by: 'stripe' });
+  if (!applied) {
+    if (failing) await alertPayments(env);
+    return { ignored: 'older than the last change' };
+  }
   await alertPaymentFailed(env, site, { invoice: idOf(inv), at, until: applied.until, emails });   // said to the operator once for this invoice (owner-alerts.js)
   await notifyOwner(env, 'Kiln billing: invoice.payment_failed → past_due', [
     `Site: ${site.repo || site.id} (${site.origin || 'origin unknown'})`,
@@ -6403,7 +6411,7 @@ async function operatorAccountId(env) {
  */
 async function ownAccountIds(env) {
   const people = buildCustomers(await customerAccounts(env), [], { asking: await operatorAccountId(env), card: await cardFactsOrNone(env) });
-  return people.customers.filter(c => c.operator || c.off_list?.reason === 'mine').map(c => c.id);
+  return ownAccounts(people.customers);
 }
 
 /** The five-minute job's daily totals (daily-totals.js), with whose sites are the operator's own. It is not called while DAILY_TOTALS is off. */
@@ -6869,7 +6877,7 @@ function registerTools() { return { notify: notifyOwner, up: isUp, access: siteH
 /** What the answer to removing a site says of a name Kiln registered for it: the name stays registered, and removing the site does not hand it over. */
 async function nameLeft(env, siteId) {
   const held = await registeredFor(env, siteId);
-  return held ? { registration: { name: held.name, runs_until: held.until, note: removedNote(held) } } : {};
+  return held ? { registration: { name: held.name, runs_until: held.until, note: removedNote(held, operatorTimeZone(env)) } } : {};
 }
 
 /**

@@ -130,6 +130,29 @@ test('the week\'s money: now, seven days ago from the daily totals, new and canc
   assert.equal(moneyToSay({ now: 0, costs: 12, numbers: {} }), true);
 });
 
+test('the week\'s money leaves the operator\'s own paid sites out, and says so where their share a week ago was not kept', { skip: d1Skip }, async () => {
+  const own = ['acct-1'];
+  const { env, kv } = world();
+  // A second site of the operator's own began this week, and a third ended.
+  addSite(env, { id: 'site-op2', account_id: 'acct-1', repo: 'ada/try', origin: 'https://try.example', plan: 'managed', status: 'active', created_at: NOW - 2 * DAY });
+  act(env, NOW - 2 * DAY, 'site-op2', 'acct-1', 'subscription_started', { plan: 'managed', period: 'month' });
+  act(env, NOW - 100 * DAY, 'site-op3', 'acct-1', 'subscription_started', { plan: 'cloud', period: 'month' });
+  act(env, NOW - DAY, 'site-op3', 'acct-1', 'subscription_ended', { plan: 'cloud', period: 'month' });
+  const week = () => weekMoney(env, { now: NOW, rows: rowsOf(env), price, own });
+  const moved = { fresh: { n: 2, money: 9.98, not_known: 0 }, ended: { n: 0, money: 0, not_known: 0 }, other: 0 };
+  const part = ({ now, before, before_own, fresh, ended, other }) => ({ now, before, before_own, fresh, ended, other });
+  // Not kept that day: the line holds every site, so what customers paid then is not known, and is not guessed.
+  assert.deepEqual(part(await week()), { now: 14.97, before: null, before_own: true, ...moved });
+  assert.equal(moneyLines(await week())[1], '- Money a month: $14.97 now, not known seven days ago (what your own sites added that day was not kept yet)');
+  kv.map.set('totals:own', JSON.stringify({ '2026-11-30': 499 }));
+  assert.deepEqual(part(await week()), { now: 14.97, before: 4.99, before_own: undefined, ...moved });
+  // An operator with no paid site of their own: the line is the customers' money as it stands, kept share or not.
+  const none = world();
+  none.env.kiln_cloud.exec("DELETE FROM activity WHERE account_id = 'acct-1'");
+  none.env.kiln_cloud.exec("DELETE FROM sites WHERE account_id = 'acct-1'");
+  assert.equal((await weekMoney(none.env, { now: NOW, rows: rowsOf(none.env), price, own })).before, 9.98);
+});
+
 test('fixed costs: only the operator reads or writes them; a bad list is refused in plain words and keeps nothing', { skip: d1Skip }, async () => {
   const { env, kv } = world();
   kv.map.set('csess:tok-a', JSON.stringify({ account_id: 'acct-a', login: 'person-a', gh: 'gho_a' }));
@@ -174,6 +197,9 @@ test('Monday\'s mail has the money part after the week; a Tuesday has none', { s
   };
   const { env, kv } = world(extra);
   kv.map.set(COSTS_KEY, JSON.stringify([{ name: 'Cloudflare', monthly: 5 }]));
+  kv.map.set('totals:own', JSON.stringify({ '2026-11-30': 499 }));   // what the operator's own site added that day
+  addSite(env, { id: 'site-op2', account_id: 'acct-1', name: 'My Own Try', repo: 'ada/try', origin: 'https://try.example', status: 'active', stripe_subscription_id: 'sub_op2', created_at: NOW - 2 * DAY });
+  act(env, NOW - DAY, 'site-op2', 'acct-1', 'subscription_started', { plan: 'cloud', period: 'month' });
   const r = await quiet(() => morningSummary(env, { now: NOW }));
   assert.equal(r.sent, true);
   assert.equal(r.week, true);
@@ -181,8 +207,11 @@ test('Monday\'s mail has the money part after the week; a Tuesday has none', { s
   const body = raw.slice(raw.indexOf('\r\n\r\n') + 4).replace(/=\r\n/g, '').replace(/=([0-9A-F]{2})/g, (_, h) => String.fromCharCode(parseInt(h, 16)));
   const week = body.indexOf('The last seven days:'), money = body.indexOf('Money:');
   assert.ok(week >= 0 && money > week, 'the money part follows the week');
-  assert.ok(body.includes('- Money a month: $19.96 now, $9.98 seven days ago'));
-  assert.ok(body.includes('- Fixed costs: $5.00 a month, so $14.96 a month after costs'));
+  // a, e and g now, e alone a week ago: neither of the operator's two sites is in it, nor among those who began to pay.
+  assert.ok(body.includes('- Money a month: $14.97 now, $4.99 seven days ago'), body);
+  assert.ok(body.includes('- What moved it: 2 new (+$9.98), 0 cancelled'));
+  assert.ok(body.includes('- Fixed costs: $5.00 a month, so $9.97 a month after costs'));
+  assert.equal(body.includes('My Own Try'), false);
   // g has no card here, so g is counted: d and e paying as the 30 days began, a and g began inside them; d ended.
   assert.ok(body.includes('- Of subscriptions paying at some point, cancelled: 1 of 4 (25%)'));
   const tue = world(extra);

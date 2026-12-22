@@ -126,3 +126,6 @@ export const SVG_SCRIPT = '<svg xmlns="http://www.w3.org/2000/svg"><script>fetch
 /** Did any recorded call WRITE to GitHub (anything but a GET)? */
 export const githubWrites = (calls) =>
   calls.filter(c => c.url.startsWith('https://api.github.com/') && c.method !== 'GET');
+
+/** A time zone whose day is another one than UTC's at that moment, whatever the hour the tests run at: for a day that must be the operator's (OPERATOR_TIMEZONE). */
+export const otherDay = (ms = Date.now()) => (new Date(ms).getUTCHours() >= 10 ? 'Pacific/Kiritimati' : 'Pacific/Pago_Pago');

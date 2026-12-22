@@ -28,7 +28,7 @@ import { addLine, cardOn, operatorTimeZone, dayIn, Refusal, LEFT_REASONS } from 
 import { notePerson, noteFacts } from './operator-write.js';
 import { activityOn } from './activity.js';
 import { stripeStoreMode, monthlyPrice } from './billing.js';
-import { weekMoney, fourNumbers } from './four-numbers.js';
+import { weekMoney, fourNumbers, ownAccounts } from './four-numbers.js';
 
 const HOUR = 3600e3, DAY = 86400e3;
 /** A reply waits for the operator this long at most, then it is old news. */
@@ -403,7 +403,8 @@ export async function weekFacts(env, { now, customers = [], rows = [], leftOff =
   const F = await afterFacts(env, rows, from);
   const answered = sent.filter(s => answeredIn(F, s.account_id, Number(s.at) || 0, now)).length;
   const label = new Map(rows.map(r => [r.id, r.name || r.repo || r.origin || r.id]));
-  const paid = F.acts.filter(a => a.kind === 'subscription_started').map(a => ({ who: whoBy.get(a.account_id) || 'no name', site: label.get(a.site_id) || null }));
+  const own = new Set(ownAccounts(customers));   // their own sites are nobody who began to pay, as in the money below
+  const paid = F.acts.filter(a => a.kind === 'subscription_started' && !own.has(a.account_id)).map(a => ({ who: whoBy.get(a.account_id) || 'no name', site: label.get(a.site_id) || null }));
   const reasons = Object.fromEntries(LEFT_REASONS.map(r => [r.code, r.label]));
   const left = (await all(db.prepare("SELECT account_id, text FROM customer_log WHERE kind = 'left_reason' AND at >= ? ORDER BY at")
     .bind(from))).map(l => ({ who: whoBy.get(l.account_id) || 'no name', why: reasons[String(l.text || '').trim()] || 'Other' }));
@@ -423,7 +424,7 @@ async function weekMoneyFacts(env, { now, customers, rows, leftOff }) {
     let store;
     try { store = await stripeStoreMode(env); } catch { store = null; }
     const price = (p, period) => monthlyPrice(store, p, period);
-    const money = await weekMoney(env, { now, rows, price });
+    const money = await weekMoney(env, { now, rows, price, own: ownAccounts(customers) });
     let numbers = null;
     try { numbers = (await fourNumbers(env, { now, rows, customers, leftOff, price })).last30; }
     catch (e) { console.warn(JSON.stringify({ evt: 'four_numbers_not_counted', detail: String(e?.message || e).slice(0, 160) })); }

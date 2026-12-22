@@ -24,6 +24,9 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The editor: a form that was removed and could not be switched off is said, with "Try again". It went on taking entries from anybody who had the page open, and nothing said so.
 - The editor: removing or changing a form that was pasted without its `</form>` takes the form alone. It took everything after it in the same part of the page too.
 - The editor: no blank band under the buttons of "There's a saved draft of this page".
+- A failed payment is written to the activity record once, whichever of Stripe's two notices comes first, so "two or more failed in 24 hours" counts it. When "past due" came first, no line was written.
+- Monday's email to the operator leaves the operator's own paid sites out of its money and out of who began to pay, as the admin's Money page does. Where a week ago their share was not kept yet, the email says so and gives no figure.
+- The emails about moving a site, connecting a domain, forwarding mail and a domain registered through us name the day in the operator's time zone (`OPERATOR_TIMEZONE`), as the hosting emails do. So do the sentences beside them in the dashboard, the Change plan dialog, the drafts the operator sends, and the notes to the operator about a move, a domain or a removed site. They counted it in UTC and could name the day after.
 
 ## [0.19.33] - 2026-12-21
 
