@@ -6,6 +6,8 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- The email to a customer whose card is declined (`CARD_FAILED_NOTE`) is on, on staging and production. The privacy page lists what is kept for it since the same day.
+
 ## [0.19.39] - 2026-12-22
 
 ### Fixed

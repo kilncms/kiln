@@ -335,9 +335,9 @@ MEMBERS_AREA = "on"
 # Ask for the card after the first published change, nothing charged until the free days end (engage.js cardEarlyOn).
 CARD_EARLY = "on"
 # One email to a customer, by itself, when a charge fails: which site, the day editing stops, where the bill is paid
-# (card-failed.js). Needs customer mail. While it is anything but "on", only the operator hears of it and nothing is
-# kept for it. It stays "off" until the privacy page says what it keeps.
-CARD_FAILED_NOTE = "off"
+# (card-failed.js). Needs customer mail and a Stripe key that may read Invoices and Subscriptions. On since 2026-12-22, the
+# day the privacy page listed what it keeps; off, only the operator hears of it and nothing is kept for it.
+CARD_FAILED_NOTE = "on"
 # Anonymous usage counts from the open-source version (POST /usage/ping, usage.js) and, once a day, the public
 # npm and GitHub numbers; the operator reads them at GET /admin/cloud/usage (the admin's Insights).
 USAGE_RECEIVER = "on"
@@ -536,9 +536,9 @@ MEMBERS_AREA = "on"
 # Ask for the card after the first published change, nothing charged until the free days end (engage.js cardEarlyOn).
 CARD_EARLY = "on"
 # One email to a customer, by itself, when a charge fails: which site, the day editing stops, where the bill is paid
-# (card-failed.js). Needs customer mail. While it is anything but "on", only the operator hears of it and nothing is
-# kept for it. It stays "off" until the privacy page says what it keeps.
-CARD_FAILED_NOTE = "off"
+# (card-failed.js). Needs customer mail and a Stripe key that may read Invoices and Subscriptions. On since 2026-12-22, the
+# day the privacy page listed what it keeps; off, only the operator hears of it and nothing is kept for it.
+CARD_FAILED_NOTE = "on"
 # Anonymous usage counts from the open-source version (POST /usage/ping, usage.js) and, once a day, the public
 # npm and GitHub numbers; the operator reads them at GET /admin/cloud/usage (the admin's Insights).
 USAGE_RECEIVER = "on"
