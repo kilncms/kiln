@@ -33,6 +33,7 @@ import { scheduledWhenLong } from './scheduled-changes.js';
 export const COMMITS_PER_READ = 100;   // the most GitHub gives in one answer
 export const READS_AT_ONCE = 3;        // one press reads this many answers at most: 300 changes
 export const ASKED_AT_ONCE = 10;       // pages deleted some other way, looked up at one press
+const OUTSIDE_AT_ONCE = 10;   // changes not made in Kiln whose pages are read at one press: the newest ones, and no more
 
 /** The pages of a site by their files, as the editor's list of pages has them (main.js listSitePages). */
 export function isSitePage(path) {
@@ -86,6 +87,7 @@ export function deletedPager({ gh, repo, branch }) {
   let oldest = null;           // read, and the pages it had not compared with today's yet
   const settled = new Set();   // listed already, or there again
   const ask = [];              // deleted some other way: by which change is still to be asked
+  const outside = [];          // the changes before ones not made in Kiln: a page may have come and gone between two of them
   let rows = [];
   const maybe = (path) => {
     if (settled.has(path) || now.pages.has(path)) return;
@@ -93,10 +95,10 @@ export function deletedPager({ gh, repo, branch }) {
     ask.push(path);
   };
   return {
-    get done() { return end && !ask.length && !oldest; },
+    get done() { return end && !ask.length && !oldest && !outside.length; },
     get read() { return read; },
     async next() {
-      for (let i = 0, many = ask.length || oldest ? 0 : READS_AT_ONCE; i < many && !end; i++) {
+      for (let i = 0, many = ask.length || oldest || outside.length ? 0 : READS_AT_ONCE; i < many && !end; i++) {
         const list = await gh.request('GET', `/repos/${repo}/commits?sha=${encodeURIComponent(branch)}&per_page=${COMMITS_PER_READ}&page=${page + 1}`);
         // The site as it is at the newest change read, so that the two agree
         // even in the seconds after a delete, when GitHub may answer for the
@@ -112,18 +114,29 @@ export function deletedPager({ gh, repo, branch }) {
           const gone = deletedPath(message);
           if (gone && !settled.has(gone) && !now.pages.has(gone)) { settled.add(gone); rows.push(rowOf(gone, c)); }
           else if (!gone) { const said = named(/^Delete (.+)$/, message); if (said) maybe(said); }
+          if (!/\(via Kiln\)$/.test(firstLine(message)) && c.parents?.[0]) outside.push(c.parents[0].sha);
         }
         oldest = list[list.length - 1] || oldest;
       }
       // Pages of the oldest change read that are not there now. One whose very
       // file is at an address that was not there then was moved.
       if (oldest && !now.whole) oldest = null;
-      if (oldest) {
-        const then = await pagesAt(gh, repo, oldest.sha);
+      const compare = (then) => {
         const added = new Set([...now.pages].filter(([p]) => !then.pages.has(p)).map(([, sha]) => sha));
         for (const [path, sha] of then.pages) if (!added.has(sha)) maybe(path);
+      };
+      if (oldest) {
+        compare(await pagesAt(gh, repo, oldest.sha));
         oldest = null;
       }
+      // And the pages just before each change that came from elsewhere, a push or
+      // GitHub itself: one that was added and removed by such changes is in none
+      // of the above. The newest few of each press, so a site made by pushes is
+      // not read for ever; a page this misses is still in the site's history.
+      outside.length = now.whole ? Math.min(outside.length, OUTSIDE_AT_ONCE) : 0;
+      const before = await Promise.all(outside.map(sha => pagesAt(gh, repo, sha)));
+      outside.length = 0;
+      before.forEach(compare);
       const some = ask.slice(0, ASKED_AT_ONCE);
       const last = await Promise.all(some.map(path => gh.request('GET', lastChangeUrl(repo, path, branch))));
       ask.splice(0, some.length);
@@ -229,13 +242,13 @@ const addressOf = (path, root = '') => { const said = placeSaid(path, root); ret
 export function scheduledNote(schedules, path, now = Date.now()) {
   const mine = (schedules || []).filter(s => s.path === path && Number(s.at)).sort((a, b) => a.at - b.at);
   if (!mine.length) return '';
-  if (mine[0].at <= now) return 'A change to it was due while it was deleted, and goes out within five minutes of the page coming back.';
+  if (mine[0].at <= now) return 'A change to it was due while it was deleted, and goes out soon after the page comes back.';
   return `A change to it is still scheduled for ${scheduledWhenLong(mine[0].at, { now })}.`;
 }
 
 export const NOT_BROUGHT_BACK_LEAD = 'The page was not brought back.';
 export const BROUGHT_BACK = 'Brought back. It is on the site again in about a minute.';
-const NONE = 'No page has been deleted.';
+const NONE = 'No deleted page was found.';
 const OLDER = 'Show older';
 const OLDER_READING = 'Reading…';
 
@@ -251,7 +264,7 @@ export async function bringPageBack(deps, row) {
   if (!r.ok) return takenWords(r, root);
   let text = null;
   try { text = decodeContent(r.base64); } catch { /* a page that is not UTF-8: watched by its address alone */ }
-  watch({ path: row.path, url: at || encodeURI(addressOf(row.path, root)), text, sha: r.commit?.sha, still: !!at });
+  watch({ path: row.path, url: at || encodeURI(addressOf(row.path, root)), text, sha: r.commit?.sha, still: !!at || Date.now() - (Date.parse(row.when) || 0) < 180000 });
   return '';
 }
 
@@ -304,7 +317,7 @@ export async function deletedPagesPanel(deps) {
     const [rows, scheduled] = [await pager.next(), await waiting];
     if (!shown) list.textContent = '';
     rows.forEach(r => addRow(r, scheduled));
-    if (!shown) list.innerHTML = `<p class="kiln-dim">${pager.done ? NONE : `No page was deleted in the site’s last ${pager.read} changes.`}</p>`;
+    if (!shown) list.innerHTML = `<p class="kiln-dim">${pager.done ? NONE : `No deleted page was found in the site’s last ${pager.read} changes.`}</p>`;
     more.style.display = pager.done ? 'none' : '';
   };
   const failed = (err) => stopped(err) || notDone('The deleted pages could not be read.', err);

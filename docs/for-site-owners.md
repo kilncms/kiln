@@ -439,8 +439,8 @@ Two things worth knowing:
   back exactly as it was, as one new commit, and the site rebuilds with it. If there
   is a page at that address again, nothing is written over. Pages deleted on GitHub
   or by a push are listed too. Comments, drafts and scheduled changes for the page
-  wait for it; one whose time has passed goes out within five minutes of the page
-  coming back (up to 14 days after its time), and the list says so first. Links to
+  wait for it; one whose time has passed goes out soon after the page comes back
+  (up to 14 days after its time), and the list says so first. Links to
   the page that you took out of the menu or other pages are yours to put back. Only
   the site's owner can delete a page, and only the owner sees this list.
 - **Site-wide tools** — the **Site menu** edits navigation across every page in one

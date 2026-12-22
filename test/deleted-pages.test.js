@@ -79,6 +79,14 @@ test('the list: a page made and deleted on GitHub between two reads is found, an
   assert.deepEqual((await all(gh)).map(r => r.path), ['sale.html']);
 });
 
+test('the list: a page added and then removed by pushes, whatever they said, is found', async () => {
+  const { g, gh } = start({ 'README.md': 'A site' });
+  g.commit(FILES, { message: 'the site' });
+  g.commit({ 'about.html': null }, { by: at('Dev', '2026-12-01T10:00:00Z'), message: 'tidy up' });
+  g.commit({ 'index.html': page('Home 2') }, { message: 'Edit index.html (via Kiln)' });
+  assert.deepEqual((await all(gh)).map(r => [r.path, r.by]), [['about.html', 'Dev']]);
+});
+
 test('the list: a page deleted twice is listed once, by its last delete', async () => {
   const { g, gh } = start();
   g.commit({ 'about.html': null }, { by: at('First', '2026-11-01T10:00:00Z'), message: 'Delete about.html (via Kiln)' });
@@ -96,7 +104,7 @@ test('the list: a long history is read a bounded piece at a time, and a page del
   const p = deletedPager(from(gh));
   assert.deepEqual((await p.next()).map(r => r.path), ['hours.html']);
   assert.equal(p.done, false);
-  assert.ok(g.calls.length <= READS_AT_ONCE + 2, `${g.calls.length} requests`);   // the commits, the files now, the files then
+  assert.ok(g.calls.length <= READS_AT_ONCE + 2 + 10, `${g.calls.length} requests`);   // the commits, the files now, the files then, and before ten changes from elsewhere
   assert.deepEqual((await p.next()).map(r => r.path), ['about.html']);
   assert.equal(p.done, true);
   assert.deepEqual(await p.next(), []);
@@ -237,7 +245,7 @@ test('words: who deleted it, why it was not brought back, and what is still sche
   assert.equal(scheduledNote([], 'about.html', t), '');
   assert.equal(scheduledNote([{ path: 'other.html', at: t + 1000 }], 'about.html', t), '');
   assert.match(scheduledNote([{ path: 'about.html', at: t + 86400000 }], 'about.html', t), /^A change to it is still scheduled for \w+ 22 December at /);
-  assert.equal(scheduledNote([{ path: 'about.html', at: t - 86400000 }], 'about.html', t), 'A change to it was due while it was deleted, and goes out within five minutes of the page coming back.');
+  assert.equal(scheduledNote([{ path: 'about.html', at: t - 86400000 }], 'about.html', t), 'A change to it was due while it was deleted, and goes out soon after the page comes back.');
 });
 
 test('who is offered it: whoever may delete a page, on a real site whose pages are its files', () => {
