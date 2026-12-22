@@ -1391,6 +1391,13 @@ export async function getPatiently(url, waits = [], deps = {}) {
   }
 }
 
+/** At most `n` things at once: lane(job) runs the job when one of the lanes is free, in the order asked, and answers what it answers. */
+export function lanes(n) {
+  const line = []; let busy = 0;
+  const next = () => { if (busy >= n || !line.length) return; busy++; const { job, yes, no } = line.shift(); Promise.resolve().then(job).then(yes, no).finally(() => { busy--; next(); }); };
+  return (job) => new Promise((yes, no) => { line.push({ job, yes, no }); next(); });
+}
+
 function assetFileName(key, ct) {
   const u = new URL(key);
   let base = fileSeg(u.pathname.split('/').pop() || '').slice(0, 60) || 'asset';
@@ -1680,8 +1687,8 @@ export async function rescueCmd(startUrl, args = {}) {
   let totalBytes = 0, capped = false;
   const failedFiles = new Set();    // tried and not copied, so the comparing does not ask for them again
   const dlQueue = localize.map(key => ({ key, scan: true }));
-  const download = async () => { while (dlQueue.length) {
-    const { key, scan } = dlQueue.shift();
+  const download = async (queue = dlQueue) => { while (queue.length) {
+    const { key, scan } = queue.shift();
     if (downloads.has(key) || failedFiles.has(key)) continue;
     failedFiles.add(key);
     if (!capped && Date.now() > stopFiles && !compared) { capped = true; warn(`stopped copying files: the run may take ${args['max-minutes']} minutes in all (--max-minutes). The files not copied yet stay on the old site.`); }
@@ -1724,7 +1731,7 @@ export async function rescueCmd(startUrl, args = {}) {
           // a font service's style sheet named by this one (@import) is read too, for the font files it names
           const fonts = fontService(u);
           if (fonts && !fonts.copy) continue;
-          if (/^https?:$/.test(u.protocol) && !downloads.has(siteKey(u, new URL(key)))) dlQueue.push({ key: siteKey(u, new URL(key)), scan: !!fonts });
+          if (/^https?:$/.test(u.protocol) && !downloads.has(siteKey(u, new URL(key)))) queue.push({ key: siteKey(u, new URL(key)), scan: !!fonts });
         } catch { /* skip */ }
       }
     }
@@ -1778,15 +1785,16 @@ export async function rescueCmd(startUrl, args = {}) {
       const minutes = Number(args['check-minutes']) > 0 ? Number(args['check-minutes']) : 8;
       hr(`Comparing with the original (at most ${minutes} minutes)`);
       sandboxed = checker.sandboxed;
-      // the files a mended page names (a gallery's pictures): one page's at a time
-      let turn = Promise.resolve();
-      const bring = (html, url) => (turn = turn.catch(() => {}).then(async () => {
-        const found = extractRefs(html, url), refs = [...found.assets, ...found.linked].filter(k => !downloads.has(k) && !failedFiles.has(k));
+      // the files a mended page names (a gallery's pictures): a few at once, and a page that names none new waits for nobody
+      const coming = new Map(), lane = lanes(delay > 250 ? 1 : 4);     // coming: address → being fetched now, whichever page asked first
+      const bring = async (html, url) => {
+        const found = extractRefs(html, url), all = [...new Set([...found.assets, ...found.linked])], theirs = all.filter(k => coming.has(k)).map(k => coming.get(k));
+        const refs = all.filter(k => !coming.has(k) && !downloads.has(k) && !failedFiles.has(k));
         for (const k of refs) { const h = new URL(k).hostname; if (!assetRefs.has(k)) { assetRefs.add(k); hostCount.set(h, (hostCount.get(h) || 0) + 1); } }
-        for (const k of refs) if (isLocal(k)) dlQueue.push({ key: k, scan: true });
-        if (!dlQueue.length) return;
-        await download(); nameFiles(); writeFiles();
-      }));
+        const mine = refs.filter(isLocal).map(k => { const f = lane(() => download([{ key: k, scan: true }])).finally(() => coming.delete(k)); coming.set(k, f); return f; });
+        if (!mine.length && !theirs.length) return;
+        await Promise.all([...mine, ...theirs]); nameFiles(); writeFiles();
+      };
       const list = [...pages].map(([id, p]) => ({ id, href: fileToHref(pageMap.get(id)), url: p.url, html: p.html, drawn: !!p.rendered }));
       // whatever a strange page does to the browser, the copy itself is still made
       const stray = (e) => warn(`the comparing met an error and went on: ${String(e?.message || e).split('\n')[0]}`);
