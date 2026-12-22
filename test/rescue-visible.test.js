@@ -7,7 +7,8 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import os from 'node:os';
-import { findBrowser, loadPlaywright } from '../cli/render.mjs';
+import { findBrowser, loadPlaywright, startBrowser } from '../cli/render.mjs';
+import { changeMenu } from '../cli/menus.mjs';
 import { getPatiently, hiddenEmail, extractRefs, cleanPage } from '../cli/rescue.mjs';
 import { applyLearned, causesOf, changePage, checkLines, comparedLine, distance, forceOf, learn, lostParts, missingLines, newRules, openChecker, replayOf, shapeOf, stampPage, treeOf, unstampPage } from '../cli/visible.mjs';
 
@@ -107,12 +108,53 @@ test('visible: a page nobody opened gets what the others taught, and only when e
   const k = [...tree].filter(([, v]) => v.tag === 'p').map(([x]) => x);
   const parts = Object.fromEntries(k.map((x, i) => [x, seen(i === 3 ? { see: 0, off: ['display'] } : {})]));
   const replay = new Map([k[0], k[1], k[2]].map((x, i) => [x, { add: [i < 2 ? 'on' : 'open'], off: [], style: {}, unhide: false }]));
-  const learned = learn([{ tree, orig: { wide: { parts } }, changes: { replay, force: new Map() } }]);
-  assert.deepEqual([...learned.keys()], ['up'], 'a class that is hidden in one place for good teaches nothing');
+  const before = { parts: Object.fromEntries(k.map(x => [x, seen({ see: 0, op: 0, off: ['opacity'] })])) };
+  const learned = learn([{ tree, orig: { wide: { parts } }, copy: { wide: before, narrow: before }, changes: { replay, force: new Map() } }]);
+  assert.deepEqual([...learned.fades.keys()], ['up'], 'a class that is hidden in one place for good teaches nothing');
   const next = page('<h1 class="up big">Not opened</h1><p class="menu">Shut</p>');
   const html = unstampPage(changePage(next.stamped, applyLearned(next.stamped, learned)));
   assert.match(html, /<h1 class="up big on">/);
   assert.match(html, /<p class="menu">/);
+});
+
+test('visible: words the old site kept hidden stay hidden on a page nobody opened, and the page is named', () => {
+  const page = (body) => { const stamped = stampPage(`<body><main>${body}</main></body>`); return { stamped, tree: treeOf(stamped) }; };
+  // on the opened page a script takes "hidden" off two offers, and "open" goes on two more
+  const { tree } = page('<div class="promo hidden"><p>One</p></div><div class="promo hidden"><p>Two</p></div><p class="hidden">Three</p><p class="hidden">Four</p><div class="note"><p>Five</p></div><div class="note"><p>Six</p></div>');
+  const parts = Object.fromEntries([...tree].filter(([, v]) => v.cls).map(([k]) => [k, seen()])), was = { parts: Object.fromEntries(Object.keys(parts).map(k => [k, seen({ see: 0, off: ['display'] })])) };
+  const replay = new Map(Object.keys(parts).map(k => [k, tree.get(k).cls === 'note' ? { add: ['open'], off: [], style: {}, unhide: false } : { add: [], off: ['hidden'], style: {}, unhide: false }]));
+  const learned = learn([{ tree, orig: { wide: { parts } }, copy: { wide: was, narrow: was }, changes: { replay, force: new Map() } }]);
+  const next = page('<div class="promo hidden"><p>Free delivery</p></div><p class="hidden">Staff only: the wholesale price</p><p class="promo hidden">Not said yet</p><div class="promo hidden staff"><p>For staff</p></div><aside><div class="note"><p>Kept back</p></div></aside><div class="note"><p>Known</p></div>');
+  const ch = applyLearned(next.stamped, learned), html = unstampPage(changePage(next.stamped, ch));
+  assert.match(html, /<div class="promo"><p>Free delivery/, 'the same part in the same place is shown as on the pages that were opened');
+  assert.match(html, /<div class="note open"><p>Known/);
+  for (const kept of ['<p class="hidden">Staff only', '<p class="promo hidden">Not said yet', '<div class="promo hidden staff"><p>For staff', '<div class="note"><p>Kept back']) assert.ok(html.includes(kept), `${kept} was shown`);
+  assert.equal(ch.doubt, 4);
+  const says = checkLines({ pages: new Map([['a', { checked: false, href: '/price.html', missing: [], doubt: ch.doubt }]]), unchecked: ['/price.html'] }).join('\n');
+  assert.match(says, /Hidden parts on \/price\.html: the copy leaves them hidden/);
+  assert.ok(!says.includes('Staff'), 'the hidden words are not in the report either');
+});
+
+test('visible: what a script drew goes into the copy with nothing in it that a browser runs', () => {
+  const evil = '<p onclick="a()">Words</p><a href="javascript:alert(1)">One</a><a href=" java\nscript:alert(1)">Two</a><a href="&#106;avascript:alert(1)">Three</a><iframe srcdoc="<script>parent.a=1<\/script>words"></iframe><iframe src="https://maps.example/1" srcdoc="<p>x"></iframe><iframe src="data:text/html,<script>1<\/script>"></iframe>'
+    + '<img src="/x.png" onerror="a()"><svg><a xlink:href="javascript:a()"><text>Four</text></a><animate attributeName="href" values="#;javascript:a()"></animate><script>a()<\/script></svg><form action="javascript:a()"><button formaction="javascript:a()">Go</button></form><template><b onmouseover="a()">Five</b></template><script>a()<\/script><a href="/kept.html" title="javascript: the book">Six</a>';
+  const stamped = stampPage('<body><main><div></div></main></body>'), k = (tag) => [...treeOf(stamped)].find(([, v]) => v.tag === tag)[0];
+  const none = { replay: new Map(), force: new Map(), pictures: new Map(), backs: new Map(), moves: [], drop: new Set(), opens: [] };
+  const pages = [changePage(stamped, { ...none, fills: [{ k: k('div'), html: evil }], made: [{ k: k('main'), after: null, html: evil }] }),
+    changeMenu(stamped, { sets: new Map(), marks: new Map(), styles: new Map(), css: '', pieces: [{ parent: k('main'), after: null, kind: '', state: 'menu', html: `<nav>${evil}</nav>` }] }).html];
+  for (const html of pages) {
+    assert.ok(!/\son\w+=|srcdoc|<script|data:text/i.test(html), html);
+    assert.ok(!/(href|values|action)="[^"]*script:/i.test(html), html);
+    for (const words of ['Words', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'https://maps.example/1', 'href="/kept.html" title="javascript: the book"']) assert.ok(html.includes(words), `${words} went too`);
+  }
+});
+
+test('rescue: the browser is asked to keep its sandbox, and starts without it on a machine that refuses', async () => {
+  const asked = [], pw = (refuses) => ({ chromium: { launch: async (o) => { asked.push(o.chromiumSandbox); if (refuses && o.chromiumSandbox) throw new Error('No usable sandbox!'); return {}; } } });
+  assert.equal((await startBrowser(pw(false), '/browser')).sandboxed, true);
+  assert.equal((await startBrowser(pw(true), '/browser')).sandboxed, false);
+  assert.deepEqual(asked, [true, true, false]);
+  await assert.rejects(startBrowser({ chromium: { launch: async () => { throw new Error('gone'); } } }, '/browser'), /gone/);
 });
 
 test('rescue: an address Cloudflare hides comes back, in the words and in the link', () => {

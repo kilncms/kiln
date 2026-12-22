@@ -32,6 +32,7 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parse, serialize } from 'parse5';
+import { menuLines, settle, still } from './menus.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 // git checkout: assets live one level up; published create-kiln: vendored next to us
@@ -275,7 +276,8 @@ function baseOf(doc, pageUrl) {
 const CSS_IMPORT_RE = /(@import\s+)(['"])([^'"]+)\2/gi;   // @import "x": the form with no url()
 export const cssUrls = (css) => {
   const out = [];
-  for (const m of css.matchAll(/url\(\s*(['"]?)([^'")\s][^'")]*)\1\s*\)/gi)) out.push(m[2]);
+  // url(#n), or url(%23n) inside a drawing written into the style sheet, names a part of that drawing and no file
+  for (const m of css.matchAll(/url\(\s*(['"]?)([^'")\s][^'")]*)\1\s*\)/gi)) if (!/^(#|%23)/.test(m[2])) out.push(m[2]);
   for (const m of css.matchAll(CSS_IMPORT_RE)) out.push(m[3]);
   return out;
 };
@@ -355,7 +357,7 @@ export function rewriteCssUrls(css, opts = {}) {
   const offOrigin = new Set(), leftBehind = new Set();
   // one address → what the copy should say in its place, or null to leave it
   const to = (ref) => {
-    if (/^(data:|blob:|#)/i.test(ref)) return null;
+    if (/^(data:|blob:|#|%23)/i.test(ref)) return null;
     let u; try { u = new URL(ref, base); } catch { return null; }
     if (!/^https?:$/.test(u.protocol)) return null;
     const local = assetMap.get(siteKey(u, base));
@@ -1168,9 +1170,9 @@ export function lostLines(pages) {
     for (const [k, hrefs] of g) { if (n++ === 40) { L.push(`  - and ${g.size - 40} more`); break; } L.push(`  - ${k} on ${where(hrefs)}`); }
   } else L.push('- Controls that needed script: none.');
 
-  const withMenu = list.filter(p => p.rendered.menu?.found);
+  const withMenu = list.filter(p => p.rendered.menu?.found && !p.menuSaid);
   const shimmed = withMenu.filter(p => p.rendered.menu.shimmed);
-  if (!withMenu.length) L.push('- Phone menu: no menu button found.');
+  if (!withMenu.length) { if (!list.some(p => p.menuSaid)) L.push('- Phone menu: no menu button found.'); }
   else if (shimmed.length === withMenu.length) L.push(`- Phone menu: works. The button "${withMenu[0].rendered.menu.label}" opens it through assets/kiln-menu.js, a small script of Kiln's own, on ${where(shimmed.map(p => p.href))}.`);
   else if (shimmed.length) L.push(`- Phone menu: works on ${where(shimmed.map(p => p.href))}. On ${where(withMenu.filter(p => !p.rendered.menu.shimmed).map(p => p.href))} the button could not be made to work: add the links to the page by hand.`);
   else if (list.some(p => p.rendered.menu?.tried)) L.push(`- Phone menu: the button "${withMenu[0].rendered.menu.label}" does not open, and --menu-shim could not work out what it shows. Add the links to the page by hand.`);
@@ -1524,7 +1526,7 @@ export async function rescueCmd(startUrl, args = {}) {
       }
       if (r.status >= 400) { skip(id, `the site answered with an error (HTTP ${r.status})`); continue; }
       if (r.html === undefined) { skip(id, `it is not a page (${(r.contentType || '').split(';')[0]})`); continue; }
-      html = r.html; landedUrl = r.url; rendered = r;
+      html = keepScripts ? r.html : serialize(still(r.html, { page: true })); landedUrl = r.url; rendered = r;
     } else {
       let res;
       try { res = await getPatiently(origin + id, waits(...(tried === 1 ? [2000, 8000, 20000] : [1500, 5000]))); }
@@ -1642,11 +1644,11 @@ export async function rescueCmd(startUrl, args = {}) {
   for (const [from, to] of aliases) if (!pageMap.has(from) && pageMap.has(to)) pageMap.set(from, pageMap.get(to));
 
   // what stopped working, read from the pages themselves; --render builds a richer one
-  const hrefPages = [...pages].map(([id, p]) => ({ href: fileToHref(pageMap.get(id)), html: p.html }));
+  const hrefPages = [...pages].map(([id, p]) => ({ id, href: fileToHref(pageMap.get(id)), html: p.html }));
   // the phone menu of a plain copy: the script that ran its button is taken out
-  const menus = renderer || keepScripts ? [] : hrefPages.map(p => { const m = plainMenu(p.html); return { href: p.href, found: m.found, known: m.known, label: m.label }; });
-  const menuLine = plainMenuLine(menus, !!args['menu-shim'], { shim: againCommand(startUrl, args, ['menu-shim']), render: againCommand(startUrl, args, ['render', 'menu-shim']) });
-  const plainLost = renderer ? [] : staticLostLines(hrefPages, origin, { menuLine });
+  const menus = renderer || keepScripts ? [] : hrefPages.map(p => { const m = plainMenu(p.html); return { id: p.id, href: p.href, found: m.found, known: m.known, label: m.label }; });
+  const menuLineOf = (menus) => plainMenuLine(menus, !!args['menu-shim'], { shim: againCommand(startUrl, args, ['menu-shim']), render: againCommand(startUrl, args, ['render', 'menu-shim']) });
+  const plainLost = renderer ? [] : staticLostLines(hrefPages, origin, { menuLine: menuLineOf(menus) });
   // what the dry run and the real run both say
   const shared = {
     folder, outside: [...outside], maxPages, wantKiln: !args['no-tag'], shop: shopOf(hrefPages), shopLooks: renderer || keepScripts ? null : shopChangesOf(hrefPages),
@@ -1771,6 +1773,7 @@ export async function rescueCmd(startUrl, args = {}) {
     else {
       const minutes = Number(args['check-minutes']) > 0 ? Number(args['check-minutes']) : 8;
       hr(`Comparing with the original (at most ${minutes} minutes)`);
+      info(checker.sandboxed ? 'the browser keeps each page of the old site in a sandbox' : 'this machine does not let the browser keep pages in a sandbox: it runs without');
       // the files a mended page names (a gallery's pictures): one page's at a time
       let turn = Promise.resolve();
       const bring = (html, url) => (turn = turn.catch(() => {}).then(async () => {
@@ -1787,7 +1790,7 @@ export async function rescueCmd(startUrl, args = {}) {
       try {
         compared = await V.compareAll({ checker, rules, pages: list, until: Math.min(Date.now() + minutes * 60000, stopAll), shim: !!args['menu-shim'],
           clean: (id, html, o) => cleanPage(html, { baseUrl: pages.get(id).url, pageMap, assetMap, folder, ...o }).html, fetch: bring,
-          say: (p, r, n, ms) => console.log(`\r  [${n}/${list.length}] ${p.href}  ${r.checked ? `${r.parts ? `${r.parts} part${r.parts === 1 ? '' : 's'} made visible` : 'the same'}${r.missing.length ? `, ${r.missing.length} still missing` : ''}  (${['wide', 'narrow'].map(w => `${w === 'wide' ? 'computer' : 'phone'}: letters ${r.before[w].chars}>${r.after[w].chars} of ${r.original[w].chars}, pictures ${r.before[w].pictures}>${r.after[w].pictures} of ${r.original[w].pictures}, height ${r.before[w].height}>${r.after[w].height} of ${r.original[w].height}`).join('; ')}; ${Math.round(ms / 1000)} s)` : `not compared: ${r.error}`}`) });
+          say: (p, r, n, ms) => console.log(`\r  [${n}/${list.length}] ${p.href}  ${r.checked ? `${r.menu ? `phone menu ${r.menu.state}${r.menu.tried?.length ? ` (${r.menu.tried.join(', ')})` : ''}${r.menu.error ? ` (${r.menu.error})` : ''}, ` : ''}${r.parts ? `${r.parts} part${r.parts === 1 ? '' : 's'} made visible` : 'the same'}${r.missing.length ? `, ${r.missing.length} still missing` : ''}  (${['wide', 'narrow'].map(w => `${w === 'wide' ? 'computer' : 'phone'}: letters ${r.before[w].chars}>${r.after[w].chars} of ${r.original[w].chars}, pictures ${r.before[w].pictures}>${r.after[w].pictures} of ${r.original[w].pictures}, height ${r.before[w].height}>${r.after[w].height} of ${r.original[w].height}`).join('; ')}; ${Math.round(ms / 1000)} s)` : `not compared: ${r.error}`}`) });
         const uses = new Set();
         let opens = 0;
         for (const [id, r] of compared.pages) {
@@ -1844,8 +1847,13 @@ export async function rescueCmd(startUrl, args = {}) {
 
   // ── Kiln's script tags and bundles, so the copy is ready to edit once pushed ──
   const wantKiln = !args['no-tag'];
-  const plainShim = !!args['menu-shim'] && menus.some(m => m.known);
-  const shimmed = plainShim || [...pages.values()].some(p => p.rendered?.menu?.shimmed);
+  // Pages opened in a browser were given their menu there (menus.mjs). For the
+  // others the marks are made from the page alone, as themes write their menus.
+  const fitted = (id) => compared?.pages?.get(id)?.menu || null;
+  const settled = (id) => ['works', 'own', 'plain'].includes(fitted(id)?.state);
+  const said = (id) => settled(id) || fitted(id)?.state === 'shut' || (fitted(id)?.state === 'none' && !menus.some(m => m.id === id && m.known));
+  const plainShim = !!args['menu-shim'] && menus.some(m => m.known && !settled(m.id));
+  const shimmed = plainShim || [...pages.keys()].some(id => fitted(id)?.plan) || [...pages.values()].some(p => p.rendered?.menu?.shimmed);
   let menuStyle = '', left = 0;
   if (shimmed) {
     const { MENU_SHIM, MENU_STYLE } = await import('./render.mjs');
@@ -1856,12 +1864,12 @@ export async function rescueCmd(startUrl, args = {}) {
     const fp = path.join(out, pageMap.get(id));
     const raw = readFileSync(fp, 'utf8');
     // a plain copy: mark the menu button and what it opens, for assets/kiln-menu.js
-    const marked = plainShim ? plainMenu(raw, { apply: true }) : null;
-    const wired = wireKiln(marked?.known ? marked.html : raw, { kiln: wantKiln, menuStyle: p.rendered?.menu?.shimmed || marked?.known ? menuStyle : '', opens: !!mended.get(id)?.opens });
+    const marked = plainShim && !settled(id) ? plainMenu(raw, { apply: true }) : null;
+    const wired = wireKiln(marked?.known ? marked.html : settle(raw), { kiln: wantKiln, menuStyle: fitted(id)?.plan || p.rendered?.menu?.shimmed || marked?.known ? menuStyle : '', opens: !!mended.get(id)?.opens });
     if (wired !== raw) writeFileSync(fp, wired);
     if (!keepScripts) left += appScripts(wired);
   }
-  if (plainShim) ok('added a small script that opens the phone menu (assets/kiln-menu.js)');
+  if (shimmed) ok('added a small script that opens the phone menu (assets/kiln-menu.js)');
   let tryOut = false;
   if (wantKiln) {
     const bundles = ['kiln.js', 'kiln-editor.js', 'kiln-features.js'];
@@ -1878,11 +1886,13 @@ export async function rescueCmd(startUrl, args = {}) {
   }
 
   let compareSays = '', checkSays = [];
-  if (compared) { const V = await import('./visible.mjs'); compareSays = V.comparedLine(compared); checkSays = V.checkLines(compared); }
-  printReport({ compareSays, checkSays, outOfTime, minutes: args['max-minutes'], origin, out, pages, pageMap, failedPages, unvisited, dry: false, scripts, cruft, kinds, previews, shown,
+  const menuPages = [...pages.keys()].filter(said).map(id => ({ href: fileToHref(pageMap.get(id)), menu: fitted(id) }));
+  if (compared) { const V = await import('./visible.mjs'); compareSays = V.comparedLine(compared); checkSays = [...V.checkLines(compared), ...menuLines(menuPages)]; }
+  const plainSays = renderer ? [] : staticLostLines(hrefPages, origin, { menuLine: menuLineOf(menus.filter(m => !said(m.id))) });
+  printReport({ compareSays, checkSays, menuSaid: new Set(menuPages.map(m => m.href)), outOfTime, minutes: args['max-minutes'], origin, out, pages, pageMap, failedPages, unvisited, dry: false, scripts, cruft, kinds, previews, shown,
     localized: [...downloads.keys()], localizedBytes: totalBytes, planned: localize.length,
     offOrigin: [...offOrigin], skippedAssets, tally, rendered: !!args.render, left, wantKiln, tryOut, firstTitle,
-    requests: renderer?.requests, sitemapNote, plainLost, blank, elsewhere, ...shared, oldHead,
+    requests: renderer?.requests, sitemapNote, plainLost: plainSays, blank, elsewhere, ...shared, oldHead,
     notCopied: notCopiedOf(skippedAssets, leftBehind),
     again: { url: startUrl, args, totalBytes, maxAssetBytes, maxTotalBytes, capped } });
   sayBlank();
@@ -1981,7 +1991,7 @@ function printReport(r) {
   lines.push(...blankLines(r.blank));
   if (!r.dry) lines.push(...notCopiedLines(notCopied, r.again), ...fontServiceLines(fontsLeft));
   let check = [];
-  if (r.rendered) check = lostLines([...r.pages].map(([id, p]) => ({ href: fileToHref(r.pageMap.get(id)), rendered: p.rendered, compared: !!r.compareSays })));
+  if (r.rendered) check = lostLines([...r.pages].map(([id, p]) => ({ href: fileToHref(r.pageMap.get(id)), rendered: p.rendered, compared: !!r.compareSays, menuSaid: r.menuSaid?.has(fileToHref(r.pageMap.get(id))) })));
   else if (r.plainLost?.length) check = [...r.plainLost];
   // what the comparing found missing comes first in "What to check"
   if (r.checkSays?.length) {

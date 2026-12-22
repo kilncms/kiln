@@ -112,7 +112,7 @@ test('fontsLeftOf + fontServiceLines: the report says the site still depends on 
   assert.match(text, /still depends on Google Fonts, Adobe Fonts and Bunny Fonts for 3 files/);
   assert.match(text, /Adobe Fonts: https:\/\/use\.typekit\.net\/abc1def\.css This service lends its fonts/);
   assert.match(text, /could not be copied this time \(timeout\)\. Run the rescue again/);
-  assert.match(text, /does not follow/);
+  assert.match(text, /in a way that could not be followed/);
   assert.doesNotMatch(text, /—/, 'no em dash in words a person reads');
   // nothing left on a font service, nothing said
   assert.deepStrictEqual(fontServiceLines(fontsLeftOf(['https://cdn.example.com/a.jpg'], [], [])), []);
