@@ -12,9 +12,10 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { generateKeyPairSync, createHmac } from 'node:crypto';
 import worker from '../worker/index.js';
-import { START_WAITS, copyAnswered, bringOn, convertRepo, convertWorkflow, cleanAddress, bringSentence, copySentence, copyTrouble, cutReport, signAnswer, signedRight, sweepCopies, MOST_TRIES, COPY_MINUTES, withoutCommands, shownCopy, MOST_PAGES } from '../worker/bring.js';
+import { START_WAITS, copyAnswered, bringOn, convertRepo, convertWorkflow, cleanAddress, bringSentence, copySentence, copyTrouble, cutReport, inOwnersWords, signAnswer, signedRight, sweepCopies, MOST_TRIES, COPY_MINUTES, withoutCommands, shownCopy, MOST_PAGES } from '../worker/bring.js';
 import { againCommand, blankLines, elsewhereOf, folderLines, fontServiceLines, leftOutLine, lostLines, notCopiedLines, plainMenuLine, renderCommand, staticLostLines } from '../cli/rescue.mjs';
 import { NO_BROWSER, NO_PLAYWRIGHT } from '../cli/render.mjs';
 import { checkLines } from '../cli/visible.mjs';
@@ -944,6 +945,30 @@ test('whatever the copying tool writes, no sentence for a person at a terminal r
   // what an owner has to know is still there, whole
   for (const says of ['With Kiln Cloud you can add a form that works on the same page: in the editor, press "Add a section" and choose Form.', 'so they were not opened. Take the links to them out of the pages.', '1 could not be downloaded, or is a kind of file that is not copied', 'It still works.']) assert.ok(owner.includes(says), says);
   assert.ok(!/(^|\n)\s*[-*]\s*(\n|$)/.test(owner), 'no empty line of a list is left');
+});
+
+test('the report an owner reads names no file, tag or address of ours: a page is called what an owner calls it, and what they have to know stays', () => {
+  const tool = readFileSync(new URL('../cli/rescue.mjs', import.meta.url), 'utf8');
+  for (const says of ['leftover tag', '(og:image, twitter:image)', 'Parts made visible: ']) assert.ok(tool.includes(says), `the copying tool no longer says "${says}": change inOwnersWords in worker/bring.js with it`);
+  const whole = [
+    "- The site's own list of its pages (/sitemap.xml) names 3 pages.",
+    "- The site's own list of its pages (/shop/wp-sitemap.xml) names 19 pages. The list is split into 6 files, and all of them were read.",
+    "- Scripts taken out: 7 (and 10 leftover tags of the tool that built the site). Of these, 2 were the old site's own, 5 were written into the pages themselves.",
+    '- Parts made visible: 51, on /. The old site kept these parts hidden until one of its scripts showed them.',
+    '- Parts made visible: 9, on /, /rooms/ and /about/.',
+    "- The picture for link previews (og:image, twitter:image) is written with this site's full address, https://oakbakery.example/assets/rescued/…, because the services that draw previews need a full address. If the copy goes live at a different address, change it on each page.",
+    '  - "bookForm" (7 fields) on /',
+  ].join('\n');
+  const owner = cutReport(whole);
+  assert.equal(/sitemap|\.xml|og:|twitter:|leftover tag|on \/(?![a-z])|assets\/|\.js\b|\.css\b/.test(owner), false, owner);
+  assert.match(owner, /^- The site's own list of its pages names 3 pages\.$/m);
+  assert.match(owner, /^- Scripts taken out: 7\. Of these/m);
+  assert.match(owner, /Parts made visible: 51, on the home page\. The old site/);
+  assert.match(owner, /on the home page, \/rooms\/ and \/about\/\./);
+  assert.match(owner, /"bookForm" \(7 fields\) on the home page$/m);
+  assert.match(owner, /^- The picture that shows when somebody shares a link to your site is in the copy\. It shows in shared links once this copy is live at https:\/\/oakbakery\.example\.$/m);
+  // an address, a date and a fraction are not the home page
+  assert.equal(inOwnersWords('See https://a.example/ and 1/2 and/or 3 / 4.'), 'See https://a.example/ and 1/2 and/or 3 / 4.');
 });
 
 // ─── The answer route reads no more than it takes (security review 0.6.7, L1) ─
