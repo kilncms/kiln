@@ -6,6 +6,8 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.19.33] - 2026-12-21
+
 ### Added
 
 - Change plan: a paying site changes between Kiln Cloud and Kiln Cloud + hosting, and back, from the dashboard. `POST /cloud/sites/plan` with `preview: true` answers what the change would cost and do, and changes nothing: the charge for today from Stripe's own preview of the invoice, or the credit and the next payment. A charge Stripe gives no figure for is not offered. The change is then made as of the same moment (`at`, for 30 minutes), so what is charged is what was shown, and two presses are one change at Stripe; a charge asked for without that moment is not made. The answer says what was charged (`charged`), from Stripe's own invoice. `/cloud/me` says `change_plan` where all this is there. A payment the bank wants confirmed is said as that, and after a declined card the next try is made with new figures, since Stripe answers the same press from memory.
