@@ -525,7 +525,7 @@ FORMS_TURNSTILE_SITE_KEY = "0x4AAAAAAGu3ZvhWGac4yEL8"
 # off, entries are emailed to the site's owner only.
 FORMS_RECIPIENTS = "on"
 # A members-only area an owner switches on from the dashboard (members-area.js); also needs HOSTING_MEMBER_KEY.
-MEMBERS_AREA = "off"
+MEMBERS_AREA = "on"
 # Ask for the card after the first published change, nothing charged until the free days end (engage.js cardEarlyOn).
 CARD_EARLY = "on"
 # One email to a customer, by itself, when a charge fails: which site, the day editing stops, where the bill is paid
