@@ -26,6 +26,7 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- The limit on how many sign-in emails one connection may have sent counts an IPv6 connection by the block it is given (its /64), as the home page's email box and forms do. It counted each address by itself, and one host has as many of those as it likes.
 - Signing in to the dashboard by email says when the email could not be sent, and offers Google and GitHub. It used to say "Check your email" all the same. An email that did not go is not one of the address's three links in 15 minutes, and somebody whose address Cloudflare blocks is told to use another address, with no alert to the operator, since sending works. At a site the page says nothing of any of this, as before, and it no longer takes longer to answer when it has an email to send, or looks up less for an address on the site's list: either would tell who is on it.
 - A copied site that was chosen for Kiln Cloud and is then paid for on Kiln Cloud + hosting is recorded as chosen for hosting (`chosen_plan`), in the statement that records the payment. The dashboard went on saying that the customer's own host would publish it.
 - Moving a site to a host of the customer's own: when GitHub does not answer while the files are being copied, the sentence says that the files copied so far are kept. It said "Nothing was changed" beside the count of copied files.
