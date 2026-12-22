@@ -53,7 +53,7 @@ import { initBlocks } from './blocks.js';
 import { publishLabel, editCommitMessage, setCommitMessage, setCommitLine, goingLiveLabel, TAKES, sayLonger, initGuide, guideSync, guidePublished, guideUndone, guideWaiting, START_URL, START_LABEL } from './firstrun.js';
 import { revertPublish, publishRecord, restage } from './undo-publish.js';
 import { latestStamp, isStale, UPDATE_COMMAND } from './update-check.js';
-import { hasGrant, offersMakeEditable, helpUrl, startLine } from './grants.js';
+import { hasGrant, offersMakeEditable, helpUrl, startLine, offersMenu, offersNewPage } from './grants.js';
 import { limitsSaid, nothingToChange } from './your-pages.js';
 import { addedSectionLine, scheduleHow, scheduledWhen } from './said-plainly.js';
 import { scheduleItem, scheduledRow, mergeScheduled, keepRecent, readRecent, cancelQuestion, cancelledLine, scheduledLine, LIST_TITLE, NOTHING_SCHEDULED, PUBLISH_FIRST, CANCEL_YES, CANCEL_NO } from './scheduled-changes.js';
@@ -85,7 +85,7 @@ import { takeBase, readAttrs } from './baselines.js';
 import { notDone, whyNot, said } from './plain-failure.js';
 import { pictureNotAdded } from './picture-not-added.js';
 import { saveMenuEverywhere, menuStepText, MENU_SAME } from './menu-save.js';
-import { menuLinks, rewriteMenu } from './menu-links.js';
+import { menuLinks, rewriteMenu, placeForNew, placeInRows } from './menu-links.js';
 import { restoreMessage, restoreSheetLine, pageRestoredLine, restoreNote, restoreStart, restoreHolds, restoreMark, readRestoreMark, differsFromNow, historyIntro,
   RESTORE_KEPT, RESTORE_NOTHING_SHOWN, RESTORE_DEPLOY_NAME, RESTORE_NOT_WHOLE, RESTORE_SUGGEST_NOTE, RESTORE_SUGGEST_NOTHING, RESTORE_UNDONE, RESTORE_NOT_READ,
   NOT_BROUGHT_BACK, DEMO_NOT_BROUGHT_BACK } from './restore-page.js';
@@ -176,7 +176,9 @@ const BACK_KEY = 'kiln_signin_back';   // sessionStorage: this tab left through 
 // The worker's /healthz answer, asked once per page (workerHealth). Up here: init() asks it while the editor starts.
 let healthzAsk = null;
 
-import { SANITIZE, CONTAINER_SANITIZE, BLOCK_SANITIZE, RESTORE_CHECK } from './sanitize.js';
+import { addedWords, clearPerson, signInAddress } from './people-form.js';
+import { SANITIZE, CONTAINER_SANITIZE, BLOCK_SANITIZE, OWN_SANITIZE, RESTORE_CHECK } from './sanitize.js';
+import { nthLike } from './own-sections.js';
 
 // Any anchor opening a new tab gets rel="noopener" so the opened page can't
 // reach back through window.opener (reverse tabnabbing).
@@ -1233,6 +1235,11 @@ function applyFeatureGating() {
   for (const [id, feat] of Object.entries(map)) {
     const el = document.getElementById(id);
     if (el && !hasFeature(feat)) el.style.display = 'none';
+  }
+  // Granted, and still nothing the service would take from them (grants.js): a page or a menu outside what is theirs.
+  for (const [id, feat, offers] of [['kiln-newpost', 'newpost', offersNewPage], ['kiln-menu', 'menu', offersMenu]]) {
+    const el = document.getElementById(id);
+    if (el && !offers({ mode, sandbox: cfg.sandbox, granted: hasFeature(feat), scope: state.scope })) el.style.display = 'none';
   }
   // Draft/Schedule/Share-preview live in the pending-edits group; gate them too.
   // Suggest-mode editors lose Schedule (a schedule fires as a direct commit —
@@ -3851,8 +3858,8 @@ function publishItems({ light = false } = {}) {
   state.pendingStructural.forEach((op, i) => {
     const [word, tone] = STRUCTURAL_WORDS[op.op] || ['Changed', 'plain'];
     const at = editHistory.undo.findIndex(e => e.steps.some(st => st.structural && st.structural.op === op));
-    items.push({ id: 'structure:' + i, key: op.key, label: readableName(op.key),
-      parts: [{ type: 'note', tone, text: `${word}: ${humanizeKey(op.key) || 'a section'}` }], warnings: [],
+    items.push({ id: 'structure:' + i, key: op.key, label: op.name ? 'New section' : readableName(op.key),
+      parts: [{ type: 'note', tone, text: `${word}: ${op.name || humanizeKey(op.key) || 'a section'}` }], warnings: [],
       drop: at === -1 ? null : () => {
         const [entry] = editHistory.undo.splice(at, 1);
         for (const st of [...entry.steps].reverse()) applyUndoStep(st, 'before');
@@ -7365,6 +7372,9 @@ function dateHere() {
   try { return new Date().toLocaleDateString(document.documentElement.lang || 'en-US', how); } catch { return new Date().toLocaleDateString('en-US', how); }
 }
 
+/** The addresses the site's menu and header lead to, as they are written. */
+const siteMenuHrefs = () => [...document.querySelectorAll('nav a[href], header a[href], [data-cms-menu] a[href]')].filter(a => !a.closest(KILN_CHROME)).map(a => a.getAttribute('href'));
+
 /** May this person change that file (its path in the repository)? The owner may change them all. */
 const canChange = (path) => mode !== 'editor' || pageInScope(path);
 
@@ -7394,7 +7404,7 @@ function ownPagesForm(form) {
   const offersFor = (kind) => {
     if (!asked.has(kind)) {
       const p = look().then(s => (s.templates ? null : offers({ ...base, site: s, kind, here: state.page?.path?.startsWith(root) ? state.page.path.slice(root.length) : '',
-        mine: canChange, menuHrefs: [...document.querySelectorAll('nav a[href], header a[href], [data-cms-menu] a[href]')].filter(a => !a.closest(KILN_CHROME)).map(a => a.getAttribute('href')) })));
+        mine: canChange, menuHrefs: siteMenuHrefs() })));
       asked.set(kind, p);
       p.catch(() => asked.delete(kind));
     }
@@ -7555,8 +7565,7 @@ function menuEditor() {
 
   const m = modal(`
     <h3>Site menu</h3>
-    <p class="kiln-dim">Changes apply to <strong>every page</strong> of the site (and to the
-    templates, so new pages get the updated menu) in one saved change.</p>
+    <p class="kiln-dim">Changes are made on <strong>every page</strong> of the site, in one saved change.</p>
     <div id="kiln-menu-rows"></div>
     <button class="kiln-btn-ghost" id="kiln-menu-add">+ Add menu item</button>
     <div class="kiln-modal-actions">
@@ -7585,7 +7594,7 @@ function menuEditor() {
     });
   }
   render();
-  m.querySelector('#kiln-menu-add').onclick = () => { rows.push({ label: 'New item', href: '/', from: null }); render(); };
+  m.querySelector('#kiln-menu-add').onclick = () => { rows.splice(placeInRows(rows, placeForNew(innerHtml)), 0, { label: 'New item', href: '/', from: null }); render(); };
 
   m.querySelector('#kiln-menu-save').onclick = async () => {
     const status = m.querySelector('#kiln-menu-status');
@@ -7692,9 +7701,9 @@ async function invitePanel() {
   _sitePagesCache = null;   // fresh each time the panel opens
   const m = modal(`
     <h3>People &amp; access</h3>
-    <p class="kiln-dim" id="kiln-gstatus">Checking Google sign-in…</p>
+    <p class="kiln-dim" id="kiln-gstatus">Looking up who can sign in…</p>
     <div id="kiln-people-form" style="display:none">
-      <label>Google email <input type="email" id="kiln-p-email" placeholder="them@gmail.com"></label>
+      <label>Email <input type="email" id="kiln-p-email" placeholder="them@example.com"></label>
       <div class="kiln-2col">
         <label>Name <input type="text" id="kiln-p-name" placeholder="Claudia"></label>
         <label>Access (days) <input type="number" id="kiln-p-days" value="90" min="1" max="360"></label>
@@ -7702,7 +7711,7 @@ async function invitePanel() {
       <label style="font-weight:normal;display:inline-flex;gap:6px;align-items:center;margin:2px 0 4px"><input type="checkbox" id="kiln-p-never"> ${PEOPLE_WORDS.never}</label>
       <div class="kiln-roles">
         <label class="kiln-role"><input type="radio" name="kiln-p-role" value="editor" checked>
-          <span><strong>Editor</strong><br><small>Edits pages, images, posts. Signs in with their Google account.</small></span></label>
+          <span><strong>Editor</strong><br><small>Edits pages, images, posts.</small></span></label>
         <label class="kiln-role"><input type="radio" name="kiln-p-role" value="member">
           <span><strong>Member</strong><br><small>Views the members-only area and documents. Cannot edit. ${escapeHtml(ownerWords(PEOPLE_WORDS.membersRead, state.kept))}</small></span></label>
       </div>
@@ -7730,6 +7739,7 @@ async function invitePanel() {
       <div class="kiln-modal-actions" style="justify-content:flex-start;margin-top:8px">
         <button class="kiln-btn-publish" id="kiln-p-add">Add person</button>
       </div>
+      <div id="kiln-p-added" class="kiln-p-added" role="status" hidden></div>
       <div id="kiln-people-list" class="kiln-inv-list" style="margin-top:10px">Loading…</div>
     </div>
     <div class="kiln-modal-actions"><button class="kiln-btn-ghost" data-close>Close</button></div>`);
@@ -7749,7 +7759,7 @@ async function invitePanel() {
     { v: 'comments', label: 'Comments', def: false },
     // AI spends the owner's API credit, so the grant is opt-in — never a default.
     { v: 'ai', label: 'AI assist', def: false },
-    { v: 'blocks', label: 'Add sections (blocks)', def: false },
+    { v: 'blocks', label: 'Add sections', def: false },
   ];
   m.querySelector('#kiln-p-features').innerHTML = FEATURES.map(f =>
     `<label style="font-weight:normal;display:inline-flex;gap:6px;align-items:center;font-size:12.5px;margin:0">
@@ -7905,7 +7915,7 @@ async function invitePanel() {
         form.style.display = 'none';
         return;
       }
-      status.textContent = PEOPLE_WORDS.signIn;
+      status.textContent = (await workerHealth())?.emailSignIn ? PEOPLE_WORDS.signInMail : PEOPLE_WORDS.signIn;
       form.style.display = '';
       // AI assist is a tool only where the site has an AI key. A worker that
       // says it has none: the box is not offered. One that says nothing (every
@@ -7967,12 +7977,18 @@ async function invitePanel() {
       return;
     }
     if (data.ok) {
-      m.querySelector('#kiln-p-email').value = '';
-      m.querySelector('#kiln-p-name').value = '';
-      m.querySelector('#kiln-p-paths').value = '';
-      m.querySelector('#kiln-p-keys').value = '';
-      m.querySelector('#kiln-p-suggest').checked = false;
-      delete m.dataset.mode;
+      clearPerson(m);
+      // How they get in: the one thing the owner has to pass on.
+      const added = m.querySelector('#kiln-p-added');
+      added.innerHTML = `<p>${escapeHtml(addedWords({ name, email }))}</p>
+        <div><input type="text" readonly aria-label="The address to send" value="${escapeHtml(signInAddress(location.origin, cfg.entry))}"><button type="button" class="kiln-btn-publish">Copy</button></div>`;
+      added.hidden = false;
+      const adr = added.querySelector('input'), copy = added.querySelector('button');
+      copy.onclick = async () => {
+        try { await navigator.clipboard.writeText(adr.value); copy.textContent = 'Copied'; }
+        catch { adr.focus(); adr.select(); }   // no clipboard here: selected, to copy by hand
+      };
+      added.scrollIntoView({ block: 'center' });   // on a phone the bar with Close stands over the lower edge
       refreshPeople();
     }
   };
@@ -10083,7 +10099,7 @@ function siteStyles(cls) {
  * (sandbox: preview-only), and records one undo entry. Returns the staged op,
  * or null in the sandbox.
  */
-function stageSectionInsert({ node, html, key, anchor }) {
+function stageSectionInsert({ node, html, key, anchor, at = null, name = '' }) {
   const host = document.querySelector('main') || document.body;
   // The block picker is async — if the anchor section vanished meanwhile
   // (undo, another tab), fall back to the end of the page.
@@ -10092,14 +10108,15 @@ function stageSectionInsert({ node, html, key, anchor }) {
   // Live preview at the chosen spot; the same position is staged for the source.
   let op = null;
   if (anchor) {
-    const tag = anchor.tagName.toLowerCase();
-    const nth = domNth(anchor);
+    // `at`: the anchor's place as the page's file has it, and what it reads like there (own-sections.js).
+    const { tag, nth, like } = at || { tag: anchor.tagName.toLowerCase(), nth: domNth(anchor) };
     place();
-    op = { op: 'insertAfter', tag, nth, html, key };
+    op = { op: 'insertAfter', tag, nth, html, key, ...(like ? { like } : {}) };
   } else {
     place();
     op = { op: 'appendMain', html, key };
   }
+  if (name) op.name = name;
   if (!cfg.sandbox) { state.pendingStructural.push(op); refreshPublishButton(); }
   pushUndoEntry({ steps: [{ structural: { node, op: cfg.sandbox ? null : op, html, place } }] });
   node.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -10117,9 +10134,11 @@ function bootBlocks() {
       return r && r.width && r.height ? { top: r.top, bottom: r.bottom } : null;
     }).filter(Boolean),
     sanitizeBlock: (html) => DOMPurify.sanitize(html, BLOCK_SANITIZE),
+    sanitizeOwn: (html) => DOMPurify.sanitize(html, OWN_SANITIZE),
+    pageText: () => (state.page?.text ? applyStructural(state.page.text) : null),
+    menuHrefs: siteMenuHrefs,
     ghRequest: (method, path, body) => state.gh.request(method, path, body),
-    fetchFile: (p) => getFile(state.gh, cfg.repo, p, cfg.branch || 'main'),
-    putRepoFile: (path, opts) => whileSending(() => putFile(state.gh, cfg.repo, path, opts)) });
+    fetchFile: (p) => getFile(state.gh, cfg.repo, p, cfg.branch || 'main') });
 }
 
 function makeEditableMode() {
@@ -10375,7 +10394,8 @@ function applyStructural(text, ops) {
     else if (s.op === 'insertAfter') {
       // Place after the chosen element; if it can't be found in source anymore
       // (page changed underneath us), fall back to the end of <main>.
-      const out = insertAfterNthTag(t, s.tag, s.nth, s.html)
+      const at = s.like ? nthLike(t, s) : s;
+      const out = insertAfterNthTag(t, at.tag, at.nth, s.html)
         || appendIntoNthTag(t, 'main', 0, s.html) || appendIntoNthTag(t, 'body', 0, s.html);
       if (out) t = out;
     }
@@ -12447,7 +12467,20 @@ body:has(#kiln-topbar){padding-top:46px!important}
 .kiln-blk-meta{flex:1;min-width:0;font-size:13px}
 .kiln-blk-meta strong{display:block;color:#111827}
 .kiln-blk-meta small{display:block;color:#6b7280;margin-top:2px;overflow:hidden;text-overflow:ellipsis}
-.kiln-blk-ex{background:#0f172a;color:#e2e8f0;font:11px/1.55 ui-monospace,Menlo,monospace;padding:12px;border-radius:10px;overflow:auto;max-height:260px;white-space:pre}
+.kiln-p-added{margin-top:12px;padding:12px;border-radius:10px;background:#ecfdf5;border:1px solid #a7f3d0}
+.kiln-p-added p{margin:0 0 8px;font-size:13px;line-height:1.5;color:#065f46}
+.kiln-p-added div{display:flex;gap:8px}
+.kiln-p-added input{flex:1;min-width:0;margin:0}
+.kiln-own-from{font:600 13px var(--kiln-font);color:#374151;margin:16px 0 8px}
+.kiln-own-from:first-child{margin-top:4px}
+.kiln-own{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.kiln-own-sec{display:flex;flex-direction:column;text-align:left;background:#fff;border:1.5px solid #e5e7eb;border-radius:12px;padding:8px 8px 10px;cursor:pointer;font:13px/1.4 var(--kiln-font);color:#111827;min-width:0}
+.kiln-own-sec:hover,.kiln-own-sec:focus-visible{border-color:var(--kiln-accent);box-shadow:0 0 0 3px rgba(99,102,241,.16);outline:none}
+.kiln-own-pic{display:block;width:100%;overflow:hidden;border-radius:7px;position:relative;margin-bottom:8px;box-shadow:0 0 0 1px rgba(17,24,39,.07)}
+.kiln-own-pic iframe{border:0;position:absolute;top:0;left:0;max-width:none;transform-origin:0 0;pointer-events:none}
+.kiln-own-sec strong,.kiln-own-sec small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
+.kiln-own-sec small{color:#6b7280;margin-top:1px}
+@media(max-width:640px){.kiln-own{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:640px){.kiln-blk-row{flex-wrap:wrap}.kiln-blk-prev{width:100%}}
 /* ─── Phone-first chrome ─────────────────────────────────────────────────────
    Same components reshaped for thumbs: bottom sheets, ≥40px targets, a

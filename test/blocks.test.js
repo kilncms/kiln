@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseBlockManifest, blockTitleFromPath, collectCmsKeys, uniquifyCmsKeys, EXAMPLE_BLOCK, nearGaps, yieldsTo } from '../src/editor/blocks.js';
+import { parseBlockManifest, blockTitleFromPath, collectCmsKeys, uniquifyCmsKeys, nearGaps, yieldsTo } from '../src/editor/blocks.js';
 import { readFileSync } from 'node:fs';
 import { indexHtml, insertAfterNthTag } from '../src/engine.js';
 
@@ -116,16 +116,15 @@ test('uniquifyCmsKeys: preserves single quotes and quotes bare values', () => {
   assert.equal(out.html, `<p data-cms='k_2'>x</p><p data-cms="k_2">y</p>`);
 });
 
-// ─── the starter block ───────────────────────────────────────────────────────
-
-test('EXAMPLE_BLOCK: carries a valid manifest and the keys the docs promise', () => {
-  const { title, html } = parseBlockManifest(EXAMPLE_BLOCK);
-  assert.equal(title, 'Feature cards');
-  const keys = collectCmsKeys(html);
-  assert.equal(keys.has('cards'), true);        // the data-cms-repeat container
-  assert.equal(keys.has('cards_title'), true);
-  assert.equal(html.includes('<script'), false);
-});
+// A block as KILN_PROMPT.md writes one.
+const EXAMPLE_BLOCK = `<!-- kiln-block: {"title":"Feature cards","description":"A heading with three editable cards."} -->
+<section class="features">
+  <h2 data-cms="cards_title">Why choose us</h2>
+  <div class="card-grid" data-cms-repeat="cards">
+    <div class="card"><h3 data-cms="card_title">Fast</h3><p data-cms="card_body">Words</p></div>
+    <div class="card"><h3 data-cms="card_title">Friendly</h3><p data-cms="card_body">Words</p></div>
+  </div>
+</section>`;
 
 // ─── the whole staging pipeline, minus the DOM ───────────────────────────────
 

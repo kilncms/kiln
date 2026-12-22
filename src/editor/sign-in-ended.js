@@ -291,6 +291,9 @@ export function publishEnded({ way, ownerMust = false, message = '', counts, sur
   return out;
 }
 
+// The service's word for "not one of your pages". The sentence above it says that already, in words a person reads.
+const reasonSaid = (reason) => (/outside your editing scope/i.test(reason) ? '' : reason);
+
 const capital = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 
 /**
@@ -312,7 +315,7 @@ export function publishRefused({ way, reason = '', counts, did = 'published', ty
       + (n ? `${editsAre(n)} still on this page: copy your text to keep it, and ${ask}.`
         : typed ? `${capital(typed.name)} is still here: copy your text to keep it, and ${ask}.`
           : `Please ${ask}.`),
-    detail: reason ? `The answer was: ${reason}` : '',
+    detail: reasonSaid(reason) ? `The answer was: ${reason}` : '',
     signIn: false,
     copy: n > 0 || !!typed,
   };
@@ -340,7 +343,7 @@ export function publishTrouble(f, counts, did = 'published') {
  */
 export function readRefused({ way, reason = '' }) {
   const ask = whatToDo(way, 'read');
-  return `The site did not allow this. You are still signed in, so please ${ask}.${reason ? ` The answer was: ${reason}` : ''}`;
+  return `The site did not allow this. You are still signed in, so please ${ask}.${reasonSaid(reason) ? ` The answer was: ${reason}` : ''}`;
 }
 
 /** The unpublished text as something to paste elsewhere: each edit's name, then its words. */

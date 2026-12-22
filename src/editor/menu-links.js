@@ -16,7 +16,8 @@
  *   - removing a link removes it whole;
  *   - a link the person added is written like its neighbours: wrapped as they
  *     are, set apart from them by the whitespace the page already uses, and
- *     with the class every link of that page shares, when they share one;
+ *     with the class every link of that page shares, when they share one. It
+ *     goes before a button at the end of the menu (placeForNew);
  *   - what is before the first link, between two links and after the last one
  *     stays as the page had it.
  * A page whose menu comes out the same is handed back unchanged, byte for
@@ -155,6 +156,29 @@ function edited(inner, item, label, href) {
   return out;
 }
 
+// What a site calls a link it draws as a button: btn, button, cta, is-cta, wp-block-button__link, navBtn …
+const BUTTON = /(?:^|[-_])(?:btn|button|cta)(?:$|[-_])|[a-z](?:Btn|Button|Cta|CTA)$/;
+const isButton = (item) => item.chain.some(e => attrOf(e, 'role') === 'button' || classesOf(e).some(c => BUTTON.test(c)));
+
+/**
+ * Where a new link goes among this menu's links: after the last ordinary one,
+ * so that a button at the end ("Members", "Book now") stays at the end. In a
+ * menu with no such button, or of nothing else, that is the end of it.
+ */
+export function placeForNew(inner) {
+  const items = read(String(inner));
+  let at = items.length;
+  while (at > 0 && isButton(items[at - 1])) at--;
+  return at || items.length;
+}
+
+/** The same place among the dialog's rows, which may have been moved, added and taken out since: `at` is placeForNew of the menu they came from. */
+export function placeInRows(rows, at) {
+  let i = rows.length;
+  while (i > 0 && Number.isInteger(rows[i - 1].from) && rows[i - 1].from >= at) i--;
+  return i || rows.length;
+}
+
 /** How a link added to this page is written, from the links the page has. */
 function writerFor(inner, items) {
   const tagsOf = (it) => it.chain.map(e => e.tagName).join(' ');
@@ -176,7 +200,9 @@ function writerFor(inner, items) {
 }
 
 /** What sets two links apart on this page, for a place the page has no gap of its own for. */
-function usualGap(gaps, lead) {
+function usualGap(all, lead) {
+  // The end of a list, before a button outside it, sets nothing apart: a link behind it would stand outside the list.
+  const gaps = all.filter(g => (g.match(/<\//g) || []).length === (g.match(/<[a-z]/gi) || []).length);
   if (gaps.length) {
     const seen = new Map();
     for (const g of gaps) seen.set(g, (seen.get(g) || 0) + 1);
@@ -213,7 +239,10 @@ export function rewriteMenu(inner, origin, rows) {
   const tail = inner.slice(items[items.length - 1].end);
   const gaps = items.slice(1).map((it, i) => inner.slice(items[i].end, it.start));
   const gap = usualGap(gaps, lead);
-  const write = writerFor(inner, items);
+  // A new link is written like the links it stands among: a button at the end has classes of its own, and often stands outside the list.
+  const at = placeForNew(inner);
+  const plain = writerFor(inner, items.slice(0, at)), any = writerFor(inner, items);
+  let after = -1;   // which of this page's links the last one written was
   const out = [];
   for (const row of filled) {
     const label = oneLine(row.label);
@@ -223,12 +252,19 @@ export function rewriteMenu(inner, origin, rows) {
       const newWords = label !== was.label;
       const newAddress = oneLine(row.href) !== oneLine(was.href);
       if (newWords && !label) continue;   // its words were cleared: the link is taken out, as it always was
-      out.push(edited(inner, items[j], newWords ? label : null, newAddress ? safeUrl(oneLine(row.href) || '/') : null));
+      after = j;
+      out.push({ text: edited(inner, items[j], newWords ? label : null, newAddress ? safeUrl(oneLine(row.href) || '/') : null) });
     } else if (label) {
-      out.push(write(label, safeUrl(oneLine(row.href) || '/')));
+      out.push({ added: true, text: (after < at ? plain : any)(label, safeUrl(oneLine(row.href) || '/')) });
     }
   }
   let text = lead;
-  out.forEach((item, k) => { text += (k ? (k - 1 < gaps.length ? gaps[k - 1] : gap) : '') + item; });
+  // A new link stands right behind the one before it. What the page has between two of its own links (it may be the end of a list) stays between them.
+  let own = 0;
+  out.forEach((item, k) => {
+    const between = item.added || own === 0 ? gap : gaps[own - 1] ?? gap;
+    text += (k ? between : '') + item.text;
+    if (!item.added) own++;
+  });
   return text + tail;
 }

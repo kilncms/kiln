@@ -92,14 +92,13 @@ test('every save: going back, undoing, and the saves of a site built from conten
   counted(main, "await whileSending(() => state.gh.request('POST', `/repos/${cfg.repo}/git/refs`,\n          { ref: `refs/tags/kiln/", 'Naming a version in History');
 });
 
-test('every save: "Make this whole page editable" and the first reusable block', () => {
+test('every save: "Make this whole page editable"', () => {
   const whole = part(main, 'async function wholePage(btn) {', '\n}\n');
   const sent = whole.indexOf('const result = await whileSending(() => editFile(state.gh, cfg.repo, path, branch, (text) => {');
   const over = whole.indexOf('}, wholePageMessage(path, plan.counts)));');
   assert.ok(sent > 0 && over > sent, '"Make this whole page editable" is not counted as a save being sent');
   // The editor reloads the page itself once the save has answered: by then nothing is being sent, so the browser does not ask.
   assert.ok(whole.indexOf('location.reload();') > over);
-  counted(main, 'putRepoFile: (path, opts) => whileSending(() => putFile(state.gh, cfg.repo, path, opts))', 'Adding the first reusable block');
 });
 
 test('every save: no call that writes for one of these actions is left uncounted', () => {

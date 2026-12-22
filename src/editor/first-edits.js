@@ -16,7 +16,7 @@ export function missingEvent({ title, date } = {}) {
 
 /** "Add person" with no address, or one that cannot be an address. */
 export function missingPerson({ email } = {}) {
-  if (!email) return { say: 'Type the Google email address of the person to add.', at: 'email' };
+  if (!email) return { say: 'Type the email address of the person to add.', at: 'email' };
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return { say: 'An email address looks like name@example.com. This one is missing a part.', at: 'email' };
   return null;
 }
@@ -60,7 +60,9 @@ export const PEOPLE_WORDS = {
   never: 'Never expires',
   toolsHint: 'Changing words and pictures is always allowed. People & access and the site’s Settings stay yours alone.',
   suggest: 'Their Publish sends you a suggestion to approve, under Suggestions. Nothing on the live site changes until you do.',
-  signIn: 'People here sign in with their Google account. Removing someone ends their access even while they are signed in: an editor at once, a member within about five minutes.',
+  signIn: 'People here sign in with the Google account of the address you add. Removing someone ends their access even while they are signed in: an editor at once, a member within about five minutes.',
+  // where the service also sends sign-in links (worker/index.js emailSignIn)
+  signInMail: 'People here sign in with Google, or with a link we send to the address you add. Removing someone ends their access even while they are signed in: an editor at once, a member within about five minutes.',
 };
 
 /** The largest picture the demo keeps, as it is stored: one megabyte. A browser gives a site about five for everything. */

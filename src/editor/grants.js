@@ -35,6 +35,48 @@ export function offersMakeEditable(who) {
 }
 
 /**
+ * "+ Add section" puts a new part on the page. The service takes that from
+ * somebody who publishes whole pages, on a page that is theirs, and from
+ * nobody else: an editor kept to some parts of pages changes nothing outside
+ * them (worker/section-scope.js), a suggestion carries text edits only, and a
+ * review seat only comments. A page the site builds from content files has no
+ * file to put it in.
+ *
+ *   who: { mode, sandbox, granted, scope: { mode, keys }, pageInScope, pageFile }
+ */
+export function offersSections(who) {
+  if (who.sandbox) return true;
+  if (!who.pageFile) return false;
+  if (who.mode !== 'editor') return true;
+  if (!who.granted || who.pageInScope === false) return false;
+  return publishesWhole(who.scope);
+}
+
+// A folder can take a new page; a page's own file cannot.
+const isFile = (path) => /\.[a-z]{2,5}$/i.test(String(path).replace(/\/+$/, ''));
+const wholeSite = (paths) => !paths?.length || paths.some(p => ['', '*', '**', '/'].includes(p));
+const publishesWhole = (scope) => !scope?.keys?.length && scope?.mode !== 'suggest' && scope?.mode !== 'review';
+
+/**
+ * "New post or page", for an invited editor who was given it: only where the
+ * service would take one (worker/index.js pathInScope, section-scope.js). With
+ * single pages for their own there is no place a new one may go, and it would
+ * be refused after they had written it.
+ *
+ *   who: { mode, sandbox, granted, scope: { mode, paths, keys } }
+ */
+export function offersNewPage(who) {
+  if (who.mode === 'admin' || who.sandbox) return true;
+  return !!who.granted && publishesWhole(who.scope) && (wholeSite(who.scope?.paths) || who.scope.paths.some(p => !isFile(p)));
+}
+
+/** "Site menu" writes the menu on every page of the site: only for somebody who may change every page. `who` as for offersNewPage. */
+export function offersMenu(who) {
+  if (who.mode === 'admin' || who.sandbox) return true;
+  return !!who.granted && publishesWhole(who.scope) && wholeSite(who.scope?.paths);
+}
+
+/**
  * The guide "Help" opens, by who is signed in: the owner's, a member's, or the
  * editor's (which is also the right one for a visitor trying the demo).
  */
