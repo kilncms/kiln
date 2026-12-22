@@ -363,6 +363,46 @@ export function annotateNthTag(raw, tag, nth, attrs) {
  * Remove every Kiln annotation (data-cms*, data-kiln-gallery/events/filters)
  * from the element indexed under `key`. Returns new HTML or null.
  */
+const isKilnForm = (n, id) => n.tagName === 'form' && (n.attrs || []).some(a => a.name === 'data-kiln-form' && a.value === id);
+const FORM_CONTROLS = new Set(['input', 'select', 'textarea', 'button']);
+const formTypeOf = (n) => ((n.attrs || []).find(a => a.name === 'type')?.value || '').toLowerCase();
+const isSendButton = (n) => (n.tagName === 'button' ? ['', 'submit'].includes(formTypeOf(n)) : n.tagName === 'input' && ['submit', 'image'].includes(formTypeOf(n)));
+
+/**
+ * Whether a <form> has no </form> of its own: HTML pasted by hand that lost it.
+ * The parser, as the browser, then puts everything up to the end of the
+ * form's parent inside it, or up to the </form> of the next form, whose own
+ * <form> it drops.
+ */
+function neverClosed(raw, form) {
+  const loc = form.sourceCodeLocation;
+  if (!loc?.startTag || loc.endOffset == null) return false;
+  return !loc.endTag || /<form[\s>]/i.test(raw.slice(loc.startTag.endOffset, loc.endOffset));
+}
+
+/** Whether the page holds the Kiln form `id` and it is never closed: the editor then takes the rest of the page out of it on screen too (main.js closeFormOnPage). */
+export function kilnFormNeverClosed(raw, id) {
+  let open = false;
+  walk(parse(String(raw || ''), { sourceCodeLocationInfo: true }), (n) => { if (isKilnForm(n, id) && neverClosed(raw, n)) open = true; });
+  return open;
+}
+
+/**
+ * Where a form ends in the file: after its </form>. One that is never closed
+ * ends after the part of it that holds its send button (its last field when it
+ * has none), so what follows it on the page is not taken for the form.
+ */
+function formEnd(raw, form) {
+  const loc = form.sourceCodeLocation;
+  if (!loc || loc.endOffset == null) return null;
+  if (!neverClosed(raw, form)) return loc.endOffset;
+  let send = null, field = null;
+  for (const part of form.childNodes || []) {
+    walk(part, (n) => { if (!send && isSendButton(n)) send = part; if (FORM_CONTROLS.has(n.tagName)) field = part; });
+  }
+  return (send || field)?.sourceCodeLocation?.endOffset ?? loc.startTag.endOffset;
+}
+
 /**
  * Replace the Kiln form whose data-kiln-form is `id` (the whole <form> element)
  * with `html`: a form changed in the editor's form panel. Returns new HTML, or
@@ -371,10 +411,10 @@ export function annotateNthTag(raw, tag, nth, attrs) {
 export function replaceKilnForm(raw, id, html) {
   const doc = parse(raw, { sourceCodeLocationInfo: true });
   let target = null;
-  walk(doc, (n) => { if (!target && n.tagName === 'form' && (n.attrs || []).some(a => a.name === 'data-kiln-form' && a.value === id)) target = n; });
-  const loc = target?.sourceCodeLocation;
-  if (!loc || loc.endOffset == null) return null;
-  return raw.slice(0, loc.startOffset) + html + raw.slice(loc.endOffset);
+  walk(doc, (n) => { if (!target && isKilnForm(n, id)) target = n; });
+  const end = target ? formEnd(raw, target) : null;
+  if (end == null) return null;
+  return raw.slice(0, target.sourceCodeLocation.startOffset) + html + raw.slice(end);
 }
 
 /**
@@ -390,7 +430,7 @@ export function replaceKilnForm(raw, id, html) {
 export function removeKilnForm(raw, id) {
   const doc = parse(raw, { sourceCodeLocationInfo: true });
   let target = null;
-  walk(doc, (n) => { if (!target && n.tagName === 'form' && (n.attrs || []).some(a => a.name === 'data-kiln-form' && a.value === id)) target = n; });
+  walk(doc, (n) => { if (!target && isKilnForm(n, id)) target = n; });
   if (!target) return null;
   let node = target;
   for (let p = target.parentNode; p; p = p.parentNode) {
@@ -400,9 +440,9 @@ export function removeKilnForm(raw, id) {
     if (held === 1 && p.sourceCodeLocation?.endOffset != null) node = p;
     break;
   }
-  const loc = node.sourceCodeLocation;
-  if (!loc || loc.endOffset == null) return null;
-  return raw.slice(0, loc.startOffset) + raw.slice(loc.endOffset);
+  const end = node === target ? formEnd(raw, target) : node.sourceCodeLocation.endOffset;
+  if (end == null) return null;
+  return raw.slice(0, node.sourceCodeLocation.startOffset) + raw.slice(end);
 }
 
 /**

@@ -11,7 +11,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { FORM_TEMPLATES, fromTemplate, fieldNames, formForService, formProblem, formHtml, formSection } from '../src/editor/forms-panel.js';
 import { formHtml as serviceHtml, cleanForm } from '../worker/forms.js';
-import { replaceKilnForm } from '../src/engine.js';
+import { replaceKilnForm, removeKilnForm as removeForm, kilnFormNeverClosed } from '../src/engine.js';
+import { page as dom } from './tiny-dom.js';
 
 const ID = 'abcdefghij0123456789', ACTION = `https://forms.example/f/${ID}`;
 
@@ -167,7 +168,7 @@ test('a form can be removed in its panel: off the page at Publish, the service t
   assert.match(fn('applyStructural'), /s\.op === 'removeForm'\) \{ const out = removeKilnForm\(t, s\.id\);/);
   const commit = MAIN.indexOf('result = await editFile('), told = MAIN.indexOf('await formsOff(structuralOps, committed.text);');
   assert.ok(commit > 0 && told > commit, 'told after the page’s commit');
-  assert.match(fn('formsOff'), /formsPost\(\{ off: op\.id \}/);
+  assert.match(fn('tellFormsOff'), /formsPost\(\{ off: op\.id \}/);
   assert.match(fn('formsBack'), /formsPost\(\{ on: op\.id \}/);
 });
 
@@ -250,7 +251,7 @@ test('review 5: putting a form back does not depend on the editor’s own copy, 
   assert.match(un, /return stuck;/);
   assert.match(fn('formsBack'), /unsettleForms\(ops, \{ published: true \}\)/);
   assert.match(fn('formsBack'), /await Promise\.all\(/);
-  assert.match(fn('formsOff'), /await Promise\.all\(/);
+  assert.match(fn('tellFormsOff'), /await Promise\.all\(/);
   // "Nothing changed" after a kept form: one the file no longer holds goes back; one it holds as it is, is saved.
   assert.match(MAIN, /const noPage = keptForms\.filter\(o => !pageHasForm\(textBefore \|\| '', o\.formId\)\);\n\s*const stuck = noPage\.length \? await unsettleForms\(noPage\) : 0;/);
   assert.match(MAIN, /else if \(keptForms\.length\) setStatus\('The form is saved\.', 'saved'\);/);
@@ -336,4 +337,82 @@ test('second review, nits: on a phone a dialog’s title keeps clear of the 44px
   assert.doesNotMatch(m43, /Only the one list/);
   assert.match(m43, /up to five, newest first/);
   assert.match(m43, /\nALTER TABLE forms ADD COLUMN fields_prev TEXT;\s*$/);
+});
+
+/** One of main.js's own functions, run with stand-ins for what it reads around it. */
+const live = (name, around, more = []) => new Function(...Object.keys(around), `${[name, ...more].map(n => `${MAIN.slice(MAIN.indexOf(`function ${n}(`) - (MAIN.includes(`async function ${n}(`) ? 6 : 0)).split('\n}\n')[0]}\n}`).join('\n')}\nreturn ${name};`)(...Object.values(around));
+
+test('a form that is off the page and could not be switched off is said, and tried again until the service has it', async () => {
+  const A = 'aaaaaaaaaaaaaaaaaaaa', B = 'bbbbbbbbbbbbbbbbbbbb', C = 'cccccccccccccccccccc', D = 'dddddddddddddddddddd';
+  const ops = [A, B, C, D].map(id => ({ op: 'removeForm', id, tell: true }));
+  const down = new Set([B]), asked = [], said = [], state = { forms: {} };
+  const formsPost = async ({ off }) => {
+    asked.push(off);
+    if (down.has(off)) throw new Error('no answer');
+    if (off === C) throw Object.assign(new Error('no such form'), { status: 404 });   // removed in the dashboard meanwhile: it takes no entries
+    return { ok: true, was_off: false };
+  };
+  const { pageHasForm } = await import('../src/editor/forms-panel.js');
+  const around = (open) => ({ formsPost, state, pageHasForm, formStillOnDialog: (left) => said.push(['dialog', left.map(o => o.id)]),
+    formStillOnWords: () => ({ title: 'still on' }), setStatus: (text, kind, opts) => said.push([kind, text, opts.action.label]), document: { getElementById: () => (open ? {} : null) } });
+  // D is still in the file (it was on the page twice): it is not asked about at all.
+  await live('formsOff', around(false), ['tellFormsOff'])(ops, `<form data-kiln-form="${D}">`);
+  assert.deepEqual(asked.sort(), [A, B, C]);
+  assert.deepEqual(said, [['dialog', [B]]], 'only the one that still takes entries');
+  assert.deepEqual(ops[0].told, { wasOff: false });
+  assert.equal(ops[1].told, undefined, 'an undo has nothing to open again');
+  // Another dialog is open: the status line says it, with the same way to try again.
+  said.length = 0;
+  await live('formsOff', around(true), ['tellFormsOff'])([ops[1]], '');
+  assert.deepEqual(said, [['error', 'still on', 'Try again']]);
+  // Tried again: still down, then done; the ones that went are not asked again.
+  const again = live('tellFormsOff', { formsPost, state });
+  assert.deepEqual(await again([ops[1]]), [ops[1]]);
+  down.clear();
+  assert.deepEqual(await again([ops[1]]), []);
+  assert.deepEqual(ops[1].told, { wasOff: false });
+  // The dialog: what is true, one button, the failure in the dialog, and its own answer at the end.
+  const d = fn('formStillOnDialog');
+  assert.match(d, /id="kiln-form-off" type="button">Try again<\/button>/);
+  assert.match(d, /waiting = await tellFormsOff\(waiting\);/);
+  assert.match(d, /problem\.textContent = w\.problem;/);
+  assert.match(d, /textContent = w\.done;/);
+});
+
+test('a form pasted without its </form>: removing or changing it leaves what follows it, in the file and on screen alike', () => {
+  const id = ID, rest = '<h2>Opening hours</h2><p data-cms="hours">Monday to Friday</p>';
+  const open = `<form action="${ACTION}" data-kiln-form="${id}"><p><input name="email" type="email"></p><p><button type="submit">Send</button></p>`;
+  const page = (form, after = '') => `<!doctype html><html><body><main><h1>Us</h1>${form}${rest}${after}</main><footer>F</footer></body></html>`;
+  assert.equal(kilnFormNeverClosed(page(open), id), true);
+  assert.equal(kilnFormNeverClosed(page(`${open}</form>`), id), false);
+  assert.equal(kilnFormNeverClosed(page(open), 'nosuchformnosuchform'), false);
+  assert.equal(removeForm(page(open), id), page(''));
+  assert.equal(replaceKilnForm(page(open), id, '<form>NEW</form>'), page('<form>NEW</form>'));
+  // A closed form goes whole, whatever comes after its button.
+  assert.equal(removeForm(page(`${open}<p>We never share it.</p></form>`), id), page(''));
+  // The next form on the page is not taken either, though the parser gives its </form> to the first.
+  const next = '<form action="/search"><input name="q"><button>Search</button></form>';
+  assert.equal(kilnFormNeverClosed(page(open, next), id), true);
+  assert.equal(removeForm(page(open, next), id), page('', next));
+  // No send button: it ends with its last field. No field at all: nothing but its own tag goes.
+  assert.equal(removeForm(page(`<form data-kiln-form="${id}"><label>Name <input name="n"></label>`), id), page(''));
+  assert.equal(removeForm(page(`<form data-kiln-form="${id}">`), id), page(''));
+  // On screen: the same parts come out of the form before it is removed.
+  for (const [html, kept] of [[page(open), rest], [page(open, next), null], [page(`${open}</form>`), ''], [page(`<form data-kiln-form="${id}">`), rest]]) {
+    const main = dom(`<main>${/<main>(.*)<\/main>/.exec(html)[1]}</main>`);
+    const el = main.querySelectorAll('form').find(f => f.getAttribute('data-kiln-form') === id), inside = el.childNodes.length;
+    live('closeFormOnPage', { kilnFormNeverClosed, state: { page: { text: html } } })(el);
+    if (kept === '') { assert.equal(el.childNodes.length, inside, 'a closed form is left as it is'); continue; }
+    assert.ok(!el.outerHTML.includes('Opening hours'));
+    el.remove();
+    assert.match(main.innerHTML, /^<h1>Us<\/h1><h2>Opening hours<\/h2><p data-cms="hours">Monday to Friday<\/p>/);
+    if (kept) assert.equal(main.innerHTML, `<h1>Us</h1>${rest}`);
+  }
+  assert.match(fn('removeFormFromPage'), /if \(node === el\) closeFormOnPage\(el\);\n\s*const parent = node\.parentNode, next = node\.nextSibling;/, 'before its place is noted for Undo');
+  assert.match(fn('replaceFormOnPage'), /^function replaceFormOnPage\([^\n]*\n\s*closeFormOnPage\(el\);/);
+});
+
+test('the saved-draft dialog has no blank band under its buttons: its status line takes room only while it says something', () => {
+  assert.match(fn('draftDialogBox'), /<\/div>\n\s*<p class="kiln-np-step" id="kiln-dr-status"><\/p>`\);/, 'empty when it opens, with not even a space in it');
+  assert.match(MAIN, /\n#kiln-dr-status:empty\{display:none\}\n/);
 });

@@ -179,6 +179,41 @@ test('a payment that failed: said once for an invoice, and again for the next in
   onlyToOperator(mail);
 });
 
+test('a payment that failed: Stripe\'s "past due" coming first tells the operator, once for the invoice whichever notice is first', { skip: d1Skip }, async () => {
+  const pastDue = (over = {}) => event('customer.subscription.updated', subscription({ status: 'past_due', latest_invoice: 'in_1', ...over }));
+  // Made before the "past due" and delivered after it: older than the last change, so it says nothing by itself.
+  const failedEarlier = event('invoice.payment_failed', invoice('in_1'));
+  const { env, kv, mail } = shop();
+  paidClub(env);
+  await deliver(env, pastDue());
+  assert.deepEqual(subjects(mail), ['Kiln: a payment failed for Rowing Club']);
+  assert.match(body(alerts(mail)[0])[0], /^The last charge for Rowing Club \(@ben-example\) did not go through\. Editing stops on [A-Z][a-z]+ \d+ unless a later one does\.$/);
+  assert.equal(body(alerts(mail)[0]).at(-1), `Look at the subscription in Stripe, or write to them: ${ADMIN}`, 'CARD_FAILED_NOTE off: nobody is emailed by itself');
+  assert.equal((await deliver(env, failedEarlier)).ignored, 'older than the last change');
+  await deliver(env, pastDue());
+  assert.equal(alerts(mail).length, 1, 'said once');
+  assert.deepEqual(marks(kv), ['oalert:payment_failed:site-1:in_1']);
+  onlyToOperator(mail);
+  // The other order: still one.
+  const other = shop();
+  paidClub(other.env);
+  await deliver(other.env, event('invoice.payment_failed', invoice('in_1')));
+  await deliver(other.env, pastDue());
+  assert.equal(alerts(other.mail).length, 1);
+  // A subscription that is only paused has no failed charge; an unpaid one was past due before.
+  for (const status of ['paused', 'unpaid']) {
+    const quietOne = shop();
+    paidClub(quietOne.env);
+    await deliver(quietOne.env, pastDue({ status }));
+    assert.deepEqual(subjects(quietOne.mail), [], status);
+  }
+  // Where Kiln emails the customer about it by itself, the alert says so, as it does from the failed charge.
+  const told = shop({ CARD_FAILED_NOTE: 'on', CUSTOMER_MAIL_FROM: 'hello@example.com' });
+  paidClub(told.env);
+  await deliver(told.env, pastDue());
+  assert.match(body(alerts(told.mail)[0]).at(-1), /^Kiln emails them about it by itself, once\./);
+});
+
 test('the first change published on free days: said once, and only for a site that is on free days and had no publish before', { skip: d1Skip }, async () => {
   const { env, kv, mail } = shop();
   club(env);

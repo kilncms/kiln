@@ -582,9 +582,10 @@ export async function removeSite(env, name) {
  * never seen a repository, so a site that was taken down is told where its
  * files are in those words. `paid`: the site may be edited now, so its owner
  * has subscribed since it was taken down and is told to press the button; an
- * owner who has not is told to subscribe first.
+ * owner who has not is told to subscribe first. `planEnded` is said in
+ * `timeZone`, the operator's, as in the emails about it (mail.js).
  */
-export function hostingSentence(code, { repo = 'the repository', planEnded = null, kept = false, paid = false } = {}) {
+export function hostingSentence(code, { repo = 'the repository', planEnded = null, timeZone = 'UTC', kept = false, paid = false } = {}) {
   switch (code) {
     case 'no_home': return `Kiln found no home page (a file named index.html) at the top of ${repo}, so there is nothing to show at the site's address yet. Add one, and Kiln puts the site up by itself.`;
     case 'empty': return `${repo} has no files yet. Put the site's pages in it, and Kiln puts the site up by itself.`;
@@ -593,7 +594,7 @@ export function hostingSentence(code, { repo = 'the repository', planEnded = nul
     case 'not_set_up': return 'Hosting is not switched on for this service yet.';
     case 'move_unfinished': return 'The move to your own host was not finished within 21 days of subscribing, so the temporary address stopped showing the site. Its files are kept. You can carry on moving it, or press Change plan under Plan and choose Kiln Cloud + hosting to have it back up.';
     case 'trial_ended': return `Kiln took this site down from its hosting because the free days ran out. ${kept ? "Kiln keeps your site's files." : 'Your repository is untouched.'} ${paid ? 'Now that the site is subscribed, press the button to put it up again.' : 'To put the site back, subscribe and then press the button to put it up.'}`;
-    case 'plan_ended': return `Kiln took this site down from its hosting because its plan ended${Number(planEnded) ? ` on ${dayWords(Number(planEnded))}` : ''}. ${kept ? "Kiln keeps your site's files." : 'Your repository still has everything.'} ${paid ? 'Now that the site is subscribed again, press the button to put it up.' : 'To put the site back, subscribe again and then press the button to put it up.'}`;
+    case 'plan_ended': return `Kiln took this site down from its hosting because its plan ended${Number(planEnded) ? ` on ${dayWords(Number(planEnded), timeZone)}` : ''}. ${kept ? "Kiln keeps your site's files." : 'Your repository still has everything.'} ${paid ? 'Now that the site is subscribed again, press the button to put it up.' : 'To put the site back, subscribe again and then press the button to put it up.'}`;
     case 'needs_build_file': return BUILD_SENTENCES.needs_file;
     case 'building': return BUILD_SENTENCES.building;
     case 'build_server': return BUILD_REFUSALS.build_server;

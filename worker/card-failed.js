@@ -84,6 +84,12 @@ async function whoFor(env, siteId, operatorId) {
   return off ? null : { site, to };
 }
 
+/** Whether Kiln emails this site's owner about a failed payment by itself: the setting is on and there is somebody to write to (whoFor). Never throws. */
+export async function writesAboutCard(env, siteId, { operatorId = null } = {}) {
+  if (!cardFailedNoteOn(env)) return false;
+  try { return !!(await whoFor(env, siteId, operatorId)); } catch (e) { say('card_failed_who_not_read', e); return false; }
+}
+
 /**
  * A charge failed: its bill waits for the job. True when Kiln writes to the
  * customer about it by itself, so nobody is asked to. Only the bill's first

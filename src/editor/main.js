@@ -14,7 +14,7 @@
  */
 
 import DOMPurify from 'dompurify';
-import { indexHtml, applyEdits, attrNameAllowed, pageFileCandidates, editHead, readHead, readValues, findNthTag, annotateNthTag, appendIntoNthTag, insertAfterNthTag, removeAnnotations, removeKilnSection, replaceKilnForm, removeKilnForm } from '../engine.js';
+import { indexHtml, applyEdits, attrNameAllowed, pageFileCandidates, editHead, readHead, readValues, findNthTag, annotateNthTag, appendIntoNthTag, insertAfterNthTag, removeAnnotations, removeKilnSection, replaceKilnForm, removeKilnForm, kilnFormNeverClosed } from '../engine.js';
 import { FORM_TYPES, FORM_TEMPLATES, fromTemplate, formForService, formProblem, formHtml as kilnFormHtml, formSection, buttonTextOf, pageHasForm, offFormsOn, formsBroughtBack, formIsBehind, FORM_LOOK_CSS } from './forms-panel.js';
 import {
   makeGh, getFile, resolvePageFile, editFile, putFile, putBinaryFile, commitFiles, deployState,
@@ -9724,16 +9724,68 @@ async function unsettleForms(ops, { published = false } = {}) {
 /**
  * The page is published: the forms it no longer carries (removed in the form panel) stop taking entries, and keep
  * the ones they have. Told only now, so a form is never closed under a page that still shows it, and only for a form
- * the committed file (`text`) really lost: one that is still in it (it was on the page twice) stays open. Asked all
- * at once. Never throws: a form that could not be told stays open with no page, which loses nothing.
+ * the committed file (`text`) really lost: one that is still in it (it was on the page twice) stays open. Never
+ * throws: a form that could not be told stays open with no page, which loses nothing, and that is said with a way to
+ * try again (formStillOnDialog; in the status line while another dialog is open).
  */
 async function formsOff(ops, text) {
-  await Promise.all((ops || []).filter(o => o.op === 'removeForm' && o.tell && !o.told && !pageHasForm(text, o.id)).map(async (op) => {
+  const left = await tellFormsOff((ops || []).filter(o => o.op === 'removeForm' && o.tell && !o.told && !pageHasForm(text, o.id)));
+  if (!left.length) return;
+  if (!document.getElementById('kiln-modal')) { formStillOnDialog(left); return; }
+  setStatus(formStillOnWords(left).title, 'error', { hold: 9000, action: { label: 'Try again', run: () => formStillOnDialog(left) } });
+}
+
+/** The service is told of each form that is off its page, all at once. Answers the ones it could not be told of; a form it does not have any more takes no entries. */
+async function tellFormsOff(ops) {
+  const left = [];
+  await Promise.all(ops.map(async (op) => {
     try {
       const j = await formsPost({ off: op.id }, 10000);
-      if (j?.ok) { op.told = { wasOff: !!j.was_off }; state.forms = null; }
-    } catch { /* left open */ }
+      if (!j?.ok) { left.push(op); return; }
+      op.told = { wasOff: !!j.was_off };
+      state.forms = null;
+    } catch (e) { if (e?.status !== 404) left.push(op); }
   }));
+  return left;
+}
+
+/** The words for removed forms that are still on: one, or several. */
+const formStillOnWords = (ops) => (ops.length === 1
+  ? { title: 'The form you removed still takes entries', about: 'It is off the page, but we could not switch it off just now. Somebody who has the page open already can still send it.', busy: 'Switching it off…', done: 'The form is switched off', problem: 'We could not switch it off just now. Check your connection and try again.' }
+  : { title: 'The forms you removed still take entries', about: 'They are off the page, but we could not switch them off just now. Somebody who has the page open already can still send them.', busy: 'Switching them off…', done: 'The forms are switched off', problem: 'We could not switch them off just now. Check your connection and try again.' });
+
+/** A published page lost a form and the service could not be told: said, with the way to try again. The dialog becomes its own answer, as in formOffDialog. */
+function formStillOnDialog(ops) {
+  const w = formStillOnWords(ops);
+  const d = modal(`
+    <h3>${w.title}</h3>
+    <p class="kiln-dim">${w.about}</p>
+    <p id="kiln-form-problem" class="kiln-form-problem" role="alert" hidden></p>
+    <div class="kiln-modal-actions">
+      <button class="kiln-btn-ghost" data-close>Close</button>
+      <button class="kiln-btn-publish" id="kiln-form-off" type="button">Try again</button>
+    </div>`);
+  const off = d.querySelector('#kiln-form-off'), problem = d.querySelector('#kiln-form-problem');
+  let waiting = ops;
+  off.onclick = async () => {
+    off.disabled = true;
+    off.textContent = w.busy;
+    problem.hidden = true;
+    waiting = await tellFormsOff(waiting);
+    if (waiting.length) {
+      off.disabled = false;
+      off.textContent = 'Try again';
+      problem.textContent = w.problem;
+      problem.hidden = false;
+      return;
+    }
+    d.querySelector('h3').textContent = w.done;
+    d.querySelector('.kiln-dim').remove();
+    off.remove();
+    const done = d.querySelector('.kiln-modal-actions [data-close]');
+    done.textContent = 'Done';
+    done.className = 'kiln-btn-publish';
+  };
 }
 
 /**
@@ -9883,6 +9935,7 @@ function removeFormFromPage(el, { known = false } = {}) {
   const id = el.getAttribute('data-kiln-form') || '';
   const sec = el.closest('section.kiln-form-section');
   const node = sec && sec.querySelectorAll('form').length === 1 ? sec : el;
+  if (node === el) closeFormOnPage(el);
   const parent = node.parentNode, next = node.nextSibling;
   const place = () => parent.insertBefore(node, next && next.parentNode === parent ? next : null);
   const ops = state.pendingStructural;
@@ -9900,11 +9953,29 @@ function removeFormFromPage(el, { known = false } = {}) {
 }
 
 /**
+ * A form pasted into the page's file without its </form>: the browser shows everything up to the end of its parent
+ * inside it. What follows the part with its send button (its last field when it has none) is put after the form
+ * before the form is removed or changed, so the page on screen keeps what its file keeps (engine formEnd, the same rule).
+ */
+function closeFormOnPage(el) {
+  if (!kilnFormNeverClosed(state.page?.text, el.getAttribute('data-kiln-form') || '')) return;
+  const all = [...el.querySelectorAll('input,select,textarea,button')];
+  const type = (n) => (n.getAttribute('type') || '').toLowerCase();
+  let part = all.find(n => (n.tagName === 'BUTTON' ? ['', 'submit'] : n.tagName === 'INPUT' ? ['submit', 'image'] : []).includes(type(n))) || all.at(-1) || null;
+  while (part && part.parentNode !== el) part = part.parentNode;
+  const rest = [];
+  for (let n = part ? part.nextSibling : el.firstChild; n; n = n.nextSibling) rest.push(n);
+  const next = el.nextSibling;
+  for (const n of rest) el.parentNode.insertBefore(n, next);
+}
+
+/**
  * A changed Kiln form: shown at once, and staged for Publish as the one <form> element replaced in the page's file.
  * `more` is what the service is to keep at Publish ({ form, button }). Undo puts back the form as it was shown and
  * the change that was waiting before this one, if there was one.
  */
 function replaceFormOnPage(el, id, markup, more = {}) {
+  closeFormOnPage(el);
   const wrap = document.createElement('div'); wrap.innerHTML = markup;
   const now = wrap.firstElementChild;
   el.replaceWith(now);
@@ -12098,6 +12169,8 @@ img.kiln-field:hover{outline-style:solid;filter:brightness(.9)}
 .kiln-np-check input{margin:0;flex:none}
 #kiln-np-own[hidden],#kiln-np-own [hidden]{display:none!important}
 .kiln-np-step{font-size:13px;color:#4b5563;min-height:20px;line-height:1.5}
+/* The saved-draft dialog's status line comes after its buttons: with nothing to say it was a blank band under them. */
+#kiln-dr-status:empty{display:none}
 /* Suggestions: the review queue + the little open-count badge on its button. */
 #kiln-sug-badge{display:inline-flex;align-items:center;justify-content:center;min-width:17px;height:17px;
   border-radius:9px;background:var(--kiln-warn);color:#1c1300;font-size:10.5px;font-weight:700;

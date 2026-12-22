@@ -131,7 +131,7 @@ import { saveWelcome, welcomeFor, overviewAnswers, readAnswers, withAnswers, CSV
 import { saidStopped, askedMoreDays, askedSetUp, setUpCopyFailed, stoppedFor, setUpFor, asksFacts, cancelWhy } from './asks.js';
 import { writeSetup, writePage, writeNote, firstName, operatorName } from './operator-write.js';
 import { dailyCheckOn, latestChecks } from './daily-check.js';
-import { totalsOn, totalsPage } from './daily-totals.js';
+import { totalsOn, totalsPage, runDailyTotals } from './daily-totals.js';
 import { usagePage, markPublished } from './usage.js';
 import { securityOn, noteSecurity, securityPage } from './security-log.js';
 import { problemsOn, noteProblem, forgetProblems, problemsPage } from './problems.js';
@@ -146,7 +146,7 @@ import { autoOverview, withoutAutomatic, notesPage, saveNote, previewOf, custome
 import { askAddress, addressFor, withAddressStates } from './address.js';
 import { countPublish, forgetEditorDays, editorDaysBySite } from './editor-days.js';
 import { alertPayments, alertStripeRefused } from './alerts.js';   // alerts.js imports notifyOwner from here
-import { cardFailed, sendCardFailed, cardNotesSent, cardNoteAt } from './card-failed.js';   // the customer's email when a charge fails (CARD_FAILED_NOTE)
+import { cardFailed, sendCardFailed, writesAboutCard, cardNotesSent, cardNoteAt } from './card-failed.js';   // the customer's email when a charge fails (CARD_FAILED_NOTE)
 import { ownerAlertsOn, alertSubscribed, alertCancelling, alertSaidWhyCancelled, alertPaymentFailed, neverPublished, alertFirstPublish, alertStartsLimit } from './owner-alerts.js';   // owner-alerts.js imports notifyOwner and needsYouToday from here
 import { hostingOn, hostingSentence, hostingLook, membersGateOn, membersAreaIn, previewPattern, serviceAddress, siteName, siteAddress } from './hosting.js';
 import { publishingLook, publishSignal, noteMade, madeFor, HOST_GUIDES } from './host-signals.js';
@@ -2217,7 +2217,7 @@ async function shownHosting(env, row, site, now = Date.now()) {
   // The sentence for a site that was taken down says where its files are, so only such a site is asked about.
   const kept = !!row && (row.reason === 'trial_ended' || row.reason === 'plan_ended') && !!(await keptSite(env, site.id));
   // `paid`: an owner who has subscribed since the site was taken down reads what to press, and one who has not reads to subscribe first.
-  return publicHosting(row, { repo: site.repo, endsAt: down?.at || null, planEnded: Number(site.access_until) || null, kept, paid: siteHasAccess(site, now) });
+  return publicHosting(row, { repo: site.repo, endsAt: down?.at || null, planEnded: Number(site.access_until) || null, timeZone: operatorTimeZone(env), kept, paid: siteHasAccess(site, now) });
 }
 // ─── A hosted site on its owner's own domain (domain.js) ─────────────────────
 
@@ -2770,7 +2770,7 @@ export async function noticeEndingHosting(env, now = Date.now()) {
       if (!end) { undated.push(r); continue; }
       // Not for a site that never went up: nothing of it is online.
       if (!mailOn || out.sent >= MAILS_PER_RUN || !r.deployed_at || !mailAddress(r.email)) continue;
-      const about = { origin: r.origin, plan: r.plan, repo: r.repo, endsAt: end, pastDue: r.status === 'past_due', dashboard, kept: !!r.kept, domain: r.domain || null, registered: await registeredFor(env, r.id) };
+      const about = { origin: r.origin, plan: r.plan, repo: r.repo, endsAt: end, pastDue: r.status === 'past_due', dashboard, kept: !!r.kept, domain: r.domain || null, registered: await registeredFor(env, r.id), timeZone: operatorTimeZone(env) };
       let res;
       if (now >= end - HOSTING_NOTICE_DAYS * 86400 * 1000) {
         // The last notice names the day the site really comes down: its own
@@ -5307,7 +5307,7 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     const row = hostingOn(env) ? await hostingRow(env, site.id) : null;
     // A site whose files Kiln keeps: its owner has never seen a repository, and the list is worded for them (sitecheck.js).
     const isKept = !!(await keptSite(env, site.id));
-    const hosting = row ? publicHosting(row, { repo: site.repo, planEnded: Number(site.access_until) || null, kept: isKept, paid: access }) : null;
+    const hosting = row ? publicHosting(row, { repo: site.repo, planEnded: Number(site.access_until) || null, timeZone: operatorTimeZone(env), kept: isKept, paid: access }) : null;
     const up = !!(hosting && hosting.url && (hosting.state === 'live' || hosting.serving));
     const down = hosting && !up
       ? hosting.error || (hosting.state === 'ended' ? 'Kiln took this site down from its hosting.' : 'Kiln is putting this site up now. Check again in a minute.')
@@ -6082,6 +6082,10 @@ async function stripeSubscriptionChanged(env, type, sub, at) {
     resumed: type !== 'customer.subscription.deleted' && state.access === 'yes' && state.status === 'active' });
   if (ending) await alertCancelling(env, site, { subId, until: end, told: why, trial: sub.status === 'trialing' });
   if (why?.fresh) await alertSaidWhyCancelled(env, site, { subId, label: why.label, note: why.note });
+  // Stripe's "past due" can get here before its notice of the charge that failed (stripePaymentFailed), which is then older
+  // than the last change and says nothing. The operator is told from whichever comes first: the mark holds the invoice, so once.
+  const unpaid = sub.status === 'past_due' && was && was.status !== 'past_due' ? idOf(sub.latest_invoice) : null;
+  if (unpaid) await alertPaymentFailed(env, site, { invoice: unpaid, at, until: applied.until, emails: await writesAboutCard(env, site.id, { operatorId: await operatorAccountId(env) }) });
   await notifyOwner(env, `Kiln billing: ${type} → ${state.status}`, [
     `Site: ${site.repo || site.id} (${site.origin || 'origin unknown'})`,
     `Status: ${state.status}${applied.until ? `, access until ${new Date(applied.until).toISOString()}` : ''}`,
@@ -6351,6 +6355,19 @@ async function operatorAccountId(env) {
   } catch { /* an account that cannot be found is nobody's */ }
   return null;
 }
+
+/**
+ * The operator's own accounts, as the admin page knows them (buildCustomers): the operator's account, another that
+ * signs in with the same confirmed address, and any left off the list as the operator's own. It throws when they
+ * cannot be read.
+ */
+async function ownAccountIds(env) {
+  const people = buildCustomers(await customerAccounts(env), [], { asking: await operatorAccountId(env), card: await cardFactsOrNone(env) });
+  return people.customers.filter(c => c.operator || c.off_list?.reason === 'mine').map(c => c.id);
+}
+
+/** The five-minute job's daily totals (daily-totals.js), with whose sites are the operator's own. It is not called while DAILY_TOTALS is off. */
+export const writeDailyTotals = (env) => runDailyTotals(env, { ownAccounts: () => ownAccountIds(env) });
 
 /**
  * "Write to these people today" as the admin page shows it at this moment,
