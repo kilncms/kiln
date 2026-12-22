@@ -40,12 +40,12 @@ function loadShim(pathname, store, { hash = '', answer = Promise.resolve({ ok: t
     setTimeout: () => 0,
   };
   vm.runInNewContext(SHIM, context);
-  const buttons = made.filter(m => typeof m.onclick === 'function');
-  return { window, replaced, added, sent, urls, location, buttons };
+  return { window, replaced, added, sent, urls, location, get buttons() { return made.filter(m => typeof m.onclick === 'function'); } };
 }
 
-test('owner session: the GitHub sign-in asks the worker to keep the token, for this repository', () => {
+test('owner session: the GitHub sign-in asks the worker to keep the token, for this repository', async () => {
   const page = loadShim('/kiln', {});
+  await new Promise(r => setTimeout(r, 5));   // the card asks the service which ways there are
   // Each sign-in button sends the browser to its address.
   const hrefs = page.buttons.map(b => { b.onclick(); return page.location.href; });
   const github = new URL(hrefs.find(h => /\/auth\/login\?/.test(h)));

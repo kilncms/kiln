@@ -195,3 +195,14 @@ test('+ Add section: a library comes first, and one that cannot be read hides no
   assert.deepEqual(p.list, ['On this page', 'Tours', 'Bread']);
   assert.match(p.wait.textContent, /could not be read/);
 });
+
+test('own sections: a slider that fades keeps one slide up in the copy, and what waits to fade in is there from the start', () => {
+  const slick = (n, i) => `<div class="slide" style="width: 800px; position: relative; left: ${-800 * i}px; top: 0px; z-index: ${i ? 998 : 999}; opacity: ${i ? 0 : 1};"><p>Review ${n} says that it was a very good stay</p></div>`;
+  const swiper = (n, i) => `<div class="slide" style="opacity: ${i ? 0 : 1}; transform: translate3d(${-1200 * i}px, 0px, 0px);"><p>Story ${n} says that it was a very good stay</p></div>`;
+  const fades = (n, i) => `<div class="slide" style="opacity: ${i ? 0 : 1}; transform: translateY(${i ? 20 : 0}px);"><p>Card ${n} says that it was a very good stay</p></div>`;
+  for (const [make, left] of [[slick, 2], [swiper, 2], [fades, 0]]) {
+    const here = pageOf(`<h1>Mill</h1><section><h2>Guests</h2><div class="stage">${['one', 'two', 'three'].map(make).join('')}</div></section><section><h2>Hours</h2><p>Open from nine until five</p></section>`);
+    const { made } = put({ here, pick: 'Guests', behind: 'Hours' });
+    assert.equal((made.html.match(/opacity: 0/g) || []).length, left, make.name);
+  }
+});

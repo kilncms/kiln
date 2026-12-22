@@ -99,6 +99,7 @@ import { holdsBlocks, BLOCK_CMDS, NO_LIST_HERE, NO_FORMAT_HERE, NO_LIST_TITLE, h
 import { richHtml, headingsOf } from './paste-rich.js';
 import { newWords, newDetails } from './new-words.js';
 import { pressList, afterUndo, backspaceInList, endOf, holdsLoose, tidyTyped, newSteps } from './list-button.js';
+import { notForText, showAsKept } from './looks.js';
 import { askFirst, askWhich, tell, ownDialogCopy } from './own-dialogs.js';
 import { offersWholePage, wholePagePass, wholePageWrite, wholePageCopy, wholePageMessage, servesMarks, wholePageNote, fileIsBehind,
   WHOLE_PAGE_NOTE, WHOLE_PAGE_BUTTON, WHOLE_PAGE_READING, WHOLE_PAGE_SAVING, WHOLE_PAGE_SAVED, WHOLE_PAGE_RELOAD, WHOLE_PAGE_NOT_DONE, WHOLE_PAGE_WHY } from './whole-page.js';
@@ -2954,8 +2955,10 @@ document.addEventListener('beforeinput', (e) => {
   pressList(el, cmd, browserList());
 }, true);
 document.addEventListener('input', (e) => {
-  const el = /^history/.test(e.inputType || '') ? richPartAt(e.target) : null;
-  if (el) afterUndo(el, e.inputType, browserList());
+  const el = richPartAt(e.target);
+  if (!el) return;
+  if (/^history/.test(e.inputType || '')) afterUndo(el, e.inputType, browserList());
+  showAsKept(el);
 }, true);
 
 /**
@@ -7371,7 +7374,7 @@ function newContent() {
         const made = await createNew({
           gh: state.gh, repo: cfg.repo, branch, root, kind, title, slug, line: chosen.line, date: kind === 'post' ? dateHere() : '',
           start: chosen.start, starts: chosen.compare, list: chosen.list, seen: chosen.seen, mine: canChange, menuKey: chosen.menuKey, origin: location.origin, ready,
-          draft: (html, keys) => aiDraft(html, [keys.body]), members,
+          draft: (html, keys) => aiDraft(html, [keys.body]), notForText, members,
           onStep: (step) => { status.textContent = step.step === 'menu' ? `Putting it in the menu… ${step.done}/${step.of}` : ownerWords('Saving to GitHub…', state.kept); },
         });
         _sitePagesCache = null;
