@@ -239,6 +239,10 @@ const TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 
 const TAKE = "document.querySelectorAll('.gone').forEach(e => e.remove());", RED = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="90" height="30"><rect width="90" height="30" fill="#c00"/></svg>')}`;
 const SOFT = "document.querySelectorAll('.soft').forEach(e => { e.style.display = 'none'; });", PHONES = '@media(min-width:800px){.q{display:none}}@media(max-width:799px){.wide{display:none}}';
 const TRAPS = {
+  // the script writes on the page that this is a phone, and the menu's look goes by it
+  phone: { header: T + NAV(''), css: `${Q}@media(max-width:799px){.q ul{display:grid;grid-template-columns:repeat(4,1fr)}.phone .q ul{grid-template-columns:1fr}.phone .q li{padding:9px}}`, js: `const fit = () => document.body.classList.toggle('phone', innerWidth < 800); fit(); addEventListener('resize', fit); ${OPENS}` },
+  // its button opens nothing any more once the page was scrolled to its end
+  spent: { header: T + NAV(''), css: Q, js: `${OPENS}const t = document.querySelector('.t'); addEventListener('scroll', () => { if (scrollY > 300) t.onclick = null; });` },
   // the script writes other words over those in the page, in the menu and beside it
   words: { header: T + NAV('<li class="who"><a href="/words/#a">Welcome back, Anna</a></li>'), css: Q, js: `document.querySelector('.who a').textContent = 'Sign in'; document.querySelector('.cost').textContent = 'From 19'; ${OPENS}`, after: '<p class="cost">Dealer price 12</p>' },
   // not words, and not links
@@ -473,7 +477,7 @@ for (const kind of ['keeps', 'lists', 'bar', 'pair']) {
     if (kind === 'lists') { for (const w of ['Thing1', 'Thing17', 'Zebra']) assert.ok(now.opens.has(w), `${w} opens by its button`); assert.ok(!now.opens.has('Staff rota')); }
   });
 }
-for (const kind of ['words', 'things', 'again', 'last', 'fold']) {
+for (const kind of ['words', 'things', 'again', 'last', 'fold', 'phone', 'spent']) {
   test(`seen, in a browser: nothing comes in sight with the copy's menu that was not in the old one: ${kind}`, { skip: SKIP, timeout: 900000 }, async () => {
     const now = await holdsBack(kind, 'traps'), { b, url } = await ready('traps'), page = await b.newPage({ viewport: { width: 390, height: 844 } });
     try {
@@ -481,6 +485,11 @@ for (const kind of ['words', 'things', 'again', 'last', 'fold']) {
       if (kind === 'fold') assert.ok(now.opens.has('Wedding cake') && !now.opens.has('Cost list'), 'the list opens in the copy');
       if (kind === 'words') assert.ok(now.wide.some(w => w.startsWith('Welcome back, Anna @')) && now.wide.some(w => w.startsWith('Dealer price 12 @')), 'the rest of the page is no matter of the menu');
       await page.goto(`${url}/${kind}/`); await press(page);
+      if (kind === 'phone') {
+        assert.deepEqual(await page.evaluate(() => { const at = [...document.querySelectorAll('#p li')].slice(0, 2).map(e => e.getBoundingClientRect()); return [at[1].top > at[0].top + 20, document.body.classList.contains('phone')]; }), [true, true], 'one link under the other, as on the old phone');
+        await page.keyboard.press('Escape');
+        assert.equal(await page.evaluate(() => document.body.classList.contains('phone')), false, 'and the page itself is as it was');
+      }
       if (kind === 'again') assert.equal(await page.evaluate(() => [...document.querySelectorAll('a[href$="#in"]')].filter(a => a.checkVisibility()).length), 0, 'the same word at another address is no excuse');
       if (kind === 'last') {
         assert.ok((await inSight(page)).includes('Call now'));
