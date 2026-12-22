@@ -92,6 +92,17 @@
  * nothing; in a rich area a list is made, not nested in its paragraph, with
  * the cursor where it was; a link typed as "example.com" goes to https://,
  * an email address to mailto:, and "about.html" stays as typed.
+ * Writing ("writing"): in rich parts of several shapes, the Bullet list and
+ * Numbered list buttons on an empty line, a line with words and several lines,
+ * pressed once, twice and with Enter, Backspace, Undo and Redo after them; each
+ * run ends by typing where the cursor is, and what is kept must be exactly the
+ * paragraphs and lists a person sees. The browsers differ here: run it with
+ * UI_CHECK_BROWSER=firefox and =webkit too.
+ * Pasting ("pasting"): what Word, Google Docs, Pages and another web page put
+ * on the clipboard (test/pasted.js) comes into a rich part as headings,
+ * paragraphs and lists with none of the look it had; words with no formatting,
+ * a paste inside a list and one inside a sentence go where they always did;
+ * and what is cut out of a part and pasted back is as it was. Three browsers.
  * The keyboard ("keyboard"): with no mouse, Tab reaches every editable part,
  * each with a focus ring and a name; Enter opens a part as a click does; Tab
  * goes from the box to its toolbar (every button named, Bold saying whether it
@@ -135,6 +146,7 @@ import path from 'node:path';
 import { wholePagePass, markedWords } from '../src/editor/whole-page.js';
 import { onlyAddsMarks } from '../src/autotag.js';
 import { FORM_TEMPLATES, formHtml as kilnFormHtml } from '../src/editor/forms-panel.js';
+import * as PASTED from '../test/pasted.js';
 
 // Playwright is not a dependency of this repo: point PLAYWRIGHT_DIR at an installed copy,
 // or install it here (npm i --no-save playwright) and the plain name resolves.
@@ -149,8 +161,9 @@ if (!URL_ARG) {
   console.error('usage: node scripts/ui-check.mjs <url of a locally served sandbox site> [--shots <dir>] [--only <pass>]');
   process.exit(2);
 }
-let chromium;
-try { ({ chromium } = createRequire(import.meta.url)(PLAYWRIGHT_DIR)); } catch (err) {
+const BROWSER = process.env.UI_CHECK_BROWSER || 'chromium';   // or firefox, webkit: for the passes about typing ("writing")
+let engine;
+try { engine = createRequire(import.meta.url)(PLAYWRIGHT_DIR)[BROWSER]; } catch (err) {
   console.error(`ui-check: could not load Playwright from ${PLAYWRIGHT_DIR}\n  set PLAYWRIGHT_DIR to an installed "playwright" package directory\n  (${err.message})`);
   process.exit(2);
 }
@@ -1820,9 +1833,14 @@ async function runListsAndLinks(browser, size) {
     await press(btn(cmd));
     await page.waitForTimeout(250);
     await page.keyboard.type(' and more');
+    // while it is typed the list stands inside its paragraph, for the browser's undo: what is kept, and shown from then on, is what counts
+    await press(page.locator('#kiln-toolbar .kiln-tb-save'));
+    await page.waitForTimeout(250);
     const html = (await rich.innerHTML()).replace(/&nbsp;/g, ' ');
     check(scope, `in a rich area it makes a list, not inside a paragraph, and the words typed next go at the end of the item`, html === `<${tag}><li>Rich area words and more</li></${tag}>`, html.slice(0, 90));
-    await shut();
+    await press(page.locator('#kiln-undo-btn'));
+    await page.waitForTimeout(300);
+    check(scope, 'and Undo has the paragraph back', (await rich.innerHTML()) === '<p>Rich area words</p>');
   }
 
   const body = page.locator('p[data-cms]').filter({ hasText: /\w{4}/ }).nth(1);
@@ -1844,6 +1862,210 @@ async function runListsAndLinks(browser, size) {
     check(scope, `a link typed as "${typed}" goes to ${want}`, got === want, got);
   }
   await shut();
+  check(scope, 'no errors on the page', errors.length === 0, errors[0] || '');
+  await context.close();
+}
+
+/**
+ * Lists as a person makes them. Each line: what the part holds, where the
+ * cursor (or the selection) is, given as [text, character] or two of them,
+ * what is pressed, and what the page keeps. LIST is the tag of the button.
+ */
+const LIST_RUNS = [
+  ['a new list after a line', '<p>What to bring:</p>', null, ['Enter', 'list', '+A jar', 'Enter', '+Gloves', 'Enter', 'Enter', '+See you'], '<p>What to bring:</p><LIST><li>A jar</li><li>Gloves</li></LIST><p>See you</p>'],
+  ['a line with words, cursor at its end', '<p>What to bring:</p>', null, ['list', '+#'], '<LIST><li>What to bring:#</li></LIST>'],
+  ['a line with words, cursor at its start', '<p>What to bring:</p>', [[0, 0]], ['list', '+#'], '<LIST><li>#What to bring:</li></LIST>'],
+  ['the middle line, cursor inside a word', '<p>One</p><p>Two <b>bold</b> words</p><p>Three</p>', [[2, 2]], ['list', '+#'], '<p>One</p><LIST><li>Two <b>bo#ld</b> words</li></LIST><p>Three</p>'],
+  ['the last line of several', '<p>One</p><p>Two</p>', null, ['list', '+#', 'Enter', '+Three'], '<p>One</p><LIST><li>Two#</li><li>Three</li></LIST>'],
+  ['an empty line between two others', '<p>One</p><p>Two</p><p>Three</p>', [[1, 3]], ['Enter', 'list', '+#'], '<p>One</p><p>Two</p><LIST><li>#</li></LIST><p>Three</p>'],
+  ['several lines, the selection kept', '<p>One</p><p>Two</p><p>Three</p>', [[0, 1], [1, 2]], ['list', 'ArrowRight', '+#'], '<LIST><li>One</li><li>Tw#o</li></LIST><p>Three</p>'],
+  ['every line of the part', '<p>One</p><p>Two</p><p>Three</p>', [[0, 0], [2, 5]], ['list', 'ArrowRight', '+#'], '<LIST><li>One</li><li>Two</li><li>Three#</li></LIST>'],
+  ['a line with others around it in one paragraph', '<p>One<br>Two<br>Three</p>', [[1, 1]], ['list', '+#'], '<p>One</p><LIST><li>T#wo</li></LIST><p>Three</p>'],
+  ['pressed again on a line with words', '<p>One</p><p>Two</p><p>Three</p>', [[1, 1]], ['list', 'list', '+#'], '<p>One</p><p>T#wo</p><p>Three</p>'],
+  ['pressed again on a new empty line', '<p>One</p>', null, ['Enter', 'list', 'list', '+#'], '<p>One</p><p>#</p>'],
+  ['pressed again on several lines', '<p>One</p><p>Two</p><p>Three</p>', [[0, 1], [1, 2]], ['list', 'list', 'ArrowRight', '+#'], '<p>One</p><p>Tw#o</p><p>Three</p>'],
+  ['the site\'s own list turned back', '<p>We open:</p><LIST><li>Monday</li><li>Tuesday</li></LIST><p>Bye</p>', [[1, 0], [2, 7]], ['list', 'ArrowRight', '+#'], '<p>We open:</p><p>Monday</p><p>Tuesday#</p><p>Bye</p>'],
+  ['one item of the site\'s own list turned back', '<LIST><li>Monday</li><li>Tuesday</li><li>Friday</li></LIST>', [[1, 3]], ['list', '+#'], '<LIST><li>Monday</li></LIST><p>Tue#sday</p><LIST><li>Friday</li></LIST>'],
+  ['Undo after several lines were turned back', '<LIST><li>Monday</li><li>Tuesday</li></LIST>', [[0, 1], [1, 2]], ['list', 'undo', 'ArrowRight', '+#'], '<LIST><li>Monday</li><li>Tu#esday</li></LIST>'],
+  ['Undo, then Redo, after several lines were turned back', '<LIST><li>Monday</li><li>Tuesday</li></LIST>', [[0, 1], [1, 2]], ['list', 'undo', 'redo', 'ArrowRight', '+#'], '<p>Monday</p><p>Tu#esday</p>'],
+  ['Undo of a new list', '<p>One</p><p>Two</p>', [[0, 2]], ['list', 'undo', '+#'], '<p>On#e</p><p>Two</p>'],
+  ['Undo and Redo of a new list', '<p>One</p><p>Two</p>', [[0, 2]], ['list', 'undo', 'redo', '+#'], '<LIST><li>On#e</li></LIST><p>Two</p>'],
+  ['Backspace at once', '<p>One</p>', null, ['Enter', 'list', 'Backspace', '+#'], '<p>One</p><p>#</p>'],
+  ['Backspace at the start of a list with words', '<p>One</p><p>Two</p><p>Three</p>', [[1, 0], [2, 1]], ['list', 'ArrowLeft', 'Backspace', '+#'], '<p>One</p><p>#Two</p><LIST><li>Three</li></LIST>'],
+  ['Backspace at the start, then Undo', '<p>One</p><LIST><li>Two</li></LIST>', [[1, 0]], ['Backspace', 'undo', '+#'], '<p>One</p><LIST><li>#Two</li></LIST>'],
+  ['Backspace in the words of a list is only Backspace', '<LIST><li>Two</li><li>Three</li></LIST>', [[0, 2]], ['Backspace', '+#'], '<LIST><li>T#o</li><li>Three</li></LIST>'],
+  ['Backspace at the start of a later item joins it to the one above', '<LIST><li>Two</li><li>Three</li></LIST>', [[1, 0]], ['Backspace', '+#'], '<LIST><li>Two#Three</li></LIST>'],
+  ['the other kind of list', '<LIST><li>Two</li></LIST>', [[0, 1]], ['other', '+#'], '<OTHER><li>T#wo</li></OTHER>'],
+  ['a part with no paragraph in it', 'Loose words', null, ['list', '+#'], '<LIST><li>Loose words#</li></LIST>'],
+  ['a new list after words in no paragraph', 'Loose words', null, ['Enter', 'list', '+#'], /^(?:<p>)?Loose words(?:<\/p>)?<LIST><li>#<\/li><\/LIST>$/],
+  ['a second line after words in no paragraph', 'Loose words', null, ['Enter', '+More'], /^(?:<p>)?Loose words(?:<\/p>)?<p>More<\/p>$/],
+  ['a line with a class of the site', '<p class="kw-lede">Two</p><p>Three</p>', [[0, 1]], ['list', 'list', '+#'], /^<p(?: class="kw-lede")?>T#wo<\/p><p>Three<\/p>$/],
+  ['a heading', '<h3>Two</h3><p>Three</p>', [[0, 1]], ['list', '+#'], /^<LIST><li>(?:<h3>)?T#wo(?:<\/h3>)?<\/li><\/LIST><p>Three<\/p>$/],
+  ['a list button pressed on an empty line, and nothing typed', '<p>One</p>', null, ['Enter', 'list'], '<p>One</p>'],
+  ['a part laid out over several lines of its file', '\n  <p>One\n  two</p>\n  <p>\n    Three four\n  </p>\n', [[3, 11]], ['list', '+#'], /^\s*<p>One\s+two<\/p>\s*<LIST><li>\s*Three #four\s*<\/li><\/LIST>\s*$/],
+];
+
+async function runWriting(browser, size) {
+  const phone = size.width < 600;
+  const scope = `${size.width}x${size.height} writing`;
+  const context = await browser.newContext({ viewport: size, ...(phone && BROWSER !== 'firefox' ? { isMobile: true, hasTouch: true } : {}) });
+  await context.addInitScript(() => { try { localStorage.setItem('kiln_guide', '1'); } catch { /* ignore */ } });
+  const front = new URL(URL_ARG).href;
+  const kinds = [['UL', 'insertUnorderedList'], ['OL', 'insertOrderedList']];
+  const as = (html, k) => String(html).replace(/LIST/g, kinds[k][0].toLowerCase()).replace(/OTHER/g, kinds[1 - k][0].toLowerCase());
+  const parts = LIST_RUNS.flatMap((r, i) => kinds.map((_, k) => `<div data-cms="writing_${i}_${k}">${as(r[1], k)}</div>`)).join('\n');
+  await context.route('**/*', async (route) => {
+    const u = route.request().url();
+    if (u === front) {
+      const res = await route.fetch();
+      return route.fulfill({ response: res, body: (await res.text()).replace(/<h2\b[^>]*\bdata-cms="[^"]+"[^>]*>/, (h2) => `${parts}\n${h2}`) });
+    }
+    return u.startsWith(ORIGIN) || u.startsWith('data:') || u.startsWith('blob:') ? route.continue() : route.abort();
+  });
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  const fresh = async () => {
+    await page.goto(URL_ARG, { waitUntil: 'load' });
+    if (await page.evaluate(() => { const n = Object.keys(localStorage).filter(k => /pending|draft/.test(k)); n.forEach(k => localStorage.removeItem(k)); return n.length; })) await page.goto(URL_ARG, { waitUntil: 'load' });
+    await page.locator('#kiln-fab').waitFor({ state: 'visible', timeout: 15000 });
+    await page.waitForTimeout(500);
+  };
+  await fresh();
+  const press = async (cmd) => { const b = page.locator(`#kiln-toolbar [data-cmd="${cmd}"]`); await (phone && BROWSER !== 'firefox' ? b.tap() : b.click()); };
+  for (let i = 0; i < LIST_RUNS.length; i++) for (let k = 0; k < 2; k++) {
+    const [name, , at, steps, want] = LIST_RUNS[i], key = `writing_${i}_${k}`;
+    const part = page.locator(`[data-cms="${key}"]`);
+    // Driven like this, Safari takes back the edits of every part at once: Undo is tried on a page with no other edit
+    if (BROWSER === 'webkit' && steps.includes('undo')) await fresh();
+    await part.scrollIntoViewIfNeeded();
+    await (phone && BROWSER !== 'firefox' ? part.tap() : part.click());
+    await page.locator('#kiln-toolbar').waitFor({ state: 'visible' });
+    if (at) await part.evaluate((el, [a, f]) => {
+      const texts = [], w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      while (w.nextNode()) texts.push(w.currentNode);
+      const [n, o] = a, [m, q] = f || a;
+      getSelection().setBaseAndExtent(texts[n], o, texts[m], q);
+    }, at);
+    for (const s of steps) {
+      if (s === 'list') await press(kinds[k][1]);
+      else if (s === 'other') await press(kinds[1 - k][1]);
+      else if (s === 'undo') await page.keyboard.press('ControlOrMeta+z');
+      else if (s === 'redo') await page.keyboard.press('ControlOrMeta+Shift+z');
+      else if (s[0] === '+') await page.keyboard.type(s.slice(1));
+      else await page.keyboard.press(s);
+      if (s === 'undo' || s === 'redo') await page.waitForTimeout(120);   // Safari's undo is not at once
+    }
+    await page.waitForTimeout(30);
+    const kept = () => page.evaluate((q) => { for (let j = 0; j < localStorage.length; j++) { try { const v = JSON.parse(localStorage.getItem(localStorage.key(j))); if (v?.edits?.[q]) return v.edits[q].html ?? null; } catch { /* not ours */ } } return null; }, key);
+    await page.locator('#kiln-toolbar .kiln-tb-save').click();
+    await page.waitForTimeout(30);
+    const got = (await part.innerHTML()).replace(/&nbsp;/g, ' ');
+    const should = want instanceof RegExp ? new RegExp(as(want.source, k)) : as(want, k);
+    check(scope, `${k ? 'Numbered' : 'Bullet'} list, ${name}`, want instanceof RegExp ? should.test(got) : got === should, got.slice(0, 160));
+    const store = await kept();
+    if (store !== null) check(scope, `${k ? 'Numbered' : 'Bullet'} list, ${name}: what is kept is what is shown`, store.replace(/&nbsp;/g, ' ') === got, store.slice(0, 160));
+  }
+  check(scope, 'no errors on the page', errors.length === 0, errors[0] || '');
+  await context.close();
+}
+
+const plain = (text) => ({ text });
+/** Pastes: the part, the cursor, the clipboard, and what the page keeps ("#" is typed after it). */
+const PASTE_RUNS = [
+  ...Object.entries(PASTED).filter(([, clip]) => /^<h2>|^<p>/.test(clip.gives)).map(([name, clip]) => [`${name} on a new line`, '<p>Before</p>', null, clip, (got) => got.replace('#', '') === `<p>Before</p>${clip.gives}`, ['Enter']]),
+  ['a few words inside a sentence', '<p>One two</p>', [[0, 4]], PASTED.FEW_WORDS, '<p>One a few <b>red</b> words#two</p>'],
+  ['a few words inside a list', '<ul><li>One</li><li>Two</li></ul>', [[0, 3]], PASTED.FEW_WORDS, '<ul><li>Onea few <b>red</b> words#</li><li>Two</li></ul>'],
+  ['a list inside a list', '<ul><li>One</li><li>Two</li></ul>', [[0, 3]], { text: 'A\nB', html: '<ul style="color:red"><li style="font:9px Times"><span style="color:red">A</span></li><li>B</li></ul>' }, /^<ul><li>One(?:<\/li><li>)?A<\/li><li>B#<\/li><li>Two<\/li><\/ul>$/, ],
+  ['two paragraphs in the middle of one', '<p>One two</p>', [[0, 3]], { text: 'A\n\nB', html: '<p style="color:red">A</p><p style="color:red">B</p>' }, (got) => /^<p>One(?:<\/p><p>)?A<\/p><p>B#(?:<\/p><p>)? two<\/p>$/.test(got)],
+  ['words with no formatting', '<p>One two</p>', [[0, 4]], plain('red '), '<p>One red #two</p>'],
+];
+
+async function runPasting(browser, size) {
+  const phone = size.width < 600;
+  const scope = `${size.width}x${size.height} pasting`;
+  const context = await browser.newContext({ viewport: size, ...(phone && BROWSER !== 'firefox' ? { isMobile: true, hasTouch: true } : {}) });
+  await context.addInitScript(() => { try { localStorage.setItem('kiln_guide', '1'); } catch { /* ignore */ } });
+  const front = new URL(URL_ARG).href;
+  const parts = [...PASTE_RUNS.map((r, i) => `<div data-cms="pasting_${i}">${r[1]}</div>`), '<div data-cms="pasting_own"><p>One <span class="kw-own">styled</span> word</p><p>Two</p></div>', '<div data-cms="pasting_undo"><p>Before</p></div>'].join('\n');
+  await context.route('**/*', async (route) => {
+    const u = route.request().url();
+    if (u === front) {
+      const res = await route.fetch();
+      return route.fulfill({ response: res, body: (await res.text()).replace(/<h2\b[^>]*\bdata-cms="[^"]+"[^>]*>/, (h2) => `${parts}\n${h2}`) });
+    }
+    return u.startsWith(ORIGIN) || u.startsWith('data:') || u.startsWith('blob:') ? route.continue() : route.abort();
+  });
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  await page.goto(URL_ARG, { waitUntil: 'load' });
+  await page.locator('#kiln-fab').waitFor({ state: 'visible', timeout: 15000 });
+  await page.waitForTimeout(500);
+  const open = async (key, at) => {
+    const part = page.locator(`[data-cms="${key}"]`);
+    await part.scrollIntoViewIfNeeded();
+    await (phone && BROWSER !== 'firefox' ? part.tap() : part.click());
+    await page.locator('#kiln-toolbar').waitFor({ state: 'visible' });
+    if (at) await part.evaluate((el, [a, f]) => {
+      const texts = [], w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      while (w.nextNode()) texts.push(w.currentNode);
+      const [n, o] = a, [m, q] = f || a;
+      getSelection().setBaseAndExtent(texts[n], o, texts[m], q);
+    }, at);
+    return part;
+  };
+  const done = async (part) => { await page.waitForTimeout(40); await page.locator('#kiln-toolbar .kiln-tb-save').click(); await page.waitForTimeout(40); return (await part.innerHTML()).replace(/&nbsp;/g, ' '); };
+  for (let i = 0; i < PASTE_RUNS.length; i++) {
+    const [name, , at, clip, want, keys = []] = PASTE_RUNS[i];
+    const part = await open(`pasting_${i}`, at);
+    for (const k of keys) await page.keyboard.press(k);
+    // A paste event with the clipboard's two forms; one the editor leaves alone is the browser's, which here is the same words typed.
+    // Firefox gives a made-up paste event no clipboard: there the two forms are copied, and pasted with the keys.
+    let taken;
+    if (BROWSER === 'firefox') {
+      await page.evaluate((c) => {
+        window.addEventListener('copy', (e) => { e.preventDefault(); e.stopImmediatePropagation(); e.clipboardData.setData('text/plain', c.text); if (c.html) e.clipboardData.setData('text/html', c.html); }, { capture: true, once: true });
+        window.addEventListener('paste', (e) => { window.kwTaken = e.defaultPrevented; }, { once: true });
+      }, clip);
+      await page.keyboard.press('ControlOrMeta+c');
+      await page.waitForTimeout(60);
+      await page.keyboard.press('ControlOrMeta+v');
+      await page.waitForTimeout(100);
+      taken = await page.evaluate(() => window.kwTaken);
+    } else taken = await part.evaluate((el, c) => {
+      const data = new DataTransfer(); data.setData('text/plain', c.text); if (c.html) data.setData('text/html', c.html);
+      return !el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+    }, clip);
+    check(scope, `${name}: ${clip.html ? 'the editor brings it in' : 'is left to the browser'}`, taken === !!clip.html);
+    if (!taken && BROWSER !== 'firefox') await page.keyboard.insertText(clip.text);
+    await page.keyboard.type('#');
+    if (name === 'WORD on a new line' && SHOTS) await page.screenshot({ path: path.join(SHOTS, `paste-word-${size.width}.png`) });
+    const got = await done(part);
+    check(scope, `${name}: the words with what they are, and nothing of how they looked`, typeof want === 'function' ? want(got) : want instanceof RegExp ? want.test(got) : got === want, got);
+  }
+  // cut out of the part and put back: the site's own class is there still. Not in Safari: driven like this it
+  // writes to the clipboard of the person whose computer this is, where the other two keep one of their own.
+  if (BROWSER !== 'webkit') {
+  const own = await open('pasting_own', [[0, 0], [2, 5]]);
+  await page.keyboard.press('ControlOrMeta+x');
+  await page.waitForTimeout(80);
+  await page.keyboard.press('ControlOrMeta+v');
+  await page.waitForTimeout(150);
+  const back = await done(own);
+  check(scope, 'words cut out of a part and pasted back are as they were', /^(?:<p>)?One <span class="kw-own">styled<\/span> word(?:<\/p>)?<p>Two<\/p>$/.test(back), back);
+  }
+  // one Undo takes a paste back whole
+  const again = await open('pasting_undo', null);
+  await page.keyboard.press('Enter');
+  if (BROWSER === 'chromium') {
+    await again.evaluate((el, c) => { const data = new DataTransfer(); data.setData('text/plain', c.text); data.setData('text/html', c.html); el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true })); }, PASTED.WORD);
+    await page.keyboard.press('ControlOrMeta+z');
+    await page.waitForTimeout(120);
+    await page.keyboard.type('#');
+    const undone = await done(again);
+    check(scope, 'one Undo takes a paste back whole, and the cursor is where it was', undone === '<p>Before</p><p>#</p>', undone);
+  } else await done(again);
   check(scope, 'no errors on the page', errors.length === 0, errors[0] || '');
   await context.close();
 }
@@ -6143,7 +6365,7 @@ async function runForms(browser, size) {
   }
 }
 
-const browser = await chromium.launch();
+const browser = await engine.launch();
 const guarded = async (label, fn) => {
   if (ONLY && !label.includes(ONLY)) return;
   // What stopped it, and on what: Playwright names the element it was waiting for on a later line.
@@ -6169,6 +6391,10 @@ try {
   for (const size of [SIZES[0], SIZES[1]]) await guarded(`${size.width}x${size.height} get Kiln    `, () => runGetKiln(browser, size));
   // lists and block styles only where they fit, the cursor kept after a list, a link typed without https://
   for (const size of [SIZES[0], SIZES[1]]) await guarded(`${size.width}x${size.height} lists and links`, () => runListsAndLinks(browser, size));
+  // lists made, left, taken back and undone in rich parts of several shapes, the cursor where it was
+  for (const size of [SIZES[0], SIZES[1]]) await guarded(`${size.width}x${size.height} writing`, () => runWriting(browser, size));
+  // what other programs put on the clipboard, pasted into a rich part
+  for (const size of [SIZES[0], SIZES[1]]) await guarded(`${size.width}x${size.height} pasting`, () => runPasting(browser, size));
   // no mouse: Tab, Enter, Esc and the arrow keys reach and edit every part, the toolbar, the dialogs and the menu
   for (const size of [SIZES[0], SIZES[1]]) await guarded(`${size.width}x${size.height} keyboard`, () => runKeyboard(browser, size));
   for (const size of [SIZES[0], SIZES[1]]) await guarded(`${size.width}x${size.height} signed in   `, () => runSignedIn(browser, size));

@@ -40,6 +40,7 @@ class Element extends Node {
   hasAttribute(n) { return this.attrs.some(a => a.name === n); }
   setAttribute(n, v) { const a = this.attrs.find(x => x.name === n); if (a) a.value = String(v); else this.attrs.push({ name: n, value: String(v) }); }
   removeAttribute(n) { this.attrs = this.attrs.filter(a => a.name !== n); }
+  get ownerDocument() { return { createElement: (tag) => new Element(tag) }; }
   get children() { return this.childNodes.filter(n => n.nodeType === 1); }
   get firstChild() { return this.childNodes[0] || null; }
   get textContent() { return this.childNodes.map(n => n.textContent).join(''); }
