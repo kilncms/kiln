@@ -1888,7 +1888,7 @@ async function runDueSchedules(env) {
         if (!itok) continue;
         const h = { Authorization: `Bearer ${itok}`, Accept: 'application/vnd.github+json', 'User-Agent': UA, 'Content-Type': 'application/json' };
         const cur = await fetch(`${GH}/repos/${target}/contents/${encodeURIComponent(v.path)}?ref=${v.branch}`, { headers: h });
-        const curJson = cur.ok ? await cur.json() : null;
+        const curJson = cur.ok ? await withContent(h, target, await cur.json()) : null;
         const sha = curJson ? curJson.sha : undefined;
         // Field-level edits: re-apply against the CURRENT source so anything
         // published in the meantime survives (same merge model as live editing).
@@ -1897,7 +1897,9 @@ async function runDueSchedules(env) {
         if (v.edits) {
           if (!curJson) continue;   // page vanished — leave the schedule for the next tick
           const source = utf8FromB64(curJson.content);
-          const { html } = applyEdits(source, v.edits);
+          const { html, applied } = applyEdits(source, v.edits);
+          // The parts it was to change are gone from the page: there is nothing to publish, now or later.
+          if (!applied.length) { console.log(`[kiln-cron] ${k.name} not published: its parts are no longer on the page`); await publishNotTaken(env, target, 'scheduled'); await drop(k.name); continue; }
           content = b64FromUtf8(html);
         }
         // The content guard, on the whole page as it would go out: each part was
@@ -2445,9 +2447,7 @@ async function suggestionDecide(request, env) {
     const res = await fetch(`${GH}/repos/${repo}/contents/${encodeURIComponent(sug.page)}`, { headers: h });
     if (res.status === 404) return null;
     if (!res.ok) throw new Error(`read ${res.status}`);
-    const cur = await res.json();
-    if (typeof cur.content !== 'string') throw new Error('unreadable content');
-    return cur;
+    return withContent(h, repo, await res.json());
   };
   try {
     for (let attempt = 0; attempt < 2; attempt++) {
@@ -2877,14 +2877,26 @@ async function aiAssist(request, env) {
 // re-applies the SAME edits against the re-fetched source (§8.2), so
 // concurrent edits to other fields survive.
 
+/**
+ * What GitHub answered about one file, with the file's content in it. For a file over 1 MB the answer names the file
+ * and leaves the content empty, so that one is read as a blob: an empty page is never taken for the real one.
+ */
+async function withContent(h, repo, cur) {
+  if (typeof cur?.content !== 'string') throw new Error('unreadable content');
+  if (cur.content || !cur.size) return cur;
+  const res = await fetch(`${GH}/repos/${repo}/git/blobs/${cur.sha}`, { headers: h });
+  if (!res.ok) throw new Error(`read ${res.status}`);
+  const { content } = await res.json();
+  if (!content) throw new Error('unreadable content');
+  return { ...cur, content };
+}
+
 /** Read one file's contents record at a ref. Returns the JSON, null on 404. */
 async function sourceRead(h, repo, file, ref) {
   const res = await fetch(`${GH}/repos/${repo}/contents/${encodeURIComponent(file)}?ref=${ref}`, { headers: h });
   if (res.status === 404) return null;
   if (!res.ok) throw new Error(`read ${res.status}`);
-  const cur = await res.json();
-  if (typeof cur.content !== 'string') throw new Error('unreadable content');
-  return cur;
+  return withContent(h, repo, await res.json());
 }
 
 /** Whether a file is in the repository at `ref` (a picture a commit is about to name). */
@@ -4720,8 +4732,9 @@ async function apiFields(request, env, url) {
     catch { return json({ error: 'could not read page' }, 502); }
     if (res.status === 404) continue;
     if (!res.ok) return json({ error: 'could not read page' }, 502);
-    const cur = await res.json();
-    if (typeof cur.content !== 'string') return json({ error: 'could not read page' }, 502);
+    let cur;
+    try { cur = await withContent(h, tok.repo, await res.json()); }
+    catch { return json({ error: 'could not read page' }, 502); }
     return json({ path: candidate, fields: apiFieldsFor(utf8FromB64(cur.content), tok.keys) });
   }
   return json({ error: 'page not found' }, 404);
@@ -4746,9 +4759,7 @@ async function apiEdits(request, env) {
     const res = await fetch(`${GH}/repos/${tok.repo}/contents/${encodeURIComponent(p)}`, { headers: h });
     if (res.status === 404) return null;
     if (!res.ok) throw new Error(`read ${res.status}`);
-    const cur = await res.json();
-    if (typeof cur.content !== 'string') throw new Error('unreadable content');
-    return cur;
+    return withContent(h, tok.repo, await res.json());
   };
 
   try {
@@ -5283,12 +5294,24 @@ async function ghProxy(request, env, ghPath) {
       if (strictUtf8FromB64(parsedBody.content) === null) return json({ ...NOT_UTF8, path: filePath }, 403);
       let oldHtml = null;
       if (curSha) {
+        // The page is compared with the file as the branch has it, not with whatever `sha` names: GitHub takes a new
+        // file with the sha of any blob, and an editor can make a blob. A second look, because a file saved a moment
+        // ago can still be missing from GitHub's answer.
         try {
           const itok0 = await installationToken(env, sess.repo);
-          const blob = await fetch(`${GH}/repos/${sess.repo}/git/blobs/${curSha}`,
-            { headers: { Authorization: `Bearer ${itok0}`, Accept: 'application/vnd.github+json', 'User-Agent': UA } });
-          if (blob.ok) { oldB64 = (await blob.json()).content; oldHtml = utf8FromB64(oldB64); }
-          else return json({ error: 'could not verify page content safely' }, 502);
+          const h0 = { Authorization: `Bearer ${itok0}`, Accept: 'application/vnd.github+json', 'User-Agent': UA };
+          const at = parsedBody.branch === undefined ? null : String(parsedBody.branch);
+          let now = null;
+          for (let look = 0; look < 2 && now?.sha !== curSha; look++) {
+            if (look) await new Promise(r => setTimeout(r, 700));
+            const res = await fetch(`${GH}/repos/${sess.repo}/contents/${filePath.split('/').map(encodeURIComponent).join('/')}${at === null ? '' : `?ref=${encodeURIComponent(at)}`}`, { headers: h0 });
+            if (!res.ok && res.status !== 404) return json({ error: 'could not verify page content safely' }, 502);
+            now = res.ok ? await res.json() : null;
+          }
+          // What GitHub itself answers for a file that has changed since it was read: the editor reads it again.
+          if (now?.sha !== curSha) return json({ message: `${filePath} does not match ${curSha}`, error: 'this page changed since it was read', code: 'changed' }, 409);
+          oldB64 = (await withContent(h0, sess.repo, now)).content;
+          oldHtml = utf8FromB64(oldB64);
         } catch { return json({ error: 'could not verify page content safely' }, 502); }
       }
       let bad = checkDocumentWrite(oldHtml, newHtml);

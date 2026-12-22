@@ -109,7 +109,7 @@ function stripe({ price = 'price_cloud', status = 'active', ending = false, curr
       const [credit, debit] = split(to, Number(body.get('proration_date')) || T0 / 1000);
       const now = body.get('proration_behavior') === 'always_invoice';
       (now ? s.charged : s.credited).push(credit + debit);
-      if (now) s.invoice = { id: `in_${s.charged.length}`, status: 'paid', billing_reason: 'subscription_update', created: (Number(body.get('proration_date')) || T0 / 1000) + 5, amount_paid: credit + debit, currency };
+      if (now) s.invoice = { id: `in_${s.charged.length}`, status: 'paid', billing_reason: 'subscription_update', created: (Number(body.get('proration_date')) || T0 / 1000) + 5, amount_paid: currency === 'usd' && credit + debit < 50 ? 0 : credit + debit, currency };
     }
     s.price = to;
     return jsonRes(sub());
@@ -322,6 +322,16 @@ test('Stripe counts, not the row: set to end, or a payment that failed a moment 
   assert.equal((await ask(env, s, { plan: 'managed' })).body.code, 'catching_up');
   assert.equal((await press(env, s, { plan: 'managed' })).status, 200);
   assert.deepEqual([row(env).plan, s.changes(), s.charged], ['managed', [], []]);
+});
+
+test('up on the last day: a difference Stripe is too small to charge is called that, before and after', { skip: d1Skip }, async () => {
+  const env = world(), day = 86400e3, s = stripe({ start: T0 - 29.1 * day, end: T0 + 0.9 * day });
+  put(env, 'own');
+  const p = (await ask(env, s, { plan: 'managed' })).body.preview;
+  assert.equal(p.today.cents, 0);
+  assert.match(p.say, /^Nothing is charged today\. \$0\.30 for Kiln Cloud \+ hosting until .+ is too little to charge by itself, so it is added to your next payment\. From .+ it is \$14\.99 a month, plus any tax\.$/);
+  const out = await press(env, s, { plan: 'managed', at: p.at });
+  assert.deepEqual([out.status, out.body.plan, out.body.charged], [200, 'managed', { cents: 0, currency: 'usd', text: '$0.00' }], 'the bill was read, and it took nothing');
 });
 
 test('free days with a card in: nothing is charged or credited either way, and the first payment is the new plan\'s', { skip: d1Skip }, async () => {

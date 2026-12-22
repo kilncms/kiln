@@ -243,7 +243,7 @@ test('editor session, normal: the check is one more KV read; GitHub is asked onc
     assert.equal(put.status, 201, JSON.stringify(put.json));
     assert.deepEqual(w.reads(), [`osess:${SESSION}`, `esess:${SESSION}`, `rsee:${OLD}`, `itok:${OLD}`, `itok:${OLD}`], 'four reads before sessions carried an id (the first asks whether the id is an owner session); the remembered answer is the fifth');
     assert.deepEqual(w.writes(), []);
-    assert.deepEqual(carriedOut(calls), [`GET /repos/${OLD}/git/blobs/cur`, `PUT /repos/${OLD}/contents/index.html`]);
+    assert.deepEqual(carriedOut(calls), [`GET /repos/${OLD}/contents/index.html?ref=main`, `PUT /repos/${OLD}/contents/index.html`]);
     assert.deepEqual(asks(calls), [], 'GitHub is not asked who the name is');
 
     // A read, and the worker's own routes: one read more each.

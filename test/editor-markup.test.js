@@ -134,3 +134,71 @@ test('a write whose address is not a plain path to a file is refused before anyt
     assert.equal(git.head(), before);
   }
 });
+
+test('a page sent with the sha of a loose blob is not taken for a page that is there already', async () => {
+  const evil = page('<script>run()</script>');
+  for (const path of ['new.html', 'plain.html']) {
+    const git = site(), before = git.head();
+    const r = await withFetch(git.handler, async () => {
+      const blob = await call(editor(), 'POST', `/gh/repos/${REPO}/git/blobs`, { body: { content: b64(evil), encoding: 'base64' } });
+      return call(editor(), 'PUT', `/gh/repos/${REPO}/contents/${path}`, { body: { message: 'x', content: b64(evil), branch: 'main', sha: blob.json.sha } });
+    });
+    assert.equal(r.status, 409, `${path}: ${JSON.stringify(r.json)}`);
+    assert.match(r.json.message, /does not match/, 'as GitHub says it, so the editor reads the page again');
+    assert.equal(git.head(), before);
+  }
+});
+
+test('no element may take the name of the page\'s own settings', async () => {
+  for (const how of WAYS) for (const [path, html] of [
+    ['plain.html', page('<a id="KILN" name="repo" href="https://o.example/a/b"></a><a id="KILN" name="worker" href="https://o.example"></a>')],
+    ['new.html', page('<img id="__KILN_MODE" src="/a.png">')],
+  ]) {
+    const git = site(), before = git.head();
+    const r = await save(git, editor(), how, path, html);
+    assert.equal(r.status, 403, `${how}, ${path}: ${JSON.stringify(r.json)}`);
+    assert.equal(git.head(), before);
+    const fine = await save(git, editor(), how, path, page('<h2 id="kiln">Our kiln</h2><a name="kiln-hours"></a>'));
+    assert.ok(fine.status < 300, `${how}, ${path}: ${JSON.stringify(fine.json)}`);
+  }
+});
+
+test('a page of tags one inside the other is refused at once, and never holds up the service', async () => {
+  const words = 'Plain words of a page. '.repeat(8000);
+  for (const deep of ['<noscript>', '<textarea>', '<template a="' + 'x'.repeat(400) + '">', '<!-- <b> --><noscript><!--<i>']) {
+    const git = site(), began = process.cpuUsage().user;
+    const r = await save(git, editor(), 'one file', 'plain.html', page(deep.repeat(800) + words));
+    const ms = (process.cpuUsage().user - began) / 1000;
+    assert.equal(r.status, 403, `${deep.slice(0, 20)}: ${JSON.stringify(r.json)}`);
+    assert.ok(ms < 4000, `${deep.slice(0, 20)} took ${Math.round(ms)} ms`);
+  }
+  // As deep as pages are: a tracking picture and an old embed kept for browsers without scripts.
+  const OLD = page('<noscript><noembed><b>x</b></noembed></noscript>');
+  const git = fakeGitHub({ repo: REPO, files: { 'index.html': OLD } });
+  assert.ok((await save(git, editor(), 'one file', 'index.html', OLD.replace('Words', 'New words'))).status < 300);
+});
+
+test('honest pages: a script line with a builder\'s own marks, a copied row with a tick box, a base of the site itself', async () => {
+  const git = fakeGitHub({ repo: REPO, files: { 'index.html': page('<ul><li><input type="checkbox" name="q" id="a">One</li></ul>') } });
+  const twice = page('<ul><li><input type="checkbox" name="q" id="a">One</li><li><input type="checkbox" name="q" id="b">Two</li></ul>');
+  assert.ok((await save(git, editor(), 'one file', 'index.html', twice)).status < 300, 'a copied row');
+  const scripts = page('<script src="/js/jquery.min.js" data-wp-strategy="defer" data-cfasync="false" fetchpriority="low" charset="utf-8" nonce="n"></script>');
+  assert.ok((await save(git, editor(), 'one file', 'new.html', scripts)).status < 300, 'a new page with the site\'s own script');
+  const main = page('<script src="/js/require.js" data-main="https://o.example/x"></script>');
+  assert.equal((await save(git, editor(), 'one file', 'other.html', main)).status, 403, 'data-main names a script of its own');
+});
+
+test('a scheduled change to a page over 1 MB keeps the page, and one whose part is gone publishes nothing', async () => {
+  const big = page(`<div>${'<p>Row of a long page.</p>'.repeat(48000)}</div>`);
+  assert.ok(big.length > 1024 * 1024);
+  const people = [{ email: 'sam@example.com', role: 'editor', name: 'Sam', paths: [''], keys: [], features: ['schedule'] }];
+  for (const admin of [true, false]) for (const [key, goes] of [['p', true], ['gone', false]]) {
+    const git = fakeGitHub({ repo: REPO, files: { 'index.html': big } }), before = git.head(), log = console.log;
+    const env = editor({ [`people:${REPO}`]: people, 'sched:one': { repo: REPO, path: 'index.html', branch: 'main', edits: [{ key, html: 'New words' }], message: 'x', at: Date.now() - 1000, by: 'Sam', byEmail: 'sam@example.com', admin } });
+    console.log = () => {};
+    try { await withFetch(git.handler, () => worker.scheduled({}, env)); } finally { console.log = log; }
+    assert.equal(git.read('index.html'), goes ? big.replace('Words', 'New words') : big);
+    assert.equal(git.head() === before, !goes);
+    assert.equal(env.KILN.map.has('sched:one'), false);
+  }
+});

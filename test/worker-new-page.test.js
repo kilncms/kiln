@@ -58,6 +58,10 @@ function github({ commits, branches, defaultBranch = 'main' }) {
     if ((m = /^\/git\/blobs\/([0-9a-f]{40})$/.exec(path)) && blobs.has(m[1])) {
       return jsonRes({ content: b64(blobs.get(m[1])), encoding: 'base64' });
     }
+    if ((m = /^\/contents\/(.+)\?ref=(.+)$/.exec(path))) {
+      const text = commits[branches[decodeURIComponent(m[2])]]?.files[decodeURIComponent(m[1])];
+      return text === undefined ? undefined : jsonRes({ sha: blobSha(text), content: b64(text), encoding: 'base64' });
+    }
     if (path.startsWith('/compare/')) return jsonRes({ status: 'identical', ahead_by: 0, behind_by: 0 });
   };
 }
