@@ -2242,6 +2242,9 @@ export async function hostingEndedNote(env, site, reason, domain = null) {
   } catch { /* the site is down all the same, and the log says so */ }
 }
 
+/** The operator's note when a members area whose closing had not gone up at once is closed after all (hosted.js sweepHosting). */
+export const membersClosedNote = (env, site) => notifyOwner(env, `Kiln: the members area of ${site.repo} is closed now`, ['The copy of the site without its members pages has gone up.', `Repository: ${site.repo}`]);
+
 /**
  * The operator's one note when a removed site's forwarded email address could not be switched off: Cloudflare kept the
  * rule (hosted.js forwardComesDown), so mail to `address` still reaches its inbox until the rule is deleted by hand.
@@ -5264,7 +5267,7 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     const dom = hosting ? await domainRow(env, site.id) : null;
     const own = dom && dom.state === 'live' && dom.name ? ([dom.name, `www.${dom.name}`].includes(hostName(site.origin)) ? site.origin : `https://${dom.name}`) : null;
     const addresses = [own, hosting?.url || site.origin].filter(Boolean);
-    const at = { token, site, kept: !!site.kept, hosting, addresses };
+    const at = { env, token, site, kept: !!site.kept, hosting, addresses };
     // Where the owner opens the area: with the sign-in the dashboard makes for a site we keep, and by way of GitHub for one of their own.
     const shown = (area) => ({ ...area, ...(area.state === 'on' ? { open: site.kept ? 'press' : `${selfOrigin(url, env)}/auth/login?origin=${encodeURIComponent(addresses[0])}&return_to=${encodeURIComponent('/members/')}&repo=${encodeURIComponent(site.repo)}&keep=server` } : {}) });
     if (!write) {
@@ -5279,9 +5282,15 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     if (action !== 'on' && action !== 'off') return json({ error: 'not found' }, 404);
     const change = { ...at, author: await commitAuthor(env, sess), publish: (sha) => publishSite(env, { site, token, wanted: sha }) };
     const out = action === 'on' ? await switchOn(env, { ...change, worker: selfOrigin(url, env), said: { alone: body.alone === true } }) : await switchOff(env, { ...change, pages: body.pages });
+    const retried = 'The copy of the site without those pages is not up yet. The five-minute run tries again until it is, and writes when it has gone up.';
     if (out.code === 'not_private') await notifyOwner(env, `Kiln: the members area of ${site.repo} was not private`, [`At ${addresses.join(' and ')}. It was closed again at once.`, `By: ${signedInAs(sess)}`]);
+    if (out.code === 'still_open') {
+      await notifyOwner(env, `Kiln: the members area of ${site.repo} was not private and is NOT CLOSED YET`, [`Somebody who is not signed in may be able to open its pages at ${addresses.join(' and ')}.`, out.sent ? 'The copy of the site without those pages went up, and an address still showed them a few seconds later. The five-minute run looks again and copies the site once more if it has to.' : retried, `By: ${signedInAs(sess)}`]);
+      return json({ error: areaSentence(out.code), code: out.code, ...(out.area ? { area: shown(out.area) } : {}) }, 409, { 'Cache-Control': 'no-store' });
+    }
     if (out.code) return no(out, out.code === 'github' ? 502 : out.code === 'choose' ? 400 : 409);
-    if (out.made) await notifyOwner(env, `Kiln: members area ${action === 'on' ? 'on' : body.pages === 'delete' ? 'deleted' : 'closed'} for ${site.repo}`, [`By: ${signedInAs(sess)}`, addresses[0], out.commit.url]);
+    const done = action === 'on' ? 'on' : body.pages === 'delete' ? 'deleted' : 'closed';
+    if (out.made) await notifyOwner(env, out.sent === false ? `Kiln: members area switched off for ${site.repo}, and not ${done} yet` : `Kiln: members area ${done} for ${site.repo}`, [`By: ${signedInAs(sess)}`, addresses[0], out.commit.url, ...(out.sent === false ? [retried] : [])]);
     return json({ ok: true, area: shown(out.area) }, 200, { 'Cache-Control': 'no-store' });
   }
 

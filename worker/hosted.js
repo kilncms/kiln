@@ -31,7 +31,8 @@
 
 import { noteSecurity } from './security-log.js';
 import { noteProblem } from './problems.js';
-import { hostingOn, siteName, siteAddress, deploySite, removeSite, hostingSentence, HostingError, isPreviewBranch, previewAlias, previewName, BUILT_BRANCH, buildShown, buildFailed } from './hosting.js';
+import { hostingOn, siteName, siteAddress, deploySite, removeSite, hostingSentence, HostingError, isPreviewBranch, previewAlias, previewName, BUILT_BRANCH, buildShown, buildFailed, rulesOutSentence } from './hosting.js';
+import { closingsOwed, finishClosing, forgetClosing, gateAnswers } from './members-area.js';
 import { gh, refPath, VIA_KILN } from './prepare.js';
 import { keepEditorsCurrent, finishCare, setPreviews } from './lookafter.js';
 import { domainRow, saveDomain, forgetDomain, detachDomain, removeWaitingDomain } from './domain.js';
@@ -99,8 +100,14 @@ export function publicHosting(row, { repo, endsAt = null, planEnded = null, time
     out.build = buildShown(row, { repo });
     if (out.error && out.build.sentence && (row.reason === 'needs_build_file' || row.reason === 'building')) out.error = out.build.sentence;
   }
+  // Lines of the site's _redirects that its last copy left out (hosting.js pastTheGate).
+  if (row.rules_out && row.state !== 'ended') {
+    try { const { n, lines } = JSON.parse(row.rules_out); out.rules_out = { sentence: rulesOutSentence(n), lines }; } catch { /* nothing to show */ }
+  }
   return out;
 }
+/** What is kept of those lines: how many, and the first five, none of them longer than a person reads. */
+const rulesKept = (lines) => (lines && lines.length ? JSON.stringify({ n: lines.length, lines: lines.slice(0, 5).map(l => l.slice(0, 300)) }) : null);
 
 async function save(env, siteId, fields) {
   const cols = Object.keys(fields);
@@ -202,6 +209,9 @@ export async function publishSite(env, { site, token, wanted = null, onlyNew = f
       // (hosting.js: membersGateOn). The owner reads it in "Check this site".
       if (out.members === 'left_out') console.warn(JSON.stringify({ evt: 'hosting_members_left_out', repo: site.repo, name: row.name }));
       await saveBuilt(env, site.id, { state: 'live', reason: null, branch: out.branch, commit_sha: out.commit, files: out.files, deployed_at: Math.max(Date.now(), Number(row.deployed_at || 0) + 1), checked_at: Date.now() }, build);   // never the moment of the copy before: a caller tells a new copy by it
+      // Written only when it is another answer than the copy before gave. A database migration 0044 has not reached goes without.
+      const rules = rulesKept(out.rules_out);
+      if (rules !== (row.rules_out ?? null)) { try { await save(env, site.id, { rules_out: rules }); } catch { /* nobody is told */ } }
       if (backUp) { backUp = false; await noteActivity(env, { site_id: site.id, kind: 'hosting_up', by: 'kiln' }); }
       row = await hostingRow(env, site.id);
       // A built site's own branch is not what was copied, so a commit of it that a notice named is not owed a copy.
@@ -578,8 +588,13 @@ export async function handleGithubWebhook(request, env, ctx, tools) {
  * GitHub's notice has not done so first. Sites that may not be edited any
  * more are not published again, and come down when `endsAt` says their time
  * is over; `endReason` names why, for the record the dashboard reads.
+ *
+ * A members area that was switched off, or closed because it was open, and whose
+ * copy without the pages is not up yet (members-area.js closingsOwed) is owed one
+ * before anything else, also on a site that may not be edited any more: closing
+ * is never put off for money. `closed` is told of one that had failed before.
  */
-export async function sweepHosting(env, { installationToken, hasAccess, endsAt = () => null, endReason = () => 'trial_ended', ended = null, care = {} }) {
+export async function sweepHosting(env, { installationToken, hasAccess, endsAt = () => null, endReason = () => 'trial_ended', ended = null, closed = null, care = {} }) {
   if (!hostingOn(env) || !env.kiln_cloud) return { published: 0, looked: 0, editors: 0, cared: 0 };
   const now = Date.now();
   let published = 0, looked = 0, editors = 0, cared = 0;
@@ -598,6 +613,26 @@ export async function sweepHosting(env, { installationToken, hasAccess, endsAt =
     if (r.state !== 'removing') continue;
     try { await removeSite(env, r.name); await env.kiln_cloud.prepare('DELETE FROM hosting WHERE name = ?').bind(r.name).run(); }
     catch (e) { console.warn(JSON.stringify({ evt: 'hosting_remove_failed', name: r.name, detail: String(e?.detail || e?.message || e).slice(0, 200) })); }
+  }
+  const done = new Set();
+  for (const c of (await closingsOwed(env)).slice(0, SWEEP_PUBLISH)) {
+    const r = rows.find(x => x.id === c.id);
+    // Nothing of ours shows its pages any more, or nothing is copied there: there is nothing to close.
+    if (!r || ['removing', 'ended', MOVED, PARKED].includes(r.state)) { await forgetClosing(env, c.id); continue; }
+    try {
+      const address = siteAddress(env, r.name);
+      // That copy is up already, and an area that had been found open answers a stranger no more.
+      let up = !!c.sha && r.state === 'live' && r.commit_sha === c.sha && !(c.open && await gateAnswers([address]) === 'open');
+      if (up) await forgetClosing(env, c.id);
+      else {
+        const token = await installationToken(env, r.repo);
+        if (!token) continue;
+        done.add(r.id);
+        up = await finishClosing(env, { token, site: r, owed: c, address, publish: (sha) => publishSite(env, { site: r, token, wanted: sha }) });
+        if (up) published++;
+      }
+      if (up && c.late && typeof closed === 'function') { try { await closed(r); } catch { /* the operator's note is not what closes it */ } }
+    } catch (e) { console.warn(JSON.stringify({ evt: 'members_close_failed', site: r.id, detail: String(e?.detail || e?.message || e).slice(0, 200) })); }
   }
   // A site whose time on Kiln's hosting is over comes down. `endsAt` says
   // when: a free trial nobody subscribed for, a few days after it ran out
@@ -628,8 +663,7 @@ export async function sweepHosting(env, { installationToken, hasAccess, endsAt =
   await sweepPreviews(env, now);
   // Not a site that moved to its own host: nothing is published for it, and nothing is committed into its repository.
   const live = rows.filter(r => r.state !== 'removing' && r.state !== MOVED && r.state !== PARKED && r.id && hasAccess(r));
-  const owed = live.filter(r => (r.wanted_sha && r.wanted_sha !== r.commit_sha) || ((r.state === 'failed' || r.state === 'starting') && now - Number(r.updated_at) > RETRY_AFTER_MS));
-  const done = new Set();
+  const owed = live.filter(r => !done.has(r.id) && ((r.wanted_sha && r.wanted_sha !== r.commit_sha) || ((r.state === 'failed' || r.state === 'starting') && now - Number(r.updated_at) > RETRY_AFTER_MS)));
   for (const r of owed.slice(0, SWEEP_PUBLISH)) {
     const token = await installationToken(env, r.repo);
     if (!token) continue;

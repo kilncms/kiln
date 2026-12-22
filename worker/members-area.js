@@ -4,7 +4,8 @@
  *   GET  /cloud/sites/members?site=ID   → { ok, area }: how it stands (areaLook); changes nothing
  *   POST /cloud/sites/members           { id, action, ... } → { ok, area } or { error, code }
  *          action 'on'     makes it: a first page at /members/ and a page to sign in at, both made from one of the
- *                          site's own pages, in one commit; an area that was closed is opened again as it was
+ *                          site's own pages, in one commit; an area that was closed is opened again as it was, and one
+ *                          whose sign-in page has gone gets it back
  *          action 'off'    { pages: 'keep' | 'delete' }: closed with its pages kept, or taken out of the site's files
  *          action 'open'   (a site we keep) the address that opens the members pages with the owner's own sign-in
  *
@@ -22,11 +23,19 @@
  *     publishes, and one whose owner has not said that no other host publishes it.
  *   - Switching off closes the area with a file of its own (CLOSED_FILE), which travels with the pages. As long as they
  *     exist they count as private (hosting.js membersArea), wherever the site goes next.
+ *   - Closed is said once nobody is let in any more, and not before (areaLook `closing`). Until the copy without the
+ *     pages is up the service owes it, whatever has become of the plan (closingsOwed, hosted.js sweepHosting).
+ *
+ * KV:
+ *   memclose:<site id>   { sha, at, open?, late? }  a closing that is not known to be up yet: the commit that closed the
+ *                        area (none while that commit could not be made), whether the area had been found open, and
+ *                        whether the first copy without its pages did not go up
  *
  * Nothing about a person is stored here: who may come in is the site's People list, as before.
  */
 
 import { hostingOn, membersGateOn, membersArea, readTree, builtKind, BUILT_BRANCH, SIGN_IN_FILE, FIRST_PAGE, CLOSED_FILE } from './hosting.js';
+import { isSignInPage } from '../src/members-area.js';
 import { gh, commitChange, prepareSentence, PrepareError, VIA_KILN } from './prepare.js';
 import { publishingLook } from './host-signals.js';
 import { branchHead, getFile } from '../src/github.js';
@@ -43,13 +52,16 @@ const LOCK_S = 120;
 const lockKey = (id) => `memlock:${id}`;
 
 /** What the owner reads for each way this ends without a change, or with one they should know of. */
-export function areaSentence(code, { repo = 'the repository', folder = 'members', files = 0, branch = 'main' } = {}) {
+export function areaSentence(code, { repo = 'the repository', folder = 'members', files = 0, pages = 0, branch = 'main' } = {}) {
+  const its = pages === 1 ? 'its page' : pages ? `its ${pages} pages` : 'its pages';
   switch (code) {
     case 'not_switched_on': return 'A members area cannot be made on this service yet.';
     case 'not_hosted': return 'A members area needs the site to be on our hosting.';
     case 'not_up': return 'This site is not online yet. Put it online first, then make the members area.';
     case 'public_repo': return `Anyone can read ${repo} on GitHub, and with it any members page. Make the repository private in its settings on GitHub, then look again.`;
     case 'github_pages': return `GitHub Pages publishes ${repo} too, and would show the members pages to everybody. Switch it off in the repository's settings on GitHub, then look again.`;
+    case 'closed_public_repo': return `Closed on your site, but anyone can still read ${its} in ${repo} on GitHub. Make the repository private in its settings there.`;
+    case 'closed_github_pages': return `Closed on your site, but GitHub Pages publishes ${repo} too and still shows ${its} to everybody. Switch it off in the repository's settings on GitHub.`;
     case 'other_host': return 'Another host that publishes this repository would show the members pages to everybody. Say that none does, then press again.';
     case 'folder': return `Your site already has a folder named ${folder}, with ${files === 1 ? 'one file' : `${files} files`} in it, and we leave it as it is. Rename or delete it, then look again.`;
     case 'signin_taken': return 'Your site already has a page named members-login, which is where members would sign in, and we leave it as it is. Rename or delete it, then look again.';
@@ -59,6 +71,8 @@ export function areaSentence(code, { repo = 'the repository', folder = 'members'
     case 'not_there': return 'This site has no members area now. Load the page again to see how it stands.';
     case 'choose': return 'Say whether the members pages are kept or deleted.';
     case 'not_private': return 'We could not confirm that the members pages are private, so we closed the area again. Nobody can open them. Try again in a few minutes.';
+    case 'still_open': return 'We could not confirm that the members pages are private, so we are closing the area. That can take a few minutes, and until then somebody who is not signed in may be able to open them.';
+    case 'still_closing': return 'We are still closing this members area. Give it a few minutes, then switch it on again.';
     case 'busy': return 'We are already changing this site\'s members area. Give it a minute, then look again.';
     case 'moved': return 'The site changed while we were working on it, so nothing was changed. Press again.';
     case 'protected': return `The ${branch} branch of ${repo} does not take a direct change (it is protected), so nothing was changed.`;
@@ -201,19 +215,21 @@ const asked = (token) => ({
  * to be guarded for 'guarded'.
  */
 export async function gateAnswers(addresses, fetchImpl = fetch) {
-  const say = await Promise.all([...new Set(addresses.filter(Boolean))].map(async (address) => {
+  const say = await answers(addresses, fetchImpl);
+  return say.includes('open') ? 'open' : say.length && say.every(s => s === say[0]) ? say[0] : null;
+}
+/** The same of each address by itself. */
+const answers = (addresses, fetchImpl) => Promise.all([...new Set(addresses.filter(Boolean))].map(async (address) => {
     try {
       const at = `${String(address).replace(/\/+$/, '')}/members/`;
       const res = await fetchImpl(at, { redirect: 'manual', headers: { 'Cache-Control': 'no-cache' }, signal: AbortSignal.timeout(6000) });
       if (res.status >= 300 && res.status < 400) {
         const to = new URL(res.headers.get('Location') || '', at);
-        return to.origin === new URL(at).origin && /^\/members-login(\.html)?$/.test(to.pathname) ? 'guarded' : null;
+        return to.origin === new URL(at).origin && isSignInPage(to.pathname) ? 'guarded' : null;
       }
       return res.ok ? 'open' : res.status === 404 ? 'gone' : null;
     } catch { return null; }
   }));
-  return say.includes('open') ? 'open' : say.length && say.every(s => s === say[0]) ? say[0] : null;
-}
 
 /** The site's repository as it stands: { meta, tree, area, built } or { code }. */
 async function read({ token, repo }) {
@@ -235,27 +251,36 @@ const exposure = (meta, kept) => (kept ? null : meta.private !== true ? 'public_
 /**
  * How a site's members area stands: { area } for the dashboard, or { code }. `site` is the row, `kept` whether we keep
  * its files, `hosting` its row of the hosting table, `addresses` the addresses it answers at.
- *   state     'none' | 'on' | 'closed' | 'folder' (hosting.js membersArea)
+ *   state     'none' | 'on' | 'closed' | 'no_sign_in' | 'folder' (hosting.js membersArea)
  *   guarded   for an area that is on: true once a stranger is turned away at every address, false should one be let
  *             in, null while that cannot be told (it is still going up)
+ *   closing   for an area that is closed or deleted, while an address still lets somebody in or the copy without the
+ *             pages is owed: 'open' when a stranger is let in, 'guarded' when only members are
  *   refused   { code, sentence }: why it cannot be switched on as things are
- *   exposed   { code, sentence }: an area that is on whose files can be read somewhere else
+ *   exposed   { code, sentence }: an area that is on, or closed, whose files can be read somewhere else
  *   alone     true when the owner has to say that no other host publishes the repository; `hosts` those seen lately
  */
-export async function areaLook({ token, site, kept, hosting, addresses, fetchImpl = fetch }) {
+export async function areaLook({ env, token, site, kept, hosting, addresses, fetchImpl = fetch }) {
   const now = await read({ token, repo: site.repo });
   if (now.code) return { code: now.code };
-  const { area, built, meta } = now, words = { repo: site.repo, folder: area.folder, files: area.files };
+  const { area, built, meta } = now, words = { repo: site.repo, folder: area.folder, files: area.files, pages: area.pages };
   const said = (code) => (code ? { code, sentence: areaSentence(code, words) } : null);
   const out = { state: area.state, pages: area.pages, files: area.files, address: `${addresses[0]}/members/`, ...(built ? { built: true } : {}) };
-  const seen = exposure(meta, kept);
+  const seen = exposure(meta, kept), owed = await closingOf(env, site.id);
   if (area.state === 'on') {
     const got = await gateAnswers(addresses, fetchImpl);
     out.guarded = got === 'guarded' ? true : got === 'open' ? false : null;
+    if (owed && !owed.sha) out.closing = got === 'open' ? 'open' : 'guarded';   // found open, and not even the commit that closes it could be made yet
     if (seen) out.exposed = said(seen);
     return { area: out, branch: now.tree.branch };
   }
   const up = !!hosting && !!hosting.deployed_at && hosting.state !== 'ended';
+  if (up && (owed || area.state === 'closed')) {
+    const got = await answers(addresses, fetchImpl);
+    if (got.includes('open')) out.closing = 'open';
+    else if (got.includes('guarded') || (owed && !got.every(a => a === 'gone'))) out.closing = 'guarded';
+  }
+  if (area.state === 'closed' && seen) out.exposed = said(`closed_${seen}`);
   out.refused = said(area.state === 'folder' ? 'folder' : built ? 'built' : !up ? 'not_up' : seen || (area.state === 'none' && area.sign_in && !(await ourSignIn({ token, repo: site.repo, tree: now.tree })) ? 'signin_taken' : null));
   if (!kept && !out.refused) {
     out.alone = true;
@@ -271,6 +296,27 @@ async function ourSignIn({ token, repo, tree }) {
 }
 
 // ─── Changing ─────────────────────────────────────────────────────────────────
+
+const closingKey = (id) => `memclose:${id}`;
+const closingOf = async (env, id) => { try { return await env.KILN.get(closingKey(id), 'json'); } catch { return null; } };
+/** Written down, or said in the log: what has just been committed is not undone because this could not be kept. */
+const oweClosing = async (env, id, what) => {
+  try { await env.KILN.put(closingKey(id), JSON.stringify({ at: Date.now(), ...what })); }
+  catch (e) { console.error(JSON.stringify({ evt: 'members_close_not_kept', site: id, detail: String(e?.message || e).slice(0, 200) })); }
+};
+/** The closings that are not known to be up yet, as { id, sha, at, open?, late? }. Never throws. */
+export async function closingsOwed(env) {
+  const out = [];
+  try {
+    for (let cursor; ;) {
+      const page = await env.KILN.list({ prefix: closingKey(''), cursor });
+      for (const k of page.keys) { const v = await env.KILN.get(k.name, 'json'); if (v) out.push({ ...v, id: k.name.slice(closingKey('').length) }); }
+      if (page.list_complete !== false) return out;
+      cursor = page.cursor;
+    }
+  } catch { return out; }
+}
+export async function forgetClosing(env, id) { try { await env.KILN.delete(closingKey(id)); } catch { /* the next run looks again */ } }
 
 const failed = (e) => (e instanceof PrepareError && ['moved', 'protected'].includes(e.code) ? e.code : 'github');
 
@@ -292,8 +338,9 @@ async function alone(env, site, fn) {
  */
 export async function switchOn(env, { token, site, kept, hosting, addresses, author, worker, said = {}, publish, fetchImpl = fetch }) {
   return alone(env, site, async () => {
-    const look = await areaLook({ token, site, kept, hosting, addresses, fetchImpl });
-    if (look.code || look.area.state === 'on') return look;
+    const look = await areaLook({ env, token, site, kept, hosting, addresses, fetchImpl });
+    if (look.code || (look.area.state === 'on' && !look.area.closing)) return look;
+    if (look.area.closing) return { code: 'still_closing' };
     if (look.area.refused) return { code: look.area.refused.code, sentence: look.area.refused.sentence };
     if (look.area.alone && said.alone !== true) return { code: 'other_host' };
     const g = asked(token), branch = look.branch;
@@ -312,40 +359,94 @@ export async function switchOn(env, { token, site, kept, hosting, addresses, aut
       token, repo: site.repo, branch, head: files.head.sha, treeSha: files.head.tree, author,
       entries: has(CLOSED_FILE) ? [{ path: CLOSED_FILE, mode: '100644', type: 'blob', sha: null }] : [],
       texts: [[FIRST_PAGE, pages.first], [SIGN_IN_FILE, pages.signIn]].filter(([p]) => !has(p)).map(([path, text]) => ({ path, mode: '100644', text })),
-      message: `Members area ${look.area.state === 'closed' ? 'opened again' : 'made'}${VIA_KILN}`,
+      message: `Members area ${look.area.state === 'closed' ? 'opened again' : look.area.state === 'no_sign_in' ? 'given the page to sign in at' : 'made'}${VIA_KILN}`,
     });
+    await forgetClosing(env, site.id);   // of a closing before this
     await publish(commit.sha);
     if (await gateAnswers(addresses, fetchImpl) === 'open') {
-      await close({ token, repo: site.repo, branch, author, why: 'closed: it was not private', publish });
       console.error(JSON.stringify({ evt: 'members_area_open', site: site.id }));
+      // Owed from this moment: whatever fails from here on, the five-minute run closes it.
+      await oweClosing(env, site.id, { open: true, late: true });
+      let sent = false;
+      try { sent = await takeDown(env, { site, commit: await commitClosed({ token, repo: site.repo, author, why: WAS_OPEN }), publish, open: true }); }
+      catch (e) { console.error(JSON.stringify({ evt: 'members_area_not_closed', site: site.id, detail: String(e?.detail || e?.message || e).slice(0, 300) })); }
+      const after = await afterClosing(env, { sent, look: () => areaLook({ env, token, site, kept, hosting, addresses, fetchImpl }) });
+      if (!after.area || after.area.closing) return { code: 'still_open', sent, ...(after.area ? { area: after.area } : {}) };
+      await forgetClosing(env, site.id);
       return { code: 'not_private' };
     }
-    return { ...(await areaLook({ token, site, kept, hosting, addresses, fetchImpl })), commit, made: true };
+    const after = await areaLook({ env, token, site, kept, hosting, addresses, fetchImpl });
+    // Made, whatever GitHub answers now: the dashboard looks again.
+    return { ...(after.code ? { area: { ...look.area, state: 'on', refused: null, guarded: null } } : after), commit, made: true };
   });
 }
 
+const WAS_OPEN = 'closed: it was not private';
 /** Keeps the pages and shows them to nobody: the mark goes in beside them, and the next copy leaves them out. */
-async function close({ token, repo, branch, author, why, publish }) {
-  const head = await branchHead(asked(token), repo, branch);
-  const commit = await commitChange({
-    token, repo, branch, head: head.sha, treeSha: head.tree, author,
-    texts: [{ path: CLOSED_FILE, mode: '100644', text: 'This members area is switched off. While this file is here, our hosting shows its pages to nobody.\n' }],
-    message: `Members area ${why}${VIA_KILN}`,
-  });
-  await publish(commit.sha);
-  return commit;
+async function commitClosed({ token, repo, author, why }) {
+  const meta = await asked(token).request('GET', `/repos/${repo}`), branch = meta.default_branch || 'main';
+  for (let t = 1; ; t++) {
+    const head = await branchHead(asked(token), repo, branch);
+    try {
+      return await commitChange({
+        token, repo, branch, head: head.sha, treeSha: head.tree, author,
+        texts: [{ path: CLOSED_FILE, mode: '100644', text: 'This members area is switched off. While this file is here, our hosting shows its pages to nobody.\n' }],
+        message: `Members area ${why}${VIA_KILN}`,
+      });
+    } catch (e) { if (t >= 3 || e?.code !== 'moved') throw e; }   // somebody saved meanwhile: on top of theirs
+  }
 }
 
-/** Switches the area off: its pages kept and closed ('keep'), or out of the site's files ('delete'). Answers { area, commit } or { code }. */
+/** Copies the site without the pages, after the commit that closed or deleted them. True when that very copy is up. */
+async function takeDown(env, { site, commit, publish, open = false }) {
+  const owe = (late) => oweClosing(env, site.id, { sha: commit.sha, ...(open ? { open } : {}), ...(late ? { late } : {}) });
+  await owe(false);
+  const out = await publish(commit.sha);
+  const sent = out?.state === 'live' && out.commit === commit.sha;
+  if (!sent) await owe(true);
+  return sent;
+}
+
+/** How the area stands after that: a copy that is up is at every address in seconds, so it is asked for up to three times. */
+async function afterClosing(env, { sent, look, wait = 1500 }) {
+  let now = await look();
+  for (let t = 0; t < 2 && sent && now.area?.closing; t++) { await new Promise(r => setTimeout(r, wait)); now = await look(); }
+  return now;
+}
+
+/**
+ * The five-minute run's part (hosted.js sweepHosting): a closing that is owed is done, with the commit first when that
+ * could not be made. `owed` is from closingsOwed, `address` the site's own at our hosting. True when a copy without the
+ * pages has gone up; an area that had been found open has to have stopped answering a stranger as well.
+ */
+export async function finishClosing(env, { token, site, owed, address, publish }) {
+  let { sha } = owed;
+  if (!sha) {
+    const now = await read({ token, repo: site.repo });
+    if (now.code) return false;
+    sha = ['on', 'no_sign_in'].includes(now.area.state) ? (await commitClosed({ token, repo: site.repo, why: WAS_OPEN })).sha : now.tree.head;
+    await oweClosing(env, site.id, { at: owed.at, sha, open: true, late: true });
+  }
+  const out = await publish(sha);
+  if (!(out?.state === 'live' && out.deployed_at !== site.deployed_at)) return false;
+  if (owed.open && await gateAnswers([address]) === 'open') return false;
+  await forgetClosing(env, site.id);
+  return true;
+}
+
+/**
+ * Switches the area off: its pages kept and closed ('keep'), or out of the site's files ('delete'). Answers { area, commit,
+ * sent } or { code }; `sent` is false while the copy without the pages has not gone up.
+ */
 export async function switchOff(env, { token, site, kept, hosting, addresses, author, pages, publish, fetchImpl = fetch }) {
   if (pages !== 'keep' && pages !== 'delete') return { code: 'choose' };
   return alone(env, site, async () => {
     const now = await read({ token, repo: site.repo });
     if (now.code) return { code: now.code };
     if (now.built) return { code: 'built' };
-    if (now.area.state !== 'on' && !(now.area.state === 'closed' && pages === 'delete')) return { code: 'not_there' };
+    if (!['on', 'no_sign_in'].includes(now.area.state) && !(now.area.state === 'closed' && pages === 'delete')) return { code: 'not_there' };
     let commit;
-    if (pages === 'keep') commit = await close({ token, repo: site.repo, branch: now.tree.branch, author, why: 'switched off', publish });
+    if (pages === 'keep') commit = await commitClosed({ token, repo: site.repo, author, why: 'switched off' });
     else {
       const head = await branchHead(asked(token), site.repo, now.tree.branch);
       // The listing the pages are taken from is the one the commit is built on, so a page added meanwhile is not missed.
@@ -357,8 +458,12 @@ export async function switchOff(env, { token, site, kept, hosting, addresses, au
         entries: gone.map(e => ({ path: e.path, mode: '100644', type: 'blob', sha: null })),
         message: `Members area and its pages deleted${VIA_KILN}`,
       });
-      await publish(commit.sha);
     }
-    return { ...(await areaLook({ token, site, kept, hosting, addresses, fetchImpl })), commit, made: true };
+    const sent = await takeDown(env, { site, commit, publish });
+    const after = await afterClosing(env, { sent, look: () => areaLook({ env, token, site, kept, hosting, addresses, fetchImpl }) });
+    if (after.area && !after.area.closing) await forgetClosing(env, site.id);
+    // The change is made, whatever GitHub answers now: the dashboard looks again.
+    const area = after.code ? {  state: pages === 'keep' ? 'closed' : 'none', pages: pages === 'keep' ? now.area.pages : 0, files: pages === 'keep' ? now.area.files : 0, address: `${addresses[0]}/members/`, refused: null, closing: 'guarded' } : after.area;
+    return { area, commit, sent, made: true };
   });
 }

@@ -24,7 +24,8 @@ that publish back as one more ordinary commit and returns the edits to the page.
 - **Documents** — insert a PDF or file into text as a link, a chip, or a card, and
   choose whether it opens in a new tab or downloads. Files land in `/assets/files/`
   (or the gated `/members/files/` on a members page). Invited editors can add
-  pictures, PDFs, Office documents, fonts, audio and video, up to 15 MB each;
+  pictures, PDFs, Office documents, fonts, audio and video, up to 15 MB each. One who may
+  change a members page can always add a picture to it;
   [the owner's guide](for-site-owners.md#what-editors-can-upload) has the list.
 - **Blocks & tables** — anything in a `data-cms-repeat` gets duplicate / reorder /
   remove / tag controls, table rows included. Tag blocks and visitors get automatic
