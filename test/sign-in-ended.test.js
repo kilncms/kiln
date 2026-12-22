@@ -161,6 +161,7 @@ function loadShim(pathname, store) {
     sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
     location: { pathname, hash: '', search: '', origin: 'https://site.example', replace: (to) => replaced.push(to), reload() {} },
     history: { replaceState() {} },
+    setTimeout() {}, fetch: async () => ({ json: async () => ({}) }),   // the sign-in card asks which ways there are
   };
   vm.runInNewContext(readFileSync(path.join(ROOT, 'src', 'kiln.js'), 'utf8'), context);
   return {
@@ -454,4 +455,39 @@ test('the members sign-in page goes on to a members page of the site and nowhere
   const rule = new RegExp(/if \(!\/(.+)\/\.test\(to\)\) to = '\/members\/';/.exec(html)[1]);
   for (const ok of ['/members', '/members/', '/members/plans/?a=1', '/members#x']) assert.ok(rule.test(ok), ok);
   for (const no of ['//evil.example', '/\\evil.example', '/\t/evil.example', '/', '/membership', 'https://evil.example/members/', '/members.evil.example']) assert.ok(!rule.test(no), no);
+});
+
+test('/kiln: every button says who it is for, as the service has it for this site', async () => {
+  /** The card's buttons as [title, who], once `answer` (GET /healthz?repo=) has come; null: no answer. */
+  async function card(answer, auth) {
+    const buttons = [], asked = [], waits = [];
+    const el = () => ({ style: {}, set innerHTML(v) { this.html = v; }, get innerHTML() { return this.html || ''; }, querySelector() { return { appendChild: (b) => buttons.push(b) }; }, appendChild() {} });
+    const store = { getItem: () => null, setItem() {}, removeItem() {} };
+    const seen = [];
+    vm.runInNewContext(readFileSync(path.join(ROOT, 'src', 'kiln.js'), 'utf8'), {
+      window: { KILN: { repo: 'acme/site', worker: 'https://worker.example', auth } },
+      document: { readyState: 'complete', currentScript: { src: 'https://site.example/assets/kiln.js' }, querySelector: () => null, createElement: () => { const e = el(); seen.push(e); return e; }, addEventListener() {}, head: { appendChild() {} }, body: { appendChild() {} } },
+      localStorage: store, sessionStorage: store, history: { replaceState() {} },
+      location: { pathname: '/kiln', hash: '', search: '', origin: 'https://site.example', replace() {}, reload() {} },
+      setTimeout: (f) => waits.push(f),
+      fetch: async (url) => { asked.push(url); if (!answer) throw new Error('no answer'); return { json: async () => answer }; },
+    });
+    await new Promise(r => setTimeout(r, 5));
+    waits.forEach(f => f());   // the wait is over too: nothing is drawn twice
+    assert.deepEqual(asked, ['https://worker.example/healthz?repo=acme%2Fsite']);
+    assert.ok(!seen.some(e => /Site owners sign in/.test(e.innerHTML)), 'said on the buttons, and once');
+    return buttons.map(b => [/<strong[^>]*>([^<]*)/.exec(b.innerHTML)[1], /<small[^>]*>([^<]*)/.exec(b.innerHTML)[1]]);
+  }
+  const GOOGLE = 'Continue with Google', EMAIL = 'Get a sign-in link by email', GITHUB = 'Continue with GitHub';
+  const OWNER = 'Site owner, editors & members', OTHERS = 'Invited editors & members', DEV = 'Site owner / developer';
+  // we keep the site's files: its owner has no GitHub account, and may have only an email address
+  assert.deepEqual(await card({ googleSignIn: true, emailSignIn: true, ownerSignIn: ['google', 'email'] }), [[GOOGLE, OWNER], [EMAIL, OWNER]]);
+  assert.deepEqual(await card({ googleSignIn: false, emailSignIn: true, ownerSignIn: ['email'] }), [[EMAIL, OWNER]]);
+  // the files are in a repository of the owner's
+  assert.deepEqual(await card({ googleSignIn: true, emailSignIn: true, ownerSignIn: ['github'] }), [[GOOGLE, OTHERS], [EMAIL, OTHERS], [GITHUB, DEV]]);
+  assert.deepEqual(await card({ googleSignIn: false, emailSignIn: false, ownerSignIn: ['github'] }), [[GITHUB, DEV]], 'a service with neither');
+  assert.deepEqual(await card({ googleSignIn: true, emailSignIn: true, ownerSignIn: ['github'] }, { google: false }), [[EMAIL, OTHERS], [GITHUB, DEV]]);
+  // an older service, or none that answers
+  assert.deepEqual(await card({ ok: true, emailSignIn: true }), [[GOOGLE, OTHERS], [EMAIL, OTHERS], [GITHUB, DEV]]);
+  assert.deepEqual(await card(null), [[GOOGLE, OTHERS], [EMAIL, OTHERS], [GITHUB, DEV]]);
 });

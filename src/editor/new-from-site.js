@@ -296,9 +296,10 @@ export function menuTick(box) {
  *   menuKey    the menu that is given a link to the new page, or null
  *   ready      readyPage with this site's Kiln files (new-page.js)
  *   draft      async (html, keys) => html: the AI draft, when one was asked for
+ *   notForText whether the site draws a paragraph of a class in capitals, or hides it until a script shows it (looks.js)
  *   members    a page for members only: it goes in the folder members/, which the site guards
  */
-export async function createNew({ gh, repo, branch, root = '', kind, title, line = '', slug, date = '', start, starts = [], list = null, seen = null, mine = () => true, menuKey = null, origin = '', ready = (h) => h, draft = async (h) => h, members = false, onStep = () => {}, wait = later }) {
+export async function createNew({ gh, repo, branch, root = '', kind, title, line = '', slug, date = '', start, starts = [], list = null, seen = null, mine = () => true, menuKey = null, origin = '', ready = (h) => h, draft = async (h) => h, notForText, members = false, onStep = () => {}, wait = later }) {
   let words = null;   // the page's words are drafted once, however many tries the commit takes
   let before = seen && new Set(seen);
   for (let t = 1; ; t++) {
@@ -329,7 +330,7 @@ export async function createNew({ gh, repo, branch, root = '', kind, title, line
     const source = await read(start);
     if (source === null) throw said('The page to start from is not there any more, so please pick another');
     const others = (await Promise.all(starts.filter(s => s !== start && site.files.has(s)).map(read))).filter(Boolean);
-    const from = { source, others, from: start, fromHref: hrefOf(start), origin };
+    const from = { source, others, from: start, fromHref: hrefOf(start), origin, notForText };
     const cannot = () => said('We could not tell that page’s own words from its header and footer, so please pick another page to start from');
 
     // Made again on every try: the address may be another one now, and the page names it.

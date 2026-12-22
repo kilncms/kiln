@@ -110,7 +110,7 @@ import { alertsOn, alertSecurity, alertPublishes, alertTest } from './alerts.js'
 import { ownerAlertsOn, morningSummary, alertSignInMail } from './owner-alerts.js';
 import { handleGithubWebhook, sweepHosting, publishOwed, previewDecided } from './hosted.js';
 import { VIA_KILN } from './prepare.js';
-import { keepsReady, keptStands } from './keeps.js';
+import { inKeepOrg, keepsReady, keptStands } from './keeps.js';
 import { bringOn } from './bring.js';
 import { sweepBrings, sweepRegistrations, sweepRenewals, notePublish, sendCardFailedNotes, writeDailyTotals } from './cloud.js';
 import { billingOn, keepPricesFresh } from './billing.js';
@@ -408,6 +408,11 @@ async function routeRequest(request, env, ctx) {
       // `emailSignIn`: this worker can send sign-in links (/email/*), so the
       // dashboard may offer them beside Continue with Google.
       const basic = { ok: true, modes: ['html', 'source'], adapters: adapterIds(), version: WORKER_VERSION, aiConfigured: !!env.AI_API_KEY, memberSessions: true, renameMovesAll: true, sourceWas: true, sourceMarkdown: true, sourceMedia: true, sourceEntries: true, sourceSets: true, ownerSessions: true, emailSignIn: customerMailOn(env), keeps: keepsReady(env), brings: bringOn(env), ...deployedBuild(env) };
+      // ?repo=: how people sign in at the site with that repository, for the sign-in card at its /kiln (src/kiln.js).
+      // `ownerSignIn` holds the owner's ways: GitHub, or, where we keep the site's files, the ways an owner with no
+      // GitHub account has (cloud.js, keptOwnerAtSite). The repository's name alone says which.
+      const at = url.searchParams.get('repo');
+      if (at) Object.assign(basic, { googleSignIn: googleReady(env), ownerSignIn: inKeepOrg(env, at) ? [...(googleReady(env) ? ['google'] : []), ...(customerMailOn(env) ? ['email'] : [])] : ['github'] });
       // ?deep=1 asks the things publishing depends on. A plain GET stays a
       // constant 200 that touches nothing, as every editor and monitor expects.
       if (url.searchParams.get('deep') === '1') {

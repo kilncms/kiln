@@ -574,12 +574,37 @@ function renderOwn(m, list, title, sections, page, place) {
 
 const attrsOf = (el, without = /^$/) => [...el.attributes].filter(a => !/^on|^contenteditable$/i.test(a.name) && !without.test(a.name)).map(a => ` ${a.name}="${deps.escapeHtml(a.name === 'class' ? a.value.split(/\s+/).filter(c => !/^kiln-(?!added)/.test(c)).join(' ') : a.value)}"`).join('');
 
-/** What waits for a script of the page to bring it in (a fade, a slide) is shown at once. */
+/**
+ * Of the parts of a section that cannot be seen, those to show: what waits for a script of the page to bring it in
+ * (a fade, a slide). Not the slides of a slider that lie over the one that is up: a visitor sees one at a time. When
+ * none is up, the first. `parts`: every element with what it stands in (`of`), what it is ({ tag, classes }), its
+ * place in the layout (`laid`) and where it is drawn (`drawn`), in the order of the page. Pure.
+ */
+export function toShow(parts) {
+  const over = (a, b) => {
+    const w = Math.min(a.right, b.right) - Math.max(a.left, b.left), h = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+    const small = Math.min((a.right - a.left) * (a.bottom - a.top), (b.right - b.left) * (b.bottom - b.top));
+    return w > 0 && h > 0 && w * h > small * 0.6;
+  };
+  const same = (a, b) => ['left', 'top', 'right', 'bottom'].every(k => Math.abs(a[k] - b[k]) < 2);
+  const alike = (a, b) => a.tag === b.tag && (a.classes.length && b.classes.length ? a.classes.some(c => b.classes.includes(c)) : a.classes.length === b.classes.length);
+  // Laid out in one place, or moved to the very same one from far off. A line that is to slide in is drawn a little lower, over the next: that is no slide.
+  const far = (a, b) => Math.max(Math.abs(a.left - b.left), Math.abs(a.top - b.top)) > 100;
+  const inPlaceOf = (a, b) => a.of === b.of && alike(a.sort, b.sort) && (over(a.laid, b.laid) || (same(a.drawn, b.drawn) && far(a.laid, b.laid)));
+  const up = new Set(parts.filter(p => !p.hidden));
+  for (const p of parts) if (p.hidden && ![...up].some(o => inPlaceOf(o, p))) up.add(p);
+  return parts.filter(p => p.hidden && up.has(p));
+}
+
+/** What waits for a script of the page to bring it in is shown at once. */
 function showAll(root, win, show) {
-  for (const el of [root, ...root.querySelectorAll('*')]) {
-    const cs = win.getComputedStyle(el);
-    if (Number(cs.opacity) < 0.05 && (el.textContent.trim() || el.matches('img, video, picture') || el.querySelector('img, video, picture'))) show(el);
-  }
+  const waits = (el) => Number(win.getComputedStyle(el).opacity) < 0.05 && (el.textContent.trim() || el.matches('img, video, picture') || el.querySelector('img, video, picture'));
+  const hidden = new Set([root, ...root.querySelectorAll('*')].filter(waits));
+  const parts = [...new Set([...hidden].flatMap(el => (el === root ? [el] : [...el.parentElement.children])))].map(el => {
+    const drawn = el.getBoundingClientRect(), left = el.offsetLeft, top = el.offsetTop;
+    return { el, hidden: hidden.has(el), of: el.parentElement, sort: { tag: el.tagName, classes: [...el.classList] }, drawn, laid: left === undefined ? drawn : { left, top, right: left + el.offsetWidth, bottom: top + el.offsetHeight } };
+  });
+  for (const p of toShow(parts)) show(p.el);
 }
 
 /**
