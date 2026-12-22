@@ -56,7 +56,7 @@ says that it was not compared.
 
 | Option | What it does |
 | --- | --- |
-| `--no-check` | Leaves the comparing out. |
+| `--no-check` | Leaves the comparing out. What a script of the old site took off the page, such as a link for staff, can then show in the copy. |
 | `--check-minutes N` | How long the comparing may take (8). Pages it does not reach are mended from what the others showed, and the report lists them. |
 | `--max-minutes N` | How long the whole run may take. A big or slow site then ends as a copy of what was read by then. |
 | `--menu-shim` | Lets the copy have two small scripts of Kiln's own: one opens the phone menu, one opens tabs and accordions. Without it, tabs and accordions stand open. |
