@@ -78,7 +78,7 @@ import { writeInside, rememberInside } from './keep-inside.js';
 import { keepLink, LINK_KEPT } from './keep-link.js';
 import { readyPage, kilnFilesOn, missingWords, noPostList } from './new-page.js';
 import { lookAtSite, offers, createNew, takeBack, inFolders, lineLabel, menuWords, menuTick, stillForMembers } from './new-from-site.js';
-import { pageMoved } from './page-from-page.js';
+import { pageMoved, WRITE_HERE } from './page-from-page.js';
 import { guardedNow, inMembersArea, isSignInPage } from '../members-area.js';
 import { pageAddress } from './page-address.js';
 import { takeBase, readAttrs } from './baselines.js';
@@ -97,6 +97,7 @@ import { stillThere, restLine, withLastLive, lineLeaves, LIVE_STAYS, LIVE_STAYS_
 import { listAsFile, ListLoss, LIST_NOT_WHOLE, LIST_NOT_WHOLE_DRAFT } from './list-as-file.js';
 import { holdsBlocks, BLOCK_CMDS, NO_LIST_HERE, NO_FORMAT_HERE, NO_LIST_TITLE, holdsBlockMarkup, inlineHtml, isBlockTag } from './one-paragraph.js';
 import { richHtml, headingsOf } from './paste-rich.js';
+import { newWords, newDetails } from './new-words.js';
 import { pressList, afterUndo, backspaceInList, endOf, holdsLoose, tidyTyped, newSteps } from './list-button.js';
 import { askFirst, askWhich, tell, ownDialogCopy } from './own-dialogs.js';
 import { offersWholePage, wholePagePass, wholePageWrite, wholePageCopy, wholePageMessage, servesMarks, wholePageNote, fileIsBehind,
@@ -111,7 +112,7 @@ import { missingEvent, missingPerson, scheduleTitle, pickBarWords, removedHold, 
 import { ownerWords } from './kept-words.js';
 import { demoSays, demoShort, DEMO_DRAFT_SAVED, DEMO_HISTORY_EMPTY, DEMO_HISTORY_NOTE,
   historyEntry, withEntry, undoChanges, goBackChanges, partVersions, hasPublished, HISTORY_MAX, DEMO_HISTORY_CAP } from './tryout.js';
-import { offersDeletedPages, deletedPagesPanel, bringPageBack, pageEvent, NOT_BROUGHT_BACK_LEAD } from './deleted-pages.js';
+import { offersDeletedPages, deletedPagesPanel, bringPageBack, BACK_WITHIN, pageEvent, NOT_BROUGHT_BACK_LEAD } from './deleted-pages.js';
 import { commitPager, addPartRows, OLDER_LABEL, OLDER_LOADING, OLDER_FAILED, FIRST_OF_PAGE, FIRST_OF_PART } from './older-versions.js';
 
 // Only settings a script wrote count: an element called KILN can stand in their place.
@@ -1490,8 +1491,19 @@ function markGalleryPhoto(img) {
   img.setAttribute('data-cms-attr', 'src');
 }
 
+/**
+ * A part that is one empty paragraph, as the text of a new page is, says
+ * "Start writing here." in the editor and only there (the style is this
+ * script's own): the page's file holds nothing a visitor would read.
+ */
+function markBlank(el) {
+  const p = el.children.length === 1 ? el.children[0] : null;
+  el.classList.toggle('kiln-blank', !!p && p.tagName === 'P' && !el.textContent.trim() && [...p.children].every(c => c.tagName === 'BR'));
+}
+
 function decorateField(el, key) {
   if (el.hasAttribute(SOURCE_ATTR)) return;   // §4.3: data-kiln-source wins, on every decorate path
+  markBlank(el);
   el.classList.add('kiln-field');
   el.title = fieldHint(key);
   reachable(el, restLabel(el, key));   // in the tab order, with a name (keyboard.js); taken off again before anything is published
@@ -1571,6 +1583,7 @@ function restLabel(el, key) {
 
 /** A part the person has stopped typing in: a button with a name again. */
 function atRest(el, key) {
+  markBlank(el);
   if (isReachable(el)) reachable(el, restLabel(el, key || el.getAttribute('data-cms')));
 }
 
@@ -2421,8 +2434,8 @@ function cleanBlocks(clone) {
   clone.querySelectorAll('.kiln-item-ctl, .kiln-ctl-cell, #kiln-toolbar, .kiln-repeat-add').forEach(n => n.remove());
   clone.querySelectorAll('[contenteditable]').forEach(n => n.removeAttribute('contenteditable'));
   stripFocus(clone);   // the tabindex, role and name the editor gave each part for the keyboard
-  clone.querySelectorAll('.kiln-field, .kiln-editing, .kiln-modified, .kiln-repeat-item, .kiln-row-editing, .kiln-flash, .kiln-dragging').forEach(n => {
-    n.classList.remove('kiln-field', 'kiln-editing', 'kiln-modified', 'kiln-repeat-item', 'kiln-row-editing', 'kiln-flash', 'kiln-dragging');
+  clone.querySelectorAll('.kiln-field, .kiln-editing, .kiln-modified, .kiln-repeat-item, .kiln-row-editing, .kiln-flash, .kiln-dragging, .kiln-blank').forEach(n => {
+    n.classList.remove('kiln-field', 'kiln-editing', 'kiln-modified', 'kiln-repeat-item', 'kiln-row-editing', 'kiln-flash', 'kiln-dragging', 'kiln-blank');
     if (n.getAttribute('class') === '') n.removeAttribute('class');
     if (n.hasAttribute('data-cms')) n.removeAttribute('title');
     n.removeAttribute('draggable');
@@ -3609,7 +3622,7 @@ function insertInlineImage(el) {
           `<img src="data:${type};base64,${base64}" alt="" style="max-width:100%">`);
         const ins = [...el.querySelectorAll('img')].find(i => i.getAttribute('src')?.startsWith(`data:${type};base64,`));
         if (ins) inlineImgPopover(ins);
-        setStatus('Image added. Resize it now if you like, then Save and Publish', 'saved');
+        setStatus('Image added. Resize it now if you like, then press Done and Publish', 'saved');
         return;
       }
       const slug = (file.name.replace(/\.[^.]+$/, '').toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'image');
@@ -3625,7 +3638,7 @@ function insertInlineImage(el) {
         `<img src="${blobUrl}" data-kiln-src="${urlPath}" alt="" style="max-width:100%">`);
       const ins = el.querySelector(`img[src="${blobUrl}"]`);
       if (ins) inlineImgPopover(ins);
-      setStatus('Image inserted. Resize it now if you like, then Save and Publish', 'saved');
+      setStatus('Image added. Resize it now if you like, then press Done and Publish', 'saved');
     } catch (err) {
       console.error('[kiln] inline image', err);
       await sayPictureNotAdded(file, err);
@@ -7383,7 +7396,7 @@ function newContent() {
       }
 
       const commit = await commitFiles(state.gh, cfg.repo, branch, files,
-        `New ${kind}: ${title} (via Kiln)`);
+        `New ${kind}: ${title} (via Kiln)\n\n${newDetails({ pages: [filePath], list: kind === 'post' ? `${root}blog/index.html` : '' })}`);
 
       journalAdd({ type: 'url', target: href, desc: `New ${kind} “${title}”`, sha: commit.sha });
       status.innerHTML = `Saved ✓ The site is rebuilding, which usually takes under a minute.<br>
@@ -7564,7 +7577,7 @@ function newIsMade({ m, body, made, kind, title, branch, draftFailed }) {
     undo.disabled = true; open.disabled = true;
     status.textContent = 'Undoing…';
     try {
-      const r = await whileSending(() => takeBack({ gh: state.gh, repo: cfg.repo, branch, made: made.made, title, kind }));
+      const r = await whileSending(() => takeBack({ gh: state.gh, repo: cfg.repo, branch, made: made.made, details: made.details, title, kind }));
       if (!r.ok) { open.disabled = shut; status.textContent = 'Somebody has changed this since, so Undo would take their work away too. Nothing was changed.'; return; }
       undone = true;
       _sitePagesCache = null;
@@ -7587,7 +7600,7 @@ function newIsMade({ m, body, made, kind, title, branch, draftFailed }) {
       if (undone) return;
       if (behindSignIn(r)) { membersCanOpen(status, open, href); return; }
       if (r.ok) {
-        status.innerHTML = '<strong>Live ✓</strong> Open it and click into the text to write.';
+        status.innerHTML = `<strong>Live ✓</strong> Open it and click “${WRITE_HERE}” to write.`;
         open.disabled = false;
         open.onclick = () => { window.location.assign(href); };
         return;
@@ -8066,6 +8079,8 @@ function describeCommit(msg) {
   // A set of pages published as one commit reads the same on each of its pages (firstrun.js setCommitLine).
   const set = setCommitLine(msg);
   if (set) return set;
+  const fresh = newWords(msg, state.page?.path);
+  if (fresh) return fresh;
   const first = String(msg).split('\n')[0];
   let m;
   if ((m = first.match(/^Edit [^:]+: (.+?) \(via Kiln\)$/))) {
@@ -8721,7 +8736,7 @@ function deletedDeps() {
       _sitePagesCache = null;
       forgetPages();
       journalAdd({ type: text === null ? 'url' : 'compare', target: url, ...(text === null ? {} : { expect: djb2(text) }), desc: saidAddress(url), sha,
-        going: `Brought back. “${saidAddress(url)}” is going live…${still ? ' about two minutes' : ' usually under a minute'}`, ...(still ? { notYet: Date.now() + 90000 } : {}) });
+        going: `Brought back. “${saidAddress(url)}” is going live, ${BACK_WITHIN}`, ...(still ? { notYet: Date.now() + 90000 } : {}) });
     } };
 }
 
@@ -11711,6 +11726,7 @@ function openListHtml(list, el, value) {
 const typingPause = afterLastKey(() => { if (state.active) refreshPublishButton(); }, TYPING_PAUSE);
 document.addEventListener('input', (e) => {
   if (!state.active || !state.active.contains(e.target)) return;
+  markBlank(state.active);
   typingPause.key();
 }, true);
 // The page is going, or going out of sight: at once, not after the short moment.
@@ -12005,7 +12021,7 @@ function injectStyles() {
 .kiln-fab-item:focus-visible,.kiln-fab-foot button:focus-visible{outline:2px solid var(--kiln-accent);outline-offset:-2px;color:#fff}
 .kiln-fab-group{display:flex;flex-direction:column;gap:2px;border-top:1px solid rgba(255,255,255,.07);margin-top:4px;padding-top:5px}
 .kiln-fab-group[hidden]{display:none}
-.kiln-fab-label{font:600 9.5px var(--kiln-font);letter-spacing:.09em;text-transform:uppercase;color:#6b7280;padding:2px 10px 4px}
+.kiln-fab-label{font:600 9.5px var(--kiln-font);letter-spacing:.09em;text-transform:uppercase;color:#9ca3af;padding:2px 10px 4px}
 .kiln-fab-danger{color:#f9a8a8}
 .kiln-fab-danger:hover{background:rgba(248,113,113,.16);color:#fff}
 .kiln-fab-primary{background:var(--kiln-accent);color:#fff;font-weight:600;text-align:center}
@@ -12144,7 +12160,7 @@ img.kiln-field:hover{outline-style:solid;filter:brightness(.9)}
   color:#1f2937;background:#f3f4f6;border:1px solid #cfd4db;font-weight:600}
 .kiln-modal-body .kiln-inv-row .kiln-btn-ghost:hover,.kiln-modal-body .kiln-hist-acts .kiln-btn-ghost:hover,.kiln-cmt-thread .kiln-btn-ghost:hover{
   color:#fff;background:var(--kiln-accent);border-color:var(--kiln-accent)}
-.kiln-hist-live{color:#059669;font-weight:700}
+.kiln-hist-live{color:#047857;font-weight:700}
 .kiln-pick-hover{outline:2px dashed #34d399!important;outline-offset:3px;cursor:copy!important}
 .kiln-spot-hover{outline:2px dashed var(--kiln-accent)!important;outline-offset:4px;cursor:copy!important;position:relative}
 .kiln-spot-hover::after{content:"new section goes here ↓";position:absolute;left:50%;bottom:-14px;transform:translateX(-50%);
@@ -12202,7 +12218,7 @@ img.kiln-field:hover{outline-style:solid;filter:brightness(.9)}
 .kiln-tab:hover{color:#111}
 .kiln-tab-on{color:var(--kiln-accent);border-bottom-color:var(--kiln-accent)}
 .kiln-hist-prev{color:#374151;font-size:13px}
-.kiln-modal-body h4{margin:16px 0 8px;font-size:11.5px;text-transform:uppercase;letter-spacing:.06em;color:#9ca3af}
+.kiln-modal-body h4{margin:16px 0 8px;font-size:11.5px;text-transform:uppercase;letter-spacing:.06em;color:#6b7280}
 .kiln-modal-body label{display:block;font-size:13px;color:#4b5563;margin-bottom:10px}
 .kiln-modal-body label[hidden]{display:none}
 .kiln-modal-body input[type=text],.kiln-modal-body input[type=email],.kiln-modal-body input[type=number]{
@@ -12242,12 +12258,12 @@ img.kiln-field:hover{outline-style:solid;filter:brightness(.9)}
 .kiln-role{display:flex;gap:10px;align-items:flex-start;border:1.5px solid #e5e7eb;border-radius:12px;
   padding:11px;cursor:pointer;transition:all .15s}
 .kiln-role:has(input:checked){border-color:var(--kiln-accent);background:#eef2ff}
-.kiln-role small{color:#6b7280;line-height:1.45}
+.kiln-role small{color:#4b5563;line-height:1.45}
 .kiln-summary{cursor:pointer;font-size:13px;color:#6b7280;padding:4px 0;font-weight:600}
 .kiln-linkrow{display:flex;gap:8px;margin-top:8px}
 .kiln-linkrow input{flex:1;font-size:12px;color:#374151}
 .kiln-linkrow .kiln-btn-ghost{color:#1c1c28;border:1.5px solid #e5e7eb;background:#f9fafb;border-radius:10px;margin-top:4px;flex:none}
-.kiln-inv-ok{font-size:13px;color:#059669;margin-top:12px}
+.kiln-inv-ok{font-size:13px;color:#047857;margin-top:12px}
 .kiln-hr{border:none;border-top:1px solid #f3f4f6;margin:18px 0 10px}
 /* A clearly-clickable "pick from a list" button — the ghost style was too muted to read as an action. */
 .kiln-btn-pick{display:inline-flex;align-items:center;gap:5px;margin-left:6px;padding:4px 11px;font:600 12px var(--kiln-font);
@@ -12264,14 +12280,14 @@ img.kiln-field:hover{outline-style:solid;filter:brightness(.9)}
 .kiln-inv-list{display:flex;flex-direction:column;gap:6px}
 .kiln-inv-row{display:flex;justify-content:space-between;align-items:center;border:1.5px solid #f3f4f6;
   border-radius:10px;padding:9px 12px;font-size:13px;gap:8px}
-.kiln-inv-row small{color:#9ca3af;display:block;margin-top:1px}
+.kiln-inv-row small{color:#6b7280;display:block;margin-top:1px}
 .kiln-fr-rule{margin:6px 0 0;font-size:12.5px}
 .kiln-fr-places{margin:2px 0 10px 10px;font-size:12.5px;line-height:1.5;color:#4b5563;overflow-wrap:anywhere}
 .kiln-fr-place{margin:4px 0 6px}
-.kiln-fr-places small{color:#9ca3af;display:block}
-.kiln-fr-place span{display:inline-block;min-width:38px;color:#9ca3af}
+.kiln-fr-places small{color:#6b7280;display:block}
+.kiln-fr-place span{display:inline-block;min-width:38px;color:#6b7280}
 .kiln-fr-place mark{background:#fef3c7;color:#111827;border-radius:3px;padding:0 2px}
-.kiln-dim{color:#9ca3af;font-size:12px;margin-top:10px;line-height:1.5}
+.kiln-dim{color:#6b7280;font-size:12px;margin-top:10px;line-height:1.5}
 .kiln-modal-body label.kiln-np-check{display:flex;gap:8px;align-items:center;font-weight:normal;cursor:pointer}
 .kiln-np-check input{margin:0;flex:none}
 #kiln-np-own[hidden],#kiln-np-own [hidden]{display:none!important}
@@ -12291,8 +12307,8 @@ img.kiln-field:hover{outline-style:solid;filter:brightness(.9)}
 .kiln-sug-diff{margin:0 8px 10px;border-top:1px solid #f3f4f6;padding-top:8px;font-size:12.5px;color:#374151}
 .kiln-sug-cols{display:grid;grid-template-columns:110px 1fr 1fr;gap:4px 10px;padding:4px 0;align-items:baseline}
 .kiln-sug-cols>span{overflow-wrap:anywhere}
-.kiln-sug-colhead{font:700 10.5px var(--kiln-font);text-transform:uppercase;letter-spacing:.05em;color:#9ca3af}
-.kiln-sug-before{color:#9ca3af;text-decoration:line-through;text-decoration-color:#fca5a5}
+.kiln-sug-colhead{font:700 10.5px var(--kiln-font);text-transform:uppercase;letter-spacing:.05em;color:#6b7280}
+.kiln-sug-before{color:#6b7280;text-decoration:line-through;text-decoration-color:#fca5a5}
 .kiln-sug-after{color:#065f46}
 .kiln-sug-decided{margin-top:12px}
 .kiln-sug-decided summary{cursor:pointer;font-size:12.5px;color:#6b7280;margin-bottom:6px}
@@ -12300,11 +12316,11 @@ img.kiln-field:hover{outline-style:solid;filter:brightness(.9)}
 .kiln-sug-preview-link{word-break:break-all;font-size:13.5px;color:var(--kiln-accent)}
 /* Theme panel: token rows grouped by kind. Value inputs stay compact — the
    global 100%-width modal input rule is overridden here. */
-.kiln-th-src,.kiln-th-hint{font-size:11px;color:#9ca3af;margin:2px 2px 4px;line-height:1.45}
+.kiln-th-src,.kiln-th-hint{font-size:11px;color:#6b7280;margin:2px 2px 4px;line-height:1.45}
 .kiln-th-row{display:flex;align-items:center;gap:10px;padding:6px 2px;border-bottom:1px solid #f3f4f6}
 .kiln-th-name,.kiln-th-fixed{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .kiln-th-name{flex:1;min-width:0;font:600 13px var(--kiln-font);color:#374151}
-.kiln-th-raw{display:block;font:400 10.5px ui-monospace,Menlo,monospace;color:#9ca3af;overflow:hidden;text-overflow:ellipsis}
+.kiln-th-raw{display:block;font:400 10.5px ui-monospace,Menlo,monospace;color:#6b7280;overflow:hidden;text-overflow:ellipsis}
 .kiln-th-swatch{flex:none;width:26px;height:26px;border-radius:8px;border:1px solid rgba(0,0,0,.14)}
 .kiln-th-row input,.kiln-th-select{margin:0;border:1.5px solid #e5e7eb;border-radius:8px;background:#fff}
 .kiln-th-row input[type=color]{flex:none;width:46px;height:30px;padding:1px 2px;cursor:pointer}
@@ -12330,6 +12346,7 @@ img.kiln-field:hover{outline-style:solid;filter:brightness(.9)}
 .kiln-ctl-cell .kiln-item-ctl{position:static;display:flex;flex-wrap:nowrap;max-width:none;opacity:0}
 .kiln-repeat-item:hover .kiln-ctl-cell .kiln-item-ctl{opacity:1}
 /* An empty field being edited must still show a caret and accept clicks. */
+.kiln-field.kiln-blank>p::before{content:"${WRITE_HERE}";float:left;height:0;pointer-events:none;font-style:italic}
 .kiln-editing:empty{min-width:70px;min-height:1.15em;display:inline-block}
 td.kiln-editing:empty,th.kiln-editing:empty{display:table-cell}
 .kiln-editing{caret-color:var(--kiln-accent)}
@@ -12449,7 +12466,7 @@ body:has(#kiln-topbar){padding-top:46px!important}
 .kiln-pal-hit{background:rgba(251,191,36,.4);color:#fff;border-radius:3px;padding:0 2px}
 .kiln-pal-note{color:#8b8e9c;font:12.5px var(--kiln-font);padding:12px 10px 6px}
 .kiln-pal-foot{color:#6b7280;font:11px var(--kiln-font);padding:8px 10px 2px;border-top:1px solid rgba(255,255,255,.07);margin-top:8px}
-.kiln-pal-kbd{float:right;color:#6b7280;font-size:10px;border:1px solid rgba(255,255,255,.16);border-radius:5px;padding:1px 5px;margin-top:1px}
+.kiln-pal-kbd{float:right;color:#9ca3af;font-size:10px;border:1px solid rgba(255,255,255,.16);border-radius:5px;padding:1px 5px;margin-top:1px}
 /* Comments: pins on the page, thread popover, composer, panel rows */
 #kiln-cmt-layer{position:fixed;inset:0;pointer-events:none;z-index:999998;font-family:var(--kiln-font)}
 .kiln-cmt-pin,.kiln-cmt-num{border-radius:50% 50% 50% 4px;background:var(--kiln-accent);color:#fff;display:flex;align-items:center;justify-content:center;font:700 11px var(--kiln-font)}
@@ -12461,7 +12478,7 @@ body:has(#kiln-topbar){padding-top:46px!important}
 #kiln-cmt-pop{max-height:70vh;overflow-y:auto;padding-top:20px}
 #kiln-cmt-composer textarea{width:100%;min-height:76px;padding:9px;border:1.5px solid #e5e7eb;border-radius:10px;font:13.5px/1.45 var(--kiln-font);resize:vertical;box-sizing:border-box}
 #kiln-cmt-composer textarea:focus,.kiln-cmt-reply input[type=text]:focus{outline:none;border-color:var(--kiln-accent)}
-.kiln-cmt-head small,.kiln-cmt-meta,.kiln-cmt-as{color:#9ca3af;font-size:11.5px}
+.kiln-cmt-head small,.kiln-cmt-meta,.kiln-cmt-as{color:#4b5563;font-size:11.5px}
 .kiln-cmt-as{display:block;margin:6px 0 2px}
 .kiln-cmt-thread{border:1.5px solid #eef0f3;border-radius:12px;padding:12px;margin:0 0 10px;font-size:13px}
 .kiln-cmt-done{opacity:.78;background:#fafbfc}

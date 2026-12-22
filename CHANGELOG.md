@@ -15,6 +15,13 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- The editor: a new bullet or numbered list starts where the cursor is. The words typed next used to join the line above and leave an empty bullet. Enter twice leaves the list, Backspace at its start undoes it, the button pressed again turns it back into lines, and Undo takes the list back without losing words.
+- The editor: text pasted from Word, Google Docs, Pages, Notes or another website takes the site's own look. Headings, bold, italic, links and lists stay; fonts, sizes, colors and empty lines go. A table comes in as one line for each row.
+- The editor: a new post is listed in a card like the others on a blog page that is marked as a post list and holds the site's own cards. It was a large heading with no card.
+- A new page or post no longer shows "Start writing here." to visitors. The words are in the editor only, until something is typed.
+- The page history says what happened to the page it belongs to: "Made this page" on a new page, "Added Classes to the menu" on the others, "Added the post …" on the blog page, and "Took Classes off the menu" when the new page was undone.
+- The editor: help text in its windows is darker, so it can be read. On a phone, a tap on the only line of a new page opens that line and not "Add a section".
+- The editor: the line about a picture that was put in names the button that is there, "Done", and a page that is brought back is said to be live "usually in under a minute" in both places.
 - Change plan, going up: a credit from an earlier change that no bill has used yet is named, and that it comes off the next payments.
 - A picture added on a members page was kept in `assets/uploads/`, where anybody with its address could open it. It goes to `members/files/` now, where documents went already. One in the header, the footer or the menu, which the public pages show too, stays in `assets/uploads/`. Pictures added before this stay where they are.
 - On our hosting, a line of `_redirects` that shows one page at the address of another (status 200) and leads into `members/` is left out, so it cannot hand out a members page. The site's page in the dashboard shows the lines that were left out (migration 0044, `hosting.rules_out`).
