@@ -400,7 +400,7 @@ for (const which of ['site', 'keeps', 'traps']) {
     assert.deepEqual(here.sort(), files(off.dir).filter(f => !/kiln-menu\.js$|RESCUE-REPORT/.test(f)).sort());
     for (const f of here.filter(f => /\.(html|css|js|json)$/.test(f))) assert.equal(text(on, f), text(off, f), f);
     assert.ok(here.filter(f => /\.html$/.test(f) && /data-kiln-menu-toggle/.test(readFileSync(path.join(on.dir, f), 'utf8'))).length >= (which === 'traps' ? 5 : 6), 'and the menus are there');
-    const about = (x) => x.report.split('\n').filter(l => /^- /.test(l) && !/Phone menu|--out|npx/.test(l)).join('\n');
+    const about = (x) => x.report.split('\n').filter(l => /^- /.test(l) && !/Phone menu|--out|npx|posted into the old site: none/.test(l)).join('\n');
     assert.equal(about(on), about(off), 'and the report says nothing else than before');
   });
 }
@@ -463,7 +463,7 @@ const holdsBack = async (kind, site = 'keeps') => {
   const { b, url, old } = await ready(site), was = await everyState(b, `${old}/${kind}/`), now = await everyState(b, `${url}/${kind}/`);
   assert.deepEqual([...now.opens].filter(w => !was.opens.has(w)), [], `${kind}: everything the menu shows was in the old site's menu`);
   if (SITES[`${site}-off`]) assert.deepEqual(now.wide, (await everyState(b, `${(await ready(`${site}-off`)).url}/${kind}/`)).wide, `${kind}: the same words in the same places on a computer`);
-  if (kind !== 'check') for (const w of NAMES) assert.ok(now.opens.has(w), `${kind}: the menu shows ${w}: ${[...now.opens]}`);
+  if (kind !== 'check') for (const w of NAMES) assert.ok(now.opens.has(w) || (kind === 'bar' && now.shut.includes(w)), `${kind}: the menu shows ${w}: ${[...now.opens]}`);
   return { ...now, was };
 };
 for (const kind of ['keeps', 'lists', 'bar', 'pair']) {
@@ -508,7 +508,8 @@ test('menus, in a browser: the report names what is left out and the button that
   const report = withoutCommands((await ready('keeps')).report);
   for (const w of ['Cost list', 'My account', 'Log out']) assert.match(report, new RegExp(`- Phone menu: .*(${w}|and \\d+ more).*leaves`), w);
   assert.match(report, /another button that looks like one for a menu, "Shop categories menu"/);
-  assert.match(report, /its own list of links, apart from the menu a computer shows/);
+  assert.match((await ready()).report, /its own list of links, apart from the menu a computer shows/);
+  assert.ok(!/look at \/bar\//.test(report), 'a button that a script made is in the copy');
 });
 
 test('menus, in a browser: a link the owner adds shows on a phone when the old script gave each link its own style, or measured the height', { skip: SKIP, timeout: 400000 }, async () => {

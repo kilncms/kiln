@@ -166,8 +166,11 @@ What you give up, said plainly:
 - **Sliders that change by themselves.** Reviews or pictures that took turns
   stand in a row that a visitor moves by hand.
 - **The phone menu, tabs and accordions**, unless you pass `--menu-shim`, which
-  adds two small scripts of ours that open and close them. Where the menu
-  could not be made to open, the report says so.
+  adds two small scripts of ours that open and close them. The menu button of
+  the old site is pressed while the copy is compared with it, and the copy's
+  button opens the same menu. A link the old site kept out of its menu, such as
+  one for members, stays out of it. Where the menu could not be made to open,
+  the report says so.
 - **The way back.** From here on the site is changed in Kiln or by editing the
   HTML. If you go back to the AI builder and export again, you copy it again and
   your Kiln edits are not in the new export.
