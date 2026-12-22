@@ -54,6 +54,12 @@ test('_redirects: too many lines, line ends of Windows and old Macs, odd white s
   assert.equal(w.sent('_redirects'), undefined);
 });
 
+test('an address with letters beyond a to z is sent as a browser asks for it, in both files', () => {
+  assert.equal(redirectsThatFit('/café /menü 301\n/über/* /neu/:splat\n/plain /ok 301\n/x https://other.example/é').text, '/caf%C3%A9 /men%C3%BC 301\n/%C3%BCber/* /neu/:splat\n/plain /ok 301\n/x https://other.example/%C3%A9');
+  assert.equal(headersThatFit('/café/*\n  X-A: é').text, '/caf%C3%A9/*\n  X-A: é');
+  assert.deepEqual(redirectsThatFit('/café /a\n/caf%C3%A9 /b').out, [{ line: '/caf%C3%A9 /b', why: 'again' }]);
+});
+
 test('_headers: what Cloudflare refuses is left out, an address with what stands under it, and a preview still tells search engines to stay away', async () => {
   const own = ['X-Early: 1', '/*', '  X-Frame-Options: DENY', '  !X-Powered-By', '  ! Server', '  X-Empty:', '  Bad Name: 1', '/a/*/b/*', '  X-Lost: 1', 'https://site.example:8080/', '  X-Lost: 2', '/nothing', '  # only a note', '/ok', '  Cache-Control: no-store'].join('\n');
   assert.ok(readHeaders(own).invalid.length >= 6);

@@ -66,6 +66,11 @@ function twice(from) {
   return (from.match(/\*/g) || []).length > 1 || new Set(names).size < names.length || (from.includes('*') && names.includes(':splat'));
 }
 const said = (line) => line.trim().slice(0, 300);
+/**
+ * A line with its addresses as a browser asks for them: /café is asked for as /caf%C3%A9. Cloudflare compares the two as
+ * they are written (seen on the real service on 2026-12-21), so a line with the plain letters would be taken and do nothing.
+ */
+const asVisited = (words) => (/[^\0-\x7f]/.test(words) ? words.split(/(\s+)/).map((w, i) => (/[^\0-\x7f]/.test(w) ? address(w, { own: i === 0 }) || w : w)).join('') : words);
 
 /** A `_redirects` file without the lines our hosting does not take: { text, out: [{ line, why }] }, `why` a key of WHY. */
 export function redirectsThatFit(text) {
@@ -93,7 +98,7 @@ export function redirectsThatFit(text) {
       seen.add(from);
       return null;
     })();
-    if (why) out.push({ line: said(rule), why }); else kept.push(words);
+    if (why) out.push({ line: said(rule), why }); else kept.push(asVisited(words));
   }
   return { text: kept.join('\n'), out };
 }
@@ -114,7 +119,7 @@ export function headersThatFit(text, most = HEADER_RULES) {
       close();
       const path = address(rule);
       const why = rule.length > LINE ? 'long' : !path || /^https:\/\/[^/]*:\d+(\/|$)/.test(path) ? 'address' : twice(path) ? 'names' : rules >= most ? 'many_addresses' : null;
-      if (why) { out.push({ line: said(rule), why }); at = { skip: true }; } else at = { lines: [line], useful: false };
+      if (why) { out.push({ line: said(rule), why }); at = { skip: true }; } else at = { lines: [asVisited(line)], useful: false };
       continue;
     }
     if (at?.skip) continue;
