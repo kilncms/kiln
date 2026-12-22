@@ -57,14 +57,14 @@
       return true;
     });
   }
-  // Someone who edits this site and is signed in here already.
+  // Someone who edits this site and is signed in here already: true, false, or 'other' for an editor kept to other pages.
   function pass(keys) {
     var held = null, key = keys.shift();
     if (!key) return Promise.resolve(false);
     try { held = JSON.parse(localStorage.getItem(key)); } catch (e) { held = null; }
     if (!held || !/^[a-f0-9]{64}$/.test(held.session || '')) return pass(keys);
     return post(cfg().worker + '/members/pass', { repo: cfg().repo }, { 'X-Kiln-Session': held.session })
-      .then(function (d) { return d.ok ? redeem(d.code) : pass(keys); });
+      .then(function (d) { return d.ok ? redeem(d.code) : pass(keys).then(function (ok) { return ok || (d.code === 'other_pages' ? 'other' : false); }); });
   }
   function start() {
     var ask = msg.textContent, code = location.hash.match(/kiln-gcode=([a-f0-9]{32})/);
@@ -75,12 +75,16 @@
         .catch(function () { say('We could not reach the site. Press a button to try again.'); });
       return;
     }
-    var last = 0;
-    try { last = Number(sessionStorage.getItem('kiln_m_pass')) || 0; } catch (e) { last = Date.now(); }
-    if (!cfg().worker || Date.now() - last < 60000) return;
+    var last = 0, was = '', other = 'Your sign-in as an editor does not open the members pages. Ask the owner of this site to let you change them too, or sign in with an address they added as a member.';
+    try { was = sessionStorage.getItem('kiln_m_pass') || ''; last = parseInt(was, 10) || 0; } catch (e) { last = Date.now(); }
+    if (!cfg().worker) return;
+    if (Date.now() - last < 60000) { if (/other/.test(was)) say(other); return; }
     try { if (!localStorage.getItem('kiln_admin') && !localStorage.getItem('kiln_editor')) return; sessionStorage.setItem('kiln_m_pass', String(Date.now())); } catch (e) { return; }
     say('Opening the members area…', true);
-    pass(['kiln_admin', 'kiln_editor']).then(function (ok) { if (!ok) say(ask); }).catch(function () { say(ask); });
+    pass(['kiln_admin', 'kiln_editor']).then(function (ok) {
+      if (ok === 'other') { say(other); try { sessionStorage.setItem('kiln_m_pass', Date.now() + ' other'); } catch (e) { /* said once */ } }
+      else if (!ok) say(ask);
+    }).catch(function () { say(ask); });
   }
   function go(way) {
     location.href = cfg().worker + '/' + way + '/login?origin=' + encodeURIComponent(location.origin) +
