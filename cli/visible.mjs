@@ -131,7 +131,7 @@ export function inPage() {
   /** The short data attributes of a part: a style sheet may reckon with them. */
   function dataOf(el) {
     const out = {}; let n = 0;
-    for (const a of el.attributes) if (a.name.startsWith('data-') && !/^data-(k|cms)/.test(a.name) && a.value.length < 25 && n++ < 24) out[a.name] = a.value;
+    for (const a of el.attributes) if (a.name.startsWith('data-') && !/^data-(k|cms|test)/.test(a.name) && a.value.length < 25 && n++ < 24) out[a.name] = a.value;
     return n ? out : 0;
   }
   /** The names of the data attributes the style sheets of the page ask for. */
@@ -741,13 +741,60 @@ export function wroteSettings(orig, tree) {
     const own = of(was.style), at = [a, b].map(o => o && of(o.style)), both = {}, only = [{}, {}];
     for (const name of new Set(at.flatMap(m => (m ? [...m.keys()] : [])))) {
       const v = at.map(m => m?.get(name));
-      if (v[0] !== undefined && (v[0] === v[1] || !at[1])) { if (v[0] !== own.get(name)) both[name] = v[0]; continue; }
+      const same = v[0] !== undefined && (v[0] === v[1] || !at[1]);
+      // a length that the style sheet reckons with and that a phone has too may be left from the wide window: for that one only
+      if (same) { if (v[0] !== own.get(name)) (/^--/.test(name) && /\d(px|r?em|vh|vw)\b/.test(v[0]) ? only[0] : both)[name] = v[0]; continue; }
       v.forEach((x, i) => { if (x !== undefined && x !== own.get(name) && !/\d(px|r?em|vh|vw)\b/.test(x)) only[i][name] = x; });
     }
     for (const [w, d] of [['', both], [WIDTHS[0], only[0]], [WIDTHS[1], only[1]]]) if (Object.keys(d).length) out.push({ k, w, d });
   }
   return out;
 }
+const share = (a, b) => (Math.max(0, Math.min(a[0] + a[2], b[0] + b[2]) - Math.max(a[0], b[0])) * Math.max(0, Math.min(a[1] + a[3], b[1] + b[3]) - Math.max(a[1], b[1]))) / Math.max(1, Math.min(a[2] * a[3], b[2] * b[3]));
+/** How much of these boxes lies on the one before or after it, 0 to 1. */
+const heaped = (boxes) => { let n = 0; boxes.forEach((b, i) => { if ([boxes[i - 1], boxes[i + 1]].some(x => x && share(b, x) > 0.4)) n++; }); return boxes.length ? n / boxes.length : 0; };
+/**
+ * Parts the old site's script gave each its place (a gallery laid like
+ * bricks), which lie on one another in the copy: [{ p, w, kids, from, to }].
+ */
+export function heapsOf(orig, copy, tree, not = new Set()) {
+  const out = [];
+  for (const w of WIDTHS) for (const [p, v] of tree) {
+    if (v.kids.length < 2 || not.has(p)) continue;
+    const o = orig[w].parts, c = copy[w].parts, kids = v.kids.filter(k => o[k] && c[k] && !not.has(k) && !o[k].out && o[k].see && c[k].see && o[k].full > 0.15 && Math.min(o[k].box[2], o[k].box[3], c[k].box[2], c[k].box[3]) > 24);
+    if (kids.length < 2 || kids.length > 200 || !o[p] || o[p].box[2] < 60) continue;
+    const from = kids.map(k => o[k].box), to = kids.map(k => c[k].box);
+    if (heaped(from) > 0 || heaped(to) < 0.6 || o[p].box[3] < 24) continue;
+    out.push({ p, w, kids, from, to });
+  }
+  return out;
+}
+/** The rules that let such parts stand in as many columns as they stood in, whatever the width of the window: Map of number → declarations. */
+export function spreadOf({ p, kids, from }, box, parts) {
+  const [x, , W] = box, near = (a, b) => Math.abs(a - b) < 9, lefts = [], pct = (n) => `${Math.floor(n / W * 10000) / 100}%`;
+  for (const b of from) if (!lefts.some(l => near(l, b[0]))) lefts.push(b[0]);
+  const wide = from.map(b => b[2]), even = Math.max(...wide) - Math.min(...wide) < Math.max(9, W * 0.03), n = lefts.length, out = new Map();
+  let gx = Infinity, gy = Infinity;
+  for (const a of from) for (const b of from) {
+    if (a === b) continue;
+    if (b[0] >= a[0] + a[2] - 2 && Math.min(a[1] + a[3], b[1] + b[3]) > Math.max(a[1], b[1])) gx = Math.min(gx, Math.max(0, b[0] - a[0] - a[2]));
+    if (b[1] >= a[1] + a[3] - 2 && Math.min(a[0] + a[2], b[0] + b[2]) > Math.max(a[0], b[0])) gy = Math.min(gy, Math.max(0, b[1] - a[1] - a[3]));
+  }
+  gx = gx === Infinity ? 0 : gx; gy = Math.round(gy === Infinity ? gx : gy);
+  const still = { position: 'relative', left: 'auto', top: 'auto', right: 'auto', bottom: 'auto', transform: 'none', height: 'auto', float: 'none', 'max-width': 'none' };
+  const row = (b) => from.filter(a => near(a[1], b[1])), bricks = even && n > 1 && from.some(b => row(b).some(a => Math.abs(a[3] - b[3]) > Math.max(12, b[3] * 0.15)));
+  const pictures = kids.filter(k => parts.some(x => x.k === k && x.picture)).length * 2 > kids.length;
+  if (bricks && pictures) {
+    out.set(p, { display: 'block', height: 'auto', columns: String(n), 'column-gap': pct(gx) });
+    for (const k of kids) out.set(k, { ...still, display: 'block', width: '100%', margin: `0 0 ${gy}px`, 'break-inside': 'avoid' });
+    return out;
+  }
+  const left = Math.min(...from.map(b => b[0])) - x, right = x + W - Math.max(...from.map(b => b[0] + b[2]));
+  out.set(p, { display: 'flex', 'flex-flow': 'row wrap', 'align-items': 'flex-start', 'justify-content': left > W * 0.04 && Math.abs(left - right) < W * 0.04 ? 'center' : 'flex-start', height: 'auto', gap: `${gy}px ${pct(gx)}` });
+  kids.forEach((k, i) => out.set(k, { ...still, flex: '0 0 auto', width: pct(even ? Math.min(from[i][2], (W - gx * (n - 1)) / n) : from[i][2]), margin: '0' }));
+  return out;
+}
+
 /** The data attributes the old site's script writes where the style sheet asks for them ("data-gallery-images: 3"): [{ k, w, set }], w '' where both widths have the same. */
 export function wroteData(orig, tree, asked = []) {
   const out = [], names = new Set(asked);
@@ -1251,12 +1298,13 @@ const quoted = (s, n = 60) => { const t = String(s || '').replace(/\s+/g, ' ').t
  * is that file in the copy? A picture whose file is there did come across,
  * however slowly the browser showed it, and is never called missing.
  */
-export function missingLines({ href, orig, copy, tree, pieces = [], left = [], there = () => false }) {
+export function missingLines({ href, orig, copy, tree, pieces = [], left = [], heap = [], there = () => false }) {
   const L = [], where = named(href), groups = new Map(), counted = new Set();
   const heading = headings(tree, orig.wide.parts);
   // what takes turns and stayed as it was has a sentence of its own
   for (const l of left) for (const x of l.keys) (function all(k) { counted.add(k); (tree.get(k)?.kids || []).forEach(all); })(x);
   L.push(...leftLines(left, { where, heading }));
+  for (const p of new Set(heap.map(h => h.p))) { const h = heap.find(x => x.p === p), under = heading(h.kids[0]); L.push(`${h.kids.length} parts ${under ? `under ${quoted(under, 50)} ` : ''}on ${where}${heap.some(x => x.p === p && x.w === 'wide') ? '' : ', as it shows on a phone,'} lie on top of one another in the copy. A script of the old site gave each its place.`); }
   for (const w of WIDTHS) for (const { k, why } of lostParts(orig[w].parts, copy[w].parts, tree)) {
     if (counted.has(k)) continue;
     counted.add(k);
@@ -1676,6 +1724,18 @@ export async function compareAll({ checker, rules, pages, clean, fetch: bring, u
       if (far <= bestOf.d + 0.5 && offLook(orig, look) < offLook(orig, bestOf.look) - 0.2) { bestOf = { ...bestOf, d: far, look, ch: c, shape }; break; }
       shape = was;
     }
+    // parts the script gave each its place, on a heap without it
+    const taken = new Set([...(bestOf.ch?.rows || []).flatMap(x => [x.p, ...x.slides.map(s => s.k)]), ...moves.left.flatMap(l => l.keys), ...WIDTHS.flatMap(w => (orig[w].sliders || []).flatMap(x => x.slides))]);
+    let heap = heapsOf(orig, bestOf.look, tree, taken);
+    if (heap.length) {
+      const c = bestOf.ch ? copyChanges(bestOf.ch) : { ...newChanges(), script: shim }, was = shape;
+      const pictured = (w) => { const o = orig[w].parts, has = (k) => o[k]?.kind === 'picture' || !!o[k]?.bg || (tree.get(k)?.kids || []).some(has); return has; };
+      for (const x of heap) for (const [k, d] of spreadOf(x, orig[x.w].parts[x.p].box, x.kids.map(k => ({ k, picture: pictured(x.w)(k) })))) c.force.set(k, [...new Set([...(c.force.get(k) || []), rules.name(d, x.w)])]);
+      const look = await make(c), left = heapsOf(orig, look, tree, taken), far = distance(orig, look, shape) + costOf(unseenPieces(planned, look));
+      const tall = heap.some(x => { const a = orig[x.w].parts[x.p].box[3], b = look[x.w].parts[x.p]?.box[3] || 0; return b < a * 0.5 || b > a * 1.9 + 80; });
+      if (process.env.KILN_SAY) console.error('  heap', heap.length, left.length, tall, far, bestOf.d);
+      if (left.length < heap.length && !tall && far <= bestOf.d + 1) { bestOf = { ...bestOf, d: far, look, ch: c, shape }; heap = left; } else shape = was;
+    }
     // a header that does not look further down the page as it did on the old site scrolls away with the page
     const stiff = barFaults(orig, bestOf.look).filter(f => f.why !== 'gone' && f.k !== null && tree.has(f.k));
     if (stiff.length) {
@@ -1692,7 +1752,7 @@ export async function compareAll({ checker, rules, pages, clean, fetch: bring, u
     const sum = (x) => ({ wide: { chars: x.wide.chars, pictures: x.wide.pictures, height: x.wide.height }, narrow: { chars: x.narrow.chars, pictures: x.narrow.pictures, height: x.narrow.height } });
     out.set(p.id, { checked: true, href: p.href, blind: !orig.wide.moves || !orig.narrow.moves, html: ch || menu?.plan ? unstampPage(menu?.plan ? changeMenu(base, menu.plan).html : base) : null, menu, parts: ch ? changedParts(ch) : 0, sheet: !!ch && (usesSheet(ch)), uses: ch ? rulesOf(ch) : [], opens: ch ? ch.opens.length : 0, script: !!ch && usesScript(ch), rows: ch ? ch.rows.length + ch.swaps.length : 0,
       later: moves.later, faults: moves.faults || [], bars, took: { wide: (orig.wide.scroll?.took || 0) + (orig.wide.moves?.took || 0), narrow: (orig.narrow.scroll?.took || 0) + (orig.narrow.moves?.took || 0) },
-      missing: missingLines({ href: p.href, orig, copy: bestOf.look, tree: bestOf.shape, there: checker.has, left: moves.left, pieces: unseenPieces(planned, bestOf.ch ? bestOf.look : null) }), original: sum(orig), before: sum(first), after: sum(bestOf.look), distance: [before, bestOf.d] });
+      missing: missingLines({ href: p.href, orig, copy: bestOf.look, tree: bestOf.shape, there: checker.has, heap, left: moves.left, pieces: unseenPieces(planned, bestOf.ch ? bestOf.look : null) }), original: sum(orig), before: sum(first), after: sum(bestOf.look), distance: [before, bestOf.d] });
   };
   // The phone menu. Most pages of a site have the same one, so what fits one page is tried on the next.
   const fitted = [];

@@ -10,7 +10,7 @@ import os from 'node:os';
 import { findBrowser, loadPlaywright, startBrowser } from '../cli/render.mjs';
 import { changeMenu } from '../cli/menus.mjs';
 import { getPatiently, hiddenEmail, extractRefs, cleanPage } from '../cli/rescue.mjs';
-import { applyLearned, causesOf, changePage, checkLines, compareAll, comparedLine, distance, forceOf, learn, lostParts, missingLines, newRules, openChecker, replayOf, shapeOf, stampPage, treeOf, unstampPage, widthClasses, wroteData, wroteSettings } from '../cli/visible.mjs';
+import { applyLearned, causesOf, changePage, checkLines, compareAll, comparedLine, distance, forceOf, heapsOf, learn, lostParts, missingLines, newRules, openChecker, replayOf, shapeOf, spreadOf, stampPage, treeOf, unstampPage, widthClasses, wroteData, wroteSettings } from '../cli/visible.mjs';
 
 const TMP = mkdtempSync(path.join(os.tmpdir(), 'kiln-visible-'));
 after(() => rmSync(TMP, { recursive: true, force: true }));
@@ -415,7 +415,7 @@ const LONG = Array.from({ length: 7 }, (_, n) => `<section><h2>Part ${n + 1}</h2
 const TURN = `const go = (list, i) => list.forEach((e, j) => e.classList.toggle('on', j === i));`;
 const HERO = `<div class="hero"><h1>Over the picture</h1></div>`, BAR = `.hero{height:500px;background:#234;color:#fff;padding-top:100px}.bar{position:fixed;top:0;left:0;right:0;height:60px;z-index:5;transition:all .3s}.bar a{color:#fff;margin:20px;line-height:60px}`, LINKS = '<a href="/">Start here</a><a href="/arrows/">Rooms</a>';
 const MOVES = {
-  '/': page('Moves', `<p>${['timer', 'arrows', 'dots', 'fade', 'swap', 'calm', 'body', 'self', 'style', 'hard', 'more', 'widget', 'cycle', 'names', 'tabs', 'loop', 'leave', 'now', 'items', 'pair', 'wait', 'width'].map(x => `<a href="/${x}/">${x}</a>`).join(' ')}</p>`),
+  '/': page('Moves', `<p>${['timer', 'arrows', 'dots', 'fade', 'swap', 'calm', 'body', 'self', 'style', 'hard', 'more', 'widget', 'cycle', 'names', 'tabs', 'loop', 'leave', 'now', 'items', 'pair', 'wait', 'width', 'bricks'].map(x => `<a href="/${x}/">${x}</a>`).join(' ')}</p>`),
   // a script writes the reviews and the dots, and a timer changes them
   '/timer/': page('Timer', `<section class="t"><h2>Guests say</h2><div class="rv">Five stars from everybody who came</div><div id="stage" class="rv"></div><div id="dots"></div></section><section><h2>After it</h2><p>What follows the reviews on this page.</p></section>`,
     '#stage{position:relative;min-height:120px}.review{position:absolute;inset:0;opacity:0;transition:opacity .4s}.review.on{opacity:1;position:relative}#dots button{width:12px;height:12px;padding:0;border:0;background:#ccc}#dots button.on{background:#c00}',
@@ -468,6 +468,10 @@ const show = () => l.forEach((e, i) => { e.style.cssText = 'position:absolute;le
     .held { animation: hold 2s; } body[data-go] .held { animation: none; } .own { animation: rise 1s both; }</style><section class="held"><h2>What waits</h2><p>Out of sight until the script has started.</p></section><p class="own">It comes up by itself on the old site too.</p><script>document.body.dataset.go = 1;</script>`),
   '/width/': page('Width', `<section><figure class="side"><img src="/pics/a.svg" alt="" width="600" height="300"><figcaption><h2>Beside it on a computer</h2><p>Under it on a phone, because a script says that the page is narrow.</p></figcaption></figure><p class="sized">Words whose size a script reckons.</p></section><section class="grid">${'<img src="/pics/b.svg" alt="" width="300" height="300">'.repeat(3)}</section><section class="count"><p>One</p><p>Two</p></section>`,
     '.side:not(.narrow-look){display:flex}.side:not(.narrow-look)>*{width:50%}.side img{height:auto}.side.narrow-look img{width:100%}.sized{font-size:calc(var(--share, 4) * 10px)}.grid{display:grid}.grid img{width:100%;height:auto}.count p{width:100%;float:left}.count[data-stand="2"] p{width:50%}', `const g = document.querySelector('.grid'); g.style.gridTemplateColumns = 'repeat(3, 1fr)'; document.querySelector('.count').dataset.stand = 2; document.querySelector('.sized').style.cssText = '--share: 1.6; --seen-at: ' + innerWidth + 'px'; const f = document.querySelector('.side'), set = () => f.classList.toggle('narrow-look', f.offsetWidth < 600); set(); addEventListener('resize', set);`),
+  '/bricks/': page('Bricks', `<section><h2>Same height</h2><div class="wall one">${[0, 1, 2, 3].map(() => '<figure style="position:absolute"><img src="/pics/c.svg" alt="" width="300" height="200"></figure>').join('')}</div></section>
+      <section><h2>Bricks</h2><div class="wall two">${[200, 120, 260, 160, 220].map(h => `<figure style="position:absolute"><img src="/pics/d.svg" alt="" width="300" height="${h}" style="aspect-ratio:300/${h}"></figure>`).join('')}</div></section><p>What comes after the walls.</p>`,
+    '.wall{position:relative;width:100%}.wall figure{margin:0;width:200px}.wall img{display:block;width:100%;height:auto}',
+    `const lay = () => { for (const wall of document.querySelectorAll('.wall')) { const n = wall.clientWidth > 700 ? 4 : 2, g = 16, w = (wall.clientWidth - g * (n - 1)) / n, at = Array(n).fill(0); for (const f of wall.children) { f.style.width = w + 'px'; const i = at.indexOf(Math.min(...at)); f.style.transform = 'translate3d(' + i * (w + g) + 'px,' + at[i] + 'px,0)'; at[i] += f.offsetHeight + g; } wall.style.height = Math.max(...at) - g + 'px'; } }; addEventListener('load', lay); addEventListener('resize', lay);`),
   '/leave/': page('Leave', `<section class="s"><h2>What they wrote</h2>${[0, 1, 2].map(n => `<div class="say${n ? '' : ' on'}"><p>${says(n)}</p></div>`).join('')}<a href="/arrows/"><button class="all">View all</button></a><button class="away">More of it</button><button class="n" aria-label="Next">&gt;</button></section>${LONG}<section class="late"><h2>Further down</h2><p>This part fades in when it is reached.</p></section>`,
     '.say{display:none;background:#eee;padding:20px}.say.on{display:block}.late{opacity:0}.late.in{opacity:1}', `${TURN} const l = document.querySelectorAll('.say'); let at = 0; document.querySelector('.n').onclick = () => go(l, at = (at + 1) % 3); document.querySelector('.away').onclick = () => { location.href = '/dots/'; };
 new IntersectionObserver(e => e.forEach(x => x.isIntersecting && x.target.classList.add('in'))).observe(document.querySelector('.late'));`),
@@ -659,8 +663,23 @@ test('visible: a setting a script wrote for its style sheet is kept, one in pixe
   assert.deepEqual(wrote('--size: 26.6%', '--size: 26.6%'), [['', { '--size': '26.6%' }]]);
   assert.deepEqual(wrote('--size: 40%', '--size: 90%'), [['wide', { '--size': '40%' }], ['narrow', { '--size': '90%' }]]);
   assert.deepEqual(wrote('--vh: 9px', '--vh: 8.44px'), []);
+  assert.deepEqual(wrote('--header-height: 134px', '--header-height: 134px'), [['wide', { '--header-height': '134px' }]], 'the phone may have been told nothing new');
   assert.deepEqual(wrote('grid-template-columns: repeat(3, 1fr); grid-column-gap: 3vw', 'grid-template-columns: repeat(2, 1fr); grid-column-gap: 3vw'), [['', { 'grid-column-gap': '3vw' }], ['wide', { 'grid-template-columns': 'repeat(3, 1fr)' }], ['narrow', { 'grid-template-columns': 'repeat(2, 1fr)' }]]);
   assert.deepEqual(wrote('', ''), []);
+});
+
+test('visible: parts on a heap that stood apart are found, those that lay over each other before are not', () => {
+  const tree = treeOf(stampPage('<body><div><figure></figure><figure></figure><figure></figure></div></body>')), [wall] = [...tree].find(([, v]) => v.tag === 'div'), kids = tree.get(wall).kids;
+  const at = (boxes) => { const parts = { [wall]: seen({ see: 1, box: [0, 0, 900, 200] }) }; kids.forEach((k, i) => { parts[k] = seen({ see: 1, box: boxes[i] }); }); return { wide: { parts }, narrow: { parts: {} } }; };
+  const apart = at([[0, 0, 280, 200], [310, 0, 280, 200], [620, 0, 280, 200]]), heap = at([[0, 0, 280, 200], [0, 0, 280, 200], [0, 0, 280, 200]]);
+  assert.deepEqual(heapsOf(apart, heap, tree).map(h => [h.p, h.w, h.kids.length]), [[wall, 'wide', 3]]);
+  assert.deepEqual(heapsOf(heap, heap, tree), []);
+  assert.deepEqual(heapsOf(apart, apart, tree), []);
+  assert.deepEqual(heapsOf(apart, heap, tree, new Set(kids)), [], 'slides have a row of their own');
+  const [h] = heapsOf(apart, heap, tree), d = spreadOf(h, [0, 0, 900, 200], []);
+  assert.deepEqual([d.get(wall).display, d.get(wall).gap, d.get(kids[0]).width], ['flex', '30px 3.33%', '31.11%']);
+  const lines = missingLines({ href: '/', orig: { wide: { parts: apart.wide.parts, chars: 0, height: 900 }, narrow: { parts: {}, chars: 0, height: 900 } }, copy: { wide: { parts: apart.wide.parts, chars: 0, height: 900 }, narrow: { parts: {}, chars: 0, height: 900 } }, tree, heap: [h] });
+  assert.deepEqual(lines, ['3 parts on the home page lie on top of one another in the copy. A script of the old site gave each its place.']);
 });
 
 test('visible: a data attribute a script wrote is kept where the style sheet asks for it', () => {
@@ -679,6 +698,18 @@ test('visible: only a name that one width has and the page did not come with is 
   assert.deepEqual(widthClasses({ wide: at('pic loaded'), narrow: at('pic loaded sqs-narrow-width') }, tree), [{ k, w: 'narrow', c: 'sqs-narrow-width' }]);
   assert.deepEqual(widthClasses({ wide: at('pic is-active', 'site is-desktop'), narrow: at('pic in-view') }, tree), [{ k: b, w: 'wide', c: 'is-desktop' }]);
   assert.deepEqual(widthClasses({ wide: at('pic'), narrow: at('pic') }, tree), []);
+});
+
+test('visible, in a browser: a gallery whose script gave each picture its place stands in as many columns in the copy, and nothing lies on anything', { skip: SKIP, timeout: 300000 }, async () => {
+  const m = await watched(), see = (p) => p.evaluate(() => [...document.querySelectorAll('.wall')].map(w => { const b = [...w.children].map(f => f.getBoundingClientRect()), on = (a, c) => a.left < c.right - 2 && c.left < a.right - 2 && a.top < c.bottom - 2 && c.top < a.bottom - 2;
+    return { columns: new Set(b.map(x => Math.round(x.left / 8))).size, over: b.some((a, i) => b.some((c, j) => j > i && on(a, c))), under: document.querySelector('.wall.two').closest('section').nextElementSibling.getBoundingClientRect().top >= Math.max(...b.map(x => x.bottom)) - 1 }; }));
+  for (const which of ['old', 'shim', 'bare']) for (const [width, n] of [[1440, 4], [390, 2], [900, 4]]) {
+    const p = await m.open(which, '/bricks/', width);
+    await p.waitForTimeout(100);
+    assert.deepEqual(await see(p), [{ columns: n, over: false, under: true }, { columns: n, over: false, under: true }], `${width}, ${which}`);
+    await p.close();
+  }
+  assert.ok(!/lie on top of one another/.test(m.shim.report));
 });
 
 test('moves, in a browser: a line that is true for one visit is not written in for everybody', { skip: SKIP, timeout: 300000 }, async () => {
