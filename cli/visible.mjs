@@ -1652,8 +1652,12 @@ export async function openChecker({ browser: which, held = () => null, out, shee
       await wait(60);
     };
     const press = async (toggle) => { const s = toggle === null ? null : await run('spot', toggle); if (!s || !s.shown) return false; await page.mouse.click(s.x, s.y); await wait(90); await run('rest'); await wait(60); await run('rest'); return true; };
-    const into = async (s) => { await page.evaluate((id) => document.querySelector(`[data-kx="${id}"]`)?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })), s.t); await wait(60); await run('rest'); };
-    const back = async (s) => { await page.evaluate(([id, back]) => (document.querySelector(`[data-kiln-menu-back][data-kx="${back}"]`) || document.querySelector(`[data-kx="${id}"]`))?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })), [s.t, s.back]); await wait(30); };
+    const click = async (s) => { await page.evaluate((id) => document.querySelector(`[data-kx="${id}"]`)?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })), s.t); await wait(60); await run('rest'); };
+    // a list in a list of the menu opens when the one around it is open
+    const around = (s, all) => { const l = [s]; while (l.length < 5 && all[l[0].within]) l.unshift(all[l[0].within]); return l; };
+    const into = async (s, all) => { for (const x of around(s, all)) await click(x); };
+    const back = async (s, all) => { for (const x of around(s, all).reverse()) await leave(x); };
+    const leave = async (s) => { await page.evaluate(([id, back]) => (document.querySelector(`[data-kiln-menu-back][data-kx="${back}"]`) || document.querySelector(`[data-kx="${id}"]`))?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })), [s.t, s.back]); await wait(30); };
     return {
       close: () => ctx.close().catch(() => {}),
       async shows(h, { toggle = null, box = null, subs = [], wire = false, ask = false } = {}) {
@@ -1667,7 +1671,7 @@ export async function openChecker({ browser: which, held = () => null, out, shee
           if (!await press(toggle)) continue;
           await eyes('note', { ask });
           await page.evaluate(([id, o]) => { const b = document.querySelector(`[data-kx="${id}"]`); return b && window.__kilnEyes.folds(b, o); }, [box, { ask }]);
-          for (const s of subs) { await into(s); await eyes('note', { ask }); await back(s); }
+          for (const s of subs) { await into(s, subs); await eyes('note', { ask }); await back(s, subs); }
           const seen = await take();
           // once more with it shut: what moves by itself is no matter of the menu
           if (wire) { await page.keyboard.press('Escape'); await wait(60); await run('rest'); } else await press(toggle);
@@ -1690,10 +1694,10 @@ export async function openChecker({ browser: which, held = () => null, out, shee
         if (!Object.values(m.parts).some(p => p.hit)) return out;
         for (const s of want.subs) {
           if (!s.links.length) { out.subs.push(true); continue; }
-          await into(s);
+          await into(s, want.subs);
           const got = await run('measure', s.links);
           out.subs.push(Object.values(got.parts).filter(p => p.shown && p.box[0] < NARROW.width - 4 && p.box[0] + p.box[2] > 4).length * 2 >= s.links.length);      // (beside the window is not open)
-          await back(s);
+          await back(s, want.subs);
         }
         // a small phone: every link can still be brought into view
         await page.setViewportSize({ width: NARROW.width, height: 460 });
