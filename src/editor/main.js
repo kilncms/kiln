@@ -520,14 +520,17 @@ function draftWaits() {
   return false;
 }
 
-/** The worker's own sign-in, coming back to this page, where saved edits are put back without asking. */
-function signInAgain() {
+/** The way back in, coming back to this page, where saved edits are put back without asking: GitHub for its owners, the site's sign-in card for everybody else. */
+async function signInAgain() {
   leavingToSignIn = true;
   // Still here in a few seconds (the sign-in could not be reached, or the person came straight back): warn again on leaving.
   setTimeout(() => { leavingToSignIn = false; }, 5000);
   try { sessionStorage.setItem(BACK_KEY, '1'); } catch { /* private mode: the edits are offered back instead */ }
-  location.href = signInUrl({ worker: cfg.worker, origin: location.origin, path: location.pathname + location.search,
-    repo: cfg.repo, way: signInWay() });
+  const way = signInWay();
+  let entry = way === 'github' || cfg.entry === false ? '' : (typeof cfg.entry === 'string' && cfg.entry) || '/kiln';
+  if (entry && !(await fetch(entry, { method: 'HEAD' }).then(r => r.ok, () => false))) entry = '';   // a site without the card: straight to Google, as before
+  if (entry) localStorage.removeItem(mode === 'admin' ? ADMIN_KEY : EDITOR_KEY);   // the card sends a person who has a sign-in on to the site
+  location.href = signInUrl({ worker: cfg.worker, origin: location.origin, path: location.pathname + location.search, repo: cfg.repo, way, entry });
 }
 
 /**

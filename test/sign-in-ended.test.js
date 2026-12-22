@@ -72,7 +72,7 @@ test('sign-in ended: on page load an invited editor\'s refused sign-in is droppe
   }
   const over = onLoadFailure(ENDED[0], { mode: 'editor' });
   assert.deepEqual(over.notice, {
-    text: 'Your sign-in to edit this site has ended, so please sign in again with Google.',
+    text: 'Your sign-in to edit this site has ended, so please sign in again.',
     detail: '',
     button: 'Sign in again',
   });
@@ -107,7 +107,7 @@ test('sign-in ended: when the owner has something to correct, the sentence says 
 
 test('sign-in ended: with unpublished edits saved for the page, the sentence says they will be back', () => {
   assert.equal(endedNotice({ way: 'google', draft: true }).text,
-    'Your sign-in to edit this site has ended, so please sign in again with Google and the edits you had not published will be back on this page.');
+    'Your sign-in to edit this site has ended, so please sign in again and the edits you had not published will be back on this page.');
   assert.equal(endedNotice({ way: 'google', ownerMust: true, message: REPO_CHANGED, draft: true }).text,
     'Your sign-in to edit this site has ended, and the site’s owner has something to correct before anyone can sign in again, so please ask them. The edits you had not published are saved in this browser for a week.');
 });
@@ -141,6 +141,11 @@ test('sign-in ended: "Sign in again" goes to the worker\'s own sign-in and comes
   // Both sign-ins refuse a return_to that does not start with "/": never send one.
   assert.equal(new URL(signInUrl({ ...at, path: 'https://elsewhere.example/', way: 'google' })).searchParams.get('return_to'), '/');
   assert.equal(new URL(signInUrl({ ...at, path: '', way: 'github' })).searchParams.get('return_to'), '/');
+  // With a sign-in card at the site, somebody who may have come by email is not sent to Google; the owner on GitHub is still sent there.
+  const card = new URL(signInUrl({ ...at, way: 'google', entry: '/kiln' }));
+  assert.deepEqual([card.origin + card.pathname, card.searchParams.get('to')], ['https://site.example/kiln', '/blog/first post.html?x=1&y=2']);
+  assert.equal(signInUrl({ ...at, way: 'kept', entry: '/kiln' }), card.href);
+  assert.equal(new URL(signInUrl({ ...at, way: 'github', entry: '/kiln' })).pathname, '/auth/login');
 });
 
 // ─── /kiln, with the boot shim itself ────────────────────────────────────────
@@ -233,30 +238,30 @@ test('publish, sign-in ended: the person is told nothing was published, that the
   assert.deepEqual(one, {
     title: 'Your sign-in has ended',
     status: 'Not published: your sign-in has ended.',
-    text: 'Nothing was published. Your edit is saved in this browser and will be back on this page when you have signed in again with Google.',
+    text: 'Nothing was published. Your edit is saved in this browser and will be back on this page when you have signed in again.',
     detail: '', signIn: true, copy: false, copyFirst: false,
   });
   assert.equal(ended(staged({ edits: 2, source: 1 }), { saved: true }).text,
-    'Nothing was published. Your 3 edits are saved in this browser and will be back on this page when you have signed in again with Google.');
+    'Nothing was published. Your 3 edits are saved in this browser and will be back on this page when you have signed in again.');
   assert.equal(publishEnded({ way: 'github', counts: staged({ edits: 1 }), survives: whatSurvives(staged({ edits: 1 }), { saved: true }) }).text,
     'Nothing was published. Your edit is saved in this browser and will be back on this page when you have signed in again with GitHub.');
 });
 
 test('publish, sign-in ended: what cannot be kept is said before the person leaves, and the text can be copied', () => {
   const unsaved = ended(staged({ edits: 2 }), { saved: false });
-  assert.equal(unsaved.text, 'Nothing was published. Signing in again with Google loads this page afresh. This browser could not save your edits, so they will not be here afterwards. Copy your text first to be sure of it.');
+  assert.equal(unsaved.text, 'Nothing was published. Signing in again loads this page afresh. This browser could not save your edits, so they will not be here afterwards. Copy your text first to be sure of it.');
   assert.equal(unsaved.copy, true);
   assert.equal(unsaved.copyFirst, true, 'the words would be lost: copying is the button to press first');
   assert.equal(unsaved.signIn, true);
   const structural = ended(staged({ edits: 1, structural: 1 }), { saved: true });
-  assert.equal(structural.text, 'Nothing was published. Signing in again with Google loads this page afresh. Your edit is saved in this browser and will be back. Parts you made editable, added or removed cannot be saved and will need doing again. Copy your text first to be sure of it.');
+  assert.equal(structural.text, 'Nothing was published. Signing in again loads this page afresh. Your edit is saved in this browser and will be back. Parts you made editable, added or removed cannot be saved and will need doing again. Copy your text first to be sure of it.');
   assert.equal(structural.copy, true);
   assert.equal(structural.copyFirst, false, 'the words are saved: signing in again stays the first button');
   const files = ended(staged({ edits: 1, files: 1 }), { saved: true, filesKept: 0 });
   assert.match(files.text, /The pictures or files you added could not be saved and will need adding again\./);
   // nothing with words in it: there is no text to copy, and it still says what is lost
   const only = ended(staged({ structural: 1 }), { saved: false });
-  assert.equal(only.text, 'Nothing was published. Signing in again with Google loads this page afresh. Parts you made editable, added or removed cannot be saved and will need doing again.');
+  assert.equal(only.text, 'Nothing was published. Signing in again loads this page afresh. Parts you made editable, added or removed cannot be saved and will need doing again.');
   assert.equal(only.copy, false);
 });
 
@@ -272,12 +277,12 @@ test('publish, sign-in ended: when the owner has something to correct, signing i
 
 test('publish, sign-in ended: found out by something other than Publish, or with nothing unpublished, it does not speak of publishing', () => {
   const idle = ended(staged(), { saved: false });
-  assert.equal(idle.text, 'Please sign in again with Google to carry on.');
+  assert.equal(idle.text, 'Please sign in again to carry on.');
   assert.equal(idle.status, 'Your sign-in has ended.');
   assert.equal(idle.signIn, true);
   const elsewhere = ended(staged({ edits: 1 }), { saved: true }, { publishing: false });
   assert.equal(elsewhere.status, 'Your sign-in has ended.');
-  assert.equal(elsewhere.text, 'Your edit is saved in this browser and will be back on this page when you have signed in again with Google.');
+  assert.equal(elsewhere.text, 'Your edit is saved in this browser and will be back on this page when you have signed in again.');
 });
 
 test('publish refused: a 403 is not a sign-out, and its reason is the answer\'s own', () => {
@@ -459,7 +464,7 @@ test('the members sign-in page goes on to a members page of the site and nowhere
 
 test('/kiln: every button says who it is for, as the service has it for this site', async () => {
   /** The card's buttons as [title, who], once `answer` (GET /healthz?repo=) has come; null: no answer. */
-  async function card(answer, auth) {
+  async function card(answer, auth, { search = '', went = [] } = {}) {
     const buttons = [], asked = [], waits = [];
     const el = () => ({ style: {}, set innerHTML(v) { this.html = v; }, get innerHTML() { return this.html || ''; }, querySelector() { return { appendChild: (b) => buttons.push(b) }; }, appendChild() {} });
     const store = { getItem: () => null, setItem() {}, removeItem() {} };
@@ -468,7 +473,7 @@ test('/kiln: every button says who it is for, as the service has it for this sit
       window: { KILN: { repo: 'acme/site', worker: 'https://worker.example', auth } },
       document: { readyState: 'complete', currentScript: { src: 'https://site.example/assets/kiln.js' }, querySelector: () => null, createElement: () => { const e = el(); seen.push(e); return e; }, addEventListener() {}, head: { appendChild() {} }, body: { appendChild() {} } },
       localStorage: store, sessionStorage: store, history: { replaceState() {} },
-      location: { pathname: '/kiln', hash: '', search: '', origin: 'https://site.example', replace() {}, reload() {} },
+      location: { pathname: '/kiln', hash: '', search, origin: 'https://site.example', replace() {}, reload() {}, set href(to) { went.push(to); } },
       setTimeout: (f) => waits.push(f),
       fetch: async (url) => { asked.push(url); if (!answer) throw new Error('no answer'); return { json: async () => answer }; },
     });
@@ -476,6 +481,7 @@ test('/kiln: every button says who it is for, as the service has it for this sit
     waits.forEach(f => f());   // the wait is over too: nothing is drawn twice
     assert.deepEqual(asked, ['https://worker.example/healthz?repo=acme%2Fsite']);
     assert.ok(!seen.some(e => /Site owners sign in/.test(e.innerHTML)), 'said on the buttons, and once');
+    buttons.forEach(b => b.onclick());
     return buttons.map(b => [/<strong[^>]*>([^<]*)/.exec(b.innerHTML)[1], /<small[^>]*>([^<]*)/.exec(b.innerHTML)[1]]);
   }
   const GOOGLE = 'Continue with Google', EMAIL = 'Get a sign-in link by email', GITHUB = 'Continue with GitHub';
@@ -490,4 +496,11 @@ test('/kiln: every button says who it is for, as the service has it for this sit
   // an older service, or none that answers
   assert.deepEqual(await card({ ok: true, emailSignIn: true }), [[GOOGLE, OTHERS], [EMAIL, OTHERS], [GITHUB, DEV]]);
   assert.deepEqual(await card(null), [[GOOGLE, OTHERS], [EMAIL, OTHERS], [GITHUB, DEV]]);
+  // sent here to sign in again: every way comes back to the page the person was on, and an address elsewhere is not taken
+  for (const [search, back] of [['?to=%2Fblog%2Ffirst%20post.html%3Fx%3D1%26y%3D2', '/blog/first post.html?x=1&y=2'], ['', '/'], ['?to=https%3A%2F%2Fevil.example', '/']]) {
+    const went = [];
+    await card(null, undefined, { search, went });
+    assert.deepEqual(went.map(u => [new URL(u).pathname, new URL(u).searchParams.get('return_to'), new URL(u).searchParams.getAll('repo').join()]),
+      ['/google/login', '/email/login', '/auth/login'].map(p => [p, back, 'acme/site']));
+  }
 });
