@@ -1478,6 +1478,16 @@ const EFFECT = /(^|[/_.?=&-])(log|sign)[-_]?(out|off)([/_.?=&-]|$)|[/_?=&-](empt
 /** Is something asked for that signs out, empties or changes? A picture or a style sheet of that name is only a file. */
 const effects = (u) => { const p = u.slice(u.indexOf('/', 8)); return EFFECT.test(p) && !/\.(css|png|jpe?g|gif|svg|webp|avif|ico|woff2?|ttf|otf)(\?v(er)?=[\w.-]*)?$/i.test(p); };
 const within = (ms, what) => { let t; return Promise.race([what, new Promise((_, no) => { t = setTimeout(() => no(new Error('it took too long')), ms); })]).finally(() => clearTimeout(t)); };
+/** How long a page has waited for its files: wait(what) is such a time, spent() all of it so far. */
+export const waitsOf = () => { let n = 0, from = 0, sum = 0; return { wait: async (what) => { if (!n++) from = Date.now(); try { return await what; } finally { if (!--n) sum += Date.now() - from; } }, spent: () => sum + (n ? Date.now() - from : 0) }; };
+/** The same limit, without the time the page waited for its files, though never past `end` for that. */
+export const withinWork = (ms, waits, what, end = Infinity) => {
+  let t; const t0 = Date.now(), had = waits.spent();
+  return Promise.race([what, new Promise((_, no) => {
+    const look = () => { const left = Math.min(t0 + ms + waits.spent() - had, Math.max(t0 + ms, end)) - Date.now(); if (left <= 0) no(new Error('it took too long')); else t = setTimeout(look, Math.min(left, 60000)); };
+    look();
+  })]).finally(() => clearTimeout(t));
+};
 
 /**
  * Start a browser for the comparing. Answers { error } or
@@ -1803,9 +1813,11 @@ export async function openChecker({ browser: which, held = () => null, out, shee
  * read with the changes in it (null when there are none). menu: fitMenu's answer,
  * with `marked`, the numbered page with the menu in it, for menus.mjs graft.
  */
-export async function compareAll({ checker, rules, pages, clean, fetch: bring, until, stop = until, shim = true, menus = false, atOnce = 3, say = () => {}, now = Date.now }) {
-  const out = new Map(), taught = [], waiting = [...pages];
+export async function compareAll({ checker, rules, pages, clean, fetch: files, until, stop = until, shim = true, menus = false, atOnce = 3, say = () => {}, now = Date.now }) {
+  const out = new Map(), taught = [], waiting = [...pages], waits = new Map(pages.map(p => [p.id, waitsOf()]));
   let used = 0, spent = 0;
+  // (many pictures from a slow server are no fault of the page: the time they take is not held against it)
+  const bring = (p, h) => waits.get(p.id).wait(files(h, p.url));
   /** Compare one page. With menus: what is needed to try its menu afterwards. */
   const one = async (p) => {
     const stamped = stampPage(p.html), tree = treeOf(stamped);
@@ -1820,7 +1832,7 @@ export async function compareAll({ checker, rules, pages, clean, fetch: bring, u
     const planned = ch, before = distance(orig, first, tree) + costOf(unseenPieces(ch, null));
     let bestOf = { d: before, look: first, ch: null, shape: tree };
     let shape = tree;     // the parts may stand in other places once the page is changed
-    const make = async (c) => { const h = changePage(stamped, c); shape = treeOf(h); await bring(h, p.url); const html = clean(p.id, h, { sheet: usesSheet(c) }); return checker.copy(usesScript(c) ? withOpen(html) : html, p.href, undefined, { down }); };
+    const make = async (c) => { const h = changePage(stamped, c); shape = treeOf(h); await bring(p, h); const html = clean(p.id, h, { sheet: usesSheet(c) }); return checker.copy(usesScript(c) ? withOpen(html) : html, p.href, undefined, { down }); };
     if (!isEmpty(ch)) {
       const far = (l) => distance(orig, l, shape) + costOf(unseenPieces(planned, l)) + tooMuch(orig, l, first).reduce((n, x) => n + x.chars, 0);
       let look = await make(ch), d = far(look);
@@ -1903,7 +1915,7 @@ export async function compareAll({ checker, rules, pages, clean, fetch: bring, u
     try {
       const menu = await orig.trial();
       b = await checker.bench(p.href);
-      const got = await within(40000, fitMenu({ menu, html: base, url: p.url, bench: b, already: /\sdata-kiln-menu-toggle[\s=>]/.test(base), make: async (h) => { await bring(h, p.url); const html = clean(p.id, h, { sheet: !!ch && usesSheet(ch) }); return ch && usesScript(ch) ? withOpen(html) : html; } }));
+      const got = await withinWork(40000, waits.get(p.id), fitMenu({ menu, html: base, url: p.url, bench: b, already: /\sdata-kiln-menu-toggle[\s=>]/.test(base), make: async (h) => { await bring(p, h); const html = clean(p.id, h, { sheet: !!ch && usesSheet(ch) }); return ch && usesScript(ch) ? withOpen(html) : html; } }), stop);
       if (got.state === 'works' || got.state === 'own') fitted.push({ got, plan: got.plan, toggle: menu.toggle, box: menu.box, html: base, url: p.url, links: menu.links.map(l => l.id).concat(...(menu.subs || []).map(s => s.links.map(l => l.id))) });
       return got.plan ? { ...got, marked: changeMenu(base, got.plan).html } : got;
     } catch (e) { unknown.push({ p, base }); return { state: 'unknown', plan: null, button: true, error: String(e.message).split('\n')[0] }; }
@@ -1923,7 +1935,7 @@ export async function compareAll({ checker, rules, pages, clean, fetch: bring, u
       if (now() > Math.max(until, Math.min(stop, until + spent / atOnce))) { waiting.unshift(p); return; }
       const t0 = now(), job = one(p);
       let left = null;
-      try { left = await within(90000, job); }
+      try { left = await withinWork(90000, waits.get(p.id), job, stop); }
       catch (e) { out.set(p.id, { checked: false, html: null, parts: 0, sheet: false, uses: [], opens: 0, missing: [], error: String(e.message).split('\n')[0] }); job.then(l => l?.orig.leave(), () => {}); }
       if (left) { const t1 = now(); out.get(p.id).menu = await menuFor(p, left); spent += now() - t1; }
       say(p, out.get(p.id), ++used, now() - t0);

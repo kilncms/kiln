@@ -9,8 +9,8 @@ import path from 'node:path';
 import os from 'node:os';
 import { findBrowser, loadPlaywright, startBrowser } from '../cli/render.mjs';
 import { changeMenu } from '../cli/menus.mjs';
-import { getPatiently, hiddenEmail, extractRefs, cleanPage } from '../cli/rescue.mjs';
-import { applyLearned, causesOf, changePage, checkLines, compareAll, comparedLine, distance, forceOf, heapsOf, keptClasses, learn, lostParts, missingLines, newRules, openChecker, replayOf, shapeOf, spansOf, spreadOf, stampPage, treeOf, unstampPage, widthClasses, wroteData, wroteSettings } from '../cli/visible.mjs';
+import { getPatiently, hiddenEmail, extractRefs, cleanPage, lanes } from '../cli/rescue.mjs';
+import { applyLearned, causesOf, changePage, checkLines, compareAll, comparedLine, distance, forceOf, heapsOf, keptClasses, learn, lostParts, missingLines, newRules, openChecker, replayOf, shapeOf, spansOf, spreadOf, stampPage, treeOf, unstampPage, widthClasses, wroteData, wroteSettings, waitsOf, withinWork } from '../cli/visible.mjs';
 
 const TMP = mkdtempSync(path.join(os.tmpdir(), 'kiln-visible-'));
 after(() => rmSync(TMP, { recursive: true, force: true }));
@@ -815,4 +815,50 @@ test("the old site's own phone menu is not tried out or written into a copy unle
   await run({}); await run({ menus: true }); await run({ menus: true, shim: false });
   assert.deepEqual(asked, [false, true, false]);
   assert.doesNotMatch(readFileSync(new URL('../cli/rescue.mjs', import.meta.url), 'utf8'), /menus: true/);
+});
+
+test('the time a page waits for its files is not held against it, and never past the end of the run', async () => {
+  const nap = (ms) => new Promise(r => setTimeout(r, ms)), late = /it took too long/;
+  let w = waitsOf();
+  assert.equal(await withinWork(150, w, (async () => { await nap(40); await Promise.all([w.wait(nap(300)), w.wait(nap(260))]); await nap(30); return 'done'; })()), 'done');
+  assert.ok(w.spent() >= 290 && w.spent() < 420, `two at once are counted once: ${w.spent()}`);
+  w = waitsOf();
+  await assert.rejects(withinWork(100, w, w.wait(nap(60)).then(() => nap(400))), late, 'its own work still has a limit');
+  w = waitsOf();
+  await assert.rejects(withinWork(80, w, w.wait(nap(700)), Date.now() + 200), late, 'nor does it wait past the end');
+  w = waitsOf(); await w.wait(nap(50));
+  await assert.rejects(withinWork(60, w, nap(300)), late, 'what was waited before this limit began does not lengthen it');
+});
+
+test('a few files are fetched at once and no more, in the order they were asked for, and one that fails holds up nobody', async () => {
+  const lane = lanes(3), order = []; let now = 0, most = 0;
+  const all = await Promise.allSettled(Array.from({ length: 10 }, (_, i) => lane(async () => { order.push(i); most = Math.max(most, ++now); await new Promise(r => setTimeout(r, 15)); now--; if (i === 4) throw new Error('no'); return i; })));
+  assert.equal(most, 3);
+  assert.deepEqual(order, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  assert.deepEqual(all.map(r => r.value ?? 'no'), [0, 1, 2, 3, 'no', 5, 6, 7, 8, 9]);
+});
+
+test('visible, in a browser: a page with many late pictures does not keep the other pages waiting', { skip: SKIP, timeout: 240000 }, async () => {
+  const many = Array.from({ length: 48 }, (_, i) => `/late/${i}.svg`), shared = many.slice(0, 6), gallery = (l) => `<main>${l.map(u => `<p><img data-late="${u}" width="200" height="120" alt=""></p>`).join('')}</main><script>for (const i of document.querySelectorAll('[data-late]')) i.src = i.dataset.late;</script>`;
+  const pages = { '/': `<h1>Home</h1><a href="/many/">Many</a> <a href="/few/">Few</a>`, '/many/': gallery(many), '/few/': gallery(shared) }, times = new Map(); let now = 0, most = 0;
+  const server = http.createServer((req, res) => {
+    const at = new URL(req.url, 'http://x').pathname, p = pages[`${at}/`] ? `${at}/` : at, tool = !/Chrome\//.test(req.headers['user-agent'] || '');
+    if (pages[p]) return res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(`<!doctype html><html><head><title>x</title></head><body>${pages[p]}</body></html>`);
+    if (!many.includes(p)) return res.writeHead(404).end('no');
+    if (tool) { times.set(p, (times.get(p) || 0) + 1); most = Math.max(most, ++now); }
+    setTimeout(() => { if (tool) now--; res.writeHead(200, { 'content-type': 'image/svg+xml' }).end(svg('#468')); }, tool ? 60 : 0);
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  const dir = path.join(TMP, 'late');
+  try {
+    const r = await run([`http://127.0.0.1:${server.address().port}`, `--out=${dir}`, '--delay=0']);
+    assert.equal(r.code, 0, r.out);
+    assert.match(readFileSync(path.join(dir, 'RESCUE-REPORT.md'), 'utf8'), /all 3 pages were opened/);
+  } finally { server.closeAllConnections?.(); server.close(); }
+  assert.deepEqual([...times.keys()].sort(), [...many].sort(), 'every picture was fetched');
+  assert.ok([...times.values()].every(n => n === 1), 'and none twice, though two pages name some of them');
+  assert.ok(most > 1 && most <= 4, `a few at once: ${most}`);
+  const html = readFileSync(path.join(dir, 'many', 'index.html'), 'utf8'), few = readFileSync(path.join(dir, 'few', 'index.html'), 'utf8');
+  for (const u of many) assert.match(html, new RegExp(`src="[^"]*assets/rescued/[0-9a-f]{8}-${u.split('/').pop().replace('.', '\\.')}"`), u);
+  for (const u of shared) assert.match(few, new RegExp(`src="[^"]*assets/rescued/[0-9a-f]{8}-${u.split('/').pop().replace('.', '\\.')}"`), u);
 });
