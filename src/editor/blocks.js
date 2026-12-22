@@ -75,6 +75,7 @@ let removeBtn = null;     // the floating "✕ Remove section" affordance
 let removeTarget = null;  // { sec, info } while removeBtn is showing
 let ro = null, mo = null, observed = [], rafPending = false;
 let nearSec = null;       // the section last touched: on a phone only its dividers show
+let nearPart = null;      // the words last touched: a divider that would lie over them stays away
 let yieldPending = false;
 let _blocksPromise = null;                  // session cache: the parsed block list
 const insertedNodes = new WeakMap();        // section node → its pending insert op
@@ -135,18 +136,30 @@ export function yieldsTo(gap, held, pad = 6) {
   return held.some(h => h && h.bottom > h.top && gap.top < h.bottom + pad && gap.bottom > h.top - pad);
 }
 
+/**
+ * Of the dividers `near` the touch, those that do not lie over the words that
+ * were touched. One that came up over a part of one line took the rest of the
+ * tap: "Add a section" opened where the person meant to write. Pure.
+ */
+export function clearOf(near, boxes, part) {
+  return near.filter(i => !boxes[i] || !yieldsTo(boxes[i], [part], 0));
+}
+
 function onTouchSection(e) {
   const t = e.target;
   if (!(t instanceof Element) || t.closest('#kiln-blocks-layer')) return;
   if (deps.isKilnChrome(t)) return;
   const sec = placeWith(t)?.last || null;
-  if (sec === nearSec) return;
+  const part = t.closest('[data-cms]');
+  if (sec === nearSec && part === nearPart) return;
   nearSec = sec;
+  nearPart = part;
   markNear();
 }
 
 function markNear() {
-  const want = new Set(lastSecs.length ? nearGaps(lastSecs.length, lastSecs.indexOf(nearSec)) : [0]);
+  const near = lastSecs.length ? nearGaps(lastSecs.length, lastSecs.indexOf(nearSec)) : [0];
+  const want = new Set(nearPart?.isConnected ? clearOf(near, gaps.map(g => g.getBoundingClientRect()), nearPart.getBoundingClientRect()) : near);
   gaps.forEach((gap, i) => gap.classList.toggle('kiln-gap-near', want.has(i)));
 }
 

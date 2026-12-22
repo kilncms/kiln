@@ -349,7 +349,13 @@ const lessNumbers = (n) => {
   return set;
 };
 
+/**
+ * What the text of a new page says in the editor until the first words are
+ * typed (main.js `markBlank`). It is not in the page's file: the page is
+ * public from the moment it is made, and a visitor sees its heading only.
+ */
 export const WRITE_HERE = 'Start writing here.';
+const NO_WORDS_YET = '<br>';
 
 function rewriteContent(html, parts, { title, date, kind, list }) {
   const { region, host, body } = parts;
@@ -385,7 +391,7 @@ function rewriteContent(html, parts, { title, date, kind, list }) {
 
   const firstP = find(host, n => n.tagName === 'p' && letters(n) > 0);
   const pSet = firstP ? [['class', classesOf(firstP).filter(c => !/drop-cap/i.test(c)).join(' ')], ['style', attrOf(firstP, 'style') || '']].filter(([, v]) => v).map(([k, v]) => ` ${k}="${escAttr(v)}"`).join('') : '';
-  const words = list ? list(keys.body) : `<p${pSet}>${WRITE_HERE}</p>`;
+  const words = list ? list(keys.body) : `<p${pSet}>${NO_WORDS_YET}</p>`;
   const ownBlock = list ? `<div data-cms-repeat="${keys.body}">${words}</div>` : `<div data-cms="${keys.body}">${words}</div>`;
 
   // The text's block takes the mark itself when nothing else that stays is in it.
