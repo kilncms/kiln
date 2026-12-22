@@ -704,18 +704,22 @@ test('seen: a part is not called hidden by pictures taken while the menu was sti
     head.writeUInt32BE(W, 0); head.writeUInt32BE(H, 4); head[8] = 8; head[9] = 2;
     return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), part('IHDR', head), part('IDAT', deflateSync(raw)), part('IEND', Buffer.alloc(0))]);
   };
-  // two words beside each other: the left one is seen, the right one never is; `moves`: how many pictures the left half is still in motion for
-  const ask = async (moves) => {
+  // two words beside each other: the left one is seen, the right one never is. Of the first `n` pictures the left half still moves, fades slowly, or is not drawn at all
+  const ask = async (n0, how = 'moves', free = false) => {
     let gone = -1, n = 0, call = null; const waits = [];
-    const page = { exposeBinding: async (_, f) => { call = f; }, evaluate: async (_, x) => { gone = x; }, waitForTimeout: async (ms) => { waits.push(ms); }, screenshot: async () => { const t = n++; return png((x, y) => (x < 10 ? (t < moves ? (t * 60) % 256 : 255) - (gone === 0 || y > 5 ? 0 : 120) : 255) & 255); } };
+    const page = { exposeBinding: async (_, f) => { call = f; }, evaluate: async (_, x) => { gone = x; }, waitForTimeout: async (ms) => { waits.push(ms); }, screenshot: async () => {
+      const t = n++, late = t < n0, ground = late && how === 'moves' ? (t * 60) % 256 : late && how === 'fades' ? 240 - t * 6 : 255, word = gone === 0 || (late && how === 'undrawn') ? 0 : 120;
+      return png((x, y) => (x < 10 ? ground - (y > 5 ? 0 : word) : 255) & 255);
+    } };
     await inkWatch(page);
-    const yes = await call(null, [[{ i: 0, boxes: [{ l: 0, t: 0, r: 10, b: 6 }] }, { i: 1, boxes: [{ l: 11, t: 0, r: 20, b: 6 }] }]]);
+    const yes = await call(null, [[{ i: 0, free, boxes: [{ l: 0, t: 0, r: 10, b: 6 }] }, { i: 1, free: false, boxes: [{ l: 11, t: 0, r: 20, b: 6 }] }]]);
     return { yes, waits: waits.length, n };
   };
   assert.deepEqual(await ask(0), { yes: [0], waits: 0, n: 3 }, 'a still picture is asked once, and its no counts');
-  const late = await ask(4);
-  assert.deepEqual([late.yes, late.waits > 0], [[0], true], 'one that moved is taken again');
-  assert.deepEqual((await ask(1000)).yes.includes(1), false);
+  for (const how of ['moves', 'fades']) { const r = await ask(4, how); assert.deepEqual([r.yes, r.waits > 0], [[0], true], `${how}: taken again`); }
+  assert.deepEqual((await ask(4, 'undrawn', true)).yes, [0], 'a part that nothing lies over, in a corner that was drawn late');
+  assert.deepEqual((await ask(1000, 'undrawn', true)).yes, [], 'and one that no picture shows stays unseen');
+  assert.equal((await ask(1000, 'undrawn', true)).waits, 3);
 });
 test('menus: what moves by itself is no sign that the menu changed the page, and everything else still is', () => {
   const at = (k, y, more = {}) => ({ k, t: `part ${k}`, kind: 'text', i: 0, b: [0, y, 100, 20], o: true, m: false, ...more }), page = [at('1', 0), at('2', 40), at('3', 80, { m: true })];
