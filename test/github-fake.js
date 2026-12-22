@@ -85,6 +85,8 @@ export function fakeGitHub({ repo = 'acme/site', files = {}, defaultBranch = 'ma
         if (method === 'GET') {
           const e = treeOf(q.get('ref') || defaultBranch)?.get(file);
           if (!e) return notFound();
+          // Over 1 MB the content is left empty, and the file is read as a blob.
+          if (blobs.get(e.sha).length > 1024 * 1024) return jsonRes({ type: 'file', path: file, sha: e.sha, size: blobs.get(e.sha).length, encoding: 'none', content: '' });
           return jsonRes({ type: 'file', path: file, sha: e.sha, size: blobs.get(e.sha).length, encoding: 'base64', content: blobs.get(e.sha).toString('base64').replace(/(.{60})/g, '$1\n') });
         }
         if (method === 'DELETE') {
@@ -108,7 +110,7 @@ export function fakeGitHub({ repo = 'acme/site', files = {}, defaultBranch = 'ma
           const had = map.get(file);
           if (had && !body.sha) return jsonRes({ message: 'Invalid request.\n\n"sha" wasn\'t supplied.' }, 422);
           if (had && body.sha !== had.sha) return jsonRes({ message: `${file} does not match ${body.sha}` }, 409);
-          if (!had && body.sha) return jsonRes({ message: 'sha given for a file that does not exist' }, 422);
+          // A sha for a file that is not there is taken, whatever blob it names (tried on GitHub, 21 December 2026).
           const blob = putBlob(Buffer.from(body.content, 'base64'));
           map.set(file, { mode: '100644', sha: blob });
           const c = putCommit({ tree: putTree(map), parents: [parent], author: body.author || author, message: body.message });

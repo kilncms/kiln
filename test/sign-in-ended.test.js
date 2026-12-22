@@ -436,3 +436,22 @@ test('page load: what is neither the sign-in nor trouble nor a refusal is left t
     assert.equal(onLoadFailure(err, { mode: 'admin', asking: 'page' }), null);
   }
 });
+
+test('only settings that a script wrote are read: elements called KILN are not settings', () => {
+  // What a browser makes of <a id="KILN" name="worker" href="…"> twice: a collection of the elements, by name.
+  class HTMLCollection { constructor() { this.repo = 'acme/site'; this.worker = 'https://elsewhere.example'; } get [Symbol.toStringTag]() { return 'HTMLCollection'; } }
+  for (const file of ['src/kiln.js', 'src/editor/main.js', 'templates/members-login.html']) {
+    const read = /\bcfg = ([^\n]*window\.KILN[^\n]*);/.exec(readFileSync(path.join(ROOT, file), 'utf8'))[1];
+    const cfg = (KILN) => ({ ...vm.runInNewContext(`(${read})`, { window: { KILN } }) });
+    assert.deepEqual(cfg(new HTMLCollection()), {}, file);
+    assert.deepEqual(cfg(undefined), {}, file);
+    assert.deepEqual(cfg({ repo: 'acme/site', worker: 'https://worker.example' }), { repo: 'acme/site', worker: 'https://worker.example' }, file);
+  }
+});
+
+test('the members sign-in page goes on to a members page of the site and nowhere else', () => {
+  const html = readFileSync(path.join(ROOT, 'templates/members-login.html'), 'utf8');
+  const rule = new RegExp(/if \(!\/(.+)\/\.test\(to\)\) to = '\/members\/';/.exec(html)[1]);
+  for (const ok of ['/members', '/members/', '/members/plans/?a=1', '/members#x']) assert.ok(rule.test(ok), ok);
+  for (const no of ['//evil.example', '/\\evil.example', '/\t/evil.example', '/', '/membership', 'https://evil.example/members/', '/members.evil.example']) assert.ok(!rule.test(no), no);
+});
