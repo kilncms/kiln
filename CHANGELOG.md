@@ -15,6 +15,12 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Copying an old site: the phone menu of the copy opens. While the old site is open beside the copy, its menu button is pressed at the width of a phone, and the copy's button does the same with one small script: a panel that is there already, one that slides in, one that is drawn only when it is pressed, and the menus inside it. It closes by its button, a link, Escape and a press outside. When the old menu cannot be opened, or the old site has none on a phone, the copy gets a plain one with the links of the menu a computer shows.
+- Copying an old site: a header that the old site's script arranged by the width of the window (Astra, a much used WordPress theme, does this) is right on a computer and on a phone. It was right at one of the two.
+- Copying an old site: the report said that pictures and parts were missing which were in the copy. The copy was compared without its own files when its folder was named from where the command runs. A picture whose file is in the copy is never called missing now.
+- Copying an old site: words the old site kept hidden stay hidden on a page there was no time to open. A class such as `hidden`, taken off a part on one page, was taken off every part that had it. The report names the pages where hidden parts were left so.
+- Copying an old site: what a script of the old site drew is copied without anything a browser runs (handlers, `javascript:` addresses, pages written into an attribute), and the browser that opens the old site keeps its sandbox where the machine lets it.
+- The report under "What to check" says what an owner can do about an old form, and holds no sentence meant for somebody at a terminal.
 - Change plan, going up: a credit from an earlier change that no bill has used yet is named, and that it comes off the next payments.
 - A picture added on a members page was kept in `assets/uploads/`, where anybody with its address could open it. It goes to `members/files/` now, where documents went already. One in the header, the footer or the menu, which the public pages show too, stays in `assets/uploads/`. Pictures added before this stay where they are.
 - On our hosting, a line of `_redirects` that shows one page at the address of another (status 200) and leads into `members/` is left out, so it cannot hand out a members page. The site's page in the dashboard shows the lines that were left out (migration 0044, `hosting.rules_out`).

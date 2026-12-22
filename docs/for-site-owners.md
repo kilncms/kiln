@@ -164,7 +164,9 @@ What you give up, said plainly:
   `RESCUE-REPORT.md` in the folder lists each one, page by page. On Kiln Cloud
   you can add a new [form](#forms) that works without the app.
 - **The phone menu**, unless you pass `--menu-shim`, which adds one small
-  script (`assets/kiln-menu.js`) that opens and closes it.
+  script of ours. With it, the menu button of the old site is pressed while the
+  copy is compared with it, and the copy's button opens the same menu. A site
+  whose menu cannot be opened gets a plain one with the same links.
 - **The way back.** From here on the site is changed in Kiln or by editing the
   HTML. If you go back to the AI builder and export again, you copy it again and
   your Kiln edits are not in the new export.
