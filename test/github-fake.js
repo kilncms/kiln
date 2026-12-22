@@ -36,6 +36,8 @@ export function fakeGitHub({ repo = 'acme/site', files = {}, defaultBranch = 'ma
   refs.set(`heads/${defaultBranch}`, putCommit({ tree: putTree(seed), parents: [], author, message: 'site' }));
 
   const api = {
+    /** More of what GitHub says of the repository: { private, has_pages }. */
+    meta: {},
     repo, blobs, trees, commits, refs, calls,
     head: (branch = defaultBranch) => refs.get(`heads/${branch}`),
     read: (path, ref = defaultBranch) => { const e = treeOf(ref)?.get(path); return e ? blobs.get(e.sha).toString('utf8') : null; },
@@ -76,7 +78,7 @@ export function fakeGitHub({ repo = 'acme/site', files = {}, defaultBranch = 'ma
       const wrote = (res) => { if (afterWrite) { const f = afterWrite; afterWrite = null; f(api); afterWrite = afterWrite || f; } return res; };
       let m;
 
-      if (path === '' && method === 'GET') return jsonRes({ full_name: repo, default_branch: defaultBranch, permissions: { push: true, admin: false } });
+      if (path === '' && method === 'GET') return jsonRes({ full_name: repo, default_branch: defaultBranch, permissions: { push: true, admin: false }, ...api.meta });
       if (path === '/branches' && method === 'GET') return jsonRes([...refs].filter(([k]) => k.startsWith('heads/')).map(([k, s]) => ({ name: k.slice(6), commit: { sha: s } })));
 
       if ((m = /^\/contents\/(.+)$/.exec(path))) {

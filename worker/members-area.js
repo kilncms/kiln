@@ -1,0 +1,363 @@
+/**
+ * The members area of a hosted site, switched on and off by its owner from the dashboard.
+ *
+ *   GET  /cloud/sites/members?site=ID   → { ok, area }: how it stands (areaLook); changes nothing
+ *   POST /cloud/sites/members           { id, action, ... } → { ok, area } or { error, code }
+ *          action 'on'     makes it: a first page at /members/ and a page to sign in at, both made from one of the
+ *                          site's own pages, in one commit; an area that was closed is opened again as it was
+ *          action 'off'    { pages: 'keep' | 'delete' }: closed with its pages kept, or taken out of the site's files
+ *          action 'open'   (a site we keep) the address that opens the members pages with the owner's own sign-in
+ *
+ * Off unless MEMBERS_AREA is exactly "on" and the service can guard members pages at all (hosting.js membersGateOn).
+ * Pages set up by hand before, or while the switch is off, are guarded all the same: the guarding is in hosting.js
+ * and asks nobody's leave.
+ *
+ * Why no page is ever public, not for a moment:
+ *   - The pages come into the site under members/ only, and a site's files are copied to its address by one piece of
+ *     code (hosting.js deploySite), which sends the gate and the files in one upload. Where the gate cannot go up the
+ *     files under members/ stay behind, so the worst is "not found".
+ *   - The first page carries no words of the owner's. After it is up we ask for it as a stranger would (gateAnswers),
+ *     at every address the site has. If it is ever handed out, the area is closed again at once and the owner is told.
+ *   - Where somebody else could show the files, nothing is made: a repository anyone can read, one GitHub Pages
+ *     publishes, and one whose owner has not said that no other host publishes it.
+ *   - Switching off closes the area with a file of its own (CLOSED_FILE), which travels with the pages. As long as they
+ *     exist they count as private (hosting.js membersArea), wherever the site goes next.
+ *
+ * Nothing about a person is stored here: who may come in is the site's People list, as before.
+ */
+
+import { hostingOn, membersGateOn, membersArea, readTree, builtKind, BUILT_BRANCH, SIGN_IN_FILE, FIRST_PAGE, CLOSED_FILE } from './hosting.js';
+import { gh, commitChange, prepareSentence, PrepareError, VIA_KILN } from './prepare.js';
+import { publishingLook } from './host-signals.js';
+import { branchHead, getFile } from '../src/github.js';
+import { lookAtSite, offers, hrefOf } from '../src/editor/new-from-site.js';
+import { pageFrom } from '../src/editor/page-from-page.js';
+import { readyPage } from '../src/editor/new-page.js';
+
+/** The switch: MEMBERS_AREA exactly "on", on a service that hosts sites and can guard members pages. */
+export const membersAreaOn = (env) => String((env && env.MEMBERS_AREA) || '').trim() === 'on' && hostingOn(env) && membersGateOn(env);
+
+export const TITLE = 'Members';
+const HOSTS = { netlify: 'Netlify', vercel: 'Vercel', github_pages: 'GitHub Pages', cloudflare: 'Cloudflare', other: 'another host' };
+const LOCK_S = 120;
+const lockKey = (id) => `memlock:${id}`;
+
+/** What the owner reads for each way this ends without a change, or with one they should know of. */
+export function areaSentence(code, { repo = 'the repository', folder = 'members', files = 0, branch = 'main' } = {}) {
+  switch (code) {
+    case 'not_switched_on': return 'A members area cannot be made on this service yet.';
+    case 'not_hosted': return 'A members area needs the site to be on our hosting.';
+    case 'not_up': return 'This site is not online yet. Put it online first, then make the members area.';
+    case 'public_repo': return `Anyone can read ${repo} on GitHub, and with it any members page. Make the repository private in its settings on GitHub, then look again.`;
+    case 'github_pages': return `GitHub Pages publishes ${repo} too, and would show the members pages to everybody. Switch it off in the repository's settings on GitHub, then look again.`;
+    case 'other_host': return 'Another host that publishes this repository would show the members pages to everybody. Say that none does, then press again.';
+    case 'folder': return `Your site already has a folder named ${folder}, with ${files === 1 ? 'one file' : `${files} files`} in it, and we leave it as it is. Rename or delete it, then look again.`;
+    case 'signin_taken': return 'Your site already has a page named members-login, which is where members would sign in, and we leave it as it is. Rename or delete it, then look again.';
+    case 'built': return 'Astro builds this site, so its members pages are made in its source: put them in src/pages/members, and members-login.html in the public folder.';
+    case 'too_big': return 'This site has more files than we can look through from here, so nothing was changed.';
+    case 'no_page': return 'We found no page on this site to make the members pages from, so nothing was changed.';
+    case 'not_there': return 'This site has no members area now. Load the page again to see how it stands.';
+    case 'choose': return 'Say whether the members pages are kept or deleted.';
+    case 'not_private': return 'We could not confirm that the members pages are private, so we closed the area again. Nobody can open them. Try again in a few minutes.';
+    case 'busy': return 'We are already changing this site\'s members area. Give it a minute, then look again.';
+    case 'moved': return 'The site changed while we were working on it, so nothing was changed. Press again.';
+    case 'protected': return `The ${branch} branch of ${repo} does not take a direct change (it is protected), so nothing was changed.`;
+    case 'no_access': return prepareSentence('no_access');
+    default: return 'GitHub did not answer just now, so nothing was changed. Try again in a minute.';
+  }
+}
+
+// ─── The page where members sign in ───────────────────────────────────────────
+
+const BUTTON = 'display:flex;align-items:center;justify-content:center;gap:10px;width:100%;box-sizing:border-box;margin:0 0 10px;background:#fff;color:#1c1c28;border:1.5px solid #d9d9e0;border-radius:10px;padding:12px;font:600 15px/1.3 -apple-system,BlinkMacSystemFont,sans-serif;cursor:pointer';
+
+/** What stands on the page: one line, and the two ways to sign in. */
+export const SIGN_IN_WAYS = `<p id="kiln-m-msg" role="status">Sign in with the email address the owner of this site added for you.</p>
+<div id="kiln-m-ways" style="max-width:340px">
+<button type="button" id="kiln-m-google" style="${BUTTON}">Continue with Google</button>
+<button type="button" id="kiln-m-email" style="${BUTTON}">Get a sign-in link by email</button>
+</div>`;
+
+/**
+ * What the page does. A member comes back from the sign-in service with a one-time code in the address and is given
+ * this site's cookie for it. Somebody who already edits the site in this browser (the owner, or an editor) is given
+ * the same code for that sign-in (/members/pass), so they need no second one: tried once a minute at most, so a no
+ * cannot send the browser round in a circle. templates/members-login.html carries the same words (a test holds the
+ * two together).
+ */
+export const SIGN_IN_SCRIPT = `(function () {
+  var msg = document.getElementById('kiln-m-msg'), ways = document.getElementById('kiln-m-ways');
+  var to = new URLSearchParams(location.search).get('to') || '/members/';
+  // Only an address on this same site: "//evil.com" and "/\\evil.com" lead off it.
+  if (!/^\\/(?![/\\\\])/.test(to)) to = '/members/';
+  function cfg() { return window.KILN || {}; }
+  function say(words, busy) { msg.textContent = words; ways.hidden = !!busy; }
+  function post(url, body, headers) {
+    headers = headers || {}; headers['Content-Type'] = 'application/json';
+    return fetch(url, { method: 'POST', headers: headers, body: JSON.stringify(body) }).then(function (r) { return r.json(); });
+  }
+  function redeem(code) {
+    return post('/api/member-redeem-google', { code: code }).then(function (d) {
+      if (!d.ok) return false;
+      say('Welcome, ' + d.name + '! Taking you in…', true);
+      location.replace(to);
+      return true;
+    });
+  }
+  // Someone who edits this site and is signed in here already.
+  function pass(keys) {
+    var held = null, key = keys.shift();
+    if (!key) return Promise.resolve(false);
+    try { held = JSON.parse(localStorage.getItem(key)); } catch (e) { held = null; }
+    if (!held || !/^[a-f0-9]{64}$/.test(held.session || '')) return pass(keys);
+    return post(cfg().worker + '/members/pass', { repo: cfg().repo }, { 'X-Kiln-Session': held.session })
+      .then(function (d) { return d.ok ? redeem(d.code) : pass(keys); });
+  }
+  function start() {
+    var ask = msg.textContent, code = location.hash.match(/kiln-gcode=([a-f0-9]{32})/);
+    if (code) {
+      history.replaceState(null, '', location.pathname + location.search);
+      say('Finishing sign-in…', true);
+      redeem(code[1]).then(function (ok) { if (!ok) say('That sign-in ran out. Press a button to sign in again.'); })
+        .catch(function () { say('We could not reach the site. Press a button to try again.'); });
+      return;
+    }
+    var last = 0;
+    try { last = Number(sessionStorage.getItem('kiln_m_pass')) || 0; } catch (e) { last = Date.now(); }
+    if (!cfg().worker || Date.now() - last < 60000) return;
+    try { if (!localStorage.getItem('kiln_admin') && !localStorage.getItem('kiln_editor')) return; sessionStorage.setItem('kiln_m_pass', String(Date.now())); } catch (e) { return; }
+    say('Opening the members area…', true);
+    pass(['kiln_admin', 'kiln_editor']).then(function (ok) { if (!ok) say(ask); }).catch(function () { say(ask); });
+  }
+  function go(way) {
+    location.href = cfg().worker + '/' + way + '/login?origin=' + encodeURIComponent(location.origin) +
+      '&return_to=' + encodeURIComponent(to) + '&repo=' + encodeURIComponent(cfg().repo || '');
+  }
+  document.getElementById('kiln-m-google').onclick = function () { go('google'); };
+  document.getElementById('kiln-m-email').onclick = function () { go('email'); };
+  // After Kiln's own script has read a sign-in out of the address.
+  if (document.readyState === 'complete') start(); else window.addEventListener('load', start);
+})();`;
+
+const escAttr = (s) => String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+const beforeBodyEnds = (html, text) => { const at = html.toLowerCase().lastIndexOf('</body>'); return at < 0 ? `${html}\n${text}\n` : `${html.slice(0, at)}${text}\n${html.slice(at)}`; };
+
+/** A page with nothing of the site's look, for a site none of whose pages can be read apart from its own words. */
+const barePage = (title, body) => `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${title}</title>
+<style>body{margin:0;font:17px/1.6 -apple-system,BlinkMacSystemFont,sans-serif;color:#1c1c28}main{max-width:640px;margin:0 auto;padding:64px 24px}</style>
+</head>
+<body>
+<main>
+<h1 data-cms="page_title">${title}</h1>
+${body}
+</main>
+</body>
+</html>
+`;
+
+/**
+ * The two pages of a new area, made from one of the site's own pages as "New post or page" makes one
+ * (src/editor/page-from-page.js): { first, signIn }. `texts` maps each page looked at to its text, the best start first.
+ */
+export function areaPages({ texts, origin = '', worker, repo }) {
+  const all = [...texts];
+  let first = null, door = null;
+  for (const [from, source] of all) {
+    const others = all.filter(([p]) => p !== from).map(([, t]) => t);
+    const base = { source, others, from, fromHref: hrefOf(from), origin, title: TITLE, kind: 'page' };
+    const a = pageFrom({ ...base, to: FIRST_PAGE, href: '/members/' });
+    const b = a && pageFrom({ ...base, to: SIGN_IN_FILE, href: `/${SIGN_IN_FILE}`, list: () => SIGN_IN_WAYS });
+    const block = b && `<div data-cms-repeat="${escAttr(b.keys.body)}">${SIGN_IN_WAYS}</div>`;
+    // The buttons are the page's workings, not words to edit, so the block they are in is not marked.
+    if (block && b.html.includes(block)) { first = a.html; door = b.html.replace(block, () => `<div>${SIGN_IN_WAYS}</div>`); break; }
+  }
+  if (!first) { first = barePage(TITLE, '<div data-cms="page_body"><p>Start writing here.</p></div>'); door = barePage(TITLE, SIGN_IN_WAYS); }
+  // The site's settings file says where the sign-in service is; should a page not load one, the page says it itself.
+  const settings = `<script>window.KILN = window.KILN || ${JSON.stringify({ repo, worker }).replace(/</g, '\\u003c')};</script>`;
+  return { first: readyPage(first).html, signIn: beforeBodyEnds(readyPage(door).html, `${settings}\n<script>\n${SIGN_IN_SCRIPT}\n</script>`) };
+}
+
+// ─── Looking ──────────────────────────────────────────────────────────────────
+
+/** GitHub as the editor's own code asks it: { request } that answers the data or throws an error with its status. */
+const asked = (token) => ({
+  request: async (method, path, body) => {
+    const res = await gh(token, method, path, body);
+    const data = res.status === 204 ? {} : await res.json().catch(() => ({}));
+    if (!res.ok) throw Object.assign(new Error(`GitHub ${res.status}: ${data?.message || ''}`), { status: res.status, data });
+    return data;
+  },
+});
+
+/**
+ * What a stranger gets at /members/ of each address: 'guarded' (sent to the sign-in page), 'gone' (not found), 'open'
+ * (handed out: never by design), or null when an address did not answer. One 'open' among them is the answer; all have
+ * to be guarded for 'guarded'.
+ */
+export async function gateAnswers(addresses, fetchImpl = fetch) {
+  const say = await Promise.all([...new Set(addresses.filter(Boolean))].map(async (address) => {
+    try {
+      const at = `${String(address).replace(/\/+$/, '')}/members/`;
+      const res = await fetchImpl(at, { redirect: 'manual', headers: { 'Cache-Control': 'no-cache' }, signal: AbortSignal.timeout(6000) });
+      if (res.status >= 300 && res.status < 400) {
+        const to = new URL(res.headers.get('Location') || '', at);
+        return to.origin === new URL(at).origin && /^\/members-login(\.html)?$/.test(to.pathname) ? 'guarded' : null;
+      }
+      return res.ok ? 'open' : res.status === 404 ? 'gone' : null;
+    } catch { return null; }
+  }));
+  return say.includes('open') ? 'open' : say.length && say.every(s => s === say[0]) ? say[0] : null;
+}
+
+/** The site's repository as it stands: { meta, tree, area, built } or { code }. */
+async function read({ token, repo }) {
+  const res = await gh(token, 'GET', `/repos/${repo}`);
+  if ([401, 403, 404].includes(res.status)) return { code: 'no_access' };
+  if (!res.ok) return { code: 'github' };
+  const meta = await res.json();
+  const tree = await readTree({ token, repo, branch: meta.default_branch || 'main' });
+  if (tree.state !== 'ok') return { code: tree.state === 'too_big' || tree.state === 'no_access' ? tree.state : tree.state === 'empty' ? 'no_page' : 'github' };
+  const kind = await builtKind({ token, repo, entries: tree.entries });
+  if (!kind) return { meta, tree, area: membersArea(tree.entries), built: false };
+  const pages = await readTree({ token, repo, branch: BUILT_BRANCH });
+  return { meta, tree, area: membersArea(pages.state === 'ok' ? pages.entries : []), built: true };
+}
+
+/** Who else could show the files of a repository that is the owner's own: a code, or null. */
+const exposure = (meta, kept) => (kept ? null : meta.private !== true ? 'public_repo' : meta.has_pages === true ? 'github_pages' : null);
+
+/**
+ * How a site's members area stands: { area } for the dashboard, or { code }. `site` is the row, `kept` whether we keep
+ * its files, `hosting` its row of the hosting table, `addresses` the addresses it answers at.
+ *   state     'none' | 'on' | 'closed' | 'folder' (hosting.js membersArea)
+ *   guarded   for an area that is on: true once a stranger is turned away at every address, false should one be let
+ *             in, null while that cannot be told (it is still going up)
+ *   refused   { code, sentence }: why it cannot be switched on as things are
+ *   exposed   { code, sentence }: an area that is on whose files can be read somewhere else
+ *   alone     true when the owner has to say that no other host publishes the repository; `hosts` those seen lately
+ */
+export async function areaLook({ token, site, kept, hosting, addresses, fetchImpl = fetch }) {
+  const now = await read({ token, repo: site.repo });
+  if (now.code) return { code: now.code };
+  const { area, built, meta } = now, words = { repo: site.repo, folder: area.folder, files: area.files };
+  const said = (code) => (code ? { code, sentence: areaSentence(code, words) } : null);
+  const out = { state: area.state, pages: area.pages, files: area.files, address: `${addresses[0]}/members/`, ...(built ? { built: true } : {}) };
+  const seen = exposure(meta, kept);
+  if (area.state === 'on') {
+    const got = await gateAnswers(addresses, fetchImpl);
+    out.guarded = got === 'guarded' ? true : got === 'open' ? false : null;
+    if (seen) out.exposed = said(seen);
+    return { area: out, branch: now.tree.branch };
+  }
+  const up = !!hosting && !!hosting.deployed_at && hosting.state !== 'ended';
+  out.refused = said(area.state === 'folder' ? 'folder' : built ? 'built' : !up ? 'not_up' : seen || (area.state === 'none' && area.sign_in && !(await ourSignIn({ token, repo: site.repo, tree: now.tree })) ? 'signin_taken' : null));
+  if (!kept && !out.refused) {
+    out.alone = true;
+    out.hosts = [...new Set((await publishingLook({ token, repo: site.repo })).hosts.map(h => HOSTS[h.host] || HOSTS.other))];
+  }
+  return { area: out, branch: now.tree.branch };
+}
+
+/** Is the page at members-login.html a Kiln sign-in page (this one, or the template's)? */
+async function ourSignIn({ token, repo, tree }) {
+  const f = await getFile(asked(token), repo, SIGN_IN_FILE, tree.head).catch(() => null);
+  return !!f && f.text.includes('/api/member-redeem-google');
+}
+
+// ─── Changing ─────────────────────────────────────────────────────────────────
+
+const failed = (e) => (e instanceof PrepareError && ['moved', 'protected'].includes(e.code) ? e.code : 'github');
+
+/** Runs `fn` as the only change to this site's members area. Never throws: { code } when it could not be made. */
+async function alone(env, site, fn) {
+  if (await env.KILN.get(lockKey(site.id))) return { code: 'busy' };
+  await env.KILN.put(lockKey(site.id), '1', { expirationTtl: LOCK_S });
+  try { return await fn(); }
+  catch (e) {
+    console.warn(JSON.stringify({ evt: 'members_area_failed', site: site.id, detail: String(e?.detail || e?.message || e).slice(0, 300) }));
+    return { code: failed(e) };
+  } finally { try { await env.KILN.delete(lockKey(site.id)); } catch { /* it runs out by itself */ } }
+}
+
+/**
+ * Makes the area, or opens a closed one again. `said.alone` is the owner's word that no other host publishes the
+ * repository. `publish(sha)` copies the site to its address and answers how that went (hosted.js publishSite).
+ * Answers { area, commit } or { code }.
+ */
+export async function switchOn(env, { token, site, kept, hosting, addresses, author, worker, said = {}, publish, fetchImpl = fetch }) {
+  return alone(env, site, async () => {
+    const look = await areaLook({ token, site, kept, hosting, addresses, fetchImpl });
+    if (look.code || look.area.state === 'on') return look;
+    if (look.area.refused) return { code: look.area.refused.code, sentence: look.area.refused.sentence };
+    if (look.area.alone && said.alone !== true) return { code: 'other_host' };
+    const g = asked(token), branch = look.branch;
+    const files = await lookAtSite({ gh: g, repo: site.repo, branch });
+    if (!files.whole) return { code: 'too_big' };
+    // Looked at again in the very files the commit is built on: a folder somebody made meanwhile is not written into.
+    if (membersArea([...files.files.keys()].map(path => ({ path }))).state !== look.area.state) return { code: 'moved' };
+    if (!files.pages.length) return { code: 'no_page' };
+    const pick = await offers({ gh: g, repo: site.repo, site: files, kind: 'page' });
+    const order = [...pick.starts].sort((a, b) => Number(b.picked) - Number(a.picked)).map(s => s.rel);
+    const texts = new Map();
+    for (const rel of new Set([...order, ...pick.compare])) { const f = await getFile(g, site.repo, rel, files.head.sha).catch(() => null); if (f) texts.set(rel, f.text); }
+    const pages = areaPages({ texts, origin: addresses[0], worker, repo: site.repo });
+    const has = (p) => files.files.has(p);
+    const commit = await commitChange({
+      token, repo: site.repo, branch, head: files.head.sha, treeSha: files.head.tree, author,
+      entries: has(CLOSED_FILE) ? [{ path: CLOSED_FILE, mode: '100644', type: 'blob', sha: null }] : [],
+      texts: [[FIRST_PAGE, pages.first], [SIGN_IN_FILE, pages.signIn]].filter(([p]) => !has(p)).map(([path, text]) => ({ path, mode: '100644', text })),
+      message: `Members area ${look.area.state === 'closed' ? 'opened again' : 'made'}${VIA_KILN}`,
+    });
+    await publish(commit.sha);
+    if (await gateAnswers(addresses, fetchImpl) === 'open') {
+      await close({ token, repo: site.repo, branch, author, why: 'closed: it was not private', publish });
+      console.error(JSON.stringify({ evt: 'members_area_open', site: site.id }));
+      return { code: 'not_private' };
+    }
+    return { ...(await areaLook({ token, site, kept, hosting, addresses, fetchImpl })), commit, made: true };
+  });
+}
+
+/** Keeps the pages and shows them to nobody: the mark goes in beside them, and the next copy leaves them out. */
+async function close({ token, repo, branch, author, why, publish }) {
+  const head = await branchHead(asked(token), repo, branch);
+  const commit = await commitChange({
+    token, repo, branch, head: head.sha, treeSha: head.tree, author,
+    texts: [{ path: CLOSED_FILE, mode: '100644', text: 'This members area is switched off. While this file is here, our hosting shows its pages to nobody.\n' }],
+    message: `Members area ${why}${VIA_KILN}`,
+  });
+  await publish(commit.sha);
+  return commit;
+}
+
+/** Switches the area off: its pages kept and closed ('keep'), or out of the site's files ('delete'). Answers { area, commit } or { code }. */
+export async function switchOff(env, { token, site, kept, hosting, addresses, author, pages, publish, fetchImpl = fetch }) {
+  if (pages !== 'keep' && pages !== 'delete') return { code: 'choose' };
+  return alone(env, site, async () => {
+    const now = await read({ token, repo: site.repo });
+    if (now.code) return { code: now.code };
+    if (now.built) return { code: 'built' };
+    if (now.area.state !== 'on' && !(now.area.state === 'closed' && pages === 'delete')) return { code: 'not_there' };
+    let commit;
+    if (pages === 'keep') commit = await close({ token, repo: site.repo, branch: now.tree.branch, author, why: 'switched off', publish });
+    else {
+      const head = await branchHead(asked(token), site.repo, now.tree.branch);
+      // The listing the pages are taken from is the one the commit is built on, so a page added meanwhile is not missed.
+      if (head.sha !== now.tree.head) return { code: 'moved' };
+      const ours = await ourSignIn({ token, repo: site.repo, tree: now.tree });
+      const gone = now.tree.entries.filter(e => e.type === 'blob' && (e.path.startsWith('members/') || (ours && e.path === SIGN_IN_FILE)));
+      commit = await commitChange({
+        token, repo: site.repo, branch: now.tree.branch, head: head.sha, treeSha: head.tree, author,
+        entries: gone.map(e => ({ path: e.path, mode: '100644', type: 'blob', sha: null })),
+        message: `Members area and its pages deleted${VIA_KILN}`,
+      });
+      await publish(commit.sha);
+    }
+    return { ...(await areaLook({ token, site, kept, hosting, addresses, fetchImpl })), commit, made: true };
+  });
+}

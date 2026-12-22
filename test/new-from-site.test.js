@@ -5,11 +5,13 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { makeGh } from '../src/github.js';
 import { indexHtml } from '../src/engine.js';
 import { readyPage } from '../src/editor/new-page.js';
 import { pageAddress } from '../src/editor/page-address.js';
 import { lookAtSite, offers, createNew, takeBack, isOwnPage, isTaken, startPages, inFolders, listFile, newFile, hrefOf, withMenuLink, menuWords, lineLabel } from '../src/editor/new-from-site.js';
+import { guardedNow, inMembersArea } from '../src/members-area.js';
 import { fakeGitHub } from './github-fake.js';
 import { REPO, SESSION, ORIGIN, editorEnv, fakeKV, withFetch, call } from './worker-harness.js';
 import { cloudEnv, addSite, d1Skip } from './d1-fake.js';
@@ -92,6 +94,58 @@ test('a title with no letter an address can hold still gets one, and is on the p
     assert.equal(r.href, '/page-k1.html');
     assert.equal(field(git.read('page-k1.html'), 'page_title'), '営業時間');
   });
+});
+
+test('a page for members only goes in members/, in the site\'s own shape, and is refused when the area was switched off meanwhile', async () => {
+  const area = { 'members-login.html': 'x', 'members/index.html': 'x' };
+  for (const [site, file, href] of [[wordpress(), 'members/spring-plans/index.html', '/members/spring-plans/'], [byHand(), 'members/spring-plans.html', '/members/spring-plans.html']]) {
+    await onSite({ ...site, ...area }, async ({ git, create, commits }) => {
+      const before = commits(), had = git.paths();
+      const r = await create('page', 'Spring plans', { members: true });
+      assert.equal(r.href, href);
+      assert.deepEqual(git.paths().filter(p => !had.includes(p)), [file]);
+      assert.equal(commits(), before + 1);
+      assert.match(git.read(file), /src="(?:\.\.\/)+[^"]*assets\/kiln\.js|src="\/assets\/kiln\.js/, 'its files are found from one folder down');
+      await assert.rejects(create('page', 'Spring plans', { members: true }), /is already a page on this site/);
+      assert.equal((await create('page', 'Spring plans')).href.startsWith('/members/'), false, 'and for everyone it is a page of its own');
+    });
+  }
+  await onSite({ ...byHand(), ...area, 'members/.closed': '' }, async ({ create, commits }) => {
+    const before = commits();
+    await assert.rejects(create('page', 'Plans', { members: true }), (e) => e.said && /members area has been switched off/.test(e.message));
+    await assert.rejects(create('page', 'Plans', { members: true, mine: (p) => !p.startsWith('members/') }), (e) => e.said);
+    assert.equal(commits(), before);
+  });
+  await onSite({ ...byHand(), ...area }, async ({ create, commits }) => {
+    const before = commits();
+    await assert.rejects(create('page', 'Plans', { members: true, mine: (p) => !p.startsWith('members/') }), /outside the pages you can change/);
+    assert.equal(commits(), before);
+  });
+});
+
+test('Members only is offered while the site turns a stranger away from its members area, and at no other time', async () => {
+  const on = ['index.html', 'members-login.html', 'members/index.html'];
+  const asked = [];
+  const site = (type) => async (url, how) => { asked.push([url, how.credentials, how.redirect]); if (!type) throw new Error('offline'); return { type }; };
+  assert.equal(await guardedNow(on, site('opaqueredirect')), true);
+  assert.deepEqual(asked, [['/members/', 'omit', 'manual']], 'asked as somebody who is not signed in');
+  for (const answer of ['basic', 'default', '']) assert.equal(await guardedNow(on, site(answer)), false);
+  asked.length = 0;
+  for (const files of [[], ['index.html'], ['members/index.html'], ['members-login.html', 'members/a.html'], [...on, 'members/.closed']]) assert.equal(await guardedNow(files, site('opaqueredirect')), false);
+  assert.equal(asked.length, 0);
+  for (const p of ['/members', '/members/', '/members/a.html']) assert.ok(inMembersArea(p), p);
+  for (const p of ['/', '/membership/', '/members-login.html', '/members.html', '/a/members/']) assert.ok(!inMembersArea(p), p);
+});
+
+test('in the editor: a picture or a document put on a members page is kept where only members can open it, one in the header is not', () => {
+  const main = readFileSync(new URL('../src/editor/main.js', import.meta.url), 'utf8');
+  assert.equal(main.split("'assets/uploads'").length, 2, 'one place says where pictures go');
+  assert.doesNotMatch(main, /`\/?assets\/uploads\//);
+  const body = /function picturesAt\(el\) \{([\s\S]*?)\n\}/.exec(main)[1];
+  const at = (pathname, shared) => { class Element { closest() { return shared ? this : null; } } return new Function('el', 'Element', 'inMembersArea', 'location', body)(new Element(), Element, inMembersArea, { pathname }); };
+  assert.equal(at('/members/plans', false), 'members/files');
+  assert.equal(at('/members/plans', true), 'assets/uploads');
+  assert.equal(at('/membership', false), 'assets/uploads');
 });
 
 test('an address that is taken: said so, and nothing is written, however the page there is kept', async () => {

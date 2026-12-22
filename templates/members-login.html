@@ -20,56 +20,76 @@
 
   <div class="login-card">
     <h1>Members area</h1>
-    <p id="msg">Sign in with the email address the site owner added: with Google, or with a link we send to it.</p>
+    <p id="kiln-m-msg" role="status">Sign in with the email address the site owner added: with Google, or with a link we send to it.</p>
 
-    <button class="g-btn" id="google">
+    <div id="kiln-m-ways">
+    <button class="g-btn" id="kiln-m-google">
       <svg width="17" height="17" viewBox="0 0 24 24"><path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92a5.06 5.06 0 0 1-2.2 3.32v2.77h3.57c2.08-1.92 3.27-4.74 3.27-8.1z"/><path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84A11 11 0 0 0 12 23z"/><path fill="#FBBC05" d="M5.84 14.1A6.6 6.6 0 0 1 5.5 12c0-.73.13-1.43.34-2.1V7.06H2.18A11 11 0 0 0 1 12c0 1.77.43 3.45 1.18 4.94l3.66-2.84z"/><path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.16-3.16A10.97 10.97 0 0 0 12 1 11 11 0 0 0 2.18 7.06l3.66 2.84C6.71 7.3 9.14 5.38 12 5.38z"/></svg>
       Continue with Google
     </button>
-    <button class="g-btn" id="email" style="margin-top:10px">
+    <button class="g-btn" id="kiln-m-email" style="margin-top:10px">
       <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#1c1c28" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="5" width="19" height="14" rx="2"/><path d="M3 6.5l9 6.5 9-6.5"/></svg>
       Get a sign-in link by email
     </button>
+    </div>
   </div>
 
   <script src="/assets/kiln-config.js"></script>
+  <script src="/assets/kiln.js" defer></script>
   <script>
-    (function () {
-      var msg = document.getElementById('msg');
-      var to = new URLSearchParams(location.search).get('to') || '/members/';
-      // Must be a same-site absolute path. Reject protocol-relative ("//evil.com")
-      // and backslash variants ("/\evil.com", which browsers normalize to "//")
-      // so ?to= can't open-redirect off-site.
-      if (!/^\/(?![/\\])/.test(to)) to = '/members/';
-
-      function done(name) {
-        msg.textContent = 'Welcome, ' + name + '! Taking you in…';
-        location.href = to;
-      }
-
-      // One-time code handed back by the kiln-auth worker after a sign-in with Google or by email.
-      var g = location.hash.match(/kiln-gcode=([a-f0-9]{32})/);
-      if (g) {
-        history.replaceState(null, '', location.pathname + location.search);
-        msg.textContent = 'Finishing sign-in…';
-        fetch('/api/member-redeem-google', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ code: g[1] }),
-        }).then(function (r) { return r.json(); }).then(function (d) {
-          if (d.ok) done(d.name);
-          else msg.textContent = 'That sign-in ran out. Press a button to sign in again.';
-        }).catch(function () { msg.textContent = 'Network error — try again.'; });
-      }
-
-      function go(way) {
-        var cfg = window.KILN || {};
-        location.href = cfg.worker + '/' + way + '/login?origin=' + encodeURIComponent(location.origin) +
-          '&return_to=' + encodeURIComponent(to) + '&repo=' + encodeURIComponent(cfg.repo || '');
-      }
-      document.getElementById('google').onclick = function () { go('google'); };
-      document.getElementById('email').onclick = function () { go('email'); };
-    })();
+(function () {
+  var msg = document.getElementById('kiln-m-msg'), ways = document.getElementById('kiln-m-ways');
+  var to = new URLSearchParams(location.search).get('to') || '/members/';
+  // Only an address on this same site: "//evil.com" and "/\evil.com" lead off it.
+  if (!/^\/(?![/\\])/.test(to)) to = '/members/';
+  function cfg() { return window.KILN || {}; }
+  function say(words, busy) { msg.textContent = words; ways.hidden = !!busy; }
+  function post(url, body, headers) {
+    headers = headers || {}; headers['Content-Type'] = 'application/json';
+    return fetch(url, { method: 'POST', headers: headers, body: JSON.stringify(body) }).then(function (r) { return r.json(); });
+  }
+  function redeem(code) {
+    return post('/api/member-redeem-google', { code: code }).then(function (d) {
+      if (!d.ok) return false;
+      say('Welcome, ' + d.name + '! Taking you in…', true);
+      location.replace(to);
+      return true;
+    });
+  }
+  // Someone who edits this site and is signed in here already.
+  function pass(keys) {
+    var held = null, key = keys.shift();
+    if (!key) return Promise.resolve(false);
+    try { held = JSON.parse(localStorage.getItem(key)); } catch (e) { held = null; }
+    if (!held || !/^[a-f0-9]{64}$/.test(held.session || '')) return pass(keys);
+    return post(cfg().worker + '/members/pass', { repo: cfg().repo }, { 'X-Kiln-Session': held.session })
+      .then(function (d) { return d.ok ? redeem(d.code) : pass(keys); });
+  }
+  function start() {
+    var ask = msg.textContent, code = location.hash.match(/kiln-gcode=([a-f0-9]{32})/);
+    if (code) {
+      history.replaceState(null, '', location.pathname + location.search);
+      say('Finishing sign-in…', true);
+      redeem(code[1]).then(function (ok) { if (!ok) say('That sign-in ran out. Press a button to sign in again.'); })
+        .catch(function () { say('We could not reach the site. Press a button to try again.'); });
+      return;
+    }
+    var last = 0;
+    try { last = Number(sessionStorage.getItem('kiln_m_pass')) || 0; } catch (e) { last = Date.now(); }
+    if (!cfg().worker || Date.now() - last < 60000) return;
+    try { if (!localStorage.getItem('kiln_admin') && !localStorage.getItem('kiln_editor')) return; sessionStorage.setItem('kiln_m_pass', String(Date.now())); } catch (e) { return; }
+    say('Opening the members area…', true);
+    pass(['kiln_admin', 'kiln_editor']).then(function (ok) { if (!ok) say(ask); }).catch(function () { say(ask); });
+  }
+  function go(way) {
+    location.href = cfg().worker + '/' + way + '/login?origin=' + encodeURIComponent(location.origin) +
+      '&return_to=' + encodeURIComponent(to) + '&repo=' + encodeURIComponent(cfg().repo || '');
+  }
+  document.getElementById('kiln-m-google').onclick = function () { go('google'); };
+  document.getElementById('kiln-m-email').onclick = function () { go('email'); };
+  // After Kiln's own script has read a sign-in out of the address.
+  if (document.readyState === 'complete') start(); else window.addEventListener('load', start);
+})();
   </script>
 
 </body>

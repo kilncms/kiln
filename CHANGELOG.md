@@ -6,8 +6,18 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- A members area made from the dashboard, on Kiln Cloud + hosting (`MEMBERS_AREA`, off in production). One press gives the site a first members page and a page to sign in at, both made from one of its own pages, in one commit. They go up in one upload with the gate, so there is no moment in which they are public, and we then ask for the page without a sign-in at each address of the site; if it were handed out, the area is closed again at once. Refused, with nothing changed, when the site has a folder named `members`, when anybody can read the repository, and when another host publishes it. Switching off asks whether the pages are kept, where nobody can open them, or deleted.
+- The owner of a site, and an editor whose pages include `members/`, open the members pages with the sign-in they edit with (`POST /members/pass`). Before, only somebody added as a member got through, so the owner could not open their own members page.
+- The editor's **New post or page** asks who can open a new page, on a site whose members area is guarded at that moment. Members only puts it in `members/`.
+
 ### Fixed
 
+- A picture added on a members page was kept in `assets/uploads/`, where anybody with its address could open it. It goes to `members/files/` now, where documents went already. One in the header, the footer or the menu, which the public pages show too, stays in `assets/uploads/`. Pictures added before this stay where they are.
+- On our hosting, a line of `_redirects` that shows one page at the address of another (status 200) and leads into `members/` is left out, so it cannot hand out a members page.
+- On our hosting, an address with more than one slash before `members` is sent to its plain form before anything is served.
+- A page whose address only begins with `/members`, such as `/membership`, kept its documents in `members/files/`, where its visitors could not open them.
 - The emails about a hosted site that is coming down, and the line on a site that was taken down, name the day in the operator's time zone (`OPERATOR_TIMEZONE`), as the failed-payment email does. They counted it in UTC and could name the day after.
 - A failed payment tells the operator once, whichever of Stripe's two notices comes first. When the subscription's "past due" came before the failed charge, no alert was sent.
 - The daily totals keep what the operator's own paid sites add to each day (`own_mrr_cents` in `GET /admin/cloud/totals`, null for the days before this), so the admin's money history can leave them out as its other figures do.

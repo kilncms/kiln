@@ -27,6 +27,14 @@ import { onRequestPost as redeemGoogle } from '../templates/functions/api/member
 export default {
   async fetch(request, env) {
     const files = () => env.ASSETS.fetch(request);
+    // The file server reads several slashes in a row as one, so an address written with them (//members/x, once its
+    // %-codes are read) is sent to its plain form here, before the door that looks for /members/ at its start.
+    const at = new URL(request.url);
+    let read; try { read = decodeURIComponent(at.pathname); } catch { read = at.pathname; }
+    if (/^[/\\]{2,}members([/\\]|$)/i.test(read)) {
+      at.pathname = encodeURI(read.replace(/[/\\]+/g, '/').replace(/^\/members/i, '/members'));
+      return new Response(null, { status: 308, headers: { Location: at.toString(), 'Cache-Control': 'no-store' } });
+    }
     // The front door first, as on Pages: an address written with %-codes that
     // decodes into the members area is sent to its plain form, and one that
     // reaches here in another letter case is sent to the lowercase one.

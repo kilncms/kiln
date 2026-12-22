@@ -131,8 +131,8 @@ test('a picture is kept small enough for the demo, and dropping it frees what it
   assert.match(enc, /if \(!blob \|\| blob\.type !== 'image\/webp'\)/);
   assert.match(enc, /const jpeg = seeThrough\(canvas\) \? null : await as\('image\/jpeg'\);/);
   // and the file is named for what was made, on a real site too
-  assert.match(main, /`\/assets\/uploads\/master-\$\{stamp\}\.\$\{master\.ext\}`/);
-  assert.match(main, /`\/assets\/uploads\/img-\$\{stamp\}\.\$\{display\.ext\}`/);
+  assert.match(main, /`\/\$\{at\}\/master-\$\{stamp\}\.\$\{master\.ext\}`/);
+  assert.match(main, /`\/\$\{at\}\/img-\$\{stamp\}\.\$\{display\.ext\}`/);
   assert.equal(/data:image\/webp;base64,\$\{/.test(main), false, 'nothing is called WebP that may not be');
   // the demo: refused before anything is kept, and the full-size original is never put in the browser's store
   const add = main.slice(main.indexOf('async function addImageWithMaster('), main.indexOf('function showResizeNow('));

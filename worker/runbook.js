@@ -232,6 +232,7 @@ npx wrangler secret list --env production</pre>
           <tr><td><strong>Hosting</strong></td><td>Variables <code>HOSTING_ACCOUNT_ID</code> and <code>HOSTING_SUBDOMAIN</code>, secret <code>HOSTING_API_TOKEN</code></td><td><code>hosting</code> is true. The dashboard offers "Put it on Kiln's hosting".</td></tr>
           <tr><td><strong>Publishing again on a push</strong></td><td>Secret <code>GH_WEBHOOK_SECRET</code>, with the same value entered in the GitHub App's settings</td><td>A push shows on the hosted site within seconds, not minutes.</td></tr>
           <tr><td><strong>Members area on hosted sites</strong></td><td>Secret <code>HOSTING_MEMBER_KEY</code>, variable <code>HOSTING_SERVICE_URL</code></td><td>No line <code>hosting_members_left_out</code> in the logs (section 14).</td></tr>
+          <tr><td><strong>Making a members area from the dashboard</strong></td><td>The row above, and the variable <code>MEMBERS_AREA</code> set to exactly <code>on</code></td><td><code>members_area</code> is true in <code>/cloud/me</code>. The dashboard shows Members area under People.</td></tr>
           <tr><td><strong>Own domains</strong></td><td>Hosting, and the database has its <code>domains</code> table</td><td><code>domains</code> is true. The dashboard offers "Use your own domain".</td></tr>
           <tr><td><strong>Email forwarding</strong></td><td>Own domains, and the database has its <code>forwards</code> table. The hosting token must be allowed to write Email Routing addresses for the account and Email Routing rules for its zones.</td><td><code>forwarding</code> is true. The dashboard offers "Forward an address".</td></tr>
           <tr><td><strong>Kept sites</strong> ("Start a site")</td><td>Hosting, and <code>KEEP_ORG</code>, <code>KEEP_APP_ID</code>, <code>KEEP_APP_KEY</code></td><td><code>keeps</code> is true.</td></tr>
@@ -549,6 +550,7 @@ npx wrangler secret list --env production</pre>
 
       <h3 class="sub">The members area on hosting</h3>
       <p>A site can keep pages under <code>members/</code> for signed-in members only. On the hosting, a small gate in the site's Worker asks the service whether a member is still on the list. The gate needs the secret <code>HOSTING_MEMBER_KEY</code>. Without it Kiln leaves the pages under <code>members/</code> out of the site, so they answer "not found". They are never open. The customer reads about it under "Check this site", and the logs get <code>hosting_members_left_out</code>.</p>
+      <p>While <code>MEMBERS_AREA</code> is on, the owner makes and closes the area under People on the site's page. You get a note each time. After it is made, the service asks for the first page as a stranger would. If the page ever comes back, the area is closed at once and the note says it was not private: look at the site's Worker in the hosting account before anything else. Setting <code>MEMBERS_AREA</code> back to <code>off</code> takes the buttons away and opens nothing: areas that are on stay guarded, and closed ones stay closed.</p>
     </section>
 
     <section id="s8">

@@ -11,19 +11,59 @@ responses are sent `private, no-store`, so neither a shared cache nor the browse
 a copy after a member signs out. There is no database and no per-seat price: members
 are entries in the site's People list.
 
-The members area needs Cloudflare Pages or Kiln's own hosting. On Cloudflare Pages the
-gate is a Pages Function that you add to the site, and the rest of this page says how.
-On Kiln's hosting (the Kiln Cloud + hosting plan) there are no functions and no secrets
-to set up: put the pages under `members/`, copy `templates/members-login.html` to the
-top of the site, and Kiln guards those pages by itself the next time it publishes the
-site, at the site's temporary address and at its own domain. Then press "Check this
-site" in the dashboard: its last line says whether the members area is on. Members
-sign in with Google, or with a link sent to their email, so the sign-in service needs
-[Google sign-in](google-sign-in.md) or a way to send email (`CUSTOMER_MAIL_FROM` in
-[ENVIRONMENTS.md](../ENVIRONMENTS.md)); sites on Kiln Cloud, with or without hosting,
-have both already.
+The members area needs Cloudflare Pages or our hosting. On Cloudflare Pages the gate is
+a Pages Function that you add to the site ([Setup on Cloudflare Pages](#setup-on-cloudflare-pages)).
+On our hosting (the Kiln Cloud + hosting plan) there are no functions and no secrets to
+set up. Members sign in with Google, or with a link sent to their email, so the sign-in
+service needs [Google sign-in](google-sign-in.md) or a way to send email
+(`CUSTOMER_MAIL_FROM` in [ENVIRONMENTS.md](../ENVIRONMENTS.md)); sites on Kiln Cloud,
+with or without hosting, have both already.
 
-## Setup
+## On our hosting
+
+Where the service has it switched on (`MEMBERS_AREA`), the site's page in the dashboard
+shows **Members area** under People.
+
+1. Press **Make a members area**. The site gets a first members page at `/members/` and a
+   page to sign in at, `/members-login.html`, both with the look of the site's own pages.
+2. Press **Invite a person**, choose **Member** and type their email address. Tell them
+   the address of the members area: signing in is on that page.
+3. In the editor, **New post or page** asks who can open a new page: **Members only** puts
+   it in the members area. A picture or a document added to a members page is kept there
+   too.
+4. **Switch off** closes the area. Its pages are kept in the site's files where nobody can
+   open them, or deleted. Kept pages come back as they were when it is switched on again.
+
+The pages and the gate go up in one upload. When the gate cannot go up, the pages stay
+behind and their addresses answer "not found". That holds at the site's temporary address
+and at its own domain, and a preview never carries members pages. As soon as the area is
+made, we ask for its first page without a sign-in, at each address of the site. If the
+page were ever handed out, the area would be closed again at once.
+
+It is refused, and nothing is changed, when somebody else could show the pages: the
+repository on GitHub is public, GitHub Pages publishes it, or its owner has not said that
+no other host does. It is also refused when the site already has a folder named `members`
+or a page of its own at `/members-login.html`.
+
+**By hand.** Pages put under `members/` in the site's files are guarded in the same way,
+with the switch on or off. Copy `templates/members-login.html` to the top of the site, so
+that members have a page to sign in at. On a site built with Astro this is the way: pages
+go in `src/pages/members`, and `members-login.html` in `public`. **Check this site** in
+the dashboard says whether the members area is on.
+
+**Leaving our hosting.** Another host does not have our gate. `membersArea()` in
+`src/members-area.js` is the one place that says whether a site has members pages, closed
+ones included, so that a move can be refused while it has.
+
+## Who may open the pages
+
+Members on the site's People list, until the day set for them. The site's owner, and
+every editor who may change the whole site or the pages under `members/`, open the
+members pages with the sign-in they edit with: the sign-in page takes them through by
+itself. An editor kept to other pages is turned away at the pages, but every invited
+editor can read the files of the whole site in the editor, members pages included.
+
+## Setup on Cloudflare Pages
 
 On a site that already has a members gate, `npx github:kilncms/kiln#release update`
 brings these files up to date. To add one by hand, copy from this repository into your
@@ -54,6 +94,5 @@ Open **People & access** in the Kiln menu and add someone by the email address t
 `/members-login.html`. Removing someone ends their access within about five minutes, even while they
 are signed in.
 
-Two things to know. Every invited editor can read the members-only pages too. And when
-a Kiln Cloud plan ends, members who are already signed in lose access within about five
-minutes.
+When a Kiln Cloud plan ends, members who are already signed in lose access within about
+five minutes.

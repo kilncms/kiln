@@ -105,6 +105,8 @@ FORMS = "off"
 # Extra addresses for a form's entries (forms.js, form_recipients). Off until the privacy page lists them;
 # off, entries are emailed to the site's owner only.
 FORMS_RECIPIENTS = "off"
+# A members-only area an owner switches on from the dashboard (members-area.js); also needs HOSTING_MEMBER_KEY.
+MEMBERS_AREA = "off"
 # Ask for the card after the first published change, nothing charged until the free days end (engage.js cardEarlyOn).
 CARD_EARLY = "off"
 # One email to a customer, by itself, when a charge fails: which site, the day editing stops, where the bill is paid
@@ -328,6 +330,8 @@ FORMS_TURNSTILE_SITE_KEY = "0x4AAAAAAGuQ0Wqn2bfw3so5"
 # Extra addresses for a form's entries (forms.js, form_recipients). Off until the privacy page lists them;
 # off, entries are emailed to the site's owner only.
 FORMS_RECIPIENTS = "on"
+# A members-only area an owner switches on from the dashboard (members-area.js); also needs HOSTING_MEMBER_KEY.
+MEMBERS_AREA = "on"
 # Ask for the card after the first published change, nothing charged until the free days end (engage.js cardEarlyOn).
 CARD_EARLY = "on"
 # One email to a customer, by itself, when a charge fails: which site, the day editing stops, where the bill is paid
@@ -520,6 +524,8 @@ FORMS_TURNSTILE_SITE_KEY = "0x4AAAAAAGu3ZvhWGac4yEL8"
 # Extra addresses for a form's entries (forms.js, form_recipients). On since 2026-12-14, the day the privacy page listed them;
 # off, entries are emailed to the site's owner only.
 FORMS_RECIPIENTS = "on"
+# A members-only area an owner switches on from the dashboard (members-area.js); also needs HOSTING_MEMBER_KEY.
+MEMBERS_AREA = "off"
 # Ask for the card after the first published change, nothing charged until the free days end (engage.js cardEarlyOn).
 CARD_EARLY = "on"
 # One email to a customer, by itself, when a charge fails: which site, the day editing stops, where the bill is paid

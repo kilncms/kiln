@@ -39,6 +39,8 @@
  *   GET  /cloud/sites/people?site= → who may edit the site and what each may do (the editor's People list)
  *   POST /cloud/sites/people        { id, email, role?, days?, paths?, keys?, features?, mode? } → invite one person, or change what they may do
  *   POST /cloud/sites/people/remove { id, email } → take one person off
+ *   GET  /cloud/sites/members?site= → how the site's members area stands; POST /cloud/sites/members { id, action: on | off | open, ... }
+ *                                  makes it, closes it or opens it for the owner (members-area.js; only while MEMBERS_AREA is "on")
  *   GET  /cloud/forms?site=      → the site's forms (forms.js); POST /cloud/forms makes or changes one (FORMS on), /cloud/forms/remove,
  *                                  GET /cloud/forms/entries, GET /cloud/forms/entries.csv, POST /cloud/forms/entries/delete
  *   GET  /cloud/portal?site=     → "Manage billing": Stripe's Billing Portal for the customer the site's subscription belongs to
@@ -112,6 +114,7 @@
 import { prospectsPage } from './prospects.js';
 import { formsCloud, formsOn } from './forms.js';
 import { RUNBOOK_HTML } from './runbook.js';
+import { membersAreaOn, areaLook, areaSentence, switchOn, switchOff } from './members-area.js';
 import { joinedAway, provedAddress, mayAddWay, keptAccount, joinAccounts, afterJoin, hasBilling } from './joins.js';
 import { signinChanged, SIGNIN_NOTE, sendSigninAsked, skipSigninAsked } from './signin-notice.js';
 import { billingOn, providerName, subscriptionOf, neverCharged as neverChargedSite, subscriptionProvider, subscriptionSql, stripeYearlyOn, stripeCloudYearlyOn, stripeCheckout, stripeCheckoutState, stripeCheckoutExpire, stripePortal, stripeCancel, stripeRefundInvoice, stripeMovePaid, PAST_DUE_GRACE_DAYS, STRIPE_TRIAL_MIN_MS, stripeCall, verifyStripeSignature, stripeSignatureShaped, stripeStoreMode, monthlyPrice, planForPrice, periodForPrice, knownPrices, sitePrice } from './billing.js';
@@ -3974,7 +3977,7 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     // `address`: whether to ask this person for an address, the one waiting for its link, and whether the one in
     // use is confirmed (address.js). Left out while ADDRESS_CONFIRM is off.
     const address = await addressFor(env, sess.account_id);
-    return json({ account, operator: isCloudAdmin(sess, env), run_by: operatorFirst(env) || null, ...(welcome ? { welcome } : {}), ...(address ? { address } : {}), ...(setUp ? { set_up: setUp } : {}), sites: rows, ...(filesUploadOn(env) ? { files_upload: true } : {}), billing: billingOn(env), mail: customerMailOn(env), prepare: can, firstpass: can, editor_latest: editors.latest, hosting: can && hostingOn(env), domains, forwarding, keeps: can && keepsReady(env), brings: can && bringOn(env), looks: true, registers, ...(billingOn(env) && yearlyOn(env) ? { yearly: true } : {}), ...(cloudYearlyOn(env) ? { yearly_cloud: true } : {}), ...(ownHost ? { own_host_move: true } : {}), ...(ownHost && billingOn(env) ? { change_plan: true } : {}), ...(formsOn(env) ? { forms: true } : {}) });
+    return json({ account, operator: isCloudAdmin(sess, env), run_by: operatorFirst(env) || null, ...(welcome ? { welcome } : {}), ...(address ? { address } : {}), ...(setUp ? { set_up: setUp } : {}), sites: rows, ...(filesUploadOn(env) ? { files_upload: true } : {}), billing: billingOn(env), mail: customerMailOn(env), prepare: can, firstpass: can, editor_latest: editors.latest, hosting: can && hostingOn(env), domains, forwarding, keeps: can && keepsReady(env), brings: can && bringOn(env), looks: true, registers, ...(billingOn(env) && yearlyOn(env) ? { yearly: true } : {}), ...(cloudYearlyOn(env) ? { yearly_cloud: true } : {}), ...(ownHost ? { own_host_move: true } : {}), ...(ownHost && billingOn(env) ? { change_plan: true } : {}), ...(can && membersAreaOn(env) ? { members_area: true } : {}), ...(formsOn(env) ? { forms: true } : {}) });
   }
 
   // Which repositories Kiln's GitHub App can reach for the person signed in:
@@ -5184,6 +5187,43 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     const { removed } = await tools.people.drop(env, name, email);
     if (!removed) return json({ error: PEOPLE_NOT_LISTED, code: 'not_listed' }, 404, { 'Cache-Control': 'no-store' });
     return json({ ok: true }, 200, { 'Cache-Control': 'no-store' });
+  }
+
+  // The members area of a hosted site (members-area.js), only while MEMBERS_AREA is on: otherwise these paths are not
+  // there. For the account that owns the site, and for a repository of their own only while they can push to it
+  // (ownedSite). Looking stays open on a site whose plan has ended, and so does switching off: closing is never refused
+  // for money. The free days take in everything the plan does, so a site in them may make one.
+  if (path === '/cloud/sites/members' && (request.method === 'GET' || request.method === 'POST') && membersAreaOn(env)) {
+    const write = request.method === 'POST';
+    const action = write ? (await request.clone().json().catch(() => ({})))?.action : null;
+    const asked = await ownedSite(request, env, url, sess, tools, { needAccess: write && action !== 'off' });
+    if (asked.response) return asked.response;
+    const { site, token, body } = asked;
+    const no = (out, status = 409) => json({ error: out.sentence || areaSentence(out.code, { repo: site.repo }), code: out.code }, status, { 'Cache-Control': 'no-store' });
+    const hosting = await hostingRow(env, site.id);
+    if (site.plan !== 'managed' || (hosting && ['moved', 'parked', 'removing'].includes(hosting.state))) return no({ code: 'not_hosted' });
+    const dom = hosting ? await domainRow(env, site.id) : null;
+    const own = dom && dom.state === 'live' && dom.name ? ([dom.name, `www.${dom.name}`].includes(hostName(site.origin)) ? site.origin : `https://${dom.name}`) : null;
+    const addresses = [own, hosting?.url || site.origin].filter(Boolean);
+    const at = { token, site, kept: !!site.kept, hosting, addresses };
+    // Where the owner opens the area: with the sign-in the dashboard makes for a site we keep, and by way of GitHub for one of their own.
+    const shown = (area) => ({ ...area, ...(area.state === 'on' ? { open: site.kept ? 'press' : `${selfOrigin(url, env)}/auth/login?origin=${encodeURIComponent(addresses[0])}&return_to=${encodeURIComponent('/members/')}&repo=${encodeURIComponent(site.repo)}&keep=server` } : {}) });
+    if (!write) {
+      const out = await areaLook(at);
+      return out.code ? no(out, out.code === 'github' ? 502 : 409) : json({ ok: true, area: shown(out.area) }, 200, { 'Cache-Control': 'no-store' });
+    }
+    if (action === 'open') {
+      if (!site.kept) return no({ code: 'not_there' });
+      const opened = await openKeptEditor(env, tools, { site, accountId: sess.account_id, who: () => editorPerson(env, sess), returnTo: '/members/' });
+      return opened.url ? json({ ok: true, url: opened.url }, 200, { 'Cache-Control': 'no-store' }) : json({ error: opened.error, code: opened.code }, opened.status);
+    }
+    if (action !== 'on' && action !== 'off') return json({ error: 'not found' }, 404);
+    const change = { ...at, author: await commitAuthor(env, sess), publish: (sha) => publishSite(env, { site, token, wanted: sha }) };
+    const out = action === 'on' ? await switchOn(env, { ...change, worker: selfOrigin(url, env), said: { alone: body.alone === true } }) : await switchOff(env, { ...change, pages: body.pages });
+    if (out.code === 'not_private') await notifyOwner(env, `Kiln: the members area of ${site.repo} was not private`, [`At ${addresses.join(' and ')}. It was closed again at once.`, `By: ${signedInAs(sess)}`]);
+    if (out.code) return no(out, out.code === 'github' ? 502 : out.code === 'choose' ? 400 : 409);
+    if (out.made) await notifyOwner(env, `Kiln: members area ${action === 'on' ? 'on' : body.pages === 'delete' ? 'deleted' : 'closed'} for ${site.repo}`, [`By: ${signedInAs(sess)}`, addresses[0], out.commit.url]);
+    return json({ ok: true, area: shown(out.area) }, 200, { 'Cache-Control': 'no-store' });
   }
 
   // Open the editor of a site whose files Kiln keeps. Its owner has no GitHub
