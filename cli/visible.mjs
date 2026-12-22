@@ -368,7 +368,7 @@ export function inPage() {
       const before = squash(was.textContent), letters = before.replace(/\s/g, '');
       const bare = !was.querySelector('img, picture, video, iframe, svg, canvas, input') && (!before || (before.length < 30 && !was.children.length && /^\D{0,3}0([.,]0+)?\s?[^\d]{0,6}$|^(loading|please wait|laden|cargando|chargement)\W*$/i.test(before)));
       const fresh = [...el.children].filter(c => !c.hasAttribute(K) && !SKIP.has(c.tagName));
-      if (bare && !el.querySelector(`[${K}]`) && !el.matches('input, textarea, select, img, video, audio, iframe, canvas, object, embed')) {
+      if (bare && (el.children.length || squash(el.textContent)) && !el.querySelector(`[${K}]`) && !el.matches('input, textarea, select, img, video, audio, iframe, canvas, object, embed')) {
         const s = seenIn(el), now = squash(el.textContent);
         if (!s.out && (s.chars || s.pictures) && (now !== before || s.pictures)) {
           if (hasForm(el)) forms.push({ k, words: s.words.slice(0, 80) });
@@ -992,7 +992,7 @@ export function lessOf(ch, extra, tree) {
 export function unseenPieces(ch, copy) {
   if (!ch) return [];
   const all = [...ch.fills.map((f, i) => ({ ...f, id: `x${i}-`, own: f.k })), ...ch.made.map((m, i) => ({ ...m, id: `y${i}-` }))];
-  return all.filter(p => !copy || !WIDTHS.some(w => Object.entries(copy[w].parts).some(([k, v]) => (k.startsWith(p.id) || (k === p.own && v.chars > 0)) && isContent(v))));
+  return all.filter(p => !copy || !WIDTHS.some(w => Object.entries(copy[w].parts).some(([k, v]) => (k.startsWith(p.id) || (k === p.own && (v.chars > 0 || v.bg))) && isContent(v))));
 }
 const costOf = (pieces) => pieces.reduce((n, p) => n + (p.chars || 0) + 150 * (p.pictures || 0), 0);
 
@@ -1016,15 +1016,18 @@ const quoted = (s, n = 60) => { const t = String(s || '').replace(/\s+/g, ' ').t
 
 /**
  * What a page still misses, in sentences for the report. Grouped by the
- * heading above it, so a gallery is one line and not twelve.
+ * heading above it, so a gallery is one line and not twelve. `there(address)`:
+ * is that file in the copy? A picture whose file is there did come across,
+ * however slowly the browser showed it, and is never called missing.
  */
-export function missingLines({ href, orig, copy, tree, pieces = [] }) {
+export function missingLines({ href, orig, copy, tree, pieces = [], there = () => false }) {
   const L = [], where = named(href), groups = new Map(), counted = new Set();
   const heading = headings(tree, orig.wide.parts);
   for (const w of WIDTHS) for (const { k, why } of lostParts(orig[w].parts, copy[w].parts, tree)) {
     if (counted.has(k)) continue;
     counted.add(k);
-    const v = orig[w].parts[k], under = heading(k), phone = w === 'narrow';
+    const v = orig[w].parts[k], under = heading(k), phone = w === 'narrow', c = copy[w].parts[k];
+    if (why === 'picture' && c && (v.kind ? c.src && there(c.src) : c.bg && there(c.bg))) continue;
     const g = groups.get(`${under}|${phone}`) || { under, phone, pictures: 0, words: [], chars: 0, canvas: 0, cut: 0 };
     if (why === 'cut') { if (v.kind || v.bg) g.cut++; groups.set(`${under}|${phone}`, g); continue; }
     if (v.kind === 'canvas') g.canvas++; else if ((v.kind || v.bg) && v.box[2] >= 40 && v.box[3] >= 40) g.pictures++;
@@ -1130,6 +1133,8 @@ const within = (ms, what) => { let t; return Promise.race([what, new Promise((_,
  *   sheetAt  its place in the copy
  */
 export async function openChecker({ browser: which, held = () => null, out, sheet = () => '', sheetAt = '', timeout = 25000 } = {}) {
+  // in full: with a folder named from where the command runs (--out=site) not one file of the copy was found, and every picture was called missing
+  if (out) out = path.resolve(out);
   const pw = loadPlaywright();
   if (!pw) return { error: NO_PLAYWRIGHT };
   const found = findBrowser(which);
@@ -1227,7 +1232,11 @@ export async function openChecker({ browser: which, held = () => null, out, shee
     } finally { await ctx.close().catch(() => {}); }
   }
 
-  return { browserPath: found.path, original, copy, close: () => browser.close().catch(() => {}) };
+  /** Is the file this address of the copy names among the copy's files, with something in it? */
+  const has = (address, at = 'http://copy.kiln.invalid') => {
+    try { const u = new URL(address); if (u.origin !== at) return false; const file = path.join(out, decodeURIComponent(u.pathname)); return file.startsWith(out + path.sep) && (statSync(file, { throwIfNoEntry: false })?.size || 0) > 0; } catch { return false; }
+  };
+  return { browserPath: found.path, original, copy, has, close: () => browser.close().catch(() => {}) };
 }
 
 /**
@@ -1272,7 +1281,7 @@ export async function compareAll({ checker, rules, pages, clean, fetch: bring, u
     if (ch) taught.push({ tree, orig, changes: ch }); else taught.push({ tree, orig, changes: newChanges() });
     const sum = (x) => ({ wide: { chars: x.wide.chars, pictures: x.wide.pictures, height: x.wide.height }, narrow: { chars: x.narrow.chars, pictures: x.narrow.pictures, height: x.narrow.height } });
     out.set(p.id, { checked: true, html: ch ? unstampPage(changePage(stamped, ch)) : null, parts: ch ? changedParts(ch) : 0, sheet: !!ch && (usesSheet(ch)), uses: ch ? [...new Set([...[...ch.force.values()].flat(), ...ch.made.map(m => m.shown).filter(Boolean)])] : [], opens: ch ? ch.opens.length : 0,
-      missing: missingLines({ href: p.href, orig, copy: bestOf.look, tree: bestOf.shape, pieces: unseenPieces(planned, bestOf.ch ? bestOf.look : null) }), original: sum(orig), before: sum(first), after: sum(bestOf.look), distance: [before, bestOf.d] });
+      missing: missingLines({ href: p.href, orig, copy: bestOf.look, tree: bestOf.shape, there: checker.has, pieces: unseenPieces(planned, bestOf.ch ? bestOf.look : null) }), original: sum(orig), before: sum(first), after: sum(bestOf.look), distance: [before, bestOf.d] });
   };
   const worker = async () => {
     for (;;) {
