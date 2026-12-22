@@ -128,13 +128,24 @@ export function inPage() {
   const blurred = (f) => { const m = /blur\(([\d.]+)px\)/.exec(f || ''); return (m && parseFloat(m[1]) >= 5) || /opacity\(0(\.0\d*)?%?\)/.test(f || ''); };
   const backgroundOf = (cs) => { const m = /url\("?((?!data:)[^")]+)"?\)/.exec(cs.backgroundImage || ''); return m ? m[1] : ''; };
 
+  const held = new WeakMap();    // the animation of the style sheet that keeps a part out of sight for a while, by name
+  /** How long an animation keeps its part out of sight before anything of it shows, in milliseconds. */
+  function hides(a) {
+    const t = a.effect.getComputedTiming(), at = a.effect.getKeyframes().filter(f => f.opacity !== undefined || f.visibility !== undefined);
+    let until = -1;
+    for (const f of at) { if (Number(f.opacity ?? 1) < 0.15 || f.visibility === 'hidden') until = f.computedOffset; else break; }
+    return until < 0 ? 0 : until * (Number(t.duration) || 0) + (/both|backwards/.test(t.fill) ? Math.max(0, t.delay) : 0);
+  }
+
   /** End every animation that has an end, the way it looks once it has run. One that waits (paused) is left waiting. */
   function finish() {
     for (const a of document.getAnimations ? document.getAnimations() : []) {
       try {
         if (a.playState === 'paused' || a.playState === 'finished') continue;
         if (a.timeline && a.timeline !== document.timeline) continue;     // tied to the scrolling, not to time
-        if (a.effect.getComputedTiming().endTime !== Infinity) a.finish();
+        if (a.effect.getComputedTiming().endTime === Infinity) continue;
+        if (a.animationName && !a.effect.pseudoElement && hides(a) > 600) held.set(a.effect.target, a.animationName);
+        a.finish();
       } catch { /* one that cannot be ended */ }
     }
   }
@@ -208,7 +219,8 @@ export function inPage() {
       } else if (end) was.end = Math.max(was.at === scan.n ? was.end : 0, see);
       if (told) {
         if (only && now.see === 2 && best.get(key).see === 2) { best.get(key).later = 1; best.get(key).end = 2; }
-        best.get(key).at = scan.n;
+        const b = best.get(key);
+        b.at = scan.n; b.anim = cs.animationName; b.held = held.get(el) === cs.animationName ? 1 : 0;
       }
       if (cs.display === 'none') return;
       const next = { hidden, visible, fixed, notice, top, byHand: up.byHand || byHand, op: full, clip: byHand ? null : inner, clipPos: byHand && placed ? null : cutsX || cutsY ? (placed ? inner : up.clipPos) : (placed ? clip : up.clipPos) };
@@ -682,6 +694,36 @@ export function shapeOf(live, was) {
 }
 const otherSize = (o, c) => [2, 3].some(i => Math.abs(o.box[i] - c.box[i]) > Math.max(6, o.box[i] * 0.03));
 
+/** For the small script: from the top of the page on, however far it is pulled down. */
+const ALWAYS = -100000;
+/** Names that tell what a part is doing just now, not how wide the page is. */
+const DOING = /active|open|current|select|hover|focus|scroll|stick|clone|duplicate|load|ready|animat|visible|shown?|in-?view|lazy|slide|swiper|slick|expand|collaps/i;
+/**
+ * The classes the old site's script gives its parts at one width only (a phone
+ * style that waits for "sqs-narrow-width", "is-mobile"): [{ k, w, c }].
+ */
+export function widthClasses(orig, tree) {
+  const out = [], all = (v) => String(v || '').split(/\s+/).filter(Boolean);
+  for (const w of WIDTHS) for (const [k, o] of Object.entries(orig[w].parts)) {
+    const there = orig[w === 'wide' ? 'narrow' : 'wide'].parts[k], own = tree.get(k);
+    if (!there || !own || there.cls === o.cls) continue;
+    const no = new Set([...all(own.cls), ...all(there.cls)]);
+    for (const c of all(o.cls)) if (!no.has(c) && !DOING.test(c)) out.push({ k, w, c });
+  }
+  return new Set(out.map(x => x.c)).size > 16 ? [] : out;
+}
+/** How far the parts of a copy are from as wide as they were: the sum of the shares by which they differ, over both widths. */
+export function offWidth(orig, copy) {
+  let d = 0;
+  for (const w of WIDTHS) for (const [k, o] of Object.entries(orig[w].parts)) {
+    const c = copy[w].parts[k];
+    if (!c || o.see !== 2 || c.see !== 2 || o.out || o.box[2] < 20) continue;
+    const by = Math.abs(o.box[2] - c.box[2]);
+    if (by > Math.max(6, o.box[2] * 0.05)) d += Math.min(1, by / Math.max(o.box[2], c.box[2]));
+  }
+  return d;
+}
+
 /** The same for both widths: of the classes, only what the script changed at each of them. */
 export function replayBoth(k, orig, was) {
   const at = WIDTHS.map(w => orig[w].parts[k]).filter(Boolean).map(o => replayOf(o, was));
@@ -1029,6 +1071,13 @@ export function planChanges({ orig, copy, tree, rules, force = false, shim = tru
       ch.pictures.set(k, { src: a.src || a.now, set: a.set, sizes: a.sizes });
       const up = tree.get(k)?.parent;    // <picture>: its other addresses too
       if (tree.get(up)?.tag === 'picture') for (const s of tree.get(up).kids) if (tree.get(s).tag === 'source' && orig.addresses[s]) ch.pictures.set(s, { src: '', set: orig.addresses[s].set, sizes: orig.addresses[s].sizes });
+    }
+    // out of sight for the first seconds, until the old site's script says that it has started: nothing says so in the copy
+    if (!force) for (const [k, v] of Object.entries(c)) {
+      const was = o[k];
+      if (!v.held || !was || was.anim === v.anim || was.full < 0.15 || was.off.length || !tree.has(k)) continue;
+      const id = rules.name({ animation: 'none' }), had = ch.force.get(k) || [];
+      if (!had.includes(id)) ch.force.set(k, [...had, id]);
     }
     const causes = causesOf(lost.filter(l => l.why !== 'picture' || (c[l.k] && c[l.k].see === 0)), o, c, tree);
     for (const [k, ways] of unsettled(o, c, tree)) if (!causes.has(k) && !inRow(k)) causes.set(k, ways);
@@ -1556,6 +1605,19 @@ export async function compareAll({ checker, rules, pages, clean, fetch: bring, u
         look = await make(more); d = far(look);
         if (d < bestOf.d || (bestOf.ch === null && d <= before + gain)) bestOf = { d, look, ch: more, shape };
       }
+    }
+    // what the old site looks like at one width only, because its script tells the page how wide it is: the small script tells it in the copy
+    const told = shim ? widthClasses(orig, tree) : [];
+    if (told.length) {
+      const c = bestOf.ch ? copyChanges(bestOf.ch) : { ...newChanges(), script: shim }, was = shape;
+      for (const x of told) {
+        const l = [...(c.bars.get(x.k) || [])], i = l.findIndex(b => b.at === ALWAYS && b.only === x.w);
+        if (i < 0) l.unshift({ at: ALWAYS, only: x.w, add: [x.c], off: [], style: {}, set: {} }); else l[i] = { ...l[i], add: [...l[i].add, x.c] };
+        c.bars.set(x.k, l);
+      }
+      const look = await make(c), d = distance(orig, look, shape) + costOf(unseenPieces(planned, look));
+      if (d <= bestOf.d + 0.5 && offWidth(orig, look) < offWidth(orig, bestOf.look) - 0.2) bestOf = { ...bestOf, d, look, ch: c, shape };
+      else shape = was;
     }
     // a header that does not look further down the page as it did on the old site scrolls away with the page
     const stiff = barFaults(orig, bestOf.look).filter(f => f.why !== 'gone' && f.k !== null && tree.has(f.k));
