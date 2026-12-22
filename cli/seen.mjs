@@ -326,19 +326,33 @@ export function changedPoints(a, b, again, boxes, { most = 6, ink = INK } = {}) 
 }
 /** A camera for one open page: the window, or a part of the whole page. (The browser asked by hand, Page.captureScreenshot, leaves out the lowest 87 points of the window.) */
 export const cameraOf = (page) => async (clip = null) => pixelsOf(await page.screenshot({ animations: 'allow', caret: 'initial', scale: 'css', ...(clip ? { fullPage: true, clip } : {}) }));
-/** Lets the page ask which of its parts change the picture (window.__kilnInk). */
-export async function inkWatch(page) {
+/**
+ * Lets the page ask which of its parts change the picture (window.__kilnInk).
+ * A part that is not told by it while the picture around it is still moving (a
+ * menu that slides in, on a busy computer) is asked for again when it may have
+ * come to rest: only a still picture can say no.
+ */
+export async function inkWatch(page, rounds = [250, 600, 1200]) {
   const shoot = cameraOf(page);
   await page.exposeBinding('__kilnInk', async (_, layers) => {
-    const yes = [], take = (n) => page.evaluate((n) => window.__kilnEyes.blank(n), n);
+    const yes = new Set(), take = (n) => page.evaluate((n) => window.__kilnEyes.blank(n), n);
+    let left = layers.map((l, n) => ({ l, n }));
     try {
-      const a = await shoot(), shots = [];
-      for (let n = 0; n < layers.length; n++) { await take(n); shots.push(await shoot()); }
-      await take(-1);
-      const again = await shoot();
-      layers.forEach((l, n) => { for (const { i, boxes } of l) if (changedPoints(a, shots[n], again, boxes) >= 4) yes.push(i); });
-    } catch { for (const l of layers) for (const { i } of l) yes.push(i); await take(-1).catch(() => {}); }
-    return yes;
+      for (let r = 0; left.length; r++) {
+        const a = await shoot(), shots = new Map();
+        for (const { n } of left) { await take(n); shots.set(n, await shoot()); }
+        await take(-1);
+        const again = await shoot(), next = [];
+        for (const { l, n } of left) {
+          const open = l.filter(({ i, boxes }) => { if (changedPoints(a, shots.get(n), again, boxes) >= 4) { yes.add(i); return false; } return changedPoints(a, again, null, boxes) >= 4; });
+          if (open.length) next.push({ l: open, n });
+        }
+        left = next;
+        if (!left.length || r >= rounds.length) break;
+        await page.waitForTimeout(rounds[r]);
+      }
+    } catch { for (const { l } of left) for (const { i } of l) yes.add(i); await take(-1).catch(() => {}); }
+    return [...yes];
   });
   return shoot;
 }
