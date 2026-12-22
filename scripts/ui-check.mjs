@@ -2879,8 +2879,8 @@ async function runSignInEnded(browser, size) {
   // a 403: the edit stays and the text can be copied; signing in again is not offered
   worker.answer = 403;
   await publishNow();
-  check(scope, 'a 403 at Publish: a dialog says the sign-in does not allow it, with the reason, and the edit is still there',
-    /^✕ This was not published Your sign-in does not allow this change, so nothing was published\. Your edit is still on this page: copy your text to keep it, and ask the site’s owner\. The answer was: outside your editing scope/.test(await words(dialog)), (await words(dialog)).slice(0, 140));
+  check(scope, 'a 403 at Publish: a dialog says the sign-in does not allow it, without the service’s own words, and the edit is still there',
+    /^✕ This was not published Your sign-in does not allow this change, so nothing was published\. Your edit is still on this page: copy your text to keep it, and ask the site’s owner\./.test(await words(dialog)) && !/The answer was|editing scope/.test(await words(dialog)), (await words(dialog)).slice(0, 140));
   check(scope, 'a 403 at Publish: "Copy my text" is offered and "Sign in again" is not', (await dialog.locator('#kiln-stop-copy').count()) === 1 && (await dialog.locator('#kiln-stop-go').count()) === 0 && (await stored()));
   await shot('publish-not-allowed');
   if (await dialog.count()) await press(dialog.locator('[data-close]').last());
