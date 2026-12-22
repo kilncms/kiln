@@ -78,6 +78,25 @@ test('menus: on a page nobody opened, a part of the menu that no tried page has 
   assert.equal(got.plan.sets.get(up('Bread')).menu.s.display, 'none !important');
 });
 
+test('menus: a part that went elsewhere as the old menu opened is told to go there, its own place stays, and a page nobody opened holds back what is new in it', () => {
+  const body = (more = '') => `<body><header><button class="btn">Menu</button><nav id="n"><a href="/">Home</a><a href="/b/">Bread</a><a href="/c/">Cakes</a>${more}</nav></header><h1>One</h1></body>`;
+  const html = stampPage(body()), k = finder(html), page = partsOf(html), head = page.get(k('nav')).up;
+  const menu = { toggle: k('button'), box: 'm0-0', closers: [], away: [], texts: [], css: '', changes: [{ k: k('nav'), full: { id: 'n', class: 'on' } }], pieces: [{ parent: head, after: k('nav'), kind: '', html: '<div class="over" data-kx="m0-0"></div>' }],
+    places: [{ k: k('nav'), parent: 'm0-0', after: null }, { k: k('a', 'Home'), parent: k('nav'), after: null }, { k: head, parent: k('nav'), after: null }, { k: k('a', 'Bread'), parent: null, after: null }] };
+  const plan = planMenu(menu, attrsByNumber(html), { page });
+  assert.deepEqual(plan.moves, [{ k: k('nav'), parent: 'm0-0', after: null, state: 'menu' }], 'only what stands elsewhere, and nothing goes into itself');
+  const done = graft(unstampPage(html), changeMenu(html, plan).html);
+  assert.match(done, /<nav id="n"[^>]* data-kiln-menu-move="p2" data-kiln-menu-for="menu"/);
+  assert.match(done, /<div class="over"[^>]* data-kiln-menu-spot="p2"/);
+  assert.equal(unmarked(done), unstampPage(html), 'the page itself is the same');
+  // carried over: the nav is not in the menu's box on the page, and is looked at all the same
+  const tried = { plan, toggle: k('button'), box: 'm0-0', html, url: 'http://x/', links: [k('a', 'Home'), k('a', 'Bread'), k('a', 'Cakes')] }, two = stampPage(body('<a href="/staff/">Staff</a>')), got = carryMenu(tried, two, 'http://x/two/');
+  assert.deepEqual([got.out, got.plan.moves[0].k], [['Staff'], finder(two)('nav')]);
+  assert.deepEqual(got.plan.sets.get(finder(two)('a', 'Staff')), { menu: { s: { display: 'none !important' } } });
+  // what is left out of a part that went elsewhere is not looked for around the place it has on the page
+  assert.deepEqual(leftOut({ odd: [{ k: k('nav') }], shut: [], open: [{ k: k('nav') }], seen: { list: [] }, page, roots: [k('nav')] }), [k('nav')]);
+});
+
 test('menus: the menu is written into the finished page beside what is there, and not a letter of the rest changes', () => {
   const page = '<!DOCTYPE html><html lang="en"><head><title>A &amp; B</title></head><body class="x"><header><button class="b">Menu</button><nav data-cms-menu="main"><a href="/">Home</a><br><img src="/a.png" alt=""></nav></header><pre>\n\n one\n</pre><template><b>own</b></template><p>1 &lt; 2&nbsp;</p>\n\n</body></html>';
   const stamped = stampPage(page.replace(' data-cms-menu="main"', '')), k = finder(stamped);
@@ -258,9 +277,28 @@ const TRAPS = {
 };
 // Pages of one site, with time to open only three: each of the later ones has something of its own that a script takes out.
 const LATER = Object.fromEntries(['one', 'two', 'three', 'four', 'five', 'six', 'seven'].map((n, i) => [n, { header: `${T}${NAV(`<li><a href="/two/">Two</a></li>${i > 1 ? `<li class="gone"><a href="/${n}/#t">Hidden${i}</a></li>` : ''}`)}`, css: Q, js: TAKE + OPENS }]));
+// Menus that do not open where they stand: the old script puts them, or the links in them, somewhere else. And lists in a menu that wait for more than a press.
+const LOW = '<div class="low"><a href="/leaf/#w">Wedding cake</a><a class="soft" href="/leaf/#c">Cost list</a></div>', HOME = NAV('<li class="staff"><a href="/made/#s">Staff door</a></li>');
+const MOVED = {
+  // the part it goes into is drawn by the script, which measures it by the page (site builders do)
+  made: { header: `${HOME}${T}`, css: `${Q}@media(max-width:799px){.q.o{position:static}.over{position:absolute;top:60px;left:0;right:0;overflow:hidden;z-index:4}}`, js: "const p = document.getElementById('p'), t = document.querySelector('.t'), h = p.parentNode, o = document.createElement('div'); o.className = 'over'; o.style.display = 'none'; h.append(o); t.onclick = () => { if (p.classList.toggle('o')) { o.style.display = 'block'; o.style.height = document.body.scrollHeight + 'px'; o.append(p); p.style.transform = 'translateY(0px)'; } else { p.removeAttribute('style'); o.style.display = 'none'; h.insertBefore(p, t); } };" },
+  // it is on the page
+  over: { header: `${HOME}${T}<div class="over"></div>`, css: `${Q}.over{display:none}@media(max-width:799px){.q.o{position:static}.over.o{display:block;position:absolute;top:60px;left:0;right:0;z-index:4}}`, js: "const p = document.getElementById('p'), t = document.querySelector('.t'), o = document.querySelector('.over'), h = p.parentNode; t.onclick = () => { if (p.classList.toggle('o')) { o.classList.add('o'); o.append(p); } else { o.classList.remove('o'); h.insertBefore(p, t); } };" },
+  // it is at the end of the page before anybody presses, and only there it has its look
+  foot: { header: `${HOME}${T}`, css: `${Q}@media(max-width:799px){body>.q{display:block;position:fixed;top:60px;bottom:0;right:0;left:auto;width:280px;transform:translateX(100%);visibility:hidden}body.go>.q{transform:none;visibility:visible}}`, js: "const p = document.getElementById('p'), t = document.querySelector('.t'), h = p.parentNode, fit = () => { if (innerWidth < 800) document.body.append(p); else h.insertBefore(p, t); }; fit(); addEventListener('resize', fit); t.onclick = () => document.body.classList.toggle('go');" },
+  // only the links go, into a list that stands empty on the page
+  hold: { header: `${HOME}${T}`, css: `${Q}.side{display:none}@media(max-width:799px){.side.o{display:block;position:absolute;top:60px;left:0;width:240px;background:#246;z-index:4}.side a{display:block;padding:9px;color:#fff}}`, after: '<aside class="side"><p>Our pages</p><ul class="here"></ul></aside>', js: "const fit = () => { const to = document.querySelector(innerWidth < 800 ? '.here' : '#p ul'); document.querySelectorAll('#p li, .here li').forEach(l => to.append(l)); }; fit(); addEventListener('resize', fit); document.querySelector('.t').onclick = () => document.querySelector('.side').classList.toggle('o');" },
+  // a list in a <details> that stays out of sight until the script has given it its class, and lies over the menu then
+  leaf: { header: T + NAV(`<li><details><summary class="plus">Cakes</summary>${LOW.replace('<a', '<button class="shut-it">Cakes</button><a')}</details></li>`), css: `${Q}@media(max-width:799px){.q .low{position:absolute;inset:0;background:#135;visibility:hidden;transform:translateX(100%)}.q .go .low{visibility:visible;transform:none}}`, js: `${SOFT}${OPENS.replace(/for \(const x.*/, '')}const d = document.querySelector('details'); d.firstChild.onclick = () => setTimeout(() => d.classList.toggle('go', d.open), 10); document.querySelector('.shut-it').onclick = () => { d.classList.remove('go'); setTimeout(() => { d.open = false; }, 200); };` },
+  // a list folded to no height, whose links stand side by side with others in it; and one a tick in a box opens
+  flat: { header: T + NAV(`<li><div class="top-toggle">Cakes</div><div class="low"><p><a href="/flat/#w">Wedding cake</a></p><p><a href="/flat/#b">Birthday cake</a></p></div></li>`), css: `${Q}.low{max-height:0;overflow:hidden}.top-toggle{cursor:pointer}.top-toggle.on + .low{max-height:900px}`, js: `${OPENS}document.querySelector('.top-toggle').onclick = (e) => e.target.classList.toggle('on');` },
+  // something floats over the foot of every page, and the last link of the menu is under it
+  badge: { header: T + NAV('<li class="end"><a href="/badge/#g">Give</a></li>'), css: `${Q}@media(max-width:799px){.q.o{position:fixed;bottom:0}.end{position:absolute;bottom:10px}}.made-by{position:fixed;bottom:0;left:0;right:0;height:70px;background:#000;color:#fff;z-index:9}`, js: OPENS, after: '<div class="made-by">Made with love</div>' },
+  tick: { header: T + NAV(`<li><input type="checkbox" id="k" class="box"><label class="plus" for="k">Cakes</label>${LOW}</li>`), css: `${Q}.box,.low{display:none}.box:checked~.low{display:block}`, js: SOFT + OPENS.replace(/for \(const x.*/, '') },
+};
 const ARGS = { later: ['--check-minutes=0.02'] };
 /** "-off": the same site copied without trying its menus. */
-const SITES = { site: SITE, keeps: KEEPS, traps: TRAPS, later: LATER, 'site-off': SITE, 'keeps-off': KEEPS, 'traps-off': TRAPS };
+const SITES = { site: SITE, keeps: KEEPS, traps: TRAPS, later: LATER, 'site-off': SITE, 'keeps-off': KEEPS, 'traps-off': TRAPS, moved: MOVED, 'moved-off': MOVED };
 const listen = (fn) => new Promise(r => { const s = http.createServer(fn); s.listen(0, '127.0.0.1', () => r({ url: `http://127.0.0.1:${s.address().port}`, close: () => { s.closeAllConnections?.(); s.close(); } })); });
 
 const made = {};
@@ -398,7 +436,7 @@ test('menus, in a browser: a page without a menu gets none, a drawn menu brings 
 
 /** Every file of a folder, by its way in it. */
 const files = (dir, at = '') => readdirSync(path.join(dir, at), { withFileTypes: true }).flatMap(e => (e.isDirectory() ? files(dir, path.join(at, e.name)) : [path.join(at, e.name)]));
-for (const which of ['site', 'keeps', 'traps']) {
+for (const which of ['site', 'keeps', 'traps', 'moved']) {
   test(`menus, in a browser: with the menus every page is the page it is without them, but for the menu's own marks: ${which}`, { skip: SKIP, timeout: 900000 }, async () => {
     const on = await ready(which), off = await ready(`${which}-off`), text = (x, f) => bare(readFileSync(path.join(x.dir, f), 'utf8')), here = files(on.dir).filter(f => !/kiln-menu\.js$|RESCUE-REPORT/.test(f));
     assert.deepEqual(here.sort(), files(off.dir).filter(f => !/kiln-menu\.js$|RESCUE-REPORT/.test(f)).sort());
@@ -498,6 +536,32 @@ for (const kind of ['words', 'things', 'again', 'last', 'fold', 'phone', 'spent'
         assert.equal(await page.locator('#p li').count(), NAMES.length);
       }
     } finally { await page.close(); }
+  });
+}
+for (const kind of Object.keys(MOVED)) {
+  test(`menus, in a browser: a menu that opens in another place, or a list in it that waits for more than a press: ${kind}`, { skip: SKIP, timeout: 900000 }, async () => {
+    const now = await holdsBack(kind, 'moved'), { b, url, old, report } = await ready('moved'), page = await b.newPage({ viewport: { width: 390, height: 844 } }), was = await b.newPage({ viewport: { width: 390, height: 844 } });
+    try {
+      assert.ok(!now.opens.has('Staff door') && !now.opens.has('Cost list'), [...now.opens].join());
+      const at = (p) => p.evaluate(() => [...document.querySelectorAll('#p li > a, .here li > a')].filter(a => a.checkVisibility()).map(a => { const r = a.getBoundingClientRect(); return [a.textContent, Math.round(r.left), Math.round(r.top)]; }));
+      await was.goto(`${old}/${kind}/`); await was.locator('.t').click(); await was.waitForTimeout(400);
+      await page.goto(`${url}/${kind}/`);
+      const text = () => page.evaluate(() => { for (const e of document.querySelectorAll('[aria-expanded]')) e.removeAttribute('aria-expanded'); return document.body.innerHTML; }), first = await text();
+      await press(page);
+      assert.deepEqual(await at(page), await at(was), 'the links stand where they stood');
+      if (kind === 'badge') assert.ok(now.opens.has('Give'));
+      if (['leaf', 'flat', 'tick'].includes(kind)) {
+        const link = page.locator('a', { hasText: 'Wedding cake' }).first(), open = page.locator('.plus, .top-toggle').first();
+        assert.equal(await link.isVisible() && kind !== 'flat', false, 'shut at first');
+        await open.click(); await page.waitForTimeout(200);
+        assert.ok(await link.evaluate(a => { const r = a.getBoundingClientRect(), e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return a.contains(e); }), 'a finger reaches it');
+        if (kind === 'leaf') { await page.locator('.shut-it').click(); await page.waitForTimeout(100); assert.equal(await link.isVisible(), false); assert.ok(await page.locator('#p').isVisible(), 'back to the menu, which stays open'); }
+        else await open.click();
+      }
+      await page.keyboard.press('Escape'); await page.waitForTimeout(100);
+      assert.equal(await text(), first, 'and the page is as it was, everything in its own place');
+      assert.ok(!report.split('\n').some(l => l.includes('Phone menu: look at') && l.includes(`/${kind}/`)), report);
+    } finally { await page.close(); await was.close(); }
   });
 }
 test('menus, in a browser: a menu that opens without a script is left as it is, and the report names what it shows beyond the old one', { skip: SKIP, timeout: 900000 }, async () => {

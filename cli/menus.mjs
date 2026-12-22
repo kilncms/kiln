@@ -82,6 +82,16 @@ export function menuInPage() {
   // ── what a visitor makes out (seen.mjs) ──
   const saw = async (root) => { await window.__kilnEyes.note(); if (root) await window.__kilnEyes.folds(root); };
   const known = (el) => window.__kilnEyes.saw(el);
+  /** What floats over every page (a chat box, a badge) and happens to lie over a link of the open menu does not keep that link from anybody. */
+  function unveil() {
+    for (const a of box ? box.querySelectorAll(ITEMS) : []) {
+      if (!shown(a)) continue;
+      const r = a.getBoundingClientRect(), e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2), f = e && !a.contains(e) && !e.contains(a) ? fixed(e) : null;
+      if (!f || f.contains(box) || box.contains(f) || f.contains(T) || !S.was.get(f)?.vis) continue;
+      const q = f.getBoundingClientRect();
+      if (q.width * q.height < innerWidth * innerHeight * 0.35) f.style.setProperty('display', 'none', 'important');
+    }
+  }
 
   // ── the button ──
   const BAD = /search|cart|basket|\bbag\b|account|log-?in|sign-?in|language|currency|cookie|chat|theme|dark-?mode|\bshare|\bplay|\bpause|\bmute|slide|carousel|accept|wishlist|favou?rite|scroll|to-?top|back-?to|accordion|faq/i;
@@ -392,11 +402,14 @@ export function menuInPage() {
     // (a list folded to no height still has its links laid out below it)
     const flat = (a) => { for (let e = a.parentElement; e && inBox.contains(e); e = e.parentElement) if (e.getBoundingClientRect().height < 3 && getComputedStyle(e).overflowY !== 'visible') return true; return false; }, lit = (a) => shown(a) && !flat(a);
     const dark = [...inBox.querySelectorAll('a[href]')].filter(a => !lit(a) && squash(a.textContent));
+    // a <details> that shows its links by itself needs nothing; one that waits for its script is pressed like any other
+    const bare = new Map(), unaided = (d) => { if (!bare.has(d)) { d.open = true; finish(); bare.set(d, [...d.querySelectorAll('a[href]')].some(lit)); d.open = false; } return bare.get(d); };
     for (const a of dark.slice(0, 200)) {
-      let t = null, p = a.parentElement, more = [];
+      let t = null, p = a.parentElement, more = [], d = null;
+      for (let e = p; e && inBox.contains(e); e = e.parentElement) if (e.tagName === 'DETAILS' && !e.open) d = e;
+      if (d) { const s = [...d.children].find(x => x.tagName === 'SUMMARY'); if (!s || num(s) === null || !lit(s) || unaided(d)) continue; t = s; }
       for (; p && inBox.contains(p) && !t; p = p.parentElement) {
-        if (p.closest('details:not([open])')) break;
-        const c = [...p.querySelectorAll('button, [role=button], [aria-expanded], a, summary, i, span, div, svg')].filter(e => !e.contains(a) && shown(e) && (e.matches('button, [role=button], [aria-expanded], a, [class*="toggle" i]') || getComputedStyle(e).cursor === 'pointer') && !e.matches('summary'));
+        const c = [...p.querySelectorAll('button, [role=button], [aria-expanded], a, label, summary, i, span, div, svg')].filter(e => !e.contains(a) && lit(e) && (e.matches('button, [role=button], [aria-expanded], a, label, [class*="toggle" i]') || getComputedStyle(e).cursor === 'pointer') && !e.matches('summary'));
         t = c.find(e => e.hasAttribute('aria-expanded') && !real(e)) || c.find(e => e.matches('button, [role=button]')) || c.find(e => !real(e)) || c[0] || null;
         if (t) more = c.filter(e => e !== t && num(e) !== null && !real(e) && e.getBoundingClientRect().width < 90).reverse().slice(0, 2);   // the small arrow in or beside it
       }
@@ -407,11 +420,12 @@ export function menuInPage() {
     const menuT = T, menuS = S, where = location.href, before = [...inBox.querySelectorAll('a[href]')].filter(shown);
     for (const [first, links] of groups) {
       if (out.length >= most || Date.now() > end || location.href !== where) { late.push(...links.filter(a => !known(a))); continue; }
-      let t = first, press = go, open = [], veils = new Map(), shownBefore = [];
+      let t = first, press = go, name = '', open = [], veils = new Map(), shownBefore = [];
       const arrows = also.get(first) || [], says = (e) => /toggle|arrow|caret|chevron|expand|plus|sub-?menu/i.test(e.getAttribute('class') || '');
       for (const way of first.tagName === 'A' && arrows.some(says) ? [...arrows.filter(says), first] : [first, ...arrows]) {
         if (num(way) === null || !way.isConnected) continue;
         t = way;
+        name = [t, t.parentElement?.querySelector('a, span')].map(e => (e && e.querySelector('*') ? squash(e.innerText) : e && squash(e.textContent)) || '').find(s => /[^\W_]{2}|[^\x00-\x7f]{2}/.test(s)) || t.getAttribute('aria-label') || '';
         t.scrollIntoView({ block: 'nearest', behavior: 'instant' });
         T = t; noisy = new Map(); S = snap();
         veils = new Map(links.map(a => [a, hidersOf([a])]));
@@ -435,12 +449,16 @@ export function menuInPage() {
       const got = collect(inBox);
       await saw();
       got.changes = got.changes.map(c => (c.full ? (() => { const e = byId(c.k), w = e && S.was.get(e); if (!w) return null; const names = [...new Set([...Object.keys(c.full), ...Object.keys(w.a)])].filter(n => c.full[n] !== w.a[n]); return names.length ? { k: c.k, from: Object.fromEntries(names.map(n => [n, w.a[n] ?? null])), to: Object.fromEntries(names.map(n => [n, c.full[n] ?? null])) } : null; })() : c)).filter(Boolean);
-      const back = [...inBox.querySelectorAll(ITEMS)].find(e => !shownBefore.includes(e) && shown(e) && !real(e) && num(e) !== null && /(^|[^a-z])(back|zur|atr[aá]s|retour)|^[‹<←]/i.test(`${words(e)} ${e.getAttribute('aria-label') || ''} ${e.getAttribute('class') || ''} ${e.getAttribute('data-action') || ''}`));
-      const name = [t, t.parentElement?.querySelector('a, span')].map(e => (e && e.querySelector('*') ? squash(e.innerText) : e && squash(e.textContent)) || '').find(s => /[^\W_]{2}|[^\x00-\x7f]{2}/.test(s)) || t.getAttribute('aria-label') || '';
+      // a press that writes nothing on the page (a tick in a box, that styles go by) does the same in the copy, without a script
+      const native = !got.changes.length && !got.pieces.length && !got.away.length && !got.moved.length && !got.css && t.tagName === 'LABEL';
+      const come = [...inBox.querySelectorAll(ITEMS)].filter(e => !shownBefore.includes(e) && shown(e) && !real(e) && num(e) !== null), back = come.find(e => /(^|[^a-z])(back|zur|atr[aá]s|retour)|^[‹<←]/i.test(`${words(e)} ${e.getAttribute('aria-label') || ''} ${e.getAttribute('class') || ''} ${e.getAttribute('data-action') || ''}`))
+        // (or the one that closes the list it stands in, by its name or by saying what the list is called, where that lies over what opened it)
+        || (hit(t) ? null : come.find(e => t.parentElement.contains(e) && (/close/i.test(`${e.getAttribute('class') || ''} ${e.getAttribute('aria-label') || ''}`) || words(e) === name)));
       // only what the press showed: a link beside it that stayed out of sight is none of its
-      out.push({ t: num(t), link: real(t), name: name.slice(0, 40), hiders: [...new Set(open.flatMap(a => veils.get(a) || []))], ...got, back: back ? num(back) : null, links: open.map(a => ({ id: num(a), text: words(a).slice(0, 80) })).filter(l => l.id !== null) });
-      press(back && !shown(t) ? back : t);
+      out.push({ t: num(t), native, link: real(t), name: name.slice(0, 40), hiders: [...new Set(open.flatMap(a => veils.get(a) || []))], ...got, back: back ? num(back) : null, links: open.map(a => ({ id: num(a), text: words(a).slice(0, 80) })).filter(l => l.id !== null) });
+      press(back && !hit(t) ? back : t);
       for (let i = 0; i < 5; i++) { await sleep(60); finish(); if (!open.some(lit)) break; }
+      if (t.tagName === 'SUMMARY') for (let i = 0; i < 8 && t.parentElement.open; i++) await sleep(60);
     }
     T = menuT; S = menuS;
     // what no press showed is not shown in the copy either, only told
@@ -509,7 +527,7 @@ export function menuInPage() {
   /** Is a part with this tag and these classes in sight? */
   const there = (sig) => [...document.querySelectorAll(sig.tag)].some(e => squash(e.getAttribute('class')) === sig.cls && shown(e));
 
-  window.__kilnMenu = { saw: () => saw(box), there, breadth: () => (box && shown(box) ? Math.round(box.getBoundingClientRect().width) : 0), ready, go: () => go(), opened, told, inner, wideMenu, measure, looks, reach, spot, state, outside, rest: finish, shown: (id) => { const e = byId(id); return !!e && shown(e); } };
+  window.__kilnMenu = { unveil, saw: () => saw(box), there, breadth: () => (box && shown(box) ? Math.round(box.getBoundingClientRect().width) : 0), ready, go: () => go(), opened, told, inner, wideMenu, measure, looks, reach, spot, state, outside, rest: finish, shown: (id) => { const e = byId(id); return !!e && shown(e); } };
 }
 
 // ─── what the copy is given ──────────────────────────────────────────────────
@@ -626,6 +644,7 @@ export function planMenu(menu, have, { stand = [], page = null } = {}) {
   if (own?.width === '100vw' && menu.broad > 390 && menu.broad < 1400) own.width = `min(100vw, ${menu.broad}px)`;
   (menu.subs || []).forEach((s, i) => {
     if (stand.includes(i)) { for (const k of s.hiders) set(k, 'menu', { s: firm(OPEN) }); return; }
+    if (s.native) return;
     const state = `s${i + 1}`;
     mark(s.t, 'data-kiln-menu-sub', state);
     if (s.back !== null) mark(s.back, 'data-kiln-menu-back', state);
@@ -927,6 +946,7 @@ export async function trialMenu(page, { stamped, wideSeen }) {
     const told = await run('told');
     if (told.box === null || told.toggle === null || told.links.length < 1) { await page.keyboard.press('Escape').catch(() => {}); continue; }
     await page.evaluate(() => window.__kilnEyes.clear());
+    await run('unveil');
     await run('saw');
     const more = await run('inner').catch(() => ({ subs: [], late: [], kept: [] })), size = {}, sight = () => page.evaluate(() => window.__kilnEyes.told());
     const seen = await sight();
@@ -1051,7 +1071,7 @@ export async function fitMenu({ menu, html, url, make, bench, already = false })
   if (off.length) { tried.push(`not used: the page itself changed (${off.slice(0, 3).join(' / ').slice(0, 80)})`); return answer({ state: 'shut', why: 'other' }); }
   const wide = (menu.wide?.links || []).map(l => l.id), subs = [...plan.marks.values()].map(v => v['data-kiln-menu-sub']).filter(Boolean);
   return answer({ state: 'works', plan, score: best.score, unreached: best.r.unreached?.length || 0, out: [...out].filter(Boolean), kept: (menu.kept || []).filter(t => ![...out].some(s => s.includes(t))),
-    closed: (menu.subs || []).filter((s, i) => best.r.subs?.[i] === false && subs.includes(`s${i + 1}`)).map(s => s.name).filter(Boolean), apart: wide.length > 1 && !menu.links.some(l => wide.includes(l.id)) });
+    closed: (menu.subs || []).filter((s, i) => best.r.subs?.[i] === false && (s.native || subs.includes(`s${i + 1}`))).map(s => s.name).filter(Boolean), apart: wide.length > 1 && !menu.links.some(l => wide.includes(l.id)) });
 }
 
 // ─── what the report says ────────────────────────────────────────────────────
