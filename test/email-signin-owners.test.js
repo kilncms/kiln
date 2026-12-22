@@ -280,7 +280,7 @@ test('at the site: nobody else gets an owner session by email, not an address Gi
   assert.equal([...w.env.KILN.map.keys()].filter(k => k.startsWith('osess:')).length, 0);
 });
 
-test('the service says how the owner of a site signs in there: by the site, and by what is switched on', d1Skip, async () => {
+test('the service says how the owner of a site signs in there: by the site, and by what is switched on', { skip: d1Skip }, async () => {
   const w = world({ KEEP_ORG: 'kiln-sites', GOOGLE_CLIENT_ID: 'gid', GOOGLE_CLIENT_SECRET: 'gsec' });
   const asked = async (env, repo) => { const h = await (await worker.fetch(new Request(`https://worker.example/healthz${repo ? `?repo=${encodeURIComponent(repo)}` : ''}`), env)).json(); return [h.ownerSignIn, h.googleSignIn, h.emailSignIn]; };
   assert.deepEqual(await asked(w.env, 'kiln-sites/oak-bakery-1a2b3c4d'), [['google', 'email'], true, true]);
