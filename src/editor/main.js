@@ -7415,7 +7415,13 @@ function ownPagesForm(form) {
   let guarded = false;
   const forMembers = (kind) => kind === 'page' && !at('whowrap').hidden && at('who').value === 'members';
   const tick = menuTick(at('menu'));
-  const who = () => { at('whowrap').hidden = !(guarded && kindNow() === 'page' && canChange(`${root}members/`)); tick(forMembers(kindNow())); };
+  let pageNote = '', example = '/services.html';
+  const who = () => {
+    at('whowrap').hidden = !(guarded && kindNow() === 'page' && canChange(`${root}members/`));
+    const members = forMembers(kindNow());
+    tick(members);
+    if (pageNote) at('pagesays').textContent = members ? `A page only members can open, such as /members${example}.` : pageNote;
+  };
   look().then(s => guardedNow(s.files.keys())).then(yes => { guarded = yes; if (yes && inMembersArea(location.pathname)) { at('who').value = 'members'; form.querySelector('input[name="kiln-new-kind"][value="page"]').click(); } who(); }).catch(() => {});
   const option = (value, label, picked) => `<option value="${escapeHtml(value)}"${picked ? ' selected' : ''}>${escapeHtml(label)}</option>`;
   const menuLine = () => {
@@ -7425,14 +7431,15 @@ function ownPagesForm(form) {
     at('menuwrap').querySelector('span').textContent = post ? 'Add the new blog page to the menu' : 'Add it to the menu';
   };
   // What the two kinds are, once it is known which kind of site this is.
-  const tell = (post, page) => { at('postsays').textContent = post; at('pagesays').textContent = page; at('wait').hidden = true; };
+  const tell = (post, page) => { at('postsays').textContent = post; pageNote = page; who(); at('wait').hidden = true; };
   const show = async () => {
     const kind = kindNow();
     try {
       const s = await look();
       if (s.templates) { tell(NEW_POST_SAYS, NEW_PAGE_SAYS); return; }
       if (kindNow() !== kind) return;
-      tell('Goes on your blog page, newest first.', `A page of its own, such as ${inFolders(s.pages) ? '/services/' : '/services.html'}.`);
+      if (inFolders(s.pages)) example = '/services/';
+      tell('Goes on your blog page, newest first.', `A page of its own, such as ${example}.`);
       at('own').hidden = false;
       at('listed').hidden = kind !== 'post';
       for (const id of ['start', 'list']) { at(id).disabled = true; at(id).innerHTML = option('', 'Looking at your pages…'); }

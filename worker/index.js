@@ -4539,7 +4539,8 @@ async function memberPass(request, env) {
   const actor = await authActor(request, env, repo);
   if (!actor || await repoPlanEnded(env, repo)) return no();
   const os = actor.admin ? request.headers.get('X-Kiln-Session') : null;
-  if (actor.admin ? !(owners.get(request) && OWNER_SESSION_RE.test(os || '')) : !(actor.email && allMembersPages(actor.paths))) return no();
+  if (actor.admin ? !(owners.get(request) && OWNER_SESSION_RE.test(os || '')) : !actor.email) return no();
+  if (!actor.admin && !allMembersPages(actor.paths)) return json({ error: 'this sign-in is for other pages of the site', code: 'other_pages' }, 403);   // said to that editor alone, so the page can tell them why
   const code = crypto.randomUUID().replaceAll('-', '');
   await env.KILN.put(`gcode:${code}`, JSON.stringify({ name: actor.name, days: 1, repo, origin, email: actor.admin ? null : actor.email, pass: actor.admin ? 'owner' : 'editor', ...(os && { os }) }), { expirationTtl: 300 });
   return json({ ok: true, code });
