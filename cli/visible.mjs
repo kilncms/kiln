@@ -27,7 +27,8 @@ import { readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { parse, parseFragment, serialize } from 'parse5';
 import { startBrowser, findBrowser, loadPlaywright, MENU_SHIM, MENU_STYLE, NO_BROWSER, NO_PLAYWRIGHT } from './render.mjs';
-import { carryMenu, changeMenu, fitMenu, menuInPage, parseStyle, still, trialMenu } from './menus.mjs';
+import { carryMenu, changeMenu, differs, fitMenu, hanging, menuInPage, parseStyle, still, trialMenu, withoutMenu } from './menus.mjs';
+import { addHid, applyHid, bestOrder, changedPoints, hiddenLines, inkWatch, isNothing, nothingHid, partsOf, seenInPage, sightOf, teach, under, untaught, verdict } from './seen.mjs';
 
 export const WIDE = { width: 1440, height: 900 };
 export const NARROW = { width: 390, height: 844 };
@@ -209,23 +210,28 @@ export function inPage() {
   }
 
   /** Go down the page a window at a time and back, looking all the way, as a visitor would. */
-  async function tour({ pause = 110, settle = 900, most = 60 } = {}) {
+  async function tour({ pause = 110, settle = 900, most = 60, state = 'wide' } = {}) {
+    const note = (o) => window.__kilnEyes?.note(state, o);
     for (const i of document.querySelectorAll('img[loading=lazy], iframe[loading=lazy]')) { lazy.add(i); i.loading = 'eager'; }
     const el = document.scrollingElement || document.documentElement;
     scan();
+    await note();
     const step = Math.max(200, Math.floor(innerHeight * 0.7));
     for (let y = 0, n = 0; y < el.scrollHeight && n < most; y += step, n++) {
       scrollTo({ top: y, behavior: 'instant' });
       await sleep(pause);
       if (pause > 50 || n % 2 === 0) scan({ near: true });
+      await note({ near: true });
     }
     scrollTo({ top: el.scrollHeight, behavior: 'instant' });
     await Promise.race([Promise.all([...document.images].filter(i => !i.complete && (i.currentSrc || i.src)).map(i => new Promise(r => { i.addEventListener('load', r, { once: true }); i.addEventListener('error', r, { once: true }); }))), sleep(4000)]);
     await sleep(settle);
     scan({ end: true });
+    await note();
     scrollTo({ top: 0, behavior: 'instant' });
     await sleep(Math.min(settle, 350));
     scan({ end: true });
+    await note();
   }
 
   /** Everything seen since the last call, by number. */
@@ -463,12 +469,15 @@ export function inPage() {
       if (list.some(x => x.p === p || t.contains(x.t) || x.t.contains(t))) continue;
       if (getComputedStyle(t).cursor === 'pointer' || t.querySelector('button, [role=button]')) list.push({ t: t.querySelector('button, [role=button]') || t, p, tab: false });
     }
+    const waits = new Set();     // folded parts there was no time to press
     const go = (t) => { for (const e of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) t.dispatchEvent(new (e.startsWith('p') ? PointerEvent : MouseEvent)(e, { bubbles: true, cancelable: true, view: window, button: 0 })); };
     const where = location.href.split('#')[0];
     const num = (el) => (el ? el.getAttribute(K) : null);
     const classes = (els) => new Map(els.map(e => [e, classOf(e)]));
-    for (const { t, p, tab } of list.slice(0, most)) {
-      if (Date.now() > stop || location.href.split('#')[0] !== where) break;
+    let left = list.length;
+    for (const { t, p, tab } of list) {
+      if (list.length - left >= most || Date.now() > stop || location.href.split('#')[0] !== where) break;
+      left--;
       if (num(t) === null) continue;
       const group = tab ? t.closest('[role=tablist], ul, .nav, .tabs') : null;
       if (tab && (t.getAttribute('aria-selected') === 'true' || shown(p))) { if (p && num(p) !== null) out.push({ t: num(t), p: num(p), tab: true, group: num(group) || 'g', on: true, swaps: [] }); continue; }
@@ -480,12 +489,19 @@ export function inPage() {
       go(t);
       let panel = p;
       for (let i = 0; i < 6; i++) { await sleep(70); finish(); panel = target(t) || p; if (shown(panel) && reads(panel) > 1) break; }
+      if (panel && shown(panel)) await window.__kilnEyes?.note('open', { near: true });
       if (!panel || !shown(panel) || reads(panel) < 2 || panel.contains(t) || floats(panel)) continue;
       const outer = num(panel) !== null ? panel : null;
       const fresh = outer && !panel.querySelector(`[${K}]`) && panel.children.length ? piece(panel, true) : '';
       if (outer) out.push({ t: num(t), p: num(panel), tab, group: tab ? num(group) || 'g' : '', on: false, display: getComputedStyle(panel).display, fresh, words: squash(panel.innerText).slice(0, 80),
         swaps: watch.filter(e => classOf(e) !== was.get(e)).map(e => ({ k: num(e), cls: classOf(e) })) });
       if (!tab) { go(t); await sleep(40); }
+    }
+    for (const { p } of left ? list.slice(-left) : []) if (p && num(p) !== null) waits.add(num(p));
+    window.__kilnSeen.waits = [...waits];
+    // "Load more": what it brings a visitor can reach, and the copy shows it
+    for (const t of [...document.querySelectorAll('button, [role=button], a[href^="#"], a:not([href])')].filter(e => shown(e) && !barred(e) && /^\W*((load|show|see|view|read)\s+(more|all)|more|mehr\b|voir plus|(ver|mostrar) m[aá]s)/i.test(squash(e.innerText)) && squash(e.innerText).length < 30).slice(0, 3)) {
+      for (let i = 0; i < 3 && shown(t) && location.href.split('#')[0] === where; i++) { const h = document.documentElement.scrollHeight; go(t); await sleep(350); finish(); await window.__kilnEyes?.note('open'); if (document.documentElement.scrollHeight <= h + 4) break; }
     }
     return out;
   }
@@ -1175,6 +1191,7 @@ export async function openChecker({ browser: which, held = () => null, out, shee
     const c = await browser.newContext({ viewport: WIDE, userAgent: ua, reducedMotion: 'no-preference', serviceWorkers: 'block', ignoreHTTPSErrors: true, bypassCSP: true });
     await c.addInitScript(inPage);
     await c.addInitScript(menuInPage);
+    await c.addInitScript(seenInPage);
     return c;
   };
   // Whatever goes wrong with one request ends that request, never the run.
@@ -1187,7 +1204,7 @@ export async function openChecker({ browser: which, held = () => null, out, shee
     for (const [w, size] of [['wide', WIDE], ['narrow', NARROW]]) {
       if (w === 'narrow') { await page.setViewportSize(size); await page.waitForTimeout(Math.min(settle, 300)); await page.evaluate(() => window.__kilnSeen.clear()); }
       await each(w, 'before');
-      await page.evaluate((o) => window.__kilnSeen.tour(o), { pause, settle });
+      await page.evaluate((o) => window.__kilnSeen.tour(o), { pause, settle, state: w });
       await each(w, 'after');
       out[w] = { ...await page.evaluate(() => window.__kilnSeen.told()), ...await each(w, 'more') };
     }
@@ -1204,7 +1221,8 @@ export async function openChecker({ browser: which, held = () => null, out, shee
   async function original({ url, stamped, drawn = false, menu = false }) {
     const ctx = await context();
     try {
-      const page = await ctx.newPage();
+      const page = await ctx.newPage(), kept = new Set();
+      await inkWatch(page);
       page.on('dialog', d => d.dismiss().catch(() => {}));
       let first = true, held_still = false;
       await ctx.route('**/*', calmly((route) => {
@@ -1229,28 +1247,44 @@ export async function openChecker({ browser: which, held = () => null, out, shee
         if (when === 'before') { if (drawn && w === 'wide') await page.evaluate((h) => window.__kilnSeen.pairFirst(h), stamped); if (!drawn) { const gone = new Set(await page.evaluate((h) => window.__kilnSeen.pair(h), stamped)); missing = w === 'wide' ? [...gone] : missing.filter(k => gone.has(k)); } }
         if (when !== 'more') return {};
         const more = { sliders: await page.evaluate(() => window.__kilnSeen.sliders()) };
+        await page.evaluate((s) => window.__kilnEyes.patient(s), w);
+        for (const k of await page.evaluate((ks) => { const E = window.__kilnEyes; return [...E.within(ks), ...E.turns()]; }, more.sliders.flatMap(s => s.slides))) kept.add(k);
         if (w === 'wide') { seenWide.added = drawn ? { fills: [], made: [], forms: [], moves: [] } : await page.evaluate((h) => { const S = window.__kilnSeen; const gone = S.pair(h); return { ...S.added(h), gone }; }, stamped); seenWide.addresses = await page.evaluate(() => window.__kilnSeen.addresses()); if (seenWide.added.gone) missing = seenWide.added.gone; }
         else if (!drawn) (await page.evaluate(() => window.__kilnSeen.stillSeen())).forEach((yes, i) => { if (!yes && seenWide.added.made[i]) seenWide.added.made[i].wide = true; });
         return more;
       } });
       await page.setViewportSize(WIDE);
       await page.waitForTimeout(150);
-      const opened = await within(12000, page.evaluate(() => window.__kilnSeen.openers())).catch(() => []);
+      const opened = await within(14000, page.evaluate(() => window.__kilnSeen.openers())).catch(() => []);
+      await within(8000, page.evaluate(() => window.__kilnEyes.folds())).catch(() => {});
+      for (const k of await page.evaluate(() => window.__kilnEyes.within(window.__kilnSeen.waits || []))) kept.add(k);
+      let eyes = await page.evaluate(() => window.__kilnEyes.told());
+      const sofar = {}, here = eyes.here;
       held_still = true;
-      const pressed = menu ? await within(38000, trialMenu(page, { stamped, wideSeen: Object.entries(seen.wide.parts).filter(([, v]) => v.see === 2).map(([k]) => k) })).catch((e) => ({ state: 'unknown', error: String(e.message).split('\n')[0] })) : null;
-      return { ...seen, ...seenWide, missing, openers: opened, menu: pressed };
+      const pressed = menu ? await within(38000, trialMenu(page, { stamped, sofar, wideSeen: Object.entries(seen.wide.parts).filter(([, v]) => v.see === 2).map(([k]) => k) })).catch((e) => ({ ...sofar, state: 'unknown', error: String(e.message).split('\n')[0] })) : null;
+      // (a page that is stuck answers nothing any more: what was seen before that stands)
+      if (menu) eyes = await within(2500, page.evaluate(() => window.__kilnEyes.told())).catch(() => eyes);
+      return { ...seen, ...seenWide, missing, openers: opened, menu: pressed, eyes: { ...eyes, here: [...new Set([...here, ...eyes.here])] }, kept: [...kept] };
     } finally { await ctx.close().catch(() => {}); }
   }
 
   /** The copy, as a visitor sees it. html is the numbered copy of one page; its files are read from the copy's folder. */
-  async function copy(html, href = '/', at = 'http://copy.kiln.invalid') {
+  async function copy(html, href = '/', { at = 'http://copy.kiln.invalid', known = [] } = {}) {
     const ctx = await context();
     try {
       const page = await ctx.newPage();
+      await inkWatch(page);
       await serveCopy(ctx, page, () => html, at);
       await page.goto(at + href, { waitUntil: 'load', timeout }).catch((e) => { if (!/Timeout/i.test(e.message)) throw e; });
       await page.evaluate(() => (document.fonts ? Promise.race([document.fonts.ready.then(() => true), new Promise(r => setTimeout(r, 1500))]) : true)).catch(() => {});
-      return await bothWidths(page, { pause: 15, settle: 60, each: async (w, when) => (when === 'more' ? { cover: await page.evaluate(() => window.__kilnSeen.cover()) } : {}) });
+      await page.evaluate((ks) => window.__kilnEyes.know(ks), known);
+      const seen = await bothWidths(page, { pause: 15, settle: 60, each: async (w, when) => (when === 'more' ? { cover: await page.evaluate(() => window.__kilnSeen.cover()) } : {}) });
+      // the folded parts of the copy, opened as a visitor would
+      if (/<details|data-kiln-opens/.test(html)) {
+        await page.setViewportSize(WIDE);
+        await page.evaluate(async () => { const E = window.__kilnEyes; await E.folds(); for (const t of [...document.querySelectorAll('[data-kiln-opens]')].slice(0, 40)) { t.click(); t.scrollIntoView({ block: 'nearest', behavior: 'instant' }); await E.note('open', { near: true }); if (!t.hasAttribute('data-kiln-tab-of')) t.click(); } });
+      }
+      return { ...seen, eyes: await page.evaluate(() => window.__kilnEyes.told()) };
     } finally { await ctx.close().catch(() => {}); }
   }
   /** Answer for the copy's own address: the page from `html()`, everything else from the copy's folder. */
@@ -1259,6 +1293,7 @@ export async function openChecker({ browser: which, held = () => null, out, shee
         if (COUNTERS.test(u.href)) return route.abort();
         if (u.origin !== at) return route.continue();
         if (route.request().isNavigationRequest() && route.request().frame() === page.mainFrame()) return route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: html() });
+        if (u.pathname === '/assets/kiln-open.js') return route.fulfill({ status: 200, contentType: 'text/javascript', body: OPEN_SHIM });
         if (u.pathname === '/assets/kiln-menu.js') return route.fulfill({ status: 200, contentType: 'text/javascript', body: MENU_SHIM });
         if (sheetAt && u.pathname === `/${sheetAt}`) return route.fulfill({ status: 200, contentType: 'text/css', body: sheet() });
         let file; try { file = path.join(out, decodeURIComponent(u.pathname)); } catch { return route.fulfill({ status: 404, body: '' }); }
@@ -1272,7 +1307,7 @@ export async function openChecker({ browser: which, held = () => null, out, shee
    * want: { toggle, links, ids, texts, subs, wire }.
    */
   async function bench(href = '/', at = 'http://copy.kiln.invalid') {
-    const ctx = await context(), page = await ctx.newPage();
+    const ctx = await context(), page = await ctx.newPage(), shoot = await inkWatch(page);
     let html = '';
     await serveCopy(ctx, page, () => html, at);
     const run = (fn, ...a) => page.evaluate(([f, x]) => window.__kilnMenu[f](...x), [fn, a]);
@@ -1285,20 +1320,51 @@ export async function openChecker({ browser: which, held = () => null, out, shee
     };
     return {
       close: () => ctx.close().catch(() => {}),
-      /** What the page shows with its menu shut, on a phone and on a computer: only what stands still. */
-      async look(h, { wire = false } = {}) {
-        const out = {};
-        for (const [w, size] of [['wide', WIDE], ['narrow', NARROW]]) {
+      /** The page as a computer shows it with its menu shut: where everything stands, and two pictures of it. */
+      async still(h, { wire = false } = {}) {
+        await page.setViewportSize(WIDE);
+        await page.mouse.move(0, 0);
+        await open(h, wire);
+        // with every picture there: one that comes a moment later moves what is below it
+        await page.evaluate(() => { for (const i of document.images) i.loading = 'eager'; return Promise.race([Promise.all([...document.images].map(i => (i.complete ? null : new Promise(r => { i.onload = i.onerror = r; })))).then(() => true), new Promise(r => setTimeout(r, 3000))]); }).catch(() => {});
+        const places = () => page.evaluate(() => window.__kilnEyes.places()), tall = await page.evaluate(() => Math.max(innerHeight, document.documentElement.scrollHeight)), clip = { x: 0, y: 0, width: WIDE.width, height: Math.min(tall, 5400) };
+        const one = await places(), a = await shoot(clip);
+        await wait(140);
+        const two = new Set((await places()).map(x => JSON.stringify(x))), b = await shoot(clip);
+        return { places: one.filter(x => two.has(JSON.stringify(x))), a, b, tall };
+      },
+      /** In words, what is other on the second of two pages looked at that way; null when nothing is. */
+      async apart(x, y, differs) {
+        const moved = differs(x.places, y.places);
+        if (moved.length) return moved.slice(0, 3).join(' / ') || 'something moved';
+        if (Math.abs(x.tall - y.tall) > 2) return `it is longer or shorter: ${x.tall} and ${y.tall}`;
+        const all = [{ l: 0, t: 0, r: x.a.w, b: Math.min(x.a.h, y.a.h) }];
+        if (changedPoints(x.a, y.a, x.b, all, { most: 40, ink: 12 }) < 12) return null;
+        return changedPoints(y.a, x.a, y.b, all, { most: 40, ink: 12 }) < 12 ? null : 'it does not look the same';
+      },
+      /** Everything a visitor can see of the page in any state: at both widths, under the pointer, with its menu and each list of it open. */
+      async states(h, { toggle = null, made = false, subs = [], wide = null, wire = false, known = [] } = {}) {
+        const list = [], rows = [], button = async () => (toggle !== null ? run('spot', toggle) : made ? page.evaluate(() => { const e = document.querySelector('[data-kiln-menu-made]'), r = e?.getBoundingClientRect(); return r && r.width ? { x: r.left + r.width / 2, y: r.top + r.height / 2, shown: true } : null; }) : null);
+        const note = () => page.evaluate(() => window.__kilnEyes.note('state')), tap = (id) => page.evaluate((id) => document.querySelector(`[data-kx="${id}"]`)?.click(), id);
+        for (const size of [WIDE, NARROW]) {
           await page.setViewportSize(size);
+          await page.mouse.move(0, 0);
           await open(h, wire);
-          // with every picture there: one that comes a moment later moves what is below it
-          await page.evaluate(() => { for (const i of document.images) i.loading = 'eager'; return Promise.race([Promise.all([...document.images].map(i => (i.complete ? null : new Promise(r => { i.onload = i.onerror = r; })))).then(() => true), new Promise(r => setTimeout(r, 3000))]); }).catch(() => {});
-          const a = await run('sight');
-          await wait(140);
-          const b = new Set((await run('sight')).map(x => JSON.stringify(x)));
-          out[w] = a.filter(x => b.has(JSON.stringify(x)));
+          await page.evaluate((ks) => window.__kilnEyes.know(ks), known);
+          await note();
+          if (size === WIDE && wide !== null) { await hanging(page, run, wide, Date.now() + 5000).catch(() => {}); await page.mouse.move(0, 0); await open(h, wire).then(() => {}); }
+          if (size === WIDE) list.push(...(await page.evaluate(() => window.__kilnEyes.told())).list);
+          const s = await button();
+          if (s?.shown) {
+            await page.mouse.click(s.x, s.y); await wait(90); await run('rest'); await wait(60); await run('rest');
+            await note();
+            await page.evaluate(() => window.__kilnEyes.folds(document.body, 14));
+            rows.push(...await page.evaluate(() => window.__kilnEyes.rows()));
+            for (const { t, back } of subs) { await tap(t); await wait(60); await run('rest'); await note(); await page.evaluate(([id, back]) => (document.querySelector(`[data-kiln-menu-back][data-kx="${back}"]`) || document.querySelector(`[data-kx="${id}"]`))?.click(), [t, back]); await wait(30); }
+          }
+          list.push(...(await page.evaluate(() => window.__kilnEyes.told())).list);
         }
-        return out;
+        return { list, rows };
       },
       async run(h, want) {
         await page.setViewportSize(NARROW);
@@ -1324,7 +1390,6 @@ export async function openChecker({ browser: which, held = () => null, out, shee
         if (!out.toggle) return out;
         const m = await run('measure', of, texts);
         out.parts = m.parts; out.texts = m.texts;
-        out.seen = await run('sight');
         if (want.looks) out.looks = await run('looks', want.ids);
         if (!Object.values(m.parts).some(p => p.hit) && !m.texts.some(Boolean)) return out;
         for (const s of want.subs || []) {
@@ -1332,7 +1397,6 @@ export async function openChecker({ browser: which, held = () => null, out, shee
           await page.evaluate((id) => document.querySelector(`[data-kx="${id}"]`)?.click(), s.t);
           await wait(60); await run('rest');
           const got = await run('measure', s.links);
-          out.seen.push(...await run('sight'));
           out.subs.push(Object.values(got.parts).filter(p => p.shown).length * 2 >= s.links.length);
           await page.evaluate(([id, back]) => (document.querySelector(`[data-kiln-menu-back][data-kx="${back}"]`) || document.querySelector(`[data-kx="${id}"]`))?.click(), [s.t, s.back]);
           await wait(30);
@@ -1369,26 +1433,29 @@ export async function openChecker({ browser: which, held = () => null, out, shee
  *   fetch   (numberedHtml, url) → brings in the files the page now names
  *   until   the time (ms) after which no more pages are opened
  *   shim    whether the copy may have the small script that opens tabs and accordions
- *   menus   whether the old site's own phone menu is tried out and written into the copy (menus.mjs). Off: it can still
- *           show a link the old site kept hidden, and `kiln rescue` leaves it out until it cannot
+ *   menus   whether the old site's own phone menu is tried out and written into the copy (menus.mjs)
  *
  * Answers { pages: Map(id → { html, parts, sheet, opens, missing, before,
- * after, original, checked, error }), rules, unchecked }. html is the page as
- * read with the changes in it (null when there are none).
+ * after, original, checked, hidden, error }), rules, unchecked }. html is the page
+ * as read with the changes in it (null when there are none); hidden: the words
+ * of what no visitor of the old page saw, which the copy keeps out of sight (seen.mjs).
  */
 export async function compareAll({ checker, rules, pages, clean, fetch: bring, until, shim = true, menus = false, atOnce = 3, say = () => {}, now = Date.now }) {
-  const out = new Map(), taught = [], waiting = [...pages];
+  // (the marks of a menu that render.mjs tried go first: nobody asked what that one shows)
+  const all = pages.map(p => ({ ...p, stamped: stampPage(shim && menus && p.drawn ? withoutMenu(p.html) : p.html) }));
+  const out = new Map(), taught = [], seenOn = [], waiting = bestOrder(all);
   let used = 0;
   const one = async (p) => {
-    const stamped = stampPage(p.html), tree = treeOf(stamped);
+    const { stamped } = p, tree = treeOf(stamped);
     const orig = await checker.original({ url: p.url, stamped, drawn: p.drawn, menu: shim && menus });
-    const first = await checker.copy(clean(p.id, stamped, { sheet: false }), p.href);
+    const was = sightOf(orig.eyes, { kept: orig.kept, drawn: !!p.drawn }), known = [...was.parts.keys()];
+    const first = await checker.copy(clean(p.id, stamped, { sheet: false }), p.href, { known });
     let ch = planChanges({ orig, copy: first, tree, rules, shim });
     const planned = ch, before = distance(orig, first, tree) + costOf(unseenPieces(ch, null));
     let bestOf = { d: before, look: first, ch: null, shape: tree };
     if (!isEmpty(ch)) {
       let shape = tree;     // the parts may stand in other places once the page is changed
-      const make = async (c) => { const h = changePage(stamped, c); shape = treeOf(h); await bring(h, p.url); return checker.copy(clean(p.id, h, { sheet: usesSheet(c) }), p.href); };
+      const make = async (c) => { const h = changePage(stamped, c); shape = treeOf(h); await bring(h, p.url); return checker.copy(clean(p.id, h, { sheet: usesSheet(c) }), p.href, { known }); };
       const far = (l) => distance(orig, l, shape) + costOf(unseenPieces(planned, l)) + tooMuch(orig, l, first).reduce((n, x) => n + x.chars, 0);
       let look = await make(ch), d = far(look);
       const extra = tooMuch(orig, look, first);
@@ -1403,22 +1470,43 @@ export async function compareAll({ checker, rules, pages, clean, fetch: bring, u
     }
     ch = bestOf.ch;
     taught.push({ tree, orig, copy: first, changes: ch || newChanges() });
-    const base = ch ? changePage(stamped, ch) : stamped;
-    const menu = shim && menus ? await menuFor(p, base, orig, { sheet: !!ch && usesSheet(ch) }) : null;
+    const mended = ch ? changePage(stamped, ch) : stamped;
+    // what shows in the copy and was in nobody's sight on the original is hidden, until a look finds nothing more
+    let hid = nothingHid();
+    const judge = (list, html, more) => verdict({ was, now: list, page: partsOf(html), url: p.url, known: more ? addHid(hid, more) : hid });
+    let look = bestOf.look, base = mended, bare = false;
+    for (let i = 0; i < 4; i++) {
+      const more = judge(look.eyes.list, base);
+      if (isNothing(more)) break;
+      const next = addHid(hid, more);
+      if (hidesTooMuch(next, partsOf(mended), first.eyes.list)) { hid = nothingHid(); base = mended; look = bestOf.look; bare = true; break; }
+      hid = next;
+      base = applyHid(mended, hid);
+      await bring(base, p.url);
+      look = await checker.copy(clean(p.id, base, { sheet: true }), p.href, { known });
+    }
+    const sheet = () => (!!ch && usesSheet(ch)) || !isNothing(hid);
+    const menu = shim && menus ? await menuFor(p, base, orig, { was, judge }) : null;
+    if (menu?.hid && !bare) hid = addHid(hid, menu.hid);
+    const done = applyHid(menu?.plan ? changeMenu(base, menu.plan).html : base, hid);
+    const hidden = hiddenWords(hid, partsOf(mended));
+    if (menu?.kept) menu.kept = menu.kept.filter(t => !hidden.some(h => h.includes(t)));
+    seenOn.push({ page: partsOf(mended), url: p.url, was, hid });
     const sum = (x) => ({ wide: { chars: x.wide.chars, pictures: x.wide.pictures, height: x.wide.height }, narrow: { chars: x.narrow.chars, pictures: x.narrow.pictures, height: x.narrow.height } });
-    out.set(p.id, { checked: true, base, html: ch || menu?.plan ? unstampPage(menu?.plan ? changeMenu(base, menu.plan).html : base) : null, menu, parts: ch ? changedParts(ch) : 0, sheet: !!ch && (usesSheet(ch)), uses: ch ? [...new Set([...[...ch.force.values()].flat(), ...ch.made.map(m => m.shown).filter(Boolean)])] : [], opens: ch ? ch.opens.length : 0,
-      missing: missingLines({ href: p.href, orig, copy: bestOf.look, tree: bestOf.shape, there: checker.has, pieces: unseenPieces(planned, bestOf.ch ? bestOf.look : null) }), original: sum(orig), before: sum(first), after: sum(bestOf.look), distance: [before, bestOf.d] });
+    out.set(p.id, { checked: true, href: p.href, base, hid, bare, trial: { was, judge, menu: orig.menu }, html: ch || menu?.plan || !isNothing(hid) || p.drawn ? unstampPage(done) : null, menu, hidden, parts: ch ? changedParts(ch) : 0, sheet: sheet(), uses: ch ? [...new Set([...[...ch.force.values()].flat(), ...ch.made.map(m => m.shown).filter(Boolean)])] : [], opens: ch ? ch.opens.length : 0,
+      missing: missingLines({ href: p.href, orig, copy: look, tree: bestOf.shape, there: checker.has, pieces: unseenPieces(planned, bestOf.ch ? bestOf.look : null) }), original: sum(orig), before: sum(first), after: sum(look), distance: [before, bestOf.d] });
   };
   // The phone menu. Most pages of a site have the same one, so what fits one page is tried on the next.
   const fitted = [];
-  const menuFor = async (p, base, orig, o) => {
+  const menuFor = async (p, base, orig, { was, judge, given = null }) => {
+    const sofar = {};
     let b;
     try {
       b = await checker.bench(p.href);
-      const got = await within(45000, fitMenu({ menu: orig.menu, html: base, bench: b, already: /\sdata-kiln-menu-toggle[\s=>]/.test(base), make: async (h) => { await bring(h, p.url); return clean(p.id, h, o); } }));
-      if (got.plan && ['works', 'plain', 'own'].includes(got.state)) fitted.push({ plan: got.plan, html: base, state: got.state, label: got.label, never: got.never });
+      const got = await within(60000, fitMenu({ menu: orig.menu, html: base, bench: b, was, judge, given, sofar, already: /\sdata-kiln-menu-toggle[\s=>]/.test(base), make: async (h) => { await bring(h, p.url); return clean(p.id, h, { sheet: true }); } }));
+      if (got.plan && ['works', 'plain', 'own'].includes(got.state) && !given) fitted.push({ plan: got.plan, want: got.want, html: base, state: got.state, label: got.label, never: got.never });
       return got;
-    } catch (e) { return { state: 'unknown', plan: null, error: String(e.message).split('\n')[0] }; }
+    } catch (e) { return { state: 'unknown', plan: null, hid: sofar.hid || nothingHid(), button: !!(orig.menu?.toggle || orig.menu?.button), error: String(e.message).split('\n')[0] }; }
     finally { await b?.close(); }
   };
   const worker = async () => {
@@ -1427,30 +1515,39 @@ export async function compareAll({ checker, rules, pages, clean, fetch: bring, u
       if (!p) return;
       if (now() > until) { waiting.unshift(p); return; }
       const t0 = now();
-      try { await within(90000, one(p)); }
-      catch (e) { out.set(p.id, { checked: false, html: null, parts: 0, sheet: false, uses: [], opens: 0, missing: [], error: String(e.message).split('\n')[0] }); }
+      try { await within(menus ? 150000 : 110000, one(p)); }
+      catch (e) { out.set(p.id, { checked: false, html: null, parts: 0, sheet: false, uses: [], opens: 0, missing: [], hidden: [], error: String(e.message).split('\n')[0] }); }
       say(p, out.get(p.id), ++used, now() - t0);
     }
   };
   await Promise.all(Array.from({ length: Math.min(atOnce, pages.length) }, worker));
   // a page whose menu could not be tried, or did not come right, gets the one that did on another page of the site
-  const carried = (base) => { for (const f of fitted) { const plan = carryMenu(f.plan, f.html, base); if (plan) return { menu: { state: f.state, plan, label: f.label, never: f.never, carried: true }, html: changeMenu(base, plan).html }; } return null; };
-  if (shim && menus) for (const p of pages) {
+  const carried = (base) => { for (const f of fitted) { const got = carryMenu(f.plan, f.html, base, f.want); if (got) return { ...f, ...got }; } return null; };
+  if (shim && menus) for (const p of all) {
     const at = out.get(p.id);
-    if (!at?.checked || !at.menu || !['unknown', 'shut'].includes(at.menu.state)) continue;
-    const got = carried(at.base);
-    if (got) { at.menu = got.menu; at.html = unstampPage(got.html); }
+    if (!at?.checked || !at.menu || !['unknown', 'shut'].includes(at.menu.state) || now() > until + 30000) continue;
+    const given = carried(at.base);
+    if (!given) continue;
+    const got = await menuFor(p, at.base, { menu: at.trial.menu || { state: 'unknown' } }, { ...at.trial, given });
+    if (got.plan && got.state === given.state) { at.menu = got; at.hid = addHid(at.hid, got.hid); at.html = unstampPage(applyHid(changeMenu(at.base, got.plan).html, at.hid)); at.sheet = true; at.hidden = hiddenWords(at.hid, partsOf(at.base)); }
   }
-  for (const at of out.values()) delete at.base;
-  const learned = learn(taught), rest = [...waiting, ...pages.filter(p => out.get(p.id)?.checked === false)];
+  // pages nobody opened: what the opened ones say of the same parts
+  const learned = learn(taught), known = teach(seenOn), rest = [...waiting, ...all.filter(p => out.get(p.id)?.checked === false)];
   for (const p of rest) {
-    const stamped = stampPage(p.html), ch = applyLearned(stamped, learned);
-    const base = isEmpty(ch) ? stamped : changePage(stamped, ch);
-    let menu = null, html = base;
-    if (shim && menus) ({ menu, html } = carried(base) || { menu, html });
-    out.set(p.id, { ...(out.get(p.id) || {}), href: p.href, checked: false, menu, html: isEmpty(ch) && !menu ? null : unstampPage(html), parts: changedParts(ch), sheet: ch.force.size > 0, uses: [...new Set([...ch.force.values()].flat())], opens: 0, missing: [], doubt: ch.doubt });
+    const ch = applyLearned(p.stamped, learned), page = partsOf(p.stamped), { hid, strange } = seenOn.length ? untaught(page, p.url, known) : { hid: nothingHid(), strange: true };
+    const base = applyHid(isEmpty(ch) ? p.stamped : changePage(p.stamped, ch), hid), given = shim && menus && !strange ? carried(base) : null;
+    const same = isEmpty(ch) && isNothing(hid) && !given && !(shim && menus && p.drawn);
+    out.set(p.id, { ...(out.get(p.id) || {}), href: p.href, checked: false, strange: strange && seenOn.length > 0, menu: given ? { state: given.state, plan: given.plan, label: given.label, never: given.never, carried: true } : null, html: same ? null : unstampPage(given ? changeMenu(base, given.plan).html : base), hidden: hiddenWords(hid, page), parts: changedParts(ch), sheet: ch.force.size > 0 || !isNothing(hid), uses: [...new Set([...ch.force.values()].flat())], opens: 0, missing: [], doubt: ch.doubt });
   }
+  for (const at of out.values()) { delete at.base; delete at.trial; delete at.hid; }
   return { pages: out, unchecked: rest.map(p => p.href), learned };
+}
+/** The words of what is hidden, for the report. */
+const hiddenWords = (hid, page) => [...new Set([...hid.never.values(), ...[...hid.words].filter(([, w]) => !w.join('')).map(([k]) => page.get(k)?.texts.join(' ') || '')])].filter(Boolean);
+/** Most of a long page would go: the old page did not come up as its visitors know it, and nothing can be said of it. */
+function hidesTooMuch(hid, page, list) {
+  const lost = new Set([...hid.never.keys()].flatMap(k => under(page, k))), size = (l) => l.reduce((n, x) => n + (x.kind ? 0 : x.t.length), 0), whole = size(list);
+  return whole > 500 && size(list.filter(x => lost.has(x.k))) > whole * 0.6;
 }
 const copyChanges = (c) => ({ replay: new Map(c.replay), force: new Map(c.force), pictures: new Map(c.pictures), backs: new Map(c.backs), moves: [...c.moves], fills: [...c.fills], made: [...c.made], drop: new Set(c.drop), opens: [...c.opens], never: new Set(c.never) });
 
@@ -1461,10 +1558,14 @@ const copyChanges = (c) => ({ replay: new Map(c.replay), force: new Map(c.force)
  */
 export function checkLines(r) {
   if (!r) return [];
-  if (r.error) return [`- This copy was not compared with the original in a browser, so look at each page yourself: parts the old site showed with a script may be missing. ${r.error}`];
+  if (r.error) return [`- This copy was not compared with the original in a browser, so look at each page yourself: parts the old site showed with a script may be missing, and parts it took away with one may show. ${r.error}`];
   const L = [], all = [...r.pages.values()], missing = all.flatMap(p => p.missing);
   for (const m of missing.slice(0, 40)) L.push(`- ${m}`);
   if (missing.length > 40) L.push(`- And ${missing.length - 40} more parts like these.`);
+  L.push(...hiddenLines([...r.pages.values()].map(p => ({ href: p.href, hidden: p.hidden, opened: p.checked }))));
+  const bare = all.filter(p => p.bare).map(p => p.href), strange = all.filter(p => p.strange).map(p => p.href), some = (l) => `${l.slice(0, 8).join(', ')}${l.length > 8 ? ` and ${l.length - 8} more` : ''}`;
+  if (bare.length) L.push(`- Look at ${some(bare)} beside the old page: most of its words did not show on the old site while we had it open. The copy shows all of them, so it may show something the old site kept hidden.`);
+  if (strange.length) L.push(`- Look at the top of ${some(strange)}: it is not like the top of the pages we opened, so we could not tell whether the old site kept a part of it hidden.`);
   if (r.unchecked.length) {
     const u = r.unchecked;
     L.push(`- ${u.length === 1 ? 'One page was' : `${u.length} pages were`} copied and not compared with the original, for want of time or because ${u.length === 1 ? 'it' : 'one'} did not open: ${u.slice(0, 8).join(', ')}${u.length > 8 ? ` and ${u.length - 8} more` : ''}. Look at ${u.length === 1 ? 'it' : 'a few of them'} yourself.`);
