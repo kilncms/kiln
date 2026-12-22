@@ -38,3 +38,12 @@ export function clearPerson(m) {
   at('keypick').setAttribute('aria-expanded', 'false');
   delete m.dataset.mode;
 }
+
+/**
+ * The seat a person gets. "Reviewer preset" makes one that can only comment, and holds only while nothing else is
+ * ticked: a tool ticked afterwards makes an editor again, as the form shows.
+ */
+export function seatOf({ preset = '', suggest = false, features = [] } = {}) {
+  if (suggest) return { mode: 'suggest' };
+  return preset === 'review' && features.length === 1 && features[0] === 'comments' ? { mode: 'review' } : {};
+}
