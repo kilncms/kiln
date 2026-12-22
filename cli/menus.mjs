@@ -902,6 +902,13 @@ export async function trialMenu(page, { stamped, wideSeen }) {
   return { state: button ? 'shut' : 'none', button, label: button?.label || '', wide, asIs };
 }
 
+/** The numbers of all that is left out of the open menu of a page, with all that is in it. */
+function attrsUnder(html) {
+  const page = partsOf(html), out = new Set();
+  for (const [k, p] of page) for (let a = k; a !== null && a !== undefined; a = page.get(a)?.up) if (page.get(a)?.n.attrs?.some(x => x.name === OUT)) { out.add(k); break; }
+  return out;
+}
+
 /** How near a try comes: every link of the original's menu there, where it was, looking as it did, none of it left when it is shut. Bigger is better, 100 is all. */
 export function scoreOf(want, r) {
   if (!r || !r.toggle) return 0;
@@ -985,7 +992,12 @@ export async function fitMenu({ menu, html, url, make, bench, already = false })
     plan = without(plan, ks);
     tried.push(`left out: ${ks.map(k => saidBy(page, k)).join(' / ').slice(0, 90)}`);
   }
-  if (out.size) { const b = await attempt('without that', plan); if (b.score < best.score - 20) return answer({ state: 'shut', why: 'more', shows: [...out] }); best = { ...best, r: b.r, plan }; }
+  if (out.size) {
+    // (a link that went with it is not missed; a menu that loses half its links is another menu)
+    const b = await attempt('without that', plan), under = attrsUnder(built(plan)), rest = want.links.filter(l => !under.has(l.id));
+    if (rest.length * 2 < want.links.length || scoreOf({ ...want, links: rest }, b.r) < best.score - 20) return answer({ state: 'shut', why: 'more', shows: [...out] });
+    best = { ...best, r: b.r, plan };
+  }
   // and the page with its menu shut as it was (one that is not the same twice is asked once more)
   const bare = async () => bench.shows(await make(html), { wire: already }), early = !!menu.early;
   let off = [];
