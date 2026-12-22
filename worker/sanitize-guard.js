@@ -17,8 +17,9 @@
  * injected <script> is new, and rejected.
  *
  * For a BRAND-NEW file (no prior version) the only executable markup allowed is
- * a relative-src external <script> (a reference to an owner-committed file — and
- * editors cannot commit .js/.mjs/etc, those are sensitive paths). Everything
+ * a relative-src external <script> naming a .js or .mjs file (a reference to an
+ * owner-committed file — and editors cannot commit those, they are sensitive
+ * paths). Everything
  * else — inline scripts, absolute/protocol-relative script src, handlers,
  * dangerous URLs, frame/form tags — is rejected.
  *
@@ -34,11 +35,18 @@
  *
  * For FRAGMENTS (a scheduled field's innerHTML) nothing executable is ever
  * legitimate, so any hit is rejected.
+ *
+ * parse5 and a visitor's browser do not read every page the same way, and they
+ * drift further apart as browsers change. So a text is never judged by the
+ * parser's tree alone (tokensOf): a tag that stands in the text and is not in
+ * the tree is counted too, wherever it stands, and a page with a <select> is
+ * read a second time the way today's browsers read one. Where two readings
+ * differ in anything that can run, the write is refused.
  */
 
-import { parse, parseFragment } from 'parse5';
+import { parse, parseFragment, Tokenizer } from 'parse5';
 
-const FRAMING_TAGS = new Set(['iframe', 'object', 'embed', 'form', 'base', 'frame', 'frameset']);
+const FRAMING_TAGS = new Set(['iframe', 'object', 'embed', 'applet', 'form', 'base', 'frame', 'frameset', 'portal', 'fencedframe']);
 const ANIMATION_TAGS = new Set(['set', 'animate', 'animatemotion', 'animatetransform']);
 const RAW_TEXT_TAGS = new Set(['noscript', 'textarea', 'xmp', 'noembed', 'noframes', 'title', 'plaintext']);
 const URL_ATTRS = /^(href|src|action|formaction|xlink:href|poster|data|background|ping)$/i;
@@ -60,50 +68,186 @@ function textOf(node) {
 function isDangerousUrl(value) {
   // Strip control chars and whitespace (incl. the classic "java\tscript:")
   const s = String(value).replace(CONTROL_WS, '').toLowerCase();
-  return /^javascript:|^vbscript:|^data:text\/html|^data:image\/svg/.test(s);
+  return /^javascript:|^vbscript:|^data:(?:text\/html|image\/svg|[^,;]*xml|[^,;]*script)/.test(s);
 }
 
-/** Collect normalized "risk tokens" from a parse5 node tree. */
-function collect(root) {
+// Attributes that the script libraries sites use (Alpine, Vue, AngularJS, htmx,
+// hyperscript) run as code, or load a page's next piece from.
+const CODE_ATTR = /^(?:[@:#*([]|_$|x-|v-|(?:data-|x-)?(?:ng|hx)[-:_])/;
+// Attributes that only change how a frame or a form looks. All its others count.
+const LOOKS_ATTR = /^(?:class|style|title|lang|dir|role|width|height|loading|hidden|tabindex|aria-.*|data-cms.*)$/;
+// What a brand-new page's own <script src> may carry beside the address.
+const PLAIN_SCRIPT_ATTR = /^(?:src|defer|async|type|nomodule|crossorigin|integrity|id|class)$/;
+// What a form's service acts on: a field that is filled in before the visitor
+// types ("_cc", "_next") says where the form's answers go too.
+const FIELD_TAGS = new Set(['input', 'button', 'select', 'textarea']);
+const FIELD_ATTR = /^(?:type|name|value|form|checked)$/;
+const LOADING_REL = /(?:^|\s)(?:stylesheet|import|manifest|modulepreload|preload)(?:\s|$)/i;
+
+/** Attributes as one text, in one order, each value quoted so that two can never run together. */
+const written = (attrs) => attrs.map(a => ` ${a.prefix ? a.prefix + ':' : ''}${a.name.toLowerCase()}=${JSON.stringify(a.value)}`).sort().join('');
+
+/** An address as a browser resolves it (`/\host`, `/<tab>/host`), or null when it is on another site or is none. */
+function onThisSite(address) {
+  try {
+    const u = new URL(address, 'https://site.invalid/a/');
+    return u.origin === 'https://site.invalid' ? u : null;
+  } catch { return null; }
+}
+
+/**
+ * What one start tag can run, load or send, as "risk tokens": `say` names the
+ * thing in full, `fresh` marks what any brand-new page may carry, and `again`
+ * what may stand on a page any number of times once it is there. `text` is
+ * what the element holds; `foreign` says it is an SVG or MathML one.
+ */
+function risksOf(tag, attrs, text = '', foreign = false) {
+  const out = [];
+  const add = (say, more) => out.push({ say, ...more });
+  const get = (name) => attrs.find(a => a.name.toLowerCase() === name)?.value;
+  // Every attribute of a script counts: a type taken off makes a template run.
+  if (tag === 'script' && foreign) {
+    add(`script-svg${written(attrs)}:${text.trim()}`);   // this kind loads its href, or its xlink:href
+  } else if (tag === 'script') {
+    const src = String(get('src') ?? '').trim();
+    const rest = written(attrs.filter(a => a.name.toLowerCase() !== 'src' || !src));
+    if (src) {
+      // On a brand-new page: a relative reference to an owner's script file.
+      // Editors can't commit .js files, but they can commit others (a
+      // stylesheet, a PDF) that a browser would run if a script named them.
+      const own = /^[./]/.test(src) && onThisSite(src);
+      const fresh = !!own && /\.m?js$/i.test(own.pathname) && attrs.every(a => PLAIN_SCRIPT_ATTR.test(a.name.toLowerCase()));
+      add(`script-src:${src}${rest}`, { fresh });
+    } else {
+      add(`script-inline${rest && `(${rest.trim()})`}:${text.trim()}`);
+    }
+  } else if (tag === 'style') {
+    // Not script execution, but tracked so a NEW inline <style> can't smuggle a
+    // CSS payload past a fragment check. In diff mode existing owner CSS is in
+    // both versions, so real pages are unaffected.
+    add('style:' + text.trim(), { fresh: true });   // page-level CSS in a new page is fine
+  } else if (tag === 'link') {
+    // The same CSS, kept on another site.
+    if (LOADING_REL.test(get('rel') || '') && !onThisSite(get('href') || '')) add(`link:${get('rel')}:${get('href')}`, { fresh: true });
+  } else if (FRAMING_TAGS.has(tag)) {
+    add(`tag:${tag}:${written(attrs.filter(a => !LOOKS_ATTR.test(a.name.toLowerCase()))).trim()}`, { base: tag === 'base' && get('href') != null });
+  } else if (FIELD_TAGS.has(tag)) {
+    if (get('name')) add(`field:${tag}:${written(attrs.filter(a => FIELD_ATTR.test(a.name.toLowerCase()))).trim()}`);
+  } else if (ANIMATION_TAGS.has(tag)) {
+    // SVG animation can rewrite another attribute (a link's href) after the
+    // page loads, from values the URL check below never sees.
+    add(`animate:${tag}:${written(attrs).trim()}`);
+  } else if (tag === 'meta') {
+    const equiv = String(get('http-equiv') || '').trim().toLowerCase();
+    if (equiv === 'refresh') add(`meta-refresh:${get('content') || ''}`);
+    // A page that says it is in another encoding is read as other characters than these.
+    const charset = String(get('charset') ?? (equiv === 'content-type' && /charset\s*=\s*["']?([^\s;"']+)/i.exec(get('content') || '')?.[1] || '')).trim();
+    if (charset && !/^utf-?8$/i.test(charset)) add(`charset:${charset}`);
+  }
+  for (const a of attrs) {
+    const name = a.name.toLowerCase();
+    if (name.startsWith('on')) add('on:' + name + '=' + a.value);
+    else if (name === 'srcdoc' || name === 'formaction') add(name + ':' + a.value);
+    else if (URL_ATTRS.test(name) && isDangerousUrl(a.value)) add('url:' + String(a.value).trim());
+    // A picture's name stands in for the document's own property of that name
+    // (`currentScript`), which is where scripts ask for their own address.
+    else if (tag === 'img' && name === 'name') add('name:' + a.value, { again: true });
+    else if (CODE_ATTR.test(name)) add('code:' + name + '=' + a.value, { again: true });
+  }
+  return out;
+}
+
+const TAG_START = /<[a-z]/gi;
+const LONGEST_TAG = 8192;
+const MOST_READ = 5e6;   // characters read tag by tag in one text; no real page comes near it
+
+/** The start tag that begins at `at` in `text`, read as if nothing stood before it: { tagName, attrs, length }, or null when it never ends. */
+function tagAt(text, at) {
+  let tag = null;
+  const skip = () => {};
+  const tokenizer = new Tokenizer({ sourceCodeLocationInfo: true }, {
+    onStartTag(t) { tag = t; tokenizer.pause(); },
+    onEndTag: skip, onComment: skip, onDoctype: skip, onEof: skip, onCharacter: skip, onNullCharacter: skip, onWhitespaceCharacter: skip,
+  });
+  tokenizer.write(text.slice(at, at + LONGEST_TAG), true);
+  if (tag) return { tagName: tag.tagName.toLowerCase(), attrs: tag.attrs, length: tag.location.endOffset };
+  // Too long to be read here: it counts as a script, by how it begins.
+  return at + LONGEST_TAG < text.length ? { tagName: 'script', attrs: [{ name: 'unread', value: text.slice(at, at + 500) }], length: LONGEST_TAG } : null;
+}
+
+/**
+ * The risk tokens of every start tag in `text`, wherever it stands: in a
+ * comment, in a script, in a quoted value. `except` holds the places of tags
+ * that are accounted for; `whole` takes a script's text with its tag.
+ */
+function tagsIn(text, { except = new Set(), whole = false } = {}) {
   const tokens = [];
-  walk(root, (n) => {
-    if (!n.tagName) return;
-    const tag = n.tagName.toLowerCase();
-    const attrs = n.attrs || [];
-    if (tag === 'script') {
-      const src = attrs.find(a => a.name.toLowerCase() === 'src')?.value;
-      if (src != null && String(src).trim() !== '') tokens.push('script-src:' + String(src).trim());
-      else tokens.push('script-inline:' + textOf(n).trim());
-    } else if (tag === 'style') {
-      // Not script execution, but tracked so a NEW inline <style> can't smuggle a
-      // CSS payload past a fragment check. In diff mode existing owner CSS is in
-      // both versions, so real pages are unaffected.
-      tokens.push('style:' + textOf(n).trim());
-    } else if (FRAMING_TAGS.has(tag)) {
-      const key = attrs.find(a => /^(src|srcdoc|action|data|href)$/i.test(a.name))?.value || '';
-      tokens.push('tag:' + tag + ':' + key);
-    } else if (RAW_TEXT_TAGS.has(tag)) {
+  const lower = whole ? text.toLowerCase() : '';
+  let read = 0;
+  for (const { index } of text.matchAll(TAG_START)) {
+    if (except.has(index)) continue;
+    const tag = tagAt(text, index);
+    let end = index;
+    if (whole && (tag?.tagName === 'script' || tag?.tagName === 'style')) {
+      end = lower.indexOf('</' + tag.tagName, index);
+      if (end === -1) end = text.length;
+    }
+    read += (tag ? tag.length : LONGEST_TAG) + end - index;
+    // Nobody's page: what is left of it is not read, and the write is refused.
+    if (read > MOST_READ) { tokens.push({ say: 'unread:too much markup in quotes, comments or scripts', never: true }); break; }
+    if (tag) for (const t of risksOf(tag.tagName, tag.attrs, text.slice(index, end))) tokens.push({ ...t, where: 'unseen' });
+  }
+  return tokens;
+}
+
+/**
+ * The risk tokens of a text that `read` (parse or parseFragment) makes a tree
+ * of, each with `where` it stands when that is somewhere markup does not run
+ * (a <template>, a <noscript>): the same markup brought out from there is
+ * another thing. Tags in the text that the tree does not have come last.
+ */
+function tokensOf(text, read, where = '') {
+  const tokens = [];
+  const seen = new Set();   // where in `text` the tags of the tree's elements begin
+  const visit = (n, at) => {
+    let inner = at;
+    if (n.tagName) {
+      const tag = n.tagName.toLowerCase();
+      const attrs = n.attrs || [];
+      const foreign = n.namespaceURI !== 'http://www.w3.org/1999/xhtml';
+      const start = n.sourceCodeLocation?.startOffset;
+      // One tag can make several elements when tags are closed out of order. It
+      // counts once: the copies have no place of their own. (Nor has a <body>
+      // nobody wrote, and that one takes the attributes of a later <body> tag.)
+      if (start === undefined ? tag === 'html' || tag === 'body' : !seen.has(start)) {
+        // The element's own text and no deeper: a browser runs that much of an SVG script.
+        const own = (n.childNodes || []).filter(c => c.nodeName === '#text').map(c => c.value).join('');
+        for (const t of risksOf(tag, attrs, own, foreign)) tokens.push({ ...t, where: at });
+      }
+      if (start !== undefined) seen.add(start);
       // The parser keeps these elements' contents as text, so markup inside
       // them is never seen above. But the editor reads a field's contents as
       // markup wherever it moves them (a resumed draft, a restored version),
       // so what they hold is checked as markup too.
-      tokens.push(...collect(parseFragment(textOf(n))));
-    } else if (ANIMATION_TAGS.has(tag)) {
-      // SVG animation can rewrite another attribute (a link's href) after the
-      // page loads, from values the URL check below never sees.
-      const target = attrs.find(a => a.name.toLowerCase() === 'attributename')?.value || '';
-      tokens.push('animate:' + tag + ':' + target);
+      if (RAW_TEXT_TAGS.has(tag)) tokens.push(...tokensOf(textOf(n), parseFragment, `${at}<${tag}>`));
+      if (n.content) inner = `${at}<template${written(attrs)}>`;
     }
-    for (const a of attrs) {
-      const name = a.name.toLowerCase();
-      if (/^on[a-z]/.test(name)) tokens.push('on:' + name + '=' + a.value);
-      else if (name === 'srcdoc') tokens.push('srcdoc:' + a.value);
-      else if (name === 'http-equiv' && String(a.value).toLowerCase() === 'refresh') tokens.push('meta-refresh');
-      else if (URL_ATTRS.test(name) && isDangerousUrl(a.value)) tokens.push('url:' + String(a.value).trim());
-    }
-  });
+    for (const c of n.childNodes || []) visit(c, at);
+    // Descend into <template> content too — a payload can hide there.
+    if (n.content) visit(n.content, inner);
+  };
+  visit(read(text, { sourceCodeLocationInfo: true }), where);
+  tokens.push(...tagsIn(text, { except: seen }));
   return tokens;
 }
+
+/**
+ * The ways a page is read. parse5 leaves out most of what stands inside a
+ * <select>, and browsers no longer do: a page with one is read again with it
+ * as an element that holds anything.
+ */
+const READINGS = [(html) => html, (html) => html.replace(/<(\/?)select(?=[\s/>])/gi, '<$1x-select')];
+const readingsOf = (html) => READINGS.slice(0, /<select/i.test(html) ? 2 : 1);
 
 /**
  * Pages this guard can vouch for: files a host serves as text/html, which a
@@ -123,31 +267,42 @@ export function isHtmlPath(p) {
  */
 export function checkDocumentWrite(oldHtml, newHtml) {
   const isNew = oldHtml == null || oldHtml === '';
-  const oldTokens = isNew ? [] : collect(parse(String(oldHtml)));
-  return firstAdded(oldTokens, collect(parse(String(newHtml))), isNew);
+  return addedToPage(isNew ? '' : String(oldHtml), String(newHtml), isNew);
+}
+
+// How a file that passes for UTF-8 is still read by a browser as UTF-16 (NUL) or
+// ISO-2022-JP (ESC): as other characters than this guard is shown.
+const OTHER_ENCODING = /[\0\x1b]/g;
+
+/** The first thing `newHtml` holds that `oldHtml` does not account for, in any way the page is read, or null. */
+function addedToPage(oldHtml, newHtml, isNew) {
+  const odd = (html) => (html.match(OTHER_ENCODING) || []).length;
+  if (odd(newHtml) > odd(oldHtml)) return 'encoding:control character';
+  for (const as of readingsOf(newHtml)) {
+    const bad = firstAdded(oldHtml ? tokensOf(as(oldHtml), parse) : [], tokensOf(as(newHtml), parse), isNew);
+    if (bad != null) return bad;
+  }
+  return null;
 }
 
 /**
- * The first token in `newTokens` that `oldTokens` does not account for, or
- * null. Counted: a token the old text has once covers one in the new text,
- * not two. `isNew` also lets through what any brand-new page may carry.
+ * The first token in `newTokens` that `oldTokens` does not account for, as a
+ * text, or null. Counted: a token the old text has once covers one in the new
+ * text, not two. `isNew` also lets through what any brand-new page may carry.
  */
 function firstAdded(oldTokens, newTokens, isNew) {
   const counts = new Map();
-  for (const t of oldTokens) counts.set(t, (counts.get(t) || 0) + 1);
+  const key = (t) => JSON.stringify([t.where, t.say]);
+  for (const t of oldTokens) counts.set(key(t), (counts.get(key(t)) || 0) + 1);
+  // With a <base>, a relative address can be on any site.
+  const rebased = newTokens.some(t => t.base);
   for (const t of newTokens) {
-    const c = counts.get(t) || 0;
-    if (c > 0) { counts.set(t, c - 1); continue; }
+    const c = counts.get(key(t));
+    if (c > 0 && !t.again) counts.set(key(t), c - 1);
+    if (c > 0 && !t.never) continue;
     // Token not present in the current version.
-    if (isNew && t.startsWith('script-src:')) {
-      const src = t.slice('script-src:'.length);
-      // Relative, same-origin script include → a reference to an owner file
-      // (editors can't commit script files). Absolute or //protocol-relative
-      // src could point at an attacker origin — reject.
-      if (/^[./]/.test(src) && !/^\/\//.test(src)) continue;
-    }
-    if (isNew && t.startsWith('style:')) continue; // page-level CSS in a new page is fine
-    return t;
+    if (isNew && t.fresh && !(rebased && t.say.startsWith('script'))) continue;
+    return t.say.slice(0, 500);
   }
   return null;
 }
@@ -182,8 +337,8 @@ export function templatePathsFor(path) {
  * have it once. Returns the first offending token, or null.
  */
 export function checkNewPageWrite(newHtml, templates = []) {
-  const newTokens = collect(parse(String(newHtml)));
-  const bad = firstAdded([], newTokens, true);
+  const page = String(newHtml);
+  const bad = addedToPage('', page, true);
   if (bad == null) return null;
   // What is named when the page is refused: the first thing the first
   // template does not account for (the script that was added, not the
@@ -191,7 +346,7 @@ export function checkNewPageWrite(newHtml, templates = []) {
   let beyondTemplate = null;
   for (const t of templates || []) {
     if (t == null || t === '') continue;
-    const extra = firstAdded(collect(parse(String(t))), newTokens, true);
+    const extra = addedToPage(String(t), page, true);
     if (extra == null) return null;
     if (beyondTemplate == null) beyondTemplate = extra;
   }
@@ -217,24 +372,24 @@ export function madeFrom(message) {
  * Guard a change to a text that may already hold markup (a Markdown body, a
  * Markdown field): the new text may carry the executable markup the current
  * one has (an embed the owner put there survives an edit to another
- * paragraph), and nothing more. Returns the first new token, or null.
+ * paragraph), and nothing more. Every tag counts wherever it stands, because
+ * Markdown and HTML disagree about what is a comment and what is text.
+ * Returns the first new token, or null.
  */
 export function checkFragmentWrite(oldFragment, newFragment) {
-  const counts = new Map();
-  for (const t of collect(parseFragment(String(oldFragment ?? '')))) counts.set(t, (counts.get(t) || 0) + 1);
-  for (const t of collect(parseFragment(String(newFragment ?? '')))) {
-    const c = counts.get(t) || 0;
-    if (c > 0) { counts.set(t, c - 1); continue; }
-    return t;
-  }
-  return null;
+  const tokens = (text) => tagsIn(String(text ?? ''), { whole: true });
+  return firstAdded(tokens(oldFragment), tokens(newFragment), false);
 }
 
 /** Guard a fragment (a field's innerHTML). Any executable markup is rejected. */
 export function checkFragment(fragmentHtml) {
-  const tokens = collect(parseFragment(String(fragmentHtml)));
+  const text = String(fragmentHtml);
   // A fragment may carry inline styles legitimately (image resize writes them as
   // an attribute, not a <style> tag); only flag genuinely executable tokens.
-  const bad = tokens.find(t => !t.startsWith('style:'));
-  return bad || null;
+  const bad = tokensOf(text, parseFragment).find(t => !t.say.startsWith('style:'));
+  if (bad) return bad.say.slice(0, 500);
+  // A tag, a quote or a comment left open would take in the page that follows it.
+  let closed = false;
+  walk(parseFragment(text + '<kiln-end>', { sourceCodeLocationInfo: true }), (n) => { if (n.sourceCodeLocation?.startOffset === text.length && n.tagName) closed = true; });
+  return closed ? null : 'unfinished:' + text.slice(-80);
 }
