@@ -46,7 +46,8 @@ that publish back as one more ordinary commit and returns the edits to the page.
 - **Site-wide** — **Site menu** edits navigation across every page in one commit;
   **Find & replace** changes a phrase everywhere at once; **Page settings** edits the
   title, description, and social image; **+ New** creates posts and pages from your
-  `_templates/`.
+  `_templates/`. The owner can delete a page there, and bring it back from **Deleted
+  pages** in Search & jump.
 - **Together** — editors see who else is online and on which page; conflicting edits
   to the same field get an explicit warning with both versions kept. **💬 Comments**
   pin review threads to any element on the live page (resolve, reopen, badges), and a

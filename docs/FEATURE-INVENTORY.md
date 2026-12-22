@@ -43,6 +43,7 @@ Toolbar / menu features (each grantable per-editor to invited editors):
 - Repeats: add "New item", remove, reorder
 - **Page settings**
 - **History & restore** (browse commits, restore a prior version)
+- **Deleted pages** (owner only, in Search & jump and right after a delete: a deleted page's file back as it was)
 - **Save drafts**
 - **New posts & pages** (blog + new-page templates)
 - **Schedule publishing** (field-level edits re-applied at fire time)

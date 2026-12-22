@@ -34,19 +34,21 @@ export function ownDialogCopy(kind, info = {}) {
       body: 'It is removed for everyone who can see comments, and it can’t be brought back.',
       cancel: 'Keep it', go: 'Delete thread' };
   }
+  // (`listed: false`: a plain page on a site built from content files, whose Search & jump has no Deleted pages)
   if (kind === 'delete-page') {
     const name = String(info.path || '').split('/').pop();
     return { title: 'Delete this page?',
-      body: `${info.path} comes off the site about a minute after it is deleted. It stays in the site’s history, so the site’s owner can bring it back. Its link in the menu is not removed: take that out in Site menu.`,
+      body: `${info.path} comes off the site about a minute after it is deleted. You can bring it back ${info.listed === false ? 'in the dialog that follows' : 'from Deleted pages, in Search & jump'}. Its link in the menu is not removed: take that out in Site menu.`,
       input: { label: `To confirm, type the page’s file name: ${name}`, match: name },
       cancel: 'Keep the page', go: 'Delete page' };
   }
   // Told once the page is gone (tell). It is the last thing said on that page:
-  // `last` leaves the dialog with its one button, which goes to the home page.
+  // `last` leaves the dialog with no ✕: its button goes to the home page, and
+  // `other` undoes the delete there and then (deleted-pages.js).
   if (kind === 'page-deleted') {
     return { title: 'This page was deleted',
-      body: `${info.path} stays visible until your site’s host has published the change, which takes about a minute. Kiln does not remove links to it from other pages. Check your site menu, and any list of posts that names this page, and remove the link there.`,
-      ok: 'Go to the home page', last: true };
+      body: `${info.path} stays visible until your site’s host has published the change, which takes about a minute. Links to it on other pages are not removed: check your site menu, and any list of posts that names this page, and remove the link there.${info.listed === false ? '' : ' Search & jump lists it under Deleted pages from now on.'}`,
+      ok: 'Go to the home page', other: 'Bring it back', doing: 'Bringing it back…', last: true };
   }
   if (kind === 'sign-out') {
     const one = info.edits === 1;
@@ -157,17 +159,35 @@ export function askFirst(modal, copy) {
  * the dialog away, as the ✕, Escape and a click outside do. Resolves then.
  * A dialog that is the last thing said (`last`) has no ✕: its one button is
  * all there is to press, and whoever told it decides where the person goes.
+ *
+ * `act`: what a second button (`copy.other`) does. It answers '' once it is
+ * done, which puts the dialog away and resolves 'other', or the sentence that
+ * says why it is not, which is shown here. The dialog stays until it answers.
  */
-export function tell(modal, copy) {
+export function tell(modal, copy, act = null) {
   return new Promise((resolve) => {
+    let did = '';
     const m = modal(`
       <h3>${esc(copy.title)}</h3>
       ${paragraphs(copy.body)}
+      ${act ? '<p class="kiln-np-step" id="kiln-tell-said" role="status"></p>' : ''}
       <div class="kiln-modal-actions">
+        ${act ? `<button class="kiln-btn-ghost" id="kiln-tell-other">${esc(copy.other)}</button>` : ''}
         <button class="kiln-btn-publish" data-close>${esc(copy.ok || 'OK')}</button>
-      </div>`, { over: true, onClose: () => resolve() });
+      </div>`, { over: true, onClose: () => resolve(did) });
     m.classList.add('kiln-ask', 'kiln-tell');
     if (copy.last) m.querySelector('.kiln-modal-x')?.remove();
+    const other = m.querySelector('#kiln-tell-other');
+    if (other) other.onclick = async () => {
+      const buttons = [...m.querySelectorAll('.kiln-modal-actions button')];
+      const busy = (on) => { if (on) m.dataset.busy = '1'; else delete m.dataset.busy; for (const b of buttons) b.disabled = on; other.textContent = on ? copy.doing : copy.other; };
+      busy(true);
+      const why = await act();
+      busy(false);
+      if (!why) { did = 'other'; m._kilnClose(); return; }
+      m.querySelector('#kiln-tell-said').textContent = why;
+      other.focus();
+    };
     m.querySelector('.kiln-modal-actions [data-close]').focus();
   });
 }

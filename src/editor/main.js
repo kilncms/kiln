@@ -41,7 +41,7 @@ import { pictureTarget, inlinePicture, pictureName, addressValue, placeSentence 
 import { collectionsOn, entryFileName, entryForm, entryValues, cannotSentence, draftRule, isDraft, orderRule, moveEntry, versionWords } from './source-entries.js';
 import { pictureValue, pictureFileName } from '../adapters/pictures.js';
 import { fieldSchema, valueProblem, problemSentence, readSchemaDoc } from './source-schema.js';
-import { initPalette, openPalette } from './palette.js';
+import { initPalette, openPalette, forgetPages } from './palette.js';
 import { builtPages } from './site-pages.js';
 import { initSuggest, suggestChanges, sendSuggestion, suggestionsPanel, sharePreviewPanel, refreshSuggestBadge, mySuggestionsPanel, startSuggestSigns } from './suggest.js';
 import { peopleOnline, onlineLabel, leaveBody, tellLeft } from './online.js';
@@ -106,6 +106,7 @@ import { missingEvent, missingPerson, scheduleTitle, pickBarWords, removedHold, 
 import { ownerWords } from './kept-words.js';
 import { demoSays, demoShort, DEMO_DRAFT_SAVED, DEMO_HISTORY_EMPTY, DEMO_HISTORY_NOTE,
   historyEntry, withEntry, undoChanges, goBackChanges, partVersions, hasPublished, HISTORY_MAX, DEMO_HISTORY_CAP } from './tryout.js';
+import { offersDeletedPages, deletedPagesPanel, bringPageBack, pageEvent, NOT_BROUGHT_BACK_LEAD } from './deleted-pages.js';
 import { commitPager, addPartRows, OLDER_LABEL, OLDER_LOADING, OLDER_FAILED, FIRST_OF_PAGE, FIRST_OF_PART } from './older-versions.js';
 
 const cfg = window.KILN || {};
@@ -7053,6 +7054,8 @@ function runJournal() {
           if (ds === 'success') e.deployed = true;   // strong signal; probe confirms below
         } catch { /* deploy-state read failed — the probe still decides */ }
       }
+      // Brought back a moment after it was deleted: the page the site still shows may be the one from before the delete.
+      if (e.notYet > Date.now() && !e.deployed) { keep.push(e); continue; }
       let live = false;
       try {
         if (e.type === 'url') {
@@ -7768,6 +7771,8 @@ function describeCommit(msg) {
     return 'Edited ' + keys.slice(0, 3).join(', ') + (keys.length > 3 ? ` and ${keys.length - 3} more` : '');
   }
   if ((m = first.match(/^Upload (\d+) file/))) return `Added ${m[1]} photo${+m[1] > 1 ? 's' : ''} or file${+m[1] > 1 ? 's' : ''}`;
+  const event = pageEvent(first);
+  if (event) return event === 'gone' ? 'Deleted this page' : 'Brought this page back';
   if (/^(Undo|Restore) .*\(via Kiln\)$/.test(first)) return 'Went back to an earlier version';
   if (/^Publish draft/.test(first)) return 'Published a saved draft';
   if (/^Publish scheduled/.test(first)) return 'A scheduled publish went live';
@@ -8149,21 +8154,25 @@ async function historyPanel(resume = null) {
   let shown = 0;
   const addRow = (c) => {
     const i = shown++;
+    // The page was not there after a delete, and not before it was brought back (deleted-pages.js).
+    const event = pageEvent(c.commit.message);
     const div = document.createElement('div');
     div.className = 'kiln-inv-row kiln-hist-row';
     const when = new Date(c.commit.author.date).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
     div.innerHTML = `<span><strong>${escapeHtml(describeCommit(c.commit.message))}</strong>
       <small>${i === 0 ? '<b class="kiln-hist-live">live now</b> · ' : ''}${when} · ${escapeHtml(c.commit.author.name)}</small></span>
-      <span class="kiln-hist-acts">
-        <button class="kiln-btn-ghost" data-act="undo" title="Put back just what this publish changed">${UNDO_ICON} Undo this change</button>
+      ${event === 'gone' ? '' : `<span class="kiln-hist-acts">
+        ${event ? '' : `<button class="kiln-btn-ghost" data-act="undo" title="Put back just what this publish changed">${UNDO_ICON} Undo this change</button>`}
         ${i === 0 ? '' : '<button class="kiln-btn-ghost" data-act="restore" title="The whole page back to how it was at this point">Go back to this</button>'}
         <button class="kiln-btn-ghost" data-act="name" title="Name this version so it’s easy to find and restore later">⭑ Name</button>
-      </span>`;
-    div.querySelector('[data-act="undo"]').onclick = () => undoCommit(c).catch(err => { status.textContent = stopped(err) || notDone('The two versions could not be compared.', err); });
+      </span>`}`;
+    list.appendChild(div);
+    if (event === 'gone') return;
+    const uBtn = div.querySelector('[data-act="undo"]');
+    if (uBtn) uBtn.onclick = () => undoCommit(c).catch(err => { status.textContent = stopped(err) || notDone('The two versions could not be compared.', err); });
     const rBtn = div.querySelector('[data-act="restore"]');
     if (rBtn) rBtn.onclick = () => restoreVersion(c.sha, { when }).catch(err => { status.textContent = stopped(err) || notDone('That version could not be read.', err); });
     div.querySelector('[data-act="name"]').onclick = () => nameVersionInline(div, c);
-    list.appendChild(div);
     if (resume && typeof resume.name === 'string' && resume.sha === c.sha) {
       nameVersionInline(div, c);
       div.querySelector('.kiln-nv-input').value = resume.name.slice(0, 40);
@@ -8304,7 +8313,11 @@ async function fieldHistoryPanel(key, isRepeat = false) {
   const loadPage = async () => {
     const commits = await pager.next();
     const items = [];
-    for (const c of commits) items.push({ c, v: readValues(await histFile(c.sha))[key] });
+    for (const c of commits) {
+      // A change after which the page was not there (it was deleted, and is back) has no version of this part.
+      const text = await histFile(c.sha).catch((err) => { if (err.status === 404) return null; throw err; });
+      if (text !== null) items.push({ c, v: readValues(text)[key] });
+    }
     addPartRows(rows, items);
   };
   try {
@@ -8334,6 +8347,7 @@ function pageSettingsPanel() {
     return;
   }
   const cur = readHead(state.page.text);
+  const listed = cfg.mode !== 'source';   // whether Search & jump has "Deleted pages" (palette.js)
   const m = modal(`
     <h3>Page settings: ${escapeHtml(state.page.path)}</h3>
     <label>Page title (browser tab + search results)
@@ -8349,7 +8363,7 @@ function pageSettingsPanel() {
     <p class="kiln-np-step" id="kiln-ps-status"></p>
     ${mode === 'admin' ? `<hr class="kiln-hr"><h4>Danger zone</h4>
       <div class="kiln-inv-row" style="border-color:#fecaca">
-        <span><strong>Delete this page</strong><small>Removes ${escapeHtml(state.page.path)} from the site. History keeps it recoverable.</small></span>
+        <span><strong>Delete this page</strong><small>Removes ${escapeHtml(state.page.path)} from the site.${listed ? ' Deleted pages, in Search &amp; jump, can bring it back.' : ''}</small></span>
         <button class="kiln-btn-ghost" id="kiln-ps-del">Delete page…</button>
       </div>` : ''}`);
   m.querySelector('#kiln-ps-go').onclick = async () => {
@@ -8374,7 +8388,7 @@ function pageSettingsPanel() {
     const status = m.querySelector('#kiln-ps-status');
     // One dialog of the editor's own (own-dialogs.js): what happens, and the
     // file's name typed into it before the button does anything.
-    if (!(await askFirst(modal, ownDialogCopy('delete-page', { path: state.page.path })))) return;
+    if (!(await askFirst(modal, ownDialogCopy('delete-page', { path: state.page.path, listed })))) return;
     status.textContent = 'Deleting…';
     (async () => {
       try {
@@ -8384,12 +8398,26 @@ function pageSettingsPanel() {
         // The page is gone, so the panel that offered Publish and Delete for it
         // goes too. One dialog says what happens next (own-dialogs.js), and
         // however it is put away the person leaves for the home page.
-        const gone = ownDialogCopy('page-deleted', { path: state.page.path });
+        const gone = ownDialogCopy('page-deleted', { path: state.page.path, listed });
         if (m.isConnected) m._kilnClose();
-        tell(modal, gone).then(() => { location.href = '/'; });
+        // "Bring it back" there leaves them where they are: on the page, which is a page again.
+        tell(modal, gone, () => bringPageBack({ ...deletedDeps(), at: location.pathname }, { path: state.page.path, blob: file.sha })
+          .catch(err => notDone(NOT_BROUGHT_BACK_LEAD, err))).then((did) => { if (did !== 'other') location.href = '/'; });
       } catch (err) { status.textContent = stopped(err, 'deleted') || notDone('The page was not deleted.', err); }
     })();
   };
+}
+
+/** What deleted-pages.js needs of the editor, for its list and for "Bring it back" right after a delete. */
+function deletedDeps() {
+  return { gh: state.gh, repo: cfg.repo, branch: cfg.branch || 'main', root: cfg.root || '', modal, escapeHtml, stopped, notDone,
+    sending: whileSending, schedules: fetchScheduled,
+    watch: ({ url, text, sha, still }) => {
+      _sitePagesCache = null;
+      forgetPages();
+      journalAdd({ type: text === null ? 'url' : 'compare', target: url, ...(text === null ? {} : { expect: djb2(text) }), desc: url, sha,
+        going: `Brought back. “${url}” is going live… usually under a minute`, ...(still ? { notYet: Date.now() + 90000 } : {}) });
+    } };
 }
 
 // ─── Find & replace (site-wide) ──────────────────────────────────────────────
@@ -10142,6 +10170,7 @@ async function signOut() {
 
 function renderAdminBar() {
   initPalette({ state, cfg, mode, formsOn: () => state.formsOn, pageInScope, keyInScope, humanizeKey, listSitePages, modal, setStatus, escapeHtml, stopped,
+    openDeleted: offersDeletedPages({ mode, gh: state.gh, sandbox: cfg.sandbox }) ? () => deletedPagesPanel(deletedDeps()) : null,
     chrome: KILN_CHROME,   // the editor's own parts: never searched as the page's words
     fetchFile: (p) => getFile(state.gh, cfg.repo, p, cfg.branch || 'main'),
     // A site a generator builds: its pages are not the repository's .html

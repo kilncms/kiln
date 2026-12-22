@@ -117,21 +117,24 @@ export function fakeGitHub({ repo = 'acme/site', files = {}, defaultBranch = 'ma
         }
       }
 
-      // The commits that changed one file, newest first (first parents only, as a plain history reads).
-      if (path === '/commits' && method === 'GET' && q.get('path')) {
+      // The commits of a branch, newest first (first parents only, as a plain history reads), a page at a time:
+      // every one, or with `path` only those that changed that file.
+      if (path === '/commits' && method === 'GET') {
         const file = q.get('path');
+        const each = Number(q.get('per_page') || 30);
+        const from = (Number(q.get('page') || 1) - 1) * each;
         const out = [];
-        for (let c = resolve(q.get('sha') || defaultBranch); c && out.length < Number(q.get('per_page') || 30);) {
+        for (let c = resolve(q.get('sha') || defaultBranch); c && out.length < from + each;) {
           const cm = commits.get(c);
           const parent = cm.parents[0];
           // A folder: any file under it changed.
           const under = (t) => JSON.stringify([...t].filter(([p]) => p === file || p.startsWith(`${file}/`)));
-          const now = under(trees.get(cm.tree));
-          const was = parent ? under(trees.get(commits.get(parent).tree)) : '[]';
-          if (now !== was) out.push({ sha: c, parents: cm.parents.map(sha => ({ sha })), commit: { author: { ...cm.author, date: '2026-10-07T12:00:00Z' }, message: cm.message } });
+          const now = file ? under(trees.get(cm.tree)) : '';
+          const was = file ? (parent ? under(trees.get(commits.get(parent).tree)) : '[]') : null;
+          if (now !== was) out.push({ sha: c, parents: cm.parents.map(sha => ({ sha })), commit: { author: { date: '2026-10-07T12:00:00Z', ...cm.author }, message: cm.message } });
           c = parent;
         }
-        return jsonRes(out);
+        return jsonRes(out.slice(from));
       }
       if ((m = /^\/git\/ref\/(.+)$/.exec(path)) && method === 'GET') return refs.has(m[1]) ? jsonRes({ ref: `refs/${m[1]}`, object: { type: 'commit', sha: refs.get(m[1]) } }) : notFound();
       if ((m = /^\/git\/commits\/(\w+)$/.exec(path)) && method === 'GET') {
