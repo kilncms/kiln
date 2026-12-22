@@ -371,11 +371,18 @@ export function trialEndedMail({ origin, plan, dashboard, kept = false, domain =
   ], whyLine(host), { signed: true });
 }
 
+/**
+ * How a failed payment is put right on Stripe's billing page (tried in the sandbox on 21 December 2026). A card added
+ * under Wallet, or Pay now on the bill, leaves the old card on the subscription, and the next payment fails again.
+ * The plan's own page there changes the card, pays the open bill and brings the subscription back, in one press.
+ */
+export const CARD_STEPS = 'On Stripe\'s page, press your plan, then Update payment method. Add your card and press Pay and save. That pays the open bill, and the new card is used from then on.';
+
 // How a plan that has ended is taken up again. A plan that was cancelled and
 // has run out is subscribed for anew; one whose payment failed still exists,
 // so its card is put right under Manage billing (cloud.js: /cloud/checkout).
 const takeUpAgain = (plan, pastDue, before = '') => (pastDue
-  ? `open Manage billing on your Kiln account page${before} and update the card.`
+  ? `open your Kiln account page${before} and press Update the card on the site's row. ${CARD_STEPS}`
   : `press Subscribe on the site's row on your Kiln account page${before}. ${planOf(plan)} is ${priceOf(plan)} a month for the site.`);
 
 /**
@@ -407,8 +414,7 @@ export function editingStoppedMail({ origin, plan, repo, endsAt, pastDue = false
  * paid (ms), or null when it has stopped already (a bill that failed after an earlier one was never paid). Then, for
  * a site Kiln hosts, `downAt` is when the site comes down (ms), and `isDown` says it has. `timeZone`: the
  * operator's, which the days are counted in, as in the operator's own alert.
- * The button opens Stripe's billing portal (cloud.js billingPage), which takes a new card and lists the open bill to
- * be paid. Stripe does not say that a new card pays an open bill at once, so the email asks for both.
+ * The button opens Stripe's billing portal (cloud.js billingPage); CARD_STEPS says which way there pays the open bill.
  */
 export function cardFailedMail({ origin, stopsAt = null, downAt = null, isDown = false, dashboard, timeZone = 'UTC' }) {
   const host = hostOf(origin);
@@ -419,8 +425,8 @@ export function cardFailedMail({ origin, stopsAt = null, downAt = null, isDown =
     stopsAt
       ? `The last charge for ${host} didn't go through. Nothing has been switched off yet, and you can keep editing. Editing stops on ${dayWords(stopsAt, timeZone)} unless a payment goes through before then.`
       : `The last charge for ${host} didn't go through. Editing is off for now, and it comes back once a payment goes through.${hosting}`,
-    `To pay, open your Kiln account page and press Update the card on the site's row. That opens Stripe's billing page, where you can change your card and pay the open bill:\n${dashboard}`,
-    'Please pay the open bill there too. Changing the card may not pay it right away.',
+    `To pay, open your Kiln account page and press Update the card on the site's row:\n${dashboard}`,
+    CARD_STEPS,
     'If something else is going on, reply to this email and tell us.',
   ], whyLine(host));
 }

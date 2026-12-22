@@ -26,7 +26,7 @@
  *
  * The drafts are pure functions: `draftFor(kind, facts)`.
  */
-import { mailAddress, addressSql, dayWords, trialEndsAt, POSTAL } from './mail.js';
+import { mailAddress, addressSql, dayWords, trialEndsAt, POSTAL, CARD_STEPS } from './mail.js';
 import { pastSites } from './past-sites.js';
 import { noteActivity } from './activity.js';
 import { subscriptionOf, neverCharged } from './billing.js';
@@ -197,10 +197,12 @@ export function draftFor(kind, facts = {}) {
     // `card_note_day`: Kiln's own email about it went that day (card-failed.js), so this one follows it up. `editing_off`: the days ran out.
     payment_failed: () => (f.card_note_day ? ['Your Kiln payment still hasn\'t gone through', [hi,
       `We emailed you on ${f.card_note_day} because the last charge for ${site} didn't go through. It still hasn't${f.editing_off ? ', and editing is off until a payment goes through' : f.stops_day ? `, and editing stops on ${f.stops_day} unless a later one does` : ''}.`,
-      `You can update the card under Manage billing on your Kiln account page: ${dashboard}`,
+      `To pay with a new card, press Update the card on the site's row on your Kiln account page: ${dashboard}`,
+      CARD_STEPS,
       'If something else is going on, reply and tell me.']] : ['Your Kiln payment didn\'t go through', [hi,
       `The last charge for ${site} didn't go through${f.stops_day ? `, and editing stops on ${f.stops_day} unless a later one does` : ''}.`,
-      `You can update the card under Manage billing on your Kiln account page: ${dashboard}`,
+      `To pay with a new card, press Update the card on the site's row on your Kiln account page: ${dashboard}`,
+      CARD_STEPS,
       'If something else is going on, reply and tell me.']]),
     thank_you_paid: () => ['Thank you!', [hey,
       `I saw that you subscribed to Kiln for ${site}, and I wanted to thank you personally. It means a lot to have you as a customer.`,
