@@ -535,7 +535,7 @@ async function recordPlan(env, c, now) {
     db.prepare(`UPDATE sites SET plan = 'cloud', origin = ?, move_state = 'done' ${on} AND kept = 0`).bind(c.to.origin, ...mine),
     db.prepare(`UPDATE hosting SET state = '${MOVED}', reason = NULL, wanted_sha = NULL, updated_at = ? WHERE site_id = ? AND state NOT IN ('removing', 'ended')`).bind(now, id),
     db.prepare(`INSERT INTO own_moves (site_id, account_id, step, repo, host_origin, seen_at, started_at, updated_at, done_at) VALUES (?, ?, 'done', ?, ?, ?, ?, ?, ?)
-      ON CONFLICT(site_id) DO UPDATE SET step = 'done', stop = NULL, repo = excluded.repo, host_origin = excluded.host_origin, seen_at = excluded.seen_at, updated_at = excluded.updated_at, done_at = excluded.done_at, redirect_at = NULL, down_at = NULL, tried_at = NULL`)
+      ON CONFLICT(site_id) DO UPDATE SET step = 'done', stop = NULL, files_done = 0, files_all = 0, repo = excluded.repo, host_origin = excluded.host_origin, seen_at = excluded.seen_at, updated_at = excluded.updated_at, done_at = excluded.done_at, redirect_at = NULL, down_at = NULL, tried_at = NULL`)
       .bind(id, c.site.account_id, c.site.repo, c.to.where, now, now, now, now)]);
 }
 
