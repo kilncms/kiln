@@ -71,7 +71,7 @@ test('a changed form replaces its own <form> in the page’s file and nothing el
 
 test('the visitor’s side: a page with a Kiln form loads the form script, which takes a token only from its own frame and sends as JSON', () => {
   const shim = readFileSync(new URL('../src/kiln.js', import.meta.url), 'utf8');
-  assert.match(shim, /form\.kiln-form\[data-kiln-form\]'\)\) return;/);
+  assert.match(shim, /form\.kiln-form\[data-kiln-form\]'\)\) add\('kiln-features\.js'\);/);
   const feats = readFileSync(new URL('../src/features.js', import.meta.url), 'utf8');
   assert.match(feats, /'\/check\?o=' \+ encodeURIComponent\(location\.origin\)/);
   assert.match(feats, /if \(e\.origin !== svc\.origin \|\| e\.source !== f\.contentWindow\) return;/);
