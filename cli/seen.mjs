@@ -248,7 +248,7 @@ export function seenInPage() {
     const apart = (a, b) => a.boxes.every(p => b.boxes.every(q => p.r + 2 < q.l || q.r + 2 < p.l || p.b + 1 < q.t || q.b + 1 < p.t));
     list.forEach((x, i) => { const l = layers.find(l => l.every(j => apart(list[j], x))); if (l) l.push(i); else layers.push([i]); });
     pending = layers.slice(0, 7).map(l => l.map(i => list[i]));
-    const yes = new Set(await window.__kilnInk(layers.slice(0, 7).map(l => l.map(i => ({ i, boxes: list[i].boxes })))));
+    const yes = new Set(await window.__kilnInk(layers.slice(0, 7).map(l => l.map(i => ({ i, boxes: list[i].boxes, free: !list[i].over })))));
     for (const l of layers.slice(7)) for (const i of l) yes.add(i);
     pending = [];
     return yes;
@@ -328,9 +328,9 @@ export function changedPoints(a, b, again, boxes, { most = 6, ink = INK } = {}) 
 export const cameraOf = (page) => async (clip = null) => pixelsOf(await page.screenshot({ animations: 'allow', caret: 'initial', scale: 'css', ...(clip ? { fullPage: true, clip } : {}) }));
 /**
  * Lets the page ask which of its parts change the picture (window.__kilnInk).
- * A part that is not told by it while the picture around it is still moving (a
- * menu that slides in, on a busy computer) is asked for again when it may have
- * come to rest: only a still picture can say no.
+ * On a busy computer a menu may still slide or fade in when it is asked for, or
+ * a corner of the window may not be drawn yet. So only a still picture can say
+ * no, and of a part that nothing lies over (`free`) only all pictures together.
  */
 export async function inkWatch(page, rounds = [250, 600, 1200]) {
   const shoot = cameraOf(page);
@@ -344,7 +344,7 @@ export async function inkWatch(page, rounds = [250, 600, 1200]) {
         await take(-1);
         const again = await shoot(), next = [];
         for (const { l, n } of left) {
-          const open = l.filter(({ i, boxes }) => { if (changedPoints(a, shots.get(n), again, boxes) >= 4) { yes.add(i); return false; } return changedPoints(a, again, null, boxes) >= 4; });
+          const open = l.filter(({ i, boxes, free }) => { if (changedPoints(a, shots.get(n), again, boxes) >= 4) { yes.add(i); return false; } return free || changedPoints(a, again, null, boxes, { ink: INK / 2 }) >= 4; });
           if (open.length) next.push({ l: open, n });
         }
         left = next;
