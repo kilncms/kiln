@@ -342,6 +342,8 @@ export function menuInPage() {
     const seen = [...box.querySelectorAll(ITEMS)].filter(e => words(e) && shown(e)).slice(0, 150);
     const links = seen.map(e => ({ id: num(e), text: words(e).slice(0, 80), href: e.getAttribute('href') || '', hit: hit(e), box: rectOf(e) })).filter(l => l.id !== null);
     const around = []; for (let e = box.parentElement; e && !isBig(e); e = e.parentElement) if (num(e) !== null) around.push(num(e));
+    // the classes of all it stands in: some themes write there how wide the window is, and their styles go by it
+    const stands = {}; for (const el of [box, T]) for (let e = el.parentElement; e; e = e.parentElement) if (num(e) !== null) stands[num(e)] = e.getAttribute('class') || '';
     const ids = [...around, ...parts(box).slice(0, 500).map(num), ...parts(T).slice(0, 30).map(num)].filter(k => k !== null);
     // drawn over everything by the browser itself: opened the same way in the copy
     const over = [...document.querySelectorAll('[popover], dialog')].filter(e => (e.contains(box) || box.contains(e) || !S.was.get(e)?.vis) && num(e) !== null).map(e => { try { return e.matches(':popover-open') ? { k: num(e), how: 'popover' } : e.matches('dialog:modal') ? { k: num(e), how: 'modal' } : null; } catch { return null; } }).filter(Boolean);
@@ -355,7 +357,7 @@ export function menuInPage() {
     }
     // a second button that looks like one for a menu
     const others = list.filter(c => c.el !== T && c.el.isConnected && S.was.get(c.el)?.vis && !box.contains(c.el) && !closers.some(x => x.contains(c.el) || c.el.contains(x)) && c.s >= 6).map(c => squash(c.el.getAttribute('aria-label') || c.el.innerText || c.el.getAttribute('title')).slice(0, 40) || 'Menu').slice(0, 3);
-    return { ...got, early, over, others, box: num(box), links, ids, looks: looks(ids), closers: closers.map(num), rect: rectOf(box), bg: bgOf(box), toggle: num(T), sig: sigOf(T), locked: /hidden|clip/.test(getComputedStyle(document.body).overflowY + getComputedStyle(document.documentElement).overflowY) || getComputedStyle(document.body).position === 'fixed', wide: innerWidth };
+    return { ...got, stands, early, over, others, box: num(box), links, ids, looks: looks(ids), closers: closers.map(num), rect: rectOf(box), bg: bgOf(box), toggle: num(T), sig: sigOf(T), locked: /hidden|clip/.test(getComputedStyle(document.body).overflowY + getComputedStyle(document.documentElement).overflowY) || getComputedStyle(document.body).position === 'fixed', wide: innerWidth };
   }
 
   /** The parts of the open menu that open more of it: each is pressed, and what that changes is told like the menu itself. */
@@ -952,6 +954,17 @@ export async function fitMenu({ menu, html, url, make, bench, already = false })
   let best = await attempt('the press', planMenu(menu, have));
   // (looks that hang on each other: what is left after the first is set once more)
   for (let i = 0; i < 2 && best.score < 97 && best.diff.size; i++) { const b = await attempt('its look', withLooks(best.plan, best.diff)); if (b.score > best.score) best = b; else break; }
+  // (or the theme writes on the page that this is a phone, and the menu's look goes by that: said for as long as it is open)
+  if (best.score < 90) {
+    const plan = planMenu(menu, have);
+    for (const [k, v] of Object.entries(menu.stands || {})) {
+      const ops = have.has(k) && !menu.changes.some(c => c.k === k && c.full) ? opsOf({ class: have.get(k).class ?? null }, { class: v }) : null, at = plan.sets.get(k) || {};
+      if (ops) plan.sets.set(k, { ...at, menu: addOps(at.menu, ops) });
+    }
+    let b = await attempt('as on a phone', plan);
+    if (b.score < 97 && b.diff.size) { const c = await attempt('its look', withLooks(b.plan, b.diff)); if (c.score > b.score) b = c; }
+    if (b.score > best.score + 4) best = b;
+  }
   if (best.score < 60) return answer({ state: 'shut', why: 'other' });
   const stand = want.subs.map((s, i) => i).filter(i => best.r.subs?.[i] === false);
   if (stand.length) { const b = await attempt('standing open', withLooks({ ...planMenu(menu, have, { stand }), styles: new Map(best.plan.styles) }, best.score < 97 ? new Map([...best.diff]) : new Map())); if (b.score >= best.score - 15) best = b; }
@@ -1002,8 +1015,10 @@ export function menuLines(menus, total = menus.length) {
   if (alike.length) L.push(`- Phone menu: ${whereList(alike.map(m => m.href))} ${one(alike, 'has', 'have')} the same menu as a page we opened, and it was put in there too. We did not open ${one(alike, 'that page', 'those pages')}, so look at ${one(alike, 'it', 'one of them')} on a phone.`);
   // a menu that was not used: the copy is as it would be without all this
   const more = shut.filter(m => m.menu.why === 'more'), other = shut.filter(m => m.menu.why !== 'more');
-  if (more.length) L.push(`- Phone menu: look at ${whereList(more.map(m => m.href))} on a phone. We could not copy the old site's menu there without showing ${names(say('shows', more)) || 'something'}, which we did not see in the old menu, so the menu button there may not open the menu.`);
-  if (other.length) L.push(`- Phone menu: look at ${whereList(other.map(m => m.href))} on a phone. We could not copy the old site's own menu there, so the menu button there may not open the menu.`);
+  if (more.length) L.push(`- Phone menu: look at ${whereList(more.map(m => m.href))} on a phone. We could not copy the old site's menu there without showing ${names(say('shows', more)) || 'something'}, which we did not see in the old menu, so ${more.some(m => m.menu.theme) ? 'the button there opens the links in the way its theme is known to, and may show it' : 'the menu button there may not open the menu'}.`);
+  const plainly = other.filter(m => m.menu.theme), rest = other.filter(m => !m.menu.theme);
+  if (plainly.length) L.push(`- Phone menu: look at ${whereList(plainly.map(m => m.href))} on a phone. We could not copy the old site's own menu there. The button "${label(plainly)}" opens the links in the way its theme is known to, and we did not see it work.`);
+  if (rest.length) L.push(`- Phone menu: look at ${whereList(rest.map(m => m.href))} on a phone. We could not copy the old site's own menu there, so the menu button there may not open the menu.`);
   if (untried.length) L.push(`- Phone menu: not tried on ${whereList(untried.map(m => m.href))}, where the menu is not the same as on the pages we opened, and it may not open there. Look at ${one(untried, 'that page', 'those pages')} on a phone.`);
   const lost = of('none').filter(m => m.menu.lost);
   if (lost.length) L.push(`- Phone menu: the old site shows no menu button on a phone on ${whereList(lost.map(m => m.href))}, though a computer shows a menu there. Look at ${one(lost, 'it', 'them')} on a phone.`);

@@ -1864,6 +1864,7 @@ export async function rescueCmd(startUrl, args = {}) {
     const done = graft(readFileSync(path.join(out, pageMap.get(id)), 'utf8'), cleanPage(at.marked, { baseUrl: p.url, pageMap, assetMap, keepScripts, folder, sheet: !!fix?.sheet }).html);
     if (done) withMenu.set(id, done); else Object.assign(at, { state: 'shut', why: 'other', button: true, carried: false });
   }
+  for (const m of menus) if (m.known && fitted(m.id)?.state === 'shut') fitted(m.id).theme = true;
   const said = (id) => settled(id) || fitted(id)?.state === 'shut' || (['none', 'unknown', 'untried'].includes(fitted(id)?.state) && !theme(id)?.known && (fitted(id).state !== 'untried' || !!theme(id)?.found || !!pages.get(id).rendered?.menu));
   const plainShim = !!args['menu-shim'] && menus.some(m => m.known && !settled(m.id));
   const shimmed = plainShim || [...pages.keys()].some(id => withMenu.has(id)) || [...pages.values()].some(p => p.rendered?.menu?.shimmed);
