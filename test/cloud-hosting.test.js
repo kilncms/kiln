@@ -42,6 +42,8 @@ const ask = (env, method, pathname, body, token = 'tok') => worker.fetch(new Req
 const switchOn = (env, id = 'site1') => ask(env, 'POST', '/cloud/sites/hosting', { id });
 const standing = async (env, id = 'site1') => (await (await ask(env, 'GET', `/cloud/sites/hosting?site=${id}`)).json());
 const row = (env, id = 'site1') => env.kiln_cloud.row('SELECT * FROM hosting WHERE site_id = ?', id);
+/** The lock of the copy of a site that is running, or null. */
+const copying = (env, id = 'site1') => env.kiln_cloud.row('SELECT * FROM gates WHERE key = ?', `hostcopy:${id}`);
 const served = (w, path, name = 'club-site1') => w.cf.serve(name, path)?.bytes.toString() ?? null;
 /** A push notice as GitHub sends it, signed with `secret`. */
 function notice(w, { ref = 'refs/heads/main', repo = 'ada/club', secret = SECRET, event = 'push', after = w.gh.head(), deleted = false, ctx } = {}) {
@@ -71,7 +73,7 @@ test('hosting: the owner switches it on, the site is up at a temporary address, 
   assert.equal(served(w, '/index.html'), pages['index.html']);
   assert.equal(w.cf.scripts.get('club-site1').address, true);
   assert.equal(row(w.env).name, 'club-site1');
-  assert.equal(await w.env.KILN.get('hostlock:site1'), null);
+  assert.equal(copying(w.env), null, 'and its lock is let go');
 });
 
 test('hosting: it is part of the hosting plan, of a service that hosts, and of the first few sites until one is paid for', { skip: d1Skip }, async () => {
@@ -236,13 +238,13 @@ test('hosting: a change that arrives while a copy is running is not lost', { ski
   await withFetch(w.handler, async () => {
     await switchOn(w.env);
     w.gh.commit({ 'index.html': '<!doctype html><h1>While busy</h1>' });
-    await w.env.KILN.put('hostlock:site1', '1');
+    w.env.kiln_cloud.exec("INSERT INTO gates (key, n, until) VALUES ('hostcopy:site1', 1, ?)", Date.now() + 60000);
     assert.deepEqual(await (await notice(w)).json(), { ok: true, published: 0 });
     assert.equal(row(w.env).wanted_sha, w.gh.head(), 'the commit is remembered');
     const busy = await switchOn(w.env);
     assert.equal(busy.status, 409);
     assert.equal((await busy.json()).code, 'busy');
-    await w.env.KILN.delete('hostlock:site1');
+    w.env.kiln_cloud.exec("DELETE FROM gates WHERE key = 'hostcopy:site1'");
     await sweep(w.env);
   });
   assert.equal(served(w, '/index.html'), '<!doctype html><h1>While busy</h1>');

@@ -6,7 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { addedSectionLine, scheduleHow, scheduledWhen } from '../src/editor/said-plainly.js';
-import { editCommitMessage } from '../src/editor/firstrun.js';
+import { editCommitMessage, TAKES } from '../src/editor/firstrun.js';
 
 const src = (f) => readFileSync(new URL(`../src/editor/${f}`, import.meta.url), 'utf8');
 const main = src('main.js'), suggest = src('suggest.js'), theme = src('theme.js'), sheet = src('publish-sheet.js');
@@ -45,7 +45,9 @@ test('said plainly: a commit message names each part once, in the order it was f
 test('said plainly: what is saved is called saved', () => {
   assert.doesNotMatch(main, /Committed/);
   assert.doesNotMatch(theme, /Committed/);
-  assert.ok(main.includes('Saved ✓ The site is rebuilding, which usually takes under a minute.'));
+  // The time is put in from firstrun.js, which takes it back when a publish needs longer: read as a person reads it.
+  const read = main.replaceAll('${TAKES}', TAKES.replace(/<[^>]+>/g, ''));
+  assert.ok(read.includes('Saved ✓ The site is rebuilding, which usually takes under a minute.'));
   assert.ok(main.includes('Step 2 of 3 · Saved ✓ The site is rebuilding.'));
   assert.ok(main.includes("'Saved ✓ You can close this. Kiln will say when it is live.'"));
   assert.ok(main.includes("'Saved ✓ Everyone gets it once the site has rebuilt, in about a minute.'"));

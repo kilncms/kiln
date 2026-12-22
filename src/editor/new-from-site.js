@@ -25,10 +25,11 @@
 import { getFile, branchHead, commitFilesOn, HeadMoved } from '../github.js';
 import { applyEdits, indexHtml } from '../engine.js';
 import { said } from './plain-failure.js';
-import { menuLinks, rewriteMenu } from './menu-links.js';
+import { menuLinks, rewriteMenu, placeForNew } from './menu-links.js';
 import { menuInner, MENU_PAGES_MAX } from './menu-save.js';
 import { pageFrom, markMenu, readTitle, suits, oneLine } from './page-from-page.js';
 import { membersArea } from '../members-area.js';
+import { newDetails } from './new-words.js';
 import { addPost, readList, listAddress, ownCard, placeOf, linkTo } from './post-list.js';
 
 /** No more pages than this are offered to start from; each is read to see whether it suits. */
@@ -102,6 +103,13 @@ export function startPages({ pages, menu = [], posts = [], here = '', kind = 'pa
 
 /** A place ('blog/hello') as the page's file, when the site has it. */
 const fileAt = (pages) => { const by = new Map(pages.map(p => [placeOf(hrefOf(p), 'index.html'), p])); return (place) => by.get(place); };
+
+/** The other pages whose sections "Add a section" offers, best known first (blocks.js): the home page, those in the menu, the rest. */
+export function pagesBeside({ pages, here = '', menuHrefs = [], max = 5 }) {
+  const at = fileAt(pages);
+  const menu = menuHrefs.map(h => at(placeOf(h, here || 'index.html'))).filter(Boolean);
+  return [...new Set([...pages.filter(isHome), ...menu, ...startPages({ pages, menu, here })])].filter(p => p !== here).slice(0, max);
+}
 
 /** A file at one commit: { text, sha, bom }, or null when it is not there or cannot be read as text. */
 const fileOrNull = (gh, repo, path, sha) => getFile(gh, repo, path, sha).catch(err => { if (err.status === 404 || err.code === 'NOT_UTF8') return null; throw err; });
@@ -205,13 +213,15 @@ export const LIST_TITLE = 'Blog';
 const MADE_FROM = 'Made from ';
 const BOM = '\ufeff';
 
-/** The page's menu with one more link at its end, as the page's own links are written. The page itself when it has no such menu or the link is in it. */
+/** The page's menu with one more link after its last ordinary one (menu-links.js placeForNew), as the page's own links are written. The page itself when it has no such menu or the link is in it. */
 export function withMenuLink(html, rel, menuKey, { label, target, href }) {
   const inner = menuInner(html, menuKey);
   if (inner === null) return html;
   const links = menuLinks(inner);
   if (links.some(l => placeOf(l.href, rel) === placeOf(href, 'index.html'))) return html;
-  const next = rewriteMenu(inner, links, [...links.map((l, i) => ({ ...l, from: i })), { label, href: linkTo(inner, rel, target, href), from: null }]);
+  const rows = links.map((l, i) => ({ ...l, from: i }));
+  rows.splice(placeForNew(inner), 0, { label, href: linkTo(inner, rel, target, href), from: null });
+  const next = rewriteMenu(inner, links, rows);
   return next === inner ? html : applyEdits(html, [{ key: menuKey, html: next }]).html;
 }
 
@@ -377,9 +387,10 @@ export async function createNew({ gh, repo, branch, root = '', kind, title, line
     }
 
     onStep({ step: 'committing' });
-    const message = `New ${kind}: ${title} (via Kiln)\n\n${MADE_FROM}${root}${start}`;
+    const details = newDetails({ pages: [...files].filter(([, f]) => f.before === undefined).map(([p]) => root + p), list: kind === 'post' && on ? root + on : '', menu: menuPages ? (kind === 'page' ? title : LIST_TITLE) : '' });
+    const message = `New ${kind}: ${title} (via Kiln)\n\n${details}\n\n${MADE_FROM}${root}${start}`;
     const whole = (f) => (f.bom ? BOM : '') + f.after;
-    const done = (commit) => ({ href, listHref: kind === 'post' ? hrefOf(listRel) : '', newList: kind === 'post' && !on, menuPages, menu, commit, made: [...files].map(([p, f]) => ({ path: root + p, ...f })) });
+    const done = (commit) => ({ href, listHref: kind === 'post' ? hrefOf(listRel) : '', newList: kind === 'post' && !on, menuPages, menu, commit, details, made: [...files].map(([p, f]) => ({ path: root + p, ...f })) });
     try {
       return done(await commitFilesOn(gh, repo, branch, site.head, [...files].map(([p, f]) => ({ path: root + p, text: whole(f) })), message));
     } catch (err) {
@@ -400,7 +411,7 @@ export async function createNew({ gh, repo, branch, root = '', kind, title, line
  * is { ok: false }. A page that was changed gets the version it had, the same
  * bytes and not a copy of its text.
  */
-export async function takeBack({ gh, repo, branch, made, title, kind, wait = later }) {
+export async function takeBack({ gh, repo, branch, made, title, kind, details = '', wait = later }) {
   for (let t = 1; ; t++) {
     const head = await branchHead(gh, repo, branch);
     for (const f of made) {
@@ -409,7 +420,7 @@ export async function takeBack({ gh, repo, branch, made, title, kind, wait = lat
     }
     const back = made.map(f => (f.before === undefined ? { path: f.path, gone: true } : { path: f.path, sha: f.sha }));
     try {
-      const commit = await commitFilesOn(gh, repo, branch, head, back, `Undo "New ${kind}: ${title}" (via Kiln)`);
+      const commit = await commitFilesOn(gh, repo, branch, head, back, `Undo "New ${kind}: ${title}" (via Kiln)${details ? `\n\n${details}` : ''}`);
       return { ok: true, commit };
     } catch (err) {
       if (err instanceof HeadMoved) { if (t >= TRIES) throw err; continue; }

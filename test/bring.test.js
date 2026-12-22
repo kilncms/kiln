@@ -648,6 +648,37 @@ test('a copy that stopped and was started again by itself: the second one finish
   assert.deepEqual([copies(w.env).map(c => [c.state, c.tries]), w.sent.map(m => m.subject)], [[['failed', 1], ['done', 1]], ['Your site is copied']]);
 });
 
+test('a copy that stopped while "Try again" is being pressed: the press has it, and two jobs never write into one repository', { skip: d1Skip }, async () => {
+  const w = world({ mail: true });
+  await bring(w);
+  const first = copies(w.env)[0], lock = `bringlock:${first.site_id}`;
+  const get = w.env.KILN.get.bind(w.env.KILN);
+  // The press holds the lock and writes its row a moment later.
+  w.env.KILN.get = async (k, ...a) => {
+    if (k !== lock) return get(k, ...a);
+    w.env.KILN.get = get;
+    w.env.kiln_cloud.prepare("INSERT INTO conversions (id, site_id, account_id, address, branch, state, tries, created_at, updated_at) SELECT 'pressed', site_id, account_id, address, branch, 'copying', 2, created_at + 5, updated_at FROM conversions").run();
+    return '1';
+  };
+  const jobs = w.hub.jobs?.length;
+  assert.deepEqual((await answer(w, { job: first.id, ok: false, reason: 'tool' })).json, { ok: true, state: 'failed', again: true });
+  assert.deepEqual([copies(w.env).map(c => c.id), w.sent.length, w.hub.jobs?.length], [[first.id, 'pressed'], 0, jobs]);
+});
+
+test('a second start that GitHub does not take is told to the operator once, and in true words', { skip: d1Skip }, async () => {
+  const waits = START_WAITS.splice(0, START_WAITS.length, 1, 1);
+  try {
+    const w = world({ mail: true });
+    await bring(w);
+    const before = w.notes.length;
+    w.hub.busy = 9;
+    await answer(w, { job: copies(w.env)[0].id, ok: false, reason: 'tool' });
+    assert.equal(w.notes.length, before + 1);
+    assert.doesNotMatch(JSON.stringify(w.notes.at(-1)), /stopped again/);
+    assert.equal(w.sent.length, 1, 'the owner reads once that it did not work');
+  } finally { START_WAITS.splice(0, START_WAITS.length, ...waits); }
+});
+
 test('a site removed while it was being copied: the answer fails the copy and nobody is written to', { skip: d1Skip }, async () => {
   const w = world({ mail: true });
   await bring(w);

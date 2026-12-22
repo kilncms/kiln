@@ -86,7 +86,7 @@ test('a page: one commit with one new file, at an address like the site\'s other
     const html = git.read('offnungszeiten-more/index.html');
     assert.equal(field(html, 'page_title'), 'Öffnungszeiten &amp; more');
     assert.match(html, /assets\/kiln\.js/);
-    assert.equal(git.commits.get(r.commit.sha).message, 'New page: Öffnungszeiten & more (via Kiln)\n\nMade from about/index.html');
+    assert.equal(git.commits.get(r.commit.sha).message, 'New page: Öffnungszeiten & more (via Kiln)\n\nPage: offnungszeiten-more/index.html\n\nMade from about/index.html');
   });
 });
 
@@ -263,6 +263,17 @@ test('the menu: the link is put on every page and on the new one, in the same co
   });
 });
 
+test('the menu: a new page’s link stands before the button at the end of the menu, on a page whose button is outside the list too', () => {
+  const link = { label: 'Visit', target: 'visit.html', href: '/visit.html' };
+  const nav = (inner) => `<html><body><nav data-cms-menu="main">${inner}</nav></body></html>`;
+  assert.equal(withMenuLink(nav('<a href="index.html">Home</a> <a class="btn" href="members.html">Members</a>'), 'index.html', 'main', link),
+    nav('<a href="index.html">Home</a> <a href="visit.html">Visit</a> <a class="btn" href="members.html">Members</a>'));
+  assert.equal(withMenuLink(nav('<ul><li><a href="index.html">Home</a></li></ul><a class="cta" href="book.html">Book now</a>'), 'index.html', 'main', link),
+    nav('<ul><li><a href="index.html">Home</a></li> <li><a href="visit.html">Visit</a></li></ul><a class="cta" href="book.html">Book now</a>'));
+  assert.equal(withMenuLink(nav('<a href="index.html">Home</a> <a href="contact.html">Contact</a>'), 'index.html', 'main', link),
+    nav('<a href="index.html">Home</a> <a href="contact.html">Contact</a> <a href="visit.html">Visit</a>'));
+});
+
 test('somebody publishes while the page is being made: it is made again on top of that, and nothing of theirs is lost', async () => {
   await onSite(byHand(), async ({ git, create }) => {
     let once = true;
@@ -379,7 +390,7 @@ test('two first posts at once: the second goes on the blog the first one made, a
       let once = true;
       const real = git.handler;
       const drafts = [];
-      const draft = async (html, keys) => { drafts.push(keys.body); return html.replace('Start writing here.', 'Drafted words.'); };
+      const draft = async (html, keys) => { drafts.push(keys.body); return html.replace('<p><br></p>', '<p>Drafted words.</p>'); };
       const between = async (url, init) => {
         if (once && init.method === 'POST' && url.endsWith('/git/commits')) { once = false; await withFetch(real, () => create('post', 'Theirs')); }
         return real(url, init);

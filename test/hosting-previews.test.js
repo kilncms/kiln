@@ -92,7 +92,7 @@ test('previews: a suggestion pushed to a hosted site goes up at an address of it
     assert.equal(w.cf.serve(site, '/index.html').bytes.toString(), pages['index.html'], 'the site itself is as it was');
 
     // Nothing under members/ is in it, and it has no gate and no program at all.
-    assert.deepEqual(Object.keys(up.manifest).sort(), ['/about.html', '/index.html']);
+    assert.deepEqual(Object.keys(up.manifest).sort(), ['/404.html', '/about.html', '/index.html'], 'its pages, and ours for an address that is not there');
     assert.equal((await w.cf.visit(PV, new Request('https://pv.example/members/minutes'))).status, 404);
     assert.equal(up.module, null);
     assert.equal(up.meta.main_module, undefined);
@@ -164,6 +164,51 @@ test('previews: a change that arrives while a preview is being copied is not los
     assert.equal(w.cf.scripts.get(PV).deploys, 2);
     assert.deepEqual([...w.env.KILN.map.keys()].filter(k => k.startsWith('pv') && !k.startsWith('pvcount:')), ['pvset:site1'], 'nothing is left locked: the one note says the settings file was looked at for its preview line');
     assert.deepEqual([...w.env.KILN.map].filter(([k]) => k.startsWith('pvcount:site1:')).map(([, v]) => v), ['2'], 'the two copies are counted toward the hour');
+  });
+});
+
+test('previews: a push right after a copy is copied, though KV goes on answering what it held; and one that comes as the lock is let go is not lost', { skip: d1Skip }, async () => {
+  const w = world();
+  // KV as it is: for up to a minute after it was written or deleted, a key answers what was read first.
+  const seen = new Map(), get = w.env.KILN.get;
+  w.env.KILN.get = async (key, ...how) => { if (!/^pv(lock|want|copy)/.test(key)) return get(key, ...how); if (!seen.has(key) || seen.get(key) === null) seen.set(key, await get(key, ...how)); return seen.get(key); };
+  const real = w.env.kiln_cloud.prepare.bind(w.env.kiln_cloud);
+  let late = null;
+  await withFetch(w.handler, async () => {
+    await switchOn(w.env);
+    await push(w, SUGGEST, { 'index.html': '<!doctype html><h1>One</h1>' });
+    assert.deepEqual((await push(w, SUGGEST, { 'index.html': '<!doctype html><h1>Two</h1>' })).body, { ok: true, previews: 1 });
+    assert.equal(served(w, '/index.html'), '<!doctype html><h1>Two</h1>');
+    // The notice comes in the moment before the lock is let go: after the running copy asked for the last time.
+    w.env.kiln_cloud.prepare = (sql) => {
+      const st = real(sql);
+      if (late || !/^DELETE FROM gates WHERE key = \? AND until = \?$/.test(sql)) return st;
+      return { bind: (...args) => ({ run: async () => {
+        if (!late && String(args[0]).startsWith('pvcopy:')) { late = true; late = await push(w, SUGGEST, { 'index.html': '<!doctype html><h1>Four</h1>' }); }
+        return st.bind(...args).run();
+      } }) };
+    };
+    await push(w, SUGGEST, { 'index.html': '<!doctype html><h1>Three</h1>' });
+    assert.deepEqual(late.body, { ok: true, previews: 0 });
+    assert.equal(served(w, '/index.html'), '<!doctype html><h1>Four</h1>');
+  });
+});
+
+test('previews: a push that comes while a copy runs is copied also when that copy fails', { skip: d1Skip }, async () => {
+  const w = world();
+  let failing = false;
+  const handler = async (url, init = {}) => {
+    if (!failing || init.method !== 'PUT' || !url.endsWith(`/workers/scripts/${PV}`)) return w.handler(url, init);
+    failing = false;
+    assert.deepEqual((await push(w, SUGGEST, { 'index.html': '<!doctype html><h1>Three</h1>' })).body, { ok: true, previews: 0 });
+    return new Response(JSON.stringify({ success: false, errors: [{ code: 1, message: 'away' }] }), { status: 500 });
+  };
+  await withFetch(handler, async () => {
+    await switchOn(w.env);
+    await push(w, SUGGEST, { 'index.html': '<!doctype html><h1>One</h1>' });
+    failing = true;
+    await push(w, SUGGEST, { 'index.html': '<!doctype html><h1>Two</h1>' });
+    assert.equal(served(w, '/index.html'), '<!doctype html><h1>Three</h1>');
   });
 });
 
@@ -566,7 +611,7 @@ test('previews: when GitHub does not answer the comparison nothing is put up, no
     cut = false;
     assert.deepEqual(previewsUp(w), []);
     assert.deepEqual(rows(w.env), []);
-    assert.deepEqual([...w.env.KILN.map.keys()].filter(k => k.startsWith('pvlock:') || k.startsWith('pvcount:')), [], 'nothing is left locked, and no copy was counted');
+    assert.deepEqual([...w.env.KILN.map.keys()].filter(k => /^pv(lock|want|copy|count):/.test(k)), [], 'nothing is left locked, and no copy was counted');
     // The next push finds GitHub answering.
     assert.deepEqual((await notice(w, { branch: SUGGEST })).body, { ok: true, previews: 1 });
     assert.equal(served(w, '/index.html'), '<!doctype html><h1>Ana suggests</h1>');

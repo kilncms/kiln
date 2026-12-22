@@ -215,7 +215,7 @@ test('look after: a plain site put on hosting gets Kiln, a character set and a f
   const days = (w.env.KILN.expires.get('hostcare:s1') - Date.now() / 1000) / 86400;
   assert.ok(days > 29.9 && days <= 30, `kept for ${days} days`);
   assert.equal(await w.env.KILN.get('carelock:s1'), null);
-  assert.equal(await w.env.KILN.get('hostlock:s1'), null);
+  assert.equal(w.env.kiln_cloud.row("SELECT * FROM gates WHERE key = 'hostcopy:s1'"), null);
 });
 
 test('look after: a site that already has all three gets no commit', { skip: d1Skip }, async () => {
@@ -391,6 +391,8 @@ const knownFor = (w, stamp, hours) => w.env.KILN.put(`eseen:${stamp}`, String(Da
 test('editor: hosted sites take a released editor once it has been known for a day, two sites a run, as a commit by Kiln itself', { skip: d1Skip }, async () => {
   const w = await fleet();
   await withFetch(w.handler, async (calls) => {
+    // Every copy here has what we add to a copy (hosted.js renewOneCopy), so no site is copied for that in these runs.
+    await w.env.KILN.put('copyform', JSON.stringify({ form: 1, since: 1 }));
     // The release is new to this service: nothing is looked at, only the time is noted.
     await sweep(w.env);
     assert.deepEqual(w.editors(), ['r1', 'r1', 'r1']);

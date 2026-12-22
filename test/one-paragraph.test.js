@@ -1,16 +1,15 @@
 /**
  * Lists and block styles in parts that cannot hold them (src/editor/one-paragraph.js,
  * main.js `renderToolbar`). A `<p data-cms>` or a heading used to take a
- * `<ul>` or an `<h3>` from the toolbar, staged and published as written. In a
- * rich area the browser nested the list in its paragraph and put the cursor
- * at the start of the line.
+ * `<ul>` or an `<h3>` from the toolbar, staged and published as written. What
+ * the buttons do in a rich area is in list-button.test.js.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-import { holdsBlocks, BLOCK_CMDS, NO_LIST_HERE, NO_FORMAT_HERE, NO_LIST_TITLE, wordsBefore, pointAfter, liftLists } from '../src/editor/one-paragraph.js';
+import { holdsBlocks, BLOCK_CMDS, NO_LIST_HERE, NO_FORMAT_HERE, NO_LIST_TITLE, liftBlocks } from '../src/editor/one-paragraph.js';
 import { page } from './tiny-dom.js';
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
@@ -46,52 +45,31 @@ test('one paragraph: in a part that cannot hold one, the list buttons and the St
   assert.match(fmt, /if \(oneBlock\) \{ setStatus\(NO_FORMAT_HERE, 'idle'\); el\.focus\(\); return; \}/);
 });
 
-test('one paragraph: in a rich area the list is lifted out of its paragraph and the cursor goes back where it was', () => {
-  const list = toolbar.slice(toolbar.indexOf('} else if (BLOCK_CMDS.includes(cmd)) {'), toolbar.indexOf("} else {\n        document.execCommand(cmd, false, null);"));
-  assert.match(list, /wordsBefore\(el, sel\.anchorNode, sel\.anchorOffset\), wordsBefore\(el, sel\.focusNode, sel\.focusOffset\)/);
-  assert.match(list, /document\.execCommand\(cmd, false, null\);\s*\n\s*liftLists\(el\);\s*\n\s*el\.focus\(\);/);
-  assert.match(list, /setBaseAndExtent\(a\.node, a\.offset, f\.node, f\.offset\)/);
-});
-
-test('wordsBefore / pointAfter: a point is found again after the markup around it is rebuilt', () => {
-  const before = page('<div><p>Rich <b>area</b> words</p></div>');
-  const words = before.children[0].childNodes[2];   // " words"
-  const at = wordsBefore(before, words, words.data.length);
-  assert.equal(at, 'Rich area words'.length);
-  // the end of the field, given as the field and a child count, is the end of its words
-  assert.equal(wordsBefore(before, before, before.childNodes.length), at);
-  assert.equal(wordsBefore(before, before, 0), 0);
-  // the same words, now in a list: the point is at the end of the item, not at the start of the line
-  const after = page('<div><ul><li>Rich <b>area</b> words</li></ul></div>');
-  const p = pointAfter(after, at);
-  assert.equal(p.node.data, ' words');
-  assert.equal(p.offset, ' words'.length);
-  // in the middle of a word, and between two runs (the end of the first, not the start of the next)
-  assert.deepEqual([pointAfter(after, 2).node.data, pointAfter(after, 2).offset], ['Rich ', 2]);
-  assert.deepEqual([pointAfter(after, 5).node.data, pointAfter(after, 5).offset], ['Rich ', 5]);
-  // past the end, or with no words at all, it is the end
-  assert.equal(pointAfter(after, 99).offset, ' words'.length);
-  const blank = page('<div></div>');
-  assert.deepEqual(pointAfter(blank, 3), { node: blank, offset: 0 });
-});
-
-test('liftLists: a list the browser put inside a paragraph is moved out, with the words around it kept', () => {
+test('liftBlocks: a list the browser put inside a paragraph is moved out, with the words around it kept', () => {
   // parse5, like a browser, never builds <p><ul>, so it is put together by hand as the browser's command leaves it
   const one = page('<div><p></p><ul><li>Rich area words</li></ul></div>');
   one.children[0].appendChild(one.children[1]);
   assert.equal(one.innerHTML, '<p><ul><li>Rich area words</li></ul></p>');
-  assert.equal(liftLists(one), 1);
+  assert.equal(liftBlocks(one), 1);
   assert.equal(one.innerHTML, '<ul><li>Rich area words</li></ul>');
 
   const around = page('<div><p class="x">Before<br></p><ol><li>b</li></ol><span>After</span><p>Next</p></div>');
   const [p0, ol, span] = around.childNodes;
   p0.appendChild(ol); p0.appendChild(span);
-  assert.equal(liftLists(around), 1);
+  assert.equal(liftBlocks(around), 1);
   assert.equal(around.innerHTML, '<p class="x">Before<br></p><ol><li>b</li></ol><p class="x"><span>After</span></p><p>Next</p>');
+
+  // the paragraph typed after a list that stands inside a paragraph, and a list made of a heading's line
+  const after = page('<div><p></p><ul><li>a</li></ul><p>b</p><h3></h3><ul><li>c</li></ul></div>');
+  const [q, ul, b, h3, ul2] = after.childNodes;
+  q.appendChild(ul); q.appendChild(b); h3.appendChild(ul2);
+  assert.equal(after.innerHTML, '<p><ul><li>a</li></ul><p>b</p></p><h3><ul><li>c</li></ul></h3>');
+  assert.equal(liftBlocks(after), 2);
+  assert.equal(after.innerHTML, '<ul><li>a</li></ul><p>b</p><ul><li>c</li></ul>');
 
   // nothing to mend: left exactly alone
   const fine = page('<div><p>a</p><ul><li>b</li></ul></div>');
-  assert.equal(liftLists(fine), 0);
+  assert.equal(liftBlocks(fine), 0);
   assert.equal(fine.innerHTML, '<p>a</p><ul><li>b</li></ul>');
 });
 
@@ -116,6 +94,15 @@ test('a paste from a word processor: its styles are read as the bold and italic 
   assert.equal(inlineHtml(clip, { strict: true }), '<strong>Bold</strong> and <em>slanted</em>');
 });
 
+test('the space beside a bold word or a link stays, wherever the other page had it', () => {
+  assert.equal(inlineHtml(page('<div><span>See </span><a href="/x">the page</a><i> about us</i><b> and more </b>here</div>'), { strict: true }),
+    'See <a href="/x">the page</a> <i>about us</i> <b>and more</b> here');
+  // and in a heading's own words, when an Enter in it is made a line break
+  assert.equal(inlineHtml(page('<h2>A <b>big </b>day<div>out</div></h2>')), 'A <b>big</b> day<br>out');
+  // Word says "font-weight: normal" of another alphabet on every bold word
+  assert.equal(inlineHtml(page('<div><b style="mso-bidi-font-weight:normal">free</b></div>'), { strict: true }), '<b>free</b>');
+});
+
 test('each Enter in a paragraph or heading is kept as a line break, not as a block inside it', () => {
   const typed = page('<h2>Line one<div>Line two</div><div><br></div><div>Line <b>four</b><br></div></h2>');
   assert.equal(holdsBlockMarkup(typed), true);
@@ -131,5 +118,6 @@ test('the page\'s own inline elements are kept exactly when blocks are taken out
 test('the editor brings a paste into a single paragraph through these rules, and keeps an edit through them', () => {
   const main = readFileSync(path.join(ROOT, 'src/editor/main.js'), 'utf8');
   assert.match(main, /addEventListener\('paste'[\s\S]{0,700}holdsBlocks\(el\.tagName\)\) return;[\s\S]{0,400}inlineHtml\([\s\S]{0,120}\{ strict: true \}\)/);
-  assert.match(main, /holdsBlockMarkup\(clone\)\) return DOMPurify\.sanitize\(inlineHtml\(clone\), SANITIZE\)/);
+  assert.match(main, /return holdsBlockMarkup\(box\) \? inlineHtml\(box\) : box\.innerHTML;/);
+  assert.match(main, /return DOMPurify\.sanitize\(asHeld\(clone, el\), SANITIZE\);/);
 });

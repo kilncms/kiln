@@ -153,7 +153,7 @@ the way the site was built.
 
 ### People and access
 
-- **Invite by Google email**, with no GitHub account needed, for 1 to 360 days or with no
+- **Invite by email address**, with no GitHub account needed, for 1 to 360 days or with no
   end date. Removing someone ends their access: an editor at once, a member within
   about five minutes.
 - **Choose what each person can change:** whole site, some pages, or some parts of a

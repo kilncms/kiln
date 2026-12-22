@@ -448,7 +448,9 @@ export function removeKilnForm(raw, id) {
 /**
  * Remove a Kiln-added section from the source: the element carrying
  * data-cms-repeat="key", or its enclosing .kiln-added wrapper if there is one
- * (that's the <section> "Add a gallery or events" writes). Returns new HTML,
+ * (that's the <section> "Add a gallery or events" writes). A .kiln-added
+ * wrapper is also found by the data-cms key of any part in it: a section that
+ * is a copy of another may hold no list. Returns new HTML,
  * or null if the key can't be located.
  */
 export function removeKilnSection(raw, key) {
@@ -458,7 +460,7 @@ export function removeKilnSection(raw, key) {
     let hit = false;
     walk(node, (n) => {
       if (hit || !n.attrs) return;
-      if (n.attrs.some(a => a.name === 'data-cms-repeat' && a.value === key)) hit = true;
+      if (n.attrs.some(a => (a.name === 'data-cms-repeat' || a.name === 'data-cms') && a.value === key)) hit = true;
     });
     return hit;
   };

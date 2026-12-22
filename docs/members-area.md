@@ -33,9 +33,11 @@ shows **Members area** under People.
    too.
 4. **Switch off** closes the area. Its pages are kept in the site's files, where our hosting
    shows them to nobody, or deleted. Kept pages come back as they were when it is switched on
-   again. The dashboard says the area is closed once nobody is let in any more. If the site
-   could not be copied without the pages at once, it says it is closing, and we try again
-   every five minutes until it is done, also when the plan has ended.
+   again. The dashboard says the area is closed once nobody is let in any more, about half a
+   minute after the switch: until then an address may still answer from the copy before.
+   If the site could not be copied without the pages, the gate is shut instead and lets
+   nobody in, and we try the copy again every five minutes until it is done, also when the
+   plan has ended. The dashboard says what holds the copy.
 
 The pages and the gate go up in one upload. When the gate cannot go up, the pages stay
 behind and their addresses answer "not found". That holds at the site's temporary address
@@ -48,6 +50,21 @@ nobody can sign in. The dashboard says so, and one button puts the page back.
 
 A line of the site's `_redirects` file that could show a members page at another address is
 left out of what we publish. The site's page in the dashboard names the line.
+
+**When a copy does not go up.** The area is closed all the same. The gate signs members in
+with a secret of the site's own (`KILN_MEMBER_SECRET`), and a gate without one lets nobody
+in, somebody with a sign-in from before neither. So when the copy without the pages is refused or cannot be
+made, we take the secret away (`shutGate()` in `worker/hosting.js`), which needs none of the
+site's files and no other permission than putting a site up does. The rest of the site stays
+as it is. The five-minute run does it again for as long as the copy is owed, because a copy
+that was already running puts the gate up with its secret once more. The next copy that goes
+up has no members pages or, when the area was switched on again, a gate with its secret.
+
+**What our hosting does not take.** One file or line never holds the rest of a site. A file
+over 25 MB, a file whose name has a `%` in it that is no code for a letter (`100% true.pdf`),
+and a line of `_redirects` or `_headers` that Cloudflare would refuse
+(`worker/settings-files.js`) are left out, and the site's page in the dashboard names them
+with the reason.
 
 It is refused, and nothing is changed, when somebody else could show the pages: the
 repository on GitHub is public, GitHub Pages publishes it, or its owner has not said that

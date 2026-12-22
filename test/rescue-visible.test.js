@@ -10,7 +10,7 @@ import os from 'node:os';
 import { findBrowser, loadPlaywright, startBrowser } from '../cli/render.mjs';
 import { changeMenu } from '../cli/menus.mjs';
 import { getPatiently, hiddenEmail, extractRefs, cleanPage } from '../cli/rescue.mjs';
-import { applyLearned, causesOf, changePage, checkLines, comparedLine, distance, forceOf, learn, lostParts, missingLines, newRules, openChecker, replayOf, shapeOf, stampPage, treeOf, unstampPage } from '../cli/visible.mjs';
+import { applyLearned, causesOf, changePage, checkLines, compareAll, comparedLine, distance, forceOf, learn, lostParts, missingLines, newRules, openChecker, replayOf, shapeOf, stampPage, treeOf, unstampPage } from '../cli/visible.mjs';
 
 const TMP = mkdtempSync(path.join(os.tmpdir(), 'kiln-visible-'));
 after(() => rmSync(TMP, { recursive: true, force: true }));
@@ -406,4 +406,12 @@ test('visible, in a browser: a folder named from where the command runs (--out=s
   // (three pages are looked at side by side, and a rule is named s1, s2... by the page that needed it first: the names may change places from run to run)
   const page = (...at) => { const names = []; return readFileSync(path.join(...at, 'index.html'), 'utf8').replace(/(?<=data-kiln-shown=")[^"]*/g, v => v.split(' ').map(n => { if (!names.includes(n)) names.push(n); return `rule ${names.indexOf(n) + 1}`; }).join(' ')); };
   for (const href of ['', 'still/']) assert.equal(page(TMP, 'beside', href), page(looks.with.dir, href), 'the same pages as with the folder named in full');
+});
+
+test("the old site's own phone menu is not tried out or written into a copy unless it is asked for (it could show what the old site kept hidden)", async () => {
+  const asked = [], page = { id: 'a', url: 'https://old.example/', href: '/', html: '<!doctype html><body><p>Hello</p></body>', stamped: '<!doctype html><body><p data-kx="0">Hello</p></body>' };
+  const run = async (o) => { try { await compareAll({ checker: { original: async (w) => { asked.push(w.menu); throw new Error('far enough'); } }, rules: [], pages: [page], clean: (_, h) => h, fetch: async () => {}, until: Date.now() + 5000, ...o }); } catch { /* only what the browser was asked for counts here */ } };
+  await run({}); await run({ menus: true }); await run({ menus: true, shim: false });
+  assert.deepEqual(asked, [false, true, false]);
+  assert.doesNotMatch(readFileSync(new URL('../cli/rescue.mjs', import.meta.url), 'utf8'), /menus: true/);
 });

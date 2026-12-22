@@ -92,7 +92,7 @@ const GH = 'https://api.github.com';
 const UA = 'kiln-auth-worker';
 // Reported by /healthz for the editor's capability handshake (§13). Keep in
 // step with package.json "version" when cutting a release.
-const WORKER_VERSION = '0.19.34';
+const WORKER_VERSION = '0.19.35';
 
 import { runAutoNotes, stopNotesPage, stopNotes } from './auto-notes.js';
 import { autoNotesMode } from './engage.js';
@@ -108,7 +108,7 @@ import { featuresOn, noteFeature, pruneFeatureUse } from './feature-use.js';
 import { noteEditorDay, pruneEditorDays } from './editor-days.js';
 import { alertsOn, alertSecurity, alertPublishes, alertTest } from './alerts.js';
 import { ownerAlertsOn, morningSummary, alertSignInMail } from './owner-alerts.js';
-import { handleGithubWebhook, sweepHosting, previewDecided } from './hosted.js';
+import { handleGithubWebhook, sweepHosting, publishOwed, previewDecided } from './hosted.js';
 import { VIA_KILN } from './prepare.js';
 import { keepsReady, keptStands } from './keeps.js';
 import { bringOn } from './bring.js';
@@ -156,12 +156,16 @@ const EVERY_MINUTE = '* * * * *';
 
 export default {
   async scheduled(event, env) {
-    // The every-minute trigger does one thing: it looks whether an inbox that a
+    // The every-minute trigger does two things. A change to a hosted site that
+    // could not go up with the copy that was running is copied now (hosted.js
+    // publishOwed); one copy of a site runs at a time, whichever trigger asks.
+    // And it looks whether an inbox that a
     // forwarded email address waits for has pressed the button in Cloudflare's
     // email. A person presses it and writes to the new address straight away,
     // and until the rule is made that mail bounces. On the minutes the
     // five-minute trigger runs too, that one looks, so the two never meet.
     if (event?.cron === EVERY_MINUTE) {
+      if (hostingOn(env)) await cronJob('hosting_owed', () => publishOwed(env, { installationToken, hasAccess: siteHasAccess }));
       if (new Date(Number(event.scheduledTime) || Date.now()).getUTCMinutes() % 5 === 0) return;
       await cronJob('forwards', () => sweepForwards(env));
       return;
@@ -4535,7 +4539,8 @@ async function memberPass(request, env) {
   const actor = await authActor(request, env, repo);
   if (!actor || await repoPlanEnded(env, repo)) return no();
   const os = actor.admin ? request.headers.get('X-Kiln-Session') : null;
-  if (actor.admin ? !(owners.get(request) && OWNER_SESSION_RE.test(os || '')) : !(actor.email && allMembersPages(actor.paths))) return no();
+  if (actor.admin ? !(owners.get(request) && OWNER_SESSION_RE.test(os || '')) : !actor.email) return no();
+  if (!actor.admin && !allMembersPages(actor.paths)) return json({ error: 'this sign-in is for other pages of the site', code: 'other_pages' }, 403);   // said to that editor alone, so the page can tell them why
   const code = crypto.randomUUID().replaceAll('-', '');
   await env.KILN.put(`gcode:${code}`, JSON.stringify({ name: actor.name, days: 1, repo, origin, email: actor.admin ? null : actor.email, pass: actor.admin ? 'owner' : 'editor', ...(os && { os }) }), { expirationTtl: 300 });
   return json({ ok: true, code });

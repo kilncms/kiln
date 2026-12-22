@@ -68,6 +68,33 @@ test('a list page we made: the card goes first, with its date, and can be edited
   assert.equal(readList('<div data-cms-list="post_list"></div>', 'blog/index.html', places).kind, 'ours');
 });
 
+test('a list marked post_list that holds the site\'s own cards: the new one is made like them, not a bare heading', () => {
+  const card = (href, t) => `<article class="post-card">
+        <span class="post-card__date">May 6, 2026</span>
+        <div>
+          <h3 class="post-card__title"><a href="${href}">${t}</a></h3>
+          <p class="post-card__excerpt">About ${t}, and why.</p>
+        </div>
+      </article>`;
+  const html = (inside, mark = 'data-cms-list') => `<html><body><main><h1>Blog</h1>\n    <div class="post-list" ${mark}="post_list">\n\n      ${inside}\n    </div></main></body></html>`;
+  const two = html(`${card('/news/one.html', 'One')}\n\n      ${card('/news/two.html', 'Two')}`);
+  const out = addPost(two, 'blog/index.html', places, NEW);
+  const made = out.slice(out.indexOf('<article'), out.indexOf('</article>') + 10);
+  assert.equal(made.replace(/>\s+</g, '><'), '<article class="post-card"><span class="post-card__date">December 21, 2026</span><div><h3 class="post-card__title"><a href="/blog/hot-buns/">Hot buns &amp; "tea"</a></h3><p class="post-card__excerpt">Out of the oven at four.</p></div></article>');
+  assert.equal(out.replace(`${made}\n      `, ''), two, 'the rest of the page is as it was');
+  assert.deepEqual(readList(out, 'blog/index.html', new Set([...places, 'blog/hot-buns'])).posts, ['blog/hot-buns', 'news/one', 'news/two']);
+  // one card is enough, and one of ours that an earlier version put on top is not what the next is made like
+  assert.match(addPost(html(card('/news/one.html', 'One')), 'blog/index.html', places, NEW), /post-card__date">December 21/);
+  const mixed = addPost(html(`${ownCard({ title: 'Three', href: '/news/three.html', date: 'May 9, 2026' }).trim()}\n      ${card('/news/one.html', 'One')}`), 'blog/index.html', places, NEW);
+  assert.ok(mixed.indexOf('post-card__title"><a href="/blog/hot-buns/"') < mixed.indexOf('>Three<') && mixed.indexOf('post-card__title"><a href="/blog/hot-buns/"') > 0);
+  // named parts: the list's own names in a list of blocks, a name of its own elsewhere
+  const named = card('/news/one.html', 'One').replace('<h3 ', '<h3 data-cms="card_title" ');
+  assert.match(addPost(html(named, 'data-cms-repeat'), 'blog/index.html', places, NEW), /data-cms="card_title"[^>]*><a href="\/blog\/hot-buns/);
+  assert.match(addPost(html(named), 'blog/index.html', places, NEW), /data-cms="post_card"[^>]*><a href="\/blog\/hot-buns/);
+  // nothing in it yet, or nothing a card can be made like: the plain card, as before
+  for (const inside of ['', '<p>No posts yet.</p>', '<a href="/news/one.html">One</a>']) assert.match(addPost(html(inside), 'blog/index.html', places, NEW), /<h2 data-cms="post_list_title"><a href="\/blog\/hot-buns/);
+});
+
 test('which addresses are a blog\'s, and how a page writes its addresses', () => {
   for (const p of ['blog/index.html', 'blog.html', 'news.html', 'en/journal/index.html', 'our-blog/index.html', 'news-and-events.html', 'noticias/index.html']) assert.ok(listAddress(p), p);
   for (const p of ['index.html', 'about.html', 'blog/hello.html', 'newsletter.html', 'post-office.html']) assert.ok(!listAddress(p), p);
