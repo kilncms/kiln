@@ -290,3 +290,22 @@ test('a new page holds none of our words: a visitor gets the heading, and the ed
   assert.equal(blank(node('DIV', '', [node('P'), node('P')])), false);
   assert.equal(blank(node('H1')), false, 'a part that is one line keeps its own look');
 });
+
+test('the text of a new page is in the style most of the old page\'s words are in, not in that of the first small line', () => {
+  const words = (t) => `${told(t)} ${told(t)}`;
+  const from = (main, more = {}) => field(pageFrom({ source: page('Rules', `${TOP}<main>${main}</main>${FOOT}`), from: 'rules.html', fromHref: '/rules.html', to: 'new.html', href: '/new.html', title: 'Brand new', ...more }).html, 'page_body');
+  const head = '<p class="tx-1">Legal</p><h1>Rules</h1><p class="tx-2">Last updated in July</p>';
+  assert.equal(from(`${head}<h2>One</h2><p class="copy">${words('a')}</p><h2>Two</h2><p class="copy" style="margin-top:18px">${told('b')}</p><p class="lead">${told('c')}</p>`), '<p class="copy"><br></p>');
+  assert.equal(from(`${head}<h2>One</h2><p>${words('a')}</p><p class="lead">${told('c')}</p>`), '<p><br></p>', 'text with no class of its own');
+  // a page of lists: no paragraph of it is running text, and a plain one has the site's own look
+  assert.equal(from(`${head}<ul><li>${words('a')}</li><li>${words('b')}</li></ul>`), '<p><br></p>');
+  // never a label, a caption, a button or a line in capitals, however long
+  for (const not of [`<p class="hero__eyebrow">${words('a')}</p>`, `<p class="wp-caption-text">${words('a')}</p>`, `<p class="big"><a href="/book">${words('a')}</a></p>`, `<p class="big">${words('a').toUpperCase()}</p>`, `<p style="text-transform: uppercase">${words('a')}</p>`]) {
+    assert.equal(from(`<h1>Rules</h1>${not}<p class="copy">${told('b')}</p>`), '<p class="copy"><br></p>', not.slice(0, 40));
+    assert.equal(from(`<h1>Rules</h1>${not}`), '<p><br></p>', not.slice(0, 40));
+  }
+  // the site's stylesheet, asked in the browser
+  const asked = [];
+  assert.equal(from(`<h1>Rules</h1><p class="shout">${words('a')}</p><p class="copy">${told('b')}</p>`, { notForText: (classes) => { asked.push(classes.join(' ')); return classes.includes('shout'); } }), '<p class="copy"><br></p>');
+  assert.deepEqual(asked, ['shout', 'copy']);
+});

@@ -6,6 +6,13 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- **New post or page**: the text of a new page is in the style most of the words of the page it is made from are in. It took the style of the first paragraph, and on a page that begins with a small label the new page's text came out tiny and in capitals. It is never the style of a label, a caption, a button, a line in capitals or words that wait for a script to show them.
+- The editor: a list, a heading or a line made under a small label looks the same while it is typed as once it is published. It showed in the label's capitals until **Done**.
+- **+ Add section**: the small picture of a section with slides that lie over each other, such as guest reviews, shows the one a visitor sees. All of them were printed over one another, in the picture and in the copy on the page. The copy of a slider that fades keeps one slide up when it is published.
+- The page to sign in at (`/kiln`) says on each button who it is for, as it is on that site. A site whose files we keep offers its owner Google and email, and no GitHub button. It told every owner to use GitHub or Google, though an owner with only an email address signs in by email. A way the service has not switched on is not shown (`GET /healthz?repo=`).
+
 ## [0.19.35] - 2026-12-22
 
 ### Added

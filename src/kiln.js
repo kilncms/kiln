@@ -181,9 +181,8 @@
       return;
     }
     var returnTo = cfg.home || '/';
-    var q = 'origin=' + encodeURIComponent(location.origin) + '&return_to=' + encodeURIComponent(returnTo);
-    var r = '&repo=' + encodeURIComponent(cfg.repo || '');
-    var showGoogle = !(cfg.auth && cfg.auth.google === false);
+    var q = 'origin=' + encodeURIComponent(location.origin) + '&return_to=' + encodeURIComponent(returnTo) +
+      '&repo=' + encodeURIComponent(cfg.repo || '');
 
     var wrap = document.createElement('div');
     wrap.id = 'kiln-entry';
@@ -198,19 +197,27 @@
       '<div style="font-size:11px;letter-spacing:.2em;text-transform:uppercase;color:#666;margin-bottom:8px">Kiln</div>' +
       '<h1 style="font-size:21px;line-height:1.2;margin:0 0 4px;color:#1c1c28">' + (location.hash === '#out' ? 'You are signed out' : 'Sign in to edit') + '</h1>' +
       '<p style="font-size:13px;color:#666;margin:0 0 22px">' + esc(cfg.siteName || 'this site') + '</p>' +
-      '<div id="kiln-entry-btns"></div>' +
-      '<p style="font-size:11px;line-height:1.5;color:#666;margin:20px 0 0">Site owners sign in with GitHub, ' +
-      'or with Google if they have no GitHub account.</p>';
+      '<div id="kiln-entry-btns"></div>';
 
     var btns = card.querySelector('#kiln-entry-btns');
-    if (showGoogle) btns.appendChild(loginButton('google', 'Continue with Google', 'Invited editors & members',
-      cfg.worker + '/google/login?' + q + r));
-    // A worker that sends no email says so on the page this opens.
-    btns.appendChild(loginButton('email', 'Get a sign-in link by email', 'Invited editors & members',
-      cfg.worker + '/email/login?' + q + r));
-    // keep=server: the worker keeps the GitHub token and answers with a session (an older worker ignores it).
-    btns.appendChild(loginButton('github', 'Continue with GitHub', 'Site owner / developer',
-      cfg.worker + '/auth/login?' + q + r + '&keep=server'));
+    // Each button says who it is for. The service knows which ways it has and which are the owner's here (`ownerSignIn`);
+    // when it is an older one, or does not say so in two seconds, all three stand there.
+    var drawn = 0;
+    function draw(h) {
+      if (drawn++) return;
+      var owner = h && h.ownerSignIn;
+      function way(kind, title, path, on) {
+        if (on) btns.appendChild(loginButton(kind, title, kind === 'github' ? 'Site owner / developer'
+          : (owner && owner.indexOf(kind) >= 0 ? 'Site owner, ' : 'Invited ') + 'editors & members', cfg.worker + path + '/login?' + q));
+      }
+      way('google', 'Continue with Google', '/google', !(cfg.auth && cfg.auth.google === false) && (!owner || h.googleSignIn));
+      way('email', 'Get a sign-in link by email', '/email', !owner || h.emailSignIn);
+      // keep=server: the worker keeps the GitHub token and answers with a session (an older worker ignores it).
+      q += '&keep=server';
+      way('github', 'Continue with GitHub', '/auth', !owner || owner.indexOf('github') >= 0);
+    }
+    setTimeout(draw, 2000);
+    fetch(cfg.worker + '/healthz?repo=' + encodeURIComponent(cfg.repo || '')).then(function (a) { return a.json(); }).then(draw, function () { draw(); });
 
     wrap.appendChild(card);
     document.body.appendChild(wrap);

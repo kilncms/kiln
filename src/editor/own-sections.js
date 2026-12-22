@@ -224,6 +224,9 @@ const LINKS = /^(?:href|src|action|poster|data|background|xlink:href)$/i;
 const RUNS = /^(?:javascript:|vbscript:|data:(?!image\/(?:png|jpe?g|gif|webp|avif)[;,]))/i;
 // A part with one of these is not shown until a script of the page has seen it come by. A copy is there from the start.
 const WAITS = /^(?:elementor-invisible|wow|aos-init|aos-animate|lazyload|lazyloading|lazyloaded|lazy|lazy-hidden|b-lazy|preFade|preSlide|preScale|preFlex|preClip)$/;
+// A slider that fades keeps each slide on top of the others and shows one: `left:-800px;opacity:0` beside `left:0;opacity:1`.
+const SLID = /(?:^|;)\s*left\s*:\s*-\d|translate(?:3d|x)\(\s*-\d{3,}|^(?=.*(?:^|;)\s*position\s*:\s*absolute)(?=.*(?:^|;)\s*z-index\s*:)/i;
+const underAnother = (n) => SLID.test(attrOf(n, 'style') || '') && els(n.parentNode).some(s => s !== n && s.tagName === n.tagName && /(?:^|;)\s*opacity\s*:\s*1\s*(?:;|$)/.test(attrOf(s, 'style') || ''));
 const LAZY = [['src', ['data-src', 'data-lazy-src', 'data-original', 'data-orig-src']], ['srcset', ['data-srcset', 'data-lazy-srcset']], ['sizes', ['data-sizes', 'data-lazy-sizes']]];
 const ID_LISTS = new Set(['for', 'headers', 'list', 'aria-labelledby', 'aria-describedby', 'aria-controls', 'aria-owns', 'aria-details', 'aria-flowto']);
 
@@ -266,7 +269,7 @@ function cleaned(html, idsTaken) {
       else if (name.startsWith('data-') && /^#./.test(v)) to = v.split(',').map(x => x.replace(/^(\s*#)(.+?)(\s*)$/, (m, a, id, z) => `${a}${ids.get(id) || id}${z}`)).join(',');
       else if (/^data-(?:[a-z-]+-)?(?:target|controls|panel|parent|tab)$/.test(name) && ids.has(v)) to = ids.get(v);
       else if (name === 'class') to = classesOf(n).filter(c => !WAITS.test(c)).join(' ') || null;
-      else if (name === 'style' && /(?:^|;)\s*opacity\s*:\s*0(?:\.0+)?\s*(?:;|$)/i.test(v)) to = v.split(';').filter(d => d.trim() && !/^\s*(?:opacity|visibility|(?:-webkit-|-moz-|-ms-)?transform|transform-style)\s*:/i.test(d)).join(';') || null;
+      else if (name === 'style' && /(?:^|;)\s*opacity\s*:\s*0(?:\.0+)?\s*(?:;|$)/i.test(v) && !underAnother(n)) to = v.split(';').filter(d => d.trim() && !/^\s*(?:opacity|visibility|(?:-webkit-|-moz-|-ms-)?transform|transform-style)\s*:/i.test(d)).join(';') || null;
       if (to !== null && /url\(\s*['"]?#/.test(to)) to = to.replace(/url\(\s*(['"]?)#([^'")]+)\1\s*\)/g, (m, q, id) => `url(${q}#${ids.get(id) || id}${q})`);
       if (to !== v && !(name === 'class' && to === oneLine(v))) set[name] = to;
     }

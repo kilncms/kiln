@@ -323,7 +323,7 @@ function readParts(doc, known, { dated = false } = {}) {
     while (date && date.parentNode.tagName === 'a') date = date.parentNode;
     if (date && within(host, date) && host !== region && !within(host, title)) date = null;
   }
-  return { body, region, title, host, date, stays, isSite, frame, strays, chosen, main, cards: blocks.filter(b => b.card).length, form: !!formIn(region) };
+  return { body, region, title, host, date, stays, isSite, isCard, frame, strays, chosen, main, cards: blocks.filter(b => b.card).length, form: !!formIn(region) };
 }
 
 /**
@@ -357,7 +357,44 @@ const lessNumbers = (n) => {
 export const WRITE_HERE = 'Start writing here.';
 const NO_WORDS_YET = '<br>';
 
-function rewriteContent(html, parts, { title, date, kind, list }) {
+// What builders and stylesheets call a line that is not running text: a label over a heading, a caption, a button, small print.
+const NOT_TEXT = /(?:^|[-_])(?:eyebrow|kicker|over-?line|(?:over|pre|sur)-?(?:title|heading)|label|caption|cap|credits?|badge|tag|tags|pill|chip|btn|button|cta|meta|byline|date|(?:small|fine)-?print|foot-?note|uppercase|small-?caps|(?:all-?)?caps)(?:$|[-_])/i;
+const CAPITALS = /text-transform\s*:\s*uppercase|font-variant(?:-caps)?\s*:\s*[\w-]*small-caps/i;
+const TEXT_LINE = 40;   // letters: a shorter line is running text only when it is a sentence
+
+/**
+ * The class and style of the paragraphs most of a block's words are in: { classes, style }, or null when it holds no
+ * running text, and then a plain <p> has the site's own look. A page often begins with a small label, so the first
+ * paragraph says nothing of the text. `notForText(classes, style)` says whether the site's stylesheets draw such a
+ * paragraph in capitals or hide it, where that can be told (looks.js); `skip` is asked of every element.
+ */
+export function runningText(host, { notForText = () => false, skip = () => false } = {}) {
+  const sorts = new Map();
+  const linked = (p) => findAll(p, n => n.tagName === 'a' || n.tagName === 'button').reduce((s, n) => s + letters(n), 0);
+  walk(host, n => {
+    if (!isEl(n)) return;
+    if (n !== host && skip(n)) return false;
+    if (n.tagName !== 'p') return;
+    const text = textOf(n), size = letters(n), classes = classesOf(n).filter(c => !/drop-?cap/i.test(c)), style = oneLine(attrOf(n, 'style'));
+    if (!size || linked(n) >= size) return false;                                             // a button, or a link on a line of its own
+    if (size < TEXT_LINE && !/\S\s+\S.*[.!?…。]["'”’)]*$/.test(text)) return false;             // a label, a caption
+    if (text === text.toUpperCase() && text !== text.toLowerCase()) return false;
+    if (classes.some(c => NOT_TEXT.test(dashed(c))) || CAPITALS.test(style)) return false;
+    const key = [...classes].sort().join(' ');
+    const sort = sorts.get(key) || { classes, size: 0, styles: new Map() };
+    sort.size += size;
+    sort.styles.set(style, (sort.styles.get(style) || 0) + size);
+    sorts.set(key, sort);
+    return false;
+  });
+  for (const sort of [...sorts.values()].sort((a, b) => b.size - a.size)) {
+    const style = [...sort.styles].reduce((a, b) => (b[1] > a[1] ? b : a))[0];
+    if (!notForText(sort.classes, style)) return { classes: sort.classes, style };
+  }
+  return null;
+}
+
+function rewriteContent(html, parts, { title, date, kind, list, notForText }) {
   const { region, host, body } = parts;
   const cuts = [];
   const H = parts.title, D = parts.date;
@@ -389,8 +426,8 @@ function rewriteContent(html, parts, { title, date, kind, list }) {
   const titleHtml = H ? outer(H, { 'data-cms': keys.title }, inHeading(H)) : `<h1 data-cms="${keys.title}">${escText(title)}</h1>`;
   const dateIn = !D ? '' : `<span${classesOf(D).length ? ` class="${escAttr(classesOf(D).join(' '))}"` : ''} data-cms="${keys.date}">${escText(date)}</span>`;
 
-  const firstP = find(host, n => n.tagName === 'p' && letters(n) > 0);
-  const pSet = firstP ? [['class', classesOf(firstP).filter(c => !/drop-cap/i.test(c)).join(' ')], ['style', attrOf(firstP, 'style') || '']].filter(([, v]) => v).map(([k, v]) => ` ${k}="${escAttr(v)}"`).join('') : '';
+  const text = runningText(host, { notForText, skip: n => ['figure', 'blockquote', 'form', 'button', 'nav', 'table'].includes(n.tagName) || SILENT.has(n.tagName) || parts.stays(n) || (parts.chosen?.n === host && parts.isCard(n)) });
+  const pSet = text ? [['class', text.classes.join(' ')], ['style', text.style]].filter(([, v]) => v).map(([k, v]) => ` ${k}="${escAttr(v)}"`).join('') : '';
   const words = list ? list(keys.body) : `<p${pSet}>${NO_WORDS_YET}</p>`;
   const ownBlock = list ? `<div data-cms-repeat="${keys.body}">${words}</div>` : `<div data-cms="${keys.body}">${words}</div>`;
 
@@ -788,13 +825,13 @@ export function suits(html, others = []) {
  * page's title with the site's name), or null when the page's own content
  * cannot be told from the rest: nothing is guessed at.
  */
-export function pageFrom({ source, others = [], from, to, fromHref = '', href, origin = '', title, description = '', kind = 'page', date = '', list = null }) {
+export function pageFrom({ source, others = [], from, to, fromHref = '', href, origin = '', title, description = '', kind = 'page', date = '', list = null, notForText }) {
   const text = String(source ?? '');
   const name = oneLine(title);
   const attempt = (known) => {
     const parts = readParts(parse(text, { sourceCodeLocationInfo: true }), known, { dated: !!date });
     if (!parts) return null;
-    const made = rewriteContent(text, parts, { title: name, date, kind, list });
+    const made = rewriteContent(text, parts, { title: name, date, kind, list, notForText });
     const home = samePlace(from) === '' ;
     const worked = rewriteWorkings(made.html, known, made.gone);
     const headed = rewriteHead(worked, known, { title: name, description, href, origin, kind, home });
