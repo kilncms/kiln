@@ -361,15 +361,16 @@ export function strangers({ shut, open, seen, page, url }) {
  * The parts to leave out of the open menu, so that none of these strangers
  * shows in it: the whole row and not only the words in it, as long as nothing
  * in it was seen in the old menu or shows with the menu shut. null when a
- * stranger cannot be told apart from what a visitor did see.
+ * stranger cannot be told apart from what a visitor did see. roots: parts that
+ * go into the menu from another place, and nothing around them there is meant.
  */
-export function leftOut({ odd, shut, open, seen, page, stop = [] }) {
+export function leftOut({ odd, shut, open, seen, page, stop = [], roots = [] }) {
   const bad = new Set(odd.map(x => x.k)), good = new Set([...open.filter(x => !odd.some(o => o.k === x.k && o.kind === x.kind && o.i === x.i && o.t === x.t)), ...shut].map(x => x.k ?? x.at)), old = new Set(seen.list.map(v => v.k ?? v.at)), out = new Set();
   const clear = (k) => under(page, k).every(x => !good.has(x) && (bad.has(x) || !old.has(x)));
   for (const k of bad) {
     if (k === null || !page.has(k) || !clear(k) || stop.includes(k)) return null;
     let top = k;
-    for (let up = page.get(k).up; up !== null && page.get(up) && !HIGH.test(page.get(up).tag) && !stop.includes(up) && clear(up); up = page.get(up).up) top = up;
+    for (let up = page.get(k).up; up !== null && !roots.includes(top) && page.get(up) && !HIGH.test(page.get(up).tag) && !stop.includes(up) && clear(up); up = page.get(up).up) top = up;
     out.add(top);
   }
   for (const k of [...out]) for (const x of under(page, k)) if (x !== k) out.delete(x);
