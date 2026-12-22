@@ -723,7 +723,7 @@ export function domainSentence(code, { name = null, seller = null } = {}) {
     case 'refused': return `Cloudflare, which runs Kiln's hosting, will not take ${domain}, and Kiln cannot change that. Nothing was changed. Write to hello@kilncms.com and we will look at it with you.`;
     case 'too_many': return 'Kiln has too many domains waiting for their name servers to change just now, so it cannot start another one. Nothing was changed. Try again tomorrow, or write to hello@kilncms.com.';
     case 'dnssec_on': return `DNSSEC is switched on for ${domain}, and a domain with DNSSEC on stops answering when its name servers change. Switch DNSSEC off at ${who}, wait a day, and then set the domain up here again. Nothing was changed.`;
-    case 'at_cloudflare': return `Because ${domain} was bought at Cloudflare, its name servers cannot be changed, so Kiln cannot set it up by itself. Write to hello@kilncms.com and we will connect it with you.`;
+    case 'at_cloudflare': return `Because ${domain} was bought at Cloudflare, its name servers cannot be changed, so we cannot connect it while it is there. Transfer it to another domain company first (Cloudflare allows that once it has had the domain for 60 days), and then set it up here. Until then your site stays at its Kiln address.`;
     case 'not_hosted': return 'Your own domain can be used only for a site that is up on Kiln\'s hosting. Put the site up first, and then come back here.';
     case 'not_set_up': return 'Using your own domain is not switched on for this service yet.';
     case 'site_moved': return 'This site has moved to your own host, which publishes it now, so please connect your domain there instead. Nothing was changed.';
