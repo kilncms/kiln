@@ -3,12 +3,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { priorFacts, carried, keepWaiting, factsSha, changedUnder, reviewed } from '../src/editor/before.js';
+import { priorFacts, carried, keepWaiting, factsSha, changedUnder, changedSinceLook, CHANGED_JUST_NOW, reviewed } from '../src/editor/before.js';
 import { pageRecord } from '../src/editor/saved-edits.js';
 import { planSet } from '../src/editor/publish-set.js';
+import { repoInMemory } from './repo-in-memory.js';
+import { commitFresh } from '../src/github.js';
+import { applyEdits } from '../src/engine.js';
+import { said, whyNot } from '../src/editor/plain-failure.js';
 
 const main = readFileSync(new URL('../src/editor/main.js', import.meta.url), 'utf8');
 const OLD = 'a'.repeat(40), NEW = 'b'.repeat(40);
+const piece = (a, b) => { const i = main.indexOf(a); assert.ok(i >= 0, a); return main.slice(i, main.indexOf(b, i)); };
 
 const stored = {
   edits: { about_headline: { html: 'Mine' }, team: { html: '<li>Ann</li><li>Bo</li>' } },
@@ -113,4 +118,38 @@ test('an edit put back from a copy with no file version keeps none, so a set sti
   const plan = await planSet({ copies: [copy], files: new Map([['a.html', NEW]]), read: async () => text });
   assert.deepEqual(plan.conflicts.map(c => [c.key, c.was, c.theirs, c.mine]), [['headline', 'Old', 'Theirs', 'Mine']]);
   assert.deepEqual(plan.files, [], 'nothing is written over them without the question');
+});
+
+test('words published between the look and the write are never written over', () => {
+  const keys = ['price'];
+  // The look found $4 and nothing to ask about; by the time of the write the file says $5.
+  assert.deepEqual(changedSinceLook({ keys, seen: { price: '$4' }, now: { price: '$5' }, baseline: { price: '$4' } }), ['price']);
+  assert.deepEqual(changedSinceLook({ keys, seen: { price: '$4' }, now: { price: '$4', hours: 'new' }, baseline: { price: '$4' } }), [], 'their change is to another part');
+  // "Publish mine anyway": what was shown is agreed to, and only that.
+  assert.deepEqual(changedSinceLook({ keys, seen: { price: '$5' }, now: { price: '$5' }, baseline: { price: '$4' } }), []);
+  assert.deepEqual(changedSinceLook({ keys, seen: { price: '$5' }, now: { price: '$6' }, baseline: { price: '$4' } }), ['price']);
+  // The look could not be made (no answer): the write compares with what the page was loaded with, or what the edit rests on.
+  assert.deepEqual(changedSinceLook({ keys, now: { price: '$5' }, baseline: { price: '$4' } }), ['price']);
+  assert.deepEqual(changedSinceLook({ keys, now: { price: '$4' }, sameFile: true, baseline: { price: '$4' } }), []);
+  assert.deepEqual(changedSinceLook({ keys, now: { price: '$5' }, sameFile: true, baseline: { price: '$5' }, prior: { path: 'a.html', more: { price: { was: '$4' } } } }), ['price']);
+  // A part this publish itself marks is not in the file yet.
+  assert.deepEqual(changedSinceLook({ keys: ['new_part'], seen: {}, now: { price: '$4' }, baseline: {} }), []);
+  assert.equal(whyNot(said(CHANGED_JUST_NOW)), CHANGED_JUST_NOW, 'said as it stands');
+  const publish = piece('async function publishNow(', '\n}\n');
+  assert.ok(publish.indexOf('changedSinceLook({') > publish.indexOf('result = await editFile('), 'asked inside the write, of the text that is written over');
+  assert.ok(publish.indexOf('changedSinceLook({') < publish.indexOf('textBefore = text;'));
+});
+
+test('a shared part goes into every page as the pages are when it is written', async () => {
+  // publishPartials itself, out of the editor, on a repository somebody else publishes to meanwhile.
+  const body = piece('async function publishPartials(', '\n}\n') + '\n}';
+  const foot = (words, more = '') => `<html><body>${more}<footer data-cms-partial="foot"><p data-cms="foot_hours">${words}</p></footer></body></html>`;
+  const repo = repoInMemory({ 'index.html': foot('Mon to Fri'), 'menu.html': foot('Mon to Fri', '<p data-cms="soup">Soup $4</p>'), 'plain.html': '<html><body><p>None.</p></body></html>' });
+  let done = false;
+  repo.beforeEach(({ method, path }) => { if (!done && method === 'POST' && path.endsWith('/git/trees')) { done = true; repo.publish('menu.html', foot('Mon to Fri', '<p data-cms="soup">Soup $5</p>')); } });
+  const run = new Function('state', 'cfg', 'commitFresh', 'applyEdits', `${body}; return publishPartials;`)({ gh: repo.gh }, { repo: 'o/r', branch: 'main' }, commitFresh, applyEdits);
+  await run([{ key: 'foot_hours', html: 'Every day' }]);
+  assert.equal(repo.live().get('menu.html'), foot('Every day', '<p data-cms="soup">Soup $5</p>'), 'the new price stays');
+  assert.equal(repo.live().get('index.html'), foot('Every day'));
+  assert.equal([...repo.commits.values()].filter(c => c.message === 'Update shared content on 2 pages (via Kiln)').length, 2, 'worked out twice, live once');
 });

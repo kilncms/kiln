@@ -1,6 +1,6 @@
 /**
  * Find & replace across the site (src/editor/find-replace.js, used by the
- * Find & replace tool in main.js; the commit is commitFiles in src/github.js).
+ * Find & replace tool in main.js; the commit is commitFresh in src/github.js).
  *
  * The service counts a signed-in person's requests, 120 to the minute. The
  * tool read every page once for its preview and then sent every page with a
@@ -19,57 +19,22 @@ import { parse } from 'parse5';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { createHash } from 'node:crypto';
 import {
   findEverywhere, replaceEverywhere, findPages, findReplaceRequests, countMatches, replaceWords, leftAloneText, previewText, noMatchText, replacedText,
   changedSinceText, FIND_PAGES_MAX,
 } from '../src/editor/find-replace.js';
-import { getFile, commitFiles, encodeContent } from '../src/github.js';
+import { getFile } from '../src/github.js';
+import { repoInMemory } from './repo-in-memory.js';
 
 const main = readFileSync(new URL('../src/editor/main.js', import.meta.url), 'utf8');
 const REPO = 'acme/site';
 const page = (n, words = 'Call 404-555-0100 or 404-555-0100.') => `<!doctype html>\n<html><head><title>Page ${n}</title></head><body>\n<p data-cms="p${n}">${words}</p>\n</body></html>\n`;
 const site = (n, quiet = () => false) => Object.fromEntries(Array.from({ length: n }, (_, i) =>
   [i ? `pages/p${i}.html` : 'index.html', quiet(i) ? page(i, 'Nothing to see.') : page(i)]));
-const shaOf = (text) => createHash('sha1').update(text).digest('hex');
-
-/** A repository as the editor's requests see it: files, trees, commits and the branch, all in memory. */
-function fakeRepo(files) {
-  const calls = [];
-  const trees = new Map([['t0', new Map(Object.entries(files))]]);
-  const commits = new Map([['c0', { tree: 't0' }]]);
-  let head = 'c0', n = 0, refuse = null;
-  const live = () => trees.get(commits.get(head).tree);
-  const gh = {
-    async request(method, path, body) {
-      calls.push({ method, path, body });
-      if (refuse && refuse({ method, path, nth: calls.length })) {
-        throw Object.assign(new Error('GitHub 429: '), { status: 429, data: { error: 'Too much was asked of the Kiln service from here in the last minute. Please wait a minute, then try again.', code: 'too_often', retry_after: 60 } });
-      }
-      let m;
-      if (method === 'GET' && /\/git\/trees\/main\?recursive=1$/.test(path)) {
-        return { tree: [...live()].map(([p, text]) => ({ type: 'blob', path: p, sha: shaOf(text) })).concat([{ type: 'tree', path: 'pages', sha: 'dir' }]) };
-      }
-      if (method === 'GET' && (m = /\/contents\/(.+)\?ref=main/.exec(path))) { const text = live().get(decodeURIComponent(m[1])); return { content: encodeContent(text), sha: shaOf(text) }; }
-      if (method === 'GET' && /\/git\/ref\/heads%2Fmain$/.test(path)) return { object: { sha: head } };
-      if (method === 'GET' && (m = /\/git\/commits\/(\w+)$/.exec(path))) return { tree: { sha: commits.get(m[1]).tree } };
-      if (method === 'POST' && /\/git\/trees$/.test(path)) {
-        const next = new Map(trees.get(body.base_tree));
-        for (const e of body.tree) next.set(e.path, e.content);
-        const sha = `t${++n}`; trees.set(sha, next); return { sha };
-      }
-      if (method === 'POST' && /\/git\/commits$/.test(path)) { const sha = `c${++n}`; commits.set(sha, { tree: body.tree, parents: body.parents, message: body.message }); return { sha }; }
-      if (method === 'PATCH' && /\/git\/refs\/heads%2Fmain$/.test(path)) { head = body.sha; return {}; }
-      throw Object.assign(new Error(`unexpected ${method} ${path}`), { status: 500 });
-    },
-  };
-  /** Somebody else publishes a page: a commit of their own on the branch. */
-  const publish = (path, text) => { const next = new Map(live()); next.set(path, text); const t = `t${++n}`; trees.set(t, next); const c = `c${++n}`; commits.set(c, { tree: t }); head = c; };
-  return { gh, calls, live, head: () => head, commits, publish, refuseWhen(fn) { refuse = fn; } };
-}
+const fakeRepo = repoInMemory;
 const FIND = '404-555-0100', REPL = '470-555-0199';
 const find = (repo, extra = {}) => findEverywhere({ gh: repo.gh, repo: REPO, branch: 'main', find: FIND, getFile, ...extra });
-const replace = (repo, hits) => replaceEverywhere({ gh: repo.gh, repo: REPO, branch: 'main', hits, find: FIND, repl: REPL, commitFiles });
+const replace = (repo, hits) => replaceEverywhere({ gh: repo.gh, repo: REPO, branch: 'main', hits, find: FIND, repl: REPL, wait: async () => {} });
 
 test('find & replace: sixty pages, every one with a match, take N + 7 requests and one commit', async () => {
   const repo = fakeRepo(site(60));
@@ -156,6 +121,26 @@ test('find & replace: a page somebody published after the preview does not get i
   assert.equal(changedSinceText(['a.html', 'b.html', 'c.html', 'd.html', 'e.html']), 'Nothing was replaced. a.html, b.html, c.html and 2 more have been changed since the matches were found. Press “Preview matches” again, then replace.');
 });
 
+test('find & replace: a publish that lands during the replace itself is never written over', async () => {
+  const during = (repo, path, text) => { let done = false; repo.beforeEach(({ method, path: p }) => { if (!done && method === 'POST' && p.endsWith('/git/trees')) { done = true; repo.publish(path, text); } }); };
+  // To a page with a match: nothing is replaced, and the preview is asked for again.
+  let repo = fakeRepo(site(3));
+  let { hits } = await find(repo);
+  const newer = page(1, 'Now open on Sundays. Call 404-555-0100.');
+  during(repo, 'pages/p1.html', newer);
+  await assert.rejects(replace(repo, hits), e => { assert.deepEqual(e.changedSince, ['pages/p1.html']); return true; });
+  assert.equal(repo.live().get('pages/p1.html'), newer);
+  assert.equal(repo.live().get('index.html'), page(0), 'and no other page is half done');
+  // To another page: theirs stays, and the replace goes through on top of it.
+  repo = fakeRepo({ ...site(3), 'hours.html': page(9, 'Closed.') });
+  ({ hits } = await find(repo));
+  during(repo, 'hours.html', page(9, 'Open.'));
+  const out = await replace(repo, hits);
+  assert.equal(out.changed.length, 3);
+  assert.equal(repo.live().get('hours.html'), page(9, 'Open.'));
+  assert.equal(repo.live().get('index.html'), page(0).split(FIND).join(REPL));
+});
+
 test('find & replace: only web pages are searched, a hundred at the most', () => {
   const tree = { tree: [{ type: 'blob', path: 'index.html', sha: 'a' }, { type: 'tree', path: 'blog', sha: 'b' }, { type: 'blob', path: 'style.css', sha: 'c' },
     ...Array.from({ length: 150 }, (_, i) => ({ type: 'blob', path: `blog/p${i}.html`, sha: `s${i}` }))] };
@@ -168,7 +153,7 @@ test('find & replace: only web pages are searched, a hundred at the most', () =>
 test('find & replace: the tool in the editor works through this, and says what it said before', () => {
   const panel = main.slice(main.indexOf('function findReplacePanel()'), main.indexOf('// ─── Drafts (kiln-drafts branch)'));
   assert.match(panel, /await findEverywhere\(\{ gh: state\.gh, repo: cfg\.repo, branch, find, getFile,/);
-  assert.match(panel, /await whileSending\(\(\) => replaceEverywhere\(\{ gh: state\.gh, repo: cfg\.repo, branch, hits, find, repl, commitFiles \}\)\)/);
+  assert.match(panel, /await whileSending\(\(\) => replaceEverywhere\(\{ gh: state\.gh, repo: cfg\.repo, branch, hits, find, repl \}\)\)/);
   assert.equal(/getFile\(state\.gh/.test(panel), false, 'no page is read anywhere else');
   assert.equal(/await commitFiles\(/.test(panel), false, 'and none is saved anywhere else');
   // the same handling as the Site menu tool when the service says to wait
@@ -307,7 +292,7 @@ test('find & replace: what is saved is what the preview showed, and the count sa
   const repo = fakeRepo({ 'index.html': SHOP, 'about.html': '<p>About the <a href="/brine.html">brine</a>.</p>', 'plain.html': '<p>Nothing.</p>' });
   const before = new Map(repo.live());
   const { hits, left } = await findEverywhere({ gh: repo.gh, repo: REPO, branch: 'main', find: 'brine', getFile });
-  const { changed, count } = await replaceEverywhere({ gh: repo.gh, repo: REPO, branch: 'main', hits, find: 'brine', repl: 'pickle', commitFiles });
+  const { changed, count } = await replaceEverywhere({ gh: repo.gh, repo: REPO, branch: 'main', hits, find: 'brine', repl: 'pickle' });
   assert.equal(count, 13);
   assert.equal(count, hits.reduce((n, h) => n + h.count, 0), 'the preview counted the same places');
   assert.deepEqual(changed.map(c => `${c.path}:${c.count}`), ['index.html:12', 'about.html:1']);

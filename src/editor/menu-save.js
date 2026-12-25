@@ -9,10 +9,10 @@
  * exactly as it was.
  *
  * It asks as little as it can, because every request counts towards what the
- * Kiln service and GitHub allow in a minute: one request to list the files,
- * one to read each page, and five to commit, however many pages changed (the
- * pages' new text rides in the request that builds the tree, see
- * commitFiles' `inlineText`). For a site of N pages that is N + 6 requests,
+ * Kiln service and GitHub allow in a minute: two to see where the site is,
+ * one to list the files, one to read each page, and three to commit, however
+ * many pages changed (the pages' new text rides in the request that builds
+ * the tree, see commitFilesOn). For a site of N pages that is N + 6 requests,
  * where it used to be 2N + 6.
  *
  * A page whose menu comes out as it already is, is not written at all: its
@@ -22,6 +22,7 @@
  * (test/menu-save.test.js).
  */
 import { indexHtml } from '../engine.js';
+import { commitFresh } from '../github.js';
 
 /** No more pages than this are given the menu in one save. */
 export const MENU_PAGES_MAX = 100;
@@ -65,33 +66,39 @@ export function menuInner(text, menuKey) {
  * Throws what a request threw; nothing has been written unless the commit
  * itself was made.
  *
- * `getFile`, `applyEdits` and `commitFiles` are the editor's own (github.js,
- * engine.js); `onStep` is told { step: 'finding' | 'reading' | 'committing' }.
+ * Every page is read at the commit the change is made on. When somebody
+ * publishes while the pages are being read, nothing is written and it is done
+ * again with their words in place (commitFresh): a menu save never puts a
+ * page's older words back.
+ *
+ * `applyEdits` is the engine's own; `onStep` is told
+ * { step: 'finding' | 'reading' | 'committing' }; `wait` is for the tests.
  */
-export async function saveMenuEverywhere({ gh, repo, branch, menuKey, newInner, rewrite, getFile, applyEdits, commitFiles, onStep = () => {} }) {
+export async function saveMenuEverywhere({ gh, repo, branch, menuKey, newInner, rewrite, applyEdits, onStep = () => {}, wait }) {
   onStep({ step: 'finding' });
-  const tree = await gh.request('GET', `/repos/${repo}/git/trees/${encodeURIComponent(branch)}?recursive=1`);
-  const pages = menuPages(tree);
-  const changed = [];
-  let skipped = 0, same = 0;
-  for (let i = 0; i < pages.length; i++) {
-    onStep({ step: 'reading', done: i + 1, of: pages.length });
-    const file = await getFile(gh, repo, pages[i], branch);
-    let inner = newInner;
-    if (rewrite) {
-      const now = menuInner(file.text, menuKey);
-      if (now === null) { skipped++; continue; }
-      inner = rewrite(now, pages[i]);
-      if (inner === now) { same++; continue; }
+  const { changed, skipped, same, commit } = await commitFresh(gh, repo, branch, async ({ list, read }) => {
+    const tree = await list();
+    const shas = new Map(((tree && tree.tree) || []).map(t => [t.path, t.sha]));
+    const pages = menuPages(tree);
+    const changed = [];
+    let skipped = 0, same = 0;
+    for (let i = 0; i < pages.length; i++) {
+      onStep({ step: 'reading', done: i + 1, of: pages.length });
+      const file = await read(pages[i], shas.get(pages[i]));
+      let inner = newInner;
+      if (rewrite) {
+        const now = menuInner(file.text, menuKey);
+        if (now === null) { skipped++; continue; }
+        inner = rewrite(now, pages[i]);
+        if (inner === now) { same++; continue; }
+      }
+      const result = applyEdits(file.text, [{ key: menuKey, html: inner }]);
+      if (!result.applied.length) skipped++;
+      else if (result.html === file.text) same++;
+      else changed.push({ path: pages[i], text: result.html });
     }
-    const result = applyEdits(file.text, [{ key: menuKey, html: inner }]);
-    if (!result.applied.length) skipped++;
-    else if (result.html === file.text) same++;
-    else changed.push({ path: pages[i], text: result.html });
-  }
-  if (!changed.length) return { changed, skipped, same, commit: null };
-  onStep({ step: 'committing', pages: changed.length });
-  const commit = await commitFiles(gh, repo, branch, changed,
-    `Update menu on ${changed.length} page${changed.length === 1 ? '' : 's'} (via Kiln)`, { inlineText: true });
+    if (changed.length) onStep({ step: 'committing', pages: changed.length });
+    return { files: changed, message: `Update menu on ${changed.length} page${changed.length === 1 ? '' : 's'} (via Kiln)`, changed, skipped, same };
+  }, wait ? { wait } : {});
   return { changed, skipped, same, commit };
 }

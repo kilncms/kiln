@@ -17,6 +17,7 @@ import { readFileSync } from 'node:fs';
 import { menuLinks, rewriteMenu, matchLinks, placeForNew, placeInRows } from '../src/editor/menu-links.js';
 import { saveMenuEverywhere, menuInner, MENU_SAME } from '../src/editor/menu-save.js';
 import { applyEdits } from '../src/engine.js';
+import { repoInMemory } from './repo-in-memory.js';
 
 const main = readFileSync(new URL('../src/editor/main.js', import.meta.url), 'utf8');
 
@@ -140,15 +141,10 @@ test('menu links: what is typed can never become markup or a script', () => {
 
 const page = (inner, more = '') => `<!doctype html>\n<html><head><title>T</title></head><body>\n      <nav class="site-nav" data-cms-menu="main">${inner}</nav>\n<p>Words.</p>${more}\n</body></html>\n`;
 function fakeSite(files) {
-  const commits = [];
+  const repo = repoInMemory(files);
   return {
-    commits,
-    args: {
-      gh: { async request() { return { tree: Object.keys(files).map(path => ({ type: 'blob', path })) }; } },
-      repo: 'o/r', branch: 'main', menuKey: 'main', applyEdits,
-      getFile: async (gh, repo, path) => ({ text: files[path] }),
-      commitFiles: async (gh, repo, branch, changed, message) => { commits.push({ changed, message }); return { sha: 'c1' }; },
-    },
+    get commits() { return [...repo.commits.values()].filter(c => c.message); },
+    args: { gh: repo.gh, repo: 'o/r', branch: 'main', menuKey: 'main', applyEdits },
   };
 }
 
@@ -179,10 +175,10 @@ test('menu save: a page whose menu does not change is not written, and a save th
   const origin = menuLinks(HOME);
   const r = origin.map((l, i) => ({ ...l, from: i }));
   const same = await saveMenuEverywhere({ ...site.args, rewrite: (inner) => rewriteMenu(inner, origin, r) });
-  assert.deepEqual({ changed: same.changed.length, same: same.same, commit: same.commit }, { changed: 1, same: 1, commit: { sha: 'c1' } },
+  assert.deepEqual({ changed: same.changed.length, same: same.same, commits: site.commits.length }, { changed: 1, same: 1, commits: 1 },
     'about.html lacked a link the menu has: it is given it, and index.html is left alone');
-  assert.deepEqual(site.commits[0].changed.map(c => c.path), ['about.html']);
-  assert.equal(site.commits[0].changed[0].text, files['index.html'].replace('about', 'about'), 'the page ends up with the same menu as the others');
+  assert.deepEqual(same.changed.map(c => c.path), ['about.html']);
+  assert.equal(same.changed[0].text, files['index.html'].replace('about', 'about'), 'the page ends up with the same menu as the others');
   const again = fakeSite({ 'index.html': page(HOME), 'two.html': page(HOME) });
   const none = await saveMenuEverywhere({ ...again.args, rewrite: (inner) => rewriteMenu(inner, origin, r) });
   assert.deepEqual({ changed: none.changed.length, same: none.same, commit: none.commit }, { changed: 0, same: 2, commit: null });

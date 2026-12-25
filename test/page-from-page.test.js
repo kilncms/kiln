@@ -3,7 +3,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { parse } from 'parse5';
-import { pageFrom, relocate, relativeTo, inSrcset, readTitle, suits, markMenu, find, findAll, attrOf, classesOf, textOf, WRITE_HERE } from '../src/editor/page-from-page.js';
+import { pageFrom, relocate, relativeTo, readTitle, suits, markMenu, find, findAll, attrOf, classesOf, textOf, WRITE_HERE } from '../src/editor/page-from-page.js';
+import { inSrcset } from '../src/srcset.js';
 import { indexHtml } from '../src/engine.js';
 import { wordpress, squarespace, byHand, onePage, LONG } from './new-page-sites.js';
 

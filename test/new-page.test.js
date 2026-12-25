@@ -174,7 +174,7 @@ test('main.js: a site with templates is made from them as before; one without, f
   const done = main.slice(main.indexOf('function newIsMade('), main.indexOf('function menuEditor()'));
   // the choice is made once, by whether the site has templates, before anything is read or written
   assert.match(own, /s\.templates \? null : offers\(/);
-  assert.ok(make.indexOf('await own.chosen(kind)') < make.indexOf('commitFiles('));
+  assert.ok(make.indexOf('await own.chosen(kind)') < make.indexOf('commitFresh('));
   assert.ok(make.indexOf('if (chosen) {') < make.indexOf("if (kind === 'post') {"));
   assert.match(make, /chosen \? null : await getFile\(state\.gh, cfg\.repo, filePath, branch\)/, 'the look at the address a templated site has stays');
   // the fields are out of sight until the site is known to have none

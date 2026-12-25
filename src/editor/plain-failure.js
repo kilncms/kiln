@@ -28,6 +28,8 @@ export function said(message) {
 /** The reason alone, as one or two sentences. */
 export function whyNot(err) {
   if (err && (err.said || err.code === 'NOT_UTF8') && err.message) return period(err.message);
+  // Several tries, and somebody else's save landed first each time (github.js commitFresh).
+  if (err && err.code === 'head_moved' && !err.status) return 'Somebody else was saving changes to the site at the same moment, so please try again.';
   const f = readFailure(err);
   if (f.kind === 'ended') return 'Your sign-in has ended.';
   if (f.kind === 'refused') return `The site did not allow it.${f.reason ? ` The answer was: ${period(f.reason)}` : ''}`;

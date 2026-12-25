@@ -137,6 +137,30 @@ test('rescue: cleanPage rewrites assets incl. srcset, reports off-origin leftove
   assert.deepEqual(offOrigin, ['https://stray-cdn.example/pic.png']);
 });
 
+test('rescue: a picture service that writes commas into its addresses (Wix, Cloudinary) keeps its pictures', () => {
+  // What Wix sends: the size is part of the address, commas and all. Cut at each comma, every entry of the list
+  // was lost, and a browser that follows the list showed no picture at all.
+  const wix = (w, x) => `https://static.wixstatic.com/media/ab_12~mv2.jpg/v1/fill/w_${w},h_${w},al_c,q_80,usm_0.66_1.00_0.01,enc_avif,quality_auto/menu.jpg${x ? ` ${x}` : ''}`;
+  const cloud = 'https://res.cloudinary.com/shop/image/upload/c_fill,g_auto,w_640/v1/cake.jpg';
+  const page = `<!doctype html><html><head><title>t</title></head><body>
+<img src="${wix(320)}" srcset="${wix(320, '1x')}, ${wix(640, '2x')}">
+<picture><source srcset="${cloud} 640w,${wix(960, '960w')}"><img src="/plain.jpg"></picture>
+<img data-srcset="${wix(100, '1x')}, /small.jpg 2x" src="data:image/gif;base64,R0lGODlhAQABAAAAACw="></body></html>`;
+  const { assets } = extractRefs(page, 'https://site.com/');
+  assert.deepEqual([...assets].sort(), [wix(100), wix(320), wix(640), wix(960), cloud, 'https://site.com/plain.jpg', 'https://site.com/small.jpg'].sort(), 'whole addresses, each once');
+  const assetMap = new Map(assets.map((a, i) => [a, `assets/rescued/${i}-p.jpg`]));
+  const at = (a) => '/' + assetMap.get(a);
+  const { html, offOrigin } = cleanPage(page, { baseUrl: 'https://site.com/', pageMap: new Map([['/', 'index.html']]), assetMap });
+  assert.ok(html.includes(`srcset="${at(wix(320))} 1x, ${at(wix(640))} 2x"`), html);
+  assert.ok(html.includes(`srcset="${at(cloud)} 640w,${at(wix(960))} 960w"`), html);
+  assert.ok(html.includes(`srcset="${at(wix(100))} 1x, ${at('https://site.com/small.jpg')} 2x"`), 'a list that waited for a script');
+  assert.deepEqual(offOrigin, []);
+  assert.doesNotMatch(html, /wixstatic|cloudinary/);
+  // Not copied: the list stays as the page had it, whole.
+  const left = cleanPage(page, { baseUrl: 'https://site.com/', pageMap: new Map([['/', 'index.html']]), assetMap: new Map() });
+  assert.ok(left.html.includes(`srcset="${wix(320, '1x')}, ${wix(640, '2x')}"`));
+});
+
 test('rescue: cleanPage de-lazifies builder images (data-src promoted to src)', () => {
   const raw = `<html><body>
     <img data-src="https://cdn.builder.com/lazy.jpg" data-image="https://cdn.builder.com/lazy.jpg" data-load="false">
