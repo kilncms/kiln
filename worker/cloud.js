@@ -166,6 +166,7 @@ import {
   siteAnswers, certificateReady, redirectToOne, alwaysHttps, LIMITS as DOMAIN_LIMITS,
   domainSentence, publicDomain, publicLook, domainRow, domainForName, domainsForAccount, saveDomain, forgetDomain, DomainError, TAKING_HOLD,
 } from './domain.js';
+import { filesAtOldAddress } from './old-files.js';
 import {
   mailStop, saysNoMail, switchMailOn, inboxState, addInbox, askAgain, canAskAgain, forward, stopForwarding, cleanLocal, cleanInbox, mailSentence,
   forwardRow, forwardsForAccount, forwardsConfirming, forwardsReady, saveForward, forgetForward, publicForward, ownsInbox, dropOtherAskings, inboxInUse, forgetInboxesOf, takeInboxLock, dropInboxLock, whatWaits, NO_CHANGE, MailError, MAIL_LIMITS,
@@ -4846,13 +4847,20 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     const sellerOf = (r) => (r && (r.seller || r.seller_id) ? sellerHelp({ name: r.seller, id: r.seller_id }).name : null);
     const refuse = (code, status, { name = row?.name || null, seller = sellerOf(row), ...extra } = {}) => json({ error: domainSentence(code, { name, seller }), code, ...extra }, status);
     const detail = (e) => (e instanceof DomainError ? e.detail || e.code : String(e?.message || e).slice(0, 300));
+    // While its name servers are still to be changed, a domain says which files the pages use from the old site at that
+    // very address (old-files.js). A name Kiln registered never had an old site.
+    const withOldFiles = async (r) => {
+      const old = r && r.state === 'waiting' && r.reason !== TAKING_HOLD && !r.registered ? await filesAtOldAddress({ token: asked.token, repo: site.repo, name: r.name }) : null;
+      return old ? { ...publicDomain(r), old_files: old } : publicDomain(r);
+    };
 
     if (request.method === 'GET') {
       const typed = url.searchParams.get('name');
-      if (typed === null) return json({ ok: true, domain: publicDomain(row) });
+      if (typed === null) return json({ ok: true, domain: await withOldFiles(row) });
       if (!asked.access) return refuse('plan_ended', 403);
-      const { look, stop } = await lookAtDomain(env, site, typed);
-      return json({ ok: true, look: publicLook(look, stop) });
+      const { name, look, stop } = await lookAtDomain(env, site, typed);
+      const old = stop ? null : await filesAtOldAddress({ token: asked.token, repo: site.repo, name });
+      return json({ ok: true, look: { ...publicLook(look, stop), ...(old ? { old_files: old } : {}) } });
     }
 
     const action = String(body.action || '');
@@ -4903,7 +4911,7 @@ export async function handleCloud(request, env, url, path, tools = {}) {
           'The site goes live at the domain once its owner has changed the name servers.']);
         // The domain's own free days: a site set up on a domain that has had them gets no fresh ones, and is told so.
         const hadDays = await domainFreeDays(env, site.id, name);
-        return json({ ok: true, domain: publicDomain(fresh), ...(hadDays ? { free_days: hadDays } : {}) });
+        return json({ ok: true, domain: await withOldFiles(fresh), ...(hadDays ? { free_days: hadDays } : {}) });
       } finally {
         try { await env.KILN.delete(lock); } catch { /* it runs out by itself in two minutes */ }
       }
