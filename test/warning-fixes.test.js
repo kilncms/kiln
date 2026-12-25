@@ -13,6 +13,7 @@ test('warning fixes: a description goes on the picture that was named, and on no
   assert.equal(withAlt('<img alt src="a.jpg">', 0, 'Rye'), '<img alt="Rye" src="a.jpg">', 'a bare alt is filled, not doubled');
   assert.equal(withAlt('<img data-alt="x" src="a.jpg">', 0, 'Rye'), '<img data-alt="x" src="a.jpg" alt="Rye">', 'data-alt is another thing');
   assert.equal(withAlt('<img src="a.jpg" alt="">', 0, '$& $1 $$'), '<img src="a.jpg" alt="$&amp; $1 $$">', 'dollar signs are words');
+  assert.equal(withAlt('<img title="Photo alt view" src="a.jpg">', 0, 'Rye'), '<img title="Photo alt view" src="a.jpg" alt="Rye">', 'the word in another attribute is not the attribute');
   assert.equal(withAlt(html, 9, 'x'), html, 'a picture that is no longer there changes nothing');
 });
 

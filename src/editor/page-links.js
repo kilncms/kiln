@@ -88,13 +88,17 @@ const readable = (gh, repo, path, sha) => getFile(gh, repo, path, sha).catch(err
  * (`links`), and the lines that lead its address on to `forward`, a page of
  * this site ('' for nowhere). It leaves the site's sitemap too. Answers
  * { commit, menu, list, forward }: on how many pages a link of the menu and a
- * card of the list went, and where the address leads. Throws what a request
+ * card of the list went, and where the address leads (`notLed`: it was asked for and
+ * could not be done). Null, with nothing done, where GitHub does not name every file. Throws what a request
  * threw; nothing is written then.
  */
 export async function deleteWithLinks({ gh, repo, branch, root: at0 = '', path, hosts, links = true, forward = '' }) {
   const root = folder(at0), rel = path.slice(root.length);
   for (let t = 1; ; t++) {
     const site = await lookAtSite({ gh, repo, branch, root });
+    // GitHub named only a part of a very large repository's files: which pages it has, and whether it has a `_redirects`,
+    // is not known then. The page alone is deleted (null).
+    if (!site.whole) return null;
     if (!site.files.has(rel)) throw Object.assign(new Error(`${path} is not there any more`), { status: 404 });
     const at = about(site, rel, hosts);
     const pages = at && links ? [...site.files.keys()].filter(f => isHtml(f) && f !== rel).slice(0, MENU_PAGES_MAX) : [];
@@ -125,7 +129,7 @@ export async function deleteWithLinks({ gh, repo, branch, root: at0 = '', path, 
     if (led) did.push(FORWARD_LINE(forward));
     if (at && await besides(SITEMAP, (text) => withoutFromSitemap(text, rel))) did.push(SITEMAP_LINE);
     const message = `Delete ${path} (via Kiln)${did.length ? `\n\n${did.join('\n')}` : ''}`;
-    try { return { commit: await commitFilesOn(gh, repo, branch, site.head, [{ path, gone: true }, ...files], message), menu, list, forward: led ? forward : '' }; }
+    try { return { commit: await commitFilesOn(gh, repo, branch, site.head, [{ path, gone: true }, ...files], message), menu, list, forward: led ? forward : '', notLed: !!forward && !led }; }
     catch (err) { if (!(err instanceof HeadMoved) || t >= TRIES) throw err; }   // somebody saved meanwhile: read again
   }
 }

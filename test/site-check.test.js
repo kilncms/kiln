@@ -4,12 +4,12 @@ import assert from 'node:assert/strict';
 import { makeGh } from '../src/github.js';
 import { fakeGitHub } from './github-fake.js';
 import { withFetch } from './worker-harness.js';
-import { factsOf, answers, findings, shutsOut, relinked, relink, siteReader, kindSays, rowSays, onPages, ALL_GOOD, PAGES_AT_ONCE } from '../src/editor/site-check.js';
+import { factsOf, answers, findings, shutsOut, relinked, relink, siteReader, kindSays, rowSays, onPages, ALL_GOOD, PAGES_AT_ONCE, ruledAddresses, answersAll, NOT_JUDGED } from '../src/editor/site-check.js';
 
 const page = (body, { title = 'A page', description = 'What it is', head = '' } = {}) =>
   `<!doctype html><html><head>${title ? `<title>${title}</title>` : ''}${description ? `<meta name="description" content="${description}">` : ''}${head}</head><body>${body}</body></html>`;
 const check = (files, more = {}) => findings({ pages: new Map(Object.entries(files).filter(([f]) => /\.html$/.test(f)).map(([f, t]) => [f, factsOf(t)])),
-  files: new Map(Object.entries(files).map(([f, t]) => [f, typeof t === 'number' ? t : t.length])), rules: files._redirects, robots: files['robots.txt'], ...more });
+  files: new Map(Object.entries(files).map(([f, t]) => [f, typeof t === 'number' ? t : t.length])), ruled: ruledAddresses(files._redirects, files), robots: files['robots.txt'], ...more });
 const kinds = (found) => Object.fromEntries(found.map(k => [k.kind, k.rows]));
 const run = (g, fn) => withFetch((url, init) => g.handler(String(url), init), () => fn({ gh: makeGh({ token: () => 'tok' }), repo: 'ada/club', branch: 'main' }));
 
@@ -47,7 +47,7 @@ test('a site with a function for some addresses: only those are taken as answere
   assert.equal(answers('shop/12/more', files), false);
   // A host's own file of rules: an address named there is not called dead.
   const named = '[[redirects]]\n  from = "/old"\n  to = "/new"\n[[redirects]]\n  from = "/news/*"\n  to = "/blog/:splat"';
-  assert.deepEqual(['old', 'news/today', 'gone'].map(p => answers(p, files, '', named)), [true, true, false]);
+  assert.deepEqual(['old', 'news/today', 'gone'].map(p => answers(p, files, ruledAddresses('', { 'netlify.toml': named }))), [true, true, false]);
 });
 
 test('a link to a part of a page that is not there, on the same page and on another', () => {
@@ -121,4 +121,51 @@ test('the words: one or many, and where', () => {
   assert.equal(kindSays({ kind: 'dead', rows: [{ pages: ['a'] }] }).head, 'A link leads to a page that is not there');
   assert.equal(kindSays({ kind: 'undescribed', rows: [{ pages: ['a', 'b'] }] }).head, '2 pages have no description for search engines');
   assert.match(ALL_GOOD(1), /^Nothing to put right\. The page was read:/);
+});
+
+test('a rule that sets a header, or says "not found" itself, answers nothing: a dead link stays a dead link', () => {
+  const files = new Map([['index.html', 1]]);
+  const dead = (ruled) => findings({ pages: new Map([['index.html', factsOf('<title>T</title><meta name="description" content="d"><a href="/abot.html">About</a>')]]), files, ruled }).some(k => k.kind === 'dead');
+  for (const [rules, named] of [
+    ['', {}], ['/* /404.html 404', {}], ['/abot.html /gone 410', {}], ['# /abot.html /about.html 301', {}],
+    ['', { 'netlify.toml': '[build]\n  publish = "/abot.html"\n[[headers]]\n  for = "/*"\n  [headers.values]\n    X-Frame-Options = "DENY"' }],
+    ['', { 'netlify.toml': '[[redirects]]\n  from = "/*"\n  to = "/404.html"\n  status = 404' }],
+    ['', { 'vercel.json': '{"headers":[{"source":"/(.*)","headers":[]}],"cleanUrls":true}' }],
+    ['', { 'vercel.json': '{"routes":[{"src":"/(.*)","status":404}]}' }], ['', { 'vercel.json': 'not json' }],
+    ['', { '.htaccess': 'ErrorDocument 404 /404.html\nRedirect gone /abot.html\nRewriteRule ^wp-admin - [F]' }],
+  ]) {
+    assert.equal(dead(ruledAddresses(rules, named)), true, rules + JSON.stringify(named));
+    assert.equal(answersAll(files, ruledAddresses(rules, named)), false);
+  }
+  for (const [rules, named] of [
+    ['/abot.html /about.html 301', {}], ['/abot /about', {}],
+    ['', { 'vercel.json': '{"redirects":[{"source":"/abot.html","destination":"/about"}]}' }],
+    ['', { 'vercel.json': '{"rewrites":{"beforeFiles":[],"afterFiles":[{"source":"/abot","destination":"/x"}]}}' }],
+    ['', { '.htaccess': 'Redirect 301 /abot.html /about.html' }], ['', { '.htaccess': 'RewriteRule ^abot/?$ /about.html [L]' }],
+  ]) assert.equal(dead(ruledAddresses(rules, named)), false, rules + JSON.stringify(named));
+});
+
+test('where a rule or a program answers every address, the check does not claim that the links were looked at', () => {
+  const files = new Map([['index.html', 1]]);
+  for (const ruled of [ruledAddresses('/* /index.html 200'), ruledAddresses('', { '.htaccess': 'RewriteRule ^(.*)$ index.php [L]' })]) assert.equal(answersAll(files, ruled), true);
+  assert.equal(answersAll(new Map([...files, ['_worker.js', 1]])), true);
+  assert.equal(answersAll(new Map([...files, ['functions/api/form.js', 1]])), false);
+  assert.match(ALL_GOOD(3), /the links lead somewhere/);
+  assert.doesNotMatch(ALL_GOOD(3, false), /the links lead/);
+  assert.ok(ALL_GOOD(3, false).endsWith(NOT_JUDGED));
+});
+
+test('a link that was put right stays right when more of the site is read', async () => {
+  const link = (to) => `<title>${Math.random()}</title><meta name="description" content="d"><a href="${to}">About</a>`;
+  const files = { 'index.html': link('/abot.html'), 'about.html': link('/') };
+  for (let i = 0; i < 104; i++) files[`p/${i}.html`] = link('/');
+  await run(fakeGitHub({ repo: 'ada/club', files }), async (at) => {
+    const reader = siteReader(at), [dead] = await reader.look();
+    assert.equal(dead.kind, 'dead');
+    const done = await relink({ ...at, pages: dead.rows[0].pages, place: dead.rows[0].place, to: '/about.html', said: '/abot.html' });
+    assert.equal(done.pages, 1);
+    reader.changed(done.texts);
+    assert.deepEqual((await reader.look()).filter(k => k.kind === 'dead'), []);
+    assert.equal(reader.judged, true);
+  });
 });

@@ -14,11 +14,11 @@
  */
 
 import DOMPurify from 'dompurify';
-import { indexHtml, applyEdits, attrNameAllowed, pageFileCandidates, editHead, readHead, readValues, findNthTag, annotateNthTag, appendIntoNthTag, insertAfterNthTag, removeAnnotations, removeKilnSection, replaceKilnForm, removeKilnForm, kilnFormNeverClosed, formSign, oldFormSwap, replaceOldForm } from '../engine.js';
+import { indexHtml, applyEdits, attrNameAllowed, pageFileCandidates, editHead, readHead, readValues, findNthTag, annotateNthTag, appendIntoNthTag, insertAfterNthTag, removeAnnotations, removeKilnSection, replaceKilnForm, removeKilnForm, kilnFormNeverClosed, formSign, oldFormSwap, replaceOldForm, oldFormAfter } from '../engine.js';
 import { FORM_TYPES, FORM_TEMPLATES, fromTemplate, formForService, formProblem, formHtml as kilnFormHtml, formSection, buttonTextOf, pageHasForm, offFormsOn, formsBroughtBack, formIsBehind, FORM_LOOK_CSS } from './forms-panel.js';
 import { readOldForm, wordsKept, oldFormLine, MAKE_IT_WORK, leftOutLine } from './old-form.js';
 import {
-  makeGh, getFile, resolvePageFile, editFile, putFile, putBinaryFile, commitFiles, commitFresh, deployStory,
+  makeGh, getFile, resolvePageFile, editFile, putFile, putBinaryFile, commitFiles, commitFresh, deployStory, branchHead,
 } from '../github.js';
 import { publishSet, setStepText, setConflictText, SET_FILES_MAX } from './publish-set.js';
 import { waitingPages, dropPage, keptFor, wayNow, wayOffered, setWay, WAYS, togetherLabel, leaveIsSafe, backLine, NO_ROOM_TEXT, wayShowsWaiting, showWaitingLater, waitingLaterOpens } from './waiting.js';
@@ -55,7 +55,7 @@ import { publishLabel, editCommitMessage, setCommitMessage, setCommitLine, going
 import { revertPublish, publishRecord, restage } from './undo-publish.js';
 import { phoneLook, saysTrouble } from './phone-look.js';
 import { withAlt, withoutLink, withHref, meantPage, meantPart } from './warning-fixes.js';
-import { BUILD_FAILED_LINE, buildFailedCopy, takeBack as takeChangeBack, TAKEN_BACK, TAKEN_BACK_CHANGED, TAKEN_BACK_MANY } from './build-failed.js';
+import { BUILD_FAILED_LINE, buildFailedCopy, causeOf, takeBack as takeChangeBack, TAKEN_BACK, TAKEN_BACK_CHANGED, TAKEN_BACK_MANY } from './build-failed.js';
 import { latestStamp, isStale, UPDATE_COMMAND } from './update-check.js';
 import { hasGrant, offersMakeEditable, helpUrl, startLine, offersMenu, offersNewPage } from './grants.js';
 import { limitsSaid, nothingToChange } from './your-pages.js';
@@ -121,7 +121,7 @@ import { offersDeletedPages, deletedPagesPanel, bringPageBack, BACK_WITHIN, page
 import { linksOffered, deleteWithLinks } from './page-links.js';
 import { siteCheckPanel } from './site-check.js';
 import { offersWholeSite, wholeSitePanel, undoSiteBack, siteBackCopy, tookSiteBack, changeSaid, CANNOT } from './whole-site.js';
-import { FORWARDS_FILE, readsForwards, forwardChoices, forwardedByKiln, withoutForward } from './forwarding.js';
+import { FORWARDS_FILE, canForward, readsForwards, forwardChoices, forwardedByKiln, withoutForward } from './forwarding.js';
 import { commitPager, addPartRows, OLDER_LABEL, OLDER_LOADING, OLDER_FAILED, FIRST_OF_PAGE, FIRST_OF_PART } from './older-versions.js';
 
 // Only settings a script wrote count: an element called KILN can stand in their place.
@@ -4018,13 +4018,32 @@ function publishItems({ light = false } = {}) {
 const safeDecode = (v) => { try { return decodeURIComponent(v); } catch { return v; } };
 const fileOf = (src) => safeDecode(String(src || '').split(/[?#]/)[0].split('/').pop()).slice(0, 40);
 
+/** A part's HTML as it will be published, with each picture that is not uploaded yet shown from this browser, as `el` on the page shows it. */
+function withPreviews(el, html) {
+  const here = new Map([...(el?.querySelectorAll('img[data-kiln-src]') || [])].map(i => [i.getAttribute('data-kiln-src'), i.src]));
+  if (!here.size || !html) return html;
+  const box = document.createElement('template');
+  box.innerHTML = html;
+  for (const img of box.content.querySelectorAll('img')) {
+    const at = img.getAttribute('src');
+    if (!here.has(at)) continue;
+    img.setAttribute('data-kiln-src', at);
+    img.src = here.get(at);
+    img.removeAttribute('srcset');
+  }
+  return box.innerHTML;
+}
+
 /** Change an edit that is waiting, from the publish sheet: on the page, in what will be published, and as one step Undo takes back. */
 function amendPending(key, { html, attrs }) {
   const entry = state.pending.get(key);
   if (!entry) return;
   const copy = (v) => JSON.parse(JSON.stringify(v));
   const step = { key, prevEntry: copy(entry), nextEntry: copy(entry) };
-  if (html !== undefined) { step.nextEntry.html = html; step.beforeHtml = entry.html; step.afterHtml = html; }
+  if (html !== undefined) {
+    const el = elementForKey(key);
+    step.nextEntry.html = html; step.beforeHtml = withPreviews(el, entry.html); step.afterHtml = withPreviews(el, html);
+  }
   if (attrs) {
     step.nextEntry.attrs = { ...(entry.attrs || {}), ...attrs };
     step.attrsBefore = {};
@@ -4101,11 +4120,7 @@ function editsForPhone() {
     const before = {}, after = {};
     if (v.html !== undefined) {
       before.html = state.undoBase.get(key) ?? null;
-      const box = document.createElement('template');
-      box.innerHTML = v.html;
-      const here = new Map([...(el?.querySelectorAll('img[data-kiln-src]') || [])].map(i => [i.getAttribute('data-kiln-src'), i.src]));
-      for (const img of box.content.querySelectorAll('img')) if (here.has(img.getAttribute('src'))) { img.src = here.get(img.getAttribute('src')); img.removeAttribute('srcset'); }
-      after.html = box.innerHTML;
+      after.html = withPreviews(el, v.html);
     }
     if (v.attrs) {
       before.attrs = Object.fromEntries(Object.keys(v.attrs).map(a => [a, attrBefore(key, a)]));
@@ -4122,8 +4137,11 @@ function editsForPhone() {
 }
 /** The look on a phone, for somebody who edits on a wide screen: on a phone the page itself shows it. */
 function phoneFor() {
-  if (isMobileEditor() || !editsForPhone().length) return null;
-  phoneLooker ||= phoneLook({ address: () => location.href.split('#')[0], parts: editsForPhone });
+  if (isMobileEditor() || (!editsForPhone().length && !state.pendingStructural.length)) return null;
+  phoneLooker ||= phoneLook({ address: () => location.href.split('#')[0], parts: editsForPhone,
+    // Sections added or taken out, and forms made to work, as Publish will write them (a form Kiln does not keep yet too).
+    file: (html) => applyStructural(html, state.pendingStructural.map(({ form, ...op }) => op)),
+    pictures: () => new Map([...document.querySelectorAll('img[data-kiln-src]')].map(i => [i.getAttribute('data-kiln-src'), i.src])) });
   return phoneLooker;
 }
 
@@ -5031,12 +5049,13 @@ function restageRecord(rec) {
 
 const editsWaiting = (n) => (n === 1 ? 'your edit is here again, not published' : `your ${n} edits are here again, not published`);
 
-async function undoPublish(rec) {
+/** Take a publish back. Answers whether it was. `reached: false`: the site's host never put it on the site. */
+async function undoPublish(rec, { reached = true } = {}) {
   endUndoOffer(false);
   setStatus('Undoing that publish…', 'saving');
   try {
     const r = await whileSending(() => revertPublish({ gh: state.gh, repo: cfg.repo, branch: rec.branch, path: rec.path, before: rec.before, after: rec.after, message: rec.message }));
-    if (!r.ok) { undoBlocked(); return; }
+    if (!r.ok) { undoBlocked(reached); return false; }
     // Stop waiting for the undone commit to appear on the site.
     journalSave(journalAll().filter(e => e.sha !== rec.sha));
     const n = restageRecord(rec);
@@ -5044,20 +5063,22 @@ async function undoPublish(rec) {
     await loadPageSource();
     setStatus(rec.restoring ? RESTORE_UNDONE : `Undone. The site is back as it was, and ${editsWaiting(n)}.${formNote}`, 'saved');
     guideUndone(n);   // a first-session card still on screen stops saying it is published
+    return true;
   } catch (err) {
     console.error('[kiln] undo publish', err);
     say(err, 'undone', 'Undo did not go through, so nothing changed. History can take the page back.');
+    return false;
   }
 }
 
 /** Someone else published to this page after us: undoing would take their work with it. */
-function undoBlocked() {
+function undoBlocked(reached = true) {
   const el = document.getElementById('kiln-status');
   if (el) el.hidden = true;
   const canHistory = hasFeature('history') && !!document.getElementById('kiln-history');
   const m = modal(`
     <h3>Someone else has published since</h3>
-    <p class="kiln-dim">This page was published again after your change, so Undo would remove their work too. Nothing was changed, and your publish is still live.</p>
+    <p class="kiln-dim">This page was published again after your change, so Undo would remove their work too. Nothing was changed${reached ? ', and your publish is still live' : ''}.</p>
     <p class="kiln-dim">${canHistory ? 'History can put back just the parts you changed.' : 'Ask the site owner to put it back from History.'}</p>
     <div class="kiln-modal-actions">
       <button class="kiln-btn-ghost" data-close>Close</button>
@@ -7291,7 +7312,10 @@ function journalAdd(entry) {
  * a notice with the way out of it (build-failed.js). While the change stays,
  * every later publish fails with it.
  */
+const failedBuilds = new Map();   // sha → { entry, hostSaid }: the changes told of here that did not reach the site, and still stand
 function buildFailedNotice(entry, hostSaid) {
+  failedBuilds.delete(entry.sha);
+  failedBuilds.set(entry.sha, { entry, hostSaid });
   setStatus(BUILD_FAILED_LINE, 'error');
   document.getElementById('kiln-srcfail')?.remove();
   const copy = buildFailedCopy({ desc: entry.desc, said: hostSaid, owner: mode === 'admin' });
@@ -7304,20 +7328,22 @@ function buildFailedNotice(entry, hostSaid) {
       <button class="kiln-btn-ghost" id="kiln-srcfail-undo">${UNDO_ICON} ${escapeHtml(copy.undo)}</button></div>
     <button class="kiln-btn-ghost" id="kiln-srcfail-x">Dismiss</button>`;
   noticeColumn().prepend(bar);
-  bar.querySelector('#kiln-srcfail-x').onclick = () => bar.remove();
+  // Put away, or undone: the change before it that did not reach the site either still stops the next one, so it is told now.
+  const over = () => { failedBuilds.delete(entry.sha); bar.remove(); const before = [...failedBuilds.values()].pop(); if (before) buildFailedNotice(before.entry, before.hostSaid); return !before; };
+  bar.querySelector('#kiln-srcfail-x').onclick = over;
   const btn = bar.querySelector('#kiln-srcfail-undo');
   btn.onclick = async () => {
     btn.disabled = true;
     // Published in this visit, as one page: the undo that also puts the edits back on the page, unpublished.
-    if (state.lastRecord?.sha === entry.sha) { bar.remove(); await undoPublish(state.lastRecord); return; }
+    if (state.lastRecord?.sha === entry.sha) { if (await undoPublish(state.lastRecord, { reached: false })) over(); else btn.disabled = false; return; }
     setStatus('Undoing that change…', 'saving');
     try {
       const r = await whileSending(() => takeChangeBack({ gh: state.gh, repo: cfg.repo, branch: cfg.branch || 'main', sha: entry.sha }));
       if (!r.ok) { setStatus(r.reason === 'changed' ? TAKEN_BACK_CHANGED : TAKEN_BACK_MANY, 'error'); return; }
-      bar.remove();
+      const none = over();
       _sitePagesCache = null;
       if (r.paths.includes(state.page?.path)) await loadPageSource().catch(err => console.warn('[kiln] the page could not be read back after an undo', err));
-      setStatus(TAKEN_BACK, 'saved', { hold: 12000 });
+      if (none) setStatus(TAKEN_BACK, 'saved', { hold: 12000 });
     } catch (err) {
       console.error('[kiln] take back', err);
       btn.disabled = false;
@@ -7351,10 +7377,13 @@ function runJournal() {
       // superseded builds, so a commit's own deployment can hang forever while
       // the change ships inside a later build. The url/compare probe below
       // still decides. Polled every 2nd tick (12s) to stay polite via proxy.
-      if (e.sha && !e.deployed && state.gh && journalTickN % 2 === 1) {
+      if (e.sha && !e.deployed && !e.passed && state.gh && journalTickN % 2 === 1) {
         try {
           const { state: ds, said: hostSaid } = await deployStory(state.gh, cfg.repo, e.sha);
-          if (ds === 'failure' || ds === 'error') {
+          if ((ds === 'failure' || ds === 'error') && causeOf(hostSaid)?.code === 'stopped'
+            && (await branchHead(state.gh, cfg.repo, cfg.branch || 'main')).sha !== e.sha) {
+            e.passed = true;   // the host left it for a newer change, which carries this one: whether it is live, the page itself says
+          } else if (ds === 'failure' || ds === 'error') {
             buildFailedNotice(e, hostSaid);
             failed = true;
             continue;                       // drop the entry — it will never go live
@@ -8936,17 +8965,18 @@ function pageSettingsPanel() {
         <span><strong>Delete this page</strong><small>Removes ${escapeHtml(state.page.path)} from the site.${listed ? ' Deleted pages, in Search &amp; jump, can bring it back.' : ''}</small></span>
         <button class="kiln-btn-ghost" id="kiln-ps-del">Delete page…</button>
       </div>` : ''}`);
+  const boxes = { title: 'title', description: 'desc', ogImage: 'ogimg', shareTitle: 'sharetitle', shareDescription: 'sharedesc' };
+  const inBoxes = () => Object.fromEntries(Object.entries(boxes).map(([k, id]) => [k, m.querySelector('#kiln-ps-' + id)?.value]));
+  const first = inBoxes();
   m.querySelector('#kiln-ps-go').onclick = async () => {
-    const title = m.querySelector('#kiln-ps-title').value;
-    const description = m.querySelector('#kiln-ps-desc').value;
-    const ogImage = m.querySelector('#kiln-ps-ogimg').value;
-    const shareTitle = m.querySelector('#kiln-ps-sharetitle')?.value, shareDescription = m.querySelector('#kiln-ps-sharedesc')?.value;
+    // Only a box that was changed is written: whatever else the page says, and whatever somebody saved meanwhile, stays.
+    const changes = Object.fromEntries(Object.entries(inBoxes()).filter(([k, v]) => v !== first[k]));
     const status = m.querySelector('#kiln-ps-status');
     if (cfg.sandbox) { status.textContent = demoSays('pagesettings'); return; }
     status.textContent = 'Publishing…';
     try {
       const result = await whileSending(() => editFile(state.gh, cfg.repo, state.page.path, cfg.branch || 'main',
-        (text) => editHead(text, { title, description, ogImage, shareTitle, shareDescription }),
+        (text) => editHead(text, changes),
         `Page settings: ${state.page.path} (via Kiln)`));
       if (result.unchanged) { status.textContent = 'Nothing changed.'; return; }
       await loadPageSource();
@@ -9003,7 +9033,10 @@ async function whatLeadsHere(what) {
       within(fetch(location.pathname, { method: 'HEAD', cache: 'no-store' }), 5000).then(r => r?.headers || null, () => null)]);
     const links = await linksOffered({ ...what, text: state.page.text, site }).catch(() => null);
     const alone = rel !== 'index.html' && !site.files.has(besideIt(rel));   // (about.html beside about/index.html: the other answers there)
-    return { links, lead: alone && readsForwards({ files: site.files, host: location.hostname, heads }) ? forwardChoices(site.pages, rel, hrefOf) : null };
+    let asks = alone && site.whole && readsForwards({ files: site.files, host: location.hostname, heads });
+    // Not offered where it could not be done: an address such a file cannot name, or one the site has lines of its own for.
+    if (asks) asks = canForward(site.files.has(FORWARDS_FILE) ? (await getFile(what.gh, what.repo, (root ? root + '/' : '') + FORWARDS_FILE, site.head.sha)).text : '', rel);
+    return { links, lead: asks ? forwardChoices(site.pages, rel, hrefOf) : null };
   } catch { return { links: null, lead: null }; }
 }
 
@@ -10859,6 +10892,7 @@ async function annotateElement(el, kind, key) {
 /** Apply all staged structural changes (annotate/unannotate) to raw page HTML. */
 function applyStructural(text, ops) {
   let t = text;
+  const swappedAt = [];   // the places, in the file as it was, of the old forms that have given way so far
   for (const s of (ops || state.pendingStructural)) {
     if (s.form) continue;   // a form the service has not kept yet is never written to the page (settleForms keeps it first)
     if (s.op === 'annotate') t = annotateNthTag(t, s.tag, s.nth, s.attrs) || t;
@@ -10867,7 +10901,11 @@ function applyStructural(text, ops) {
     else if (s.op === 'removeSection') { const out = removeKilnSection(t, s.key); if (out !== null) t = out; }
     else if (s.op === 'replaceForm') { const out = replaceKilnForm(t, s.id, s.html); if (out !== null) t = out; }
     else if (s.op === 'removeForm') { const out = removeKilnForm(t, s.id); if (out !== null) t = out; }
-    else if (s.op === 'swapForm') { const out = replaceOldForm(t, s.at, s.html, wordsKept); if (out !== null) t = out; }
+    else if (s.op === 'swapForm') {
+      // Two forms that ask for the same are told apart by their place, which each one replaced before it changes.
+      const out = replaceOldForm(t, oldFormAfter(s.at, swappedAt), s.html, wordsKept);
+      if (out !== null) { t = out; swappedAt.push(s.at.nth); }
+    }
     else if (s.op === 'insertAfter') {
       // Place after the chosen element; if it can't be found in source anymore
       // (page changed underneath us), fall back to the end of <main>.

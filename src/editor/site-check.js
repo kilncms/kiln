@@ -89,16 +89,51 @@ function functionAnswers(file, place) {
   return want.length === steps.length;
 }
 
-/** Where a host keeps its rules besides `_redirects`. What they say is not worked out: an address named in one of them counts as answered. */
+/** Where a host keeps its rules besides `_redirects`. */
 export const HOST_RULES = ['netlify.toml', 'vercel.json', '.htaccess'];
 
-/** Does something answer at this place of the site? `files`: its files; `rules`: its `_redirects`; `named`: the text of HOST_RULES. */
-export function answers(place, files, rules = '', named = '') {
+/**
+ * The addresses the site's rules answer, as they write them. Only rules that
+ * lead somewhere: one that sets a header, or says "not found" itself, answers
+ * nothing. `named`: the text of each of HOST_RULES the site has, by its name.
+ */
+export function ruledAddresses(rules = '', named = {}) {
+  const out = [];
+  const add = (from) => { const a = String(from || '').replace(/^https?:\/\/[^/]+/i, ''); if (a.startsWith('/')) out.push(a); };
+  for (const line of String(rules).split('\n')) {
+    const [from = '', , ...more] = line.trim().split(/\s+/);
+    if (from && !from.startsWith('#') && !more.some(x => /^4\d\d!?$/.test(x))) add(from);
+  }
+  // [[redirects]] and [[edge_functions]] of a netlify.toml: `from`, or `path`
+  for (const part of String(named['netlify.toml'] || '').split(/^\s*(?=\[)/m)) {
+    if (!/^\[\[\s*(?:redirects|edge_functions)\s*\]\]/.test(part) || /^\s*status\s*=\s*4\d\d/m.test(part)) continue;
+    add(/^\s*(?:from|path)\s*=\s*["']([^"']+)["']/m.exec(part)?.[1]);
+  }
+  let vercel = {};
+  try { vercel = JSON.parse(named['vercel.json'] || '{}') || {}; } catch { /* not readable: it names nothing */ }
+  const list = (v) => (Array.isArray(v) ? v : Array.isArray(v?.afterFiles) ? [...(v.beforeFiles || []), ...v.afterFiles, ...(v.fallback || [])] : []);
+  for (const r of [...list(vercel.redirects), ...list(vercel.rewrites)]) add(r?.source);
+  for (const r of list(vercel.routes)) if (r?.src && !(r.status >= 400) && (r.dest || r.status)) add(`/${String(r.src).replace(/^\^?\/?/, '').replace(/\$$/, '')}`);
+  for (const line of String(named['.htaccess'] || '').split('\n')) {
+    const [word = '', ...rest] = line.trim().split(/\s+/);
+    if (/^RewriteRule$/i.test(word) && rest[1] !== '-') add(`/${(rest[0] || '').replace(/^\^?\/?/, '').replace(/\/?\??\$$/, '')}`);
+    else if (/^Redirect(?:Match|Permanent|Temp)?$/i.test(word) && !/^(?:4\d\d|gone)$/i.test(rest[0])) add((rest.find(x => /^\^?\//.test(x)) || '').replace(/^\^/, '').replace(/\$$/, ''));
+  }
+  return out;
+}
+
+/**
+ * Does the site answer every address, whatever it is? A program that takes them
+ * all, or a rule for all of them: whether a link is dead cannot be told then.
+ */
+export const answersAll = (files, ruled = []) => ['kiln-no-such-page', 'kiln/no/such/page'].some(place => answers(place, files, ruled));
+
+/** Does something answer at this place of the site? `files`: its files; `ruled`: ruledAddresses. */
+export function answers(place, files, ruled = []) {
   if (['.html', '.htm', place ? '/index.html' : 'index.html', place ? '/index.htm' : 'index.htm'].some(end => files.has(place + end)) || (place && files.has(place))) return true;
   if (/^(?:cdn-cgi|\.netlify|members)(?:\/|$)/.test(place) || files.has('_worker.js')) return true;   // the host's own, and what Kiln's members area answers
   for (const f of files.keys()) if (/^functions\/.*\.[cm]?[jt]sx?$/.test(f) && functionAnswers(f, place)) return true;
-  return String(rules).split('\n').some(line => { const from = line.trim().split(/\s+/)[0]; return from.startsWith('/') && takesIn(from, place); })
-    || (String(named).match(/(?<=["'\s])\/[^\s"',]*/g) || []).some(from => takesIn(from, place));
+  return ruled.some(from => takesIn(from, place));
 }
 
 const group = (map, key, make) => { if (!map.has(key)) map.set(key, make()); return map.get(key); };
@@ -109,7 +144,7 @@ const group = (map, key, make) => { if (!map.has(key)) map.set(key, make()); ret
  * kinds, the ones that lose a visitor first: { kind, rows: [{ pages, … }] }.
  * The pages of a row are files.
  */
-export function findings({ pages, files, rules = '', named = '', robots = '', hosts = [] }) {
+export function findings({ pages, files, ruled = [], robots = '', hosts = [] }) {
   const dead = new Map(), parts = new Map(), lost = new Map(), bare = new Map(), heavy = new Map(), titles = new Map();
   const pageAt = (place) => [`${place}.html`, `${place}/index.html`, place === '' ? 'index.html' : ''].find(f => f && pages.has(f));
   const noTitle = [], noDescription = [], hidden = [];
@@ -121,7 +156,7 @@ export function findings({ pages, files, rules = '', named = '', robots = '', ho
     for (const l of f.links) {
       const [address, part = ''] = l.href.trim().split('#'), place = address ? leadsTo(address, rel, hosts) : placeOf(`/${rel}`, '');
       if (place === null) continue;
-      if (address && !answers(place, files, rules, named)) { const g = group(dead, place, () => ({ place, address: address.replace(/\?.*$/, ''), said: '', pages: new Set() })); g.said ||= l.said; g.pages.add(rel); continue; }
+      if (address && !answers(place, files, ruled)) { const g = group(dead, place, () => ({ place, address: address.replace(/\?.*$/, ''), said: '', pages: new Set() })); g.said ||= l.said; g.pages.add(rel); continue; }
       const at = pageAt(place);
       short ||= !!place && at === `${place}.html` && !/\.html?(?:$|\?)/i.test(address);
       if (!part || !at || /^(?:top|!|\/)|[=~&]/i.test(part)) continue;
@@ -196,7 +231,7 @@ export function relinked(html, rel, { place, to, hosts = [] }) {
   return out;
 }
 
-/** Point a dead address at the page that was meant, on every page that has it, as one change: { commit, before, pages }. */
+/** Point a dead address at the page that was meant, on every page that has it, as one change: { commit, before, pages, texts }. */
 export async function relink({ gh, repo, branch, root = '', pages, place, to, hosts, said }) {
   const r = await commitFresh(gh, repo, branch, async ({ head, list, read }) => {
     const there = new Map(((await list()).tree || []).filter(t => t.type === 'blob').map(t => [t.path, t.sha])), files = [];
@@ -207,7 +242,7 @@ export async function relink({ gh, repo, branch, root = '', pages, place, to, ho
     }
     return { files, before: head.sha, message: `Links to ${said} lead to ${to} (via Kiln)` };
   });
-  return { commit: r.commit, before: r.before, pages: r.files.length };
+  return { commit: r.commit, before: r.before, pages: r.files.length, texts: new Map(r.files.map(f => [f.path.slice(root.length), f.text.replace(/^\ufeff/, '')])) };
 }
 
 /**
@@ -216,7 +251,7 @@ export async function relink({ gh, repo, branch, root = '', pages, place, to, ho
 export function siteReader({ gh, repo, branch, root: at0 = '', hosts = [] }) {
   const bare = String(at0 || '').replace(/^\/+|\/+$/g, ''), root = bare ? `${bare}/` : '';
   const pages = new Map(), unread = [];
-  let site = null, rules = '', named = '', robots = '', todo = [];
+  let site = null, ruled = [], robots = '', todo = [];
   const text = (rel) => getFile(gh, repo, root + rel, site.head.sha).then(f => f.text, (err) => { if (err.status === 404 || err.code === 'NOT_UTF8') return null; throw err; });
   return {
     root,
@@ -228,7 +263,7 @@ export function siteReader({ gh, repo, branch, root: at0 = '', hosts = [] }) {
         site = await lookAtSite({ gh, repo, branch, root });
         todo = [...site.pages].sort((a, b) => (b === 'index.html') - (a === 'index.html') || a.split('/').length - b.split('/').length || (a < b ? -1 : 1));
         const [r, b, ...more] = await Promise.all([FORWARDS_FILE, 'robots.txt', ...HOST_RULES].map(async f => (site.files.has(f) ? await text(f) || '' : '')));
-        [rules, robots, named] = [r, b, more.join('\n')];
+        [ruled, robots] = [ruledAddresses(r, Object.fromEntries(HOST_RULES.map((f, i) => [f, more[i]]))), b];
       }
       const now = todo.slice(0, PAGES_AT_ONCE);
       let done = 0;
@@ -240,8 +275,12 @@ export function siteReader({ gh, repo, branch, root: at0 = '', hosts = [] }) {
         todo.splice(0, some.length);
         onStep(done += some.length, now.length);
       }
-      return findings({ pages, files: site.files, rules, named, robots, hosts });
+      return findings({ pages, files: site.files, ruled, robots, hosts });
     },
+    /** Whether a dead link could be told on this site at all. */
+    get judged() { return !site || !answersAll(site.files, ruled); },
+    /** Pages that were changed since they were read: a Map of file → text. */
+    changed(texts) { for (const [rel, t] of texts) if (pages.has(rel)) pages.set(rel, factsOf(t)); },
   };
 }
 
@@ -288,7 +327,9 @@ export function rowSays(kind, r) {
   if (kind === 'twice') return { what: `“${r.title.slice(0, 80)}”`, where: onPages(r.pages) };
   return { what: '', where: '' };
 }
-export const ALL_GOOD = (n) => `Nothing to put right. ${n === 1 ? 'The page was read' : `All ${n} pages were read`}: the links lead somewhere, the pictures are there, and search engines find every page.`;
+export const ALL_GOOD = (n, judged = true) => `Nothing to put right. ${n === 1 ? 'The page was read' : `All ${n} pages were read`}: ${judged ? 'the links lead somewhere, ' : ''}the pictures are there, and search engines find every page.${judged ? '' : ` ${NOT_JUDGED}`}`;
+/** A rule or a program of the site answers whatever is asked for. */
+export const NOT_JUDGED = 'Its links were not checked: a rule of this site answers every address.';
 
 /**
  * The dialog. `deps`: gh, repo, branch, root, hosts, modal, escapeHtml,
@@ -339,7 +380,8 @@ export function siteCheckPanel(deps) {
         const w = kindSays(k), rows = k.rows.map((r, i) => row(k.kind, r, i));
         return `<section class="kiln-sc-kind" data-kind="${k.kind}"><h4 class="kiln-sc-head">${esc(w.head)}</h4>${w.why ? `<p class="kiln-dim">${esc(w.why)}</p>` : ''}
           <ul>${rows.slice(0, ROWS_SHOWN).join('')}</ul>${rows.length > ROWS_SHOWN ? `<details><summary>${rows.length - ROWS_SHOWN} more</summary><ul>${rows.slice(ROWS_SHOWN).join('')}</ul></details>` : ''}</section>`;
-      }).join('') : `<p>${esc(left ? 'Nothing to put right on these pages.' : ALL_GOOD(reader.read - reader.unread.length))}</p>`}
+      }).join('') : `<p>${esc(left ? 'Nothing to put right on these pages.' : ALL_GOOD(reader.read - reader.unread.length, reader.judged))}</p>`}
+      ${reader.judged || (!n && !left) ? '' : `<p class="kiln-dim">${esc(NOT_JUDGED)}</p>`}
       ${reader.unread.length ? `<p class="kiln-dim">Not read: ${esc(reader.unread.slice(0, 5).map(pageAddress).join(', '))}${reader.unread.length > 5 ? ` and ${reader.unread.length - 5} more` : ''}.</p>` : ''}
       ${left ? `<div class="kiln-modal-actions"><button type="button" class="kiln-btn-publish" id="kiln-sc-more">Read ${left > PAGES_AT_ONCE ? `the next ${PAGES_AT_ONCE}` : left === 1 ? 'the last page' : `the other ${left}`}</button></div>` : ''}`;
     for (const b of box.querySelectorAll('[data-page]')) b.onclick = () => open(b.dataset.page);
@@ -361,6 +403,7 @@ export function siteCheckPanel(deps) {
       li.classList.add('kiln-sc-done');
       li.insertAdjacentHTML('beforeend', `<span class="kiln-sc-ok">${done.commit ? `Leads to ${esc(r.meant)} now, on ${done.pages === 1 ? 'one page' : `${done.pages} pages`}.` : 'Somebody has changed it already.'}</span>`);
       said.textContent = '';
+      reader.changed(done.texts);
       if (done.commit) wrote({ commit: done.commit, pages: r.pages.map(p => reader.root + p) });
     } catch (err) {
       btn.disabled = false;

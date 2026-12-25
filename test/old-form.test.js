@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { parse } from 'parse5';
 import { readOldForm, wordsKept, oldFormLine, leftOutLine } from '../src/editor/old-form.js';
-import { formSign, findOldForm, replaceOldForm, replaceKilnForm, indexHtml } from '../src/engine.js';
+import { formSign, findOldForm, replaceOldForm, replaceKilnForm, indexHtml, oldFormAfter } from '../src/engine.js';
 import { findAll, attrOf } from '../src/editor/page-from-page.js';
 import { FORM_TYPES, formForService, formProblem, formHtml } from '../src/editor/forms-panel.js';
 import { cleanForm } from '../worker/forms.js';
@@ -124,8 +124,13 @@ test('left alone too: a form another service answers, or that something of the s
   for (const a of ['action="https://formspree.io/f/abc"', 'action="https://oak.us1.list-manage.com/subscribe/post"', 'action="https://forms.hsforms.com/submit"', 'action="https://docs.google.com/forms/d/e/1/formResponse"', 'name="contact" data-netlify="true"', 'netlify', 'action="mailto:hi@oak.example"', 'method="dialog"', 'hx-post="/send"', 'action="/api/contact"', 'action="/.netlify/functions/send"', 'onsubmit="return send(this)"']) assert.equal(goes(a), true, a);
   assert.equal(goes('id="contact"', '<script src="/js/site.js"></script>'), true, 'a script of the site’s own may send it');
   assert.equal(goes('id="contact"', '<script>addEventListener("submit", send)</script>'), true);
-  // …and what goes nowhere on plain files
-  for (const a of ['', 'action=""', 'action="#"', 'action="/contact"', 'action="/send.php" method="post"', 'action="https://www.oakbakery.example/contact"', 'class="w-form-x wf-form-Contact" data-name="Contact"']) assert.equal(goes(a), false, a);
+  // A form that posts, or that names an address of this site, may have a program behind it that the page does not show…
+  const behind = ['action="/contact"', 'method="post"', 'action="/send.php" method="post"', 'action="https://www.oakbakery.example/contact"'];
+  for (const a of behind) assert.equal(goes(a), true, a);
+  // …which a page Kiln copied from elsewhere has not: what answered there stayed there.
+  for (const a of behind) assert.equal(goes(a, '<link rel="stylesheet" href="/assets/rescued/site.css">'), false, `${a}, copied`);
+  // And what goes nowhere on any plain page.
+  for (const a of ['', 'action=""', 'action="#"', 'method="get"', 'class="w-form-x wf-form-Contact" data-name="Contact"', 'action="/wp-admin/admin-ajax.php" method="post"']) assert.equal(goes(a), false, a);
   assert.equal(goes('id="contact"', '<script src="/assets/kiln.js" defer></script><script src="https://www.googletagmanager.com/gtag/js?id=G"></script><script type="application/ld+json">{"a":"submit"}</script>'), false, 'Kiln’s own script, a visit counter and data send no form');
   assert.equal(goes('class="wpforms-form"', '<script src="/js/site.js"></script>'), false, 'a builder’s form, whatever else runs');
   assert.equal(goes('action="https://oldoak.example/contact"', '<link rel="canonical" href="https://oldoak.example/contact">'), false, 'the old site, by the address the page still names');
@@ -145,6 +150,19 @@ test('in the page’s file: only the old form gives way, its place keeps its id 
   // Nothing of a question goes with the words above it.
   const cf = page('<form class="wpforms-form"><div class="head"><h3>Book</h3><p>“*” indicates required fields</p></div><p>Tell us when you would like to come.</p><div><label for="n">What is your full name</label><input id="n"></div><button>Go</button></form>');
   assert.deepEqual(wordsKept(findOldForm(cf, place(cf))).above.map(n => n.tagName), ['h3', 'p']);
+});
+
+test('two of three forms that ask for the same are replaced in one go: each the one that was pressed', () => {
+  const one = (n) => `<form id="f${n}">${ASKS}</form>`, raw = page([1, 2, 3].map(one).join('<hr>'));
+  const signOf = place(raw, 0).sign, swaps = [{ nth: 0, sign: signOf }, { nth: 1, sign: signOf }];
+  for (const order of [swaps, [...swaps].reverse()]) {
+    const gone = [];
+    let t = raw;
+    for (const at of order) { t = replaceOldForm(t, oldFormAfter(at, gone), `<form data-kiln-form="x">${at.nth}</form>`, wordsKept); gone.push(at.nth); }
+    assert.match(t, /<div id="f1">\s*<form data-kiln-form="x">0<\/form>/);
+    assert.match(t, /<div id="f2">\s*<form data-kiln-form="x">1<\/form>/);
+    assert.ok(t.includes(one(3)), 'the third is not touched');
+  }
 });
 
 test('a note under the questions stays under the new form: it may say what is done with the answers', () => {

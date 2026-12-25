@@ -1,7 +1,7 @@
 /** The address of a deleted page leads on (src/editor/forwarding.js). */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { addressesOf, readsForwards, withForward, withoutForward, forwardedByKiln, withoutFromSitemap, forwardChoices } from '../src/editor/forwarding.js';
+import { canForward, addressesOf, readsForwards, withForward, withoutForward, forwardedByKiln, withoutFromSitemap, forwardChoices } from '../src/editor/forwarding.js';
 import { hrefOf, isTaken } from '../src/editor/new-from-site.js';
 import { redirectsThatFit } from '../worker/settings-files.js';
 
@@ -75,4 +75,13 @@ test('an address that was given up counts as taken until its lines are out', () 
   const text = withForward('', 'about.html', '/');
   assert.ok(isTaken(new Map(), 'about/index.html', text));
   assert.ok(!isTaken(new Map(), 'about/index.html', withoutForward(text, 'about/index.html')));
+});
+
+test('forwarding is asked about only where it can be done, and the sitemap is right either way', () => {
+  assert.equal(canForward('', 'about.html'), true);
+  assert.equal(canForward('', 'our team.html'), false, 'a line of that file ends at a space');
+  assert.equal(canForward('/about /us 301\n/about/ /us 301\n/about.html /us 301\n', 'about.html'), false, 'the site has lines of its own');
+  assert.equal(canForward('/about /us 301\n', 'about.html'), true, 'and still has room for the others');
+  const map = '<urlset><url><loc>https://a.example/our%20team</loc></url><url><loc>https://a.example/</loc></url></urlset>';
+  assert.equal(withoutFromSitemap(map, 'our team.html'), '<urlset><url><loc>https://a.example/</loc></url></urlset>');
 });

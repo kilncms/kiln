@@ -32,7 +32,7 @@ const marksOf = (n) => `${attrOf(n, 'id') || ''} ${attrOf(n, 'class') || ''} ${n
 const BUILDER_HOST = /(^|\.)(squarespace\.com|wix\.com|wixsite\.com|wixstudio\.(com|io)|editorx\.io|weebly\.com|wordpress\.com|webflow\.(io|com)|godaddysites\.com|myshopify\.com|jimdo(site|free)?\.com|strikingly\.com|square\.site)$/i;
 // What the builders and the WordPress form plugins call their forms: each is sent by the builder's own script or server.
 const BUILDER_FORM = /wixui-form|react-form-contents|\bsqs-|\bwpcf7|\bwpforms|\bgform|\bnf-form|\belementor-form|\bfrm[-_]|\bfluentform|\bff-el|\bforminator|\bet_pb_contact|\bw-form|\bwsite-form|\bjetpack|\bcontact-form-\d|\bmc4wp|^email-form|\bwf-form|\bninja-forms/i;
-const BUILDER_PATH = /\/wp-(admin|json|content|includes)\b|\.(php|aspx?|cgi|pl|jsp|cfm)$|^\/_api\b/i;
+const BUILDER_PATH = /\/wp-(admin|json|content|includes)\b|^\/_api\b/i;
 // A path a host may answer with a program of the site's own.
 const PROGRAM = /^\/(api|functions?|\.netlify|_)[/\w.-]*/i;
 const SHOP = /\b(cart|checkout|basket|payment|billing|donat(e|ion)|variations_form|product-form|add-to-cart)\b/i;
@@ -47,6 +47,9 @@ const runsScripts = (doc) => !!find(doc, n => n.tagName === 'script' && !/json|t
   && (attrOf(n, 'src') ? !HARMLESS.test(attrOf(n, 'src')) : /submit|fetch\s*\(|XMLHttpRequest|sendBeacon/.test((n.childNodes || []).map(c => c.value || '').join(''))));
 
 const bare = (host) => String(host || '').toLowerCase().replace(/^www\./, '');
+
+/** A page Kiln copied from somewhere else: its pictures and styles stand in the copier's folder. What answered behind it stayed where it was. */
+const isCopy = (doc) => !!find(doc, n => ['src', 'href', 'srcset', 'content'].some(a => /(^|[\s/])assets\/rescued\//.test(attrOf(n, a) || '')));
 
 /** True when nothing a visitor writes in this form reaches anybody. `page` is the page's address; `doc` the whole page, which may name the old site's address as its own. */
 function goesNowhere(form, doc, page) {
@@ -67,7 +70,10 @@ function goesNowhere(form, doc, page) {
     if (BUILDER_PATH.test(to.pathname)) return true;
     if (PROGRAM.test(to.pathname)) return false;
   }
-  return builders || !(attrOf(form, 'onsubmit') || runsScripts(doc));
+  if (builders) return true;
+  if (attrOf(form, 'onsubmit') || runsScripts(doc)) return false;
+  // Whoever wrote a form that posts, or one with an address on this site, may well have a program behind it, which the page does not show.
+  return isCopy(doc) || (!to && (attrOf(form, 'method') || 'get').toLowerCase() !== 'post');
 }
 
 /** True when it is a form for something else than writing to the owner: a search, a sign-in, a shop, a comment, or the one form some sites put round a whole page. */

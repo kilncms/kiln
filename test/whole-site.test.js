@@ -132,3 +132,14 @@ test('it is the owner\'s, for sites whose pages are files, and it says what it d
   const main = readFileSync(new URL('../src/editor/main.js', import.meta.url), 'utf8');
   assert.match(main, /openWholeSite: takesWholeSiteBack\(\) \? openWholeSite : null/);
 });
+
+test('only what the branch itself went through is a day to go back to: the changes of a branch that was merged in are not', () => {
+  const c = (sha, at, ...parents) => ({ sha, parents: parents.map(p => ({ sha: p })), commit: { message: sha, author: { name: 'Ada' }, committer: { date: `2026-12-${at}` } } });
+  const list = [c('now', '25T15:00:00', 'merge'), c('merge', '25T12:00:00', 'b', 'side2'), c('side2', '25T11:00:00', 'side1'), c('side1', '24T22:00:00', 'a'), c('b', '24T10:00:00', 'a'), c('a', '23T10:00:00')];
+  assert.deepEqual(daysOf(list, { now: 'now' }).map(d => d.changes.map(x => x.sha)), [['merge'], ['b'], ['a']]);
+});
+
+test('the members’ sign-in page and the proofs of who owns the site stay', () => {
+  for (const f of ['members-login.html', 'google0123456789abcdef.html', 'pinterest-1a2b3.html', 'yandex_0a1b2c3d.html']) assert.equal(staysAsItIs(f), true, f);
+  for (const f of ['members/index.html', 'google.html', 'our-google-reviews.html', 'pinterest.html']) assert.equal(staysAsItIs(f), false, f);
+});
