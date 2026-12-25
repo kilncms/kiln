@@ -195,24 +195,34 @@ function buttonOf(form) {
   return hasWord(words) ? oneLine(words).slice(0, 80) : 'Send';
 }
 
+// What a form says once it is sent, or when a box is left empty. The new form has words of its own for both.
+const SAID_LATER = /\b(success|error|fail(ed|ure)?|done|response|validation|thank-?you|message-sent|confirmation|screen-reader|sr-only|visually-hidden)\b/i;
+
 /**
- * What the form shows above its first question and is not part of a question: a heading, a line that says what it is
- * for, a picture. It stays on the page over the new form (engine.js oldFormSwap). Elements of the file, whole.
+ * What the form shows besides its questions, and that stays on the page with the new form (engine.js oldFormSwap):
+ *   above   before the first question: a heading, a line that says what it is for, a picture;
+ *   below   after the last one: the note that says what is done with the answers, or whom to call. It may have to be
+ *           there by law, so it never goes silently.
+ * Elements of the file, whole. What stands between two questions belongs to one of them and goes with it.
  */
-export function wordsAbove(form) {
-  const first = controlsOf(form).find(isAsked), out = [];
-  let past = false;
+export function wordsKept(form) {
+  const asked = controlsOf(form).filter(isAsked), first = asked[0], last = asked.at(-1);
+  const kept = { above: [], below: [] };
+  let where = 'above';
   const look = (n) => {
-    if (past || n === first) { past = true; return; }
-    if (within(n, first)) { els(n).forEach(look); return; }
+    if (n === first || n === last) { where = n === last ? 'below' : 'between'; return; }
+    if (within(n, first) || within(n, last)) { els(n).forEach(look); return; }
     if (CONTROL.has(n.tagName) || ['label', 'legend', 'script', 'style', 'noscript', 'template'].includes(n.tagName) || HIDES.test(attrOf(n, 'style') || '') || attrOf(n, 'hidden') !== undefined) return;
     if (find(n, x => CONTROL.has(x.tagName) || x.tagName === 'label')) { els(n).forEach(look); return; }
-    const words = textOf(n);
-    if (starred(words) || /\brequired\b/i.test(words)) { els(n).forEach(look); return; }   // "* required": the new form says that its own way
-    if (find(n, x => HEADING.test(x.tagName) || x.tagName === 'img') ? hasWord(words) || !!find(n, x => x.tagName === 'img') : words.split(' ').length >= 4) out.push(n);
+    if (where === 'between') return;
+    const words = textOf(n), linked = !!find(n, x => x.tagName === 'a' && attrOf(x, 'href') !== undefined && hasWord(textOf(x)));
+    if (starred(words) || (/\brequired\b/i.test(words) && where === 'above')) { els(n).forEach(look); return; }   // "* required": the new form says that its own way
+    if (where === 'below' && (SAID_LATER.test(marksOf(n)) || /^(alert|status)$/.test(attrOf(n, 'role') || '') || attrOf(n, 'aria-live') !== undefined || /^(thanks|thank you)\b/i.test(words))) return;
+    if (find(n, x => HEADING.test(x.tagName) || x.tagName === 'img') ? hasWord(words) || !!find(n, x => x.tagName === 'img') : linked || words.split(' ').length >= 4) kept[where].push(n);
   };
   if (first) look(form);
-  return out.filter(n => n.sourceCodeLocation?.endOffset != null);
+  const whole = (list) => list.filter(n => n.sourceCodeLocation?.endOffset != null);
+  return { above: whole(kept.above), below: whole(kept.below) };
 }
 
 /** What to call it: the heading in it or over it, in the same part of the page, or else the page's own name. */

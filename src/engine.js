@@ -482,16 +482,17 @@ export function findOldForm(raw, at) {
  * What stands in the page where the old form at `at` stood, once a Kiln form (`html`) takes its place: { start, end,
  * html }, or null when the file has no such form. A page builder places a form, and gives it its width, by the form's
  * own id and classes, so a <div> keeps those, exactly as the file has them. What the old form showed above its first
- * question (a heading, a line of text) stays too: `keep`, the elements of it that do (old-form.js wordsAbove).
+ * question (a heading, a line of text) and below its last (a note about privacy) stays too: `keep` answers the
+ * elements of it that do, { above, below } (old-form.js wordsKept).
  */
-export function oldFormSwap(raw, at, html, keep = () => []) {
+export function oldFormSwap(raw, at, html, keep = () => ({ above: [], below: [] })) {
   const form = findOldForm(raw, at);
   if (!form) return null;
   const { startOffset: start, endOffset: end, attrs = {} } = form.sourceCodeLocation;
   const cut = (loc) => raw.slice(loc.startOffset, loc.endOffset);
   const place = ['id', 'class', 'style'].filter(a => attrs[a]).map(a => ` ${cut(attrs[a])}`).join('');
-  const above = keep(form).map(n => cut(n.sourceCodeLocation)).join('\n');
-  return { start, end, html: `<div${place}>\n${above ? `${above}\n` : ''}${html}\n</div>` };
+  const { above, below } = keep(form), part = (list) => list.map(n => `${cut(n.sourceCodeLocation)}\n`).join('');
+  return { start, end, html: `<div${place}>\n${part(above)}${html}\n${part(below)}</div>` };
 }
 
 /** The page with the old form at `at` replaced (oldFormSwap), every other byte as it was. Null when the file has no such form. */

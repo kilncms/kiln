@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { parse } from 'parse5';
-import { readOldForm, wordsAbove, oldFormLine, leftOutLine } from '../src/editor/old-form.js';
+import { readOldForm, wordsKept, oldFormLine, leftOutLine } from '../src/editor/old-form.js';
 import { formSign, findOldForm, replaceOldForm, replaceKilnForm, indexHtml } from '../src/engine.js';
 import { findAll, attrOf } from '../src/editor/page-from-page.js';
 import { FORM_TYPES, formForService, formProblem, formHtml } from '../src/editor/forms-panel.js';
@@ -134,7 +134,7 @@ test('left alone too: a form another service answers, or that something of the s
 
 const KILN = formHtml({ id: 'abcdefghij0123456789', fields: [{ name: 'email', label: 'Email', type: 'email', required: true }], button: 'Sign Up' }, 'https://forms.example/f/abcdefghij0123456789');
 test('in the page’s file: only the old form gives way, its place keeps its id and classes, its heading stays, and every other byte is as it was', () => {
-  const at = place(WIX, 1), out = replaceOldForm(WIX, at, KILN, wordsAbove);
+  const at = place(WIX, 1), out = replaceOldForm(WIX, at, KILN, wordsKept);
   const from = WIX.indexOf('<form id="comp-f2"'), to = WIX.indexOf('</form>', from) + 7;
   const put = `<div id="comp-f2" class="AY comp-f2 wixui-form">\n<div id="comp-h" class="wixui-rich-text"><h2 class="font_2"><span>Bread by email</span></h2></div>\n${KILN}\n</div>`;
   assert.equal(out, WIX.slice(0, from) + put + WIX.slice(to));
@@ -144,15 +144,29 @@ test('in the page’s file: only the old form gives way, its place keeps its id 
   assert.equal(indexHtml(out).fields.size, indexHtml(WIX).fields.size);
   // Nothing of a question goes with the words above it.
   const cf = page('<form class="wpforms-form"><div class="head"><h3>Book</h3><p>“*” indicates required fields</p></div><p>Tell us when you would like to come.</p><div><label for="n">What is your full name</label><input id="n"></div><button>Go</button></form>');
-  assert.deepEqual(wordsAbove(findOldForm(cf, place(cf))).map(n => n.tagName), ['h3', 'p']);
+  assert.deepEqual(wordsKept(findOldForm(cf, place(cf))).above.map(n => n.tagName), ['h3', 'p']);
+});
+
+test('a note under the questions stays under the new form: it may say what is done with the answers', () => {
+  const NOTE = '<p class="fine">By sending this you agree to our <a href="/privacy">privacy policy</a>.</p>', CALL = '<div class="x"><p>Or call us on 555 010 2000.</p></div>';
+  const f = page(`<form class="wpcf7-form"><p><label>Your name<input name="n" required></label></p><p>We only use this to answer you.</p><p><label>Email<input name="e" type="email"></label></p>${NOTE}<div><input type="submit" value="Send">${CALL}</div>`
+    + '<div class="wpcf7-response-output" aria-hidden="true">There was an error trying to send your message.</div><p>Thank you! We will write to you soon.</p><div role="alert">Please fill in every box first.</div><small>Go!</small></form>');
+  const kept = wordsKept(findOldForm(f, place(f)));
+  assert.deepEqual([kept.above.length, kept.below.map(n => attrOf(n, 'class'))], [0, ['fine', 'x']]);
+  const out = replaceOldForm(f, place(f), KILN, wordsKept);
+  assert.equal(out, f.slice(0, f.indexOf('<form')) + `<div class="wpcf7-form">\n${KILN}\n${NOTE}\n${CALL}\n</div>` + f.slice(f.indexOf('</form>') + 7));
+  // A form of one question: above and below are told apart all the same.
+  const one = page('<form class="wixui-form"><h3>News</h3><input type="email" name="e"><p>No more than one letter a month.</p></form>');
+  const k = wordsKept(findOldForm(one, place(one)));
+  assert.deepEqual([k.above.map(n => n.tagName), k.below.map(n => n.tagName)], [['h3'], ['p']]);
 });
 
 test('the page changed since the form was pressed: the nearest form that asks for the same is it, and none is none', () => {
   const at = place(WIX, 1);
   const moved = WIX.replace('<section id="comp-s">', '<form action="/find"><input name="q"></form><section id="comp-s">').replace('Bread by email', 'Fresh bread by email');
-  const out = replaceOldForm(moved, at, KILN, wordsAbove);
+  const out = replaceOldForm(moved, at, KILN, wordsKept);
   assert.ok(out.includes('Fresh bread by email') && out.includes('<form id="comp-f1"') && !out.includes('<form id="comp-f2"'));
-  assert.equal(replaceOldForm(WIX.replace(/<footer>[\s\S]*<\/footer>/, ''), at, KILN, wordsAbove), null);
+  assert.equal(replaceOldForm(WIX.replace(/<footer>[\s\S]*<\/footer>/, ''), at, KILN, wordsKept), null);
   // The same form twice on one page: each press changes its own, in whatever order.
   const twice = page(`<form id="a">${ASKS}</form><form id="b">${ASKS}</form>`);
   const a = place(twice, 0), b = place(twice, 1), K = (id) => `<form data-kiln-form="${id}"></form>`;
