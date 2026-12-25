@@ -69,8 +69,8 @@ test('the pass: what it would mark, and nothing but marks', () => {
   assert.ok(pass.counts.fields > 0 && pass.counts.images === 1 && pass.counts.repeats === 1 && pass.counts.menu === 1);
   assert.equal(pass.html, autotag(PAGE).html);
   assert.equal(onlyAddsMarks(PAGE, pass.html), true);
-  // tables, buttons and forms are left as they were
-  assert.match(pass.html, /<table><tr><td>Mon<\/td><td>8 to 4<\/td><\/tr><\/table>/);
+  // in a table the words of each cell are marked and nothing else of it is; a form is left as it was
+  assert.match(pass.html, /<table><tr><td data-cms="\w+">Mon<\/td><td data-cms="\w+">8 to 4<\/td><\/tr><\/table>/);
   assert.match(pass.html, /<form><button>Send<\/button><\/form>/);
   // a second pass finds nothing more
   assert.deepEqual(wholePagePass(pass.html), { state: 'nothing' });
@@ -114,7 +114,8 @@ test('the question says how much, what is left alone, and how it is saved', () =
   const words = ask.body.join(' ');
   assert.match(words, /Kiln will mark 12 pieces of text, 3 pictures, 2 lists of blocks and the menu on this page\./);
   assert.match(words, /add, remove and reorder the blocks/);
-  assert.match(words, /leaves tables, buttons and forms alone, and anything that is already marked/);
+  assert.match(words, /leaves forms alone, and anything that is already marked/);
+  assert.match(words, /In a table it marks the words of each cell, not the rows\./);
   assert.match(words, /A visitor sees no difference\./);
   assert.match(words, /first pass\. Any part of it can be made plain again by clicking it in this same mode\./);
   assert.match(words, /saved at once as one change to this page, in your name\./);

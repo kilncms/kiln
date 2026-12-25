@@ -12,7 +12,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { findTwin, notHereWords } from '../src/editor/not-here.js';
+import { findTwin, notHereWords, setUpLine, onWords, linkLeaves, MAKE_LABEL } from '../src/editor/not-here.js';
 
 const main = readFileSync(new URL('../src/editor/main.js', import.meta.url), 'utf8');
 const SHOP = 'https://shop.example/shirts/';
@@ -75,4 +75,57 @@ test('wired: one listener, before the page\'s own, that leaves fields, forms and
   assert.equal((fn.match(/e\.preventDefault\(\);/g) || []).length, 2);
   // words pressed inside a block's link are still the page's own: nothing is prevented for them
   assert.doesNotMatch(fn, /inBlock: true[^\n]*preventDefault/);
+});
+
+// ── Words nobody has set up ──────────────────────────────────────────────────
+
+const owner = { words: '$25', picture: false, onIt: true, canMake: true, target: true, canEdit: true };
+
+test('words nobody set up: whoever may make them editable is told so and offered it; anyone else is told whom to ask', () => {
+  assert.deepEqual(setUpLine(owner), { text: 'This isn’t set up to be changed yet.', make: true });
+  assert.deepEqual(setUpLine({ ...owner, words: '', picture: true }), { text: 'This picture isn’t set up to be changed yet.', make: true });
+  // a page with nothing marked on it yet: the owner is offered it there too
+  assert.equal(setUpLine({ ...owner, canEdit: false }).make, true);
+  assert.deepEqual(setUpLine({ ...owner, canMake: false }), { text: 'This part isn’t set up to be changed. Ask the site’s owner.', make: false });
+  assert.equal(setUpLine({ ...owner, canMake: false, canEdit: false }), null, 'nothing here is theirs to change: no line');
+  assert.equal(MAKE_LABEL, 'Make this editable');
+});
+
+test('no line for empty space, a link that leaves, the menu, a selection, or a part the tool cannot take', () => {
+  for (const no of [{ onIt: false }, { leaves: true }, { tool: true }, { selecting: true }, { words: ' | ' }]) {
+    assert.equal(setUpLine({ ...owner, ...no }), null, JSON.stringify(no));
+    assert.equal(setUpLine({ ...owner, canMake: false, ...no }), null, JSON.stringify(no));
+  }
+  assert.equal(setUpLine({ ...owner, target: false }), null, 'no page file, or it holds a part that is marked');
+});
+
+test('on the words: near a line of them, not in the empty rest of a wide box', () => {
+  const lines = [{ left: 10, right: 60, top: 10, bottom: 30, width: 50 }, { left: 10, right: 30, top: 30, bottom: 50, width: 20 }];
+  assert.equal(onWords(lines, 40, 20), true);
+  assert.equal(onWords(lines, 63, 20), true, 'a finger is not a needle');
+  assert.equal(onWords(lines, 300, 20), false);
+  assert.equal(onWords(lines, 50, 45), false, 'beside the short last line');
+  assert.equal(onWords([], 40, 20), false);
+});
+
+test('a link that leaves the page is told from one that stays', () => {
+  const here = 'https://shop.example/menu/?a=1';
+  for (const href of ['https://shop.example/about/', 'https://other.example/', 'https://shop.example/menu/?a=1', 'https://shop.example/other/#top']) assert.equal(linkLeaves({ href, target: '' }, here), true, href);
+  for (const href of ['tel:4045550111', 'mailto:a@b.test', 'https://shop.example/menu/?a=1#cakes', 'https://shop.example/menu/?a=1#']) assert.equal(linkLeaves({ href, target: '' }, here), false, href);
+  assert.equal(linkLeaves({ href: 'https://other.example/', target: '_blank' }, here), false, 'a new tab: this page stays');
+  assert.equal(linkLeaves(null, here), false);
+});
+
+test('wired: the button opens the tool\'s own question, nothing is held back, and no line with work or an Undo in it is covered', () => {
+  const fn = main.slice(main.indexOf('function sayNotSetUp('), main.indexOf('function tapNotHere('));
+  assert.match(fn, /makeDialog\(el\)/);
+  assert.match(fn, /pickCandidate\(at\)/);
+  assert.match(fn, /canMakeEditable\(\)/);
+  assert.doesNotMatch(fn, /preventDefault|stopPropagation/);
+  assert.match(fn, /kiln-status--\(\?:saving\|error\)/);
+  assert.match(fn, /kiln-status--act/);
+  const tap = main.slice(main.indexOf('function tapNotHere('), main.indexOf('// ─── Repeatable blocks'));
+  // an owner is answered on a page where nothing is marked yet as well
+  assert.match(tap, /if \(!document\.querySelector\('\.kiln-field'\) && !canMakeEditable\(\)\) return;/);
+  assert.match(tap, /sayNotSetUp\(e, at\);\n\}/);
 });

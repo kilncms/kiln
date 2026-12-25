@@ -18,16 +18,23 @@
  * Beyond headings, paragraphs and pictures it marks a button's words, a list
  * in the main text of a page, and the pictures in the site's header (its
  * logo). It marks nothing inside a form a visitor fills in.
+ *
+ * Last it looks at the words in plain elements: a span, a box, a table's
+ * cell, a line of a list, a phone or mail link. A price, a time, a phone
+ * number, a mail address or a street address is marked wherever it stands,
+ * the site's header and footer included; any other words only in the main text
+ * of the page. What is not the page's own words is told apart in
+ * plain-words.js: icons, counters, menus, whatever a script fills in.
  */
 
 import { parse } from 'parse5';
 import { isBuilderName } from './builder-words.js';
+import { attrOf, elementChildren, textOf, wordsOf, factOf, closedThatDay, notItsWords, idsWrittenByScripts, isWorded, mostlyLinks, nameWords, wordsBeside } from './plain-words.js';
 
 const FIELD_TAGS = new Set(['h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'p', 'blockquote', 'figcaption']);
 const SKIP_SUBTREES = new Set(['script', 'style', 'svg', 'template', 'noscript']);
 const CMS_ATTRS = ['data-cms', 'data-cms-repeat', 'data-cms-menu'];
 
-const attrOf = (node, name) => node.attrs?.find(a => a.name === name)?.value;
 const hasCms = (node) => !!node.attrs?.some(a => CMS_ATTRS.includes(a.name));
 /** Marked itself in a way that makes its whole inside its own: a field, a menu, or a part that comes from a content file. */
 const ownsInside = (node) => !!node.attrs?.some(a => a.name === 'data-cms' || a.name === 'data-cms-menu' || a.name === 'data-kiln-source');
@@ -154,15 +161,6 @@ function listWords(node) {
   return out.replace(/\s+/g, ' ').trim();
 }
 
-function textOf(node) {
-  let out = '';
-  (function walk(n) {
-    if (n.nodeName === '#text') out += n.value;
-    for (const c of n.childNodes || []) walk(c);
-  })(node);
-  return out.replace(/\s+/g, ' ').trim();
-}
-
 // ── Names that say how a thing looks, not what it is ─────────────────────────
 // A field's name starts with the name of the part of the page it is in, taken
 // from an id or a class. A page styled with a utility framework (Tailwind,
@@ -211,6 +209,39 @@ export function isStylingName(name) {
   return MAYBE_ROOTS.has(root) && (/^\d/.test(last) || SETTINGS.has(last));
 }
 
+// ── Words in plain elements ──────────────────────────────────────────────────
+// An element counts when it holds words itself and nothing but word markup
+// inside. A cell, a term or an address counts too when its words are all in
+// markup (<td><b>$5</b></td>): the whole cell is what a person means to change.
+const CELLS = new Set(['td', 'th', 'dt', 'dd', 'address']);
+const PLAIN_TAGS = new Set([...CELLS, 'div', 'span', 'li', 'a', 'strong', 'b', 'em', 'i', 'small', 'mark', 'time']);
+const PLAIN_INSIDE = new Set([...WORD_TAGS, 'a']);
+// A bit of a line that was given an id was given it for a script to find: "<span id="total">$40</span>".
+const isHook = (n) => WORD_TAGS.has(n.tagName) && !!attrOf(n, 'id');
+// A page keeps working only so long: every mark is a part the editor watches.
+// A table with more cells than this is a sheet of data, not a price list, and
+// all its cells are left (a part of a table marked and the rest not would only
+// puzzle); a price list of sixty rows and four columns is well inside it. And
+// on a page that already has PAGE_MOST marks, no plain words are added. Both
+// numbers count what is in the file, so a second run stops at the same place.
+const TABLE_MOST = 300;
+const PAGE_MOST = 1000;
+
+const isContactLink = (n) => n.tagName === 'a' && /^\s*(?:tel|mailto|sms):/i.test(attrOf(n, 'href') || '');
+const namedLike = (n, re) => [attrOf(n, 'id'), ...(attrOf(n, 'class') || '').split(/\s+/)].some(t => t && re.test(t.toLowerCase()));
+const PAGE_BODY = new Set(['main', 'article', 'section']);
+/** 'footer', 'header', 'beside' (a sidebar, a widget) or 'text': which part of the page something stands in. */
+function regionOf(parts) {
+  for (let i = parts.length - 1; i >= 0; i--) {
+    const a = parts[i], role = attrOf(a, 'role');
+    if (a.tagName === 'footer' || role === 'contentinfo' || namedLike(a, /^(?:site|page|main|global)?[-_]?footer(?:[-_]|$)/)) return 'footer';
+    const inBody = parts.slice(0, i).some(p => PAGE_BODY.has(p.tagName));
+    if (role === 'banner' || (!inBody && (a.tagName === 'header' || namedLike(a, /^(?:site|page|main|global|top)?[-_]?(?:header|topbar|top-bar)$/)))) return 'header';
+    if (a.tagName === 'aside' || role === 'complementary' || namedLike(a, /^(?:sidebar|widget|widget-area)$/)) return 'beside';
+  }
+  return 'text';
+}
+
 /** A name made of words, held to a length without cutting a word in half ("testimonials_s", "elementor_widg"). One long word stays whole. */
 function wholeWords(s, max) {
   if (s.length <= max) return s;
@@ -230,10 +261,6 @@ function slug(text, words = 3) {
 function signature(node) {
   const cls = (attrOf(node, 'class') || '').split(/\s+/).filter(Boolean).sort().join('.');
   return `${node.tagName}${cls ? '.' + cls : ''}`;
-}
-
-function elementChildren(node) {
-  return (node.childNodes || []).filter(n => n.tagName);
 }
 
 /**
@@ -350,6 +377,7 @@ export function autotag(raw) {
 
   // ── Repeats: a container whose element children are ≥3 same-signature blocks ──
   const repeatContainers = new Set();
+  const repeatKeys = new Map();   // this run's lists and their names, for the plain words in their blocks
   const insideRepeat = (ancestors) => ancestors.some(a => repeatContainers.has(a) || a.attrs?.some(x => x.name === 'data-cms-repeat'));
   const inMenu = (ancestors, node) => [node, ...ancestors].some(a => a === navHost || a.tagName === 'nav');
 
@@ -369,6 +397,7 @@ export function autotag(raw) {
         if (annotate(n, ` data-cms-repeat="${key}"`)) {
           counts.repeats++;
           repeatContainers.add(n);
+          repeatKeys.set(n, key);
           // Shared field keys across every block (Kiln's repeat convention).
           for (const item of elementChildren(n)) tagRepeatItem(item, key);
           return;   // don't descend further — fields are handled per item
@@ -471,6 +500,144 @@ export function autotag(raw) {
       for (const c of n.childNodes || []) if (c.tagName) tagTop(c, [...ancestors, n]);
     })(top, []);
   }
+
+  // ── Words in plain elements (see PLAIN_TAGS) ──
+  const filled = idsWrittenByScripts(doc);
+  const tableSize = new Map();
+  const inBigTable = (parts) => {
+    const table = parts.find(p => p.tagName === 'table');   // the outermost: a table in a table is the same sheet
+    if (!table) return false;
+    if (!tableSize.has(table)) {
+      let n = 0;
+      (function cells(x) { if ((x.tagName === 'td' || x.tagName === 'th') && textOf(x)) n++; for (const c of x.childNodes || []) cells(c); })(table);
+      tableSize.set(table, n);
+    }
+    return tableSize.get(table) > TABLE_MOST;
+  };
+  const isFilled = (n) => filled.has(attrOf(n, 'id'));
+  /** Something under `n` that is not the page's words (a clock, a count, an icon written as a word); an icon that is drawn and holds no words does no harm. */
+  const holdsOther = (n) => elementChildren(n).some(c => isHook(c) || isFilled(c) || (notItsWords(c) && !!textOf(c)) || holdsOther(c));
+  /** Its own words, not those of an element in it: letters or a digit, not a stray "|" or ":". */
+  const saysItself = (n) => /\p{L}{2}|\d/u.test((n.childNodes || []).filter(c => c.nodeName === '#text').map(c => c.value).join(' '));
+  /** How many elements under `n` hold words of the page themselves. */
+  const wordedUnder = (n) => elementChildren(n).filter(c => !notItsWords(c)).reduce((sum, c) => sum + (saysItself(c) ? 1 : 0) + wordedUnder(c), 0);
+
+  // What `n` holds as plain words: { text, fact, cell }, or null.
+  const plainWords = (n, parts) => {
+    const heading = FIELD_TAGS.has(n.tagName);
+    if (!heading && !PLAIN_TAGS.has(n.tagName)) return null;
+    const cell = CELLS.has(n.tagName);
+    if (!cell && !saysItself(n) && !(isContactLink(n) || heading)) return null;
+    if (!holdsOnly(n, PLAIN_INSIDE) || holdsMarked(n, marked) || holdsOther(n) || isHook(n) || isFilled(n) || (isFilled(n.parentNode) && elementChildren(n.parentNode).length === 1)) return null;
+    // Lines of a list that someone marked by hand: the ones they left are left.
+    if (n.tagName === 'li' && elementChildren(n.parentNode).some(hasCms)) return null;
+    const text = wordsOf(n), fact = factOf(text) || (closedThatDay(n, text) ? 'hours' : null);
+    if (!isWorded(text, { fact, cell })) return null;
+    if (heading && !fact) return null;   // a heading or a paragraph outside the main text keeps the handling it had
+    if (n.tagName === 'a' && !fact && !isContactLink(n)) return null;   // an ordinary link goes on being one
+    if (inBigTable(parts)) return null;
+    const linked = elementChildren(n).length > 0 && mostlyLinks(n);
+    if (linked) {
+      // Nothing but a phone or mail link in it: the link itself is marked, so its address is changed beside its words.
+      let link = n;
+      while (link.tagName !== 'a' && elementChildren(link).length === 1 && wordsOf(elementChildren(link)[0]) === text) link = elementChildren(link)[0];
+      if (isContactLink(link)) return null;
+      const table = cell && parts.find(p => p.tagName === 'table');
+      if (!fact && (!table || mostlyLinks(table))) return null;   // a row of links
+    }
+    return { text, fact, cell };
+  };
+  // Every plain element under `root` that holds words, in the order of the page.
+  const plainUnder = (root, above, found) => {
+    (function walk(n, parts) {
+      if (n !== root) {
+        if (skipped(n) || inMenu([], n) || notItsWords(n) || ownsInside(n) || marked.has(n) || attrOf(n, 'data-cms-repeat') !== undefined) return;
+        const has = plainWords(n, parts);
+        if (has) { found(n, parts, has); return; }
+        // A link whose words are all in one element ("Read more") is an
+        // ordinary link too. One with a picture, or with several texts, is a card.
+        if (n.tagName === 'a' && !isContactLink(n) && !factOf(textOf(n)) && wordedUnder(n) < 2 && !holdsTag(n, new Set(['img', 'picture']))) return;
+      }
+      for (const c of n.childNodes || []) if (c.tagName) walk(c, [...parts, n]);
+    })(root, above);
+  };
+  const partsAbove = (n) => { const out = []; for (let p = n.parentNode; p && p.tagName; p = p.parentNode) out.unshift(p); return out; };
+
+  let room = PAGE_MOST - (function count(n) {
+    return (n.tagName && (hasCms(n) || marked.has(n)) ? 1 : 0) + (n.childNodes || []).reduce((sum, c) => sum + count(c), 0);
+  })(doc);
+
+  /**
+   * The plain words of a list's blocks. The same part has the same name in
+   * every block, so what is found is sorted by where it stands: under the
+   * same elements with the same classes. Where some blocks have fewer of them
+   * than others (a dish with no price), the kind of fact tells which is
+   * missing, so a "Vegan" never takes the name of the price that is not there.
+   */
+  function tagRepeatWords(list, key) {
+    const above = [...partsAbove(list), list];
+    const inText = regionOf(above) === 'text';
+    const places = new Map();   // where → [{ n, block, has }]
+    const step = (n) => ({ tag: n.tagName, cls: (attrOf(n, 'class') || '').split(/\s+/).filter(Boolean).sort() });
+    elementChildren(list).forEach((block, at) => !ownsInside(block) && !marked.has(block) && plainUnder(block, above, (n, parts, has) => {
+      const steps = [...parts.slice(parts.indexOf(block) + 1), n].map(step);
+      const where = JSON.stringify(steps);
+      if (!places.has(where)) places.set(where, { steps, all: [] });
+      places.get(where).all.push({ n, at, has });
+    }));
+    // One place written two ways: "price" in one block, "price sale" in
+    // another. The same elements, a class in common at every step (or none on
+    // either side), and never both in one block.
+    const sameStep = (a, b) => a.tag === b.tag && ((!a.cls.length && !b.cls.length) || a.cls.some(c => b.cls.includes(c)));
+    const slots = [];
+    for (const place of places.values()) {
+      const perBlock = new Map();
+      for (const f of place.all) perBlock.set(f.at, [...(perBlock.get(f.at) || []), f]);
+      const even = new Set([...perBlock.values()].map(l => l.length)).size === 1;
+      const byName = new Map();
+      for (const found of perBlock.values()) {
+        const seen = {};
+        found.forEach((f, i) => {
+          const kind = f.has.fact || 'text';
+          const id = even ? `${i}` : `${kind} ${seen[kind] = (seen[kind] || 0) + 1}`;
+          byName.set(id, [...(byName.get(id) || []), f]);
+        });
+      }
+      for (const found of byName.values()) {
+        // "Bacon bap £6.50" is a line of a menu, "from £6.50" is a price.
+        const kinds = found.map(f => (nameWords(f.has.text).split(' ').length > 1 ? 'text' : f.has.fact || 'text'));
+        const kind = kinds.find(k => k !== 'text' && kinds.filter(x => x === k).length * 2 >= kinds.length) || 'text';
+        const twin = slots.find(s => s.kind === kind && s.steps.length === place.steps.length && s.steps.every((x, i) => sameStep(x, place.steps[i]))
+          && !s.found.some(a => found.some(b => a.at === b.at)));
+        if (twin) twin.found.push(...found); else slots.push({ kind, steps: place.steps, found });
+      }
+    }
+    const kept = slots.filter(s => inText || s.found.some(f => f.has.fact));
+    if (kept.reduce((sum, s) => sum + s.found.length, 0) > room) return;   // all of a list's blocks or none
+    for (const s of kept) {
+      const name = s.kind === 'text' ? 'text' : s.kind;
+      let k = `${key}_${name}`;
+      for (let i = 2; usedKeys.has(k); i++) k = `${key}_${name}${i}`;
+      usedKeys.add(k);
+      for (const f of s.found) if (annotate(f.n, ` data-cms="${k}"${f.n.tagName === 'time' ? ' data-cms-plain' : ''}`)) { counts.fields++; room--; }
+    }
+  }
+  for (const [list, key] of repeatKeys) tagRepeatWords(list, key);
+
+  if (body) plainUnder(body, partsAbove(body), (n, parts, { text, fact }) => {
+    if (room <= 0) return;
+    const region = regionOf([...parts, n]);
+    if (!fact && (region !== 'text' || !within(scope, n))) return;
+    // Its own words, or the words beside it when it is a number: "latte_price".
+    // A long text that only mentions a price is named by how it starts.
+    const short = text.length <= 60, kind = fact && short ? fact : '';
+    const own = closedThatDay(n, text) ? '' : nameWords(text);   // "Closed": which day is what matters
+    const words = fact || !own ? own || (fact === 'phone' || fact === 'email' ? '' : wordsBeside(n, body)) : slug(text) === 'text' ? own : text;
+    const lead = region === 'footer' || region === 'header' ? region : prefixFor(parts) ?? (placeOf(parts) === 'page' ? '' : placeOf(parts));
+    const said = words ? slug(words) : '';
+    const bits = [lead, said === 'text' && kind ? '' : said, kind].filter((b, i, all) => b && b !== all[i - 1] && !(i === 2 && all[1].split('_').includes(b)));
+    if (annotate(n, ` data-cms="${uniq(bits.join('_') || 'page_text')}"${n.tagName === 'time' ? ' data-cms-plain' : ''}`)) { counts.fields++; room--; }
+  });
 
   if (!splices.length) return { html: raw, counts };
   splices.sort((a, b) => b.offset - a.offset);

@@ -3,8 +3,8 @@
  *
  * Kiln edits only what a page marks as editable. The setup tool has always
  * offered a cautious first pass (`kiln tag`, src/autotag.js): headings,
- * paragraphs, quotes, captions, pictures, repeating blocks such as cards, and
- * the site menu. This runs that same pass for a site's owner with one press,
+ * paragraphs, quotes, captions, pictures, prices, hours and phone numbers, the
+ * cells of tables, repeating blocks such as cards, and the site menu. This runs that same pass for a site's owner with one press,
  * through the GitHub App, as one commit in their name.
  *
  * It only ever ADDS marks (`data-cms…` attributes). Every changed page is

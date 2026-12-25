@@ -98,7 +98,7 @@ test('first pass: pressing the button makes one commit in the owner\'s name that
   assert.match(index, /<h1 class="hero" data-cms="|<h1 data-cms="[a-z0-9_]+" class="hero"/, 'the heading is marked');
   assert.match(index, /data-cms-menu="main"/);
   assert.match(index, /data-cms-repeat="/);
-  assert.match(index, /<table><tr><td>Mon<\/td><td>Closed<\/td><\/tr><\/table>/, 'a table is left as it is');
+  assert.match(index, /<table><tr><td data-cms="\w+">Mon<\/td><td data-cms="\w+">Closed<\/td><\/tr><\/table>/, 'in a table the cells are marked, never the table or its rows');
   assert.match(index, /<script>var x = "<p>not a paragraph<\/p>";<\/script>/, 'nothing inside a script is marked');
   assert.equal(gh.read('style.css'), 'p{}');
   assert.equal(gh.read('notes.txt'), 'keep');
@@ -128,7 +128,7 @@ test('first pass: what the owner already marked stays as it is, and a site with 
   assert.match(now, /<h1 data-cms="my_title" data-cms-plain>Mine<\/h1>/, 'the owner\'s own mark is untouched');
   assert.match(now, /<p data-cms="[a-z0-9_]+">New words\.<\/p>/);
 
-  const done = world({ 'index.html': '<html><body><div>No headings or paragraphs here</div></body></html>' });
+  const done = world({ 'index.html': '<html><body><form><label>Your name</label><input name="who"></form></body></html>' });
   const before = done.gh.head();
   await withFetch(done.handler, async (calls) => {
     const body = await (await look(done.env)).json();
