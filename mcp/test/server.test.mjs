@@ -34,6 +34,10 @@ async function connect(fetchImpl) {
   return client;
 }
 
+/** get_fields first, as an assistant does: an edit of a page that was not read is not sent. */
+const FIELDS = { path: 'index.html', fields: { 'hero.title': { value: 'Hi', kind: 'field', rev: 'aaa-111' }, 'hero.img': { value: null, kind: 'field', rev: 'none-222' } } };
+const readPage = (client) => client.callTool({ name: 'get_fields', arguments: { path: '/' } });
+
 const textOf = (result) => result.content.map(c => c.text).join('\n');
 
 test('tools/list exposes exactly the four tools', async () => {
@@ -74,9 +78,11 @@ test('get_fields: renders keys, kinds, values (null value flagged)', async () =>
 
 test('edit_fields: happy path returns the commit URL prominently', async () => {
   const worker = mockWorker({
+    'GET /api/v1/fields': { body: FIELDS },
     'PATCH /api/v1/edits': { body: { ok: true, commit: { sha: 'abc123', url: COMMIT_URL }, applied: ['hero.title'], skipped: [] } },
   });
   const client = await connect(worker.fetchImpl);
+  await readPage(client);
   const result = await client.callTool({
     name: 'edit_fields',
     arguments: { path: '/', edits: [{ key: 'hero.title', html: 'New headline' }], message: 'freshen hero' },
@@ -85,16 +91,18 @@ test('edit_fields: happy path returns the commit URL prominently', async () => {
   const out = textOf(result);
   assert.match(out, new RegExp(`^Committed: ${COMMIT_URL}`.replace(/[/.]/g, '\\$&')));
   assert.match(out, /Applied: hero\.title/);
-  const sent = JSON.parse(worker.seen[0].init.body);
+  const sent = JSON.parse(worker.seen[1].init.body);
   assert.equal(sent.message, 'freshen hero');
-  assert.deepEqual(sent.edits, [{ key: 'hero.title', html: 'New headline' }]);
+  assert.deepEqual(sent.edits, [{ key: 'hero.title', html: 'New headline', rev: 'aaa-111' }], 'with the rev of what was read');
 });
 
 test('edit_fields: attr edit shape goes through; unchanged is a clean no-op', async () => {
   const worker = mockWorker({
+    'GET /api/v1/fields': { body: FIELDS },
     'PATCH /api/v1/edits': { body: { ok: true, unchanged: true, commit: null, applied: ['hero.img'], skipped: [] } },
   });
   const client = await connect(worker.fetchImpl);
+  await readPage(client);
   const result = await client.callTool({
     name: 'edit_fields',
     arguments: { path: '/', edits: [{ key: 'hero.img', attr: 'src', value: '/img/new.jpg' }] },
@@ -105,9 +113,11 @@ test('edit_fields: attr edit shape goes through; unchanged is a clean no-op', as
 
 test('edit_fields: 422 sanitizer rejection explains the policy', async () => {
   const worker = mockWorker({
+    'GET /api/v1/fields': { body: FIELDS },
     'PATCH /api/v1/edits': { status: 422, body: { error: 'edit contains disallowed markup', detail: 'script' } },
   });
   const client = await connect(worker.fetchImpl);
+  await readPage(client);
   const result = await client.callTool({
     name: 'edit_fields',
     arguments: { path: '/', edits: [{ key: 'hero.title', html: '<script>x()</script>' }] },
@@ -122,12 +132,14 @@ test('edit_fields: 422 sanitizer rejection explains the policy', async () => {
 
 test('edit_fields: 409 conflict suggests retrying once', async () => {
   const worker = mockWorker({
+    'GET /api/v1/fields': { body: FIELDS },
     'PATCH /api/v1/edits': { status: 409, body: { error: 'conflict: page changed while editing, try again' } },
   });
   const client = await connect(worker.fetchImpl);
+  await readPage(client);
   const result = await client.callTool({
     name: 'edit_fields',
-    arguments: { path: '/', edits: [{ key: 'k', html: 'v' }] },
+    arguments: { path: '/', edits: [{ key: 'hero.title', html: 'v' }] },
   });
   assert.ok(result.isError);
   assert.match(textOf(result), /safe to retry once/);
@@ -179,4 +191,42 @@ test('network failure surfaces as isError after the one retry', async () => {
   assert.ok(result.isError);
   assert.match(textOf(result), /network failure/);
   assert.equal(calls, 2, 'exactly one retry on network failure');
+});
+
+const editTitle = (client, html = 'New headline', path = '/') => client.callTool({ name: 'edit_fields', arguments: { path, edits: [{ key: 'hero.title', html }] } });
+
+test('edit_fields: a page that was not read is not edited', async () => {
+  const worker = mockWorker({ 'GET /api/v1/fields': { body: FIELDS }, 'PATCH /api/v1/edits': { body: { ok: true } } });
+  const client = await connect(worker.fetchImpl);
+  const before = await editTitle(client);
+  assert.ok(before.isError);
+  assert.match(textOf(before), /Nothing was sent.*get_fields/s);
+  assert.equal(worker.seen.length, 0);
+  await readPage(client);
+  assert.ok(!(await editTitle(client, 'x', 'index.html')).isError, 'the same page by its other name');
+});
+
+test('edit_fields: a suggestion is never told as a publish', async () => {
+  const worker = mockWorker({ 'GET /api/v1/fields': { body: FIELDS }, 'PATCH /api/v1/edits': { status: 202, body: { suggested: true, id: 'abcd12345678', page: 'index.html', keys: ['hero.title'], skipped: [], waiting: 1 } } });
+  const client = await connect(worker.fetchImpl);
+  await readPage(client);
+  const result = await editTitle(client);
+  assert.ok(!result.isError);
+  assert.match(textOf(result), /^Suggested, NOT published\./);
+  assert.doesNotMatch(textOf(result), /Committed|applied/i);
+});
+
+test('edit_fields: words that changed are shown, and the next edit is made over those', async () => {
+  let n = 0;
+  const worker = mockWorker({ 'GET /api/v1/fields': { body: FIELDS }, 'PATCH /api/v1/edits': () => (n++
+    ? { body: { ok: true, commit: { sha: 'abc123', url: COMMIT_URL }, applied: ['hero.title'], skipped: [], revs: { 'hero.title': 'ccc-111' } } }
+    : { status: 409, body: { error: 'Words changed.', code: 'changed', changed: [{ key: 'hero.title', current: 'Rye today', rev: 'bbb-111' }] } }) });
+  const client = await connect(worker.fetchImpl);
+  await readPage(client);
+  const refused = await editTitle(client);
+  assert.ok(refused.isError);
+  assert.match(textOf(refused), /Nothing was written.*hero\.title: "Rye today"/s);
+  assert.ok(!(await editTitle(client)).isError);
+  await editTitle(client, 'Again');
+  assert.deepEqual(worker.seen.slice(1).map(c => JSON.parse(c.init.body).edits[0].rev), ['aaa-111', 'bbb-111', 'ccc-111'], 'after its own publish it goes on without reading again');
 });

@@ -18,7 +18,8 @@ import { demoSays } from './tryout.js';
 import { askFirst, ownDialogCopy } from './own-dialogs.js';
 import { MY_TITLE, MY_LEAD, MY_NONE, MY_NOT_READ, myRows, myItem, newlyDecided, latestDecision, decidedLine, waitingLine,
   dotShown, seenKey, readSeen, keepSeen } from './my-suggestions.js';
-import { applyEdits, readValues } from '../engine.js';
+import { CLASH_COLUMNS, CLASH_LINE, CLASH_USE, clashRows } from './changed-since.js';
+import { applyEdits, readValues, wordsUnder } from '../engine.js';
 import { editFile } from '../github.js';
 
 let deps = null;
@@ -147,7 +148,10 @@ async function sendSuggestionNow(note, onStatus) {
     catch (err) { console.warn('[kiln] suggest preview', err); previewSkipped = true; }
     onStatus('Sending your suggestion…');
   }
-  const body = { repo: cfg.repo, path: state.page.path, edits, note: String(note || '').slice(0, 200) };
+  // Each edit goes with the words it replaces, as this page had them when it was
+  // opened: if the page was changed meanwhile, the owner is asked (worker/field-words.js).
+  const had = typeof state.page.text === 'string' ? wordsUnder(state.page.text, edits) : [];
+  const body = { repo: cfg.repo, path: state.page.path, edits: edits.map((e, i) => (typeof had[i] === 'string' ? { ...e, was: had[i] } : e)), note: String(note || '').slice(0, 200) };
   if (branch) { body.branch = branch; body.baseSha = baseSha; }
   const data = await ask('/suggestions', { method: 'POST', body });
   if (!data.suggestion) throw said(data.error || 'The site did not take the suggestion');
@@ -317,7 +321,7 @@ export async function suggestionsPanel() {
   const m = modal(`
     <h3>Suggestions</h3>
     <p class="kiln-dim">Approving a suggestion publishes the suggested change on top of the page as it is
-    now, saved in the name of the person who suggested it. Declining publishes nothing.</p>
+    now, saved in the name of whoever suggested it. Declining publishes nothing.</p>
     <div id="kiln-sug-list" class="kiln-inv-list">Loading…</div>
     <div id="kiln-sug-decided"></div>
     <div class="kiln-modal-actions"><button class="kiln-btn-ghost" data-close>Close</button></div>`);
@@ -346,7 +350,7 @@ async function renderSuggestions(m) {
   const open = all.filter(s => s.status === 'open');
   const decided = all.filter(s => s.status !== 'open').slice(0, 20);
 
-  list.innerHTML = open.length ? '' : '<p class="kiln-dim">Nothing waiting. Editors’ suggestions show up here.</p>';
+  list.innerHTML = open.length ? '' : '<p class="kiln-dim">Nothing waiting. Suggestions from editors and assistants show up here.</p>';
   for (const sug of open) list.appendChild(suggestionRow(m, sug));
 
   decidedBox.innerHTML = '';
@@ -376,7 +380,7 @@ function suggestionRow(m, sug) {
   const label = el('span');
   const nEdits = (sug.edits || []).length;
   label.append(
-    el('strong', '', sug.by || 'someone'),
+    el('strong', '', `Suggested by ${sug.by || 'someone'}`),   // an assistant's name ends in "(assistant)"
     el('small', '', ` ${timeAgo(sug.ts)} · ${sug.page} · ${nEdits} edit${nEdits > 1 ? 's' : ''}${sug.note ? ` · “${sug.note}”` : ''}`),
   );
   head.appendChild(label);
@@ -397,7 +401,32 @@ function suggestionRow(m, sug) {
   // the fetched live page) beside the suggested one. Plain text on both sides.
   const diff = el('div', 'kiln-sug-diff');
   diff.hidden = true;
-  wrap.append(err, diff);
+  // The three words side by side, when the page's changed after this was suggested.
+  const clash = el('div', 'kiln-sug-diff');
+  clash.hidden = true;
+  wrap.append(err, clash, diff);
+  let seen = null;   // the service's mark for the words the owner has been shown there
+  const showClash = (data) => {
+    seen = data.seen || null;
+    clash.textContent = '';
+    const cols = (cells, cls) => {
+      const row = el('div', `kiln-sug-cols kiln-sug-cols-4${cls ? ` ${cls}` : ''}`);
+      cells.forEach((text, i) => {
+        const cell = el('span', cls ? '' : ['', 'kiln-sug-was', 'kiln-sug-now', 'kiln-sug-after'][i], text);
+        if (!cls && i) cell.dataset.col = CLASH_COLUMNS[i];   // its heading, on a phone
+        row.appendChild(cell);
+      });
+      clash.appendChild(row);
+    };
+    cols(CLASH_COLUMNS, 'kiln-sug-colhead');
+    for (const cells of clashRows(data.changed, { name: humanizeKey, textOf })) cols(cells);
+    clash.hidden = false;
+    diff.hidden = true;
+    reviewBtn.textContent = 'Review';
+    approveBtn.textContent = CLASH_USE;
+    err.textContent = CLASH_LINE;
+    err.hidden = false;
+  };
   let loaded = false;
   reviewBtn.onclick = async () => {
     diff.hidden = !diff.hidden;
@@ -453,9 +482,14 @@ function suggestionRow(m, sug) {
     try {
       let data;
       try {
-        data = await deps.whileSending(() => ask('/suggestions/decide', { method: 'POST', body: { repo: cfg.repo, id: sug.id, approve, ...(note && { note }) } }));
+        data = await deps.whileSending(() => ask('/suggestions/decide', { method: 'POST', body: { repo: cfg.repo, id: sug.id, approve, ...(note && { note }), ...(approve && { seen }) } }));
       } catch (e2) {
         if (!Number.isInteger(e2.status)) throw e2;
+        if (e2.status === 409 && e2.data?.code === 'changed') {
+          showClash(e2.data);
+          approveBtn.disabled = declineBtn.disabled = false;
+          return;
+        }
         // The worker answered. An ended sign-in, a refusal and trouble are said
         // as everywhere else; 409 (page moved) and 422 (couldn't apply / guard)
         // leave the suggestion open on the worker — keep the row with an
@@ -487,7 +521,7 @@ function suggestionRow(m, sug) {
   approveBtn.onclick = () => decide(true);
   declineBtn.onclick = async () => {
     // The editor's own question (own-dialogs.js), with a box for the note.
-    const note = await askFirst(deps.modal, ownDialogCopy('decline'));
+    const note = await askFirst(deps.modal, ownDialogCopy('decline', { assistant: !!sug.assistant }));
     if (note === null) return;   // put away: nothing is declined
     decide(false, note);
   };

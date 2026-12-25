@@ -349,8 +349,9 @@ test('KLN-01 suggestions: only HTML pages can be suggested on, and a stored sugg
     const r = await call(env, 'POST', '/suggestions', { body: { repo: REPO, path: 'page.xhtml', edits: [{ key: 't', html: 'Hi' }] } });
     assert.equal(r.status, 400);
     assert.equal(r.json.error, 'suggestions are for HTML pages');
-    assert.equal((await call(env, 'POST', '/suggestions', { body: { repo: REPO, path: 'index.html', edits: [{ key: 't', html: 'Hi' }] } })).status, 200);
     assert.equal(calls.length, 0);
+    assert.equal((await call(env, 'POST', '/suggestions', { body: { repo: REPO, path: 'index.html', edits: [{ key: 't', html: 'Hi' }] } })).status, 200);
+    assert.deepEqual(calls.map(c => `${c.method} ${c.url}`), [`GET ${GH}/repos/${REPO}/contents/index.html`], 'the page is read once, for the words the suggestion replaces, and nothing is written');
   });
   // An older record aimed at an XML document: an owner's Approve does not apply it.
   const env = { ALLOWED_ORIGINS: ORIGIN, KILN: fakeKV({

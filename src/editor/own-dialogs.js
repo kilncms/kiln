@@ -64,8 +64,9 @@ export function ownDialogCopy(kind, info = {}) {
   }
   if (kind === 'decline') {
     return { title: 'Decline this suggestion?',
-      body: 'Nothing on the site changes. The person who suggested it sees that it was declined, with your note if you write one.',
-      input: { label: 'A note for them (optional)' },
+      // Nobody is behind an assistant's suggestion to read the note: it stays with the decision, for the owner.
+      body: info.assistant ? 'Nothing on the site changes.' : 'Nothing on the site changes. The person who suggested it sees that it was declined, with your note if you write one.',
+      input: { label: info.assistant ? 'A note to keep with it (optional)' : 'A note for them (optional)' },
       cancel: 'Cancel', go: 'Decline' };
   }
   if (kind === 'reads-differently') {

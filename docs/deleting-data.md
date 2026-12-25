@@ -27,13 +27,14 @@ request is answered is the operator's promise to make, in the privacy policy.
 | A Cloud dashboard sign-in (with a GitHub token) | KV `csess:…` | 30 days |
 | Connecting GitHub to an account, while it is under way: a code that works once, what GitHub answered (with a GitHub token), and how often it was started | KV `link:…`, `linkback:…`, `linkn:…` | 10 minutes; the count after 2 hours |
 | Comment threads: each message's name, email and words | KV `cmt:<owner/repo>:…` | Never |
-| Suggestions: who, their note, the edited page | KV `sug:<owner/repo>:…` | Never |
+| Suggestions of invited people: who, their note, the edited page and, until it is decided, the words on the page it would replace | KV `sug:<owner/repo>:…` | Never |
+| Suggestions of an API token: the token's name and id (no person), its note, the same words | KV `sug:<owner/repo>:…` | 30 days after the owner decided; never while they wait |
 | Scheduled publishes: who, the edits | KV `sched:…` | 14 days after they fire |
 | A line of the operator's "Needs you" that the operator hid: its kind, an account id, a site id | KV `nhide:…` | 30 days |
 | The operator's own fixed monthly costs, each a name and dollars a month (nothing about any person) | KV `ops:costs` | until the operator changes them |
 | What the operator's own paid sites add to each day's money, one amount a day (nothing about any customer) | KV `totals:own` | 400 days |
 | What customers were charged, Stripe's fees and what is left, as three totals for each of three windows (nothing about any person or payment) | KV `ops:stripe-fees` | replaced once a day |
-| API tokens: a label, folders | KV `atok:…` | After their days; never when 0 |
+| API tokens: a label, folders, what kind it is | KV `atok:…` | After their days; never when 0 |
 | When a site address was first registered (for the trial) | KV `firstseen:<origin>` | Never |
 | That a repository was removed from Kiln Cloud (keeps its tokens and schedules stopped) | KV `cloudgone:<owner/repo>` | Never; cleared if the site is added again |
 | A repository's identity (its name may be a person's login) | KV `rid:…`, `rname:…` | Never |

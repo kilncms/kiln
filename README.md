@@ -445,7 +445,8 @@ have the details.
     fonts, audio and video, each under 15 MB and checked by its first bytes. SVG and XML
     files are refused.
 - **API tokens** are made by the owner, limited by page, part and expiry, and pass the
-  same checks as an invited editor.
+  same checks as an invited editor. A new one can only suggest: its edits wait for the
+  owner, unless the owner makes one that publishes by itself.
 - **Members pages** are checked at the edge with a signed, HttpOnly, Secure cookie and sent
   `private, no-store`.
 - Formatted text is cleaned with DOMPurify before it is saved; plain-text fields are saved
