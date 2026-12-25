@@ -29,7 +29,8 @@ test('old files: counted once each, with the page that uses them; a file the sit
   const gh = fakeGitHub({ repo: 'ada/club', files: FILES });
   await withFetch(gh.handler, async (calls) => {
     const old = await filesAtOldAddress({ token: 'inst-token', repo: 'ada/club', name: N });
-    assert.deepEqual({ ...old, sentence: null }, { count: 3, all: true, sentence: null, files: [
+    assert.ok(old.sentence.endsWith(old.advice) && old.advice.startsWith('Before you change the name servers, please save each one '));
+    assert.deepEqual({ ...old, sentence: null, advice: null }, { count: 3, all: true, sentence: null, advice: null, files: [
       { name: 'Dinner Menu.pdf', address: `https://${N}/files/Dinner%20Menu.pdf`, page: '/', more_pages: 1 },
       { name: 'a.jpg', address: `https://${N}/a.jpg`, page: '/about/', more_pages: 0 },
       { name: 'b.jpg', address: `https://${N}/b.jpg`, page: '/about/', more_pages: 0 }] });

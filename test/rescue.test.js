@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { pageIdentity, mapUrls, fileToHref, cleanPage, rewriteCssUrls, extractRefs, sitemapPages, sitemapIndexChildren, staticLostLines, sameSite, notCopiedLines } from '../cli/rescue.mjs';
+import { sharpEnough, srcsetUrls } from '../src/srcset.js';
 
 const SITE = 'https://site.com';
 
@@ -126,6 +127,19 @@ test('rescue: cleanPage rewrites links — crawled pages to pretty URLs, rest ro
   assert.ok(html.includes('href="/stay-root-relative"'));
   assert.ok(html.includes('href="https://other.com/external"'), 'off-origin link untouched');
   assert.ok(html.includes('href="mailto:hi@site.com"'), 'mailto untouched');
+});
+
+test('rescue: of a picture that is listed up to five times as sharp, the copy keeps the two sizes people see', () => {
+  const at = (n) => `https://static.wix.test/v1/fill/w_${320 * n},h_${240 * n},q_80/a.jpg`;
+  const five = [1, 2, 3, 4, 5].map(n => `${at(n)} ${n}x`).join(', ');
+  assert.equal(sharpEnough(five), `${at(1)} 1x, ${at(2)} 2x`);
+  assert.deepEqual(srcsetUrls(sharpEnough(`${at(1)}, ${at(3)} 3x,${at(4)} 4x`)), [at(1), at(3)], 'nothing between: the next sharper one');
+  for (const same of [`${at(1)} 1x, ${at(2)} 2x`, `${at(1)} 320w, ${at(5)} 1600w`, '/a.jpg', '', `${at(1)} 1x, ${at(2)} 1.5x`, '/a.jpg 640w 480h, /b.jpg 9x']) assert.equal(sharpEnough(same), same);
+  // What is fetched and what the copy asks for are the same files.
+  const page = `<!doctype html><html><body><img src="${at(1)}" srcset="${five}"><img data-srcset="${five}" src="data:image/gif;base64,R0lGODlhAQABAAAAACw="></body></html>`;
+  assert.deepEqual([...extractRefs(page, 'https://site.com/').assets].sort(), [at(1), at(2)].sort());
+  const c = cleanPage(page, { baseUrl: 'https://site.com/', assetMap: new Map([[at(1), 'assets/rescued/1.jpg'], [at(2), 'assets/rescued/2.jpg']]), pageMap: new Map() });
+  assert.doesNotMatch(c.html, /wix\.test|3x|4x|5x/);
 });
 
 test('rescue: cleanPage rewrites assets incl. srcset, reports off-origin leftovers', () => {

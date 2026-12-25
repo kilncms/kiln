@@ -37,3 +37,30 @@ export function srcsetUrls(value) {
   inSrcset(value, (u) => { urls.push(u); return u; });
   return urls;
 }
+
+/**
+ * The list without the files that are only for screens sharper than `most`
+ * times an ordinary one. Wix lists every picture five times, up to 5x: three
+ * quarters and more of all that a copy of such a site weighs, for a
+ * difference nobody sees at arm's length. The sharpest one that is left is
+ * what such a screen takes. A list with nothing between 1x and `most` keeps
+ * its next sharper file, and one that goes by width (640w) is kept whole.
+ */
+export function sharpEnough(value, most = 2) {
+  const entries = [];
+  const s = String(value);
+  let i = 0;
+  while (i < s.length) {
+    i += /^[\s,]*/.exec(s.slice(i))[0].length;
+    const m = /^\S+/.exec(s.slice(i));
+    if (!m) break;
+    const tail = /,*$/.exec(m[0])[0], url = m[0].slice(0, m[0].length - tail.length);
+    i += m[0].length;
+    const when = tail ? '' : /^[^,]*/.exec(s.slice(i))[0];
+    i += when.length;
+    entries.push({ url, when: when.trim(), x: when.trim() === '' ? 1 : /^\d*\.?\d+x$/i.test(when.trim()) ? parseFloat(when) : null });
+  }
+  if (entries.some(e => e.x === null) || !entries.some(e => e.x > most)) return s;
+  const limit = entries.some(e => e.x > 1 && e.x <= most) ? most : Math.min(...entries.filter(e => e.x > most).map(e => e.x));
+  return entries.filter(e => e.x <= limit).map(e => (e.when ? `${e.url} ${e.when}` : e.url)).join(', ');
+}
