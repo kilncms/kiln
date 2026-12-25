@@ -387,7 +387,7 @@ async function routeRequest(request, env, ctx) {
       // `pkcs1`: a GitHub App's private key as GitHub hands it out, rewrapped for the signer (keeps.js, for the app that makes repositories).
       // `later`: work that goes on after the answer is sent (a copied site put on Kiln's hosting, bring.js). Absent where nothing can wait.
       const later = ctx && typeof ctx.waitUntil === 'function' ? (work) => ctx.waitUntil(work) : null;
-      const r = await handleCloud(request, env, url, path, { installationToken, lookToken, readBody: readBodyCapped, readBytes: readBytesCapped, editorSession: keptEditorSession, people: { list: getPeople, save: savePerson, drop: takePersonOff, pushAnswer, name: peopleName, admit: admitRepo }, tokens: { list: listTokens, make: makeToken, end: endToken }, page: html, pkcs1: (pem) => bufToB64(pkcs1PemToPkcs8Der(pem)), later });
+      const r = await handleCloud(request, env, url, path, { installationToken, lookToken, readBody: readBodyCapped, readBytes: readBytesCapped, editorSession: keptEditorSession, people: { list: getPeople, save: savePerson, drop: takePersonOff, pushAnswer, name: peopleName, admit: admitRepo }, tokens: { list: listTokens, make: makeToken, end: endToken }, carryOver, page: html, pkcs1: (pem) => bufToB64(pkcs1PemToPkcs8Der(pem)), later });
       if (r) return await cors(env, request, r);
     }
 
@@ -6676,6 +6676,41 @@ async function moveStep(env, id, budget) {
   }
   return kv.ops;
 }
+
+/**
+ * A site whose files Kiln kept has moved to a repository of its owner's
+ * (own-move.js): another repository, so no rename carries what is stored for
+ * the old one. Its suggestions, comments, API tokens and scheduled publishes
+ * are filed under the new one here, once. Left where they were, a token's
+ * edits and a scheduled post would go to files nobody publishes any more, and
+ * nobody would see it. True when all of it came along.
+ */
+async function carryOver(env, from, to, branch) {
+  const kv = metered(env.KILN);
+  let all = true;
+  for (const kind of ['atok', 'sched']) {
+    let cursor;
+    do {
+      const page = await kv.list({ prefix: `${kind}:`, cursor });
+      for (const k of page.keys) {
+        if (k.metadata?.repo && k.metadata.repo !== from) continue;
+        const v = await kv.get(k.name, 'json');
+        if (!v || v.repo !== from) continue;
+        const keep = keepExpiry(k);
+        if (keep === null) continue;
+        // `rid` is the old repository's, and `kept` says that Kiln keeps the files: neither is so any more.
+        const { rid: _rid, kept: _kept, ...rest } = v;
+        await kv.put(k.name, JSON.stringify({ ...rest, repo: to, ...(kind === 'sched' && branch ? { branch } : {}) }), { ...keep, ...(k.metadata ? { metadata: { ...k.metadata, repo: to } } : {}) });
+      }
+      cursor = page.list_complete ? null : page.cursor;
+    } while (cursor);
+  }
+  for (const kind of ['sug', 'cmt']) {
+    if (!(await movePrefix(kv, `${kind}:${from}:`, `${kind}:${to}:`, kv.ops + CARRY_OPS))) all = false;
+  }
+  return all;
+}
+const CARRY_OPS = 400;   // KV operations for each: about a hundred suggestions, and a hundred comment threads
 
 /** The cron's share: carry every unfinished move one step further, within one run's budget. Answers how many it found. */
 async function continueMoves(env) {

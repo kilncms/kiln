@@ -4424,6 +4424,7 @@ export async function handleCloud(request, env, url, path, tools = {}) {
       installUrl: () => installUrlFor(env),
       canPush: async (repo) => !!(sess.gh && githubNumber(sess) !== null && String(githubNumber(sess)) === String(account && account.github_id) && await userCanPush(sess.gh, repo)),
       freeDays: (o) => freeDayClock(env, { accountId: sess.account_id, ...o }),
+      carryOver: tools.carryOver ? (from, to, branch) => tools.carryOver(env, from, to, branch) : null,
       note: (subject, lines) => notifyOwner(env, subject, lines),
     };
     const out = path === '/cloud/sites/move' ? await moveStart(env, ctx)
