@@ -33,7 +33,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parse, serialize } from 'parse5';
 import { graft, menuLines, still } from './menus.mjs';
-import { inSrcset, srcsetUrls } from '../src/srcset.js';
+import { inSrcset, srcsetUrls, sharpEnough } from '../src/srcset.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 // git checkout: assets live one level up; published create-kiln: vendored next to us
@@ -336,7 +336,7 @@ export function extractRefs(html, pageUrl) {
     if (!val || /^(data:|blob:|#)/i.test(String(val).trim())) return;
     try { const u = new URL(String(val).trim(), base); if (/^https?:$/.test(u.protocol)) assets.add(siteKey(u, base)); } catch { /* skip */ }
   };
-  const srcset = (val) => srcsetUrls(val).forEach(asset);
+  const srcset = (val) => srcsetUrls(sharpEnough(val)).forEach(asset);   // rwSrcset leaves the same ones out
   // a file of a kind that comes along, on any website: whose it is gets decided with all the others
   const file = (val, into = files) => {
     try { const u = new URL(String(val ?? '').trim(), base); if (/^https?:$/.test(u.protocol) && linkedKind(u.href) >= 0) into.add(siteKey(u, base)); } catch { /* skip */ }
@@ -556,7 +556,7 @@ export function cleanPage(html, opts = {}) {
   const rwSrcset = (n, name) => {
     const val = getAttr(n, name);
     if (!val) return;
-    setAttr(n, name, inSrcset(val, u => rw(u, 'asset') ?? u));
+    setAttr(n, name, inSrcset(sharpEnough(val), u => rw(u, 'asset') ?? u));
   };
   const rwCssText = (text, sameDir = false) => {
     const r = rewriteCssUrls(text, { base: base.href, assetMap, sameDir });

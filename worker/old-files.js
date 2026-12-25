@@ -46,6 +46,15 @@ export function filesNamedAt(html, name) {
 /** index.html → "/", menu/index.html → "/menu/": the page as a visitor's address bar shows it. */
 export const pageAddress = (file) => `/${String(file).replace(/(^|\/)index\.html$/, '$1')}`;
 
+/** What to do about them, before the name servers are changed. */
+export function oldFilesAdvice({ count, works = 0 }) {
+  const own = count - works;
+  return [
+    own && `Before you change the name servers, please save ${own === 1 && !works ? 'it' : own === 1 ? 'the document or picture' : works ? 'each document and picture' : 'each one'} from the old website and add it to its page in the editor.`,
+    works && `${own ? 'About the rest, please' : 'Before you change the name servers, please'} write to hello@kilncms.com: ${works === 1 ? 'it is part' : 'they are part'} of how the site looks or works, and cannot be added in the editor.`,
+  ].filter(Boolean).join(' ');
+}
+
 /**
  * What the owner is told, or null for no files. `all` is false when not every page could be read; `works` is how many
  * of them are style sheets, scripts and fonts, which the owner cannot add in the editor and writes to us about.
@@ -55,18 +64,13 @@ export function oldFilesSentence({ name, count, all = true, files, works = 0 }) 
   const on = (f) => (f.page === '/' ? 'the home page' : f.page) + (f.more_pages ? ` and ${f.more_pages} more page${f.more_pages === 1 ? '' : 's'}` : '');
   const one = count === 1, rest = count - files.length;
   const list = files.map(f => `${f.name} (on ${on(f)})`).join(', ') + (rest > 0 ? ` and ${rest} more` : '');
-  const own = count - works;
-  const todo = [
-    own && `Before you change the name servers, please save ${own === 1 && !works ? 'it' : own === 1 ? 'the document or picture' : works ? 'each document and picture' : 'each one'} from the old website and add it to its page in the editor.`,
-    works && `${own ? 'About the rest, please' : 'Before you change the name servers, please'} write to hello@kilncms.com: ${works === 1 ? 'it is part' : 'they are part'} of how the site looks or works, and cannot be added in the editor.`,
-  ].filter(Boolean).join(' ');
   return `This site still uses ${all ? '' : 'at least '}${count} file${one ? '' : 's'} that ${one ? 'is' : 'are'} only on your old website at ${name}: ${list}. `
     + `Once ${name} shows your new site, ${one ? 'that file' : 'those files'} can no longer be opened. `
-    + todo;
+    + oldFilesAdvice({ count, works });
 }
 
 /**
- * The list for the dashboard: { count, all, files: [{ name, address, page, more_pages }], sentence }, or null when the
+ * The list for the dashboard: { count, all, files: [{ name, address, page, more_pages }], sentence, advice }, or null when the
  * pages use no such file, or when it cannot be told. A file the site itself has at the same path is not counted: its
  * address goes on answering. Never throws.
  */
@@ -104,5 +108,5 @@ export async function filesAtOldAddress({ token, repo, name, ms = LIMITS.ms }) {
   clearTimeout(timer);
   if (!found.size) return null;
   const out = { name, count: found.size, all, works: [...found.keys()].filter(at => WORKS_RE.test(at)).length, files: [...found.values()].slice(0, LIMITS.names) };
-  return { count: out.count, all: out.all, files: out.files, sentence: oldFilesSentence(out) };
+  return { count: out.count, all: out.all, files: out.files, sentence: oldFilesSentence(out), advice: oldFilesAdvice(out) };
 }
