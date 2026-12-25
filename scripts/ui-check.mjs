@@ -229,7 +229,9 @@ const pageFiles = new Map();   // a page's address -> the stylesheets its file n
 async function sitesOwnStylesheet(request) {
   if (request.resourceType() !== 'stylesheet') return false;
   let at;
-  try { at = new URL(request.frame().url()); } catch { return false; }
+  // (the look at the page on a phone lays the page's own file out in a frame that has no address of its own)
+  const frame = request.frame(), of = frame.url() === 'about:srcdoc' && frame.parentFrame() ? frame.parentFrame() : frame;
+  try { at = new URL(of.url()); } catch { return false; }
   if (at.origin !== ORIGIN) return false;
   const file = at.origin + at.pathname;
   if (!pageFiles.has(file)) pageFiles.set(file, fetch(file).then(r => (r.ok ? r.text() : '')).then(html => namedStylesheets(html, file)).catch(() => []));

@@ -9606,8 +9606,8 @@ function tabStorage() {
 // with Kiln-injected chrome filtered out, then sanity-checked by text content.
 
 const PICKABLE = new Set(['p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'span', 'a', 'li', 'ul', 'ol',
-  'img', 'div', 'section', 'article', 'figure', 'figcaption', 'blockquote', 'small', 'strong',
-  'em', 'td', 'th', 'tr', 'tbody', 'table', 'time', 'dl', 'dt', 'dd', 'caption', 'address']);
+  'img', 'div', 'section', 'article', 'figure', 'figcaption', 'blockquote', 'small', 'strong', 'b',
+  'em', 'mark', 'td', 'th', 'tr', 'tbody', 'table', 'time', 'dl', 'dt', 'dd', 'caption', 'address']);
 
 const KILN_CHROME = '#kiln-fab-wrap,#kiln-topbar,#kiln-toolbar,#kiln-modal,#kiln-imgpop,#kiln-previewbar,#kiln-notices,'
   + '#kiln-presence,#kiln-pickbar,#kiln-update-note,#kiln-sandbox-banner,#kiln-scope-note,.kiln-item-ctl,.kiln-ctl-cell,.kiln-repeat-add,'
