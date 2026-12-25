@@ -17,6 +17,7 @@ import { fakeGitHub } from './github-fake.js';
 import { REPO, SESSION, ORIGIN, editorEnv, fakeKV, withFetch, call, SAMPLES } from './worker-harness.js';
 import { publishSet } from '../src/editor/publish-set.js';
 import { cloudEnv, addSite, d1Skip } from './d1-fake.js';
+import { withForward } from '../src/editor/forwarding.js';
 import { wordpress, squarespace, byHand, onePage, TEMPLATED } from './new-page-sites.js';
 
 const field = (html, key) => { const f = indexHtml(html).fields.get(key); return f?.inner ? html.slice(f.inner.start, f.inner.end) : undefined; };
@@ -650,5 +651,25 @@ test('an editor who may change one members page can put a picture on it: a new f
   });
   await asEditor(site, { paths: ['about.html'] }, async (on) => {
     await assert.rejects(on.gh.request('PUT', `/repos/${REPO}/contents/members/files/new.png`, { message: 'x', content: png }), (e) => e.status === 403);
+  });
+});
+
+// ─── An address that was given up ────────────────────────────────────────────
+
+test('a new page at the address of a deleted one: its owner takes the address back in the same change, an invited person is told why not', async () => {
+  const rules = withForward('/old /new 301\n', 'opening-hours/index.html', '/');
+  await onSite({ ...wordpress(), _redirects: rules }, async ({ create, git, commits }) => {
+    const before = commits();
+    await assert.rejects(create('page', 'Opening hours'), (e) => /belonged to a page that was deleted and leads to another page now/.test(e.kilnFriendly || e.message));
+    assert.equal(commits(), before);
+    const made = await create('page', 'Opening hours', { owner: true });
+    assert.equal(made.href, '/opening-hours/');
+    assert.equal(commits(), before + 1);
+    assert.equal(git.read('_redirects'), '/old /new 301\n');
+    assert.ok(git.read('opening-hours/index.html'));
+  });
+  // A line of the site's own is not Kiln's to take out.
+  await onSite({ ...wordpress(), _redirects: '/opening-hours /x 301\n' }, async ({ create }) => {
+    await assert.rejects(create('page', 'Opening hours', { owner: true }), (e) => /already a page on this site/.test(e.kilnFriendly || e.message));
   });
 });

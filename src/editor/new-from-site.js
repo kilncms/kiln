@@ -31,6 +31,7 @@ import { pageFrom, markMenu, readTitle, suits, oneLine } from './page-from-page.
 import { membersArea } from '../members-area.js';
 import { newDetails } from './new-words.js';
 import { addPost, readList, listAddress, ownCard, placeOf, linkTo } from './post-list.js';
+import { FORWARDS_FILE, forwardedByKiln, withoutForward } from './forwarding.js';
 
 /** No more pages than this are offered to start from; each is read to see whether it suits. */
 export const STARTS_MAX = 6;
@@ -52,6 +53,9 @@ export function isOwnPage(rel, size = 1) {
 export function hrefOf(rel) {
   return '/' + String(rel).replace(/(^|\/)index\.html?$/i, '$1').split('/').map(encodeURIComponent).join('/');
 }
+
+/** Said to an invited person whose title gives an address that was given up: only the owner may change where addresses lead. */
+export const leadsOn = (href) => `${href} belonged to a page that was deleted and leads to another page now, so please pick another title`;
 
 export async function lookAtSite({ gh, repo, branch, root = '' }) {
   const head = await branchHead(gh, repo, branch);
@@ -297,9 +301,10 @@ export function menuTick(box) {
  *   ready      readyPage with this site's Kiln files (new-page.js)
  *   draft      async (html, keys) => html: the AI draft, when one was asked for
  *   notForText whether the site draws a paragraph of a class in capitals, or hides it until a script shows it (looks.js)
+ *   owner      the site's owner: may take an address back that leads elsewhere since its page was deleted
  *   members    a page for members only: it goes in the folder members/, which the site guards
  */
-export async function createNew({ gh, repo, branch, root = '', kind, title, line = '', slug, date = '', start, starts = [], list = null, seen = null, mine = () => true, menuKey = null, origin = '', ready = (h) => h, draft = async (h) => h, notForText, members = false, onStep = () => {}, wait = later }) {
+export async function createNew({ gh, repo, branch, root = '', kind, title, line = '', slug, date = '', start, starts = [], list = null, seen = null, mine = () => true, menuKey = null, origin = '', ready = (h) => h, draft = async (h) => h, notForText, members = false, owner = false, onStep = () => {}, wait = later }) {
   let words = null;   // the page's words are drafted once, however many tries the commit takes
   let before = seen && new Set(seen);
   for (let t = 1; ; t++) {
@@ -309,7 +314,8 @@ export async function createNew({ gh, repo, branch, root = '', kind, title, line
     if (members) stillForMembers(site.files);
     before = before || new Set(site.pages);
     const read = reader({ gh, repo, root, sha: site.head.sha });
-    const redirects = site.files.has('_redirects') ? await read('_redirects') || '' : '';
+    const rules = site.files.has(FORWARDS_FILE) ? await read(FORWARDS_FILE) || '' : '';
+    let redirects = rules;
     const folders = inFolders(site.pages);
     const places = new Set(site.pages.map(p => placeOf(hrefOf(p), 'index.html')));
     let on = list;   // the page that lists the post, when there is one
@@ -323,6 +329,11 @@ export async function createNew({ gh, repo, branch, root = '', kind, title, line
     const listRel = kind !== 'post' ? null : on || listFile({ files: site.files, folders, redirects, top });
     const rel = newFile({ kind, slug, folders, list: listRel, top });
     const href = hrefOf(rel);
+    // The address of a page that was deleted and leads on (forwarding.js): a page there takes it back, when the site's owner makes it.
+    if (forwardedByKiln(rules, rel) && !isTaken(site.files, rel, withoutForward(rules, rel))) {
+      if (!owner) throw said(leadsOn(href));
+      redirects = withoutForward(rules, rel);
+    }
     if (isTaken(site.files, rel, redirects) || rel === listRel) throw said(`${href} is already a page on this site, so please pick another title`);
     const outside = [rel, listRel].find(p => p && !mine(root + p));
     if (outside) throw said(`${hrefOf(outside)} is outside the pages you can change, so please ask the site’s owner`);
@@ -345,6 +356,7 @@ export async function createNew({ gh, repo, branch, root = '', kind, title, line
 
     const files = new Map([[rel, { after: ready(made) }]]);
     const change = async (p, after) => { const f = await read.file(p); files.set(p, { before: f.text, sha: f.sha, bom: !!f.bom, after }); };
+    if (redirects !== rules) await change(FORWARDS_FILE, redirects);
     if (kind === 'post') {
       const target = rel;
       if (on) {

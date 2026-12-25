@@ -289,6 +289,28 @@ export function fileToHref(file) {
   return '/' + file;
 }
 
+/**
+ * The old site's addresses that the copy has at another place, as the lines of
+ * a `_redirects` file: /home → /, /About-Us → /about-us/. Kiln's hosting,
+ * Cloudflare and Netlify read it, so a link somebody kept goes on working
+ * after the domain is moved. Addresses with a ? in them cannot be named in
+ * such a file, and a copy of a site that lived in a folder of its host has no
+ * domain to move. `same`: does the copy answer at this address already?
+ */
+export function addressLines(pageMap, folder = '') {
+  if (folder) return [];
+  const bare = (p) => { try { p = decodeURI(p); } catch { /* as it is */ } return p.replace(/\/index\.html?$/i, '/').replace(/\.html?$/i, '').replace(/\/+$/, '') || '/'; };
+  const answered = new Set([...pageMap.values()].map(f => bare(fileToHref(f))));
+  const out = new Map();
+  for (const [id, file] of pageMap) {
+    if (/[?*:\s]/.test(id) || !id.startsWith('/') || id.startsWith('//') || answered.has(bare(id))) continue;
+    const to = encodeURI(decodeSafely(fileToHref(file))), from = encodeURI(decodeSafely(id)).replace(/\/+$/, '');
+    if (from) for (const a of [from, `${from}/`]) out.set(a, `${a} ${to} 301`);
+  }
+  return [...out.values()].slice(0, 1000);
+}
+const decodeSafely = (p) => { try { return decodeURI(p); } catch { return p; } };
+
 // ─── pure: reference extraction (crawler feed) ───────────────────────────────
 
 const ICON_RELS = ['icon', 'shortcut', 'apple-touch-icon', 'mask-icon'];
@@ -2068,11 +2090,18 @@ export async function rescueCmd(startUrl, args = {}) {
     }
   }
 
+  // Addresses of the old site that are at another place in the copy lead on.
+  const leadOn = addressLines(pageMap, folder);
+  if (leadOn.length) {
+    writeFileSync(path.join(out, '_redirects'), `# Addresses of the old website that are at another place here.\n${leadOn.join('\n')}\n`);
+    ok(`${leadOn.length / 2} old address${leadOn.length === 2 ? '' : 'es'} will lead to the right page (_redirects)`);
+  }
+
   let compareSays = '', checkSays = [];
   const menuPages = [...pages.keys()].filter(said).map(id => ({ href: fileToHref(pageMap.get(id)), menu: fitted(id) }));
   if (compared) { const V = await import('./visible.mjs'); compareSays = V.comparedLine(compared); checkSays = [...V.checkLines(compared), ...menuLines(menuPages, pages.size)]; }
   const plainSays = renderer ? [] : staticLostLines(hrefPages, origin, { menuLine: menuLineOf(menus.filter(m => !said(m.id))) });
-  printReport({ sandboxed, compareSays, checkSays, menuSaid: new Set(menuPages.map(m => m.href)), outOfTime, minutes: args['max-minutes'], origin, out, pages, pageMap, failedPages, unvisited, dry: false, scripts, cruft, kinds, previews, shown,
+  printReport({ leadOn: leadOn.length / 2, sandboxed, compareSays, checkSays, menuSaid: new Set(menuPages.map(m => m.href)), outOfTime, minutes: args['max-minutes'], origin, out, pages, pageMap, failedPages, unvisited, dry: false, scripts, cruft, kinds, previews, shown,
     localized: [...downloads.keys()], linkedCopied: [...downloads.values()].filter(d => d.file).length, localizedBytes: totalBytes, planned: localize.length,
     offOrigin: [...offOrigin], skippedAssets, tally, rendered: !!args.render, left, wantKiln, tryOut, firstTitle,
     requests: renderer?.requests, sitemapNote, plainLost: plainSays, blank, elsewhere, ...shared, oldHead,
@@ -2113,6 +2142,7 @@ function printReport(r) {
     ? `- Pictures, styles, fonts and other files to copy: at least ${r.planned}. Style sheets usually bring in more (fonts, background pictures), and those are counted when they are copied.`
     : `- Pictures, styles, fonts and other files copied: ${r.localized.length} (${mb(r.localizedBytes)})`);
   if (r.linkedCopied) lines.push(`- Files the pages link to or play (PDFs, documents, sounds, films), copied under their own names: ${r.linkedCopied}`);
+  if (r.leadOn) lines.push(`- Addresses that changed: ${r.leadOn}. A link to an old one leads to the right page of the copy.`);
   if (r.sitemapNote) {
     const sm = r.sitemapNote, was = (n) => (n === 1 ? 'was' : 'were');
     const files = sm.skipped

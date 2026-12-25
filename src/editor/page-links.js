@@ -28,6 +28,7 @@ import { MENU_PAGES_MAX } from './menu-save.js';
 import { lookAtSite, hrefOf, isOwnPage } from './new-from-site.js';
 import { listAddress, placeOf, postCuts } from './post-list.js';
 import { cut } from './page-from-page.js';
+import { FORWARDS_FILE, withForward, withoutForward, withoutFromSitemap } from './forwarding.js';
 
 const TRIES = 3;
 const AT_ONCE = 6;
@@ -37,9 +38,12 @@ const BOM = '\ufeff';
 const whole = (f, text) => (f.bom ? BOM : '') + text;
 const placeAt = (rel) => placeOf(hrefOf(rel), 'index.html');
 const isHtml = (rel) => /\.html?$/i.test(rel);
+const SITEMAP = 'sitemap.xml';
 const LINKS_LINE = (n) => `Its links were taken out on ${n} page${n === 1 ? '' : 's'}.`;
-/** Did this change, a page's delete, take its links out as well? */
-export const tookLinks = (message) => /^Its links were taken out on \d+ pages?\.$/m.test(String(message ?? ''));
+const FORWARD_LINE = (to) => `Its address leads to ${to} now.`;
+const SITEMAP_LINE = 'It was taken out of the sitemap.';
+/** Did this change, a page's delete, change more than the page: its links, its address, the sitemap? */
+export const tookMore = (message) => /^(?:Its links were taken out on \d+ pages?\.|Its address leads to \S+ now\.|It was taken out of the sitemap\.)$/m.test(String(message ?? ''));
 
 /** Where the links to the page at `place` stand on the page `rel`: { menu, list }, each a list of { start, end }. `places` are the site's pages, `hosts` the addresses the site itself is at. */
 export function linksOn(html, rel, { place, places, hosts = [] }) {
@@ -64,9 +68,9 @@ function about(site, rel, hosts) {
  * and only the pages that list posts are read. Null too on a site with more
  * pages than one change may write.
  */
-export async function linksOffered({ gh, repo, branch, root: at0 = '', path, text, hosts }) {
+export async function linksOffered({ gh, repo, branch, root: at0 = '', path, text, hosts, site = null }) {
   const root = folder(at0), rel = path.slice(root.length);
-  const site = await lookAtSite({ gh, repo, branch, root });
+  site ||= await lookAtSite({ gh, repo, branch, root });
   const at = about(site, rel, hosts);
   if (!at || !site.whole || [...site.files.keys()].filter(isHtml).length > MENU_PAGES_MAX) return null;
   const menu = linksOn(text, rel, at).menu.length > 0;
@@ -80,17 +84,20 @@ export async function linksOffered({ gh, repo, branch, root: at0 = '', path, tex
 const readable = (gh, repo, path, sha) => getFile(gh, repo, path, sha).catch(err => { if (err.status === 404 || err.code === 'NOT_UTF8') return null; throw err; });
 
 /**
- * Delete the page at `path` and take its links out, as one change. Answers
- * { commit, menu, list }: on how many pages a link of the menu and a card of
- * the list went. Throws what a request threw; nothing is written then.
+ * Delete the page at `path`, as one change with what goes along: its links
+ * (`links`), and the lines that lead its address on to `forward`, a page of
+ * this site ('' for nowhere). It leaves the site's sitemap too. Answers
+ * { commit, menu, list, forward }: on how many pages a link of the menu and a
+ * card of the list went, and where the address leads. Throws what a request
+ * threw; nothing is written then.
  */
-export async function deleteWithLinks({ gh, repo, branch, root: at0 = '', path, hosts }) {
+export async function deleteWithLinks({ gh, repo, branch, root: at0 = '', path, hosts, links = true, forward = '' }) {
   const root = folder(at0), rel = path.slice(root.length);
   for (let t = 1; ; t++) {
     const site = await lookAtSite({ gh, repo, branch, root });
     if (!site.files.has(rel)) throw Object.assign(new Error(`${path} is not there any more`), { status: 404 });
     const at = about(site, rel, hosts);
-    const pages = at ? [...site.files.keys()].filter(f => isHtml(f) && f !== rel).slice(0, MENU_PAGES_MAX) : [];
+    const pages = at && links ? [...site.files.keys()].filter(f => isHtml(f) && f !== rel).slice(0, MENU_PAGES_MAX) : [];
     const read = [];
     for (let i = 0; i < pages.length; i += AT_ONCE) read.push(...await Promise.all(pages.slice(i, i + AT_ONCE).map(p => readable(gh, repo, root + p, site.head.sha))));
     const files = [];
@@ -104,8 +111,21 @@ export async function deleteWithLinks({ gh, repo, branch, root: at0 = '', path, 
       if (on.list.length) list++;
       files.push({ path: root + p, text: whole(f, text) });
     }
-    const message = `Delete ${path} (via Kiln)${files.length ? `\n\n${LINKS_LINE(files.length)}` : ''}`;
-    try { return { commit: await commitFilesOn(gh, repo, branch, site.head, [{ path, gone: true }, ...files], message), menu, list }; }
+    const did = files.length ? [LINKS_LINE(files.length)] : [];
+    // Another file at the same address answers there from now on (`at` is null then): it is not led away, and stays in the sitemap.
+    const besides = async (name, change) => {
+      const f = site.files.has(name) ? await readable(gh, repo, root + name, site.head.sha) : name === FORWARDS_FILE ? { text: '' } : null;
+      const text = f && change(f.text);
+      if (typeof text !== 'string' || text === f.text) return false;
+      files.push({ path: root + name, text: whole(f, text) });
+      return true;
+    };
+    const target = placeOf(forward, 'index.html');   // still a page of the site?
+    const led = !!at && !!forward && (target === '' || at.places.has(target)) && await besides(FORWARDS_FILE, (text) => withForward(text, rel, forward));
+    if (led) did.push(FORWARD_LINE(forward));
+    if (at && await besides(SITEMAP, (text) => withoutFromSitemap(text, rel))) did.push(SITEMAP_LINE);
+    const message = `Delete ${path} (via Kiln)${did.length ? `\n\n${did.join('\n')}` : ''}`;
+    try { return { commit: await commitFilesOn(gh, repo, branch, site.head, [{ path, gone: true }, ...files], message), menu, list, forward: led ? forward : '' }; }
     catch (err) { if (!(err instanceof HeadMoved) || t >= TRIES) throw err; }   // somebody saved meanwhile: read again
   }
 }
@@ -135,19 +155,25 @@ function putBackInto(now, before, cuts) {
 export async function linksBack({ gh, repo, root: at0 = '', path, gone, head, hosts }) {
   const root = folder(at0);
   const c = await gh.request('GET', `/repos/${repo}/git/commits/${gone}`);
-  if (!tookLinks(c.message) || !c.parents?.[0]) return [];
+  if (!c.parents?.[0]) return [];
   if (head.sha === c.parents[0].sha) return null;
+  // The lines that lead its address on would hide the page, so they go whatever else can be put back.
+  const rules = await readable(gh, repo, root + FORWARDS_FILE, head.sha);
+  const left0 = rules ? withoutForward(rules.text, path.slice(root.length)) : '';
+  const led = rules && left0 !== rules.text ? [left0.trim() ? { path: root + FORWARDS_FILE, text: whole(rules, left0) } : { path: root + FORWARDS_FILE, gone: true }] : [];
+  if (!tookMore(c.message)) return led;
   const treeOf = async (sha) => { const t = await gh.request('GET', `/repos/${repo}/git/trees/${sha}?recursive=1`); return t.truncated ? null : new Map((t.tree || []).filter(e => e.type === 'blob').map(e => [e.path, e.sha])); };
   const [was, then, now] = await Promise.all([treeOf(c.parents[0].sha), treeOf(c.tree.sha), treeOf(head.tree)]);
-  if (!was || !then || !now) return [];
+  if (!was || !then || !now) return led;
   const rel = path.slice(root.length), place = placeAt(rel);
   const places = new Set([...was.keys()].filter(p => p.startsWith(root) && isOwnPage(p.slice(root.length))).map(p => placeAt(p.slice(root.length))));
   const at = { place, places, hosts };
-  const files = [];
+  const files = [...led];
   let left = 0;   // pages where the place of the link can no longer be told
   for (const [p, sha] of was) {
-    if (p === path || !then.has(p) || then.get(p) === sha || !now.has(p) || now.get(p) === sha) continue;
+    if (p === path || p === root + FORWARDS_FILE || !then.has(p) || then.get(p) === sha || !now.has(p) || now.get(p) === sha) continue;
     if (now.get(p) === then.get(p)) { files.push({ path: p, sha }); continue; }
+    if (!isHtml(p)) continue;   // the sitemap, changed since: search engines find the page by its links
     const [before, today] = await Promise.all([readable(gh, repo, p, c.parents[0].sha), readable(gh, repo, p, head.sha)]);
     if (!before || !today) { left++; continue; }
     const on = linksOn(before.text, p.slice(root.length), at);

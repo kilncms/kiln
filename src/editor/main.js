@@ -80,7 +80,7 @@ import { noteList, noteCopy, fileTrue, noteInside, noteAs, beginInside, settleIn
 import { writeInside, rememberInside } from './keep-inside.js';
 import { keepLink, LINK_KEPT } from './keep-link.js';
 import { readyPage, kilnFilesOn, missingWords, noPostList } from './new-page.js';
-import { lookAtSite, offers, createNew, takeBack, inFolders, lineLabel, menuWords, menuTick, stillForMembers } from './new-from-site.js';
+import { lookAtSite, hrefOf, leadsOn, offers, createNew, takeBack, inFolders, lineLabel, menuWords, menuTick, stillForMembers } from './new-from-site.js';
 import { pageMoved, WRITE_HERE } from './page-from-page.js';
 import { guardedNow, inMembersArea, isSignInPage } from '../members-area.js';
 import { pageAddress } from './page-address.js';
@@ -116,8 +116,9 @@ import { missingEvent, missingPerson, scheduleTitle, pickBarWords, removedHold, 
 import { ownerWords } from './kept-words.js';
 import { demoSays, demoShort, DEMO_DRAFT_SAVED, DEMO_HISTORY_EMPTY, DEMO_HISTORY_NOTE,
   historyEntry, withEntry, undoChanges, goBackChanges, partVersions, hasPublished, HISTORY_MAX, DEMO_HISTORY_CAP } from './tryout.js';
-import { offersDeletedPages, deletedPagesPanel, bringPageBack, BACK_WITHIN, pageEvent, deletedPath, broughtBackPath, NOT_BROUGHT_BACK_LEAD } from './deleted-pages.js';
+import { offersDeletedPages, deletedPagesPanel, bringPageBack, BACK_WITHIN, pageEvent, deletedPath, broughtBackPath, besideIt, NOT_BROUGHT_BACK_LEAD } from './deleted-pages.js';
 import { linksOffered, deleteWithLinks } from './page-links.js';
+import { FORWARDS_FILE, readsForwards, forwardChoices, forwardedByKiln, withoutForward } from './forwarding.js';
 import { commitPager, addPartRows, OLDER_LABEL, OLDER_LOADING, OLDER_FAILED, FIRST_OF_PAGE, FIRST_OF_PART } from './older-versions.js';
 
 // Only settings a script wrote count: an element called KILN can stand in their place.
@@ -7555,7 +7556,7 @@ function newContent() {
       if (chosen) {
         const made = await createNew({
           gh: state.gh, repo: cfg.repo, branch, root, kind, title, slug, line: chosen.line, date: kind === 'post' ? dateHere() : '',
-          start: chosen.start, starts: chosen.compare, list: chosen.list, seen: chosen.seen, mine: canChange, menuKey: chosen.menuKey, origin: location.origin, ready,
+          start: chosen.start, starts: chosen.compare, list: chosen.list, seen: chosen.seen, mine: canChange, owner: mode === 'admin', menuKey: chosen.menuKey, origin: location.origin, ready,
           draft: (html, keys) => aiDraft(html, [keys.body]), notForText, members,
           onStep: (step) => { status.textContent = step.step === 'menu' ? `Putting it in the menu… ${step.done}/${step.of}` : ownerWords('Saving to GitHub…', state.kept); },
         });
@@ -7597,8 +7598,16 @@ function newContent() {
         // Somebody may have made a page with this very title meanwhile: theirs is not written over.
         const there = new Map(((await list())?.tree || []).filter(t => t.type === 'blob').map(t => [t.path, t.sha]));
         if (there.has(filePath)) throw said(`${href} is already a page on this site, so please pick another title`);
-        const index = `${root}blog/index.html`;
-        return { files: withCard ? [...files, { path: index, text: withCard((await read(index, there.get(index))).text) }] : files,
+        const index = `${root}blog/index.html`, rules = root + FORWARDS_FILE, rel = filePath.slice(root.length);
+        const all = withCard ? [...files, { path: index, text: withCard((await read(index, there.get(index))).text) }] : [...files];
+        // The address of a page that was deleted and leads on (forwarding.js): with those lines the new page could not be seen.
+        const lines = there.has(rules) ? (await read(rules, there.get(rules))).text : '';
+        if (forwardedByKiln(lines, rel)) {
+          if (mode !== 'admin') throw said(leadsOn(href));
+          const left = withoutForward(lines, rel);
+          all.push(left.trim() ? { path: rules, text: left } : { path: rules, gone: true });
+        }
+        return { files: all,
           message: `New ${kind}: ${title} (via Kiln)\n\n${newDetails({ pages: [filePath], list: kind === 'post' ? index : '' })}` };
       });
 
@@ -8939,17 +8948,17 @@ function pageSettingsPanel() {
     const what = { gh: state.gh, repo: cfg.repo, branch: cfg.branch || 'main', root: cfg.root || '', path: state.page.path, hosts: [location.host] };
     delBtn.disabled = true;
     status.textContent = 'Looking for links to this page…';
-    const links = listed ? await linksOffered({ ...what, text: state.page.text }).catch(() => null) : null;
+    const { links, lead } = listed ? await whatLeadsHere(what) : {};
     delBtn.disabled = false;
     status.textContent = '';
     if (!m.isConnected) return;
-    const asked = await askFirst(modal, ownDialogCopy('delete-page', { path: state.page.path, listed, links }));
+    const asked = await askFirst(modal, ownDialogCopy('delete-page', { path: state.page.path, listed, links, lead }));
     if (!asked) return;
     status.textContent = 'Deleting…';
     (async () => {
       try {
         const file = await getFile(state.gh, cfg.repo, state.page.path, cfg.branch || 'main');
-        const took = asked.ticked ? await whileSending(() => deleteWithLinks(what)) : null;
+        const took = listed ? await whileSending(() => deleteWithLinks({ ...what, links: !!asked.ticked, forward: asked.picked || '' })) : null;
         if (!took) await whileSending(() => state.gh.request('DELETE', `/repos/${cfg.repo}/contents/${state.page.path.split('/').map(encodeURIComponent).join('/')}`,
           { message: `Delete ${state.page.path} (via Kiln)`, sha: file.sha, branch: cfg.branch || 'main' }));
         // The page is gone, so the panel that offered Publish and Delete for it
@@ -8963,6 +8972,24 @@ function pageSettingsPanel() {
       } catch (err) { status.textContent = stopped(err, 'deleted') || notDone('The page was not deleted.', err); }
     })();
   };
+}
+
+/**
+ * What the question before a delete offers: `links`, the menu and the list of
+ * posts the page can be taken out of, and `lead`, the pages its address can
+ * lead to, where the site's host can do that. Either is null when there is
+ * nothing to offer, or when it could not be read: the page can be deleted all
+ * the same.
+ */
+async function whatLeadsHere(what) {
+  const root = what.root.replace(/^\/+|\/+$/g, ''), rel = what.path.slice(root ? root.length + 1 : 0);
+  try {
+    const [site, heads] = await Promise.all([lookAtSite({ ...what, root: root ? root + '/' : '' }),
+      within(fetch(location.pathname, { method: 'HEAD', cache: 'no-store' }), 5000).then(r => r?.headers || null, () => null)]);
+    const links = await linksOffered({ ...what, text: state.page.text, site }).catch(() => null);
+    const alone = rel !== 'index.html' && !site.files.has(besideIt(rel));   // (about.html beside about/index.html: the other answers there)
+    return { links, lead: alone && readsForwards({ files: site.files, host: location.hostname, heads }) ? forwardChoices(site.pages, rel, hrefOf) : null };
+  } catch { return { links: null, lead: null }; }
 }
 
 /** An address as a person reads it: “/über uns.html”, not its coded form. For text only, never for markup. */
