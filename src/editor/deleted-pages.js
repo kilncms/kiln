@@ -116,7 +116,8 @@ export function deletedPager({ gh, repo, branch }) {
           const gone = deletedPath(message);
           if (gone && !settled.has(gone) && !now.pages.has(gone)) { settled.add(gone); rows.push(rowOf(gone, c)); }
           else if (!gone) { const said = named(/^Delete (.+)$/, message); if (said) maybe(said); }
-          if (!/\(via Kiln\)$/.test(firstLine(message)) && c.parents?.[0]) outside.push(c.parents[0].sha);
+          // (the whole site taken back to an earlier day takes the pages made since off, and names none: whole-site.js)
+          if ((!/\(via Kiln\)$/.test(firstLine(message)) || /^Whole site back to /.test(firstLine(message))) && c.parents?.[0]) outside.push(c.parents[0].sha);
         }
         oldest = list[list.length - 1] || oldest;
       }
