@@ -82,12 +82,14 @@ suggested before still waits for you.
 claude mcp add kiln-mcp \
   -e KILN_WORKER_URL=https://auth.kilncms.com \
   -e KILN_API_TOKEN=<your 64-hex token> \
-  -- node /path/to/kiln/mcp/index.mjs
+  -- npx -y --package=@modelcontextprotocol/sdk@1 \
+     --package=https://codeload.github.com/kilncms/kiln/tar.gz/refs/heads/release \
+     kiln mcp
 ```
 
-`kiln-mcp` is not on npm yet, so point the client at the file in a checkout of
-this repository (`git clone https://github.com/kilncms/kiln && cd kiln/mcp &&
-npm ci`). Once it is published, `npx kiln-mcp` replaces the `node …` part.
+That needs [Node](https://nodejs.org) 20 or newer on the computer and nothing else: `npx`
+fetches the released Kiln and runs its `kiln mcp`. From a checkout of this repository,
+`cd mcp && npm ci`, and `node /path/to/kiln/mcp/index.mjs` takes the place of the `npx …` part.
 
 ### Claude Desktop
 
@@ -97,8 +99,13 @@ Add to `claude_desktop_config.json`:
 {
   "mcpServers": {
     "kiln-mcp": {
-      "command": "node",
-      "args": ["/path/to/kiln/mcp/index.mjs"],
+      "command": "npx",
+      "args": [
+        "-y",
+        "--package=@modelcontextprotocol/sdk@1",
+        "--package=https://codeload.github.com/kilncms/kiln/tar.gz/refs/heads/release",
+        "kiln", "mcp"
+      ],
       "env": {
         "KILN_WORKER_URL": "https://auth.kilncms.com",
         "KILN_API_TOKEN": "<your 64-hex token>"
@@ -107,6 +114,8 @@ Add to `claude_desktop_config.json`:
   }
 }
 ```
+
+For more than one site, give each its own name in place of `kiln-mcp`.
 
 `--worker=` and `--token=` argv flags override the env vars if you prefer args.
 
