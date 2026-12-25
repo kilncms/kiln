@@ -117,8 +117,9 @@ export function createServer(config, fetchImpl = globalThis.fetch) {
   return server;
 }
 
-async function main() {
-  const config = parseConfig(process.env, process.argv.slice(2));
+/** Run it over stdin and stdout, as an assistant's app starts it. `kiln mcp` (cli/index.mjs) comes in here too. */
+export async function start(argv = process.argv.slice(2)) {
+  const config = parseConfig(process.env, argv);
   if (config.error) {
     console.error(config.error);
     process.exit(1);
@@ -130,5 +131,5 @@ async function main() {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  main().catch((err) => { console.error(`kiln-mcp fatal: ${err?.message || err}`); process.exit(1); });
+  start().catch((err) => { console.error(`kiln-mcp fatal: ${err?.message || err}`); process.exit(1); });
 }

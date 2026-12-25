@@ -18,6 +18,8 @@
     "moves.mjs",
     "menus.mjs",
     "seen.mjs",
+    "tell.mjs",
+    "pairs.mjs",
     "new.mjs",
     "telemetry.mjs",
     "prepack.mjs",

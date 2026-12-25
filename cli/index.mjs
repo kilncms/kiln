@@ -515,7 +515,7 @@ const WORKER_FILES = [
   ['src', 'members-area.js'],
   ['src', 'srcset.js'],   // page-from-page.js reads a picture's list of files with it
   // members-area.js makes the members pages the way the editor makes a page from one of the site's own
-  ...['menu-links.js', 'menu-save.js', 'new-from-site.js', 'new-page.js', 'new-words.js', 'page-address.js', 'page-from-page.js', 'plain-failure.js', 'post-list.js', 'sign-in-ended.js'].map(f => ['src', 'editor', f]),
+  ...['forwarding.js', 'menu-links.js', 'menu-save.js', 'new-from-site.js', 'new-page.js', 'new-words.js', 'page-address.js', 'page-from-page.js', 'plain-failure.js', 'post-list.js', 'sign-in-ended.js'].map(f => ['src', 'editor', f]),
   ...['astro.js', 'detect.js', 'frontmatter.js', 'index.js', 'json-splice.js', 'markdown.js', 'pictures.js', 'pointer.js', 'toml-splice.js', 'yaml-splice.js'].map(f => ['src', 'adapters', f]),
 ];
 /** What the worker's own package.json must list for wrangler to bundle it. */
@@ -961,7 +961,7 @@ function helpText() {
                      --max-asset-mb <n>  largest file to copy, in MB (20; Cloudflare Pages takes 25 at most)
                      --max-total-mb <n>  in all, in MB (250)  --max-minutes <n>  --check-minutes <n>
                      --render [--browser <path>] [--menu-shim [--no-menu-check]]  for a site drawn by JavaScript
-                     --try     also set the copy up to try editing on this computer
+                     --try  also set the copy up to try editing on this computer  --pictures <dir>  --tell <address>
   telemetry <word>  Anonymous usage counts: off, on, or status. ${telemetry.DOCS}
 
   --help, -h       This text. With a command too: nothing is run, nothing is changed.
@@ -1666,5 +1666,12 @@ else if (cmd === 'update') (args.worker ? updateWorker(args) : update());
 else if (cmd === 'add-site') addSiteCloud();
 else if (cmd === 'telemetry') { const r = telemetry.command(positional[0]); console.log(r.text); process.exit(r.code); }
 else if (cmd === 'rescue') import('./rescue.mjs').then(m => m.rescueCmd(positional[0], args));
+else if (cmd === 'mcp') {
+  // An assistant's app starts this and talks to it over stdout, so nothing else may be written there.
+  import('../mcp/index.mjs').then(m => m.start(rest)).catch((err) => {
+    console.error(err?.code === 'ERR_MODULE_NOT_FOUND' ? 'kiln mcp needs @modelcontextprotocol/sdk beside it. The settings to copy are in https://github.com/kilncms/kiln/tree/main/mcp#readme' : `kiln mcp: ${err?.message || err}`);
+    process.exit(1);
+  });
+}
 else if (cmd === 'new') import('./new.mjs').then(m => m.newCmd(positional[0], args));
 else wizard();
