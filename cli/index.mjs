@@ -962,6 +962,7 @@ function helpText() {
                      --max-total-mb <n>  in all, in MB (250)  --max-minutes <n>  --check-minutes <n>
                      --render [--browser <path>] [--menu-shim [--no-menu-check]]  for a site drawn by JavaScript
                      --try  also set the copy up to try editing on this computer  --pictures <dir>  --tell <address>
+  mcp              Let an AI assistant suggest edits; the dashboard gives its settings, under People.
   telemetry <word>  Anonymous usage counts: off, on, or status. ${telemetry.DOCS}
 
   --help, -h       This text. With a command too: nothing is run, nothing is changed.
@@ -973,8 +974,7 @@ function helpText() {
                for you; a self-hosted setup deploys its own on Cloudflare
     origin     your site's address without a path, like https://example.com. A
                worker only answers the origins on its list (ALLOWED_ORIGINS)
-    KV         the worker's storage (a Cloudflare "KV namespace"): sign-ins and
-               each site's list of people
+    KV         the worker's storage (a Cloudflare "KV namespace"): sign-ins and each site's people
     wrangler   Cloudflare's command-line tool; wrangler.toml is its settings file
 
   Guides: https://github.com/kilncms/kiln#readme`;
