@@ -21,10 +21,12 @@ export function fakeKV(seed = {}) {
   // key → the second it expires at, for keys written with a lifetime. Nothing
   // here ever expires; the stand-in only reports the time, as KV's list does.
   const expires = new Map();
+  const noted = new Map();   // key → the metadata it was written with, which KV's list gives back too
   for (const [k, v] of Object.entries(seed)) m.set(k, typeof v === 'string' ? v : JSON.stringify(v));
   return {
     map: m,
     expires,
+    noted,
     async get(key, type) {
       const v = m.get(key);
       if (v === undefined) return null;
@@ -32,17 +34,18 @@ export function fakeKV(seed = {}) {
     },
     async put(key, value, opts) {
       m.set(key, String(value));
+      if (opts && opts.metadata) noted.set(key, opts.metadata); else noted.delete(key);
       if (opts && opts.expiration) expires.set(key, opts.expiration);
       else if (opts && opts.expirationTtl) expires.set(key, Math.floor(Date.now() / 1000) + opts.expirationTtl);
       else expires.delete(key);
     },
-    async delete(key) { m.delete(key); expires.delete(key); },
+    async delete(key) { m.delete(key); expires.delete(key); noted.delete(key); },
     // Pages like KV: at most `limit` keys (1000 unless asked for fewer), and a
     // cursor to carry on from while there are more.
     async list({ prefix = '', limit = 1000, cursor } = {}) {
       const rest = [...m.keys()].filter(k => k.startsWith(prefix) && (!cursor || k > cursor)).sort();
       const page = rest.slice(0, limit);
-      const keys = page.map(name => (expires.has(name) ? { name, expiration: expires.get(name) } : { name }));
+      const keys = page.map(name => ({ name, ...(expires.has(name) && { expiration: expires.get(name) }), ...(noted.has(name) && { metadata: noted.get(name) }) }));
       return page.length < rest.length ? { keys, list_complete: false, cursor: page[page.length - 1] } : { keys, list_complete: true };
     },
   };

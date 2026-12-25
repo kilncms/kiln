@@ -39,6 +39,9 @@
  *   GET  /cloud/sites/people?site= → who may edit the site and what each may do (the editor's People list)
  *   POST /cloud/sites/people        { id, email, role?, days?, paths?, keys?, features?, mode? } → invite one person, or change what they may do
  *   POST /cloud/sites/people/remove { id, email } → take one person off
+ *   GET  /cloud/sites/tokens?site= → the AI assistants and scripts connected to the site (its API tokens): what each may do, never the token
+ *   POST /cloud/sites/tokens        { site, name, kind?, days?, paths? } → connect one: the token, this once
+ *   POST /cloud/sites/tokens/revoke { site, id } → stop one's access
  *   GET  /cloud/sites/members?site= → how the site's members area stands; POST /cloud/sites/members { id, action: on | off | open, ... }
  *                                  makes it, closes it or opens it for the owner (members-area.js; only while MEMBERS_AREA is "on")
  *   GET  /cloud/forms?site=      → the site's forms (forms.js); POST /cloud/forms makes or changes one (FORMS on), /cloud/forms/remove,
@@ -1576,28 +1579,34 @@ async function readChanges(env, site, token, me = null) {
 
 // ─── People (GET/POST /cloud/sites/people, POST /cloud/sites/people/remove) ──
 
-const PEOPLE_TOO_OFTEN = 'You have looked at or changed this site\'s people a lot in the last minute. Wait a minute, then try again.';
-const PEOPLE_NOT_ASKED = 'GitHub could not be asked just now whether you can still change this site\'s repository, so its people are not shown or changed. Try again in a minute.';
-const PEOPLE_SIGN_IN_AGAIN = 'Your GitHub sign-in on this dashboard has run out, so Kiln cannot ask GitHub whether you can still change this site\'s repository. Sign in with GitHub again, then open People again.';
-const PEOPLE_TWO_LISTS = 'Kiln has two lists of people for this site, under its repository\'s name spelled in different letter case, and cannot tell which one the editor uses, so they are not shown or changed here. Write to hello@kilncms.com.';
-const PEOPLE_NOT_READ = 'Kiln could not read this site\'s people just now, so they are not shown or changed. Try again in a minute.';
+/** Why a site's People, or its AI assistants, are not shown or changed: the same reasons for both lists (peopleSite). `count` is the word each is counted and logged under. */
+const refusalsFor = (whose, count) => ({
+  count,
+  often: `You have looked at or changed this site's ${whose} a lot in the last minute. Wait a minute, then try again.`,
+  notAsked: `GitHub could not be asked just now whether you can still change this site's repository, so its ${whose} are not shown or changed. Try again in a minute.`,
+  signInAgain: 'Your GitHub sign-in on this dashboard has run out, so Kiln cannot ask GitHub whether you can still change this site\'s repository. Sign in with GitHub again, then open People again.',
+  twoLists: `Kiln has two lists of people for this site, under its repository's name spelled in different letter case, and cannot tell which one the editor uses, so its ${whose} are not shown or changed here. Write to hello@kilncms.com.`,
+  notRead: `Kiln could not read this site's ${whose} just now, so they are not shown or changed. Try again in a minute.`,
+  repoChanged: `That repository name now belongs to a different repository than the one this site's ${whose} were added to, so they are not shown or changed here. Write to hello@kilncms.com.`,
+});
+const PEOPLE_SAID = refusalsFor('people', 'people');
+const ASSISTANTS_SAID = refusalsFor('AI assistants', 'assistants');
 const PEOPLE_NOT_LISTED = 'That address is not on this site\'s people, so nobody was taken off.';
-const PEOPLE_REPO_CHANGED ='That repository name now belongs to a different repository than the one this site\'s people were added to, so they are not shown or changed here. Write to hello@kilncms.com.';
 /** What the dashboard may set on a person. Anything else in the body is not read. */
 const PERSON_FIELDS = ['name', 'role', 'days', 'paths', 'keys', 'features', 'mode'];
 
 /**
- * The People routes' own count for each account, as changesLimited counts:
- * RL_LOOK (10 a minute as shipped) under a key of its own, or RL where
- * RL_LOOK is not bound. A refusal goes in the security log with the account.
- * True when the ask is refused.
+ * The count of the People routes and of the AI assistants' for each account, as
+ * changesLimited counts: RL_LOOK (10 a minute as shipped) under a key for each
+ * of the two, or RL where RL_LOOK is not bound. A refusal goes in the security
+ * log with the account. True when the ask is refused.
  */
-async function peopleLimited(env, accountId) {
+async function peopleLimited(env, accountId, count) {
   const limiter = env.RL_LOOK || env.RL;
   if (!limiter) return false;
-  const { success } = await limiter.limit({ key: `people:${accountId}` });
+  const { success } = await limiter.limit({ key: `${count}:${accountId}` });
   if (success) return false;
-  await noteSecurity(env, { kind: 'rate_limited', account_id: accountId, detail: 'people' });
+  await noteSecurity(env, { kind: 'rate_limited', account_id: accountId, detail: count });
   return true;
 }
 
@@ -1621,6 +1630,25 @@ export function publicPerson(p) {
   };
 }
 
+/** How long an assistant may be connected from the dashboard, in days: 0 is without an end. */
+const ASSISTANT_DAYS = [30, 90, 365, 0], ASSISTANT_DAYS_DEFAULT = 90;
+/** Why one was not connected (index.js makeToken's codes, and the days above), for a person in the dashboard. */
+const ASSISTANT_REFUSED = {
+  no_name: 'Give it a name, so you can tell later which one it is.',
+  bad_name: 'Name it after what it does, not with an email address. The name is shown beside everything it suggests and is saved in the site\'s history.',
+  bad_kind: 'Choose what it may do: read only, suggest, or publish by itself.',
+  bad_days: 'Choose how long: 30 days, 90 days, a year, or no end.',
+  too_many: 'This site has 20 assistants connected, and that is as many as it can have at once. Stop the access of one you no longer use, then try again.',
+};
+// KV can be a minute behind: one that was only just connected may not be listed yet, so this never says that it is gone.
+const ASSISTANT_NOT_FOUND = 'Kiln did not find that one on this site just now. If you connected it a moment ago, wait a minute and press Stop access again.';
+
+/** An API token as the dashboard is shown it: never its hash, and never the token, which nobody has any more. */
+export function publicToken(t) {
+  const list = (v) => (Array.isArray(v) ? v.map(String) : []);
+  return { id: String(t?.id || ''), name: String(t?.name || ''), kind: t?.kind, paths: list(t?.paths), keys: list(t?.keys), created: Number(t?.created) || null, exp: Number(t?.exp) || null };
+}
+
 /**
  * The site a People route names, and whether the asker may see and change its
  * People. First the count (peopleLimited), then every site route's check
@@ -1638,13 +1666,16 @@ export function publicPerson(p) {
  * letter case than the site's kiln-config.js), and only then put on record
  * as this repository (admitRepo, as the editor's own push check does), so
  * that every People route reads and writes the very list the editor reads.
+ * The routes of a site's AI assistants ask the same, since a token lets its
+ * holder into the same repository, and what one suggests has to land in the
+ * list the editor reads: `said` is then their words.
  * Answers { site, body, name } or { response }.
  */
-async function peopleSite(request, env, url, sess, tools, { needAccess }) {
-  if (sess && await peopleLimited(env, sess.account_id)) {
-    return { response: json({ error: PEOPLE_TOO_OFTEN, code: 'too_often', retry_after: 60 }, 429, { 'Retry-After': '60' }) };
+async function peopleSite(request, env, url, sess, tools, { needAccess, said: words = PEOPLE_SAID }) {
+  if (sess && await peopleLimited(env, sess.account_id, words.count)) {
+    return { response: json({ error: words.often, code: 'too_often', retry_after: 60 }, 429, { 'Retry-After': '60' }) };
   }
-  const asked = await ownedSite(request, env, url, sess, {}, { needToken: false, needAccess, askedAfter: true });
+  const asked = await ownedSite(request, env, url, sess, {}, { needToken: false, needAccess, askedAfter: true, siteOnly: words === ASSISTANTS_SAID });
   if (asked.response) return asked;
   const { site, body } = asked;
   // Kiln names a kept repository and writes its kiln-config.js: one spelling.
@@ -1653,20 +1684,20 @@ async function peopleSite(request, env, url, sess, tools, { needAccess }) {
   try { said = await tools.people.pushAnswer(env, site.repo, sess.gh, { admit: false }); } catch { said = null; }
   if (said && said.answer === 'yes') {
     const settled = await tools.people.name(env, site.repo, said.seen || null);
-    if (settled.refused === 'two_lists') return { response: json({ error: PEOPLE_TWO_LISTS, code: 'two_lists' }, 409) };
-    if (!settled.name) return { response: json({ error: PEOPLE_NOT_READ, code: 'not_now' }, 503) };
-    if (said.seen && !(await tools.people.admit(env, settled.name, said.seen))) return { response: json({ error: PEOPLE_REPO_CHANGED, code: 'repo_changed' }, 403) };
+    if (settled.refused === 'two_lists') return { response: json({ error: words.twoLists, code: 'two_lists' }, 409) };
+    if (!settled.name) return { response: json({ error: words.notRead, code: 'not_now' }, 503) };
+    if (said.seen && !(await tools.people.admit(env, settled.name, said.seen))) return { response: json({ error: words.repoChanged, code: 'repo_changed' }, 403) };
     return { site, body, name: settled.name };
   }
   if (said && said.answer === 'no') {
-    await noteSecurity(env, { kind: 'cross_account', account_id: sess.account_id, site_id: site.id, detail: 'people' });   // the security log (security-log.js)
+    await noteSecurity(env, { kind: 'cross_account', account_id: sess.account_id, site_id: site.id, detail: words.count });   // the security log (security-log.js)
     return { response: json({ error: NOT_YOUR_REPO, code: 'not_yours' }, 403) };
   }
   // GitHub turned the token this sign-in holds down: it has run out, and only a new sign-in brings one.
-  if (said && said.answer === 'ended') return { response: json({ error: PEOPLE_SIGN_IN_AGAIN, code: 'signin_ended' }, 401) };
+  if (said && said.answer === 'ended') return { response: json({ error: words.signInAgain, code: 'signin_ended' }, 401) };
   if (!said || githubSilent({ status: said.status, headers: said.headers || new Headers() })) {
     console.warn(JSON.stringify({ evt: 'people_not_asked', status: said ? said.status : 0 }));
-    return { response: json({ error: PEOPLE_NOT_ASKED, code: 'github' }, 503) };
+    return { response: json({ error: words.notAsked, code: 'github' }, 503) };
   }
   // GitHub answered with another refusal (the repository is not one this person can see): not theirs.
   return { response: json({ error: NOT_YOUR_REPO, code: 'not_yours' }, 403) };
@@ -3163,12 +3194,13 @@ const keptNotReached = () => json({ error: KEPT_NOT_REACHED, code: 'not_reached'
  * switched off) and `token` (null when the app cannot reach the repository)
  * and answers for itself.
  */
-async function ownedSite(request, env, url, sess, tools = {}, { needToken = true, needAccess = true, askedAfter = false } = {}) {
+async function ownedSite(request, env, url, sess, tools = {}, { needToken = true, needAccess = true, askedAfter = false, siteOnly = false } = {}) {
   if (!sess) return { response: json({ error: 'not signed in' }, 401) };
   const write = request.method === 'POST';
   const body = write ? await request.json().catch(() => ({})) : {};
   // A POST names the site `id`. `site` is taken too: it is the word the design of the domain routes uses.
-  const id = write ? (body.id ?? body.site) : url.searchParams.get('site');
+  // `siteOnly`: a route whose `id` is something else of the site's, and whose site is only ever `site`.
+  const id = write ? (siteOnly ? body.site : body.id ?? body.site) : url.searchParams.get('site');
   // A site whose files Kiln keeps (`kept = 1`, keeps.js) belongs to the account
   // on its row, however that account signs in, and GitHub is not asked about it.
   const kept = await keptSite(env, id);
@@ -4032,7 +4064,7 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     // `address`: whether to ask this person for an address, the one waiting for its link, and whether the one in
     // use is confirmed (address.js). Left out while ADDRESS_CONFIRM is off.
     const address = await addressFor(env, sess.account_id);
-    return json({ account, operator: isCloudAdmin(sess, env), run_by: operatorFirst(env) || null, ...(welcome ? { welcome } : {}), ...(address ? { address } : {}), ...(setUp ? { set_up: setUp } : {}), sites: rows, ...(filesUploadOn(env) ? { files_upload: true } : {}), billing: billingOn(env), mail: customerMailOn(env), prepare: can, firstpass: can, editor_latest: editors.latest, hosting: can && hostingOn(env), domains, forwarding, keeps: can && keepsReady(env), brings: can && bringOn(env), looks: true, registers, ...(billingOn(env) && yearlyOn(env) ? { yearly: true } : {}), ...(cloudYearlyOn(env) ? { yearly_cloud: true } : {}), ...(ownHost ? { own_host_move: true } : {}), ...(ownHost && billingOn(env) ? { change_plan: true } : {}), ...(can && membersAreaOn(env) ? { members_area: true } : {}), ...(formsOn(env) ? { forms: true } : {}) });
+    return json({ account, operator: isCloudAdmin(sess, env), run_by: operatorFirst(env) || null, ...(welcome ? { welcome } : {}), ...(address ? { address } : {}), ...(setUp ? { set_up: setUp } : {}), sites: rows, ...(filesUploadOn(env) ? { files_upload: true } : {}), billing: billingOn(env), mail: customerMailOn(env), prepare: can, firstpass: can, editor_latest: editors.latest, hosting: can && hostingOn(env), domains, forwarding, keeps: can && keepsReady(env), brings: can && bringOn(env), looks: true, registers, ...(billingOn(env) && yearlyOn(env) ? { yearly: true } : {}), ...(cloudYearlyOn(env) ? { yearly_cloud: true } : {}), ...(ownHost ? { own_host_move: true } : {}), ...(ownHost && billingOn(env) ? { change_plan: true } : {}), ...(can && membersAreaOn(env) ? { members_area: true } : {}), ...(formsOn(env) ? { forms: true } : {}), ...(tools.tokens ? { assistants: true } : {}) });
   }
 
   // Which repositories Kiln's GitHub App can reach for the person signed in:
@@ -5249,6 +5281,38 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     // Any sessions and scheduled changes under that address end all the same; the owner is told when nobody was on the list.
     const { removed } = await tools.people.drop(env, name, email);
     if (!removed) return json({ error: PEOPLE_NOT_LISTED, code: 'not_listed' }, 404, { 'Cache-Control': 'no-store' });
+    return json({ ok: true }, 200, { 'Cache-Control': 'no-store' });
+  }
+
+  // AI assistants: a site's API tokens, from the dashboard. The code of /admin/api-tokens (index.js listTokens,
+  // makeToken, endToken, handed over as tools.tokens), for the account a site's People are for (peopleSite).
+  // Seeing them and stopping one stay open on a site whose plan has ended, as with People.
+  if (path === '/cloud/sites/tokens' && request.method === 'GET' && tools.tokens) {
+    const asked = await peopleSite(request, env, url, sess, tools, { needAccess: false, said: ASSISTANTS_SAID });
+    if (asked.response) return asked.response;
+    return json({ ok: true, tokens: (await tools.tokens.list(env, asked.name)).map(publicToken) }, 200, { 'Cache-Control': 'no-store' });
+  }
+
+  // Connect one. The token is in this answer and in no other, and is never logged.
+  if (path === '/cloud/sites/tokens' && request.method === 'POST' && tools.tokens) {
+    const asked = await peopleSite(request, env, url, sess, tools, { needAccess: true, said: ASSISTANTS_SAID });
+    if (asked.response) return asked.response;
+    const { site, body, name } = asked;
+    const days = body.days ?? ASSISTANT_DAYS_DEFAULT;
+    if (!ASSISTANT_DAYS.includes(days)) return json({ error: ASSISTANT_REFUSED.bad_days, code: 'bad_days' }, 400);
+    const res = await tools.tokens.make(env, name, { name: body.name, kind: body.kind, paths: body.paths, days });
+    const out = await res.json().catch(() => ({}));
+    if (!res.ok || !out.ok) return json({ error: ASSISTANT_REFUSED[out.code] || ASSISTANTS_SAID.notRead, code: out.code || 'not_now' }, res.ok ? 503 : res.status);
+    if (featuresOn(env)) await noteFeature(env, { feature: 'api_token', repo: site.repo });
+    return json({ ok: true, token: out.token, made: publicToken(out.record) }, 200, { 'Cache-Control': 'no-store' });
+  }
+
+  // Stop one. What it suggested before still waits for the owner in the editor.
+  if (path === '/cloud/sites/tokens/revoke' && request.method === 'POST' && tools.tokens) {
+    const asked = await peopleSite(request, env, url, sess, tools, { needAccess: false, said: ASSISTANTS_SAID });
+    if (asked.response) return asked.response;
+    const { body, name } = asked;
+    if (!(await tools.tokens.end(env, name, String(body.id || '')))) return json({ error: ASSISTANT_NOT_FOUND, code: 'not_listed' }, 404, { 'Cache-Control': 'no-store' });
     return json({ ok: true }, 200, { 'Cache-Control': 'no-store' });
   }
 

@@ -23,7 +23,7 @@
  *   POST /auth/refresh     {sid} → fresh access token (the old way, for older editor files)
  *   POST /auth/logout      X-Kiln-Session (owner session) and/or {sid}
  *   GET/POST /admin/people People allowlist (push-verified): add/remove editors & members
- *   GET/POST /admin/api-tokens  scoped API tokens (push-verified); POST /admin/api-tokens/revoke
+ *   GET/POST /admin/api-tokens  scoped API tokens (push-verified); POST /admin/api-tokens/revoke; the dashboard's are in cloud.js
  *   GET  /google/login     ?origin=&return_to=&repo= → Google authorize (invited people)
  *   POST /google/claim     {code} → member session exchange
  *   GET  /email/login      ?origin=&return_to=&repo= → the page that asks an invited person for their address
@@ -387,7 +387,7 @@ async function routeRequest(request, env, ctx) {
       // `pkcs1`: a GitHub App's private key as GitHub hands it out, rewrapped for the signer (keeps.js, for the app that makes repositories).
       // `later`: work that goes on after the answer is sent (a copied site put on Kiln's hosting, bring.js). Absent where nothing can wait.
       const later = ctx && typeof ctx.waitUntil === 'function' ? (work) => ctx.waitUntil(work) : null;
-      const r = await handleCloud(request, env, url, path, { installationToken, lookToken, readBody: readBodyCapped, editorSession: keptEditorSession, people: { list: getPeople, save: savePerson, drop: takePersonOff, pushAnswer, name: peopleName, admit: admitRepo }, page: html, pkcs1: (pem) => bufToB64(pkcs1PemToPkcs8Der(pem)), later });
+      const r = await handleCloud(request, env, url, path, { installationToken, lookToken, readBody: readBodyCapped, editorSession: keptEditorSession, people: { list: getPeople, save: savePerson, drop: takePersonOff, pushAnswer, name: peopleName, admit: admitRepo }, tokens: { list: listTokens, make: makeToken, end: endToken }, page: html, pkcs1: (pem) => bufToB64(pkcs1PemToPkcs8Der(pem)), later });
       if (r) return await cors(env, request, r);
     }
 
@@ -4666,11 +4666,18 @@ async function sha256Hex(text) {
   return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
 }
 
-async function apiTokenCreate(request, env) {
-  const { repo, name, paths, keys, kind: asked, readonly, days } = await request.json().catch(() => ({}));
-  if (!(await requirePush(request, repo, env))) return forbidden(request, env, repo);
+// As many as one site has at a time. Each is a way into the site that its owner has to keep in mind.
+const TOKENS_MAX = 20;
+
+/**
+ * Make a token for a repository: the one piece of code behind POST
+ * /admin/api-tokens and the dashboard's POST /cloud/sites/tokens. The caller
+ * has already decided that the asker may. Answers { ok, token, record }, or a
+ * refusal with its code.
+ */
+async function makeToken(env, repo, { name, paths, keys, kind: asked, readonly, days } = {}) {
   const label = String(name || '').trim().slice(0, 60);
-  if (!label) return json({ error: 'missing name' }, 400);
+  if (!label) return json({ error: 'missing name', code: 'no_name' }, 400);
   if (asked !== undefined && !TOKEN_KINDS.includes(asked)) {
     return json({ error: 'The kind of a token is read (it only reads), suggest (its edits wait for the site’s owner) or publish (its edits go live at once).', code: 'bad_kind' }, 400);
   }
@@ -4682,6 +4689,9 @@ async function apiTokenCreate(request, env) {
   // site's history once one is approved: it is an assistant's, not a person's address.
   if (kind === 'suggest' && /[^\s@]@[^\s@]+\.[^\s@]/.test(label)) {
     return json({ error: 'Name the token after what it does, not with an email address. The name is shown beside everything it suggests and is saved in the site’s history.', code: 'bad_name' }, 400);
+  }
+  if ((await tokensOf(env, repo)).length >= TOKENS_MAX) {
+    return json({ error: `This site has ${TOKENS_MAX} API tokens, and that is as many as it can have at once. Nothing was made. Revoke one that is not used any more, then try again.`, code: 'too_many' }, 409);
   }
   const d = Math.min(Math.max(Number(days) || 0, 0), 3650);   // 0 / absent = never expires
   const secret = crypto.randomUUID().replaceAll('-', '') + crypto.randomUUID().replaceAll('-', '');
@@ -4705,46 +4715,62 @@ async function apiTokenCreate(request, env) {
   const rid = await idOnRecord(env, record.repo);
   if (rid !== null) record.rid = rid;
   await env.KILN.put(`atok:${await sha256Hex(secret)}`, JSON.stringify(record),
-    d ? { expirationTtl: d * 24 * 3600 } : undefined);
+    { metadata: { repo: record.repo }, ...(d ? { expirationTtl: d * 24 * 3600 } : {}) });
   // The secret appears in this response ONCE and is never recoverable again.
   return json({ ok: true, token: secret, record });
+}
+
+/**
+ * A repository's tokens, newest first, as { key, record }: where each is
+ * stored, which is for this file only, and what it is, with the kind an old
+ * one has without saying so. Keys are hashes, so every token of every site is
+ * listed; the repository noted beside a key saves reading the other sites'.
+ * One without that note (made before it, or filed anew after its repository
+ * was renamed) is read.
+ */
+async function tokensOf(env, repo) {
+  const mine = new Set([repo, ...(await shelf(env, repo)).names]);
+  const found = [];
+  let cursor;
+  do {
+    const page = await env.KILN.list({ prefix: 'atok:', cursor });
+    for (const k of page.keys) {
+      if (k.metadata?.repo && !mine.has(k.metadata.repo)) continue;
+      const v = await env.KILN.get(k.name, 'json');
+      if (!v || !mine.has(v.repo) || (v.exp && v.exp < Date.now())) continue;
+      found.push({ key: k.name, record: { ...v, kind: tokenKind(v) } });
+    }
+    cursor = page.list_complete ? null : page.cursor;
+  } while (cursor);
+  return found.sort((a, b) => (b.record.created || 0) - (a.record.created || 0));
+}
+
+const listTokens = async (env, repo) => (await tokensOf(env, repo)).map(t => t.record);
+
+/** Take a repository's token back by its id. False when the repository has no such token. */
+async function endToken(env, repo, id) {
+  const token = (await tokensOf(env, repo)).find(t => t.record.id === id);
+  if (token) await env.KILN.delete(token.key);
+  return !!token;
+}
+
+async function apiTokenCreate(request, env) {
+  const { repo, ...asked } = await request.json().catch(() => ({}));
+  if (!(await requirePush(request, repo, env))) return forbidden(request, env, repo);
+  return makeToken(env, repo, asked);
 }
 
 async function apiTokenList(request, env, url) {
   const repo = url.searchParams.get('repo') || '';
   if (!(await requirePush(request, repo, env))) return forbidden(request, env, repo);
-  const mine = new Set([repo, ...(await shelf(env, repo)).names]);
-  const tokens = [];
-  let cursor;
-  do {
-    const page = await env.KILN.list({ prefix: 'atok:', cursor });
-    for (const k of page.keys) {
-      const v = await env.KILN.get(k.name, 'json');
-      if (v && mine.has(v.repo)) tokens.push({ ...v, kind: tokenKind(v) });
-    }
-    cursor = page.list_complete ? null : page.cursor;
-  } while (cursor);
-  return json({ tokens: tokens.sort((a, b) => (b.created || 0) - (a.created || 0)) });
+  return json({ tokens: await listTokens(env, repo) });
 }
 
 async function apiTokenRevoke(request, env) {
   const { repo, id } = await request.json().catch(() => ({}));
   if (!(await requirePush(request, repo, env))) return forbidden(request, env, repo);
   if (!/^[a-f0-9]{8}$/.test(id || '')) return json({ error: 'bad id' }, 400);
-  const mine = new Set([repo, ...(await shelf(env, repo)).names]);
-  let cursor;
-  do {
-    const page = await env.KILN.list({ prefix: 'atok:', cursor });
-    for (const k of page.keys) {
-      const v = await env.KILN.get(k.name, 'json');
-      if (v && mine.has(v.repo) && v.id === id) {
-        await env.KILN.delete(k.name);
-        return json({ ok: true });
-      }
-    }
-    cursor = page.list_complete ? null : page.cursor;
-  } while (cursor);
-  return json({ error: 'not found' }, 404);
+  return await endToken(env, repo, id) ? json({ ok: true }) : json({ error: 'not found' }, 404);
 }
 
 /**

@@ -32,7 +32,7 @@
  *   suggestion      a suggestion made (POST /suggestions)
  *   writing_helper  the writing helper asked (POST /ai/assist)
  *   api             a call to the API with a token (/api/v1/pages, /api/v1/fields, /api/v1/edits), once the token is good
- *   api_token       an API token made (POST /admin/api-tokens)
+ *   api_token       an API token made (POST /admin/api-tokens, or in the dashboard: cloud.js POST /cloud/sites/tokens)
  *   revert          a page or the site put back to an earlier version (POST /source/revert)
  *   page_added      a page added or copied (POST /source/create, /source/duplicate)
  *   page_removed    a page removed (POST /source/remove)

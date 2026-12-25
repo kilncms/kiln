@@ -474,7 +474,7 @@ Two things worth knowing:
   site…** in History. Pick a day, or a moment of it, and read which pages would change,
   come back or come off the site. Nothing is written until you press **Take the whole
   site back**. It is one new commit; **Undo** in the next dialog puts every file back,
-  and so does picking today's last change later. These stay as they are now: Kiln's own files
+  and later the list has the moment before it too. These stay as they are now: Kiln’s own files
   (`assets/kiln*`, `kiln.html`), the settings of your host (`_headers`, `_redirects`,
   `netlify.toml`, `functions/` and the like), and pictures added since. A day from
   before Kiln was set up cannot be picked.
