@@ -282,3 +282,12 @@ test('removeKilnSection: removes the kiln-added wrapper (or the repeat itself); 
   assert.equal(removeKilnSection(bare, 'g2'), '<main></main>');
   assert.equal(removeKilnSection(raw, 'nope'), null);
 });
+
+test('a mark made by hand is refused on a tag that is never closed: it would be the mark of other parts too', () => {
+  const page = '<footer><div><a href="tel:1">404-555-1234</div><div>12 Peach Street</div></footer><p>Hi</p>';
+  assert.equal(findNthTag(page, 'a', 0).shared, true);
+  assert.equal(annotateNthTag(page, 'a', 0, ' data-cms="x"'), null);
+  assert.equal(annotateNthTag(page, 'a', 1, ' data-cms="x"'), null);
+  assert.equal(findNthTag(page, 'div', 1).shared, false);
+  assert.match(annotateNthTag(page, 'div', 1, ' data-cms="x"'), /<div data-cms="x">12 Peach Street/);
+});

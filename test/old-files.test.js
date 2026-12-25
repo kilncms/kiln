@@ -60,7 +60,7 @@ function world(files, broken = () => false) {
   env.kiln_cloud.exec('INSERT INTO hosting (site_id, name, url, state, deployed_at, created_at, updated_at) VALUES (?,?,?,?,?,?,?)', 'site1', 'club-site1', 'https://club-site1.kiln-sites.workers.dev', 'live', 1, 1, 1);
   const handler = async (url, init) => (broken(url) ? new Response('no', { status: 500 }) : (await cf.handler(url, init)) || (await look.handler(url, init)) || gh.handler(url, init));
   const ask = async (method, more = '', body) => (await worker.fetch(new Request(`https://worker.example/cloud/sites/domain${more}`, { method, headers: { Authorization: 'Bearer tok', ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body && JSON.stringify(body) }), env)).json();
-  return { handler, look: () => ask('GET', `?site=site1&name=${N}`), standing: () => ask('GET', '?site=site1'), setup: () => ask('POST', '', { id: 'site1', action: 'setup', name: N }) };
+  return { handler, look: () => ask('GET', `?site=site1&name=${N}`), standing: () => ask('GET', '?site=site1'), setup: () => ask('POST', '', { id: 'site1', action: 'setup', name: N }), check: () => ask('POST', '', { id: 'site1', action: 'check' }) };
 }
 
 test('old files: the dashboard is told at the look, at the set-up and while the domain waits; the set-up goes on either way', { skip: d1Skip }, async () => {
@@ -70,6 +70,7 @@ test('old files: the dashboard is told at the look, at the set-up and while the 
     const made = await w.setup();
     assert.deepEqual([made.ok, made.domain.state, made.domain.old_files.count], [true, 'waiting', 3]);
     assert.equal((await w.standing()).domain.old_files.files[0].name, 'Dinner Menu.pdf');
+    assert.equal((await w.check()).domain.old_files.count, 3, 'also after "check now", so the list does not go away');
   });
   const clean = world({ 'index.html': '<h1>Home</h1>' });
   await withFetch(clean.handler, async () => assert.ok(!('old_files' in (await clean.look()).look), 'nothing to say, nothing said'));
@@ -79,4 +80,18 @@ test('old files: the dashboard is told at the look, at the set-up and while the 
     assert.deepEqual([ok, look.stop, 'old_files' in look], [true, null, false]);
     assert.equal((await down.setup()).domain.state, 'waiting', 'GitHub not answering does not stop a move');
   });
+});
+
+test('old files: a style sheet or a script is ours to look at, not the owner\'s to add', () => {
+  const say = (count, works) => oldFilesSentence({ name: N, count, works, files: [{ name: 'a', page: '/', more_pages: 0 }] });
+  assert.match(say(1, 0), /please save it from the old website and add it to its page in the editor\.$/);
+  assert.match(say(1, 1), /can no longer be opened\. Before you change the name servers, please write to hello@kilncms\.com: it is part of how the site looks or works, and cannot be added in the editor\.$/);
+  assert.match(say(3, 2), /please save the document or picture from the old website .* About the rest, please write to hello@kilncms\.com: they are part of/);
+  for (const s of [say(1, 1), say(4, 1), say(4, 4)]) assert.doesNotMatch(s, /[—–]|undefined|false|0 /);
+});
+
+test('old files: a page made to be slow is read all the same', () => {
+  const t0 = Date.now();
+  assert.deepEqual(filesNamedAt(`https://${N}/a${'.'.repeat(300000)}x https://${N}/b.pdf...`, N), ['/b.pdf']);
+  assert.ok(Date.now() - t0 < 1000, `${Date.now() - t0} ms`);
 });

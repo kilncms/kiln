@@ -29,7 +29,7 @@
 
 import { parse } from 'parse5';
 import { isBuilderName } from './builder-words.js';
-import { attrOf, elementChildren, textOf, wordsOf, factOf, closedThatDay, notItsWords, idsWrittenByScripts, isWorded, mostlyLinks, nameWords, wordsBeside } from './plain-words.js';
+import { attrOf, elementChildren, textOf, wordsOf, factOf, closedThatDay, notItsWords, filledByScripts, isFilledBy, isWorded, mostlyLinks, nameWords, wordsBeside } from './plain-words.js';
 
 const FIELD_TAGS = new Set(['h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'p', 'blockquote', 'figcaption']);
 const SKIP_SUBTREES = new Set(['script', 'style', 'svg', 'template', 'noscript']);
@@ -287,8 +287,20 @@ export function autotag(raw) {
     return loc.endOffset - (text.endsWith('/>') ? 2 : 1);
   };
   const marked = new Set();   // what this run has marked: never the same element twice
+  // A tag that is never closed ("<b>Open 9 to 5</div>") is repeated by the
+  // browser in every block that follows, and all of those elements stand for
+  // the one tag in the file. A name on it would be the name of all of them,
+  // and a change to one block's words would land in another's.
+  const tagsAt = new Map();
+  (function count(n) {
+    const at = n.sourceCodeLocation?.startTag?.startOffset;
+    if (n.tagName && at !== undefined) tagsAt.set(at, (tagsAt.get(at) || 0) + 1);
+    for (const c of n.childNodes || []) count(c);
+  })(doc);
+  const isRepeated = (n) => tagsAt.get(n.sourceCodeLocation?.startTag?.startOffset) > 1;
+  const holdsRepeated = (n) => elementChildren(n).some(c => isRepeated(c) || holdsRepeated(c));
   const annotate = (node, attrs) => {
-    if (marked.has(node)) return false;
+    if (marked.has(node) || isRepeated(node)) return false;
     const at = insertPoint(node);
     if (at === null) return false;
     splices.push({ offset: at, text: attrs });
@@ -412,10 +424,10 @@ export function autotag(raw) {
     (function walk(n) {
       if (skipped(n)) return;
       if (n.tagName && !hasCms(n)) {
-        if (/^h[1-6]$/.test(n.tagName) && textOf(n)) { annotate(n, ` data-cms="${repKey}_title${heads++ ? heads : ''}"`); counts.fields++; return; }
-        if ((n.tagName === 'p' || n.tagName === 'figcaption' || n.tagName === 'blockquote') && textOf(n)) { annotate(n, ` data-cms="${repKey}_body${bodies++ ? bodies : ''}"`); counts.fields++; return; }
-        if (n.tagName === 'time' && textOf(n)) { annotate(n, ` data-cms="${repKey}_when" data-cms-plain`); counts.fields++; return; }
-        if (n.tagName === 'img' && attrOf(n, 'src')) { annotate(n, ` data-cms="${repKey}_img${imgs++ ? imgs : ''}" data-cms-attr="src"`); counts.images++; return; }
+        if (/^h[1-6]$/.test(n.tagName) && textOf(n)) { if (annotate(n, ` data-cms="${repKey}_title${heads++ ? heads : ''}"`)) counts.fields++; return; }
+        if ((n.tagName === 'p' || n.tagName === 'figcaption' || n.tagName === 'blockquote') && textOf(n)) { if (annotate(n, ` data-cms="${repKey}_body${bodies++ ? bodies : ''}"`)) counts.fields++; return; }
+        if (n.tagName === 'time' && textOf(n)) { if (annotate(n, ` data-cms="${repKey}_when" data-cms-plain`)) counts.fields++; return; }
+        if (n.tagName === 'img' && attrOf(n, 'src')) { if (annotate(n, ` data-cms="${repKey}_img${imgs++ ? imgs : ''}" data-cms-attr="src"`)) counts.images++; return; }
       }
       for (const c of n.childNodes || []) walk(c);
     })(item);
@@ -502,7 +514,7 @@ export function autotag(raw) {
   }
 
   // ── Words in plain elements (see PLAIN_TAGS) ──
-  const filled = idsWrittenByScripts(doc);
+  const filled = filledByScripts(doc);
   const tableSize = new Map();
   const inBigTable = (parts) => {
     const table = parts.find(p => p.tagName === 'table');   // the outermost: a table in a table is the same sheet
@@ -514,7 +526,7 @@ export function autotag(raw) {
     }
     return tableSize.get(table) > TABLE_MOST;
   };
-  const isFilled = (n) => filled.has(attrOf(n, 'id'));
+  const isFilled = (n) => isFilledBy(filled, n);
   /** Something under `n` that is not the page's words (a clock, a count, an icon written as a word); an icon that is drawn and holds no words does no harm. */
   const holdsOther = (n) => elementChildren(n).some(c => isHook(c) || isFilled(c) || (notItsWords(c) && !!textOf(c)) || holdsOther(c));
   /** Its own words, not those of an element in it: letters or a digit, not a stray "|" or ":". */
@@ -528,6 +540,7 @@ export function autotag(raw) {
     if (!heading && !PLAIN_TAGS.has(n.tagName)) return null;
     const cell = CELLS.has(n.tagName);
     if (!cell && !saysItself(n) && !(isContactLink(n) || heading)) return null;
+    if (isRepeated(n) || holdsRepeated(n)) return null;
     if (!holdsOnly(n, PLAIN_INSIDE) || holdsMarked(n, marked) || holdsOther(n) || isHook(n) || isFilled(n) || (isFilled(n.parentNode) && elementChildren(n.parentNode).length === 1)) return null;
     // Lines of a list that someone marked by hand: the ones they left are left.
     if (n.tagName === 'li' && elementChildren(n.parentNode).some(hasCms)) return null;

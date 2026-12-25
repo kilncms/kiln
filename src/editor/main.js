@@ -4735,7 +4735,7 @@ async function publishNow(opts = {}) {
         (text) => {
           // Asked again of the very text this is written over: somebody may have published since the look above.
           if (localEdits.length && changedSinceLook({ keys: [...new Set(localEdits.map(e => e.key))], seen: looked.values, now: readValues(text),
-            sameFile: text === state.page.text, baseline: state.baseline || {}, prior: priorHere() }).length) throw said(CHANGED_JUST_NOW);
+            sameFile: text === state.page.text, baseline: state.baseline || {}, prior: priorHere() }).length) throw Object.assign(said(CHANGED_JUST_NOW), { lookAgain: true });
           textBefore = text;
           // Structural changes (make/unmake editable) first, so field edits can
           // reference newly-annotated keys; then splice the field edits.
@@ -10511,6 +10511,7 @@ async function annotateElement(el, kind, key) {
   // other edit (nothing auto-commits).
   const node = findNthTag(state.page.text, tag, nth);
   if (!node) throw said('Kiln could not find that part in the page’s file. For the owner: if the site builds this page with JavaScript, annotate the source file by hand');
+  if (node.shared) throw said('Kiln cannot mark this part by itself: a tag in the page’s file is never closed, so it belongs to other parts too. For the owner: close that tag in the file first');
   const srcText = node.innerText.replace(/\s+/g, ' ').trim().slice(0, 60);
   if (domText && srcText && domText !== srcText) {
     // Often the site's own JS rewrote the text (dates, counters). The element

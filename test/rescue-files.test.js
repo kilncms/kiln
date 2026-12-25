@@ -161,3 +161,13 @@ test('linked files: when the pictures take all the time of a run, the menu still
   assert.match(c.report, /left out because the time for the whole run was over\. To copy them too, run again with a bigger --max-minutes\./);
   assert.doesNotMatch(c.report, /MB for the whole run/);
 });
+
+test('linked files: whatever name the old site sends, the copy\'s ending is one of the kinds that come along', () => {
+  const name = (n) => R.linkedFileName('https://oak.test/download/12/', { ct: 'application/pdf', name: n });
+  assert.equal(name('Menu: May.pdf'), 'Menu-May.pdf');
+  for (const n of ['Menu: May.pdf?v=1.2/3', 'Menu: May.pdf?.html', 'x:y.pdf#.svg', '../../evil.pdf/../a.html', 'a.pdf\u0000.html', 'https://x.test/a.pdf?b=c.html']) {
+    assert.match(name(n), /^[\w-][\w.-]*\.pdf$/, n);
+  }
+  assert.equal(R.notTheFile(Buffer.from('%PDF-1.7 ...'), 'text/html; charset=utf-8', '/menu.pdf'), '', 'a real PDF that the server calls a page');
+  assert.match(R.notTheFile(Buffer.from('<!doctype html><p>no'), 'application/pdf', '/menu.pdf'), /page/);
+});

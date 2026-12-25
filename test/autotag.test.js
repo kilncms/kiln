@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert';
 import { autotag, onlyAddsMarks } from '../src/autotag.js';
 import { factOf } from '../src/plain-words.js';
+import { applyEdits, readValues } from '../src/engine.js';
 
 const PAGE = `<!DOCTYPE html>
 <html><head><title>T</title></head><body>
@@ -465,4 +466,49 @@ test('autotag: icons, counters, notices, menus and whatever a script writes are 
 test('autotag: a hidden tab of the menu is read like the one that shows', () => {
   const { marks } = pass(`<main><div class="tab-page" style="display: block"><div>Soups</div></div><div class="tab-page" style="display: none"><div>Cakes</div><span>$50 / $60</span></div></main>`);
   assert.deepEqual(marks, [['tab_page_soups', 'Soups'], ['tab_page_cakes', 'Cakes'], ['tab_page_cakes_price', '$50 / $60']]);
+});
+
+test('autotag: a tag that is never closed is never marked: the browser makes several parts of it, and they would share one name', () => {
+  // The browser repeats an unclosed <a>, <b> or <strong> in the blocks after it.
+  const cases = [
+    `<main><h1>Oak</h1></main><footer><div><a href="tel:4045551234">404-555-1234</div><div>12 Peach Street, Atlanta</div></footer>`,
+    `<main><h1>Oak</h1><div><strong>Open 9am - 5pm</div><div>Come and see us soon</div></main>`,
+    `<main><h1>Oak</h1>\n<div><b>Soup $5</div>\n<div>Bread $3</div>\n<div>Cake $4</div></main>`,
+    `<main><h1>Oak</h1><p><em>Open Mon 9am - 5pm</p><p>Closed for Easter</p></main>`,
+  ];
+  for (const page of cases) {
+    const { html } = pass(page);
+    for (const tag of html.match(/<[a-z][^>]*>/g)) assert.ok((tag.match(/ data-cms=/g) || []).length <= 1, tag);
+    assert.doesNotMatch(html, /<(?:a|strong|b|em)\b[^>]* data-cms/, 'the unclosed tag itself stays as it was');
+    // Every mark that was made can be written to, and nothing but its own words changes.
+    const before = readValues(html);
+    for (const key of Object.keys(before)) {
+      const after = readValues(applyEdits(html, [{ key, html: 'NEW' }]).html);
+      assert.deepEqual(after, { ...before, [key]: 'NEW' }, `${key} in ${page}`);
+    }
+    assert.equal(autotag(html).html, html, 'a second run adds nothing');
+  }
+});
+
+test('autotag: words that a script writes by a class are left alone, and a class a script only asks for is not', () => {
+  const { marks } = pass(`<main><h1>Oak</h1><span class="total">$40</span><span class="left">$7</span><span class="price">$5</span><span class="rows">$6</span></main>
+<script>document.querySelector('.total').textContent = sum();
+const rest = document.querySelector('.left');
+rest.replaceChildren(document.createTextNode('x'));
+document.querySelectorAll('.rows').forEach(r => { r.innerText = '1' });
+document.querySelectorAll('.price').forEach(p => p.addEventListener('click', open));
+if (document.title === 'x') close();</script>`);
+  assert.deepEqual(marks.map(m => m[1]), ['Oak', '$5']);
+});
+
+test('autotag: no name is made of code that stands beside a price, and a template\'s own code is not words', () => {
+  const { marks } = pass(`<main><h1>Oak</h1><div class="offer"><script>window.dataLayer = [];</script><style>.price{color:red}</style><span>$25</span></div><div>{% if sale %}$5{% endif %}</div></main>`);
+  assert.deepEqual(marks.map(m => m[1]), ['Oak', '$25']);
+  assert.doesNotMatch(marks[1][0], /window|layer|color|red/);
+});
+
+test('autotag: a very long run of letters in a page does not hold it up', () => {
+  const t0 = Date.now();
+  pass(`<main><h1>Oak</h1><span>${'a'.repeat(200000)} $5</span><span>${'a@'.repeat(60000)} $5</span></main><script>var x = '${'A'.repeat(300000)}'; x.textContent = 1;</script>`);
+  assert.ok(Date.now() - t0 < 3000, `${Date.now() - t0} ms`);
 });

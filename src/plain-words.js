@@ -26,10 +26,14 @@ export function textOf(node) {
   return out.replace(/\s+/g, ' ').trim();
 }
 
-/** The same with a line break read as a space: "12 Peach Street<br>Atlanta" is two lines, not "StreetAtlanta". */
+// What stands in the page's file and is code, not words on the page.
+const CODE_TAGS = new Set(['script', 'style', 'template', 'noscript']);
+
+/** The same with a line break read as a space: "12 Peach Street<br>Atlanta" is two lines, not "StreetAtlanta". Code in it is no words. */
 export function wordsOf(node) {
   let out = '';
   (function walk(n) {
+    if (CODE_TAGS.has(n.tagName)) return;
     if (n.nodeName === '#text') out += n.value;
     if (n.tagName === 'br') out += ' ';
     for (const c of n.childNodes || []) walk(c);
@@ -178,21 +182,40 @@ export function notItsWords(node) {
   return isIcon(node);
 }
 
-/** The ids that code written in the page may put words into: `getElementById('year').textContent = ...`. */
-export function idsWrittenByScripts(doc) {
-  const ids = new Set();
+const WRITES = /\b(?:textContent|innerText|innerHTML)\s*\+?=(?!=)|\.(?:text|html)\(\s*[^)\s]|\.(?:replaceChildren|insertAdjacentText|insertAdjacentHTML)\(/;
+const FOUND_BY_ID = /getElementById\(\s*['"`]([\w-]+)['"`]|(?:querySelector(?:All)?|\$|jQuery)\(\s*['"`]#([\w-]+)['"`]/g;
+const FOUND_BY_CLASS = /(?:(?<![\w$])([\w$]{1,60})\s*=\s*)?(?:(?<![\w$.])[\w$.]{1,60}\.)?(?:getElementsByClassName\(\s*['"`]|(?:querySelector(?:All)?|\$|jQuery)\(\s*['"`]\.)([\w-]+)['"`]\s*\)/g;
+
+/**
+ * What code written in the page puts words into: { ids, classes }.
+ *
+ * An id is one part's own, so every id such code asks for is left alone. A
+ * class is often there for its looks, and asked for to move or to open
+ * something: it counts only where the words are written to what was found by
+ * it, in the same breath (`querySelector('.total').textContent = ...`) or by
+ * the name it was given (`const total = ...; total.textContent = ...`).
+ */
+export function filledByScripts(doc) {
+  const ids = new Set(), classes = new Set();
   (function walk(n) {
     if (n.tagName === 'script') {
-      const code = textOf(n);
-      if (/\b(?:textContent|innerText|innerHTML)\s*[+=]|\.(?:text|html)\(/.test(code)) {
-        for (const m of code.matchAll(/getElementById\(\s*['"`]([\w-]+)['"`]|(?:querySelector(?:All)?|\$|jQuery)\(\s*['"`]#([\w-]+)['"`]/g)) ids.add(m[1] || m[2]);
+      const code = textOf(n).slice(0, 200000);
+      if (!WRITES.test(code)) return;
+      for (const m of code.matchAll(FOUND_BY_ID)) ids.add(m[1] || m[2]);
+      for (const m of code.matchAll(FOUND_BY_CLASS)) {
+        const [all, name, cls] = m, next = code.slice(m.index + all.length, m.index + all.length + 160);
+        const same = /^[^;]*/.exec(next)[0];
+        const later = name && [...code.matchAll(new RegExp(`(?<![\\w$.])${name.replace(/\$/g, '\\$')}(?:\\[[^\\]]{1,20}\\])?(\\.[^;]{0,160})`, 'g'))].some(x => WRITES.test(x[1]));
+        if (WRITES.test(same) || later) classes.add(cls);
       }
       return;
     }
     for (const c of n.childNodes || []) walk(c);
   })(doc);
-  return ids;
+  return { ids, classes };
 }
+/** True for a part such code fills in. */
+export const isFilledBy = ({ ids, classes }, node) => ids.has(attrOf(node, 'id')) || (classes.size > 0 && classesOf(node).some(c => classes.has(c)));
 
 // Said by a tool of the page, not by the page.
 const TOOL_WORDS = /^(?:(?:open |close |main |site )?menu|close|next|prev|previous|back|back to top|scroll|scroll down|scroll to \w+|skip to .{1,30}|play|pause|mute|unmute|search|toggle .{1,30}|loading|please wait|sold by|share|tweet|pin it|\[email protected\])\W*$/i;
@@ -207,7 +230,7 @@ const COPYRIGHT = /©|\(c\)\s*\d{4}|\bcopyright\b|all rights reserved/i;
  * slide's, a step's or a page's ("1 / 5", "03").
  */
 export function isWorded(text, { fact = null, cell = false } = {}) {
-  if (/\{\{|\}\}|<%|%>|\$\{|^\[\/?\w+[^\]]*(?:=|\]$)/.test(text)) return false;   // a template's place holder, a plugin's [short_code]
+  if (/\{\{|\}\}|\{%|%\}|<%|%>|\$\{|^\[\/?\w+[^\]]*(?:=|\]$)/.test(text)) return false;   // a template's place holder, a plugin's [short_code]
   if (TOOL_WORDS.test(text) || RIGHT_NOW.test(text)) return false;
   if (/^[$£€]\s?0(?:[.,]0+)?$/.test(text)) return false;   // a sum that a script works out
   if (fact) return true;
@@ -226,7 +249,7 @@ export function isWorded(text, { fact = null, cell = false } = {}) {
  * "12 min" give ''.
  */
 export function nameWords(text) {
-  return String(text).replace(/\S+@\S+/g, ' ').replace(/['’]/g, '').split(/[^\p{L}\d]+/u)
+  return String(text).slice(0, 500).replace(/\S+@\S+/g, ' ').replace(/['’]/g, '').split(/[^\p{L}\d]+/u)
     .filter(w => /\p{L}{2}/u.test(w) && !/\d/.test(w) && !/^(?:am|pm|usd|eur|gbp|cad|aud|the|and|to|from|at|or|of|until|for|mins?|minutes|hrs?|mi|miles|km|oz|lbs?|kg|ml|ft|sq|sqft|pcs)$/i.test(w))
     .slice(0, 3).join(' ');
 }
@@ -240,7 +263,7 @@ const HEADS = new Set(['h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'dt', 'th', 'strong',
  */
 export function wordsBeside(node, stop) {
   for (let x = node, up = 0; x.parentNode && x !== stop && up < 4; x = x.parentNode, up++) {
-    const all = elementChildren(x.parentNode), i = all.indexOf(x);
+    const all = elementChildren(x.parentNode).filter(n => n === x || !CODE_TAGS.has(n.tagName)), i = all.indexOf(x);
     if (up && (all.length > 12 && !['dl', 'tr'].includes(x.parentNode.tagName))) return '';
     const before = all.slice(0, i).reverse(), after = all.slice(i + 1);
     const says = (n) => { const t = wordsOf(n); return t.length <= 90 ? nameWords(t) : ''; };

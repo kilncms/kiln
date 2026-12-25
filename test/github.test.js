@@ -125,3 +125,25 @@ test('commitFiles drives the Git Data API in order and updates the ref', async (
   assert.equal(commit.sha, 'c1');
   assert.deepEqual(order, ['ref', 'basecommit', 'blob', 'blob', 'tree', 'commit', 'update']);
 });
+
+test('editFile: a refusal that asks for another look is only believed of the file as it is some seconds later', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const run = async (texts) => {
+    let reads = 0; const puts = [];
+    const fetchImpl = mockFetch([
+      { match: (u, o) => (o.method || 'GET') === 'GET', respond: () => ({ status: 200, body: { content: encodeContent(texts[Math.min(reads++, texts.length - 1)]), sha: `s${reads}` } }) },
+      { match: (u, o) => o.method === 'PUT', respond: (u, o) => { puts.push(decodeContent(JSON.parse(o.body).content)); return { status: 200, body: { commit: { sha: 'c' } } }; } },
+    ]);
+    const gh = makeGh({ mode: 'direct', token: () => 'T', fetchImpl });
+    const done = editFile(gh, 'o/r', 'index.html', 'main', (text) => {
+      if (text !== 'two') throw Object.assign(new Error('changed'), { lookAgain: true });
+      return 'three';
+    }, 'm').then(() => 'written', e => e.message);
+    let over = false; done.then(() => { over = true; });
+    for (let i = 0; i < 200 && !over; i++) { t.mock.timers.tick(100); await new Promise(r => setImmediate(r)); }
+    return { said: await done, reads, puts };
+  };
+  assert.deepEqual(await run(['one', 'two']), { said: 'written', reads: 2, puts: ['three'] }, 'GitHub answered with the file from before our own publish');
+  assert.deepEqual(await run(['one', 'one', 'two']), { said: 'written', reads: 3, puts: ['three'] });
+  assert.deepEqual(await run(['four']), { said: 'changed', reads: 3, puts: [] }, 'somebody else\'s change is still a no');
+});
