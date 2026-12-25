@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert';
-import { autotag } from '../src/autotag.js';
+import { autotag, onlyAddsMarks } from '../src/autotag.js';
+import { factOf } from '../src/plain-words.js';
 
 const PAGE = `<!DOCTYPE html>
 <html><head><title>T</title></head><body>
@@ -336,4 +337,132 @@ test('autotag: buttons, lists, forms and header pictures on a page that is alrea
   const { html, counts } = autotag(page);
   assert.equal(html, page);
   assert.deepEqual(counts, { fields: 0, images: 0, repeats: 0, menu: 0 });
+});
+
+// ── Words in plain elements: prices, hours, phone numbers, cells ─────────────
+
+/** [name, words] of every marked part, in the order of the page. */
+const marksOf = (html) => [...html.matchAll(/<(\w+)\b[^>]*? data-cms="([^"]*)"[^>]*>([\s\S]*?)<\/\1>/g)]
+  .map(m => [m[2], m[3].replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim()]);
+/** The pass on a page's <body>, checked for what must always hold: marks only, no part in a part, and nothing more the second time. */
+function pass(body) {
+  const page = `<!DOCTYPE html><html><head><title>T</title></head><body>${body}</body></html>`;
+  const { html, counts } = autotag(page);
+  assert.equal(onlyAddsMarks(page, html), true);
+  assert.equal(autotag(html).html, html, 'a second run adds nothing');
+  return { html, counts, marks: marksOf(html) };
+}
+
+test('factOf: a price, opening hours, a time, a phone number, a mail address and a street are told from other words', () => {
+  const kinds = {
+    price: ['$25', 'from $40', '£7.00', '12 €', '$8.99 | $9.99', '1.200 EUR'],
+    hours: ['9:00 AM – 6:00 PM', 'Open 9am to 5pm', 'Mon-Fri 9-5', 'Sunday: Closed', '09:00 - 17:30'],
+    time: ['7:00 PM', 'Doors 6 p.m.'],
+    days: ['Mon – Wed', 'Saturday:'],
+    phone: ['(704) 847-1223', '402-235-6062', '+44 20 7946 0958', '07884 035769', 'Call 404.555.0111'],
+    email: ['hello@bigdill.test'],
+    address: ['1102 Lincoln Way', 'Auburn, CA 95603', '33a West Street, Pentewan'],
+  };
+  for (const [kind, texts] of Object.entries(kinds)) for (const t of texts) assert.equal(factOf(t), kind, t);
+  for (const t of ['Welcome home', 'Since 1982', '2019–2024', '1 / 5', '290+ reviews', 'Sunday roast', 'I am here', 'Order 12345678', 'Our 3 bakers']) assert.equal(factOf(t), null, t);
+});
+
+test('autotag: prices, hours and phone numbers in spans, boxes, terms and links are marked, named by the words beside them', () => {
+  const { html, marks } = pass(`
+<header><nav><a href="/">Home</a><a href="/a">Menu</a><a href="/b">Visit</a><a href="tel:4045550100">(404) 555-0100</a></nav>
+  <a href="tel:4045550111">(404) 555-0111</a><span>Bread since 1982</span></header>
+<main><section class="prices">
+  <div class="row"><span>Beard Trim</span><span>$25</span></div>
+  <dl><dt>Clipper Cut</dt><dd> $34 </dd><dt>Hot Towel Shave</dt><dd><b>from $45</b></dd></dl>
+  <div>We are <strong>open late</strong> in summer<br>and early in winter.</div>
+  <a href="/more">Read more</a> <a href="/more"><span>All prices</span></a>
+</section></main>
+<footer><ul class="hours"><li><b>Mon – Wed</b> <span>10:00 AM – 6:00 PM</span></li><li><b>Sunday</b> <span>Closed</span></li></ul>
+  <address>12 Peach Street<br>Atlanta, GA 30303</address><a href="mailto:hi@shave.test">hi@shave.test</a><span>Made in Atlanta</span></footer>`);
+  assert.deepEqual(marks.filter(m => m[0] !== 'main'), [
+    ['header_phone', '(404) 555-0111'],
+    ['prices_beard_trim', 'Beard Trim'], ['prices_beard_trim_price', '$25'],
+    ['prices_clipper_cut', 'Clipper Cut'], ['prices_clipper_cut_price', '$34'],
+    ['prices_hot_towel_shave', 'Hot Towel Shave'], ['prices_hot_towel_shave_price', 'from $45'],
+    ['prices_we_are_open', 'We are open late in summerand early in winter.'],
+    ['footer_mon_wed_days', 'Mon – Wed'], ['footer_mon_wed_hours', '10:00 AM – 6:00 PM'],
+    ['footer_sunday_days', 'Sunday'], ['footer_sunday_hours', 'Closed'],
+    ['footer_peach_street_atlanta_address', '12 Peach StreetAtlanta, GA 30303'],
+    ['footer_email', 'hi@shave.test'],
+  ]);
+  // A phone link keeps its address, and the mark is on the link itself so both can be changed. The one in the menu is the menu's.
+  assert.ok(html.includes('<a href="tel:4045550111" data-cms="header_phone">'), html);
+  assert.ok(html.includes('<a href="tel:4045550100">(404) 555-0100</a></nav>'));
+  assert.ok(html.includes('<a href="/more">Read more</a> <a href="/more"><span>All prices</span></a>'), 'an ordinary link goes on being one');
+});
+
+test('autotag: the cells of a table are marked, the table and its rows are not; a very large table is left alone', () => {
+  const { html, marks, counts } = pass(`<main><section class="rates"><table>
+<tr><th>Class</th><th>Price</th><th>Seats</th></tr>
+<tr><td>Yoga</td><td><span style="color:red">$15</span></td><td>12</td></tr>
+<tr><td>Pilates</td><td>$18</td><td><a href="tel:4045550111">Ask us</a></td></tr></table></section></main>`);
+  assert.deepEqual(marks, [['rates_class', 'Class'], ['rates_price', 'Price'], ['rates_seats', 'Seats'],
+    ['rates_yoga', 'Yoga'], ['rates_yoga_price', '$15'], ['rates_yoga_2', '12'],
+    ['rates_pilates', 'Pilates'], ['rates_pilates_price', '$18'], ['rates_ask_us', 'Ask us']]);
+  assert.equal(counts.repeats, 0);
+  assert.match(html, /<a href="tel:4045550111" data-cms="rates_ask_us">/);
+  const sheet = (rows) => `<main><h1>Our numbers</h1><table>${Array.from({ length: rows }, (_, i) => `<tr>${'<td>Word</td>'.repeat(3)}<td>$${i + 1}</td></tr>`).join('')}</table></main>`;
+  assert.equal(pass(sheet(75)).counts.fields, 301, '300 cells and the heading');
+  assert.equal(pass(sheet(76)).counts.fields, 1, 'one row more: the heading only');
+});
+
+test('autotag: a page that already has a thousand marks gets no more plain words, however often the pass runs', () => {
+  const { counts } = pass(`<main><h1>Dishes</h1>${Array.from({ length: 1500 }, (_, i) => `<div><span>Dish number ${i}</span></div><hr>`).join('')}</main>`);
+  assert.equal(counts.fields, 1000);
+});
+
+test('autotag: in a list of cards the same part has the same name in every block, also where one card lacks a part', () => {
+  const card = (name, bits) => `<div class="card"><h3>${name}</h3>${bits}<p>Good.</p></div>`;
+  const { html, counts } = pass(`<main><section class="menu">
+${card('Latte', '<span class="tag">Hot</span><span class="price">$4</span><span>Vegan</span>')}
+${card('Mocha', '<span class="price">$5</span><span>New</span>')}
+${card('Toast', '<span class="tag">Warm</span><span class="price sale">$6</span>')}
+</section></main>`);
+  assert.equal(counts.repeats, 1);
+  const names = html.split('<div class="card">').slice(1).map(c => marksOf(c).map(([k, w]) => `${k}=${w}`).join(' '));
+  assert.deepEqual(names, [
+    'menu_items_title=Latte menu_items_text=Hot menu_items_price=$4 menu_items_text2=Vegan menu_items_body=Good.',
+    'menu_items_title=Mocha menu_items_price=$5 menu_items_text2=New menu_items_body=Good.',
+    'menu_items_title=Toast menu_items_text=Warm menu_items_price=$6 menu_items_body=Good.',
+  ]);
+  // Parts with nothing to tell them apart but what they say: the words that follow a missing price do not take its name.
+  const row = (name, bits) => `<div><h4>${name}</h4>${bits.map(b => `<span>${b}</span>`).join('')}</div>`;
+  const alike = pass(`<main><div class="drinks">${row('Tea', ['$3', 'Loose leaf'])}${row('Water', ['Still'])}${row('Cola', ['$2', 'Cold'])}</div></main>`);
+  assert.match(alike.html, /<h4 data-cms="drinks_items_title">Water<\/h4><span data-cms="drinks_items_text">Still<\/span>/);
+  assert.equal((alike.html.match(/data-cms="drinks_items_price"/g) || []).length, 2);
+  // A block that is itself a part (a row of paragraphs) keeps its inside to itself.
+  const paragraphs = pass(`<main><div class="lines"><p><strong>Drip</strong> $3</p><p><strong>Iced</strong> $4</p><p><strong>Hot</strong> $5</p></div><span>After</span></main>`);
+  assert.doesNotMatch(paragraphs.html, /<strong data-cms/);
+  assert.match(paragraphs.html, /<span data-cms="page_after">/);
+});
+
+test('autotag: icons, counters, notices, menus and whatever a script writes are never marked', () => {
+  const never = `
+<span class="material-icons">arrow_forward</span><span class="material-symbols-outlined">phone</span><i class="fa fa-phone">phone</i><span aria-hidden="true">Hidden words</span>
+<div class="slide-no">1 / 5</div><span>03</span><span>2 of 10</span><span class="stat-counter">1500+</span><div class="countdown">Ends at 5 pm</div>
+<div aria-live="polite">Saved words</div><div role="status">Open words</div><span role="timer">10:30 am</span>
+<a class="mini-cart" href="/cart"><span>Basket</span><span>$0.00</span></a><div class="cookie-banner"><span>We use cookies here</span><span>Fine by me</span></div>
+<div>Loading…</div><span class="sr-only">Only read aloud</span><a class="skip-link" href="#main">Skip to content</a>
+<div>© 2026 The Bakery</div><div>Copyright <span id="year">2026</span> Bakery</div>
+<span id="open-now">Come in</span><p id="next"></p><div>Closed · opens tomorrow 7am</div><div>Total: <span id="sum">$40</span></div>
+<div class="breadcrumbs"><a href="/">Home</a> / <span>Cakes</span></div><div class="lang-switcher"><span>English</span><span>Deutsch</span></div>
+<div class="main-nav"><a href="/x">One</a><span>More pages</span></div><div class="menu"><a href="/x">One page</a><a href="/y"><span>Other page</span></a></div>
+<button><span>Press here</span></button><label>Your name</label><form><span>From $5</span><input></form>
+<a class="__cf_email__" data-cfemail="00">[email&#160;protected]</a><span>{{ price }} each</span><div>[button text="Go now"]</div>
+<div style="display:none"><span>Put away</span></div>`;
+  const { html, marks } = pass(`<main><h1>Cakes</h1>${never}
+<div class="cookies"><span>Oat cookies</span><span>$3</span></div><div class="menu"><span>Rye toast</span><span>$6</span></div><div class="stats"><span>290+</span></div></main>
+<script>document.getElementById('open-now').textContent = isOpen() ? 'Open' : 'Closed';</script>`);
+  assert.deepEqual(marks.map(m => m[1]), ['Cakes', 'Oat cookies', '$3', 'Rye toast', '$6', '290+']);
+  assert.ok(html.includes(never), 'all of it is as it was, to the letter');
+});
+
+test('autotag: a hidden tab of the menu is read like the one that shows', () => {
+  const { marks } = pass(`<main><div class="tab-page" style="display: block"><div>Soups</div></div><div class="tab-page" style="display: none"><div>Cakes</div><span>$50 / $60</span></div></main>`);
+  assert.deepEqual(marks, [['tab_page_soups', 'Soups'], ['tab_page_cakes', 'Cakes'], ['tab_page_cakes_price', '$50 / $60']]);
 });

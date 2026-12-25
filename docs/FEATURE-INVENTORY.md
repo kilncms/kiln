@@ -87,7 +87,7 @@ Toolbar / menu features (each grantable per-editor to invited editors):
 
 ## 7. CLI (`npx github:kilncms/kiln#release`, `cli/index.mjs`)
 
-- `tag` — conservative auto-annotation of an existing site (headings, paragraphs, images, card lists, menu)
+- `tag` — conservative auto-annotation of an existing site (headings, paragraphs, images, card lists, menu, table cells, prices, hours and phone numbers)
 - Worker deploy, KV namespace creation, GitHub App manifest flow, config wiring
 - `scripts/release.mjs` — the only way to staging and production (`deploy:test`, `deploy:prod`)
 - `scripts/propagate-bundles.mjs` — copies released bundles into consumer site repos: the canary first (`npm run propagate`), customers as a second explicit step (`-- --customers`)
