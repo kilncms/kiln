@@ -127,7 +127,7 @@ import { readPing, receivePing, runPublicNumbers, prunePings, weeklyPing, PING_M
 import { pruneGates } from './gates.js';
 import { connectionGroup, prospectsAsk, pruneProspects, sendWaitingProspects } from './prospects.js';
 import { formsPublic, pruneForms, formsOnlyHost, formsEditor, formsForOwner } from './forms.js';
-import { readBodyCapped } from './body.js';   // the body read with a cap on its size (also forms.js)
+import { readBodyCapped, readBytesCapped } from './body.js';   // the body read with a cap on its size (also forms.js)
 import { githubTrouble, googleTrouble, troubleBody, troubleLog, githubSilent, GITHUB_DID_NOT_ANSWER, STALE_SIGN_IN, HALF_A_SIGN_IN, UNCONFIRMED_GOOGLE } from './signin-trouble.js';
 import { applyEdits, indexHtml, readValues, pageFileCandidates, safeUrl } from '../src/engine.js';
 import { changedUnderRev, changedSinceSuggested, forgetWords, isRev, rememberWords, revOf, revsAfter } from './field-words.js';
@@ -361,12 +361,12 @@ async function routeRequest(request, env, ctx) {
       // GitHub (and the checklist visits the site itself), so one address cannot
       // ask for it over and over: the same limit as the sign-in routes.
       // Adding a site is counted too: it asks GitHub, and an address typed with it is sent a link to confirm.
-      // The route the copying job answers on takes no sign-in (the answer is signed instead), so a stranger could
-      // hammer it: it is counted for the address like the others.
+      // The routes the copying job answers on take no sign-in (the answer is signed instead, and how far it is comes
+      // with the job's own word), so a stranger could hammer them: they are counted for the address like the others.
       // So is the look at which repositories Kiln's app can reach: each look asks GitHub.
       // And so are the two steps of connecting GitHub to an account that a dashboard asks for (/cloud/link/start
       // and /cloud/link/finish): the first makes a code, and the second is where a key could be guessed at.
-      if (path.startsWith('/cloud/sites/') || (path === '/cloud/sites' && request.method === 'POST') || path === '/cloud/convert/done' || path === '/cloud/github' || path.startsWith('/cloud/link/')) {
+      if (path.startsWith('/cloud/sites/') || (path === '/cloud/sites' && request.method === 'POST') || path.startsWith('/cloud/convert/') || path === '/cloud/github' || path.startsWith('/cloud/link/')) {
         const limited = await rateLimited(request, env);
         if (limited) return limited;
       }
@@ -387,7 +387,7 @@ async function routeRequest(request, env, ctx) {
       // `pkcs1`: a GitHub App's private key as GitHub hands it out, rewrapped for the signer (keeps.js, for the app that makes repositories).
       // `later`: work that goes on after the answer is sent (a copied site put on Kiln's hosting, bring.js). Absent where nothing can wait.
       const later = ctx && typeof ctx.waitUntil === 'function' ? (work) => ctx.waitUntil(work) : null;
-      const r = await handleCloud(request, env, url, path, { installationToken, lookToken, readBody: readBodyCapped, editorSession: keptEditorSession, people: { list: getPeople, save: savePerson, drop: takePersonOff, pushAnswer, name: peopleName, admit: admitRepo }, tokens: { list: listTokens, make: makeToken, end: endToken }, page: html, pkcs1: (pem) => bufToB64(pkcs1PemToPkcs8Der(pem)), later });
+      const r = await handleCloud(request, env, url, path, { installationToken, lookToken, readBody: readBodyCapped, readBytes: readBytesCapped, editorSession: keptEditorSession, people: { list: getPeople, save: savePerson, drop: takePersonOff, pushAnswer, name: peopleName, admit: admitRepo }, tokens: { list: listTokens, make: makeToken, end: endToken }, page: html, pkcs1: (pem) => bufToB64(pkcs1PemToPkcs8Der(pem)), later });
       if (r) return await cors(env, request, r);
     }
 

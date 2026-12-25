@@ -160,7 +160,7 @@ import { publishingLook, publishSignal, noteMade, madeFor, HOST_GUIDES } from '.
 import { readLive, liveMatch } from './live-match.js';
 import { keepsReady, inKeepOrg, keepSentence, keptSite, keptIds, keptNames, keptRemovedNote, keptStandsKey, startKept, freeDaysSentence, keptFilesLink, keptFilesName, keepToken, STARTS_AN_HOUR } from './keeps.js';
 import { filesUploadOn, filesStart, filesIn, forgetUpload, uploadOf, uploadedHostingNote } from './files-in.js';
-import { bringOn, bringIn, bringLook, bringAgain, copyOf, copiesForAccount, copyAnswered, sweepCopies, MOST_ANSWER } from './bring.js';
+import { bringOn, bringIn, bringLook, bringAgain, copyOf, copiesForAccount, copyAnswered, copyTold, copyPictured, pictureOf, forgetPictures, sweepCopies, MOST_ANSWER, MOST_TOLD, MOST_PICTURE } from './bring.js';
 import { operatorCopy, operatorRecopy, withCopies, canOperatorCopy } from './operator-copy.js';
 import { hostingRow, hostingForAccount, publicHosting, publishSite, forgetHosting, siteForHostingAddress, lookAgain } from './hosted.js';
 import { lookAfter, lookedAfter, careOwed, planCharset, applyCharset, charsetSentence, publicCharset } from './lookafter.js';
@@ -4517,6 +4517,13 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     const out = await copyOf(env, { accountId: sess.account_id, id: url.searchParams.get('site') });
     return out.ok ? json({ ok: true, bring: out.bring }) : json({ error: out.error, code: out.code }, out.status);
   }
+  // One picture of an old page or of its copy, for the site's own account alone.
+  if (path === '/cloud/sites/bring/picture' && request.method === 'GET') {
+    if (!sess) return json({ error: 'not signed in' }, 401);
+    const q = url.searchParams, out = await pictureOf(env, { accountId: sess.account_id, id: q.get('site'), n: q.get('n'), side: q.get('side') });
+    if (!out.ok) return json({ error: out.error, code: out.code }, out.status);
+    return new Response(out.bytes, { headers: { 'Content-Type': 'image/jpeg', 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'private', 'Content-Security-Policy': "default-src 'none'" } });
+  }
   // One more try for a copy that failed or has said nothing for half an hour.
   if (path === '/cloud/sites/bring/again' && request.method === 'POST') {
     if (!sess) return json({ error: 'not signed in' }, 401);
@@ -4524,6 +4531,23 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     const out = await bringAgain(env, { accountId: sess.account_id, id: asked.id ?? asked.site, worker: selfOrigin(url, env), sign: appJwt, pkcs1: tools.pkcs1 || null,
       note: (subject, lines) => notifyOwner(env, subject, lines) });
     return out.ok ? json({ ok: true, site: out.site, bring: out.bring }) : json({ error: out.error, code: out.code, ...(out.bring ? { bring: out.bring } : {}) }, out.status);
+  }
+  // The copying job says here how far it is, with the word it was started with (bring.js copyTold).
+  if (path === '/cloud/convert/progress' && request.method === 'POST') {
+    if (typeof tools.readBody !== 'function') return json({ error: 'not set up' }, 500);
+    const read = await tools.readBody(request, MOST_TOLD);
+    if (read.tooLarge) return json({ error: 'too large' }, 413);
+    const out = await copyTold(env, { text: read.text });
+    return json(out.body, out.status);
+  }
+  // And here it sends the pictures of the pages that came out most different, each signed like the answer (bring.js copyPictured).
+  if (path === '/cloud/convert/picture' && request.method === 'POST') {
+    if (typeof tools.readBytes !== 'function') return json({ error: 'not set up' }, 500);
+    const read = await tools.readBytes(request, MOST_PICTURE);
+    if (read.tooLarge) return json({ error: 'too large' }, 413);
+    const asked = Object.fromEntries(['job', 'n', 'side', 'page'].map(k => [k, url.searchParams.get(k) || '']));
+    const out = await copyPictured(env, { ...asked, bytes: read.bytes, signature: request.headers.get('X-Kiln-Signature') });
+    return json(out.body, out.status);
   }
   // The copying job answers here. Nobody is signed in: the answer is signed with CONVERT_SECRET.
   if (path === '/cloud/convert/done' && request.method === 'POST') {
@@ -5392,6 +5416,7 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     await forgetUpload(env, site.id);   // a site made from files: its upload row, so its key is free again (files-in.js)
     await forgetProblems(env, site.id); await forgetFeatureUse(env, site.id);   // the problem tally and feature use go with the site
     await forgetEditorDays(env, site.id);   // and so do the days its editor was opened
+    await forgetPictures(env, site.id);   // and the pictures of its copy (bring.js)
     // Its owner's editing session ends with it, at once and not a minute later (keptStands).
     if (kept && site.repo) { try { await env.KILN.delete(keptStandsKey(sess.account_id, site.repo)); } catch { /* it is forgotten within the minute anyway */ } }
     if (site.repo) await env.KILN.put(`cloudgone:${String(site.repo).toLowerCase()}`, JSON.stringify({ at: Date.now() }));
@@ -5862,6 +5887,7 @@ export async function handleCloud(request, env, url, path, tools = {}) {
       await forgetUpload(env, site.id);   // a site made from files: its upload row, so its key is free again (files-in.js)
       await forgetProblems(env, site.id); await forgetFeatureUse(env, site.id);   // the problem tally and feature use go with the site
       await forgetEditorDays(env, site.id);   // and so do the days its editor was opened
+      await forgetPictures(env, site.id);   // and the pictures of its copy (bring.js)
       // What the owner's own Remove does after the row is gone: their editing session ends, the site is marked as gone,
       // and for a site Kiln kept the files of, the operator gets the note that names the day its repository may be deleted.
       if (kept && site.repo) { try { await env.KILN.delete(keptStandsKey(site.account_id, site.repo)); } catch { /* it is forgotten within the minute anyway */ } }
