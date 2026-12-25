@@ -14,8 +14,9 @@
  */
 
 import DOMPurify from 'dompurify';
-import { indexHtml, applyEdits, attrNameAllowed, pageFileCandidates, editHead, readHead, readValues, findNthTag, annotateNthTag, appendIntoNthTag, insertAfterNthTag, removeAnnotations, removeKilnSection, replaceKilnForm, removeKilnForm, kilnFormNeverClosed } from '../engine.js';
+import { indexHtml, applyEdits, attrNameAllowed, pageFileCandidates, editHead, readHead, readValues, findNthTag, annotateNthTag, appendIntoNthTag, insertAfterNthTag, removeAnnotations, removeKilnSection, replaceKilnForm, removeKilnForm, kilnFormNeverClosed, formSign, oldFormSwap, replaceOldForm } from '../engine.js';
 import { FORM_TYPES, FORM_TEMPLATES, fromTemplate, formForService, formProblem, formHtml as kilnFormHtml, formSection, buttonTextOf, pageHasForm, offFormsOn, formsBroughtBack, formIsBehind, FORM_LOOK_CSS } from './forms-panel.js';
+import { readOldForm, wordsAbove, oldFormLine, MAKE_IT_WORK, leftOutLine } from './old-form.js';
 import {
   makeGh, getFile, resolvePageFile, editFile, putFile, putBinaryFile, commitFiles, commitFresh, deployStory,
 } from '../github.js';
@@ -1775,6 +1776,12 @@ function twinFields() {
 const PAGE_TOOLS = 'nav, [data-cms-menu], [role="navigation"], [role="menu"], [role="menubar"], [role="button"], [role="tab"], [role="switch"], '
   + '[role="menuitem"], [role="option"], [role="slider"], [aria-expanded], [aria-haspopup], [aria-pressed], [data-toggle], [data-bs-toggle], [onclick], audio, video, iframe';
 
+/** Whether the status line is free for a word about what was pressed: not over work under way, a failure, or another line's own button ("Removed. Undo"). */
+function lineIsFree() {
+  const line = document.getElementById('kiln-status');
+  return !(/kiln-status--(?:saving|error)/.test(line.className) || (line.classList.contains('kiln-status--act') && !line.hidden && line.dataset.tag !== 'not-here'));
+}
+
 /**
  * A press on words or a picture that nobody has set up: said in the status
  * line, and offered there to whoever may make it editable. The button opens
@@ -1782,9 +1789,7 @@ const PAGE_TOOLS = 'nav, [data-cms-menu], [role="navigation"], [role="menu"], [r
  * nothing back.
  */
 function sayNotSetUp(e, at) {
-  const line = document.getElementById('kiln-status');
-  // Not over work under way, a failure, or another line's own button ("Removed. Undo").
-  if (/kiln-status--(?:saving|error)/.test(line.className) || (line.classList.contains('kiln-status--act') && !line.hidden && line.dataset.tag !== 'not-here')) return;
+  if (!lineIsFree()) return;
   const picture = at.tagName === 'IMG';
   const range = document.createRange();
   const boxes = picture ? [at.getBoundingClientRect()] : [...at.childNodes].filter(n => n.nodeType === 3 && n.nodeValue.trim())
@@ -1811,12 +1816,14 @@ function sayNotSetUp(e, at) {
  * explains why it cannot be changed here, the link around it (often a whole
  * card, often to another site in a new tab) is held back too, so the person
  * reads the line where they are. Words nobody has set up are said to be that
- * (sayNotSetUp). Everything else is the page's own, as it was.
+ * (sayNotSetUp), and a form the copy left with nowhere to send to is said to be
+ * that (sayOldForm). Everything else is the page's own, as it was.
  */
 function tapNotHere(e) {
   if (state.active || sourceActive || pickMode || e.metaKey || e.ctrlKey) return;
   const at = e.target instanceof Element ? e.target : null;
   if (!at || !document.getElementById('kiln-status') || document.documentElement.classList.contains('kiln-cmt-placing')) return;
+  if (sayOldForm(e, at)) return;
   if (at.closest(KILN_CHROME) || at.closest('[data-cms], [data-kiln-source], input, textarea, select, button, label, summary, [contenteditable="true"]')) return;
   if (!document.querySelector('.kiln-field') && !canMakeEditable()) return;   // nothing on this page is this person's to change
   const picture = /^(IMG|PICTURE|VIDEO|CANVAS)$/.test(at.tagName) || !!at.closest('svg');
@@ -3864,7 +3871,7 @@ function dropPending(key) {
 
 const STRUCTURAL_WORDS = {
   annotate: ['Made editable', 'plain'], remove: ['No longer editable', 'plain'],
-  removeSection: ['Removed', 'remove'], insertAfter: ['Added', 'add'], appendMain: ['Added', 'add'], replaceForm: ['Changed', 'change'], removeForm: ['Removed', 'remove'],
+  removeSection: ['Removed', 'remove'], insertAfter: ['Added', 'add'], appendMain: ['Added', 'add'], replaceForm: ['Changed', 'change'], swapForm: ['Made to work', 'change'], removeForm: ['Removed', 'remove'],
 };
 
 /**
@@ -3995,8 +4002,8 @@ function publishItems({ light = false } = {}) {
   }
   state.pendingStructural.forEach((op, i) => {
     const [word, tone] = STRUCTURAL_WORDS[op.op] || ['Changed', 'plain'];
-    const at = editHistory.undo.findIndex(e => e.steps.some(st => st.structural && st.structural.op === op));
-    items.push({ id: 'structure:' + i, key: op.key, label: op.name ? 'New section' : readableName(op.key),
+    const at = editHistory.undo.findIndex(e => e.steps.some(st => (st.structural && st.structural.op === op) || (op.op === 'swapForm' && st.formSwap?.op === op)));
+    items.push({ id: 'structure:' + i, key: op.key, label: op.op === 'swapForm' ? 'Form' : op.name ? 'New section' : readableName(op.key),
       parts: [{ type: 'note', tone, text: `${word}: ${op.name || humanizeKey(op.key) || 'a section'}` }], warnings: [],
       drop: at === -1 ? null : () => {
         const [entry] = editHistory.undo.splice(at, 1);
@@ -4848,6 +4855,8 @@ async function publishNow(opts = {}) {
           // A restore starts from the old version's text, without the removals it staged itself.
           const start = restoreStart(text, structuralOps, restoring);
           const t = applyStructural(start.text, start.ops);
+          // The old form went from the file since it was pressed: its new form has no place there, and is not published as if it had.
+          if (start.ops.some(o => o.op === 'swapForm' && !pageHasForm(t, o.formId))) throw said('The old form that yours takes the place of is not in the page’s file any more, so please load the page again and add the form from there');
           const { html, applied, skipped } = applyEdits(t, editsForFile(t, localEdits, lists));
           appliedKeys = new Set(applied);
           skippedKeys = new Set(skipped.map(s => s.key));
@@ -9883,10 +9892,93 @@ async function openFormPanel(f) {
   if (f.isConnected) formPanel({ el: f });
 }
 
+// ─── The form a site had before it was copied (old-form.js) ──────────────────
+
+const KILN_FORM = 'form.kiln-form[data-kiln-form]';
+/** A form made or changed here that is written where a form already stands in the file, not in a section of its own. */
+const inPlace = (op) => op.op === 'replaceForm' || op.op === 'swapForm';
+/** The old form a staged swapForm took off the screen, and what stands there now: { was, now }. */
+const swapped = new WeakMap();
+
+/**
+ * The form `el` as the page's file has it, when it goes nowhere: { el, at, read }, or null (old-form.js says which
+ * forms those are). Found by its place among the forms that are not Kiln's, counting those a form of this visit stands
+ * for, and by what it asks. One the file does not hold, because a script drew it or another file brings it, is none.
+ */
+function oldForm(el) {
+  const text = /\.html?$/i.test(state.page?.path || '') && state.page.text;
+  if (!text || cfg.sandbox || el.matches(KILN_FORM) || isKilnChrome(el) || el.closest('[data-cms], [data-cms-repeat], [data-cms-menu], [data-kiln-source]')) return null;
+  const standsFor = (f) => state.pendingStructural.some(o => o.op === 'swapForm' && o.formId === f.getAttribute('data-kiln-form'));
+  const forms = [...document.getElementsByTagName('form')].filter(f => !isKilnChrome(f) && (!f.matches(KILN_FORM) || standsFor(f)));
+  const controls = [...el.querySelectorAll('input, select, textarea, button')];
+  const at = { nth: forms.indexOf(el), sign: formSign(controls.map(n => [n.tagName, n.getAttribute('type'), n.getAttribute('name')])) };
+  // A box to write in that has no place on the screen is a trap for robots. One to tick or choose from may be drawn by its label.
+  const unseen = new Set(controls.flatMap((n, i) => { const r = n.getBoundingClientRect(); return !n.matches('select, button, [type="checkbox"], [type="radio"]') && (!n.getClientRects().length || r.right + scrollX <= 0 || r.bottom + scrollY <= 0) ? [i] : []; }));
+  const read = readOldForm(text, at, { page: location.href, unseen });
+  return read && { el, at, read };
+}
+
+/**
+ * A press on a form of the old site, or a try to send it: the line says that it does not send anywhere, and offers the
+ * owner the way to make it work. Answers whether it was one. Its button is held back: sending it would only load the
+ * page again, edits and all. Said only where Kiln can help: to the owner where forms are on, and to an invited editor
+ * who has something to change on this page.
+ */
+function sayOldForm(e, target) {
+  const el = target.closest('form');
+  if (!el || target.closest('[data-cms], [data-kiln-source], a[href]')) return false;
+  const owner = mode === 'admin';
+  if (owner ? !state.formsOn : !document.querySelector('.kiln-field')) return false;
+  const old = oldForm(el);
+  if (!old) return false;
+  if (e.type === 'submit' || target.closest('button, input[type="submit"], input[type="image"]')) e.preventDefault();
+  if (!lineIsFree()) return true;
+  if (isTouch()) document.activeElement?.blur?.();   // the keyboard would lie over the line
+  setStatus(oldFormLine(owner), 'idle', { hold: 12000, tag: 'not-here', ...(owner ? { action: { label: MAKE_IT_WORK, title: 'Open its questions as a form that sends to you', run: () => makeItWork(old) } } : {}) });
+  return true;
+}
+document.addEventListener('submit', (e) => { if (e.target instanceof Element && document.getElementById('kiln-status')) sayOldForm(e, e.target); }, true);
+
+/** "Make it work": the form panel, with the old form's questions in it. */
+function makeItWork(old) {
+  if (!old.el.isConnected || state.active) return;
+  // Words of the form that were edited here and wait for Publish would have no place to go once the form is another.
+  if (old.el.querySelector('.kiln-modified')) { setStatus('You changed words in this form. Publish them first, then press the form again.', 'idle', { hold: 9000 }); return; }
+  setStatus('', 'idle');
+  formPanel({ old });
+}
+
+/** The new form in the old one's place: shown now, and in the page's file at Publish. */
+function swapOldForm(old, form, button, mark) {
+  const markup = kilnFormHtml({ id: mark, fields: form.fields, button }, '');
+  const wrap = document.createElement('div');
+  wrap.innerHTML = oldFormSwap(state.page.text, old.at, markup, wordsAbove)?.html || '';
+  const now = wrap.firstElementChild;
+  if (!now || !old.el.isConnected) { setStatus('That form is not in the page’s file any more. Load the page again and press the form once more.', 'error'); return; }
+  const op = { op: 'swapForm', at: old.at, html: markup, key: `form_${mark}`, name: form.name, form, button, formId: mark };
+  old.el.replaceWith(now);
+  now.querySelectorAll('[data-cms]').forEach(n => decorateField(n, n.getAttribute('data-cms')));
+  swapped.set(op, { was: old.el, now });
+  state.pendingStructural.push(op);
+  pushUndoEntry({ steps: [{ formSwap: { was: old.el, now, op, prev: null } }] });
+  refreshPublishButton();
+  setStatus('The form is ready. Publish to put it on the page.', 'saved');
+}
+
+/** "Put the old form back", before the new one was published: the page is as it was, and Undo brings the new one again. */
+function putOldFormBack(op) {
+  const { was, now } = swapped.get(op), ops = state.pendingStructural;
+  now.replaceWith(was);
+  ops.splice(ops.indexOf(op), 1);
+  pushUndoEntry({ steps: [{ formSwap: { was: now, now: was, op: null, prev: op } }] });
+  refreshPublishButton();
+  setStatus('The old form is back. The new one was not published.', 'saved');
+}
+
 const FORM_THANKS_DEFAULT = 'Thank you. Your message has been sent.';
 
-/** The form panel: a new form (to go after `anchor`, or at the end) or the Kiln form `el` already on the page. */
-function formPanel({ anchor = null, el = null, fresh = false, anyway = false } = {}) {
+/** The form panel: a new form (to go after `anchor`, or at the end, or in the place of the `old` form that sends nowhere) or the Kiln form `el` already on the page. */
+function formPanel({ anchor = null, el = null, old = null, fresh = false, anyway = false } = {}) {
   const id = el?.getAttribute('data-kiln-form') || '';
   // A form made or changed in this visit waits for Publish in the editor (stagedForm); any other is the service's.
   // `fresh`: the form as the service has it now, whatever waits here ("Show the newer one").
@@ -9909,7 +10001,7 @@ function formPanel({ anchor = null, el = null, fresh = false, anyway = false } =
   if (known?.off && !anyway) { formOffDialog(el, known); return; }
   // This page's copy of the form is older than the service's list: said first, with the way to bring the page up to date.
   if (known && el && !anyway && !fresh && formBehind(el, known)) { formBehindDialog(el, known); return; }
-  const from = waiting ? { ...waiting.form, button: waiting.button } : known ? { id, name: known.name, fields: known.fields, thanks: known.thanks, button: buttonTextOf(el) } : null;
+  const from = waiting ? { ...waiting.form, button: waiting.button } : known ? { id, name: known.name, fields: known.fields, thanks: known.thanks, button: buttonTextOf(el) } : old ? { ...old.read, thanks: '' } : null;
   // When the service last changed this form, as the editor read it: sent with a check and a save, so a form changed
   // since in another tab or in the dashboard is said here and not written over.
   let wasAt = (waiting ? waiting.was : known?.updated_at) ?? null;
@@ -9917,8 +10009,9 @@ function formPanel({ anchor = null, el = null, fresh = false, anyway = false } =
     ? { id: from.id || '', name: from.name, button: from.button, thanks: from.thanks === FORM_THANKS_DEFAULT ? '' : from.thanks, fields: from.fields.map(f => ({ ...f, options: Array.isArray(f.options) ? f.options.join('\n') : (f.options || '') })) }
     : fromTemplate('contact');
   const m = modal(`
-    <h3>${id ? 'Change this form' : 'Add a form'}</h3>
-    ${id ? '' : `<div class="kiln-roles" id="kiln-form-start">${Object.entries(FORM_TEMPLATES).map(([k, t], i) => `<label class="kiln-role"><input type="radio" name="kiln-form-start" value="${k}"${i ? '' : ' checked'}>
+    <h3>${id ? 'Change this form' : old ? 'Make this form work' : 'Add a form'}</h3>
+    ${old ? `<p class="kiln-dim">These are the questions of the form on this page. Once you publish, what visitors send is emailed to you. ${escapeHtml(leftOutLine(old.read.left))}</p>` : ''}
+    ${id || old ? '' : `<div class="kiln-roles" id="kiln-form-start">${Object.entries(FORM_TEMPLATES).map(([k, t], i) => `<label class="kiln-role"><input type="radio" name="kiln-form-start" value="${k}"${i ? '' : ' checked'}>
       <span><strong>${escapeHtml(t.title)}</strong><br><small>${escapeHtml(t.fields.map(f => f.label).join(', '))}</small></span></label>`).join('')}</div>`}
     <label class="kiln-form-line">Form name <small class="kiln-dim">(shown to you in the dashboard)</small><br><input id="kiln-form-name" type="text" maxlength="100"></label>
     <div id="kiln-form-fields"></div>
@@ -9929,7 +10022,7 @@ function formPanel({ anchor = null, el = null, fresh = false, anyway = false } =
     <div class="kiln-modal-actions">
       ${id ? '<button class="kiln-btn-ghost" id="kiln-form-remove" type="button" title="We keep the entries it has">Remove the form</button>' : ''}
       <button class="kiln-btn-ghost" data-close>Cancel</button>
-      <button class="kiln-btn-publish" id="kiln-form-save">${id ? 'Save the form' : 'Add the form'}</button>
+      <button class="kiln-btn-publish" id="kiln-form-save">${id ? 'Save the form' : old ? 'Replace the old form' : 'Add the form'}</button>
     </div>`);
   m.querySelector('.kiln-modal-body').classList.add('kiln-form-panel');
   const q = (s) => m.querySelector(s);
@@ -9974,6 +10067,8 @@ function formPanel({ anchor = null, el = null, fresh = false, anyway = false } =
   q('#kiln-form-addfield').onclick = (e) => { e.preventDefault(); model.fields.push({ label: '', type: 'text', required: false }); draw(); rows.querySelector('.kiln-form-row:last-child input[data-k="label"]')?.focus(); };
   fill();
   // "Remove the form": off the page shown at once, staged for Publish, and undone with Undo like any other change.
+  // One that stands for the site's old form and is not published yet gives its place back to that form (removeFormFromPage).
+  if (waiting?.op === 'swapForm') { q('#kiln-form-remove').textContent = 'Put the old form back'; q('#kiln-form-remove').title = ''; }
   q('#kiln-form-remove')?.addEventListener('click', (e) => { e.preventDefault(); m.remove(); if (el?.isConnected) removeFormFromPage(el, { known: !!known || !!waiting?.form?.id }); });
   const save = q('#kiln-form-save');
   save.onclick = async () => {
@@ -10023,7 +10118,7 @@ function formPanel({ anchor = null, el = null, fresh = false, anyway = false } =
       return say(refusal || 'We could not check the form just now. Check your connection and try again.');
     }
     m.remove();
-    stageForm({ el, anchor, form: { ...body, fields: j.form.fields }, button: model.button, was: wasAt });
+    stageForm({ el, anchor, old, form: { ...body, fields: j.form.fields }, button: model.button, was: wasAt });
   };
 }
 
@@ -10033,7 +10128,7 @@ function formPanel({ anchor = null, el = null, fresh = false, anyway = false } =
  * it under a mark of the editor's own (op.formId), which settleForms replaces. `el` is the form on the page being
  * changed, when there is one: a form made earlier in this visit (its staged section is rewritten) or a published one.
  */
-function stageForm({ el = null, anchor = null, form, button, was = null }) {
+function stageForm({ el = null, anchor = null, old = null, form, button, was = null }) {
   formLook();
   const shown = el?.getAttribute('data-kiln-form') || '';
   const had = shown ? stagedForm(shown) : null;
@@ -10042,12 +10137,13 @@ function stageForm({ el = null, anchor = null, form, button, was = null }) {
     return;
   }
   const mark = had?.formId || `new${Array.from(crypto.getRandomValues(new Uint8Array(17)), x => 'abcdefghijklmnopqrstuvwxyz0123456789'[x % 36]).join('')}`;
+  if (old) { swapOldForm(old, form, button, mark); return; }
   const markup = kilnFormHtml({ id: mark, fields: form.fields, button }, '');
-  const html = formSection(markup);
+  const html = had && inPlace(had) ? markup : formSection(markup);
   if (el && had) {   // made in this visit and changed again before Publish: the same staged section, rewritten
     const wrap = document.createElement('div'); wrap.innerHTML = markup;
     el.replaceWith(wrap.firstElementChild);
-    Object.assign(had, { html, form, button });
+    Object.assign(had, { html, form, button, ...(had.op === 'swapForm' ? { name: form.name } : {}) });
     setStatus('The form is changed. Publish to put it on the page.', 'saved');
     return;
   }
@@ -10127,7 +10223,7 @@ async function settleForms() {
     }
     // What the service had before, in its own words (`replaced`), so that putting it back never depends on a copy the editor may have dropped.
     op.kept = { asked, before: asked.id ? j.replaced || (state.forms?.list || []).find(x => x.id === saved.id) || null : null, at: saved.updated_at ?? null };
-    op.html = op.op === 'replaceForm' ? markup : formSection(markup);
+    op.html = inPlace(op) ? markup : formSection(markup);
     op.key = `form_${saved.id}`;
     op.formId = saved.id;
     delete op.form;
@@ -10385,6 +10481,8 @@ async function sayFormsBehind() {
  */
 function removeFormFromPage(el, { known = false } = {}) {
   const id = el.getAttribute('data-kiln-form') || '';
+  const made = stagedForm(id);
+  if (made?.op === 'swapForm') { putOldFormBack(made); return; }   // the page's file still has the old form there
   const sec = el.closest('section.kiln-form-section');
   const node = sec && sec.querySelectorAll('form').length === 1 ? sec : el;
   if (node === el) closeFormOnPage(el);
@@ -10769,6 +10867,7 @@ function applyStructural(text, ops) {
     else if (s.op === 'removeSection') { const out = removeKilnSection(t, s.key); if (out !== null) t = out; }
     else if (s.op === 'replaceForm') { const out = replaceKilnForm(t, s.id, s.html); if (out !== null) t = out; }
     else if (s.op === 'removeForm') { const out = removeKilnForm(t, s.id); if (out !== null) t = out; }
+    else if (s.op === 'swapForm') { const out = replaceOldForm(t, s.at, s.html, wordsAbove); if (out !== null) t = out; }
     else if (s.op === 'insertAfter') {
       // Place after the chosen element; if it can't be found in source anymore
       // (page changed underneath us), fall back to the end of <main>.

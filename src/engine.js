@@ -460,6 +460,46 @@ export function removeKilnForm(raw, id) {
   return raw.slice(0, node.sourceCodeLocation.startOffset) + raw.slice(end);
 }
 
+/** What a form asks for, as one line: the kind, type and name of each control in it. The editor makes the same line from the page on screen (main.js). */
+export const formSign = (controls) => controls.map(([tag, type, name]) => `${String(tag).toLowerCase()}:${String(type || '').toLowerCase()}:${name || ''}`).join('|');
+
+/**
+ * The form of the old site at `at` in the page's file: { nth, sign }, its place among the forms that are not Kiln's
+ * and what it asks for (formSign). The page may have changed since it was pressed, so the count alone is not trusted:
+ * of the forms that ask for the same, the nearest one is it. Returns its node, or null: none asks for the same, or
+ * it is never closed, and where it ends would be a guess.
+ */
+export function findOldForm(raw, at) {
+  const forms = [];
+  walk(parse(String(raw || ''), { sourceCodeLocationInfo: true }), (n) => { if (n.tagName === 'form' && n.sourceCodeLocation?.startTag && !(n.attrs || []).some(a => a.name === 'data-kiln-form')) forms.push(n); });
+  const attr = (n, name) => (n.attrs || []).find(a => a.name === name)?.value;
+  const signOf = (form) => { const all = []; walk(form, (n) => { if (FORM_CONTROLS.has(n.tagName)) all.push([n.tagName, attr(n, 'type'), attr(n, 'name')]); }); return formSign(all); };
+  const [found] = forms.map((form, i) => ({ form, off: Math.abs(i - at.nth) })).sort((a, b) => a.off - b.off).filter(x => signOf(x.form) === at.sign);
+  return found && !neverClosed(raw, found.form) ? found.form : null;
+}
+
+/**
+ * What stands in the page where the old form at `at` stood, once a Kiln form (`html`) takes its place: { start, end,
+ * html }, or null when the file has no such form. A page builder places a form, and gives it its width, by the form's
+ * own id and classes, so a <div> keeps those, exactly as the file has them. What the old form showed above its first
+ * question (a heading, a line of text) stays too: `keep`, the elements of it that do (old-form.js wordsAbove).
+ */
+export function oldFormSwap(raw, at, html, keep = () => []) {
+  const form = findOldForm(raw, at);
+  if (!form) return null;
+  const { startOffset: start, endOffset: end, attrs = {} } = form.sourceCodeLocation;
+  const cut = (loc) => raw.slice(loc.startOffset, loc.endOffset);
+  const place = ['id', 'class', 'style'].filter(a => attrs[a]).map(a => ` ${cut(attrs[a])}`).join('');
+  const above = keep(form).map(n => cut(n.sourceCodeLocation)).join('\n');
+  return { start, end, html: `<div${place}>\n${above ? `${above}\n` : ''}${html}\n</div>` };
+}
+
+/** The page with the old form at `at` replaced (oldFormSwap), every other byte as it was. Null when the file has no such form. */
+export function replaceOldForm(raw, at, html, keep) {
+  const swap = oldFormSwap(raw, at, html, keep);
+  return swap && raw.slice(0, swap.start) + swap.html + raw.slice(swap.end);
+}
+
 /**
  * Remove a Kiln-added section from the source: the element carrying
  * data-cms-repeat="key", or its enclosing .kiln-added wrapper if there is one

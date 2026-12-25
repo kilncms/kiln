@@ -947,7 +947,7 @@ test('whatever the copying tool writes, no sentence for a person at a terminal r
   const owner = cutReport(whole);
   assert.equal(/--[a-z]|npx|npm|git |`|playwright|the rescue|\brescue\b|terminal|this machine|this computer|copy you run yourself/i.test(owner), false, owner);
   // what an owner has to know is still there, whole
-  for (const says of ['With Kiln Cloud you can add a form that works on the same page: in the editor, press "Add a section" and choose Form.', 'so they were not opened. Take the links to them out of the pages.', '1 could not be downloaded, or is a kind of file that is not copied', 'It still works.']) assert.ok(owner.includes(says), says);
+  for (const says of ['With Kiln Cloud you can make an old form work where it stands: open its page in the editor, press the form, then press "Make it work".', 'so they were not opened. Take the links to them out of the pages.', '1 could not be downloaded, or is a kind of file that is not copied', 'It still works.']) assert.ok(owner.includes(says), says);
   assert.ok(!/(^|\n)\s*[-*]\s*(\n|$)/.test(owner), 'no empty line of a list is left');
 });
 
