@@ -6632,6 +6632,86 @@ async function runWarnings(browser, size) {
   } finally { await own.context.close(); }
 }
 
+/**
+ * The look on a phone from the publish sheet ("on a phone"), on a site that lets nobody frame its pages: a word too
+ * long for a phone, words cut off by a box of a fixed height, and words that end up on others are said beside the edit
+ * that did it; an edit that harms nothing, and what was wrong before, are not; the site's scripts do not run a second
+ * time; "See it on a phone" shows the page with the edits; and on a phone there is none of it.
+ */
+async function runPhoneLook(browser, size) {
+  const scope = `${size.width}x${size.height} on a phone`;
+  const main = `<h1 data-cms="title">The Mill</h1><p data-cms="calm">We bake every morning.</p>
+    <div class="card"><p data-cms="card">Rye bread</p></div><div class="stage"><p data-cms="below">Open today</p><p class="note">Ring the bell</p></div>
+    ${size.width < 600 ? '' : '<p class="old" data-cms="old">Anoldwordthatwasalwaysmuchtoowideforanyphone</p>'}<p data-cms="photo"><img src="/loaf.svg" alt="Loaf"></p>`;
+  const css = `body{margin:0;font:18px/1.6 system-ui}main{padding:24px 24px 240px}h1{font-size:44px}.card{border:1px solid #999;overflow:hidden}.stage{position:relative}
+    .old{overflow-wrap:normal;font-size:24px;width:100px}img{max-width:100%}
+    @media(max-width:700px){.card{height:58px}.stage{height:70px}.stage .note{position:absolute;top:48px;margin:0}.stage p{margin:0}}`;
+  const file = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Mill</title><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/mill.css"></head><body><main>${main}</main><noscript><img src="/count.gif?noscript"></noscript><script>fetch('/count').catch(() => {})</script><script src="/assets/kiln-config.js"></script><script src="/assets/kiln.js" defer></script></body></html>`;
+  const own = await ownSite(browser, size, { name: 'on-a-phone', css, files: { 'index.html': file } });
+  const { page, w, press, shot } = own;
+  w.headers = { 'X-Frame-Options': 'DENY', 'Content-Security-Policy': "frame-ancestors 'none'" };
+  const sheet = page.locator('#kiln-modal.kiln-pubsheet');
+  const write = async (key, text) => {
+    const el = page.locator(`[data-cms="${key}"]`);
+    await el.scrollIntoViewIfNeeded();
+    await press(el);
+    await page.waitForTimeout(200);
+    await el.evaluate((n, text) => { n.textContent = text; n.dispatchEvent(new InputEvent('input', { bubbles: true })); }, text);
+    await press(page.locator('#kiln-toolbar .kiln-tb-save'));
+    await page.waitForTimeout(200);
+  };
+  const open = async () => { await press(page.getByRole('button', { name: /^Publish/ }).filter({ visible: true }).first()); await sheet.waitFor({ state: 'visible', timeout: 5000 }); };
+  const settled = async () => { await page.waitForTimeout(400); await page.waitForFunction(() => !document.querySelector('body > iframe[sandbox]'), null, { timeout: 12000 }).catch(() => {}); await page.waitForTimeout(150); };
+  const said = () => sheet.locator('.kiln-ps-item').evaluateAll(els => Object.fromEntries(els.map(e => [e.dataset.id, [...e.querySelectorAll('.kiln-ps-warn-text')].map(t => t.textContent).join(' | ')])));
+  try {
+    await own.go('');
+    await write('calm', 'We bake every morning at six.');
+    await open();
+    await settled();
+    const calm = await said();
+    if (own.phone) {
+      check(scope, 'on a phone the sheet has no "See it on a phone", and the page is not read again for it', (await page.locator('#kiln-pubsheet-phone').count()) === 0 && w.site.filter(x => x === 'GET /').length === 1, w.site.join(' '));
+      check(scope, 'no script errors', w.errors.length === 0, w.errors.join(' | ').slice(0, 200));
+      return;
+    }
+    check(scope, 'an edit that harms nothing on a phone is said nothing about', calm.calm === '', JSON.stringify(calm));
+    await page.keyboard.press('Escape');
+    await write('title', 'Mehlspeisenspezialitätenhandlung');
+    await write('card', 'Rye bread with caraway, baked slowly on a stone and best on the second day, with butter and a little salt on the top');
+    await write('below', 'Open today and every other day of the week from seven in the morning until the last loaf of the day is gone');
+    await write('old', 'Anoldwordthatwasalwaysmuchtoowideforanyphones');
+    await open();
+    await settled();
+    const all = await said();
+    check(scope, 'a word too long for a phone is said beside its own part', /wider than the screen/.test(all.title || ''), JSON.stringify(all));
+    check(scope, 'so are words cut off by the box they are in', /cut off/.test(all.card || ''), all.card);
+    check(scope, 'and words that come to lie on others', /on top of other words/.test(all.below || ''), all.below);
+    check(scope, 'what harms nothing is said nothing about, and neither is a part that was too wide already', all.calm === '' && all.old === '', `${all.calm} / ${all.old}`);
+    const runs = w.site.filter(x => /\/count/.test(x));
+    check(scope, 'the site\'s own scripts and counters did not run again for it', runs.length === 1, runs.join(' '));
+    check(scope, 'no frame is left behind', (await page.locator('body > iframe').count()) === 0);
+    await shot('sheet');
+    const row = sheet.locator('.kiln-ps-item[data-id="title"] .kiln-ps-warn');
+    await press(row.getByRole('button', { name: 'See it on a phone' }));
+    await row.locator('.kiln-ps-phone--there').waitFor({ state: 'visible', timeout: 9000 }).catch(() => {});
+    const inside = await row.locator('.kiln-ps-phone iframe').evaluate(f => ({ width: f.clientWidth, words: f.contentDocument.querySelector('h1').textContent, card: f.contentDocument.querySelector('[data-cms="card"]').textContent, sandbox: f.getAttribute('sandbox') })).catch(e => String(e));
+    await shot('shown');
+    check(scope, '"See it on a phone" shows the page as wide as a phone, with every edit in it, and runs nothing', inside.width === 390 && inside.words === 'Mehlspeisenspezialitätenhandlung' && /caraway/.test(inside.card) && inside.sandbox === 'allow-same-origin', JSON.stringify(inside));
+    const hide = row.getByRole('button', { name: 'Hide the phone' });
+    await press(hide);
+    check(scope, 'and "Hide the phone" puts it away', (await row.locator('.kiln-ps-phone').count()) === 0 && (await row.getByRole('button', { name: 'See it on a phone' }).count()) === 1);
+    await press(page.locator('#kiln-pubsheet-phone'));
+    await sheet.locator('#kiln-ps-whole .kiln-ps-phone--there').waitFor({ state: 'visible', timeout: 9000 }).catch(() => {});
+    await shot('whole');
+    check(scope, 'the sheet\'s own "See it on a phone" shows it whatever was edited, and Publish stays in reach', (await sheet.locator('#kiln-ps-whole iframe').count()) === 1 && (await hit(page.locator('#kiln-pubsheet-go'))).ok);
+    await press(page.locator('#kiln-pubsheet-go'));
+    for (let i = 0; i < 60 && !w.puts.length; i++) await page.waitForTimeout(100);
+    check(scope, 'the warnings stop nobody: everything is published', w.puts.length === 1 && w.puts[0].text.includes('Mehlspeisenspezialitätenhandlung'), `${w.puts.length}`);
+    check(scope, 'no script errors', w.errors.length === 0, w.errors.join(' | ').slice(0, 200));
+    check(scope, 'nothing outside the local server was needed', w.blocked.length === 0, w.blocked.slice(0, 3).join(', '));
+  } finally { await own.context.close(); }
+}
+
 const browser = await engine.launch();
 const guarded = async (label, fn) => {
   if (ONLY && !label.includes(ONLY)) return;
@@ -6693,6 +6773,8 @@ try {
   for (const size of SIZES.slice(0, 3)) await guarded(`${size.width}x${size.height} forms       `, () => runForms(browser, size));
   // a new page's text, a list under a small label, and the pictures in "Add a section", on a site whose pages start with a label in capitals
   for (const size of [SIZES[0], SIZES[1]]) await guarded(`${size.width}x${size.height} made from own pages`, () => runFromOwnPages(browser, size));
+  // the page as a phone shows it, looked at before publishing
+  for (const size of [SIZES[0], SIZES[1]]) await guarded(`${size.width}x${size.height} on a phone`, () => runPhoneLook(browser, size));
   // the publish sheet's warnings, each put right where it is said
   for (const size of [SIZES[0], SIZES[2]]) await guarded(`${size.width}x${size.height} warnings`, () => runWarnings(browser, size));
 } finally { await browser.close(); }
