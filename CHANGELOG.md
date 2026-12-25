@@ -6,6 +6,8 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.19.41] - 2026-12-25
+
 ### Fixed
 
 - `kiln rescue` and bringing a website over: pictures from Wix, Cloudinary and other services that write commas into a picture's address come across. A picture's list of files (`srcset`) was cut at every comma, so every address in it fell to pieces, and a browser that follows the list showed no picture at all. The list is now read the way a browser reads it, by one reader for the copier and the editor (`src/srcset.js`). A Wix site that was copied before has to be copied again to get its pictures. Of a picture that is listed up to five times as sharp as an ordinary screen, as Wix lists every one, the copy keeps the sizes up to twice as sharp: the others weighed five times as much as all the rest of such a copy, and nobody sees the difference.
