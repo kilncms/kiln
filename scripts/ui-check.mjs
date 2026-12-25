@@ -5120,7 +5120,7 @@ async function runWholePage(browser, size) {
     const asked = await words(page);
     check(scope, 'pressing it asks in the editor\'s own dialog, with what it would mark', asked.includes(`Kiln will mark ${markedWords(plan.counts)} on this page.`), asked.slice(0, 200));
     check(scope, 'the question says what is left alone, that visitors see no difference, and how it is saved',
-      /leaves tables, buttons and forms alone, and anything that is already marked/.test(asked) && /A visitor sees no difference\./.test(asked)
+      /leaves forms alone, and anything that is already marked\. In a table it marks the words of each cell, not the rows/.test(asked) && /A visitor sees no difference\./.test(asked)
       && /made plain again/.test(asked) && /saved at once as one change to this page, in your name/.test(asked), asked.slice(-260));
     const go = page.locator('#kiln-ask-go'), cancel = page.locator('#kiln-modal .kiln-modal-actions [data-close]');
     const hg = (await go.count()) ? await hit(go) : { ok: false, why: 'no button' }, hc = (await cancel.count()) ? await hit(cancel) : { ok: false, why: 'no button' };
