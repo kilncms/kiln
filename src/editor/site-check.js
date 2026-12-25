@@ -226,7 +226,7 @@ export function siteReader({ gh, repo, branch, root: at0 = '', hosts = [] }) {
     async look(onStep = () => {}) {
       if (!site) {
         site = await lookAtSite({ gh, repo, branch, root });
-        todo = [...site.pages].sort((a, b) => a.split('/').length - b.split('/').length || (a < b ? -1 : 1));
+        todo = [...site.pages].sort((a, b) => (b === 'index.html') - (a === 'index.html') || a.split('/').length - b.split('/').length || (a < b ? -1 : 1));
         const [r, b, ...more] = await Promise.all([FORWARDS_FILE, 'robots.txt', ...HOST_RULES].map(async f => (site.files.has(f) ? await text(f) || '' : '')));
         [rules, robots, named] = [r, b, more.join('\n')];
       }
@@ -337,7 +337,7 @@ export function siteCheckPanel(deps) {
       ${left ? `<p class="kiln-dim">${reader.read} of ${reader.of} pages read so far.</p>` : ''}
       ${n ? found.map(k => {
         const w = kindSays(k), rows = k.rows.map((r, i) => row(k.kind, r, i));
-        return `<section class="kiln-sc-kind" data-kind="${k.kind}"><h4>${esc(w.head)}</h4>${w.why ? `<p class="kiln-dim">${esc(w.why)}</p>` : ''}
+        return `<section class="kiln-sc-kind" data-kind="${k.kind}"><h4 class="kiln-sc-head">${esc(w.head)}</h4>${w.why ? `<p class="kiln-dim">${esc(w.why)}</p>` : ''}
           <ul>${rows.slice(0, ROWS_SHOWN).join('')}</ul>${rows.length > ROWS_SHOWN ? `<details><summary>${rows.length - ROWS_SHOWN} more</summary><ul>${rows.slice(ROWS_SHOWN).join('')}</ul></details>` : ''}</section>`;
       }).join('') : `<p>${esc(left ? 'Nothing to put right on these pages.' : ALL_GOOD(reader.read - reader.unread.length))}</p>`}
       ${reader.unread.length ? `<p class="kiln-dim">Not read: ${esc(reader.unread.slice(0, 5).map(pageAddress).join(', '))}${reader.unread.length > 5 ? ` and ${reader.unread.length - 5} more` : ''}.</p>` : ''}

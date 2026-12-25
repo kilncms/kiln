@@ -147,6 +147,7 @@ import { wholePagePass, markedWords } from '../src/editor/whole-page.js';
 import { onlyAddsMarks } from '../src/autotag.js';
 import { FORM_TEMPLATES, formHtml as kilnFormHtml } from '../src/editor/forms-panel.js';
 import * as PASTED from '../test/pasted.js';
+import { fakeGitHub } from '../test/github-fake.js';
 
 // Playwright is not a dependency of this repo: point PLAYWRIGHT_DIR at an installed copy,
 // or install it here (npm i --no-save playwright) and the plain name resolves.
@@ -6409,6 +6410,7 @@ async function ownSite(browser, size, { files, css = '', name = 'own', more = nu
     if (!p.startsWith('/gh/')) return json({ ok: true, items: [], comments: [], suggestions: [], schedules: [], people: [] });
     const at = `/gh/repos/${REPO}`;
     const own = await more?.({ p, m, req, at, json, w });
+    if (own?.r) return route.fulfill({ status: own.r.status, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': ORIGIN }, body: own.r.status === 204 ? '' : await own.r.text() });
     if (own) return own;
     if (m === 'PUT' && p.startsWith(`${at}/contents/`)) {
       const f = p.slice(`${at}/contents/`.length), body = JSON.parse(req.postData() || '{}');
@@ -6635,6 +6637,133 @@ async function runWarnings(browser, size) {
 }
 
 /**
+ * What an owner does to a whole site ("the whole site"), against the tests' own in-memory GitHub, so its history is a real one:
+ *   - a page is deleted, and the question lets its old address lead to another page; "Bring it back" takes that away again;
+ *   - the whole site is checked: a dead link of the menu is one line, and one press points it at the right page everywhere;
+ *   - the site goes back to an earlier day: the days, what would change, the change, and Undo.
+ */
+async function runWholeSite(browser, size) {
+  const scope = `${size.width}x${size.height} the whole site`;
+  const nav = '<nav data-cms-menu="nav"><a href="/">Home</a> <a href="/about.html">About</a> <a href="/menus.html">Our menu</a></nav>';
+  const page0 = (title, main, more = '') => `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${title}</title><meta name="description" content="${title} of the mill"><meta name="viewport" content="width=device-width,initial-scale=1">${more}<link rel="stylesheet" href="/mill.css"></head><body>${nav}<main>${main}</main><script src="/assets/kiln-config.js"></script><script src="/assets/kiln.js"></script></body></html>`;
+  const by = (day, name = 'Rosa') => ({ name: `${name} (via Kiln)`, email: 'a@b.c', date: day });
+  const first = { 'index.html': page0('Mill', '<h1 data-cms="title">The Mill</h1><p data-cms="intro">Bread since 1902.</p>'), 'about.html': page0('About', '<h1 data-cms="title">About us</h1>'),
+    'menu.html': page0('Menu', '<h1 data-cms="title">Menu</h1><img src="/loaf.jpg"><img src="/gone.jpg" alt="Rye">'), 'loaf.jpg': 'x', 'mill.css': 'body{}', _redirects: '/old / 301\n', 'assets/kiln-config.js': 'one',
+    'sitemap.xml': '<?xml version="1.0"?><urlset><url><loc>http://mill.example/</loc></url><url><loc>http://mill.example/about.html</loc></url></urlset>' };
+  const asked = by('2026-12-01T10:00:00');
+  const g = fakeGitHub({ repo: 'acme/site', files: first, author: asked });
+  const seed = g.commits.get(g.head()), today = by(new Date().toISOString(), 'Erik');
+  seed.author = { ...seed.author };
+  Object.assign(asked, today);   // what is written from here on is written today
+  g.commit({ 'index.html': first['index.html'].replace('Bread since', 'Bread and cake since') }, { by: by('2026-12-03T09:15:00'), message: 'Edit index.html: intro (via Kiln)' });
+  g.commit({ 'news.html': page0('News', '<h1 data-cms="title">News</h1>') }, { by: by('2026-12-03T16:40:00'), message: 'New page: News (via Kiln)' });
+  g.commit({ 'index.html': first['index.html'].replace('Bread since 1902', 'Closed'), 'assets/kiln-config.js': 'two' }, { by: by('2026-12-05T11:00:00', 'Ben'), message: 'Edit index.html: intro (via Kiln)' });
+  const text = () => Object.fromEntries(g.paths().map(f => [f, g.read(f)]));
+  const own = await ownSite(browser, size, { name: 'whole', css: 'body{margin:0;font:18px/1.6 system-ui}nav,main{padding:24px 6vw}main{padding-bottom:240px}nav a{margin-right:12px}img{width:200px;height:120px;background:#ddd}', files: text(),
+    more: async ({ p, m, req, w }) => {
+      if (p === '/schedule' || !p.startsWith('/gh/repos/')) return null;
+      const u = new URL(req.url()), r = await g.handler(`https://api.github.com${u.pathname.slice(3)}${u.search}`, { method: m, body: req.postData() || undefined });
+      if (!r) return null;
+      if (m !== 'GET') w.files = text();
+      return { r };
+    } });
+  const { page, w, press, shot, phone } = own;
+  const modal = page.locator('#kiln-modal'), last = modal.last();
+  const inside = async (what) => {
+    const bad = await modal.last().locator('button:visible, input:not([type=checkbox]):visible, select:visible, summary:visible').evaluateAll(els => els.map(e => { const r = e.getBoundingClientRect(); return { t: (e.innerText || e.getAttribute('aria-label') || e.tagName).slice(0, 24), h: Math.round(r.height), out: r.left < 0 || r.right > innerWidth + 1 }; }));
+    const wide = await sideways(page);
+    if (phone) check(scope, `${what}: every control is at least 40 px tall on a phone`, bad.every(x => x.h >= 40), JSON.stringify(bad.filter(x => x.h < 40)));
+    check(scope, `${what}: every control is on the screen and nothing goes sideways`, bad.every(x => !x.out) && wide.sw === wide.cw, `${JSON.stringify(bad.filter(x => x.out))} ${wide.sw}/${wide.cw} ${wide.what}`);
+  };
+  /** Search & jump, a word, and the entry with this name. */
+  const jump = async (word, name) => {
+    await page.keyboard.press(process.platform === 'darwin' ? 'Meta+k' : 'Control+k');
+    const input = page.locator('.kiln-pal-input, #kiln-pal input').first();
+    await input.waitFor({ state: 'visible', timeout: 5000 });
+    await input.fill(word);
+    await press(page.locator('.kiln-pal-item', { hasText: name }).first());
+    await modal.last().waitFor({ state: 'visible', timeout: 5000 });
+  };
+  const until = async (fn, ms = 6000) => { for (let i = 0; i < ms / 100; i++) { if (await fn()) return true; await page.waitForTimeout(100); } return false; };
+  try {
+    // ── the check of the whole site
+    await own.go('');
+    await jump('broken links', 'Check the whole site');
+    await until(() => last.locator('.kiln-sc-kind').count());
+    const heads = await last.locator('.kiln-sc-kind h4').allInnerTexts();
+    check(scope, 'the check finds the dead link, the missing picture and the picture with no description, and nothing else', heads.join('|') === 'A link leads to a page that is not there|A picture is missing|A picture has no description', heads.join('|'));
+    const dead = last.locator('[data-kind="dead"] li');
+    check(scope, 'the menu\'s dead link is one line, for all four pages', (await dead.count()) === 1 && (await dead.locator('.kiln-sc-page').allInnerTexts()).join() === 'the home page,/about.html,/menu.html,/news.html', (await dead.innerText()).replace(/\s+/g, ' '));
+    await shot('check');
+    await inside('the check');
+    const before = g.head();
+    await press(dead.locator('.kiln-sc-fix'));
+    await until(() => dead.locator('.kiln-sc-ok').count());
+    check(scope, 'one press points it at the right page on all four, as one change', g.commits.get(g.head()).parents[0] === before && ['index', 'about', 'menu', 'news'].every(f => g.read(`${f}.html`).includes('<a href="/menu.html">Our menu</a>')) && /on 4 pages/.test(await dead.innerText()), (await dead.innerText()).replace(/\s+/g, ' '));
+    await shot('check-fixed');
+    await press(last.locator('[data-kind="bare"] .kiln-sc-page').first());
+    await page.waitForURL(/menu\.html$/, { timeout: 8000 }).catch(() => {});
+    check(scope, 'a page\'s name opens it', /\/menu\.html$/.test(page.url()), page.url());
+
+    // ── a page deleted, its address leading on
+    await own.go('about.html');
+    await jump('page settings', 'Page settings');
+    await press(page.locator('#kiln-ps-del'));
+    const pick = last.locator('select');
+    await pick.waitFor({ state: 'visible', timeout: 6000 }).catch(() => {});
+    check(scope, 'the question before a delete asks where visitors go who still have the address', /Visitors who still have its address go to/.test(await last.innerText()), (await last.innerText()).slice(0, 300));
+    await shot('delete');
+    await inside('the question');
+    await pick.selectOption({ value: '/menu.html' }).catch(async () => check(scope, 'the menu is among the choices', false, await pick.innerHTML()));
+    await last.locator('input[type="text"]').fill('about.html');
+    await press(last.locator('.kiln-btn-risky'));
+    await until(() => g.read('about.html') === null);
+    await until(async () => /leads? to|goes to/.test(await last.innerText().catch(() => '')));
+    check(scope, 'the page, its links and its address change in one go', g.read('about.html') === null && /\/about\S* \/menu\.html 30[12]/.test(g.read('_redirects')) && g.read('_redirects').includes('/old / 301') && !g.read('index.html').includes('about.html') && !g.read('sitemap.xml').includes('about.html'), g.read('_redirects'));
+    check(scope, 'and it is said where the address leads', /goes to/.test(await last.innerText()), (await last.innerText()).slice(0, 600));
+    await shot('deleted');
+    await press(last.getByRole('button', { name: /Bring it back/ }));
+    await until(() => g.read('about.html') !== null);
+    await page.waitForTimeout(600);
+    check(scope, '"Bring it back" brings the links and the sitemap line back and the address is the page\'s own again', g.read('about.html') !== null && g.read('_redirects') === '/old / 301\n' && g.read('index.html').includes('about.html') && g.read('sitemap.xml').includes('about.html'), g.read('_redirects'));
+
+    // ── the whole site, back to an earlier day
+    await own.go('');
+    await jump('history', 'History');
+    await press(last.getByRole('button', { name: 'The whole site…' }));
+    await until(() => page.locator('.kiln-ws-day').count());
+    const days = (await page.locator('.kiln-ws-day strong').allInnerTexts());
+    check(scope, 'the days are listed, the newest first', days.some(d => /December 5/.test(d)) && days.findIndex(d => /December 5/.test(d)) < days.findIndex(d => /December 3/.test(d)) && days.findIndex(d => /December 3/.test(d)) < days.findIndex(d => /December 1$|December 1,/.test(d)), days.join(' | '));
+    const told = (await page.locator('.kiln-ws-day small').allInnerTexts()).join(' | ');
+    check(scope, 'each day says what was changed, of the whole site', /Brought back|Deleted \/about\.html/.test(told) && told.includes('New page: News, and 1 change before it') && told.includes('Edited the home page: intro'), told);
+    const dec3 = page.locator('.kiln-ws-day', { hasText: 'December 3' });
+    await press(dec3.locator('summary'));
+    await shot('days');
+    await inside('the days');
+    await press(dec3.locator('.kiln-ws-time button').first());
+    await page.locator('#kiln-ws-go').waitFor({ state: 'visible', timeout: 5000 });
+    const what = (await page.locator('.kiln-ws-what').innerText()).replace(/\s+/g, ' ');
+    check(scope, 'what would change is said before anything does', /pages go back to how they were/.test(what) && /1 page made since comes off the site ?\/news\.html/.test(what), what);
+    await shot('look');
+    await inside('the look');
+    const was = text(), at = g.head();
+    await press(page.locator('#kiln-ws-go'));
+    await until(() => g.head() !== at);
+    const now = text();
+    check(scope, 'the site is as it was that morning, in one change, and its workings are today\'s', now['index.html'].includes('Bread and cake since 1902') && now['news.html'] === undefined && now['about.html'] === first['about.html'] && now['assets/kiln-config.js'] === 'two' && g.commits.get(g.head()).parents[0] === at, g.commits.get(g.head()).message);
+    await until(async () => /was taken back/.test(await last.innerText().catch(() => '')));
+    await shot('done');
+    await press(last.getByRole('button', { name: 'Undo', exact: true }));
+    await until(() => JSON.stringify(text()) === JSON.stringify(was));
+    check(scope, 'Undo puts every file back to a moment before', JSON.stringify(text()) === JSON.stringify(was), g.commits.get(g.head()).message);
+    await until(async () => (await page.locator('#kiln-modal').count()) === 0, 3000);
+
+    check(scope, 'no script errors', w.errors.length === 0, w.errors.join(' | ').slice(0, 200));
+    check(scope, 'nothing outside the local server was needed', w.blocked.length === 0, w.blocked.slice(0, 3).join(', '));
+  } finally { await own.context.close(); }
+}
+
+/**
  * The look on a phone from the publish sheet ("on a phone"), on a site that lets nobody frame its pages: a word too
  * long for a phone, words cut off by a box of a fixed height, and words that end up on others are said beside the edit
  * that did it; an edit that harms nothing, and what was wrong before, are not; the site's scripts do not run a second
@@ -6777,6 +6906,8 @@ try {
   for (const size of [SIZES[0], SIZES[1]]) await guarded(`${size.width}x${size.height} made from own pages`, () => runFromOwnPages(browser, size));
   // the page as a phone shows it, looked at before publishing
   for (const size of [SIZES[0], SIZES[1]]) await guarded(`${size.width}x${size.height} on a phone`, () => runPhoneLook(browser, size));
+  // a page deleted with its address leading on, the check of the whole site, and the whole site back to an earlier day
+  for (const size of [SIZES[0], SIZES[1]]) await guarded(`${size.width}x${size.height} the whole site`, () => runWholeSite(browser, size));
   // the publish sheet's warnings, each put right where it is said
   for (const size of [SIZES[0], SIZES[2]]) await guarded(`${size.width}x${size.height} warnings`, () => runWarnings(browser, size));
 } finally { await browser.close(); }
