@@ -6382,12 +6382,13 @@ async function runForms(browser, size) {
  * `more({ p, m, req, at, json, w })` answers a call first when the pass wants its own answer. What was written is in
  * `w.puts` (one file) and `w.trees` (several at once); `w.site` lists what was asked of the site itself.
  */
-async function ownSite(browser, size, { files, css = '', name = 'own', more = null }) {
+async function ownSite(browser, size, { files, css = '', name = 'own', more = null, service = null, invited = false }) {
   const phone = size.width < 600;
   const WORKER = 'https://worker.invalid', REPO = 'acme/site', S = '1'.repeat(64);
   const w = { files, trees: [], puts: [], site: [], blocked: [], errors: [] };
   const context = await browser.newContext({ viewport: size, isMobile: phone, hasTouch: phone });
-  await context.addInitScript(([S, repo]) => { try { localStorage.setItem('kiln_guide', '1'); localStorage.setItem('kiln_admin', JSON.stringify({ session: S, login: 'erik', repo, exp: Date.now() + 9e9 })); } catch { /* ignore */ } }, [S, REPO]);
+  if (invited) await context.addInitScript((repo) => { try { localStorage.setItem('kiln_guide', '1'); localStorage.setItem('kiln_editor', JSON.stringify({ session: 'a'.repeat(64), name: 'Sam', repo, role: 'editor' })); } catch { /* ignore */ } }, REPO);
+  else await context.addInitScript(([S, repo]) => { try { localStorage.setItem('kiln_guide', '1'); localStorage.setItem('kiln_admin', JSON.stringify({ session: S, login: 'erik', repo, exp: Date.now() + 9e9 })); } catch { /* ignore */ } }, [S, REPO]);
   await context.route('**/*', async (route) => {
     const req = route.request(), u = new URL(req.url()), m = req.method(), p = decodeURIComponent(u.pathname);
     const json = (body, status = 200) => route.fulfill({ status, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': ORIGIN }, body: JSON.stringify(body) });
@@ -6404,6 +6405,8 @@ async function ownSite(browser, size, { files, css = '', name = 'own', more = nu
     if (u.origin === 'https://raw.githubusercontent.com') return route.abort();
     if (u.origin !== WORKER) return refuse(route, w.blocked);
     if (m === 'OPTIONS') return route.fulfill({ status: 204, headers: { 'Access-Control-Allow-Origin': ORIGIN, 'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-Kiln-Session, Accept', 'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, OPTIONS' } });
+    const told = await service?.({ p, m, req, json, w, WORKER });   // what this pass has the service answer for itself
+    if (told) return told;
     if (p === '/healthz') return json({ ok: true, modes: ['html', 'source'], adapters: ['astro'], ownerSessions: true });
     if (p === '/auth/session') return json({ ok: true, role: 'owner', login: 'erik', repo: REPO, exp: Date.now() + 9e9 });
     if (p === '/presence') return json({ ok: true, others: [], online: [], scope: null });
@@ -6843,6 +6846,153 @@ async function runPhoneLook(browser, size) {
   } finally { await own.context.close(); }
 }
 
+/**
+ * The form a copied site still shows, made to work where it stands ("old form"), on a page shaped like a Wix copy: the
+ * form has its place and width by its own id, and a second one stands in the footer of every page.
+ *   - a press on a box or on its button says that it sends nowhere, loads nothing again, and offers "Make it work"; a
+ *     search box says nothing; an invited editor reads whom to ask, and is offered nothing;
+ *   - the panel has the old form's questions, choices and button; nothing is kept by the service until Publish;
+ *   - the new form stands where the old one stood, as wide; Undo, Redo, the publish sheet's Drop and "Put the old form
+ *     back" bring back what was there;
+ *   - in the page's file only that one form is another, and the other page is not written.
+ */
+async function runOldForm(browser, size) {
+  const scope = `${size.width}x${size.height} old form`;
+  const ID = 'k3m9q2x7p4w8r1t6y5z0';
+  const box = (id, label, attrs) => `<div id="comp-${id}" class="wixui-text-input"><label for="input_comp-${id}">${label}</label><div><input id="input_comp-${id}" autocomplete="off" value="" ${attrs}></div></div>`;
+  const form = (id, inner, words) => `<form id="comp-${id}" class="AY comp-${id} wixui-form"><div class="mesh">${inner}<div id="comp-${id}b" aria-disabled="false"><button aria-disabled="false" aria-label="${words}" class="wixui-button"><span>${words}</span></button></div></div></form>`;
+  const contact = form('f1', '<div class="wixui-rich-text"><h3>Write to the bakery</h3></div>' + box('n', 'Name', 'name="name" type="text" required=""') + box('e', 'Email', 'name="email" type="email" required=""')
+    + '<div><label for="about">What is it about?</label><select id="about" name="about"><option value="">Select</option><option>Cakes</option><option>Bread &amp; rolls</option></select></div>'
+    + box('u', 'A picture', 'name="up" type="file"') + '<div class="trap"><input type="text" name="url2"></div>'
+    + '<div class="wixui-text-box"><label for="m"></label><textarea id="m" placeholder="Type your message here..."></textarea></div>', 'Send');
+  const news = form('f2', box('e2', 'Enter your email here', 'name="email" type="email" required=""'), 'Sign Up');
+  const page0 = (title, main) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${title} | Oak Bakery</title><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="canonical" href="https://oak.wixsite.example/oak"><link rel="stylesheet" href="/mill.css"></head><body><header><form role="search" id="find"><input name="q" aria-label="Search"><button>Find</button></form></header><main>${main}</main><footer><h2>Bread by email</h2>${news}</footer><script src="/assets/kiln-config.js"></script><script src="/assets/kiln.js" defer></script></body></html>`;
+  const files = { 'index.html': page0('Home', '<h1 data-cms="title">Oak Bakery</h1>'),
+    'contact.html': page0('Contact', `<h1 data-cms="title">Come and see us</h1><section id="comp-s"><div class="grid"><p id="comp-a" data-cms="where">1 Mill Lane</p>${contact}</div></section>`) };
+  const css = `body{margin:0;font:18px/1.6 system-ui;color:#234}header,main,footer{padding:16px 6vw}footer{padding-bottom:240px}.grid{display:grid;grid-template-columns:${size.width < 600 ? '1fr' : '1fr 460px'};gap:24px}
+    #comp-a{grid-area:1/1}#comp-f1{grid-area:${size.width < 600 ? '2/1' : '1/2'};background:#f4efe6;padding:16px;box-sizing:border-box}#comp-f2{max-width:420px}.trap{position:absolute;left:-9999px}form input,form textarea,form select{width:90%;padding:6px;font:inherit}`;
+  const before = { ...files };
+  const kept = [], checks = [];
+  const service = ({ p, m, req, json: answer, WORKER }) => {
+    const json = (body) => answer(body).then(() => true);
+    if (p === '/auth/session') return json({ ok: true, role: 'owner', login: 'erik', repo: 'acme/site', exp: Date.now() + 9e9, forms: true });
+    if (p !== '/editor/forms') return null;
+    if (m === 'GET') return json({ ok: true, on: true, forms: kept });
+    const body = JSON.parse(req.postData() || '{}'), f = body.form || {};
+    const as = { id: body.check ? f.id || '' : ID, name: f.name, fields: f.fields, thanks: f.thanks || 'Thank you.', redirect: '', off: false, action: body.check ? '' : `${WORKER}/f/${ID}`, updated_at: 101 };
+    (body.check ? checks : kept).push(as);
+    return json({ ok: true, ...(body.check ? { checked: true } : {}), form: as });
+  };
+  const own = await ownSite(browser, size, { name: 'old-form', css, files, service });
+  const { page, w, press, shot, go } = own;
+  const line = page.locator('#kiln-status'), act = line.locator('.kiln-status-act'), panel = page.locator('#kiln-modal .kiln-form-panel');
+  const old = page.locator('form#comp-f1'), made = page.locator('#comp-f1 form.kiln-form');
+  const says = async () => ((await line.isVisible()) ? (await line.innerText()).replace(/\s+/g, ' ').trim() : '');
+  const spot = () => page.locator('#comp-f1').evaluate(n => { const r = n.getBoundingClientRect(); return `${Math.round(r.left)} ${Math.round(r.top + scrollY)} ${Math.round(r.width)}`; });
+  const step = async (name) => { const b = page.locator(`#kiln-${name}-btn`).filter({ visible: true }).first(); if (!(await b.count())) return false; await press(b); await page.waitForTimeout(300); return true; };
+  try {
+    await go('contact.html');
+    const loads = () => w.site.filter(x => x.endsWith('/contact.html')).length;
+    await press(page.locator('#find button'));
+    await page.waitForTimeout(500);
+    check(scope, 'a search box is left alone: nothing is said of it', !(await says()).includes('does not send'), await says());
+    await go('contact.html');
+    const was = await spot(), first = loads();
+    await old.scrollIntoViewIfNeeded();
+    await press(old.locator('input[name="name"]'));
+    await page.waitForTimeout(300);
+    check(scope, 'a press on a box of the old form says that it does not send anywhere, and offers to make it work', /^This form does not send anywhere\. ?Make it work$/.test(await says()), await says());
+    await old.locator('input[name="name"]').fill('Ada');
+    await old.locator('input[name="email"]').fill('ada@oak.example');
+    await press(old.locator('button'));
+    await page.waitForTimeout(500);
+    check(scope, 'a press on its button says the same, and the page is not loaded again', loads() === first && /Make it work$/.test(await says()), `${loads()} ${await says()}`);
+    const there = await hit(act), tall = await act.evaluate(n => Math.round(n.getBoundingClientRect().height));
+    check(scope, 'the button in the line can be pressed', there.ok && (!own.phone || tall >= 32), `${JSON.stringify(there)} ${tall}px`);
+    await shot('said');
+
+    await press(act);
+    await panel.waitFor({ state: 'visible', timeout: 5000 });
+    const rows = () => panel.locator('.kiln-form-row').evaluateAll(els => els.map(r => { const v = (k) => r.querySelector(`[data-k="${k}"]`); return `${v('label').value}:${v('type').value}${v('required').checked ? '!' : ''}${v('options') ? `[${v('options').value.split('\n').join('|')}]` : ''}`; }).join(', '));
+    check(scope, 'the panel has its questions in order, with what is required and the choices, and not the trap for robots', (await rows()) === 'Name:text!, Email:email!, What is it about?:select[Cakes|Bread & rolls], Message:textarea', await rows());
+    const words = (await panel.innerText()).replace(/\s+/g, ' ');
+    check(scope, 'its name and its button too, and one line names the question a form here cannot ask', (await panel.locator('#kiln-form-name').inputValue()) === 'Write to the bakery' && (await panel.locator('#kiln-form-button').inputValue()) === 'Send' && words.includes('The new form cannot ask for “A picture”.') && (await panel.locator('#kiln-form-start').count()) === 0, words.slice(0, 300));
+    const wide = await sideways(page);
+    check(scope, 'nothing goes sideways', wide.sw === wide.cw, `${wide.sw}/${wide.cw} ${wide.who}`);
+    await shot('panel');
+    await press(panel.locator('#kiln-form-save'));
+    await made.waitFor({ state: 'visible', timeout: 5000 });
+    await page.waitForTimeout(400);
+    check(scope, 'the new form stands where the old one stood, as wide, with the heading it had', (await spot()) === was && (await page.locator('#comp-f1 h3').innerText()) === 'Write to the bakery' && (await old.count()) === 0, `${was} / ${await spot()}`);
+    check(scope, 'the service has checked it and keeps nothing yet', checks.length === 1 && kept.length === 0 && w.puts.length === 0, `${checks.length} ${kept.length}`);
+    await shot('made');
+
+    check(scope, 'Undo brings the old form back, with what was typed in it, and Redo the new one', (await step('undo')) && (await old.count()) === 1 && (await old.locator('input[name="name"]').inputValue()) === 'Ada' && (await step('redo')) && (await made.count()) === 1 && (await old.count()) === 0);
+    await press(made.locator('button'));
+    await panel.waitFor({ state: 'visible', timeout: 5000 });
+    const back = panel.getByRole('button', { name: 'Put the old form back' });
+    check(scope, 'pressed before it is published, it opens again, and can give its place back', (await back.count()) === 1);
+    await press(back);
+    await page.waitForTimeout(300);
+    check(scope, '"Put the old form back" does that, and Undo takes it back', (await old.count()) === 1 && (await made.count()) === 0 && (await step('undo')) && (await made.count()) === 1);
+
+    const publish = page.getByRole('button', { name: /^Publish/ }).filter({ visible: true }).first();
+    const sheet = page.locator('#kiln-modal.kiln-pubsheet');
+    await press(publish);
+    await sheet.waitFor({ state: 'visible', timeout: 5000 });
+    await page.waitForTimeout(500);
+    const listed = (await sheet.innerText()).replace(/\s+/g, ' ');
+    check(scope, 'the publish sheet names it by its name', /Form Discard this edit Made to work: Write to the bakery/.test(listed) && !/new[a-z0-9]{17}/.test(listed), listed.slice(0, 400));
+    await shot('sheet');
+    await press(sheet.locator('button', { hasText: 'Discard this edit' }).first());
+    await page.waitForTimeout(400);
+    check(scope, '"Discard this edit" in the sheet brings the old form back, and nothing waits for Publish', (await old.count()) === 1 && (await made.count()) === 0 && (await publish.count()) === 0);
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(400);
+    // made to work once more, and a question changed before it is published
+    await press(old.locator('button'));
+    await press(act);
+    await press(panel.locator('#kiln-form-save'));
+    await made.waitFor({ state: 'visible', timeout: 5000 });
+    await page.waitForTimeout(400);
+    await press(made.locator('button'));
+    await panel.locator('.kiln-form-row input[data-k="label"]').first().fill('Your name');
+    await press(panel.locator('#kiln-form-save'));
+    await made.getByText('Your name').waitFor({ state: 'visible', timeout: 5000 });
+    await page.waitForTimeout(400);
+    await press(publish);
+    await sheet.waitFor({ state: 'visible', timeout: 5000 });
+    await page.waitForTimeout(500);
+    await press(page.locator('#kiln-pubsheet-go'));
+    for (let i = 0; i < 80 && !w.puts.length; i++) await page.waitForTimeout(100);
+    await page.waitForTimeout(500);
+    const file = before['contact.html'], from = file.indexOf('<form id="comp-f1"'), to = file.indexOf('</form>', from) + 7, sent = w.puts[0]?.text || '';
+    const put = sent.slice(from, sent.length - (file.length - to));
+    check(scope, 'in the file only that form is another: every byte before and after it is as it was', w.puts.length === 1 && w.puts[0].path === 'contact.html' && sent.startsWith(file.slice(0, from)) && sent.endsWith(file.slice(to)), w.puts.map(x => x.path).join());
+    check(scope, 'the new one keeps the place\'s id and classes, posts to the service under the id it was kept by, and has no mark of the editor\'s left', put.startsWith('<div id="comp-f1" class="AY comp-f1 wixui-form">') && put.includes('<h3>Write to the bakery</h3>') && put.includes(`action="https://worker.invalid/f/${ID}" method="post" class="kiln-form" data-kiln-form="${ID}"`) && put.includes('>Your name</label>') && put.includes('<option>Bread &amp; rolls</option>') && !/data-kiln-form="new|name="url2"|type="file"/.test(put) && put.endsWith('</form>\n</div>'), put);
+    check(scope, 'it was kept once, and the other page, with the same footer form, is as it was', kept.length === 1 && w.files['index.html'] === before['index.html'], `${kept.length}`);
+    await go('contact.html');
+    await press(made.locator('button'));
+    await panel.waitFor({ state: 'visible', timeout: 5000 }).catch(() => {});
+    check(scope, 'from then on it is a form like any other', /Change this form/.test(await panel.innerText()) && (await panel.getByRole('button', { name: 'Remove the form' }).count()) === 1);
+    await page.keyboard.press('Escape');
+    check(scope, 'no script errors', w.errors.length === 0, w.errors.join(' | ').slice(0, 200));
+    check(scope, 'nothing outside the local server was needed', w.blocked.length === 0, w.blocked.slice(0, 3).join(', '));
+  } finally { await own.context.close(); }
+
+  const guest = await ownSite(browser, size, { name: 'old-form-invited', css, files: before, invited: true });
+  try {
+    await guest.go('contact.html');
+    const el = guest.page.locator('form#comp-f1');
+    await el.scrollIntoViewIfNeeded();
+    await guest.press(el.locator('button'));
+    await guest.page.waitForTimeout(500);
+    const said = (await guest.page.locator('#kiln-status').innerText().catch(() => '')).replace(/\s+/g, ' ').trim();
+    check(scope, 'an invited editor reads whom to ask, and is offered nothing', said === 'This form does not send anywhere. Ask the site’s owner.', said);
+    await guest.shot('said');
+  } finally { await guest.context.close(); }
+}
+
 const browser = await engine.launch();
 const guarded = async (label, fn) => {
   if (ONLY && !label.includes(ONLY)) return;
@@ -6908,6 +7058,8 @@ try {
   for (const size of [SIZES[0], SIZES[1]]) await guarded(`${size.width}x${size.height} on a phone`, () => runPhoneLook(browser, size));
   // a page deleted with its address leading on, the check of the whole site, and the whole site back to an earlier day
   for (const size of [SIZES[0], SIZES[1]]) await guarded(`${size.width}x${size.height} the whole site`, () => runWholeSite(browser, size));
+  // the form a copied site still shows, made to work where it stands
+  for (const size of [SIZES[0], SIZES[2]]) await guarded(`${size.width}x${size.height} old form`, () => runOldForm(browser, size));
   // the publish sheet's warnings, each put right where it is said
   for (const size of [SIZES[0], SIZES[2]]) await guarded(`${size.width}x${size.height} warnings`, () => runWarnings(browser, size));
 } finally { await browser.close(); }
