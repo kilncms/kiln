@@ -24,8 +24,6 @@ const KEPT = new Map([
   ['Published to GitHub ✓', 'Published ✓'],
   ['Can’t reach GitHub right now. Check your connection and reload.',
     'Kiln cannot reach your site’s files right now. Check your connection and reload.'],
-  // The line that led to the commit on github.com, which this owner cannot open.
-  ['Build failed. See the change on GitHub to find out why.', 'Build failed. The site still shows the version from before.'],
   // A new page being made.
   ['Saving to GitHub…', 'Saving…'],
   // A page with no file of its own.

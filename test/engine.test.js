@@ -291,3 +291,28 @@ test('a mark made by hand is refused on a tag that is never closed: it would be 
   assert.equal(findNthTag(page, 'div', 1).shared, false);
   assert.match(annotateNthTag(page, 'div', 1, ' data-cms="x"'), /<div data-cms="x">12 Peach Street/);
 });
+
+test('page settings: what a shared link says follows the page, and words of its own stay', () => {
+  const head = (t, og, tw = og, d = 'Bread.', ogd = d) => `<html><head><title>${t}</title><meta name="description" content="${d}"><meta property="og:title" content="${og}"><meta content='${tw}' name=twitter:title><meta property="og:description" content="${ogd}"><meta property="og:image" content="/a.jpg"><meta name="twitter:image" content="/a.jpg"></head><body></body></html>`;
+  // The same words: both follow, and so do the description and the picture.
+  assert.equal(editHead(head('About', 'About'), { title: 'Our story', description: 'Bread & cake.', ogImage: '/b.jpg' }),
+    head('Our story', 'Our story', 'Our story', 'Bread &amp; cake.').replaceAll('/a.jpg', '/b.jpg'));
+  // The site's name stands behind one of them only: it stays where it was, and out where it was not.
+  assert.equal(editHead(head('About | Hill Bakery', 'About'), { title: 'Our story | Hill Bakery' }), head('Our story | Hill Bakery', 'Our story'));
+  assert.equal(editHead(head('About', 'About – Hill Bakery'), { title: 'Our story' }), head('Our story', 'Our story – Hill Bakery'));
+  assert.equal(editHead(head('About | Hill Bakery', 'About'), { title: 'Our story' }), head('Our story', 'Our story'));
+  // Words of their own are left alone, shown in the panel, and changed only there.
+  const own = head('About', 'Come and smell the bread', 'About', 'Bread.', 'A bakery on a hill.');
+  assert.equal(editHead(own, { title: 'Our story', description: 'Cake.' }), head('Our story', 'Come and smell the bread', 'Our story', 'Cake.', 'A bakery on a hill.'));
+  assert.deepEqual([readHead(own).shareTitle, readHead(own).shareDescription], ['Come and smell the bread', 'A bakery on a hill.']);
+  assert.equal(editHead(own, { shareTitle: 'Smell "it"', shareDescription: 'New.' }), head('About', 'Smell &quot;it&quot;', 'About', 'Bread.', 'New.'));
+  assert.deepEqual([readHead(head('About', 'About')).shareTitle, readHead(head('About', 'About')).shareDescription], [null, null]);
+  // "About us" is not "About" with a name behind it.
+  assert.equal(readHead(head('About', 'About us')).shareTitle, 'About us');
+  // A page with no such lines gets none.
+  assert.equal(editHead('<html><head><title>A</title></head></html>', { title: 'B' }), '<html><head><title>B</title></head></html>');
+  // Nothing changed: not one byte.
+  const same = head('About  us', 'About us');
+  assert.equal(editHead(own, { title: 'About', description: 'Bread.', shareTitle: 'Come and smell the bread', shareDescription: 'A bakery on a hill.', ogImage: '/a.jpg' }), own);
+  assert.equal(readHead(same).shareTitle, null);
+});
