@@ -55,7 +55,7 @@ async function world(how) {
       req.on('data', d => { body += d; }).on('end', () => { told.push(JSON.parse(body)); if (how === 'hangs') return; if (how === 'breaks') { req.socket.destroy(); return; } res.writeHead(how === 'refuses' ? 404 : 200).end('{}'); });
       return;
     }
-    const n = /^\/(?:p(\d)\/)?$/.exec(req.url);
+    const n = /^\/(?:p(\d)\/?)?$/.exec(req.url);
     if (n) { res.writeHead(200, { 'content-type': 'text/html' }).end(`<!doctype html><title>Page ${n[1] || 'home'}</title><h1>Words of page ${n[1] || 'home'}</h1><p>Some more of them, so that the page is not blank.</p><img src="/a.png" alt="">${[1, 2, 3].map(i => `<a href="/p${i}/">Page ${i}</a>`).join(' ')}`); return; }
     if (req.url === '/a.png') { res.writeHead(200, { 'content-type': 'image/png' }).end('png'); return; }
     res.writeHead(404).end();
