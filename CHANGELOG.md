@@ -6,6 +6,18 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- `kiln rescue`: the files a page links to or plays come along. PDFs, Word, Excel and PowerPoint files, calendars, contact cards, books, sounds and films used to stay on the old site, linked at their full address there, so a restaurant's menu was gone the day the old site was switched off or its domain moved. They are now in `assets/rescued/files/`, each under a name a visitor can read when saving it, also when the page shows the file in a frame and when its address has no ending (`/download/12/`). They come from the site itself and from the hosts pictures were already copied from. They are fetched after the pictures, menus and forms before films, within the same limits. A link to a file of another website stays a link to it.
+- `kiln rescue`: an error page sent in place of a PDF is not saved as one.
+- `kiln rescue`: a link to a file that is not copied (an archive, a program, one that is too big) always points at the old site in full. Links to `.docx`, `.xlsx`, `.ics`, `.m4a` and other kinds were tried as pages, and then led nowhere in the copy.
+- `kiln rescue`: when `--max-minutes` runs out before every file is copied, the report says so. It used to blame the size limit and offer a bigger one.
+- Our hosting says what kind of file an Office document, a calendar, a contact card, a book and more kinds of sound and film are. They went out as files of no known kind.
+
+### Added
+
+- Before a hosted site's domain is moved to us, the service lists the files the pages still use from the old website at that very address, because they can no longer be opened once the domain shows the new site (`old_files` in the answers of `/cloud/sites/domain`: how many, up to five names, the page each one is on, and a sentence). It reads the site's pages on GitHub for four seconds at most, stores nothing, and never holds up the move.
+
 ## [0.19.40] - 2026-12-22
 
 ### Fixed

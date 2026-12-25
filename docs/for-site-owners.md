@@ -156,6 +156,10 @@ longer redraw itself over your edits. `--try` lets you serve the folder and
 click a word at once, with nothing published. When you are happy, delete
 `assets/kiln-config.js`, push the folder to GitHub and run the wizard above.
 
+The PDFs, documents, sounds and films your pages link to come along, under
+their own names. `RESCUE-REPORT.md` names any that did not, such as one that is
+too big. Copy those yourself before you switch the old site off.
+
 What you give up, said plainly:
 
 - **Anything that needed the app to keep running.** Forms sent by script,

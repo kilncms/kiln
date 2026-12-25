@@ -79,7 +79,40 @@ const TRACKER_RE = /googletagmanager\.com|google-analytics\.com|doubleclick\.net
 // scripts that count visitors or watch what they do: the report names them when they are taken out
 const VISITOR_RE = new RegExp(TRACKER_RE.source + '|cloudflareinsights\\.com|usefathom\\.com|goatcounter\\.com|simpleanalyticscdn\\.com|umami\\.is|posthog\\.com|mixpanel\\.com|statcounter\\.com|hs-analytics\\.net|analytics', 'i');
 // links that are clearly files, not pages — don't spend crawl budget fetching them
-const NON_PAGE_RE = /\.(pdf|jpe?g|png|gif|webp|avif|svg|ico|css|js|mjs|json|xml|txt|zip|gz|mp3|mp4|webm|mov|woff2?|ttf|otf|eot)$/i;
+const NON_PAGE_RE = /\.(pdf|jpe?g|png|gif|webp|avif|svg|ico|bmp|tiff?|heic|psd|eps|css|js|mjs|json|xml|kml|kmz|gpx|txt|rtf|csv|ics|vcf|epub|mobi|docx?|docm|dotx?|xlsx?|xls[bm]|pptx?|pptm|pps|ppsx|od[tsp]|zip|t?gz|tar|rar|7z|dmg|pkg|msi|exe|apk|iso|swf|mp3|m4a|wav|og[gav]|opus|aac|flac|wma|midi?|mp4|m4v|webm|mov|avi|wmv|mkv|mpe?g|woff2?|ttf|otf|eot)$/i;
+/**
+ * The files a page links to or plays that come along, by the ending of their
+ * name, in the order they are fetched: a menu or a form first, a film last, so
+ * that a film never takes the place of a menu. Left out, and linked to where
+ * they are: programs and archives, Office files that carry macros, and what a
+ * browser opens as a page that can run a script (SVG, XML), which nobody but
+ * a site's owner adds to a site on Kiln (src/file-policy.js).
+ */
+const LINKED_KINDS = [
+  /\.(pdf|docx?|xlsx?|pptx?|ppsx?|od[tsp]|rtf|txt|csv|ics|vcf|epub)$/i,
+  /\.(jpe?g|png|webp|avif|gif)$/i,
+  /\.(mp3|m4a|wav|og[ga]|opus|aac|flac)$/i,
+  /\.(mp4|m4v|webm|mov|ogv)$/i,
+];
+/** The place in that order of a file with this address or name, or -1 for one that does not come along. */
+export function linkedKind(name) {
+  let p = String(name ?? ''); try { p = new URL(p).pathname; } catch { /* a bare name */ }
+  return LINKED_KINDS.findIndex(re => re.test(p));
+}
+/** The ending of such a file by the kind the site says it is, for an address that shows none (/download/12/). */
+const LINKED_BY_CT = {
+  'application/pdf': '.pdf', 'application/msword': '.doc', 'application/vnd.ms-excel': '.xls', 'application/vnd.ms-powerpoint': '.ppt',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': '.docx',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': '.xlsx',
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation': '.pptx',
+  'application/vnd.oasis.opendocument.text': '.odt', 'application/vnd.oasis.opendocument.spreadsheet': '.ods', 'application/vnd.oasis.opendocument.presentation': '.odp',
+  'application/rtf': '.rtf', 'text/rtf': '.rtf', 'text/csv': '.csv', 'text/calendar': '.ics', 'text/vcard': '.vcf', 'application/epub+zip': '.epub',
+  'audio/mpeg': '.mp3', 'audio/mp4': '.m4a', 'audio/x-m4a': '.m4a', 'audio/wav': '.wav', 'audio/x-wav': '.wav', 'audio/ogg': '.ogg',
+  'video/mp4': '.mp4', 'video/webm': '.webm', 'video/quicktime': '.mov',
+};
+const linkedExt = (ct) => LINKED_BY_CT[String(ct || '').split(';')[0].trim().toLowerCase()] || '';
+/** Where they go in the copy, each under a name of its own that can be read. */
+const LINKED_DIR = 'assets/rescued/files/';
 const EXT_BY_CT = {
   'image/jpeg': '.jpg', 'image/png': '.png', 'image/gif': '.gif', 'image/webp': '.webp',
   'image/avif': '.avif', 'image/svg+xml': '.svg', 'image/x-icon': '.ico',
@@ -261,6 +294,8 @@ const PREVIEW_METAS = ['og:image', 'og:image:url', 'og:image:secure_url', 'twitt
 const TILE_RE = /^msapplication-(tileimage|square\d+x\d+logo|wide\d+x\d+logo)$/;
 // not pages: files, and Cloudflare's own addresses under /cdn-cgi/ (its email-hiding links)
 const isFileId = (id) => NON_PAGE_RE.test(id.split('?')[0]) || /^\/cdn-cgi\//.test(id);
+/** A <source> of a video or a sound, and not of a picture. */
+const inPlayer = (node) => node.tagName === 'source' && ['video', 'audio'].includes(node.parentNode?.tagName);
 const relsOf = (node) => (getAttr(node, 'rel') || '').toLowerCase().split(/\s+/).filter(Boolean);
 
 function baseOf(doc, pageUrl) {
@@ -286,21 +321,28 @@ export const cssUrls = (css) => {
  *  and the links that are not opened: signin and feeds (addresses of the old
  *  site's machinery) and queryLinks (addresses whose ending after the question
  *  mark is dropped, so the report can count them).
+ *  linked are the big pictures small ones open, files what the pages link to
+ *  or show in a frame (a PDF, a calendar), played what a video or a sound plays.
  *  (any origin — the crawler decides later what to localize). */
 export function extractRefs(html, pageUrl) {
   const doc = parse(html);
   const base = baseOf(doc, pageUrl);
-  const pages = new Set(), assets = new Set(), linked = new Set();
+  const pages = new Set(), assets = new Set(), linked = new Set(), files = new Set(), played = new Set();
   const left = { signin: new Set(), feeds: new Set() }, queryLinks = new Set();
   const asset = (val) => {
     if (!val || /^(data:|blob:|#)/i.test(String(val).trim())) return;
     try { const u = new URL(String(val).trim(), base); if (/^https?:$/.test(u.protocol)) assets.add(siteKey(u, base)); } catch { /* skip */ }
   };
   const srcset = (val) => String(val).split(',').forEach(part => asset(part.trim().split(/\s+/)[0]));
+  // a file of a kind that comes along, on any website: whose it is gets decided with all the others
+  const file = (val, into = files) => {
+    try { const u = new URL(String(val ?? '').trim(), base); if (/^https?:$/.test(u.protocol) && linkedKind(u.href) >= 0) into.add(siteKey(u, base)); } catch { /* skip */ }
+  };
   walkTree(doc, n => {
     switch (n.tagName) {
-      case 'a': {
+      case 'a': case 'area': {
         const href = getAttr(n, 'href') || '';
+        if (href) file(href);
         const id = pageIdentity(href, base);
         // a small picture that opens the big one: the big one belongs to the site too
         if (/\.(jpe?g|png|webp|avif|gif)(\?|#|$)/i.test(href)) {
@@ -317,7 +359,11 @@ export function extractRefs(html, pageUrl) {
         if (!s.page && s.other) queryLinks.add(u.pathname + u.search);
         break;
       }
+      case 'video': case 'audio': file(getAttr(n, 'src'), played); asset(getAttr(n, 'poster')); break;
+      case 'iframe': case 'embed': file(getAttr(n, 'src')); break;
+      case 'object': file(getAttr(n, 'data')); break;
       case 'img': case 'source':
+        if (inPlayer(n)) { for (const at of ['src', ...LAZY_SRC]) file(getAttr(n, at), played); break; }
         for (const at of ['src', ...LAZY_SRC, 'data-image']) asset(getAttr(n, at));
         for (const at of ['srcset', ...LAZY_SRCSET]) if (getAttr(n, at)) srcset(getAttr(n, at));
         break;
@@ -338,7 +384,9 @@ export function extractRefs(html, pageUrl) {
     }
     if (n.attrs && getAttr(n, 'style')?.includes('url(')) cssUrls(getAttr(n, 'style')).forEach(asset);
   });
-  return { pages: [...pages], assets: [...assets], linked: [...linked], signin: [...left.signin], feeds: [...left.feeds], queryLinks: [...queryLinks] };
+  // a big picture a small one opens is one of the site's pictures, however else it is linked to
+  for (const k of linked) files.delete(k);
+  return { pages: [...pages], assets: [...assets], linked: [...linked], files: [...files], played: [...played], signin: [...left.signin], feeds: [...left.feeds], queryLinks: [...queryLinks] };
 }
 
 // ─── pure: CSS url() rewriting ───────────────────────────────────────────────
@@ -361,7 +409,7 @@ export function rewriteCssUrls(css, opts = {}) {
     let u; try { u = new URL(ref, base); } catch { return null; }
     if (!/^https?:$/.test(u.protocol)) return null;
     const local = assetMap.get(siteKey(u, base));
-    if (local) return (opts.sameDir ? local.split('/').pop() : '/' + local) + (u.hash || '');
+    if (local) return (opts.sameDir ? local.replace(/^assets\/rescued\//, '') : '/' + local) + (u.hash || '');
     if (!sameSite(u, base)) { offOrigin.add(u.href); return null; }
     leftBehind.add(siteKey(u, base));
     return base.origin + u.pathname + u.search + u.hash;
@@ -394,7 +442,7 @@ export function hiddenEmail(code) {
  * generator, tracker iframes and noscript pixels, <base>; rewrite same-origin
  * absolute URLs to root-relative, links to crawled pages to their pretty URL,
  * and localized asset refs to /assets/rescued/…; a same-site file that was
- * not copied (a picture past the size limit, a PDF, a video) gets its full
+ * not copied (one past the size limit, a kind that stays behind) gets its full
  * address on the old site, so it keeps showing until that site is switched off.
  *
  * opts: { baseUrl, pageMap (identity → file), assetMap (assetKey → local path),
@@ -402,7 +450,9 @@ export function hiddenEmail(code) {
  * (SHOWN_SHEET) whether or not the page has one of its known classes. folder ('/shop-demo') is the folder the site
  * lived in on its host: it becomes the top of the copy, so addresses inside
  * it lose its name, and a link to a page of the host outside it keeps its
- * full address on the old site. oldHead (returned) counts the canonical link
+ * full address on the old site. fileIds holds the page identities that turned
+ * out to be files when they were asked for (/download/12/): a link to one goes
+ * to its copy, or to the old site. oldHead (returned) counts the canonical link
  * and og:url, which still name the old address.
  * Returns { html, scripts, cruft, kinds, previews, offOrigin, leftBehind } —
  * scripts/cruft = removal counts, kinds = what the removed scripts were
@@ -478,7 +528,15 @@ export function cleanPage(html, opts = {}) {
       return null;
     }
     if (kind === 'page') {
-      const file = pageMap.get(pageIdentity(u.href, base));
+      const id = pageIdentity(u.href, base);
+      // an address that turned out to be a file. With an ending the old site would have acted on, it may be another one.
+      if (opts.fileIds?.has(id)) {
+        const own = splitSearch(u).other ? null : assetMap.get(base.origin + id);
+        if (own) return '/' + own + (u.hash || '');
+        leftBehind.add(siteKey(u, base));
+        return base.origin + u.pathname + u.search + u.hash;
+      }
+      const file = pageMap.get(id);
       if (file) return fileToHref(file) + splitSearch(u).rest + u.hash;
     }
     // a file of this site that was not copied: a root-relative path would find
@@ -565,11 +623,13 @@ export function cleanPage(html, opts = {}) {
         if (TRACKER_RE.test(getAttr(n, 'src') || '')) { removals.push(n); cruft++; }
         else rwAttr(n, 'src', 'plain');
         break;
+      case 'embed': rwAttr(n, 'src', 'plain'); break;     // a menu shown on the page itself
+      case 'object': rwAttr(n, 'data', 'plain'); break;
       case 'noscript':
         if (TRACKER_RE.test(textOf(n))) { removals.push(n); cruft++; }
         break;
       case 'base': removals.push(n); cruft++; break;   // resolution already honored it
-      case 'a': {
+      case 'a': case 'area': {
         const hid = !opts.keepScripts && /\/cdn-cgi\/l\/email-protection#([0-9a-f]+)/i.exec(getAttr(n, 'href') || ''), mail = hid ? hiddenEmail(hid[1]) : '';
         if (mail) setAttr(n, 'href', `mailto:${mail}`); else rwAttr(n, 'href', 'page');
         break;
@@ -1272,7 +1332,7 @@ export function staticLostLines(pages, origin, opts = {}) {
 
 /** Every file the pages use that is not in the copy: what the download loop
  *  skipped ({ url, reason, bytes? }), then same-site files it never fetches
- *  (a PDF, a video), as [{ url, reason, bytes? }]. */
+ *  (an archive, a program), as [{ url, reason, bytes? }]. */
 /**
  * What the copy still asks a font service for: [{ url, name, why }].
  * skipped = files the rescue asked for and did not get ({ url, reason });
@@ -1330,11 +1390,13 @@ function stillThereLines(notCopied, again) {
   if (!notCopied.length) return [];
   const n = notCopied.length;
   const L = ['## Files not copied', '',
-    `${n} file${n === 1 ? '' : 's'} used by these pages ${n === 1 ? 'was' : 'were'} not copied into this folder. The pages still show ${n === 1 ? 'it' : 'them'} by loading ${n === 1 ? 'it' : 'them'} from the old site, at ${n === 1 ? 'its' : 'their'} full address. When you switch the old site off, ${n === 1 ? 'this file' : 'these files'} will disappear from your pages. Copy ${n === 1 ? 'it' : 'them'} before you do.`, ''];
+    `${n} file${n === 1 ? '' : 's'} used by these pages ${n === 1 ? 'was' : 'were'} not copied into this folder. The pages still show ${n === 1 ? 'it' : 'them'}, or link to ${n === 1 ? 'it' : 'them'}, on the old site, at ${n === 1 ? 'its' : 'their'} full address. When you switch the old site off, ${n === 1 ? 'this file' : 'these files'} will disappear from your pages. Copy ${n === 1 ? 'it' : 'them'} before you do.`, ''];
   const capped = notCopied.filter(f => f.capped), tooBig = notCopied.filter(f => f.tooBig);
   if (again.capped) L.push(`- ${capped.length} ${capped.length === 1 ? 'was' : 'were'} left out because the copy reached its limit of ${mb(again.maxTotalBytes)} for the whole run.`);
   if (tooBig.length) L.push(`- ${tooBig.length} ${tooBig.length === 1 ? 'was' : 'were'} bigger than the limit of ${mb(again.maxAssetBytes)} for one file.`);
-  const other = n - capped.length - tooBig.length;
+  const late = notCopied.filter(f => f.late).length;
+  if (late) L.push(`- ${late} ${late === 1 ? 'was' : 'were'} left out because the time for the whole run was over. To copy ${late === 1 ? 'it' : 'them'} too, run again with a bigger --max-minutes.`);
+  const other = n - capped.length - tooBig.length - late;
   if (other) L.push(`- ${other} could not be downloaded, or ${other === 1 ? 'is' : 'are'} a kind of file that is not copied (the reason is given for each one below).`);
   L.push('', n > 15 ? 'The 15 largest:' : (n === 1 ? 'The file:' : 'The files, largest first:'), '');
   const sorted = [...notCopied].sort((a, b) => (b.bytes || 0) - (a.bytes || 0));
@@ -1405,6 +1467,45 @@ function assetFileName(key, ct) {
   return `${createHash('sha256').update(key).digest('hex').slice(0, 8)}-${base}`;
 }
 
+/** The name a server gives a file for saving it (Content-Disposition), or ''. */
+export function nameGiven(header) {
+  const h = String(header || '');
+  const coded = /filename\*\s*=\s*(?:utf-8|iso-8859-1)'[^']*'([^;\s]+)/i.exec(h);
+  if (coded) { try { return decodeURIComponent(coded[1]); } catch { /* the plain one, then */ } }
+  const plain = /filename\s*=\s*(?:"([^"]*)"|([^;\s]+))/i.exec(h);
+  return plain ? plain[1] ?? plain[2] : '';
+}
+
+/** Letters that do not come apart into a plain letter and a mark, as people write them without. */
+const PLAIN_LETTERS = { ß: 'ss', æ: 'ae', Æ: 'Ae', œ: 'oe', Œ: 'Oe', ø: 'o', Ø: 'O', ł: 'l', Ł: 'L', đ: 'd', Đ: 'D', ı: 'i' };
+/**
+ * The name a linked file gets in the copy. A visitor sees it when saving the
+ * file, so it is the one the old site gave it, in plain letters: "Menü für
+ * Mai.pdf" → Menu-fur-Mai.pdf. taken = the names given so far, in small
+ * letters (some computers take Menu.pdf and menu.pdf for one file).
+ */
+export function linkedFileName(key, { ct = '', name = '' } = {}, taken = new Set()) {
+  let last = new URL(key).pathname.replace(/\/+$/, '').split('/').pop(); try { last = decodeURIComponent(last); } catch { /* as it is */ }
+  const raw = linkedKind(name) >= 0 ? name : last;
+  const ext = linkedKind(raw) >= 0 ? raw.slice(raw.lastIndexOf('.')).toLowerCase() : linkedExt(ct);
+  const stem = (linkedKind(raw) >= 0 ? raw.slice(0, raw.lastIndexOf('.')) : raw)
+    .replace(/[ßæÆœŒøØłŁđĐı]/g, c => PLAIN_LETTERS[c]).normalize('NFKD').replace(/\p{M}+/gu, '')
+    .replace(/[^\w.-]+/g, '-').replace(/-{2,}/g, '-').slice(0, 80).replace(/^[-._]+|[-._]+$/g, '') || 'file';
+  let file = stem + ext;
+  for (let i = 2; taken.has(file.toLowerCase()); i++) file = `${stem}-${i}${ext}`;
+  taken.add(file.toLowerCase());
+  return file;
+}
+
+/** Why an answer is not the file that was asked for, or '' when it may be: an error page often comes with the status of a good answer. */
+export function notTheFile(buf, ct, name) {
+  const start = buf.subarray(0, 1024).toString('latin1').replace(/^\u00ef\u00bb\u00bf/, '').trimStart();
+  if (!buf.length) return 'the old site answered with an empty file';
+  if (/^(text\/html|application\/xhtml)/i.test(ct || '') || /^(<!doctype html|<html[\s>])/i.test(start)) return 'the old site answered with a page and not with the file';
+  if ((/\.pdf$/i.test(name) || linkedExt(ct) === '.pdf') && !start.includes('%PDF-')) return 'what the old site sent is not a PDF';
+  return '';
+}
+
 export async function rescueCmd(startUrl, args = {}) {
   hr('kiln rescue');
   info('Rescue is for migrating YOUR OWN site. Respect the source\'s terms.');
@@ -1455,7 +1556,10 @@ export async function rescueCmd(startUrl, args = {}) {
   const aliases = new Map();        // redirect-target identity → crawled identity
   const failedPages = [];           // { path, reason }
   const assetRefs = new Set();      // assetKey strings, discovery order
-  const bigOnes = new Set();        // full-size pictures the small ones link to: copied last
+  const bigOnes = new Set();        // full-size pictures the small ones link to: copied after the pages' own
+  const fileRefs = new Set();       // files the pages link to or play: copied after all of those
+  const played = new Set();         // of those, what a video or a sound plays: it says whose host it is, as a picture does
+  const fileIds = new Set();        // page identities that turned out to be files once they were asked for
   // The address given may only forward to the real one (a builder's subdomain
   // to the owner's domain, or to www). Follow that once, for the first page.
   const moved = (landedUrl) => {
@@ -1504,6 +1608,16 @@ export async function rescueCmd(startUrl, args = {}) {
   // must end the run at the limit, not keep it going for an hour.
   let tried = 0;
   const skip = (id, reason, more = {}) => { failedPages.push({ path: id, reason, ...more }); console.log(`         skipped: ${reason}`); };
+  // An address that shows no ending and answers with a file (/download/12/). A link to it must not lead
+  // nowhere in the copy: it goes to the file's copy, or to the old site when it is a kind that stays there.
+  const isAFile = (id, ct, name = '') => {
+    if (!pages.size) return false;
+    fileIds.add(id);
+    if (!linkedExt(ct) && linkedKind(name) < 0) return false;
+    fileRefs.add(origin + id);
+    console.log(`         a file (${ct.split(';')[0]}), copied with the other files`);
+    return true;
+  };
   const movedAway = (id, to) => skip(id, `it has moved to another site, ${new URL(to).host}`, { movedTo: new URL(to).origin });
   while (queue.length && tried < maxPages) {
     if (Date.now() > stopReading && pages.size) { outOfTime = true; warn(`stopped reading pages: the run may take ${args['max-minutes']} minutes in all (--max-minutes)`); break; }
@@ -1536,6 +1650,7 @@ export async function rescueCmd(startUrl, args = {}) {
         if (!moved(r.url) && !sameSite(r.url, origin)) { movedAway(id, r.url); continue; }
       }
       if (r.status >= 400) { skip(id, `the site answered with an error (HTTP ${r.status})`); continue; }
+      if (r.html === undefined && isAFile(id, r.contentType || '')) continue;
       if (r.html === undefined) { skip(id, `it is not a page (${(r.contentType || '').split(';')[0]})`); continue; }
       html = keepScripts ? r.html : serialize(still(r.html, { page: true })); landedUrl = r.url; rendered = r;
     } else {
@@ -1546,6 +1661,7 @@ export async function rescueCmd(startUrl, args = {}) {
       if (landed.origin !== origin && !moved(res.url) && !sameSite(landed, origin)) { movedAway(id, res.url); continue; }
       if (!res.ok) { skip(id, `the site answered with an error (HTTP ${res.status})`); continue; }
       const ct = (res.headers.get('content-type') || '').toLowerCase();
+      if (ct && !ct.includes('text/html') && isAFile(id, ct, nameGiven(res.headers.get('content-disposition')))) { res.body?.cancel?.().catch(() => {}); continue; }
       if (ct && !ct.includes('text/html')) { skip(id, `it is not a page (${ct.split(';')[0]})`); continue; }
       html = await res.text(); landedUrl = res.url;
     }
@@ -1595,6 +1711,8 @@ export async function rescueCmd(startUrl, args = {}) {
     for (const k of Object.keys(leftOut)) for (const a of refs[k]) if (inFolder(a.split('?')[0], folder)) leftOut[k].add(a);
     for (const a of refs.assets) assetRefs.add(a);
     for (const a of refs.linked) bigOnes.add(a);
+    for (const a of refs.files) fileRefs.add(a);
+    for (const a of refs.played) { fileRefs.add(a); played.add(a); }
   }
   if (renderer) await renderer.close();
   const unvisited = queue.length;
@@ -1640,7 +1758,7 @@ export async function rescueCmd(startUrl, args = {}) {
   // same-origin always; off-origin when it's a known builder CDN, or when one
   // host serves >3 assets (that's the site's real CDN, whatever it's called)
   const hostCount = new Map();
-  for (const key of assetRefs) { const h = new URL(key).hostname; hostCount.set(h, (hostCount.get(h) || 0) + 1); }
+  for (const key of [...assetRefs, ...played]) { const h = new URL(key).hostname; hostCount.set(h, (hostCount.get(h) || 0) + 1); }
   const isLocal = (key) => {
     const u = new URL(key);
     // a font service's style sheet and fonts are copied when its terms allow it, and never when they do not
@@ -1649,6 +1767,10 @@ export async function rescueCmd(startUrl, args = {}) {
     return sameSite(u, origin) || BUILDER_CDN_RE.test(u.hostname) || hostCount.get(u.hostname) > 3;
   };
   const localize = [...new Set([...assetRefs, ...bigOnes])].filter(isLocal);
+  // The files the pages link to go by the same rule, and a link says nothing about whose a host is: four links
+  // to a ministry's PDFs do not make it this site's own. By kind, so that a menu is here before a film is begun.
+  const filesToCopy = (keys) => [...keys].filter(k => isLocal(k) && !localize.includes(k)).sort((a, b) => linkedKind(a) - linkedKind(b));
+  const linkedFiles = filesToCopy(fileRefs);
 
   // page identity → output file (aliases: both sides of a redirect are one page)
   const pageMap = mapUrls([...pages.keys()], folder);
@@ -1670,9 +1792,9 @@ export async function rescueCmd(startUrl, args = {}) {
   if (dry) {
     let scripts = 0;
     const kinds = { own: 0, inline: 0, visitors: {}, outside: {} };
-    for (const [, p] of pages) { const c = cleanPage(p.html, { baseUrl: p.url, pageMap, keepScripts, folder }); scripts += c.scripts; addKinds(kinds, c.kinds); }
+    for (const [, p] of pages) { const c = cleanPage(p.html, { baseUrl: p.url, pageMap, keepScripts, folder, fileIds }); scripts += c.scripts; addKinds(kinds, c.kinds); }
     printReport({ origin, out, pages, pageMap, failedPages, unvisited, dry, scripts, cruft: 0, kinds,
-      localized: [], localizedBytes: 0, planned: localize.length, offOrigin: [...assetRefs].filter(k => !localize.includes(k)),
+      localized: [], localizedBytes: 0, planned: localize.length + linkedFiles.length, offOrigin: [...assetRefs, ...[...played].filter(k => !linkedFiles.includes(k))].filter(k => !localize.includes(k)),
       skippedAssets: [], tally: null, firstTitle, sitemapNote, plainLost, blank, elsewhere, ...shared });
     sayBlank();
     process.exit(blank.drawn ? 1 : 0);
@@ -1687,15 +1809,22 @@ export async function rescueCmd(startUrl, args = {}) {
   let totalBytes = 0, capped = false;
   const failedFiles = new Set();    // tried and not copied, so the comparing does not ask for them again
   const dlQueue = localize.map(key => ({ key, scan: true }));
-  const download = async (queue = dlQueue) => { while (queue.length) {
-    const { key, scan } = queue.shift();
+  // Linked files answer to the limits one by one: a film that does not fit keeps no menu out, and no picture
+  // the comparing still finds. `until`: when to stop with them, what is left staying in the queue.
+  let filesCapped = false, timeUp = false;
+  const download = async (queue = dlQueue, until = Infinity) => { while (queue.length) {
+    if (Date.now() > until) return;
+    const { key, scan, file } = queue.shift();
     if (downloads.has(key) || failedFiles.has(key)) continue;
     failedFiles.add(key);
-    if (!capped && Date.now() > stopFiles && !compared) { capped = true; warn(`stopped copying files: the run may take ${args['max-minutes']} minutes in all (--max-minutes). The files not copied yet stay on the old site.`); }
-    if (capped) { skippedAssets.push({ url: key, reason: 'the limit for the whole run was reached', capped: true }); continue; }
+    if (!file) {
+      if (!capped && !timeUp && Date.now() > stopFiles && !compared) { timeUp = true; warn(`stopped copying files: the run may take ${args['max-minutes']} minutes in all (--max-minutes). The files not copied yet stay on the old site.`); }
+      if (timeUp) { skippedAssets.push({ url: key, reason: 'the time for the whole run was over', late: true }); continue; }
+      if (capped) { skippedAssets.push({ url: key, reason: 'the limit for the whole run was reached', capped: true }); continue; }
+    }
     // the browser already fetched most of these while rendering: no second request
     const held = renderer?.cache.get(key);
-    let buf, ct;
+    let buf, ct, name = '';
     if (held) { buf = held.buf; ct = held.ct; }
     else {
       await sleep(delay);
@@ -1707,11 +1836,16 @@ export async function rescueCmd(startUrl, args = {}) {
       if (!res.ok) { skippedAssets.push({ url: key, reason: `HTTP ${res.status}` }); continue; }
       const len = Number(res.headers.get('content-length') || 0);
       if (len > maxAssetBytes) { skippedAssets.push({ url: key, reason: 'bigger than the limit for one file', bytes: len, tooBig: true }); res.body?.cancel?.(); continue; }
+      if (file && totalBytes + len > maxTotalBytes) { filesCapped = true; skippedAssets.push({ url: key, reason: 'the limit for the whole run was reached', bytes: len, capped: true }); res.body?.cancel?.(); continue; }
       try { buf = Buffer.from(await res.arrayBuffer()); }
       catch { skippedAssets.push({ url: key, reason: 'download failed' }); continue; }
       ct = (res.headers.get('content-type') || '').toLowerCase();
+      if (file) name = nameGiven(res.headers.get('content-disposition'));
     }
+    const wrong = file && notTheFile(buf, ct, new URL(key).pathname);
+    if (wrong) { skippedAssets.push({ url: key, reason: wrong }); continue; }
     if (buf.length > maxAssetBytes) { skippedAssets.push({ url: key, reason: 'bigger than the limit for one file', bytes: buf.length, tooBig: true }); continue; }
+    if (file && totalBytes + buf.length > maxTotalBytes) { filesCapped = true; skippedAssets.push({ url: key, reason: 'the limit for the whole run was reached', bytes: buf.length, capped: true }); continue; }
     if (totalBytes + buf.length > maxTotalBytes) {
       capped = true;
       console.log('');
@@ -1721,8 +1855,8 @@ export async function rescueCmd(startUrl, args = {}) {
     }
     totalBytes += buf.length;
     failedFiles.delete(key);
-    downloads.set(key, { buf, ct });
-    process.stdout.write(`\r  ${downloads.size}/${localize.length}+ downloaded (${mb(totalBytes)})   `);
+    downloads.set(key, { buf, ct, file: !!file, name });
+    process.stdout.write(`\r  ${downloads.size}/${localize.length + linkedFiles.length}+ downloaded (${mb(totalBytes)})   `);
     // one level deep: fonts/images referenced by a stylesheet we just localized
     if (scan && (ct.includes('text/css') || /\.css$/i.test(new URL(key).pathname))) {
       for (const ref of cssUrls(buf.toString('utf8'))) {
@@ -1737,23 +1871,33 @@ export async function rescueCmd(startUrl, args = {}) {
     }
   } };
   await download();
+  // The files the pages link to, last. With --max-minutes they take half of what is left for files, so that the
+  // comparing has its time, and what is not here by then is fetched after it. When the pictures took it all, they
+  // still get a twentieth of the run: a restaurant's four menus are a few seconds, and its visitors come for them.
+  const fileQueue = linkedFiles.map(key => ({ key, file: true }));
+  const twentieth = Number(args['max-minutes']) > 0 ? Number(args['max-minutes']) * 60000 / 20 : 0;
+  await download(fileQueue, stopFiles === Infinity ? Infinity : Math.min(stopAll, Date.now() + Math.max((stopFiles - Date.now()) / 2, twentieth)));
   console.log('');
   // the size of what the limit kept out, so the report can name the biggest
   // (a HEAD request each, for the first 50: it downloads nothing)
-  for (const s of skippedAssets.filter(x => x.capped && !x.bytes).slice(0, 50)) {
+  const sizes = async () => { for (const s of skippedAssets.filter(x => (x.capped || x.late) && !x.bytes && !x.asked).slice(0, 50)) {
+    s.asked = true;
     await sleep(delay);
     try {
       const res = await fetch(s.url, { method: 'HEAD', headers: { 'user-agent': UA }, redirect: 'follow', signal: AbortSignal.timeout(15000) });
       const len = Number(res.headers.get('content-length') || 0);
       if (res.ok && len) s.bytes = len;
     } catch { /* size stays unknown */ }
-  }
+  } };
+  await sizes();
   const assetMap = new Map();
-  const nameFiles = () => { for (const [key, d] of downloads) if (!assetMap.has(key)) assetMap.set(key, `assets/rescued/${assetFileName(key, d.ct)}`); };
+  const namesTaken = new Set();
+  const nameFiles = () => { for (const [key, d] of downloads) if (!assetMap.has(key)) assetMap.set(key, d.file ? LINKED_DIR + linkedFileName(key, d, namesTaken) : `assets/rescued/${assetFileName(key, d.ct)}`); };
   nameFiles();
 
   // ── write: assets (CSS rewritten), then cleaned pages ──
   mkdirSync(path.join(out, 'assets', 'rescued'), { recursive: true });
+  if (linkedFiles.length) mkdirSync(path.join(out, LINKED_DIR), { recursive: true });
   const leftBehind = new Set();     // same-site files the copy loads from the old site
   const written = new Set();
   const coming = new Map();         // address → being fetched now, whichever page of the comparing asked first
@@ -1804,7 +1948,7 @@ export async function rescueCmd(startUrl, args = {}) {
       process.on('unhandledRejection', stray); process.on('uncaughtException', stray);
       try {
         compared = await V.compareAll({ checker, rules, pages: list, until: Math.min(Date.now() + minutes * 60000, stopAll), shim: !!args['menu-shim'], menus: !args['no-menu-check'], stop: stopAll,
-          clean: (id, html, o) => cleanPage(html, { baseUrl: pages.get(id).url, pageMap, assetMap, folder, ...o }).html, fetch: bring,
+          clean: (id, html, o) => cleanPage(html, { baseUrl: pages.get(id).url, pageMap, assetMap, folder, fileIds, ...o }).html, fetch: bring,
           say: (p, r, n, ms) => console.log(`\r  [${n}/${list.length}] ${p.href}  ${r.checked ? `${r.menu ? `phone menu ${r.menu.state}${r.menu.tried?.length ? ` (${r.menu.tried.join(', ')})` : ''}${r.menu.error ? ` (${r.menu.error})` : ''}, ` : ''}${r.parts ? `${r.parts} part${r.parts === 1 ? '' : 's'} made visible` : 'the same'}${r.missing.length ? `, ${r.missing.length} still missing` : ''}  (${['wide', 'narrow'].map(w => `${w === 'wide' ? 'computer' : 'phone'}: letters ${r.before[w].chars}>${r.after[w].chars} of ${r.original[w].chars}, pictures ${r.before[w].pictures}>${r.after[w].pictures} of ${r.original[w].pictures}, height ${r.before[w].height}>${r.after[w].height} of ${r.original[w].height}`).join('; ')}${r.rows ? `; ${r.rows} moved by hand` : ''}${r.faults.length ? `; row taken back: ${r.faults.map(f => `${f.w} ${f.why}`).join(', ')}` : ''}${r.bars.length ? `; bar ${r.bars.map(b => `${b.w} ${b.why}`).join(', ')}` : ''}; watched ${((r.took.wide + r.took.narrow) / 1000).toFixed(1)} s; ${Math.round(ms / 1000)} s)` : `not compared: ${r.error}`}`) });
         const uses = new Set();
         let opens = 0, script = false;
@@ -1824,6 +1968,19 @@ export async function rescueCmd(startUrl, args = {}) {
     }
   }
 
+  // ── the files that had to wait, and those only the comparing brought to light (a menu a script drew) ──
+  const late = new Set();
+  for (const [id, r] of mended) { const f = extractRefs(r.html, pages.get(id).url); for (const k of [...f.files, ...f.played]) if (!fileRefs.has(k)) { fileRefs.add(k); late.add(k); } }
+  fileQueue.push(...filesToCopy(late).map(key => ({ key, file: true })));
+  if (fileQueue.length) {
+    await download(fileQueue, stopAll);
+    for (const { key } of fileQueue) if (!downloads.has(key) && !failedFiles.has(key)) skippedAssets.push({ url: key, reason: 'the time for the whole run was over', late: true });
+    if (Date.now() < stopAll) await sizes();
+    mkdirSync(path.join(out, LINKED_DIR), { recursive: true });
+    nameFiles(); writeFiles();
+  }
+  if (filesCapped && !capped) warn(`some files the pages link to did not fit into the limit of ${mb(maxTotalBytes)} for the whole run, so they stay on the old site. RESCUE-REPORT.md lists them, with the command to copy them too.`);
+
   hr('Cleaning pages');
   let scripts = 0, cruft = 0, previews = 0, oldHead = 0;
   const kinds = { own: 0, inline: 0, visitors: {}, outside: {} };
@@ -1831,7 +1988,7 @@ export async function rescueCmd(startUrl, args = {}) {
   const offOrigin = new Set(skippedAssets.map(s => s.url));
   for (const [id, p] of pages) {
     const fix = mended.get(id);
-    const cleaned = cleanPage(fix?.html || p.html, { baseUrl: p.url, pageMap, assetMap, keepScripts, folder, sheet: !!fix?.sheet });
+    const cleaned = cleanPage(fix?.html || p.html, { baseUrl: p.url, pageMap, assetMap, keepScripts, folder, fileIds, sheet: !!fix?.sheet });
     cleaned.shown.parts += fix?.parts || 0;
     scripts += cleaned.scripts; cruft += cleaned.cruft; previews += cleaned.previews; oldHead += cleaned.oldHead; addKinds(kinds, cleaned.kinds);
     cleaned.offOrigin.forEach(u => offOrigin.add(u));
@@ -1873,7 +2030,7 @@ export async function rescueCmd(startUrl, args = {}) {
   for (const [id, p] of pages) {
     const at = fitted(id), fix = mended.get(id);
     if (!at?.marked) continue;
-    const done = graft(readFileSync(path.join(out, pageMap.get(id)), 'utf8'), cleanPage(at.marked, { baseUrl: p.url, pageMap, assetMap, keepScripts, folder, sheet: !!fix?.sheet }).html);
+    const done = graft(readFileSync(path.join(out, pageMap.get(id)), 'utf8'), cleanPage(at.marked, { baseUrl: p.url, pageMap, assetMap, keepScripts, folder, fileIds, sheet: !!fix?.sheet }).html);
     if (done) withMenu.set(id, done); else Object.assign(at, { state: 'shut', why: 'other', button: true, carried: false });
   }
   for (const m of menus) if (m.known && fitted(m.id)?.state === 'shut') fitted(m.id).theme = true;
@@ -1916,11 +2073,11 @@ export async function rescueCmd(startUrl, args = {}) {
   if (compared) { const V = await import('./visible.mjs'); compareSays = V.comparedLine(compared); checkSays = [...V.checkLines(compared), ...menuLines(menuPages, pages.size)]; }
   const plainSays = renderer ? [] : staticLostLines(hrefPages, origin, { menuLine: menuLineOf(menus.filter(m => !said(m.id))) });
   printReport({ sandboxed, compareSays, checkSays, menuSaid: new Set(menuPages.map(m => m.href)), outOfTime, minutes: args['max-minutes'], origin, out, pages, pageMap, failedPages, unvisited, dry: false, scripts, cruft, kinds, previews, shown,
-    localized: [...downloads.keys()], localizedBytes: totalBytes, planned: localize.length,
+    localized: [...downloads.keys()], linkedCopied: [...downloads.values()].filter(d => d.file).length, localizedBytes: totalBytes, planned: localize.length,
     offOrigin: [...offOrigin], skippedAssets, tally, rendered: !!args.render, left, wantKiln, tryOut, firstTitle,
     requests: renderer?.requests, sitemapNote, plainLost: plainSays, blank, elsewhere, ...shared, oldHead,
     notCopied: notCopiedOf(skippedAssets, leftBehind),
-    again: { url: startUrl, args, totalBytes, maxAssetBytes, maxTotalBytes, capped } });
+    again: { url: startUrl, args, totalBytes, maxAssetBytes, maxTotalBytes, capped: capped || filesCapped } });
   sayBlank();
   // a copy that is mostly blank pages did not work, whatever was written
   process.exit(blank.drawn ? 1 : 0);
@@ -1955,6 +2112,7 @@ function printReport(r) {
   lines.push(r.dry
     ? `- Pictures, styles, fonts and other files to copy: at least ${r.planned}. Style sheets usually bring in more (fonts, background pictures), and those are counted when they are copied.`
     : `- Pictures, styles, fonts and other files copied: ${r.localized.length} (${mb(r.localizedBytes)})`);
+  if (r.linkedCopied) lines.push(`- Files the pages link to or play (PDFs, documents, sounds, films), copied under their own names: ${r.linkedCopied}`);
   if (r.sitemapNote) {
     const sm = r.sitemapNote, was = (n) => (n === 1 ? 'was' : 'were');
     const files = sm.skipped

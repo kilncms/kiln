@@ -32,6 +32,7 @@ const items = [
   ['worker/hosted.js', 'worker/hosted.js'],                 // ditto — the record of hosted sites, the push webhook, the sweep
   ['worker/domain-mail.js', 'worker/domain-mail.js'],       // imported by worker/cloud.js: one forwarded email address on a hosted site's own domain
   ['worker/domain.js', 'worker/domain.js'],                 // imported by worker/cloud.js: a hosted site on its owner's own domain
+  ['worker/old-files.js', 'worker/old-files.js'],           // imported by worker/cloud.js: files the pages still use from the old site at the domain that is moving
   ['worker/billing.js', 'worker/billing.js'],               // imported by worker/cloud.js: which billing company sells, and the calls to Stripe
   ['worker/register.js', 'worker/register.js'],             // imported by worker/cloud.js: a new domain through Kiln for a yearly hosting plan (switched off unless REGISTER_DOMAINS is "on")
   ['worker/bring.js', 'worker/bring.js'],                   // imported by worker/cloud.js and worker/index.js: bringing a site in from somewhere else, copied by a job outside the service
