@@ -58,6 +58,9 @@ export function withoutForward(text, rel) {
   return out.join('\n');
 }
 
+/** Can the address of the page at `rel` be led on in this `_redirects`? Not when it cannot be written there, or when the site has lines of its own for it. */
+export const canForward = (text, rel) => withForward(text, rel, '/') !== null;
+
 /** Does Kiln's own forwarding, and nothing else, hold this page's address? */
 export const forwardedByKiln = (text, rel) => withoutForward(text, rel) !== String(text ?? '');
 
@@ -82,7 +85,7 @@ export function withForward(text, rel, to) {
 
 /** A sitemap without the page at `rel`. The same text when it is not in it. */
 export function withoutFromSitemap(xml, rel) {
-  const place = placeOf(addressesOf(rel)[0] || '/', 'index.html');
+  const place = placeOf('/' + String(rel).split('/').map(encodeURIComponent).join('/'), 'index.html');
   if (!place) return xml;
   return String(xml).replace(/[ \t]*<url>(?:(?!<\/url>)[\s\S])*<\/url>[ \t]*\r?\n?/gi, (entry) => {
     const loc = /<loc>\s*(?:<!\[CDATA\[)?\s*([^<\]]+?)\s*(?:\]\]>)?\s*<\/loc>/i.exec(entry)?.[1].replace(/&amp;/g, '&');

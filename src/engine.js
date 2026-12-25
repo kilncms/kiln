@@ -495,6 +495,9 @@ export function oldFormSwap(raw, at, html, keep = () => ({ above: [], below: [] 
   return { start, end, html: `<div${place}>\n${part(above)}${html}\n${part(below)}</div>` };
 }
 
+/** The same place once the old forms that stood at `gone` (their `nth`s in the file as it was) have given way: each one before it moves it up by one. */
+export const oldFormAfter = (at, gone) => ({ ...at, nth: at.nth - gone.filter(n => n < at.nth).length });
+
 /** The page with the old form at `at` replaced (oldFormSwap), every other byte as it was. Null when the file has no such form. */
 export function replaceOldForm(raw, at, html, keep) {
   const swap = oldFormSwap(raw, at, html, keep);
@@ -616,13 +619,16 @@ export function editHead(raw, { title, description, ogImage, shareTitle, shareDe
     const loc = n.sourceCodeLocation?.attrs?.content, range = loc && attrValueRange(raw, loc);
     if (range) splices.push({ start: range.start, end: range.end, text: emitAttrValue(value, range.quote) });
   };
+  // The panel shows the first line that has words of its own. A second one that says something else again is nobody's
+  // to change from there, so it stays.
+  const shown = (lines) => lines.find(l => !l.follows)?.value;
   for (const l of was.titles) {
     if (l.follows && title !== undefined) put(l.node, followed(title, was.title, l.value));
-    else if (!l.follows && shareTitle !== undefined) put(l.node, shareTitle);
+    else if (!l.follows && shareTitle !== undefined && l.value === shown(was.titles)) put(l.node, shareTitle);
   }
   for (const l of was.descriptions) {
     if (l.follows && description !== undefined) put(l.node, description);
-    else if (!l.follows && shareDescription !== undefined) put(l.node, shareDescription);
+    else if (!l.follows && shareDescription !== undefined && l.value === shown(was.descriptions)) put(l.node, shareDescription);
   }
   if (ogImage) for (const l of was.pictures) if (l.follows) put(l.node, safeUrl(ogImage));
   if (title !== undefined && titleNode?.sourceCodeLocation?.startTag && titleNode.sourceCodeLocation.endTag) {

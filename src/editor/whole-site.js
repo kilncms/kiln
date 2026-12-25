@@ -41,7 +41,8 @@ export function offersWholeSite({ mode, gh, sandbox, generated, source } = {}) {
 /** A file about how the site works, by its path in the site's folder: Kiln's own, the host's settings, code the host runs, and what is there for developers. */
 export function staysAsItIs(rel) {
   const p = String(rel);
-  return /^assets\/kiln[^/]*$/i.test(p) || /^kiln(?:\.html$|\/)/i.test(p)
+  return /^assets\/kiln[^/]*$/i.test(p) || /^kiln(?:\.html$|\/)/i.test(p) || /^members-login\.html$/i.test(p)
+    || /^(?:google[0-9a-f]{8,}|yandex_[0-9a-f]+|pinterest-[0-9a-z]+)\.html$/i.test(p)   // the proof that the site is its owner's
     || /(?:^|\/)\./.test(p) || /(?:^|\/)(?:functions|_plugins|node_modules)\//i.test(p) || /(?:^|\/)_worker\.js$/i.test(p)
     || /^(?:_headers|_redirects|_routes\.json|cname|readme[^/]*|licen[cs]e[^/]*|package(?:-lock)?\.json|[^/]*\.(?:toml|ya?ml|lock)|vercel\.json|now\.json|firebase\.json|dockerfile|procfile|gemfile)$/i.test(p);
 }
@@ -127,14 +128,26 @@ export async function undoSiteBack({ gh, repo, branch, commit, before }) {
 
 // ─── The days ────────────────────────────────────────────────────────────────
 
+/** The commits the branch itself went through, newest first. */
+export function onTheLine(commits) {
+  let want = null;
+  return commits.filter(c => {
+    if (want && c.sha !== want) return false;
+    want = c.parents?.[0]?.sha || null;
+    return true;
+  });
+}
+
 /**
  * The site's changes as days, newest first: [{ day, changes: [{ sha, at, by, message }] }],
  * the changes of a day newest first too. The newest change of all is how the
- * site is now, so it is no way back and is left out (`now`: its sha).
+ * site is now, so it is no way back and is left out (`now`: its sha). GitHub
+ * lists the changes of a branch that was merged in, too: the site never looked
+ * like one of those, so only the line of first parents counts.
  */
 export function daysOf(commits, { now = '' } = {}) {
   const days = [];
-  for (const c of commits) {
+  for (const c of onTheLine(commits)) {
     const at = new Date(c.commit?.committer?.date || c.commit?.author?.date || 0);
     if (c.sha === now || Number.isNaN(at.getTime())) continue;
     const day = `${at.getFullYear()}-${at.getMonth()}-${at.getDate()}`;

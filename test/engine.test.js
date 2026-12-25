@@ -310,6 +310,10 @@ test('page settings: what a shared link says follows the page, and words of its 
   // "About us" is not "About" with a name behind it.
   assert.equal(readHead(head('About', 'About us')).shareTitle, 'About us');
   // A page with no such lines gets none.
+  // Two lines with words of their own: only the one the panel shows is changed from there.
+  const two = '<html><head><title>A</title><meta property="og:title" content="Best bread"><meta name="twitter:title" content="Hot rye"></head></html>';
+  assert.equal(editHead(two, { shareTitle: 'Better bread' }), two.replace('Best bread', 'Better bread'));
+  assert.equal(editHead(two, { shareTitle: 'Best bread', description: undefined }), two);
   assert.equal(editHead('<html><head><title>A</title></head></html>', { title: 'B' }), '<html><head><title>B</title></head></html>');
   // Nothing changed: not one byte.
   const same = head('About  us', 'About us');

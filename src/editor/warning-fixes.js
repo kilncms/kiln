@@ -14,10 +14,17 @@
  */
 
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-const setAttr = (tag, name, value) => {
-  const has = new RegExp(`(\\s${name})(?:\\s*=\\s*(?:"[^"]*"|'[^']*'|[^\\s>]+))?(?=[\\s/>])`, 'i');
-  return has.test(tag) ? tag.replace(has, (m, n) => `${n}="${esc(value)}"`) : tag.replace(/\s*\/?>$/, (end) => ` ${name}="${esc(value)}"${end.trim() === '/>' ? ' />' : '>'}`);
-};
+/** One attribute of a tag: its name, and its value in any of the three ways to write one. */
+const ATTR = /([^\s"'<>\/=]+)(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+))?/g;
+/** The tag with this attribute, in the place of the one it has. Read one attribute after the other, so that the same word inside another's value ("Photo alt view") is not taken for it. */
+function setAttr(tag, name, value) {
+  const [, start, body, end] = /^(<[a-z][^\s\/>]*)([\s\S]*?)(\s*\/?>)$/i.exec(tag) || [];
+  if (start === undefined) return tag;
+  const put = `${name}="${esc(value)}"`;
+  let had = false;
+  const now = body.replace(ATTR, (one, n) => { if (had || n.toLowerCase() !== name) return one; had = true; return put; });
+  return had ? `${start}${now}${end}` : `${start}${body.trimEnd()} ${put}${end.trim() === '/>' ? ' />' : '>'}`;
+}
 const nth = (html, re, n, fn) => { let i = -1; return String(html ?? '').replace(re, (...m) => (++i === n ? fn(...m) : m[0])); };
 
 const IMG = () => /<img\b[^>]*>/gi, LINK = () => /<a\b([^>]*)>([\s\S]*?)<\/a>/gi;

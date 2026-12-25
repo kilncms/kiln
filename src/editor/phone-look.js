@@ -173,6 +173,9 @@ function measure(frame, parts) {
  *   address()   the page's own address: its file is read there, once per page
  *   parts()     → [{ id, sel, before: { html | text, attrs }, after: {…} }], the edits
  *               as they are now; `sel` finds the part in the page's file
+ *   file(html)  optional: the page's file with the sections in it that were added, and
+ *               without those that were taken out
+ *   pictures()  optional: a Map of address → where this browser has a picture that is not uploaded yet
  * }
  * Returns { check(ids, tell), view(box, id) }.
  */
@@ -182,7 +185,7 @@ export function phoneLook(deps) {
     file ||= (async () => {
       const res = await fetch(deps.address(), { credentials: 'same-origin' });
       if (!res.ok || !/html/i.test(res.headers.get('content-type') || 'html')) return null;
-      return stillPage(await res.text(), deps.address());
+      return res.text();
     })().catch(() => null).then(html => { if (!html) file = null; return html; });
     return file;
   };
@@ -191,7 +194,7 @@ export function phoneLook(deps) {
     async check(ids, tell) {
       const wanted = deps.parts().filter(p => ids.includes(p.id));
       if (!wanted.length) return;
-      const html = await page(), frame = html && await frameOf(html, document.body, true);
+      const html = await page(), frame = html && await frameOf(stillPage(html, deps.address()), document.body, true);
       if (!frame) return;
       try {
         const doc = frame.contentDocument, parts = deps.parts();
@@ -207,9 +210,10 @@ export function phoneLook(deps) {
     },
     /** Show the page with the edits in a phone drawn into `box`, scrolled to the part `id`. True when there is something to see. */
     async view(box, id = null) {
-      const html = await page(), frame = html && box.isConnected && await frameOf(html, box, false);
+      const html = await page(), frame = html && box.isConnected && await frameOf(stillPage(deps.file ? deps.file(html) : html, deps.address()), box, false);
       if (!frame) return false;
-      const doc = frame.contentDocument, parts = deps.parts();
+      const doc = frame.contentDocument, parts = deps.parts(), here = deps.pictures?.() || new Map();
+      for (const img of doc.querySelectorAll('img')) if (here.has(img.getAttribute('src'))) { img.removeAttribute('srcset'); img.src = here.get(img.getAttribute('src')); }
       for (const p of parts) put(doc, p, 'after');
       await pictures(doc, parts);
       const at = parts.find(p => p.id === id) || parts.find(p => find(doc, p.sel).length);

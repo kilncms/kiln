@@ -57,7 +57,7 @@ export function ownDialogCopy(kind, info = {}) {
   if (kind === 'page-deleted') {
     return { title: 'This page was deleted',
       body: `${info.path} stays visible until your site’s host has published the change, which takes about a minute. ${info.took && (info.took.menu || info.took.list) ? `It is out of ${wherefrom(info.took)} too. A link to it in the text of another page stays, so take that out where you see one.`
-        : 'Links to it on other pages are not removed: check your site menu, and any list of posts that names this page, and remove the link there.'}${info.took?.forward ? ` Whoever still has its address goes to ${info.took.forward === '/' ? 'the home page' : info.took.forward} from then on.` : ''}${info.listed === false ? '' : ' Search & jump lists it under Deleted pages from now on.'}`,
+        : 'Links to it on other pages are not removed: check your site menu, and any list of posts that names this page, and remove the link there.'}${info.took?.notLed ? ' Its address could not be led on to another page: a rule of this site is in the way.' : ''}${info.took?.forward ? ` Whoever still has its address goes to ${info.took.forward === '/' ? 'the home page' : info.took.forward} from then on.` : ''}${info.listed === false ? '' : ' Search & jump lists it under Deleted pages from now on.'}`,
       ok: 'Go to the home page', other: 'Bring it back', doing: 'Bringing it back…', last: true };
   }
   if (kind === 'sign-out') {
