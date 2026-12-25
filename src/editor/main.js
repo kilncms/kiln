@@ -118,6 +118,7 @@ import { demoSays, demoShort, DEMO_DRAFT_SAVED, DEMO_HISTORY_EMPTY, DEMO_HISTORY
   historyEntry, withEntry, undoChanges, goBackChanges, partVersions, hasPublished, HISTORY_MAX, DEMO_HISTORY_CAP } from './tryout.js';
 import { offersDeletedPages, deletedPagesPanel, bringPageBack, BACK_WITHIN, pageEvent, deletedPath, broughtBackPath, besideIt, NOT_BROUGHT_BACK_LEAD } from './deleted-pages.js';
 import { linksOffered, deleteWithLinks } from './page-links.js';
+import { siteCheckPanel } from './site-check.js';
 import { offersWholeSite, wholeSitePanel, undoSiteBack, siteBackCopy, tookSiteBack, CANNOT } from './whole-site.js';
 import { FORWARDS_FILE, readsForwards, forwardChoices, forwardedByKiln, withoutForward } from './forwarding.js';
 import { commitPager, addPartRows, OLDER_LABEL, OLDER_LOADING, OLDER_FAILED, FIRST_OF_PAGE, FIRST_OF_PART } from './older-versions.js';
@@ -9046,6 +9047,20 @@ function openWholeSite() {
     } });
 }
 
+// ─── The check of the whole site (site-check.js), for the same people ────────
+
+function openSiteCheck() {
+  const root = (cfg.root || '').replace(/^\/+|\/+$/g, '');
+  siteCheckPanel({ gh: state.gh, repo: cfg.repo, branch: cfg.branch || 'main', root, hosts: [location.host], modal, escapeHtml, stopped, notDone, sending: whileSending,
+    waiting: (path) => path === state.page?.path && state.pending.size + state.pendingSource.size + state.pendingStructural.length + state.pendingBinaries.size > 0,
+    open: (rel) => { location.href = hrefOf(rel); },
+    wrote: async ({ commit, pages }) => {
+      if (!pages.includes(state.page?.path)) return;
+      try { await loadPageSource(); } catch (err) { console.warn('[kiln] the page could not be read again', err); return; }
+      journalAdd({ type: 'compare', target: location.pathname, expect: djb2(state.page.text), desc: 'The link', sha: commit.sha });
+    } });
+}
+
 // ─── Find & replace (site-wide) ──────────────────────────────────────────────
 
 function findReplacePanel() {
@@ -10874,6 +10889,7 @@ function renderAdminBar() {
   initPalette({ state, cfg, mode, formsOn: () => state.formsOn, pageInScope, keyInScope, humanizeKey, listSitePages, modal, setStatus, escapeHtml, stopped,
     openDeleted: offersDeletedPages({ mode, gh: state.gh, sandbox: cfg.sandbox }) ? () => deletedPagesPanel(deletedDeps()) : null,
     openWholeSite: takesWholeSiteBack() ? openWholeSite : null,
+    openSiteCheck: takesWholeSiteBack() ? openSiteCheck : null,
     chrome: KILN_CHROME,   // the editor's own parts: never searched as the page's words
     fetchFile: (p) => getFile(state.gh, cfg.repo, p, cfg.branch || 'main'),
     // A site a generator builds: its pages are not the repository's .html
@@ -12464,6 +12480,19 @@ img.kiln-field:hover{outline-style:solid;filter:brightness(.9)}
 .kiln-hist-row{flex-wrap:wrap}
 .kiln-hist-more{display:flex;flex-direction:column;align-items:flex-start;margin-top:8px}
 .kiln-hist-more .kiln-dim{margin-top:6px}
+.kiln-sc-kind{border-top:1px solid #eceef1;padding:12px 0 4px}
+.kiln-sc-kind h4{margin:0 0 2px;font-size:14.5px;font-weight:650;color:#1f2937}
+.kiln-sc-kind>.kiln-dim{margin:0 0 6px}
+.kiln-sc-kind ul{margin:0;padding:0;list-style:none}
+.kiln-sc-kind li{padding:7px 0;font-size:13.5px;color:#374151}
+.kiln-sc-kind li + li{border-top:1px dashed #eceef1}
+.kiln-sc-kind summary{cursor:pointer;color:#4b5563;font-size:12.5px;padding:6px 0}
+.kiln-sc-what{display:block;overflow-wrap:anywhere}
+.kiln-sc-pages{display:flex;flex-wrap:wrap;align-items:center;gap:2px 12px;margin-top:2px}
+.kiln-sc-page{background:none;border:0;padding:4px 0;font:inherit;font-size:12.5px;color:#4b5563;text-decoration:underline;text-underline-offset:2px;cursor:pointer;overflow-wrap:anywhere;text-align:left}
+.kiln-sc-page:hover{color:#111827}
+.kiln-sc-fix{margin-top:6px}
+.kiln-sc-ok{display:block;margin-top:4px;color:#166534;font-size:13px}
 .kiln-ws-day{flex-wrap:wrap}
 .kiln-ws-day details{flex-basis:100%;margin-top:6px}
 .kiln-ws-day summary{cursor:pointer;color:#4b5563;font-size:12.5px;padding:4px 0}

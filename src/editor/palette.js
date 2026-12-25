@@ -195,13 +195,15 @@ function matchSort(q, rows) {
 const GONE = { name: 'Deleted pages', text: 'Deleted pages, removed pages: bring back, restore, recover, undelete, trash', hint: 'bring one back' };
 /** The whole site back to an earlier day (whole-site.js), for the same people. */
 const EARLIER = { name: 'The whole site, back to an earlier day', text: 'The whole site back to an earlier day: restore everything, roll back, rewind, undo all, earlier version', hint: 'look first' };
+/** The check of the whole site (site-check.js), for the same people. */
+const CHECK = { name: 'Check the whole site', text: 'Check the whole site: broken links, dead links, missing pictures, descriptions, titles, search engines, Google, SEO', hint: 'links, pictures, Google' };
 /** Do the typed words ask for it? From the start of a word only: "cover" is a part of the page, not "recover". */
 const asksFor = (row, q) => {
   const typed = q.trim().toLowerCase(), text = row.text.toLowerCase();
   return text.split(/[^a-z]+/).some(w => w && w.startsWith(typed)) || (typed.includes(' ') && text.includes(typed));
 };
 export const asksForDeleted = (q) => asksFor(GONE, q);
-const waysBack = () => (generated() ? [] : [deps.openDeleted && { ...GONE, run: deps.openDeleted }, deps.openWholeSite && { ...EARLIER, run: deps.openWholeSite }].filter(Boolean));
+const waysBack = () => (generated() ? [] : [deps.openDeleted && { ...GONE, run: deps.openDeleted }, deps.openWholeSite && { ...EARLIER, run: deps.openWholeSite }, deps.openSiteCheck && { ...CHECK, run: deps.openSiteCheck }].filter(Boolean));
 
 /** The list of pages is read again the next time it is opened: a page was brought back. */
 export function forgetPages() { pagesPromise = null; }
