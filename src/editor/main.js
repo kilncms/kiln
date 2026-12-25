@@ -4000,7 +4000,7 @@ function publishItems({ light = false } = {}) {
   state.pendingStructural.forEach((op, i) => {
     const [word, tone] = STRUCTURAL_WORDS[op.op] || ['Changed', 'plain'];
     const at = editHistory.undo.findIndex(e => e.steps.some(st => (st.structural && st.structural.op === op) || (op.op === 'swapForm' && st.formSwap?.op === op)));
-    items.push({ id: 'structure:' + i, key: op.key, label: op.op === 'swapForm' ? 'The form on this page' : op.name ? 'New section' : readableName(op.key),
+    items.push({ id: 'structure:' + i, key: op.key, label: op.op === 'swapForm' ? 'Form' : op.name ? 'New section' : readableName(op.key),
       parts: [{ type: 'note', tone, text: `${word}: ${op.name || humanizeKey(op.key) || 'a section'}` }], warnings: [],
       drop: at === -1 ? null : () => {
         const [entry] = editHistory.undo.splice(at, 1);

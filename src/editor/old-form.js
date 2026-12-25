@@ -251,5 +251,5 @@ export const MAKE_IT_WORK = 'Make it work';
 export function leftOutLine(left) {
   if (!left.length) return '';
   const names = left.map(l => `“${l}”`), list = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0];
-  return `${list} ${left.length === 1 ? 'is' : 'are'} not in the new form, which cannot ask for ${left.length === 1 ? 'that' : 'those'}.`;
+  return `The new form cannot ask for ${list}.`;
 }
