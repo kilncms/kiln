@@ -34,7 +34,7 @@ request is answered is the operator's promise to make, in the privacy policy.
 | The operator's own fixed monthly costs, each a name and dollars a month (nothing about any person) | KV `ops:costs` | until the operator changes them |
 | What the operator's own paid sites add to each day's money, one amount a day (nothing about any customer) | KV `totals:own` | 400 days |
 | What customers were charged, Stripe's fees and what is left, as three totals for each of three windows (nothing about any person or payment) | KV `ops:stripe-fees` | replaced once a day |
-| API tokens: a label, folders, what kind it is | KV `atok:…` | After their days; never when 0 |
+| API tokens (in the dashboard: AI assistants): the name the owner gave it, its repository, the folders and parts it is held to, what it may do, when it was made and when it ends. The token itself is never kept, only a SHA-256 of it, which is the entry's key | KV `atok:…` | After their days; never when 0; at once when the owner stops its access |
 | When a site address was first registered (for the trial) | KV `firstseen:<origin>` | Never |
 | That a repository was removed from Kiln Cloud (keeps its tokens and schedules stopped) | KV `cloudgone:<owner/repo>` | Never; cleared if the site is added again |
 | A repository's identity (its name may be a person's login) | KV `rid:…`, `rname:…` | Never |

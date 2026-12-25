@@ -27,6 +27,7 @@ const SITE_ROUTES = [
   ['GET', '/cloud/sites/files'],
   ['GET', '/cloud/sites/changes'],
   ['GET', '/cloud/sites/people'], ['POST', '/cloud/sites/people'], ['POST', '/cloud/sites/people/remove'],
+  ['GET', '/cloud/sites/tokens'], ['POST', '/cloud/sites/tokens'], ['POST', '/cloud/sites/tokens/revoke'],
   ['POST', '/cloud/sites/editor'],
   ['POST', '/cloud/sites/remove'],
   ['GET', '/cloud/sites/update'], ['POST', '/cloud/sites/update'],
@@ -127,7 +128,7 @@ test('the same questions from the site\'s own account get past the check: the re
       if (!/not on this account|no such site|no_such_site/i.test(r.text)) through.push(path);
     }
   });
-  for (const path of ['/cloud/sites/hosting', '/cloud/sites/domain', '/cloud/sites/mail', '/cloud/sites/check', '/cloud/sites/update', '/cloud/portal', '/cloud/sites/changes', '/cloud/sites/people']) {
+  for (const path of ['/cloud/sites/hosting', '/cloud/sites/domain', '/cloud/sites/mail', '/cloud/sites/check', '/cloud/sites/update', '/cloud/portal', '/cloud/sites/changes', '/cloud/sites/people', '/cloud/sites/tokens']) {
     assert.ok(through.includes(path), `${path} let its own account past (got past: ${through.join(', ')})`);
   }
 });

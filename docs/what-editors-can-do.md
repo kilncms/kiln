@@ -112,7 +112,9 @@ changed, and a picture that a page's styles put behind its banner stays.
 ## The API, and safe AI write access
 
 The page is the schema: `GET /api/v1/fields?path=/` returns a page's editable
-fields as JSON, and `PATCH /api/v1/edits` sends changes back. Owners mint tokens scoped
+fields as JSON, and `PATCH /api/v1/edits` sends changes back. On Kiln Cloud the owner makes
+a token in the dashboard, under **People**, with **Connect an assistant**, and stops its
+access there. Owners mint tokens scoped
 by path, section keys and expiry — a token is a headless, scoped editor session, and it
 inherits every guard the proxy applies to humans. Each token is one of three kinds: it
 **reads only**, it **suggests** and the owner approves, or it **publishes by itself**, as

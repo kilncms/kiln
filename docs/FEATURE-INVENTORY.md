@@ -126,6 +126,9 @@ Redirects map legacy `/self-hosted`, `/kiln-cloud`, `/fully-managed` → product
   mint/list/revoke; `GET /api/v1/pages|fields`, `PATCH /api/v1/edits` with the full
   guard stack + sha-retry. Token kinds `read` / `suggest` (the default) / `publish`: a
   suggesting token's edits go to the `sug:*` queue (202, at most 30 waiting per token).
+  At most 20 tokens per site.
+- **AI assistants in the dashboard**: the owner of a Kiln Cloud site makes, sees and
+  stops tokens under People (`/cloud/sites/tokens`, `/cloud/sites/tokens/revoke`).
 - **Newer words are never replaced silently** (`worker/field-words.js`) — a `rev` per
   field, 409 `changed` on a stale one; suggestions remember the words they replace, and
   approving over changed ones asks the owner first.
