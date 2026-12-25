@@ -65,7 +65,7 @@ test('first tip: what counts as in the way under a heading is the words there, n
 
 test('bars: the failed-build banner, the "not saved" box and the History preview share one column', () => {
   assert.match(main, /function noticeColumn\(\) \{/);
-  assert.equal((main.match(/noticeColumn\(\)\.(appendChild|prepend)\(bar\)/g) || []).length, 3);
+  assert.equal((main.match(/noticeColumn\(\)\.(appendChild|prepend)\(bar\)/g) || []).length, 4, 'and the notice of a change that did not reach the site');
   // None of the three places itself any more.
   for (const id of ['kiln-srcfail', 'kiln-srcskip', 'kiln-previewbar']) {
     assert.doesNotMatch(main, new RegExp(`#${id}\\{position:fixed`), id);
