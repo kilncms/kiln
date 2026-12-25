@@ -107,7 +107,7 @@ export function wholePageCopy(kind, info = {}) {
     return { title: 'Make this whole page editable?',
       body: [
         `Kiln will mark ${markedWords(c)} on this page.${c.repeats ? ` In a list of blocks, editors can add, remove and reorder the blocks.` : ''}`,
-        'It leaves tables, buttons and forms alone, and anything that is already marked. A visitor sees no difference.',
+        'It leaves forms alone, and anything that is already marked. In a table it marks the words of each cell, not the rows. A visitor sees no difference.',
         'This is a first pass. Any part of it can be made plain again by clicking it in this same mode.',
         'It is saved at once as one change to this page, in your name. The page then reloads when the site has the change, usually in under a minute.',
       ],
@@ -120,7 +120,7 @@ export function wholePageCopy(kind, info = {}) {
   }
   if (kind === 'nothing') {
     return { title: 'There is nothing more to mark on this page',
-      body: ['The first pass marks headings, paragraphs, quotes, captions, pictures, repeating blocks such as cards, and the menu. It found nothing more of that kind to mark here: what is left is already marked, or is part of something that is. Anything else can still be made editable by clicking it.'],
+      body: ['The first pass marks headings, paragraphs, quotes, captions, pictures, buttons, lists, the cells of tables, prices, opening hours, phone numbers and addresses, repeating blocks such as cards, and the menu. It found nothing more of that kind to mark here: what is left is already marked, or is part of something that is. Anything else can still be made editable by clicking it.'],
       ok: 'OK' };
   }
   if (kind === 'unsafe') {

@@ -6,6 +6,12 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- The first pass (`kiln tag`, **Mark what can be edited**, **Make this whole page editable**) now marks prices, opening hours, phone numbers, mail addresses and street addresses wherever they stand on a page, the header and footer included. It used to look at headings, paragraphs, pictures, buttons and lists only, and small businesses keep these in plain boxes, table cells and lists of terms: on the pages of a dozen real businesses 187 of 459 texts with a price, a time or a phone number could be edited, and now 458 can. The one left says whether the shop is open right now, and is left out on purpose.
+- The first pass also marks the other words in plain elements in the main text of a page: the cells of a table, terms and their answers, labels, lines of a list. A number is named by the words beside it ("beard trim price"). In a list of cards the same part has the same name in every block, also where one card lacks a part. Icons, counters, menus, forms, cookie notices and text that a script in the page fills in are left out, and so is a table of more than 300 cells. A page gets at most 1,000 marks this way. A site that is already set up gets the new marks when the pass is run again; nothing it had is touched.
+- Clicking words or a picture that nobody has set up is answered in the status line. Whoever may use **Make text/images editable** gets a **Make this editable** button there, which opens the same question that tool asks; anyone else is told to ask the site's owner. Links still go where they go, and there is no line for a click on empty space, a menu or a button.
+
 ## [0.19.40] - 2026-12-22
 
 ### Fixed

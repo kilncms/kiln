@@ -186,20 +186,28 @@ that comes from a database.
 Kiln only lets people edit elements that carry a `data-cms` annotation. Three ways to
 add them, from least to most effort:
 
-1. **Auto-tag**: a conservative first pass over headings, paragraphs, images, card
-   lists and the nav menu. Three ways to run it, all the same pass:
+1. **Auto-tag**: a conservative first pass over headings, paragraphs, images, buttons,
+   lists, card lists and the nav menu, and over the words in plain elements: the cells
+   of a table, a label or a price in a `<span>`, a phone or mail link. A price, a time,
+   a phone number, a mail address or a street address is marked wherever it stands, the
+   header and footer included; other plain words only in the main text of the page.
+   Three ways to run it, all the same pass:
    `npx github:kilncms/kiln#release tag` in a terminal (review with `git diff`, undo
    with `git checkout -- .`); **Mark what can be edited** on the site's row in the
    Kiln Cloud dashboard (the whole site, one commit); or **Make this whole page
    editable** in the editor, in the bar of ✨ Make text/images editable (the page
    that is open, saved at once as one commit). Each says how much it would mark
-   before it does anything. It never makes tables repeatable, it marks nothing
-   inside or around a part that is already marked, and running it twice adds
-   nothing.
+   before it does anything. It never makes tables repeatable (the words in the cells
+   can be changed, rows are not added), it marks nothing inside or around a part that
+   is already marked, and running it twice adds nothing. It leaves out what is not the
+   page's own words: icons, counters, menus, forms, cookie notices, text a script fills
+   in, and a table of more than 300 cells.
 2. **Click-to-tag**: sign in, open **✨ Make text/images editable** in the Kiln menu,
    and click elements on the page. Kiln writes the annotations into the repo file for
    you — text, plain text, image, repeat block, gallery, events. This is also how you
-   un-tag something.
+   un-tag something. Clicking words that nobody has set up, with no tool open, says so
+   in the status line and offers **Make this editable** for them right there. (Not inside
+   a block of a list: there the line says which parts can be changed.)
 3. **AI bulk-tag**: paste [KILN_PROMPT.md](../KILN_PROMPT.md) into Claude, Cursor, v0,
    or whatever built your site, along with the site. It teaches the tool every Kiln
    convention (blog templates, menus, partials, galleries, the members area) and wires

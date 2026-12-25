@@ -15,11 +15,16 @@
  *   - it is in no link, and exactly one editable part on the page reads the
  *     same.
  *
- * Anything less sure is left alone: several parts with the same words and
- * nothing to tell them apart, a link in the site's own menu (which must go on
- * being a link), a tap on a whole section. The editor makes nothing editable
- * here, and does not say the copy will follow the part it points to: on most
- * sites they are two separate pieces of the page.
+ * Anything less sure gets no such answer: several parts with the same words
+ * and nothing to tell them apart, a link in the site's own menu (which must go
+ * on being a link), a tap on a whole section. The editor does not say the copy
+ * will follow the part it points to: on most sites they are two separate
+ * pieces of the page.
+ *
+ * Words that nobody has set up get a line of their own (setUpLine). Whoever
+ * may use "Make text/images editable" is offered that very tool for them;
+ * anyone else is told whom to ask. Nothing is held back for it: a link still
+ * goes where it goes.
  *
  * Pure, and tested in node; reading the page is main.js's.
  */
@@ -67,3 +72,41 @@ export function notHereWords(info) {
   if (info.same === 'place') return `This can’t be changed here. The same item is in ${info.list || `“${info.name}”`}, where its outlined parts can.`;
   return `This ${info.picture ? 'picture ' : ''}isn’t set up to be changed here. The outlined parts of this block are.`;
 }
+
+/** True when a press at (x, y) was on the words themselves, not on the empty rest of the box they are in. */
+export function onWords(boxes, x, y, slack = 4) {
+  return boxes.some(b => b.width > 0 && x >= b.left - slack && x <= b.right + slack && y >= b.top - slack && y <= b.bottom + slack);
+}
+
+/** True when following a link takes the person off this page, in this tab: a line put up here would only flash by. */
+export function linkLeaves(link, here) {
+  if (!link || !link.href) return false;
+  if (link.target && link.target !== '_self') return false;
+  let to, from;
+  try { to = new URL(link.href, here); from = new URL(here); } catch { return false; }
+  if (!/^https?:$/.test(to.protocol)) return false;   // tel:, mailto:
+  return !(to.origin === from.origin && to.pathname === from.pathname && to.search === from.search && (to.hash || /#$/.test(link.href)));
+}
+
+/**
+ * The line for words or a picture nobody has set up, or null for no line.
+ *   words      what was pressed ('' for a picture)
+ *   picture    a picture was pressed
+ *   onIt       the press was on the words or the picture, not beside them
+ *   selecting  the press ended a selection: the person is copying
+ *   leaves     the press follows a link off this page
+ *   tool       it is part of the site's menu, or opens or switches something
+ *   canMake    this person may use "Make text/images editable" here
+ *   target     that tool has something to take here (a part of the page's file with nothing marked in it)
+ *   canEdit    this person has something to change on this page
+ * Returns { text, make }: `make` says the line offers the tool.
+ */
+export function setUpLine(press) {
+  if (!press.onIt || press.selecting || press.leaves || press.tool) return null;
+  if (!press.picture && !/[\p{L}\d]/u.test(press.words || '')) return null;
+  const what = press.picture ? 'This picture' : 'This';
+  if (press.canMake) return press.target ? { text: `${what} isn’t set up to be changed yet.`, make: true } : null;
+  if (!press.canEdit) return null;
+  return { text: `${press.picture ? 'This picture' : 'This part'} isn’t set up to be changed. Ask the site’s owner.`, make: false };
+}
+export const MAKE_LABEL = 'Make this editable';
