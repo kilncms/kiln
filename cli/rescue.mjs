@@ -1205,7 +1205,7 @@ export function missingLines(gone) {
 }
 
 /** What to do about a form of the old site. The dashboard shows all but the last sentence, which is for a copy someone runs on their own (worker/bring.js). */
-const FORMS_TO_DO = 'With Kiln Cloud you can add a form that works on the same page: in the editor, press "Add a section" and choose Form. On a copy you run yourself, point the old form at a form service, or replace it with an email link.';
+const FORMS_TO_DO = 'With Kiln Cloud you can make an old form work where it stands: open its page in the editor, press the form, then press "Make it work". On a copy you run yourself, point the old form at a form service, or replace it with an email link.';
 
 /**
  * What stopped working when the pages were frozen, as report lines.
