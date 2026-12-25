@@ -1,6 +1,6 @@
 /**
  * Saving the site menu to every page (src/editor/menu-save.js, used by the
- * Site menu tool in main.js; the commit is commitFiles in src/github.js).
+ * Site menu tool in main.js; the commit is commitFresh in src/github.js).
  *
  * A tester's save stopped at "Updating menus… 4/14" with "too much was asked
  * of the site just now". The count on the screen was of pages being READ:
@@ -13,8 +13,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { saveMenuEverywhere, menuPages, menuSaveRequests, menuStepText, MENU_PAGES_MAX } from '../src/editor/menu-save.js';
-import { getFile, commitFiles, encodeContent } from '../src/github.js';
+import { commitFiles } from '../src/github.js';
+import { repoInMemory } from './repo-in-memory.js';
 import { applyEdits } from '../src/engine.js';
+import { whyNot } from '../src/editor/plain-failure.js';
 import { editorEnv, withFetch, call, jsonRes, REPO } from './worker-harness.js';
 
 const main = readFileSync(new URL('../src/editor/main.js', import.meta.url), 'utf8');
@@ -22,37 +24,8 @@ const pageHtml = (n, extra = '') => `<!doctype html>\n<html><head><title>Page ${
 const NEW_MENU = '\n  <a href="/">Home</a>\n  <a href="/visit.html">Visit us</a>\n';
 const site = (n) => Object.fromEntries(Array.from({ length: n }, (_, i) => [i ? `pages/p${i}.html` : 'index.html', pageHtml(i)]));
 
-/** A repository as the editor's requests see it: files, trees, commits and the branch, all in memory. */
-function fakeRepo(files) {
-  const calls = [];
-  const trees = new Map([['t0', new Map(Object.entries(files))]]);
-  const commits = new Map([['c0', { tree: 't0' }]]);
-  let head = 'c0', n = 0, refuse = null;
-  const live = () => trees.get(commits.get(head).tree);
-  const gh = {
-    async request(method, path, body) {
-      calls.push({ method, path, body });
-      if (refuse && refuse({ method, path, nth: calls.length })) {
-        throw Object.assign(new Error('GitHub 429: '), { status: 429, data: { error: 'Too much was asked of the Kiln service from here in the last minute. Please wait a minute, then try again.', code: 'too_often', retry_after: 60 } });
-      }
-      let m;
-      if (method === 'GET' && /\/git\/trees\/main\?recursive=1$/.test(path)) return { tree: [...live().keys()].map(p => ({ type: 'blob', path: p })).concat([{ type: 'tree', path: 'pages' }]) };
-      if (method === 'GET' && (m = /\/contents\/(.+)\?ref=main/.exec(path))) return { content: encodeContent(live().get(decodeURIComponent(m[1]))), sha: `blob-${m[1]}` };
-      if (method === 'GET' && /\/git\/ref\/heads%2Fmain$/.test(path)) return { object: { sha: head } };
-      if (method === 'GET' && (m = /\/git\/commits\/(\w+)$/.exec(path))) return { tree: { sha: commits.get(m[1]).tree } };
-      if (method === 'POST' && /\/git\/trees$/.test(path)) {
-        const next = new Map(trees.get(body.base_tree));
-        for (const e of body.tree) next.set(e.path, e.content);
-        const sha = `t${++n}`; trees.set(sha, next); return { sha };
-      }
-      if (method === 'POST' && /\/git\/commits$/.test(path)) { const sha = `c${++n}`; commits.set(sha, { tree: body.tree, parents: body.parents, message: body.message }); return { sha }; }
-      if (method === 'PATCH' && /\/git\/refs\/heads%2Fmain$/.test(path)) { head = body.sha; return {}; }
-      throw Object.assign(new Error(`unexpected ${method} ${path}`), { status: 500 });
-    },
-  };
-  return { gh, calls, live, head: () => head, commits, refuseWhen(fn) { refuse = fn; } };
-}
-const save = (repo, onStep) => saveMenuEverywhere({ gh: repo.gh, repo: 'o/r', branch: 'main', menuKey: 'main', newInner: NEW_MENU, getFile, applyEdits, commitFiles, onStep });
+const fakeRepo = repoInMemory;
+const save = (repo, onStep) => saveMenuEverywhere({ gh: repo.gh, repo: 'o/r', branch: 'main', menuKey: 'main', newInner: NEW_MENU, applyEdits, onStep, wait: async () => {} });
 const writes = (repo) => repo.calls.filter(c => c.method !== 'GET');
 
 test('menu: fourteen pages are saved as one commit, in N + 6 requests, and every page then has the new menu', async () => {
@@ -84,7 +57,7 @@ test('menu: fourteen pages are saved as one commit, in N + 6 requests, and every
 test('menu: a refusal at any point leaves every page as it was (all or nothing)', async () => {
   const stops = {
     'while the fifth page is read': ({ method, path }) => method === 'GET' && path.includes('/contents/pages/p4.html'),
-    'when the files are listed': ({ path }) => path.includes('/git/trees/main'),
+    'when the files are listed': ({ method, path }) => method === 'GET' && path.includes('/git/trees/'),
     'when the new files are handed over': ({ method, path }) => method === 'POST' && path.endsWith('/git/trees'),
     'when the commit is made': ({ method, path }) => method === 'POST' && path.endsWith('/git/commits'),
     'when the branch is moved': ({ method }) => method === 'PATCH',
@@ -131,6 +104,31 @@ test('menu: a large site goes over in a few requests of about a megabyte, still 
   for (const text of repo.live().values()) assert.ok(text.includes('Visit us'));
 });
 
+test('menu: words somebody publishes while the menu is being saved stay as they are', async () => {
+  // Read already, and published by somebody else before the save's own commit: the price used to go back to the old one.
+  const repo = fakeRepo(site(4));
+  const theirs = pageHtml(2, '<p>Now $5.</p>');
+  let done = false;
+  repo.beforeEach(({ method, path }) => { if (!done && method === 'POST' && path.endsWith('/git/trees')) { done = true; repo.publish('pages/p2.html', theirs); } });
+  const out = await save(repo);
+  assert.equal(repo.live().get('pages/p2.html'), theirs.replace('\n  <a href="/">Home</a>\n', NEW_MENU), 'their words, with the new menu');
+  assert.equal(out.changed.length, 4);
+  assert.equal(repo.head(), out.commit.sha);
+  // Worked out again: the page that changed is read again, and no other.
+  const reads = repo.calls.filter(c => c.path.includes('/contents/')).map(c => /contents\/(.+)\?/.exec(c.path)[1]);
+  assert.deepEqual(reads, ['index.html', 'pages/p1.html', 'pages/p2.html', 'pages/p3.html', 'pages/p2.html']);
+});
+
+test('menu: when others keep saving, it gives up with nothing written, and says so in plain words', async () => {
+  const repo = fakeRepo(site(2));
+  let k = 0;
+  repo.beforeEach(({ method }) => { if (method === 'PATCH') repo.publish('pages/p1.html', pageHtml(1, `<p>${++k}</p>`)); });
+  await assert.rejects(save(repo), (err) => { assert.equal(err.code, 'head_moved'); assert.equal(whyNot(err), 'Somebody else was saving changes to the site at the same moment, so please try again.'); return true; });
+  assert.equal(k, 4);
+  assert.equal(repo.live().get('index.html'), pageHtml(0));
+  assert.equal(repo.live().get('pages/p1.html'), pageHtml(1, '<p>4</p>'));
+});
+
 test('menu: only web pages are looked at, a hundred at the most', () => {
   const tree = { tree: [{ type: 'blob', path: 'index.html' }, { type: 'tree', path: 'blog.html' }, { type: 'blob', path: 'site.css' }, { type: 'blob', path: '_templates/page.html' },
     ...Array.from({ length: 150 }, (_, i) => ({ type: 'blob', path: `p/${i}.html` }))] };
@@ -140,7 +138,7 @@ test('menu: only web pages are looked at, a hundred at the most', () => {
   assert.deepEqual(menuPages(null), []);
 });
 
-test('menu: commitFiles without the option still sends each file by itself, as "new post" expects', async () => {
+test('menu: commitFiles without the option still sends each file by itself', async () => {
   const repo = fakeRepo(site(2));
   const sent = [];
   const gh = { request: async (method, path, body) => { if (method === 'POST' && path.endsWith('/git/blobs')) { sent.push(body); return { sha: `b${sent.length}` }; } return repo.gh.request(method, path, body && Array.isArray(body.tree) ? { ...body, tree: body.tree.map(e => ({ ...e, content: 'x' })) } : body); } };

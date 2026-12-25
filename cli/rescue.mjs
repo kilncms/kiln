@@ -33,6 +33,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parse, serialize } from 'parse5';
 import { graft, menuLines, still } from './menus.mjs';
+import { inSrcset, srcsetUrls } from '../src/srcset.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 // git checkout: assets live one level up; published create-kiln: vendored next to us
@@ -296,7 +297,7 @@ export function extractRefs(html, pageUrl) {
     if (!val || /^(data:|blob:|#)/i.test(String(val).trim())) return;
     try { const u = new URL(String(val).trim(), base); if (/^https?:$/.test(u.protocol)) assets.add(siteKey(u, base)); } catch { /* skip */ }
   };
-  const srcset = (val) => String(val).split(',').forEach(part => asset(part.trim().split(/\s+/)[0]));
+  const srcset = (val) => srcsetUrls(val).forEach(asset);
   walkTree(doc, n => {
     switch (n.tagName) {
       case 'a': {
@@ -495,11 +496,7 @@ export function cleanPage(html, opts = {}) {
   const rwSrcset = (n, name) => {
     const val = getAttr(n, name);
     if (!val) return;
-    setAttr(n, name, String(val).split(',').map(part => {
-      const m = part.trim().match(/^(\S+)([\s\S]*)$/);
-      if (!m) return part.trim();
-      return (rw(m[1], 'asset') ?? m[1]) + m[2];
-    }).filter(Boolean).join(', '));
+    setAttr(n, name, inSrcset(val, u => rw(u, 'asset') ?? u));
   };
   const rwCssText = (text, sameDir = false) => {
     const r = rewriteCssUrls(text, { base: base.href, assetMap, sameDir });

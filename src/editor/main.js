@@ -17,7 +17,7 @@ import DOMPurify from 'dompurify';
 import { indexHtml, applyEdits, attrNameAllowed, pageFileCandidates, editHead, readHead, readValues, findNthTag, annotateNthTag, appendIntoNthTag, insertAfterNthTag, removeAnnotations, removeKilnSection, replaceKilnForm, removeKilnForm, kilnFormNeverClosed } from '../engine.js';
 import { FORM_TYPES, FORM_TEMPLATES, fromTemplate, formForService, formProblem, formHtml as kilnFormHtml, formSection, buttonTextOf, pageHasForm, offFormsOn, formsBroughtBack, formIsBehind, FORM_LOOK_CSS } from './forms-panel.js';
 import {
-  makeGh, getFile, resolvePageFile, editFile, putFile, putBinaryFile, commitFiles, deployState,
+  makeGh, getFile, resolvePageFile, editFile, putFile, putBinaryFile, commitFiles, commitFresh, deployState,
 } from '../github.js';
 import { publishSet, setStepText, setConflictText, SET_FILES_MAX } from './publish-set.js';
 import { waitingPages, dropPage, keptFor, wayNow, wayOffered, setWay, WAYS, togetherLabel, leaveIsSafe, backLine, NO_ROOM_TEXT, wayShowsWaiting, showWaitingLater, waitingLaterOpens } from './waiting.js';
@@ -67,7 +67,7 @@ import { openImagePicker, chooseSiteImage, clearImageCache, imagePickerCss } fro
 import { openPublishSheet, openSetSheet, publishSheetCss, previewOff, setPreviewOff, noteMessage, listChanges, countChanges, plainText,
   imageSources, linkProblems, itemWarnings } from './publish-sheet.js';
 import { draftRecord, readDraft, draftHolds, TYPED, openBoxEdit, openListEdit, pageRecord, savedMore, copyIsMine, personMark, emptyPageClears } from './saved-edits.js';
-import { priorFacts, carried, keepWaiting, factsSha, changedUnder, reviewed } from './before.js';
+import { priorFacts, carried, keepWaiting, factsSha, changedUnder, changedSinceLook, CHANGED_JUST_NOW, reviewed } from './before.js';
 import { TYPING_PAUSE, afterLastKey } from './typing-counts.js';
 import { wayOf, onLoadFailure, endedNotice, notStartedNotice, signInUrl, readFailure, whatSurvives, publishEnded, publishRefused, publishTrouble, readRefused, editsAsText, backAfterSignIn } from './sign-in-ended.js';
 import { makeAsk } from './worker-call.js';
@@ -4624,7 +4624,8 @@ async function publishNow(opts = {}) {
   // we're about to write since we loaded the page, ask before overwriting.
   // (Different-field edits merge automatically — editFile re-applies our edits
   // by key against the fresh source.)
-  if (localEdits.length && !(await confirmOverwrites(localEdits))) return;
+  const looked = localEdits.length ? await confirmOverwrites(localEdits) : {};
+  if (!looked) return;
 
   // Each list is written from the file's own text. One that cannot be, without
   // losing something its owner did not change, stops the publish here: it is
@@ -4699,6 +4700,9 @@ async function publishNow(opts = {}) {
       result = await editFile(
         state.gh, cfg.repo, state.page.path, cfg.branch || 'main',
         (text) => {
+          // Asked again of the very text this is written over: somebody may have published since the look above.
+          if (localEdits.length && changedSinceLook({ keys: [...new Set(localEdits.map(e => e.key))], seen: looked.values, now: readValues(text),
+            sameFile: text === state.page.text, baseline: state.baseline || {}, prior: priorHere() }).length) throw said(CHANGED_JUST_NOW);
           textBefore = text;
           // Structural changes (make/unmake editable) first, so field edits can
           // reference newly-annotated keys; then splice the field edits.
@@ -4933,9 +4937,12 @@ function undoSandboxPublish(rec) {
 }
 
 /**
- * True → go ahead and publish. Checks the repo for changes other people made
- * to the SAME fields we're writing; if found, offers Reload & review (pending
- * edits survive reload via localStorage) or Publish anyway.
+ * Checks the repo for changes other people made to the SAME fields we're
+ * writing; if found, offers Reload & review (pending edits survive reload via
+ * localStorage) or Publish anyway. Returns false to stop, or { values }: what
+ * the file held when it was looked at, which the write is held to (before.js
+ * changedSinceLook). Without `values` the look could not be made, and the
+ * write compares with what this page was loaded with.
  */
 async function confirmOverwrites(localEdits) {
   try {
@@ -4946,7 +4953,7 @@ async function confirmOverwrites(localEdits) {
     const values = () => (freshVals = freshVals || readValues(fresh.text));
     const conflicted = changedUnder({ keys: [...new Set(localEdits.map(e => e.key))], freshSha: fresh.sha, freshValues: values,
       pageSha: state.page.sha, baseline: state.baseline || {}, prior: priorHere() });
-    if (!conflicted.length) return true;                   // their edits touch other fields — clean merge
+    if (!conflicted.length) return { values: values() };   // their edits touch other fields — clean merge
     return await new Promise((resolve) => {
       const m = modal(`
         <h3>Someone else changed this page</h3>
@@ -4962,30 +4969,25 @@ async function confirmOverwrites(localEdits) {
         state.before = reviewed(priorHere(), { path: state.page.path, sha: fresh.sha, keys: conflicted, values: values() });
         savePendingToStorage(); location.reload();
       };
-      m.querySelector('#kiln-conf-mine').onclick = () => { m.remove(); resolve(true); };
+      m.querySelector('#kiln-conf-mine').onclick = () => { m.remove(); resolve({ values: values() }); };
       m.addEventListener('click', (e) => {
         if (e.target === m || e.target.closest('[data-close]')) resolve(false);
       });
     });
-  } catch { return true; /* pre-flight is best-effort — publish still merges by key */ }
+  } catch { return {}; /* the look could not be made: the write does the comparing */ }
 }
 
-/** Apply shared-partial edits to every page that carries those keys, in one commit. */
+/** Apply shared-partial edits to every page that carries those keys, in one commit, made on the very files that were read (commitFresh). */
 async function publishPartials(edits, noteMsg = '') {
-  const branch = cfg.branch || 'main';
-  const tree = await state.gh.request('GET',
-    `/repos/${cfg.repo}/git/trees/${encodeURIComponent(branch)}?recursive=1`);
-  const htmlFiles = tree.tree.filter(t => t.type === 'blob' && t.path.endsWith('.html')).map(t => t.path).slice(0, 100);
-  const changed = [];
-  for (const p of htmlFiles) {
-    const file = await getFile(state.gh, cfg.repo, p, branch);
-    const { html, applied } = applyEdits(file.text, edits);
-    if (applied.length) changed.push({ path: p, text: html });
-  }
-  if (changed.length) {
-    await commitFiles(state.gh, cfg.repo, branch, changed,
-      noteMsg || `Update shared content on ${changed.length} page${changed.length > 1 ? 's' : ''} (via Kiln)`);
-  }
+  await commitFresh(state.gh, cfg.repo, cfg.branch || 'main', async ({ list, read }) => {
+    const pages = ((await list())?.tree || []).filter(t => t.type === 'blob' && t.path.endsWith('.html')).slice(0, 100);
+    const files = [];
+    for (const { path, sha } of pages) {
+      const { html, applied } = applyEdits((await read(path, sha)).text, edits);
+      if (applied.length) files.push({ path, text: html });
+    }
+    return { files, message: noteMsg || `Update shared content on ${files.length} page${files.length > 1 ? 's' : ''} (via Kiln)` };
+  });
 }
 
 // ─── Source mode: [data-kiln-source] fields (SOURCE-MODE-SPEC §4.3–§13) ──────
@@ -7367,6 +7369,7 @@ function newContent() {
       };
 
       const files = [];
+      let withCard = null;
       // A file the new page is made from that is not on the site is told in plain words (new-page.js).
       const need = (file, what) => getFile(state.gh, cfg.repo, root + file, branch).catch(err => { throw err.status === 404 ? said(missingWords(what)) : err; });
       // Whatever the starting page holds, the page that is written names its
@@ -7396,9 +7399,14 @@ function newContent() {
           .replaceAll('{{title}}', escapeHtml(title))
           .replaceAll('{{href}}', href)
           .replaceAll('{{date}}', escapeHtml(date));
-        const newIndex = applyEdits(blogIndex.text, [{ key: 'post_list', prepend: '\n      ' + card.trim() }]);
-        if (!newIndex.applied.length) throw said(noPostList({ blocks: [...indexHtml(blogIndex.text).fields.values()].some(f => f.kind === 'repeat') }));
-        files.push({ path: filePath, text: postHtml }, { path: root + 'blog/index.html', text: newIndex.html });
+        // Put into the blog's own page as that page is when the change is made: a draft by AI takes a while, and somebody may publish to it meanwhile.
+        withCard = (index) => {
+          const made = applyEdits(index, [{ key: 'post_list', prepend: '\n      ' + card.trim() }]);
+          if (!made.applied.length) throw said(noPostList({ blocks: [...indexHtml(index).fields.values()].some(f => f.kind === 'repeat') }));
+          return made.html;
+        };
+        withCard(blogIndex.text);   // a blog page with no list is said before anything is written
+        files.push({ path: filePath, text: postHtml });
       } else {
         if (members) stillForMembers((await lookAtSite({ gh: state.gh, repo: cfg.repo, branch, root })).files);
         const tpl = await need('_templates/page.html', 'page');
@@ -7409,8 +7417,14 @@ function newContent() {
         files.push({ path: filePath, text: pageHtml });
       }
 
-      const commit = await commitFiles(state.gh, cfg.repo, branch, files,
-        `New ${kind}: ${title} (via Kiln)\n\n${newDetails({ pages: [filePath], list: kind === 'post' ? `${root}blog/index.html` : '' })}`);
+      const { commit } = await commitFresh(state.gh, cfg.repo, branch, async ({ list, read }) => {
+        // Somebody may have made a page with this very title meanwhile: theirs is not written over.
+        const there = new Map(((await list())?.tree || []).filter(t => t.type === 'blob').map(t => [t.path, t.sha]));
+        if (there.has(filePath)) throw said(`${href} is already a page on this site, so please pick another title`);
+        const index = `${root}blog/index.html`;
+        return { files: withCard ? [...files, { path: index, text: withCard((await read(index, there.get(index))).text) }] : files,
+          message: `New ${kind}: ${title} (via Kiln)\n\n${newDetails({ pages: [filePath], list: kind === 'post' ? index : '' })}` };
+      });
 
       journalAdd({ type: 'url', target: href, desc: `New ${kind} “${title}”`, sha: commit.sha });
       status.innerHTML = `Saved ✓ The site is rebuilding, ${TAKES}.<br>
@@ -7712,7 +7726,7 @@ function menuEditor() {
       // From this press until the save has answered or failed, leaving the page asks first (sending.js).
       const sent = state.sending.start();
       const { changed, skipped: skippedPages, same, commit } = await saveMenuEverywhere({
-        gh: state.gh, repo: cfg.repo, branch, menuKey, rewrite: (inner) => rewriteMenu(inner, origin, asked), getFile, applyEdits, commitFiles,
+        gh: state.gh, repo: cfg.repo, branch, menuKey, rewrite: (inner) => rewriteMenu(inner, origin, asked), applyEdits,
         onStep: (step) => { status.textContent = menuStepText(step); },
       }).finally(sent);
       // Nothing differs from what the pages already hold: no page is written, and that is said.
@@ -8836,7 +8850,7 @@ function findReplacePanel() {
       act.querySelector('.kiln-btn-publish').onclick = async () => {
         status.textContent = 'Replacing…';
         try {
-          const { changed, commit, count: done } = await whileSending(() => replaceEverywhere({ gh: state.gh, repo: cfg.repo, branch, hits, find, repl, commitFiles }));
+          const { changed, commit, count: done } = await whileSending(() => replaceEverywhere({ gh: state.gh, repo: cfg.repo, branch, hits, find, repl }));
           const thisPage = changed.find(c => c.path === state.page.path);
           if (thisPage) journalAdd({ type: 'compare', target: location.pathname, expect: djb2(thisPage.text), desc: 'Find & replace', sha: commit.sha });
           // The number said is the number of places really changed, not the number previewed.

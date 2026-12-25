@@ -38,6 +38,7 @@
  * list and the commit are in new-from-site.js and post-list.js.
  */
 import { parse } from 'parse5';
+import { inSrcset } from '../srcset.js';
 import { indexHtml } from '../engine.js';
 
 // ─── Small readers ───────────────────────────────────────────────────────────
@@ -685,24 +686,6 @@ const ONE_URL = new Set(['href', 'src', 'poster', 'action', 'formaction', 'data'
 const MANY_URLS = new Set(['srcset', 'data-srcset', 'data-lazy-srcset', 'imagesrcset']);
 const inCss = (css, move) => css.replace(/url\(\s*(['"]?)([^'")]+)\1\s*\)/gi, (m, q, u) => { const v = move(u); return v === u ? m : `url(${q}${v}${q})`; })
   .replace(/(@import\s+)(['"])([^'"]+)\2/gi, (m, a, q, u) => `${a}${q}${move(u)}${q}`);
-/** Each address of a srcset. A comma may be part of an address (a picture service's own), so the list is read the way a browser reads it. */
-export function inSrcset(value, move) {
-  let out = '', i = 0;
-  while (i < value.length) {
-    const lead = /^[\s,]*/.exec(value.slice(i))[0];
-    out += lead; i += lead.length;
-    const m = /^\S+/.exec(value.slice(i));
-    if (!m) break;
-    let u = m[0], tail = '';
-    if (/,+$/.test(u)) { tail = /,+$/.exec(u)[0]; u = u.slice(0, -tail.length); }
-    out += move(u); i += u.length;
-    if (tail) continue;
-    const d = /^[^,]*/.exec(value.slice(i))[0];
-    out += d; i += d.length;
-  }
-  return out;
-}
-
 const samePlace = (href) => String(href).replace(/[?#].*$/, '').replace(/(?:^|\/)index\.html?$/i, m => (m[0] === '/' ? '/' : '')).replace(/\.html?$/i, '').replace(/\/+$/, '');
 
 function rewriteAddresses(html, { from, to, fromHref, ids, frame, home }) {

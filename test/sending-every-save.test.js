@@ -43,7 +43,7 @@ test('every save: making, duplicating and removing a post or a page', () => {
   // A new post or page on a site of plain pages: from the press, through the reading of the templates, until the files are written.
   const make = part(main, "m.querySelector('#kiln-np-go').onclick", 'function menuEditor()');
   const start = make.indexOf('const sent = cfg.sandbox ? () => {} : state.sending.start();');
-  const write = make.indexOf('await commitFiles(state.gh, cfg.repo, branch, files,');
+  const write = make.indexOf('await commitFresh(state.gh, cfg.repo, branch, async ({ list, read }) => {');
   assert.ok(start > 0 && start < make.indexOf("await getFile(state.gh, cfg.repo, filePath, branch)") && start < write, 'Making a new post or page is not counted from the press of the button');
   assert.ok(make.indexOf('} finally { sent(); }') > write, 'Making a new post or page does not stop being counted when it has answered or failed');
   counted(main, "await whileSending(() => entryCall('/source/create', { file, fields, ...(copyOf && { copyOf }) }));", 'Making or duplicating a post on a site built from content files');

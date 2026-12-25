@@ -9,9 +9,10 @@
  *
  * It asks as little as it can, because every request counts towards what the
  * Kiln service and GitHub allow in a minute: one request to list the files
- * and one to read each page for the preview; then one to list the files again
- * and five to commit, however many pages changed (the pages' new text rides in
- * the request that builds the tree, see commitFiles' `inlineText`). For a
+ * and one to read each page for the preview; then two to see where the site
+ * is, one to list the files again and three to commit, however many pages
+ * changed (the pages' new text rides in the request that builds the tree, see
+ * commitFilesOn). For a
  * site of N pages that is N + 7 requests, where it was up to 2N + 6: a second
  * request for every page that had a match.
  *
@@ -53,6 +54,7 @@
  * (test/find-replace.test.js).
  */
 import { parse, parseFragment } from 'parse5';
+import { commitFresh } from '../github.js';
 
 /** No more pages than this are searched in one go. */
 export const FIND_PAGES_MAX = 100;
@@ -306,20 +308,25 @@ export function changedSinceText(paths) {
  * really changed. Throws what a request threw, or an error whose
  * `changedSince` lists the pages that are no longer as the preview read them;
  * either way nothing has been written unless the commit itself was made.
+ *
+ * The pages are compared with the very commit the change is made on. Somebody
+ * else's publish in between is looked at again (commitFresh): to another page
+ * it changes nothing here, to one of these it stops the replace.
  */
-export async function replaceEverywhere({ gh, repo, branch, hits, find, repl, commitFiles }) {
-  const tree = await listing(gh, repo, branch);
-  const now = new Map(((tree && tree.tree) || []).filter(t => t.type === 'blob').map(t => [t.path, t.sha]));
-  // A listing GitHub cut short may leave a page out: that page is not called changed.
-  const moved = hits.filter(h => h.sha && (now.has(h.path) ? now.get(h.path) !== h.sha : !tree.truncated)).map(h => h.path);
-  if (moved.length) {
-    const err = new Error(changedSinceText(moved));
-    err.changedSince = moved;
-    throw err;
-  }
-  const changed = hits.map(h => { const r = replaceWords(h.text, find, repl, { samples: 0 }); return { path: h.path, text: r.text, count: r.count }; })
-    .filter(c => c.count);
-  const commit = await commitFiles(gh, repo, branch, changed.map(c => ({ path: c.path, text: c.text })),
-    `Replace “${find}” → “${repl}” on ${changed.length} pages (via Kiln)`, { inlineText: true });
+export async function replaceEverywhere({ gh, repo, branch, hits, find, repl, wait }) {
+  const { changed, commit } = await commitFresh(gh, repo, branch, async ({ list }) => {
+    const tree = await list();
+    const now = new Map(((tree && tree.tree) || []).filter(t => t.type === 'blob').map(t => [t.path, t.sha]));
+    // A listing GitHub cut short may leave a page out: that page is not called changed.
+    const moved = hits.filter(h => h.sha && (now.has(h.path) ? now.get(h.path) !== h.sha : !tree.truncated)).map(h => h.path);
+    if (moved.length) {
+      const err = new Error(changedSinceText(moved));
+      err.changedSince = moved;
+      throw err;
+    }
+    const changed = hits.map(h => { const r = replaceWords(h.text, find, repl, { samples: 0 }); return { path: h.path, text: r.text, count: r.count }; })
+      .filter(c => c.count);
+    return { files: changed.map(c => ({ path: c.path, text: c.text })), message: `Replace “${find}” → “${repl}” on ${changed.length} pages (via Kiln)`, changed };
+  }, wait ? { wait } : {});
   return { changed, commit, count: changed.reduce((n, c) => n + c.count, 0) };
 }

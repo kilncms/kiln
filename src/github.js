@@ -165,6 +165,11 @@ export async function editFile(gh, repo, path, branch, transform, message, attem
  * requests by the minute, and GitHub refuses a burst of writes. The text goes
  * about a megabyte at a time, each tree built on the one before; nothing is
  * live until the branch is moved at the very end, so it is still all or nothing.
+ *
+ * Only for files whose content does not come from the repository (a picture
+ * just uploaded). It reads the branch after its caller has worked, so a file
+ * the caller read and changed would be written over whatever somebody else
+ * published to it meanwhile: a change like that goes through commitFresh.
  */
 const TREE_TEXT_MAX = 1024 * 1024;
 
@@ -294,6 +299,50 @@ export async function commitFilesOn(gh, repo, branch, head, files, message, { se
     throw err;
   }
   return commit;
+}
+
+/** How many times a change to several files is worked out before it is given up. */
+export const FRESH_TRIES = 4;
+
+/**
+ * Work out a change from the files as they are at one commit, and make it on
+ * exactly that commit. When somebody else's publish lands in between, nothing
+ * is written: it is worked out again from the files as they are now, so their
+ * words stay (see commitFilesOn). Every tool that reads several files and
+ * then writes them goes through here.
+ *
+ * `make(site)` is given
+ *   head:        { sha, tree }, the commit everything is read at
+ *   attempt:     1, then 2 when it is worked out again, and so on
+ *   list():      the repository's files at that commit, as GitHub lists them
+ *   read(path, sha): one file at that commit ({ text, sha }). With the sha the
+ *                listing gave for it, a second try reads only what has changed.
+ * and answers { files, message, … }. No files: nothing is written. What it
+ * throws ends the whole thing with nothing written.
+ *
+ * Returns what `make` answered, with `commit` (null when nothing was written)
+ * and `tries`. Throws HeadMoved when the branch kept moving.
+ */
+export async function commitFresh(gh, repo, branch, make, { tries = FRESH_TRIES, wait = (ms) => new Promise(r => setTimeout(r, ms)) } = {}) {
+  const sent = new Map(), known = new Map();
+  for (let attempt = 1; ; attempt++) {
+    const head = await branchHead(gh, repo, branch);
+    const read = async (path, sha) => {
+      if (sha && known.has(sha)) return known.get(sha);
+      const file = await getFile(gh, repo, path, head.sha);
+      known.set(file.sha, file);
+      return file;
+    };
+    const list = () => gh.request('GET', `/repos/${repo}/git/trees/${head.tree}?recursive=1`);
+    const made = await make({ head, attempt, list, read });
+    if (!made.files.length) return { ...made, commit: null, tries: attempt };
+    try {
+      return { ...made, commit: await commitFilesOn(gh, repo, branch, head, made.files, made.message, { sent }), tries: attempt };
+    } catch (err) {
+      if (!(err instanceof HeadMoved) || attempt >= tries) throw err;
+      await wait(300 * attempt * attempt);
+    }
+  }
 }
 
 /** Poll deploy state for a commit: GitHub deployment statuses, then commit status. */

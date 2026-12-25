@@ -6,6 +6,12 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- `kiln rescue` and bringing a website over: pictures from Wix, Cloudinary and other services that write commas into a picture's address come across. A picture's list of files (`srcset`) was cut at every comma, so every address in it fell to pieces, and a browser that follows the list showed no picture at all. The list is now read the way a browser reads it, by one reader for the copier and the editor (`src/srcset.js`). A Wix site that was copied before has to be copied again to get its pictures.
+- Saving the site menu, Find & replace, publishing a shared part and making a new post never put a page's older words back. Each of them reads many pages before it writes, and a publish by somebody else in that moment was written over without a word. They now build on the exact version they read (`commitFresh` in `src/github.js`): if the site changed meanwhile, nothing is written and the change is worked out again with the new words in it. Find & replace asks for a new preview when a page with a match has changed, as before.
+- Publishing a page asks about somebody else's change to the same words at the moment of writing too, not only a few seconds before, and also when the first look could not be made. Nothing is written over; the edits stay, and pressing Publish again shows the choice.
+
 ## [0.19.40] - 2026-12-22
 
 ### Fixed

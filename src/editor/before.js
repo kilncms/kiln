@@ -89,6 +89,23 @@ export function changedUnder({ keys, freshSha, freshValues, pageSha, baseline = 
 }
 
 /**
+ * The same question asked of the very text that is about to be written.
+ *
+ * The check before a publish reads the file once, and the write reads it again
+ * some seconds later: pictures and forms are saved in between. `seen` is what
+ * that first look found for `keys` (null when it could not be made, so nothing
+ * was asked), and `now` is what the file holds at the write. A part somebody
+ * published meanwhile is named here, and nothing is written over it.
+ */
+export function changedSinceLook({ keys, seen = null, now, sameFile = false, baseline = {}, prior = null }) {
+  if (!seen) return changedUnder({ keys, freshSha: sameFile ? 'same' : 'other', freshValues: () => now, pageSha: 'same', baseline, prior });
+  return keys.filter(k => Object.hasOwn(now, k) && Object.hasOwn(seen, k) && now[k] !== seen[k]);
+}
+
+/** Why nothing was written when that finds something. Pressing Publish again asks about it. */
+export const CHANGED_JUST_NOW = 'Someone else has just published a change to the same words. Press Publish again to choose which ones stay.';
+
+/**
  * After "Reload & review": the person has been shown that someone else changed
  * these parts and chose to look again, so what the file holds now becomes what
  * their edits rest on. Without this, the same question would come back after
