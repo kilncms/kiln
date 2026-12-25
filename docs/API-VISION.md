@@ -143,8 +143,9 @@ token minting and Claude Code / Claude Desktop setup.
 **An assistant suggests, the owner approves.** A token is of the kind `read`, `suggest`
 (the default for new ones) or `publish`. A suggestion waits in the editor's Suggestions
 queue under the token's name. And an edit made over words that have changed since is
-refused (`rev`, 409 `changed`), or, at approval, shown to the owner. Tokens are still made
-with a call to `POST /admin/api-tokens`; a screen for them in the dashboard is not built.
+refused (`rev`, 409 `changed`), or, at approval, shown to the owner. On Kiln
+Cloud the owner makes, sees and stops tokens in the dashboard, under People (AI assistants);
+anywhere else with a call to `POST /admin/api-tokens`.
 
 ## Why now
 
