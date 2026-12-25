@@ -17,7 +17,7 @@ import DOMPurify from 'dompurify';
 import { indexHtml, applyEdits, attrNameAllowed, pageFileCandidates, editHead, readHead, readValues, findNthTag, annotateNthTag, appendIntoNthTag, insertAfterNthTag, removeAnnotations, removeKilnSection, replaceKilnForm, removeKilnForm, kilnFormNeverClosed } from '../engine.js';
 import { FORM_TYPES, FORM_TEMPLATES, fromTemplate, formForService, formProblem, formHtml as kilnFormHtml, formSection, buttonTextOf, pageHasForm, offFormsOn, formsBroughtBack, formIsBehind, FORM_LOOK_CSS } from './forms-panel.js';
 import {
-  makeGh, getFile, resolvePageFile, editFile, putFile, putBinaryFile, commitFiles, commitFresh, deployState,
+  makeGh, getFile, resolvePageFile, editFile, putFile, putBinaryFile, commitFiles, commitFresh, deployStory,
 } from '../github.js';
 import { publishSet, setStepText, setConflictText, SET_FILES_MAX } from './publish-set.js';
 import { waitingPages, dropPage, keptFor, wayNow, wayOffered, setWay, WAYS, togetherLabel, leaveIsSafe, backLine, NO_ROOM_TEXT, wayShowsWaiting, showWaitingLater, waitingLaterOpens } from './waiting.js';
@@ -52,6 +52,7 @@ import { initAssist, openAssistMenu, assistAltText, draftFill } from './assist.j
 import { initBlocks } from './blocks.js';
 import { publishLabel, editCommitMessage, setCommitMessage, setCommitLine, goingLiveLabel, TAKES, sayLonger, initGuide, guideSync, guidePublished, guideUndone, guideWaiting, START_URL, START_LABEL } from './firstrun.js';
 import { revertPublish, publishRecord, restage } from './undo-publish.js';
+import { BUILD_FAILED_LINE, buildFailedCopy, takeBack as takeChangeBack, TAKEN_BACK, TAKEN_BACK_CHANGED, TAKEN_BACK_MANY } from './build-failed.js';
 import { latestStamp, isStale, UPDATE_COMMAND } from './update-check.js';
 import { hasGrant, offersMakeEditable, helpUrl, startLine, offersMenu, offersNewPage } from './grants.js';
 import { limitsSaid, nothingToChange } from './your-pages.js';
@@ -4801,7 +4802,8 @@ async function publishNow(opts = {}) {
     // One page file, one commit: that can be taken back. Shared content (many
     // files) and source files go through History instead.
     const canUndo = result && !result.unchanged && result.commit?.sha && textBefore !== null && !partialEdits.length && !hadSource;
-    if (canUndo) offerUndo({ ...record, before: textBefore, after: result.text, sha: result.commit.sha });
+    state.lastRecord = canUndo ? { ...record, before: textBefore, after: result.text, sha: result.commit.sha } : null;   // for a build that fails later, too
+    if (canUndo) offerUndo(state.lastRecord);
     else if (record.restoring) setStatus(pageRestoredLine(record.restoring), 'saved', { hold: 9000 });
     if (told && result && !result.unchanged) guidePublished(told);
     watchDeploy(result?.commit?.sha, result?.text, record.restoring ? RESTORE_DEPLOY_NAME : undefined);
@@ -7137,6 +7139,46 @@ function journalAdd(entry) {
   runJournal();
 }
 
+/**
+ * The host could not put a change on the site: said by the Kiln button, and in
+ * a notice with the way out of it (build-failed.js). While the change stays,
+ * every later publish fails with it.
+ */
+function buildFailedNotice(entry, hostSaid) {
+  setStatus(BUILD_FAILED_LINE, 'error');
+  document.getElementById('kiln-srcfail')?.remove();
+  const copy = buildFailedCopy({ desc: entry.desc, said: hostSaid, owner: mode === 'admin' });
+  const bar = document.createElement('div');
+  bar.id = 'kiln-srcfail';
+  bar.innerHTML = `
+    <div class="kiln-srcfail-head"><strong>${escapeHtml(copy.head)}</strong> ${escapeHtml(copy.text)}
+      ${mode === 'admin' && !state.kept ? `<a class="kiln-status-link" href="https://github.com/${escapeHtml(cfg.repo)}/commit/${escapeHtml(entry.sha)}" target="_blank" rel="noopener">See it on GitHub</a>` : ''}</div>
+    <div class="kiln-srcfail-row"><span>${escapeHtml(copy.what)}</span>
+      <button class="kiln-btn-ghost" id="kiln-srcfail-undo">${UNDO_ICON} ${escapeHtml(copy.undo)}</button></div>
+    <button class="kiln-btn-ghost" id="kiln-srcfail-x">Dismiss</button>`;
+  noticeColumn().prepend(bar);
+  bar.querySelector('#kiln-srcfail-x').onclick = () => bar.remove();
+  const btn = bar.querySelector('#kiln-srcfail-undo');
+  btn.onclick = async () => {
+    btn.disabled = true;
+    // Published in this visit, as one page: the undo that also puts the edits back on the page, unpublished.
+    if (state.lastRecord?.sha === entry.sha) { bar.remove(); await undoPublish(state.lastRecord); return; }
+    setStatus('Undoing that change…', 'saving');
+    try {
+      const r = await whileSending(() => takeChangeBack({ gh: state.gh, repo: cfg.repo, branch: cfg.branch || 'main', sha: entry.sha }));
+      if (!r.ok) { setStatus(r.reason === 'changed' ? TAKEN_BACK_CHANGED : TAKEN_BACK_MANY, 'error'); return; }
+      bar.remove();
+      _sitePagesCache = null;
+      if (r.paths.includes(state.page?.path)) await loadPageSource().catch(err => console.warn('[kiln] the page could not be read back after an undo', err));
+      setStatus(TAKEN_BACK, 'saved', { hold: 12000 });
+    } catch (err) {
+      console.error('[kiln] take back', err);
+      btn.disabled = false;
+      say(err, 'undone', notDone('That change was not undone.', err));
+    }
+  };
+}
+
 let journalTimer = null;
 let journalTickN = 0;
 function runJournal() {
@@ -7164,10 +7206,9 @@ function runJournal() {
       // still decides. Polled every 2nd tick (12s) to stay polite via proxy.
       if (e.sha && !e.deployed && state.gh && journalTickN % 2 === 1) {
         try {
-          const ds = await deployState(state.gh, cfg.repo, e.sha);
+          const { state: ds, said: hostSaid } = await deployStory(state.gh, cfg.repo, e.sha);
           if (ds === 'failure' || ds === 'error') {
-            setStatus(ownerWords('Build failed. See the change on GitHub to find out why.', state.kept), 'error',
-              state.kept ? undefined : { href: `https://github.com/${cfg.repo}/commit/${e.sha}` });
+            buildFailedNotice(e, hostSaid);
             failed = true;
             continue;                       // drop the entry — it will never go live
           }

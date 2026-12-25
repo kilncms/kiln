@@ -6,6 +6,14 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- A change the site's host could not put on the site can be taken back where it is told. The notice says why when Kiln knows the reason (the host's limit is reached, a file is too big), and "Undo this change" puts every file it wrote back as it was, unless somebody has published to one of them since. Before, there was a line with a link to GitHub, and every later publish failed along with the first. It works for a menu, Find & replace and a new page too, and after the page has been closed.
+
+### Changed
+
+- Page settings: the title, description and picture that a shared link shows follow the page's own when they said the same before (`og:title`, `twitter:title` and so on), with or without the site's name behind the title. Where they have words of their own, those stay, and Page settings shows them in boxes of their own.
+
 ### Fixed
 
 - `kiln rescue` and bringing a website over: pictures from Wix, Cloudinary and other services that write commas into a picture's address come across. A picture's list of files (`srcset`) was cut at every comma, so every address in it fell to pieces, and a browser that follows the list showed no picture at all. The list is now read the way a browser reads it, by one reader for the copier and the editor (`src/srcset.js`). A Wix site that was copied before has to be copied again to get its pictures.
