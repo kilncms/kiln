@@ -95,11 +95,13 @@ const LINKED_KINDS = [
   /\.(mp3|m4a|wav|og[ga]|opus|aac|flac)$/i,
   /\.(mp4|m4v|webm|mov|ogv)$/i,
 ];
-/** The place in that order of a file with this address or name, or -1 for one that does not come along. */
-export function linkedKind(name) {
-  let p = String(name ?? ''); try { p = new URL(p).pathname; } catch { /* a bare name */ }
+/** The place in that order of a file with this address, or -1 for one that does not come along. */
+export function linkedKind(address) {
+  let p = String(address ?? ''); try { p = new URL(p).pathname; } catch { /* a path */ }
   return LINKED_KINDS.findIndex(re => re.test(p));
 }
+/** The ending of a bare name when it is one of those, or ''. The old site chooses the name, and may write anything in it: "Menu: May.pdf?.html" ends in .html. */
+const linkedEnding = (name) => { for (const re of LINKED_KINDS) { const m = re.exec(String(name ?? '')); if (m) return m[0].toLowerCase(); } return ''; };
 /** The ending of such a file by the kind the site says it is, for an address that shows none (/download/12/). */
 const LINKED_BY_CT = {
   'application/pdf': '.pdf', 'application/msword': '.doc', 'application/vnd.ms-excel': '.xls', 'application/vnd.ms-powerpoint': '.ppt',
@@ -1483,9 +1485,9 @@ const PLAIN_LETTERS = { ß: 'ss', æ: 'ae', Æ: 'Ae', œ: 'oe', Œ: 'Oe', ø: 'o
  */
 export function linkedFileName(key, { ct = '', name = '' } = {}, taken = new Set()) {
   let last = new URL(key).pathname.replace(/\/+$/, '').split('/').pop(); try { last = decodeURIComponent(last); } catch { /* as it is */ }
-  const raw = linkedKind(name) >= 0 ? name : last;
-  const ext = linkedKind(raw) >= 0 ? raw.slice(raw.lastIndexOf('.')).toLowerCase() : linkedExt(ct);
-  const stem = (linkedKind(raw) >= 0 ? raw.slice(0, raw.lastIndexOf('.')) : raw)
+  const raw = linkedEnding(name) ? name : last, own = linkedEnding(raw);
+  const ext = own || linkedExt(ct);
+  const stem = (own ? raw.slice(0, -own.length) : raw)
     .replace(/[ßæÆœŒøØłŁđĐı]/g, c => PLAIN_LETTERS[c]).normalize('NFKD').replace(/\p{M}+/gu, '')
     .replace(/[^\w.-]+/g, '-').replace(/-{2,}/g, '-').slice(0, 80).replace(/^[-._]+|[-._]+$/g, '') || 'file';
   let file = stem + ext;
@@ -1498,6 +1500,7 @@ export function linkedFileName(key, { ct = '', name = '' } = {}, taken = new Set
 export function notTheFile(buf, ct, name) {
   const start = buf.subarray(0, 1024).toString('latin1').replace(/^\u00ef\u00bb\u00bf/, '').trimStart();
   if (!buf.length) return 'the old site answered with an empty file';
+  if (start.startsWith('%PDF-')) return '';   // some servers call a real PDF a page
   if (/^(text\/html|application\/xhtml)/i.test(ct || '') || /^(<!doctype html|<html[\s>])/i.test(start)) return 'the old site answered with a page and not with the file';
   if ((/\.pdf$/i.test(name) || linkedExt(ct) === '.pdf') && !start.includes('%PDF-')) return 'what the old site sent is not a PDF';
   return '';
@@ -1610,7 +1613,7 @@ export async function rescueCmd(startUrl, args = {}) {
   const isAFile = (id, ct, name = '') => {
     if (!pages.size) return false;
     fileIds.add(id);
-    if (!linkedExt(ct) && linkedKind(name) < 0) return false;
+    if (!linkedExt(ct) && !linkedEnding(name)) return false;
     fileRefs.add(origin + id);
     console.log(`         a file (${ct.split(';')[0]}), copied with the other files`);
     return true;

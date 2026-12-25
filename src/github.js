@@ -130,7 +130,14 @@ export async function putBinaryFile(gh, repo, path, { base64, branch, message, s
  * sha conflict (someone else committed between our read and write), refetch and
  * re-apply the transform against the fresh source. The transform re-locates
  * fields by key, so concurrent edits to *different* fields merge cleanly.
+ *
+ * The transform may refuse the text by throwing. For a few seconds after a
+ * commit GitHub can still answer with the file from before it, so a refusal
+ * that says `lookAgain` is only believed of the file as it is some seconds
+ * later: the same person publishing twice in a row must not be told that
+ * somebody else was there.
  */
+const LOOKS = 3;   // over two and a half seconds
 export async function editFile(gh, repo, path, branch, transform, message, attempts = 4) {
   let lastErr;
   for (let i = 0; i < attempts; i++) {
@@ -138,7 +145,13 @@ export async function editFile(gh, repo, path, branch, transform, message, attem
     // race GitHub's own read-after-write consistency, not just other editors.
     if (i) await new Promise(r => setTimeout(r, 500 * i * i));
     const { text, sha } = await getFile(gh, repo, path, branch, i > 0);
-    const next = transform(text);
+    let next;
+    try { next = transform(text); }
+    catch (err) {
+      if (!err?.lookAgain || i >= LOOKS - 1) throw err;
+      lastErr = err;
+      continue;
+    }
     if (next === text) return { unchanged: true };
     try {
       const res = await putFile(gh, repo, path, { text: next, sha, branch, message });

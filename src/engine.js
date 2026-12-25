@@ -280,6 +280,10 @@ export function applyEdits(raw, edits) {
  * tag in the raw source. Returns { start, end, attrInsert, text } for its start
  * tag, or null. The editor computes the same N against the live DOM (with
  * Kiln-injected elements filtered out), so N lines the two worlds up.
+ *
+ * `shared` is true when the tag is never closed and the browser made more
+ * than one element of it: a mark on it would be on all of them, and a change
+ * to one would be written into another.
  */
 export function findNthTag(raw, tag, nth) {
   const doc = parse(raw, { sourceCodeLocationInfo: true });
@@ -299,7 +303,16 @@ export function findNthTag(raw, tag, nth) {
     attrInsert: loc.endOffset - (text.endsWith('/>') ? 2 : 1),
     text,
     innerText: textOf(found),
+    shared: sharesItsTag(doc, found),
   };
+}
+
+/** True when another element of the page stands for the very same tag in the file. */
+function sharesItsTag(doc, node) {
+  const at = node.sourceCodeLocation.startTag.startOffset;
+  let n = 0;
+  walk(doc, (x) => { if (x.sourceCodeLocation?.startTag?.startOffset === at) n++; });
+  return n > 1;
 }
 
 /** Concatenated text content of a parse5 node (for sanity-matching DOM ↔ source). */
@@ -351,11 +364,12 @@ export function insertAfterNthTag(raw, tag, nth, html) {
 /**
  * Insert Kiln annotation attributes into the Nth <tag>'s start tag.
  * attrs must be a pre-built string like ` data-cms="hero_note"`.
- * Returns the new HTML, or null if the element can't be located.
+ * Returns the new HTML, or null if the element can't be located, or is one of
+ * several the browser made of a single tag (see findNthTag).
  */
 export function annotateNthTag(raw, tag, nth, attrs) {
   const node = findNthTag(raw, tag, nth);
-  if (!node) return null;
+  if (!node || node.shared) return null;
   return raw.slice(0, node.attrInsert) + attrs + raw.slice(node.attrInsert);
 }
 

@@ -4935,7 +4935,8 @@ export async function handleCloud(request, env, url, path, tools = {}) {
       }
       const fresh = await domainRow(env, site.id);
       // `changed`: Cloudflare has seen the new name servers, and the site is not live at the domain yet.
-      return json({ ok: true, domain: publicDomain(fresh), ...(changed && fresh && fresh.state === 'waiting' ? { changed: true } : {}) });
+      const moved = changed && fresh && fresh.state === 'waiting';
+      return json({ ok: true, domain: moved ? publicDomain(fresh) : await withOldFiles(fresh), ...(moved ? { changed: true } : {}) });
     }
 
     if (action === 'stop') {
