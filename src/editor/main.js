@@ -119,7 +119,7 @@ import { demoSays, demoShort, DEMO_DRAFT_SAVED, DEMO_HISTORY_EMPTY, DEMO_HISTORY
 import { offersDeletedPages, deletedPagesPanel, bringPageBack, BACK_WITHIN, pageEvent, deletedPath, broughtBackPath, besideIt, NOT_BROUGHT_BACK_LEAD } from './deleted-pages.js';
 import { linksOffered, deleteWithLinks } from './page-links.js';
 import { siteCheckPanel } from './site-check.js';
-import { offersWholeSite, wholeSitePanel, undoSiteBack, siteBackCopy, tookSiteBack, CANNOT } from './whole-site.js';
+import { offersWholeSite, wholeSitePanel, undoSiteBack, siteBackCopy, tookSiteBack, changeSaid, CANNOT } from './whole-site.js';
 import { FORWARDS_FILE, readsForwards, forwardChoices, forwardedByKiln, withoutForward } from './forwarding.js';
 import { commitPager, addPartRows, OLDER_LABEL, OLDER_LOADING, OLDER_FAILED, FIRST_OF_PAGE, FIRST_OF_PART } from './older-versions.js';
 
@@ -9029,7 +9029,7 @@ function openWholeSite() {
       journalAdd({ type: 'compare', target: location.pathname, expect: djb2(state.page.text), desc: 'The whole site', sha });
     } catch (err) { console.warn('[kiln] the page could not be read again', err); }
   };
-  wholeSitePanel({ ...at, modal, escapeHtml, stopped, notDone, sending: whileSending, describe: describeCommit,
+  wholeSitePanel({ ...at, modal, escapeHtml, stopped, notDone, sending: whileSending, describe: (msg) => changeSaid(msg, { root: cfg.root || '', keyName: humanizeKey }),
     waiting: () => state.pending.size + state.pendingSource.size + state.pendingStructural.length + state.pendingBinaries.size > 0,
     done: async ({ commit, look, when, before }) => {
       const gone = look.gone.includes(here);
@@ -12481,7 +12481,7 @@ img.kiln-field:hover{outline-style:solid;filter:brightness(.9)}
 .kiln-hist-more{display:flex;flex-direction:column;align-items:flex-start;margin-top:8px}
 .kiln-hist-more .kiln-dim{margin-top:6px}
 .kiln-sc-kind{border-top:1px solid #eceef1;padding:12px 0 4px}
-.kiln-sc-kind h4{margin:0 0 2px;font-size:14.5px;font-weight:650;color:#1f2937}
+.kiln-sc-kind h4.kiln-sc-head{margin:0 0 2px;font-size:14.5px;font-weight:650;color:#1f2937;text-transform:none;letter-spacing:0}
 .kiln-sc-kind>.kiln-dim{margin:0 0 6px}
 .kiln-sc-kind ul{margin:0;padding:0;list-style:none}
 .kiln-sc-kind li{padding:7px 0;font-size:13.5px;color:#374151}
@@ -12491,7 +12491,8 @@ img.kiln-field:hover{outline-style:solid;filter:brightness(.9)}
 .kiln-sc-pages{display:flex;flex-wrap:wrap;align-items:center;gap:2px 12px;margin-top:2px}
 .kiln-sc-page{background:none;border:0;padding:4px 0;font:inherit;font-size:12.5px;color:#4b5563;text-decoration:underline;text-underline-offset:2px;cursor:pointer;overflow-wrap:anywhere;text-align:left}
 .kiln-sc-page:hover{color:#111827}
-.kiln-sc-fix{margin-top:6px}
+.kiln-sc-fix{display:block;margin-top:6px;padding:6px 12px;border-radius:8px;font-size:12.5px;cursor:pointer}
+.kiln-sc-fix:disabled{opacity:.5;cursor:default}
 .kiln-sc-ok{display:block;margin-top:4px;color:#166534;font-size:13px}
 .kiln-ws-day{flex-wrap:wrap}
 .kiln-ws-day details{flex-basis:100%;margin-top:6px}
@@ -12503,12 +12504,12 @@ img.kiln-field:hover{outline-style:solid;filter:brightness(.9)}
 .kiln-ws-what li{padding:9px 0;border-top:1px solid #eceef1;font-size:14px;color:#1f2937}
 .kiln-ws-what small{display:block;margin-top:3px;font-size:12.5px;color:#6b7280;overflow-wrap:anywhere}
 .kiln-hist-acts{display:flex;gap:6px;flex:none}
-.kiln-hist-acts .kiln-btn-ghost,.kiln-cmt-thread .kiln-btn-ghost{font-size:11.5px;padding:5px 10px;white-space:nowrap}
+.kiln-hist-acts .kiln-btn-ghost,.kiln-ws-time .kiln-btn-ghost,.kiln-cmt-thread .kiln-btn-ghost{font-size:11.5px;padding:5px 10px;white-space:nowrap}
 /* Ghost buttons are styled for the dark menu — inside white modals (history
    rows) they were almost invisible. Give them real contrast there. */
-.kiln-modal-body .kiln-inv-row .kiln-btn-ghost,.kiln-modal-body .kiln-hist-acts .kiln-btn-ghost,.kiln-cmt-thread .kiln-btn-ghost{
+.kiln-modal-body :is(.kiln-inv-row,.kiln-hist-acts,.kiln-hist-more,.kiln-sc-kind) .kiln-btn-ghost,.kiln-cmt-thread .kiln-btn-ghost{
   color:#1f2937;background:#f3f4f6;border:1px solid #cfd4db;font-weight:600}
-.kiln-modal-body .kiln-inv-row .kiln-btn-ghost:hover,.kiln-modal-body .kiln-hist-acts .kiln-btn-ghost:hover,.kiln-cmt-thread .kiln-btn-ghost:hover{
+.kiln-modal-body :is(.kiln-inv-row,.kiln-hist-acts,.kiln-hist-more,.kiln-sc-kind) .kiln-btn-ghost:hover:not(:disabled),.kiln-cmt-thread .kiln-btn-ghost:hover{
   color:#fff;background:var(--kiln-accent);border-color:var(--kiln-accent)}
 .kiln-hist-live{color:#047857;font-weight:700}
 .kiln-pick-hover{outline:2px dashed #34d399!important;outline-offset:3px;cursor:copy!important}
@@ -12958,6 +12959,9 @@ body:has(#kiln-topbar){padding-top:56px!important}
 .kiln-form-panel input[type=text],.kiln-form-panel select{min-height:44px}
 .kiln-form-panel label.kiln-form-req{min-height:44px;margin-bottom:4px}
 .kiln-form-acts .kiln-btn-ghost,.kiln-form-panel #kiln-form-addfield{min-height:44px;min-width:44px}
+#kiln-ws :is(.kiln-btn-ghost,summary),.kiln-sc-kind :is(.kiln-sc-fix,.kiln-sc-page,summary){min-height:40px}
+#kiln-ws summary,.kiln-sc-kind summary{line-height:32px}
+.kiln-ws-day{gap:4px 10px}
 /* A dialog with three or four choices (a saved draft) had them all in one row,
    and the one most people want wrapped onto two lines. Two to a row, each on
    one line, with the plain primary one last, under the thumb. */

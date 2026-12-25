@@ -135,13 +135,33 @@ export async function undoSiteBack({ gh, repo, branch, commit, before }) {
 export function daysOf(commits, { now = '' } = {}) {
   const days = [];
   for (const c of commits) {
-    const at = new Date(c.commit?.author?.date || 0);
+    const at = new Date(c.commit?.committer?.date || c.commit?.author?.date || 0);
     if (c.sha === now || Number.isNaN(at.getTime())) continue;
     const day = `${at.getFullYear()}-${at.getMonth()}-${at.getDate()}`;
     if (days.at(-1)?.day !== day) days.push({ day, changes: [] });
     days.at(-1).changes.push({ sha: c.sha, at, by: oneLine(c.commit?.author?.name).replace(/\s*\(via Kiln[^)]*\)\s*$/, ''), message: c.commit?.message || '' });
   }
   return days;
+}
+
+/**
+ * A change of the site in plain words, as somebody looking at the whole site
+ * reads it. (History says it for the page it is opened on: "Took out the links
+ * to …".) `keyName` turns a part's key into its name; a line written by hand,
+ * or outside Kiln, is shown as it is.
+ */
+export function changeSaid(message, { root = '', keyName = (k) => k } = {}) {
+  const line = oneLine(message), at = (p) => placeSaid(p, root), m = (re) => re.exec(line);
+  let x;
+  if ((x = m(/^Edit ([^:]+): (.+) \(via Kiln\)$/))) {
+    const parts = [...new Set(x[2].split(', ').map(keyName))];
+    return `Edited ${at(x[1])}: ${parts.slice(0, 3).join(', ')}${parts.length > 3 ? ` and ${parts.length - 3} more` : ''}`;
+  }
+  if ((x = m(/^Delete (\S.*\.html?) \(via Kiln\)$/))) return `Deleted ${at(x[1])}`;
+  if ((x = m(/^Bring back (.+) \(via Kiln\)$/))) return `Brought back ${at(x[1])}`;
+  if ((x = m(/^Page settings: (.+) \(via Kiln\)$/))) return `Page settings of ${at(x[1])}`;
+  if ((x = m(/^Restore (\S+) to (.+) \(via Kiln\)$/))) return `Took ${at(x[1])} back to ${x[2]}`;
+  return line.replace(/\s*\(via Kiln\)$/, '').slice(0, 90) || 'A change';
 }
 
 // ─── The words ───────────────────────────────────────────────────────────────
@@ -153,7 +173,8 @@ export const momentName = (d, now = new Date()) => `on ${d.toLocaleDateString(un
 const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 /** What is about to happen, as rows for the dialog: [{ says, pages }]. */
 export function whatHappens(look, root = '') {
-  const said = (list) => list.map(p => { const s = placeSaid(p, root); return s.startsWith('/') ? s : 'The home page'; }).sort();
+  const home = (s) => !s.startsWith('/');
+  const said = (list) => list.map(p => placeSaid(p, root)).sort((a, b) => home(b) - home(a) || (a < b ? -1 : 1));
   return [
     look.changed.length && { says: `${count(look.changed.length, 'page goes', 'pages go')} back to how ${look.changed.length === 1 ? 'it was' : 'they were'}`, pages: said(look.changed) },
     look.back.length && { says: `${count(look.back.length, 'page comes', 'pages come')} back that ${look.back.length === 1 ? 'was' : 'were'} deleted since`, pages: said(look.back) },
@@ -176,7 +197,7 @@ export const siteBackCopy = ({ when, look, here }) => ({ title: 'The whole site 
 
 /**
  * The dialog. `deps`: gh, repo, branch, root, modal, escapeHtml, stopped,
- * notDone, sending, describe (a change's message in plain words), waiting()
+ * notDone, sending, describe (a change's message in plain words, changeSaid), waiting()
  * (unpublished edits on this page), and done(result) when the site was taken
  * back: { commit, look, when, before }.
  */

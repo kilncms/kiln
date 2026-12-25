@@ -43,7 +43,9 @@ Toolbar / menu features (each grantable per-editor to invited editors):
 - Repeats: add "New item", remove, reorder
 - **Page settings**
 - **History & restore** (browse commits, restore a prior version)
-- **Deleted pages** (owner only, in Search & jump and right after a delete: a deleted page's file back as it was)
+- **Deleted pages** (owner only, in Search & jump and right after a delete: a deleted page's file back as it was; the question before the delete lets its old address lead to another page)
+- **The whole site, back to an earlier day** (owner only, in Search & jump and History: pick a day, read what changes, one commit, Undo; Kiln's and the host's own files stay)
+- **Check the whole site** (owner only, in Search & jump: dead links, missing pictures, descriptions, titles, noindex, robots.txt; one press repairs a dead link on every page)
 - **Save drafts**
 - **New posts & pages** (blog + new-page templates, or one of the site's own pages when it has none)
 - **Schedule publishing** (field-level edits re-applied at fire time)
@@ -111,7 +113,7 @@ Redirects map legacy `/self-hosted`, `/kiln-cloud`, `/fully-managed` → product
 - **Named versions** — git tags `kiln/<ts>-<slug>` via the proxy; History panel
   section; sandboxed side-by-side visual restore for every restore path.
 - **Deploy-aware publish status** — `deployState()` wired into the journal; "Live ✓ —
-  view site" / "Build failed — open commit".
+  view site"; when the host could not put a change on the site, why, and "Undo this change".
 - **⌘K palette** — pages/fields/actions + site-wide text search, scope-aware.
 - **Block library** — `_blocks/*.html` + section chrome ("+ Add section", ✕ remove);
   `blocks` grant; BLOCK_SANITIZE; shared `stageSectionInsert` with gallery/events.

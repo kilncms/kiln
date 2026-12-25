@@ -127,7 +127,11 @@ Publish button is the number of things this sheet lists, so an item added, anoth
 moved and a price changed in the same list count as three. **Discard this edit**
 leaves one edit out and puts that part of the page back; for a list it discards all of
 that list's changes together. A yellow line is a warning, not a stop: a picture with no description, a link
-that goes nowhere, an empty heading. **Show me** takes you to it. You can write a line
+that goes nowhere, an empty heading. Most can be put right on the spot: **Describe it**,
+**Link to /menu**, **Take the link off**, **Put its words back**. **Show me** takes you to
+the place on the page. While the sheet is open, Kiln also looks at the page the way a
+phone shows it, and says when an edit made something worse there: a word too long for the
+screen, words cut off, words on top of others. **See it on a phone** shows you. You can write a line
 under **What changed?**, and it is saved with the change so History reads well. Then
 press the one button at the bottom. Escape or Cancel closes the sheet and keeps
 everything. Ctrl+Enter (Cmd+Enter on a Mac) publishes.
@@ -252,9 +256,10 @@ edit them the same way, and a few things read differently:
   way.
 - If something could not be saved, a box lists it with the reason. Your edit stays
   on the page, outlined in yellow.
-- If the site could not be built with your change, a box says **Build failed**. The
-  site still shows the version from before. **Undo this change** takes your change
-  out again and puts it back on the page as unpublished, so you can correct it.
+- If the site's host could not put your change on the site, a box says so, with the
+  reason when Kiln knows it. The site still shows the version from before. **Undo this
+  change** takes your change out again. When you had only just published it, it goes
+  back on the page as unpublished, so you can correct it.
 - An article or a card in a list has an **Entry** button. It can make the entry
   a draft (it comes off the site when you publish), put a draft on the site now
   or at a time you pick, move it up or down the list, copy it, show its History,

@@ -462,9 +462,28 @@ Two things worth knowing:
   is a page at that address again, nothing is written over. Pages deleted on GitHub
   or by a push are listed too. Comments, drafts and scheduled changes for the page
   wait for it; one whose time has passed goes out soon after the page comes back
-  (up to 14 days after its time), and the list says so first. Links to
-  the page that you took out of the menu or other pages are yours to put back. Only
+  (up to 14 days after its time), and the list says so first. The links that went
+  with the page come back too; ones you took out by hand are yours to put back. Only
   the site's owner can delete a page, and only the owner sees this list.
+- **Where a deleted page's address leads** — the question before a delete asks where
+  visitors go who still have the address: the home page, another page, or nowhere. The
+  lines for it go into `_redirects`, at the top, under a comment that starts with
+  `# Kiln:`, and leave it again when the page comes back or a new one takes its place.
+  It is asked on Cloudflare Pages, Netlify and Kiln's own hosting, which read that file.
+- **The whole site, back to an earlier day** — in Search & jump, and as **The whole
+  site…** in History. Pick a day, or a moment of it, and read which pages would change,
+  come back or come off the site. Nothing is written until you press **Take the whole
+  site back**. It is one new commit; **Undo** in the next dialog puts every file back,
+  and so does picking today's last change later. These stay as they are now: Kiln's own files
+  (`assets/kiln*`, `kiln.html`), the settings of your host (`_headers`, `_redirects`,
+  `netlify.toml`, `functions/` and the like), and pictures added since. A day from
+  before Kiln was set up cannot be picked.
+- **Check the whole site** — in Search & jump. Reads every page as it is in your
+  repository, 100 at a time, and lists links that lead nowhere, pictures that are
+  missing, not described or over 1.5 MB, pages without a title or a description, titles
+  used twice, pages marked `noindex`, and a `robots.txt` that keeps every search engine
+  out. A dead link in the menu is one line for all its pages, and **Lead to … instead**
+  repairs it on all of them in one commit. It does not try links to other websites.
 - **Site-wide tools** — the **Site menu** edits navigation across every page in one
   commit; **Find & replace** changes a phrase everywhere; **Page settings** edits
   title, description, and social image; **+ New** creates posts and pages from your

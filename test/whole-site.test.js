@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { makeGh } from '../src/github.js';
 import { fakeGitHub } from './github-fake.js';
 import { withFetch } from './worker-harness.js';
-import { staysAsItIs, difference, lookBack, takeSiteBack, undoSiteBack, daysOf, whatHappens, tookSiteBack, wholeSiteMessage, offersWholeSite, siteBackCopy } from '../src/editor/whole-site.js';
+import { changeSaid, staysAsItIs, difference, lookBack, takeSiteBack, undoSiteBack, daysOf, whatHappens, tookSiteBack, wholeSiteMessage, offersWholeSite, siteBackCopy } from '../src/editor/whole-site.js';
 import { deletedPager, bringBack } from '../src/editor/deleted-pages.js';
 import { deleteWithLinks } from '../src/editor/page-links.js';
 
@@ -26,7 +26,7 @@ test('the site goes back in one change: pages, pictures and styles; its workings
   await run(async (at) => {
     const look = await lookBack({ ...at, sha: then });
     assert.deepEqual([look.ok, look.changed, look.back, look.gone, look.others], [true, ['index.html'], ['about.html'], ['news.html'], 2]);
-    assert.deepEqual(whatHappens(look).map(r => [r.says, r.pages]), [['1 page goes back to how it was', ['The home page']], ['1 page comes back that was deleted since', ['/about.html']],
+    assert.deepEqual(whatHappens(look).map(r => [r.says, r.pages]), [['1 page goes back to how it was', ['the home page']], ['1 page comes back that was deleted since', ['/about.html']],
       ['1 page made since comes off the site', ['/news.html']], ['2 pictures, styles and other files go back too', []]]);
     const r = await takeSiteBack({ ...at, look, when: 'on December 24 at 7:50 PM' });
     assert.equal(r.ok, true);
@@ -113,6 +113,13 @@ test('the days, newest first; the newest change is the site as it is now and no 
   const days = daysOf([c('e', '2026-12-25T15:00:00'), c('d', '2026-12-25T09:00:00'), c('b', '2026-12-24T20:00:00'), c('a', '2026-12-24T08:00:00')], { now: 'e' });
   assert.deepEqual(days.map(d => d.changes.map(x => x.sha)), [['d'], ['b', 'a']]);
   assert.equal(days[0].changes[0].by, 'Rosa');
+});
+
+test('a change is told for the whole site, not for one of its pages', () => {
+  const keyName = (k) => k.replace(/_/g, ' ');
+  for (const [m, said] of [['Edit index.html: hero_title, intro (via Kiln)', 'Edited the home page: hero title, intro'], ['Delete about.html (via Kiln)\n\nIts links were taken out on 3 pages.', 'Deleted /about.html'],
+    ['Bring back about/index.html (via Kiln)', 'Brought back /about/'], ['Page settings: menu.html (via Kiln)', 'Page settings of /menu.html'], ['New page: News (via Kiln)', 'New page: News'],
+    ['Update menu on 4 pages (via Kiln)', 'Update menu on 4 pages'], ['fix typo', 'fix typo'], ['', 'A change']]) assert.equal(changeSaid(m, { keyName }), said);
 });
 
 test('it is the owner\'s, for sites whose pages are files, and it says what it did', () => {

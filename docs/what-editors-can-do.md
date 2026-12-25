@@ -48,7 +48,12 @@ that publish back as one more ordinary commit and returns the edits to the page.
   **Find & replace** changes a phrase everywhere at once; **Page settings** edits the
   title, description, and social image; **+ New** creates posts and pages from your
   `_templates/`, or from one of the site's own pages when there are none. The owner
-  can delete a page there, and bring it back from **Deleted pages** in Search & jump.
+  can delete a page there, choose where visitors go who still have its address, and
+  bring it back from **Deleted pages** in Search & jump.
+- **The whole site at once (the owner, in Search & jump)** — **Check the whole site**
+  lists dead links, missing or undescribed pictures and what search engines would miss,
+  and points a dead link at the right page everywhere. **The whole site, back to an
+  earlier day** shows what would change, does it in one step, and can be undone.
 - **Together** — editors see who else is online and on which page; conflicting edits
   to the same field get an explicit warning with both versions kept. **💬 Comments**
   pin review threads to any element on the live page (resolve, reopen, badges), and a
