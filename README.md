@@ -500,7 +500,7 @@ or write to hello@kilncms.com. [SECURITY.md](SECURITY.md) lists what matters mos
   nothing lists unused uploads or removes them.
 - **Renaming a page means making a new one.** There is no change of address with a
   redirect.
-- **The first-pass tagger skips tables.** Mark those by hand or in the browser.
+- **The first-pass tagger marks a table's cells, not its rows.** The words can be changed; to let people add and remove rows, mark the `<tbody>` by hand. A table of more than 300 cells is left alone.
 - **The members area needs Cloudflare Pages or Kiln's own hosting.** On Cloudflare Pages its gate is a Pages Function that you add to the site. On Kiln's hosting there is nothing to set up beyond the sign-in page: put pages under `members/` and Kiln guards them.
 - **The AI writing helper is self-hosted only**, with your own Anthropic key.
 
@@ -524,6 +524,7 @@ src/engine.js        the splice engine (parse5 offsets, batch edits, attribute e
 src/file-policy.js   which file types an invited editor may write (shared by worker and editor)
 src/github.js        transports (direct and through the worker), conflict retries, atomic commits
 src/autotag.js       the first-pass tagger behind `kiln tag`
+src/plain-words.js   what a price, an hour or a phone number looks like, for that tagger
 src/kiln.js          the script every visitor loads
 src/features.js      galleries, tag filters and the event calendar for visitors
 src/editor/          the editor

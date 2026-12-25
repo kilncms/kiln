@@ -108,7 +108,7 @@ import { askDescription, LATER_WORDS, describeOwnCopy, DESCRIBE_BUTTON, describe
 import { coverBottom, isUnder, isSiteBar } from './under-bar.js';
 import { fabSpot, isHiddenBox } from './fab-place.js';
 import { whereTo, coveredBy, nudge } from './in-view.js';
-import { findTwin, notHereWords } from './not-here.js';
+import { findTwin, notHereWords, setUpLine, onWords, linkLeaves, MAKE_LABEL } from './not-here.js';
 import { missingEvent, missingPerson, scheduleTitle, pickBarWords, removedHold, PEOPLE_WORDS, tooBigForDemo, headingVars, ADDED_CSS } from './first-edits.js';
 import { ownerWords } from './kept-words.js';
 import { demoSays, demoShort, DEMO_DRAFT_SAVED, DEMO_HISTORY_EMPTY, DEMO_HISTORY_NOTE,
@@ -1763,6 +1763,36 @@ function twinFields() {
   return out;
 }
 
+// What opens, switches or leads about the page: a press on it was for that.
+const PAGE_TOOLS = 'nav, [data-cms-menu], [role="navigation"], [role="menu"], [role="menubar"], [role="button"], [role="tab"], [role="switch"], '
+  + '[role="menuitem"], [role="option"], [role="slider"], [aria-expanded], [aria-haspopup], [aria-pressed], [data-toggle], [data-bs-toggle], [onclick], audio, video, iframe';
+
+/**
+ * A press on words or a picture that nobody has set up: said in the status
+ * line, and offered there to whoever may make it editable. The button opens
+ * the same question a pick of that part in make-editable mode does. Holds
+ * nothing back.
+ */
+function sayNotSetUp(e, at) {
+  const line = document.getElementById('kiln-status');
+  // Not over work under way, a failure, or another line's own button ("Removed. Undo").
+  if (/kiln-status--(?:saving|error)/.test(line.className) || (line.classList.contains('kiln-status--act') && !line.hidden && line.dataset.tag !== 'not-here')) return;
+  const picture = at.tagName === 'IMG';
+  const range = document.createRange();
+  const boxes = picture ? [at.getBoundingClientRect()] : [...at.childNodes].filter(n => n.nodeType === 3 && n.nodeValue.trim())
+    .flatMap(n => { range.selectNodeContents(n); return [...range.getClientRects()]; });
+  const sel = window.getSelection();
+  const canMake = canMakeEditable();
+  const el = canMake && (cfg.sandbox || (state.page?.path && state.page.text)) ? pickCandidate(at) : null;
+  const marks = '[data-cms], [data-cms-repeat], [data-cms-menu], [data-kiln-source]';
+  const says = setUpLine({ words: picture ? '' : at.innerText, picture, onIt: onWords(boxes, e.clientX, e.clientY),
+    selecting: !!sel && !sel.isCollapsed && !!sel.toString().trim(), leaves: linkLeaves(at.closest('a[href]'), location.href),
+    tool: !!at.closest(PAGE_TOOLS), canMake, target: !!el && !el.matches(marks) && !el.querySelector(marks), canEdit: !!document.querySelector('.kiln-field') });
+  if (!says) return;
+  setStatus(says.text, 'idle', { hold: 12000, tag: 'not-here',
+    ...(says.make ? { action: { label: MAKE_LABEL, title: 'Choose how it can be changed', run: () => { if (el.isConnected && !state.active) makeDialog(el); } } } : {}) });
+}
+
 /**
  * A press on a part of the page that is not editable. Nothing happens to it
  * here. Where the editor can tell it shows the same thing as a part that can
@@ -1772,14 +1802,15 @@ function twinFields() {
  * that. A press on a picture was meant for the picture: when the line
  * explains why it cannot be changed here, the link around it (often a whole
  * card, often to another site in a new tab) is held back too, so the person
- * reads the line where they are. Everything else is the page's own, as it was.
+ * reads the line where they are. Words nobody has set up are said to be that
+ * (sayNotSetUp). Everything else is the page's own, as it was.
  */
 function tapNotHere(e) {
   if (state.active || sourceActive || pickMode || e.metaKey || e.ctrlKey) return;
   const at = e.target instanceof Element ? e.target : null;
   if (!at || !document.getElementById('kiln-status') || document.documentElement.classList.contains('kiln-cmt-placing')) return;
   if (at.closest(KILN_CHROME) || at.closest('[data-cms], [data-kiln-source], input, textarea, select, button, label, summary, [contenteditable="true"]')) return;
-  if (!document.querySelector('.kiln-field')) return;   // nothing on this page is this person's to change
+  if (!document.querySelector('.kiln-field') && !canMakeEditable()) return;   // nothing on this page is this person's to change
   const picture = /^(IMG|PICTURE|VIDEO|CANVAS)$/.test(at.tagName) || !!at.closest('svg');
   // What was pressed: a picture, or an element with words of its own (not a whole section).
   const own = [...at.childNodes].some(n => n.nodeType === 3 && n.nodeValue.trim());
@@ -1802,8 +1833,10 @@ function tapNotHere(e) {
       e.stopPropagation();
     }
     setStatus(notHereWords({ same: twin.same, name: readableName(twin.field.key), list: twin.field.list ? readableName(twin.field.list) : null }), 'idle',
-      { hold: 12000, action: { label: 'Show me', title: 'Go to the part that can be changed', run: () => showChanged(where, 1600) } });
+      { hold: 12000, tag: 'not-here', action: { label: 'Show me', title: 'Go to the part that can be changed', run: () => showChanged(where, 1600) } });
+    return;
   }
+  if (words || at.tagName === 'IMG') sayNotSetUp(e, at);
 }
 document.addEventListener('click', tapNotHere, true);
 

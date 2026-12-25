@@ -508,6 +508,7 @@ const WORKER_FILES = [
   ['src', 'astro-firstpass.js'],   // firstpass.js reads a site Astro builds with it
   ['src', 'autotag.js'],
   ['src', 'builder-words.js'],   // autotag.js imports it
+  ['src', 'plain-words.js'],   // autotag.js imports it
   ['src', 'engine.js'],
   ['src', 'file-policy.js'],
   ['src', 'github.js'],
@@ -872,8 +873,8 @@ async function offerAutotag() {
    2. AI bulk-tag — paste KILN_PROMPT.md into Claude/Cursor/v0 with your repo
       and it annotates every page at once. Fastest for big sites.
    3. Auto-tag a first pass right now — a conservative, reviewable guess
-      (headings, paragraphs, images, card lists, the menu; tables are never
-      made repeatable).
+      (headings, paragraphs, images, prices, hours, phone numbers, card lists,
+      the menu; tables are never made repeatable).
 
   Either way you can add or remove editable sections any time — nothing here
   is a one-time decision.`);
