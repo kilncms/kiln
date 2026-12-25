@@ -165,8 +165,8 @@ test('what is said: that it sends nowhere, whom to ask, and what the new form ca
   assert.equal(oldFormLine(true), 'This form does not send anywhere.');
   assert.equal(oldFormLine(false), 'This form does not send anywhere. Ask the site’s owner.');
   assert.equal(leftOutLine([]), '');
-  assert.equal(leftOutLine(['Menu (PDF)']), '“Menu (PDF)” is not in the new form, which cannot ask for that.');
-  assert.equal(leftOutLine(['A', 'B', 'C']), '“A”, “B” and “C” are not in the new form, which cannot ask for those.');
+  assert.equal(leftOutLine(['Menu (PDF)']), 'The new form cannot ask for “Menu (PDF)”.');
+  assert.equal(leftOutLine(['A', 'B', 'C']), 'The new form cannot ask for “A”, “B” and “C”.');
 });
 
 test('the editor: only an owner where forms are on is offered it, never in the demo, and nothing is asked of the service on the way', () => {
