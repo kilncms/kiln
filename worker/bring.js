@@ -43,6 +43,8 @@ export const MOST_REPORT = 20000;       // characters of the report that are kep
 export const TELL_MINUTES = 45;         // how long the word a job says its numbers with is good for, and the numbers are kept
 export const MOST_TOLD = 500;           // bytes of one such message
 export const MOST_COUNTED = 5000;       // the biggest number in it
+export const MOST_PICTURE = 150000;     // bytes of one picture of a page
+export const PICTURE_DAYS = 30;         // how long the pictures of a copy are kept
 export const HOST_SECONDS = 20;        // how long the owner's mail waits for the site to go up, where the work goes on after the answer
 // How long is waited before the job is asked for again, when GitHub was busy or did not answer (ms).
 export const START_WAITS = [1500, 5000];
@@ -84,6 +86,7 @@ const SENTENCES = {
   copied_often: 'This site has been copied to Kiln several times in the last 30 days. If it is yours, write to hello@kilncms.com and we will set it up with you.',
   no_job: "Kiln could not start copying the site just now. Wait a few minutes, then press Try again on the site's row.",
   no_such_site: 'That site is not on this account. Reload this page to see your sites.',
+  no_picture: 'That picture is not here any more. Reload this page to see the ones that are.',
   no_copy: 'This site was not brought in from another address, so there is no copy to try again. Reload this page.',
   copied: 'This site is already copied. Press Edit site on its row to change it.',
   still_copying: 'Kiln is still copying this site. Give it a few minutes, then reload this page.',
@@ -91,7 +94,7 @@ const SENTENCES = {
   busy: 'Kiln is already starting the copy. Give it a minute, then reload this page.',
 };
 const STATUS = { not_set_up: 409, not_mine: 400, no_address: 400, bad_address: 400, not_web: 400, has_login: 400, not_public: 400, bad_port: 400, kiln_own: 400, bad_name: 400,
-  not_now: 429, copied_often: 429, no_job: 502, no_such_site: 404, no_copy: 404, copied: 409, still_copying: 409, no_more_tries: 409, busy: 409, edited_since: 409 };
+  not_now: 429, copied_often: 429, no_job: 502, no_such_site: 404, no_picture: 404, no_copy: 404, copied: 409, still_copying: 409, no_more_tries: 409, busy: 409, edited_since: 409 };
 
 export const bringSentence = (code) => SENTENCES[code] || SENTENCES.no_job;
 const refusal = (code) => ({ ok: false, code, status: STATUS[code] || 502, error: bringSentence(code) });
@@ -385,7 +388,75 @@ export async function copyOf(env, { accountId, id, now = Date.now() } = {}) {
   if (!site) return refusal('no_such_site');
   let row = await lastCopy(env, site.id);
   if (row && row.state === 'failed') row = await lastDone(env, site.id) || row;   // as copiesForAccount: a failed redo leaves the finished copy standing
-  return { ok: true, bring: shownCopy(row, { now, report: true, at: await lastTold(env, row) }) };
+  const pictures = row && row.state === 'done' ? await picturesOf(env, row.id) : [];
+  return { ok: true, bring: { ...shownCopy(row, { now, report: true, at: await lastTold(env, row) }), ...(pictures.length ? { pictures } : {}) } };
+}
+
+// ─── The old pages and the new ones side by side ──────────────────────────────
+//
+// For the pages that came out most different, the job sends a small picture of
+// the old page and one of the copy, once its answer was taken. They are signed
+// like the answer. One key for each, `bringpic:<job>:<n>:<side>`, where n is
+// the place in the order (0 the most different) and side is old or new. The
+// page's path is kept beside the picture, as the key's metadata, so one list of
+// the keys says which pictures there are and of what.
+
+const SIDES = ['old', 'new'];
+const PAGE = /^\/(?!\/)[^\s\\\u0000-\u001f\u007f]{0,199}$/;   // a path of the site itself, never another site's address
+const picturesFrom = (job) => `bringpic:${job}:`;
+const pictureKey = (job, n, side) => `${picturesFrom(job)}${n}:${side}`;
+
+/** What the signature of a picture covers: which one it is, a line each, and then its bytes. */
+export function signedPicture({ job, n, side, page }, bytes) {
+  const head = bytesOf(`${job}\n${n}\n${side}\n${page}\n`), all = new Uint8Array(head.length + bytes.length);
+  all.set(head); all.set(bytes, head.length);
+  return all;
+}
+
+/**
+ * POST /cloud/convert/picture?job=&n=&side=&page=: one picture, a JPEG of at
+ * most MOST_PICTURE bytes, for a copy of a site that is still there. Answers
+ * { status, body }; a wrong or missing signature is 401.
+ */
+export async function copyPictured(env, { job, n, side, page, bytes, signature } = {}) {
+  if (!(await signedRight(convertSecret(env), signedPicture({ job, n, side, page }, bytes), signature))) return { status: 401, body: { error: 'bad signature' } };
+  if (!/^[0-9a-f]{32}$/.test(job) || !/^[0-6]$/.test(n) || !SIDES.includes(side) || !PAGE.test(page)) return { status: 400, body: { error: 'not understood' } };
+  if (bytes.length > MOST_PICTURE) return { status: 413, body: { error: 'too large' } };
+  if (!(bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff)) return { status: 415, body: { error: 'not a JPEG' } };
+  try {
+    const row = await env.kiln_cloud.prepare("SELECT c.id FROM conversions c JOIN sites s ON s.id = c.site_id WHERE c.id = ? AND c.state IN ('copying', 'done')").bind(job).first();
+    if (!row) return { status: 404, body: { error: 'not found' } };
+    await env.KILN.put(pictureKey(job, n, side), bytes, { expirationTtl: PICTURE_DAYS * 86400, metadata: { page } });
+  } catch { return { status: 503, body: { error: 'try again' } }; }
+  return { status: 200, body: { ok: true } };
+}
+
+/** The pictures of a copy, the most different page first: [{ n, page, old, new }], where old and new say whether that one came. */
+async function picturesOf(env, job) {
+  const by = new Map();
+  try {
+    for (const { name, metadata } of (await env.KILN.list({ prefix: picturesFrom(job) })).keys) {
+      const [n, side] = name.slice(picturesFrom(job).length).split(':');
+      if (metadata?.page) by.set(n, { n: Number(n), page: metadata.page, old: false, new: false, ...by.get(n), [side]: true });
+    }
+  } catch { /* the report says it in words */ }
+  return [...by.values()].sort((a, b) => a.n - b.n);
+}
+
+/** GET /cloud/sites/bring/picture?site=&n=&side=: one picture of the copy the site is, for its own account: { ok: true, bytes }. */
+export async function pictureOf(env, { accountId, id, n, side } = {}) {
+  const site = await ownSite(env, accountId, id), row = site && await lastDone(env, site.id);
+  const bytes = row && /^[0-6]$/.test(n || '') && SIDES.includes(side) ? await env.KILN.get(pictureKey(row.id, n, side), 'arrayBuffer') : null;
+  return bytes ? { ok: true, bytes } : refusal(site ? 'no_picture' : 'no_such_site');
+}
+
+/** The pictures of every copy of a site go when the site is removed. Never throws: what is left goes by itself after PICTURE_DAYS. */
+export async function forgetPictures(env, siteId) {
+  try {
+    for (const { id } of (await env.kiln_cloud.prepare('SELECT id FROM conversions WHERE site_id = ?').bind(siteId).all()).results || []) {
+      for (const { name } of (await env.KILN.list({ prefix: picturesFrom(id) })).keys) await env.KILN.delete(name);
+    }
+  } catch { /* said above */ }
 }
 
 // ─── Starting the job ─────────────────────────────────────────────────────────

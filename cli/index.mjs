@@ -1018,6 +1018,8 @@ function rescueHelpText() {
                          site ends as a copy of what was read by then
     --tell <address>     for a service that waits for the copy: how far it is is sent to this
                          https address, with the word in the variable KILN_TELL_WORD
+    --pictures <dir>     keep small pictures of the pages that came out most different, the
+                         old page and the copy, in this folder (outside the copy's own)
 
   A site that draws its pages with JavaScript (Lovable, v0, Bolt and other apps)
     The server of such a site sends a page with no words on it, and a script
@@ -1629,7 +1631,7 @@ function installRoutes() {
 
 const [, , cmd, ...rest] = process.argv;
 // Flags accept --flag=value AND --flag value; bare flags become true.
-const VALUE_FLAGS = new Set(['site', 'repo', 'worker', 'from', 'name', 'out', 'delay', 'max-pages', 'max-asset-mb', 'max-total-mb', 'browser', 'check-minutes', 'max-minutes', 'tell']);
+const VALUE_FLAGS = new Set(['site', 'repo', 'worker', 'from', 'name', 'out', 'delay', 'max-pages', 'max-asset-mb', 'max-total-mb', 'browser', 'check-minutes', 'max-minutes', 'tell', 'pictures']);
 const args = {};
 const positional = [];
 for (let i = 0; i < rest.length; i++) {
