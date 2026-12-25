@@ -275,6 +275,40 @@ test('off, and "test" for an account that is not a test account: the move\'s pat
   assert.equal(moveRow(t.env).step, 'repo');
 });
 
+test('cut off right after the site moved: the five-minute job brings what was left behind, and a scheduled publish waits for it', { skip: d1Skip }, async () => {
+  const w = world('on'), tok = `atok:${'a'.repeat(64)}`, kept = async (k) => JSON.parse(await w.kv.get(k));
+  const due = Date.now() - 1000;
+  await w.kv.put(tok, JSON.stringify({ id: 'tok1', repo: FROM, name: 'Menu helper', kind: 'suggest', readonly: true, created: 1, exp: null }), { metadata: { repo: FROM } });
+  await w.kv.put(`sug:${FROM}:aaaaaaaaaaaa`, JSON.stringify({ id: 'aaaaaaaaaaaa', page: 'index.html', status: 'open' }));
+  await w.kv.put('sched:one', JSON.stringify({ repo: FROM, path: 'index.html', branch: 'main', kept: 'acct-1', at: due, edits: [] }));
+  await start(w);
+  await name(w);
+  const list = w.env.KILN.list;
+  w.env.KILN.list = async (o) => { if (o.prefix === 'atok:') throw new Error('cut off'); return list.call(w.env.KILN, o); };
+  assert.equal((await host(w)).json.move.step, 'done', 'the move itself is done');
+  assert.equal((await kept(tok)).repo, FROM);
+  assert.deepEqual({ ...(await kept(`carry:${FROM}`)), at: 0 }, { to: TO, branch: 'main', was: 'main', at: 0 });
+
+  const run = () => hushed(() => withFetch(w.hub.handler, () => worker.scheduled({ cron: '*/5 * * * *', scheduledTime: Date.now() }, w.env)));
+  await run();   // still cut off: the publish that is due is not taken for one of a site that is gone
+  assert.equal((await kept('sched:one')).repo, FROM);
+  w.env.KILN.list = list;
+  await run();
+  assert.equal((await kept(tok)).repo, TO);
+  assert.equal((await kept(`sug:${TO}:aaaaaaaaaaaa`)).page, 'index.html');
+  assert.equal(await w.kv.get(`carry:${FROM}`), null);
+
+  // A move that never got as far as the row leaves its note for a day, and touches nothing.
+  await w.kv.put(`atok:${'c'.repeat(64)}`, JSON.stringify({ id: 'tok3', repo: 'kiln-sites/stays', created: 1 }));
+  await w.kv.put('carry:kiln-sites/stays', JSON.stringify({ to: 'ada/not-there', branch: 'main', was: 'main', at: Date.now() }));
+  await run();
+  assert.equal((await kept(`atok:${'c'.repeat(64)}`)).repo, 'kiln-sites/stays');
+  assert.ok(await w.kv.get('carry:kiln-sites/stays'));
+  await w.kv.put('carry:kiln-sites/stays', JSON.stringify({ to: 'ada/not-there', branch: 'main', was: 'main', at: Date.now() - 25 * 3600e3 }));
+  await run();
+  assert.equal(await w.kv.get('carry:kiln-sites/stays'), null);
+});
+
 test('"test": a copy, a checkout and a notice for an account that is not a test account are as with the switch off', { skip: d1Skip }, async () => {
   const off = world('off'), notTest = world('test'), isTest = world('test', { test: true });
   for (const w of [off, notTest, isTest]) addSite(w.env, { id: 'site-2', plan: 'managed', status: 'trialing', kept: 1, repo: 'kiln-sites/two', origin: 'https://two.kiln-sites.workers.dev' });
@@ -294,7 +328,8 @@ test('every step: start, name the repository, the checks, the copy, the host, th
   await w.kv.put(`atok:${tok}`, JSON.stringify({ id: 'tok1', repo: FROM, rid: 1, name: 'Menu helper', paths: [''], keys: [], kind: 'suggest', readonly: true, created: 1, exp: null }), { metadata: { repo: FROM } });
   await w.kv.put(`atok:${other}`, JSON.stringify({ id: 'tok2', repo: 'eve/shop', rid: 9, name: 'Other', paths: [''], keys: [], readonly: false, created: 1, exp: null }), { metadata: { repo: 'eve/shop' } });
   await w.kv.put(`sug:${FROM}:aaaaaaaaaaaa`, JSON.stringify({ id: 'aaaaaaaaaaaa', page: 'index.html' }));
-  await w.kv.put('sched:one', JSON.stringify({ repo: FROM, path: 'index.html', branch: 'live', kept: 'acct', admin: true, at: Date.now() + 9e7, edits: [] }));
+  await w.kv.put('sched:one', JSON.stringify({ repo: FROM, path: 'index.html', branch: 'main', kept: 'acct', admin: true, at: Date.now() + 9e7, edits: [] }));
+  await w.kv.put('sched:draft', JSON.stringify({ repo: FROM, path: 'index.html', branch: 'draft', kept: 'acct', at: Date.now() + 9e7, edits: [] }));
   await w.kv.put('sched:two', JSON.stringify({ repo: 'eve/shop', path: 'index.html', branch: 'live', at: Date.now() + 9e7, edits: [] }));
   const hostingBefore = { ...w.env.kiln_cloud.db.prepare('SELECT * FROM hosting').get() };
 
@@ -347,7 +382,10 @@ test('every step: start, name the repository, the checks, the copy, the host, th
   assert.equal(await w.kv.get(`sug:${FROM}:aaaaaaaaaaaa`), null);
   const post = await kept('sched:one');
   assert.deepEqual([post.repo, post.branch, post.kept], [TO, 'main', undefined], 'a scheduled publish goes to the new files');
+  const draft = await kept('sched:draft');
+  assert.deepEqual([draft.repo, draft.branch], [TO, 'draft'], 'one for another branch does not go live by moving');
   assert.equal((await kept('sched:two')).repo, 'eve/shop');
+  assert.equal(await w.kv.get(`carry:${FROM}`), null, 'and nothing is left to bring');
   for (const k of [`firstseen:${HOST}`, 'firstseen:repo:600', 'firstseen:gh:7']) assert.ok(w.kv.map.get(k), k);
   const hostingAfter = { ...w.env.kiln_cloud.db.prepare('SELECT * FROM hosting').get() };
   assert.equal(hostingAfter.state, HOSTING_MOVED, "Kiln's hosting jobs leave the moved site alone");

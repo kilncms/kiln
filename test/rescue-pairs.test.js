@@ -51,13 +51,13 @@ function sizeOf(b) {
   return null;
 }
 
-test('pairs, in a browser: a whole run keeps the pictures beside the copy, and a page only a script draws comes first', { skip: SKIP, timeout: 120000 }, async () => {
+test('pairs, in a browser: a whole run keeps the pictures beside the copy, and the home page is always among them', { skip: SKIP, timeout: 120000 }, async () => {
   const words = 'A line of words that every visitor of this page can read. '.repeat(6);
   const html = (title, body) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${title}</title></head><body style="margin:0"><p><a href="/">Home</a> <a href="/lost/">Lost</a></p><h1>${title}</h1>${body}</body></html>`;
   const server = http.createServer((req, res) => {
     const p = req.url.replace(/\/$/, '') || '/';
     if (p === '/') return res.writeHead(200, { 'content-type': 'text/html' }).end(html('Home', `<p>${words}</p><div style="height:4000px;background:#468"></div>`));
-    // two scripts write over each other's words for ever: no copy of a moment is the page
+    // drawn by a script: a copy of a moment is not the page
     if (p === '/lost') return res.writeHead(200, { 'content-type': 'text/html' }).end(html('Lost', `<p>${words}</p><canvas id="c" width="900" height="500"></canvas><script>const x = document.getElementById('c').getContext('2d'); x.fillStyle = '#c33'; x.fillRect(0, 0, 900, 500);</script>`));
     return res.writeHead(404).end('no');
   });

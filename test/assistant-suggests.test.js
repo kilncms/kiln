@@ -249,6 +249,34 @@ test('one token has at most thirty suggestions waiting, and another token’s ar
   });
 });
 
+test('one that waits is in the owner’s list however many were decided, and the newest of those with it', async () => {
+  const w = world();
+  await w.run(async () => {
+    const at = Date.now();
+    for (let n = 0; n < 340; n++) {
+      const id = `aaaa${String(n).padStart(8, '0')}`;
+      await w.env.KILN.put(`sug:${REPO}:${id}`, JSON.stringify({ id, page: 'index.html', by: 'Helper (assistant)', assistant: { id: 'aaaa0000', name: 'Helper' }, ts: at - 1e6 + n, edits: [], status: 'declined', decided: { by: 'ada', ts: at } }), { expirationTtl: 86400 });
+    }
+    await w.env.KILN.put(`sug:${REPO}:ffff00000001`, JSON.stringify({ id: 'ffff00000001', page: 'index.html', by: 'Bo', email: 'bo@example.com', ts: at - 9e6, edits: [], status: 'open' }));
+    const got = await w.list();
+    assert.deepEqual(got.counts, { open: 1 });
+    assert.deepEqual(got.suggestions.filter(s => s.status === 'open').map(s => s.by), ['Bo']);
+    assert.equal(got.suggestions.length, 301);
+    assert.equal(got.truncated, true);
+    assert.equal(got.suggestions[0].ts, at - 1e6 + 339, 'the newest first');
+  });
+});
+
+test('a suggestion too large to be read with the others is refused in words, and nothing is kept', async () => {
+  const w = world();
+  await w.run(async () => {
+    const r = await w.edit(await w.token(), { path: '/', edits: [{ key: 'hero.lead', html: 'bread '.repeat(40000) }] });
+    assert.equal(r.status, 413);
+    assert.match(r.json.error, /more than one suggestion may hold \(200 KB\)\. Nothing was sent\./);
+    assert.equal(w.stored().length, 0);
+  });
+});
+
 test('a token taken back sends nothing more; what it sent still waits, and can be decided', async () => {
   const w = world();
   await w.run(async () => {

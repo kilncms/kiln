@@ -1110,6 +1110,9 @@ test('addresses the copy has at another place lead on, and those it answers itse
   const map = new Map([['/', 'index.html'], ['/home', 'index.html'], ['/about', 'about/index.html'], ['/old.html', 'old.html'], ['/old', 'old.html'], ['/?p=14', 'p-14/index.html'],
     ['/caf\u00e9', 'cafe/index.html'], ['/menu', 'menu-2/index.html']]);
   assert.deepEqual(addressLines(map), ['/home / 301', '/home/ / 301', '/caf%C3%A9 /cafe/ 301', '/caf%C3%A9/ /cafe/ 301', '/menu /menu-2/ 301', '/menu/ /menu-2/ 301']);
+  // what the old address had escaped stays escaped once, or the line would answer nobody
+  assert.deepEqual(addressLines(new Map([['/a%2Cb%26c', 'a-b-c/index.html'], ['/50%-off', 'sale/index.html'], ['/Caf%C3%A9', 'c/index.html']])).filter((_, i) => i % 2 === 0),
+    ['/a%2Cb%26c /a-b-c/ 301', '/50%25-off /sale/ 301', '/Caf%C3%A9 /c/ 301']);
   assert.deepEqual(redirectsThatFit(addressLines(map).join('\n')).out, []);
   assert.deepEqual(addressLines(new Map([['/shop', 'index.html'], ['/shop/a', 'a/index.html']]), '/shop'), []);
   assert.deepEqual(addressLines(new Map([['/', 'index.html'], ['/about', 'about/index.html']])), []);
