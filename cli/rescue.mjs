@@ -11,7 +11,7 @@
  *        [--keep-scripts] [--no-tag] [--dry]
  *        [--menu-shim] [--render [--browser=path]] [--try]
  *        [--no-check] [--no-menu-check] [--check-minutes=N] [--max-minutes=N]
- *        [--tell=address]
+ *        [--tell=address] [--pictures=dir]
  *
  * --render is for sites drawn by JavaScript (Lovable, v0, Bolt and other React
  * apps): each page is opened in a browser already on this machine and saved as
@@ -23,7 +23,8 @@
  * showed are made visible (visible.mjs). --no-check leaves that out.
  *
  * --tell is for a service that waits for the copy: how far it is goes to that
- * address, with the word in KILN_TELL_WORD (tell.mjs).
+ * address, with the word in KILN_TELL_WORD (tell.mjs). --pictures keeps small
+ * pictures of the pages that came out most different, old and new (pairs.mjs).
  *
  * The pure helpers (pageIdentity, mapUrls, fileToHref, cleanPage,
  * rewriteCssUrls, extractRefs, sitemapPages, sitemapIndexChildren,
@@ -1518,7 +1519,7 @@ export async function rescueCmd(startUrl, args = {}) {
   try {
     if (!startUrl) throw new Error('missing url');
     start = new URL(/^https?:\/\//i.test(startUrl) ? startUrl : `https://${startUrl}`);
-  } catch { fail('Usage: kiln rescue <url> [--out=dir] [--max-pages=N] [--delay=ms] [--max-asset-mb=N] [--max-total-mb=N] [--keep-scripts] [--no-tag] [--dry] [--menu-shim] [--render [--browser=path]] [--try] [--no-check] [--no-menu-check] [--check-minutes=N] [--max-minutes=N] [--tell=address]'); info('What each option does: npx github:kilncms/kiln#release rescue --help'); process.exit(1); }
+  } catch { fail('Usage: kiln rescue <url> [--out=dir] [--max-pages=N] [--delay=ms] [--max-asset-mb=N] [--max-total-mb=N] [--keep-scripts] [--no-tag] [--dry] [--menu-shim] [--render [--browser=path]] [--try] [--no-check] [--no-menu-check] [--check-minutes=N] [--max-minutes=N] [--tell=address] [--pictures=dir]'); info('What each option does: npx github:kilncms/kiln#release rescue --help'); process.exit(1); }
   let origin = start.origin;
   const out = args.out || `rescued-${start.hostname}`;
   const maxPages = Math.max(1, Number(args['max-pages']) || 50);
@@ -1929,7 +1930,10 @@ export async function rescueCmd(startUrl, args = {}) {
   // ── the copy beside the original, as a visitor sees both (visible.mjs) ──
   // Before anything is written: what only a script showed is put into the page
   // as it was read, and the page is then cleaned like any other.
-  let sheetText = SHOWN_CSS;
+  let sheetText = SHOWN_CSS, looking = null;   // `looking`: the browser of the comparing, kept open for the pictures at the end
+  // whatever a strange page does to the browser, the copy itself is still made
+  const stray = (e) => warn(`the comparing met an error and went on: ${String(e?.message || e).split('\n')[0]}`);
+  const goOn = (on) => { for (const what of ['unhandledRejection', 'uncaughtException']) process[on ? 'on' : 'off'](what, stray); };
   const mended = new Map();         // identity → { html, parts, sheet, opens } for pages that changed
   if (!keepScripts && args.check !== false && !args['no-check']) {
     const V = await import('./visible.mjs');
@@ -1954,9 +1958,7 @@ export async function rescueCmd(startUrl, args = {}) {
       };
       const list = [...pages].map(([id, p]) => ({ id, href: fileToHref(pageMap.get(id)), url: p.url, html: p.html, drawn: !!p.rendered }));
       tell.say('comparing', 0, list.length);
-      // whatever a strange page does to the browser, the copy itself is still made
-      const stray = (e) => warn(`the comparing met an error and went on: ${String(e?.message || e).split('\n')[0]}`);
-      process.on('unhandledRejection', stray); process.on('uncaughtException', stray);
+      goOn(true);
       try {
         compared = await V.compareAll({ checker, rules, pages: list, until: Math.min(Date.now() + minutes * 60000, stopAll), shim: !!args['menu-shim'], menus: !args['no-menu-check'], stop: stopAll,
           clean: (id, html, o) => cleanPage(html, { baseUrl: pages.get(id).url, pageMap, assetMap, folder, fileIds, ...o }).html, fetch: bring,
@@ -1974,8 +1976,8 @@ export async function rescueCmd(startUrl, args = {}) {
         ok(`compared ${n} of ${list.length} page${list.length === 1 ? '' : 's'}: ${[...mended.values()].reduce((t, r) => t + r.parts, 0)} parts made visible`);
       } catch (e) { compared = { error: `The comparing stopped: ${String(e.message).split('\n')[0]}.` }; mended.clear(); sheetText = SHOWN_CSS; warn(compared.error); }
       if (!coming.size) { nameFiles(); writeFiles(); }
-      await Promise.race([checker.close(), sleep(5000)]);
-      process.off('unhandledRejection', stray); process.off('uncaughtException', stray);
+      if (typeof args.pictures === 'string' && !compared.error) looking = checker; else await Promise.race([checker.close(), sleep(5000)]);
+      goOn(false);
     }
   }
 
@@ -2090,6 +2092,18 @@ export async function rescueCmd(startUrl, args = {}) {
     requests: renderer?.requests, sitemapNote, plainLost: plainSays, blank, elsewhere, ...shared, oldHead,
     notCopied: notCopiedOf(skippedAssets, leftBehind),
     again: { url: startUrl, args, totalBytes, maxAssetBytes, maxTotalBytes, capped: capped || filesCapped } });
+  // ── the old pages and the new ones side by side, now that the copy is whole ──
+  // A minute at most, and never past --max-minutes: the copy is what counts.
+  if (looking) {
+    goOn(true);
+    try {
+      const { pagesToShow, takePairs } = await import('./pairs.mjs'), urls = new Map([...pages].map(([id, p]) => [fileToHref(pageMap.get(id)), p.url]));
+      const n = blank.drawn ? 0 : await takePairs({ list: pagesToShow(compared.pages.values()).map(p => ({ href: p.href, url: urls.get(p.href) })), dir: args.pictures, picture: looking.picture, until: Math.min(Date.now() + 60000, share(1)) });
+      ok(`kept pictures of ${n} page${n === 1 ? '' : 's'}, old and new, in ${args.pictures}`);
+    } catch (e) { warn(`no pictures were kept: ${String(e.message).split('\n')[0]}`); }
+    await Promise.race([looking.close(), sleep(5000)]);
+    goOn(false);
+  }
   sayBlank();
   // a copy that is mostly blank pages did not work, whatever was written
   process.exit(blank.drawn ? 1 : 0);

@@ -127,7 +127,7 @@ import { readPing, receivePing, runPublicNumbers, prunePings, weeklyPing, PING_M
 import { pruneGates } from './gates.js';
 import { connectionGroup, prospectsAsk, pruneProspects, sendWaitingProspects } from './prospects.js';
 import { formsPublic, pruneForms, formsOnlyHost, formsEditor, formsForOwner } from './forms.js';
-import { readBodyCapped } from './body.js';   // the body read with a cap on its size (also forms.js)
+import { readBodyCapped, readBytesCapped } from './body.js';   // the body read with a cap on its size (also forms.js)
 import { githubTrouble, googleTrouble, troubleBody, troubleLog, githubSilent, GITHUB_DID_NOT_ANSWER, STALE_SIGN_IN, HALF_A_SIGN_IN, UNCONFIRMED_GOOGLE } from './signin-trouble.js';
 import { applyEdits, indexHtml, readValues, pageFileCandidates, safeUrl } from '../src/engine.js';
 import { changedUnderRev, changedSinceSuggested, forgetWords, isRev, rememberWords, revOf, revsAfter } from './field-words.js';
@@ -387,7 +387,7 @@ async function routeRequest(request, env, ctx) {
       // `pkcs1`: a GitHub App's private key as GitHub hands it out, rewrapped for the signer (keeps.js, for the app that makes repositories).
       // `later`: work that goes on after the answer is sent (a copied site put on Kiln's hosting, bring.js). Absent where nothing can wait.
       const later = ctx && typeof ctx.waitUntil === 'function' ? (work) => ctx.waitUntil(work) : null;
-      const r = await handleCloud(request, env, url, path, { installationToken, lookToken, readBody: readBodyCapped, editorSession: keptEditorSession, people: { list: getPeople, save: savePerson, drop: takePersonOff, pushAnswer, name: peopleName, admit: admitRepo }, page: html, pkcs1: (pem) => bufToB64(pkcs1PemToPkcs8Der(pem)), later });
+      const r = await handleCloud(request, env, url, path, { installationToken, lookToken, readBody: readBodyCapped, readBytes: readBytesCapped, editorSession: keptEditorSession, people: { list: getPeople, save: savePerson, drop: takePersonOff, pushAnswer, name: peopleName, admit: admitRepo }, page: html, pkcs1: (pem) => bufToB64(pkcs1PemToPkcs8Der(pem)), later });
       if (r) return await cors(env, request, r);
     }
 

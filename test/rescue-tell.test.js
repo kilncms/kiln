@@ -74,11 +74,12 @@ for (const how of ['answers', 'refuses', 'breaks', 'hangs']) {
   test(`tell: a copy is whole when the place it tells ${how}, says each stage in turn, and never prints the word`, { timeout: 60000 }, async () => {
     const w = await world(how), dir = path.join(TMP, how);
     try {
-      const r = await rescue([w.at, `--out=${dir}`, '--delay=0', '--no-check', `--tell=${w.at}/tell`], { KILN_TELL_WORD: WORD });
+      const r = await rescue([w.at, `--out=${dir}`, '--delay=60', '--no-check', `--tell=${w.at}/tell`], { KILN_TELL_WORD: WORD });
       assert.equal(r.code, 0, r.out);
-      for (const f of ['index.html', 'p1.html', 'p3.html']) assert.match(readFileSync(path.join(dir, f), 'utf8'), /Words of page/);
+      for (const f of ['index.html', 'p1/index.html', 'p3/index.html']) assert.match(readFileSync(path.join(dir, f), 'utf8'), /Words of page/);
       assert.equal(r.out.includes(WORD), false);
-      assert.deepEqual(w.told.map(t => t.doing), ['reading', 'files', 'putting']);
+      // (so small a copy ends a moment after "putting", and the run does not wait for that message to go)
+      assert.deepEqual(w.told.map(t => t.doing).filter(d => d !== 'putting'), ['reading', 'files']);
       assert.deepEqual(w.told[0], { say: WORD, doing: 'reading', done: 1, of: 0 }, 'how many there are is not known before the first page is read');
       if (how === 'hangs') assert.ok(r.ms < 4000 + 8000, `${r.ms} ms`);
     } finally { w.close(); }

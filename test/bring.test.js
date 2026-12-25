@@ -1110,3 +1110,72 @@ test('a word that cannot be kept does not stop the copy: the job is started with
   assert.equal((await bring(w)).status, 200);
   assert.equal('say' in w.hub.jobs[0].inputs, false);
 });
+
+// ─── The old pages and the new ones side by side ──────────────────────────────
+
+const JPEG = (n = 40, fill = 7) => Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(n, fill)]);
+/** A picture as the job sends it, signed as its script does: not the service's own code. */
+const picture = async (w, { job, n = '0', side = 'old', page = '/menu/' }, bytes = JPEG(), { secret = SECRET, signature } = {}) => {
+  const sig = signature === undefined ? `sha256=${createHmac('sha256', secret).update(`${job}\n${n}\n${side}\n${page}\n`).update(bytes).digest('hex')}` : signature;
+  const res = await worker.fetch(new Request(`https://worker.example/cloud/convert/picture?${new URLSearchParams({ job, n, side, page })}`, { method: 'POST', headers: { 'Content-Type': 'image/jpeg', ...(sig ? { 'X-Kiln-Signature': sig } : {}) }, body: bytes }), w.env);
+  return res.status;
+};
+const seePicture = (w, site, n, side, token = 'rosa') => worker.fetch(new Request(`https://worker.example/cloud/sites/bring/picture?${new URLSearchParams({ site, n, side })}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} }), w.env);
+const pictureKeys = (w) => [...w.env.KILN.map.keys()].filter(k => k.startsWith('bringpic:'));
+/** A copy that is done, with its site's id and its job's. */
+const copiedSite = async (w) => {
+  const { json } = await bring(w), { job } = w.hub.jobs[0].inputs;
+  assert.equal((await answer(w, { job, ok: true, pages: 4, rendered: false, reason: null, report: REPORT })).status, 200);
+  return { id: json.site.id, job };
+};
+
+test('side by side: the pictures the job sends are kept for 30 days, listed with the report in their order, and shown to the site\'s own account alone', { skip: d1Skip }, async () => {
+  const w = world(), { id, job } = await copiedSite(w);
+  assert.equal('pictures' in (await ask(w, 'GET', `/cloud/sites/bring?site=${id}`)).json.bring, false, 'none came yet');
+  assert.equal(await picture(w, { job, n: '1', side: 'new', page: '/' }, JPEG(50, 3)), 200);
+  assert.equal(await picture(w, { job, n: '0', side: 'old' }, JPEG(60, 200)), 200);
+  assert.equal(await picture(w, { job, n: '0', side: 'new' }, JPEG(60, 9)), 200);
+  assert.equal(Math.round((w.env.KILN.expires.get(`bringpic:${job}:0:old`) - Date.now() / 1000) / 86400), 30);
+  assert.deepEqual((await ask(w, 'GET', `/cloud/sites/bring?site=${id}`)).json.bring.pictures, [{ n: 0, page: '/menu/', old: true, new: true }, { n: 1, page: '/', old: false, new: true }]);
+  assert.equal('pictures' in (await ask(w, 'GET', '/cloud/me')).json.sites[0].bring, false, 'the list of sites stays small');
+
+  const res = await seePicture(w, id, '0', 'old');
+  assert.equal(res.status, 200);
+  assert.deepEqual(Buffer.from(await res.arrayBuffer()), JPEG(60, 200), 'the very bytes');
+  assert.deepEqual(['Content-Type', 'X-Content-Type-Options', 'Cache-Control', 'Content-Security-Policy'].map(h => res.headers.get(h)), ['image/jpeg', 'nosniff', 'private', "default-src 'none'"]);
+
+  person(w.env, 'omar', OMAR, 'acct-o');
+  assert.equal((await seePicture(w, id, '0', 'old', 'omar')).status, 404, 'another account');
+  assert.equal((await seePicture(w, id, '0', 'old', '')).status, 401, 'nobody signed in');
+  for (const [n, side] of [['1', 'old'], ['7', 'old'], ['0', 'both'], ['', ''], ['0:new', 'old']]) assert.equal((await seePicture(w, id, n, side)).status, 404, `${n} ${side}`);
+  plain(bringSentence('no_picture'));
+});
+
+test('side by side: a picture with a wrong signature, one that is too big, one that is no JPEG and one for a copy that is not there are refused and kept nowhere', { skip: d1Skip }, async () => {
+  const w = world(), { job } = await copiedSite(w);
+  assert.equal(await picture(w, { job }, JPEG(), { secret: 'another' }), 401);
+  assert.equal(await picture(w, { job }, JPEG(), { signature: '' }), 401);
+  // the signature is of this picture in this place: it is good for no other
+  const sig = `sha256=${createHmac('sha256', SECRET).update(`${job}\n0\nold\n/menu/\n`).update(JPEG()).digest('hex')}`;
+  assert.equal(await picture(w, { job, side: 'new' }, JPEG(), { signature: sig }), 401);
+  assert.equal(await picture(w, { job, page: '/about/' }, JPEG(), { signature: sig }), 401);
+  assert.equal(await picture(w, { job }, JPEG(41), { signature: sig }), 401);
+  assert.equal(await picture(w, { job }, JPEG(150000)), 413);
+  for (const bytes of [Buffer.from('<svg onload="alert(1)">'), Buffer.from([0xff, 0xd8]), Buffer.alloc(0)]) assert.equal(await picture(w, { job }, bytes), 415);
+  for (const odd of [{ n: '7' }, { n: '-1' }, { n: '01' }, { side: 'both' }, { page: '//elsewhere.example/' }, { page: '/\\elsewhere.example' }, { page: 'https://elsewhere.example/' }, { page: '/a b' }, { page: '' }, { page: `/${'a'.repeat(200)}` }]) {
+    assert.equal(await picture(w, { job, ...odd }), 400, JSON.stringify(odd));
+  }
+  assert.equal(await picture(w, { job: 'f'.repeat(32) }), 404);
+  assert.deepEqual(pictureKeys(w), []);
+  w.env.kiln_cloud.exec("UPDATE conversions SET state = 'failed'");
+  assert.equal(await picture(w, { job }), 404, 'a copy that did not work');
+});
+
+test('side by side: the pictures go when the site is removed, and none is taken after that', { skip: d1Skip }, async () => {
+  const w = world(), { id, job } = await copiedSite(w);
+  for (const side of ['old', 'new']) assert.equal(await picture(w, { job, side }), 200);
+  w.env.KILN.map.set('bringpic:somebody-else:0:old', 'x');
+  assert.equal((await ask(w, 'POST', '/cloud/sites/remove', { id })).json.ok, true);
+  assert.deepEqual(pictureKeys(w), ['bringpic:somebody-else:0:old']);
+  assert.equal(await picture(w, { job }), 404);
+});
