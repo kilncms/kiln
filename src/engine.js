@@ -527,7 +527,7 @@ export function pageFileCandidates(pathname, root = '') {
  * Edit <head> bits: page <title> and meta[name=description].
  * Splices in place; inserts the meta tag (after <title>) if missing.
  */
-export function editHead(raw, { title, description, ogImage }) {
+export function editHead(raw, { title, description, ogImage, shareTitle, shareDescription }) {
   const doc = parse(raw, { sourceCodeLocationInfo: true });
   let titleNode = null, metaDesc = null, headNode = null, ogImgNode = null;
   walk(doc, (n) => {
@@ -538,6 +538,22 @@ export function editHead(raw, { title, description, ogImage }) {
   });
   const splices = [];
   const esc = (s) => String(s).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('"', '&quot;');
+  // What a shared link shows (Facebook, messages, X) is written a second time in the head. Whatever said the same
+  // as the page's own title, description or picture goes on saying the same; words of their own stay (shareLines).
+  const was = shareLines(doc);
+  const put = (n, value) => {
+    const loc = n.sourceCodeLocation?.attrs?.content, range = loc && attrValueRange(raw, loc);
+    if (range) splices.push({ start: range.start, end: range.end, text: emitAttrValue(value, range.quote) });
+  };
+  for (const l of was.titles) {
+    if (l.follows && title !== undefined) put(l.node, followed(title, was.title, l.value));
+    else if (!l.follows && shareTitle !== undefined) put(l.node, shareTitle);
+  }
+  for (const l of was.descriptions) {
+    if (l.follows && description !== undefined) put(l.node, description);
+    else if (!l.follows && shareDescription !== undefined) put(l.node, shareDescription);
+  }
+  if (ogImage) for (const l of was.pictures) if (l.follows) put(l.node, safeUrl(ogImage));
   if (title !== undefined && titleNode?.sourceCodeLocation?.startTag && titleNode.sourceCodeLocation.endTag) {
     splices.push({ start: titleNode.sourceCodeLocation.startTag.endOffset,
       end: titleNode.sourceCodeLocation.endTag.startOffset, text: esc(title) });
@@ -583,7 +599,53 @@ export function editHead(raw, { title, description, ogImage }) {
   return out;
 }
 
-/** Read current head bits for prefilling the page-settings panel. */
+const oneSpace = (v) => String(v || '').replace(/\s+/g, ' ').trim();
+const TITLE_METAS = ['og:title', 'twitter:title'], TEXT_METAS = ['og:description', 'twitter:description'], PICTURE_METAS = ['twitter:image', 'twitter:image:src', 'og:image:secure_url'];
+
+/**
+ * The lines of the head that say again what a shared link shows, each with
+ * whether it `follows` the page's own: the same words, or, for a title, the
+ * page's title with or without the site's name behind it ("About" beside
+ * "About | Hill Bakery"). A line that does not follow has words of its own.
+ */
+function shareLines(doc) {
+  let title = '', description = '', picture = '';
+  const metas = [];
+  walk(doc, (n) => {
+    if (n.tagName === 'title' && !title && n.namespaceURI !== 'http://www.w3.org/2000/svg') title = oneSpace(n.childNodes?.[0]?.value);
+    if (n.tagName !== 'meta') return;
+    const at = (name) => n.attrs?.find(a => a.name === name)?.value;
+    const name = String(at('property') || at('name') || '').trim().toLowerCase(), value = oneSpace(at('content'));
+    if (name === 'description') description = value;
+    if (name === 'og:image') picture = value;
+    metas.push({ node: n, name, value });
+  });
+  const pick = (names, follows) => metas.filter(m => names.includes(m.name)).map(m => ({ ...m, follows: follows(m.value) }));
+  return { title,
+    titles: pick(TITLE_METAS, v => !v || v === title || siteName(title, v) !== null || siteName(v, title) !== null),
+    descriptions: pick(TEXT_METAS, v => !v || v === description),
+    pictures: pick(PICTURE_METAS, v => v === picture) };
+}
+
+/** What stands behind `short` in `long` when that is a divider and a name (" | Hill Bakery"), else null. */
+function siteName(long, short) {
+  if (!short || !long.startsWith(short)) return null;
+  const rest = long.slice(short.length);
+  return /^\s*[|·•:–—-]\s+\S/.test(rest) || /^\s+[|·•:–—-]\s*\S/.test(rest) ? rest : null;
+}
+
+/** A shared title that followed the old page title, for the new one: with or without the site's name, as it was. */
+function followed(next, old, shared) {
+  const mine = oneSpace(next), dropped = siteName(old, shared), added = siteName(shared, old);
+  if (dropped !== null) return mine.endsWith(dropped) ? mine.slice(0, -dropped.length) : mine;
+  return added !== null && !mine.endsWith(added) ? mine + added : mine;
+}
+
+/**
+ * Read current head bits for prefilling the page-settings panel. `shareTitle`
+ * and `shareDescription` are what a shared link says when that is something of
+ * its own; null when it says what the page says, or the page has no such line.
+ */
 export function readHead(raw) {
   const doc = parse(raw, { sourceCodeLocationInfo: true });
   let title = '', description = '', ogImage = '';
@@ -596,7 +658,8 @@ export function readHead(raw) {
       ogImage = n.attrs.find(a => a.name === 'content')?.value || '';
     }
   });
-  return { title, description, ogImage };
+  const own = (lines) => lines.find(l => !l.follows)?.value ?? null, share = shareLines(doc);
+  return { title, description, ogImage, shareTitle: own(share.titles), shareDescription: own(share.descriptions) };
 }
 
 function walk(node, fn) {
