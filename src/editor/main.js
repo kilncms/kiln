@@ -8718,8 +8718,12 @@ function pageSettingsPanel() {
     <h3>Page settings: ${escapeHtml(state.page.path)}</h3>
     <label>Page title (browser tab + search results)
       <input type="text" id="kiln-ps-title" value="${escapeHtml(cur.title)}"></label>
-    <label>Description (search results &amp; link previews)
+    <label>Description (search results${cur.shareDescription === null ? ' &amp; link previews' : ''})
       <input type="text" id="kiln-ps-desc" value="${escapeHtml(cur.description)}" maxlength="200"></label>
+    ${cur.shareTitle === null ? '' : `<label>Title when the page is shared
+      <input type="text" id="kiln-ps-sharetitle" value="${escapeHtml(cur.shareTitle)}"></label>`}
+    ${cur.shareDescription === null ? '' : `<label>Description when the page is shared
+      <input type="text" id="kiln-ps-sharedesc" value="${escapeHtml(cur.shareDescription)}" maxlength="300"></label>`}
     <label>Social image URL (for link previews, optional)
       <input type="text" id="kiln-ps-ogimg" value="${escapeHtml(cur.ogImage || '')}" placeholder="/assets/img/social.jpg"></label>
     <div class="kiln-modal-actions">
@@ -8736,12 +8740,13 @@ function pageSettingsPanel() {
     const title = m.querySelector('#kiln-ps-title').value;
     const description = m.querySelector('#kiln-ps-desc').value;
     const ogImage = m.querySelector('#kiln-ps-ogimg').value;
+    const shareTitle = m.querySelector('#kiln-ps-sharetitle')?.value, shareDescription = m.querySelector('#kiln-ps-sharedesc')?.value;
     const status = m.querySelector('#kiln-ps-status');
     if (cfg.sandbox) { status.textContent = demoSays('pagesettings'); return; }
     status.textContent = 'Publishing…';
     try {
       const result = await whileSending(() => editFile(state.gh, cfg.repo, state.page.path, cfg.branch || 'main',
-        (text) => editHead(text, { title, description, ogImage }),
+        (text) => editHead(text, { title, description, ogImage, shareTitle, shareDescription }),
         `Page settings: ${state.page.path} (via Kiln)`));
       if (result.unchanged) { status.textContent = 'Nothing changed.'; return; }
       await loadPageSource();
