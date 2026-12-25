@@ -8,7 +8,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  parseConfig, buildRequest, validateEditShapes, describeApiError,
+  parseConfig, buildRequest, validateEditShapes, describeApiError, makeReadings,
   formatPages, formatFields, formatEditResult, formatSiteInfo, apiFetch, redactToken,
 } from '../mcp/lib.mjs';
 
@@ -182,4 +182,47 @@ test('apiFetch: success passes the response through with an abort signal set', a
   const res = await apiFetch('https://x.dev/', {}, { fetchImpl });
   assert.equal(res.status, 200);
   assert.ok(sawSignal instanceof AbortSignal);
+});
+
+// ─── suggestions, and newer words ────────────────────────────────────────────
+
+test('makeReadings: an edit goes with the rev of what was read, or is not sent', () => {
+  const r = makeReadings();
+  const edits = [{ key: 'a', html: 'x', rev: 'made-up' }];
+  assert.match(r.prepare('/about', edits).error, /Nothing was sent.*\/about has not been read.*get_fields/);
+  r.read('/about', { path: 'about/index.html', fields: { a: { value: 'A', kind: 'field', rev: 'aa-1' }, b: { value: null, kind: 'field', rev: 'none-2' } } });
+  for (const path of ['/about', 'about', 'about/index.html', '/about/index.html']) {
+    assert.deepEqual(r.prepare(path, edits), { edits: [{ key: 'a', html: 'x', rev: 'aa-1' }], unchecked: false }, path);
+  }
+  assert.match(r.prepare('/', edits).error, /has not been read/, 'another page');
+  assert.match(r.prepare('/about', [...edits, { key: 'c', html: 'x' }]).error, /Nothing was sent: c was not among the fields/);
+  r.learn('/about', { revs: { a: 'aa-9', b: null } });
+  assert.equal(r.prepare('/about', edits).edits[0].rev, 'aa-9');
+  assert.match(r.prepare('/about', [{ key: 'b', attr: 'src', value: 'x' }]).error, /b was not among/);
+  r.learn('/about', { changed: [{ key: 'a', current: 'Z', rev: 'zz-1' }] });
+  assert.equal(r.prepare('/about', edits).edits[0].rev, 'zz-1');
+  // A service from before revs: nothing to send back, and it is said.
+  r.read('/', { path: 'index.html', fields: { a: { value: 'A', kind: 'field' } } });
+  assert.deepEqual(r.prepare('/', edits), { edits: [{ key: 'a', html: 'x' }], unchecked: true });
+});
+
+test('a suggestion, changed words and a full queue are each said for what they are', () => {
+  const out = formatEditResult({ suggested: true, id: 'abcd12345678', page: 'index.html', keys: ['a', 'b'], skipped: [{ key: 'c', reason: 'key not found in source' }], waiting: 2 });
+  assert.match(out, /^Suggested, NOT published\. Nothing on the site has changed\./);
+  assert.match(out, /Waiting: a, b/);
+  assert.match(out, /c \(key not found in source\)/);
+  assert.doesNotMatch(out, /Committed|\[object Object\]/);
+  const changed = describeApiError(409, { error: 'x', code: 'changed', changed: [{ key: 'a', current: 'New', rev: 'r-1' }, { key: 'b', attr: 'href', current: null, rev: null }] });
+  assert.match(changed, /Nothing was written/);
+  assert.match(changed, /- a: "New"\n- b \(href\): no longer on the page/);
+  assert.doesNotMatch(changed, /safe to retry/);
+  assert.match(describeApiError(409, { error: 'Thirty wait.', code: 'too_many_waiting' }), /Do not retry/);
+});
+
+test('site_info says what becomes of an edit', () => {
+  const info = (kind) => formatSiteInfo('https://a.example', 'f'.repeat(64), { ok: true, body: { pages: [], ...(kind && { token: { name: 'x', kind } }) } });
+  assert.match(info('read'), /only reads/);
+  assert.match(info('suggest'), /waits until the site's owner approves/);
+  assert.match(info('publish'), /goes live at once/);
+  assert.match(info(), /a read-only token gets 403/);
 });

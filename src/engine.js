@@ -108,6 +108,7 @@ export function indexHtml(raw) {
       range: { start: loc.startOffset, end: loc.endOffset },
       inner: null,
       attrs: new Map(),
+      has: new Map(node.attrs.map(a => [a.name, a.value])),   // every attribute with its value as a browser reads it
     };
 
     if (loc.startTag && !VOID_TAGS.has(node.tagName)) {
@@ -517,6 +518,21 @@ export function readValues(raw) {
     values[key] = f.inner ? raw.slice(f.inner.start, f.inner.end) : null;
   }
   return values;
+}
+
+/**
+ * What each of `edits` would replace, in the same order: the inner HTML of its
+ * part, or the attribute's value as a browser reads it ('' when the part has no
+ * such attribute). null when the part is not on the page, or holds no words
+ * (a picture).
+ */
+export function wordsUnder(raw, edits, fields = indexHtml(raw).fields) {
+  return edits.map(e => {
+    const f = fields.get(e.key);
+    if (!f) return null;
+    if (e.attr !== undefined) return f.has.get(String(e.attr)) ?? '';
+    return f.inner ? raw.slice(f.inner.start, f.inner.end) : null;
+  });
 }
 
 /**

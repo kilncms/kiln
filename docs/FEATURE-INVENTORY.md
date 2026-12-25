@@ -122,7 +122,11 @@ Redirects map legacy `/self-hosted`, `/kiln-cloud`, `/fully-managed` → product
   new-post template-fill; `ai` grant (never default).
 - **REST API Phase 0** — `atok:*` scoped tokens (SHA-256-stored), `/admin/api-tokens`
   mint/list/revoke; `GET /api/v1/pages|fields`, `PATCH /api/v1/edits` with the full
-  guard stack + sha-retry.
+  guard stack + sha-retry. Token kinds `read` / `suggest` (the default) / `publish`: a
+  suggesting token's edits go to the `sug:*` queue (202, at most 30 waiting per token).
+- **Newer words are never replaced silently** (`worker/field-words.js`) — a `rev` per
+  field, 409 `changed` on a stale one; suggestions remember the words they replace, and
+  approving over changed ones asks the owner first.
 - **kiln-mcp** (`mcp/`) — stdio MCP server over the REST API (list_pages, get_fields,
   edit_fields, site_info).
 - **CLI**: `kiln rescue <url>` (crawl/clean/localize/tag a builder-hosted site) ·

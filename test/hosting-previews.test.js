@@ -768,7 +768,8 @@ test('previews: the route that records an owner\'s decision takes the preview do
   const src = readFileSync(new URL('../worker/index.js', import.meta.url), 'utf8');
   const route = src.slice(src.indexOf('async function suggestionDecide('), src.indexOf('// ─── AI assist'));
   assert.equal(route.split('await previewSettled(env, repo, sug);').length - 1, 2, 'after a decline and after an approval');
-  for (const part of route.split('await previewSettled(env, repo, sug);').slice(0, 2)) assert.match(part.slice(-80), /await found\.save\(sug\);\s*$/, 'only once the decision is written down');
+  for (const part of route.split('await previewSettled(env, repo, sug);').slice(0, 2)) assert.match(part.slice(-80), /await settle\('(declined|approved)'\);\s*$/, 'only once the decision is written down');
+  assert.match(route, /const settle = async \(status\) => \{[^}]*await found\.save\(sug, /, 'which is what settle does');
   const settled = src.slice(src.indexOf('async function previewSettled('), src.indexOf('async function suggestionDecide('));
   assert.match(settled, /other\.id !== sug\.id && other\.status === 'open' && other\.branch === sug\.branch\) return;/, 'another suggestion waiting on the same branch keeps the preview');
   assert.match(settled, /try \{[\s\S]*await previewDecided\(env, \{ repo, branch: sug\.branch \}\);[\s\S]*\} catch/, 'and it never fails the decision');

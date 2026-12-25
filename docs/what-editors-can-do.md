@@ -107,11 +107,21 @@ changed, and a picture that a page's styles put behind its banner stays.
 ## The API, and safe AI write access
 
 The page is the schema: `GET /api/v1/fields?path=/` returns a page's editable
-fields as JSON, `PATCH /api/v1/edits` writes them back as a sanitized, attributed
-git commit. Owners mint tokens scoped by path, section keys, read-only, and expiry
-— a token is a headless, scoped editor session, and it inherits every guard the
-proxy applies to humans. On top of it, [`mcp/`](../mcp/README.md) ships **kiln-mcp**:
-point Claude (or any MCP client) at your site and every AI edit is field-scoped,
-script-proof, and one `git revert` from gone. "Every Monday, update the specials
+fields as JSON, and `PATCH /api/v1/edits` sends changes back. Owners mint tokens scoped
+by path, section keys and expiry — a token is a headless, scoped editor session, and it
+inherits every guard the proxy applies to humans. Each token is one of three kinds: it
+**reads only**, it **suggests** and the owner approves, or it **publishes by itself**, as
+a sanitized, attributed git commit. A new token suggests unless you say otherwise. What
+it suggests waits in **Suggestions** in the editor, beside what suggest-only editors sent,
+under the token's name with "(assistant)" after it.
+
+Newer words are not replaced unseen. A script can send back the fingerprint (`rev`) a
+field came with, and is refused if the words have changed since. When the words changed
+after something was suggested, by a person or an assistant, **Approve** first shows the
+words then, the words now and the suggested ones.
+
+On top of the API, [`mcp/`](../mcp/README.md) ships **kiln-mcp**: point Claude (or any
+MCP client) at your site and every AI edit is field-scoped and script-proof, and waits
+for your yes or is one `git revert` from gone, whichever you chose. "Every Monday, update the specials
 from the sheet" is now a cron job, not a chore. Details in
 [API-VISION.md](API-VISION.md).
