@@ -96,7 +96,7 @@ test('questions: no browser box is left where the four were', () => {
   assert.match(comments, /askFirst\(showModal, ownDialogCopy\('delete-thread'\)\)/);
   const suggest = read('suggest.js');
   assert.equal(/window\.prompt\('Note for the editor/.test(suggest), false);
-  assert.match(suggest, /askFirst\(deps\.modal, ownDialogCopy\('decline'\)\)/);
+  assert.match(suggest, /askFirst\(deps\.modal, ownDialogCopy\('decline', \{ assistant: !!sug\.assistant \}\)\)/);
   // deleting a page
   const settings = main.slice(main.indexOf('function pageSettingsPanel('), main.indexOf('function findReplacePanel('));
   assert.equal(/\b(confirm|prompt)\(/.test(settings), false);

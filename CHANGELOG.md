@@ -6,6 +6,17 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- An assistant suggests, the owner approves. An API token now has a kind: `read`, `suggest` or `publish`. What a token that suggests sends to `PATCH /api/v1/edits` passes the same checks as before, and then waits in the editor under Suggestions, as "Suggested by Claude for the menu (assistant)", until the owner approves or declines it. The answer is 202 with `suggested: true` and no commit. One token can have 30 suggestions waiting; decided ones are deleted after 30 days.
+- `GET /api/v1/fields` gives each field a `rev`, a short fingerprint of its words and attributes. An edit that sends it back is refused with 409 `changed` when the words are others by then, with the current words in the answer, and nothing of the call is written. `kiln-mcp` always sends it, and asks for the page to be read first when it was not. An edit without a `rev` works as before.
+- A suggestion remembers the words it would replace, whoever made it. When they have changed by the time the owner presses Approve, nothing is published yet: the dialog shows the words then, the words now and the suggested ones, and the owner chooses "Use the suggestion" or "Decline". Before, the newer words were replaced without a word. In an editor older than this one, the first press says that the page changed, and pressing Approve again publishes.
+- `GET /api/v1/pages` also says the token's name and kind, and `site_info` in `kiln-mcp` tells the assistant what will become of its edits.
+
+### Changed
+
+- **A new API token suggests unless you ask for something else.** A script that makes its own tokens and publishes with them has to ask for `"kind": "publish"`; `"readonly": false` is not enough. `"readonly": true` still makes one that only reads. Every token that exists keeps doing what it did.
+
 ### Fixed
 
 - `kiln rescue` and bringing a website over: pictures from Wix, Cloudinary and other services that write commas into a picture's address come across. A picture's list of files (`srcset`) was cut at every comma, so every address in it fell to pieces, and a browser that follows the list showed no picture at all. The list is now read the way a browser reads it, by one reader for the copier and the editor (`src/srcset.js`). A Wix site that was copied before has to be copied again to get its pictures.
