@@ -52,6 +52,7 @@ import { initAssist, openAssistMenu, assistAltText, draftFill } from './assist.j
 import { initBlocks } from './blocks.js';
 import { publishLabel, editCommitMessage, setCommitMessage, setCommitLine, goingLiveLabel, TAKES, sayLonger, initGuide, guideSync, guidePublished, guideUndone, guideWaiting, START_URL, START_LABEL } from './firstrun.js';
 import { revertPublish, publishRecord, restage } from './undo-publish.js';
+import { phoneLook, saysTrouble } from './phone-look.js';
 import { withAlt, withoutLink, withHref, meantPage, meantPart } from './warning-fixes.js';
 import { BUILD_FAILED_LINE, buildFailedCopy, takeBack as takeChangeBack, TAKEN_BACK, TAKEN_BACK_CHANGED, TAKEN_BACK_MANY } from './build-failed.js';
 import { latestStamp, isStale, UPDATE_COMMAND } from './update-check.js';
@@ -303,6 +304,8 @@ const draftResumedKey = () => `kiln_draft_resumed:${cfg.repo}:${state.page.path}
 // answer has come without saying (an older service), or null while no answer
 // has come (aiHere, noteAi). Start-up reaches it through hasFeature('ai').
 let aiKnown = null;
+// The look on a phone (phoneFor): made once per page, so the page's file is read once.
+let phoneLooker = null;
 
 init().catch(err => {
   console.error('[kiln]', err);
@@ -4041,6 +4044,46 @@ function checkEditedLinks(items, add) {
   }
 }
 
+/**
+ * The edits that wait on this page, as phone-look.js puts them into the page's
+ * file: what each part held before and what it holds now. A picture that is
+ * not uploaded yet is shown from this browser, as it is on the page.
+ */
+function editsForPhone() {
+  const quoted = (v) => `"${String(v).replace(/["\\]/g, '\\$&')}"`;
+  const out = [];
+  for (const [key, v] of withOpenBox(state.pending)) {
+    const el = elementForKey(key);
+    const name = el?.getAttribute('data-cms-repeat') === key ? 'data-cms-repeat' : 'data-cms';
+    const before = {}, after = {};
+    if (v.html !== undefined) {
+      before.html = state.undoBase.get(key) ?? null;
+      const box = document.createElement('template');
+      box.innerHTML = v.html;
+      const here = new Map([...(el?.querySelectorAll('img[data-kiln-src]') || [])].map(i => [i.getAttribute('data-kiln-src'), i.src]));
+      for (const img of box.content.querySelectorAll('img')) if (here.has(img.getAttribute('src'))) { img.src = here.get(img.getAttribute('src')); img.removeAttribute('srcset'); }
+      after.html = box.innerHTML;
+    }
+    if (v.attrs) {
+      before.attrs = Object.fromEntries(Object.keys(v.attrs).map(a => [a, attrBefore(key, a)]));
+      after.attrs = { ...v.attrs, ...('src' in v.attrs && el?.src ? { src: el.src } : {}) };
+    }
+    out.push({ id: key, sel: `[${name}=${quoted(key)}]`, before, after });
+  }
+  for (const [ref, v] of state.pendingSource) {
+    const f = state.sourceFields?.get(ref);
+    if (!f?.els?.length || f.hidden || f.picture || v.md || f.els.some(el => el.children.length)) continue;   // plain words only
+    out.push({ id: 'source:' + ref, sel: `[${SOURCE_ATTR}=${quoted(ref)}]`, before: { text: f.shown }, after: { text: String(v.value ?? '') } });
+  }
+  return out;
+}
+/** The look on a phone, for somebody who edits on a wide screen: on a phone the page itself shows it. */
+function phoneFor() {
+  if (isMobileEditor() || !editsForPhone().length) return null;
+  phoneLooker ||= phoneLook({ address: () => location.href.split('#')[0], parts: editsForPhone });
+  return phoneLooker;
+}
+
 /** Every Publish control comes here: show what will change, then publish it. */
 function requestPublish() {
   if (state.active) commitEdit(state.active, state.active.getAttribute('data-cms'));
@@ -4065,7 +4108,11 @@ function requestPublish() {
       if (suggest && (n || state.pendingStructural.length)) return 'A suggestion carries text edits only. New pictures and added sections stay here until an owner publishes them.';
       return n && !rows ? `${n} uploaded file${n > 1 ? 's' : ''} will be added to the site.` : '';
     },
-    checks: checkEditedLinks,
+    checks: (items, add) => {
+      checkEditedLinks(items, add);
+      phoneFor()?.check(items.map(i => i.id), (id, kind) => add(id, { kind: 'phone', phone: true, text: saysTrouble(kind) }));
+    },
+    phone: phoneFor(),
     jump: (item) => {
       document.querySelector('#kiln-modal [data-close]')?.click();
       const el = item.key ? elementForKey(item.key) : sourceFieldEls(state.sourceFields?.get(item.sourceRef))[0];
