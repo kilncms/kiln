@@ -17,7 +17,7 @@ import DOMPurify from 'dompurify';
 import { indexHtml, applyEdits, attrNameAllowed, pageFileCandidates, editHead, readHead, readValues, findNthTag, annotateNthTag, appendIntoNthTag, insertAfterNthTag, removeAnnotations, removeKilnSection, replaceKilnForm, removeKilnForm, kilnFormNeverClosed } from '../engine.js';
 import { FORM_TYPES, FORM_TEMPLATES, fromTemplate, formForService, formProblem, formHtml as kilnFormHtml, formSection, buttonTextOf, pageHasForm, offFormsOn, formsBroughtBack, formIsBehind, FORM_LOOK_CSS } from './forms-panel.js';
 import {
-  makeGh, getFile, resolvePageFile, editFile, putFile, putBinaryFile, commitFiles, commitFresh, deployState,
+  makeGh, getFile, resolvePageFile, editFile, putFile, putBinaryFile, commitFiles, commitFresh, deployStory,
 } from '../github.js';
 import { publishSet, setStepText, setConflictText, SET_FILES_MAX } from './publish-set.js';
 import { waitingPages, dropPage, keptFor, wayNow, wayOffered, setWay, WAYS, togetherLabel, leaveIsSafe, backLine, NO_ROOM_TEXT, wayShowsWaiting, showWaitingLater, waitingLaterOpens } from './waiting.js';
@@ -52,6 +52,9 @@ import { initAssist, openAssistMenu, assistAltText, draftFill } from './assist.j
 import { initBlocks } from './blocks.js';
 import { publishLabel, editCommitMessage, setCommitMessage, setCommitLine, goingLiveLabel, TAKES, sayLonger, initGuide, guideSync, guidePublished, guideUndone, guideWaiting, START_URL, START_LABEL } from './firstrun.js';
 import { revertPublish, publishRecord, restage } from './undo-publish.js';
+import { phoneLook, saysTrouble } from './phone-look.js';
+import { withAlt, withoutLink, withHref, meantPage, meantPart } from './warning-fixes.js';
+import { BUILD_FAILED_LINE, buildFailedCopy, takeBack as takeChangeBack, TAKEN_BACK, TAKEN_BACK_CHANGED, TAKEN_BACK_MANY } from './build-failed.js';
 import { latestStamp, isStale, UPDATE_COMMAND } from './update-check.js';
 import { hasGrant, offersMakeEditable, helpUrl, startLine, offersMenu, offersNewPage } from './grants.js';
 import { limitsSaid, nothingToChange } from './your-pages.js';
@@ -301,6 +304,8 @@ const draftResumedKey = () => `kiln_draft_resumed:${cfg.repo}:${state.page.path}
 // answer has come without saying (an older service), or null while no answer
 // has come (aiHere, noteAi). Start-up reaches it through hasFeature('ai').
 let aiKnown = null;
+// The look on a phone (phoneFor): made once per page, so the page's file is read once.
+let phoneLooker = null;
 
 init().catch(err => {
   console.error('[kiln]', err);
@@ -3939,7 +3944,7 @@ function publishItems({ light = false } = {}) {
       now.forEach((img, i) => {
         const changed = was.length === now.length ? was[i].src !== img.src : !was.some(w => w.src === img.src);
         if (changed && was.length === now.length && !isList) parts.push({ type: 'image', before: was[i].src, after: live[i]?.currentSrc || live[i]?.src || img.src });
-        images.push({ alt: img.alt, changed });
+        images.push({ alt: img.alt, changed, n: i, file: fileOf(img.src) });
       });
       links.push(...linkProblems(v.html, location.origin));
     }
@@ -3947,23 +3952,26 @@ function publishItems({ light = false } = {}) {
       const a = v.attrs;
       if ('src' in a) {
         parts.push({ type: 'image', before: attrBefore(key, 'src') || '', after: el?.currentSrc || el?.getAttribute('src') || a.src });
-        images.push({ alt: a.alt ?? el?.getAttribute('alt'), changed: true });
+        images.push({ alt: a.alt ?? el?.getAttribute('alt'), changed: true, n: null, file: fileOf(a.src) });
       }
       if ('alt' in a && (attrBefore(key, 'alt') ?? '') !== a.alt) parts.push({ type: 'text', name: 'Picture description', before: attrBefore(key, 'alt') ?? '', after: a.alt });
       if ('href' in a) {
         parts.push({ type: 'text', name: 'Link goes to', before: attrBefore(key, 'href') ?? '', after: a.href });
-        links.push(...linkProblems(`<a href="${escapeHtml(a.href)}">${escapeHtml(el?.innerText || 'this link')}</a>`, location.origin));
+        links.push(...linkProblems(`<a href="${escapeHtml(a.href)}">${escapeHtml(el?.innerText || 'this link')}</a>`, location.origin).map(l => ({ ...l, n: null })));
       }
       // a resize on its own; a new picture brings its own size along and needs no second line
       if (!('src' in a) && Object.keys(a).some(n => !['alt', 'href', 'data-kiln-src'].includes(n))) parts.push({ type: 'note', text: 'Size or layout changed.' });
     }
     if (!parts.length) parts.push({ type: 'note', text: 'Changed.' });
-    warnings.push(...itemWarnings({ tag: isList ? '' : el?.tagName, afterText, images }));
+    for (const w of itemWarnings({ tag: isList ? '' : el?.tagName, afterText, images })) warnings.push({ ...w, fixes: light ? [] : fixesFor(key, w) });
     for (const l of links) {
-      if (l.problem === 'empty') warnings.push({ kind: 'link', text: `The link “${l.text}” goes nowhere.` });
+      if (l.problem === 'empty') warnings.push({ kind: 'link', text: `The link “${l.text}” goes nowhere.`, fixes: linkFixes(key, l) });
       else if (l.problem === 'anchor') {
-        const id = decodeURIComponent(l.href.slice(1));
-        if (!document.getElementById(id) && !document.getElementsByName(id).length) warnings.push({ kind: 'link', text: `The link “${l.text}” points to a part of this page that is not there.` });
+        const id = safeDecode(l.href.slice(1));
+        if (!document.getElementById(id) && !document.getElementsByName(id).length) {
+          const part = light ? null : meantPart(id, [...document.querySelectorAll('[id]')].filter(n => !n.closest(KILN_CHROME)).map(n => n.id));
+          warnings.push({ kind: 'link', text: `The link “${l.text}” points to a part of this page that is not there.`, fixes: linkFixes(key, l, part ? `#${encodeURIComponent(part)}` : null) });
+        }
       }
     }
     items.push({ id: key, key, label: readableName(key), parts, warnings, links: links.filter(l => l.problem === 'check'), drop: () => dropPending(key) });
@@ -3997,7 +4005,56 @@ function publishItems({ light = false } = {}) {
   return items;
 }
 
+const safeDecode = (v) => { try { return decodeURIComponent(v); } catch { return v; } };
+const fileOf = (src) => safeDecode(String(src || '').split(/[?#]/)[0].split('/').pop()).slice(0, 40);
+
+/** Change an edit that is waiting, from the publish sheet: on the page, in what will be published, and as one step Undo takes back. */
+function amendPending(key, { html, attrs }) {
+  const entry = state.pending.get(key);
+  if (!entry) return;
+  const copy = (v) => JSON.parse(JSON.stringify(v));
+  const step = { key, prevEntry: copy(entry), nextEntry: copy(entry) };
+  if (html !== undefined) { step.nextEntry.html = html; step.beforeHtml = entry.html; step.afterHtml = html; }
+  if (attrs) {
+    step.nextEntry.attrs = { ...(entry.attrs || {}), ...attrs };
+    step.attrsBefore = {};
+    for (const a of Object.keys(attrs)) step.attrsBefore[a] = entry.attrs && a in entry.attrs ? entry.attrs[a] : attrBefore(key, a);
+    step.attrsAfter = { ...attrs };
+  }
+  applyUndoStep(step, 'after');
+  pushUndoEntry({ steps: [step] });
+  refreshPublishButton();
+}
+
+/** What the sheet offers for a picture without a description, and for a heading left empty (warning-fixes.js). */
+function fixesFor(key, w) {
+  if (w.kind === 'empty-heading') return [{ label: 'Put its words back', run: () => dropPending(key) }];
+  if (w.kind !== 'no-alt' || w.n === undefined) return [];
+  return [{ label: 'Describe it', ask: { label: 'What is in the picture?', placeholder: 'A loaf of rye bread' },
+    run: (text) => amendPending(key, w.n === null ? { attrs: { alt: text } } : { html: withAlt(state.pending.get(key)?.html, w.n, text) }) }];
+}
+
+/** What it offers for a link that leads nowhere: the address that was surely meant (`better`), and the link taken off or its old address back. */
+function linkFixes(key, l, better = null) {
+  const now = () => state.pending.get(key)?.html;
+  const own = l.n === null, old = own ? attrBefore(key, 'href') : null;
+  return [
+    ...(better ? [{ label: `Link to ${safeDecode(better)}`, run: () => amendPending(key, own ? { attrs: { href: better } } : { html: withHref(now(), l.n, better) }) }] : []),
+    ...(own ? (old && old !== l.href ? [{ label: 'Put the old address back', run: () => amendPending(key, { attrs: { href: old } }) }] : [])
+      : [{ label: 'Take the link off', run: () => amendPending(key, { html: withoutLink(now(), l.n) }) }]),
+  ];
+}
+
 const linkSeen = new Map();   // address → true (answers) | false (404), for this page load
+/** Whether this site has something at an address: true, false (404), or null when it cannot be told. */
+async function siteHas(address) {
+  if (linkSeen.has(address)) return linkSeen.get(address);
+  try {
+    const res = await fetch(address, { method: 'HEAD', cache: 'no-store' });
+    linkSeen.set(address, res.status !== 404);
+    return linkSeen.get(address);
+  } catch { return null; /* offline or blocked: say nothing rather than guess */ }
+}
 /** Slow warnings: ask this site whether each internal link in an edit exists. */
 function checkEditedLinks(items, add) {
   let budget = 8;
@@ -4006,16 +4063,58 @@ function checkEditedLinks(items, add) {
       let url;
       try { url = new URL(l.href, location.href); } catch { continue; }
       if (url.origin !== location.origin) continue;
-      const key = url.origin + url.pathname;
-      const say = () => add(item.id, { kind: 'link', text: `The link “${l.text}” goes to ${url.pathname}, which is not on this site.` });
-      if (linkSeen.has(key)) { if (!linkSeen.get(key)) say(); continue; }
-      if (budget-- <= 0) return;
-      fetch(key, { method: 'HEAD', cache: 'no-store' }).then(res => {
-        linkSeen.set(key, res.status !== 404);
-        if (res.status === 404) say();
-      }).catch(() => { /* offline or blocked: say nothing rather than guess */ });
+      const address = url.origin + url.pathname;
+      if (!linkSeen.has(address) && budget-- <= 0) return;
+      siteHas(address).then(async (there) => {
+        if (there !== false) return;
+        // A page that is surely the one that was meant is offered, once it is seen to answer.
+        let better = null;
+        const page = meantPage(url.pathname, await listSitePages().catch(() => []), cfg.root || '');
+        for (const t of page?.tries || []) if (await siteHas(url.origin + t) === true) { better = t + url.hash; break; }
+        add(item.id, { kind: 'link', text: `The link “${l.text}” goes to ${safeDecode(url.pathname)}, which is not on this site.`, fixes: linkFixes(item.key, l, better) });
+      });
     }
   }
+}
+
+/**
+ * The edits that wait on this page, as phone-look.js puts them into the page's
+ * file: what each part held before and what it holds now. A picture that is
+ * not uploaded yet is shown from this browser, as it is on the page.
+ */
+function editsForPhone() {
+  const quoted = (v) => `"${String(v).replace(/["\\]/g, '\\$&')}"`;
+  const out = [];
+  for (const [key, v] of withOpenBox(state.pending)) {
+    const el = elementForKey(key);
+    const name = el?.getAttribute('data-cms-repeat') === key ? 'data-cms-repeat' : 'data-cms';
+    const before = {}, after = {};
+    if (v.html !== undefined) {
+      before.html = state.undoBase.get(key) ?? null;
+      const box = document.createElement('template');
+      box.innerHTML = v.html;
+      const here = new Map([...(el?.querySelectorAll('img[data-kiln-src]') || [])].map(i => [i.getAttribute('data-kiln-src'), i.src]));
+      for (const img of box.content.querySelectorAll('img')) if (here.has(img.getAttribute('src'))) { img.src = here.get(img.getAttribute('src')); img.removeAttribute('srcset'); }
+      after.html = box.innerHTML;
+    }
+    if (v.attrs) {
+      before.attrs = Object.fromEntries(Object.keys(v.attrs).map(a => [a, attrBefore(key, a)]));
+      after.attrs = { ...v.attrs, ...('src' in v.attrs && el?.src ? { src: el.src } : {}) };
+    }
+    out.push({ id: key, sel: `[${name}=${quoted(key)}]`, before, after });
+  }
+  for (const [ref, v] of state.pendingSource) {
+    const f = state.sourceFields?.get(ref);
+    if (!f?.els?.length || f.hidden || f.picture || v.md || f.els.some(el => el.children.length)) continue;   // plain words only
+    out.push({ id: 'source:' + ref, sel: `[${SOURCE_ATTR}=${quoted(ref)}]`, before: { text: f.shown }, after: { text: String(v.value ?? '') } });
+  }
+  return out;
+}
+/** The look on a phone, for somebody who edits on a wide screen: on a phone the page itself shows it. */
+function phoneFor() {
+  if (isMobileEditor() || !editsForPhone().length) return null;
+  phoneLooker ||= phoneLook({ address: () => location.href.split('#')[0], parts: editsForPhone });
+  return phoneLooker;
 }
 
 /** Every Publish control comes here: show what will change, then publish it. */
@@ -4042,7 +4141,11 @@ function requestPublish() {
       if (suggest && (n || state.pendingStructural.length)) return 'A suggestion carries text edits only. New pictures and added sections stay here until an owner publishes them.';
       return n && !rows ? `${n} uploaded file${n > 1 ? 's' : ''} will be added to the site.` : '';
     },
-    checks: checkEditedLinks,
+    checks: (items, add) => {
+      checkEditedLinks(items, add);
+      phoneFor()?.check(items.map(i => i.id), (id, kind) => add(id, { kind: 'phone', phone: true, text: saysTrouble(kind) }));
+    },
+    phone: phoneFor(),
     jump: (item) => {
       document.querySelector('#kiln-modal [data-close]')?.click();
       const el = item.key ? elementForKey(item.key) : sourceFieldEls(state.sourceFields?.get(item.sourceRef))[0];
@@ -4834,7 +4937,8 @@ async function publishNow(opts = {}) {
     // One page file, one commit: that can be taken back. Shared content (many
     // files) and source files go through History instead.
     const canUndo = result && !result.unchanged && result.commit?.sha && textBefore !== null && !partialEdits.length && !hadSource;
-    if (canUndo) offerUndo({ ...record, before: textBefore, after: result.text, sha: result.commit.sha });
+    state.lastRecord = canUndo ? { ...record, before: textBefore, after: result.text, sha: result.commit.sha } : null;   // for a build that fails later, too
+    if (canUndo) offerUndo(state.lastRecord);
     else if (record.restoring) setStatus(pageRestoredLine(record.restoring), 'saved', { hold: 9000 });
     if (told && result && !result.unchanged) guidePublished(told);
     watchDeploy(result?.commit?.sha, result?.text, record.restoring ? RESTORE_DEPLOY_NAME : undefined);
@@ -7170,6 +7274,46 @@ function journalAdd(entry) {
   runJournal();
 }
 
+/**
+ * The host could not put a change on the site: said by the Kiln button, and in
+ * a notice with the way out of it (build-failed.js). While the change stays,
+ * every later publish fails with it.
+ */
+function buildFailedNotice(entry, hostSaid) {
+  setStatus(BUILD_FAILED_LINE, 'error');
+  document.getElementById('kiln-srcfail')?.remove();
+  const copy = buildFailedCopy({ desc: entry.desc, said: hostSaid, owner: mode === 'admin' });
+  const bar = document.createElement('div');
+  bar.id = 'kiln-srcfail';
+  bar.innerHTML = `
+    <div class="kiln-srcfail-head"><strong>${escapeHtml(copy.head)}</strong> ${escapeHtml(copy.text)}
+      ${mode === 'admin' && !state.kept ? `<a class="kiln-status-link" href="https://github.com/${escapeHtml(cfg.repo)}/commit/${escapeHtml(entry.sha)}" target="_blank" rel="noopener">See it on GitHub</a>` : ''}</div>
+    <div class="kiln-srcfail-row"><span>${escapeHtml(copy.what)}</span>
+      <button class="kiln-btn-ghost" id="kiln-srcfail-undo">${UNDO_ICON} ${escapeHtml(copy.undo)}</button></div>
+    <button class="kiln-btn-ghost" id="kiln-srcfail-x">Dismiss</button>`;
+  noticeColumn().prepend(bar);
+  bar.querySelector('#kiln-srcfail-x').onclick = () => bar.remove();
+  const btn = bar.querySelector('#kiln-srcfail-undo');
+  btn.onclick = async () => {
+    btn.disabled = true;
+    // Published in this visit, as one page: the undo that also puts the edits back on the page, unpublished.
+    if (state.lastRecord?.sha === entry.sha) { bar.remove(); await undoPublish(state.lastRecord); return; }
+    setStatus('Undoing that change…', 'saving');
+    try {
+      const r = await whileSending(() => takeChangeBack({ gh: state.gh, repo: cfg.repo, branch: cfg.branch || 'main', sha: entry.sha }));
+      if (!r.ok) { setStatus(r.reason === 'changed' ? TAKEN_BACK_CHANGED : TAKEN_BACK_MANY, 'error'); return; }
+      bar.remove();
+      _sitePagesCache = null;
+      if (r.paths.includes(state.page?.path)) await loadPageSource().catch(err => console.warn('[kiln] the page could not be read back after an undo', err));
+      setStatus(TAKEN_BACK, 'saved', { hold: 12000 });
+    } catch (err) {
+      console.error('[kiln] take back', err);
+      btn.disabled = false;
+      say(err, 'undone', notDone('That change was not undone.', err));
+    }
+  };
+}
+
 let journalTimer = null;
 let journalTickN = 0;
 function runJournal() {
@@ -7197,10 +7341,9 @@ function runJournal() {
       // still decides. Polled every 2nd tick (12s) to stay polite via proxy.
       if (e.sha && !e.deployed && state.gh && journalTickN % 2 === 1) {
         try {
-          const ds = await deployState(state.gh, cfg.repo, e.sha);
+          const { state: ds, said: hostSaid } = await deployStory(state.gh, cfg.repo, e.sha);
           if (ds === 'failure' || ds === 'error') {
-            setStatus(ownerWords('Build failed. See the change on GitHub to find out why.', state.kept), 'error',
-              state.kept ? undefined : { href: `https://github.com/${cfg.repo}/commit/${e.sha}` });
+            buildFailedNotice(e, hostSaid);
             failed = true;
             continue;                       // drop the entry — it will never go live
           }
@@ -8751,8 +8894,12 @@ function pageSettingsPanel() {
     <h3>Page settings: ${escapeHtml(state.page.path)}</h3>
     <label>Page title (browser tab + search results)
       <input type="text" id="kiln-ps-title" value="${escapeHtml(cur.title)}"></label>
-    <label>Description (search results &amp; link previews)
+    <label>Description (search results${cur.shareDescription === null ? ' &amp; link previews' : ''})
       <input type="text" id="kiln-ps-desc" value="${escapeHtml(cur.description)}" maxlength="200"></label>
+    ${cur.shareTitle === null ? '' : `<label>Title when the page is shared
+      <input type="text" id="kiln-ps-sharetitle" value="${escapeHtml(cur.shareTitle)}"></label>`}
+    ${cur.shareDescription === null ? '' : `<label>Description when the page is shared
+      <input type="text" id="kiln-ps-sharedesc" value="${escapeHtml(cur.shareDescription)}" maxlength="300"></label>`}
     <label>Social image URL (for link previews, optional)
       <input type="text" id="kiln-ps-ogimg" value="${escapeHtml(cur.ogImage || '')}" placeholder="/assets/img/social.jpg"></label>
     <div class="kiln-modal-actions">
@@ -8769,12 +8916,13 @@ function pageSettingsPanel() {
     const title = m.querySelector('#kiln-ps-title').value;
     const description = m.querySelector('#kiln-ps-desc').value;
     const ogImage = m.querySelector('#kiln-ps-ogimg').value;
+    const shareTitle = m.querySelector('#kiln-ps-sharetitle')?.value, shareDescription = m.querySelector('#kiln-ps-sharedesc')?.value;
     const status = m.querySelector('#kiln-ps-status');
     if (cfg.sandbox) { status.textContent = demoSays('pagesettings'); return; }
     status.textContent = 'Publishing…';
     try {
       const result = await whileSending(() => editFile(state.gh, cfg.repo, state.page.path, cfg.branch || 'main',
-        (text) => editHead(text, { title, description, ogImage }),
+        (text) => editHead(text, { title, description, ogImage, shareTitle, shareDescription }),
         `Page settings: ${state.page.path} (via Kiln)`));
       if (result.unchanged) { status.textContent = 'Nothing changed.'; return; }
       await loadPageSource();

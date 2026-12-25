@@ -147,10 +147,10 @@ test('publish sheet: warnings for an empty heading and a picture with no descrip
   assert.deepEqual(itemWarnings({ tag: 'H2', afterText: '  ', images: [] }), [{ kind: 'empty-heading', text: 'This heading is empty.' }]);
   assert.deepEqual(itemWarnings({ tag: 'H2', afterText: 'Hello', images: [] }), []);
   assert.deepEqual(itemWarnings({ tag: 'P', afterText: '', images: [] }), [], 'an empty paragraph is not flagged');
-  assert.deepEqual(itemWarnings({ tag: 'IMG', afterText: null, images: [{ alt: '', changed: true }] }), [{ kind: 'no-alt', text: 'This picture has no description.' }]);
+  assert.deepEqual(itemWarnings({ tag: 'IMG', afterText: null, images: [{ alt: '', changed: true, n: null, file: 'a.jpg' }] }), [{ kind: 'no-alt', text: 'This picture has no description.', n: null }]);
   assert.deepEqual(itemWarnings({ tag: 'IMG', images: [{ alt: 'A loaf', changed: true }] }), []);
-  assert.deepEqual(itemWarnings({ tag: 'DIV', afterText: 'x', images: [{ alt: null, changed: true }, { alt: '', changed: true }, { alt: '', changed: false }] }),
-    [{ kind: 'no-alt', text: '2 pictures have no description.' }], 'a picture that was not touched is not flagged');
+  assert.deepEqual(itemWarnings({ tag: 'DIV', afterText: 'x', images: [{ alt: null, changed: true, n: 0, file: 'a.jpg' }, { alt: '', changed: true, n: 1, file: 'b.jpg' }, { alt: '', changed: false, n: 2, file: 'c.jpg' }] }),
+    [{ kind: 'no-alt', text: 'The picture a.jpg has no description.', n: 0 }, { kind: 'no-alt', text: 'The picture b.jpg has no description.', n: 1 }], 'a picture that was not touched is not flagged');
 });
 
 test('publish sheet: "Publish without the preview" is off by default and remembered per browser', () => {

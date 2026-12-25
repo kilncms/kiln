@@ -19,6 +19,7 @@ import { PAGE_CONTROLS, SET_CHANGED_TEXT } from './set-sheet.js';
 
 const NOTE_MAX = 140;
 const NO_PREVIEW_KEY = 'kiln_publish_nopreview';
+const PICTURES_ASKED = 4;
 
 // ─── pure helpers ────────────────────────────────────────────────────────────
 
@@ -201,38 +202,43 @@ export function imageSources(html) {
 
 /**
  * Links in a piece of HTML that go nowhere, or that need checking.
- * Returns [{ href, text, problem: 'empty' | 'anchor' | 'check' }]:
+ * Returns [{ href, text, problem: 'empty' | 'anchor' | 'check', n }], `n` its place among the links:
  * empty = no address at all; anchor = "#name" (the caller checks the page has
  * it); check = an address on this site (the caller checks it exists).
  */
 export function linkProblems(html, origin = '') {
   const out = [];
+  let n = -1;
   for (const m of String(html ?? '').matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi)) {
+    n++;
     const h = m[1].match(/\shref\s*=\s*("([^"]*)"|'([^']*)'|([^\s>]+))/i);
     const href = (h ? (h[2] ?? h[3] ?? h[4] ?? '') : '').replace(/&amp;/g, '&').trim();
     const text = stripTags(m[2]).slice(0, 40) || 'a link';
-    if (!h && !/\sname\s*=|\sid\s*=/i.test(m[1])) { out.push({ href: '', text, problem: 'empty' }); continue; }
+    if (!h && !/\sname\s*=|\sid\s*=/i.test(m[1])) { out.push({ href: '', text, problem: 'empty', n }); continue; }
     if (!h) continue;
-    if (!href || href === '#' || /^javascript:/i.test(href)) out.push({ href, text, problem: 'empty' });
-    else if (href[0] === '#') out.push({ href, text, problem: 'anchor' });
+    if (!href || href === '#' || /^javascript:/i.test(href)) out.push({ href, text, problem: 'empty', n });
+    else if (href[0] === '#') out.push({ href, text, problem: 'anchor', n });
     else if (/^(mailto:|tel:|sms:|data:|blob:)/i.test(href)) continue;
-    else if (/^(https?:)?\/\//i.test(href)) { if (origin && href.replace(/^\/\//, 'https://').startsWith(origin + '/')) out.push({ href, text, problem: 'check' }); }
-    else out.push({ href, text, problem: 'check' });
+    else if (/^(https?:)?\/\//i.test(href)) { if (origin && href.replace(/^\/\//, 'https://').startsWith(origin + '/')) out.push({ href, text, problem: 'check', n }); }
+    else out.push({ href, text, problem: 'check', n });
   }
   return out;
 }
 
 /**
  * Warnings for one edit that can be told without the network. `item` is
- * { tag, afterText, images: [{ alt }] }. Returns [{ kind, text }].
+ * { tag, afterText, images: [{ alt, n, file }] }. Returns [{ kind, text, n }]:
+ * `n` is which picture of the part it is about.
  */
 export function itemWarnings(item) {
   const out = [];
   if (/^h[1-6]$/i.test(item.tag || '') && !String(item.afterText ?? '').trim() && !(item.images || []).length) {
     out.push({ kind: 'empty-heading', text: 'This heading is empty.' });
   }
-  const noAlt = (item.images || []).filter(i => i.changed !== false && !String(i.alt ?? '').trim()).length;
-  if (noAlt) out.push({ kind: 'no-alt', text: noAlt > 1 ? `${noAlt} pictures have no description.` : 'This picture has no description.' });
+  const noAlt = (item.images || []).filter(i => i.changed !== false && !String(i.alt ?? '').trim());
+  // A few are answered one by one, each named by its file; a whole gallery is one line.
+  if (noAlt.length > PICTURES_ASKED) out.push({ kind: 'no-alt', text: `${noAlt.length} pictures have no description.` });
+  else for (const i of noAlt) out.push({ kind: 'no-alt', text: noAlt.length > 1 && i.file ? `The picture ${i.file} has no description.` : 'This picture has no description.', n: i.n });
   return out;
 }
 
@@ -281,6 +287,53 @@ function thumb(src, label) {
   return fig;
 }
 
+const SEE_PHONE = 'See it on a phone', PUT_AWAY = 'Hide the phone';
+/** Open or put away the page as a phone shows it, drawn in `row` under its control `b`. */
+async function showPhone(b, row, deps, id) {
+  const open = row.querySelector('.kiln-ps-phone');
+  if (open) { open.remove(); b.textContent = SEE_PHONE; b.setAttribute('aria-expanded', 'false'); return; }
+  const box = el('div', 'kiln-ps-phone');
+  row.append(box);
+  b.textContent = PUT_AWAY;
+  b.setAttribute('aria-expanded', 'true');
+  if (!(await deps.phone.view(box, id)) && box.isConnected) box.append(el('span', 'kiln-ps-nophone', 'The page could not be shown here.'));
+  if (box.isConnected) { box.classList.add('kiln-ps-phone--there'); box.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }
+}
+
+/**
+ * One warning: what is wrong, and what can be done about it here. `w.fixes` is
+ * [{ label, run() }] for something one press settles, or
+ * [{ label, ask: { label, placeholder }, run(text) }] for something that needs
+ * an answer: the box for it opens in the same row. `w.phone` is something that
+ * only shows on a phone: the row can show the page as a phone does.
+ */
+function warningRow(item, w, deps, rerender) {
+  const row = el('div', 'kiln-ps-warn');
+  const line = el('div', 'kiln-ps-warn-line');
+  line.append(el('span', 'kiln-ps-warn-mark', '!'), el('span', 'kiln-ps-warn-text', w.text));
+  row.append(line);
+  const acts = el('div', 'kiln-ps-warn-acts');
+  const button = (text, run) => { const b = el('button', 'kiln-ps-warn-go', text); b.type = 'button'; b.addEventListener('click', () => run(b)); acts.append(b); return b; };
+  for (const fix of w.fixes || []) {
+    if (!fix.ask) { button(fix.label, () => { fix.run(); rerender(item.id); }); continue; }
+    button(fix.label, (b) => {
+      const form = el('form', 'kiln-ps-fix'), label = el('label', null, fix.ask.label), input = el('input'), save = el('button', 'kiln-btn-publish', 'Save');
+      input.type = 'text'; input.maxLength = 300; input.autocomplete = 'off'; input.placeholder = fix.ask.placeholder || '';
+      save.type = 'submit';
+      label.append(input);
+      form.append(label, save);
+      form.addEventListener('submit', (e) => { e.preventDefault(); const text = input.value.trim(); if (!text) { input.focus(); return; } fix.run(text); rerender(item.id); });
+      b.remove();
+      row.append(form);
+      input.focus();
+    });
+  }
+  if (w.phone && deps.phone) button(SEE_PHONE, (b) => showPhone(b, row, deps, item.id));
+  else if (deps.jump) button('Show me', () => deps.jump(item, w));
+  row.append(acts);
+  return row;
+}
+
 function renderItem(item, deps, rerender) {
   const card = el('div', 'kiln-ps-item');
   card.dataset.id = item.id;
@@ -309,13 +362,7 @@ function renderItem(item, deps, rerender) {
       card.append(el('div', `kiln-ps-note kiln-ps-note--${part.tone || 'plain'}`, part.text));
     }
   }
-  for (const w of item.warnings || []) {
-    const row = el('button', 'kiln-ps-warn');
-    row.type = 'button';
-    row.append(el('span', 'kiln-ps-warn-mark', '!'), el('span', null, w.text), el('span', 'kiln-ps-warn-go', 'Show me'));
-    row.addEventListener('click', () => deps.jump(item, w));
-    card.append(row);
-  }
+  for (const w of item.warnings || []) card.append(warningRow(item, w, deps, rerender));
   return card;
 }
 
@@ -329,6 +376,7 @@ function renderItem(item, deps, rerender) {
  *   label(n)               → the primary action's words ("Publish 3 edits", "Send for review")
  *   extra()                → a line for things with no row of their own (uploads), or ''
  *   checks(items, add)     optional: slow warnings; calls add(id, { kind, text }) as they arrive
+ *   phone                  optional { view(box, id) }: the page with the edits as a phone shows it (phone-look.js)
  *   jump(item, warning)    close and take the person to the field
  *   publish(note)          do it; the sheet has already closed
  *   onChange()             the sheet opened, closed or lost an edit
@@ -337,11 +385,12 @@ function renderItem(item, deps, rerender) {
  * }
  */
 export function openPublishSheet(deps) {
-  const m = deps.modal(`<h3 id="kiln-ps-title"></h3><p class="kiln-ps-lead" id="kiln-ps-lead" hidden></p><div id="kiln-ps-list"></div>
+  const m = deps.modal(`<h3 id="kiln-ps-title"></h3><p class="kiln-ps-lead" id="kiln-ps-lead" hidden></p><div id="kiln-ps-list"></div><div id="kiln-ps-whole"></div>
     <p class="kiln-ps-extra" id="kiln-ps-extra" hidden></p>
     <label class="kiln-ps-notefield"><span>What changed?</span>
       <input type="text" id="kiln-ps-note" maxlength="${NOTE_MAX}" autocomplete="off" placeholder="${deps.suggest ? 'A line for the person who reviews it' : 'Optional. Saved with this change.'}"></label>
     <div class="kiln-modal-actions kiln-ps-actions">
+      ${deps.phone ? `<button class="kiln-ps-seephone" id="kiln-pubsheet-phone" type="button" aria-expanded="false">${SEE_PHONE}</button>` : ''}
       <button class="kiln-btn-ghost" data-close type="button">Cancel</button>
       <button class="kiln-btn-publish" id="kiln-pubsheet-go" type="button"></button>
     </div>`);
@@ -368,7 +417,19 @@ export function openPublishSheet(deps) {
     list.textContent = '';
     for (const item of items) {
       const all = [...(item.warnings || []), ...(late.get(item.id) || [])];
-      list.append(renderItem({ ...item, warnings: all }, deps, () => { render(); deps.onChange?.(); }));
+      list.append(renderItem({ ...item, warnings: all }, deps, (fixed) => {
+        // Something in this part was just put right: what was found out about it late is looked at again.
+        if (fixed) late.delete(fixed);
+        const place = list.scrollTop, now = render();
+        list.scrollTop = place;
+        if (fixed && now) {
+          look(now.filter(i => i.id === fixed));
+          // The control that was pressed is gone: the keyboard goes on from the next warning, or from the main button.
+          const cards = [...list.querySelectorAll('.kiln-ps-item')], at = cards.findIndex(c => c.dataset.id === fixed);
+          (cards.slice(Math.max(at, 0)).flatMap(c => [...c.querySelectorAll('.kiln-ps-warn-go')])[0] || go).focus({ preventScroll: true });
+        }
+        deps.onChange?.();
+      }));
     }
     const extra = deps.extra?.() || '';
     const ex = m.querySelector('#kiln-ps-extra');
@@ -376,15 +437,17 @@ export function openPublishSheet(deps) {
     ex.hidden = !extra;
     return items;
   };
-  const items = render();
-  if (!m.isConnected) return null;
-  deps.checks?.(items || [], (id, w) => {
+  const look = (items) => deps.checks?.(items, (id, w) => {
     if (!m.isConnected) return;
     const have = late.get(id) || [];
     if (have.some(x => x.text === w.text)) return;
     late.set(id, [...have, w]);
-    render();
+    // Not under somebody who is typing an answer or looking at the phone: the row waits for the next drawing.
+    if (!list.querySelector('.kiln-ps-fix, .kiln-ps-phone')) render();
   });
+  const items = render();
+  if (!m.isConnected) return null;
+  look(items || []);
 
   const publish = () => {
     if (go.disabled) return;
@@ -393,6 +456,9 @@ export function openPublishSheet(deps) {
     deps.publish(text);
   };
   go.addEventListener('click', publish);
+  const see = m.querySelector('#kiln-pubsheet-phone');
+  // The phone takes the place of the list while it is shown: there is not room for both.
+  see?.addEventListener('click', () => { const whole = m.querySelector('#kiln-ps-whole'); list.hidden = !whole.firstChild; showPhone(see, whole, deps, null); });
   m.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); publish(); }
   });
@@ -496,7 +562,7 @@ export function openSetSheet(deps) {
       box.append(head);
       if (g.own) box.append(el('div', 'kiln-ps-note', `${g.own}. Use “Only this page” for it.`));
       if (g.gone) box.append(el('div', 'kiln-ps-note kiln-ps-note--remove', g.gone));
-      for (const item of g.items) box.append(renderItem(item, { jump: () => {} }, () => { if (!busy) render(); }));
+      for (const item of g.items) box.append(renderItem(item, {}, () => { if (!busy) render(); }));
       list.append(box);
     }
     const limit = deps.limit?.() || '';
@@ -571,11 +637,25 @@ export function publishSheetCss(mobileMq) {
 .kiln-ps-note{font:13px/1.45 var(--kiln-font);color:#374151;margin:3px 0}
 .kiln-ps-note--add{color:#14532d}
 .kiln-ps-note--remove{color:#991b1b}
-.kiln-ps-warn{display:flex;align-items:center;gap:8px;width:100%;text-align:left;margin:9px 0 0;padding:7px 10px;border-radius:9px;
-  background:#fffbeb;border:1px solid #fde68a;color:#78350f;font:12.5px/1.35 var(--kiln-font);cursor:pointer}
-.kiln-ps-warn:hover,.kiln-ps-warn:focus-visible{background:#fef3c7;outline:none;border-color:#f59e0b}
-.kiln-ps-warn-mark{flex:none;width:16px;height:16px;border-radius:50%;background:#f59e0b;color:#fff;font:700 11px/16px var(--kiln-font);text-align:center}
-.kiln-ps-warn-go{margin-left:auto;flex:none;font-weight:600;text-decoration:underline}
+.kiln-ps-warn{margin:9px 0 0;padding:8px 10px;border-radius:9px;background:#fffbeb;border:1px solid #fde68a;color:#78350f;font:12.5px/1.4 var(--kiln-font)}
+.kiln-ps-warn-line{display:flex;align-items:flex-start;gap:8px}
+.kiln-ps-warn-text{min-width:0;overflow-wrap:anywhere}
+.kiln-ps-warn-mark{flex:none;width:16px;height:16px;border-radius:50%;background:#f59e0b;color:#fff;font:700 11px/16px var(--kiln-font);text-align:center;margin-top:1px}
+.kiln-ps-warn-acts{display:flex;flex-wrap:wrap;gap:4px 14px;margin:4px 0 0 24px}
+.kiln-ps-warn-go{border:0;background:none;padding:3px 0;color:inherit;font:600 12.5px/1.4 var(--kiln-font);text-decoration:underline;text-underline-offset:2px;cursor:pointer;text-align:left;overflow-wrap:anywhere}
+.kiln-ps-warn-go:hover{color:#451a03}
+.kiln-ps-warn-go:focus-visible{outline:2px solid #b45309;outline-offset:2px;border-radius:4px}
+.kiln-ps-fix{display:flex;align-items:flex-end;gap:8px;margin:6px 0 2px 24px}
+.kiln-ps-fix label{flex:1 1 auto;min-width:0;margin:0;font:600 12px var(--kiln-font);color:#78350f}
+.kiln-ps-fix input{display:block;width:100%;margin-top:4px;font-weight:400}
+.kiln-ps-fix button{flex:none;padding:8px 14px}
+#kiln-ps-list[hidden]{display:none}
+.kiln-ps-phone{position:relative;width:390px;max-width:100%;height:min(460px,52vh);margin:10px auto 4px;border:8px solid #1c1c28;border-radius:28px;background:#fff;overflow:hidden;box-sizing:content-box}
+.kiln-ps-phone iframe{display:block;width:390px;height:100%;border:0;opacity:0}
+.kiln-ps-phone--there iframe{opacity:1}
+.kiln-ps-nophone{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:20px;text-align:center;font:13px/1.45 var(--kiln-font);color:#4b5563}
+.kiln-pubsheet .kiln-ps-seephone{margin-right:auto;border:0;background:none;padding:6px 0;color:#4f46e5;font:600 13px var(--kiln-font);text-decoration:underline;text-underline-offset:3px;cursor:pointer}
+.kiln-pubsheet .kiln-ps-seephone:focus-visible{outline:2px solid #4f46e5;outline-offset:3px;border-radius:4px}
 .kiln-ps-extra{margin:10px 0 0;font:12.5px var(--kiln-font);color:#6b7280}
 .kiln-ps-lead{margin:0 0 10px;font:13px var(--kiln-font);color:#374151}
 .kiln-pubsheet .kiln-ps-notefield{margin:14px 0 0;font:600 12px var(--kiln-font);color:#4b5563}
@@ -609,6 +689,10 @@ export function publishSheetCss(mobileMq) {
 .kiln-ss-head{flex-wrap:wrap}
 .kiln-pubsheet .kiln-ps-notefield input{font-size:16px}
 .kiln-ps-drop{min-height:34px;padding:4px 14px;font-size:12.5px}
-.kiln-ps-warn{min-height:40px}
+.kiln-ps-warn-acts{gap:2px 18px}
+.kiln-ps-warn-go{min-height:40px;padding:8px 0}
+.kiln-ps-fix{margin-left:0}
+.kiln-ps-fix input{font-size:16px}
+.kiln-ps-fix button{min-height:44px}
 }`;
 }

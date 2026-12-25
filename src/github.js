@@ -358,20 +358,28 @@ export async function commitFresh(gh, repo, branch, make, { tries = FRESH_TRIES,
   }
 }
 
-/** Poll deploy state for a commit: GitHub deployment statuses, then commit status. */
-export async function deployState(gh, repo, sha) {
+/**
+ * How the host is getting on with a commit: { state, said }. GitHub deployment
+ * statuses first, then the commit's own status. `state` is GitHub's word
+ * (success | failure | error | in_progress | queued | pending …) or 'unknown';
+ * `said` is the host's own sentence beside it, '' when it gave none.
+ */
+export async function deployStory(gh, repo, sha) {
   try {
     const deployments = await gh.request('GET', `/repos/${repo}/deployments?sha=${sha}&per_page=1`);
     if (deployments.length) {
       const statuses = await gh.request('GET', `/repos/${repo}/deployments/${deployments[0].id}/statuses?per_page=1`);
-      if (statuses.length) return statuses[0].state; // success | failure | in_progress | queued ...
+      if (statuses.length) return { state: statuses[0].state, said: String(statuses[0].description || '') };
     }
   } catch { /* fall through to commit status */ }
   try {
     const status = await gh.request('GET', `/repos/${repo}/commits/${sha}/status`);
-    if (status.total_count > 0) return status.state; // success | failure | pending
+    if (status.total_count > 0) {
+      const bad = (status.statuses || []).find(s => s.state === 'failure' || s.state === 'error');
+      return { state: status.state, said: String(bad?.description || '') };
+    }
   } catch { /* unknown */ }
-  return 'unknown';
+  return { state: 'unknown', said: '' };
 }
 
 function encodePath(path) {

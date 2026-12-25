@@ -6374,28 +6374,15 @@ async function runForms(browser, size) {
 }
 
 /**
- * What is made from a site's own pages ("made from own pages"), on a stand-in for a copied site: every page starts
- * with a small label in capitals, and the home page has reviews that lie over each other, one of them up.
- *   - New post or page: the new page's text is in the style of the running text, and looks the same while it is typed
- *     and once it is kept, a list and a heading made in a paragraph too;
- *   - + Add section: the small picture shows the one review a visitor sees, and what waits to fade in.
+ * A site of a page or a few, made up by the pass that asks for it, open for its owner, with the worker and GitHub
+ * played here: `files` are its pages, `css` its stylesheet (/mill.css), `name` begins the names of its pictures, and
+ * `more({ p, m, req, at, json, w })` answers a call first when the pass wants its own answer. What was written is in
+ * `w.puts` (one file) and `w.trees` (several at once); `w.site` lists what was asked of the site itself.
  */
-async function runFromOwnPages(browser, size) {
+async function ownSite(browser, size, { files, css = '', name = 'own', more = null }) {
   const phone = size.width < 600;
-  const scope = `${size.width}x${size.height} made from own pages`;
   const WORKER = 'https://worker.invalid', REPO = 'acme/site', S = '1'.repeat(64);
-  const CSS = `body{margin:0;font:18px/1.6 Georgia,serif;color:#222}header,main,footer{padding:24px 6vw}nav a{margin-right:16px}h1{font-size:2.2em}h2{font-size:1.5em}
-    .tx-1{font:600 12px/1.4 Arial,sans-serif;letter-spacing:.3em;text-transform:uppercase;color:#a67c00}.tx-2{font-size:15px;color:#777}.copy{color:#234;max-width:34em}
-    .stage{position:relative;min-height:220px}.review{position:absolute;inset:0;opacity:0;transform:translateY(14px)}.review.on{opacity:1;transform:none}
-    .fade{opacity:0;transform:translateY(28px)}`;
-  const SAY = 'We keep the house open all year, and the fire is lit from the first cold evening until the spring comes round again.';
-  const wrap = (title, main) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${title} | Mill</title><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/mill.css"></head><body><header><nav data-cms-menu="main"><a href="/">Home</a><a href="/house.html">The house</a><a href="/rules.html">Rules</a><a href="/food.html">Food</a></nav></header><main>${main}</main><footer><p>The Mill, 1 River Road</p></footer><script src="/assets/kiln-config.js"></script><script src="/assets/kiln.js" defer></script></body></html>`;
-  const reviews = ['one', 'two', 'three', 'four', 'five'].map((n, i) => `<div class="review${i === 1 ? ' on' : ''}"><blockquote>Guest ${n} says that it was the best stay of the year.</blockquote><cite>Guest ${n}</cite></div>`).join('');
-  const text = (t, more = '') => wrap(t, `<p class="tx-1">Good to know</p><h1>${t}</h1><p class="tx-2">Last updated in July</p><h2>First</h2><p class="copy">${SAY} ${SAY}</p><h2>Second</h2><p class="copy">${SAY}</p>${more}<div data-cms="note"><p class="tx-1">Before you come</p></div>`);
-  const w = { files: {
-    'index.html': wrap('Home', `<section><p class="tx-1">Welcome</p><h1>The Mill</h1><p class="copy">${SAY}</p></section><section><h2>What guests say</h2><div class="stage">${reviews}</div></section><section><h2 class="fade">Come and see</h2><p class="copy fade">${SAY}</p></section>`),
-    'house.html': text('The house'), 'rules.html': text('Rules', `<p class="lede fade">${SAY} ${SAY} ${SAY} ${SAY}</p>`), 'food.html': text('Food'),
-  }, trees: [], blocked: [], errors: [] };
+  const w = { files, trees: [], puts: [], site: [], blocked: [], errors: [] };
   const context = await browser.newContext({ viewport: size, isMobile: phone, hasTouch: phone });
   await context.addInitScript(([S, repo]) => { try { localStorage.setItem('kiln_guide', '1'); localStorage.setItem('kiln_admin', JSON.stringify({ session: S, login: 'erik', repo, exp: Date.now() + 9e9 })); } catch { /* ignore */ } }, [S, REPO]);
   await context.route('**/*', async (route) => {
@@ -6403,9 +6390,12 @@ async function runFromOwnPages(browser, size) {
     const json = (body, status = 200) => route.fulfill({ status, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': ORIGIN }, body: JSON.stringify(body) });
     if (u.origin === ORIGIN) {
       if (p.endsWith('kiln-config.js')) return route.fulfill({ contentType: 'text/javascript', body: `window.KILN = { repo: '${REPO}', branch: 'main', worker: '${WORKER}', styles: [] };` });
-      if (p === '/mill.css') return route.fulfill({ contentType: 'text/css', body: CSS });
+      if (p === '/mill.css') return route.fulfill({ contentType: 'text/css', body: css });
+      w.site.push(`${m} ${p}`);
       const f = w.files[p === '/' ? 'index.html' : p.slice(1)];
-      return f ? route.fulfill({ contentType: 'text/html', body: f }) : route.continue();
+      const clean = !f && w.files[`${p.replace(/^\/|\/$/g, '')}.html`];   // the host answers /menu with menu.html, as most do
+      if (f || clean) return route.fulfill({ contentType: 'text/html', headers: w.headers || {}, body: f || clean });
+      return /^\/assets\/kiln/.test(p) ? route.continue() : route.fulfill({ status: 404, contentType: 'text/html', body: '<h1>Not found</h1>' });
     }
     if (u.protocol === 'data:' || u.protocol === 'blob:') return route.continue();
     if (u.origin === 'https://raw.githubusercontent.com') return route.abort();
@@ -6416,6 +6406,14 @@ async function runFromOwnPages(browser, size) {
     if (p === '/presence') return json({ ok: true, others: [], online: [], scope: null });
     if (!p.startsWith('/gh/')) return json({ ok: true, items: [], comments: [], suggestions: [], schedules: [], people: [] });
     const at = `/gh/repos/${REPO}`;
+    const own = await more?.({ p, m, req, at, json, w });
+    if (own) return own;
+    if (m === 'PUT' && p.startsWith(`${at}/contents/`)) {
+      const f = p.slice(`${at}/contents/`.length), body = JSON.parse(req.postData() || '{}');
+      w.files[f] = Buffer.from(body.content, 'base64').toString();
+      w.puts.push({ path: f, message: body.message, text: w.files[f] });
+      return json({ commit: { sha: `put${w.puts.length}` }, content: { sha: `s${w.files[f].length}` } });
+    }
     if (p === '/gh/user') return json({ login: 'erik' });
     if (p.startsWith(`${at}/contents/`)) { const f = w.files[p.slice(`${at}/contents/`.length)]; return f ? json({ sha: `s${f.length}`, content: Buffer.from(f).toString('base64'), encoding: 'base64' }) : json({ message: 'Not Found' }, 404); }
     if (p === `${at}/git/ref/heads/main`) return json({ object: { sha: 'head' } });
@@ -6432,8 +6430,33 @@ async function runFromOwnPages(browser, size) {
   page.on('pageerror', (e) => w.errors.push(String(e)));
   page.on('dialog', (d) => d.accept().catch(() => {}));
   const press = (l) => (phone ? l.tap() : l.click());
-  const shot = async (step) => { if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `own-${step}-${size.width}.png`) }); };
+  const shot = async (step) => { if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `${name}-${step}-${size.width}.png`) }); };
   const go = async (file) => { await page.goto(new URL(`/${file}`, ORIGIN).href, { waitUntil: 'load' }); await page.locator('#kiln-fab').waitFor({ state: 'visible', timeout: 15000 }); await page.waitForTimeout(700); };
+  return { context, page, w, press, go, shot, phone };
+}
+
+/**
+ * What is made from a site's own pages ("made from own pages"), on a stand-in for a copied site: every page starts
+ * with a small label in capitals, and the home page has reviews that lie over each other, one of them up.
+ *   - New post or page: the new page's text is in the style of the running text, and looks the same while it is typed
+ *     and once it is kept, a list and a heading made in a paragraph too;
+ *   - + Add section: the small picture shows the one review a visitor sees, and what waits to fade in.
+ */
+async function runFromOwnPages(browser, size) {
+  const scope = `${size.width}x${size.height} made from own pages`;
+  const CSS = `body{margin:0;font:18px/1.6 Georgia,serif;color:#222}header,main,footer{padding:24px 6vw}nav a{margin-right:16px}h1{font-size:2.2em}h2{font-size:1.5em}
+    .tx-1{font:600 12px/1.4 Arial,sans-serif;letter-spacing:.3em;text-transform:uppercase;color:#a67c00}.tx-2{font-size:15px;color:#777}.copy{color:#234;max-width:34em}
+    .stage{position:relative;min-height:220px}.review{position:absolute;inset:0;opacity:0;transform:translateY(14px)}.review.on{opacity:1;transform:none}
+    .fade{opacity:0;transform:translateY(28px)}`;
+  const SAY = 'We keep the house open all year, and the fire is lit from the first cold evening until the spring comes round again.';
+  const wrap = (title, main) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${title} | Mill</title><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/mill.css"></head><body><header><nav data-cms-menu="main"><a href="/">Home</a><a href="/house.html">The house</a><a href="/rules.html">Rules</a><a href="/food.html">Food</a></nav></header><main>${main}</main><footer><p>The Mill, 1 River Road</p></footer><script src="/assets/kiln-config.js"></script><script src="/assets/kiln.js" defer></script></body></html>`;
+  const reviews = ['one', 'two', 'three', 'four', 'five'].map((n, i) => `<div class="review${i === 1 ? ' on' : ''}"><blockquote>Guest ${n} says that it was the best stay of the year.</blockquote><cite>Guest ${n}</cite></div>`).join('');
+  const text = (t, more = '') => wrap(t, `<p class="tx-1">Good to know</p><h1>${t}</h1><p class="tx-2">Last updated in July</p><h2>First</h2><p class="copy">${SAY} ${SAY}</p><h2>Second</h2><p class="copy">${SAY}</p>${more}<div data-cms="note"><p class="tx-1">Before you come</p></div>`);
+  const own = await ownSite(browser, size, { css: CSS, files: {
+    'index.html': wrap('Home', `<section><p class="tx-1">Welcome</p><h1>The Mill</h1><p class="copy">${SAY}</p></section><section><h2>What guests say</h2><div class="stage">${reviews}</div></section><section><h2 class="fade">Come and see</h2><p class="copy fade">${SAY}</p></section>`),
+    'house.html': text('The house'), 'rules.html': text('Rules', `<p class="lede fade">${SAY} ${SAY} ${SAY} ${SAY}</p>`), 'food.html': text('Food'),
+  } });
+  const { context, page, w, press, go, shot } = own;
   /** How each line of a part is drawn: its words, capitals, letters, color and size. */
   const looks = (part) => part.evaluate((el) => [...el.querySelectorAll('p, li, h2, h3')].filter(n => n.textContent.trim() && ![...n.children].some(c => /^(P|LI|UL|OL|H2|H3)$/.test(c.tagName))).map(n => { const c = getComputedStyle(n); return [n.textContent.trim(), c.textTransform, c.letterSpacing, c.color, c.fontSize, c.fontFamily, c.marginTop].join(' '); }));
   try {
@@ -6514,6 +6537,181 @@ async function runFromOwnPages(browser, size) {
   } finally { await context.close(); }
 }
 
+/**
+ * The warnings in the publish sheet that put themselves right ("warnings"): a link to a page that is not there is
+ * pointed at the page that was meant, one that goes nowhere is taken off, a picture without a description gets one,
+ * an emptied heading gets its words back; each is in the sheet's own before and after, in what is published, and is
+ * taken back by Undo.
+ */
+async function runWarnings(browser, size) {
+  const scope = `${size.width}x${size.height} warnings`;
+  const page0 = (title, main) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${title}</title><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/mill.css"></head><body><main>${main}</main><script src="/assets/kiln-config.js"></script><script src="/assets/kiln.js" defer></script></body></html>`;
+  const own = await ownSite(browser, size, { name: 'warnings', css: 'body{margin:0;font:18px/1.6 system-ui}main{padding:24px 6vw 240px}img{width:200px;height:120px;background:#ddd}',
+    files: {
+      'index.html': page0('Mill', `<h1 data-cms="title">The Mill</h1><div data-cms="intro"><p>Come and eat with us.</p></div><h2 data-cms="sub">Opening hours</h2><section id="contact"><p data-cms="call">Call us.</p></section>`),
+      'menu.html': page0('Menu', '<h1 data-cms="title">Menu</h1>'),
+    } });
+  const { page, w, press, shot } = own;
+  const sheet = page.locator('#kiln-modal.kiln-pubsheet');
+  const row = (text) => sheet.locator('.kiln-ps-warn', { hasText: text });
+  const publishBtn = () => page.getByRole('button', { name: /^Publish/ }).filter({ visible: true }).first();
+  const html = (key) => page.locator(`[data-cms="${key}"]`).evaluate(el => el.innerHTML);
+  /** Put this in a part as if a person had written it, and leave the part. */
+  const write = async (key, inner) => {
+    const el = page.locator(`[data-cms="${key}"]`);
+    await el.scrollIntoViewIfNeeded();
+    await press(el);
+    await page.waitForTimeout(250);
+    await el.evaluate((n, inner) => { n.innerHTML = inner; n.dispatchEvent(new InputEvent('input', { bubbles: true })); }, inner);
+    await press(page.locator('#kiln-toolbar .kiln-tb-save'));
+    await page.waitForTimeout(250);
+  };
+  try {
+    await own.go('');
+    await write('intro', `<p>See <a href="/menuu">our menu</a>, <a href="#contakt">call</a> or <a href="#">write</a>.</p><p><img src="/loaf.jpg"></p>`);
+    await write('sub', '');
+    await press(publishBtn());
+    await sheet.waitFor({ state: 'visible', timeout: 5000 });
+    await row('which is not on this site').waitFor({ state: 'visible', timeout: 8000 }).catch(() => {});
+    const said = (await sheet.locator('.kiln-ps-warn-text').allInnerTexts()).map(t => t.replace(/\s+/g, ' '));
+    check(scope, 'the sheet names all five: the picture, two dead links, a missing part of the page, the empty heading', said.length === 5 && ['no description', '“our menu” goes to /menuu', '“call” points to a part', '“write” goes nowhere', 'heading is empty'].every(t => said.some(x => x.includes(t))), said.join(' | '));
+    await shot('sheet');
+    const wide = await sideways(page);
+    const small = await sheet.locator('.kiln-ps-warn-go').evaluateAll(els => els.map(e => { const r = e.getBoundingClientRect(); return { h: Math.round(r.height), out: r.left < 0 || r.right > innerWidth }; }));
+    check(scope, 'every control in the warnings is on the screen, and nothing goes sideways', small.every(x => !x.out) && wide.sw === wide.cw, `${JSON.stringify(small)} ${wide.sw}/${wide.cw} ${wide.who}`);
+    if (own.phone) check(scope, 'on a phone they are at least 40 px tall', small.every(x => x.h >= 40), JSON.stringify(small));
+
+    await press(row('/menuu').getByRole('button', { name: 'Link to /menu', exact: true }));
+    await page.waitForTimeout(500);
+    check(scope, '"Link to /menu" points the link at the page that was meant, on the page too, and the warning goes', (await html('intro')).includes('href="/menu"') && (await row('/menuu').count()) === 0, await html('intro'));
+    await press(row('“call”').getByRole('button', { name: 'Link to #contact' }));
+    await page.waitForTimeout(300);
+    check(scope, '"Link to #contact" the same for a part of the page', (await html('intro')).includes('href="#contact"') && (await row('“call”').count()) === 0);
+    await press(row('“write”').getByRole('button', { name: 'Take the link off' }));
+    await page.waitForTimeout(300);
+    check(scope, '"Take the link off" leaves the words', /<\/a> or write\./.test(await html('intro')) && (await row('“write”').count()) === 0, await html('intro'));
+
+    await press(row('no description').getByRole('button', { name: 'Describe it' }));
+    const input = row('no description').locator('input');
+    check(scope, '"Describe it" opens a box with a label, and the cursor is in it', (await input.count()) === 1 && await input.evaluate(n => n === document.activeElement && !!n.closest('label').textContent.trim()));
+    await shot('describe');
+    await page.keyboard.press('Enter');
+    check(scope, 'Enter in an empty box does nothing', (await input.count()) === 1 && w.puts.length === 0);
+    await page.keyboard.type('A loaf "fresh" from the oven');
+    await page.keyboard.press('Enter');
+    await page.waitForTimeout(300);
+    check(scope, 'the keyboard goes on from the next warning', await page.evaluate(() => document.activeElement?.className === 'kiln-ps-warn-go'));
+    check(scope, 'the description is on the picture, and the warning goes', (await page.locator('[data-cms="intro"] img').getAttribute('alt')) === 'A loaf "fresh" from the oven' && (await row('no description').count()) === 0 && (await sheet.count()) === 1);
+    await press(row('heading is empty').getByRole('button', { name: 'Put its words back' }));
+    await page.waitForTimeout(300);
+    check(scope, '"Put its words back" brings the heading back, and nothing is left to warn about', (await html('sub')) === 'Opening hours' && (await sheet.locator('.kiln-ps-warn').count()) === 0, await html('sub'));
+    await shot('settled');
+
+    // Undo takes the last ones back, one at a time
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(300);
+    const undo = page.locator('#kiln-undo-btn').filter({ visible: true }).first();
+    if (await undo.count()) {
+      await press(undo); await page.waitForTimeout(250);
+      await press(undo); await page.waitForTimeout(250);
+      check(scope, 'Undo takes back one of these at a time', (await html('sub')).replace(/<br>/g, '').trim() === '' && ((await page.locator('[data-cms="intro"] img').getAttribute('alt')) || '') === '', `${await html('sub')} / ${await html('intro')}`);
+      const redo = page.locator('#kiln-redo-btn').filter({ visible: true }).first();
+      await press(redo); await page.waitForTimeout(250);
+      await press(redo); await page.waitForTimeout(250);
+    } else check(scope, 'Undo is there', false);
+    await press(publishBtn());
+    await sheet.waitFor({ state: 'visible', timeout: 5000 });
+    await page.waitForTimeout(500);
+    check(scope, 'after Redo there is nothing to warn about', (await sheet.locator('.kiln-ps-warn').count()) === 0, (await sheet.locator('.kiln-ps-warn-text').allInnerTexts()).join(' | '));
+    await press(page.locator('#kiln-pubsheet-go'));
+    for (let i = 0; i < 60 && !w.puts.length; i++) await page.waitForTimeout(100);
+    const sent = w.puts[0]?.text || '';
+    check(scope, 'and what was put right is what is published', w.puts.length === 1 && sent.includes('<a href="/menu">our menu</a>') && sent.includes('<a href="#contact">call</a> or write.') && /<img[^>]*alt="A loaf &quot;fresh&quot; from the oven"/.test(sent) && sent.includes('<h2 data-cms="sub">Opening hours</h2>'), sent.slice(sent.indexOf('<main>'), sent.indexOf('</main>')));
+    check(scope, 'no script errors', w.errors.length === 0, w.errors.join(' | ').slice(0, 200));
+    check(scope, 'nothing outside the local server was needed', w.blocked.length === 0, w.blocked.slice(0, 3).join(', '));
+  } finally { await own.context.close(); }
+}
+
+/**
+ * The look on a phone from the publish sheet ("on a phone"), on a site that lets nobody frame its pages: a word too
+ * long for a phone, words cut off by a box of a fixed height, and words that end up on others are said beside the edit
+ * that did it; an edit that harms nothing, and what was wrong before, are not; the site's scripts do not run a second
+ * time; "See it on a phone" shows the page with the edits; and on a phone there is none of it.
+ */
+async function runPhoneLook(browser, size) {
+  const scope = `${size.width}x${size.height} on a phone`;
+  const main = `<h1 data-cms="title">The Mill</h1><p data-cms="calm">We bake every morning.</p>
+    <div class="card"><p data-cms="card">Rye bread</p></div><div class="stage"><p data-cms="below">Open today</p><p class="note">Ring the bell</p></div>
+    ${size.width < 600 ? '' : '<p class="old" data-cms="old">Anoldwordthatwasalwaysmuchtoowideforanyphone</p>'}<p data-cms="photo"><img src="/loaf.svg" alt="Loaf"></p>`;
+  const css = `body{margin:0;font:18px/1.6 system-ui}main{padding:24px 24px 240px}h1{font-size:44px}.card{border:1px solid #999;overflow:hidden}.stage{position:relative}
+    .old{overflow-wrap:normal;font-size:24px;width:100px}img{max-width:100%}
+    @media(max-width:700px){.card{height:58px}.stage{height:70px}.stage .note{position:absolute;top:48px;margin:0}.stage p{margin:0}}`;
+  const file = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Mill</title><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/mill.css"></head><body><main>${main}</main><noscript><img src="/count.gif?noscript"></noscript><script>fetch('/count').catch(() => {})</script><script src="/assets/kiln-config.js"></script><script src="/assets/kiln.js" defer></script></body></html>`;
+  const own = await ownSite(browser, size, { name: 'on-a-phone', css, files: { 'index.html': file } });
+  const { page, w, press, shot } = own;
+  w.headers = { 'X-Frame-Options': 'DENY', 'Content-Security-Policy': "frame-ancestors 'none'" };
+  const sheet = page.locator('#kiln-modal.kiln-pubsheet');
+  const write = async (key, text) => {
+    const el = page.locator(`[data-cms="${key}"]`);
+    await el.scrollIntoViewIfNeeded();
+    await press(el);
+    await page.waitForTimeout(200);
+    await el.evaluate((n, text) => { n.textContent = text; n.dispatchEvent(new InputEvent('input', { bubbles: true })); }, text);
+    await press(page.locator('#kiln-toolbar .kiln-tb-save'));
+    await page.waitForTimeout(200);
+  };
+  const open = async () => { await press(page.getByRole('button', { name: /^Publish/ }).filter({ visible: true }).first()); await sheet.waitFor({ state: 'visible', timeout: 5000 }); };
+  const settled = async () => { await page.waitForTimeout(400); await page.waitForFunction(() => !document.querySelector('body > iframe[sandbox]'), null, { timeout: 12000 }).catch(() => {}); await page.waitForTimeout(150); };
+  const said = () => sheet.locator('.kiln-ps-item').evaluateAll(els => Object.fromEntries(els.map(e => [e.dataset.id, [...e.querySelectorAll('.kiln-ps-warn-text')].map(t => t.textContent).join(' | ')])));
+  try {
+    await own.go('');
+    await write('calm', 'We bake every morning at six.');
+    await open();
+    await settled();
+    const calm = await said();
+    if (own.phone) {
+      check(scope, 'on a phone the sheet has no "See it on a phone", and the page is not read again for it', (await page.locator('#kiln-pubsheet-phone').count()) === 0 && w.site.filter(x => x === 'GET /').length === 1, w.site.join(' '));
+      check(scope, 'no script errors', w.errors.length === 0, w.errors.join(' | ').slice(0, 200));
+      return;
+    }
+    check(scope, 'an edit that harms nothing on a phone is said nothing about', calm.calm === '', JSON.stringify(calm));
+    await page.keyboard.press('Escape');
+    await write('title', 'Mehlspeisenspezialitätenhandlung');
+    await write('card', 'Rye bread with caraway, baked slowly on a stone and best on the second day, with butter and a little salt on the top');
+    await write('below', 'Open today and every other day of the week from seven in the morning until the last loaf of the day is gone');
+    await write('old', 'Anoldwordthatwasalwaysmuchtoowideforanyphones');
+    await open();
+    await settled();
+    const all = await said();
+    check(scope, 'a word too long for a phone is said beside its own part', /wider than the screen/.test(all.title || ''), JSON.stringify(all));
+    check(scope, 'so are words cut off by the box they are in', /cut off/.test(all.card || ''), all.card);
+    check(scope, 'and words that come to lie on others', /on top of other words/.test(all.below || ''), all.below);
+    check(scope, 'what harms nothing is said nothing about, and neither is a part that was too wide already', all.calm === '' && all.old === '', `${all.calm} / ${all.old}`);
+    const runs = w.site.filter(x => /\/count/.test(x));
+    check(scope, 'the site\'s own scripts and counters did not run again for it', runs.length === 1, runs.join(' '));
+    check(scope, 'no frame is left behind', (await page.locator('body > iframe').count()) === 0);
+    await shot('sheet');
+    const row = sheet.locator('.kiln-ps-item[data-id="title"] .kiln-ps-warn');
+    await press(row.getByRole('button', { name: 'See it on a phone' }));
+    await row.locator('.kiln-ps-phone--there').waitFor({ state: 'visible', timeout: 9000 }).catch(() => {});
+    const inside = await row.locator('.kiln-ps-phone iframe').evaluate(f => ({ width: f.clientWidth, words: f.contentDocument.querySelector('h1').textContent, card: f.contentDocument.querySelector('[data-cms="card"]').textContent, sandbox: f.getAttribute('sandbox') })).catch(e => String(e));
+    await shot('shown');
+    check(scope, '"See it on a phone" shows the page as wide as a phone, with every edit in it, and runs nothing', inside.width === 390 && inside.words === 'Mehlspeisenspezialitätenhandlung' && /caraway/.test(inside.card) && inside.sandbox === 'allow-same-origin', JSON.stringify(inside));
+    const hide = row.getByRole('button', { name: 'Hide the phone' });
+    await press(hide);
+    check(scope, 'and "Hide the phone" puts it away', (await row.locator('.kiln-ps-phone').count()) === 0 && (await row.getByRole('button', { name: 'See it on a phone' }).count()) === 1);
+    await press(page.locator('#kiln-pubsheet-phone'));
+    await sheet.locator('#kiln-ps-whole .kiln-ps-phone--there').waitFor({ state: 'visible', timeout: 9000 }).catch(() => {});
+    await shot('whole');
+    check(scope, 'the sheet\'s own "See it on a phone" shows it whatever was edited, and Publish stays in reach', (await sheet.locator('#kiln-ps-whole iframe').count()) === 1 && (await hit(page.locator('#kiln-pubsheet-go'))).ok);
+    await press(page.locator('#kiln-pubsheet-go'));
+    for (let i = 0; i < 60 && !w.puts.length; i++) await page.waitForTimeout(100);
+    check(scope, 'the warnings stop nobody: everything is published', w.puts.length === 1 && w.puts[0].text.includes('Mehlspeisenspezialitätenhandlung'), `${w.puts.length}`);
+    check(scope, 'no script errors', w.errors.length === 0, w.errors.join(' | ').slice(0, 200));
+    check(scope, 'nothing outside the local server was needed', w.blocked.length === 0, w.blocked.slice(0, 3).join(', '));
+  } finally { await own.context.close(); }
+}
+
 const browser = await engine.launch();
 const guarded = async (label, fn) => {
   if (ONLY && !label.includes(ONLY)) return;
@@ -6575,6 +6773,10 @@ try {
   for (const size of SIZES.slice(0, 3)) await guarded(`${size.width}x${size.height} forms       `, () => runForms(browser, size));
   // a new page's text, a list under a small label, and the pictures in "Add a section", on a site whose pages start with a label in capitals
   for (const size of [SIZES[0], SIZES[1]]) await guarded(`${size.width}x${size.height} made from own pages`, () => runFromOwnPages(browser, size));
+  // the page as a phone shows it, looked at before publishing
+  for (const size of [SIZES[0], SIZES[1]]) await guarded(`${size.width}x${size.height} on a phone`, () => runPhoneLook(browser, size));
+  // the publish sheet's warnings, each put right where it is said
+  for (const size of [SIZES[0], SIZES[2]]) await guarded(`${size.width}x${size.height} warnings`, () => runWarnings(browser, size));
 } finally { await browser.close(); }
 
 console.log(lines.join('\n'));
