@@ -15,7 +15,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { generateKeyPairSync, createHmac } from 'node:crypto';
 import worker from '../worker/index.js';
-import { START_WAITS, copyAnswered, bringOn, convertRepo, convertWorkflow, cleanAddress, bringSentence, copySentence, copyTrouble, cutReport, inOwnersWords, signAnswer, signedRight, sweepCopies, MOST_TRIES, COPY_MINUTES, withoutCommands, shownCopy, MOST_PAGES } from '../worker/bring.js';
+import { START_WAITS, copyAnswered, bringOn, convertRepo, convertWorkflow, cleanAddress, bringSentence, copySentence, copyTrouble, cutReport, inOwnersWords, signAnswer, signedRight, sweepCopies, copyTold, MOST_TRIES, COPY_MINUTES, withoutCommands, shownCopy, MOST_PAGES } from '../worker/bring.js';
 import { againCommand, blankLines, elsewhereOf, folderLines, fontServiceLines, leftOutLine, lostLines, notCopiedLines, plainMenuLine, renderCommand, staticLostLines } from '../cli/rescue.mjs';
 import { NO_BROWSER, NO_PLAYWRIGHT } from '../cli/render.mjs';
 import { checkLines } from '../cli/visible.mjs';
@@ -59,6 +59,7 @@ function fakeHub({ fail = null } = {}) {
     }
     if (p === JOBS && m === 'POST') {
       if (hub.busy > 0) { hub.busy--; return jsonRes({ message: 'Server Error' }, 502); }
+      if (hub.old && 'say' in body.inputs) { hub.unknown = (hub.unknown || 0) + 1; return jsonRes({ message: 'Unexpected inputs provided: ["say"]' }, 422); }
       if (hub.fail === 'job') return jsonRes({ message: 'Workflow does not have a workflow_dispatch trigger' }, 422);
       if (hub.fail === 'job401') { hub.refused = (hub.refused || 0) + 1; return jsonRes({ message: 'Bad credentials' }, 401); }
       hub.jobs.push(body);
@@ -262,7 +263,9 @@ test('a person brings a site in: an empty private repository, the site\'s row, t
     { id: 0, site_id: site.id, account_id: 'acct-g', address: 'https://www.oakbakery.com', branch: 'main', state: 'copying', reason: null, pages: null, rendered: null, report: null, tries: 1, asked_at: 0, done_at: null, created_at: 0, updated_at: 0, by_operator: null });
 
   // the job
-  assert.deepEqual(w.hub.jobs, [{ ref: 'main', inputs: { job: copy.id, address: 'https://www.oakbakery.com', repo, back: 'https://worker.example/cloud/convert/done', pages: '200' } }]);
+  const { say } = w.hub.jobs[0].inputs;
+  assert.match(say, /^[0-9a-f]{64}$/);
+  assert.deepEqual(w.hub.jobs, [{ ref: 'main', inputs: { job: copy.id, address: 'https://www.oakbakery.com', repo, back: 'https://worker.example/cloud/convert/done', pages: '200', say } }]);
 
   // one free copy of that site for 30 days, counted without "www."
   assert.equal(w.env.KILN.map.has('brought:acct-g:oakbakery.com'), true);
@@ -708,7 +711,8 @@ test('try again: a new job for the same address and repository, three tries for 
   assert.deepEqual(copies(w.env).map(c => [c.state, c.tries, c.address, c.site_id]), [['failed', 1, 'https://www.oakbakery.com', id], ['copying', 2, 'https://www.oakbakery.com', id]]);
   const second = copies(w.env)[1].id;
   assert.notEqual(second, first);
-  assert.deepEqual(w.hub.jobs[1], { ref: 'main', inputs: { job: second, address: 'https://www.oakbakery.com', repo, back: 'https://worker.example/cloud/convert/done', pages: '200' } });
+  assert.deepEqual(w.hub.jobs[1], { ref: 'main', inputs: { job: second, address: 'https://www.oakbakery.com', repo, back: 'https://worker.example/cloud/convert/done', pages: '200', say: w.hub.jobs[1].inputs.say } });
+  assert.notEqual(w.hub.jobs[1].inputs.say, w.hub.jobs[0].inputs.say, 'each start has a word of its own');
   assert.equal(w.hub.made.length, 1, 'the same repository');
   // the first job answers after all
   const late = await answer(w, { job: first, ok: true, pages: 25 });
@@ -1028,4 +1032,81 @@ test('bring my site in, fair use: the same old site is copied three times in 30 
   const next = await bring(w, { address: 'oakbakery.com', mine: true }, 'p6');
   assert.equal(next.status, 200, JSON.stringify(next.json));
   assert.equal(JSON.parse(w.env.KILN.map.get('copied:oakbakery.com')).length, 1);
+});
+
+// ─── How far a copy is ────────────────────────────────────────────────────────
+
+/** What the copying job says while it is at it. `raw` sends other bytes. */
+const tell = async (w, told, raw = JSON.stringify(told)) => {
+  const res = await worker.fetch(new Request('https://worker.example/cloud/convert/progress', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: raw }), w.env);
+  return { status: res.status, json: await res.json().catch(() => null) };
+};
+const toldKeys = (w) => [...w.env.KILN.map.keys()].filter(k => k.startsWith('bringat:'));
+
+test('how far a copy is: the job says it with a word of its own, the dashboard is told while the copy is being made, and only the word\'s scrambled copy is kept', { skip: d1Skip }, async () => {
+  const w = world();
+  const { json } = await bring(w);
+  assert.equal('at' in json.site.bring, false, 'nothing was said yet');
+  const { say, job } = w.hub.jobs[0].inputs;
+  assert.equal([...w.env.KILN.map].some(([k, v]) => k.includes(say) || String(v).includes(say)), false, 'the word itself is written nowhere');
+  const [key] = [...w.env.KILN.map.keys()].filter(k => k.startsWith('bringsay:'));
+  assert.equal(w.env.KILN.map.get(key), job);
+  assert.equal(Math.round((w.env.KILN.expires.get(key) - Date.now() / 1000) / 60), 45);
+
+  assert.deepEqual(await tell(w, { say, doing: 'reading', done: 12, of: 40 }), { status: 200, json: { ok: true } });
+  assert.deepEqual((await ask(w, 'GET', '/cloud/me')).json.sites[0].bring.at, { doing: 'reading', done: 12, of: 40 });
+  assert.equal(Math.round((w.env.KILN.expires.get(`bringat:${job}`) - Date.now() / 1000) / 60), 45);
+  await tell(w, { say, doing: 'putting', done: 0, of: 0 });
+  const one = await ask(w, 'GET', `/cloud/sites/bring?site=${json.site.id}`);
+  assert.deepEqual(one.json.bring.at, { doing: 'putting', done: 0, of: 0 });
+
+  // Once the copy is done the word is good for nothing, and what was said last is not shown.
+  assert.equal((await answer(w, { job, ok: true, pages: 40, rendered: false, reason: null, report: REPORT })).status, 200);
+  const late = await tell(w, { say, doing: 'comparing', done: 1, of: 2 });
+  assert.deepEqual(late, { status: 404, json: { error: 'not found' } });
+  assert.equal(JSON.parse(w.env.KILN.map.get(`bringat:${job}`)).doing, 'putting', 'nothing was written after the end');
+  assert.equal('at' in (await ask(w, 'GET', '/cloud/me')).json.sites[0].bring, false);
+});
+
+test('how far a copy is: a wrong word is answered like an old one, and anything but the four things in their bounds is refused and written nowhere', { skip: d1Skip }, async () => {
+  const w = world();
+  await bring(w);
+  const { say, job } = w.hub.jobs[0].inputs, good = { say, doing: 'reading', done: 1, of: 2 };
+  for (const wrong of ['0'.repeat(64), job, '', say.toUpperCase(), 7, null, [say]]) assert.deepEqual(await tell(w, { ...good, say: wrong }), { status: 404, json: { error: 'not found' } }, String(wrong));
+  for (const bad of [{ ...good, doing: 'sleeping' }, { ...good, done: -1 }, { ...good, done: 1.5 }, { ...good, done: '1' }, { ...good, of: 5001 }, { ...good, words: 'hello' }, { say, doing: 'reading', done: 1 }, [good], 'reading', null]) {
+    assert.equal((await tell(w, bad)).status, 400, JSON.stringify(bad));
+  }
+  assert.equal((await tell(w, null, 'not json')).status, 400);
+  assert.equal((await tell(w, null, JSON.stringify({ ...good, say: 'a'.repeat(600) }))).status, 413);
+  assert.deepEqual(toldKeys(w), []);
+  assert.equal((await tell(w, { ...good, done: 5000, of: 5000 })).status, 200, 'the biggest numbers are taken');
+  // a word whose copy nobody knows any more
+  w.env.kiln_cloud.exec('DELETE FROM conversions');
+  assert.equal((await tell(w, good)).status, 404);
+});
+
+test('how far a copy is: the route is counted for the address like the job\'s answer, and a store that fails is said as a fault of the moment', { skip: d1Skip }, async () => {
+  const w = world();
+  await bring(w);
+  const { say } = w.hub.jobs[0].inputs, good = { say, doing: 'files', done: 1, of: 2 };
+  w.env.RL = { limit: async () => ({ success: false }) };
+  assert.equal((await tell(w, good)).status, 429);
+  delete w.env.RL;
+  assert.equal((await copyTold({ ...w.env, KILN: { get: async () => { throw new Error('down'); } } }, { text: JSON.stringify(good) })).status, 503);
+});
+
+test('a job\'s file from before the word: GitHub refuses the input it does not know, and the job is started once more without it', { skip: d1Skip }, async () => {
+  const w = world();
+  w.hub.old = true;
+  const { status, json } = await bring(w);
+  assert.deepEqual([status, json.site.bring.state, w.hub.unknown, w.hub.jobs.length], [200, 'copying', 1, 1]);
+  assert.deepEqual(Object.keys(w.hub.jobs[0].inputs), ['job', 'address', 'repo', 'back', 'pages']);
+});
+
+test('a word that cannot be kept does not stop the copy: the job is started without one', { skip: d1Skip }, async () => {
+  const w = world();
+  const put = w.env.KILN.put;
+  w.env.KILN.put = async (key, ...rest) => { if (key.startsWith('bringsay:')) throw new Error('down'); return put(key, ...rest); };
+  assert.equal((await bring(w)).status, 200);
+  assert.equal('say' in w.hub.jobs[0].inputs, false);
 });
