@@ -16,7 +16,7 @@
 import DOMPurify from 'dompurify';
 import { indexHtml, applyEdits, attrNameAllowed, pageFileCandidates, editHead, readHead, readValues, findNthTag, annotateNthTag, appendIntoNthTag, insertAfterNthTag, removeAnnotations, removeKilnSection, replaceKilnForm, removeKilnForm, kilnFormNeverClosed, formSign, oldFormSwap, replaceOldForm } from '../engine.js';
 import { FORM_TYPES, FORM_TEMPLATES, fromTemplate, formForService, formProblem, formHtml as kilnFormHtml, formSection, buttonTextOf, pageHasForm, offFormsOn, formsBroughtBack, formIsBehind, FORM_LOOK_CSS } from './forms-panel.js';
-import { readOldForm, wordsAbove, oldFormLine, MAKE_IT_WORK, leftOutLine } from './old-form.js';
+import { readOldForm, wordsKept, oldFormLine, MAKE_IT_WORK, leftOutLine } from './old-form.js';
 import {
   makeGh, getFile, resolvePageFile, editFile, putFile, putBinaryFile, commitFiles, commitFresh, deployStory,
 } from '../github.js';
@@ -9952,7 +9952,7 @@ function makeItWork(old) {
 function swapOldForm(old, form, button, mark) {
   const markup = kilnFormHtml({ id: mark, fields: form.fields, button }, '');
   const wrap = document.createElement('div');
-  wrap.innerHTML = oldFormSwap(state.page.text, old.at, markup, wordsAbove)?.html || '';
+  wrap.innerHTML = oldFormSwap(state.page.text, old.at, markup, wordsKept)?.html || '';
   const now = wrap.firstElementChild;
   if (!now || !old.el.isConnected) { setStatus('That form is not in the page’s file any more. Load the page again and press the form once more.', 'error'); return; }
   const op = { op: 'swapForm', at: old.at, html: markup, key: `form_${mark}`, name: form.name, form, button, formId: mark };
@@ -10867,7 +10867,7 @@ function applyStructural(text, ops) {
     else if (s.op === 'removeSection') { const out = removeKilnSection(t, s.key); if (out !== null) t = out; }
     else if (s.op === 'replaceForm') { const out = replaceKilnForm(t, s.id, s.html); if (out !== null) t = out; }
     else if (s.op === 'removeForm') { const out = removeKilnForm(t, s.id); if (out !== null) t = out; }
-    else if (s.op === 'swapForm') { const out = replaceOldForm(t, s.at, s.html, wordsAbove); if (out !== null) t = out; }
+    else if (s.op === 'swapForm') { const out = replaceOldForm(t, s.at, s.html, wordsKept); if (out !== null) t = out; }
     else if (s.op === 'insertAfter') {
       // Place after the chosen element; if it can't be found in source anymore
       // (page changed underneath us), fall back to the end of <main>.

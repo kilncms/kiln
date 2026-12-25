@@ -27,7 +27,7 @@ export function fakeKV(seed = {}) {
   return {
     map: m,
     expires,
-    noted,
+    noted: meta,
     async get(key, type) {
       const v = m.get(key);
       if (v === undefined) return null;
