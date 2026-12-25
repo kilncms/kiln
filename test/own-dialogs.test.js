@@ -100,7 +100,7 @@ test('questions: no browser box is left where the four were', () => {
   // deleting a page
   const settings = main.slice(main.indexOf('function pageSettingsPanel('), main.indexOf('function findReplacePanel('));
   assert.equal(/\b(confirm|prompt)\(/.test(settings), false);
-  assert.match(settings, /askFirst\(modal, ownDialogCopy\('delete-page', \{ path: state\.page\.path, listed, links \}\)\)/);
+  assert.match(settings, /askFirst\(modal, ownDialogCopy\('delete-page', \{ path: state\.page\.path, listed, links, lead \}\)\)/);
   // signing out, from the menu and from the top bar, and whatever kind of edit is waiting
   assert.equal(/confirm\('Discard your unpublished edits and sign out\?'\)/.test(main), false);
   assert.match(main, /fab\.querySelector\('#kiln-signout'\)\.onclick = close\(signOut\);/);

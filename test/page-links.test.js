@@ -12,7 +12,7 @@ import { makeGh, decodeContent } from '../src/github.js';
 import { fakeGitHub } from './github-fake.js';
 import { withFetch } from './worker-harness.js';
 import { menuCuts } from '../src/editor/menu-links.js';
-import { linksOffered, deleteWithLinks, linksOn, tookLinks } from '../src/editor/page-links.js';
+import { linksOffered, deleteWithLinks, linksOn, tookMore } from '../src/editor/page-links.js';
 import { bringBack, leftWords, pageEvent, deletedPath } from '../src/editor/deleted-pages.js';
 import { ownDialogCopy } from '../src/editor/own-dialogs.js';
 
@@ -57,7 +57,7 @@ test('the page and its links go in one change, and everything else stays byte fo
   const c = g.commits.get(g.head());
   assert.deepEqual(c.parents, [before]);
   assert.equal(deletedPath(c.message), 'about.html');
-  assert.equal(tookLinks(c.message), true);
+  assert.equal(tookMore(c.message), true);
   assert.equal(g.read('about.html'), null);
   for (const p of ['index.html', 'one.html', 'two.html', 'blog/index.html']) assert.equal(g.read(p), FILES[p].replace(MENU, NO_ABOUT), p);
   for (const p of ['plain.html', 'style.css']) assert.equal(g.read(p), FILES[p]);   // a link in the words stays
@@ -182,4 +182,64 @@ test('brought back: pages where the place of the link was changed since are coun
   assert.equal(leftWords(0), '');
   assert.match(leftWords(1), /not back on one page, which was changed since\. Add it there/);
   assert.match(leftWords(3), /not back on 3 pages, which were changed since/);
+});
+
+// ─── Its address leads on ────────────────────────────────────────────────────
+
+const MAP = '<urlset>\n  <url><loc>https://club.example/</loc></url>\n  <url><loc>https://club.example/about</loc></url>\n</urlset>\n';
+const RULES = '/old /new 301\n/* /404.html 404\n';
+const all = (g) => Object.fromEntries(g.paths().map(p => [p, g.read(p)]));
+
+test('the page, its links, its address and its line in the sitemap: one change, and all of it comes back with the page', async () => {
+  const files = { ...FILES, 'sitemap.xml': MAP, _redirects: RULES };
+  const { g, run } = start(files);
+  const blob = g.trees.get(g.commits.get(g.head()).tree).get('about.html').sha, was = all(g), before = g.head();
+  await run(async (at) => {
+    const did = await deleteWithLinks({ ...at, path: 'about.html', forward: '/blog/' });
+    assert.deepEqual([did.menu, did.forward], [4, '/blog/']);
+    assert.deepEqual(g.commits.get(g.head()).parents, [before]);
+    assert.match(g.read('_redirects'), /^# Kiln: [^\n]+\n\/about \/blog\/ 301\n\/about\/ \/blog\/ 301\n\/about\.html \/blog\/ 301\n\/old \/new 301\n/);
+    assert.equal(g.read('sitemap.xml'), '<urlset>\n  <url><loc>https://club.example/</loc></url>\n</urlset>\n');
+    assert.equal(tookMore(g.commits.get(g.head()).message), true);
+    assert.equal((await bringBack({ ...at, path: 'about.html', blob, sha: did.commit.sha, wait })).ok, true);
+    assert.deepEqual(all(g), was);
+  });
+});
+
+test('no links taken out, only the address: the lines still go when the page comes back, also after other lines were written', async () => {
+  const { g, run } = start();
+  const blob = g.trees.get(g.commits.get(g.head()).tree).get('about.html').sha;
+  await run(async (at) => {
+    const did = await deleteWithLinks({ ...at, path: 'about.html', links: false, forward: '/' });
+    assert.deepEqual([did.menu, did.list, did.forward], [0, 0, '/']);
+    assert.equal(g.read('one.html'), FILES['one.html']);
+    g.commit({ _redirects: g.read('_redirects') + '/mine /one.html\n' });
+    assert.equal((await bringBack({ ...at, path: 'about.html', blob, sha: did.commit.sha, wait })).ok, true);
+    assert.equal(g.read('_redirects'), '/mine /one.html\n');
+    // And when nothing else is in it, the file goes too.
+    const again = await deleteWithLinks({ ...at, path: 'plain.html', links: false, forward: '/' });
+    g.commit({ _redirects: g.read('_redirects').replace('/mine /one.html\n', '') });
+    assert.equal((await bringBack({ ...at, path: 'plain.html', blob: g.trees.get(g.commits.get(again.commit.sha).tree).get('one.html').sha, sha: again.commit.sha, wait })).ok, true);
+    assert.equal(g.read('_redirects'), null);
+  });
+});
+
+test('nowhere, a page that is gone meanwhile, or another file at the address: no line is written', async () => {
+  const { g, run } = start({ ...FILES, 'one/index.html': page(MENU, '<p>1, too</p>') });
+  await run(async (at) => {
+    assert.equal((await deleteWithLinks({ ...at, path: 'about.html' })).forward, '');
+    assert.equal((await deleteWithLinks({ ...at, path: 'two.html', forward: '/about.html' })).forward, '');
+    assert.equal((await deleteWithLinks({ ...at, path: 'one.html', forward: '/' })).forward, '');
+    assert.equal(g.read('_redirects'), null);
+  });
+});
+
+test('the question asks where its visitors go only where the host can send them, and what was done is told', () => {
+  const lead = { start: '/blog/', places: [{ href: '/', name: 'The home page' }, { href: '/blog/', name: '/blog/' }] };
+  const asked = ownDialogCopy('delete-page', { path: 'about.html', lead });
+  assert.equal(asked.pick.value, '/blog/');
+  assert.deepEqual(asked.pick.options.map(o => o.value), ['/', '/blog/', '']);
+  assert.equal(ownDialogCopy('delete-page', { path: 'about.html', lead: null }).pick, undefined);
+  assert.match(ownDialogCopy('page-deleted', { path: 'a.html', took: { menu: 1, list: 0, forward: '/' } }).body, /Whoever still has its address goes to the home page from then on\./);
+  assert.doesNotMatch(ownDialogCopy('page-deleted', { path: 'a.html', took: { menu: 1, list: 0, forward: '' } }).body, /address goes/);
 });

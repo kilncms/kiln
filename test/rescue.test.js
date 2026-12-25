@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { redirectsThatFit } from '../worker/settings-files.js';
 import assert from 'node:assert';
 import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
@@ -6,7 +7,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { pageIdentity, mapUrls, fileToHref, cleanPage, rewriteCssUrls, extractRefs, sitemapPages, sitemapIndexChildren, staticLostLines, sameSite, notCopiedLines } from '../cli/rescue.mjs';
+import { addressLines, pageIdentity, mapUrls, fileToHref, cleanPage, rewriteCssUrls, extractRefs, sitemapPages, sitemapIndexChildren, staticLostLines, sameSite, notCopiedLines } from '../cli/rescue.mjs';
 import { sharpEnough, srcsetUrls } from '../src/srcset.js';
 
 const SITE = 'https://site.com';
@@ -1103,4 +1104,13 @@ test('shopChangesOf and shopChangeLines: the report says what on a shop\'s pages
   // only what was found is said
   const tabsOnly = shopChangeLines({ tabs: ['/p/'], slider: [], gallery: [] }).join('\n');
   assert.ok(/behind tabs/.test(tabsOnly) && !/price filter/.test(tabsOnly) && !/zoom/.test(tabsOnly));
+});
+
+test('addresses the copy has at another place lead on, and those it answers itself have no line', () => {
+  const map = new Map([['/', 'index.html'], ['/home', 'index.html'], ['/about', 'about/index.html'], ['/old.html', 'old.html'], ['/old', 'old.html'], ['/?p=14', 'p-14/index.html'],
+    ['/caf\u00e9', 'cafe/index.html'], ['/menu', 'menu-2/index.html']]);
+  assert.deepEqual(addressLines(map), ['/home / 301', '/home/ / 301', '/caf%C3%A9 /cafe/ 301', '/caf%C3%A9/ /cafe/ 301', '/menu /menu-2/ 301', '/menu/ /menu-2/ 301']);
+  assert.deepEqual(redirectsThatFit(addressLines(map).join('\n')).out, []);
+  assert.deepEqual(addressLines(new Map([['/shop', 'index.html'], ['/shop/a', 'a/index.html']]), '/shop'), []);
+  assert.deepEqual(addressLines(new Map([['/', 'index.html'], ['/about', 'about/index.html']])), []);
 });
