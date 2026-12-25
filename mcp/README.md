@@ -30,8 +30,13 @@ You need two values:
 
 ### Minting a token (site owner, one time)
 
-Tokens are minted against the worker with your GitHub token (any token with push
-access to the site's repo). Scope it as tightly as the job needs:
+On Kiln Cloud, open your site in the [dashboard](https://app.kilncms.com), go to
+**People** and press **Connect an assistant**. Choose what it may do and for how long.
+The token is shown once, inside the settings for Claude Desktop below, ready to copy.
+**Stop access** in the same place ends it.
+
+Anywhere else, or to limit a token to certain pages and fields, mint it against the
+worker with your GitHub token (any token with push access to the site's repo). Scope it as tightly as the job needs:
 
 ```bash
 curl -s -X POST "$KILN_WORKER_URL/admin/api-tokens" \
@@ -51,7 +56,7 @@ The response contains `"token": "<64 hex>"` **once** — only its hash is stored
 so save it now. `paths` limits which files the token can touch, `keys` limits
 which field keys (prefix match), and `days` sets expiry (omit for no expiry).
 Revoke anytime with `POST /admin/api-tokens/revoke`
-(`{"repo": "...", "id": "<record id>"}`).
+(`{"repo": "...", "id": "<record id>"}`). A site can have 20 tokens at once.
 
 `kind` says what becomes of an edit:
 
