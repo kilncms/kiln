@@ -117,7 +117,8 @@ test('a link that leaves the page is told from one that stays', () => {
 });
 
 test('wired: the button opens the tool\'s own question, nothing is held back, and no line with work or an Undo in it is covered', () => {
-  const fn = main.slice(main.indexOf('function sayNotSetUp('), main.indexOf('function tapNotHere('));
+  const fn = main.slice(main.indexOf('function lineIsFree('), main.indexOf('function tapNotHere('));   // the rule for the line, and its use
+  assert.match(fn, /function sayNotSetUp\(e, at\) \{\n  if \(!lineIsFree\(\)\) return;/);
   assert.match(fn, /makeDialog\(el\)/);
   assert.match(fn, /pickCandidate\(at\)/);
   assert.match(fn, /canMakeEditable\(\)/);
