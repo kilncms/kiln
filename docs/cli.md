@@ -67,6 +67,7 @@ says that it was not compared.
 | `--no-check` | Leaves the comparing out. |
 | `--check-minutes N` | How long the comparing may take (8). Pages it does not reach are mended from what the others showed, and the report lists them. |
 | `--max-minutes N` | How long the whole run may take. A big or slow site then ends as a copy of what was read by then. |
+| `--tell ADDRESS` | For a service that starts a copy and waits for it: how far the copy is (the step, and how many of how many) is sent to this https address every few seconds, with the word in the variable `KILN_TELL_WORD`. Nothing about the site itself is sent, and a message that does not arrive changes nothing. |
 | `--no-menu-check` | With `--menu-shim`: the old site's phone menu is not opened. The menu button is then marked from the page alone, as the common themes write it. |
 | `--menu-shim` | Lets the copy have two small scripts of Kiln's own. One opens the phone menu. The other opens tabs and accordions, moves a row of slides with the old site's arrows and dots, and changes the header once the page is scrolled, where the old header did. Without it, tabs and accordions stand open, a row of slides is moved by hand, and such a header scrolls away with the page. |
 

@@ -40,6 +40,9 @@ export const COPY_MINUTES = 30;         // a job that has said nothing for this 
 export const BROUGHT_DAYS = 30;         // how long one free copy of a site stands in the way of the same account's next copy of it
 export const MOST_ANSWER = 300000;      // bytes of the job's answer
 export const MOST_REPORT = 20000;       // characters of the report that are kept
+export const TELL_MINUTES = 45;         // how long the word a job says its numbers with is good for, and the numbers are kept
+export const MOST_TOLD = 500;           // bytes of one such message
+export const MOST_COUNTED = 5000;       // the biggest number in it
 export const HOST_SECONDS = 20;        // how long the owner's mail waits for the site to go up, where the work goes on after the answer
 // How long is waited before the job is asked for again, when GitHub was busy or did not answer (ms).
 export const START_WAITS = [1500, 5000];
@@ -171,12 +174,13 @@ export function ownAddresses(env, addresses = []) {
 // ─── The job's answer is signed ───────────────────────────────────────────────
 
 const bytesOf = (text) => new TextEncoder().encode(text);
+const hexOf = (buffer) => [...new Uint8Array(buffer)].map(b => b.toString(16).padStart(2, '0')).join('');
 const hmacKey = (secret) => crypto.subtle.importKey('raw', bytesOf(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify']);
 
 /** The header the job sends with its answer: "sha256=" and the hex HMAC-SHA256 of the body, bytes or text, with the shared secret. */
 export async function signAnswer(secret, body) {
   const mac = await crypto.subtle.sign('HMAC', await hmacKey(secret), typeof body === 'string' ? bytesOf(body) : body);
-  return `sha256=${[...new Uint8Array(mac)].map(b => b.toString(16).padStart(2, '0')).join('')}`;
+  return `sha256=${hexOf(mac)}`;
 }
 
 /** Is `header` that signature of `body`? The comparing is WebCrypto's own, which takes the same time for a right and a wrong one. */
@@ -186,6 +190,61 @@ export async function signedRight(secret, body, header) {
   const given = new Uint8Array(m[1].match(/../g).map(h => parseInt(h, 16)));
   try { return await crypto.subtle.verify('HMAC', await hmacKey(secret), given, typeof body === 'string' ? bytesOf(body) : body); }
   catch { return false; }
+}
+
+// ─── How far a copy is ────────────────────────────────────────────────────────
+//
+// The job that reads the old site holds no key and no secret, because a
+// stranger's pages are opened there. So each start is given a random word of
+// its own, and all that word is good for is saying numbers about that one copy
+// while it is being made. Only its SHA-256 is kept.
+
+const DOING = ['reading', 'files', 'comparing', 'putting'];
+const WORD = /^[0-9a-f]{64}$/;
+const sayKey = async (word) => `bringsay:${hexOf(await crypto.subtle.digest('SHA-256', bytesOf(word)))}`;
+const atKey = (job) => `bringat:${job}`;
+
+/** A new word for one job, or '' when it could not be kept: the copy is then made without telling how far it is. */
+async function newWord(env, job) {
+  const word = hexOf(crypto.getRandomValues(new Uint8Array(32)));
+  try { await env.KILN.put(await sayKey(word), job, { expirationTtl: TELL_MINUTES * 60 }); return word; }
+  catch { return ''; }
+}
+
+/**
+ * POST /cloud/convert/progress: the job says how far it is.
+ *
+ *   text   the body, at most MOST_TOLD bytes: { say, doing, done, of }. `say`
+ *          is the job's word, `doing` one of DOING, and done and of are whole
+ *          numbers. Anything more, less or else is refused.
+ *
+ * Answers { status, body }. A word nobody has, and one whose copy is not being
+ * made any more, get the same 404.
+ */
+export async function copyTold(env, { text, now = Date.now() } = {}) {
+  let told = null;
+  try { told = JSON.parse(text); } catch { /* refused below */ }
+  const whole = (n) => Number.isInteger(n) && n >= 0 && n <= MOST_COUNTED;
+  if (!told || typeof told !== 'object' || Object.keys(told).sort().join() !== 'doing,done,of,say' || !DOING.includes(told.doing) || !whole(told.done) || !whole(told.of)) {
+    return { status: 400, body: { error: 'not understood' } };
+  }
+  const { say, doing, done, of } = told;
+  try {
+    const job = typeof say === 'string' && WORD.test(say) ? await env.KILN.get(await sayKey(say)) : null;
+    const row = job ? await env.kiln_cloud.prepare('SELECT state FROM conversions WHERE id = ?').bind(job).first() : null;
+    if (!row || row.state !== 'copying') return { status: 404, body: { error: 'not found' } };
+    await env.KILN.put(atKey(job), JSON.stringify({ doing, done, of, at: now }), { expirationTtl: TELL_MINUTES * 60 });
+  } catch { return { status: 503, body: { error: 'try again' } }; }
+  return { status: 200, body: { ok: true } };
+}
+
+/** What the job of a copy that is being made said last: { doing, done, of }, or null. */
+async function lastTold(env, row) {
+  if (!row || row.state !== 'copying') return null;
+  try {
+    const at = JSON.parse((await env.KILN.get(atKey(row.id))) || 'null');
+    return at ? { doing: at.doing, done: at.done, of: at.of } : null;
+  } catch { return null; }
 }
 
 // ─── Copies in the database ───────────────────────────────────────────────────
@@ -286,8 +345,8 @@ async function hasPaidSite(env, accountId) {
   catch { return false; }
 }
 
-/** What the dashboard is told about a copy. `report`: with the report, for the one who asks about one site. */
-export function shownCopy(row, { now = Date.now(), report = false } = {}) {
+/** What the dashboard is told about a copy. `report`: with the report, for the one who asks about one site. `at`: how far it is (lastTold). */
+export function shownCopy(row, { now = Date.now(), report = false, at = null } = {}) {
   if (!row) return null;
   const left = Number(row.tries) < MOST_TRIES;
   return {
@@ -295,6 +354,7 @@ export function shownCopy(row, { now = Date.now(), report = false } = {}) {
     pages: row.pages ?? null, rendered: Number(row.rendered) === 1,
     error: row.state === 'failed' ? copySentence(row.reason, { again: left }) : null,
     again: left && (row.state === 'failed' || stale(row, now)),
+    ...(at && row.state === 'copying' ? { at } : {}),
     ...(report ? { report: row.report || '', tries: Number(row.tries) || 1 } : {}),
     // A copy that reached the most pages one copy reads very likely left some of the site behind: the dashboard says so.
     ...(row.state === 'done' && Number(row.pages) >= MOST_PAGES ? { stopped_at: MOST_PAGES } : {}),
@@ -306,7 +366,7 @@ export async function copiesForAccount(env, accountId, { now = Date.now() } = {}
   const out = {};
   try {
     const rows = await env.kiln_cloud.prepare(
-      'SELECT site_id, address, state, reason, pages, rendered, tries, asked_at, done_at FROM conversions WHERE account_id = ? ORDER BY tries DESC, created_at DESC').bind(accountId).all();
+      'SELECT id, site_id, address, state, reason, pages, rendered, tries, asked_at, done_at FROM conversions WHERE account_id = ? ORDER BY tries DESC, created_at DESC').bind(accountId).all();
     const newest = {}, done = {};
     for (const r of rows?.results || []) {
       if (!newest[r.site_id]) newest[r.site_id] = r;
@@ -314,7 +374,7 @@ export async function copiesForAccount(env, accountId, { now = Date.now() } = {}
     }
     // A try that failed after one that finished (the operator's redo) changed nothing in the site's files:
     // the site still is its last finished copy, and that is the one its owner is shown.
-    for (const [id, r] of Object.entries(newest)) out[id] = shownCopy(r.state === 'failed' && done[id] ? done[id] : r, { now });
+    for (const [id, r] of Object.entries(newest)) out[id] = shownCopy(r.state === 'failed' && done[id] ? done[id] : r, { now, at: await lastTold(env, r) });
   } catch { /* a database migration 0009 has not reached: no site was brought in */ }
   return out;
 }
@@ -325,7 +385,7 @@ export async function copyOf(env, { accountId, id, now = Date.now() } = {}) {
   if (!site) return refusal('no_such_site');
   let row = await lastCopy(env, site.id);
   if (row && row.state === 'failed') row = await lastDone(env, site.id) || row;   // as copiesForAccount: a failed redo leaves the finished copy standing
-  return { ok: true, bring: shownCopy(row, { now, report: true }) };
+  return { ok: true, bring: shownCopy(row, { now, report: true, at: await lastTold(env, row) }) };
 }
 
 // ─── Starting the job ─────────────────────────────────────────────────────────
@@ -336,14 +396,17 @@ export async function copyOf(env, { accountId, id, now = Date.now() } = {}) {
  * start is tried once more with a new one. When GitHub is busy (429), fails on
  * its side (500 and up) or does not answer, it is asked again after each of
  * START_WAITS. That cannot make two copies: the job looks for its own id in
- * the repository before it writes. When GitHub still did not take it, the row
- * is failed with `no_job`, the operator is told, and the site and its
+ * the repository before it writes. The job is also given its word (newWord).
+ * GitHub answers 422 when the job's file does not know that input, as one from
+ * before it does not, and then the job is started without it: 422 means that
+ * nothing was started. When GitHub still did not take it, the row is failed with `no_job`, the operator is told, and the site and its
  * repository are left as they are.
  */
 async function startJob(env, { job, address, repo, worker, sign, pkcs1, note, now }) {
   const where = `/repos/${convertRepo(env)}/actions/workflows/${convertWorkflow(env)}/dispatches`;
+  let say = await newWord(env, job);
   const start = async () => gh(await keepToken(env, { sign, pkcs1 }), 'POST', where,
-    { ref: 'main', inputs: { job, address, repo, back: `${worker}/cloud/convert/done`, pages: String(MOST_PAGES) } });
+    { ref: 'main', inputs: { job, address, repo, back: `${worker}/cloud/convert/done`, pages: String(MOST_PAGES), ...(say ? { say } : {}) } });
   let detail;
   for (let n = 0; ; n++) {
     let passing = true;   // a trouble that may be over in a moment
@@ -351,6 +414,7 @@ async function startJob(env, { job, address, repo, worker, sign, pkcs1, note, no
       let r = await start();
       // 401: the remembered token is dead before its 50 minutes are over. It is forgotten, and the start is tried once more with a new one.
       if (r.status === 401) { await forgetKeepToken(env); r = await start(); }
+      if (r.status === 422 && say) { say = ''; r = await start(); }
       if (r.ok) return true;
       detail = `POST ${where} answered ${r.status}`;
       passing = r.status === 429 || r.status >= 500;

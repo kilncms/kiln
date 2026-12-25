@@ -157,7 +157,7 @@ import { publishingLook, publishSignal, noteMade, madeFor, HOST_GUIDES } from '.
 import { readLive, liveMatch } from './live-match.js';
 import { keepsReady, inKeepOrg, keepSentence, keptSite, keptIds, keptNames, keptRemovedNote, keptStandsKey, startKept, freeDaysSentence, keptFilesLink, keptFilesName, keepToken, STARTS_AN_HOUR } from './keeps.js';
 import { filesUploadOn, filesStart, filesIn, forgetUpload, uploadOf, uploadedHostingNote } from './files-in.js';
-import { bringOn, bringIn, bringLook, bringAgain, copyOf, copiesForAccount, copyAnswered, sweepCopies, MOST_ANSWER } from './bring.js';
+import { bringOn, bringIn, bringLook, bringAgain, copyOf, copiesForAccount, copyAnswered, copyTold, sweepCopies, MOST_ANSWER, MOST_TOLD } from './bring.js';
 import { operatorCopy, operatorRecopy, withCopies, canOperatorCopy } from './operator-copy.js';
 import { hostingRow, hostingForAccount, publicHosting, publishSite, forgetHosting, siteForHostingAddress, lookAgain } from './hosted.js';
 import { lookAfter, lookedAfter, careOwed, planCharset, applyCharset, charsetSentence, publicCharset } from './lookafter.js';
@@ -4492,6 +4492,14 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     const out = await bringAgain(env, { accountId: sess.account_id, id: asked.id ?? asked.site, worker: selfOrigin(url, env), sign: appJwt, pkcs1: tools.pkcs1 || null,
       note: (subject, lines) => notifyOwner(env, subject, lines) });
     return out.ok ? json({ ok: true, site: out.site, bring: out.bring }) : json({ error: out.error, code: out.code, ...(out.bring ? { bring: out.bring } : {}) }, out.status);
+  }
+  // The copying job says here how far it is, with the word it was started with (bring.js copyTold).
+  if (path === '/cloud/convert/progress' && request.method === 'POST') {
+    if (typeof tools.readBody !== 'function') return json({ error: 'not set up' }, 500);
+    const read = await tools.readBody(request, MOST_TOLD);
+    if (read.tooLarge) return json({ error: 'too large' }, 413);
+    const out = await copyTold(env, { text: read.text });
+    return json(out.body, out.status);
   }
   // The copying job answers here. Nobody is signed in: the answer is signed with CONVERT_SECRET.
   if (path === '/cloud/convert/done' && request.method === 'POST') {
