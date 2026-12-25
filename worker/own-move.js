@@ -640,6 +640,9 @@ async function finish(env, ctx, j) {
   await paidAtStripe(ctx);
   // The row, its hosting row (marked moved, so Kiln's hosting jobs leave the site and the person's repository alone)
   // and the move: one batch, all or none.
+  const was = about.default_branch || 'main';
+  // Noted first, so that an answer cut off right after the row changes leaves nothing behind (index.js continueCarries).
+  if (ctx.carryOver) await env.KILN.put(`carry:${from}`, JSON.stringify({ to: j.repo, branch: j.branch, was, at: now }));
   let out;
   try {
     out = await env.kiln_cloud.batch([
@@ -661,11 +664,11 @@ async function finish(env, ctx, j) {
   const fresh = await moveRow(env, site.id);
   if (!fresh || fresh.step !== 'done') throw new Stop('try_again');
   Object.assign(j, fresh);
-  await afterDone(env, { ...ctx, site: { ...site, kept: 0, repo: j.repo, origin, move_state: 'done' } }, j, { first: changed, from, late });
+  await afterDone(env, { ...ctx, site: { ...site, kept: 0, repo: j.repo, origin, move_state: 'done' } }, j, { first: changed, from, late, was });
 }
 
 /** What follows the row: the editors' list and what waited on the site under the new repository's name, the free-day marks, and the operator's note. Each is safe to run again. */
-async function afterDone(env, ctx, j, { first, from = null, late = false }) {
+async function afterDone(env, ctx, j, { first, from = null, late = false, was = null }) {
   const old = from || null;
   if (old) {
     try {
@@ -673,11 +676,10 @@ async function afterDone(env, ctx, j, { first, from = null, late = false }) {
       if (list !== null && (await env.KILN.get(`people:${j.repo}`)) === null) await env.KILN.put(`people:${j.repo}`, list);
     } catch (e) { console.warn(JSON.stringify({ evt: 'own_move_people', site: j.site_id, err: String(e?.message || e).slice(0, 200) })); }
   }
-  // Its suggestions, comments, assistants' tokens and scheduled publishes (index.js carryOver).
-  let behind = false;
+  // Its suggestions, comments, assistants' tokens and scheduled publishes (index.js carryOver). What does not come along now, the five-minute job brings.
   if (first && old && ctx.carryOver) {
-    try { behind = !(await ctx.carryOver(old, j.repo, j.branch)); }
-    catch (e) { behind = true; console.warn(JSON.stringify({ evt: 'own_move_carry', site: j.site_id, err: String(e?.message || e).slice(0, 200) })); }
+    try { await ctx.carryOver(old, { to: j.repo, branch: j.branch, was }); }
+    catch (e) { console.warn(JSON.stringify({ evt: 'own_move_carry', site: j.site_id, err: String(e?.message || e).slice(0, 200) })); }
   }
   try { if (ctx.freeDays) await ctx.freeDays({ origin: originOf(j.host_origin), repoId: Number.isInteger(j.repo_id) ? j.repo_id : null, ghId: Number(ctx.account?.github_id) || null }); }
   catch (e) { console.warn(JSON.stringify({ evt: 'own_move_free_days', site: j.site_id, err: String(e?.message || e).slice(0, 200) })); }
@@ -691,7 +693,6 @@ async function afterDone(env, ctx, j, { first, from = null, late = false }) {
         `No site uses ${old} now. Kiln did not touch it.`,
         `It may be removed by hand after ${KEPT_REPO_DAYS} days, which is from ${day}.`,
         ...(late ? [`An edit was saved to ${old} at the moment the site moved, so it is only there. Please copy it across to ${j.repo} by hand before removing ${old}.`] : []),
-        ...(behind ? [`Not everything that waited on the site came along: some suggestions, comments, scheduled posts or assistants may still be filed under ${old}.`] : []),
       ]);
     } catch { /* the move is done either way */ }
   }

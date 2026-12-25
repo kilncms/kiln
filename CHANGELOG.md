@@ -6,6 +6,8 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-25
+
 ### Added
 
 - "What to check" begins with the pages that came out most different, and shows them: the old page and the copy side by side, six pages at most and the home page always. `kiln rescue --pictures=<dir>` keeps the pictures (640 points wide, the first 1600 points of a page, 120 KB at most), the copying job signs each like its answer (`POST /cloud/convert/picture`), and only the site's own account can see them. They go after 30 days, and with the site. The lines of the report are in the same order.
@@ -23,11 +25,21 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A suggestion remembers the words it would replace, whoever made it. When they have changed by the time the owner presses Approve, nothing is published yet: the dialog shows the words then, the words now and the suggested ones, and the owner chooses "Use the suggestion" or "Decline". Before, the newer words were replaced without a word. In an editor older than this one, the first press says that the page changed, and pressing Approve again publishes.
 - `GET /api/v1/pages` also says the token's name and kind, and `site_info` in `kiln-mcp` tells the assistant what will become of its edits.
 - The owner of a site on Kiln Cloud connects an AI assistant or a script from the dashboard, under People: a name, what it may do (it suggests unless the owner chooses otherwise) and for how long (90 days unless chosen otherwise). The token is shown once, with the settings for `kiln-mcp` ready to copy, and access can be stopped at any time. The service has three routes for it, for the site's owner only: `GET` and `POST /cloud/sites/tokens`, and `POST /cloud/sites/tokens/revoke`. A site can have 20 tokens at once, wherever they are made; `POST /admin/api-tokens` answers 409 `too_many` after that. Listing a site's tokens no longer reads every other site's.
+- `kiln mcp` starts the tool for AI assistants, so its settings need no checkout of this repository: `npx` fetches the released Kiln and runs it. The dashboard's settings for an assistant use it, with a name per site. **If you run `kiln-mcp` from an older checkout, update it**: it does not know that a token can suggest, and tells the assistant "Edits applied." when the change still waits for the owner.
 
 ### Changed
 
 - Page settings: the title, description and picture that a shared link shows follow the page's own when they said the same before (`og:title`, `twitter:title` and so on), with or without the site's name behind the title. Where they have words of their own, those stay, and Page settings shows them in boxes of their own.
 - **A new API token suggests unless you ask for something else.** A script that makes its own tokens and publishes with them has to ask for `"kind": "publish"`; `"readonly": false` is not enough. `"readonly": true` still makes one that only reads. Every token that exists keeps doing what it did.
+
+### Fixed
+
+- A site on Kiln Cloud that moves to its owner's own GitHub repository takes its assistants, suggestions, comments and scheduled publishes along. They were filed under the old repository, where nobody would have seen them again. If the answer is cut off half way, the five-minute job brings the rest.
+- A suggestion that waits is in the owner's list however many were decided before it. The list ended at 300, whichever those were, and could then say that nothing was waiting.
+
+### Security
+
+- One suggestion from an API token can hold 200 KB at most. There was no limit, so thirty huge ones could have made the owner's list of suggestions too big to open. Nobody's site or words were reachable by this.
 
 ## [0.19.41] - 2026-12-25
 

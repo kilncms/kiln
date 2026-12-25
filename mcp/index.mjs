@@ -21,7 +21,7 @@ import {
   formatPages, formatFields, formatEditResult, formatSiteInfo, apiFetch,
 } from './lib.mjs';
 
-const VERSION = '0.1.0';
+const VERSION = '0.2.0';
 
 const text = (t) => ({ content: [{ type: 'text', text: t }] });
 const errorResult = (t) => ({ content: [{ type: 'text', text: t }], isError: true });

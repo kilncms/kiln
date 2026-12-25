@@ -91,6 +91,9 @@ That needs [Node](https://nodejs.org) 20 or newer on the computer and nothing el
 fetches the released Kiln and runs its `kiln mcp`. From a checkout of this repository,
 `cd mcp && npm ci`, and `node /path/to/kiln/mcp/index.mjs` takes the place of the `npx …` part.
 
+**If you use a checkout from before Kiln 0.20.0, update it** (`git pull`). It does not know that a
+token can suggest, and tells the assistant "Edits applied." when the change still waits for your yes.
+
 ### Claude Desktop
 
 Add to `claude_desktop_config.json`:

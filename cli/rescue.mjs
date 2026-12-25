@@ -310,11 +310,13 @@ export function addressLines(pageMap, folder = '') {
   const out = new Map();
   for (const [id, file] of pageMap) {
     if (/[?*:\s]/.test(id) || !id.startsWith('/') || id.startsWith('//') || answered.has(bare(id))) continue;
-    const to = encodeURI(decodeSafely(fileToHref(file))), from = encodeURI(decodeSafely(id)).replace(/\/+$/, '');
+    const to = encodeURI(decodeSafely(fileToHref(file))), from = escapedOnce(id).replace(/\/+$/, '');
     if (from) for (const a of [from, `${from}/`]) out.set(a, `${a} ${to} 301`);
   }
   return [...out.values()].slice(0, 1000);
 }
+/** An address with everything escaped that has to be, and what is escaped already (%2C, %26) left as it is. */
+const escapedOnce = (p) => p.replace(/%(?![0-9a-f]{2})/gi, '%25').replace(/[^\x21-\x7e]+|["<>\\^`{|}]/g, encodeURIComponent);
 const decodeSafely = (p) => { try { return decodeURI(p); } catch { return p; } };
 
 // ─── pure: reference extraction (crawler feed) ───────────────────────────────

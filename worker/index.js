@@ -86,6 +86,8 @@
  *               While it waits each edit also has `was`, the words it replaces (field-words.js).
  *               One an API token made has assistant:{id,name} (the token's) and no email, its id
  *               starts with the token's first four letters, and it goes 30 days after it is decided
+ *   carry:<repo>  {to,branch,was,at}  a kept site has moved to its owner's repository `to`, and what waited on it is
+ *               still being filed under that name; gone when it all is (carryOver)
  *   cron:next   {at,listed}  a self-hosted copy only, written by the five-minute run: when it next has a
  *               scheduled publish or a repository move to look at (at null: none); see "The five-minute run, kept light"
  *   cron:note:0..3  {at,wrote}  a self-hosted copy only, written when a publish is scheduled or a move begins
@@ -97,7 +99,7 @@ const GH = 'https://api.github.com';
 const UA = 'kiln-auth-worker';
 // Reported by /healthz for the editor's capability handshake (§13). Keep in
 // step with package.json "version" when cutting a release.
-const WORKER_VERSION = '0.19.41';
+const WORKER_VERSION = '0.20.0';
 
 import { runAutoNotes, stopNotesPage, stopNotes } from './auto-notes.js';
 import { autoNotesMode } from './engage.js';
@@ -187,6 +189,8 @@ export default {
     const began = Date.now();
     const waits = light ? await readCronWaits(env) : null;
     const look = !light || hourly || cronHasWork(waits, began);
+    // Before the schedules: one of a site that has just moved to its owner's repository is filed under its new name first.
+    if (env.kiln_cloud) await cronJob('carry', () => continueCarries(env));
     const sched = look ? await cronJob('schedules', () => runDueSchedules(env)) : null;
     await cronJob('trials', () => expireStaleTrials(env));
     // After the schedules: that pass is what files scheduled publishes under a
@@ -1852,6 +1856,7 @@ async function runDueSchedules(env) {
         if (!keptFileWriteAllowed(v.path)) { console.log(`[kiln-cron] ${k.name} not published: Kiln does not change that file for the owner of a site it keeps`); await drop(k.name); continue; }
         const stands = await keptStands(env, { repo: v.repo, account_id: v.kept });
         if (stands === null) continue;
+        if (!stands && await env.KILN.get(`carry:${v.repo}`)) { want(Date.now()); continue; }   // its site is moving to its owner's repository this minute, and takes it along
         if (!stands) { console.log(`[kiln-cron] ${k.name} not published: the site it was scheduled for is no longer on Kiln`); await drop(k.name); continue; }
       }
       // Whatever answers to the stored name now must be the repository the
@@ -2394,6 +2399,9 @@ async function suggestionCreate(request, env) {
 // a month should not come back to a thousand. KV lists can be a minute behind,
 // so calls sent all at once can go a little over.
 const ASSISTANT_WAITING_MAX = 30;
+// All that wait are read together for the owner's list, so one may not be huge:
+// this is many times the words of a long page.
+const ASSISTANT_SUGGESTION_MAX = 200_000;
 // Decided ones go after a while (the commit stays in the site's history): a
 // token that suggests every day would fill the owner's list for good, and that
 // list is read whole.
@@ -2428,11 +2436,15 @@ async function assistantSuggests(env, tok, { page, source, edits, applied, skipp
   const taken = new Set(entries.map(e => e.key.slice(-12)));
   let id;
   do { id = mine + randomHex(4); } while (taken.has(id));
-  await env.KILN.put(`sug:${home}:${id}`, JSON.stringify({
+  const record = JSON.stringify({
     id, page, by: `${tok.name} (assistant)`, assistant: { id: tok.id, name: tok.name }, ts: Date.now(),
     note: typeof message === 'string' ? message.trim().slice(0, 500) : '',
     edits: wanted, branch: null, baseSha: null, status: 'open', decided: null, commit: null,
-  }));
+  });
+  if (record.length > ASSISTANT_SUGGESTION_MAX) {
+    return json({ error: `This is more than one suggestion may hold (${ASSISTANT_SUGGESTION_MAX / 1000} KB). Nothing was sent. Send fewer fields at a time.` }, 413);
+  }
+  await env.KILN.put(`sug:${home}:${id}`, record);
   return answer(id, waiting + 1);
 }
 
@@ -2451,25 +2463,32 @@ function suggestionIsOf(sug, actor) {
   return !!sug.by && sug.by === actor.name;
 }
 
+const SUGGESTIONS_READ = 900;      // a request may read about a thousand entries
+const SUGGESTIONS_DECIDED = 300;
+
 async function suggestionList(request, env, url) {
   const repo = url.searchParams.get('repo') || '';
   if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) return json({ error: 'bad repo' }, 400);
   const actor = await authActor(request, env, repo);
   if (!actor) return json({ error: 'unauthorized' }, 401);
-  const suggestions = [];
-  let truncated = false;
   const { names } = await shelf(env, repo);
   const { entries } = await shelfEntries(env, names, name => `sug:${name}:`, Infinity);
-  for (const entry of entries) {
-    if (suggestions.length >= 300) { truncated = true; break; }
-    const v = await shelfRead(env, entry);
-    if (!v) continue;
-    // Editors see only their own submissions; admins review everything.
-    if (!actor.admin && !suggestionIsOf(v, actor)) continue;
-    suggestions.push(v);
+  // One that waits is never left out for ones that are decided: those with an
+  // end of their own are decided already and are read last, and of the decided
+  // only the newest are answered.
+  const inOrder = [...entries.filter(e => !e.ends), ...entries.filter(e => e.ends)];
+  let truncated = inOrder.length > SUGGESTIONS_READ, open = [], decided = [];
+  const newest = (list) => list.sort((a, b) => (b.ts || 0) - (a.ts || 0));
+  for (let i = 0; i < Math.min(inOrder.length, SUGGESTIONS_READ); i += 25) {
+    for (const v of await Promise.all(inOrder.slice(i, Math.min(i + 25, SUGGESTIONS_READ)).map(e => shelfRead(env, e)))) {
+      // Editors see only their own submissions; admins review everything.
+      if (!v || (!actor.admin && !suggestionIsOf(v, actor))) continue;
+      (v.status === 'open' ? open : decided).push(v);
+    }
+    if (decided.length > SUGGESTIONS_DECIDED) { truncated = true; decided = newest(decided).slice(0, SUGGESTIONS_DECIDED); }
   }
-  suggestions.sort((a, b) => (b.ts || 0) - (a.ts || 0));
-  const counts = { open: suggestions.filter(s => s.status === 'open').length };
+  const suggestions = newest([...open, ...decided]);
+  const counts = { open: open.length };
   return json(truncated ? { suggestions, counts, truncated: true } : { suggestions, counts });
 }
 
@@ -4725,8 +4744,7 @@ async function makeToken(env, repo, { name, paths, keys, kind: asked, readonly, 
  * stored, which is for this file only, and what it is, with the kind an old
  * one has without saying so. Keys are hashes, so every token of every site is
  * listed; the repository noted beside a key saves reading the other sites'.
- * One without that note (made before it, or filed anew after its repository
- * was renamed) is read.
+ * One without that note (made before it) is read.
  */
 async function tokensOf(env, repo) {
   const mine = new Set([repo, ...(await shelf(env, repo)).names]);
@@ -6445,7 +6463,7 @@ function sessionRepoChanged() {
  */
 async function shelfEntries(env, names, prefixOf, max) {
   const home = prefixOf(names[0]);
-  const at = new Map();   // the part of a key after its prefix → the key to read
+  const at = new Map();   // the part of a key after its prefix → the key to read, and whether it goes by itself one day
   let truncated = false;
   for (const name of [...names.slice(1), names[0]]) {
     const prefix = prefixOf(name);
@@ -6455,13 +6473,13 @@ async function shelfEntries(env, names, prefixOf, max) {
       for (const k of batch.keys) {
         const rest = k.name.slice(prefix.length);
         if (!at.has(rest) && at.size >= max) { truncated = true; break; }
-        at.set(rest, k.name);
+        at.set(rest, { key: k.name, ends: !!k.expiration });
       }
       cursor = truncated || batch.list_complete ? null : batch.cursor;
     } while (cursor);
     if (truncated) break;
   }
-  return { entries: [...at].map(([rest, key]) => ({ key, home: home + rest })), truncated };
+  return { entries: [...at].map(([rest, { key, ends }]) => ({ key, home: home + rest, ends })), truncated };
 }
 
 /** Read one such entry. If it moved between the listing and now, it is under the home name. */
@@ -6608,7 +6626,7 @@ async function moveNamed(kv, kind, old, to, cursor, cap) {
       if (!v || !old.has(v.repo)) continue;
       if (kind === 'esess') { await kv.delete(k.name); continue; }
       const keep = keepExpiry(k);
-      if (keep !== null) await kv.put(k.name, JSON.stringify({ ...v, repo: to }), keep);
+      if (keep !== null) await kv.put(k.name, JSON.stringify({ ...v, repo: to }), { ...keep, ...(kind === 'atok' ? { metadata: { repo: to } } : {}) });
     }
     if (page.list_complete || !page.cursor) return { done: true };
     cursor = page.cursor;
@@ -6683,9 +6701,11 @@ async function moveStep(env, id, budget) {
  * the old one. Its suggestions, comments, API tokens and scheduled publishes
  * are filed under the new one here, once. Left where they were, a token's
  * edits and a scheduled post would go to files nobody publishes any more, and
- * nobody would see it. True when all of it came along.
+ * nobody would see it. True when all of it came along; run again, it goes on
+ * from what is still there. `was`: the branch that was live in the old one. A
+ * publish scheduled for another branch keeps it, so it never goes live by moving.
  */
-async function carryOver(env, from, to, branch) {
+async function carryOver(env, from, { to, branch, was }) {
   const kv = metered(env.KILN);
   let all = true;
   for (const kind of ['atok', 'sched']) {
@@ -6700,7 +6720,7 @@ async function carryOver(env, from, to, branch) {
         if (keep === null) continue;
         // `rid` is the old repository's, and `kept` says that Kiln keeps the files: neither is so any more.
         const { rid: _rid, kept: _kept, ...rest } = v;
-        await kv.put(k.name, JSON.stringify({ ...rest, repo: to, ...(kind === 'sched' && branch ? { branch } : {}) }), { ...keep, ...(k.metadata ? { metadata: { ...k.metadata, repo: to } } : {}) });
+        await kv.put(k.name, JSON.stringify({ ...rest, repo: to, ...(kind === 'sched' && branch && (!v.branch || v.branch === was) ? { branch } : {}) }), { ...keep, ...(k.metadata ? { metadata: { ...k.metadata, repo: to } } : {}) });
       }
       cursor = page.list_complete ? null : page.cursor;
     } while (cursor);
@@ -6708,7 +6728,25 @@ async function carryOver(env, from, to, branch) {
   for (const kind of ['sug', 'cmt']) {
     if (!(await movePrefix(kv, `${kind}:${from}:`, `${kind}:${to}:`, kv.ops + CARRY_OPS))) all = false;
   }
+  if (all) await kv.delete(`carry:${from}`);
   return all;
+}
+
+/**
+ * The cron's share: what an answer cut off half way, or a site with a great
+ * deal waiting on it, left behind. The move writes `carry:<old name>` before
+ * the site's row changes, and carryOver removes it when all has come along.
+ */
+async function continueCarries(env) {
+  const page = await env.KILN.list({ prefix: 'carry:', limit: 5 });
+  for (const k of page.keys) {
+    const from = k.name.slice('carry:'.length), c = await env.KILN.get(k.name, 'json');
+    if (!c) continue;
+    // The row is what says that the site moved. A move that stopped before that has nothing to carry.
+    if (await env.kiln_cloud.prepare("SELECT 1 FROM sites WHERE repo = ? AND kept = 0 AND move_state = 'done'").bind(c.to).first()) await carryOver(env, from, c);
+    else if (Date.now() - c.at > 24 * 3600 * 1000) await env.KILN.delete(k.name);
+  }
+  return page.keys.length;
 }
 const CARRY_OPS = 400;   // KV operations for each: about a hundred suggestions, and a hundred comment threads
 
