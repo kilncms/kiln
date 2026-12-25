@@ -118,6 +118,7 @@ import { demoSays, demoShort, DEMO_DRAFT_SAVED, DEMO_HISTORY_EMPTY, DEMO_HISTORY
   historyEntry, withEntry, undoChanges, goBackChanges, partVersions, hasPublished, HISTORY_MAX, DEMO_HISTORY_CAP } from './tryout.js';
 import { offersDeletedPages, deletedPagesPanel, bringPageBack, BACK_WITHIN, pageEvent, deletedPath, broughtBackPath, besideIt, NOT_BROUGHT_BACK_LEAD } from './deleted-pages.js';
 import { linksOffered, deleteWithLinks } from './page-links.js';
+import { offersWholeSite, wholeSitePanel, undoSiteBack, siteBackCopy, tookSiteBack, CANNOT } from './whole-site.js';
 import { FORWARDS_FILE, readsForwards, forwardChoices, forwardedByKiln, withoutForward } from './forwarding.js';
 import { commitPager, addPartRows, OLDER_LABEL, OLDER_LOADING, OLDER_FAILED, FIRST_OF_PAGE, FIRST_OF_PART } from './older-versions.js';
 
@@ -8324,6 +8325,7 @@ function describeCommit(msg) {
   // Another page's delete took the links to it out here, or its return put them back (page-links.js).
   if (deletedPath(first)) return `Took out the links to ${deletedPath(first)}, which was deleted`;
   if (broughtBackPath(first)) return `Put back the links to ${broughtBackPath(first)}`;
+  if (tookSiteBack(first)) return first.replace(/ \(via Kiln\)$/, '');
   if (/^(Undo|Restore) .*\(via Kiln\)$/.test(first)) return 'Went back to an earlier version';
   if (/^Publish draft/.test(first)) return 'Published a saved draft';
   if (/^Publish scheduled/.test(first)) return 'A scheduled publish went live';
@@ -8548,8 +8550,11 @@ async function historyPanel(resume = null) {
     <p class="kiln-dim">${historyIntro({ demo: !!cfg.sandbox })}</p>
     <p class="kiln-dim">${escapeHtml(cfg.sandbox ? DEMO_NOT_BROUGHT_BACK : NOT_BROUGHT_BACK)}</p>
     <div id="kiln-hist" class="kiln-inv-list">Loading…</div>
-    <p class="kiln-np-step" id="kiln-hist-status"></p>`);
+    <p class="kiln-np-step" id="kiln-hist-status"></p>
+    ${takesWholeSiteBack() ? '<div class="kiln-modal-actions"><button type="button" class="kiln-btn-ghost" id="kiln-hist-site">The whole site…</button></div>' : ''}`);
   const status = m.querySelector('#kiln-hist-status');
+  const site = m.querySelector('#kiln-hist-site');
+  if (site) site.onclick = () => { m._kilnClose(); openWholeSite(); };
 
   if (cfg.sandbox) { demoHistory(m); return; }
 
@@ -9005,6 +9010,40 @@ function deletedDeps() {
       journalAdd({ type: text === null ? 'url' : 'compare', target: url, ...(text === null ? {} : { expect: djb2(text) }), desc: saidAddress(url), sha,
         going: `Brought back. “${saidAddress(url)}” is going live, ${BACK_WITHIN}`, ...(still ? { notYet: Date.now() + 90000 } : {}) });
     } };
+}
+
+// ─── The whole site back to an earlier day (whole-site.js) ───────────────────
+
+function takesWholeSiteBack() { return offersWholeSite({ mode, gh: state.gh, sandbox: cfg.sandbox, source: cfg.mode === 'source' }) && !!state.page?.path; }
+
+function openWholeSite() {
+  const at = { gh: state.gh, repo: cfg.repo, branch: cfg.branch || 'main', root: cfg.root || '' };
+  const here = state.page.path;
+  /** The page this is open on may be another one now: read again, and watched until the site shows it. */
+  const again = async (sha) => {
+    _sitePagesCache = null;
+    forgetPages();
+    try {
+      await loadPageSource();
+      journalAdd({ type: 'compare', target: location.pathname, expect: djb2(state.page.text), desc: 'The whole site', sha });
+    } catch (err) { console.warn('[kiln] the page could not be read again', err); }
+  };
+  wholeSitePanel({ ...at, modal, escapeHtml, stopped, notDone, sending: whileSending, describe: describeCommit,
+    waiting: () => state.pending.size + state.pendingSource.size + state.pendingStructural.length + state.pendingBinaries.size > 0,
+    done: async ({ commit, look, when, before }) => {
+      const gone = look.gone.includes(here);
+      if (!gone) await again(commit.sha);
+      const did = await tell(modal, siteBackCopy({ when, look, here }), async () => {
+        try {
+          const r = await whileSending(() => undoSiteBack({ ...at, commit: commit.sha, before }));
+          if (!r.ok) return CANNOT[r.reason];
+          await again(r.commit.sha);
+          setStatus('Undone. The site is as it was before.', 'saved', { hold: 12000 });
+          return '';
+        } catch (err) { return stopped(err, 'undone') || notDone('That was not undone.', err); }
+      });
+      if (did !== 'other') location.href = gone ? '/' : location.pathname;
+    } });
 }
 
 // ─── Find & replace (site-wide) ──────────────────────────────────────────────
@@ -10834,6 +10873,7 @@ async function signOut() {
 function renderAdminBar() {
   initPalette({ state, cfg, mode, formsOn: () => state.formsOn, pageInScope, keyInScope, humanizeKey, listSitePages, modal, setStatus, escapeHtml, stopped,
     openDeleted: offersDeletedPages({ mode, gh: state.gh, sandbox: cfg.sandbox }) ? () => deletedPagesPanel(deletedDeps()) : null,
+    openWholeSite: takesWholeSiteBack() ? openWholeSite : null,
     chrome: KILN_CHROME,   // the editor's own parts: never searched as the page's words
     fetchFile: (p) => getFile(state.gh, cfg.repo, p, cfg.branch || 'main'),
     // A site a generator builds: its pages are not the repository's .html
@@ -12424,6 +12464,15 @@ img.kiln-field:hover{outline-style:solid;filter:brightness(.9)}
 .kiln-hist-row{flex-wrap:wrap}
 .kiln-hist-more{display:flex;flex-direction:column;align-items:flex-start;margin-top:8px}
 .kiln-hist-more .kiln-dim{margin-top:6px}
+.kiln-ws-day{flex-wrap:wrap}
+.kiln-ws-day details{flex-basis:100%;margin-top:6px}
+.kiln-ws-day summary{cursor:pointer;color:#4b5563;font-size:12.5px;padding:4px 0}
+.kiln-ws-time{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:6px 0;font-size:13px;color:#374151}
+.kiln-ws-time span{min-width:0;overflow-wrap:anywhere}
+.kiln-ws-when{margin:4px 0 8px}
+.kiln-ws-what{margin:0 0 14px;padding:0;list-style:none}
+.kiln-ws-what li{padding:9px 0;border-top:1px solid #eceef1;font-size:14px;color:#1f2937}
+.kiln-ws-what small{display:block;margin-top:3px;font-size:12.5px;color:#6b7280;overflow-wrap:anywhere}
 .kiln-hist-acts{display:flex;gap:6px;flex:none}
 .kiln-hist-acts .kiln-btn-ghost,.kiln-cmt-thread .kiln-btn-ghost{font-size:11.5px;padding:5px 10px;white-space:nowrap}
 /* Ghost buttons are styled for the dark menu — inside white modals (history
@@ -12719,8 +12768,8 @@ body:has(#kiln-topbar){padding-top:46px!important}
 .kiln-which strong{display:block;font:600 12px/1.4 var(--kiln-font);color:#555}
 .kiln-which-text{margin-top:3px;padding:8px 10px;border:1px solid #ddd;border-radius:8px;background:#fafafa;color:#111;font:14px/1.45 var(--kiln-font);white-space:pre-wrap;overflow-wrap:anywhere;max-height:9.5em;overflow:auto}
 .kiln-ask-which .kiln-which + .kiln-dim{margin-top:12px}
-.kiln-ask .kiln-btn-risky{background:#c62828}
-.kiln-ask .kiln-btn-risky:hover:not(:disabled){background:#a81f1f}
+:is(.kiln-ask,#kiln-ws) .kiln-btn-risky{background:#c62828}
+:is(.kiln-ask,#kiln-ws) .kiln-btn-risky:hover:not(:disabled){background:#a81f1f}
 /* ⌘K palette — dark card matching the Kiln chrome, riding on the modal() shell. */
 .kiln-palette-wrap .kiln-modal-card{background:var(--kiln-bg);-webkit-backdrop-filter:blur(16px);
   backdrop-filter:blur(16px);color:#e7e7ee;max-width:580px;border:1px solid rgba(255,255,255,.09)}

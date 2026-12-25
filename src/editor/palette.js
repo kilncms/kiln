@@ -193,12 +193,15 @@ function matchSort(q, rows) {
  * comes last, since the page looked for may be a deleted one.
  */
 const GONE = { name: 'Deleted pages', text: 'Deleted pages, removed pages: bring back, restore, recover, undelete, trash', hint: 'bring one back' };
+/** The whole site back to an earlier day (whole-site.js), for the same people. */
+const EARLIER = { name: 'The whole site, back to an earlier day', text: 'The whole site back to an earlier day: restore everything, roll back, rewind, undo all, earlier version', hint: 'look first' };
 /** Do the typed words ask for it? From the start of a word only: "cover" is a part of the page, not "recover". */
-export function asksForDeleted(q) {
-  const typed = q.trim().toLowerCase(), text = GONE.text.toLowerCase();
+const asksFor = (row, q) => {
+  const typed = q.trim().toLowerCase(), text = row.text.toLowerCase();
   return text.split(/[^a-z]+/).some(w => w && w.startsWith(typed)) || (typed.includes(' ') && text.includes(typed));
-}
-const goneRow = () => (deps.openDeleted && !generated() ? [{ ...GONE, run: deps.openDeleted }] : []);
+};
+export const asksForDeleted = (q) => asksFor(GONE, q);
+const waysBack = () => (generated() ? [] : [deps.openDeleted && { ...GONE, run: deps.openDeleted }, deps.openWholeSite && { ...EARLIER, run: deps.openWholeSite }].filter(Boolean));
 
 /** The list of pages is read again the next time it is opened: a page was brought back. */
 export function forgetPages() { pagesPromise = null; }
@@ -331,9 +334,8 @@ function render() {
   };
   add('Actions', matchSort(q, actionRows()).slice(0, 8));
   const there = matchSort(q, pageRows()).slice(0, 8);
-  const gone = goneRow();
-  const asked = !q || (gone.length > 0 && asksForDeleted(q));
-  add('Pages', asked ? [...there, ...gone] : there);
+  const back = waysBack(), asked = back.filter(r => !q || asksFor(r, q));
+  add('Pages', [...there, ...asked]);
   add('On this page', matchSort(q, fieldRows()).slice(0, 8).map(r => found(q, r)));
   if (q) add('Elsewhere on this page', elsewhereRows(q));
   if (q.length >= 3 && deps.state.gh) {
@@ -342,7 +344,7 @@ function render() {
       + `<button type="button" class="kiln-pal-item" role="option" data-i="${items.length - 1}">`
       + `<span class="kiln-pal-name">Search site text for “${deps.escapeHtml(q)}” ↵</span></button>`;
   }
-  if (!asked && !there.length && pages && q.length >= 3) add('Not on the site now', gone);
+  if (!asked.length && !there.length && pages && q.length >= 3) add('Not on the site now', back.filter(r => r.name === GONE.name));
   if (!items.length) html = `<div class="kiln-pal-note">${!pages && deps.state.gh ? 'Loading pages…' : 'Nothing matches.'}</div>`;
   listEl.innerHTML = html;
   sel = 0;
