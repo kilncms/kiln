@@ -10,6 +10,8 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - A change the site's host could not put on the site can be taken back where it is told. The notice says why when Kiln knows the reason (the host's limit is reached, a file is too big), and "Undo this change" puts every file it wrote back as it was, unless somebody has published to one of them since. Before, there was a line with a link to GitHub, and every later publish failed along with the first. It works for a menu, Find & replace and a new page too, and after the page has been closed.
 
+- The warnings in the dialog before publishing put themselves right. A link to a page that is not there is pointed at the page that was surely meant ("Link to /menu"), or taken off; a picture without a description gets one in the same row; a heading left empty gets its words back. Each is an edit like any other: it shows in the before and after, and Undo takes it back. Before, every warning closed the dialog and left the person to find the control.
+
 ### Changed
 
 - Page settings: the title, description and picture that a shared link shows follow the page's own when they said the same before (`og:title`, `twitter:title` and so on), with or without the site's name behind the title. Where they have words of their own, those stay, and Page settings shows them in boxes of their own.

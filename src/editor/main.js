@@ -52,6 +52,7 @@ import { initAssist, openAssistMenu, assistAltText, draftFill } from './assist.j
 import { initBlocks } from './blocks.js';
 import { publishLabel, editCommitMessage, setCommitMessage, setCommitLine, goingLiveLabel, TAKES, sayLonger, initGuide, guideSync, guidePublished, guideUndone, guideWaiting, START_URL, START_LABEL } from './firstrun.js';
 import { revertPublish, publishRecord, restage } from './undo-publish.js';
+import { withAlt, withoutLink, withHref, meantPage, meantPart } from './warning-fixes.js';
 import { BUILD_FAILED_LINE, buildFailedCopy, takeBack as takeChangeBack, TAKEN_BACK, TAKEN_BACK_CHANGED, TAKEN_BACK_MANY } from './build-failed.js';
 import { latestStamp, isStale, UPDATE_COMMAND } from './update-check.js';
 import { hasGrant, offersMakeEditable, helpUrl, startLine, offersMenu, offersNewPage } from './grants.js';
@@ -3907,7 +3908,7 @@ function publishItems({ light = false } = {}) {
       now.forEach((img, i) => {
         const changed = was.length === now.length ? was[i].src !== img.src : !was.some(w => w.src === img.src);
         if (changed && was.length === now.length && !isList) parts.push({ type: 'image', before: was[i].src, after: live[i]?.currentSrc || live[i]?.src || img.src });
-        images.push({ alt: img.alt, changed });
+        images.push({ alt: img.alt, changed, n: i, file: fileOf(img.src) });
       });
       links.push(...linkProblems(v.html, location.origin));
     }
@@ -3915,23 +3916,26 @@ function publishItems({ light = false } = {}) {
       const a = v.attrs;
       if ('src' in a) {
         parts.push({ type: 'image', before: attrBefore(key, 'src') || '', after: el?.currentSrc || el?.getAttribute('src') || a.src });
-        images.push({ alt: a.alt ?? el?.getAttribute('alt'), changed: true });
+        images.push({ alt: a.alt ?? el?.getAttribute('alt'), changed: true, n: null, file: fileOf(a.src) });
       }
       if ('alt' in a && (attrBefore(key, 'alt') ?? '') !== a.alt) parts.push({ type: 'text', name: 'Picture description', before: attrBefore(key, 'alt') ?? '', after: a.alt });
       if ('href' in a) {
         parts.push({ type: 'text', name: 'Link goes to', before: attrBefore(key, 'href') ?? '', after: a.href });
-        links.push(...linkProblems(`<a href="${escapeHtml(a.href)}">${escapeHtml(el?.innerText || 'this link')}</a>`, location.origin));
+        links.push(...linkProblems(`<a href="${escapeHtml(a.href)}">${escapeHtml(el?.innerText || 'this link')}</a>`, location.origin).map(l => ({ ...l, n: null })));
       }
       // a resize on its own; a new picture brings its own size along and needs no second line
       if (!('src' in a) && Object.keys(a).some(n => !['alt', 'href', 'data-kiln-src'].includes(n))) parts.push({ type: 'note', text: 'Size or layout changed.' });
     }
     if (!parts.length) parts.push({ type: 'note', text: 'Changed.' });
-    warnings.push(...itemWarnings({ tag: isList ? '' : el?.tagName, afterText, images }));
+    for (const w of itemWarnings({ tag: isList ? '' : el?.tagName, afterText, images })) warnings.push({ ...w, fixes: light ? [] : fixesFor(key, w) });
     for (const l of links) {
-      if (l.problem === 'empty') warnings.push({ kind: 'link', text: `The link “${l.text}” goes nowhere.` });
+      if (l.problem === 'empty') warnings.push({ kind: 'link', text: `The link “${l.text}” goes nowhere.`, fixes: linkFixes(key, l) });
       else if (l.problem === 'anchor') {
-        const id = decodeURIComponent(l.href.slice(1));
-        if (!document.getElementById(id) && !document.getElementsByName(id).length) warnings.push({ kind: 'link', text: `The link “${l.text}” points to a part of this page that is not there.` });
+        const id = safeDecode(l.href.slice(1));
+        if (!document.getElementById(id) && !document.getElementsByName(id).length) {
+          const part = light ? null : meantPart(id, [...document.querySelectorAll('[id]')].filter(n => !n.closest(KILN_CHROME)).map(n => n.id));
+          warnings.push({ kind: 'link', text: `The link “${l.text}” points to a part of this page that is not there.`, fixes: linkFixes(key, l, part ? `#${encodeURIComponent(part)}` : null) });
+        }
       }
     }
     items.push({ id: key, key, label: readableName(key), parts, warnings, links: links.filter(l => l.problem === 'check'), drop: () => dropPending(key) });
@@ -3965,7 +3969,56 @@ function publishItems({ light = false } = {}) {
   return items;
 }
 
+const safeDecode = (v) => { try { return decodeURIComponent(v); } catch { return v; } };
+const fileOf = (src) => safeDecode(String(src || '').split(/[?#]/)[0].split('/').pop()).slice(0, 40);
+
+/** Change an edit that is waiting, from the publish sheet: on the page, in what will be published, and as one step Undo takes back. */
+function amendPending(key, { html, attrs }) {
+  const entry = state.pending.get(key);
+  if (!entry) return;
+  const copy = (v) => JSON.parse(JSON.stringify(v));
+  const step = { key, prevEntry: copy(entry), nextEntry: copy(entry) };
+  if (html !== undefined) { step.nextEntry.html = html; step.beforeHtml = entry.html; step.afterHtml = html; }
+  if (attrs) {
+    step.nextEntry.attrs = { ...(entry.attrs || {}), ...attrs };
+    step.attrsBefore = {};
+    for (const a of Object.keys(attrs)) step.attrsBefore[a] = entry.attrs && a in entry.attrs ? entry.attrs[a] : attrBefore(key, a);
+    step.attrsAfter = { ...attrs };
+  }
+  applyUndoStep(step, 'after');
+  pushUndoEntry({ steps: [step] });
+  refreshPublishButton();
+}
+
+/** What the sheet offers for a picture without a description, and for a heading left empty (warning-fixes.js). */
+function fixesFor(key, w) {
+  if (w.kind === 'empty-heading') return [{ label: 'Put its words back', run: () => dropPending(key) }];
+  if (w.kind !== 'no-alt' || w.n === undefined) return [];
+  return [{ label: 'Describe it', ask: { label: 'What is in the picture?', placeholder: 'A loaf of rye bread' },
+    run: (text) => amendPending(key, w.n === null ? { attrs: { alt: text } } : { html: withAlt(state.pending.get(key)?.html, w.n, text) }) }];
+}
+
+/** What it offers for a link that leads nowhere: the address that was surely meant (`better`), and the link taken off or its old address back. */
+function linkFixes(key, l, better = null) {
+  const now = () => state.pending.get(key)?.html;
+  const own = l.n === null, old = own ? attrBefore(key, 'href') : null;
+  return [
+    ...(better ? [{ label: `Link to ${safeDecode(better)}`, run: () => amendPending(key, own ? { attrs: { href: better } } : { html: withHref(now(), l.n, better) }) }] : []),
+    ...(own ? (old && old !== l.href ? [{ label: 'Put the old address back', run: () => amendPending(key, { attrs: { href: old } }) }] : [])
+      : [{ label: 'Take the link off', run: () => amendPending(key, { html: withoutLink(now(), l.n) }) }]),
+  ];
+}
+
 const linkSeen = new Map();   // address → true (answers) | false (404), for this page load
+/** Whether this site has something at an address: true, false (404), or null when it cannot be told. */
+async function siteHas(address) {
+  if (linkSeen.has(address)) return linkSeen.get(address);
+  try {
+    const res = await fetch(address, { method: 'HEAD', cache: 'no-store' });
+    linkSeen.set(address, res.status !== 404);
+    return linkSeen.get(address);
+  } catch { return null; /* offline or blocked: say nothing rather than guess */ }
+}
 /** Slow warnings: ask this site whether each internal link in an edit exists. */
 function checkEditedLinks(items, add) {
   let budget = 8;
@@ -3974,14 +4027,16 @@ function checkEditedLinks(items, add) {
       let url;
       try { url = new URL(l.href, location.href); } catch { continue; }
       if (url.origin !== location.origin) continue;
-      const key = url.origin + url.pathname;
-      const say = () => add(item.id, { kind: 'link', text: `The link “${l.text}” goes to ${url.pathname}, which is not on this site.` });
-      if (linkSeen.has(key)) { if (!linkSeen.get(key)) say(); continue; }
-      if (budget-- <= 0) return;
-      fetch(key, { method: 'HEAD', cache: 'no-store' }).then(res => {
-        linkSeen.set(key, res.status !== 404);
-        if (res.status === 404) say();
-      }).catch(() => { /* offline or blocked: say nothing rather than guess */ });
+      const address = url.origin + url.pathname;
+      if (!linkSeen.has(address) && budget-- <= 0) return;
+      siteHas(address).then(async (there) => {
+        if (there !== false) return;
+        // A page that is surely the one that was meant is offered, once it is seen to answer.
+        let better = null;
+        const page = meantPage(url.pathname, await listSitePages().catch(() => []), cfg.root || '');
+        for (const t of page?.tries || []) if (await siteHas(url.origin + t) === true) { better = t + url.hash; break; }
+        add(item.id, { kind: 'link', text: `The link “${l.text}” goes to ${safeDecode(url.pathname)}, which is not on this site.`, fixes: linkFixes(item.key, l, better) });
+      });
     }
   }
 }
