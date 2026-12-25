@@ -11,6 +11,7 @@
  *        [--keep-scripts] [--no-tag] [--dry]
  *        [--menu-shim] [--render [--browser=path]] [--try]
  *        [--no-check] [--no-menu-check] [--check-minutes=N] [--max-minutes=N]
+ *        [--tell=address] [--pictures=dir]
  *
  * --render is for sites drawn by JavaScript (Lovable, v0, Bolt and other React
  * apps): each page is opened in a browser already on this machine and saved as
@@ -20,6 +21,10 @@
  * When a browser and playwright-core are there, every page of the copy is then
  * compared with the original as a visitor sees both, and parts only a script
  * showed are made visible (visible.mjs). --no-check leaves that out.
+ *
+ * --tell is for a service that waits for the copy: how far it is goes to that
+ * address, with the word in KILN_TELL_WORD (tell.mjs). --pictures keeps small
+ * pictures of the pages that came out most different, old and new (pairs.mjs).
  *
  * The pure helpers (pageIdentity, mapUrls, fileToHref, cleanPage,
  * rewriteCssUrls, extractRefs, sitemapPages, sitemapIndexChildren,
@@ -33,6 +38,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parse, serialize } from 'parse5';
 import { graft, menuLines, still } from './menus.mjs';
+import { teller } from './tell.mjs';
 import { inSrcset, srcsetUrls, sharpEnough } from '../src/srcset.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -1535,7 +1541,7 @@ export async function rescueCmd(startUrl, args = {}) {
   try {
     if (!startUrl) throw new Error('missing url');
     start = new URL(/^https?:\/\//i.test(startUrl) ? startUrl : `https://${startUrl}`);
-  } catch { fail('Usage: kiln rescue <url> [--out=dir] [--max-pages=N] [--delay=ms] [--max-asset-mb=N] [--max-total-mb=N] [--keep-scripts] [--no-tag] [--dry] [--menu-shim] [--render [--browser=path]] [--try] [--no-check] [--no-menu-check] [--check-minutes=N] [--max-minutes=N]'); info('What each option does: npx github:kilncms/kiln#release rescue --help'); process.exit(1); }
+  } catch { fail('Usage: kiln rescue <url> [--out=dir] [--max-pages=N] [--delay=ms] [--max-asset-mb=N] [--max-total-mb=N] [--keep-scripts] [--no-tag] [--dry] [--menu-shim] [--render [--browser=path]] [--try] [--no-check] [--no-menu-check] [--check-minutes=N] [--max-minutes=N] [--tell=address] [--pictures=dir]'); info('What each option does: npx github:kilncms/kiln#release rescue --help'); process.exit(1); }
   let origin = start.origin;
   const out = args.out || `rescued-${start.hostname}`;
   const maxPages = Math.max(1, Number(args['max-pages']) || 50);
@@ -1543,6 +1549,8 @@ export async function rescueCmd(startUrl, args = {}) {
   const keepScripts = !!args['keep-scripts'];
   const dry = !!args.dry;
   const startedAt = Date.now();
+  const tell = teller({ to: args.tell, word: process.env.KILN_TELL_WORD });
+  delete process.env.KILN_TELL_WORD;   // the browser started below, which opens a stranger's pages, is not handed it
   // --max-minutes: how long the whole run may take. No more pages are read
   // after half of it (two thirds with --render, where a page brings its files
   // along), no more files are copied after four fifths, and the rest is for the
@@ -1648,6 +1656,7 @@ export async function rescueCmd(startUrl, args = {}) {
     if (tried) await sleep(delay);
     tried++;
     console.log(`  [${tried}/${maxPages}] ${id}`);
+    tell.say('reading', tried, tried === 1 ? 0 : Math.min(maxPages, tried + queue.length));   // (0: nobody knows yet how many there are)
     let html, landedUrl, rendered = null;
     if (renderer) {
       // An address that only forwards to another site is found out with one
@@ -1833,12 +1842,13 @@ export async function rescueCmd(startUrl, args = {}) {
   const dlQueue = localize.map(key => ({ key, scan: true }));
   // Linked files answer to the limits one by one: a film that does not fit keeps no menu out, and no picture
   // the comparing still finds. `until`: when to stop with them, what is left staying in the queue.
-  let filesCapped = false, timeUp = false;
+  let filesCapped = false, timeUp = false, reading = true;   // `reading`: the pages' own files are being copied, before the comparing asks for more
   const download = async (queue = dlQueue, until = Infinity) => { while (queue.length) {
     if (Date.now() > until) return;
     const { key, scan, file } = queue.shift();
     if (downloads.has(key) || failedFiles.has(key)) continue;
     failedFiles.add(key);
+    if (reading) tell.say('files', failedFiles.size + downloads.size, failedFiles.size + downloads.size + queue.length);   // (what is here is in one of the two, never in both)
     if (!file) {
       if (!capped && !timeUp && Date.now() > stopFiles && !compared) { timeUp = true; warn(`stopped copying files: the run may take ${args['max-minutes']} minutes in all (--max-minutes). The files not copied yet stay on the old site.`); }
       if (timeUp) { skippedAssets.push({ url: key, reason: 'the time for the whole run was over', late: true }); continue; }
@@ -1899,6 +1909,7 @@ export async function rescueCmd(startUrl, args = {}) {
   const fileQueue = linkedFiles.map(key => ({ key, file: true }));
   const twentieth = Number(args['max-minutes']) > 0 ? Number(args['max-minutes']) * 60000 / 20 : 0;
   await download(fileQueue, stopFiles === Infinity ? Infinity : Math.min(stopAll, Date.now() + Math.max((stopFiles - Date.now()) / 2, twentieth)));
+  reading = false;
   console.log('');
   // the size of what the limit kept out, so the report can name the biggest
   // (a HEAD request each, for the first 50: it downloads nothing)
@@ -1941,7 +1952,10 @@ export async function rescueCmd(startUrl, args = {}) {
   // ── the copy beside the original, as a visitor sees both (visible.mjs) ──
   // Before anything is written: what only a script showed is put into the page
   // as it was read, and the page is then cleaned like any other.
-  let sheetText = SHOWN_CSS;
+  let sheetText = SHOWN_CSS, looking = null;   // `looking`: the browser of the comparing, kept open for the pictures at the end
+  // whatever a strange page does to the browser, the copy itself is still made
+  const stray = (e) => warn(`the comparing met an error and went on: ${String(e?.message || e).split('\n')[0]}`);
+  const goOn = (on) => { for (const what of ['unhandledRejection', 'uncaughtException']) process[on ? 'on' : 'off'](what, stray); };
   const mended = new Map();         // identity → { html, parts, sheet, opens } for pages that changed
   if (!keepScripts && args.check !== false && !args['no-check']) {
     const V = await import('./visible.mjs');
@@ -1965,13 +1979,12 @@ export async function rescueCmd(startUrl, args = {}) {
         await Promise.all([...mine, ...theirs]); nameFiles(); writeFiles();
       };
       const list = [...pages].map(([id, p]) => ({ id, href: fileToHref(pageMap.get(id)), url: p.url, html: p.html, drawn: !!p.rendered }));
-      // whatever a strange page does to the browser, the copy itself is still made
-      const stray = (e) => warn(`the comparing met an error and went on: ${String(e?.message || e).split('\n')[0]}`);
-      process.on('unhandledRejection', stray); process.on('uncaughtException', stray);
+      tell.say('comparing', 0, list.length);
+      goOn(true);
       try {
         compared = await V.compareAll({ checker, rules, pages: list, until: Math.min(Date.now() + minutes * 60000, stopAll), shim: !!args['menu-shim'], menus: !args['no-menu-check'], stop: stopAll,
           clean: (id, html, o) => cleanPage(html, { baseUrl: pages.get(id).url, pageMap, assetMap, folder, fileIds, ...o }).html, fetch: bring,
-          say: (p, r, n, ms) => console.log(`\r  [${n}/${list.length}] ${p.href}  ${r.checked ? `${r.menu ? `phone menu ${r.menu.state}${r.menu.tried?.length ? ` (${r.menu.tried.join(', ')})` : ''}${r.menu.error ? ` (${r.menu.error})` : ''}, ` : ''}${r.parts ? `${r.parts} part${r.parts === 1 ? '' : 's'} made visible` : 'the same'}${r.missing.length ? `, ${r.missing.length} still missing` : ''}  (${['wide', 'narrow'].map(w => `${w === 'wide' ? 'computer' : 'phone'}: letters ${r.before[w].chars}>${r.after[w].chars} of ${r.original[w].chars}, pictures ${r.before[w].pictures}>${r.after[w].pictures} of ${r.original[w].pictures}, height ${r.before[w].height}>${r.after[w].height} of ${r.original[w].height}`).join('; ')}${r.rows ? `; ${r.rows} moved by hand` : ''}${r.faults.length ? `; row taken back: ${r.faults.map(f => `${f.w} ${f.why}`).join(', ')}` : ''}${r.bars.length ? `; bar ${r.bars.map(b => `${b.w} ${b.why}`).join(', ')}` : ''}; watched ${((r.took.wide + r.took.narrow) / 1000).toFixed(1)} s; ${Math.round(ms / 1000)} s)` : `not compared: ${r.error}`}`) });
+          say: (p, r, n, ms) => { tell.say('comparing', n, list.length); console.log(`\r  [${n}/${list.length}] ${p.href}  ${r.checked ? `${r.menu ? `phone menu ${r.menu.state}${r.menu.tried?.length ? ` (${r.menu.tried.join(', ')})` : ''}${r.menu.error ? ` (${r.menu.error})` : ''}, ` : ''}${r.parts ? `${r.parts} part${r.parts === 1 ? '' : 's'} made visible` : 'the same'}${r.missing.length ? `, ${r.missing.length} still missing` : ''}  (${['wide', 'narrow'].map(w => `${w === 'wide' ? 'computer' : 'phone'}: letters ${r.before[w].chars}>${r.after[w].chars} of ${r.original[w].chars}, pictures ${r.before[w].pictures}>${r.after[w].pictures} of ${r.original[w].pictures}, height ${r.before[w].height}>${r.after[w].height} of ${r.original[w].height}`).join('; ')}${r.rows ? `; ${r.rows} moved by hand` : ''}${r.faults.length ? `; row taken back: ${r.faults.map(f => `${f.w} ${f.why}`).join(', ')}` : ''}${r.bars.length ? `; bar ${r.bars.map(b => `${b.w} ${b.why}`).join(', ')}` : ''}; watched ${((r.took.wide + r.took.narrow) / 1000).toFixed(1)} s; ${Math.round(ms / 1000)} s)` : `not compared: ${r.error}`}`); } });
         const uses = new Set();
         let opens = 0, script = false;
         for (const [id, r] of compared.pages) {
@@ -1985,8 +1998,8 @@ export async function rescueCmd(startUrl, args = {}) {
         ok(`compared ${n} of ${list.length} page${list.length === 1 ? '' : 's'}: ${[...mended.values()].reduce((t, r) => t + r.parts, 0)} parts made visible`);
       } catch (e) { compared = { error: `The comparing stopped: ${String(e.message).split('\n')[0]}.` }; mended.clear(); sheetText = SHOWN_CSS; warn(compared.error); }
       if (!coming.size) { nameFiles(); writeFiles(); }
-      await Promise.race([checker.close(), sleep(5000)]);
-      process.off('unhandledRejection', stray); process.off('uncaughtException', stray);
+      if (typeof args.pictures === 'string' && !compared.error) looking = checker; else await Promise.race([checker.close(), sleep(5000)]);
+      goOn(false);
     }
   }
 
@@ -2004,6 +2017,7 @@ export async function rescueCmd(startUrl, args = {}) {
   if (filesCapped && !capped) warn(`some files the pages link to did not fit into the limit of ${mb(maxTotalBytes)} for the whole run, so they stay on the old site. RESCUE-REPORT.md lists them, with the command to copy them too.`);
 
   hr('Cleaning pages');
+  tell.say('putting');
   let scripts = 0, cruft = 0, previews = 0, oldHead = 0;
   const kinds = { own: 0, inline: 0, visitors: {}, outside: {} };
   const shown = [];   // per page: parts the old site showed with a script
@@ -2107,6 +2121,18 @@ export async function rescueCmd(startUrl, args = {}) {
     requests: renderer?.requests, sitemapNote, plainLost: plainSays, blank, elsewhere, ...shared, oldHead,
     notCopied: notCopiedOf(skippedAssets, leftBehind),
     again: { url: startUrl, args, totalBytes, maxAssetBytes, maxTotalBytes, capped: capped || filesCapped } });
+  // ── the old pages and the new ones side by side, now that the copy is whole ──
+  // A minute at most, and never past --max-minutes: the copy is what counts.
+  if (looking) {
+    goOn(true);
+    try {
+      const { pagesToShow, takePairs } = await import('./pairs.mjs'), urls = new Map([...pages].map(([id, p]) => [fileToHref(pageMap.get(id)), p.url]));
+      const n = blank.drawn ? 0 : await takePairs({ list: pagesToShow(compared.pages.values()).map(p => ({ href: p.href, url: urls.get(p.href) })), dir: args.pictures, picture: looking.picture, until: Math.min(Date.now() + 60000, share(1)) });
+      ok(`kept pictures of ${n} page${n === 1 ? '' : 's'}, old and new, in ${args.pictures}`);
+    } catch (e) { warn(`no pictures were kept: ${String(e.message).split('\n')[0]}`); }
+    await Promise.race([looking.close(), sleep(5000)]);
+    goOn(false);
+  }
   sayBlank();
   // a copy that is mostly blank pages did not work, whatever was written
   process.exit(blank.drawn ? 1 : 0);

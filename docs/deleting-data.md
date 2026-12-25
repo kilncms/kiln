@@ -26,6 +26,8 @@ request is answered is the operator's promise to make, in the privacy policy.
 | The owner's GitHub sign-in (a refresh token) | KV `sid:…` | 180 days after its last use |
 | A Cloud dashboard sign-in (with a GitHub token) | KV `csess:…` | 30 days |
 | Connecting GitHub to an account, while it is under way: a code that works once, what GitHub answered (with a GitHub token), and how often it was started | KV `link:…`, `linkback:…`, `linkn:…` | 10 minutes; the count after 2 hours |
+| Pictures of a copied website: the top of up to seven pages, of the old website and of the copy each. They show what anybody can see on that website, people in its photos included. The page's path is kept beside each | KV `bringpic:<job>:…` | 30 days, and when the site is removed (so step 1 below, removing an account's sites, takes them too) |
+| How far a copy of a website is: the step and two numbers, and a scrambled copy (SHA-256) of the word its job says them with (nothing about any person) | KV `bringat:<job>`, `bringsay:…` | 45 minutes |
 | Comment threads: each message's name, email and words | KV `cmt:<owner/repo>:…` | Never |
 | Suggestions of invited people: who, their note, the edited page and, until it is decided, the words on the page it would replace | KV `sug:<owner/repo>:…` | Never |
 | Suggestions of an API token: the token's name and id (no person), its note, the same words | KV `sug:<owner/repo>:…` | 30 days after the owner decided; never while they wait |

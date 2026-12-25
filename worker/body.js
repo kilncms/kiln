@@ -10,13 +10,11 @@
  * passes `max` bytes, so one large body cannot use up the worker's memory.
  */
 
-/** The body as text: { text } or { tooLarge: true } once it passes `max` bytes. */
-export async function readBodyCapped(request, max) {
-  if (Number(request.headers.get('Content-Length') || 0) > max) return { tooLarge: true };
-  if (!request.body) return { text: '' };
+/** Hands each piece of the body to `take`. false once it passes `max` bytes. */
+async function readPieces(request, max, take) {
+  if (Number(request.headers.get('Content-Length') || 0) > max) return false;
+  if (!request.body) return true;
   const reader = request.body.getReader();
-  const decoder = new TextDecoder();
-  let text = '';
   let total = 0;
   for (;;) {
     const { done, value } = await reader.read();
@@ -24,9 +22,27 @@ export async function readBodyCapped(request, max) {
     total += value.byteLength;
     if (total > max) {
       try { await reader.cancel(); } catch { /* already closed */ }
-      return { tooLarge: true };
+      return false;
     }
-    text += decoder.decode(value, { stream: true });
+    take(value);
   }
-  return { text: text + decoder.decode() };
+  return true;
+}
+
+/** The body as text: { text } or { tooLarge: true } once it passes `max` bytes. */
+export async function readBodyCapped(request, max) {
+  const decoder = new TextDecoder();
+  let text = '';
+  const whole = await readPieces(request, max, (piece) => { text += decoder.decode(piece, { stream: true }); });
+  return whole ? { text: text + decoder.decode() } : { tooLarge: true };
+}
+
+/** The body as it is, for a picture: { bytes } or { tooLarge: true }. */
+export async function readBytesCapped(request, max) {
+  const pieces = [];
+  if (!await readPieces(request, max, (piece) => { pieces.push(piece); })) return { tooLarge: true };
+  const bytes = new Uint8Array(pieces.reduce((n, p) => n + p.byteLength, 0));
+  let at = 0;
+  for (const p of pieces) { bytes.set(p, at); at += p.byteLength; }
+  return { bytes };
 }

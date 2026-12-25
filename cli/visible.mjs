@@ -1320,6 +1320,9 @@ export function distance(orig, copy, tree) {
   return Math.round(d);
 }
 
+/** How far a page of the copy stayed from its original once everything was tried. p is one of compareAll's pages; 0 when it was not compared. */
+export const apart = (p) => p?.distance?.[1] || 0;
+
 const named = (href) => (href === '/' ? 'the home page' : `the page ${href}`);
 const quoted = (s, n = 60) => { const t = String(s || '').replace(/\s+/g, ' ').trim(); return `"${t.length > n ? t.slice(0, n - 1).trimEnd() + '…' : t}"`; };
 
@@ -1789,11 +1792,50 @@ export async function openChecker({ browser: which, held = () => null, out, shee
     };
   }
 
+  /**
+   * What a visitor sees when a page opens, as a small JPEG: the first 1600
+   * points of it at the width of a computer, at half their size. { url } is a
+   * page of the old site and { href } one of the copy, as its files are now.
+   * null when the page did not open or its picture would not get small enough.
+   */
+  async function picture({ url = '', href = '' }) {
+    const at = 'http://copy.kiln.invalid', high = 1600, most = 120 * 1024;
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 0.5, userAgent: ua, reducedMotion: 'no-preference', serviceWorkers: 'block', ignoreHTTPSErrors: true });
+    const take = async () => {
+      const page = await ctx.newPage();
+      page.on('dialog', d => d.dismiss().catch(() => {}));
+      if (href) await serveCopy(ctx, page, () => readFileSync(path.join(out, decodeURIComponent(href), /\.html?$/i.test(href) ? '' : 'index.html'), 'utf8'), at);
+      else await ctx.route('**/*', calmly((route) => {
+        const q = route.request(), u = q.url();
+        if (COUNTERS.test(u)) return route.abort();
+        const f = q.method() === 'GET' && ['stylesheet', 'image', 'font'].includes(q.resourceType()) ? held(u) : null;
+        return f ? answer(route, f) : route.continue();
+      }));
+      const came = await page.goto(href ? at + href : url, { waitUntil: 'load', timeout: 12000 }).catch((e) => { if (!/Timeout/i.test(e.message)) throw e; return null; });
+      if (came && came.status() >= 400) return null;
+      await page.waitForLoadState('networkidle', { timeout: 2500 }).catch(() => {});
+      // what comes only when it is scrolled to is scrolled to
+      await page.evaluate(async (end) => {
+        const to = (top) => scrollTo({ top, behavior: 'instant' });
+        for (let y = 0; y < end; y += 450) { to(y); await new Promise(r => setTimeout(r, 90)); }
+        to(0);
+      }, high);
+      await page.waitForTimeout(400);
+      const tall = await page.evaluate(() => Math.max(document.documentElement.scrollHeight, document.body?.scrollHeight || 0));
+      for (const quality of [60, 45, 30]) {
+        const shot = await page.screenshot({ type: 'jpeg', quality, fullPage: true, clip: { x: 0, y: 0, width: 1280, height: Math.min(high, Math.max(tall, 200)) }, animations: 'disabled', timeout: 8000 });
+        if (shot.length <= most) return shot;
+      }
+      return null;
+    };
+    try { return await within(30000, take()); } finally { await ctx.close().catch(() => {}); }
+  }
+
   /** Is the file this address of the copy names among the copy's files, with something in it? */
   const has = (address, at = 'http://copy.kiln.invalid') => {
     try { const u = new URL(address); if (u.origin !== at) return false; const file = path.join(out, decodeURIComponent(u.pathname)); return file.startsWith(out + path.sep) && (statSync(file, { throwIfNoEntry: false })?.size || 0) > 0; } catch { return false; }
   };
-  return { browserPath: found.path, sandboxed: browser.sandboxed, original, copy, bench, has, close: () => browser.close().catch(() => {}) };
+  return { browserPath: found.path, sandboxed: browser.sandboxed, original, copy, bench, picture, has, close: () => browser.close().catch(() => {}) };
 }
 
 /**
@@ -1963,7 +2005,8 @@ const copyChanges = (c) => ({ replay: new Map(c.replay), force: new Map(c.force)
 export function checkLines(r) {
   if (!r) return [];
   if (r.error) return [`- This copy was not compared with the original in a browser, so look at each page yourself: parts the old site showed with a script may be missing. ${r.error}`];
-  const L = [], all = [...r.pages.values()], missing = [...barLines(all.filter(p => p.bars?.length), named), ...all.flatMap(p => p.missing)];
+  // the page that came out most different comes first, and what 40 lines have no room for is on the pages that are most alike
+  const L = [], all = [...r.pages.values()].sort((a, b) => apart(b) - apart(a)), missing = [...barLines(all.filter(p => p.bars?.length), named), ...all.flatMap(p => p.missing)];
   for (const m of missing.slice(0, 40)) L.push(`- ${m}`);
   if (missing.length > 40) L.push(`- And ${missing.length - 40} more parts like these.`);
   const blind = all.filter(p => p.checked && p.blind);
