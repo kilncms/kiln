@@ -111,6 +111,52 @@ export function validateEditShapes(edits) {
   return null;
 }
 
+// ─── What was read last ──────────────────────────────────────────────────────
+
+const REREAD = 'Call get_fields for it, look at what it says now, and then edit.';
+
+/**
+ * What this server last read of each page: for every field, the short
+ * fingerprint (`rev`) its words came with. It goes back with every edit, so the
+ * service can refuse one that would replace words nobody here has seen. The
+ * assistant never handles a rev itself: it cannot forget one, or make one up.
+ * Kept in memory only; after a restart a page has to be read again.
+ */
+export function makeReadings() {
+  const files = new Map();   // the page's file → Map(field key → rev, undefined from a service that sends none)
+  const names = new Map();   // the path it was asked by → its file
+  const bare = (p) => String(p).replace(/^\/+/, '');
+  const of = (path) => files.get(names.get(bare(path)) ?? bare(path));
+  return {
+    /** After get_fields answered. */
+    read(path, body) {
+      const file = bare(body.path || path);
+      names.set(bare(path), file);
+      files.set(file, new Map(Object.entries(body.fields || {}).map(([key, f]) => [key, f?.rev])));
+    },
+    /** The edits with the rev of each, or { error } when something in them has not been read. `unchecked`: the service sends no revs. */
+    prepare(path, edits) {
+      const revs = of(path);
+      if (!revs) return { error: `Nothing was sent: ${path} has not been read in this session, so this edit could replace words you have not seen. ${REREAD}` };
+      const unread = [...new Set(edits.map(e => e.key).filter(key => !revs.has(key)))];
+      if (unread.length) return { error: `Nothing was sent: ${unread.join(', ')} ${unread.length === 1 ? 'was' : 'were'} not among the fields of ${path} when it was last read. ${REREAD}` };
+      return {
+        edits: edits.map(({ rev, ...e }) => (revs.get(e.key) === undefined ? e : { ...e, rev: revs.get(e.key) })),
+        unchecked: edits.some(e => revs.get(e.key) === undefined),
+      };
+    },
+    /** What an answer to an edit says about the revs: the new ones after a publish, the current ones after a refusal (whose words the assistant is shown). */
+    learn(path, body) {
+      const revs = of(path);
+      if (!revs) return;
+      const now = [...Object.entries(body.revs || {}), ...(Array.isArray(body.changed) ? body.changed : []).map(c => [c.key, c.rev])];
+      for (const [key, rev] of now) {
+        if (rev === null) revs.delete(key); else revs.set(key, rev);
+      }
+    },
+  };
+}
+
 // ─── Error mapping ───────────────────────────────────────────────────────────
 
 /**
@@ -128,6 +174,11 @@ export function describeApiError(status, body = {}) {
     case 404:
       return `Not found: ${said}. Check the path against list_pages (and the ref, if you passed one).`;
     case 409:
+      if (body.code === 'changed') {
+        const now = (Array.isArray(body.changed) ? body.changed : []).map(c => `- ${c.key}${c.attr ? ` (${c.attr})` : ''}: ${c.current == null ? 'no longer on the page' : JSON.stringify(c.current)}`);
+        return `Nothing was written: these words changed on the page after you read it. They say now:\n${now.join('\n')}\nDecide with the new words in mind. If your edit should still replace them, call edit_fields again; otherwise leave them.`;
+      }
+      if (body.code === 'too_many_waiting') return `Nothing was sent: ${said} Do not retry; tell the person you work for that suggestions wait to be reviewed.`;
       return `Conflict: ${said}. The page changed while the edit was in flight. This is safe to retry once — re-read with get_fields if you want to confirm current values first.`;
     case 422:
       return `Rejected by the server-side sanitizer: ${said}. Scripts, event handlers, javascript: URLs, and other executable markup can never be added through this API, by design. Rewrite the edit as plain text or simple inline HTML (b, i, em, strong, a, br, ul, li) and try again.`;
@@ -170,7 +221,11 @@ export function formatFields(body) {
 
 export function formatEditResult(body) {
   const lines = [];
-  if (body.unchanged) {
+  if (body.suggested) {
+    lines.push('Suggested, NOT published. Nothing on the site has changed. The site\'s owner sees this in the Kiln editor under Suggestions, and it goes live only if they approve it.');
+    lines.push(`Suggestion: ${body.id} on ${body.page}`);
+    if (Array.isArray(body.keys) && body.keys.length) lines.push(`Waiting: ${body.keys.join(', ')}`);
+  } else if (body.unchanged) {
     lines.push('No-op: the edits matched the current content exactly — nothing to commit.');
   } else if (body.commit?.url) {
     lines.push(`Committed: ${body.commit.url}`);
@@ -180,10 +235,17 @@ export function formatEditResult(body) {
   }
   if (Array.isArray(body.applied) && body.applied.length) lines.push(`Applied: ${body.applied.join(', ')}`);
   if (Array.isArray(body.skipped) && body.skipped.length) {
-    lines.push(`Skipped (key not found on the page, or attribute not allowed): ${body.skipped.join(', ')}`);
+    lines.push(`Skipped (key not found on the page, or attribute not allowed): ${body.skipped.map(s => (s && typeof s === 'object' ? `${s.key} (${s.reason})` : s)).join(', ')}`);
   }
   return lines.join('\n');
 }
+
+/** What becomes of an edit, by the token's kind; a service from before kinds says none. */
+const KIND_LINES = {
+  read: 'This token only reads. edit_fields is refused.',
+  suggest: 'This token suggests. What edit_fields sends waits until the site\'s owner approves it in the Kiln editor; nothing goes live by itself.',
+  publish: 'This token publishes. What edit_fields sends goes live at once, as one commit.',
+};
 
 export function formatSiteInfo(workerUrl, token, outcome) {
   const lines = [
@@ -196,7 +258,9 @@ export function formatSiteInfo(workerUrl, token, outcome) {
     if (pages.length) {
       lines.push(`Sample: ${pages.slice(0, 10).join(', ')}${pages.length > 10 ? ', …' : ''}`);
     }
-    lines.push('Field-key scope and write access are enforced per call — get_fields shows the keys this token can see on a page; a read-only token gets 403 from edit_fields.');
+    const kind = KIND_LINES[outcome.body.token?.kind];
+    if (kind) lines.push(kind);
+    lines.push(`Field-key scope and write access are enforced per call — get_fields shows the keys this token can see on a page${kind ? '' : '; a read-only token gets 403 from edit_fields'}.`);
   } else {
     lines.push(`Probe (GET /api/v1/pages) failed — ${outcome.message}`);
   }

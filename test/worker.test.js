@@ -84,7 +84,9 @@ test('apiFieldsFor: {key: {value, kind}} map, filtered by section keys', () => {
     + '<ul data-cms-repeat="cards"><li data-cms="card_title">A</li></ul>'
     + '<img data-cms="hero_img" data-cms-attr="src" src="/a.png"></main>';
   const all = apiFieldsFor(raw, []);
-  assert.deepEqual(all.hero_headline, { value: 'Hi', kind: 'field' });
+  const { rev, ...headline } = all.hero_headline;
+  assert.deepEqual(headline, { value: 'Hi', kind: 'field' });
+  assert.match(rev, /^[0-9a-z]+-[0-9a-z]+$/);              // the fingerprint of its words (newer-words.test.js)
   assert.equal(all.cards.kind, 'repeat');
   assert.equal(all.hero_img.value, null);                 // void tag: no inner html
   assert.deepEqual(Object.keys(apiFieldsFor(raw, ['hero'])), ['hero_headline', 'hero_img']);

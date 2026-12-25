@@ -81,8 +81,9 @@ PUT   /api/v1/sites/:repo/pages/*path/repeats/:name → replace/append blocks
 - **Writes go through the same pipeline** as the editor: sanitize-guard, path
   scope, sensitive-path denylist, commit-diff. Non-negotiable — the API is a
   superset of editor power, so it must inherit every guard.
-- **Human-in-the-loop modes**: auto-commit to main · commit to a `kiln-agent`
-  branch or draft for review · open a PR. The draft/branch machinery exists.
+- **Human-in-the-loop modes**: a token of the kind `suggest` puts its edits in the
+  owner's review queue; one of the kind `publish` commits to main. (Built; see Status.)
+  Opening a PR instead is still an idea.
 
 **B. SDK** (`@kiln/client` npm + a Python package) — thin ergonomic wrapper:
 `kiln.page(url).fields()` · `kiln.page(url).set('specials', html).publish()`.
@@ -138,6 +139,12 @@ webhook receiver.
 (`list_pages` / `get_fields` / `edit_fields` / `site_info`) over the Phase 0 REST
 API, config via `KILN_WORKER_URL` + `KILN_API_TOKEN`. See `mcp/README.md` for
 token minting and Claude Code / Claude Desktop setup.
+
+**An assistant suggests, the owner approves.** A token is of the kind `read`, `suggest`
+(the default for new ones) or `publish`. A suggestion waits in the editor's Suggestions
+queue under the token's name. And an edit made over words that have changed since is
+refused (`rev`, 409 `changed`), or, at approval, shown to the owner. Tokens are still made
+with a call to `POST /admin/api-tokens`; a screen for them in the dashboard is not built.
 
 ## Why now
 

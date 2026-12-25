@@ -57,7 +57,7 @@ test('said plainly: what is saved is called saved', () => {
 
 test('said plainly: the suggestions dialog says what approving and declining do', () => {
   assert.ok(suggest.replace(/\s+/g, ' ').includes('Approving a suggestion publishes the suggested change on top of the page as it is now, '
-    + 'saved in the name of the person who suggested it. Declining publishes nothing.'));
+    + 'saved in the name of whoever suggested it. Declining publishes nothing.'));
   assert.doesNotMatch(suggest, /Approving merges|keeps authorship|records your call/);
 });
 
