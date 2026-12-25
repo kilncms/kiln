@@ -59,7 +59,7 @@ test('restore: the fault, the editable parts written into today’s file leave t
 test('restore: the publish writes the old version’s whole file, byte for byte', () => {
   const out = publishWrites(NOW, staged(NOW, THEN), [], restoring());
   assert.equal(out.html, THEN);
-  assert.deepEqual(readHead(out.html), { title: 'About the bakery', description: 'Bread since 1984.', ogImage: '' });
+  assert.deepEqual(readHead(out.html), { title: 'About the bakery', description: 'Bread since 1984.', ogImage: '', shareTitle: null, shareDescription: null });
 });
 
 test('restore: a version that differs only in its title is a restore too', () => {
