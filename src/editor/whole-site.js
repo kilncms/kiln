@@ -171,6 +171,7 @@ export function changeSaid(message, { root = '', keyName = (k) => k } = {}) {
     return `Edited ${at(x[1])}: ${parts.slice(0, 3).join(', ')}${parts.length > 3 ? ` and ${parts.length - 3} more` : ''}`;
   }
   if ((x = m(/^Delete (\S.*\.html?) \(via Kiln\)$/))) return `Deleted ${at(x[1])}`;
+  if ((x = m(/^Change address: (\S.*?\.html?) -> (\S.*\.html?) \(via Kiln\)/))) return `Changed the address of ${at(x[1])} to ${at(x[2])}`;
   if ((x = m(/^Bring back (.+) \(via Kiln\)$/))) return `Brought back ${at(x[1])}`;
   if ((x = m(/^Page settings: (.+) \(via Kiln\)$/))) return `Page settings of ${at(x[1])}`;
   if ((x = m(/^Restore (\S+) to (.+) \(via Kiln\)$/))) return `Took ${at(x[1])} back to ${x[2]}`;

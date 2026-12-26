@@ -126,9 +126,11 @@ import { offersDeletedPages, deletedPagesPanel, bringPageBack, BACK_WITHIN, page
 import { linksOffered, deleteWithLinks } from './page-links.js';
 import { siteCheckPanel } from './site-check.js';
 import { sitemapAlong } from './site-map.js';
+import { addressRow, wireAddress, ADDRESS_CSS } from './move-panel.js';
+import { pageItself } from './move-page.js';
 import { offersWholeSite, wholeSitePanel, undoSiteBack, siteBackCopy, tookSiteBack, changeSaid, CANNOT } from './whole-site.js';
-import { FORWARDS_FILE, canForward, readsForwards, forwardChoices, forwardedByKiln, withoutForward } from './forwarding.js';
-import { commitPager, addPartRows, OLDER_LABEL, OLDER_LOADING, OLDER_FAILED, FIRST_OF_PAGE, FIRST_OF_PART } from './older-versions.js';
+import { leadsAway, smallPages, FORWARDS_FILE, canForward, readsForwards, forwardChoices, forwardedByKiln, withoutForward } from './forwarding.js';
+import { commitPager, movedIn, addPartRows, OLDER_LABEL, OLDER_LOADING, OLDER_FAILED, FIRST_OF_PAGE, FIRST_OF_PART } from './older-versions.js';
 
 // Only settings a script wrote count: an element called KILN can stand in their place.
 const cfg = {}.toString.call(window.KILN) === '[object Object]' ? window.KILN : {};
@@ -1014,6 +1016,9 @@ async function loadPageSource() {
   const candidates = pageFileCandidates(location.pathname, cfg.root || '');
   try {
     state.page = await resolvePageFile(state.gh, cfg.repo, candidates, cfg.branch || 'main');
+    // The page has a new address, and the site still shows it at the old one for a minute: its file is where the small page there leads (move-page.js).
+    const away = leadsAway(state.page.text);
+    if (away) { const path = decodeURIComponent(new URL(away, `https://site.invalid/${state.page.path.split('/').map(encodeURIComponent).join('/')}`).pathname.slice(1)).replace(/\/$/, '/index.html'); state.page = { path, ...await getFile(state.gh, cfg.repo, path, cfg.branch || 'main') }; }
   } catch (err) {
     if (err.status === 404) {
       // The URL doesn't map to an HTML file in the repo — almost always a site
@@ -8567,8 +8572,9 @@ async function listSitePages() {
   }
   const tree = await state.gh.request('GET',
     `/repos/${cfg.repo}/git/trees/${encodeURIComponent(cfg.branch || 'main')}?recursive=1`);
-  _sitePagesCache = tree.tree.filter(t => t.type === 'blob' && t.path.endsWith('.html')
-    && !t.path.startsWith('_templates/') && !t.path.startsWith('_blocks/')).map(t => t.path);
+  const pages = tree.tree.filter(t => t.type === 'blob' && t.path.endsWith('.html') && !t.path.startsWith('_templates/') && !t.path.startsWith('_blocks/'));
+  const moved = await smallPages(pages.map(t => [t.path, t.size]), async (p) => (await getFile(state.gh, cfg.repo, p, cfg.branch || 'main')).text);   // an old address that leads on is no page
+  _sitePagesCache = pages.map(t => t.path).filter(p => !moved.includes(p));
   return _sitePagesCache;
 }
 
@@ -8872,9 +8878,24 @@ async function invitePanel() {
 // ─── History (per-page restore points) ───────────────────────────────────────
 
 const histCache = new Map();   // sha → file text (avoid re-fetching per field/commit)
+const histPaths = [];   // the files this page was before it got the address it has now, newest first (commitPager tells)
+const pagesPast = () => commitPager(state.gh, cfg.repo, state.page.path, undefined, { onPath: (p) => { if (!histPaths.includes(p)) histPaths.push(p); } });
 async function histFile(sha) {
-  if (!histCache.has(sha)) histCache.set(sha, (await getFile(state.gh, cfg.repo, state.page.path, sha)).text);
+  if (!histCache.has(sha)) histCache.set(sha, await textThen(sha));
   return histCache.get(sha);
+}
+/** The page's text at that change, wherever it was then, as it reads at the address it has now. */
+async function textThen(sha) {
+  const now = state.page.path, root = cfg.root ? cfg.root.replace(/\/+$/, '') + '/' : '';
+  let none = null;
+  for (const path of [now, ...histPaths.filter(p => p !== now)]) {
+    try {
+      const { text } = await getFile(state.gh, cfg.repo, path, sha);
+      if (leadsAway(text)) continue;   // it was somewhere else then, and led there from here
+      return path === now ? text : pageItself(text, { from: path.slice(root.length), to: now.slice(root.length), hosts: [location.host] });
+    } catch (err) { if (err.status !== 404) throw err; none ||= err; }
+  }
+  throw none || Object.assign(new Error('not there then'), { status: 404 });
 }
 
 /** "hero_headline" → "hero headline", for the middle of a sentence (names.js). */
@@ -8896,6 +8917,8 @@ function describeCommit(msg) {
     return 'Edited ' + keys.slice(0, 3).join(', ') + (keys.length > 3 ? ` and ${keys.length - 3} more` : '');
   }
   if ((m = first.match(/^Upload (\d+) file/))) return `Added ${m[1]} photo${+m[1] > 1 ? 's' : ''} or file${+m[1] > 1 ? 's' : ''}`;
+  const to = movedIn(first), cutRoot = (p) => '/' + p.slice(cfg.root ? cfg.root.replace(/\/+$/, '').length + 1 : 0);
+  if (to) return to.to === state.page?.path || histPaths.includes(to.to) ? `Changed this page’s address, which was ${cutRoot(to.from)}` : `Changed the links to ${cutRoot(to.from)}, which is at ${cutRoot(to.to)} now`;
   const event = pageEvent(first, state.page?.path);
   if (event) return event === 'gone' ? 'Deleted this page' : 'Brought this page back';
   // Another page's delete took the links to it out here, or its return put them back (page-links.js).
@@ -9275,7 +9298,7 @@ async function historyPanel(resume = null) {
 
   // Every publish is listed: the newest 20 first, then 20 more each time
   // "Show older versions" is pressed, down to the first version.
-  const pager = commitPager(state.gh, cfg.repo, state.page.path);
+  const pager = pagesPast();
   let commits = [];
   try {
     commits = await pager.next();
@@ -9287,7 +9310,7 @@ async function historyPanel(resume = null) {
   const addRow = (c) => {
     const i = shown++;
     // The page was not there after a delete, and not before it was brought back (deleted-pages.js).
-    const event = pageEvent(c.commit.message, state.page.path);
+    const event = pageEvent(c.commit.message, state.page.path) || ([state.page.path, ...histPaths].includes(movedIn(c.commit.message)?.to) ? 'moved' : '');
     const div = document.createElement('div');
     div.className = 'kiln-inv-row kiln-hist-row';
     const when = new Date(c.commit.author.date).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
@@ -9441,7 +9464,7 @@ async function fieldHistoryPanel(key, isRepeat = false) {
   }
   // The page's publishes 20 at a time, as in the page's History; each page
   // read adds the versions where this section changed.
-  const pager = commitPager(state.gh, cfg.repo, state.page.path);
+  const pager = pagesPast();
   const loadPage = async () => {
     const commits = await pager.next();
     const items = [];
@@ -9480,6 +9503,8 @@ function pageSettingsPanel() {
   }
   const cur = readHead(state.page.text);
   const listed = cfg.mode !== 'source';   // whether Search & jump has "Deleted pages" (palette.js)
+  const top = cfg.root ? cfg.root.replace(/^\/+|\/+$/g, '').length + 1 : 0;
+  const moves = mode === 'admin' && listed && !cfg.sandbox ? addressRow(state.page.path.slice(top), escapeHtml) : '';
   const m = modal(`
     <h3>Page settings: ${escapeHtml(state.page.path)}</h3>
     <label>Page title (browser tab + search results)
@@ -9497,6 +9522,7 @@ function pageSettingsPanel() {
       <button class="kiln-btn-publish" id="kiln-ps-go">Publish</button>
     </div>
     <p class="kiln-np-step" id="kiln-ps-status"></p>
+    ${moves ? `<hr class="kiln-hr">${moves}` : ''}
     ${mode === 'admin' ? `<hr class="kiln-hr"><h4>Danger zone</h4>
       <div class="kiln-inv-row" style="border-color:#fecaca">
         <span><strong>Delete this page</strong><small>Removes ${escapeHtml(state.page.path)} from the site.${listed ? ' Deleted pages, in Search &amp; jump, can bring it back.' : ''}</small></span>
@@ -9521,6 +9547,12 @@ function pageSettingsPanel() {
       status.textContent = 'Saved ✓ You can close this. Kiln will say when it is live.';
     } catch (err) { status.textContent = stopped(err, 'published', typedIn(m)) || notDone('The settings were not published.', err); }
   };
+  wireAddress(m, { gh: state.gh, repo: cfg.repo, branch: cfg.branch || 'main', root: cfg.root || '', path: state.page.path, modal, escapeHtml, stopped, notDone, sending: whileSending, takes: TAKES,
+    waiting: () => state.pending.size + state.pendingSource.size + state.pendingStructural.length + state.pendingBinaries.size > 0,
+    draft: () => draftOfPage({ gh: state.gh, repo: cfg.repo, path: state.page.path, branch: cfg.branch || 'main', pageText: state.page.text }),
+    ask: cfg.worker ? (body) => ask('/page/moved', { method: 'POST', body }).then(data => ({ ok: true, data }), err => ({ ok: false, status: err.status })) : null,
+    // What is typed here from now on goes to the page where it is.
+    done: ({ path, href, sha }) => { _sitePagesCache = null; forgetPages(); histCache.clear(); state.page.path = path; loadMovedPage(path); journalAdd({ type: 'url', target: href, desc: `“${saidAddress(href)}”`, sha }); } });
   const delBtn = m.querySelector('#kiln-ps-del');
   if (delBtn) delBtn.onclick = async () => {
     const status = m.querySelector('#kiln-ps-status');
@@ -9554,6 +9586,12 @@ function pageSettingsPanel() {
       } catch (err) { status.textContent = stopped(err, 'deleted') || notDone('The page was not deleted.', err); }
     })();
   };
+}
+
+/** The page's file as it is at its new address, for as long as this tab stays at the old one. */
+async function loadMovedPage(path) {
+  try { state.page = { ...state.page, ...await getFile(state.gh, cfg.repo, path, cfg.branch || 'main'), path }; }
+  catch (err) { console.warn('[kiln] the page could not be read at its new address', err); }
 }
 
 /**
@@ -13013,7 +13051,7 @@ function injectStyles() {
   // any rule of the site's own comes later.
   const added = document.createElement('style');
   added.setAttribute('data-kiln', '1');
-  added.textContent = ADDED_CSS;
+  added.textContent = ADDED_CSS + ADDRESS_CSS;
   document.head.insertBefore(added, document.head.firstChild);
   const style = document.createElement('style');
   // Marked so block previews can collect the SITE's styles without dragging

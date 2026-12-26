@@ -32,7 +32,7 @@ import { pageFrom, markMenu, readTitle, suits, oneLine } from './page-from-page.
 import { membersArea } from '../members-area.js';
 import { newDetails } from './new-words.js';
 import { addPost, readList, listAddress, ownCard, placeOf, linkTo } from './post-list.js';
-import { FORWARDS_FILE, forwardedByKiln, withoutForward, withoutFromSitemap } from './forwarding.js';
+import { FORWARDS_FILE, forwardedByKiln, smallPages, withoutForward, withoutFromSitemap } from './forwarding.js';
 import { sitemapChanges } from './site-map.js';
 
 /** No more pages than this are offered to start from; each is read to see whether it suits. */
@@ -57,15 +57,17 @@ export function hrefOf(rel) {
 }
 
 /** Said to an invited person whose title gives an address that was given up: only the owner may change where addresses lead. */
-export const leadsOn = (href) => `${href} belonged to a page that was deleted and leads to another page now, so please pick another title`;
+export const leadsOn = (href) => `${href} belonged to a page that was deleted or moved, and leads to another page now, so please pick another title`;
 
 export async function lookAtSite({ gh, repo, branch, root = '' }) {
   const head = await branchHead(gh, repo, branch);
   const tree = await gh.request('GET', `/repos/${repo}/git/trees/${head.tree}?recursive=1`);
   const files = new Map();
   for (const e of tree.tree || []) if (e.type === 'blob' && e.path.startsWith(root)) files.set(e.path.slice(root.length), Number(e.size) || 0);
-  const pages = [...files].filter(([rel, size]) => isOwnPage(rel, size || 1)).map(([rel]) => rel);
-  return { head, files, pages, whole: !tree.truncated, templates: [...files.keys()].some(f => TEMPLATES.test(f)) };
+  // The small pages an address leads on by (forwarding.js forwardingPage) are none of the site's pages.
+  const moved = await smallPages(files, async (rel) => (await fileOrNull(gh, repo, root + rel, head.sha))?.text);
+  const pages = [...files].filter(([rel, size]) => isOwnPage(rel, size || 1) && !moved.includes(rel)).map(([rel]) => rel);
+  return { head, files, pages, moved, whole: !tree.truncated, templates: [...files.keys()].some(f => TEMPLATES.test(f)) };
 }
 
 /** Do this site's pages sit in folders of their own (/about/), or are they files (/about.html)? */
@@ -250,7 +252,7 @@ const later = (ms) => new Promise(done => { setTimeout(done, ms); });
  * false, or null when they do not tell. Answers true or false, or null when it
  * cannot be known: we could not look either.
  */
-async function wasMade({ gh, repo, branch, head, err, isThere, wait }) {
+export async function wasMade({ gh, repo, branch, head, err, isThere, wait }) {
   if (!err.commit || (err.status && err.status < 500)) return false;
   let looked = false, still = 0;   // `still`: how often the branch was seen where it was
   for (const ms of [0, 1000, 2500]) {

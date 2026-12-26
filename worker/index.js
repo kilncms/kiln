@@ -145,6 +145,7 @@ import { emailIn } from './replies-in.js';
 import { isSitemapPath, addsOnly } from '../src/sitemap.js';
 import { saysOfItself } from '../src/editor/site-map.js';
 import { isOwnPage } from '../src/editor/new-from-site.js';
+import { carryAlong } from './page-moved.js';
 import { uploadProblem, editorFileKind, isUploadKind, base64Bytes, base64Head, UPLOAD_MAX_BYTES, FILE_MESSAGES } from '../src/file-policy.js';
 
 // UTF-8-safe base64 (GitHub content is base64; edits re-applied at cron time).
@@ -498,6 +499,7 @@ async function routeRequest(request, env, ctx) {
     if (path === '/admin/people' && request.method === 'GET') return await cors(env, request, await peopleList(request, env, url));
     if (path === '/admin/people' && request.method === 'POST') return await cors(env, request, await used(request, env, (b) => (b?.role === 'editor' ? 'invite_editor' : b?.role === 'member' ? 'invite_member' : null), () => peopleUpsert(request, env)));
     if (path === '/admin/people/remove' && request.method === 'POST') return await cors(env, request, await peopleRemove(request, env));
+    if (path === '/page/moved' && request.method === 'POST') return (await workLimited(request, env)) || await cors(env, request, await pageMoved(request, env));
     if (path === '/admin/api-tokens' && request.method === 'GET') return (await workLimited(request, env)) || await cors(env, request, await apiTokenList(request, env, url));
     if (path === '/admin/api-tokens' && request.method === 'POST') return (await workLimited(request, env)) || await cors(env, request, await used(request, env, 'api_token', () => apiTokenCreate(request, env)));
     if (path === '/admin/api-tokens/revoke' && request.method === 'POST') return (await workLimited(request, env)) || await cors(env, request, await apiTokenRevoke(request, env));
@@ -2191,6 +2193,29 @@ function normalizePagePath(path) {
  *  splitting on `:` stays unambiguous. */
 function commentKey(repo, page, id) {
   return `cmt:${repo}:${encodeURIComponent(page)}:${id}`;
+}
+
+/**
+ * A page got another address: POST /page/moved { repo, branch, from, to, part, skip }, the owner only. What people left
+ * on it goes along, a part at a time (page-moved.js), once the page is at its new address in the repository. With
+ * `ask`, nothing is done: the answer says that this service can.
+ */
+async function pageMoved(request, env) {
+  const { repo, branch = 'main', from: was, to: now, part = 'people', skip = 0, ask } = await request.json().catch(() => ({}));
+  if (!(await requirePush(request, repo, env))) return forbidden(request, env, repo);
+  if (ask) return json({ ok: true });
+  const from = normalizePagePath(was), to = normalizePagePath(now);
+  if (!from || !to || from === to || ![from, to].every(p => isHtmlPath(p) && !isSensitivePath(p))) return json({ error: 'bad path' }, 400);
+  if (typeof branch !== 'string' || branch.includes('..') || !/^[\w./-]{1,100}$/.test(branch)) return json({ error: 'bad ref' }, 400);
+  if (!['people', 'comments', 'suggestions', 'schedules'].includes(part) || !Number.isInteger(skip) || skip < 0) return json({ error: 'bad part' }, 400);
+  if (part === 'people') {
+    const itok = await installationToken(env, repo);
+    if (!itok) return json({ error: 'app not installed on repo', repo }, 503);
+    const r = await fetch(`${GH}/repos/${repo}/contents/${to.split('/').map(encodeURIComponent).join('/')}?ref=${encodeURIComponent(branch)}`, { headers: { Authorization: `Bearer ${itok}`, Accept: 'application/vnd.github+json', 'User-Agent': UA } });
+    if (r.status === 404) return json({ error: 'the page is not at that address yet', code: 'not_there' }, 409);
+    if (!r.ok) return json({ error: 'could not look at the site' }, 502);
+  }
+  return json({ ok: true, ...await carryAlong(env, { repo, from, to, part, skip }, { shelf, shelfEntries, shelfRead, commentKey, keepExpiry, pathInScope, withPeopleLock, getPeople, peopleHome, tokensOf }) });
 }
 
 /** Validate a comment write. Returns { error } or the normalized { page, text, anchor }.

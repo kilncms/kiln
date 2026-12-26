@@ -29,6 +29,7 @@ import { getFile, putBinaryFile, decodeContent, branchHead, commitFilesOn, HeadM
 import { linksBack } from './page-links.js';
 import { sitemapChanges } from './site-map.js';
 import { lastChangeUrl } from './draft-state.js';
+import { movedIn } from './older-versions.js';
 import { placeSaid } from './your-pages.js';
 import { scheduledWhenLong } from './scheduled-changes.js';
 
@@ -114,6 +115,8 @@ export function deletedPager({ gh, repo, branch }) {
           const message = c.commit?.message;
           const back = broughtBackPath(message);
           if (back) { if (now.whole) maybe(back); else settled.add(back); }   // (not there now: deleted again since, some other way)
+          const moved = movedIn(message);
+          if (moved) settled.add(moved.from);   // it is a page of the site still, at another address
           const gone = deletedPath(message);
           if (gone && !settled.has(gone) && !now.pages.has(gone)) { settled.add(gone); rows.push(rowOf(gone, c)); }
           else if (!gone) { const said = named(/^Delete (.+)$/, message); if (said) maybe(said); }

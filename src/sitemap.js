@@ -19,7 +19,7 @@
  * editor's change of the sitemap is this one and nothing else (addsOnly).
  * Tested in node (test/sitemap.test.js).
  */
-import { placeOf } from './place.js';
+import { placeOf, withLast } from './place.js';
 
 export const SITEMAP = 'sitemap.xml';
 /** The files that are a sitemap by their name: what the service lets an invited editor's new page add itself to. */
@@ -179,6 +179,15 @@ export function withoutFromSitemap(xml, rel, files = null) {
     const loc = /<loc>\s*(?:<!\[CDATA\[)?\s*([^<\]]+?)\s*(?:\]\]>)?\s*<\/loc>/i.exec(entry)?.[1].replace(/&amp;/g, '&');
     return loc && named(loc) ? '' : entry;
   });
+}
+
+/** A sitemap that names the page at `rel` by its new address, that of the file `to`, wherever it names it. The same text when it does not, or cannot be read for certain. */
+export function movedInSitemap(xml, rel, to, files = null) {
+  const map = readSitemap(xml);
+  if (map?.kind !== 'pages' || !placeIs(rel) || !placeIs(to)) return xml;
+  const named = namesPage(map, rel, files), last = (r) => placeIs(r).split('/').pop();
+  return String(xml).replace(/(<loc\s*>\s*(?:<!\[CDATA\[\s*)?|<xhtml:link\b[^<>]*?\shref\s*=\s*["'])([^<\]"'\s]+)/g,
+    (all, lead, address) => (named(plain(address)) ? lead + (withLast(address, last(rel), last(to)) ?? address) : all));
 }
 
 /** The text of a new sitemap for these addresses. */

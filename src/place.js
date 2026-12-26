@@ -9,3 +9,17 @@ export function placeOf(href, from, hosts = []) {
   try { p = decodeURIComponent(p); } catch { /* as written */ }
   return p.replace(/^\/+/, '').replace(/(?:^|\/)index\.html?$/i, '').replace(/\.html?$/i, '').replace(/\/+$/, '');
 }
+
+/**
+ * An address with the last part of its path, `last`, written as `next`; the
+ * rest stays as it is written (/about, about.html, ../about/#team). Null when
+ * the path does not end in that part ("./" on a page inside about/).
+ */
+export function withLast(address, last, next) {
+  const [, path, rest] = /^([^?#]*)(.*)$/s.exec(String(address));
+  const m = /^(.*?)([^/]+?)(\.html?|\/index\.html?|\/)?$/i.exec(path);
+  if (!m) return null;
+  let seg = m[2];
+  try { seg = decodeURIComponent(seg); } catch { /* as written */ }
+  return seg === last ? m[1] + encodeURIComponent(next) + (m[3] || '') + rest : null;
+}
