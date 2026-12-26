@@ -10,7 +10,7 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 - **A form made to work keeps the look of its button.** "Make it work" gave the new form a plain grey button on
-  many copied sites, above all on those that came from WordPress. It now has the colour, the corners, the letters and
+  many copied sites, above all on those that came from WordPress. It now has the color, the corners, the letters and
   the size the old button had, and it keeps them when the form is changed later.
 
 ## [0.20.0] - 2026-12-25
