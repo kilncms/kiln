@@ -24,15 +24,17 @@
 import { indexHtml } from '../engine.js';
 import { commitFresh } from '../github.js';
 
-/** No more pages than this are given the menu in one save. */
+/** No more pages than this go into one change of the site. A larger site gets several, one after the other. */
 export const MENU_PAGES_MAX = 100;
+/** The most pages a save looks at. */
+const LOOKED_MAX = 1000;
 
-/** The pages of a repository's file listing that a menu save looks at. */
-export function menuPages(tree) {
+/** The pages of a repository's file listing that one change of the menu looks at, from the `from`th on. */
+export function menuPages(tree, from = 0) {
   return ((tree && tree.tree) || [])
     .filter(t => t.type === 'blob' && typeof t.path === 'string' && t.path.endsWith('.html'))
     .map(t => t.path)
-    .slice(0, MENU_PAGES_MAX);
+    .slice(from, Math.min(from + MENU_PAGES_MAX, LOOKED_MAX));
 }
 
 /** How many requests one save of the menu makes on a site of `pages` pages. */
@@ -64,7 +66,9 @@ export function menuInner(text, menuKey) {
  * such menu, `same` how many had it and needed no change (they are not
  * written), and `commit` is null when no page changed (nothing was written).
  * Throws what a request threw; nothing has been written unless the commit
- * itself was made.
+ * itself was made. On a site of more pages than one change holds, an error
+ * after the first change leaves those pages written, and says so (`partly`:
+ * how many): the same save again goes on with the rest.
  *
  * Every page is read at the commit the change is made on. When somebody
  * publishes while the pages are being read, nothing is written and it is done
@@ -76,15 +80,28 @@ export function menuInner(text, menuKey) {
  */
 export async function saveMenuEverywhere({ gh, repo, branch, menuKey, newInner, rewrite, applyEdits, onStep = () => {}, wait }) {
   onStep({ step: 'finding' });
-  const { changed, skipped, same, commit } = await commitFresh(gh, repo, branch, async ({ list, read }) => {
+  const sum = { changed: [], skipped: 0, same: 0, commit: null };
+  for (let from = 0, more = true; more; from += MENU_PAGES_MAX) {
+    let part;
+    try { part = await oneChange({ gh, repo, branch, menuKey, newInner, rewrite, applyEdits, onStep, wait, from }); }
+    catch (err) { if (sum.commit) err.partly = sum.changed.length; throw err; }
+    sum.changed.push(...part.changed); sum.skipped += part.skipped; sum.same += part.same; sum.commit = part.commit || sum.commit;
+    more = part.more;
+  }
+  return sum;
+}
+
+function oneChange({ gh, repo, branch, menuKey, newInner, rewrite, applyEdits, onStep, wait, from }) {
+  return commitFresh(gh, repo, branch, async ({ list, read }) => {
     const tree = await list();
     const shas = new Map(((tree && tree.tree) || []).map(t => [t.path, t.sha]));
-    const pages = menuPages(tree);
-    const changed = [];
+    const pages = menuPages(tree, from), more = menuPages(tree, from + MENU_PAGES_MAX).length > 0;
+    const changed = [], marked = new Set();   // a file that begins with a byte order mark keeps it
     let skipped = 0, same = 0;
     for (let i = 0; i < pages.length; i++) {
-      onStep({ step: 'reading', done: i + 1, of: pages.length });
+      onStep({ step: 'reading', done: from + i + 1, of: from + pages.length });
       const file = await read(pages[i], shas.get(pages[i]));
+      if (file.bom) marked.add(pages[i]);
       let inner = newInner;
       if (rewrite) {
         const now = menuInner(file.text, menuKey);
@@ -98,7 +115,6 @@ export async function saveMenuEverywhere({ gh, repo, branch, menuKey, newInner, 
       else changed.push({ path: pages[i], text: result.html });
     }
     if (changed.length) onStep({ step: 'committing', pages: changed.length });
-    return { files: changed, message: `Update menu on ${changed.length} page${changed.length === 1 ? '' : 's'} (via Kiln)`, changed, skipped, same };
+    return { files: changed.map(c => (marked.has(c.path) ? { ...c, text: '\ufeff' + c.text } : c)), message: `Update menu on ${changed.length} page${changed.length === 1 ? '' : 's'} (via Kiln)`, changed, skipped, same, more };
   }, wait ? { wait } : {});
-  return { changed, skipped, same, commit };
 }

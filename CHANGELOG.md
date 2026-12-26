@@ -47,6 +47,8 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 - Redo after Undo of a replaced picture showed a broken picture until the page was published, and the full-size original
   that goes with it was not sent.
+- On a site of more than 100 pages, a change of the menu or of a shared header or footer reached the first 100 only. It
+  reaches every page now. A file that begins with a byte order mark keeps it.
 - A picture for shared links is written with its whole address and as a JPEG. A path alone, as before, is ignored by most
   services that show a shared link.
 - In the Suggestions panel one very long word pushed Review, Decline and Approve out of reach.

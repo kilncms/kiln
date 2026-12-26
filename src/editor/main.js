@@ -102,7 +102,7 @@ import { pageAddress } from './page-address.js';
 import { takeBase, readAttrs } from './baselines.js';
 import { notDone, whyNot, said } from './plain-failure.js';
 import { pictureNotAdded } from './picture-not-added.js';
-import { saveMenuEverywhere, menuStepText, MENU_SAME } from './menu-save.js';
+import { saveMenuEverywhere, menuPages, menuStepText, MENU_PAGES_MAX, MENU_SAME } from './menu-save.js';
 import { menuLinks, rewriteMenu, placeForNew, placeInRows } from './menu-links.js';
 import { restoreMessage, restoreSheetLine, pageRestoredLine, restoreNote, restoreStart, restoreHolds, restoreMark, readRestoreMark, differsFromNow, historyIntro,
   RESTORE_KEPT, RESTORE_NOTHING_SHOWN, RESTORE_DEPLOY_NAME, RESTORE_NOT_WHOLE, RESTORE_SUGGEST_NOTE, RESTORE_SUGGEST_NOTHING, RESTORE_UNDONE, RESTORE_NOT_READ,
@@ -5292,15 +5292,17 @@ async function confirmOverwrites(localEdits) {
 
 /** Apply shared-partial edits to every page that carries those keys, in one commit, made on the very files that were read (commitFresh). */
 async function publishPartials(edits, noteMsg = '') {
-  await commitFresh(state.gh, cfg.repo, cfg.branch || 'main', async ({ list, read }) => {
-    const pages = ((await list())?.tree || []).filter(t => t.type === 'blob' && t.path.endsWith('.html')).slice(0, 100);
-    const files = [];
-    for (const { path, sha } of pages) {
-      const { html, applied } = applyEdits((await read(path, sha)).text, edits);
-      if (applied.length) files.push({ path, text: html });
-    }
-    return { files, message: noteMsg || `Update shared content on ${files.length} page${files.length > 1 ? 's' : ''} (via Kiln)` };
-  });
+  // As many pages as one change of the site holds at a time (menu-save.js); an edit that is there already is no edit, so a second press goes on where the first one stopped.
+  for (let from = 0, more = true; more; from += MENU_PAGES_MAX) {
+    ({ more } = await commitFresh(state.gh, cfg.repo, cfg.branch || 'main', async ({ list, read }) => {
+      const tree = await list(), files = [];
+      for (const path of menuPages(tree, from)) {
+        const file = await read(path, tree.tree.find(t => t.path === path).sha), { html, applied } = applyEdits(file.text, edits);
+        if (applied.length && html !== file.text) files.push({ path, text: (file.bom ? '\ufeff' : '') + html });
+      }
+      return { files, more: menuPages(tree, from + MENU_PAGES_MAX).length > 0, message: noteMsg || `Update shared content on ${files.length} page${files.length > 1 ? 's' : ''} (via Kiln)` };
+    }));
+  }
 }
 
 // ─── Source mode: [data-kiln-source] fields (SOURCE-MODE-SPEC §4.3–§13) ──────
@@ -8650,7 +8652,7 @@ function menuEditor() {
       poll();
     } catch (err) {
       console.error('[kiln] menu', err);
-      status.textContent = stopped(err, 'saved', typedIn(m, true)) || notDone('The menu was not saved.', err);
+      status.textContent = stopped(err, 'saved', typedIn(m, true)) || notDone(err.partly ? `The menu is on the first ${err.partly} pages. Press the button again for the others.` : 'The menu was not saved.', err);
     }
   };
 }

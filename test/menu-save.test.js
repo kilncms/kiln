@@ -129,6 +129,25 @@ test('menu: when others keep saving, it gives up with nothing written, and says 
   assert.equal(repo.live().get('pages/p1.html'), pageHtml(1, '<p>4</p>'));
 });
 
+test('menu: a site of more pages than one change holds has it on every page, in changes one after the other', async () => {
+  const repo = fakeRepo({ ...site(240), 'bom.html': '\ufeff' + pageHtml(7) });
+  const all = [...repo.live().keys()].filter(p => p.endsWith('.html')).length;
+  const steps = [];
+  const out = await save(repo, (s) => { if (s.step === 'reading') steps.push(s.done); });
+  assert.equal(out.changed.length + out.skipped, all);
+  assert.equal(Math.max(...steps), all);
+  assert.equal(repo.calls.filter(c => c.method === 'PATCH').length, 3);
+  assert.ok(repo.live().get('bom.html').startsWith('\ufeff<!doctype'), 'a byte order mark stays');
+  assert.ok([...repo.live()].every(([p, t]) => !p.endsWith('.html') || t.includes('Visit us')));
+  // Stopped after the first of them: what is written stays, that is known, and the same save goes on.
+  const other = fakeRepo(site(240));
+  let n = 0;
+  other.refuseWhen(({ method }) => method === 'PATCH' && ++n === 2);
+  await assert.rejects(save(other), (err) => { assert.equal(err.partly, 100); return true; });
+  const rest = await save(other);
+  assert.ok([...other.live().values()].every(t => t.includes('Visit us')), `${rest.changed.length}`);
+});
+
 test('menu: only web pages are looked at, a hundred at the most', () => {
   const tree = { tree: [{ type: 'blob', path: 'index.html' }, { type: 'tree', path: 'blog.html' }, { type: 'blob', path: 'site.css' }, { type: 'blob', path: '_templates/page.html' },
     ...Array.from({ length: 150 }, (_, i) => ({ type: 'blob', path: `p/${i}.html` }))] };
