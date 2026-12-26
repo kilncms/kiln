@@ -65,6 +65,7 @@ const items = [
   ['worker/alerts.js', 'worker/alerts.js'],                 // ditto — the operator's alerts (switched off until ALERTS is "on")
   ['worker/owner-alerts.js', 'worker/owner-alerts.js'],     // imported by worker/cloud.js and worker/index.js: what the operator hears about customers, as it happens and once a morning (switched off until OWNER_ALERTS is "on")
   ['worker/card-failed.js', 'worker/card-failed.js'],       // imported by worker/cloud.js and worker/operator-write.js: the customer's email when a charge fails
+  ['worker/waiting-notices.js', 'worker/waiting-notices.js'],   // imported by worker/index.js and worker/cloud.js: the email to a site's owner when suggestions or comments wait
   ['worker/past-sites.js', 'worker/past-sites.js'],         // imported by worker/cloud.js and worker/operator-write.js: what is known of the sites an account no longer has
   ['worker/daily-check.js', 'worker/daily-check.js'],       // ditto — the daily site check (switched off until SITE_CHECK_DAILY is "on")             // ditto — the activity record (switched off until ACTIVITY_RECORD is "on")
   ['worker/daily-totals.js', 'worker/daily-totals.js'],     // ditto — the daily totals (switched off until DAILY_TOTALS is "on")
