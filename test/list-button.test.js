@@ -10,7 +10,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { linesOf, placeOf, pointOf, endOf, pressList, afterUndo, backspaceInList, holdsLoose, tidyTyped, newSteps } from '../src/editor/list-button.js';
-import { pressedLook, withoutLooks } from '../src/editor/typed-looks.js';
+import { contrast, pressedLook, withoutLooks } from '../src/editor/typed-looks.js';
 import { page } from './tiny-dom.js';
 
 const UL = 'insertUnorderedList', OL = 'insertOrderedList';
@@ -186,7 +186,8 @@ test('withoutLooks: what the page had anywhere stays, declaration by declaration
   assert.equal(kept('Fresh <b><span style="color: red; font-size: 32px;">bread</span></b>', was), 'Fresh <b><span style="color: red;">bread</span></b>', 'the browser wrote the color anew, and a size of its own');
   assert.equal(kept('Fresh <span style="font-weight: normal;" data-kiln-meant="">bread</span>', '', ['font-weight']), 'Fresh <span style="font-weight: normal;">bread</span>', 'B on a word of a heading');
   assert.equal(kept('Fresh <span style="font-weight: normal;">bread</span>', '', ['font-weight']), 'Fresh bread', 'B was pressed, and these words were moved here');
-  assert.equal(kept('Fresh <span style="font-weight: 400; font-size: 16px;" data-kiln-meant="">bread</span>', '', ['font-weight']), 'Fresh bread', 'nobody presses a number');
+  assert.equal(kept('Fresh <span style="font-weight: 400; font-size: 16px;" data-kiln-meant="">bread</span>', '', ['font-weight']), 'Fresh <span style="font-weight: 400;">bread</span>', 'so Chrome writes it after a letter was taken back');
+  assert.equal(kept('Fresh <span style="font-weight: 350;" data-kiln-meant="">bread</span>', '', ['font-weight']), 'Fresh bread', 'no button makes that');
   assert.equal(kept('Fresh <span style="font-weight: normal;">bread</span>'), 'Fresh bread', 'nobody pressed B');
   assert.equal(kept('<font color="red" face="Arial">bread</font>', '<font color="red">bread</font>'), '<span style="color: red;">bread</span>');
   // a paragraph's look is the paragraph's: on words only when they were typed or pressed there
@@ -197,6 +198,10 @@ test('withoutLooks: what the page had anywhere stays, declaration by declaration
   assert.equal(kept('Fresh <font color="white"><span style="background-color: black;">hot</span></font>', patch), 'Fresh <span style="color: white;"><span style="background-color: black;">hot</span></span>');
   assert.equal(kept('Fresh <font color="white">hot</font>', patch), 'Fresh hot', 'white on nothing could not be read');
   assert.equal(kept('Fresh <span style="color: white;">hot</span>', `${patch} <i style="color: white;">x</i>`), 'Fresh <span style="color: white;">hot</span>', 'white stood without a patch too');
+  assert.equal(kept('Fresh <span style="color: white; background-color: green;">hot</span>', '<b style="color: white;">hot</b>'), 'Fresh hot', 'the background written with it goes, and the color with that');
+  assert.equal(withoutLooks(page('<h1 data-cms="a">Fresh <span data-cms="a" class="x">bread <span data-cms="b">x</span></span></h1>'), '').innerHTML, 'Fresh bread <span data-cms="b">x</span>', 'Safari’s copy of the part itself round a dropped word');
+  assert.equal(kept('Call <span contenteditable="false" style="color: red;">us</span>'), 'Call <span contenteditable="false" style="color: red;">us</span>');
+  assert.ok(contrast('#ffffff', 'rgb(255, 255, 255)') === 1 && contrast('#000000', 'rgb(255, 255, 255)') === 21 && contrast('red', '#ffffff') === null);
   assert.equal(kept('Fresh <span class="kw" style="font-size: 17px; opacity: 0.5;">hot</span>', 'Fresh <span class="kw">hot</span>'), 'Fresh <span class="kw" style="opacity: 0.5;">hot</span>', 'a span with a class');
   assert.deepEqual(['formatBold', 'formatItalic', 'formatUnderline', 'insertText', undefined].map(pressedLook), ['font-weight', 'font-style', 'text-decoration', null, null]);
 });

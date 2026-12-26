@@ -130,6 +130,12 @@ export function sheetParts(kind, { was, value, before = '', after = '' }) {
 
 const SOLID = 'a, button, input, select, textarea, label, summary, video, audio, iframe, canvas, svg, img, object, embed, [role="button"], [contenteditable]';
 const isFixed = (el, doc) => el !== doc.body && el !== doc.documentElement && doc.defaultView?.getComputedStyle(el).position === 'fixed';
+/** Is `over` the shade of the fixed box `box`, right after it and no larger? The dark behind a menu covers more than the bar it came from. */
+const shades = (box, over) => {
+  if (!box || box.nextElementSibling !== over) return false;
+  const a = box.getBoundingClientRect(), b = over.getBoundingClientRect();
+  return b.width <= a.width + 2 && b.height <= a.height + 2;
+};
 const fixedBox = (el, doc) => { for (let n = el; n; n = n.parentElement) if (isFixed(n, doc)) return n; return null; };
 /**
  * The picture at x, y that lies under something with nothing in it: the shade
@@ -142,7 +148,7 @@ export function pictureUnder(doc, x, y, { chrome, ours }) {
   let shade = null;
   for (const el of doc.elementsFromPoint(x, y)) {
     if (el.closest(chrome)) return null;
-    if (ours(el)) return !shade || fixedBox(el, doc)?.parentElement === shade.parentElement ? el : null;
+    if (ours(el)) return !shade || shades(fixedBox(el, doc), shade) ? el : null;
     if (!shade && isFixed(el, doc)) shade = el;
     if (el.matches(SOLID) || [...el.childNodes].some(n => n.nodeType === 3 && /\S/.test(n.data))) return null;
   }

@@ -16,7 +16,7 @@
 import DOMPurify from 'dompurify';
 import { indexHtml, applyEdits, attrNameAllowed, pageFileCandidates, editHead, readHead, hidesPage, readValues, findNthTag, annotateNthTag, appendIntoNthTag, insertAfterNthTag, removeAnnotations, removeKilnSection, replaceKilnForm, removeKilnForm, kilnFormNeverClosed, formSign, oldFormSwap, replaceOldForm, oldFormAfter } from '../engine.js';
 import { FORM_TYPES, FORM_TEMPLATES, fromTemplate, formForService, formProblem, formHtml as kilnFormHtml, formSection, buttonTextOf, buttonLookOf, pageHasForm, offFormsOn, formsBroughtBack, formIsBehind, FORM_LOOK_CSS } from './forms-panel.js';
-import { sendButton, measureButton, measureBare, lookStyle } from './button-look.js';
+import { sendButton, measureButton, measureBare, lookStyle, isClear } from './button-look.js';
 import { readOldForm, wordsKept, oldFormLine, MAKE_IT_WORK, leftOutLine } from './old-form.js';
 import {
   makeGh, getFile, resolvePageFile, editFile, putFile, putBinaryFile, commitFiles, commitFresh, deployStory, branchHead,
@@ -120,7 +120,7 @@ import { holdsBlocks, BLOCK_CMDS, NO_LIST_HERE, NO_FORMAT_HERE, NO_LIST_TITLE, h
 import { richHtml, headingsOf } from './paste-rich.js';
 import { newWords, newDetails } from './new-words.js';
 import { pressList, afterUndo, backspaceInList, endOf, holdsLoose, tidyTyped, newSteps } from './list-button.js';
-import { copyOf, newWatch, noteBefore, noteInput, pressedLook, withoutLooks } from './typed-looks.js';
+import { copyOf, newWatch, noteBefore, noteInput, pressedLook, readableOn, withoutLooks } from './typed-looks.js';
 import { notForText, showAsKept } from './looks.js';
 import { askFirst, askWhich, tell, ownDialogCopy } from './own-dialogs.js';
 import { offersWholePage, wholePagePass, wholePageWrite, wholePageCopy, wholePageMessage, servesMarks, wholePageNote, fileIsBehind,
@@ -2714,7 +2714,7 @@ function stageContainer(container, key) {
  */
 function opening(el, key = null) {
   const was = [el.innerHTML, key && activeOriginalHtml, key && state.undoBase.get(key)].filter(h => typeof h === 'string');
-  return { loose: holdsLoose(el), was: was.join('\n'), ...newWatch(), steps: newSteps() };
+  return { loose: holdsLoose(el), was: was.join('\n'), ...newWatch(el), steps: newSteps() };
 }
 
 function startEditing(el, key) {
@@ -3068,7 +3068,15 @@ document.addEventListener('paste', (e) => {
 
 // What was last copied out of a part here, as the part has it: pasted back, it
 // is that again, with the site's own styles and a picture not yet published.
-let copiedHere = null;   // { text, html }
+let copiedHere = null;   // { text, html, ground }
+/** The background that words at `node` stand on: { color, image }. */
+function groundUnder(node) {
+  for (let e = node?.nodeType === 1 ? node : node?.parentElement; e; e = e.parentElement) {
+    const { backgroundColor: color, backgroundImage: image } = getComputedStyle(e);
+    if (image !== 'none' || !isClear(color)) return { color, image };
+  }
+  return { color: 'rgb(255, 255, 255)', image: 'none' };
+}
 for (const type of ['copy', 'cut']) document.addEventListener(type, (e) => {
   const sel = window.getSelection();
   copiedHere = null;
@@ -3085,7 +3093,7 @@ for (const type of ['copy', 'cut']) document.addEventListener(type, (e) => {
     box.append(around);
     if (list) break;
   }
-  copiedHere = { text: sel.toString(), html: box.innerHTML };
+  copiedHere = { text: sel.toString(), html: box.innerHTML, ground: groundUnder(range.commonAncestorContainer) };
 }, true);
 
 function pasteRich(e, el) {
@@ -3097,11 +3105,14 @@ function pasteRich(e, el) {
   if (md) { const r = window.getSelection().getRangeAt(0); if (!r.collapsed && [...el.querySelectorAll(`[${KEEP_ATTR}^="b"]`)].some(k => r.intersectsNode(k))) return; }
   e.preventDefault();
   const levels = [...document.querySelectorAll('h2, h3, h4, h5, h6')].filter(h => !h.closest('[id^="kiln-"]')).map(h => Number(h.tagName[1]));
-  const put = copiedHere && same(copiedHere.text) && same(copiedHere.text) === same(words) ? copiedHere.html
+  let put = copiedHere && same(copiedHere.text) && same(copiedHere.text) === same(words) ? copiedHere.html
     : richHtml(new DOMParser().parseFromString(pasted, 'text/html').body, { heading: headingsOf(levels), classes: !md && Array.isArray(cfg.styles) ? cfg.styles.map(s => s.class) : [], underline: !md })
       || escapeHtml(words).trim().replace(/\r?\n/g, '<br>');
   if (!put) return;
-  if (copiedHere && put === copiedHere.html && typeof openedWith.was === 'string') openedWith.was += `\n${put}`;   // from another part of this page: its colors come along
+  if (copiedHere && put === copiedHere.html && typeof openedWith.was === 'string') {   // from another part of this page: its colors come along, where they can be read
+    put = readableOn(put, copiedHere.ground, groundUnder(window.getSelection().anchorNode));
+    openedWith.was += `\n${put}`;
+  }
   const sel = window.getSelection(), line = sel.anchorNode?.nodeType === 1 && sel.anchorNode !== el && !sel.anchorNode.textContent ? sel.anchorNode : null;
   document.execCommand('insertHTML', false, DOMPurify.sanitize(put, SANITIZE));
   // Firefox leaves the empty line that was pasted into below what came in. One Undo takes both back.

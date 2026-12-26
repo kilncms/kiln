@@ -31,21 +31,31 @@ const PRESSED = { formatBold: 'font-weight', formatItalic: 'font-style', formatU
 /** The look an input event, or a button of the toolbar, says the person gave the words: 'font-weight' … or null. */
 export const pressedLook = (what) => PRESSED[what] || null;
 
-export const newWatch = () => ({ pressed: new Set(), moves: false, seen: new WeakMap(), meant: new WeakSet() });
 const signature = (n) => ['style', 'color', 'face'].map(a => n.getAttribute(a) || '').join('|');
+/** Of a part as it is opened: what stands in it now is nobody's doing since. */
+export function newWatch(el = null) {
+  const watch = { pressed: new Set(), moves: false, carries: false, seen: new WeakMap(), meant: new WeakSet() };
+  if (el) for (const n of el.querySelectorAll('[style], font')) watch.seen.set(n, signature(n));
+  return watch;
+}
 const lineOf = (n) => { let at = isEl(n) ? n : n?.parentNode; while (at && !isBlockTag(tagOf(at))) at = at.parentNode; return at; };
 
 /** Before the browser does it (`beforeinput`): will words be moved? They are when what is typed takes the place of something in two lines. */
 export function noteBefore(watch, inputType, range = null) {
   const look = pressedLook(inputType);
   if (look) watch.pressed.add(look);
+  if (inputType === 'deleteByDrag' && range) {   // words dragged to another place take along what was pressed for on them
+    const at = range.commonAncestorContainer, box = isEl(at) ? at : at.parentNode;
+    watch.carries = [box, ...box.querySelectorAll('[style]')].some(n => watch.meant.has(n) && range.intersectsNode(n));
+  }
   watch.moves = !!range && !range.collapsed && lineOf(range.startContainer) !== lineOf(range.endContainer);
 }
 /** After it (`input`): every look that is new or another one since is the person's doing, or words were moved. */
 export function noteInput(watch, el, inputType = '') {
   const look = pressedLook(inputType);
   if (look) watch.pressed.add(look);
-  const moved = watch.moves || /^(?:delete|insertFrom)/.test(inputType || '');
+  const dropped = inputType === 'insertFromDrop' && watch.carries;
+  const moved = !dropped && (watch.moves || /^(?:delete(?!.*Composition)|insertFrom(?!Composition))/.test(inputType || ''));   // Safari ends a word of an input method with deleteByComposition and insertFromComposition
   watch.moves = false;
   for (const n of el.querySelectorAll('[style], font')) {
     const says = signature(n);
@@ -59,7 +69,7 @@ export function noteInput(watch, el, inputType = '') {
 export function copyOf(el, watch) {
   const copy = el.cloneNode(true);
   const live = el.querySelectorAll('[style], font'), same = copy.querySelectorAll('[style], font');
-  live.forEach((n, i) => { if (watch.meant.has(n)) same[i].setAttribute(MARK, ''); });
+  live.forEach((n, i) => { if (watch.meant.has(n) && !n.closest('[contenteditable="false"]')) same[i].setAttribute(MARK, ''); });
   return copy;
 }
 
@@ -108,13 +118,23 @@ export function withoutLooks(root, was, pressed = new Set()) {
     const ground = says.some(isGround);
     for (const d of says) { const t = plain(`${d.name}:${d.value}`); (line ? onLines : onWords).add(t); if (isInk(d) && !ground) alone.add(t); }
   }
-  /** Do these words stand on a background of their own: on the element, round it, or on the one thing in it? */
+  /** The background written with these words, on the element, round it, or on the one thing in it: true, it stays; false, it goes, and the color with it; null, there is none. */
   const grounded = (n) => {
-    const has = (e) => { const s = e.getAttribute('style'); return !!s && saysOf(doc, s).some(isGround); };
-    for (let e = n; e && e !== root; e = e.parentNode) if (has(e)) return true;
-    for (let e = n; ;) { const in_ = kids(e).filter(c => isEl(c) || /\S/.test(c.data || '')); if (in_.length !== 1 || !isEl(in_[0])) return false; e = in_[0]; if (has(e)) return true; }
+    const has = (e) => {
+      const s = e.getAttribute('style'), g = s ? saysOf(doc, s).filter(isGround).map(d => plain(`${d.name}:${d.value}`)) : [];
+      return g.length ? g.some(t => onWords.has(t) || onLines.has(t)) : null;
+    };
+    for (let e = n; e && e !== root; e = e.parentNode) { const h = has(e); if (h !== null) return h; }
+    for (let e = n; ;) {
+      const in_ = kids(e).filter(c => isEl(c) || /\S/.test(c.data || ''));
+      if (in_.length !== 1 || !isEl(in_[0])) return null;
+      e = in_[0];
+      const h = has(e); if (h !== null) return h;
+    }
   };
   const inside = (n = root, out = []) => { for (const c of kids(n)) if (isEl(c) && c.getAttribute('contenteditable') !== 'false') { out.push(c); inside(c, out); } return out; };
+  const field = root.getAttribute('data-cms');
+  for (const n of inside()) if (field && n.getAttribute('data-cms') === field) { for (const c of kids(n)) n.parentNode.insertBefore(c, n); n.remove(); }   // Safari puts a copy of the part itself round words that are dropped in it
   const all = inside(), meant = new Set(all.filter(n => n.hasAttribute(MARK)));
   for (const n of meant) n.removeAttribute(MARK);
   /** The element's opening tag, as the page's markup has it. */
@@ -135,13 +155,53 @@ export function withoutLooks(root, was, pressed = new Set()) {
       const block = isBlockTag(tagOf(n));
       const own = (d) => {
         const t = plain(`${d.name}:${d.value}`);
-        if (isMeant && !/\d/.test(d.value) && [...pressed].some(p => d.name.startsWith(p))) return true;
+        if (isMeant && (!/\d/.test(d.value) || d.value === '400') && [...pressed].some(p => d.name.startsWith(p))) return true;
         if (!onWords.has(t) && !(onLines.has(t) && (block || isMeant))) return false;
-        return !isInk(d) || alone.has(t) || grounded(n);
+        return !isInk(d) || (grounded(n) ?? alone.has(t));
       };
       dropSays(n, saysOf(doc, style), d => (bareSpan || LOOK_OF_WORDS.test(d.name)) && !own(d));
     }
     if (bareSpan && !n.getAttribute('style')) { for (const c of kids(n)) n.parentNode.insertBefore(c, n); n.remove(); }
   }
   return root;
+}
+
+/** The contrast of two colors (WCAG), 1 to 21; null when one of them cannot be read. */
+export function contrast(a, b) {
+  const light = (c) => {
+    const p = /^#[0-9a-f]{6}$/i.test(c) ? [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16)) : /^rgba?\(/.test(c) ? (c.match(/[\d.]+/g) || []).slice(0, 3).map(Number) : [];
+    if (p.length < 3) return null;
+    const [r, g, bl] = p.map(v => (v / 255 <= 0.03928 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * bl;
+  };
+  const x = light(a), y = light(b);
+  return x === null || y === null ? null : (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+}
+/**
+ * Words copied from one place of the page to another (`html`), whose colors were chosen for the background `from` and
+ * now stand on `to` ({ color, image }): a color that could not be read there goes, unless it brings its own background.
+ */
+export function readableOn(html, from, to) {
+  if (from.color === to.color && from.image === to.image) return html;
+  const box = document.createElement('template'), pen = document.createElement('canvas').getContext('2d');
+  box.innerHTML = html;
+  // a badge or a button brings its background by its class: asked of an empty one of its kind
+  const brings = (n) => {
+    if (/background/i.test(n.getAttribute('style') || '')) return true;
+    if (!n.classList.length) return false;
+    const one = document.createElement(n.tagName); one.className = n.className; one.style.display = 'none';
+    document.body.append(one);
+    const { backgroundColor, backgroundImage } = getComputedStyle(one), has = backgroundImage !== 'none' || !/^transparent$|, 0\)$/.test(backgroundColor);
+    one.remove();
+    return has;
+  };
+  const onItsOwn = (n) => { for (let e = n; e; e = e.parentElement) if (brings(e)) return true; return false; };
+  for (const n of box.content.querySelectorAll('[style]')) {
+    if (!n.style.color || onItsOwn(n)) continue;
+    pen.fillStyle = '#000000'; pen.fillStyle = n.style.color;   // any way to write a color, read as #rrggbb
+    if (to.image === 'none' && (contrast(pen.fillStyle, to.color) ?? 0) >= 3) continue;
+    n.style.removeProperty('color');
+    if (!n.getAttribute('style')) n.removeAttribute('style');
+  }
+  return box.innerHTML;
 }
