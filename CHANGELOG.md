@@ -6,8 +6,10 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-26
+
 ### Added
-- **React apps from Lovable, Bolt and v0 are edited in their own files.** Kiln recognises an app made with Vite,
+- **React apps from Lovable, Bolt and v0 are edited in their own files.** Kiln recognizes an app made with Vite,
   TanStack Start or Next.js, adds itself to it, and moves the words written in its components into files of their own
   (`src/kiln/`), in one commit. The app shows the same words in the same places and stays an app: forms, sign-ins and
   the database go on working. Every changed file is checked first: with the words put back it must be the old file,
@@ -27,6 +29,7 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 - On a site Astro builds, "Schedule for later…" was missing from the menu while edits to text were waiting. It is there
   now, publishes them at the time you choose, and lists the changes that are already scheduled.
+- A screen reader now hears the name of a tab or a menu's item that can be edited, and Enter starts typing in it.
 
 ## [0.20.3] - 2026-12-26
 
