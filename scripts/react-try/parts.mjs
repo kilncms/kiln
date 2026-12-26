@@ -37,6 +37,28 @@ export default function Nav() {
 }
 `;
 
+/** Questions and answers as v0 and Lovable write them. On a server only the question is drawn. */
+const FAQ = (ui) => `import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "${ui}";
+
+const faqs = [
+  { q: "Do you deliver?", a: "Only on Saturdays." },
+  { q: "Can I pay by card?", a: "Yes, any card will do." },
+];
+
+export default function Faq() {
+  return (
+    <Accordion type="single" collapsible className="faq">
+      {faqs.map((faq, i) => (
+        <AccordionItem key={i} value={\`q\${i}\`}>
+          <AccordionTrigger>{faq.q}</AccordionTrigger>
+          <AccordionContent>{faq.a}</AccordionContent>
+        </AccordionItem>
+      ))}
+    </Accordion>
+  );
+}
+`;
+
 export const NEXT_MORE = {
   'next.config.mjs': `/** @type {import('next').NextConfig} */
 const nextConfig = { images: { unoptimized: true }, distDir: process.env.DIST_DIR || ".next" };
@@ -62,6 +84,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
 `,
   'app/page.tsx': `import { Suspense } from "react";
 import Count from "@/components/Count";
+import Faq from "@/components/Faq";
 import Features from "@/components/Features";
 import Hero from "@/components/Hero";
 import Prices from "@/components/Prices";
@@ -74,6 +97,7 @@ export default function Page() {
       <Hero />
       <Features />
       <Count />
+      <Faq />
       <Suspense fallback={<i>...</i>}>
         <Prices />
       </Suspense>
@@ -104,11 +128,13 @@ export default function About() {
   'components/Nav.tsx': nav('next/link', 'href').replace('{ Link }', 'Link'),
   'components/Count.tsx': COUNT,
   'components/Story.tsx': STORY,
+  'components/Faq.tsx': FAQ('@/components/ui/accordion'),
+  'components/ui/accordion.tsx': () => `"use client";\n\n${ACCORDION}`,
 };
 
 export const START_MORE = {
   'src/routes/__root.tsx': (text) => text.replace('{ charSet: "utf-8" }', '{ charSet: "utf-8" }, { name: "viewport", content: "width=device-width, initial-scale=1" }').replace('component: () => <Outlet />,', 'component: () => (\n    <>\n      <Nav />\n      <Outlet />\n    </>\n  ),').replace('import type { ReactNode } from "react";', 'import type { ReactNode } from "react";\nimport Nav from "../components/Nav";'),
-  'src/routes/index.tsx': (text) => text.replace('      <Features />\n', '      <Features />\n      <Count />\n').replace('import Features', 'import Count from "../components/Count";\nimport Features'),
+  'src/routes/index.tsx': (text) => text.replace('      <Features />\n', '      <Features />\n      <Count />\n      <Faq />\n').replace('import Features', 'import Faq from "../components/Faq";\nimport Features').replace('import Features', 'import Count from "../components/Count";\nimport Features'),
   'src/routes/about.tsx': `import { createFileRoute } from "@tanstack/react-router";
 import Story from "../components/Story";
 
@@ -125,6 +151,8 @@ function About() {
   'src/components/Nav.tsx': nav('@tanstack/react-router', 'to'),
   'src/components/Count.tsx': COUNT,
   'src/components/Story.tsx': STORY,
+  'src/components/Faq.tsx': FAQ('./ui/accordion'),
+  'src/components/ui/accordion.tsx': () => ACCORDION,
 };
 
 // ── shadcn's own files, shortened to what matters here ───────────────────────
@@ -299,7 +327,7 @@ export const RADIX = { '@radix-ui/react-accordion': '^1.2.0', '@radix-ui/react-d
 
 /** What is typed in the browser, and what the second build holds: [words, new words]. */
 export const EDITS = {
-  next: [['Bread worth getting up for', 'Bread at six sharp'], ['Slow dough', 'Slower dough'], ['Order a loaf', 'Order two loaves'], ['We started with one oven in 1998.', 'We started with two ovens in 1998.'], ['Four dollars for a small loaf.', 'Five dollars for a small loaf.']],
-  start: [['Bread worth getting up for', 'Bread at six sharp'], ['Slow dough', 'Slower dough'], ['Order a loaf', 'Order two loaves'], ['We started with one oven in 1998.', 'We started with two ovens in 1998.']],
+  next: [['Bread worth getting up for', 'Bread at six sharp'], ['Slow dough', 'Slower dough'], ['Order a loaf', 'Order two loaves'], ['We started with one oven in 1998.', 'We started with two ovens in 1998.'], ['Four dollars for a small loaf.', 'Five dollars for a small loaf.'], ['Only on Saturdays.', 'Every day but Sunday.']],
+  start: [['Bread worth getting up for', 'Bread at six sharp'], ['Slow dough', 'Slower dough'], ['Order a loaf', 'Order two loaves'], ['We started with one oven in 1998.', 'We started with two ovens in 1998.'], ['Only on Saturdays.', 'Every day but Sunday.']],
   vite: [['Cakes to order', 'Cakes for a party'], ['We bake for up to forty people.', 'We bake for up to fifty people.'], ['Close the window', 'Close it again'], ['Our shops', 'Both our shops'], ['Station Road', 'Harbor Road'], ['Yes, any card will do.', 'Yes, every card will do.'], ['Rolls', 'Small rolls'], ['Rye, wheat and spelt.', 'Rye, wheat and oats.'], ['Poppy seed and plain.', 'Sesame and plain.'], ['Do you deliver?', 'Do you bring it to my door?'], ['Only on Saturdays.', 'Every day but Sunday.']],
 };

@@ -7167,7 +7167,7 @@ async function runReact(browser, size) {
 
   await visit(AT, async ({ page, worker, shot }) => {
     const first = await page.evaluate(() => ({ marked: document.querySelectorAll('[data-kiln-source]').length, open: document.querySelectorAll('.kiln-field').length }));
-    check(scope, 'every marked text the app drew can be edited', first.marked === 25 && first.open === 25, JSON.stringify(first));
+    check(scope, 'every marked text the app drew can be edited', first.marked === 26 && first.open === 26, JSON.stringify(first));
     await shot('open');
 
     // ── typing while the app draws again ───────────────────────────────────
