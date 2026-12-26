@@ -1,5 +1,5 @@
 # Kiln's build file. Each time this site changes, GitHub runs the steps below:
-# it builds the site with Astro and puts the finished pages on a branch named
+# it builds the site and puts the finished pages on a branch named
 # kiln-built, and Kiln's hosting shows those pages at your site's address.
 # It uses no password or key of yours, only the pass GitHub gives each run,
 # which works for this repository alone and ends when the run ends. The steps
