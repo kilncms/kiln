@@ -61,6 +61,16 @@ test('help: the menu opens the guide for whoever is signed in, in a new tab', ()
   for (const id of ['kiln-help', 'kiln-makeblock', 'kiln-addsection']) assert.ok(palette.includes(`{ id: '${id}'`), `${id} can be found from Search`);
 });
 
+test('Search & jump finds what the menu under the pencil holds', () => {
+  const main = readFileSync(new URL('../src/editor/main.js', import.meta.url), 'utf8');
+  const palette = readFileSync(new URL('../src/editor/palette.js', import.meta.url), 'utf8');
+  const site = main.slice(main.indexOf('<div id="kiln-fab-menu"'), main.indexOf('<button id="kiln-fab"'));
+  for (const id of ['kiln-suggestions', 'kiln-mysuggestions', 'kiln-comments', 'kiln-invite']) {
+    assert.ok(site.includes(`<button id="${id}"`), `${id} is in the menu`);
+    assert.ok(palette.includes(`{ id: '${id}'`), `${id} can be found from Search`);
+  }
+});
+
 // ─── Tools that could only refuse ────────────────────────────────────────────
 
 test('New post or page and Site menu are not offered to an editor the service would refuse', () => {

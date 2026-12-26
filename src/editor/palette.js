@@ -18,6 +18,10 @@ const ACTIONS = [
   { id: 'kiln-makeblock', label: 'Make text or images editable' },
   // `withForms`: its words where the service says this site may have forms (deps.formsOn); everywhere else, as it always was.
   { id: 'kiln-addsection', label: 'Add a gallery or events', withForms: 'Add a section: a gallery, events or a form' },
+  { id: 'kiln-suggestions', label: 'Suggestions' },
+  { id: 'kiln-mysuggestions', label: 'My suggestions' },
+  { id: 'kiln-comments', label: 'Comments' },
+  { id: 'kiln-invite', label: 'People & access' },
   { id: 'kiln-settings', label: 'Settings' },
   { id: 'kiln-help', label: 'Help' },
   { id: 'kiln-online', label: 'Who’s online' },
