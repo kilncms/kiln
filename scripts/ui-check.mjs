@@ -7484,6 +7484,17 @@ async function runAddress(browser, size) {
       await jump('page settings', 'Page settings');
       check(scope, 'the home page has no address to change', (await page.locator('#kiln-ps-addr').count()) === 0);
       await own.go('about.html');
+      if (phone) {
+        // A long page: its last line has to come clear of the pencil and Publish, which float over the bottom.
+        const clear = await page.evaluate(() => {
+          const last = document.createElement('p'); last.textContent = 'The last line of a long page'; last.style.cssText = 'margin:1400px 0 0;text-align:right';
+          document.body.append(last); scrollTo(0, 1e6);
+          const r = last.getBoundingClientRect(), f = document.getElementById('kiln-fab').getBoundingClientRect();
+          last.remove(); scrollTo(0, 0);
+          return { end: Math.round(r.bottom), fab: Math.round(f.top) };
+        });
+        check(scope, 'the last line of a long page can be scrolled clear of the buttons', clear.end <= clear.fab, JSON.stringify(clear));
+      }
       await jump('page settings', 'Page settings');
       const box = page.locator('#kiln-ps-addr'), go = page.locator('#kiln-ps-move');
       check(scope, 'Page settings shows the address, and the button waits for another one', (await box.inputValue()) === 'about' && await go.isDisabled());

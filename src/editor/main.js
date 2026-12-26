@@ -14111,6 +14111,9 @@ body:has(#kiln-topbar){padding-top:46px!important}
 #kiln-fab-wrap{left:auto!important;top:auto!important;
   right:calc(14px + env(safe-area-inset-right,0px))!important;bottom:calc(16px + env(safe-area-inset-bottom,0px))!important}
 #kiln-fab{width:56px;height:56px}
+/* Room under the page while the editor is on it, so that its last line can be scrolled clear of the pencil and Publish
+   and be touched. On html, not body: sites lay out their body, and hardly ever html. */
+:root{padding-bottom:calc(84px + env(safe-area-inset-bottom,0px))}
 /* One row at the bottom, on the pencil's line: Undo and Redo as icons (their
    names are read out), then Publish, then the pencil. The row used to sit above
    the pencil, and the two rows covered the bottom of the page. */

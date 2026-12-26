@@ -64,7 +64,10 @@ export function drawLook(m, now) {
   }
   const off = m.querySelector('[data-look-off]'), pick = m.querySelector('[data-look-pick]');
   if (off) off.hidden = !now.picture;
-  if (pick) pick.textContent = now.picture ? 'Another picture…' : 'Choose a picture…';
+  // Only when it says something else: this runs as somebody leaves a box by pressing this very button, and Safari
+  // counts no click on a button whose words were put there anew under the mouse.
+  const label = now.picture ? 'Another picture…' : 'Choose a picture…';
+  if (pick && pick.textContent !== label) pick.textContent = label;
 }
 
 /** The kept part of a picture as a file for shared links: a JPEG, at most 1200 wide, on white where it is see-through. */

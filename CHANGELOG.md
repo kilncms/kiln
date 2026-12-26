@@ -69,6 +69,8 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A picture for shared links is written with its whole address and as a JPEG. A path alone, as before, is ignored by most
   services that show a shared link.
 - In the Suggestions panel one very long word pushed Review, Decline and Approve out of reach.
+- On a phone the last line of a page could lie under the pencil and Publish with no way to scroll it clear, so it could not
+  be touched.
 - (Self-hosting) The package for `npm create` left out some of the files the service imports.
 
 ## [0.21.1] - 2026-12-26
