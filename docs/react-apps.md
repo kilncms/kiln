@@ -1,0 +1,130 @@
+# Editing a React app: Lovable, Bolt, v0 and others
+
+Back to the [README](../README.md).
+
+Lovable, Bolt and v0 usually make a React app. Its words are written in the
+app's code, between the parts that draw the page. Kiln moves those words into
+files of their own, once, and edits only those files from then on. The app
+stays an app: its forms, sign-ins and database go on working, and you can go on
+building it in the tool that made it.
+
+If you would rather leave the app behind, [copy the site into plain
+HTML](cli.md#copying-an-ai-built-app-into-plain-html) instead.
+
+## Getting started
+
+1. **Put the project in your GitHub account.** Lovable, Bolt and v0 each have a
+   button that connects a project to GitHub.
+2. **Add Kiln.** In the [dashboard](https://app.kilncms.com), add the
+   repository and press **Add Kiln to my site**. Or run
+   `npx github:kilncms/kiln#release` in the project's folder. Kiln's files go
+   in the `public` folder, and two lines that load them go at the end of the
+   file that writes `<body>`.
+3. **Press Mark what can be edited**, or run
+   `npx github:kilncms/kiln#release tag`. Kiln first says how many texts it
+   can move and why it leaves the rest. Nothing is changed before you agree.
+4. **Open your site's address with `/kiln` at the end**, sign in, click any
+   words, type, and press **Publish**.
+
+## What changes in the code
+
+One component before:
+
+```jsx
+const points = [
+  { title: "Baked at five", text: "Every morning." },
+  { title: "Local flour", text: "From Cedar Mill." },
+];
+…
+<h1>Bread worth waking up for</h1>
+{points.map((p) => <li key={p.title}><h3>{p.title}</h3><p>{p.text}</p></li>)}
+```
+
+and after:
+
+```jsx
+import kilnWords from "../kiln/components/Hero.json";
+const points = [
+  { title: kilnWords.points[0].title, text: kilnWords.points[0].text },
+  { title: kilnWords.points[1].title, text: kilnWords.points[1].text },
+];
+…
+<h1 data-kiln-source="src/kiln/components/Hero.json#/h1">{kilnWords.h1}</h1>
+{points.map((p, i) => <li key={p.title}><h3 data-kiln-source={`src/kiln/components/Hero.json#/points/${i}/title`}>{p.title}</h3>…</li>)}
+```
+
+The words are in `src/kiln/components/Hero.json`. (An app with no `src` folder
+gets a `kiln` folder at its top.) All of it is one commit, which you can undo
+on GitHub.
+
+**Every file is checked before it is written.** Kiln puts the words back into
+the changed file and compares it with the file you had: they must be the same,
+character for character, apart from the marks. A file that fails the check, or
+that Kiln cannot read, is left alone and named.
+
+## Which apps
+
+| Made with | Known by | Typical for |
+|---|---|---|
+| Vite and React | `vite.config` and an `index.html` | older Lovable apps, most Bolt apps |
+| TanStack Start | `src/routes/__root.tsx` | newer Lovable apps |
+| Next.js, App Router | `app/layout.tsx` | v0 |
+
+The app may be at the top of the repository or the only app in a folder of it.
+Not yet: Next.js with only the Pages Router, layouts that all lie under a
+folder such as `app/[locale]`, an app served under an address of its own
+(`base`, `basePath`), Vue and Svelte.
+
+## What editors can do
+
+- Change headings, paragraphs, button and link words, labels, and the words of
+  items in a list the code writes out. Bold and italic words in a sentence are
+  edited where they stand.
+- Undo and redo, reload without losing what was typed, publish several texts
+  together, schedule a publish, see History and go back to an earlier version.
+- If somebody else changed the same words in the meantime, Kiln shows both and
+  asks.
+
+What stays in the code, and Kiln says so when it counts:
+
+- words that come from a database or are worked out by the app,
+- words one part of the app hands to another,
+- pictures, the addresses of links, new or removed list items, new pages, the
+  page's title and description, and the look.
+
+Suggestions and comments are not available in an app yet: an editor who may
+only suggest finds the texts read-only, with a sentence that says why.
+
+## When a change is live
+
+Publish saves the change to GitHub. What happens next is up to your host:
+
+- **Vercel, Netlify, Cloudflare** and others that publish from GitHub build the
+  app again by themselves. The editor watches the site and says **Published ✓**
+  once the new words are there, usually after a minute or two.
+- **Lovable's or Bolt's own hosting**: the change reaches your project there by
+  itself, and goes live when you press **Publish** in Lovable or Bolt. The
+  editor says so after each publish. When you add the site, the dashboard asks
+  how it is published. With the setup tool, write `publishIn: 'Lovable',` (or
+  `'Bolt'`) into `public/assets/kiln-config.js` if the site has an address of
+  its own.
+- **Kiln Cloud + hosting** takes apps made with Vite and React. GitHub builds
+  the app after each change, with a build file you approve once. An app made
+  with TanStack Start or Next.js needs a host that runs it.
+
+## Building on
+
+Go on in Lovable, Bolt or v0 as before: they read the changed files from
+GitHub. When the AI writes a part of the page anew, its words may be in the
+code again. Press **Mark what can be edited** once more, and Kiln moves the new
+ones. Words files already there are never written over.
+
+If you write a component yourself, any element can point at a string in a JSON
+file under `src/kiln/`:
+
+```jsx
+<p data-kiln-source="src/kiln/pages/About.json#/intro">{words.intro}</p>
+```
+
+The words file and the element must agree: what the element shows is what the
+string holds, and nothing else.

@@ -6,6 +6,19 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+- **React apps from Lovable, Bolt and v0 are edited in their own files.** Kiln recognises an app made with Vite,
+  TanStack Start or Next.js, adds itself to it, and moves the words written in its components into files of their own
+  (`src/kiln/`), in one commit. The app shows the same words in the same places and stays an app: forms, sign-ins and
+  the database go on working. Every changed file is checked first: with the words put back it must be the old file,
+  character for character, or it is left alone and named. From the dashboard (Add Kiln, then Mark what can be edited)
+  and from the setup tool (`tag`). See [Editing a React app](docs/react-apps.md).
+- **The editor in such an app** waits for React to finish drawing, keeps up when a part of the page is drawn again, keeps
+  what was typed through a reload, and watches the site itself until the new words are there. On Lovable's or Bolt's own
+  hosting it says that a change goes live when you press Publish there.
+- **Kiln Cloud + hosting takes apps made with Vite and React.** GitHub builds the app after each change, with a build
+  file the owner approves once. An address inside the app answers when it is opened directly.
+
 ## [0.20.3] - 2026-12-26
 
 An audit of the whole product before more people come to it. We found no sign that anyone used one of these faults.

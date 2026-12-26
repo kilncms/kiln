@@ -140,9 +140,16 @@ erase the edit.
 
 ### If your AI built a React app
 
-Kiln edits HTML files. A site made with Lovable, v0 or Bolt is usually a React
-app: its HTML file is an empty shell and the words are added by script in the
-visitor's browser. To use Kiln on a site like that, copy it into plain HTML first:
+A site made with Lovable, v0 or Bolt is usually a React app: its HTML file is
+an empty shell and the words are written in the app's code. There are two ways
+to use Kiln on it.
+
+**Keep the app.** With the project in your GitHub account, Kiln moves the words
+out of the code into files it can edit, once, and the app stays an app. Forms,
+sign-ins and the database go on working. Everything about it is in
+[Editing a React app](react-apps.md).
+
+**Leave the app behind.** Copy the site into plain HTML:
 
 ```bash
 npm install playwright-core
@@ -160,7 +167,7 @@ The PDFs, documents, sounds and films your pages link to come along, under
 their own names. `RESCUE-REPORT.md` names any that did not, such as one that is
 too big. Copy those yourself before you switch the old site off.
 
-What you give up, said plainly:
+What you give up with a copy, said plainly:
 
 - **Anything that needed the app to keep running.** Forms sent by script,
   sign-in, search, shopping carts, filters, animated counters, and anything
@@ -181,9 +188,9 @@ What you give up, said plainly:
 - **Pages that are different every time** (a random headline, a live number)
   keep whatever the first visit showed. The report names them.
 
-Good fits: a brochure site, a portfolio, a landing page, a restaurant or a
-trades site. Poor fits: anything with accounts, a cart, a dashboard, or content
-that comes from a database.
+Good fits for a copy: a brochure site, a portfolio, a landing page, a restaurant
+or a trades site. Keep the app if it has accounts, a cart, a dashboard, or
+content that comes from a database.
 
 ## Making things editable
 
