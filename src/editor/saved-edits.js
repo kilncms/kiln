@@ -153,6 +153,20 @@ export function readDraft(saved, { now = Date.now(), known = () => true, keep = 
   return typed ? { edits: saved.edits, source, count, typed } : { edits: saved.edits, source, count };
 }
 
+/**
+ * An app keeps one copy for all its pages, so two tabs write the same one. What a tab writes is its own edits (`mine`:
+ * every reference it has staged or let go of) beside what is there of another tab's, which stays as it was. Answers the
+ * record to write, or null when there is nothing to keep.
+ */
+export function besideOtherTabs(record, stored, mine) {
+  const theirs = Object.entries(stored?.source && typeof stored.source === 'object' ? stored.source : {}).filter(([ref]) => !mine.has(ref));
+  if (!theirs.length) return record;
+  const base = record || { ts: Number(stored.ts) || Date.now(), edits: {} };
+  const out = { ...base, source: { ...Object.fromEntries(theirs), ...(base.source || {}) } };
+  delete out.n;      // it counted this tab's edits alone
+  return out;
+}
+
 /** Whether a saved copy, read back, holds exactly the text edits staged now, and what was being typed. */
 export function draftHolds(saved, pending, pendingSource, typed = null) {
   if (!saved || typeof saved !== 'object') return false;

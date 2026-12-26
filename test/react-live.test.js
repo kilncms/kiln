@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { plainScript, countWords, readAppPage, scriptsNamedIn, readScripts, lookLive, ownHosting, savedStands, appStanding, appSays, NO_WORD_MS, SLOW_MS } from '../src/editor/react-live.js';
+import { plainScript, countWords, readAppPage, scriptsNamedIn, readScripts, lookLive, scriptsNow, ownHosting, savedStands, appStanding, appSays, NO_WORD_MS, SLOW_MS } from '../src/editor/react-live.js';
 import { drawnByReact, drawnWords, reactHas, rootsDone, reactReady } from '../src/editor/react-page.js';
 import { lockReason, sourceLabel, isBody, buildStanding, skipSentence } from '../src/editor/source-fields.js';
 import { readDraft, draftRecord } from '../src/editor/saved-edits.js';
@@ -52,6 +52,20 @@ function site() {
   return s;
 }
 const here = `${SITE}uicheck-react/`;
+
+test('words changed back from the same tab: live when the site has them, told by the scripts of the publish before', async () => {
+  const s = site(), first = await s.before(), at = '/uicheck-react/';
+  const was = 'Bread worth getting up for', mine = 'Bread at six';
+  const look = (value, before, old) => lookLive({ edits: [{ ref: H1, value, was: old, page: at }], here, getPage: s.getPage, getScript: s.getScript, before });
+  s.build(was, mine);
+  assert.equal(await look(mine, first, was), true);
+  const now = await scriptsNow(here, { getPage: s.getPage, getScript: s.getScript });
+  assert.equal(await look(was, now, mine), false, 'not built yet');
+  s.build(mine, was);
+  assert.equal(await look(was, now, mine), true);
+  assert.equal(await look(was, first, mine), false, 'the scripts this tab was loaded with say nothing about it');
+  assert.equal(await scriptsNow(here, { getPage: async () => null, getScript: s.getScript }), null);
+});
 
 test('an app drawn in the browser: live once the page names a script that holds the new words', async () => {
   const s = site();

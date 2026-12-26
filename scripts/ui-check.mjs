@@ -1251,6 +1251,12 @@ async function runSafetyNet(browser, size) {
     const key2 = keys[keys.length - 1];
     const second = page.locator(`[data-cms-repeat="${key2}"] > .kiln-repeat-item`).nth(1);
     await second.scrollIntoViewIfNeeded();
+    // Said in full when it is not there: it has been missing on GitHub's machines and nowhere else.
+    if (!(await second.locator('.kiln-ctl-more').count())) await page.waitForTimeout(2000);
+    if (!(await second.locator('.kiln-ctl-more').count())) {
+      await shot('no-buttons');
+      throw new Error(`the second block has no buttons: ${await second.evaluate(el => [document.body.className, document.documentElement.className, innerWidth, el.children.length, el.className, el.innerHTML.slice(0, 200)].join(' / '))}; ${await page.locator('#kiln-status').innerText().catch(() => 'no line')}`.replace(/\s+/g, ' '));
+    }
     await second.locator('.kiln-ctl-more').tap();
     await page.waitForTimeout(350);
     const covered = await page.evaluate((k) => {
@@ -7483,7 +7489,7 @@ const guarded = async (label, fn) => {
   try { await fn(); } catch (err) {
     const said = String(err.message || err).split('\n');
     const waiting = said.find(l => /waiting for (locator|getBy|selector)/.test(l));
-    check(label, 'ran to the end', false, `${said[0].slice(0, 220)}${waiting ? `; ${waiting.trim().slice(0, 200)}` : ''}`);
+    check(label, 'ran to the end', false, `${said[0].slice(0, 700)}${waiting ? `; ${waiting.trim().slice(0, 200)}` : ''}`);
   }
 };
 try {

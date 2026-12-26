@@ -6,7 +6,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { draftRecord, readDraft, draftHolds, pageRecord, savedPage, savedMore, savedSourceWas } from '../src/editor/saved-edits.js';
+import { draftRecord, besideOtherTabs, readDraft, draftHolds, pageRecord, savedPage, savedMore, savedSourceWas } from '../src/editor/saved-edits.js';
 import { groupSourceEdits } from '../src/editor/source-fields.js';
 import { readFailure, whatSurvives, publishEnded } from '../src/editor/sign-in-ended.js';
 
@@ -245,4 +245,19 @@ test('saved edits: what is written beside the edits is what would be read back, 
   assert.deepEqual(savedMore(back), whole.more);
   // a record that already carried facts of another page loses them: only what is handed in is written
   assert.equal(JSON.stringify(pageRecord({ ...plain, page: { path: 'other.html' }, more: { hero: { was: 'Old' } }, sourceWas: { [TITLE]: 'Old' } }, {})), JSON.stringify(plain));
+});
+
+test('an app keeps one copy for all its tabs: a tab writes its own edits and leaves the others', () => {
+  const at = 'src/kiln/Home.json#/';
+  const edit = (value) => ({ value, was: 'Old', page: '/' });
+  const stored = draftRecord(new Map(), new Map([[`${at}h1`, edit('Tab one')], [`${at}p`, edit('Tab one too')]]), NOW, null, 2);
+  const mine = new Set([`${at}p`, `${at}a`]);
+  const own = draftRecord(new Map(), new Map([[`${at}a`, edit('Tab two')]]), NOW + 5, null, 1);
+  const both = besideOtherTabs(own, stored, mine);
+  assert.deepEqual(both.source, { [`${at}h1`]: edit('Tab one'), [`${at}a`]: edit('Tab two') }, 'a text this tab let go of is gone, the other tab\'s stays');
+  assert.equal(readDraft(both, { now: NOW + 6 }).count, 2);
+  // Nothing staged here: the other tab's stays, with its own time.
+  assert.deepEqual(besideOtherTabs(null, stored, new Set()), { ts: NOW, edits: {}, source: stored.source });
+  assert.equal(besideOtherTabs(null, stored, new Set(Object.keys(stored.source))), null);
+  assert.equal(besideOtherTabs(own, null, mine), own);
 });
