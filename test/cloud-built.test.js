@@ -95,7 +95,7 @@ test('built site: the build file is the template, short enough to read and with 
   assert.equal((WORKFLOW.match(/GH_TOKEN: \$\{\{ github\.token \}\}/g) || []).length, 4, 'pending, hand over, success, failure');
   assert.match(WORKFLOW, /Built from \$GITHUB_SHA/);
   assert.match(WORKFLOW, /contents: write[^\n]*\n\s+statuses: write/);
-  assert.match(WORKFLOW, /cancel-in-progress: true/);
+  assert.match(WORKFLOW, /cancel-in-progress: false/, "stopping a build that is just starting takes GitHub five minutes, and the next one waits for it");
   const pnpm = buildFile({ tool: 'pnpm', branch: 'trunk' });
   assert.match(pnpm, /pnpm install --frozen-lockfile/);
   assert.match(pnpm, /- run: pnpm build/);

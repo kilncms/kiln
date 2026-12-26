@@ -12,9 +12,9 @@ on:
 permissions:
   contents: write    # to put the finished pages on the kiln-built branch
   statuses: write    # to mark each change as building, built or failed
-concurrency:         # one build at a time, and a newer change stops an older build
+concurrency:         # one build at a time; the newest change that came in meanwhile is next
   group: kiln-build
-  cancel-in-progress: true
+  cancel-in-progress: false
 jobs:
   build:
     runs-on: ubuntu-latest

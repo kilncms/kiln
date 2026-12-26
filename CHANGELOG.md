@@ -64,6 +64,11 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the other for a script it did not have. The scripts of the version before stay up for one more publish now, which also
   helps somebody who still has the app open; and `kiln.js` notices when nothing was drawn, on any host, and loads the
   page again by itself after half a second, up to six times within half a minute.
+- On our hosting, a second change published within some seconds of the first could take more than five minutes to show on
+  a site made with Astro, Lovable, Bolt or v0: the build file had GitHub stop the first build, and stopping one that is
+  just starting takes GitHub five minutes. A build that runs is finished now, and the newest change is built next. The
+  file is in your repository, so this holds for sites set up from now on; in an older one, change
+  `cancel-in-progress: true` to `false` in `.github/workflows/kiln-build.yml`.
 - On an iPhone, with a block's bar of buttons open, a tap on Undo could do nothing: the bar folded under the finger, the
   page moved, and Safari gave the tap to what had come to lie there.
 - B, I and Clear keep to what they are for. Making a colored word bold took its color away in a text of several
