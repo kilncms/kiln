@@ -109,6 +109,7 @@ test('React on Lovable\'s or Bolt\'s own hosting: a change goes live when Publis
   await withFetch(lovable.handler, async () => {
     const added = await press(lovable.env, 'prepare');
     assert.equal(added.react.publish_in, 'Lovable');
+    assert.match(lovable.gh.read('public/assets/kiln-config.js'), /\n  publishIn: 'Lovable',\n/);
     assert.match(added.react.after[0], /It goes live when you press Publish in Lovable\./);
     const marked = await press(lovable.env, 'firstpass');
     assert.equal(marked.publish_in, 'Lovable');
@@ -121,7 +122,10 @@ test('React on Lovable\'s or Bolt\'s own hosting: a change goes live when Publis
   const own = world(VITE);
   await withFetch(own.handler, async () => {
     assert.equal((await press(own.env, 'prepare', '?publishes_at=bolt')).react.publish_in, 'Bolt');
-    assert.equal((await press(own.env, 'firstpass', '?publishes_at=bolt')).publish_in, 'Bolt');
+    // It is written down in the site's own settings file, where the editor reads it, so nobody is asked twice.
+    assert.match(own.gh.read('public/assets/kiln-config.js'), /\n  publishIn: 'Bolt',\n/);
+    assert.equal((await look(own.env, 'prepare')).react.publish_in ?? null, null);
+    assert.equal((await press(own.env, 'firstpass')).publish_in, 'Bolt');
     assert.equal((await look(own.env, 'publish-signal', '&publishes_at=bolt')).signal.say, 'press_publish');
     assert.notEqual((await look(own.env, 'publish-signal')).signal.say, 'press_publish');
   });
@@ -146,8 +150,9 @@ test('React: a file that is there is never replaced, and an app Kiln cannot add 
     const before = gh.head();
     await withFetch(handler, async (calls) => {
       const seen = await look(env, 'prepare');
-      assert.deepEqual([seen.ok, seen.code, seen.command], [false, code, 'npx github:kilncms/kiln#release']);
-      assert.match(seen.error, /Nothing was changed\. Ask the person who built the app/);
+      // The setup tool cannot add Kiln to an unusual one either, so nobody is sent to it.
+      assert.deepEqual([seen.ok, seen.code, seen.command], [false, code, code === 'react_unusual' ? undefined : 'npx github:kilncms/kiln#release']);
+      assert.match(seen.error, code === 'react_unusual' ? /Nothing was changed\. Write to hello@kilncms\.com/ : /Nothing was changed\. Ask the person who built the app/);
       assert.equal((await press(env, 'prepare')).code, code);
       assert.equal((await look(env, 'firstpass')).code, 'built');
       assert.deepEqual(githubWrites(calls), []);
@@ -156,7 +161,7 @@ test('React: a file that is there is never replaced, and an app Kiln cannot add 
   }
 });
 
-test('first pass, React: a file the pass cannot be sure of is left and named, a silent GitHub or a changed branch changes nothing, and a very large app is sent to the setup tool', { skip: d1Skip }, async () => {
+test('first pass, React: a file the pass cannot be sure of is left and named, a silent GitHub or a changed branch changes nothing, and a very large app is told so', { skip: d1Skip }, async () => {
   const some = world({ ...VITE, 'src/pages/Broken.tsx': 'export default () => <h1>Oh no</h2>;', 'src/kiln/components/Features.json': '{}\n' });
   await withFetch(some.handler, async () => {
     const seen = await look(some.env, 'firstpass');
@@ -174,7 +179,9 @@ test('first pass, React: a file the pass cannot be sure of is left and named, a 
 
   const many = world({ ...VITE, ...Object.fromEntries(Array.from({ length: MAX_REACT_FILES }, (_, i) => [`src/more/C${i}.tsx`, 'export default () => <p>Hi</p>;'])) });
   await withFetch(many.handler, async (calls) => {
-    assert.equal((await look(many.env, 'firstpass')).code, 'built');
+    const seen = await look(many.env, 'firstpass');
+    assert.equal(seen.code, 'app_large');
+    assert.match(seen.error, /^This app has more than \d+ component files/);
     assert.ok(calls.length < 20, 'its components are not read');
   });
 });

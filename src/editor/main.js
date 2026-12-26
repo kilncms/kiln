@@ -5563,6 +5563,7 @@ function watchApp(committed, started, rec = null) {
   const mine = ++sourceWatch;
   const edits = committed.flatMap(c => c.refs || []);
   const maker = ownHosting(location.hostname);
+  const hint = /^(Lovable|Bolt)$/.test(cfg.publishIn || '') ? cfg.publishIn : null;   // the owner said so: the site has an address of its own there
   const owner = mode === 'admin';
   const before = appBefore();
   let shown = '';
@@ -5577,7 +5578,7 @@ function watchApp(committed, started, rec = null) {
   };
   const say = (standing) => {
     if (standing === 'building') { if (shown !== standing) setStatus(SAVED_BUILDING_COPY, 'saving'); }
-    else if (shown !== standing) setStatus(standing === 'slow' ? STILL_BUILDING_COPY : appSays(standing, { maker, owner }), 'saved', { hold: MOBILE_MQ.matches ? 20000 : 10 * 60 * 1000 });
+    else if (shown !== standing) setStatus(standing === 'slow' ? STILL_BUILDING_COPY : appSays(standing, { maker: maker || hint, owner }), 'saved', { hold: MOBILE_MQ.matches ? 20000 : 10 * 60 * 1000 });
     shown = standing;
   };
   const tick = async () => {
@@ -5597,7 +5598,7 @@ function watchApp(committed, started, rec = null) {
     if (mine !== sourceWatch) return;
     if (live === 'over') { forgetBuild(sha); restStatus(); return; }   // somebody has published other words there since
     const elapsed = Date.now() - started;
-    const standing = appStanding({ live, signal, elapsed, maker });
+    const standing = appStanding({ live, signal, elapsed, maker, hint });
     if (standing === 'live') {
       forgetBuild(sha);
       setStatus('Published ✓', 'saved');

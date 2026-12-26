@@ -35,7 +35,7 @@
  */
 
 import { detectGenerators } from '../src/adapters/detect.js';
-import { findReactApp, withReactLines, reactBefore } from '../src/react-app.js';
+import { findReactApp, withReactLines, reactBefore, publishInOf } from '../src/react-app.js';
 
 const GH = 'https://api.github.com';
 const UA = 'kiln-cloud';
@@ -158,12 +158,12 @@ const quoted = (s) => `'${String(s).replace(/[\\']/g, '\\$&').replace(/[\r\n]/g,
  * 'astro') and for an app React draws ('source' and 'react'): the editor then
  * changes the files the site is built from.
  */
-export function kilnConfigFile({ repo, branch, worker, siteName = '', preview = '', mode = '', adapter = '' }) {
+export function kilnConfigFile({ repo, branch, worker, siteName = '', preview = '', mode = '', adapter = '', publishIn = '' }) {
   return `window.KILN = {
   repo:   ${quoted(repo)},
   branch: ${quoted(branch)},
   worker: ${quoted(worker)},
-${mode ? `  mode:   ${quoted(mode)},\n` : ''}${adapter ? `  adapter: ${quoted(adapter)},\n` : ''}${preview ? `  preview: ${quoted(preview)},\n` : ''}${siteName ? `  siteName: ${quoted(siteName)},\n` : ''}  styles: [],
+${mode ? `  mode:   ${quoted(mode)},\n` : ''}${adapter ? `  adapter: ${quoted(adapter)},\n` : ''}${publishIn ? `  publishIn: ${quoted(publishIn)},\n` : ''}${preview ? `  preview: ${quoted(preview)},\n` : ''}${siteName ? `  siteName: ${quoted(siteName)},\n` : ''}  styles: [],
 };
 `;
 }
@@ -656,15 +656,16 @@ export async function planPrepareReact({ token, repo, worker, site }) {
   const add = ours.filter(p => !have.has(p)), kept = ours.filter(p => have.has(p));
   const ready = changes.length > 0 || add.length > 0;
 
-  let otherWorker = null;
+  let otherWorker = null, publishIn = null;
   if (have.has(own.config)) {
     const cfg = await readText(token, repo, entries.find(e => e.path === own.config).sha);
     const named = cfg.text ? cfg.text.match(/\bworker\s*:\s*['"`]([^'"`]+)['"`]/)?.[1] : null;
     const same = (a, b) => { try { return new URL(a).origin === new URL(b).origin; } catch { return a === b; } };
     if (named && worker && !same(named, worker)) otherWorker = named;
+    publishIn = publishInOf(cfg.text);
   }
   const { kind, name, publicDir, signIn, madeWith } = app;
-  return { ...base, state: ready ? 'ready' : 'prepared', react: { kind, name, base: app.base, publicDir, signIn, madeWith, already }, changes, files: { add, kept }, otherWorker };
+  return { ...base, state: ready ? 'ready' : 'prepared', react: { kind, name, base: app.base, publicDir, signIn, madeWith, already, publishIn }, changes, files: { add, kept }, otherWorker };
 }
 
 const listed = (names) => {
@@ -797,7 +798,7 @@ export async function applyPrepare({ token, repo, worker, plan, author, releaseB
 
   // The site's own settings, the sign-in page, and each page with its two lines.
   const texts = [];
-  if (wanted.has(own.config)) texts.push({ path: own.config, mode: '100644', text: kilnConfigFile({ repo, branch: plan.branch, worker, ...(plan.astro ? { mode: 'source', adapter: 'astro' } : plan.react ? { mode: 'source', adapter: 'react' } : {}) }) });
+  if (wanted.has(own.config)) texts.push({ path: own.config, mode: '100644', text: kilnConfigFile({ repo, branch: plan.branch, worker, ...(plan.astro ? { mode: 'source', adapter: 'astro' } : plan.react ? { mode: 'source', adapter: 'react', publishIn: plan.react.publishIn || '' } : {}) }) });
   if (wanted.has(own.signIn)) texts.push({ path: own.signIn, mode: '100644', text: plan.react?.signIn.text || KILN_PAGE });
   const templates = plan.templates?.changes || [];
   texts.push(...plan.changes, ...templates);
@@ -859,7 +860,7 @@ export function prepareSentence(code, { repo = 'the repository', generator = '',
     case 'astro_no_layout': return 'Kiln could not find the file that ends your pages (a layout with a closing body tag) in the src folder. Nothing was changed. Ask the person who built the site to run the setup tool in the site\'s folder.';
     case 'astro_unusual': return 'This site is set up in a way Kiln does not add itself to from here yet. Nothing was changed. Ask the person who built the site to run the setup tool in the site\'s folder.';
     case 'react_no_layout': return 'Kiln could not find the file that writes the <body> of this app\'s pages. Nothing was changed. Ask the person who built the app to run the setup tool in its folder.';
-    case 'react_unusual': return 'This app is set up in a way Kiln does not add itself to from here yet. Nothing was changed. Ask the person who built the app to run the setup tool in its folder.';
+    case 'react_unusual': return 'This app is set up in a way Kiln cannot add itself to yet, such as an address or a folder of its own for its pages. Nothing was changed. Write to hello@kilncms.com and we will look at it with you.';
     case 'no_pages': return `Kiln found no web pages (files ending in .html) in ${repo}. It looks at the top of the repository and in its folders, apart from build folders such as public and dist. If the site's pages are in another repository, add that one instead.`;
     case 'too_big': return `This site has more than ${MAX_PAGES} pages, which is more than Kiln adds itself to from here. Run the setup tool in the site's folder instead.`;
     case 'empty': return `${repo} has no files yet. Put the site's pages in it first, then come back.`;
