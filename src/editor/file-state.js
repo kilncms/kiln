@@ -109,6 +109,13 @@ export function styleDecls(style) {
   return out;
 }
 
+const pair = (h) => parseInt(h, 16);
+const spelled = (v) => String(v).toLowerCase()
+  .replace(/#([0-9a-f]{3}|[0-9a-f]{6})(?![0-9a-f])/g, (_, h) => { const f = h.length === 3 ? h.replace(/./g, '$&$&') : h; return `rgb(${pair(f.slice(0, 2))},${pair(f.slice(2, 4))},${pair(f.slice(4))})`; })
+  .replace(/\s+/g, '').replace(/(^|[^\d.])\.(?=\d)/g, '$10.').replace(/(^|[^\d.])0px/g, '$10').replace(/'/g, '"');
+/** One value, however it is spelled: a script that sets one declaration makes the browser write all of them anew, `#b45309` as `rgb(180, 83, 9)`. */
+export const sameValue = (a, b) => a === b || spelled(a) === spelled(b);
+
 /**
  * The class and style an element INSIDE a field is published with.
  *   live   { class, style } on the page now (null: no such attribute)
@@ -129,7 +136,7 @@ export function insideAttrs(live, file, began = null) {
   const sameClass = cls.length === F.length && cls.every((t, i) => t === F[i]);
   // style
   const lm = new Map(styleDecls(live.style)), fm = new Map(styleDecls(file.style)), bm = new Map(styleDecls(b.style));
-  const scripts = (p) => bm.has(p) && (!fm.has(p) || fm.get(p) !== bm.get(p));
+  const scripts = (p) => bm.has(p) && (!fm.has(p) || !sameValue(fm.get(p), bm.get(p)));
   const out = new Map(fm);
   let touched = false;
   for (const p of fm.keys()) if (bm.has(p) && !scripts(p) && !lm.has(p)) { out.delete(p); touched = true; }

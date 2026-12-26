@@ -1928,7 +1928,7 @@ async function runWriting(browser, size) {
   const front = new URL(URL_ARG).href;
   const kinds = [['UL', 'insertUnorderedList'], ['OL', 'insertOrderedList']];
   const as = (html, k) => String(html).replace(/LIST/g, kinds[k][0].toLowerCase()).replace(/OTHER/g, kinds[1 - k][0].toLowerCase());
-  const parts = LIST_RUNS.flatMap((r, i) => kinds.map((_, k) => `<div data-cms="writing_${i}_${k}">${as(r[1], k)}</div>`)).join('\n');
+  const parts = LIST_RUNS.flatMap((r, i) => kinds.map((_, k) => `<div data-cms="writing_${i}_${k}">${as(r[1], k)}</div>`)).join('\n') + '\n<h3 data-cms="writing_own" style="font-weight:700">Fresh <span style="color:#b45309">bread</span> daily</h3>';
   await context.route('**/*', async (route) => {
     const u = route.request().url();
     if (u === front) {
@@ -1981,6 +1981,33 @@ async function runWriting(browser, size) {
     const store = await kept();
     if (store !== null) check(scope, `${k ? 'Numbered' : 'Bullet'} list, ${name}: what is kept is what is shown`, store.replace(/&nbsp;/g, ' ') === got, store.slice(0, 160));
   }
+  // A colored word of the page's own, which a fade-in has written on: a letter, B and Clear take nothing but what they are for.
+  await fresh();
+  const own = page.locator('[data-cms="writing_own"]');
+  const inOwn = async (from, to, ...what) => {
+    await own.scrollIntoViewIfNeeded();
+    await (phone && BROWSER !== 'firefox' ? own.tap({ position: { x: 8, y: 8 } }) : own.click({ position: { x: 8, y: 8 } }));
+    await page.locator('#kiln-toolbar').waitFor({ state: 'visible' });
+    await own.evaluate((el, [a, b]) => {
+      const spot = (at) => { const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT); let n; while ((n = w.nextNode()) && at > n.data.length) at -= n.data.length; return [n, at]; };
+      getSelection().setBaseAndExtent(...spot(a), ...spot(b));
+    }, [from, to]);
+    for (const w of what) await (w[0] === '+' ? page.keyboard.type(w.slice(1)) : press(w));
+    await page.waitForTimeout(30);
+    await page.locator('#kiln-toolbar .kiln-tb-save').click();
+    await page.waitForTimeout(60);
+    return page.evaluate(() => { for (const v of Object.values(localStorage)) { try { const h = JSON.parse(v)?.edits?.writing_own?.html; if (h) return h; } catch { /* not ours */ } } return ''; });
+  };
+  const COLOR = /<span style="color: ?(?:#b45309|rgb\(180, 83, 9\));?">bread<\/span>/;
+  await own.evaluate((el) => { el.querySelector('span').style.opacity = '1'; });
+  let has = await inOwn(17, 17, '+!');
+  check(scope, 'a letter typed beside a colored word: the color stays, and what a script wrote does not come along', COLOR.test(has) && has.endsWith('daily!'), has);
+  has = await inOwn(12, 17, 'bold');
+  check(scope, 'B on a word of a heading makes it lighter, and it stays so', BROWSER === 'firefox' || (/font-weight: ?normal/.test(has) && COLOR.test(has)), has);
+  has = await inOwn(0, 18, 'removeFormat');
+  check(scope, 'Clear takes the look off', has === 'Fresh bread daily!', has);
+  has = await inOwn(3, 3);
+  check(scope, 'opened again and left as it is, the change still waits to be published', has.replace(/<\/?span>/g, '') === 'Fresh bread daily!', has);   // a span that says nothing may stay
   check(scope, 'no errors on the page', errors.length === 0, errors[0] || '');
   await context.close();
 }

@@ -389,3 +389,11 @@ test('wired: what Undo goes back to is taken when the person begins, never only 
   assert.equal(/undoBase\.set\(key, el\.innerHTML\)/.test(decorate), false);
   assert.equal(/state\.originals/.test(main), false, 'the second early copy is gone: a field is unchanged when it reads as its baseline does');
 });
+
+test('insideAttrs: a script that sets one declaration writes the others anew, and those are still the file’s', () => {
+  const file = { class: null, style: 'color:#b45309;margin:0 .5em' }, began = { class: null, style: 'color: rgb(180, 83, 9); margin: 0px 0.5em; opacity: 1;' };
+  assert.equal(insideAttrs(began, file, began).style, file.style, 'untouched: byte for byte');
+  assert.equal(insideAttrs({ class: null, style: 'opacity: 1;' }, file, began).style, null, 'Clear took the look off; the opacity is the script’s');
+  assert.equal(insideAttrs({ class: null, style: 'color: rgb(1, 2, 3); margin: 0px 0.5em; opacity: 1;' }, file, began).style, 'color: rgb(1, 2, 3); margin: 0 .5em;');
+  assert.equal(insideAttrs({ class: null, style: 'opacity: 1;' }, { class: null, style: 'opacity:0' }, { class: null, style: 'opacity: 1;' }).style, 'opacity:0', 'what the script changed stays the file’s');
+});
