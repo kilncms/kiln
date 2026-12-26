@@ -100,8 +100,8 @@ formatting is left as it was and each commit's diff is small.
 | Piece | What it is | Size or cost |
 |---|---|---|
 | `kiln.js` | The script every visitor loads | about 9 KB, 4 KB compressed |
-| `kiln-features.js` | Galleries, filters and calendars for visitors, loaded only on pages that use them | about 23 KB, 8 KB compressed |
-| `kiln-editor.js` | The editor, loaded only after sign-in | about 1.1 MB, 360 KB compressed |
+| `kiln-features.js` | Galleries, filters and calendars for visitors, loaded only on pages that use them | about 25 KB, 8 KB compressed |
+| `kiln-editor.js` | The editor, loaded only after sign-in | about 1.2 MB, 410 KB compressed |
 | Sign-in service (`kiln-auth`) | A Cloudflare Worker: GitHub and Google sign-in, and the commit pipeline every invited editor's change goes through | Cloudflare's free Workers plan for a few editors (see [self-hosting](docs/self-hosting.md)) |
 | Your repository | The content, with every earlier version | free |
 | Your host | Serves the site; Cloudflare Pages and Kiln's own hosting also run the members area | free on Cloudflare Pages or GitHub Pages |
@@ -118,12 +118,18 @@ the way the site was built.
 - **Words:** bold, italic, links and lists, and a Style menu that offers the site's own
   CSS classes, so text stays in the site's design.
 - **Pictures:** replace one by uploading (it is made web-sized) or by picking one the
-  site already has, describe it, and set its size. The full-size original is kept.
+  site already has, crop it, describe it, and set its size. The full-size original is kept.
+- **Videos, maps and booking pages:** from a link. Editors add videos (YouTube, Vimeo) and maps
+  (Google Maps, OpenStreetMap); the owner also a booking page (Calendly, Cal.com, Acuity,
+  Google Calendar). The service refuses a frame from any other site.
 - **Documents:** add a PDF or another file to a text as a link, a chip or a card.
 - **Repeating blocks:** duplicate, reorder and remove cards, list items and table rows.
-- **Site-wide tools:** the site menu on every page in one commit, find and replace
-  across the site, page titles, descriptions and social pictures, and a search that
+- **Site-wide tools:** the site menu on every page in one commit, a notice on every page
+  with a last day, the site's icon, find and replace across the site, and a search that
   jumps to any page, field or tool.
+- **Page settings:** title, description and social picture, shown as Google and a shared
+  link show them, and the page's address. Links, menu and sitemap follow a new address,
+  and the old one leads to it.
 - **Sections and theme:** add sections from a library of blocks kept in the repository,
   and change the colors and fonts the stylesheet already names.
 - **On a phone:** the same editor, laid out for a thumb.
@@ -169,6 +175,8 @@ the way the site was built.
 - **Suggest-only editors** propose changes that you approve or decline, and with one
   setting your host can build a preview of each suggestion first.
 - **Reviewers** can leave comments pinned to any part of the live page and change nothing.
+- **An email when something waits, on Kiln Cloud:** one for the owner about new suggestions
+  and comments, at most every six hours.
 - **Who else is here:** editors see who else is signed in, and on which page.
 - **Members area:** pages and files under `/members/` that only signed-in members can
   open, on Cloudflare Pages.
@@ -182,7 +190,9 @@ the way the site was built.
   emails each entry to you. The old contact form of a copied site can be made to work
   again where it stands. See [forms](docs/for-site-owners.md#forms).
 - **Blog posts and new pages** from templates kept in the repository, added to the blog
-  index in the same commit, with no build step.
+  index and the sitemap in the same commit, with no build step.
+- **Visitor numbers, on Kiln Cloud:** visits, pages and where they came from, once the owner
+  switches them on. No cookies, and nothing about a visitor is kept.
 
 ### For developers
 
@@ -511,8 +521,6 @@ or write to hello@kilncms.com. [SECURITY.md](SECURITY.md) lists what matters mos
   `CUSTOMER_MAIL_FROM`), and until then its sign-in page says email sign-in is not set up.
 - **Uploads are not tidied.** Pictures already in the repository can be picked again, but
   nothing lists unused uploads or removes them.
-- **Renaming a page means making a new one.** Delete the old one, and Kiln asks where
-  visitors who still have its address should go.
 - **The first-pass tagger marks a table's cells, not its rows.** The words can be changed; to let people add and remove rows, mark the `<tbody>` by hand. A table of more than 300 cells is left alone.
 - **The members area needs Cloudflare Pages or Kiln's own hosting.** On Cloudflare Pages its gate is a Pages Function that you add to the site. On Kiln's hosting there is nothing to set up beyond the sign-in page: put pages under `members/` and Kiln guards them.
 - **The AI writing helper is self-hosted only**, with your own Anthropic key.
