@@ -30,12 +30,14 @@ import { SOURCE_ATTR, parseSourceRef, safeSourcePath } from '../adapters/pointer
 import { uploadProblem, fileRefusalText, UPLOAD_MAX_BYTES, FILE_MESSAGES } from '../file-policy.js';
 import { generatorSignals } from '../adapters/detect.js';
 import { isWordsFile, placeName } from '../adapters/words-file.js';
+import { ATTRS_ATTR, placeKind } from '../adapters/app-address.js';
 import { drawnByReact, reactReady, reactHas, drawnWords, pressable, onIconBeside, press, NOT_IN_APPS, PUT_TOGETHER, PIECES_ATTR, INSIDE_ATTR, wrapPieces, wrapInside, insideGone, isPiece, settlePiece, keepEdges } from './react-page.js';
+import { appPlaces, kindOfPlace, placeSays, sheetParts } from './react-attrs.js';
 import { lookLive, savedStands, firstWords, keepWords, keepSaved, standsAt, readScripts, scriptsNow, ownHosting, appStanding, appSays, nextLook, APP_WATCH_MS, APP_KEPT_MS } from './react-live.js';
 import {
   scanSourceRefs, groupSourceEdits, matchAppliedRefs, matchSkippedRefs, resolveBuildState,
   revertRequest, parseSourceCapabilities, saveSummary, friendlyRef, STILL_BUILDING_COPY,
-  sourceLabel, typedValue, keptText, typeHint, isBody, plainBody, lockReason, skipSentence, NOT_EMPTY, refusalSentence,
+  sourceLabel, placeLabel, typedValue, keptText, typeHint, isBody, plainBody, lockReason, skipSentence, NOT_EMPTY, refusalSentence,
   readAs, changedRefs, theirsText, theirsOrMine, isMarkdownField, buildOutputCopy,
   SAVED_BUILDING_COPY, BUILD_FAILED_COPY, BUILD_WATCH_MS, buildRecord, buildStanding, resumePlan,
 } from './source-fields.js';
@@ -321,6 +323,7 @@ let reactFinger = null;               // where a finger was last set down, or nu
 let reactPassing = null;              // the element "Press the button" is pressing: this one click is the app's
 let reactLater = null, reactLaterN = 0;   // marked elements React has not taken over yet are looked for again
 let reactUnsure = null;               // an earlier visit's publish, until one of its texts is seen (settleReact)
+let places = null;                    // the pictures and links of the app (react-attrs.js)
 let reactAnySeen = false;             // React's own marks were found; without them every marked element is taken as it is
 
 // Two names that init() reaches, through runJournal() and checkForDraft(). They
@@ -2873,7 +2876,7 @@ function applyUndoStep(s, dir) {
     if (entry === undefined) state.pendingSource.delete(s.srcRef);
     else state.pendingSource.set(s.srcRef, { ...entry });
     syncSourceDom(s.srcRef);
-    return state.sourceFields?.get(s.srcRef)?.els[0] || null;
+    return sourceFieldEls(state.sourceFields?.get(s.srcRef))[0] || null;
   }
   if (s.formSwap) {   // a Kiln form changed in its panel: the form shown and the staged change go back and forth together
     const { was, now, op, prev } = s.formSwap;
@@ -3494,7 +3497,7 @@ async function cropPicture(img, put) {
   }
   // The dialog does not end the editing of the text a picture stands in (kiln-keeps-edit).
   const cut = await askCrop({ modal: (html, opts) => { const m = modal(html, opts); m.classList.add('kiln-keeps-edit'); return m; }, bmp, place: placeShape(img) });
-  if (!cut || !cutsOff(cut, bmp.width, bmp.height) || !img.isConnected) return false;
+  if (!cut || !cutsOff(cut, bmp.width, bmp.height) || (!img.isConnected && !reactOn)) return false;   // an app may have drawn it anew: it is put in its place all the same
   try {
     setStatus('Cropping…', 'saving');
     if (await put(await cutOut(bmp, cut, from, canvasToFile)) === false) return false;
@@ -4121,7 +4124,8 @@ function publishItems({ light = false } = {}) {
     const attr = rf?.attrEls?.[0]?.attr;
     let parts;
     if (rf?.hidden && v.note) parts = [{ type: 'note', tone: 'plain', text: v.note }];
-    else if (rf?.picture) parts = [{ type: 'image', before: rf.shownDisplay || rf.pictureWas?.[0]?.src || '', after: v.display || '' }, { type: 'note', tone: 'plain', text: `New picture: ${pictureName(v.value)}` }];
+    else if (rf?.attr) parts = sheetParts(rf.attr, { was, value: v.value, before: rf.displays?.get(was) || rf.attrEls?.[0]?.shown || v.drawn, after: v.display || rf.displays?.get(v.value) || v.value });
+    else if (rf?.picture) parts = [{ type: 'image', before: rf.shownDisplay || rf.pictureWas?.[0]?.src || '', after: v.display || '' }, { type: 'note', tone: 'plain', beside: true, text: `New picture: ${pictureName(v.value)}` }];
     else if (attr === 'alt') parts = [{ type: 'text', name: 'Picture description', before: was, after: String(v.value ?? '') }];
     else if (attr === 'href' || (rf?.parsed?.type === 'url' && rf.els.some(el => el.tagName === 'A'))) parts = [{ type: 'text', name: 'Link goes to', before: was, after: String(v.value ?? '') }];
     else if (v.md && v.words === rf?.richWords) parts = [{ type: 'note', tone: 'plain', text: 'The formatting changed: the words are the same.' }];
@@ -5414,7 +5418,41 @@ async function initSourceFields() {
 
 /** Whether this person may change the words `parsed` names, wherever they are shown. */
 function reactMayEdit(parsed) {
+  if (kindOfPlace(parsed)) return placeWhy(parsed) === null;
   return !!parsed && !lockReason({ parsed, caps: state.sourceCaps, paths: state.scope?.paths, adapter: cfg.adapter, seat: isSuggestMode() ? 'suggest' : null });
+}
+
+/** The same for a picture or a link of an app: null when it can be changed here, else why not; undefined with a service that does not know them, and then nothing is offered. */
+function placeWhy(parsed) {
+  if (!state.sourceCaps?.addresses || !state.gh) return undefined;
+  const why = lockReason({ parsed, caps: state.sourceCaps, paths: state.scope?.paths, adapter: cfg.adapter, seat: isSuggestMode() ? 'suggest' : null });
+  if (why) return why.replace('to this text yet', 'to this picture yet');
+  // An editor who was given some parts of the pages, and no whole one: the service takes no address from them.
+  return mode === 'editor' && state.scope?.keys?.length ? 'You have not been given this part of the site to edit. Ask the site’s owner if it needs changing.' : null;
+}
+
+/** What react-attrs.js needs of the editor. */
+function reactPlaces() {
+  return appPlaces({ state, saved: reactSaved, chrome: KILN_CHROME, why: placeWhy, field: reactField, keep: reactKeep,
+    read: readRichText, stage: stageSourcePending, toolbar: pictureToolbar, show: showPicture, say: setStatus, press: pressReact,
+    picture: (file, parsed, place) => sitePicture(file, parsed.path, place),
+    fromFiles: pictureFromFiles,
+    paths: () => (mode === 'editor' ? state.scope?.paths || null : null),
+    passing: (el) => !!reactPassing && (el === reactPassing || reactPassing.contains(el) || el.contains(reactPassing)),
+    busy: () => !!(sourceActive || document.getElementById('kiln-toolbar') || document.getElementById('kiln-modal')),
+    leave: () => { if (sourceActive) commitSourceEdit({ away: true }); document.getElementById('kiln-toolbar')?._kilnLeave?.(); },
+    openLink: (el, link) => startSourceEditing(el, link.ref, { ...link.parsed, type: 'url' }),
+    hint: sourceHint, unreach,
+    reach: (el, name, why) => { if (why) sourceLockWhy.set(el, why); else sourceLockWhy.delete(el); reachSource(el, name); } });
+}
+
+/** A picture out of the site's files, to be shown before the site itself has it: an address in this browser, or null. */
+async function pictureFromFiles(path) {
+  const type = { webp: 'webp', png: 'png', jpg: 'jpeg', jpeg: 'jpeg', gif: 'gif', avif: 'avif' }[path.split('.').pop().toLowerCase()];
+  if (!type) return null;
+  const got = await state.gh.request('GET', `/repos/${cfg.repo}/contents/${path.split('/').map(encodeURIComponent).join('/')}?ref=${encodeURIComponent(cfg.branch || 'main')}`);
+  if (!got?.content) return null;
+  return URL.createObjectURL(new Blob([Uint8Array.from(atob(got.content.replace(/\s/g, '')), c => c.charCodeAt(0))], { type: `image/${type}` }));
 }
 
 /** History and Schedule for an app's words files: where the worker has them for content files. */
@@ -5427,9 +5465,10 @@ function reactField(ref, was) {
   let f = state.sourceFields.get(ref);
   if (!f) {
     f = { parsed: parseSourceRef(ref), els: [], shown: [], boot: undefined, react: true };
+    f.attr = kindOfPlace(f.parsed);
     state.sourceFields.set(ref, f);
-    if (was !== undefined && !state.sourceBase.has(ref)) state.sourceBase.set(ref, was);
   }
+  if (was !== undefined && !state.sourceBase.has(ref)) state.sourceBase.set(ref, was);
   return f;
 }
 
@@ -5446,11 +5485,13 @@ async function initReactFields() {
   reactOn = true;
   besideAppDialogs({ win: window, doc: document, chrome: KILN_CHROME, escape: escapeKiln });
   window.addEventListener('pointerdown', (e) => { reactFinger = e.pointerType === 'touch' ? [e.clientX, e.clientY] : null; }, true);
-  const words = (e) => e.target.closest(`.kiln-field[${SOURCE_ATTR}]`);
+  const words = (e) => e.target.closest('.kiln-field.kiln-source-field');
   quietPointer({ win: window, chrome: KILN_CHROME, typing: () => sourceActive?.el || null,
     takes: (e) => !reactPassing && !e.metaKey && !e.ctrlKey && !!words(e) && !(reactFinger && onIconBeside(words(e), ...reactFinger)) });
   // What was published from this browser and is not in the running script yet: shown wherever its element comes.
   for (const rec of readBuilds()) keepSaved(reactSaved, rec.files);
+  places = reactPlaces();
+  places.start();
   reactLook();
   reactWatcher = new MutationObserver((records) => {
     if (!records.some(reactMatters)) return;
@@ -5461,7 +5502,7 @@ async function initReactFields() {
     reactLook();
     if (moved && sourceActive === a && a.el.isConnected) { if (!a.surface.contains(document.activeElement)) a.surface.focus(); putCaret(a.surface, a.caret); }
   });
-  reactWatcher.observe(document.documentElement, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: [SOURCE_ATTR, PIECES_ATTR, INSIDE_ATTR, 'class'] });
+  reactWatcher.observe(document.documentElement, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: [SOURCE_ATTR, PIECES_ATTR, INSIDE_ATTR, ATTRS_ATTR, 'class'] });
   document.addEventListener('selectionchange', () => { if (sourceActive?.surface) keepCaret(sourceActive); });
   document.addEventListener('click', (e) => {
     if (sourceActive && !sourceActive.el.contains(e.target) && !e.target.closest('#kiln-toolbar') && !e.target.closest('.kiln-keeps-edit') && !e.target.closest('#kiln-modal')) {
@@ -5485,7 +5526,7 @@ async function initReactFields() {
  */
 function settleReact() {
   const rec = reactUnsure;
-  const stands = rec && savedStands(rec, (ref) => state.sourceFields.get(ref)?.boot);
+  const stands = rec && savedStands(rec, (ref) => { const f = state.sourceFields.get(ref); return f?.attr ? f.drawn : f?.boot; });
   if (!stands) return;
   reactUnsure = null;
   if (stands === 'waiting') watchApp(rec.files, rec.at, rec); else forgetBuild(rec.sha);
@@ -5493,11 +5534,11 @@ function settleReact() {
 
 /** Whether something on the page changed that the marked elements depend on. */
 function reactMatters(r) {
-  if (r.type === 'attributes') return r.attributeName !== 'class' || r.target.hasAttribute(SOURCE_ATTR);
+  if (r.type === 'attributes') return r.attributeName !== 'class' || r.target.hasAttribute(SOURCE_ATTR) || r.target.hasAttribute(ATTRS_ATTR);
   const at = r.target.nodeType === 1 ? r.target : r.target.parentElement;
   if (!at || isKilnChrome(at) || sourceActive?.el.contains(at)) return false;
   if (at.closest(`[${SOURCE_ATTR}],[${INSIDE_ATTR}]`)) return true;
-  const marked = `[${SOURCE_ATTR}],[${PIECES_ATTR}],[${INSIDE_ATTR}]`;
+  const marked = `[${SOURCE_ATTR}],[${PIECES_ATTR}],[${INSIDE_ATTR}],[${ATTRS_ATTR}]`;
   return at.hasAttribute(PIECES_ATTR) || [...r.addedNodes, ...r.removedNodes].some(n => n.nodeType === 1 && (n.matches(marked) || n.querySelector(marked)));
 }
 
@@ -5526,10 +5567,12 @@ function reactLook() {
   const els = (reactAnySeen ? all.filter(has) : all).filter(el => el.hasAttribute(SOURCE_ATTR));
   // Being taken over by React changes nothing on the page that could be noticed: looked for again, for half a minute.
   clearTimeout(reactLater);
-  if (reactAnySeen && !all.every(has) && reactLaterN++ < 45) reactLater = setTimeout(reactLook, 700);
+  const late = !all.every(has) || [...document.querySelectorAll(`[${ATTRS_ATTR}]`)].some(el => !isKilnChrome(el) && !reactHas(el));
+  if (reactAnySeen && late && reactLaterN++ < 45) reactLater = setTimeout(reactLook, 700);
   const typing = sourceActive;
   let goOn = null;
-  if (typing && (!typing.el.isConnected || typing.el.getAttribute(SOURCE_ATTR) !== typing.ref)) {
+  if (typing?.addressOnly) { if (places.linkOf(typing.el)?.ref !== typing.ref || !typing.el.isConnected) commitSourceEdit({ away: true }); }
+  else if (typing && (!typing.el.isConnected || typing.el.getAttribute(SOURCE_ATTR) !== typing.ref)) {
     // The element being typed in is gone, or shows another text by now. Drawn again in the same moment, it is
     // typed on in the new one; otherwise what was typed is kept as an edit, to be seen when its element is back.
     goOn = els.find(el => el.getAttribute(SOURCE_ATTR) === typing.ref && !reactDressed.has(el)) || null;
@@ -5574,6 +5617,7 @@ function reactLook() {
   for (const [ref, f] of state.sourceFields) {
     if (!now.has(ref)) { f.els = []; f.shown = []; } else syncSourceDom(ref);
   }
+  places.look();
   if (goOn) typeOnReact(goOn, typing);
   if (reactUnsure) settleReact();
   reactWatcher?.takeRecords();   // what was written just now is not news
@@ -5664,13 +5708,18 @@ function reactClicked(e) {
 function pressReact(el) {
   const part = el.isConnected ? pressable(el) : null;
   if (!part) return;
+  // A link that was changed: the app that runs here still leads to the old address, so the new one opens beside it.
+  const to = places.leadsTo(part);
+  if (to !== null) { window.open(new URL(to, location.href).href, '_blank', 'noopener'); return; }
   reactPassing = part;
   try { press(part, window); } finally { reactPassing = null; }
 }
 
 /** The element being typed in was drawn again as a new one: the typing goes on there, with the cursor where it was. */
 function typeOnReact(el, was) {
+  const address = tbAddress(), typed = address && !address.disabled ? address.value : null, there = document.activeElement === address;
   startSourceEditing(el, was.ref, was.parsed);
+  if (typed !== null && tbAddress()) { tbAddress().value = typed; if (there) tbAddress().focus(); }
   const a = sourceActive;
   if (!a || a.el !== el) return;
   a.originalText = was.originalText;
@@ -5839,15 +5888,16 @@ function startSourceEditing(el, ref, parsed) {
   if (state.active) commitEdit(state.active, state.active.getAttribute('data-cms'));
   // A link whose address is the field: its words are not, so only the address is typed.
   if (isReachable(el)) typing(el, sourcePartName(el), isBody(parsed));   // a text box named for the part while it is typed in
+  const link = places?.linkOf(el) || null;   // the link an app's text is, or is in
   if (el.tagName === 'A' && parsed.type === 'url') {
-    sourceActive = { el, surface: el, ref, parsed, addressOnly: true };
+    sourceActive = { el, surface: el, ref, parsed, link, addressOnly: true };
     el.classList.add('kiln-editing');
     renderSourceToolbar(el, ref, parsed);
     tbAddress()?.focus();
     return;
   }
   const surface = sourceSurface(el, parsed);
-  sourceActive = { el, surface, ref, parsed, originalText: surface.textContent };
+  sourceActive = { el, surface, ref, parsed, link, originalText: surface.textContent };
   el.classList.add('kiln-editing');
   // Source values are text, not markup (§6 degrades every type to string in
   // v1) — prefer plaintext-only where the browser has it.
@@ -5892,19 +5942,20 @@ function closeSourceBox(opts) {
   if (!a) return;
   if (a.rich) { commitRichSource(opts); return; }
   // The link's address, typed in the toolbar: read before the toolbar goes.
-  const hrefRef = a.addressOnly ? a.ref : sourceHrefOf.get(a.el);
-  const address = hrefRef ? tbAddress()?.value : undefined;
+  const hrefRef = a.link?.ref || (a.addressOnly ? a.ref : sourceHrefOf.get(a.el));
+  const box = hrefRef ? tbAddress() : null, address = box && !box.disabled ? box.value : undefined;
+  const putAddress = () => { if (address !== undefined) { if (a.link) places.put(a.link, address); else stageSourceAttr(hrefRef, address); } };
   sourceActive = null;
   if (a.addressOnly) {
     a.el.classList.remove('kiln-editing');
     removeToolbar();
-    if (address !== undefined) stageSourceAttr(hrefRef, address);
+    putAddress();
     sourceAtRest(a.el);
     return;
   }
   endSourceEditing(a);
   removeToolbar();
-  if (address !== undefined) stageSourceAttr(hrefRef, address);
+  putAddress();
   // Where Enter was pressed WebKit puts an element and Chromium a line break:
   // either way it is a line break.
   for (const br of a.surface.querySelectorAll('br')) br.replaceWith('\n');
@@ -6137,7 +6188,7 @@ function registerSourceCompanions() {
 
 /** Every element that shows a field, its words or one of its attributes. */
 function sourceFieldEls(f) {
-  return f ? [...f.els, ...(f.attrEls || []).map(a => a.el)] : [];
+  return f ? [...f.els, ...(f.attrEls || []).map(a => a.at || a.el)] : [];
 }
 
 /** /kiln-schema.json, once per page: the site's own collection schemas, or nothing. */
@@ -6244,7 +6295,9 @@ function sourceText(ref, el, attr) {
  * The picture toolbar, for a picture field and for a picture in a text.
  * o: { label, target ({ place } | { why, sentence } | null: no file field),
  *      alt (the description, or null when there is no field for it),
- *      replace(file), done(alt) }
+ *      replace(file), done(alt, href),
+ *      href ({ value, page }: the address of the link it is in, or none),
+ *      press ({ link, go }: the link or button of the app it is in, or none) }
  */
 function pictureToolbar(img, o) {
   removeToolbar();
@@ -6257,6 +6310,8 @@ function pictureToolbar(img, o) {
     ${o.target?.place && canCrop(largestAddress(img)) ? '<button class="kiln-tb-fmt" data-act="crop" title="Choose which part of the picture stays">Crop</button>' : ''}
     ${o.alt !== null ? `<input class="kiln-href-input" data-act="alt" type="text" value="${escapeHtml(o.alt)}"
       placeholder="Describe this picture" title="What the picture shows, for people who can’t see it" aria-label="Picture description">` : ''}
+    ${o.href ? addressBox(o.href.value, o.href.page) : ''}
+    ${o.press ? `<button class="kiln-tb-fmt" data-act="press">${o.press.link ? 'Follow the link' : 'Press the button'}</button>` : ''}
     <button class="kiln-tb-save" data-act="done">Done</button>`;
   // Named and walked like the HTML picture toolbar (keyOnPart): Esc puts it away and the keyboard goes back to the picture.
   tb.setAttribute('role', 'toolbar');
@@ -6265,17 +6320,18 @@ function pictureToolbar(img, o) {
   tb._kilnPicture = true;
   if (o.back) tb._kilnBack = o.back;
   document.body.appendChild(tb);
+  if (reactOn) insideAppDialog(tb);
   positionToolbar(tb, img);
   makeToolbarDraggable(tb);
   img.classList.add('kiln-editing');
-  const altInput = tb.querySelector('[data-act="alt"]');
+  const altInput = tb.querySelector('[data-act="alt"]'), hrefInput = tb.querySelector('[data-act="href"]');
   let away = null;
   const finish = () => {
     document.removeEventListener('click', away, true);
     img.classList.remove('kiln-editing');
-    const alt = altInput ? altInput.value : null;
+    const alt = altInput ? altInput.value : null, href = hrefInput ? hrefInput.value : null;
     tb.remove();
-    o.done(alt);
+    o.done(alt, href);
     if (isReachable(img)) sourceAtRest(img);
   };
   tb._kilnLeave = finish;
@@ -6291,7 +6347,9 @@ function pictureToolbar(img, o) {
   };
   const crop = tb.querySelector('[data-act="crop"]');
   if (crop) crop.onclick = (e) => { e.stopPropagation(); cropPicture(img, o.replace); };
-  if (altInput) altInput.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); finish(); } };
+  for (const box of [altInput, hrefInput]) if (box) box.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); finish(); } };
+  const go = tb.querySelector('[data-act="press"]');
+  if (go) go.onclick = (e) => { e.stopPropagation(); finish(); o.press.go(); };
   tb.querySelector('[data-act="done"]').onclick = (e) => { e.stopPropagation(); finish(); };
   away = (e) => {
     if (!tb.isConnected) { document.removeEventListener('click', away, true); return; }
@@ -6300,6 +6358,7 @@ function pictureToolbar(img, o) {
   };
   setTimeout(() => document.addEventListener('click', away, true), 0);
   if (keyOpened === img) { keyOpened = null; toolItems(tb)[0]?.focus(); }
+  return tb;
 }
 
 /**
@@ -6319,12 +6378,12 @@ async function sitePicture(file, owner, place) {
   const no = uploadProblem(path, { size: pic.blob.size, head });
   if (no) { setStatus(no.error, 'error', { hold: 12000 }); return null; }
   stageBinary(path, pic.base64);   // committed with Publish, before the file that names it
-  return { value: pictureValue(owner, place, path), display: URL.createObjectURL(pic.blob), path };
+  return { value: pictureValue(owner, place, path, place.publicDir ? { publicDir: place.publicDir } : undefined), display: URL.createObjectURL(pic.blob), path };
 }
 
 async function replaceSourcePicture(img, ref, parsed, place, file) {
   const pic = await sitePicture(file, parsed.path, place);
-  if (!pic) return;
+  if (!pic) return false;
   // A picture replaced twice before publishing: the first upload is not kept.
   const prev = state.pendingSource.get(ref);
   if (prev?.upload) state.pendingBinaries.delete(prev.upload);
@@ -6960,8 +7019,9 @@ async function previewVersion(file, v, back) {
   const dl = document.createElement('dl');
   dl.className = 'kiln-pv-fields';
   for (const [k, val] of Object.entries(r.fields || {})) {
-    const dt = document.createElement('dt'); dt.textContent = readableName(k);
-    const dd = document.createElement('dd'); dd.textContent = Array.isArray(val) ? val.join(', ') : String(val);
+    const at = isWordsFile(file) ? k.split(' ').map(x => (/^\d+$/.test(x) ? String(x - 1) : x)) : [], place = placeLabel(at);
+    const dt = document.createElement('dt'); dt.textContent = place || readableName(k);
+    const dd = document.createElement('dd'); dd.textContent = place ? placeSays(placeKind(at), val) : Array.isArray(val) ? val.join(', ') : String(val);
     dl.append(dt, dd);
   }
   const pre = document.createElement('pre');
@@ -7053,7 +7113,8 @@ function renderSourceToolbar(el, ref, parsed) {
   removeToolbar();
   // A link: its address is typed here, beside its words (or alone, when only the address is a field).
   // (An app's text on a phone: the other buttons fill the one row there is, so where it comes from is left out.)
-  const hrefRef = el.tagName === 'A' ? (parsed.type === 'url' ? ref : sourceHrefOf.get(el)) : null;
+  const link = sourceActive?.link || null;
+  const hrefRef = link ? link.ref : el.tagName === 'A' ? (parsed.type === 'url' ? ref : sourceHrefOf.get(el)) : null;
   const tb = document.createElement('div');
   tb.id = 'kiln-toolbar';
   tb.innerHTML = `
@@ -7061,10 +7122,9 @@ function renderSourceToolbar(el, ref, parsed) {
     <span class="kiln-tb-label" title="${escapeHtml(parsed.rawPointer)}">${escapeHtml(sourceLabel(parsed).split(' · ')[0])}</span>
     <button class="kiln-tb-fmt kiln-src-where"${reactOn && isMobileEditor() ? ' style="display:none"' : ''} title="${escapeHtml(`${parsed.path}#${parsed.rawPointer}`)}">Where does this come from?</button>
     ${reactOn && pressable(el) ? `<button class="kiln-tb-fmt kiln-src-press" title="Keep this edit and press it, as a visitor does">${pressable(el).matches('a[href]') ? 'Follow the link' : 'Press the button'}</button>` : ''}
-    ${hrefRef ? `<input class="kiln-href-input" data-act="href" type="text" value="${escapeHtml(sourceText(hrefRef, el, 'href'))}"
-      placeholder="https://… or /page" title="Where this link goes" aria-label="Where this link goes" autocomplete="off" autocapitalize="off" spellcheck="false">` : ''}
+    ${hrefRef ? addressBox(link ? places.value(link) : sourceText(hrefRef, el, 'href'), link?.name === 'page') : ''}
     <span class="kiln-tb-gap"></span>
-    ${reactFiles() && hasFeature('history') ? '<button class="kiln-tb-fmt kiln-src-history" title="Earlier versions of this text">History</button>' : ''}
+    ${reactFiles() && hasFeature('history') && !sourceActive?.addressOnly ? '<button class="kiln-tb-fmt kiln-src-history" title="Earlier versions of this text">History</button>' : ''}
     <button class="kiln-tb-save" title="Keep this edit (staged for Publish)">Done</button>
     <button class="kiln-tb-cancel" title="Throw away this edit (Esc)">Revert</button>`;
   // Named and walked like the HTML text toolbar: Tab from the box comes here, and from its last button on to the next part (keyOnPart).
@@ -7072,6 +7132,7 @@ function renderSourceToolbar(el, ref, parsed) {
   tb.setAttribute('aria-label', `Text tools: ${sourceLabel(parsed).split(' · ')[0]}`);
   tb._kilnFor = el;
   tb._kilnLeave = () => commitSourceEdit();
+  if (reactOn) insideAppDialog(tb);
   document.body.appendChild(tb);
   positionToolbar(tb, el);
   makeToolbarDraggable(tb);
@@ -7088,12 +7149,38 @@ function renderSourceToolbar(el, ref, parsed) {
   if (past) past.onclick = (e) => { e.stopPropagation(); e.preventDefault(); textHistoryPanel(ref); };
   const go = tb.querySelector('.kiln-src-press');
   if (go) go.onclick = (e) => { e.stopPropagation(); e.preventDefault(); commitSourceEdit(); pressReact(el); };
-  // A dialog of the app closes when something outside it is pressed: this bar is not outside it.
-  if (reactOn) { tb.style.pointerEvents = 'auto'; for (const t of ['pointerdown', 'mousedown', 'focusin']) tb.addEventListener(t, (e) => e.stopPropagation()); }
   tb.querySelector('.kiln-tb-save').onclick = (e) => { e.stopPropagation(); commitSourceEdit(); };
   tb.querySelector('.kiln-tb-cancel').onclick = (e) => { e.stopPropagation(); cancelSourceEdit(); };
   const addr = tbAddress();
   if (addr) addr.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); commitSourceEdit(); } };
+  if (link && !state.sourceBase.has(link.ref)) readAddress(addr, link);
+}
+
+/** The box a link's address is typed in. `page`: a link that leads only to pages of the app. */
+function addressBox(value, page = false) {
+  return `<input class="kiln-href-input" data-act="href" type="text" value="${escapeHtml(value)}"
+      placeholder="${page ? '/page' : 'https://… or /page'}" title="Where this link goes" aria-label="Where this link goes" autocomplete="off" autocapitalize="off" spellcheck="false">`;
+}
+
+/** An app's link: the box takes typing once the address in the site's file is known. */
+async function readAddress(box, link) {
+  const what = box.placeholder;
+  box.disabled = true;
+  box.placeholder = 'Reading the address…';
+  try { await places.read(link); }
+  catch (err) { console.warn('[kiln] could not read', link.parsed.path, err); box.placeholder = 'The address could not be read'; return; }
+  if (!box.isConnected) return;
+  box.placeholder = what;
+  box.value = places.value(link);
+  box.disabled = false;
+  if (sourceActive?.addressOnly && sourceActive.link === link) box.focus();
+}
+
+/** A dialog of the app closes when something outside it is pressed: a toolbar is not outside it. */
+function insideAppDialog(tb) {
+  tb.classList.add('kiln-tb-app');
+  tb.style.pointerEvents = 'auto';
+  for (const t of ['pointerdown', 'mousedown', 'focusin']) tb.addEventListener(t, (e) => e.stopPropagation());
 }
 
 /** The address box of the source toolbar, when it has one. */
@@ -7122,6 +7209,7 @@ function stageSourcePending(ref, value, opts = {}) {
     // Kept with the edit, because its element may not be there when it is published or brought back: what the
     // words were before, and the page they were changed on.
     if (f?.react) { entry.was = prev?.was ?? String(state.sourceBase.get(ref) ?? ''); entry.page = prev?.page ?? location.pathname; }
+    if (f?.attr) entry.drawn = prev?.drawn ?? f.drawn;   // what the page made of the address before
     state.pendingSource.set(ref, entry);
     if (step) step.nextEntry = { ...entry };
   }
@@ -7142,6 +7230,7 @@ function stageSourcePending(ref, value, opts = {}) {
 function syncSourceDom(ref) {
   const f = state.sourceFields.get(ref);
   if (!f) return;
+  if (f.attr) { places.sync(ref); return; }   // a picture or a link of an app
   const pend = state.pendingSource.get(ref);
   const base = state.sourceBase.get(ref);
   // Descriptions and addresses named beside a picture or a link.
@@ -7224,7 +7313,7 @@ function showListStayed() {
   bar.id = 'kiln-srcskip';
   bar.setAttribute('role', 'status');
   bar.innerHTML = `
-    <div class="kiln-srcfail-head"><strong>A list stayed as it is.</strong> It has more or fewer items now than it had then, so its earlier words could land in the wrong places.</div>
+    <div class="kiln-srcfail-head"><strong>Part of it stayed as it is.</strong> A list has more or fewer items now than it had then, or a picture or link from then can’t be put back.</div>
     <button class="kiln-btn-ghost" id="kiln-srcskip-x">Got it</button>`;
   noticeColumn().appendChild(bar);
   bar.querySelector('#kiln-srcskip-x').onclick = () => bar.remove();
@@ -7329,8 +7418,8 @@ async function publishSource(note = '', opts = {}) {
       // uses so an edit made DURING the commit round-trip is never dropped.
       if (state.pendingSource.has(ref) && JSON.stringify(state.pendingSource.get(ref)) === snapshot.get(ref)) {
         const v = state.pendingSource.get(ref);
-        done.push({ ref, value: v.value, was: state.sourceBase.get(ref), ...(v.type && { type: v.type }), ...(v.page && { page: v.page }) });
-        if (reactOn) reactKeep(ref, state.sourceBase.get(ref), v.value);
+        done.push({ ref, value: v.value, was: state.sourceBase.get(ref), ...(v.type && { type: v.type }), ...(v.page && { page: v.page }), ...(v.drawn !== undefined && { drawn: v.drawn }) });
+        if (reactOn) reactKeep(ref, v.drawn ?? state.sourceBase.get(ref), v.value);
         state.pendingSource.delete(ref);
         state.sourceTheirs.delete(ref);
         state.sourceBase.set(ref, v.value);   // the committed value is the new baseline
@@ -7414,7 +7503,8 @@ async function askTheirsOrMine(changed, note) {
   for (const c of changed) {
     const pend = state.pendingSource.get(c.ref);
     if (!pend) continue;
-    const answer = await askWhich(modal, theirsOrMine({ label: sourceName(c.ref), theirs: c.theirs, mine: pend.value }));
+    const kind = reactOn ? kindOfPlace(parseSourceRef(c.ref)) : null, says = (v) => (kind ? placeSays(kind, v) : v);
+    const answer = await askWhich(modal, theirsOrMine({ label: sourceName(c.ref), theirs: says(c.theirs), mine: says(pend.value) }));
     if (answer === 'theirs') { keepTheirs(c.ref, c.theirs); kept++; }
     else if (answer === 'mine') { state.sourceTheirs.set(c.ref, c.theirs); mine.add(c.ref); }
     else waiting++;
@@ -7443,7 +7533,7 @@ function keepTheirs(ref, theirs) {
     }
     return;
   }
-  if (f.react) reactKeep(ref, state.sourceBase.get(ref), theirsText(theirs));
+  if (f.react) reactKeep(ref, f.attr ? f.drawn : state.sourceBase.get(ref), theirsText(theirs));
   state.sourceBase.set(ref, theirsText(theirs));
   syncSourceDom(ref);
 }
@@ -7533,7 +7623,7 @@ function restageAfterUndo(c) {
     if (reactOn && parseSourceRef(r.ref)) { reactField(r.ref, r.was); reactSaved.delete(r.ref); }   // its element may be on another page of the app
     if (!state.sourceFields?.has(r.ref)) continue;
     state.sourceBase.set(r.ref, r.was);
-    if (!state.pendingSource.has(r.ref)) state.pendingSource.set(r.ref, { value: r.value, ...(r.type && { type: r.type }), ...(reactOn && { was: r.was, page: location.pathname }) });
+    if (!state.pendingSource.has(r.ref)) state.pendingSource.set(r.ref, { value: r.value, ...(r.type && { type: r.type }), ...(reactOn && { was: r.was, page: location.pathname }), ...(r.drawn !== undefined && { drawn: r.drawn }) });
     syncSourceDom(r.ref);
   }
   // Nothing of that file is waiting for a build any more.
@@ -12878,7 +12968,7 @@ function setStatus(text, kind, opts) {
   if (opts?.action) el.querySelector('.kiln-status-act').onclick = (e) => { e.stopPropagation(); opts.action.run(); };
   el.className = `kiln-status kiln-status--${kind}${opts?.action ? ' kiln-status--act' : ''}`;
   if (opts?.tag) el.dataset.tag = opts.tag; else delete el.dataset.tag;
-  el.hidden = false;
+  el.hidden = !text;   // nothing to say: no empty pill
   statusShown++;
   placeStatus();
   clearTimeout(statusHideTimer);
@@ -13426,7 +13516,9 @@ function injectStyles() {
 .kiln-field:focus-visible{outline:2px solid var(--kiln-accent);outline-offset:4px}
 #kiln-toolbar button:focus-visible,#kiln-toolbar select:focus-visible,#kiln-toolbar input:focus-visible{outline:2px solid #a5b4fc;outline-offset:1px}
 .kiln-field.kiln-modified{outline:2px solid var(--kiln-warn)}
-img.kiln-field:hover{outline-style:solid;filter:brightness(.9)}
+img.kiln-field:hover,img.kiln-field[data-kiln-under]{outline-style:solid;filter:brightness(.9)}
+img.kiln-field[data-kiln-under]{outline-color:rgba(99,102,241,.75)}
+.kiln-app-link.kiln-modified:not(.kiln-field){outline:2px solid var(--kiln-warn);outline-offset:4px}
 /* Source-mode fields (data-kiln-source) ride the kiln-field affordances; a
    locked one (old worker / malformed ref / image type) reads as untouchable. */
 .kiln-source-locked{cursor:not-allowed;outline:2px dashed transparent;outline-offset:4px;border-radius:4px;transition:outline-color .15s}
@@ -14005,6 +14097,12 @@ body:has(#kiln-topbar){padding-top:56px!important}
 .kiln-tb-cancel{min-height:40px;font-size:13.5px}
 .kiln-style-select{height:40px}
 #kiln-toolbar .kiln-href-input{flex:1;min-width:120px;width:auto}
+#kiln-toolbar.kiln-tb-app :is(.kiln-tb-fmt,.kiln-tb-save,.kiln-tb-cancel,.kiln-href-input){height:44px;min-height:44px;box-sizing:border-box}
+/* Its buttons in one row, and what is typed under them, beside Done. */
+#kiln-toolbar.kiln-tb-app:has(.kiln-href-input)::after{content:"";order:1;flex:0 0 100%;height:0;margin-top:-7px}
+#kiln-toolbar.kiln-tb-app .kiln-href-input{order:2;min-width:45%}
+#kiln-toolbar.kiln-tb-app .kiln-href-input[data-act="alt"]{min-width:60%}
+#kiln-toolbar.kiln-tb-app:has(.kiln-href-input) :is(.kiln-tb-save,.kiln-tb-cancel){order:3}
 /* The toolbar's ✨ menu (inline-styled, assist.js) → small sheet. */
 #kiln-ai-menu{left:0!important;right:0!important;top:auto!important;bottom:0!important;min-width:0!important;max-width:none!important;
   border-radius:16px 16px 0 0!important;box-shadow:0 -12px 48px rgba(0,0,0,.45)!important;

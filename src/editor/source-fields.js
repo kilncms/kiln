@@ -17,6 +17,7 @@
 import { parseSourceRef } from '../adapters/pointer.js';
 import { readableName } from './names.js';
 import { isWordsFile } from '../adapters/words-file.js';
+import { placeKind } from '../adapters/app-address.js';
 
 /** Tooltip for source fields when the worker predates source mode (§13). */
 export const SOURCE_LOCKED_TIP =
@@ -238,7 +239,7 @@ export function revertRequest(committed, { repo, branch } = {}) {
  */
 export function parseSourceCapabilities(body) {
   if (!body || typeof body !== 'object' || !Array.isArray(body.modes)) {
-    return { legacy: true, source: false, adapters: [], markdown: false, media: false, entries: false };
+    return { legacy: true, source: false, adapters: [], markdown: false, media: false, entries: false, addresses: false };
   }
   return {
     legacy: false,
@@ -253,6 +254,8 @@ export function parseSourceCapabilities(body) {
     // A worker that adds, copies, removes, lists and schedules entries
     // (/source/create, /source/remove, /source/fields, /source/history).
     entries: body.sourceEntries === true,
+    // A worker that knows the pictures and links of a React app from its words (app-address.js).
+    addresses: body.sourceAddresses === true,
   };
 }
 
@@ -303,7 +306,16 @@ export function sourceLabel(parsed) {
 /** A text of an app is kept under the tag it stands in (h1, p_2; h1/0 for the first part of one): said as what it is. */
 const TAG_WORDS = { p: 'Text', button: 'Button', a: 'Link', link: 'Link', navlink: 'Link', li: 'List item', label: 'Label', legend: 'Label', td: 'Table cell', th: 'Table cell', blockquote: 'Quote', figcaption: 'Caption',
   span: 'Words', em: 'Words', strong: 'Words', b: 'Words', i: 'Words', small: 'Words', div: 'Words' };
+const PLACE_WORDS = { src: 'Picture', alt: 'Picture description', href: 'Link' };
+/** A picture or a link of an app, as it is called: "Picture", or "Link 3" for the third of a list. Null for words. */
+export function placeLabel(segs) {
+  const kind = placeKind(segs);
+  if (!kind) return null;
+  const n = segs.filter(s => /^\d+$/.test(s)).pop();
+  return `${PLACE_WORDS[kind]}${n === undefined ? '' : ` ${Number(n) + 1}`}`;
+}
 function partOfAnApp(path, segs) {
+  if (isWordsFile(path) && placeKind(segs)) return placeLabel(segs);
   if (!isWordsFile(path) || segs.length > 2 || (segs.length === 2 && !/^\d+$/.test(segs[1]))) return '';
   const tag = segs[0].replace(/_\d+$/, '').toLowerCase();
   return /^h[1-6]$/.test(tag) ? 'Heading' : Object.hasOwn(TAG_WORDS, tag) ? TAG_WORDS[tag] : '';

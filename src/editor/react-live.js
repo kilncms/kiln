@@ -18,8 +18,10 @@
  * Pure: the caller fetches (test/react-live.test.js).
  */
 import { parse } from 'parse5';
-import { SOURCE_ATTR } from '../adapters/pointer.js';
+import { SOURCE_ATTR, parseSourceRef } from '../adapters/pointer.js';
+import { ATTRS_ATTR, attrsRefs } from '../adapters/app-address.js';
 import { PIECES_ATTR, INSIDE_ATTR, piecesRef } from './react-page.js';
+import { kindOfPlace, isShown, isFromBefore } from './react-attrs.js';
 
 // ─── Words in a script ───────────────────────────────────────────────────────
 
@@ -84,8 +86,8 @@ function longTexts(all) {
 }
 
 /**
- * What a Next.js page says in its own data of marked words that are not in its HTML, such as an answer that is shut:
- * [[ref, words]]. The data is what the server drew, in pieces that may end anywhere: `self.__next_f.push([1,"…"])`.
+ * What a Next.js page says in its own data of marked words, pictures and links that are not in its HTML, such as those
+ * of an answer that is shut: [[ref, words]]. The data is what the server drew, in pieces that may end anywhere: `self.__next_f.push([1,"…"])`.
  */
 function inFlight(pushed) {
   const out = [], all = pushed.map((t) => {
@@ -107,10 +109,25 @@ function inFlight(pushed) {
     if (some) some.at.forEach((n, i) => { const w = said([].concat(children)[n]); if (w !== null) out.push([`${some.ref}/${i}`, w]); });
     else if (m[1] !== PIECES_ATTR) { const w = said(children); if (w !== null) out.push([ref, w]); }
   }
+  const marks = new RegExp(`"${ATTRS_ATTR}":("(?:[^"\\\\]|\\\\.)*")`, 'g');
+  for (let m; (m = marks.exec(all));) {
+    const at = openedAt(all, m.index), props = at === -1 ? null : jsonAt(all, at);
+    if (!props || typeof props !== 'object') continue;
+    for (const { name, ref } of attrsRefs(JSON.parse(m[1])) || []) { const w = said(props[name === 'page' ? 'href' : name]); if (w !== null) out.push([ref, w]); }
+  }
   return out;
 }
 
-/** What a page's HTML says: { parts: Map(ref → [words]), scripts: [address] }. Words that are not shown yet are not in it. */
+/** Where the object begins that the key at `i` stands in, or -1. What is in quotes is passed over. */
+function openedAt(text, i) {
+  const escaped = (k) => { let n = 0; while (text[k - 1 - n] === '\\') n++; return n % 2 === 1; };
+  for (let k = i - 1, depth = 0; k >= 0 && text[k] !== '\n'; k--) {
+    if (text[k] === '"') { do k--; while (k >= 0 && (text[k] !== '"' || escaped(k))); } else if (/[}\]]/.test(text[k])) depth++; else if (/[{[]/.test(text[k])) { if (!depth) return text[k] === '{' ? k : -1; depth--; }
+  }
+  return -1;
+}
+
+/** What a page's HTML says: { parts: Map(ref → [words, or the address of a picture or a link]), scripts: [address] }. Words that are not shown yet are not in it. */
 export function readAppPage(html, address) {
   const parts = new Map();
   const scripts = new Set();
@@ -127,6 +144,7 @@ export function readAppPage(html, address) {
       const own = (n.childNodes || []).filter(c => c.nodeName === '#text').map(c => c.value);
       some.at.forEach((_, i) => parts.set(`${some.ref}/${i}`, [...(parts.get(`${some.ref}/${i}`) || []), ...own]));
     }
+    for (const { name, ref } of attrsRefs(attrs[ATTRS_ATTR]) || []) parts.set(ref, [...(parts.get(ref) || []), attrs[name === 'page' ? 'href' : name] ?? '']);
     const name = n.nodeName === 'script' ? attrs.src
       : n.nodeName === 'link' && (/\bmodulepreload\b/i.test(attrs.rel || '') || attrs.as === 'script') ? attrs.href : null;
     const at = name ? sameSite(name, address) : null;
@@ -195,7 +213,8 @@ const flat = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
 /**
  * One look at the site.
  *
- *   edits     [{ ref, value, was, page }] as published; none: any new build will do
+ *   edits     [{ ref, value, was, page, drawn }] as published; none: any new build will do. `drawn`: what the page
+ *             made of a picture's or a link's address before (react-attrs.js asDrawn)
  *   here      the address of the page that is open
  *   getPage   async (address) => its HTML, or null
  *   getScript async (address) => its text, or null
@@ -224,6 +243,14 @@ export async function lookLive({ edits, here, getPage, getScript, before }) {
   const seen = [];
   for (const e of edits) {
     if (!parts.has(e.ref)) { inScript.push(e); continue; }
+    const kind = kindOfPlace(parseSourceRef(e.ref));
+    if (kind) {
+      const there = parts.get(e.ref);
+      if (there.some(s => isShown(kind, e.value, s, e))) seen.push(true);
+      else if (!there.some(s => isFromBefore(kind, s, e))) seen.push('over');
+      else return false;
+      continue;
+    }
     const shown = parts.get(e.ref).map(flat);
     if (shown.includes(flat(e.value))) seen.push(true);
     else if (e.was !== undefined && !shown.includes(flat(e.was))) seen.push('over');
@@ -242,7 +269,11 @@ export async function lookLive({ edits, here, getPage, getScript, before }) {
   const gone = [...before].filter(([address]) => !named.has(address) || now.has(address)).map(([, text]) => text);
   const count = (texts, words) => texts.reduce((n, t) => n + countWords(t, words), 0);
   const texts = [...now.values()];
-  for (const e of inScript) {
+  // Two links that changed places: each address stands there as often as before, so the other edits say it, or the new build does.
+  const by = (words) => inScript.filter(e => e.value === words).length - inScript.filter(e => e.was === words).length;
+  const told = inScript.filter(e => !kindOfPlace(parseSourceRef(e.ref)) || by(e.value) > 0 || (e.value === '' && by(e.was) < 0));
+  if (!told.length) return true;
+  for (const e of told) {
     const left = count(texts, e.was ?? '');
     const fewer = left < count(gone, e.was ?? '');
     const n = count(texts, e.value);
@@ -286,7 +317,7 @@ export function keepWords(saved, ref, was, value) {
   saved.set(ref, { was: was === undefined || had.includes(was) ? had : [...had, was], value });
 }
 export function keepSaved(saved, files) {
-  for (const f of files) for (const r of f.refs || []) keepWords(saved, r.ref, r.was, r.value);
+  for (const f of files) for (const r of f.refs || []) keepWords(saved, r.ref, r.drawn ?? r.was, r.value);   // a picture or a link is known by what the page made of it
 }
 
 /** The words a text stands at when its element is first seen: what was published, where the app still draws words from before. */
@@ -303,6 +334,13 @@ export function savedStands(rec, drawn) {
   for (const f of rec?.files || []) for (const r of f.refs || []) {
     const now = drawn(r.ref);
     if (now === undefined) continue;
+    const kind = kindOfPlace(parseSourceRef(r.ref));
+    if (kind) {
+      const there = isShown(kind, r.value, now, r);
+      if (!there && isFromBefore(kind, now, r)) return 'waiting';
+      found = found === 'live' || there ? 'live' : 'over';
+      continue;
+    }
     if (flat(now) === flat(r.was) && flat(r.value) !== flat(r.was)) return 'waiting';
     found = found === 'live' || flat(now) === flat(r.value) ? 'live' : 'over';
   }

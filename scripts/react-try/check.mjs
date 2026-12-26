@@ -5,6 +5,7 @@
  * console says more about hydration (nothing is published there).
  */
 import { serve, step, world } from './lib.mjs';
+import { ADDRESSES, STAMP, pictures, shelfWords } from './shelf.mjs';
 
 const [folder, size] = process.argv.slice(2);
 let server = await serve(folder, 'build-old');
@@ -115,6 +116,65 @@ try {
     await o.page.waitForTimeout(1500);
     const again = await o.shows(head.ref);
     check('loaded again: the new words, nothing left to publish', again?.text === head.value && !again.staged && !/Publish \(|\d/.test(await o.page.locator('#kiln-publish-quick').textContent().catch(() => '')), JSON.stringify(again));
+  });
+  // Pictures and links: all that the third build has other addresses for, changed by hand (its fourth picture was never uploaded).
+  if (!process.env.DEV) await step(w, 'pictures and links', async () => {
+    await server.stop();
+    server = await serve(folder, 'build-old');
+    const a = await w.person('owner'), { page } = a, FILE = shelfWords(app.kind);
+    const todo = ADDRESSES.filter(([p]) => p !== '/shelf/1/photo/src'), to = Object.fromEntries(todo.map(([p, , v]) => [p, v])), was = Object.fromEntries(todo.map(([p, v]) => [p, v]));
+    const el = (p) => page.locator(`.shelf [data-kiln-attrs*="=${p}"]`).first(), box = (act) => page.locator(`#kiln-toolbar [data-act="${act}"]`);
+    const seen = () => page.evaluate(() => [...document.querySelectorAll('.shelf [data-kiln-attrs]')].map(e => ({ at: e.dataset.kilnAttrs.split('#')[1], is: e.getAttribute('href') ?? (e.src.startsWith('blob:') ? 'blob' : e.src), alt: e.alt, there: e.localName === 'a' || (e.complete && e.naturalWidth > 0), staged: e.classList.contains('kiln-modified') })));
+    await a.go('/');
+    await page.waitForTimeout(1200);
+    const offered = await page.evaluate(() => ({ pics: document.querySelectorAll('.shelf img.kiln-field').length, links: document.querySelectorAll('.shelf a.kiln-app-link').length }));
+    check('pictures and links: all four and all four can be changed', offered.pics === 4 && offered.links === 4, JSON.stringify(offered));
+    for (const [p, name, alt] of [['/img/src', 'New loaf.png', to['/img/alt']], ['/img_2/src', 'New oven.png', to['/img_2/alt']], ['/shelf/0/photo/src', 'New country.png', null]]) {
+      await el(p).scrollIntoViewIfNeeded(); await a.press(el(p)); await box('done').waitFor({ timeout: 5000 });
+      if (alt === null) check('pictures: one description for a whole list is not offered', await box('alt').count() === 0);
+      await page.evaluate((t) => { window.__now = Date.now; Date.now = () => parseInt(t, 36); }, STAMP);
+      const [chosen] = await Promise.all([page.waitForEvent('filechooser'), a.press(box('replace'))]);
+      await chosen.setFiles({ name, mimeType: 'image/png', buffer: pictures(app.kind)['public/pictures/rye.png'] });
+      await page.waitForFunction(() => /Picture added/.test(document.getElementById('kiln-status')?.textContent || ''), null, { timeout: 8000 });
+      await page.evaluate(() => { Date.now = window.__now; });
+      if (alt !== null) await box('alt').fill(alt);
+      await a.press(box('done')); await page.waitForTimeout(150);
+    }
+    const address = async (p, value) => {
+      await el(p).scrollIntoViewIfNeeded(); await a.press(el(p));
+      await page.waitForFunction(() => document.querySelector('#kiln-toolbar [data-act="href"]')?.disabled === false, null, { timeout: 5000 });
+      await box('href').fill(value); await a.done();
+    };
+    if (app.kind === 'start') { await address('/linkTo/href', 'https://example.com/'); check('a link of TanStack Router leads only to a page of the app, and it is said', /can only lead to a page of this site/.test(await a.status()), await a.status()); }
+    for (const p of Object.keys(to).filter(x => /href$/.test(x))) await address(p, to[p]);
+    const right = (all, src) => all.every(e => { const [first] = e.at.split(' '), p = first.slice(first.indexOf('=') + 1); return !(p in to) || (e.there && (/href$/.test(p) ? e.is.replace(/(.)\/$/, '$1') === to[p] : src(e, to[p]) && (!to[p.replace('/src', '/alt')] || e.alt === to[p.replace('/src', '/alt')]))); });
+    let now = await seen();
+    check('pictures and links: each shows what was chosen, and is marked', right(now, (e) => e.is === 'blob') && now.filter(e => e.staged).length === 7, JSON.stringify(now));
+    await a.shot('addresses');
+    await a.go('/'); await a.takeBack(); await page.waitForTimeout(600);
+    now = await seen();
+    check('pictures and links: a reload keeps them', right(now, (e) => e.is === 'blob') && now.filter(e => e.staged).length === 7, JSON.stringify(now));
+    await a.publish(); await page.waitForTimeout(500);
+    const sent = a.worker.commits.flatMap(c => c.edits);
+    check('pictures and links: one commit to the words file, each with what stood there', a.worker.commits.length === 1 && a.worker.commits[0].file === FILE && !a.worker.commits[0].skipped.length && sent.length === todo.length && sent.every(e => e.value === to[e.pointer] && e.was === was[e.pointer]), JSON.stringify(sent.map(e => [e.pointer, e.was, e.value])));
+    check('pictures: their files go first, where visitors reach them', Object.keys(a.worker.uploads).map(x => x.replace(/^public/, '')).sort().join() === todo.filter(([p]) => /src$/.test(p)).map(([, , v]) => v).sort().join(), Object.keys(a.worker.uploads).join());
+    await page.waitForTimeout(8000);
+    check('pictures and links: not "Published" while the old build is served', !/Published/.test(await a.status()), await a.status());
+    await a.go('/'); await page.waitForTimeout(1500);
+    now = await seen();
+    check('pictures and links: opened again before it is built, they are there and no edits', right(now, (e) => e.is === 'blob') && !now.some(e => e.staged), JSON.stringify(now));
+    await server.stop();
+    server = await serve(folder, 'build-addresses');
+    let last = '';
+    const until = Date.now() + 25000;
+    while (Date.now() < until && !/Published/.test(last)) { await page.waitForTimeout(300); last = await a.status() || last; }
+    check('pictures and links: "Published" once the new build is served', /Published/.test(last), last);
+    await a.go('/'); await page.waitForTimeout(1500);
+    now = await seen();
+    check('pictures and links: loaded again, the app’s own', right(now, (e, v) => decodeURIComponent(e.is).includes(v)) && !now.some(e => e.staged), JSON.stringify(now));
+    const wrong = a.errors.filter(e => !/ERR_CONNECTION|Failed to fetch|NetworkError|Load failed/i.test(e));
+    check('pictures and links: no console error', wrong.length === 0 && a.outside.length === 0, [...wrong, ...a.outside].join(' | '));
+    await a.close();
   });
   // The server that was stopped is no fault of the page.
   const errs = o.errors.filter(e => !/ERR_CONNECTION|Failed to fetch|NetworkError|Load failed/i.test(e));
