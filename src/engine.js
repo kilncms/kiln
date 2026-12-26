@@ -597,11 +597,27 @@ export function pageFileCandidates(pathname, root = '') {
   return [prefix + p + '.html', prefix + p + '/index.html'];
 }
 
+/** Does what a robots line says keep the page out of search engines? */
+export const hidesPage = (content) => /(?:^|[\s,])(?:noindex|none)(?:$|[\s,])/i.test(String(content || ''));
+const isRobots = (n) => n.tagName === 'meta' && /^(?:robots|googlebot)$/i.test(n.attrs?.find(a => a.name === 'name')?.value || '');
+const contentOf = (n) => n.attrs?.find(a => a.name === 'content')?.value;
+/** A robots line that shows the page again: what kept it out goes, and what else it says stays. */
+function shownAgain(content) {
+  const says = String(content).split(',').map(s => s.trim()).filter(Boolean), low = says.map(s => s.toLowerCase());
+  // “noindex, nofollow” (or “none”) is written as one thing, to keep a page out.
+  if (low.every(s => ['noindex', 'nofollow', 'none'].includes(s))) return '';
+  return says.filter((s, i) => !['noindex', 'none'].includes(low[i])).join(', ');
+}
+// What describes the picture itself: another picture has another size, kind and description.
+const OF_THE_PICTURE = ['og:image:width', 'og:image:height', 'og:image:type', 'og:image:alt', 'twitter:image:alt', 'twitter:image:width', 'twitter:image:height'];
+
 /**
- * Edit <head> bits: page <title> and meta[name=description].
- * Splices in place; inserts the meta tag (after <title>) if missing.
+ * Edit <head> bits: page <title>, meta[name=description], what a shared link
+ * shows, and whether search engines may list the page (`hidden`).
+ * `ogImage: null` takes the picture off. Splices in place; inserts the meta
+ * tag (after <title>) if missing.
  */
-export function editHead(raw, { title, description, ogImage, shareTitle, shareDescription }) {
+export function editHead(raw, { title, description, ogImage, shareTitle, shareDescription, hidden }) {
   const doc = parse(raw, { sourceCodeLocationInfo: true });
   let titleNode = null, metaDesc = null, headNode = null, ogImgNode = null;
   walk(doc, (n) => {
@@ -631,6 +647,30 @@ export function editHead(raw, { title, description, ogImage, shareTitle, shareDe
     else if (!l.follows && shareDescription !== undefined && l.value === shown(was.descriptions)) put(l.node, shareDescription);
   }
   if (ogImage) for (const l of was.pictures) if (l.follows) put(l.node, safeUrl(ogImage));
+  /** The whole tag taken out, with the line it stood on. */
+  const drop = (n) => {
+    const loc = n?.sourceCodeLocation;
+    if (!loc) return;
+    const before = /(?:\r?\n)?[ \t]*$/.exec(raw.slice(0, loc.startOffset))[0];
+    const start = loc.startOffset - (/^[ \t]*(?:\r?\n|$)/.test(raw.slice(loc.endOffset)) ? before.length : 0);
+    splices.push({ start, end: loc.endOffset, text: '' });
+  };
+  const insert = (tag) => {
+    const at = titleNode?.sourceCodeLocation?.endOffset ?? headNode?.sourceCodeLocation?.startTag?.endOffset;
+    if (at !== undefined) splices.push({ start: at, end: at, text: `\n  ${tag}` });
+  };
+  const picture = ogImgNode && oneSpace(contentOf(ogImgNode));
+  if (ogImage === null) { drop(ogImgNode); for (const l of was.pictures) if (l.follows) drop(l.node); }
+  if (ogImage === null || (ogImage && ogImgNode && safeUrl(ogImage) !== picture)) for (const n of was.ofPicture) drop(n);
+  if (hidden !== undefined) {
+    const robots = [];
+    walk(doc, (n) => { if (isRobots(n) && contentOf(n) !== undefined) robots.push(n); });
+    if (hidden && !robots.some(n => hidesPage(contentOf(n)))) {
+      const n = robots.find(r => /^robots$/i.test(r.attrs.find(a => a.name === 'name').value));
+      if (n) put(n, ['noindex', ...String(contentOf(n)).split(',').map(s => s.trim()).filter(s => s && !/^(?:index|all)$/i.test(s))].join(', '));
+      else insert('<meta name="robots" content="noindex" />');
+    } else if (!hidden) for (const n of robots) if (hidesPage(contentOf(n))) { const says = shownAgain(contentOf(n)); if (says) put(n, says); else drop(n); }
+  }
   if (title !== undefined && titleNode?.sourceCodeLocation?.startTag && titleNode.sourceCodeLocation.endTag) {
     splices.push({ start: titleNode.sourceCodeLocation.startTag.endOffset,
       end: titleNode.sourceCodeLocation.endTag.startOffset, text: esc(title) });
@@ -655,7 +695,7 @@ export function editHead(raw, { title, description, ogImage, shareTitle, shareDe
       splices.push({ start: at, end: at, text: `\n  <meta name="description" content="${esc(description)}" />` });
     }
   }
-  if (ogImage !== undefined && ogImage !== '') {
+  if (ogImage) {
     const url = safeUrl(ogImage);
     if (ogImgNode?.sourceCodeLocation) {
       const loc = ogImgNode.sourceCodeLocation.attrs?.content;
@@ -663,7 +703,8 @@ export function editHead(raw, { title, description, ogImage, shareTitle, shareDe
       if (range) splices.push({ start: range.start, end: range.end, text: emitAttrValue(url, range.quote) });
     } else if (titleNode?.sourceCodeLocation) {
       const at = titleNode.sourceCodeLocation.endOffset;
-      splices.push({ start: at, end: at, text: `\n  <meta property="og:image" content="${esc(url)}" />` });
+      // Without this line X shows the link with a small picture, or none.
+      splices.push({ start: at, end: at, text: `\n  <meta property="og:image" content="${esc(url)}" />${was.card ? '' : '\n  <meta name="twitter:card" content="summary_large_image" />'}` });
     } else if (headNode?.sourceCodeLocation?.startTag) {
       const at = headNode.sourceCodeLocation.startTag.endOffset;
       splices.push({ start: at, end: at, text: `\n  <meta property="og:image" content="${esc(url)}" />` });
@@ -701,7 +742,8 @@ function shareLines(doc) {
   return { title,
     titles: pick(TITLE_METAS, v => !v || v === title || siteName(title, v) !== null || siteName(v, title) !== null),
     descriptions: pick(TEXT_METAS, v => !v || v === description),
-    pictures: pick(PICTURE_METAS, v => v === picture) };
+    pictures: pick(PICTURE_METAS, v => v === picture),
+    ofPicture: metas.filter(m => OF_THE_PICTURE.includes(m.name)).map(m => m.node), card: metas.some(m => m.name === 'twitter:card') };
 }
 
 /** What stands behind `short` in `long` when that is a divider and a name (" | Hill Bakery"), else null. */
@@ -725,8 +767,9 @@ function followed(next, old, shared) {
  */
 export function readHead(raw) {
   const doc = parse(raw, { sourceCodeLocationInfo: true });
-  let title = '', description = '', ogImage = '';
+  let title = '', description = '', ogImage = '', hidden = false;
   walk(doc, (n) => {
+    if (isRobots(n) && hidesPage(contentOf(n))) hidden = true;
     if (n.tagName === 'title' && n.childNodes?.[0]?.value) title = n.childNodes[0].value;
     if (n.tagName === 'meta' && n.attrs?.some(a => a.name === 'name' && a.value === 'description')) {
       description = n.attrs.find(a => a.name === 'content')?.value || '';
@@ -736,7 +779,7 @@ export function readHead(raw) {
     }
   });
   const own = (lines) => lines.find(l => !l.follows)?.value ?? null, share = shareLines(doc);
-  return { title, description, ogImage, shareTitle: own(share.titles), shareDescription: own(share.descriptions) };
+  return { title, description, ogImage, hidden, shareTitle: own(share.titles), shareDescription: own(share.descriptions) };
 }
 
 function walk(node, fn) {

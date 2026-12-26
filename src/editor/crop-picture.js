@@ -55,9 +55,9 @@ export function whole(c, W, H) {
 export const cutsOff = (c, W, H) => c.w < W - 1.5 || c.h < H - 1.5;
 
 /** The shapes offered. `place`: the shape the page shows the picture in, when that is not the picture's own. */
-export function shapesFor(W, H, place) {
+export function shapesFor(W, H, place, name = 'As the page shows it') {
   const own = W / H, apart = (a, b) => Math.abs(a / b - 1) > 0.03;
-  return [...(place && apart(place, own) ? [{ name: 'As the page shows it', ratio: place }] : []),
+  return [...(place && apart(place, own) ? [{ name, ratio: place }] : []),
     { name: 'Any shape', ratio: null }, { name: 'Square', ratio: 1 }, { name: 'Wide', ratio: 16 / 9 }, { name: 'Tall', ratio: 4 / 5 }];
 }
 
@@ -72,18 +72,19 @@ export function placeShape(img) {
 
 /**
  * Asks which part of `bmp` (an ImageBitmap) stays. Resolves to the cut in
- * whole pixels, or null: put away, or nothing cut off.
+ * whole pixels, or null when the dialog was put away. `place` is a shape to
+ * offer first, by the name `named`.
  */
-export function askCrop({ modal, bmp, place = null }) {
+export function askCrop({ modal, bmp, place = null, named, title = 'Crop the picture', button = 'Crop' }) {
   return new Promise((done) => {
-    const W = bmp.width, H = bmp.height, shapes = shapesFor(W, H, place);
+    const W = bmp.width, H = bmp.height, shapes = shapesFor(W, H, place, named);
     let ratio = shapes[0].ratio, cut = largest(W, H, ratio), answer = null;
-    const m = modal(`<h3>Crop the picture</h3>
+    const m = modal(`<h3>${title}</h3>
       <div class="kiln-crop"><canvas class="kiln-crop-pic" aria-hidden="true"></canvas>
         <div class="kiln-crop-keep" tabindex="0" role="group" aria-roledescription="crop frame" aria-describedby="kiln-crop-how">${['nw', 'ne', 'sw', 'se'].map(c => `<i data-corner="${c}"></i>`).join('')}</div></div>
       <div class="kiln-crop-shapes" role="group" aria-label="Shape">${shapes.map((s, i) => `<button type="button" data-shape="${i}" aria-pressed="${i === 0}">${s.name}</button>`).join('')}</div>
       <p class="kiln-dim" id="kiln-crop-how">Drag the frame to move it, or a corner to change its size.<span class="kiln-crop-keys"> On a keyboard: arrows, + and −.</span></p>
-      <div class="kiln-modal-actions"><button class="kiln-btn-ghost" data-close>Cancel</button><button class="kiln-btn-publish" id="kiln-crop-go">Crop</button></div>`, { onClose: () => done(answer) });
+      <div class="kiln-modal-actions"><button class="kiln-btn-ghost" data-close>Cancel</button><button class="kiln-btn-publish" id="kiln-crop-go">${button}</button></div>`, { onClose: () => done(answer) });
     const pic = m.querySelector('.kiln-crop-pic'), keep = m.querySelector('.kiln-crop-keep'), stage = m.querySelector('.kiln-crop');
     const small = Math.min(1, 1400 / Math.max(W, H));
     pic.width = Math.max(1, Math.round(W * small)); pic.height = Math.max(1, Math.round(H * small));
@@ -123,7 +124,7 @@ export function askCrop({ modal, bmp, place = null }) {
       if (to) set(moved(cut, ...to, W, H)); else if (e.key === '+' || e.key === '=') set(grown(cut, 1.08, W, H, ratio)); else if (e.key === '-' || e.key === '_') set(grown(cut, 1 / 1.08, W, H, ratio)); else return;
       e.preventDefault(); e.stopPropagation();
     });
-    m.querySelector('#kiln-crop-go').onclick = () => { answer = cutsOff(cut, W, H) ? whole(cut, W, H) : null; m._kilnClose(); };
+    m.querySelector('#kiln-crop-go').onclick = () => { answer = whole(cut, W, H); m._kilnClose(); };
     keep.focus({ preventScroll: true });
   });
 }

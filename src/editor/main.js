@@ -14,7 +14,7 @@
  */
 
 import DOMPurify from 'dompurify';
-import { indexHtml, applyEdits, attrNameAllowed, pageFileCandidates, editHead, readHead, readValues, findNthTag, annotateNthTag, appendIntoNthTag, insertAfterNthTag, removeAnnotations, removeKilnSection, replaceKilnForm, removeKilnForm, kilnFormNeverClosed, formSign, oldFormSwap, replaceOldForm, oldFormAfter } from '../engine.js';
+import { indexHtml, applyEdits, attrNameAllowed, pageFileCandidates, editHead, readHead, hidesPage, readValues, findNthTag, annotateNthTag, appendIntoNthTag, insertAfterNthTag, removeAnnotations, removeKilnSection, replaceKilnForm, removeKilnForm, kilnFormNeverClosed, formSign, oldFormSwap, replaceOldForm, oldFormAfter } from '../engine.js';
 import { FORM_TYPES, FORM_TEMPLATES, fromTemplate, formForService, formProblem, formHtml as kilnFormHtml, formSection, buttonTextOf, buttonLookOf, pageHasForm, offFormsOn, formsBroughtBack, formIsBehind, FORM_LOOK_CSS } from './forms-panel.js';
 import { sendButton, measureButton, measureBare, lookStyle } from './button-look.js';
 import { readOldForm, wordsKept, oldFormLine, MAKE_IT_WORK, leftOutLine } from './old-form.js';
@@ -57,7 +57,8 @@ import { initComments, openComments, commentsTick, resumeComment, typedComment }
 import { initAssist, openAssistMenu, assistAltText, draftFill } from './assist.js';
 import { initBlocks } from './blocks.js';
 import { widest } from '../srcset.js';
-import { CROP_CSS, askCrop, canCrop, cutOut, placeShape } from './crop-picture.js';
+import { CROP_CSS, askCrop, canCrop, cutOut, cutsOff, placeShape } from './crop-picture.js';
+import { LOOK_CSS, SHARED, drawLook, wholeAddress, lookHtml, sharedFile, titleBeside } from './page-look.js';
 import { FRAMES_CSS, addFrame, changeFrame, frameRow, initFrames } from './video-map.js';
 import { publishLabel, editCommitMessage, setCommitMessage, setCommitLine, goingLiveLabel, TAKES, sayLonger, initGuide, guideSync, guidePublished, guideUndone, guideWaiting, START_URL, START_LABEL } from './firstrun.js';
 import { revertPublish, publishRecord, restage } from './undo-publish.js';
@@ -92,6 +93,7 @@ import { readyPage, kilnFilesOn, missingWords, noPostList } from './new-page.js'
 import { lookAtSite, hrefOf, leadsOn, offers, createNew, takeBack, refusedSitemap, inFolders, lineLabel, menuWords, menuTick, stillForMembers } from './new-from-site.js';
 import { pageMoved, WRITE_HERE } from './page-from-page.js';
 import { guardedNow, inMembersArea, isSignInPage } from '../members-area.js';
+import { placeOf } from '../place.js';
 import { pageAddress } from './page-address.js';
 import { takeBase, readAttrs } from './baselines.js';
 import { notDone, whyNot, said } from './plain-failure.js';
@@ -128,7 +130,7 @@ import { demoSays, demoShort, DEMO_DRAFT_SAVED, DEMO_HISTORY_EMPTY, DEMO_HISTORY
 import { offersDeletedPages, deletedPagesPanel, bringPageBack, BACK_WITHIN, pageEvent, deletedPath, broughtBackPath, besideIt, NOT_BROUGHT_BACK_LEAD } from './deleted-pages.js';
 import { linksOffered, deleteWithLinks } from './page-links.js';
 import { siteCheckPanel } from './site-check.js';
-import { sitemapAlong } from './site-map.js';
+import { sitemapAlong, sitemapWithout, saysOfItself } from './site-map.js';
 import { addressRow, wireAddress, ADDRESS_CSS } from './move-panel.js';
 import { pageItself } from './move-page.js';
 import { offersWholeSite, wholeSitePanel, undoSiteBack, siteBackCopy, tookSiteBack, changeSaid, CANNOT } from './whole-site.js';
@@ -3490,7 +3492,7 @@ async function cropPicture(img, put) {
   }
   // The dialog does not end the editing of the text a picture stands in (kiln-keeps-edit).
   const cut = await askCrop({ modal: (html, opts) => { const m = modal(html, opts); m.classList.add('kiln-keeps-edit'); return m; }, bmp, place: placeShape(img) });
-  if (!cut || !img.isConnected) return false;
+  if (!cut || !cutsOff(cut, bmp.width, bmp.height) || !img.isConnected) return false;
   try {
     setStatus('Cropping…', 'saving');
     if (await put(await cutOut(bmp, cut, from, canvasToFile)) === false) return false;
@@ -6994,10 +6996,18 @@ async function sourcePageSettings() {
     ${descField ? `<label>Description <textarea id="kiln-sp-desc" rows="3">${escapeHtml(val(descField))}</textarea></label>` : '<p class="kiln-dim">This collection has no description field.</p>'}
     ${picField ? `<div class="kiln-sp-pic"><span>Social picture: <strong id="kiln-sp-picname">${escapeHtml(pictureName(val(picField)) || 'none')}</strong></span>
       <button class="kiln-btn-ghost" id="kiln-sp-pick" type="button">Replace picture…</button></div>` : ''}
+    ${lookHtml()}
     <div class="kiln-modal-actions"><button class="kiln-btn-ghost" data-close>Cancel</button><button class="kiln-btn-publish" id="kiln-sp-go">Publish</button></div>
     <p class="kiln-np-step" id="kiln-sp-said" role="status"></p>`;
   const said = m.querySelector('#kiln-sp-said');
-  let picture = null;   // { value, path } once one is chosen
+  let picture = null;   // { value, path, display } once one is chosen
+  // What the site's own template made of the entry: its title with the site's name, and the picture it takes.
+  const inHead = (q, at) => document.querySelector(`head ${q}`)?.getAttribute(at) || '';
+  const seen = { ...lookedAt(inHead('link[rel~="canonical"]', 'href')), hidden: hidesPage(inHead('meta[name="robots" i]', 'content')) };
+  const look = () => drawLook(m, { ...seen, title: titleBeside(document.title, val('title'), m.querySelector('#kiln-sp-title').value.trim()),
+    description: m.querySelector('#kiln-sp-desc')?.value ?? inHead('meta[name="description"]', 'content'), picture: picture?.display || shownPicture(inHead('meta[property="og:image"]', 'content')) });
+  look();
+  m.addEventListener('input', look);
   const pick = m.querySelector('#kiln-sp-pick');
   if (pick) pick.onclick = () => {
     if (!target?.place) { said.textContent = target?.sentence || placeSentence('empty'); return; }
@@ -7009,6 +7019,7 @@ async function sourcePageSettings() {
       if (!made) return;
       picture = made;
       m.querySelector('#kiln-sp-picname').textContent = pictureName(made.value);
+      look();
       setStatus('', 'idle');
     };
     input.click();
@@ -9588,6 +9599,78 @@ function histPreview(html) {
 
 // ─── Page settings (title + meta description) ────────────────────────────────
 
+/** What both cards of Page settings show that is not typed there: the site's name and icon, and the page's address. */
+function lookedAt(address = '') {
+  const meta = (name) => document.querySelector(`head meta[property="${name}"], head meta[name="${name}"]`)?.getAttribute('content')?.trim() || '';
+  let at = location.origin + location.pathname;
+  try { if (address) at = new URL(address, at).href; } catch { /* unreadable: where the page is open */ }
+  return { address: at, site: meta('og:site_name'), icon: document.querySelector('head link[rel~="icon"][href]')?.href || '' };
+}
+
+/** A picture's address as this browser can load it: the site's own is taken from where the site is open, whatever address the page writes. */
+function shownPicture(address) {
+  if (!address) return '';
+  try { const u = new URL(address, location.href); return state.sharedHere?.get(u.pathname) || (/^\/assets\//.test(u.pathname) && /^https?:$/.test(u.protocol) ? location.origin + u.pathname : u.href); } catch { return ''; }
+}
+
+/**
+ * "Choose a picture…" for the link somebody shares: one from this device or
+ * one of the site's, the part of it that shows, and `put({ url, base64 })`.
+ * The panel it was opened from is set aside meanwhile, as it is.
+ */
+function pickShared(say, put) {
+  const over = (html, opts = {}) => { const d = modal(html, { ...opts, over: true }); d.classList.add('kiln-keeps-edit'); return d; };
+  const take = async (bmp) => {
+    const cut = await askCrop({ modal: over, bmp, place: SHARED.w / SHARED.h, named: 'For a shared link', title: 'Which part shows', button: 'Use this part' });
+    if (cut) put(await sharedFile(bmp, cut));
+  };
+  const unread = 'That picture could not be read. Choose a JPEG, PNG or WebP picture.';
+  openImagePicker({
+    modal: over, title: 'The picture for shared links',
+    upload: () => {
+      const input = document.createElement('input');
+      input.type = 'file';
+      input.accept = 'image/*';
+      input.onchange = () => { if (input.files[0]) createImageBitmap(input.files[0]).then(take).catch((err) => { console.warn('[kiln] shared picture', err); say(unread); }); };
+      input.click();
+    },
+    choose: (image) => { urlToBitmap(image.url).then(take).catch((err) => { console.warn('[kiln] shared picture', err); say(unread); }); },
+    request: cfg.sandbox ? null : (method, at) => state.gh.request(method, at),
+    stopped, repo: cfg.repo, branch: cfg.branch || 'main', root: cfg.root || '',
+    paths: mode === 'editor' ? (state.scope?.paths || null) : null,
+    pageImages,
+  });
+}
+
+/**
+ * The page's settings written as one change with what goes along: the picture
+ * for shared links, and the site's sitemap when the page is kept out of search
+ * engines, or shown to them again. Answers { unchanged } or { text, commit }.
+ */
+async function publishSettings(changes, picture) {
+  const path = state.page.path, branch = cfg.branch || 'main', message = `Page settings: ${path} (via Kiln)`;
+  if (!picture && changes.hidden === undefined) return editFile(state.gh, cfg.repo, path, branch, (text) => editHead(text, changes), message);
+  const root = cfg.root ? cfg.root.replace(/^\/+|\/+$/g, '') + '/' : '';
+  let text;
+  const done = await commitFresh(state.gh, cfg.repo, branch, async ({ list, read }) => {
+    const file = await read(path);
+    text = editHead(file.text, changes);
+    if (text === file.text) return { files: [] };
+    const files = [{ path, text: (file.bom ? '\ufeff' : '') + text }];
+    if (picture) files.push({ path: picture.path, base64: picture.base64 });
+    if (changes.hidden !== undefined) {
+      const all = await list(), rel = path.slice(root.length);
+      // GitHub names only a part of a very large repository's files: the sitemap is left alone then.
+      if (!all.truncated) {
+        const there = new Map(all.tree.filter(t => t.type === 'blob').map(t => [t.path, t.sha]));
+        files.push(...changes.hidden ? await sitemapWithout({ there, read, root, rel }) : await sitemapAlong({ there, read, root, add: [{ rel, html: text }] }));
+      }
+    }
+    return { files, message };
+  });
+  return done.commit ? { text, commit: done.commit } : { unchanged: true };
+}
+
 function pageSettingsPanel() {
   // A page built from content files has no file of its own to change.
   if (!cfg.sandbox && !state.page.path) {
@@ -9601,6 +9684,8 @@ function pageSettingsPanel() {
   const cur = readHead(state.page.text);
   const listed = cfg.mode !== 'source';   // whether Search & jump has "Deleted pages" (palette.js)
   const top = cfg.root ? cfg.root.replace(/^\/+|\/+$/g, '').length + 1 : 0;
+  // A page for members only is seen by no search engine, and a link to it shows the sign-in page.
+  const open = !inMembersArea(location.pathname);
   const moves = mode === 'admin' && listed && !cfg.sandbox ? addressRow(state.page.path.slice(top), escapeHtml) : '';
   const m = modal(`
     <h3>Page settings: ${escapeHtml(state.page.path)}</h3>
@@ -9612,8 +9697,8 @@ function pageSettingsPanel() {
       <input type="text" id="kiln-ps-sharetitle" value="${escapeHtml(cur.shareTitle)}"></label>`}
     ${cur.shareDescription === null ? '' : `<label>Description when the page is shared
       <input type="text" id="kiln-ps-sharedesc" value="${escapeHtml(cur.shareDescription)}" maxlength="300"></label>`}
-    <label>Social image URL (for link previews, optional)
-      <input type="text" id="kiln-ps-ogimg" value="${escapeHtml(cur.ogImage || '')}" placeholder="/assets/img/social.jpg"></label>
+    ${open && mode === 'admin' ? `<label class="kiln-check"><input type="checkbox" id="kiln-ps-hidden"${cur.hidden ? ' checked' : ''}> Keep this page out of search engines</label>` : ''}
+    ${open ? lookHtml({ picks: true }) : ''}
     <div class="kiln-modal-actions">
       <button class="kiln-btn-ghost" data-close>Cancel</button>
       <button class="kiln-btn-publish" id="kiln-ps-go">Publish</button>
@@ -9625,21 +9710,45 @@ function pageSettingsPanel() {
         <span><strong>Delete this page</strong><small>Removes ${escapeHtml(state.page.path)} from the site.${listed ? ' Deleted pages, in Search &amp; jump, can bring it back.' : ''}</small></span>
         <button class="kiln-btn-ghost" id="kiln-ps-del">Delete page…</button>
       </div>` : ''}`);
-  const boxes = { title: 'title', description: 'desc', ogImage: 'ogimg', shareTitle: 'sharetitle', shareDescription: 'sharedesc' };
+  const boxes = { title: 'title', description: 'desc', shareTitle: 'sharetitle', shareDescription: 'sharedesc' };
   const inBoxes = () => Object.fromEntries(Object.entries(boxes).map(([k, id]) => [k, m.querySelector('#kiln-ps-' + id)?.value]));
-  const first = inBoxes();
+  const first = inBoxes(), status = m.querySelector('#kiln-ps-status'), tick = m.querySelector('#kiln-ps-hidden');
+  let picture;   // undefined: as it is, null: taken off, or the new one { url, base64, path }
+  const seen = open ? lookedAt(saysOfItself(state.page.text).address) : null;
+  const look = () => {
+    if (!open) return;
+    const now = inBoxes();
+    drawLook(m, { ...seen, ...now, hidden: tick ? tick.checked : cur.hidden, picture: picture === undefined ? shownPicture(cur.ogImage) : picture?.url || '' });
+  };
+  look();
+  m.addEventListener('input', look);
+  m.addEventListener('change', look);
+  if (open) {
+    m.querySelector('[data-look-pick]').onclick = () => pickShared((says) => { status.textContent = says; }, (made) => {
+      const name = placeOf(hrefOf(state.page.path.slice(top)), 'index.html').replace(/[^a-z0-9]+/gi, '-').replace(/^-+|-+$/g, '').toLowerCase() || 'home';
+      picture = { ...made, path: `${cfg.root ? cfg.root.replace(/^\/+|\/+$/g, '') + '/' : ''}assets/uploads/shared-${name}-${Date.now().toString(36)}.jpg` };
+      status.textContent = '';
+      look();
+    });
+    m.querySelector('[data-look-off]').onclick = () => { picture = cur.ogImage ? null : undefined; look(); m.querySelector('[data-look-pick]').focus({ preventScroll: true }); };
+  }
   m.querySelector('#kiln-ps-go').onclick = async () => {
-    // Only a box that was changed is written: whatever else the page says, and whatever somebody saved meanwhile, stays.
+    // Only what was changed is written: whatever else the page says, and whatever somebody saved meanwhile, stays.
     const changes = Object.fromEntries(Object.entries(inBoxes()).filter(([k, v]) => v !== first[k]));
-    const status = m.querySelector('#kiln-ps-status');
+    if (tick && tick.checked !== cur.hidden) changes.hidden = tick.checked;
+    // The services that show a shared link fetch the picture themselves, so its whole address is written.
+    if (picture !== undefined) changes.ogImage = picture && wholeAddress(`/${picture.path.slice(top)}`, new URL(seen.address).origin);
     if (cfg.sandbox) { status.textContent = demoSays('pagesettings'); return; }
     status.textContent = 'Publishing…';
     try {
-      const result = await whileSending(() => editFile(state.gh, cfg.repo, state.page.path, cfg.branch || 'main',
-        (text) => editHead(text, changes),
-        `Page settings: ${state.page.path} (via Kiln)`));
+      if (!Object.keys(changes).length) { status.textContent = 'Nothing changed.'; return; }
+      const result = await whileSending(() => publishSettings(changes, picture));
       if (result.unchanged) { status.textContent = 'Nothing changed.'; return; }
+      if (picture) (state.sharedHere ||= new Map()).set(new URL(changes.ogImage, location.href).pathname, picture.url);
+      picture = undefined;
       await loadPageSource();
+      Object.assign(cur, readHead(state.page.text));
+      Object.assign(first, inBoxes());
       journalAdd({ type: 'compare', target: location.pathname, expect: djb2(result.text), desc: 'Page settings', sha: result.commit?.sha });
       status.textContent = 'Saved ✓ You can close this. Kiln will say when it is live.';
     } catch (err) { status.textContent = stopped(err, 'published', typedIn(m)) || notDone('The settings were not published.', err); }
@@ -13961,6 +14070,6 @@ body:has(#kiln-topbar){padding-top:56px!important}
 #kiln-previewbar>span{flex:1 1 100%}
 #kiln-previewbar button{flex:1 1 0}
 #kiln-scope-note,#kiln-presence{max-width:60vw;bottom:calc(14px + env(safe-area-inset-bottom,0px))}
-}` + publishSheetCss(MOBILE_MQ) + imagePickerCss(MOBILE_MQ) + FRAMES_CSS + CROP_CSS;
+}` + publishSheetCss(MOBILE_MQ) + imagePickerCss(MOBILE_MQ) + FRAMES_CSS + CROP_CSS + LOOK_CSS;
   document.head.appendChild(style);
 }

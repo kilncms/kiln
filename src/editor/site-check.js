@@ -20,6 +20,7 @@
  * Pure of the page but for the dialog at the end; tested in node
  * (test/site-check.test.js).
  */
+import { hidesPage } from '../engine.js';
 import { parse } from 'parse5';
 import { commitFresh, getFile } from '../github.js';
 import { lookAtSite, isOwnPage } from './new-from-site.js';
@@ -36,7 +37,6 @@ const ROWS_SHOWN = 6;
 
 const attr = (n, name) => n.attrs?.find(a => a.name === name)?.value;
 const words = (n) => { let t = ''; (function walk(x) { if (x.nodeName === '#text') t += x.value; else if (x.tagName === 'img') t += ` ${attr(x, 'alt') || ''} `; for (const c of x.childNodes || []) walk(c); })(n); return t.replace(/\s+/g, ' ').trim(); };
-const hides = (content) => /(?:^|[\s,])(?:noindex|none)(?:$|[\s,])/i.test(String(content || ''));
 
 /** What a page's file holds of what is checked: { title, description, hidden, ids, links, pictures }. */
 export function factsOf(html) {
@@ -53,7 +53,7 @@ export function factsOf(html) {
       if (n.tagName === 'meta') {
         const name = String(attr(n, 'name') || '').toLowerCase();
         if (name === 'description') f.description ||= String(attr(n, 'content') || '').trim();
-        if ((name === 'robots' || name === 'googlebot') && hides(attr(n, 'content'))) f.hidden = true;
+        if ((name === 'robots' || name === 'googlebot') && hidesPage(attr(n, 'content'))) f.hidden = true;
       }
       quiet = quiet || attr(n, 'aria-hidden') === 'true' || attr(n, 'hidden') !== undefined || ['presentation', 'none'].includes(attr(n, 'role'));
       if (n.tagName === 'a') {
@@ -287,7 +287,7 @@ const HEADS = {
 /** Why it matters, or what to do: one line under the heading. */
 const WHYS = {
   closed: 'The site’s robots.txt says “Disallow: /”. Google leaves such a site out.',
-  hidden: 'They carry “noindex”, so Google leaves them out. That is right for a page nobody should find.',
+  hidden: 'They carry “noindex”, so Google leaves them out. That is right for a page nobody should find. Page settings can show it again.',
   untitled: 'The title is the line people press in Google. Page settings has it.',
   twice: 'In Google nobody can tell them apart. Page settings has the title.',
   undescribed: 'Google then picks some words from the page. Page settings has it.',

@@ -17,10 +17,11 @@
  * Pure of the page, and tested in node (test/site-map.test.js).
  */
 import { parse } from 'parse5';
-import { SITEMAP, isSitemapPath, readSitemap, neighbours, withPageInSitemap, newSitemap, pathIn, shutsOut } from '../sitemap.js';
+import { SITEMAP, isSitemapPath, readSitemap, neighbours, withPageInSitemap, withoutFromSitemap, newSitemap, pathIn, shutsOut } from '../sitemap.js';
 import { placeOf } from '../place.js';
 import { attrOf, find, findAll } from './page-from-page.js';
 import { isOwnPage, hrefOf } from './new-from-site.js';
+import { hidesPage } from '../engine.js';
 
 export const ROBOTS = 'robots.txt';
 export const SITEMAP_PAGES_MAX = 100;   // a new sitemap reads this many pages, and lists no page it has not read
@@ -33,7 +34,7 @@ const isHtml = (rel) => /\.html?$/i.test(rel);
 export function saysOfItself(html) {
   const doc = parse(String(html ?? ''));
   const metas = findAll(doc, n => n.tagName === 'meta');
-  const hidden = metas.some(n => /^(?:robots|googlebot)$/i.test(attrOf(n, 'name') || '') && /(?:^|[\s,])(?:noindex|none)(?:$|[\s,])/i.test(attrOf(n, 'content') || ''));
+  const hidden = metas.some(n => /^(?:robots|googlebot)$/i.test(attrOf(n, 'name') || '') && hidesPage(attrOf(n, 'content')));
   const canonical = String(attrOf(find(doc, n => n.tagName === 'link' && /(?:^|\s)canonical(?:\s|$)/i.test(attrOf(n, 'rel') || '')) || {}, 'href') || '').trim();
   return { hidden, canonical, address: canonical || String(attrOf(metas.find(n => /^og:url$/i.test(attrOf(n, 'property') || attrOf(n, 'name') || '')) || {}, 'content') || '').trim() };
 }
@@ -165,13 +166,28 @@ export async function sitemapChanges({ files, file, add, make = null, editor = f
   return changes;
 }
 
+/** The site's own files in a repository: { files, file }, by their place in the site. */
+function inFolder(there, read, root) {
+  const files = new Map([...there].filter(([p]) => p.startsWith(root)).map(([p, sha]) => [p.slice(root.length), sha]));
+  return { files, file: async (rel) => (files.has(rel) ? read(root + rel, files.get(rel)).catch(err => { if (err.code === 'NOT_UTF8') return null; throw err; }) : null) };
+}
+
 /**
  * The same for a change commitFresh works out: the files to write along,
  * [{ path, text }]. `there` is every file of the repository with its version
  * (a Map), `read(path, sha)` reads one, `root` is the site's folder ('site/').
  */
 export async function sitemapAlong({ there, read, root = '', add, make = null, editor = false, now }) {
-  const files = new Map([...there].filter(([p]) => p.startsWith(root)).map(([p, sha]) => [p.slice(root.length), sha]));
-  const file = async (rel) => (files.has(rel) ? read(root + rel, files.get(rel)).catch(err => { if (err.code === 'NOT_UTF8') return null; throw err; }) : null);
+  const { files, file } = inFolder(there, read, root);
   return (await sitemapChanges({ files, file, add, make, editor, ...(now ? { now } : {}) })).map(c => ({ path: root + c.rel, text: (c.bom ? '\ufeff' : '') + c.after }));
+}
+
+/** And for a page that is kept out of search engines from now on: the site's sitemaps without it, [{ path, text }]. */
+export async function sitemapWithout({ there, read, root = '', rel }) {
+  const { files, file } = inFolder(there, read, root), out = [];
+  for (const name of (await sitemapFiles({ files, file })).names) {
+    const f = await file(name), text = f && withoutFromSitemap(f.text, rel, files);
+    if (f && text !== f.text) out.push({ path: root + name, text: (f.bom ? '\ufeff' : '') + text });
+  }
+  return out;
 }

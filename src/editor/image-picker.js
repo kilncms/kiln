@@ -127,7 +127,7 @@ const el = (tag, cls, text) => {
  * Open the dialog.
  *
  * deps: {
- *   modal(html)
+ *   modal(html), title    the dialog, and its heading when it is not a picture on the page that is replaced
  *   upload()                the existing file-picker upload for this image
  *   choose(image)           the person picked { url, name, ... }
  *   request(method, path)   the GitHub transport, or null when there is no repository (the demo)
@@ -137,7 +137,7 @@ const el = (tag, cls, text) => {
  * }
  */
 export function openImagePicker(deps) {
-  const m = deps.modal(`<h3>Replace this picture</h3>
+  const m = deps.modal(`<h3>${deps.title || 'Replace this picture'}</h3>
     <div class="kiln-tabs" role="tablist">
       <button class="kiln-tab kiln-tab-on" type="button" role="tab" id="kiln-pick-tab-upload" aria-selected="true">Upload</button>
       <button class="kiln-tab" type="button" role="tab" id="kiln-pick-tab-site" aria-selected="false">From this site</button>
