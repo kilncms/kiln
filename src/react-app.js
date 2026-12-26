@@ -27,7 +27,7 @@
 import { parse } from '@babel/parser';
 import { placeKind } from './adapters/app-address.js';
 import { isWordsFile } from './adapters/words-file.js';
-import { appSettings, changeReact, checkReactChange, passingParts, placesKept, skippedPath, tallyReact, wordsImportOf, wordsPathFor, withWordsBack, WORDS_NAME } from './react-firstpass.js';
+import { appSettings, SETTINGS_FILES, changeReact, checkReactChange, passingParts, placesKept, skippedPath, tallyReact, wordsImportOf, wordsPathFor, withWordsBack, WORDS_NAME } from './react-firstpass.js';
 
 export const REACT_KINDS = Object.freeze({ vite: 'Vite', start: 'TanStack Start', next: 'Next.js' });
 /** More component files than this is the setup tool's job: each one is a request to GitHub. */
@@ -289,8 +289,8 @@ export function reactPassFiles(paths, base = '') {
   // A name that starts with a dot is a leftover of somebody's computer (._Hero.tsx), not a component.
   const own = paths.filter(p => p.startsWith(root) && !NOT_THE_APP.test(p.slice(root.length)) && !/(?:^|\/)\.[^/]*$/.test(p));
   return {
-    settings: ['package.json', 'tsconfig.json', 'tsconfig.app.json'].map(n => root + n).filter(p => own.includes(p)),
-    components: own.filter(p => { const why = skippedPath(p); return why === null || why === 'ui'; }).sort(),
+    settings: SETTINGS_FILES.map(n => root + n).filter(p => paths.includes(p)),
+    components: own.filter(p => { if (SETTINGS_FILES.includes(p.slice(root.length))) return false; const why = skippedPath(p); return why === null || why === 'ui'; }).sort(),
   };
 }
 
@@ -330,10 +330,10 @@ export function reactWordsFiles(files, paths, base = '') {
 export function planReactPass(files, paths = [], { base = '' } = {}) {
   const settings = appSettings(files, { base });
   const passes = passingParts(files, { base });
-  const options = { base, passes, ...(settings.lists ? {} : { lists: false }) };
-  const looked = files.filter(f => skippedPath(f.path) === null);
+  const options = { base, passes, ...(settings.lists ? {} : { lists: false }), ...(settings.typedRoutes ? { typedRoutes: true } : {}) };
+  const looked = files.filter(f => skippedPath(f.path) === null && !SETTINGS_FILES.includes(base ? f.path.slice(base.length + 1) : f.path));
   const report = tallyReact(looked, options);
-  const none = { report, changes: [], react: { pieces: 0, files: 0, left: [] } };
+  const none = { report, changes: [], react: { pieces: 0, pictures: 0, links: 0, files: 0, left: [] } };
   if (!settings.json) return { ...none, report: { ...report, blocked: settings.why } };
 
   // Files and folders that are there, without regard to capitals: two names that differ only there are one file on many computers.
@@ -352,7 +352,7 @@ export function planReactPass(files, paths = [], { base = '' } = {}) {
   };
 
   const changes = [], left = [];
-  let pieces = 0, components = 0;
+  let pieces = 0, pictures = 0, links = 0, components = 0;
   const there = new Set(paths), textOf = new Map(files.map(f => [f.path, f.text]));
   const readers = new Map();                // words file -> how many components read it
   for (const f of files) {
@@ -392,11 +392,16 @@ export function planReactPass(files, paths = [], { base = '' } = {}) {
     if (wrong) { left.push({ path: f.path, why: 'unsafe' }); continue; }
     hold(name);
     changes.push({ path: f.path, mode: f.mode || '100644', text: c.text }, { path: name, mode: '100644', text: c.wordsText });
-    pieces += back ? c.pieces.length - back.refs.filter(r => !placeKind(r.pointer.slice(1).split('/'))).length : c.pieces.length;
+    const words = new Set(c.pieces.map(p => p.pointer)), had = (back?.refs || []).map(r => c.moved.find(m => m.start <= r.start && r.end <= m.end)?.pointer);
+    for (const m of c.moved) {
+      if (had.includes(m.pointer)) continue;
+      const kind = words.has(m.pointer) ? null : placeKind(m.pointer.slice(1).split('/'));
+      if (!kind) pieces++; else if (kind === 'src') pictures++; else if (kind === 'href') links++;      // a description belongs to its picture
+    }
     components++;
   }
   left.sort((x, y) => (x.path < y.path ? -1 : 1));
-  return { report, changes, react: { pieces, files: components, left } };
+  return { report, changes, react: { pieces, pictures, links, files: components, left } };
 }
 
 // ── What the owner is told ───────────────────────────────────────────────────
@@ -438,41 +443,48 @@ export function reactLeftSentence(report) {
   if (parts.length === 1) return k === 1 ? `1 more text stays in the code, because it ${parts[0][1]}.` : `${k} more texts stay in the code, because they ${parts[0][2]}.`;
   return `${k} more texts stay in the code: ${listOf(parts.map(([n, one, many]) => `${n} ${n === 1 ? one : many}`))}.`;
 }
+/** '48 texts, 3 pictures and 12 links': only what there is. `as`: how the last two are called. */
+export const reactWhat = ({ pieces = 0, pictures = 0, links = 0 }, as = ['picture', 'link']) => listOf([
+  [pieces, 'text', 'texts'], [pictures, as[0], as[0] + (as[0].endsWith('s') ? 'es' : 's')], [links, as[1], as[1] + (as[1].endsWith('s') ? 'es' : 's')],
+].filter(([n]) => n).map(([n, one, many]) => count(n, one, many)));
+/** What stays in the code, texts first, then pictures and links: a sentence for each that there is. */
+export function reactLeftSentences(report) {
+  const pictures = Number(report.picturesLeft) || 0, links = Number(report.linksLeft) || 0, one = pictures + links === 1;
+  return [reactLeftSentence(report), pictures + links ? `${reactWhat({ pictures, links })} ${one ? 'stays' : 'stay'} in the code, because ${one ? 'it comes' : 'they come'} from a database or the app does something of its own with ${one ? 'it' : 'them'}.` : ''].filter(Boolean);
+}
 const couldNotRead = (n) => `Kiln could not read ${count(n, 'file', 'files')} of this app, so ${n === 1 ? 'it is' : 'they are'} not counted.`;
 
 /** The sentences under the report, when there is nothing Kiln can move. */
 export function reactReportSentences(report) {
   if (report.blocked) return ['This app is set up in a way that does not let Kiln move its words out of the code. Nothing was changed. A developer can allow it: with "resolveJsonModule": true in tsconfig.json, the app\'s code can read the files Kiln edits.'];
-  const marked = Number(report.left.marked) || 0;
+  const marked = reactWhat({ pieces: Number(report.left.marked) || 0, pictures: report.picturesMarked, links: report.linksMarked });
   const out = [marked
-    ? `Kiln has nothing more to mark by itself in this app. ${count(marked, 'text can', 'texts can')} be edited already.`
-    : 'Kiln found no text in this app\'s code that it can mark by itself.'];
-  const left = reactLeftSentence(report);
-  if (left) out.push(left);
+    ? `Kiln has nothing more to mark by itself in this app. ${marked} can be edited already.`
+    : 'Kiln found no text, picture or link in this app\'s code that it can mark by itself.'];
+  out.push(...reactLeftSentences(report));
   if (report.unread.length) out.push(couldNotRead(report.unread.length));
   return out;
 }
 
 /** What the owner reads before the change is made. */
 export function reactBeforeSentences(plan) {
-  const { pieces: n, files: f } = plan.react;
-  const out = [`Kiln will move ${count(n, 'text', 'texts')} out of ${count(f, 'file', 'files')} of this app's code into ${f === 1 ? 'a file' : 'files'} it can edit, and leave ${n === 1 ? 'it' : 'each one'} showing in the same place. Your pages will look the same. Press Mark them to make this change.`];
-  const left = reactLeftSentence(plan.report);
-  if (left) out.push(left);
+  const { pieces: n, pictures = 0, links = 0, files: f } = plan.react;
+  const stays = pictures + links ? 'everything on your pages in the same place' : `${n === 1 ? 'it' : 'each one'} showing in the same place`;
+  const out = [`Kiln will move ${reactWhat(plan.react, ['picture address', 'link address'])} out of ${count(f, 'file', 'files')} of this app's code into ${f === 1 ? 'a file' : 'files'} it can edit, and leave ${stays}. Your pages will look the same. Press Mark them to make this change.`];
+  out.push(...reactLeftSentences(plan.report));
   if (plan.report.unread.length) out.push(couldNotRead(plan.report.unread.length));
   return out;
 }
 
 /** What they read after it is made. `publisher` is publisherOf's answer. */
 export function reactAfterSentences(plan, { publisher = null } = {}) {
-  const { pieces: n, left } = plan.react;
-  const it = n === 1 ? 'it' : 'any of them';
-  const out = [`${count(n, 'text', 'texts')} can now be edited. ${publisher
+  const { pieces: n, pictures = 0, links = 0, left } = plan.react;
+  const it = n + pictures + links === 1 ? 'it' : 'any of them';
+  const out = [`${reactWhat(plan.react)} can now be edited. ${publisher
     ? `This change goes live when you press Publish in ${publisher}. Then open your site's address with /kiln at the end, sign in and click ${it}.`
     : `Your site is building again. When it is done, open your site's address with /kiln at the end, sign in and click ${it}.`}`];
   if (publisher) out.push(`Each edit you save in Kiln also goes live when you press Publish in ${publisher}.`);
-  const stays = reactLeftSentence(plan.report);
-  if (stays) out.push(stays);
+  out.push(...reactLeftSentences(plan.report));
   if (left.length) out.push(reactLeftAlone(left));
   return out;
 }
@@ -492,6 +504,6 @@ export function reactAfter({ publisher = null, hosted = false } = {}) {
     publisher ? `Kiln is in your repository. It goes live when you press Publish in ${publisher}. Then open your site's address with /kiln at the end and sign in.`
       : hosted ? 'Kiln is in your repository.'
         : 'Kiln is in your repository. Your host is building the site again, which usually takes a minute or two. Then open your site\'s address with /kiln at the end and sign in.',
-    'Nothing on your pages can be edited yet. Press Mark what can be edited, and Kiln shows which texts it can take.',
+    'Nothing on your pages can be edited yet. Press Mark what can be edited, and Kiln shows which texts, pictures and links it can take.',
   ];
 }

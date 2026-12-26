@@ -931,14 +931,14 @@ function study(text, path, options = {}) {
  * `inLists` that belong to a picture that is left.
  */
 function addressesOf(f, opts, inLists) {
-  const taken = new Map(), state = new Map(), more = { pictures: 0, links: 0, picturesLeft: 0, linksLeft: 0 };
+  const taken = new Map(), state = new Map(), more = { pictures: 0, links: 0, picturesLeft: 0, linksLeft: 0, picturesMarked: 0, linksMarked: 0 };
   const listed = new Map();             // attribute -> the string of a list it is
   for (const l of inLists) for (const m of l.moved) for (const x of m.addresses) listed.set(x.attr, { list: l, m, x });
   for (const el of f.elements) {
     const what = addressed(f, el), attr = what && attrNamed(el, what.name);
     if (!attr) continue;
     const on = canAddress(f, el, opts), from = on && listed.get(attr), is = on && !from ? addressOf(f, codeOf(attr), on.kind) : null;
-    if (attrNamed(el, ATTRS_ATTR)) { state.set(el, 'marked'); continue; }
+    if (attrNamed(el, ATTRS_ATTR)) { more[what.kind === 'src' ? 'picturesMarked' : 'linksMarked']++; state.set(el, 'marked'); continue; }
     if (!from && !is) { more[what.kind === 'src' ? 'picturesLeft' : 'linksLeft']++; state.set(el, 'left'); continue; }
     more[what.kind === 'src' ? 'pictures' : 'links']++;
     state.set(el, 'taken');
@@ -991,7 +991,7 @@ export function readReact(text, path = 'Component.tsx', options = {}) {
  * left }] }, perFile with the most safe text first.
  */
 export function tallyReact(files, options = {}) {
-  const out = { files: 0, skipped: 0, total: 0, safe: 0, strings: 0, left: Object.fromEntries(REASONS.map(r => [r, 0])), unread: [], perFile: [], pictures: 0, links: 0, picturesLeft: 0, linksLeft: 0 };
+  const out = { files: 0, skipped: 0, total: 0, safe: 0, strings: 0, left: Object.fromEntries(REASONS.map(r => [r, 0])), unread: [], perFile: [], pictures: 0, links: 0, picturesLeft: 0, linksLeft: 0, picturesMarked: 0, linksMarked: 0 };
   for (const file of files || []) {
     const r = readReact(file?.text, file?.path, options);
     if (r.skipped) { out.skipped++; continue; }
@@ -999,7 +999,7 @@ export function tallyReact(files, options = {}) {
     if (r.unread) { out.unread.push(file?.path); continue; }
     out.total += r.total; out.safe += r.safe.length; out.strings += r.more.strings;
     for (const k of REASONS) out.left[k] += r.left[k];
-    for (const k of ['pictures', 'links', 'picturesLeft', 'linksLeft']) out[k] += r.more[k];
+    for (const k of ['pictures', 'links', 'picturesLeft', 'linksLeft', 'picturesMarked', 'linksMarked']) out[k] += r.more[k];
     out.perFile.push({ path: file.path, total: r.total, safe: r.safe.length, left: { ...r.left } });
   }
   out.unread.sort();
@@ -1135,11 +1135,19 @@ function handsOn(f, fn, opts) {
  * package.json and tsconfig files. Answers { json, lists, why }: json is false
  * when its type check would refuse an import of a .json file, lists is false
  * when a type check would refuse `kilnWords.features[0].title`, even one the
- * build does not run; then change it with `{ lists: false }`.
+ * build does not run; then change it with `{ lists: false }`. typedRoutes is
+ * there, and true, when Next.js checks every link of the app against its pages
+ * (next.config, to be among `files`): an address read from a file is refused then.
  */
+const NEXT_CONFIGS = ['next.config.ts', 'next.config.mjs', 'next.config.js', 'next.config.cjs'];
+export const SETTINGS_FILES = ['package.json', 'tsconfig.json', 'tsconfig.app.json', ...NEXT_CONFIGS];
 export function appSettings(files, { base = '' } = {}) {
   const root = base ? `${base}/` : '';
   const textOf = (name) => (files || []).find(x => x?.path === root + name)?.text;
+  const typed = NEXT_CONFIGS.some(n => /\btypedRoutes\b\s*["']?\s*:(?!\s*false\b)/.test(textOf(n) || ''));
+  return { ...typesOf(textOf), ...(typed && { typedRoutes: true }) };
+}
+function typesOf(textOf) {
   const loose = (t) => { try { return JSON.parse(String(t).replace(/"(?:[^"\\]|\\.)*"|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, m => (m[0] === '"' ? m : '')).replace(/,(\s*[}\]])/g, '$1')); } catch { return null; } };
   const pkg = loose(textOf('package.json')) || {};
   const build = String(pkg.scripts?.build || '');

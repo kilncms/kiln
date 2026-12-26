@@ -42,7 +42,7 @@
 
 import { autotag, onlyAddsMarks } from '../src/autotag.js';
 import { tallyAstro, changeAstro, checkAstroChange } from '../src/astro-firstpass.js';
-import { planReactPass, reactPassFiles, reactWordsFiles, reactReportSentences, reactLeftAlone, reactBeforeSentences, reactAfterSentences, publishInOf, MAX_REACT_FILES, MAX_REACT_BYTES, MAX_REACT_TOTAL } from '../src/react-app.js';
+import { planReactPass, reactPassFiles, reactWordsFiles, reactReportSentences, reactLeftAlone, reactBeforeSentences, reactAfterSentences, reactWhat, publishInOf, MAX_REACT_FILES, MAX_REACT_BYTES, MAX_REACT_TOTAL } from '../src/react-app.js';
 import { frontmatterRange, readFrontmatterValue } from '../src/adapters/frontmatter.js';
 import { readPages, commitChange, inTurn, readText, MAX_ASTRO_FILES, MAX_PAGE_BYTES } from './prepare.js';
 
@@ -290,7 +290,7 @@ export function publicFirstPass(plan, { repo } = {}) {
   if (plan.react) {
     // The same fields as for a site Astro builds, just below.
     if (plan.state === 'ready') {
-      out.move = { pieces: plan.react.pieces, files: plan.react.files };
+      out.move = { pieces: plan.react.pieces, pictures: plan.react.pictures, links: plan.react.links, files: plan.react.files };
       out.sentences = reactBeforeSentences(plan);
     }
     if (plan.react.left.length) {
@@ -353,11 +353,11 @@ async function applyAstroChange({ token, repo, plan, author }) {
 
 /** The change for an app React draws: every changed component and every new words file in one commit, in the owner's name. */
 async function applyReactChange({ token, repo, plan, author }) {
-  const { pieces, files } = plan.react;
-  const message = `Mark what can be edited\n\n${count(pieces, 'text', 'texts')} in ${count(files, 'component file', 'component files')} moved into files Kiln can edit. `
-    + `Each one shows in the same place as before. Made from the Kiln dashboard by ${author.name}.`;
+  const { pieces, pictures, links, files } = plan.react;
+  const message = `Mark what can be edited\n\n${reactWhat(plan.react, ['picture address', 'link address'])} in ${count(files, 'component file', 'component files')} moved into files Kiln can edit. `
+    + `${pictures + links ? 'The pages show the same as before' : 'Each one shows in the same place as before'}. Made from the Kiln dashboard by ${author.name}.`;
   const commit = await commitChange({ token, repo, branch: plan.branch, head: plan.head, treeSha: plan.treeSha, texts: plan.changes, message, author });
-  return { ...commit, pages: files, pieces };
+  return { ...commit, pages: files, pieces, pictures, links };
 }
 
 /** What the owner reads after the press, on a site whose words were moved out of its code. `publisher`: src/react-app.js publisherOf. */

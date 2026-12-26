@@ -977,10 +977,8 @@ function writeReactPass(plan, { mod }, { dry = false } = {}) {
   if (!dry) for (const c of plan.changes) { mkdirSync(path.dirname(c.path), { recursive: true }); writeFileSync(c.path, c.text); }
   for (const c of changed) console.log(`  ${dry ? '~' : '✓'} ${c.path}`);
   stayed();
-  const n = plan.react.pieces;
-  ok(`${n} ${n === 1 ? 'text' : 'texts'} ${dry ? 'can be moved' : 'moved'} into files Kiln can edit, out of ${changed.length} ${changed.length === 1 ? 'file' : 'files'}${dry ? '   (dry run: nothing written)' : ''}`);
-  const stays = mod.reactLeftSentence(plan.report);
-  if (stays) info(stays);
+  ok(`${mod.reactWhat(plan.react, ['picture address', 'link address'])} ${dry ? 'can be moved' : 'moved'} into files Kiln can edit, out of ${changed.length} ${changed.length === 1 ? 'file' : 'files'}${dry ? '   (dry run: nothing written)' : ''}`);
+  for (const s of mod.reactLeftSentences(plan.report)) info(s);
   return dry ? [] : plan.changes.map(c => c.path);
 }
 
@@ -989,8 +987,7 @@ async function offerReactPass(react) {
   hr('Making the app\'s words editable');
   const plan = reactPass(react);
   if (!plan.changes.length) return writeReactPass(plan, react);
-  const n = plan.react.pieces;
-  console.log(`  Kiln can move ${n} ${n === 1 ? 'text' : 'texts'} out of ${plan.react.files} ${plan.react.files === 1 ? 'file' : 'files'} of the app's code into files it can edit.\n  Each one goes on showing in the same place, and your pages look the same.\n`);
+  console.log(`  Kiln can move ${react.mod.reactWhat(plan.react, ['picture address', 'link address'])} out of ${plan.react.files} ${plan.react.files === 1 ? 'file' : 'files'} of the app's code into files it can edit.\n  Everything stays in the same place, and your pages look the same.\n`);
   if (!await yes('Move them now? (review with git diff after)', 'y')) { info('not moved. Do it any time with: npx github:kilncms/kiln#release tag'); return []; }
   return writeReactPass(plan, react);
 }
