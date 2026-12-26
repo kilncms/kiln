@@ -166,6 +166,10 @@ test('the editor\'s rules for a words file', () => {
   assert.equal(isBody(p('src/kiln/components/Card.json#/body')), false);
   assert.equal(isBody(p('src/content/posts/a.md#/body')), true);
   assert.equal(sourceLabel(p('src/kiln/components/Questions.json#/questions/0/q')), 'Questions 1 q · Questions');
+  for (const [at, says] of [['h1', 'Heading'], ['h2_3', 'Heading'], ['h1/0', 'Heading'], ['p_2', 'Text'], ['button', 'Button'], ['navLink', 'Link'], ['features/0/title', 'Features 1 title']]) {
+    assert.equal(sourceLabel(p(`src/kiln/components/Hero.json#/${at}`)), `${says} · Hero`, at);
+  }
+  assert.equal(sourceLabel(p('src/content/site/home.md#/frontmatter/p')), 'P · Home', 'only an app\'s words files are named by tags');
   assert.match(skipSentence('too long'), /too long/);
 });
 

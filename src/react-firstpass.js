@@ -67,7 +67,9 @@ export const SOURCE_ATTR = 'data-kiln-source';
  * (`Build <span>faster</span> sites`). Its pointer leads to an array of strings: the
  * element's own pieces of text, in order. Nothing is wrapped, so everything
  * stays where it is (two texts that become one, `od{" "}`, can move the letters
- * after them by a hundredth of a point).
+ * after them by a hundredth of a point). `?at=0,2` after it says which of the
+ * element's children they are, counted from 0 as React counts them: text that
+ * code puts beside them (`© {year} Acme`) is so never taken for one.
  */
 export const PIECES_ATTR = 'data-kiln-pieces';
 
@@ -298,13 +300,26 @@ function runsOf(f, content) {
       let start = a.start, end = b.end;
       if (a.type === 'JSXText') { const m = /^[ \t\r\n]*/.exec(f.text.slice(a.start, a.end))[0]; if (/[\r\n]/.test(m)) start += m.length; }
       if (b.type === 'JSXText') { const m = /[ \t\r\n]*$/.exec(f.text.slice(b.start, b.end))[0]; if (/[\r\n]/.test(m)) end -= m.length; }
-      runs.push({ start, end, words: now.map(p => p.words || '').join('') });
+      runs.push({ start, end, words: now.map(p => p.words || '').join(''), parts: [...now] });
     }
     now = [];
   };
   for (const p of content.parts) { if (p.blank || p.words !== undefined) now.push(p); else close(); }
   close();
   return runs;
+}
+
+/** Which of the element's children each of these runs is, once it is one piece: blank lines and notes are no children. */
+function childrenAt(content, runs) {
+  const first = new Map(runs.map((r, i) => [r.parts[0], i])), rest = new Set(runs.flatMap(r => r.parts.slice(1)));
+  const at = [];
+  let n = 0;
+  for (const p of content.parts) {
+    if (p.blank || p.note || rest.has(p)) continue;
+    if (first.has(p)) at[first.get(p)] = n;
+    n++;
+  }
+  return at;
 }
 
 // ── Which element a mark ends up on ──────────────────────────────────────────
@@ -725,8 +740,9 @@ function study(text, path, options = {}) {
       if (why === 'marked') { leave('marked', el, said); continue; }
       if (c.odd) { leave('odd', el, said); continue; }
       if (c.code || c.tags || c.note) {
-        const runs = opts.pieces !== false && !why ? runsOf(f, c).filter(r => WORDY.test(r.words)) : [];
-        if (runs.length) taken.push({ kind: 'pieces', el, tag: landsOn(f, el, opts), runs });
+        // Children spread into the element cannot be counted.
+        const runs = opts.pieces !== false && !why && !c.parts.some(p => p.node.type === 'JSXSpreadChild') ? runsOf(f, c).filter(r => WORDY.test(r.words)) : [];
+        if (runs.length) taken.push({ kind: 'pieces', el, tag: landsOn(f, el, opts), runs, at: childrenAt(c, runs) });
         else leave(c.code || c.note ? 'mixed' : 'withTags', el, said);
         continue;
       }
@@ -1047,7 +1063,7 @@ export function changeReact(path, text, options = {}) {
           pieces.push({ pointer: pointerFor(at), words: r.words, line: f.lineOf(r.start) });
         });
         const p = attrPlace(t.el);
-        edits.push({ start: p, end: p, text: ` ${whole ? SOURCE_ATTR : PIECES_ATTR}="${wordsPath}#/${key}"` });
+        edits.push({ start: p, end: p, text: ` ${whole ? SOURCE_ATTR : PIECES_ATTR}="${wordsPath}#/${key}${whole ? '' : `?at=${t.at.join(',')}`}"` });
         continue;
       }
       const { root, moved, key } = e.list;
@@ -1227,9 +1243,12 @@ function rightMark(f, el, m, wordsPath, covered) {
   const c = contentOf(f, el), code = c.parts.filter(p => p.code).map(p => p.code);
   if (m.name.name === PIECES_ATTR) {
     if (v?.type !== 'StringLiteral' || !v.value.startsWith(prefix)) return false;
-    const key = v.value.slice(prefix.length), own = code.map(wordsPlace).filter(Boolean);
-    own.forEach(at => covered.add(pointerFor(at)));
-    return own.length > 0 && own.every((at, i) => at.length === 2 && at[0] === key && at[1] === i);
+    const [key, at] = v.value.slice(prefix.length).split('?at=');
+    const shown = c.parts.filter(p => !p.blank && !p.note), own = shown.map(p => (p.code ? wordsPlace(p.code) : null));
+    own.forEach(place => place && covered.add(pointerFor(place)));
+    const places = own.filter(Boolean);
+    return places.length > 0 && places.every((place, i) => place.length === 2 && place[0] === key && place[1] === i)
+      && at === own.flatMap((place, i) => (place ? [i] : [])).join(',');
   }
   if (c.words || c.tags || code.length !== 1) return false;
   const direct = wordsPlace(code[0]);

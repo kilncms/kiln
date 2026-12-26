@@ -23,6 +23,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, 
 import { createServer } from 'node:http';
 import { join, extname } from 'node:path';
 import { createRequire } from 'node:module';
+import { piecesIn } from '../../src/editor/react-page.js';
 import { APPS, changesFor, fetchApp, filesOf, write } from './lib.mjs';
 
 if (!process.env.GITHUB_ACTIONS) { console.error('This installs and starts other people\'s code. It runs on GitHub\'s runner only.'); process.exit(2); }
@@ -146,7 +147,10 @@ async function open(browser, address, width, reword, links) {
       errors,
       text: await page.evaluate(() => document.body.innerText),
       tags: await page.evaluate(() => { const b = document.body.cloneNode(true); for (const x of b.querySelectorAll('script,style,link,template')) x.remove(); const w = document.createTreeWalker(b, NodeFilter.SHOW_COMMENT), gone = []; while (w.nextNode()) gone.push(w.currentNode); gone.forEach(x => x.remove()); for (const x of [b, ...b.querySelectorAll('*')]) { x.removeAttribute('data-kiln-source'); x.removeAttribute('data-kiln-pieces'); } b.normalize(); return b.innerHTML.replace(/\brecharts\d+-/g, 'recharts-').replace(/([\w-]+)-[\w-]{8}\.(png|jpe?g|webp|svg|avif|gif|mp4)/g, '$1.$2'); }),
-      marks: await page.evaluate(() => [...document.querySelectorAll('[data-kiln-source],[data-kiln-pieces]')].map(e => ({ to: e.getAttribute('data-kiln-source') || e.getAttribute('data-kiln-pieces'), pieces: e.hasAttribute('data-kiln-pieces'), text: e.textContent, own: [...e.childNodes].filter(n => n.nodeType === 3).map(n => n.data), kids: e.childElementCount, seen: !!e.offsetParent }))),
+      // `asked`: the words of a text in parts as the editor finds them, by what React keeps.
+      marks: await page.evaluate(`(() => { const piecesIn = ${piecesIn};
+        const at = (e) => (/\\?at=([\\d,]+)$/.exec(e.getAttribute('data-kiln-pieces') || '') || [0, ''])[1].split(',').map(Number);
+        return [...document.querySelectorAll('[data-kiln-source],[data-kiln-pieces]')].map(e => ({ asked: e.hasAttribute('data-kiln-pieces') ? (piecesIn(e, at(e)) || []).map(p => p.node.isConnected && p.node.data === p.words ? p.words : '') : null,  to: e.getAttribute('data-kiln-source') || e.getAttribute('data-kiln-pieces'), pieces: e.hasAttribute('data-kiln-pieces'), text: e.textContent, own: [...e.childNodes].filter(n => n.nodeType === 3).map(n => n.data), kids: e.childElementCount, seen: !!e.offsetParent })); })()`),
       alive: await page.evaluate(() => [...document.querySelectorAll('body *')].some(e => Object.keys(e).some(k => k.startsWith('__reactFiber$')))),   // React has taken the page over
       boxes: await page.evaluate(() => [...document.body.querySelectorAll('*')].filter(e => !/^(?:script|style|link|template)$/i.test(e.tagName)).map(e => { const b = e.getBoundingClientRect(); return [b.x, b.y, b.width, b.height]; })),
       png: await page.screenshot({ fullPage: true, animations: 'disabled', timeout: 60000 }),
@@ -226,7 +230,7 @@ try {
       }
     }
   };
-  const valueAt = (to) => { const [file, at] = to.split('#'); return at.split('/').slice(1).reduce((o, k) => o?.[k], JSON.parse(readFileSync(join(dir, file), 'utf8'))); };
+  const valueAt = (to) => { const [file, at] = to.replace(/\?.*$/, '').split('#'); return at.split('/').slice(1).reduce((o, k) => o?.[k], JSON.parse(readFileSync(join(dir, file), 'utf8'))); };
   /** Every mark on the pages names the words its element shows. */
   const marksRight = (now, label) => {
     let bad = 0, n = 0, pieces = 0;
@@ -234,7 +238,7 @@ try {
       n++; if (m.pieces) pieces++;
       const v = valueAt(m.to);
       let k = -1;
-      const good = m.pieces ? Array.isArray(v) && v.every(s => (k = m.own.indexOf(s, k + 1)) >= 0) : m.text === v && m.kids === 0;
+      const good = m.pieces ? Array.isArray(v) && v.every(s => (k = m.own.indexOf(s, k + 1)) >= 0) && JSON.stringify(m.asked) === JSON.stringify(v) : m.text === v && m.kids === 0;
       if (!good) { bad++; if (bad < 6) console.log('mark', at, m, v); }
     }
     must(n > 0 && !bad, `${label}: ${n} marks on the pages, ${pieces} of them pieces; ${bad} name other words than their element shows`);

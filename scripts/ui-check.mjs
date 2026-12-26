@@ -4726,6 +4726,14 @@ async function runEntries(browser, size) {
     await page.keyboard.press('Escape');
     await page.waitForTimeout(200);
 
+    // Edits to content files can wait for a time of their own.
+    await menuItem('kiln-schedule');
+    await page.waitForTimeout(250);
+    const later = await modalText();
+    check(scope, '"Schedule for later…" is in the menu while edits to content files wait', /Publish (?:this edit|these \d+ edits) later/.test(later), later.replace(/\s+/g, ' ').slice(0, 160));
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(200);
+
     // Publish the new order.
     await press(page.locator('#kiln-publish-quick'));
     await page.waitForTimeout(450);
@@ -7039,9 +7047,9 @@ async function runReact(browser, size) {
   const built = new Map();
   for (const n of await readdir(new URL('built/assets/', APP))) built.set(n, await readFile(new URL(`built/assets/${n}`, APP), 'utf8'));
   const html = { app: await readFile(new URL('built/index.html', APP), 'utf8'), served: await readFile(new URL('built/served.html', APP), 'utf8') };
-  const HOME = 'src/kiln/pages/Home.json', NAV = 'src/kiln/components/Nav.json', ASKED = 'src/kiln/components/Questions.json', ABOUT = 'src/kiln/pages/About.json', ASK = 'src/kiln/components/Ask.json';
+  const HOME = 'src/kiln/pages/Home.json', NAV = 'src/kiln/components/Nav.json', ASKED = 'src/kiln/components/Questions.json', ABOUT = 'src/kiln/pages/About.json', ASK = 'src/kiln/components/Ask.json', PARTS = 'src/kiln/components/Parts.json';
   const words = {};
-  for (const f of [HOME, NAV, ASKED, ABOUT, ASK]) words[f] = await readFile(new URL(f, APP), 'utf8');
+  for (const f of [HOME, NAV, ASKED, ABOUT, ASK, PARTS]) words[f] = await readFile(new URL(f, APP), 'utf8');
 
   const visit = async (start, fn, { signed = 'editor', keep = null } = {}) => {
     const context = keep || await browser.newContext({ viewport: size, isMobile: phone, hasTouch: phone });
@@ -7147,7 +7155,7 @@ async function runReact(browser, size) {
 
   await visit(AT, async ({ page, worker, shot }) => {
     const first = await page.evaluate(() => ({ marked: document.querySelectorAll('[data-kiln-source]').length, open: document.querySelectorAll('.kiln-field').length }));
-    check(scope, 'every marked text the app drew can be edited', first.marked === 19 && first.open === 19, JSON.stringify(first));
+    check(scope, 'every marked text the app drew can be edited', first.marked === 25 && first.open === 25, JSON.stringify(first));
     await shot('open');
 
     // ── typing while the app draws again ───────────────────────────────────
@@ -7400,6 +7408,41 @@ async function runReact(browser, size) {
   });
 
   // ── a page drawn on a server, taken over late ────────────────────────────
+  // ── words with a colored word, a number or a picture beside them ─────────
+  for (const start of [AT, `${AT}served`]) await visit(start, async ({ page, worker, shot }) => {
+    const at = (i) => `${PARTS}#/${i}`;
+    const said = (q) => page.locator(`.parts ${q}`).evaluate(el => ({ text: el.textContent, tags: [...el.children].filter(c => c.localName !== 'kiln-text').map(c => c.localName).join() }));
+    await part(page, at('h2/0')).waitFor({ timeout: 15000 });
+    let now = await said('h2');
+    check(scope, 'words around a colored word: the line reads as before, and each part can be edited', now.text === 'Bread for slow mornings' && now.tags === 'em' && (await shows(page, at('h2/0'))).field && (await shows(page, at('em'))).field && (await shows(page, at('h2/1'))).field, JSON.stringify(now));
+    await retype(page, at('h2/0'), 'Loaves for');
+    now = await said('h2');
+    check(scope, 'the part before it is typed: the space towards the colored word stays', now.text === 'Loaves for slow mornings' && now.tags === 'em' && (await shows(page, at('h2/0'))).staged, JSON.stringify(now));
+    await retype(page, at('em'), 'quiet');
+    await open(page, at('h2/1')); await page.keyboard.press(all); await page.keyboard.press('Backspace'); await page.keyboard.type('Sundays'); await page.evaluate(() => window.__app.again()); await page.waitForTimeout(80); await page.keyboard.type(' at home');
+    await done(page);
+    now = await said('h2');
+    check(scope, 'all of it deleted and typed anew, while the app draws again', now.text === 'Loaves for quiet Sundays at home' && now.tags === 'em', JSON.stringify(now));
+    await shot('parts');
+    // The app puts a part before the words, changes the number between them, and takes the part away again.
+    await retype(page, at('p/1'), 'days every week');
+    await useIt(page, at('key/0'));
+    now = await said('.week');
+    check(scope, 'the app puts a word in front and changes the number: both stand where they belong, beside the change', now.text === 'Now: Open 7 days every week' && now.tags === 'b' && (await shows(page, at('b'))).field, JSON.stringify(now));
+    await useIt(page, at('key/0'));
+    now = await said('.week');
+    check(scope, 'and takes it away again', now.text === ' Open 6 days every week' && now.tags === '', JSON.stringify(now));
+    await page.evaluate(() => window.__app.anew()); await page.waitForTimeout(200);
+    now = [await said('h2'), await said('.week'), await said('.key')];
+    check(scope, 'the changes are there after the app drew the page anew', now.map(n => n.text).join('|') === 'Loaves for quiet Sundays at home| Open 6 days every week| Show the holidays' && now[2].tags === 'svg', JSON.stringify(now));
+    await open(page, at('h2/0')); await page.keyboard.press(all); await page.keyboard.press('Backspace'); await done(page);
+    now = await said('h2');
+    check(scope, 'a part cannot be left empty', now.text === 'Loaves for quiet Sundays at home' && /was not kept/.test(await statusLine(page)), `${JSON.stringify(now)} ${await statusLine(page)}`);
+    await publish(page);
+    const is = JSON.parse(worker.files[PARTS]);
+    check(scope, 'Publish writes each part in its place', worker.commits.length === 1 && worker.commits[0].edits.length === 4 && !worker.commits[0].skipped.length && JSON.stringify(is) === JSON.stringify({ h2: ['Loaves for ', ' Sundays at home'], em: 'quiet', p: [' Open ', ' days every week'], b: 'Now:', key: [' Show the holidays'] }), JSON.stringify(is));
+  });
+
   await visit(`${AT}served`, async ({ page, worker, shot }) => {
     check(scope, 'React takes the page over and finds nothing changed in it', (await page.evaluate(() => Array.isArray(window.__mismatch) && window.__mismatch.length === 0)), JSON.stringify(await page.evaluate(() => window.__mismatch)));
     await retype(page, H1, 'Bread at seven');

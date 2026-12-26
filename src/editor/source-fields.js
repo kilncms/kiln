@@ -292,12 +292,21 @@ export function sourceLabel(parsed) {
   if (segs.length > 1 && (segs[0] === 'frontmatter' || segs[0] === 'data')) segs = segs.slice(1);
   // An entry's whole text is its text; a place in a list is counted from 1.
   // A field named for markup ("coverAlt", "cta.href") says what it is in words.
-  const what = isBodyPointer(parsed) ? 'Text' : upperFirst(readableName(segs.map(s => (/^\d+$/.test(s) ? String(Number(s) + 1) : s)).join(' '))
+  const what = isBodyPointer(parsed) ? 'Text' : partOfAnApp(parsed.path, segs) || upperFirst(readableName(segs.map(s => (/^\d+$/.test(s) ? String(Number(s) + 1) : s)).join(' '))
     .replace(/\b(href|alt|src)\b/gi, (m) => ({ href: 'link', alt: 'description', src: 'picture' })[m.toLowerCase()]));
   const parts = parsed.path.split('/');
   let file = parts.pop().replace(/\.[^.]+$/, '');
   if (/^index$/i.test(file) && parts.length) file = parts.pop();
   return `${what} · ${readableName(file)}`;
+}
+
+/** A text of an app is kept under the tag it stands in (h1, p_2; h1/0 for the first part of one): said as what it is. */
+const TAG_WORDS = { p: 'Text', button: 'Button', a: 'Link', link: 'Link', navlink: 'Link', li: 'List item', label: 'Label', legend: 'Label', td: 'Table cell', th: 'Table cell', blockquote: 'Quote', figcaption: 'Caption',
+  span: 'Words', em: 'Words', strong: 'Words', b: 'Words', i: 'Words', small: 'Words', div: 'Words' };
+function partOfAnApp(path, segs) {
+  if (!isWordsFile(path) || segs.length > 2 || (segs.length === 2 && !/^\d+$/.test(segs[1]))) return '';
+  const tag = segs[0].replace(/_\d+$/, '').toLowerCase();
+  return /^h[1-6]$/.test(tag) ? 'Heading' : Object.hasOwn(TAG_WORDS, tag) ? TAG_WORDS[tag] : '';
 }
 
 const upperFirst = (w) => w.charAt(0).toUpperCase() + w.slice(1);
