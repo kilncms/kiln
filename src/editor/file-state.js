@@ -112,7 +112,7 @@ export function styleDecls(style) {
 const pair = (h) => parseInt(h, 16);
 const spelled = (v) => String(v).toLowerCase()
   .replace(/#([0-9a-f]{3}|[0-9a-f]{6})(?![0-9a-f])/g, (_, h) => { const f = h.length === 3 ? h.replace(/./g, '$&$&') : h; return `rgb(${pair(f.slice(0, 2))},${pair(f.slice(2, 4))},${pair(f.slice(4))})`; })
-  .replace(/\s+/g, '').replace(/(^|[^\d.])\.(?=\d)/g, '$10.').replace(/(^|[^\d.])0px/g, '$10').replace(/'/g, '"');
+  .trim().replace(/\s+/g, ' ').replace(/ ?([(),/]) ?/g, '$1').replace(/(^|[^\d.])\.(?=\d)/g, '$10.').replace(/(^|[^\d.])0px/g, '$10').replace(/'/g, '"');
 /** One value, however it is spelled: a script that sets one declaration makes the browser write all of them anew, `#b45309` as `rgb(180, 83, 9)`. */
 export const sameValue = (a, b) => a === b || spelled(a) === spelled(b);
 

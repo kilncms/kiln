@@ -19,7 +19,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { page, all, setStyle } from './tiny-dom.js';
-import { insideAttrs, styleDecls, noteInside, noteList, noteAs, beginInside, settleInside, insideAsFile, fileTrue, asFileHtml,
+import { insideAttrs, sameValue, styleDecls, noteInside, noteList, noteAs, beginInside, settleInside, insideAsFile, fileTrue, asFileHtml,
   beginOn, endOn, ownStyle, settleOn, showStyle } from '../src/editor/file-state.js';
 import { writeInside, rememberInside } from '../src/editor/keep-inside.js';
 import { takeBase, readAttrs } from '../src/editor/baselines.js';
@@ -396,4 +396,9 @@ test('insideAttrs: a script that sets one declaration writes the others anew, an
   assert.equal(insideAttrs({ class: null, style: 'opacity: 1;' }, file, began).style, null, 'Clear took the look off; the opacity is the script’s');
   assert.equal(insideAttrs({ class: null, style: 'color: rgb(1, 2, 3); margin: 0px 0.5em; opacity: 1;' }, file, began).style, 'color: rgb(1, 2, 3); margin: 0 .5em;');
   assert.equal(insideAttrs({ class: null, style: 'opacity: 1;' }, { class: null, style: 'opacity:0' }, { class: null, style: 'opacity: 1;' }).style, 'opacity:0', 'what the script changed stays the file’s');
+});
+
+test('sameValue: one value however it is spelled, and no two values as one', () => {
+  for (const [a, b] of [['#B45309', 'rgb(180, 83, 9)'], ['#fff', 'rgb(255,255,255)'], ['0 .5em', '0px 0.5em'], ["'Inter', serif", '"Inter", serif'], ['translate(0, 4px)', 'translate(0px, 4px)']]) assert.ok(sameValue(a, b), `${a} is ${b}`);
+  for (const [a, b] of [['0 .5em', '0.5em'], ['1 2', '12'], ['10px', '1'], ['100px', '1'], ['#b45309', '#b45308'], ['1.05em', '1.5em']]) assert.ok(!sameValue(a, b), `${a} is not ${b}`);
 });
