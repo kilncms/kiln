@@ -140,7 +140,8 @@ import { hostingOn } from './hosting.js';
 import { keyInScope, hasSectionLimit, checkSectionWrite, strictUtf8FromB64, scheduledKeyRefusal, SECTION_REFUSALS } from './section-scope.js';
 import { adapterIds, getAdapter } from '../src/adapters/index.js';
 import { isWordsFile } from '../src/adapters/words-file.js';
-import { sourceModeRefusal, validateSourceRequest, refuseSourcePath, typedEditProblems, changedSinceRead, markdownProblems, picturesToCheck, duplicateCandidates, entryRequest, ENTRY_EXISTS, SOURCE_FILE_GONE, validateSourceSet, validateRevertSet, planSourceSet, SET_HEAD_MOVED, SET_NOTHING_APPLIED, wordsPutBack, WORDS_FILE_STAYS, sourcePathSensitive } from './source.js';
+import { parsePointer } from '../src/adapters/pointer.js';
+import { sourceModeRefusal, validateSourceRequest, refuseSourcePath, typedEditProblems, changedSinceRead, markdownProblems, picturesToCheck, duplicateCandidates, entryRequest, ENTRY_EXISTS, SOURCE_FILE_GONE, validateSourceSet, validateRevertSet, planSourceSet, SET_HEAD_MOVED, SET_NOTHING_APPLIED, wordsPutBack, WORDS_FILE_STAYS, sourcePathSensitive, appPlaces, componentsOf, bringsPicture, namesAddress } from './source.js';
 import { emailIn } from './replies-in.js';
 import { uploadProblem, editorFileKind, isUploadKind, base64Bytes, base64Head, UPLOAD_MAX_BYTES, FILE_MESSAGES } from '../src/file-policy.js';
 
@@ -415,12 +416,14 @@ async function routeRequest(request, env, ctx) {
       // (/source/history), and content-file edits can be scheduled.
       // `sourceSets`: /source/commit and /source/revert also take { files: [...] }
       // and write every file of the set as one commit (commitSourceSet).
+      // `sourceAddresses`: pictures and links of a React app can be changed. What may stand at such a place is
+      // decided from the words file (worker/source.js appPlaces), and a picture must be in the repository.
       // `ownerSessions`: an owner's GitHub sign-in can stay on this worker
       // (/auth/login keep=server, /auth/session, /auth/adopt), and the owner's
       // calls then go through /gh/* with a session, as an invited editor's do.
       // `emailSignIn`: this worker can send sign-in links (/email/*), so the
       // dashboard may offer them beside Continue with Google.
-      const basic = { ok: true, modes: ['html', 'source'], adapters: adapterIds(), version: WORKER_VERSION, aiConfigured: !!env.AI_API_KEY, memberSessions: true, renameMovesAll: true, sourceWas: true, sourceMarkdown: true, sourceMedia: true, sourceEntries: true, sourceSets: true, ownerSessions: true, emailSignIn: customerMailOn(env), keeps: keepsReady(env), brings: bringOn(env), ...deployedBuild(env) };
+      const basic = { ok: true, modes: ['html', 'source'], adapters: adapterIds(), version: WORKER_VERSION, aiConfigured: !!env.AI_API_KEY, memberSessions: true, renameMovesAll: true, sourceWas: true, sourceMarkdown: true, sourceMedia: true, sourceEntries: true, sourceSets: true, sourceAddresses: true, ownerSessions: true, emailSignIn: customerMailOn(env), keeps: keepsReady(env), brings: bringOn(env), ...deployedBuild(env) };
       // ?repo=: how people sign in at the site with that repository, for the sign-in card at its /kiln (src/kiln.js).
       // `ownerSignIn` holds the owner's ways: GitHub, or, where we keep the site's files, the ways an owner with no
       // GitHub account has (cloud.js, keptOwnerAtSite). The repository's name alone says which.
@@ -1782,6 +1785,8 @@ async function scheduleSourceCreate(request, env, body) {
   const v = validateSourceRequest({ file: source.file, edits: source.edits, adapter: source.adapter, actor }, { isSensitivePath, pathInScope });
   if (v.error) return json({ error: v.error, ...(v.detail !== undefined && { detail: v.detail }) }, v.status);
   if (!hasGrant(actor, 'schedule')) return grantRefusal('schedule');
+  // Judged again from the file when it goes out; somebody kept to some parts of pages hears it now.
+  if (v.limited && v.adapter.id === 'react' && namesAddress(v.cleanEdits)) return sectionRefused(SECTION_REFUSALS.otherFile, v.file);
   const bad = typedEditProblems(v.cleanEdits, { safeUrl, checkFragment });
   if (bad.length) return json({ error: 'a scheduled edit is not one the file can take', skipped: bad }, 422);
   const when = Date.parse(at);
@@ -1923,7 +1928,7 @@ async function runDueSchedules(env) {
         try {
           const h = await installationHeaders(env, target);
           if (!h) continue;
-          const vs = validateSourceRequest({ file: v.path, edits: v.edits, adapter: v.adapter, actor: { name: v.by, admin: true } }, { isSensitivePath, pathInScope });
+          const vs = validateSourceRequest({ file: v.path, edits: v.edits, adapter: v.adapter, actor: { name: v.by, admin: !sectionKeys, keys: sectionKeys || [] } }, { isSensitivePath, pathInScope });
           if (vs.error) { console.log(`[kiln-cron] ${k.name} not published: ${vs.error}`); await publishNotTaken(env, target, 'scheduled'); await drop(k.name); continue; }
           const r = await commitSourceEdits(h, target, v.branch, vs, { message: v.message, author: `${v.by} (via Kiln, scheduled)`, email: schedEmail(v) });
           if (r.status === 200 || r.status === 422 || r.status === 404) await drop(k.name);
@@ -3049,6 +3054,25 @@ async function sourceRead(h, repo, file, ref) {
   return withContent(h, repo, await res.json());
 }
 
+/**
+ * Where a React app's code brings a picture of its own, for a words file: (segs) => yes or no, from the component as it
+ * is at `ref`. No component that reads the file: no, everywhere.
+ */
+async function ownPictures(h, repo, file, ref) {
+  for (const path of componentsOf(file)) {
+    const cur = await sourceRead(h, repo, path, encodeURIComponent(ref));
+    if (!cur) continue;
+    const code = utf8FromB64(cur.content);
+    if (code.includes('kilnWords')) return (segs) => bringsPicture(path, code, file, segs);
+  }
+  return () => false;
+}
+/** What wordsPutBack needs to know for a words file: who asks, and whether the code brings a picture where the earlier version named none. */
+async function putBackRules(h, repo, file, ref, actor, then) {
+  const bare = isWordsFile(file) && /"src"\s*:\s*""/.test(then);
+  return { addresses: !!actor.admin || !hasSectionLimit(actor.keys), ...(bare && { ownPicture: await ownPictures(h, repo, file, ref) }) };
+}
+
 /** Whether a file is in the repository at `ref` (a picture a commit is about to name). */
 async function repoHas(h, repo, path, ref) {
   const res = await fetch(`${GH}/repos/${repo}/contents/${path.split('/').map(encodeURIComponent).join('/')}?ref=${encodeURIComponent(ref)}`, { method: 'HEAD', headers: h });
@@ -3091,25 +3115,36 @@ async function sourceCommit(request, env) {
  * Returns { gone: true } when the file is not there, or
  * { cur, source, moved, content, applied, allSkipped, invalid }.
  */
-async function checkSourceFile(h, repo, ref, v, runnable, typedSkips) {
+async function checkSourceFile(h, repo, ref, v, asked, typedSkips) {
   const cur = await sourceRead(h, repo, v.file, ref);
   if (!cur) return { gone: true };
   const source = utf8FromB64(cur.content);
+  let parsed = null;
+  const currentOf = (e) => { parsed = parsed || v.adapter.parse(source, v.file); return v.adapter.read(parsed, e.pointer); };
+  // In a React app's words file the file itself says which places are pictures and links (appPlaces).
+  const app = v.adapter.id === 'react' ? appPlaces(asked, v, v.adapter.parse(source, v.file)) : null;
+  const runnable = app ? app.edits : asked;
   // A field that no longer says what the editor read was changed by
   // someone else: that edit is left out, with what the file says now, and
   // the rest go through. Looked at again on the retry, against the file
   // as it is then.
   const moved = changedSinceRead(v.adapter, source, v.file, runnable);
   // Markdown may keep the markup it holds and add none (rule 4, second half).
-  let parsed = null;
-  const currentOf = (e) => { parsed = parsed || v.adapter.parse(source, v.file); return v.adapter.read(parsed, e.pointer); };
   const marked = markdownProblems(runnable.filter(e => !moved.some(m => m.key === e.key)), currentOf, { checkFragmentWrite, mdx: /\.mdx$/i.test(v.file) });
   // A picture is named only once it is in the repository (rule 4, third part).
   const pics = picturesToCheck(runnable.filter(e => !moved.some(m => m.key === e.key)), v.file, { currentOf, mdx: /\.mdx$/i.test(v.file) });
+  if (app) { pics.check.push(...app.check.filter(c => !moved.some(m => m.key === c.key))); pics.skips.push(...app.skips); }
   const missing = [];
+  const there = new Map();
   for (const c of pics.check) {
     if (missing.some(m => m.key === c.key)) continue;
-    if (!(await repoHas(h, repo, c.path, ref))) missing.push({ key: c.key, reason: `picture not found: ${c.path}` });
+    if (!there.has(c.path)) there.set(c.path, await repoHas(h, repo, c.path, ref));
+    if (!there.get(c.path)) missing.push({ key: c.key, reason: `picture not found: ${c.path}` });
+  }
+  // No picture of its own any more, only where the code brings one.
+  if (app?.empty.length) {
+    const brings = await ownPictures(h, repo, v.file, ref);
+    for (const e of app.empty) e.ownPicture = brings(parsePointer(e.pointer));
   }
   const leftOut = new Set([...moved, ...marked, ...pics.skips, ...missing].map(s => s.key));
   const { content, applied, skipped } = v.adapter.applyEdits(source, runnable.filter(e => !leftOut.has(e.key)), v.file);
@@ -3307,7 +3342,8 @@ async function sourceRevertSet(request, env, body) {
       const same = [];
       for (const o of olds) {
         const cur = await sourceRead(h, repo, o.file, head);
-        const words = wordsPutBack(o.file, cur ? utf8FromB64(cur.content) : null, utf8FromB64(o.old.content));
+        const then = utf8FromB64(o.old.content);
+        const words = wordsPutBack(o.file, cur ? utf8FromB64(cur.content) : null, then, await putBackRules(h, repo, o.file, head, actor, then));
         if (words?.error) return json({ error: words.error, code: 'words_not_back', file: o.file }, words.status);
         if (words) { o.restore = b64FromUtf8(words.text); o.listsKept = words.kept; }
         if (cur && cur.content.replace(/\s/g, '') === o.restore) { same.push(o.file); continue; }
@@ -3574,7 +3610,8 @@ async function sourceRevert(request, env) {
     for (let attempt = 0; attempt < 2; attempt++) {
       const cur = await sourceRead(h, repo, p.file, branch);
       // The words of a React app: the words go back, the file's keys stay (wordsPutBack).
-      const words = wordsPutBack(p.file, cur ? utf8FromB64(cur.content) : null, utf8FromB64(old.content));
+      const then = utf8FromB64(old.content);
+      const words = wordsPutBack(p.file, cur ? utf8FromB64(cur.content) : null, then, await putBackRules(h, repo, p.file, branch, actor, then));
       if (words?.error) return json({ error: words.error }, words.status);
       if (words) restore = b64FromUtf8(words.text);
       const kept = words?.kept ? { lists_kept: true } : {};
