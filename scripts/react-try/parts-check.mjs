@@ -130,6 +130,8 @@ try {
 
   await step(w, 'tabs', async () => {
     await o.retype(loaves.ref, loaves.value);
+    const said = await p.locator('[role=tab], [role=tabpanel]').evaluateAll(els => els.filter(e => e.dataset.kilnSource).map(e => e.getAttribute('aria-label')));
+    check('tabs: a screen reader hears what each one is', said.length === 4 && said.every(x => /^Edit ./.test(x)), J(said));
     await o.open(rollsTab.ref);
     await o.type(rollsTab.value);
     await o.done();
@@ -143,6 +145,11 @@ try {
     await o.open(app.edits[6].file + '#/tabsTrigger');
     await useIt();
     s = await o.shows(loaves.ref);
+    await o.part(loaves.ref).focus();
+    await p.keyboard.press('Enter');
+    const typing = await o.shows(loaves.ref);
+    await p.keyboard.press('Escape');
+    check('tabs: Enter on a panel types in it, Esc leaves it', typing?.typing && !(await o.shows(loaves.ref)).typing, J(typing));
     check('tabs: back on the first, its edit is there', s?.text === loaves.value && s.staged && await there(o.part(loaves.ref)), J(s));
   });
 

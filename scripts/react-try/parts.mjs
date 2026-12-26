@@ -219,6 +219,7 @@ ${wrap('TabsContent', 'TabsPrimitive.Content', 'panel')}
 export { Tabs, TabsList, TabsTrigger, TabsContent };
 `;
 export const VITE_MORE = {
+  'index.html': (text) => text.replace('<meta charset="UTF-8" />', '<meta charset="UTF-8" />\n    <meta name="viewport" content="width=device-width, initial-scale=1.0" />'),
   'src/components/ui/dialog.tsx': DIALOG,
   'src/components/ui/dropdown-menu.tsx': MENU,
   'src/components/ui/accordion.tsx': ACCORDION,
