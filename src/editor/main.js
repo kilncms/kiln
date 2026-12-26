@@ -13736,7 +13736,7 @@ img.kiln-app-place{outline-offset:-3px}
 #kiln-toolbar.kiln-tb-dragging{cursor:grabbing;opacity:.92}
 .kiln-tb-grip{color:#6b7280;font-size:13px;line-height:1;padding:2px 1px;cursor:grab;user-select:none}
 #kiln-toolbar.kiln-tb-dragging .kiln-tb-grip{cursor:grabbing}
-/* One width, not two: Safari makes the toolbar as wide as `width` says, not `flex`, and the last button fell to a second row. */
+/* One width, not two: Safari makes the toolbar as wide as its width says, not its flex, and the last button fell to a second row. */
 .kiln-tb-gap{flex:none;width:2px;height:18px;background:rgba(255,255,255,.12)}
 .kiln-tb-fmt{background:rgba(255,255,255,.08);color:#e7e7ee;border:none;min-width:27px;height:26px;
   border-radius:7px;cursor:pointer;font-size:12px;display:inline-flex;align-items:center;justify-content:center;
