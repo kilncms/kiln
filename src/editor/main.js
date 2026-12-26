@@ -1163,6 +1163,13 @@ function pageInScope(path = state.page.path) {
   });
 }
 
+/** What keeps this person from the site's content files, as lockReason takes it: they only suggest, or they are limited to parts of pages. */
+function sourceSeat() {
+  if (isSuggestMode()) return 'suggest';
+  const ks = mode === 'editor' && !cfg.sandbox ? state.scope?.keys : null;
+  return ks?.length && !ks.includes('') ? 'parts' : null;
+}
+
 function keyInScope(key) {
   const ks = state.scope?.keys;
   if (!ks || !ks.length) return true;
@@ -5363,7 +5370,7 @@ async function initSourceFields() {
       // Read-only is decided here, before anyone types: the worker would turn
       // each of these away at Publish, or take words that are not the value.
       const why = lockReason({ parsed: f.parsed, tag: el.tagName, caps: state.sourceCaps, paths: state.scope?.paths, adapter: cfg.adapter || 'astro', plain: !!plainBody(el) || (!isBody(f.parsed) && !el.children.length),
-        seat: isSuggestMode() ? 'suggest' : null, rich, media });
+        seat: sourceSeat(), rich, media });
       if (why) { lockSourceField(el, why); firstWhy = firstWhy || why; }
       else if (el.tagName === 'IMG') { decorateSourcePicture(el, ref, f.parsed); open++; }
       else if (rich && isMarkdownField(f.parsed)) { decorateRichSource(el, ref, f.parsed); open++; }
@@ -5375,7 +5382,7 @@ async function initSourceFields() {
   for (const c of companions) {
     if (c.el.hasAttribute(SOURCE_ATTR)) continue;   // handled with its own field above
     const why = lockReason({ parsed: c.parsed, caps: state.sourceCaps, paths: state.scope?.paths, adapter: cfg.adapter || 'astro',
-      seat: isSuggestMode() ? 'suggest' : null, media }) || (media ? null : 'This comes from the site’s content and can’t be changed here yet. Ask the site’s owner.');
+      seat: sourceSeat(), media }) || (media ? null : 'This comes from the site’s content and can’t be changed here yet. Ask the site’s owner.');
     if (why) continue;   // the page as it is: nothing to say about a part nobody offered
     if (c.attr === 'alt') { decorateSourcePicture(c.el, null, null); open++; }
     else { decorateSourceField(c.el, c.ref, { ...c.parsed, type: 'url' }); open++; }
@@ -5414,7 +5421,7 @@ async function initSourceFields() {
 
 /** Whether this person may change the words `parsed` names, wherever they are shown. */
 function reactMayEdit(parsed) {
-  return !!parsed && !lockReason({ parsed, caps: state.sourceCaps, paths: state.scope?.paths, adapter: cfg.adapter, seat: isSuggestMode() ? 'suggest' : null });
+  return !!parsed && !lockReason({ parsed, caps: state.sourceCaps, paths: state.scope?.paths, adapter: cfg.adapter, seat: sourceSeat() });
 }
 
 /** History and Schedule for an app's words files: where the worker has them for content files. */
@@ -5582,7 +5589,7 @@ function reactLook() {
 /** One marked element: what it is called, and whether it takes typing. React may write its class anew, so this is said again. */
 function dressReact(el, ref, parsed, together) {
   const why = together ? PUT_TOGETHER
-    : lockReason({ parsed, tag: el.tagName, caps: state.sourceCaps, paths: state.scope?.paths, adapter: cfg.adapter, seat: isSuggestMode() ? 'suggest' : null });
+    : lockReason({ parsed, tag: el.tagName, caps: state.sourceCaps, paths: state.scope?.paths, adapter: cfg.adapter, seat: sourceSeat() });
   const has = (c, on) => { if (el.classList.contains(c) !== on) el.classList.toggle(c, on); };
   has('kiln-source-field', true);
   has('kiln-field', !why);
@@ -6452,7 +6459,7 @@ function initSourceEntries() {
     ...[...(state.sourceFields?.values() || [])].map(f => f.parsed),
     ...[...entryInfo.values()].map(e => ({ path: e.file, collection: e.collection })),
   ]);
-  sourceEntriesOn = !!state.sourceCaps?.entries && !!state.gh && !cfg.sandbox && !isSuggestMode();
+  sourceEntriesOn = !!state.sourceCaps?.entries && !!state.gh && !cfg.sandbox && !sourceSeat();
   if (!sourceEntriesOn) return;
   const menuItem = document.getElementById('kiln-entries');
   if (menuItem && state.sourceCollections.size) menuItem.hidden = false;
@@ -8769,7 +8776,9 @@ async function invitePanel() {
 
   // Show the scope fields only when adding an editor.
   const scopeEls = ['#kiln-p-paths-wrap', '#kiln-p-paths-hint', '#kiln-p-keys-wrap', '#kiln-p-keys-hint', '#kiln-p-keys-trust', '#kiln-p-feat-wrap']
-    .map(s => m.querySelector(s));
+    .map(s => m.querySelector(s))
+    // A site built from content files has no parts of pages to choose from, so the choice is not offered there.
+    .filter(el => { const parts = cfg.mode === 'source' && el.id.startsWith('kiln-p-keys'); if (parts) el.style.display = 'none'; return !parts; });
   function syncRole() {
     const isEditor = m.querySelector('input[name="kiln-p-role"]:checked').value === 'editor';
     scopeEls.forEach(el => { el.style.display = isEditor ? '' : 'none'; });

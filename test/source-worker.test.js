@@ -11,7 +11,7 @@ import assert from 'node:assert/strict';
 import {
   markdownProblems, isMarkdownEdit,
   sourceModeRefusal, validateSourceRequest, refuseSourcePath, typedEditProblems,
-  duplicateCandidates, SOURCE_EDITS_MAX, SOURCE_FILE_GONE,
+  duplicateCandidates, SOURCE_EDITS_MAX, SOURCE_FILE_GONE, validateSourceSet, validateRevertSet, entryRequest,
 } from '../worker/source.js';
 import { isSensitivePath, pathInScope } from '../worker/index.js';
 import { safeUrl } from '../src/engine.js';
@@ -92,6 +92,20 @@ test('validateSourceRequest: path scope honors the actor grants', () => {
   assert.deepEqual({ status: out.status, error: out.error }, { status: 403, error: 'outside your editing scope' });
   // Admins have no paths — whole repo (minus the denylists).
   assert.equal(validateSourceRequest(commitReq({ file: 'pages/about.md', actor: admin }), deps).error, undefined);
+});
+
+test('somebody limited to some parts of pages changes no content file: it has none of those parts', () => {
+  const limited = editor({ keys: ['hero_'] });
+  const v = validateSourceRequest(commitReq({ actor: limited }), deps);
+  assert.equal(v.status, 403);
+  assert.match(v.error, /only some parts of pages/);
+  assert.equal(validateSourceSet({ files: [{ file: 'src/content/e.md', edits: commitReq().edits }], adapter: 'astro', actor: limited }, deps).status, 403);
+  assert.equal(entryRequest({ file: 'src/content/new.md', fields: { title: 'New' }, adapter: 'astro', actor: limited }, deps).status, 403);
+  assert.equal(validateRevertSet({ files: ['src/content/e.md'], toSha: 'a'.repeat(40), actor: limited }, deps).status, 403);
+  // A page's own file is judged part by part (section-scope.js), and no limit is no limit.
+  assert.equal(refuseSourcePath('about.html', limited, deps, { anyEditable: true }).error, undefined);
+  for (const keys of [undefined, [], ['']]) assert.equal(validateSourceRequest(commitReq({ actor: editor({ keys }) }), deps).error, undefined, JSON.stringify(keys));
+  assert.equal(validateSourceRequest(commitReq({ actor: { ...admin, keys: ['hero_'] } }), deps).error, undefined, 'the owner has no limit');
 });
 
 test('validateSourceRequest: only adapter-editable file types', () => {

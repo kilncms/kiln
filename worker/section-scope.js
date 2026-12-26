@@ -57,6 +57,7 @@ const refusal = (error, part = null) => ({ code: SECTION_CODE, error, ...(part ?
 export const SECTION_REFUSALS = {
   newPage: refusal(`${LIMITED}, so you cannot add a new page. Ask the site owner to add it.`),
   theme: refusal(`${LIMITED}, so you cannot change the site’s theme or stylesheets.`),
+  contentFile: refusal('Your access covers only some parts of pages, and this text is kept in the site’s content files. Ask the site owner to change it.'),
   otherFile: refusal(`${LIMITED}, so you can change only those parts, not other files of the site.`),
   duplicate: refusal(`${LIMITED}, so you cannot make a copy of a page or an entry.`),
   unreadable: refusal('This page’s file could not be read as plain UTF-8 text, so Kiln cannot check which parts this save changes. Ask the site owner to make this change.'),

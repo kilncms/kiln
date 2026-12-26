@@ -58,6 +58,7 @@ test('lockReason: for a suggest-only editor every content field is read-only bef
   assert.equal(lockReason({ parsed: body, tag: 'DIV', caps, seat: 'suggest', plain: true }), why);
   // Someone who publishes edits the same fields.
   assert.equal(lockReason({ parsed: title, tag: 'H3', caps }), null);
+  assert.match(lockReason({ parsed: title, tag: 'H3', caps, seat: 'parts' }), /only some parts of pages/);
   assert.equal(lockReason({ parsed: title, tag: 'H3', caps, seat: null }), null);
   // A worker from before source mode is the first thing to say, to anyone.
   assert.match(lockReason({ parsed: title, tag: 'H3', caps: { legacy: true, source: false, adapters: [] }, seat: 'suggest' }), /needs to update Kiln first/);

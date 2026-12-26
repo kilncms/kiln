@@ -478,7 +478,8 @@ function inFolders(file, paths) {
  *   paths    the folders this person was given (absent or [''] = the whole site)
  *   adapter  the site's adapter id
  *   plain    for an entry's text: whether it is one plain paragraph (plainBody)
- *   seat     'suggest' for an editor whose Publish only proposes
+ *   seat     'suggest' for an editor whose Publish only proposes, 'parts' for
+ *            one limited to some parts of pages (a content file has none)
  *   rich     whether formatted text can be edited here (a worker that takes
  *            Markdown back, and a way to read the file): then an entry's
  *            text, formatted or in MDX, and a Markdown field are editable
@@ -491,6 +492,7 @@ export function lockReason({ parsed, tag = '', caps, paths, adapter = 'astro', p
   // A suggest-only editor: the worker takes no suggestion for a content file
   // yet, so nothing here is offered to type into and then refused.
   if (seat === 'suggest') return 'A suggestion can’t be made to this text yet, because it comes from the site’s content files. Ask the site’s owner to change it.';
+  if (seat === 'parts') return 'Your access covers only some parts of pages, and this text is kept in the site’s content files. Ask the site’s owner to change it.';
   if (!inFolders(parsed.path, paths)) return `${NOT_YOURS}. Ask the site’s owner if it needs changing.`;
   const kinds = EDITABLE[adapter];
   if (kinds && !kinds.test(parsed.path)) return `${OWN_FILE}, so it can’t be edited here. Ask the site’s owner.`;

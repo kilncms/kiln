@@ -29,6 +29,12 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Crop.** A picture's toolbar has Crop: drag the frame over the part that stays, in any shape, in the shape its place on
   the page has, square, wide or tall. For pictures of their own, in galleries, in texts and from content files.
 
+### Security
+- An invited editor limited to some parts of pages could change every text of a site built from content files, and of a
+  React app, because such files have no parts to compare with. The service refuses these changes now, and scheduled ones
+  too. The editor shows the texts as locked, and People & access no longer offers the choice of parts on such a site.
+  Nobody limited to pages or folders was affected, and nobody could change files outside the folders they were given.
+
 ### Fixed
 - Redo after Undo of a replaced picture showed a broken picture until the page was published, and the full-size original
   that goes with it was not sent.

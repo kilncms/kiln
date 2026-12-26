@@ -15,6 +15,7 @@ import { safeSourcePath, parsePointer } from '../src/adapters/pointer.js';
 import { riskyUrls, pictureUrls } from '../src/adapters/markdown.js';
 import { picturePlace } from '../src/adapters/pictures.js';
 import { isHtmlPath } from './sanitize-guard.js';
+import { hasSectionLimit, SECTION_REFUSALS } from './section-scope.js';
 import { isWordsFile } from '../src/adapters/words-file.js';
 
 /** Per-request edit cap (IMPL contract rule 3: 1..100). */
@@ -38,6 +39,9 @@ export function sourceModeRefusal(actor) {
   return null;
 }
 
+/** Whether this person may change only some parts of pages. The owner never is. */
+const limitedToParts = (actor) => !!actor && !actor.admin && hasSectionLimit(actor.keys);
+
 /**
  * Rule 2: the path gauntlet, in contract order — safeSourcePath (the attribute
  * is attacker-controlled, §14), the worker's sensitive denylist, the actor's
@@ -58,6 +62,10 @@ export function refuseSourcePath(file, actor, { isSensitivePath, pathInScope }, 
   if (!clean) return { status: 400, error: 'bad file path' };
   if (sourcePathSensitive(clean, isSensitivePath)) return { status: 403, error: 'forbidden path for editor' };
   if (!pathInScope(clean, actor && actor.paths)) return { status: 403, error: 'outside your editing scope' };
+  // Somebody limited to some parts of a page: a part is an element of an HTML
+  // page (section-scope.js). A content file and an app's words file have none,
+  // so nothing in them is one of theirs.
+  if (limitedToParts(actor) && !isHtmlPath(clean)) return { status: 403, error: SECTION_REFUSALS.contentFile.error };
   const adapters = adapter ? [adapter] : adapterIds().map(getAdapter);
   if (anyEditable) {
     const editable = isHtmlPath(clean) || adapters.some(a => { try { return !!a.canEdit(clean); } catch { return false; } });

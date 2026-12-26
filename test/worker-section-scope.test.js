@@ -199,6 +199,30 @@ test('cron: a scheduled publish is held to the author’s parts as they are when
   }
 });
 
+test('a content file holds no part of a page: a section-limited editor changes none, now or on a schedule', async () => {
+  const MD = '---\ntitle: Old\n---\n\nWords.\n', file = 'src/content/events/e.md';
+  const edits = [{ pointer: '/frontmatter/title', value: 'New', type: 'string', key: 't' }];
+  const gh = async (url, init) => {
+    if (init.method === 'PUT') return jsonRes({ content: { sha: 'n' }, commit: { sha: 'c1', parents: [{ sha: 'c0' }] } }, 201);
+    if (url.includes('/contents/')) return jsonRes({ sha: 'cur', content: b64(MD), encoding: 'base64' });
+  };
+  for (const [over, writes] of [[LIMITED, 0], [{}, 1]]) {
+    await withFetch(gh, async (calls) => {
+      const r = await call(editorEnv(over), 'POST', '/source/commit', { body: { repo: REPO, adapter: 'astro', file, edits } });
+      assert.equal(r.status, writes ? 200 : 403, JSON.stringify(r.json));
+      if (!writes) assert.match(r.json.error, /only some parts of pages/);
+      assert.equal(githubWrites(calls).length, writes);
+    });
+    const person = { email: 'sam@example.com', name: 'Sam', role: 'editor', days: 30, paths: [''], features: ['schedule'], ...over };
+    const env = editorEnv({}, { [`people:${REPO}`]: [person], 'sched:one': { repo: REPO, kind: 'source', adapter: 'astro', path: file, branch: 'main', edits, message: 'm', at: Date.now() - 1000, by: 'Sam', byEmail: 'sam@example.com', admin: false } });
+    await withFetch(gh, async (calls) => {
+      await worker.scheduled({}, env);
+      assert.equal(githubWrites(calls).length, writes, 'on a schedule');
+      assert.equal((await env.KILN.list({ prefix: 'sched:' })).keys.length, 0);
+    });
+  }
+});
+
 test('POST /source/duplicate: a section-limited editor cannot copy a page', async () => {
   await withFetch(github, async (calls) => {
     const r = await call(editorEnv(LIMITED), 'POST', '/source/duplicate', { body: { repo: REPO, file: 'index.html' } });

@@ -1926,7 +1926,8 @@ async function runDueSchedules(env) {
         // since this was set: it does not go out.
         const mayStillPublish = p && p.mode !== 'suggest' && p.mode !== 'review' && hasGrant(p, 'schedule');
         const kept = v.kind === 'source' ? sourcePathSensitive(v.path, isSensitivePath) : isSensitivePath(v.path);
-        if (!p || !mayStillPublish || kept || !pathInScope(v.path, p.paths) || !kindOk) {
+        // Limited to some parts of pages since: a content file holds none of them (refuseSourcePath in source.js).
+        if (!p || !mayStillPublish || kept || !pathInScope(v.path, p.paths) || !kindOk || (sectionKeys && v.kind === 'source')) {
           await drop(k.name);
           continue;
         }
