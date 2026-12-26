@@ -3,7 +3,10 @@ name: The editor in a browser
 # scripts/ui-check.mjs: the editor driven in a real browser on the public demo
 # site, one part per machine, so that all of it takes about as long as its
 # longest part. No secrets. Runs by hand, or on a branch named
-# check/ui-<something>; never on main.
+# check/ui-<something>; never on main. A branch named check/ui-safari or
+# check/ui-firefox runs it in that browser's engine; parts that need what only
+# Chromium can do (touch by its own protocol, a fault put on the network) fail
+# there, and say so.
 on:
   push:
     branches: ['check/ui-*']
@@ -11,6 +14,9 @@ on:
 
 permissions:
   contents: read
+
+env:
+  ENGINE: ${{ contains(github.ref, 'safari') && 'webkit' || contains(github.ref, 'firefox') && 'firefox' || 'chromium' }}
 
 concurrency:
   group: ui-${{ github.ref }}
@@ -42,12 +48,13 @@ jobs:
           node-version: 22
       - run: npm ci --ignore-scripts
       - run: npm install --no-save --ignore-scripts playwright@1.66.1
-      - run: npx playwright install --with-deps chromium
+      - run: npx playwright install --with-deps "$ENGINE"
       - run: npm run build && cp dist/kiln*.js demo-site/assets/
       - name: the check
         env:
           PART: ${{ matrix.part }}
         run: |
+          export UI_CHECK_BROWSER="$ENGINE"
           python3 -m http.server 8967 --bind 127.0.0.1 -d demo-site >/dev/null 2>&1 &
           sleep 2
           node scripts/ui-check.mjs http://localhost:8967/ --only "$PART" --shots "$RUNNER_TEMP/shots" > "$RUNNER_TEMP/said.txt" 2>&1 && ended=0 || ended=$?
@@ -64,6 +71,7 @@ jobs:
 
   tests:
     name: the tests that need a browser
+    if: ${{ !contains(github.ref, 'safari') && !contains(github.ref, 'firefox') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
