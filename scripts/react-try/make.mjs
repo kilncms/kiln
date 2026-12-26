@@ -3,6 +3,7 @@
  * dashboard does it, installed and built twice: as it is, and with other words
  * in its words files (what a publish leads to). check.mjs opens it.
  *   node scripts/react-try/make.mjs next|start|vite <empty folder outside the repository>
+ * OLD=1: with React 18, and Next.js 14, which most apps of 2023 and 2024 have.
  */
 import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -22,6 +23,12 @@ const dist = fileURLToPath(new URL('../../dist/', import.meta.url));
 let files = { ...{ next: NEXT, start: START, vite: VITE }[kind] };
 for (const [p, t] of Object.entries({ next: NEXT_MORE, start: START_MORE, vite: VITE_MORE }[kind])) files[p] = typeof t === 'function' ? t(files[p]) : t;
 if (kind === 'vite') { const p = JSON.parse(files['package.json']); Object.assign(p.dependencies, RADIX); files['package.json'] = JSON.stringify(p, null, 2) + '\n'; }
+
+if (process.env.OLD) {
+  const p = JSON.parse(files['package.json']);
+  for (const list of [p.dependencies, p.devDependencies]) for (const n of Object.keys(list)) if (/^(@types\/)?react(-dom)?$/.test(n)) list[n] = '^18.3.0'; else if (n === 'next' || n === 'eslint-config-next') list[n] = '^14.2.0'; else if (n === 'eslint') list[n] = '^8';
+  files['package.json'] = JSON.stringify(p, null, 2) + '\n';
+}
 
 const app = await findReactApp({ paths: Object.keys(files), read: async (p) => ({ text: files[p] }) });
 if (app?.kind !== kind) throw new Error(`Kiln does not know the app: ${JSON.stringify(app)}`);
