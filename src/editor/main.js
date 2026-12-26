@@ -53,6 +53,7 @@ import { initSuggest, suggestChanges, sendSuggestion, suggestionsPanel, sharePre
 import { peopleOnline, onlineLabel, leaveBody, tellLeft } from './online.js';
 import { MY_TITLE, DOT_TITLE } from './my-suggestions.js';
 import { initTheme, openThemePanel } from './theme.js';
+import { openAsked } from './open-asked.js';
 import { initComments, openComments, commentsTick, resumeComment, typedComment } from './comments.js';
 import { initAssist, openAssistMenu, assistAltText, draftFill } from './assist.js';
 import { initBlocks } from './blocks.js';
@@ -502,6 +503,7 @@ async function init() {
   sayFormsBehind();   // a Kiln form on this page that is older than the service's list (nothing is asked where forms are off)
   startedUp = true;
   for (const open of onceStarted.splice(0)) open();
+  openAsked({ suggestions: mode === 'admin' ? suggestionsPanel : null, comments: openComments }, { busy: () => !!document.getElementById('kiln-modal') });   // the link of the owner's email
   // A Save in Settings chose "Several pages together" with edits waiting and could not show them (it reloaded
   // the editor for a new layout, or the site settings were not saved): they are shown now, once.
   if (waitingLaterOpens(tabStorage(), way(), otherWaiting().length)) openWaitingSheet();
