@@ -56,6 +56,8 @@ import { initTheme, openThemePanel } from './theme.js';
 import { initComments, openComments, commentsTick, resumeComment, typedComment } from './comments.js';
 import { initAssist, openAssistMenu, assistAltText, draftFill } from './assist.js';
 import { initBlocks } from './blocks.js';
+import { widest } from '../srcset.js';
+import { CROP_CSS, askCrop, canCrop, cutOut, placeShape } from './crop-picture.js';
 import { FRAMES_CSS, addFrame, changeFrame, frameRow, initFrames } from './video-map.js';
 import { publishLabel, editCommitMessage, setCommitMessage, setCommitLine, goingLiveLabel, TAKES, sayLonger, initGuide, guideSync, guidePublished, guideUndone, guideWaiting, START_URL, START_LABEL } from './firstrun.js';
 import { revertPublish, publishRecord, restage } from './undo-publish.js';
@@ -1504,6 +1506,7 @@ function inlineImgPopover(img) {
   pop.innerHTML = `<span class="kiln-tb-label">image</span>
     ${['25%', '50%', '75%', '100%'].map(s => `<button class="kiln-tb-fmt" data-w="${s}">${s}</button>`).join('')}
     <button class="kiln-tb-fmt" data-w="orig" title="Original size">Auto</button>
+    ${canCrop(largestAddress(img)) ? '<button class="kiln-tb-fmt" data-crop="1" title="Choose which part of the picture stays">Crop</button>' : ''}
     <button class="kiln-tb-fmt" data-describe="1" title="${escapeHtml(describeHint(img.getAttribute('alt')))}">${DESCRIBE_BUTTON}</button>
     <button class="kiln-tb-fmt" data-x="1" title="Remove this image">✕</button>`;
   document.body.appendChild(pop);
@@ -1516,6 +1519,7 @@ function inlineImgPopover(img) {
     b.onclick = (e) => {
       e.stopPropagation(); e.preventDefault();
       if (b.dataset.describe) { describeInline(img); return; }
+      if (b.dataset.crop) { cropPicture(img, (file) => putInline(img, file)); return; }
       if (b.dataset.x) { img.remove(); handle.remove(); pop.remove(); return; }
       if (b.dataset.w === 'orig') { img.style.removeProperty('width'); img.style.removeProperty('height'); }
       else { img.style.width = b.dataset.w; img.style.height = 'auto'; }
@@ -1531,6 +1535,27 @@ function inlineImgPopover(img) {
     }
   };
   setTimeout(() => document.addEventListener('click', away, true), 0);
+}
+
+/** Another file for a picture inside a text: shown now, kept with the text it stands in. */
+async function putInline(img, file) {
+  const made = await downscale(file, 2400);
+  if (cfg.sandbox) {
+    if (refusedByDemo(made)) return false;
+    img.src = `data:${made.type};base64,${made.base64}`;
+  } else {
+    const at = picturesAt(img), name = `${file.name.replace(/\.[^.]+$/, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/-[a-z0-9]{8}$/, '') || 'image'}-${Date.now().toString(36)}.${made.ext}`;
+    stageBinary((cfg.root ? cfg.root.replace(/\/+$/, '') + '/' : '') + `${at}/${name}`, made.base64);
+    masterBitmaps.set(`/${at}/${name}`, await createImageBitmap(made.blob));
+    img.src = URL.createObjectURL(made.blob);
+    img.setAttribute('data-kiln-src', `/${at}/${name}`);
+    img.removeAttribute('data-kiln-master');
+  }
+  img.removeAttribute('srcset');
+  // A text that is no longer being edited is committed now, so that the picture waits for Publish with it.
+  const field = img.closest('[data-cms]');
+  if (field && !state.active) commitEdit(field, field.getAttribute('data-cms'));
+  return true;
 }
 
 /** A gallery's photo is an editable picture: it can be replaced and described like any other. */
@@ -2803,6 +2828,31 @@ function applyKeyDom(key, html) {
   return el;
 }
 
+/** Uploads an Undo took off the list of what is sent, for the Redo that needs them again. */
+const putAside = new Map();   // repo path -> base64
+
+/**
+ * A picture that waits for Publish has an address that leads nowhere yet. When
+ * Undo or Redo puts such an address back, the file is on the list again and
+ * the picture is shown from it.
+ */
+function showWaiting(key) {
+  if (cfg.sandbox) return;
+  const root = cfg.root ? cfg.root.replace(/\/+$/, '') + '/' : '', at = (url) => root + String(url).replace(/^\//, '');
+  const back = (url) => { const p = at(url); if (url && putAside.has(p)) { stageBinary(p, putAside.get(p)); putAside.delete(p); } return state.pendingBinaries.get(p); };
+  for (const part of document.querySelectorAll(`[data-cms="${CSS.escape(key)}"],[data-cms-repeat="${CSS.escape(key)}"]`)) {
+    for (const img of [part, ...part.querySelectorAll('img')]) {
+      const src = img.tagName === 'IMG' ? img.getAttribute('src') : null;
+      if (!src?.startsWith('/')) continue;
+      back(img.getAttribute('data-kiln-master'));
+      const file = back(src);
+      if (!file) continue;
+      img.setAttribute('data-kiln-src', src);
+      img.src = `data:image/${/\.jpe?g$/i.test(src) ? 'jpeg' : /\.png$/i.test(src) ? 'png' : 'webp'};base64,${file}`;
+    }
+  }
+}
+
 function applyUndoStep(s, dir) {
   if (s.restoring) {   // a whole-page restore that was kept: Undo takes the waiting restore away again
     state.restoring = dir === 'before' ? (s.restoringBefore || null) : s.restoring;
@@ -2866,7 +2916,7 @@ function applyUndoStep(s, dir) {
           // (the same for the full-size original a new picture brought with it: dropping the change frees what it held)
           if (a === 'data-kiln-src' || a === 'data-kiln-master') {
             const orphan = n.getAttribute(a);
-            if (orphan) for (const p of [...state.pendingBinaries.keys()]) if (p.endsWith(orphan.replace(/^\//, ''))) state.pendingBinaries.delete(p);
+            if (orphan) for (const p of [...state.pendingBinaries.keys()]) if (p.endsWith(orphan.replace(/^\//, ''))) { putAside.set(p, state.pendingBinaries.get(p)); state.pendingBinaries.delete(p); }
             if (orphan) masterBitmaps.delete(orphan);
             n.removeAttribute(a);
           }
@@ -2875,11 +2925,14 @@ function applyUndoStep(s, dir) {
           // The demo: another picture is going in this place, and the original held in memory for the one leaving goes with it.
           const held = a === 'src' ? n.getAttribute('data-kiln-master') || '' : '';
           if (held.startsWith('/kiln-demo-master-')) { masterBitmaps.delete(held); n.removeAttribute('data-kiln-master'); }
+          // Which file it is waiting with goes with the address: another address, another file (showWaiting puts it back).
+          if (a === 'src') n.removeAttribute('data-kiln-src');
           n.setAttribute(a, v);
         }
       }
     });
   }
+  showWaiting(s.key);
   const modified = state.pending.has(s.key);
   const esc = CSS.escape(s.key);
   document.querySelectorAll(`[data-cms="${esc}"],[data-cms-repeat="${esc}"]`)
@@ -3190,6 +3243,7 @@ function imageToolbar(img, key) {
     ${TB_GRIP}
     <span class="kiln-tb-label" title="${escapeHtml(key)}">${escapeHtml(readableName(key))}</span>
     <button class="kiln-tb-fmt kiln-tb-attach" data-act="replace">Replace image…</button>
+    ${canCrop(largestAddress(img)) ? '<button class="kiln-tb-fmt" data-act="crop" title="Choose which part of the picture stays">Crop</button>' : ''}
     <span class="kiln-tb-hint">drag the ● corner to resize</span>
     <input class="kiln-href-input" data-act="alt" type="text" value="${escapeHtml(img.getAttribute('alt') || '')}"
       placeholder="Describe this picture" title="What the picture shows, for people who can’t see it" aria-label="Picture description">
@@ -3217,6 +3271,8 @@ function imageToolbar(img, key) {
     tb.remove();
   };
   tb.querySelector('[data-act="replace"]').onclick = (e) => { e.stopPropagation(); replaceImage(img, key); };
+  const cropBtn = tb.querySelector('[data-act="crop"]');
+  if (cropBtn) cropBtn.onclick = (e) => { e.stopPropagation(); cropPicture(img, (file) => addImageWithMaster(img, key, file)); };
   const aiAltBtn = tb.querySelector('[data-act="ai-alt"]');
   if (aiAltBtn) aiAltBtn.onclick = (e) => { e.stopPropagation(); assistAltText(img, key, altInput, aiAltBtn); };
 
@@ -3405,6 +3461,40 @@ function pageImages() {
       size: performance.getEntriesByName(u.href)[0]?.encodedBodySize || 0 });
   }
   return out;
+}
+
+/** The address of the largest version of a picture that we know of. */
+function largestAddress(img) {
+  const kept = img.getAttribute('data-kiln-master') || img.getAttribute('data-kiln-src');
+  if (kept) return safeUrl(kept);
+  return widest(img.getAttribute('srcset')) || img.currentSrc || img.getAttribute('src') || '';
+}
+
+/** "Crop": which part of the picture stays, then `put(file)` puts it in place as a chosen file would be. True when it did. */
+async function cropPicture(img, put) {
+  const from = largestAddress(img);
+  let bmp = masterBitmaps.get(from);
+  try {
+    // An upload that waits for Publish has no address yet: what is shown is read instead.
+    if (!bmp) try { bmp = await urlToBitmap(from); } catch { bmp = await urlToBitmap(img.currentSrc || img.src); }
+  } catch (err) {
+    console.warn('[kiln] crop: the picture could not be read', err);
+    setStatus('This picture is kept on another website that does not let it be changed from here. Replace it with your own copy, then crop that.', 'error', { hold: 12000 });
+    return false;
+  }
+  // The dialog does not end the editing of the text a picture stands in (kiln-keeps-edit).
+  const cut = await askCrop({ modal: (html, opts) => { const m = modal(html, opts); m.classList.add('kiln-keeps-edit'); return m; }, bmp, place: placeShape(img) });
+  if (!cut || !img.isConnected) return false;
+  try {
+    setStatus('Cropping…', 'saving');
+    if (await put(await cutOut(bmp, cut, from, canvasToFile)) === false) return false;
+    setStatus(cfg.sandbox ? 'The picture is cropped. Publish to save it to your demo.' : 'The picture is cropped. Publish to put it live.', 'saved');
+    return true;
+  } catch (err) {
+    console.error('[kiln] crop', err);
+    setStatus(notDone('The picture was not cropped.', err), 'error');
+    return false;
+  }
 }
 
 /** "Replace image…": upload a new picture, or choose one that is already on the site. */
@@ -6154,6 +6244,7 @@ function pictureToolbar(img, o) {
     ${TB_GRIP}
     <span class="kiln-tb-label">${escapeHtml(o.label)}</span>
     ${o.target ? '<button class="kiln-tb-fmt kiln-tb-attach" data-act="replace">Replace picture…</button>' : ''}
+    ${o.target?.place && canCrop(largestAddress(img)) ? '<button class="kiln-tb-fmt" data-act="crop" title="Choose which part of the picture stays">Crop</button>' : ''}
     ${o.alt !== null ? `<input class="kiln-href-input" data-act="alt" type="text" value="${escapeHtml(o.alt)}"
       placeholder="Describe this picture" title="What the picture shows, for people who can’t see it" aria-label="Picture description">` : ''}
     <button class="kiln-tb-save" data-act="done">Done</button>`;
@@ -6188,6 +6279,8 @@ function pictureToolbar(img, o) {
     input.onchange = () => { if (input.files[0]) o.replace(input.files[0]); };
     input.click();
   };
+  const crop = tb.querySelector('[data-act="crop"]');
+  if (crop) crop.onclick = (e) => { e.stopPropagation(); cropPicture(img, o.replace); };
   if (altInput) altInput.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); finish(); } };
   tb.querySelector('[data-act="done"]').onclick = (e) => { e.stopPropagation(); finish(); };
   away = (e) => {
@@ -13813,6 +13906,6 @@ body:has(#kiln-topbar){padding-top:56px!important}
 #kiln-previewbar>span{flex:1 1 100%}
 #kiln-previewbar button{flex:1 1 0}
 #kiln-scope-note,#kiln-presence{max-width:60vw;bottom:calc(14px + env(safe-area-inset-bottom,0px))}
-}` + publishSheetCss(MOBILE_MQ) + imagePickerCss(MOBILE_MQ) + FRAMES_CSS;
+}` + publishSheetCss(MOBILE_MQ) + imagePickerCss(MOBILE_MQ) + FRAMES_CSS + CROP_CSS;
   document.head.appendChild(style);
 }

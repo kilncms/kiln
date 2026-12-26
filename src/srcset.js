@@ -13,7 +13,7 @@
  * (page-from-page.js).
  */
 
-/** The list with every address put through `move`; everything around them is kept as it was. */
+/** The list with every address put through `move(address, when)`; everything around them is kept as it was. */
 export function inSrcset(value, move) {
   const s = String(value);
   let out = '', i = 0;
@@ -23,12 +23,19 @@ export function inSrcset(value, move) {
     const m = /^\S+/.exec(s.slice(i));
     if (!m) break;
     const tail = /,*$/.exec(m[0])[0], url = m[0].slice(0, m[0].length - tail.length);
-    out += move(url); i += url.length;
+    out += move(url, tail ? '' : /^[^,]*/.exec(s.slice(i + url.length))[0].trim()); i += url.length;
     if (tail) continue;
     const when = /^[^,]*/.exec(s.slice(i))[0];
     out += when; i += when.length;
   }
   return out;
+}
+
+/** The address of the widest file in a list that says widths, or ''. */
+export function widest(value) {
+  let best = '', most = 0;
+  inSrcset(value, (u, when) => { const w = Number(/^(\d+)w$/.exec(when)?.[1]) || 0; if (w > most) { most = w; best = u; } return u; });
+  return best;
 }
 
 /** The addresses in the list, in order. */

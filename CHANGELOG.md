@@ -11,6 +11,12 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Google Maps or OpenStreetMap). A video or map from these sites that was on the page before has a "Change video" button
   while you are signed in: another link, another name for people who can't see it, or off the page. The service lets an
   invited editor put these on a page and refuses a frame from any other address, as before.
+- **Crop.** A picture's toolbar has Crop: drag the frame over the part that stays, in any shape, in the shape its place on
+  the page has, square, wide or tall. For pictures of their own, in galleries, in texts and from content files.
+
+### Fixed
+- Redo after Undo of a replaced picture showed a broken picture until the page was published, and the full-size original
+  that goes with it was not sent.
 
 ## [0.21.1] - 2026-12-26
 

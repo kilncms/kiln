@@ -5023,6 +5023,64 @@ async function runOwner(browser, size) {
 }
 
 /**
+ * The page opened by an invited editor on a real (not sandbox) site, or with
+ * `sandbox` by a visitor of the demo. The worker is played here: `w.current`
+ * is the page's file, `w.puts` every write of it, `w.files` the other files.
+ */
+async function asInvited(browser, size, source, { keys = [], scopeMode = null, sandbox = false } = {}) {
+  const phone = size.width < 600, WORKER = 'https://worker.invalid', REPO = 'acme/site';
+  const pagePath = new URL(URL_ARG).pathname, file = pagePath.replace(/^\/+/, '').replace(/(^|\/)$/, '$1index.html');
+  const b64 = (text) => Buffer.from(text).toString('base64');
+  const context = await browser.newContext({ viewport: size, isMobile: phone, hasTouch: phone });
+  await context.addInitScript(([repo, signedIn]) => { try { if (signedIn) localStorage.setItem('kiln_editor', JSON.stringify({ session: 'a'.repeat(64), name: 'Sam', repo, role: 'editor' })); localStorage.setItem('kiln_guide', '1'); } catch { /* ignore */ } }, [REPO, !sandbox]);
+  const w = { puts: [], current: source, files: new Map(), blobs: [], tree: [] };
+  await context.route('**/*', async (route) => {
+    const req = route.request(), u = new URL(req.url());
+    const json = (body, status = 200) => route.fulfill({ status, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': ORIGIN }, body: JSON.stringify(body) });
+    if (!sandbox && u.origin === ORIGIN && u.pathname.endsWith('kiln-config.js')) return route.fulfill({ contentType: 'text/javascript', body: `window.KILN = { repo: '${REPO}', branch: 'main', worker: '${WORKER}', styles: [] };` });
+    if (u.origin === ORIGIN && u.pathname === pagePath && req.method() === 'GET') return route.fulfill({ contentType: 'text/html; charset=utf-8', body: w.current });
+    if (u.origin === ORIGIN || u.protocol === 'data:' || u.protocol === 'blob:') return route.continue();
+    // the player and the map, played here: a page that says which one it is
+    if (/youtube|vimeo|google|openstreetmap/.test(u.hostname) && req.frame().parentFrame()) return route.fulfill({ contentType: 'text/html', body: `<body style="margin:0;background:#223;color:#fff;font:600 16px sans-serif;display:grid;place-items:center;height:100vh">${u.hostname}</body>` });
+    if (u.origin !== WORKER) return route.abort();
+    const p = decodeURIComponent(u.pathname);
+    if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: { 'Access-Control-Allow-Origin': ORIGIN, 'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-Kiln-Session', 'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE' } });
+    if (p === '/presence') return json({ ok: true, others: [], online: [], scope: { paths: [''], keys, features: ['pagesettings', 'history', 'draft', 'makeeditable'], mode: scopeMode } });
+    if (p === '/healthz') return json({ ok: true, modes: ['html', 'source'], adapters: ['astro'] });
+    if (p === `/gh/repos/${REPO}/contents/${file}`) {
+      if (req.method() === 'GET') return json({ sha: `sha${w.puts.length}`, content: b64(w.current) });
+      const body = JSON.parse(req.postData());
+      w.puts.push(body);
+      w.current = Buffer.from(body.content, 'base64').toString();
+      return json({ commit: { sha: `commit${w.puts.length}` }, content: {} });
+    }
+    // Several files in one commit: the blobs, the tree that names them, the commit, and the branch moved to it.
+    const at = `/gh/repos/${REPO}/git`, said = () => JSON.parse(req.postData() || '{}');
+    if (p.startsWith(`${at}/ref/`)) return json({ object: { sha: 'head' } });
+    if (p.startsWith(`${at}/commits/`)) return json({ sha: 'head', tree: { sha: 'tree' } });
+    if (p === `${at}/blobs`) { const b = said(); w.blobs.push(Buffer.from(b.content, b.encoding === 'base64' ? 'base64' : 'utf8')); return json({ sha: `blob${w.blobs.length - 1}` }, 201); }
+    if (p === `${at}/trees`) { w.tree.push(...said().tree); return json({ sha: 'tree1' }, 201); }
+    if (p === `${at}/commits`) return json({ sha: 'commit1', tree: { sha: 'tree1' } }, 201);
+    if (p.startsWith(`${at}/refs/`)) {
+      for (const t of w.tree.splice(0)) { const bytes = t.sha ? w.blobs[Number(t.sha.slice(4))] : Buffer.from(t.content); if (t.path === file) { w.current = bytes.toString(); w.puts.push(t); } else w.files.set(t.path, bytes); }
+      return json({ object: { sha: 'commit1' } });
+    }
+  const other = p.startsWith(`/gh/repos/${REPO}/contents/`) ? p.slice(`/gh/repos/${REPO}/contents/`.length) : '';
+    if (other && req.method() === 'PUT') { w.files.set(other, Buffer.from(JSON.parse(req.postData()).content, 'base64')); return json({ commit: { sha: `file${w.files.size}` }, content: {} }); }
+    if (p.includes('/deployments')) return json([]);
+    if (p.endsWith('/status')) return json({ total_count: 0 });
+    return json({ message: 'Not Found' }, 404);
+  });
+  const page = await context.newPage(), errors = [];
+  page.setDefaultTimeout(8000);
+  page.on('pageerror', (e) => errors.push(String(e)));
+  await page.goto(URL_ARG, { waitUntil: 'load' });
+  await page.locator('#kiln-fab').waitFor({ state: 'visible', timeout: 15000 });
+  await page.waitForTimeout(700);
+  return { context, page, w, errors };
+}
+
+/**
  * Videos and maps ("videos and maps"): a video that was on the page before
  * Kiln is changed, a video and a map are added, one is taken away, everything
  * goes back and forth with Undo, and what is written to the file is that and
@@ -5031,52 +5089,14 @@ async function runOwner(browser, size) {
 async function runVideosMaps(browser, size) {
   const phone = size.width < 600;
   const scope = `${size.width}x${size.height} videos and maps  `;
-  const WORKER = 'https://worker.invalid', REPO = 'acme/site';
   const OLD = '<div class="old-video"><iframe width="560" height="315" src="https://www.youtube.com/embed/aaaaaaaaaaa?si=x&amp;rel=0" title="Our tour" frameborder="0" style="max-width:100%" allowfullscreen></iframe></div>';
   const source = (await (await fetch(URL_ARG)).text()).replace(/(<main\b[^>]*>)/, `$1\n<section style="padding:90px 20px 20px">${OLD}</section>\n`);
   check(scope, 'the page this is run on has a <main> to put a video in', source.includes(OLD));
-  const pagePath = new URL(URL_ARG).pathname, file = pagePath.replace(/^\/+/, '').replace(/(^|\/)$/, '$1index.html');
-  const b64 = (text) => Buffer.from(text).toString('base64');
   const NEW = 'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ';
   const press = async (page, l) => { await l.scrollIntoViewIfNeeded(); await (phone ? l.tap() : l.click()); };
   const card = (page) => page.locator('#kiln-modal .kiln-modal-card');
   const shot = async (page, step) => { if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `frames-${step}-${size.width}.png`) }); };
-  const open = async ({ keys = [], scopeMode = null, sandbox = false } = {}) => {
-    const context = await browser.newContext({ viewport: size, isMobile: phone, hasTouch: phone });
-    await context.addInitScript(([repo, signedIn]) => { try { if (signedIn) localStorage.setItem('kiln_editor', JSON.stringify({ session: 'a'.repeat(64), name: 'Sam', repo, role: 'editor' })); localStorage.setItem('kiln_guide', '1'); } catch { /* ignore */ } }, [REPO, !sandbox]);
-    const w = { puts: [], current: source, sent: [] };
-    await context.route('**/*', async (route) => {
-      const req = route.request(), u = new URL(req.url());
-      const json = (body, status = 200) => route.fulfill({ status, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': ORIGIN }, body: JSON.stringify(body) });
-      if (!sandbox && u.origin === ORIGIN && u.pathname.endsWith('kiln-config.js')) return route.fulfill({ contentType: 'text/javascript', body: `window.KILN = { repo: '${REPO}', branch: 'main', worker: '${WORKER}', styles: [] };` });
-      if (u.origin === ORIGIN && u.pathname === pagePath && req.method() === 'GET') return route.fulfill({ contentType: 'text/html; charset=utf-8', body: w.current });
-      if (u.origin === ORIGIN || u.protocol === 'data:' || u.protocol === 'blob:') return route.continue();
-      // the player and the map, played here: a page that says which one it is
-      if (/youtube|vimeo|google|openstreetmap/.test(u.hostname) && req.frame().parentFrame()) return route.fulfill({ contentType: 'text/html', body: `<body style="margin:0;background:#223;color:#fff;font:600 16px sans-serif;display:grid;place-items:center;height:100vh">${u.hostname}</body>` });
-      if (u.origin !== WORKER) return route.abort();
-      const p = decodeURIComponent(u.pathname);
-      if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: { 'Access-Control-Allow-Origin': ORIGIN, 'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-Kiln-Session', 'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE' } });
-      if (p === '/presence') return json({ ok: true, others: [], online: [], scope: { paths: [''], keys, features: ['pagesettings', 'history', 'draft', 'makeeditable'], mode: scopeMode } });
-      if (p === '/healthz') return json({ ok: true, modes: ['html', 'source'], adapters: ['astro'] });
-      if (p === `/gh/repos/${REPO}/contents/${file}`) {
-        if (req.method() === 'GET') return json({ sha: `sha${w.puts.length}`, content: b64(w.current) });
-        const body = JSON.parse(req.postData());
-        w.puts.push(body);
-        w.current = Buffer.from(body.content, 'base64').toString();
-        return json({ commit: { sha: `commit${w.puts.length}` }, content: {} });
-      }
-      if (p.includes('/deployments')) return json([]);
-      if (p.endsWith('/status')) return json({ total_count: 0 });
-      return json({ message: 'Not Found' }, 404);
-    });
-    const page = await context.newPage(), errors = [];
-    page.setDefaultTimeout(8000);
-    page.on('pageerror', (e) => errors.push(String(e)));
-    await page.goto(URL_ARG, { waitUntil: 'load' });
-    await page.locator('#kiln-fab').waitFor({ state: 'visible', timeout: 15000 });
-    await page.waitForTimeout(700);
-    return { context, page, w, errors };
-  };
+  const open = (how) => asInvited(browser, size, source, how);
   const change = (page) => page.locator('.kiln-frame-change').filter({ visible: true });
   const sources = (page) => page.evaluate(() => [...document.querySelectorAll('iframe')].filter(f => !f.closest('#kiln-modal, .kiln-blk-card')).map(f => f.getAttribute('src')));
   const said = async (page) => ((await page.locator('#kiln-frame-say').innerText().catch(() => '')) || '').trim();
@@ -5191,6 +5211,120 @@ async function runVideosMaps(browser, size) {
     check(scope, 'the demo: a tall video is added in a tall shape, and nothing is sent', b.height > b.width * 1.6 && w.puts.length === 0 && errors.length === 0, `${JSON.stringify(b)} ${errors.join(' | ')}`);
     await context.close();
   }
+}
+
+/**
+ * Cropping ("cropping"): the part of a picture that stays, chosen by finger,
+ * mouse or keyboard; for a picture of its own, for one whose place on the page
+ * cuts it, and for one inside a text. What is uploaded has the shape chosen.
+ */
+async function runCropping(browser, size) {
+  const phone = size.width < 600;
+  const scope = `${size.width}x${size.height} cropping  `;
+  // A picture whose four quarters are four colors, so that what stays can be told: 800 by 600.
+  const quarters = await (async () => {
+    const page = await browser.newPage();
+    const url = await page.evaluate(() => { const c = document.createElement('canvas'); c.width = 800; c.height = 600; const g = c.getContext('2d'); [['#d22', 0, 0], ['#2a2', 400, 0], ['#22d', 0, 300], ['#dd2', 400, 300]].forEach(([f, x, y]) => { g.fillStyle = f; g.fillRect(x, y, 400, 300); }); return c.toDataURL('image/png'); });
+    await page.close();
+    return url;
+  })();
+  const PARTS = `\n<section style="padding:90px 20px 20px"><img data-cms="crop_plain" data-cms-attr="src" id="plain" src="${quarters}" alt="Four colors" style="width:300px;max-width:100%;height:auto"><img data-cms="crop_cover" data-cms-attr="src" id="cover" src="${quarters}" alt="" style="display:block;width:200px;height:200px;object-fit:cover"><div data-cms="crop_text"><p>Words before the picture.</p><p><img src="${quarters}" alt="In a text" style="width:200px"></p></div><img data-cms="crop_svg" data-cms-attr="src" id="svg" src="assets/drawing.svg" alt="A drawing" width="80" height="80"></section>\n`;
+  const source = (await (await fetch(URL_ARG)).text()).replace(/(<main\b[^>]*>)/, `$1${PARTS}`);
+  const press = async (l) => { await l.scrollIntoViewIfNeeded(); await (phone ? l.tap() : l.click()); };
+  const shot = async (page, step) => { if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `crop-${step}-${size.width}.png`) }); };
+  /** Pulled by a finger or the mouse from the middle of `l`, by fractions of the picture shown. */
+  const drag = async (page, l, dx, dy) => {
+    const b = await box(l), s = await box(page.locator('.kiln-crop')), x = (b.left + b.right) / 2, y = (b.top + b.bottom) / 2, to = [x + dx * s.width, y + dy * s.height];
+    if (phone) {
+      const c = await page.context().newCDPSession(page), t = (type, p) => c.send('Input.dispatchTouchEvent', { type, touchPoints: p ? [{ x: p[0], y: p[1] }] : [] });
+      await t('touchStart', [x, y]); await t('touchMove', [(x + to[0]) / 2, (y + to[1]) / 2]); await t('touchMove', to); await t('touchEnd');
+    } else { await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move((x + to[0]) / 2, (y + to[1]) / 2, { steps: 4 }); await page.mouse.move(...to, { steps: 4 }); await page.mouse.up(); }
+  };
+  /** The size of a picture on the page and the color of its four corners. */
+  const seen = (page, sel) => page.evaluate(async (q) => {
+    const i = document.querySelector(q); await i.decode().catch(() => {});
+    const c = document.createElement('canvas'); c.width = i.naturalWidth; c.height = i.naturalHeight; const g = c.getContext('2d'); g.drawImage(i, 0, 0);
+    const at = (x, y) => { const [r, gr, b] = g.getImageData(Math.round(x * (c.width - 1)), Math.round(y * (c.height - 1)), 1, 1).data; return r > 150 && gr > 150 ? 'yellow' : r > 150 ? 'red' : gr > 110 ? 'green' : b > 150 ? 'blue' : `${r},${gr},${b}`; };
+    return { w: c.width, h: c.height, ratio: c.width / c.height, corners: [at(0.05, 0.05), at(0.95, 0.05), at(0.05, 0.95), at(0.95, 0.95)].join(' ') };
+  }, sel);
+  const near = (a, b, by = 0.03) => Math.abs(a - b) <= by;
+  const { context, page, w, errors } = await asInvited(browser, size, source);
+  const crop = page.locator('#kiln-toolbar [data-act="crop"]'), keep = page.locator('.kiln-crop-keep'), go = page.locator('#kiln-crop-go'), shape = (name) => page.locator('.kiln-crop-shapes button', { hasText: name });
+  const undo = async (b = true) => { await page.evaluate((x) => document.getElementById(x ? 'kiln-undo-btn' : 'kiln-redo-btn').click(), b); await page.waitForTimeout(250); };
+
+  await press(page.locator('#plain'));
+  check(scope, 'a picture has Crop beside Replace', await crop.isVisible());
+  await shot(page, '1-toolbar');
+  await press(crop);
+  await keep.waitFor({ state: 'visible', timeout: 5000 });
+  const whole = await box(page.locator('.kiln-crop')), k0 = await box(keep);
+  check(scope, 'the frame begins around the whole picture, whose place on the page follows it', near(k0.width, whole.width, 1.5) && near(k0.height, whole.height, 1.5) && (await page.locator('.kiln-crop-shapes button').count()) === 4);
+  await drag(page, page.locator('[data-corner="se"]'), -0.5, -0.5);
+  const k1 = await box(keep);
+  check(scope, 'a corner pulled in makes the frame half as wide and half as high', near(k1.width / whole.width, 0.5) && near(k1.height / whole.height, 0.5), `${k1.width / whole.width} ${k1.height / whole.height}`);
+  await drag(page, keep, 0.5, 0);
+  const k2 = await box(keep);
+  check(scope, 'the frame dragged goes to the other side and stops at the edge', near(k2.right, whole.right, 1.5) && near(k2.width, k1.width, 1.5));
+  const fit = await sideways(page), small = await page.locator('#kiln-modal button').evaluateAll(xs => xs.filter(x => x.getBoundingClientRect().height && x.getBoundingClientRect().height < 40).map(x => x.textContent));
+  check(scope, 'the dialog fits the screen and its buttons a finger', fit.sw === fit.cw && (!phone || !small.length) && (await hit(go)).ok, `${fit.who} ${small}`);
+  await shot(page, '2-dialog');
+  await press(go);
+  await page.waitForTimeout(600);
+  const a = await seen(page, '#plain');
+  check(scope, 'what stays is what was in the frame: the green quarter', a.corners === 'green green green green' && near(a.ratio, 4 / 3), JSON.stringify(a));
+  await undo();
+  check(scope, 'one Undo brings the whole picture back', (await seen(page, '#plain')).corners === 'red green blue yellow');
+  await undo(false);
+  const again = await seen(page, '#plain').catch((e) => ({ corners: String(e).slice(0, 80) }));
+  check(scope, 'and Redo the crop', again.corners === 'green green green green', `${JSON.stringify(again)} ${(await page.locator('#plain').getAttribute('src')).slice(0, 60)}`);
+  if (await page.locator('#kiln-toolbar [data-act="done"]').count()) await press(page.locator('#kiln-toolbar [data-act="done"]'));
+
+  // A picture its place cuts: the frame has the shape of that place. By keyboard.
+  await press(page.locator('#cover'));
+  await press(crop);
+  await keep.waitFor({ state: 'visible', timeout: 5000 });
+  const c0 = await box(keep);
+  check(scope, 'a picture its place on the page cuts begins with that shape', near(c0.width / c0.height, 1) && /As the page shows it/.test(await page.locator('.kiln-crop-shapes [aria-pressed="true"]').innerText()));
+  check(scope, 'the frame has the keyboard, and says what stays', await keep.evaluate(e => document.activeElement === e && /What stays: 600 by 600 of 800 by 600/.test(e.getAttribute('aria-label'))));
+  for (let i = 0; i < 9; i++) await page.keyboard.press('-');
+  for (let i = 0; i < 20; i++) await page.keyboard.press('ArrowLeft');
+  for (let i = 0; i < 20; i++) await page.keyboard.press('ArrowUp');
+  await press(go);
+  await page.waitForTimeout(600);
+  const b = await seen(page, '#cover');
+  check(scope, 'with the keys alone the red quarter is what stays, in the shape of its place', b.corners === 'red red red red' && near(b.ratio, 1), JSON.stringify(b));
+  if (await page.locator('#kiln-toolbar [data-act="done"]').count()) await press(page.locator('#kiln-toolbar [data-act="done"]'));
+
+  // One inside a text, while the text is being edited.
+  await press(page.locator('[data-cms="crop_text"] p').first());
+  await press(page.locator('[data-cms="crop_text"] img'));
+  await press(page.locator('#kiln-imgpop [data-crop]'));
+  await keep.waitFor({ state: 'visible', timeout: 5000 });
+  await press(shape('Square'));
+  await press(go);
+  await page.waitForTimeout(600);
+  const t = await seen(page, '[data-cms="crop_text"] img');
+  check(scope, 'a picture inside a text is cropped where it stands', near(t.ratio, 1) && (await page.locator('[data-cms="crop_text"] img').getAttribute('alt')) === 'In a text', JSON.stringify(t));
+  const saveText = page.locator('#kiln-toolbar').getByRole('button', { name: /^(Done|Save)/ });
+  if (await saveText.count()) await press(saveText.first());
+
+  await press(page.locator('#svg'));
+  check(scope, 'a drawing (SVG) is not offered it', !(await crop.count()) && (await page.locator('#kiln-toolbar').count()) === 1);
+  await press(page.locator('#kiln-toolbar [data-act="done"]'));
+
+  await press(page.getByRole('button', { name: /^Publish/ }).filter({ visible: true }).first());
+  const sheet = page.locator('#kiln-modal').filter({ visible: true });
+  await sheet.waitFor({ state: 'visible', timeout: 5000 });
+  await shot(page, '3-publish');
+  await press(sheet.getByRole('button', { name: /^Publish/ }).filter({ visible: true }).last());
+  await page.waitForTimeout(2500);
+  await shot(page, '4-after');
+  const names = [...w.files.keys()], src = (key) => new RegExp(`data-cms="${key}"[^>]*? src="([^"]*)"|src="([^"]*)"[^>]*data-cms="${key}"`).exec(w.current)?.slice(1).find(Boolean) || '';
+  const inText = /data-cms="crop_text"[\s\S]*?<img[^>]*src="([^"]*)"/.exec(w.current)?.[1] || '';
+  check(scope, 'the page names the cropped files, and each of them was uploaded', w.puts.length === 1 && [src('crop_plain'), src('crop_cover'), inText].every(u => /^\/assets\/uploads\//.test(u) && names.includes(u.slice(1))), `${[src('crop_plain'), src('crop_cover'), inText].map(u => u.slice(0, 60)).join(' ')} | ${names.join(' ')} | ${w.puts.length}`);
+  check(scope, 'the service takes it from an invited editor', checkDocumentWrite(source, w.current) === null, String(checkDocumentWrite(source, w.current)));
+  check(scope, 'no script errors', errors.length === 0, errors.join(' | ').slice(0, 300));
+  await context.close();
 }
 
 /**
@@ -7733,6 +7867,7 @@ try {
   // an invited editor granted "Make things editable" on top of the defaults
   await guarded(`${SIZES[0].width}x${SIZES[0].height} granted     `, () => runSignedIn(browser, SIZES[0], { features: ['pagesettings', 'history', 'draft', 'makeeditable'] }));
   // "Make this whole page editable": offered with the grant, asked about, one write of only marks, and where it is not offered
+  for (const size of [SIZES[0], SIZES[1]]) await guarded(`${size.width}x${size.height} cropping  `, () => runCropping(browser, size));
   for (const size of [SIZES[0], SIZES[1]]) await guarded(`${size.width}x${size.height} videos and maps  `, () => runVideosMaps(browser, size));
   for (const size of [SIZES[0], SIZES[1]]) await guarded(`${size.width}x${size.height} whole page  `, () => runWholePage(browser, size));
   // what only shows on a real site: a bar pinned to the top, blocks its own scripts change, History's way back, the editor's own questions

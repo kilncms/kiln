@@ -74,6 +74,8 @@ Some other things you can do, depending on what the owner has set up:
   device. **From this site** shows the pictures the site already has, the ones on this
   page first, with a search box: pick one and it is used as it is, with nothing new
   added to the site. Write a description for it, and drag the corner handle to resize.
+- **Crop a picture**: click it, press **Crop**, and drag the frame over the part
+  that stays. The picture it was made from stays in the site's history.
 - **Blocks**: lists of similar things (cards, table rows, gallery photos) have
   controls to move an item up or down, copy it (＋), tag it and remove it (✕). On a
   computer they appear when the pointer is on the item. On a phone each item has a
