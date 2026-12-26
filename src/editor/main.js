@@ -13971,7 +13971,7 @@ body:has(#kiln-topbar){padding-top:56px!important}
 .kiln-modal-body h3{padding-right:42px}
 .kiln-modal-body{padding:16px 16px calc(18px + env(safe-area-inset-bottom,0px))}
 .kiln-modal-actions{position:sticky;bottom:0;background:#fff;padding:10px 0 4px;margin-top:14px}
-.kiln-modal-actions button,.kiln-btn-pick{min-height:44px}
+.kiln-modal-actions button,.kiln-sug-actions button,.kiln-btn-pick{min-height:44px}
 .kiln-form-panel input[type=text],.kiln-form-panel select{min-height:44px}
 .kiln-form-panel label.kiln-form-req{min-height:44px;margin-bottom:4px}
 .kiln-form-acts .kiln-btn-ghost,.kiln-form-panel #kiln-form-addfield{min-height:44px;min-width:44px}
