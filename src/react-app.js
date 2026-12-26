@@ -27,7 +27,7 @@
 import { parse } from '@babel/parser';
 import { placeKind } from './adapters/app-address.js';
 import { isWordsFile } from './adapters/words-file.js';
-import { appSettings, SETTINGS_FILES, changeReact, checkReactChange, namedElsewhere, passingParts, placesKept, readReact, REASONS, skippedPath, tallyReact, wordsImportOf, wordsPathFor, withWordsBack, WORDS_NAME } from './react-firstpass.js';
+import { appSettings, SETTINGS_FILES, changeReact, checkReactChange, namedElsewhere, open, passingParts, placesKept, readReact, REASONS, skippedPath, tallyReact, withoutMarks, wordsImportOf, wordsPathFor, withWordsBack, WORDS_NAME } from './react-firstpass.js';
 import { appFiles, prunedLists, sharedLists } from './react-lists.js';
 
 export const REACT_KINDS = Object.freeze({ vite: 'Vite', start: 'TanStack Start', next: 'Next.js' });
@@ -339,9 +339,11 @@ export function reactWordsFiles(files, paths, base = '') {
  * (withWordsBack), and all of them are moved together, each into the place it
  * had. Its words file is written over only when no other component reads it.
  * One that lost its import in the meantime gets a words file of a new name
- * (Hero-2.json): the old one is never written over.
+ * (Hero-2.json): the old one is never written over. The marks that still name
+ * the old one lead nowhere by then (deadMarks): the pass reads the app as if
+ * they were not there, and writes them anew.
  */
-export function planReactPass(files, paths = [], { base = '' } = {}) {
+export function planReactPass(files, paths = [], { base = '', renewed = false } = {}) {
   const settings = appSettings(files, { base });
   const passes = passingParts(files, { base });
   const options = { base, passes, ...(settings.numbered && { numbered: true }), ...(settings.typedRoutes ? { typedRoutes: true } : {}) };
@@ -383,6 +385,10 @@ export function planReactPass(files, paths = [], { base = '' } = {}) {
   const closed = new Set([...before].filter(([, b]) => !b).map(([p]) => p));
   const studied = known ? files.map(f => ({ ...f, text: was(f) })) : [];
   let shared = known ? sharedLists(studied, { ...options, closed }) : { lists: {}, shows: {} };
+  if (known && !renewed) {
+    const dead = deadMarks(files, shared, { base, there, was });
+    if (dead.size) return planReactPass(files.map(f => (dead.has(f.path) ? { ...f, text: dead.get(f.path) } : f)), paths, { base, renewed: true });
+  }
 
   const names = new Map();                  // component -> its words file, once it has one
   /** What becomes of one file: null (nothing to do), { left: why }, or { path, mode, text, words, … }. */
@@ -487,6 +493,39 @@ export function planReactPass(files, paths = [], { base = '' } = {}) {
   }
   left.sort((x, y) => (x.path < y.path ? -1 : 1));
   return { report, changes, react: { pieces, pictures, links, files: changed, left } };
+}
+
+/**
+ * The files with marks that lead nowhere, as they read without them: path -> text. The AI wrote a list anew, with its
+ * words in the code, and the pages that show it kept their marks. Such a mark names a words file
+ *   - that the file of the list it shows does not import, or
+ *   - that no file of the app names any more, in whatever way.
+ * A mark somebody wrote by hand names a file their own code reads, and stays.
+ */
+function deadMarks(files, shared, { base, there, was }) {
+  const code = files.filter(f => typeof f.text === 'string'), textOf = new Map(code.map(f => [f.path, f.text])), marked = code.filter(f => MODULES.test(f.path) && /data-kiln-(?:source|pieces|inside|attrs)=/.test(f.text)), out = new Map();
+  if (!marked.length) return out;
+  const read = new Set(), named = new Set();
+  for (const f of code) {
+    if (isWordsFile(f.path)) continue;
+    const own = f.text.includes(WORDS_NAME) ? wordsImportOf(f.path, f.text, { base, paths: there }) : null;
+    if (own) read.add(own);
+    // Any other way to name one goes by its last name; a pattern (`*.json`, `${page}.json`) may be any of them.
+    for (const m of (own ? f.text.replace(/^\uFEFF?import\s+kilnWords\s.*$/gm, '') : f.text).matchAll(/([^"'`\/\s]*\.json)(?:\?[^"'`\n]*)?["'`]/g)) named.add(m[1]);
+  }
+  if ([...named].some(n => /[*{}]/.test(n))) return out;
+  const nobody = (file) => !read.has(file) && !named.has(file.split('/').pop());
+  for (const f of marked) {
+    const moved = new Map();             // number of the element -> the words files its marks may no longer name
+    const all = (shared.shows[f.path] || []).filter(x => x.had && !x.had.includes(`${wordsImportOf(x.from, textOf.get(x.from), { base, paths: there })}#`));
+    if (all.length) {
+      const number = new Map(open(was(f), f.path).elements.map((el, i) => [el.start, i]));
+      for (const x of all) moved.set(number.get(x.el), x.had);
+    }
+    const text = withoutMarks(f.path, f.text, (file, i) => nobody(file) || !!moved.get(i)?.includes(`${file}#`));
+    if (text !== null) out.set(f.path, text);
+  }
+  return out;
 }
 
 /** The place in the words file that a mark for this element names, up to the number of a `map` (whose name the component chose). */

@@ -93,6 +93,10 @@ export const services: Service[] = [
 One edit changes both pages. The `slug` stays in the code, because the app looks
 a service up by it.
 
+Such a file stays as it is when something besides the pages reads it: a script
+that makes the sitemap before the build, a function on the server, a page
+written in MDX, or an import whose path is put together while the app runs.
+
 **Every file is checked before it is written.** Kiln puts the words back into
 the changed file and compares it with the file you had: they must be the same,
 character for character, apart from the marks. A file that fails the check, or
@@ -136,9 +140,11 @@ What stays in the code, and Kiln says so when it counts:
 - words that come from a database or are worked out by the app,
 - most words one part of the app hands to another,
 - in a list, whatever the app also uses for something else: what it looks an
-  item up by, sorts or compares, a word in an address, the name of an icon or a
-  color. If Kiln cannot follow what the app does with a list, the whole list
-  stays,
+  item up by, sorts or compares, what it sends or saves (`JSON.stringify`), a
+  word in an address, the name of an icon or a color, and a word that a
+  TypeScript type spells out (`"Bread" as const`, a part that takes only
+  `"Bread" | "Cake"`). If Kiln cannot follow what the app does with a list, the
+  whole list stays,
 - pictures and links that come from a database or are worked out by the app,
   pictures in the background of a part, pictures with several sizes written out
   in the code (`srcSet`, `<picture>`), and links that do something else when
@@ -178,7 +184,8 @@ GitHub. When the AI adds something to a page, its words are in the code at
 first. Press **Mark what can be edited** once more, and Kiln moves the new ones.
 Texts it moved before keep their place, with the words you gave them. When the
 AI writes a whole part anew, without the words Kiln keeps for it, that part
-shows what the AI wrote: its words get a new file, and the old one stays.
+shows what the AI wrote. **Mark what can be edited** gives its words a new file,
+on every page that shows them, and the old one stays.
 
 If you write a component yourself, any element can point at a string in a JSON
 file under `src/kiln/`, and a picture or a link at its address there:

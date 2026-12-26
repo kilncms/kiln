@@ -112,6 +112,15 @@ test('an empty address gives way to the picture the code brings, and only there'
   assert.ok(!bringsPicture(PART, made.text, WORDS, ['team', '1', 'photo', 'src']));
 });
 
+test('a list in Hero.ts beside a component Hero.tsx, each with a words file of its own: the one that reads this very file is asked', async () => {
+  const list = 'src/components/Hero.ts', words = 'src/kiln/components/Hero-2.json';
+  const files = { ...FILES, [list]: 'import oven from "./oven.jpg";\nimport kilnWords from "../kiln/components/Hero-2.json";\nexport const people = [{ photo: kilnWords.people[0].photo.src || oven }, { photo: kilnWords.people[1].photo.src }];\n',
+    [words]: '{\n  "people": [\n    { "photo": { "src": "/images/bo.jpg" } },\n    { "photo": { "src": "/images/bo.jpg" } }\n  ]\n}\n' };
+  const r = await run({ pointer: '/people/0/photo/src', value: '' }, { files, file: words });
+  assert.deepEqual([r.status, r.words().people[0].photo.src], [200, ''], JSON.stringify(r.json));
+  assert.equal((await run({ pointer: '/people/1/photo/src', value: '' }, { files, file: words })).why, 'empty');
+});
+
 test('an address somebody changed since is asked about, to the letter', async () => {
   const r = await run({ pointer: '/linkTo/href', value: '/drinks', was: '/Menu' });
   assert.equal(r.status, 422);
