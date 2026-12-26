@@ -13519,9 +13519,9 @@ img.kiln-field:hover{outline-style:solid;filter:brightness(.9)}
 .kiln-hist-acts .kiln-btn-ghost,.kiln-ws-time .kiln-btn-ghost,.kiln-cmt-thread .kiln-btn-ghost{font-size:11.5px;padding:5px 10px;white-space:nowrap}
 /* Ghost buttons are styled for the dark menu — inside white modals (history
    rows) they were almost invisible. Give them real contrast there. */
-.kiln-modal-body :is(.kiln-inv-row,.kiln-hist-acts,.kiln-hist-more,.kiln-sc-kind) .kiln-btn-ghost,.kiln-cmt-thread .kiln-btn-ghost{
+.kiln-modal-body :is(.kiln-inv-row,.kiln-hist-acts,.kiln-hist-more,.kiln-sc-kind,.kiln-look-acts) .kiln-btn-ghost,.kiln-cmt-thread .kiln-btn-ghost{
   color:#1f2937;background:#f3f4f6;border:1px solid #cfd4db;font-weight:600}
-.kiln-modal-body :is(.kiln-inv-row,.kiln-hist-acts,.kiln-hist-more,.kiln-sc-kind) .kiln-btn-ghost:hover:not(:disabled),.kiln-cmt-thread .kiln-btn-ghost:hover{
+.kiln-modal-body :is(.kiln-inv-row,.kiln-hist-acts,.kiln-hist-more,.kiln-sc-kind,.kiln-look-acts) .kiln-btn-ghost:hover:not(:disabled),.kiln-cmt-thread .kiln-btn-ghost:hover{
   color:#fff;background:var(--kiln-accent);border-color:var(--kiln-accent)}
 .kiln-hist-live{color:#047857;font-weight:700}
 .kiln-pick-hover{outline:2px dashed #34d399!important;outline-offset:3px;cursor:copy!important}

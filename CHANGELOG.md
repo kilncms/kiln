@@ -7,6 +7,21 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Added
+- **An email when something waits for you.** The owner of a site on Kiln Cloud gets one email when a suggestion from an
+  invited editor or an AI assistant, or somebody else's comment, waits for them: sent once things have been quiet for ten
+  minutes, and at most every six hours. Its button opens the suggestions or comments in the editor. The site's card in the
+  dashboard shows how many wait, and the emails can be switched off under Account.
+- **Visitor numbers.** On Kiln Cloud an owner can switch on a page that shows how many people visited, which pages they
+  saw and where they came from. No cookies, and nothing about a visitor is kept. Off until the owner switches it on.
+- **New pages go into your sitemap.** When you or somebody you invited makes a page or a post, it is added to the site's
+  sitemap in the same change. If the site has none and its address is known, the owner's next page makes one and names it in
+  robots.txt. Hidden pages, members pages and templates are never listed.
+- **Change a page's address.** Page settings has "Address". The links to the page, the menu and the sitemap follow in the
+  same change, and the old address leads to the new one, on any host. Comments, waiting suggestions, scheduled changes and
+  who may edit the page go along, and History keeps the versions from before.
+- **Page settings show how the page looks from outside**: about how Google shows it, and as a link somebody shares, while
+  you type. The picture of the shared link is chosen there, from your device or from the site, with the part of it that
+  shows. The owner can keep a page out of search engines with one tick, which also takes it out of the sitemap.
 - **Videos and maps.** "Add a section" has Video (a link from YouTube or Vimeo) and Map (an address, or a link from
   Google Maps or OpenStreetMap). A video or map from these sites that was on the page before has a "Change video" button
   while you are signed in: another link, another name for people who can't see it, or off the page. The service lets an
@@ -17,6 +32,10 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 - Redo after Undo of a replaced picture showed a broken picture until the page was published, and the full-size original
   that goes with it was not sent.
+- A picture for shared links is written with its whole address and as a JPEG. A path alone, as before, is ignored by most
+  services that show a shared link.
+- In the Suggestions panel one very long word pushed Review, Decline and Approve out of reach.
+- (Self-hosting) The package for `npm create` left out some of the files the service imports.
 
 ## [0.21.1] - 2026-12-26
 

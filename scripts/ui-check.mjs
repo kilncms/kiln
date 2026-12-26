@@ -7092,6 +7092,109 @@ async function runWholeSite(browser, size) {
 }
 
 /**
+ * Page settings ("page settings"): how the page looks in a search and as a
+ * shared link while it is typed, the picture of the link chosen on its card,
+ * and the page kept out of search engines and shown to them again.
+ */
+async function runLook(browser, size) {
+  const scope = `${size.width}x${size.height} page settings`;
+  const head = '<meta charset="utf-8"><title>About the mill | The Mill</title>\n<meta name="viewport" content="width=device-width,initial-scale=1">\n<link rel="canonical" href="https://mill.example/about.html">\n<meta property="og:site_name" content="The Mill">\n<link rel="stylesheet" href="/mill.css">';
+  const page0 = (h, main) => `<!doctype html>\n<html lang="en"><head>\n${h}\n</head><body><main>${main}</main><script src="/assets/kiln-config.js"></script><script src="/assets/kiln.js" defer></script></body></html>\n`;
+  const first = { 'index.html': page0(head.replace('About the mill | ', '').replace('about.html', ''), '<h1 data-cms="t">The Mill</h1>'), 'about.html': page0(head, '<h1 data-cms="title">About us</h1><img src="/assets/four.png" alt="Four colors" width="200">'),
+    'assets/four.png': 'not read from here', 'sitemap.xml': '<?xml version="1.0"?>\n<urlset>\n<url><loc>https://mill.example/</loc></url>\n<url><loc>https://mill.example/about.html</loc></url>\n</urlset>\n' };
+  const shape = await (async () => {
+    const page = await browser.newPage();
+    const url = await page.evaluate(() => { const c = document.createElement('canvas'); c.width = 1600; c.height = 1600; const g = c.getContext('2d'); g.fillStyle = '#c33'; g.fillRect(0, 0, 1600, 1600); g.fillStyle = '#393'; g.fillRect(0, 500, 1600, 600); return c.toDataURL('image/png'); });
+    await page.close();
+    return Buffer.from(url.split(',')[1], 'base64');
+  })();
+  for (const invited of [false, true]) {
+    const g = fakeGitHub({ repo: 'acme/site', files: first, author: { name: 'Rosa (via Kiln)', email: 'a@b.c', date: '2026-12-01T10:00:00' } });
+    const text = () => Object.fromEntries(g.paths().map(f => [f, g.read(f)]));
+    const own = await ownSite(browser, size, { name: invited ? 'look-editor' : 'look', css: 'body{margin:0;font:18px/1.6 system-ui}main{padding:80px 6vw 240px}', invited, files: text(),
+      more: async ({ p, m, req, w }) => {
+        if (!p.startsWith('/gh/repos/')) return null;
+        const u = new URL(req.url()), r = await g.handler(`https://api.github.com${u.pathname.slice(3)}${u.search}`, { method: m, body: req.postData() || undefined });
+        if (r && m !== 'GET') w.files = text();
+        return r ? { r } : null;
+      } });
+    const { page, press, shot, w } = own, who = invited ? 'an editor' : 'the owner', m = page.locator('#kiln-modal').last();
+    await own.context.route('**/assets/four.png', (route) => route.fulfill({ contentType: 'image/png', body: shape }));
+    const card = (name) => page.locator(`#kiln-modal [data-look="${name}"]`).innerText();
+    const until = async (fn, ms = 8000) => { for (let i = 0; i < ms / 100; i++) { if (await fn()) return true; await page.waitForTimeout(100); } return false; };
+    const open = async () => {
+      await page.keyboard.press(process.platform === 'darwin' ? 'Meta+k' : 'Control+k');
+      const input = page.locator('.kiln-pal-input, #kiln-pal input').first();
+      await input.waitFor({ state: 'visible', timeout: 5000 });
+      await input.fill('page settings');
+      await press(page.locator('.kiln-pal-item', { hasText: 'Page settings' }).first());
+      await page.locator('#kiln-ps-title').waitFor({ state: 'visible', timeout: 5000 });
+    };
+    const fits = async (what) => {
+      const bad = await m.locator('button:visible, input:visible').evaluateAll(els => els.filter(e => { const r = e.getBoundingClientRect(); return r.left < -0.5 || r.right > innerWidth + 0.5; }).map(e => e.innerText || e.id)), wide = await sideways(page);
+      check(scope, `${who}, ${what}: nothing goes sideways`, !bad.length && wide.sw === wide.cw, `${bad} ${wide.who}`);
+    };
+    try {
+      await own.go('about.html');
+      await open();
+      check(scope, `${who} sees the page as a search and as a shared link`, (await card('title')) === 'About the mill | The Mill' && (await card('site')) === 'The Mill' && (await card('crumbs')) === 'mill.example › about'
+        && /picks some words/.test(await card('words')) && (await m.innerText()).includes('No picture yet'), `${await card('title')} / ${await card('crumbs')}`);
+      await page.locator('#kiln-ps-title').fill('Our mill since 1890 | The Mill');
+      await page.locator('#kiln-ps-desc').fill('Flour, bread and a waterwheel that still turns.');
+      check(scope, `${who}: what is typed is on both cards at once`, (await card('title')) === 'Our mill since 1890 | The Mill' && (await card('sharetitle')) === 'Our mill since 1890 | The Mill' && (await card('sharewords')).startsWith('Flour'));
+      await fits('Page settings');
+      await shot('open');
+      await press(page.locator('[data-look-pick]'));
+      check(scope, `${who}: the chooser says what the picture is for`, /The picture for shared links/.test(await m.innerText()));
+      await press(page.locator('#kiln-pick-tab-site'));
+      await press(page.locator('.kiln-pick-tile').first());
+      await page.locator('.kiln-crop-keep').waitFor({ state: 'visible', timeout: 6000 });
+      const f = await box(page.locator('.kiln-crop-keep'));
+      check(scope, `${who}: the part that shows begins in the shape of a shared link`, Math.abs(f.width / f.height - 1200 / 630) < 0.03 && /For a shared link/.test(await page.locator('.kiln-crop-shapes [aria-pressed="true"]').innerText()));
+      await fits('the part that shows');
+      await shot('part');
+      await press(page.locator('#kiln-crop-go'));
+      await until(async () => page.locator('.kiln-look-pic img').isVisible());
+      check(scope, `${who}: back in Page settings, with what was typed and the picture on the card`, (await page.locator('#kiln-ps-title').inputValue()) === 'Our mill since 1890 | The Mill' && await page.locator('.kiln-look-pic img').isVisible() && await page.locator('[data-look-off]').isVisible());
+      const tick = page.locator('#kiln-ps-hidden');
+      check(scope, invited ? 'an editor is not asked about search engines' : 'the owner can keep the page out of search engines', (await tick.count()) === (invited ? 0 : 1));
+      if (!invited) {
+        await tick.check();
+        check(scope, 'then the search card says so', /Search engines leave this page out/.test(await m.innerText()) && !(await page.locator('.kiln-look-search').isVisible()));
+      }
+      await page.locator('[data-look-off]').scrollIntoViewIfNeeded();
+      const pale = await page.locator('.kiln-look-acts button:visible').evaluateAll(els => els.map(e => getComputedStyle(e).color.match(/\d+/g).slice(0, 3).map(Number)).filter(c => c.reduce((a, b) => a + b) > 330));
+      check(scope, `${who}: the buttons under the card can be read`, !pale.length, JSON.stringify(pale));
+      await shot('picture');
+      const was = new Map(g.paths().map(x => [x, g.read(x)]));
+      await press(page.locator('#kiln-ps-go'));
+      check(scope, `${who}: Publish says it is saved`, await until(async () => /Saved/.test(await page.locator('#kiln-ps-status').innerText())), await page.locator('#kiln-ps-status').innerText());
+      const now = g.read('about.html'), changed = g.paths().filter(x => g.read(x) !== was.get(x)), pic = changed.find(x => /^assets\/uploads\/shared-about-\w+\.jpg$/.test(x));
+      check(scope, `${who}: one change with the page${invited ? '' : ', the sitemap'} and the picture, and nothing else`, changed.length === (invited ? 2 : 3) && !!pic && g.commits.size === 2, `${changed.join(' ')} ${g.commits.size}`);
+      check(scope, `${who}: the page names the picture by its whole address`, now.includes(`<meta property="og:image" content="https://mill.example/${pic}" />`) && now.includes('summary_large_image'), now.slice(0, 900));
+      const bytes = [...g.blobs.values()].find(b => b[0] === 0xff && b[1] === 0xd8);
+      check(scope, `${who}: the picture is a JPEG of the right shape and a light one`, !!bytes && bytes.length < 200000, String(bytes?.length));
+      check(scope, `${who}: the service takes the page`, checkDocumentWrite(first['about.html'], now) === null, String(checkDocumentWrite(first['about.html'], now)));
+      if (!invited) {
+        check(scope, 'the page tells search engines to leave it out, and the sitemap does not name it', /<meta name="robots" content="noindex" \/>/.test(now) && !g.read('sitemap.xml').includes('about.html'));
+        await own.go('about.html');
+        await open();
+        check(scope, 'opened again, it knows', await tick.isChecked() && await page.locator('[data-look-off]').isVisible());
+        await tick.uncheck();
+        await press(page.locator('[data-look-off]'));
+        check(scope, 'the picture is off the card again', !(await page.locator('.kiln-look-pic img').isVisible()) && /No picture yet/.test(await m.innerText()));
+        await page.locator('#kiln-ps-title').fill('About the mill | The Mill');
+        await press(page.locator('#kiln-ps-go'));
+        await until(async () => /Saved/.test(await page.locator('#kiln-ps-status').innerText()));
+        const back = g.read('about.html').replace(/\n  <meta name="description"[^>]*>/, '').replace(/\n  <meta name="twitter:card"[^>]*>/, '');
+        check(scope, 'shown again and without its picture, the page is as it was, and it is in the sitemap', back === first['about.html'] && /mill\.example\/about\.html/.test(g.read('sitemap.xml')), back.slice(0, 700));
+      }
+      check(scope, `${who}: no script errors`, w.errors.length === 0, w.errors.join(' | ').slice(0, 300));
+    } finally { await own.context.close(); }
+  }
+}
+
+/**
  * A page gets another address ("an address"): Page settings, the question, the change of the site, the way to the page
  * once it is live, and its History, which goes on at the old address. The wide pass is on a host that reads
  * `_redirects`, the narrow one on a host that does not. Then a page made from the site's own template goes into the
@@ -8011,6 +8114,7 @@ try {
   for (const size of [SIZES[0], SIZES[1]]) await guarded(`${size.width}x${size.height} on a phone`, () => runPhoneLook(browser, size));
   // a page deleted with its address leading on, the check of the whole site, and the whole site back to an earlier day
   for (const size of [SIZES[0], SIZES[1]]) await guarded(`${size.width}x${size.height} the whole site`, () => runWholeSite(browser, size));
+  for (const size of [{ width: 1280, height: 900 }, { width: 390, height: 844 }]) await guarded(`${size.width}x${size.height} page settings`, () => runLook(browser, size));
   for (const size of [{ width: 1280, height: 900 }, { width: 390, height: 844 }]) await guarded(`${size.width}x${size.height} an address`, () => runAddress(browser, size));
   // the form a copied site still shows, made to work where it stands
   for (const size of [SIZES[0], SIZES[2]]) await guarded(`${size.width}x${size.height} old form`, () => runOldForm(browser, size));

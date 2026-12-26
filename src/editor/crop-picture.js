@@ -55,9 +55,11 @@ export function whole(c, W, H) {
 export const cutsOff = (c, W, H) => c.w < W - 1.5 || c.h < H - 1.5;
 
 /** The shapes offered. `place`: the shape the page shows the picture in, when that is not the picture's own. */
-export function shapesFor(W, H, place, name = 'As the page shows it') {
+export function shapesFor(W, H, place, name) {
   const own = W / H, apart = (a, b) => Math.abs(a / b - 1) > 0.03;
-  return [...(place && apart(place, own) ? [{ name, ratio: place }] : []),
+  // Asked for by name (a shared link): that shape, or the picture as it is.
+  if (name) return [{ name, ratio: place }, { name: 'The whole picture', ratio: own }];
+  return [...(place && apart(place, own) ? [{ name: 'As the page shows it', ratio: place }] : []),
     { name: 'Any shape', ratio: null }, { name: 'Square', ratio: 1 }, { name: 'Wide', ratio: 16 / 9 }, { name: 'Tall', ratio: 4 / 5 }];
 }
 

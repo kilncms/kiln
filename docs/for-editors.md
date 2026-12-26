@@ -274,7 +274,8 @@ edit them the same way, and a few things read differently:
 - **History** lists the versions of this page's entry. **Preview** shows one;
   **Go back to this** puts it back, and the site rebuilds. Entries removed from
   this page's list are there too, with **Bring it back**.
-- **Page settings** changes the title, description and social picture that go
+- **Page settings** shows about how the page looks in Google and as a shared link, and
+  changes the title, description and picture that go
   with the page in search results and when it is shared.
 - **Search & jump** lists the site's pages by their address, with each page's
   title beside it.

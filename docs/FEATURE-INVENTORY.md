@@ -41,7 +41,7 @@ Toolbar / menu features (each grantable per-editor to invited editors):
 - Inline click-to-edit text + rich text
 - Image edit / upload / resize (Small / Medium / Large)
 - Repeats: add "New item", remove, reorder
-- **Page settings**
+- **Page settings** (title, description, the picture for shared links chosen from the device or the site, a preview of the search result and the shared link while typing; the owner can keep a page out of search engines, which also takes it out of the sitemap)
 - **The address of a page** (owner only, in Page settings: the last part of it; links, menu and sitemap follow in the same change, the old address leads on, comments, suggestions, scheduled changes and editors' pages go along)
 - **The sitemap** (a new page goes into it in the same change, also an invited editor's; a site without one gets one with the owner's next page)
 - **History & restore** (browse commits, restore a prior version)
