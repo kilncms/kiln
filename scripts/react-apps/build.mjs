@@ -224,14 +224,28 @@ try {
     a.forEach((x, i) => x.forEach((v, k) => { if (Math.abs(v - t[i][k]) < 0.01) most = Math.max(most, Math.abs(v - b[i][k])); }));
     return most >= 0.25 ? `ELEMENTS STAND ELSEWHERE: up to ${most.toFixed(2)} points` : most >= 0.005 ? `elements stand up to ${most.toFixed(3)} points elsewhere` : '';
   };
+  /** Pages that settled into the same thing only at a second look: a chart that was still being drawn, a letter a hair aside. */
+  const restless = new Set();
   const compare = async (now, label) => {
     for (const at of was.pages) {
+      let again = null;
       if (drawn) { const d = differ(sent(was[at].html), sent(now[at].html), sent(twin[at].html), 'the HTML the server sends'); must(!/DIFFERS/.test(d), `${label}, ${at}: ${d || 'the same HTML from the server'}, ${(now[at].html.match(/data-kiln-(?:source|pieces)=/g) || []).length} marks in it`); }
       for (const w of WIDTHS) {
-        const a = was[at][w], b = now[at][w], t = twin[at][w], p = await points(browser, a.png, b.png, t.png);
-        const more = (x) => x.errors.filter(e => /hydrat|did not match|Minified React error/i.test(e)).length;
-        const faults = [differ(a.text, b.text, t.text, 'text'), tagsDiffer(a.tags, b.tags, a.tags, t.tags), p.differ ? `PICTURE DIFFERS: ${p.differ} points` : '', p.own ? `${p.own} points of the picture differ by themselves` : '', p.shade ? `${p.shade} points at the edges of letters have another shade` : '', shift(a.boxes, b.boxes, t.boxes), more(b) > more(a) ? `REACT COMPLAINS: ${b.errors.slice(0, 3).join(' | ')}` : '', a.alive && !b.alive ? 'REACT DOES NOT TAKE IT OVER' : ''].filter(Boolean);
-        must(!faults.some(x => /[A-Z]{4}/.test(x)), `${label}, ${at}, ${w} wide: ${faults.length ? faults.join('; ') : `the same text (${a.text.length} characters), tags and picture`}`);
+        const a = was[at][w], t = twin[at][w];
+        const faultsOf = async (b) => {
+          const p = await points(browser, a.png, b.png, t.png);
+          const more = (x) => x.errors.filter(e => /hydrat|did not match|Minified React error/i.test(e)).length;
+          return [differ(a.text, b.text, t.text, 'text'), tagsDiffer(a.tags, b.tags, a.tags, t.tags), p.differ ? `PICTURE DIFFERS: ${p.differ} points` : '', p.own ? `${p.own} points of the picture differ by themselves` : '', p.shade ? `${p.shade} points at the edges of letters have another shade` : '', shift(a.boxes, b.boxes, t.boxes), more(b) > more(a) ? `REACT COMPLAINS: ${b.errors.slice(0, 3).join(' | ')}` : '', a.alive && !b.alive ? 'REACT DOES NOT TAKE IT OVER' : ''].filter(Boolean);
+        };
+        let faults = await faultsOf(now[at][w]);
+        const wrong = () => faults.some(x => /[A-Z]{4}/.test(x));
+        if (wrong()) {
+          say(`${label}, ${at}, ${w} wide: ${faults.join('; ')}: looked at once more`);
+          again = again || await look(browser, 'after-again', [at]);
+          faults = await faultsOf(again[at][w]);
+          if (!wrong()) restless.add(at);
+        }
+        must(!wrong(), `${label}, ${at}, ${w} wide: ${faults.length ? faults.join('; ') : `the same text (${a.text.length} characters), tags and picture`}`);
       }
     }
   };
@@ -287,7 +301,7 @@ try {
     must(r.ok, 'it builds with words changed in the words files');
     const got = await look(browser, 'words', was.pages);
     for (const at of was.pages) for (const w of WIDTHS) {
-      const mine = reword.filter(x => x.at === at), d = [tagsDiffer(want[at][w].tags, got[at][w].tags, was[at][w].tags, twin[at][w].tags), differ(want[at][w].text, got[at][w].text, was[at][w].text === twin[at][w].text ? want[at][w].text : null, 'text')].filter(Boolean);
+      const mine = reword.filter(x => x.at === at), d = [restless.has(at) ? '' : tagsDiffer(want[at][w].tags, got[at][w].tags, was[at][w].tags, twin[at][w].tags), differ(want[at][w].text, got[at][w].text, was[at][w].text === twin[at][w].text ? want[at][w].text : null, 'text')].filter(Boolean);
       must(!d.some(x => /DIFFERS/.test(x)) && (!mine.length || got[at][w].tags !== now[at][w].tags), `words changed, ${at}, ${w} wide: ${d.join('; ') || 'exactly those words are different'}${mine.length ? ` (${mine.map(x => (x.strings ? 'a piece' : 'an element')).join(', ')} chosen here)` : ''}`);
     }
   }

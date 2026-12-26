@@ -107,7 +107,7 @@ test('scheduled changes: after scheduling, the line says when, and that only the
 });
 
 test('scheduled changes: the editor draws the list from these words, again after each schedule and each cancel', () => {
-  const panel = between('function schedulePanel(', '\nfunction scheduleSourcePanel(');
+  const panel = between('function scheduledList(', '\nfunction scheduleSourcePanel(');
   // The row is what, when and who from here, with no time of its own making and no bare "by".
   assert.match(panel, /scheduledRow\(s, \{ me: state\.user, owner: mode === 'admin', mine: state\.scheduledMine\.has\(s\.id\)/);
   assert.doesNotMatch(panel, /toLocaleString\(\)\} · by/);
@@ -118,7 +118,7 @@ test('scheduled changes: the editor draws the list from these words, again after
   assert.ok(panel.indexOf("[data-yes]').onclick") < panel.indexOf("ask('/schedule/cancel'"));
   // After a cancel: the one sentence in the dialog and on the status line, which until then may say when the change was scheduled for.
   const cancelled = panel.slice(panel.indexOf("ask('/schedule/cancel'"), panel.indexOf('async function refreshList('));
-  assert.match(cancelled, /const line = cancelledLine\(\{ shownHere: state\.scheduledMine\.has\(s\.id\) \}\);\s+status\.textContent = line;\s+setStatus\(line, 'idle', \{ hold: \d+ \}\);/);
+  assert.match(cancelled, /const line = cancelledLine\(\{ shownHere: s\.kind !== 'source' && state\.scheduledMine\.has\(s\.id\) \}\);[^\n]*\s+status\.textContent = line;\s+setStatus\(line, 'idle', \{ hold: \d+ \}\);/);
   assert.ok(cancelled.indexOf('state.scheduledGone.set(s.id') < cancelled.indexOf('setStatus(line'), 'only once the cancel was taken');
   assert.doesNotMatch(cancelled.slice(0, cancelled.indexOf('state.scheduledGone.set(s.id')), /setStatus\(/);
   // After a schedule: the true sentence in the dialog and on the status line, the part that schedules goes, the list is drawn again.

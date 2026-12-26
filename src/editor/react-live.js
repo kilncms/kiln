@@ -195,6 +195,20 @@ export async function lookLive({ edits, here, getPage, getScript, before }) {
 }
 
 /**
+ * The scripts the site is made of now, as `before` for the next publish from this tab. The scripts the tab was loaded
+ * with are no longer what stands on the site: compared with them, words changed back to what they were would never be
+ * found new. Null when the site did not answer with an app's page.
+ */
+export async function scriptsNow(address, { getPage, getScript }) {
+  let html = null;
+  try { html = await getPage(address); } catch { html = null; }
+  if (typeof html !== 'string') return null;
+  // A name that changes with what is in it may come from the browser's own copy; any other is asked for anew.
+  const now = await readScripts(readAppPage(html, address).scripts, (u) => getScript(u, namedByContent(u) ? 'default' : 'no-store'));
+  return now.size ? now : null;
+}
+
+/**
  * An earlier visit's publish, judged by what the running app itself draws:
  * `drawn(ref)` is what it was built with for a reference, or undefined when
  * that text has not been on this page. 'waiting', 'live', 'over', or null

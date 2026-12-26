@@ -136,7 +136,7 @@ export function mergeScheduled(listed = [], { made = [], cancelled = new Map(), 
  */
 export function keepRecent({ made = [], cancelled = new Map(), now = Date.now(), lag = 120000 } = {}) {
   return JSON.stringify({
-    made: made.filter(r => r && r.id && now - r.madeAt < lag).map(r => ({ id: String(r.id), at: Number(r.at), path: String(r.path || ''), kind: String(r.kind || 'page'), by: String(r.by || ''), madeAt: Number(r.madeAt) })),
+    made: made.filter(r => r && r.id && now - r.madeAt < lag).map(r => ({ id: String(r.id), at: Number(r.at), path: String(r.path || ''), kind: String(r.kind || 'page'), by: String(r.by || ''), ...(r.desc && { desc: String(r.desc).slice(0, 200) }), madeAt: Number(r.madeAt) })),
     gone: [...cancelled].filter(([, t]) => now - t < lag).map(([id, t]) => [String(id), Number(t)]),
   });
 }
@@ -145,7 +145,7 @@ export function readRecent(text, { now = Date.now(), lag = 120000 } = {}) {
   try { kept = JSON.parse(text || 'null'); } catch { kept = null; }
   const fresh = (t) => Number.isFinite(t) && t <= now && now - t < lag;
   const made = (Array.isArray(kept?.made) ? kept.made : []).filter(r => r && typeof r.id === 'string' && r.id && Number.isFinite(r.at) && fresh(r.madeAt))
-    .map(r => ({ id: r.id, at: r.at, path: String(r.path || ''), kind: String(r.kind || 'page'), by: String(r.by || ''), madeAt: r.madeAt }));
+    .map(r => ({ id: r.id, at: r.at, path: String(r.path || ''), kind: String(r.kind || 'page'), by: String(r.by || ''), ...(typeof r.desc === 'string' && r.desc && { desc: r.desc.slice(0, 200) }), madeAt: r.madeAt }));
   const cancelled = new Map((Array.isArray(kept?.gone) ? kept.gone : []).filter(g => Array.isArray(g) && typeof g[0] === 'string' && fresh(g[1])).map(g => [g[0], g[1]]));
   return { made, cancelled };
 }

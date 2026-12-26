@@ -31,7 +31,7 @@ import { uploadProblem, fileRefusalText, UPLOAD_MAX_BYTES, FILE_MESSAGES } from 
 import { generatorSignals } from '../adapters/detect.js';
 import { isWordsFile, placeName } from '../adapters/words-file.js';
 import { drawnByReact, reactReady, reactHas, drawnWords, pressable, press, NOT_IN_APPS, PUT_TOGETHER, PIECES_ATTR, wrapPieces, isPiece, settlePiece, keepEdges } from './react-page.js';
-import { lookLive, savedStands, readScripts, ownHosting, appStanding, appSays, nextLook, APP_WATCH_MS, APP_KEPT_MS } from './react-live.js';
+import { lookLive, savedStands, readScripts, scriptsNow, ownHosting, appStanding, appSays, nextLook, APP_WATCH_MS, APP_KEPT_MS } from './react-live.js';
 import {
   scanSourceRefs, groupSourceEdits, matchAppliedRefs, matchSkippedRefs, resolveBuildState,
   revertRequest, parseSourceCapabilities, saveSummary, friendlyRef, STILL_BUILDING_COPY,
@@ -75,7 +75,7 @@ import { keepFile, forgetFiles, keptFiles as keptFilesFor, filesToRestore, siteA
 import { openImagePicker, chooseSiteImage, clearImageCache, imagePickerCss } from './image-picker.js';
 import { openPublishSheet, openSetSheet, publishSheetCss, previewOff, setPreviewOff, noteMessage, listChanges, countChanges, plainText,
   imageSources, linkProblems, itemWarnings } from './publish-sheet.js';
-import { draftRecord, readDraft, draftHolds, TYPED, openBoxEdit, openListEdit, pageRecord, savedMore, copyIsMine, personMark, emptyPageClears } from './saved-edits.js';
+import { draftRecord, besideOtherTabs, readDraft, draftHolds, TYPED, openBoxEdit, openListEdit, pageRecord, savedMore, copyIsMine, personMark, emptyPageClears } from './saved-edits.js';
 import { priorFacts, carried, keepWaiting, factsSha, changedUnder, changedSinceLook, CHANGED_JUST_NOW, reviewed } from './before.js';
 import { TYPING_PAUSE, afterLastKey } from './typing-counts.js';
 import { wayOf, onLoadFailure, endedNotice, notStartedNotice, signInUrl, readFailure, whatSurvives, publishEnded, publishRefused, publishTrouble, readRefused, editsAsText, backAfterSignIn } from './sign-in-ended.js';
@@ -306,7 +306,7 @@ function stageBinary(repoPath, base64) {
 const reactLinks = linkBook(() => location.href);   // every link the app has shown since it was loaded
 let reactOn = false;                  // the marked words of this page are kept up with as React draws
 const reactDressed = new WeakMap();   // element → the reference it was last given
-const reactSaved = new Map();         // ref → { was, value }: published from this browser, not in the running script
+const reactSaved = new Map();         // ref → { was: [words], value }: published from this browser, not in the running script (reactKeep)
 let reactWatcher = null;              // the MutationObserver
 let reactPassing = null;              // the element "Press the button" is pressing: this one click is the app's
 let reactLater = null, reactLaterN = 0;   // marked elements React has not taken over yet are looked for again
@@ -517,7 +517,7 @@ async function init() {
     let edits = state.pending;
     try { saveTypingNow(); edits = withOpenBox(state.pending); } catch { /* the staged edits are still asked about */ }
     const unpublished = !!(edits.size || state.pendingBinaries.size || state.pendingStructural.length
-      || state.pendingSource.size);
+      || withOpenSource(state.pendingSource).size);
     // "Several pages together": not asked when the copy kept in this browser is read back and holds
     // exactly what is on the page, and the page holds nothing a set cannot carry (leaveProven).
     let saved = false;
@@ -5327,6 +5327,15 @@ function reactField(ref, was) {
   return f;
 }
 
+/**
+ * `ref` holds `value` on GitHub by now, and `was` before: the running script may still draw `was`, or words from
+ * before that, wherever its element comes. Those are then shown as they are now (reactLook).
+ */
+function reactKeep(ref, was, value) {
+  const had = reactSaved.get(ref)?.was || [];
+  reactSaved.set(ref, { was: was === undefined || had.includes(was) ? had : [...had, was], value });
+}
+
 async function initReactFields() {
   state.sourceFields = new Map();
   if (mode === 'editor' && state.scope?.mode === 'review') return;
@@ -5334,12 +5343,19 @@ async function initReactFields() {
   reactOn = true;
   besideAppDialogs({ win: window, doc: document, chrome: KILN_CHROME, escape: escapeKiln });
   // What was published from this browser and is not in the running script yet: shown wherever its element comes.
-  for (const rec of readBuilds()) for (const c of rec.files) for (const r of c.refs || []) {
-    reactSaved.set(r.ref, { was: reactSaved.get(r.ref)?.was ?? r.was, value: r.value });
-  }
+  for (const rec of readBuilds()) for (const c of rec.files) for (const r of c.refs || []) reactKeep(r.ref, r.was, r.value);
   reactLook();
-  reactWatcher = new MutationObserver((records) => { if (records.some(reactMatters)) reactLook(); });
-  reactWatcher.observe(document.documentElement, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: [SOURCE_ATTR, 'class'] });
+  reactWatcher = new MutationObserver((records) => {
+    if (!records.some(reactMatters)) return;
+    const a = sourceActive;
+    // Moved to another place in a list while it is typed in: the browser takes the cursor out of it, and React, which
+    // gives the focus back, sets it before the first letter.
+    const moved = !!a?.surface && records.some(r => [...r.addedNodes].some(n => n === a.el || n.contains(a.el)));
+    reactLook();
+    if (moved && sourceActive === a && a.el.isConnected) { if (!a.surface.contains(document.activeElement)) a.surface.focus(); putCaret(a.surface, a.caret); }
+  });
+  reactWatcher.observe(document.documentElement, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: [SOURCE_ATTR, PIECES_ATTR, 'class'] });
+  document.addEventListener('selectionchange', () => { if (sourceActive?.surface) keepCaret(sourceActive); });
   document.addEventListener('click', (e) => {
     if (sourceActive && !sourceActive.el.contains(e.target) && !e.target.closest('#kiln-toolbar') && !e.target.closest('.kiln-keeps-edit') && !e.target.closest('#kiln-modal')) {
       commitSourceEdit({ away: true });
@@ -5370,7 +5386,7 @@ function settleReact() {
 
 /** Whether something on the page changed that the marked elements depend on. */
 function reactMatters(r) {
-  if (r.type === 'attributes') return r.attributeName === SOURCE_ATTR || r.target.hasAttribute(SOURCE_ATTR);
+  if (r.type === 'attributes') return r.attributeName !== 'class' || r.target.hasAttribute(SOURCE_ATTR);
   const at = r.target.nodeType === 1 ? r.target : r.target.parentElement;
   if (!at || isKilnChrome(at) || sourceActive?.el.contains(at)) return false;
   if (at.closest(`[${SOURCE_ATTR}]`)) return true;
@@ -5403,7 +5419,19 @@ function reactLook() {
     // typed on in the new one; otherwise what was typed is kept as an edit, to be seen when its element is back.
     goOn = els.find(el => el.getAttribute(SOURCE_ATTR) === typing.ref && !reactDressed.has(el)) || null;
     if (goOn) { sourceActive = null; if (typing.el.isConnected) endSourceEditing(typing); }
-    else { typing.taken = true; commitSourceEdit({ away: true }); }
+    else {
+      // The element may be React's again, with other words in it: nothing is written into it any more.
+      typing.taken = true;
+      const f = state.sourceFields.get(typing.ref), i = f ? f.els.indexOf(typing.el) : -1;
+      if (i !== -1) { typing.own = f.shown[i]; f.els.splice(i, 1); f.shown.splice(i, 1); }
+      typing.surface = document.createElement('p');
+      typing.surface.textContent = typing.typed;
+      commitSourceEdit({ away: true });
+    }
+  }
+  // An element React kept and gave words that are not marked: nothing of the editor's stays on it.
+  for (const el of document.querySelectorAll('.kiln-source-field')) {
+    if (reactDressed.has(el) && !isPiece(el) && !el.hasAttribute(SOURCE_ATTR) && !el.hasAttribute(PIECES_ATTR)) undressReact(el);
   }
   const now = new Map();
   for (const el of els) {
@@ -5424,7 +5452,7 @@ function reactLook() {
     if (f.boot === undefined) {
       f.boot = n.shown[0];
       const saved = reactSaved.get(ref);
-      state.sourceBase.set(ref, saved && f.boot === saved.was ? saved.value : f.boot);
+      state.sourceBase.set(ref, saved?.was.includes(f.boot) ? saved.value : f.boot);
     }
     f.els = n.els;
     f.shown = n.shown;
@@ -5454,9 +5482,7 @@ function dressReact(el, ref, parsed, together) {
       const held = el.cloneNode(true);
       for (const br of held.querySelectorAll('br')) br.replaceWith('\n');
       sourceActive.typed = held.textContent;
-      const sel = window.getSelection();
-      const r = document.createRange();
-      if (sel.rangeCount && el.contains(sel.anchorNode)) { r.selectNodeContents(el); r.setEnd(sel.anchorNode, sel.anchorOffset); sourceActive.caret = r.toString().length; }
+      keepCaret(sourceActive);
     });
     // A letter typed here is not a key of the app's (arrows on a row of tabs, a space on a button).
     for (const type of ['keydown', 'keypress', 'keyup']) el.addEventListener(type, (e) => {
@@ -5473,6 +5499,29 @@ function dressReact(el, ref, parsed, together) {
     if (why) { sourceLockWhy.set(el, why); el.title = why; } else sourceLockWhy.delete(el);
     if (sourceActive?.el !== el) reachSource(el, parsed ? sourceLabel(parsed).split(' · ')[0] : undefined);
   }
+}
+
+function undressReact(el) {
+  el.classList.remove('kiln-source-field', 'kiln-field', 'kiln-source-locked', 'kiln-modified', 'kiln-editing');
+  if (!el.classList.length) el.removeAttribute('class');
+  el.removeAttribute('title');
+  unreach(el);
+  sourceLockWhy.delete(el);
+  reactDressed.set(el, null);   // its listeners stay, and do nothing without a mark
+}
+
+/** Where the cursor is in the box that is typed in, in letters from its start. */
+function keepCaret(a) {
+  const sel = window.getSelection();
+  if (!sel.rangeCount || !a.surface.contains(sel.anchorNode)) return;
+  const r = document.createRange();
+  r.selectNodeContents(a.surface);
+  r.setEnd(sel.anchorNode, sel.anchorOffset);
+  a.caret = r.toString().length;
+}
+function putCaret(surface, caret) {
+  const text = surface.firstChild;
+  if (text?.nodeType === 3) window.getSelection().collapse(text, Math.min(caret ?? text.length, text.length));
 }
 
 function reactClicked(e) {
@@ -5509,16 +5558,17 @@ function typeOnReact(el, was) {
   a.originalText = was.originalText;
   a.typed = was.typed;
   if (el.textContent !== was.typed) el.textContent = was.typed;
-  const text = el.firstChild;
-  if (text?.nodeType === 3) window.getSelection().collapse(text, Math.min(was.caret ?? text.length, text.length));
+  putCaret(el, was.caret);
 }
 
 /** What was typed into an app's text, once it is done. */
 function typedInReact(a) {
   // An element React took away, or gave to another text, holds what was typed no longer (reactLook).
   const words = isPiece(a.el) ? keepEdges(a.taken ? a.typed : a.surface.textContent, a.originalText) : a.taken ? a.typed : a.surface.textContent;
-  // A browser writes a space at the end of a line as one that does not break; an app's words get the plain one.
-  return /\u00a0/.test(a.originalText) ? words : words.replace(/\u00a0/g, ' ');
+  // A browser writes a space at the end of a line as one that does not break; an app's words get the plain one. And
+  // it writes a line break nobody typed after the last one, so that the cursor has somewhere to stand.
+  const plain = /\u00a0/.test(a.originalText) ? words : words.replace(/\u00a0/g, ' ');
+  return /\n$/.test(a.originalText) ? plain : plain.replace(/\n+$/, '');
 }
 
 /** Esc while a dialog of the app is open: what Kiln has open goes first (app-dialog.js). */
@@ -5576,13 +5626,13 @@ function watchApp(committed, started, rec = null) {
   const owner = mode === 'admin';
   const before = appBefore();
   let shown = '';
+  const page = async (address) => {
+    const u = new URL(address);
+    u.searchParams.set('kilncb', String(Date.now()));
+    const res = await fetch(u, { cache: 'no-store', credentials: 'same-origin' });
+    return /html/i.test(res.headers.get('content-type') || 'html') ? res.text() : null;   // a host answers an app's inner address with its one page, whatever the status
+  };
   const look = async () => {
-    const page = async (address) => {
-      const u = new URL(address);
-      u.searchParams.set('kilncb', String(Date.now()));
-      const res = await fetch(u, { cache: 'no-store', credentials: 'same-origin' });
-      return /html/i.test(res.headers.get('content-type') || 'html') ? res.text() : null;   // a host answers an app's inner address with its one page, whatever the status
-    };
     return lookLive({ edits, here: location.href, getPage: page, getScript: appGet, before: await before });
   };
   const say = (standing) => {
@@ -5610,6 +5660,7 @@ function watchApp(committed, started, rec = null) {
     const standing = appStanding({ live, signal, elapsed, maker, hint });
     if (standing === 'live') {
       forgetBuild(sha);
+      appScripts = scriptsNow(location.href, { getPage: page, getScript: appGet }).then(async now => now || await before, () => before);
       setStatus('Published ✓', 'saved');
       setStatusIdle();
       return;
@@ -5702,12 +5753,23 @@ function startSourceEditing(el, ref, parsed) {
 function endSourceEditing(a) {
   sourceAtRest(a.el);
   a.surface.removeAttribute('contenteditable');
+  if (a.taken) a.el.removeAttribute('contenteditable');   // its own box, which `surface` no longer is (reactLook)
   if (a.surface.getAttribute('style') === '') a.surface.removeAttribute('style');   // a browser leaves an empty one behind
   a.el.classList.remove('kiln-editing');
 }
 
 /** Click-away/Done for a source field: stage its text if it changed (§10). */
 function commitSourceEdit(opts = {}) {
+  closeSourceBox(opts);
+  boxClosed();
+}
+/** The box is closed: words of it that were kept while it was open, and not staged, go from the copy in the browser. */
+function boxClosed() {
+  if (!openKept || sourceActive) return;
+  openKept = false;
+  savePendingToStorage();
+}
+function closeSourceBox(opts) {
   const a = sourceActive;
   if (!a) return;
   if (a.rich) { commitRichSource(opts); return; }
@@ -5754,7 +5816,7 @@ function commitSourceEdit(opts = {}) {
     setStatus(`${kept.trim() ? `“${kept.trim().slice(0, 40)}”` : 'That'} was not kept. ${no}`, 'error', { hold: 12000 });
     return;
   }
-  const own = base === f.boot ? f.shown[f.els.indexOf(a.el)] : base;
+  const own = base === f.boot ? a.own ?? f.shown[f.els.indexOf(a.el)] : base;
   if (prev && (kept === own || kept === base)) stageSourcePending(a.ref, null);
   else if (kept === (prev ? prev.value : own)) syncSourceDom(a.ref);   // only spaces were typed around it
   else stageSourcePending(a.ref, kept);
@@ -5771,6 +5833,7 @@ function cancelSourceEdit() {
   a.surface.textContent = a.originalText;
   removeToolbar();
   backToSourcePart(a.el);   // Esc leaves the box and the keyboard stays on the part
+  boxClosed();
 }
 
 // ─── Formatted text from the content files ───────────────────────────────────
@@ -7137,6 +7200,7 @@ async function publishSource(note = '', opts = {}) {
       if (state.pendingSource.has(ref) && JSON.stringify(state.pendingSource.get(ref)) === snapshot.get(ref)) {
         const v = state.pendingSource.get(ref);
         done.push({ ref, value: v.value, was: state.sourceBase.get(ref), ...(v.type && { type: v.type }), ...(v.page && { page: v.page }) });
+        if (reactOn) reactKeep(ref, state.sourceBase.get(ref), v.value);
         state.pendingSource.delete(ref);
         state.sourceTheirs.delete(ref);
         state.sourceBase.set(ref, v.value);   // the committed value is the new baseline
@@ -7199,7 +7263,9 @@ function sourceWas(ref) {
   if (f.richRead !== undefined) return f.richRead;
   if (f.read !== undefined) return f.read;   // a picture's path, as read from the file
   const base = state.sourceBase.get(ref);
-  if (f.react) return base;   // a words file holds the words exactly as they are shown, on this page or not
+  // A words file holds the words exactly as they are shown, on this page or not. An edit is held against the words it
+  // was made over, never against newer ones the app was built with since: those are somebody's, and are asked about.
+  if (f.react) return state.pendingSource.get(ref)?.was ?? base;
   if (base !== f.boot) return readAs([base], f.parsed.type);
   // A read-only place shows something that is not the value (a link's label).
   return readAs(f.els.map((el, i) => (el.classList.contains('kiln-source-locked') ? null : f.shown[i])), f.parsed.type);
@@ -7247,6 +7313,7 @@ function keepTheirs(ref, theirs) {
     }
     return;
   }
+  if (f.react) reactKeep(ref, state.sourceBase.get(ref), theirsText(theirs));
   state.sourceBase.set(ref, theirsText(theirs));
   syncSourceDom(ref);
 }
@@ -9898,6 +9965,64 @@ function openScheduleItem() {
   schedulePanel(undefined, { listOnly: !state.pending.size && !(sourceLater() && state.pendingSource.size) });
 }
 
+/** What is scheduled already, in a dialog that has #kiln-sc-list for it: each row with its Cancel. Answers the function that reads it anew. */
+function scheduledList(m, status) {
+  // A row says what, when and who (scheduled-changes.js). Its Cancel asks one
+  // question first, in the row itself, so the dialog and its list stay open.
+  function drawRow(row, s) {
+    const said = scheduledRow(s, { me: state.user, owner: mode === 'admin', mine: state.scheduledMine.has(s.id), root: cfg.root });
+    row.innerHTML = `<span><strong>${escapeHtml(said.what)}</strong>
+      <small>${escapeHtml([said.when, said.who].filter(Boolean).join(', '))}</small></span>
+      <button class="kiln-btn-ghost">Cancel</button>`;
+    row.querySelector('button').onclick = () => {
+      status.textContent = '';
+      row.innerHTML = `<span>${escapeHtml(cancelQuestion(s, { root: cfg.root }))}</span>
+        <button class="kiln-btn-ghost" data-no>${CANCEL_NO}</button>
+        <button class="kiln-btn-ghost" data-yes>${CANCEL_YES}</button>`;
+      row.querySelector('[data-no]').onclick = () => drawRow(row, s);
+      row.querySelector('[data-yes]').onclick = async (e) => {
+        e.currentTarget.disabled = true;
+        try {
+          await whileSending(() => ask('/schedule/cancel', { method: 'POST', body: { repo: cfg.repo, id: s.id } }));
+        } catch (err) {
+          status.textContent = stopped(err, 'canceled') || notDone('That was not canceled.', err);
+          drawRow(row, s);
+          return;
+        }
+        state.scheduledGone.set(s.id, Date.now());
+        rememberRecentSchedules();
+        // One this tab made: the page still shows its words, which are now neither scheduled nor published.
+        // Said in the dialog and on the status line, which may still say when
+        // the change was scheduled for and would go on saying it once the dialog is closed.
+        const line = cancelledLine({ shownHere: s.kind !== 'source' && state.scheduledMine.has(s.id) });   // a content file's words went back on the page when they were scheduled
+        status.textContent = line;
+        setStatus(line, 'idle', { hold: 60000 });
+        refreshList();
+      };
+    };
+  }
+  async function refreshList() {
+    const list = m.querySelector('#kiln-sc-list');
+    // Try-out mode has nobody to hand a schedule to. It says what a real site
+    // does and asks nothing of the worker, which could only answer "forbidden".
+    if (cfg.sandbox) { list.innerHTML = `<p class="kiln-dim">${escapeHtml(demoSays('schedule'))}</p>`; return; }
+    try {
+      const rows = await fetchScheduled();
+      if (!m.isConnected) return;
+      list.innerHTML = rows.length ? '' : `<p class="kiln-dim">${NOTHING_SCHEDULED}</p>`;
+      for (const s of rows) {
+        const row = document.createElement('div');
+        row.className = 'kiln-inv-row';
+        drawRow(row, s);
+        list.appendChild(row);
+      }
+    } catch (err) {
+      list.innerHTML = `<p class="kiln-dim">${escapeHtml(stopped(err) || 'The scheduled changes could not be read just now. Try again in a moment.')}</p>`;
+    }
+  }
+  return refreshList;
+}
+
 /** `at`: the time that was chosen before (after signing in again), as the time box holds it. */
 function schedulePanel(at, opts) {
   // `opts.listOnly`: what is already scheduled, without the part that schedules.
@@ -9942,59 +10067,7 @@ function schedulePanel(at, opts) {
     <div id="kiln-sc-list" class="kiln-inv-list">Loading…</div>
     <p class="kiln-np-step" id="kiln-sc-status"></p>`);
   const status = m.querySelector('#kiln-sc-status');
-  // A row says what, when and who (scheduled-changes.js). Its Cancel asks one
-  // question first, in the row itself, so the dialog and its list stay open.
-  function drawRow(row, s) {
-    const said = scheduledRow(s, { me: state.user, owner: mode === 'admin', mine: state.scheduledMine.has(s.id), root: cfg.root });
-    row.innerHTML = `<span><strong>${escapeHtml(said.what)}</strong>
-      <small>${escapeHtml([said.when, said.who].filter(Boolean).join(', '))}</small></span>
-      <button class="kiln-btn-ghost">Cancel</button>`;
-    row.querySelector('button').onclick = () => {
-      status.textContent = '';
-      row.innerHTML = `<span>${escapeHtml(cancelQuestion(s, { root: cfg.root }))}</span>
-        <button class="kiln-btn-ghost" data-no>${CANCEL_NO}</button>
-        <button class="kiln-btn-ghost" data-yes>${CANCEL_YES}</button>`;
-      row.querySelector('[data-no]').onclick = () => drawRow(row, s);
-      row.querySelector('[data-yes]').onclick = async (e) => {
-        e.currentTarget.disabled = true;
-        try {
-          await whileSending(() => ask('/schedule/cancel', { method: 'POST', body: { repo: cfg.repo, id: s.id } }));
-        } catch (err) {
-          status.textContent = stopped(err, 'canceled') || notDone('That was not canceled.', err);
-          drawRow(row, s);
-          return;
-        }
-        state.scheduledGone.set(s.id, Date.now());
-        rememberRecentSchedules();
-        // One this tab made: the page still shows its words, which are now neither scheduled nor published.
-        // Said in the dialog and on the status line, which may still say when
-        // the change was scheduled for and would go on saying it once the dialog is closed.
-        const line = cancelledLine({ shownHere: state.scheduledMine.has(s.id) });
-        status.textContent = line;
-        setStatus(line, 'idle', { hold: 60000 });
-        refreshList();
-      };
-    };
-  }
-  async function refreshList() {
-    const list = m.querySelector('#kiln-sc-list');
-    // Try-out mode has nobody to hand a schedule to. It says what a real site
-    // does and asks nothing of the worker, which could only answer "forbidden".
-    if (cfg.sandbox) { list.innerHTML = `<p class="kiln-dim">${escapeHtml(demoSays('schedule'))}</p>`; return; }
-    try {
-      const rows = await fetchScheduled();
-      if (!m.isConnected) return;
-      list.innerHTML = rows.length ? '' : `<p class="kiln-dim">${NOTHING_SCHEDULED}</p>`;
-      for (const s of rows) {
-        const row = document.createElement('div');
-        row.className = 'kiln-inv-row';
-        drawRow(row, s);
-        list.appendChild(row);
-      }
-    } catch (err) {
-      list.innerHTML = `<p class="kiln-dim">${escapeHtml(stopped(err) || 'The scheduled changes could not be read just now. Try again in a moment.')}</p>`;
-    }
-  }
+  const refreshList = scheduledList(m, status);
   refreshList();
   if (!listOnly) m.querySelector('#kiln-sc-go').onclick = async () => {
     const at = m.querySelector('#kiln-sc-at').value;
@@ -10046,26 +10119,36 @@ function scheduleSourcePanel(at) {
   const n = state.pendingSource.size;
   const m = modal(`
     <h3>Publish ${n === 1 ? 'this edit' : `these ${n} edits`} later</h3>
-    <p class="kiln-dim">${scheduleHow(n)} Anything published before then stays.</p>
-    <label>Publish at <input type="datetime-local" id="kiln-ss-at" value="${typeof at === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d$/.test(at) ? at : inOneHour}"></label>
+    <p class="kiln-dim" data-make>${scheduleHow(n)} Anything published before then stays.</p>
+    <label data-make>Publish at <input type="datetime-local" id="kiln-ss-at" value="${typeof at === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d$/.test(at) ? at : inOneHour}"></label>
     <div class="kiln-modal-actions">
-      <button class="kiln-btn-ghost" data-close>Cancel</button>
-      <button class="kiln-btn-publish" id="kiln-ss-go">Schedule</button>
+      <button class="kiln-btn-ghost" data-close id="kiln-ss-close">Cancel</button>
+      <button class="kiln-btn-publish" id="kiln-ss-go" data-make>Schedule</button>
     </div>
+    <h4 data-make>Already scheduled</h4>
+    <div id="kiln-sc-list" class="kiln-inv-list">Loading…</div>
     <p class="kiln-np-step" id="kiln-ss-said" role="status"></p>`);
+  const refreshList = scheduledList(m, m.querySelector('#kiln-ss-said'));
+  refreshList();
   m.querySelector('#kiln-ss-go').onclick = async () => {
     const when = m.querySelector('#kiln-ss-at').value;
     const said = m.querySelector('#kiln-ss-said');
     if (!when) return;
     said.textContent = 'Scheduling…';
     const groups = groupSourceEdits(state.pendingSource, { repo: cfg.repo, branch: cfg.branch || 'main', adapter: cfg.adapter || 'astro' });
+    const whatFor = (g) => `${entryTitle(g.file)}: ${g.refs.map(r => sourceName(r).split(' · ')[0]).join(', ')}`.slice(0, 200);
     let done = 0;
     for (const g of groups) {
       try {
-        await whileSending(() => ask('/schedule', { method: 'POST', body: { repo: cfg.repo, branch: cfg.branch || 'main', at: new Date(when).toISOString(),
-          desc: `${entryTitle(g.file)}: ${g.refs.map(r => sourceName(r).split(' · ')[0]).join(', ')}`.slice(0, 200),
+        const data = await whileSending(() => ask('/schedule', { method: 'POST', body: { repo: cfg.repo, branch: cfg.branch || 'main', at: new Date(when).toISOString(),
+          desc: whatFor(g),
           source: { adapter: cfg.adapter || 'astro', file: g.file, edits: g.body.edits } } }));
         for (const ref of g.refs) { state.pendingSource.delete(ref); syncSourceDom(ref); }
+        if (data?.id) {
+          state.scheduledMine.add(data.id);
+          state.scheduledMade.push({ id: data.id, at: data.at, path: g.file, kind: 'source', desc: whatFor(g), by: mode === 'admin' ? 'admin' : state.user, madeAt: Date.now() });
+          rememberRecentSchedules();
+        }
         markEntry(g.file);
         done++;
       } catch (err) {
@@ -10076,6 +10159,11 @@ function scheduleSourcePanel(at) {
     }
     refreshPublishButton();
     said.textContent = `Scheduled for ${scheduledWhen(when)}. You can close this.`;
+    // Nothing is left to schedule: the dialog is the list now, with the new row in it.
+    for (const el of m.querySelectorAll('[data-make]')) el.remove();
+    m.querySelector('h3').textContent = LIST_TITLE;
+    m.querySelector('#kiln-ss-close').textContent = 'Close';
+    refreshList();
   };
 }
 
@@ -12529,7 +12617,8 @@ function savePendingToStorage() {
   syncKeptFiles();
   try {
     // Edits to the page's own fields, and to the content files of a generated page.
-    const record = draftRecord(withOpenBox(state.pending), state.pendingSource, Date.now(), state.typed, state.shownCount);
+    const own = draftRecord(withOpenBox(state.pending), withOpenSource(state.pendingSource), Date.now(), state.typed, state.shownCount);
+    const record = drawnByReact(cfg) ? besideOtherTab(own) : own;
     // A waiting restore is kept beside them as a small mark, never the file's text (restore-page.js).
     // With no edits to keep the mark is left as it is: this runs with nothing staged before an
     // earlier visit's edits are brought back, and the mark that came with them is read then.
@@ -12607,6 +12696,31 @@ function priorHere() {
   return state.before && state.page?.path && state.before.path === state.page.path ? state.before : null;
 }
 
+/** An app's saved copy is shared by every tab it is open in: what another tab keeps there stays (saved-edits.js besideOtherTabs). */
+const appRefs = new Set();      // the texts this tab has staged, or let go of
+function besideOtherTab(record) {
+  for (const ref of Object.keys(record?.source || {})) appRefs.add(ref);
+  let stored = null;
+  try { stored = JSON.parse(localStorage.getItem(pendingStorageKey())); } catch { /* none, or not to be read */ }
+  return stored && copyIsMine(stored, signedInAs()) ? besideOtherTabs(record, stored, appRefs) : record;
+}
+
+/** The same for the box of a content file's value: laid over the staged ones, as it would be staged. */
+let openKept = false;           // the copy in the browser holds words of a box that is still open
+function withOpenSource(pending) {
+  const a = sourceActive;
+  if (!a?.surface || a.rich || a.addressOnly || a.taken) return pending;
+  const held = a.surface.cloneNode(true);
+  for (const br of held.querySelectorAll('br')) br.replaceWith('\n');
+  const words = reactOn ? typedInReact({ ...a, surface: held }) : held.textContent;
+  if (words === a.originalText || !typedValue(words, a.parsed.type).ok) return pending;
+  const value = keptText(words, a.parsed.type), prev = pending.get(a.ref), f = state.sourceFields?.get(a.ref);
+  if (reactOn && !value.trim()) return pending;
+  openKept = true;
+  return new Map(pending).set(a.ref, { value, ...(a.parsed.type && { type: a.parsed.type }),
+    ...(f?.react && { was: prev?.was ?? String(state.sourceBase.get(a.ref) ?? ''), page: prev?.page ?? location.pathname }) });
+}
+
 // Words typed in a box that is still open are kept like a finished edit: a
 // reload or a closed tab offers them back. A box inside a list is kept as the
 // whole list, with the box's words as they are now.
@@ -12640,22 +12754,29 @@ function openListHtml(list, el, value) {
 // writing it), all reading the staged edits with the open part laid over them.
 // Nothing is staged here and Undo is given no step: the part is staged once,
 // when it is left, so one Undo still takes back all that was typed in it.
-const typingPause = afterLastKey(() => { if (state.active) refreshPublishButton(); }, TYPING_PAUSE);
+const typingPause = afterLastKey(() => { if (state.active) refreshPublishButton(); else if (sourceActive) savePendingToStorage(); }, TYPING_PAUSE);
 document.addEventListener('input', (e) => {
+  if (!state.active && sourceActive?.surface?.contains(e.target)) { typingPause.key(); return; }
   if (!state.active || !state.active.contains(e.target)) return;
   markBlank(state.active);
   typingPause.key();
 }, true);
 // The page is going, or going out of sight: at once, not after the short moment.
-const saveTypingNow = () => { if (state.active) typingPause.now(); };
+const saveTypingNow = () => { if (state.active || sourceActive?.surface) typingPause.now(); };
 window.addEventListener('pagehide', saveTypingNow);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') saveTypingNow(); });
 
 /** Where the browser keeps the mark of a waiting whole-page restore, beside this page's saved edits. */
 function restoreMarkKey() { return 'kiln:restoring:' + pendingStorageKey(); }
 
-function clearSavedPending() {
-  try { localStorage.removeItem(pendingStorageKey()); localStorage.removeItem(restoreMarkKey()); } catch { /* ignore */ }
+/** `all`: what other tabs keep in an app's one copy goes too (the person was shown it, and said so). */
+function clearSavedPending({ all = false } = {}) {
+  for (const ref of state.pendingSource.keys()) appRefs.add(ref);
+  const theirs = !all && drawnByReact(cfg) ? besideOtherTab(null) : null;
+  try {
+    if (theirs) localStorage.setItem(pendingStorageKey(), JSON.stringify(theirs)); else localStorage.removeItem(pendingStorageKey());
+    localStorage.removeItem(restoreMarkKey());
+  } catch { /* ignore */ }
   keptHere.clear();
   if (keptReady && !cfg.sandbox) forgetFiles(pendingStorageKey()).catch(() => {});
 }
@@ -12722,7 +12843,7 @@ function offerPendingRestore() {
       <button class="kiln-btn-ghost" id="kiln-rest-no">${saved.count ? 'Discard them' : 'Discard it'}</button>
       <button class="kiln-btn-publish" id="kiln-rest-yes">${saved.count ? 'Restore edits' : 'Bring it back'}</button>
     </div>`, { onClose: () => answered() });
-  m.querySelector('#kiln-rest-no').onclick = () => { clearSavedPending(); m.remove(); answered(); };
+  m.querySelector('#kiln-rest-no').onclick = () => { clearSavedPending({ all: true }); m.remove(); answered(); };
   m.querySelector('#kiln-rest-yes').onclick = async () => { await restoreSaved(saved, kept, false, false, prior); m.remove(); answered(); };
 }
 
