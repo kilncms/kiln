@@ -279,7 +279,7 @@ try {
   else {
     const want = await look(browser, 'words-by-hand', was.pages, reword);
     for (const x of reword) {
-      const [file, at] = x.to.split('#'), words = JSON.parse(readFileSync(join(dir, file), 'utf8')), keys = [...at.split('/').slice(1), ...(x.strings ? [x.n] : [])];
+      const [file, at] = x.to.replace(/\?.*$/, '').split('#'), words = JSON.parse(readFileSync(join(dir, file), 'utf8')), keys = [...at.split('/').slice(1), ...(x.strings ? [x.n] : [])];
       keys.slice(0, -1).reduce((o, k) => o[k], words)[keys.at(-1)] = x.now;
       writeFileSync(join(dir, file), `${JSON.stringify(words, null, 2)}\n`);
     }
