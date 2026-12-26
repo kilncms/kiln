@@ -260,6 +260,9 @@ export const VITE_MORE = {
 .menu { z-index: 50; background: #fff; border: 1px solid #ccc; padding: 4px; min-width: 10rem; }
 .item { padding: 6px 8px; outline: none; } .item[data-highlighted] { background: #eee; }
 .tab[data-state=active] { font-weight: 700; }
+.card { position: relative; display: block; width: 300px; height: 120px; overflow: hidden; color: #000; }
+.card img, .card .dots { position: absolute; left: 0; top: 0; width: 100%; height: 100%; } .card .dots { width: 40px; height: 40px; }
+.card b { position: absolute; left: 12px; top: 12px; }
 `,
   'src/components/Shop.tsx': `import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "./ui/accordion";
 import { Button } from "./ui/button";
@@ -270,6 +273,11 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "./ui/tabs";
 export default function Shop() {
   return (
     <section>
+      <a className="card" href="#feasts">
+        <img alt="" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='3' height='1'%3E%3Crect width='3' height='1' fill='wheat'/%3E%3C/svg%3E" />
+        <svg className="dots" viewBox="0 0 10 10"><circle cx="5" cy="5" r="1" /></svg>
+        <b>Cakes for feasts</b>
+      </a>
       <Dialog>
         <DialogTrigger asChild>
           <Button>Ask about a cake</Button>
@@ -327,7 +335,7 @@ export const RADIX = { '@radix-ui/react-accordion': '^1.2.0', '@radix-ui/react-d
 
 /** What is typed in the browser, and what the second build holds: [words, new words]. */
 export const EDITS = {
-  next: [['Bread worth getting up for', 'Bread at six sharp'], ['Slow dough', 'Slower dough'], ['Order a loaf', 'Order two loaves'], ['We started with one oven in 1998.', 'We started with two ovens in 1998.'], ['Four dollars for a small loaf.', 'Five dollars for a small loaf.'], ['Only on Saturdays.', 'Every day but Sunday.']],
+  next: [['Bread worth getting up for', 'Bread at six sharp'], ['Slow dough', 'Slower dough'], ['Order a loaf', 'Order two loaves'], ['We started with one oven in 1998.', 'We started with two ovens in 1998.'], ['Four dollars for a small loaf.', 'Five dollars for a small loaf.'], ['Only on Saturdays.', 'We’re out every day but Sunday. '.repeat(40).trim()]],
   start: [['Bread worth getting up for', 'Bread at six sharp'], ['Slow dough', 'Slower dough'], ['Order a loaf', 'Order two loaves'], ['We started with one oven in 1998.', 'We started with two ovens in 1998.'], ['Only on Saturdays.', 'Every day but Sunday.']],
-  vite: [['Cakes to order', 'Cakes for a party'], ['We bake for up to forty people.', 'We bake for up to fifty people.'], ['Close the window', 'Close it again'], ['Our shops', 'Both our shops'], ['Station Road', 'Harbor Road'], ['Yes, any card will do.', 'Yes, every card will do.'], ['Rolls', 'Small rolls'], ['Rye, wheat and spelt.', 'Rye, wheat and oats.'], ['Poppy seed and plain.', 'Sesame and plain.'], ['Do you deliver?', 'Do you bring it to my door?'], ['Only on Saturdays.', 'Every day but Sunday.']],
+  vite: [['Cakes to order', 'Cakes for a party'], ['We bake for up to forty people.', 'We bake for up to fifty people.'], ['Close the window', 'Close it again'], ['Our shops', 'Both our shops'], ['Station Road', 'Harbor Road'], ['Yes, any card will do.', 'Yes, every card will do.'], ['Rolls', 'Small rolls'], ['Rye, wheat and spelt.', 'Rye, wheat and oats.'], ['Poppy seed and plain.', 'Sesame and plain.'], ['Do you deliver?', 'Do you bring it to my door?'], ['Only on Saturdays.', 'Every day but Sunday.'], ['Cakes for feasts', 'Cakes for weddings']],
 };

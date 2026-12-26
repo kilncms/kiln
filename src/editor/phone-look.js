@@ -54,11 +54,13 @@ export const saysTrouble = (kind) => SAYS[kind];
  * with the rules a script put into its style sheets, and free to be scrolled.
  */
 export function drawnPage(doc, chrome) {
-  const page = doc.documentElement.cloneNode(true);
+  // Copied into a document that nobody sees: in the page itself a film in the copy would play, aloud, and an element with a script of its own would run it.
+  const still = doc.implementation.createHTMLDocument('');
+  const page = still.importNode(doc.documentElement, true);
   const rules = (sheet) => { try { return [...sheet.cssRules].map(r => r.cssText).join('\n'); } catch { return ''; } };
   const copies = page.querySelectorAll('style');
   doc.querySelectorAll('style').forEach((s, i) => { if (!s.textContent.trim() && s.sheet && copies[i]) copies[i].textContent = rules(s.sheet); });
-  for (const sheet of doc.adoptedStyleSheets || []) { const s = doc.createElement('style'); s.textContent = rules(sheet); page.querySelector('head').append(s); }
+  for (const sheet of doc.adoptedStyleSheets || []) { const s = still.createElement('style'); s.textContent = rules(sheet); page.querySelector('head').append(s); }
   page.querySelectorAll(chrome).forEach(n => n.remove());
   const body = page.querySelector('body');
   body.style.removeProperty('overflow');

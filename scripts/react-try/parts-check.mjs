@@ -9,7 +9,7 @@ const [folder, size] = process.argv.slice(2);
 let server = await serve(folder, 'build-old');
 const w = await world(folder, size);
 const { app, check } = w;
-const [title, inside, closer, label, shop, card, rollsTab, loaves, rolls, question, answer] = app.edits.map(e => ({ ...e, ref: `${e.file}#${e.pointer}` }));
+const [title, inside, closer, label, shop, card, rollsTab, loaves, rolls, question, answer, picture] = app.edits.map(e => ({ ...e, ref: `${e.file}#${e.pointer}` }));
 const J = JSON.stringify;
 try {
   await step(w, 'a visitor', async () => {
@@ -114,6 +114,16 @@ try {
     check('Esc closes the menu', !(await there(menu)));
   });
 
+  await step(w, 'words over a picture', async () => {
+    await o.open(picture.ref);
+    let s = await o.shows(picture.ref);
+    check('words over a picture in a link: a press types in them and follows nothing', s?.typing && !/#feasts/.test(p.url()), J([s, p.url()]));
+    await o.type(picture.value);
+    await o.done();
+    s = await o.shows(picture.ref);
+    check('words over a picture: kept', s?.text === picture.value && s.staged, J(s));
+  });
+
   // The words of a question are beside an arrow, those of its answer in a box: the parts keep both to themselves.
   await step(w, 'question and answer', async () => {
     const item = p.getByRole('button', { name: /deliver|to my door/ }), arrow = item.locator('svg');
@@ -188,11 +198,24 @@ try {
   await step(w, 'on a phone', async () => {
     if (await there(p.locator('#kiln-toolbar'))) await o.done();
     if (o.phone) return;   // there the page itself shows it
+    // A part of the page with a script of its own, and a film: neither may start again in the copy.
+    await p.evaluate(() => {
+      window.__made = 0;
+      customElements.define('x-note', class extends HTMLElement { static observedAttributes = ['of']; constructor() { super(); window.__made++; } attributeChangedCallback() { window.__made++; } });
+      const n = document.createElement('div');
+      n.innerHTML = '<x-note of="a"></x-note><video autoplay loop src="/robots.txt?film"></video>';
+      n.querySelector('video').muted = true;
+      document.body.append(n);
+    });
+    await p.waitForTimeout(500);
+    const made = await p.evaluate(() => window.__made), films = [];
+    p.on('request', (r) => { if (/film/.test(r.url())) films.push(r.url()); });
     await o.press(p.locator('#kiln-publish-quick'));
     await o.press(p.locator('#kiln-pubsheet-phone'));
     await p.locator('.kiln-ps-phone--there iframe').waitFor({ timeout: 8000 });
     const seen = await p.locator('.kiln-ps-phone iframe').evaluate((f) => ({ text: f.contentDocument.body.innerText, kiln: f.contentDocument.querySelectorAll('#kiln-fab-wrap, #kiln-modal, script').length, wide: f.contentDocument.documentElement.clientWidth, font: f.contentWindow.getComputedStyle(f.contentDocument.body).fontFamily, scrolls: f.contentWindow.getComputedStyle(f.contentDocument.body).overflowY }));
     check('“See it on a phone” shows the page with the edits, without Kiln', [question, card, rollsTab, loaves].every(e => seen.text.includes(e.value)) && seen.text.includes('Bread') && !seen.kiln && seen.wide < 400 && /system-ui/.test(seen.font) && seen.scrolls !== 'hidden', J(seen));
+    check('and nothing of the page runs a second time for it', made === 2 && await p.evaluate(() => window.__made) === made && !films.length, J([made, await p.evaluate(() => window.__made), films]));
     await o.shot('phone-picture');
     await p.keyboard.press('Escape');
     await p.waitForTimeout(300);

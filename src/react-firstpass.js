@@ -911,17 +911,17 @@ function partsOf(f, opts) {
 /** Is `kid` all that this element holds, at any depth, but for elements around it and icons beside it? */
 function holdsOnly(f, el, kid) {
   let seen = 0;
-  const gap = (n) => (n.type === 'JSXText' ? !/\S/.test(n.value) : n.type === 'JSXExpressionContainer' && n.expression.type === 'JSXEmptyExpression');
+  const gap = (n) => (n.type === 'JSXText' ? !/\S/.test(n.value) : n.type === 'JSXExpressionContainer' && (n.expression.type === 'JSXEmptyExpression' || (n.expression.type === 'StringLiteral' && !/\S/.test(n.expression.value))));
   const drawing = (n) => gap(n) || (n.type === 'JSXElement' && n.children.every(drawing));      // an <svg>, with no words in it
   const fine = (n) => {
     if (gap(n)) return true;
-    if (n.type === 'JSXFragment') return n.children.every(fine);
     if (n.type === 'JSXExpressionContainer' && n.expression === kid) { seen++; return true; }
     if (n.type !== 'JSXElement') return false;
     const name = n.openingElement.name;
     if (n.openingElement.attributes.some(a => a.type === 'JSXSpreadAttribute' || a.name.name === 'children' || a.name.name === 'dangerouslySetInnerHTML')) return false;
     if (name.type !== 'JSXIdentifier') return false;
-    if (/^[a-z]/.test(name.name)) return name.name === 'svg' ? n.children.every(drawing) : !VALUES.has(name.name) && n.children.every(fine);
+    if (name.name === 'svg') return n.children.every(drawing);
+    if (/^[a-z]/.test(name.name)) return !VALUES.has(name.name) && !UNSEEN.has(name.name) && !ICON_CLASS.test(attrText(attrNamed(n, 'className'))) && n.children.every(fine);
     const from = importOf(f, name.name, n);
     return !!from && ICONS.test(from.from) && n.children.every(gap);
   };

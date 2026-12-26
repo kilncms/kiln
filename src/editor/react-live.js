@@ -58,12 +58,29 @@ function sameSite(name, base) {
 
 /** The JSON value that begins at `i`, or undefined. */
 function jsonAt(text, i) {
+  if (!/["[{]/.test(text[i])) { try { return JSON.parse(/^[^,\]}\s]*/.exec(text.slice(i, i + 40))[0]); } catch { return undefined; } }
   let depth = 0, k = i;
   for (; k < text.length; k++) {
     if (text[k] === '"') { for (k++; k < text.length && text[k] !== '"'; k++) if (text[k] === '\\') k++; } else if (text[k] === '[' || text[k] === '{') depth++; else if (text[k] === ']' || text[k] === '}') depth--;
     if (depth <= 0) break;
   }
   try { return JSON.parse(text.slice(i, k + 1)); } catch { return undefined; }
+}
+
+/** The rows of a Next.js page's data that are one long text: Map(name → text). A row ends with its line, one of these after its bytes. */
+function longTexts(all) {
+  const out = new Map(), bytes = new TextEncoder(), row = /([0-9a-f]*):(?:T([0-9a-f]+),)?/y;
+  for (let i = 0; i < all.length;) {
+    row.lastIndex = i;
+    const m = row.exec(all);
+    if (m?.[2]) {
+      const from = row.lastIndex, n = parseInt(m[2], 16);
+      const { read } = bytes.encodeInto(all.slice(from, from + n), new Uint8Array(n));
+      out.set(m[1], all.slice(from, from + read));
+      i = from + read;
+    } else { const end = all.indexOf('\n', i); i = end === -1 ? all.length : end + 1; }
+  }
+  return out;
 }
 
 /**
@@ -75,8 +92,15 @@ function inFlight(pushed) {
     const m = /^\s*(?:\(?self\.__next_f\s*=\s*self\.__next_f\s*\|\|\s*\[\]\)?|self\.__next_f)\.push\((\[[\s\S]*\])\)\s*;?\s*$/.exec(t);
     try { const a = m && JSON.parse(m[1]); return a && a[0] === 1 && typeof a[1] === 'string' ? a[1] : ''; } catch { return ''; }
   }).join('');
-  // A text that begins with a dollar sign has a second one there; with one alone it stands for something else.
-  const said = (c) => (typeof c === 'number' ? String(c) : typeof c === 'string' && !/^\$(?!\$)/.test(c) ? c.replace(/^\$\$/, '$') : null);
+  // A text that begins with a dollar sign has a second one there; with one alone it stands for something else: a long
+  // text, for one, has a row of its own (`7:T44c,` and as many bytes), and `$7` where it belongs.
+  let long = null;
+  const said = (c) => {
+    if (typeof c === 'number') return String(c);
+    if (typeof c !== 'string') return null;
+    if (/^\$[0-9a-f]+$/.test(c)) return (long ||= longTexts(all)).get(c.slice(1)) ?? null;
+    return /^\$(?!\$)/.test(c) ? null : c.replace(/^\$\$/, '$');
+  };
   const mark = new RegExp(`"(${SOURCE_ATTR}|${INSIDE_ATTR}|${PIECES_ATTR})":("(?:[^"\\\\]|\\\\.)*"),"children":`, 'g');
   for (let m; (m = mark.exec(all));) {
     const children = jsonAt(all, mark.lastIndex), ref = JSON.parse(m[2]), some = m[1] === PIECES_ATTR ? piecesRef(ref) : null;
@@ -91,7 +115,7 @@ export function readAppPage(html, address) {
   const parts = new Map();
   const scripts = new Set();
   const pushed = [];
-  const words = (n) => (n.nodeName === '#text' ? n.value : (n.childNodes || []).map(words).join(''));
+  const words = (n) => (n.nodeName === '#text' ? n.value : n.nodeName === 'svg' ? '' : (n.childNodes || []).map(words).join(''));   // an icon's title is not the text
   const walk = (n) => {
     const attrs = Object.fromEntries((n.attrs || []).map(a => [a.name, a.value]));
     const one = attrs[SOURCE_ATTR] || attrs[INSIDE_ATTR];
