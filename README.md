@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/licence-AGPL--3.0-blue.svg" alt="Licence: AGPL-3.0"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-blue.svg" alt="License: AGPL-3.0"></a>
   <a href="https://github.com/kilncms/kiln/actions/workflows/ci.yml"><img src="https://github.com/kilncms/kiln/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="CONTRIBUTING.md"><img src="https://img.shields.io/badge/PRs-welcome-brightgreen.svg" alt="PRs welcome"></a>
 </p>
@@ -54,7 +54,7 @@ plain files they own. Kiln is open source, and developers can run it themselves 
 - [Documentation](#documentation)
 - [Limitations](#limitations)
 - [Development](#development)
-- [Licence](#licence)
+- [License](#license)
 
 ## Try it in a minute
 
@@ -100,8 +100,8 @@ formatting is left as it was and each commit's diff is small.
 | Piece | What it is | Size or cost |
 |---|---|---|
 | `kiln.js` | The script every visitor loads | about 7 KB, 3 KB compressed |
-| `kiln-features.js` | Galleries, filters and calendars for visitors, loaded only on pages that use them | about 16 KB, 5 KB compressed |
-| `kiln-editor.js` | The editor, loaded only after sign-in | about 710 KB, 225 KB compressed |
+| `kiln-features.js` | Galleries, filters and calendars for visitors, loaded only on pages that use them | about 23 KB, 8 KB compressed |
+| `kiln-editor.js` | The editor, loaded only after sign-in | about 1.1 MB, 360 KB compressed |
 | Sign-in service (`kiln-auth`) | A Cloudflare Worker: GitHub and Google sign-in, and the commit pipeline every invited editor's change goes through | Cloudflare's free Workers plan for a few editors (see [self-hosting](docs/self-hosting.md)) |
 | Your repository | The content, with every earlier version | free |
 | Your host | Serves the site; Cloudflare Pages and Kiln's own hosting also run the members area | free on Cloudflare Pages or GitHub Pages |
@@ -110,7 +110,7 @@ formatting is left as it was and each commit's diff is small.
 
 ## Features
 
-Editors change the words and the pictures. The layout, the fonts and the colours stay
+Editors change the words and the pictures. The layout, the fonts and the colors stay
 the way the site was built.
 
 ### Editing
@@ -125,7 +125,7 @@ the way the site was built.
   across the site, page titles, descriptions and social pictures, and a search that
   jumps to any page, field or tool.
 - **Sections and theme:** add sections from a library of blocks kept in the repository,
-  and change the colours and fonts the stylesheet already names.
+  and change the colors and fonts the stylesheet already names.
 - **On a phone:** the same editor, laid out for a thumb.
 - **Keyboard and screen reader:** every editable part is in the Tab order, Enter opens
   it and Esc leaves it, toolbars and buttons have names, and each dialog is named by its
@@ -137,8 +137,9 @@ the way the site was built.
 ### Publishing and history
 
 - **Check, then publish:** every change waits on the page until Publish, which shows
-  each one before and after and lets you drop any of them. A note becomes the commit
-  message.
+  each one before and after and lets you drop any of them. It warns about a dead link, a
+  picture with no description, or something your edit made too wide for a phone, and most
+  warnings have a button that puts them right. A note becomes the commit message.
 - **Undo:** for ten seconds after publishing, Undo takes that publish back as one more
   commit. Ctrl+Z or ⌘Z undoes any change not yet published.
 - **Several pages in one publish:** changes on several pages wait in your browser and
@@ -148,6 +149,12 @@ the way the site was built.
 - **History:** every version of a page, in plain words, reaching back to the first. Any
   version can be previewed on the page and brought back, for the whole page or one
   section, and a publish can be given a name.
+- **The whole site, back to an earlier day:** see first which pages would change, then take
+  the whole site back in one commit that can itself be undone.
+- **Check the whole site:** dead links, missing or undescribed pictures, pages without a
+  title, and pages hidden from search engines, in one list.
+- **Deleted pages** come back exactly as they were, and the owner chooses where visitors
+  who still have the old address go.
 - **Edits made at the same time:** when two people change the same part, Kiln warns and
   keeps both versions.
 
@@ -172,7 +179,8 @@ the way the site was built.
 - **Photo galleries** with captions and a full-screen viewer for visitors.
 - **Events** that visitors can also see as a month, week or day calendar.
 - **Forms, on Kiln Cloud:** a form on a page keeps what visitors send for 90 days and
-  emails each entry to you. See [forms](docs/for-site-owners.md#forms).
+  emails each entry to you. The old contact form of a copied site can be made to work
+  again where it stands. See [forms](docs/for-site-owners.md#forms).
 - **Blog posts and new pages** from templates kept in the repository, added to the blog
   index in the same commit, with no build step.
 
@@ -184,7 +192,8 @@ the way the site was built.
 - **An API** that reads a page's editable parts as JSON and writes changes back as a
   checked commit with a name on it, with tokens limited by page, part and expiry.
 - **An MCP server**, [`kiln-mcp`](mcp/README.md), so an AI assistant can edit the site
-  through that API and nothing else.
+  through that API and nothing else. What it sends waits for your approval unless you
+  choose otherwise.
 - **Rescue from a website builder:** `rescue` copies a live Squarespace, Wix or
   WordPress site into plain HTML files, with a report of what did not come across.
 - **Copy an AI-built React app:** `rescue --render` copies a Lovable, v0 or Bolt app
@@ -311,8 +320,8 @@ npx github:kilncms/kiln#release rescue https://your-site.lovable.app --render --
 
 Both write a folder ready to push, with a `RESCUE-REPORT.md`.
 Forms, shops, sign-ins and anything else that needed the old server or the app's own
-scripts do not come across, and the report lists each one. On Kiln Cloud you can add a
-new [form](docs/for-site-owners.md#forms) that works. Details in
+scripts stop working, and the report lists each one. On Kiln Cloud an old contact form can
+be made to work again, or a new [form](docs/for-site-owners.md#forms) added. Details in
 [the command-line tool guide](docs/cli.md#copying-a-site-out-of-a-website-builder).
 
 ## Marking a page as editable
@@ -430,7 +439,8 @@ have the details.
   repositories they choose. The GitHub token stays in the sign-in service's storage and
   is never handed to the browser, which holds a session id. Every call the owner's editor
   makes goes through the service, bound to that one repository and site.
-- **Invited editors** sign in with Google and never hold GitHub credentials. Every change
+- **Invited editors** sign in with Google or a link sent to their email address, and never
+  hold GitHub credentials. Every change
   they make goes through the sign-in service, which commits only to that one repository
   and only what that person was given:
   - **pages:** only the pages they were given, never `CNAME`, `_redirects`, `.github/` or
@@ -499,8 +509,8 @@ or write to hello@kilncms.com. [SECURITY.md](SECURITY.md) lists what matters mos
   `CUSTOMER_MAIL_FROM`), and until then its sign-in page says email sign-in is not set up.
 - **Uploads are not tidied.** Pictures already in the repository can be picked again, but
   nothing lists unused uploads or removes them.
-- **Renaming a page means making a new one.** There is no change of address with a
-  redirect.
+- **Renaming a page means making a new one.** Delete the old one, and Kiln asks where
+  visitors who still have its address should go.
 - **The first-pass tagger marks a table's cells, not its rows.** The words can be changed; to let people add and remove rows, mark the `<tbody>` by hand. A table of more than 300 cells is left alone.
 - **The members area needs Cloudflare Pages or Kiln's own hosting.** On Cloudflare Pages its gate is a Pages Function that you add to the site. On Kiln's hosting there is nothing to set up beyond the sign-in page: put pages under `members/` and Kiln guards them.
 - **The AI writing helper is self-hosted only**, with your own Anthropic key.
@@ -544,7 +554,7 @@ How the development, staging and live environments fit together, and how a chang
 released, is in [ENVIRONMENTS.md](ENVIRONMENTS.md). How to contribute is in
 [CONTRIBUTING.md](CONTRIBUTING.md).
 
-## Licence
+## License
 
 Kiln is open source under the [GNU AGPL-3.0](LICENSE): free to use, run yourself, change
 and build on, including for commercial and client work. If you run a changed version of
