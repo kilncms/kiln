@@ -30,6 +30,8 @@ that publish back as one more ordinary commit and returns the edits to the page.
 - **Blocks & tables** — anything in a `data-cms-repeat` gets duplicate / reorder /
   remove / tag controls, table rows included. Tag blocks and visitors get automatic
   filter buttons.
+- **Videos & maps** — add a video from YouTube or Vimeo or a map of an address, and
+  change or remove the ones on the page (for editors who publish the whole page)
 - **Galleries & events** — add a photo gallery (multi-upload, captions, per-gallery
   thumbnail size; visitors get a full-screen viewer) or an events list (structured
   form; visitors get list + month/week/day calendar views) anywhere on a page — you

@@ -105,10 +105,10 @@ test('finding 3: with forms off the editor asks nothing about forms, waits on no
   const asks = MAIN.match(/ask\('\/editor\/forms'[^;]*;/g);
   assert.equal(asks.length, 2, 'the list, and the one door every other request goes through (formsPost)');
   for (const a of asks) assert.ok(MAIN.slice(0, MAIN.indexOf(a)).endsWith('within('), a);
-  // The words, where forms are off, are the words from before forms.
-  assert.ok(MAIN.includes("＋ ${state.formsOn ? 'Add a section' : 'Add a gallery or events'}</button>"));
-  assert.ok(MAIN.includes("title=\"${state.formsOn ? 'Add a section: a gallery, an events list or a form' : 'Add a gallery or events section'}\""));
-  assert.ok(PALETTE.includes("{ id: 'kiln-addsection', label: 'Add a gallery or events', withForms: 'Add a section: a gallery, events or a form' }"));
+  // Where forms are off, nothing says there is one.
+  assert.ok(MAIN.includes('＋ Add a section</button>'));
+  assert.ok(MAIN.includes("title=\"Add a section: a gallery, events, a video${state.formsOn ? ', a map or a form' : ' or a map'}\""));
+  assert.ok(PALETTE.includes("{ id: 'kiln-addsection', label: 'Add a section: a gallery, events, a video or a map', withForms: 'Add a section: a gallery, events, a video, a map or a form' }"));
   assert.match(PALETTE, /a\.withForms && deps\.formsOn && deps\.formsOn\(\) \? a\.withForms : a\.label/);
   assert.match(MAIN, /initPalette\(\{ state, cfg, mode, formsOn: \(\) => state\.formsOn,/);
 });

@@ -45,6 +45,7 @@
  */
 
 import { parse, parseFragment, Tokenizer } from 'parse5';
+import { isEmbed } from '../src/embeds.js';
 
 const FRAMING_TAGS = new Set(['iframe', 'object', 'embed', 'applet', 'form', 'base', 'frame', 'frameset', 'portal', 'fencedframe']);
 const ANIMATION_TAGS = new Set(['set', 'animate', 'animatemotion', 'animatetransform']);
@@ -131,6 +132,9 @@ function risksOf(tag, attrs, text = '', foreign = false) {
   } else if (tag === 'link') {
     // The same CSS, kept on another site.
     if (LOADING_REL.test(get('rel') || '') && !onThisSite(get('href') || '')) add(`link:${get('rel')}:${get('href')}`, { fresh: true });
+  } else if (tag === 'iframe' && !foreign && isEmbed(attrs)) {
+    // A video player or a map at the address its own site gives for this (src/embeds.js): the one kind of frame anybody may add.
+    // Its attributes are held to a list there; what is in them is still judged below, as on any tag.
   } else if (FRAMING_TAGS.has(tag)) {
     add(`tag:${tag}:${written(attrs.filter(a => !LOOKS_ATTR.test(a.name.toLowerCase()))).trim()}`, { base: tag === 'base' && get('href') != null && !onThisSite(get('href')) });
   } else if (FIELD_TAGS.has(tag)) {

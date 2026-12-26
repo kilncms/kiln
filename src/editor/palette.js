@@ -16,8 +16,8 @@ const ACTIONS = [
   { id: 'kiln-menu', label: 'Site menu' },
   { id: 'kiln-pagesettings', label: 'Page settings' },
   { id: 'kiln-makeblock', label: 'Make text or images editable' },
-  // `withForms`: its words where the service says this site may have forms (deps.formsOn); everywhere else, as it always was.
-  { id: 'kiln-addsection', label: 'Add a gallery or events', withForms: 'Add a section: a gallery, events or a form' },
+  // `withForms`: its words where the service says this site may have forms (deps.formsOn).
+  { id: 'kiln-addsection', label: 'Add a section: a gallery, events, a video or a map', withForms: 'Add a section: a gallery, events, a video, a map or a form' },
   { id: 'kiln-suggestions', label: 'Suggestions' },
   { id: 'kiln-mysuggestions', label: 'My suggestions' },
   { id: 'kiln-comments', label: 'Comments' },

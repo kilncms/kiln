@@ -56,6 +56,7 @@ import { initTheme, openThemePanel } from './theme.js';
 import { initComments, openComments, commentsTick, resumeComment, typedComment } from './comments.js';
 import { initAssist, openAssistMenu, assistAltText, draftFill } from './assist.js';
 import { initBlocks } from './blocks.js';
+import { FRAMES_CSS, addFrame, changeFrame, frameRow, initFrames } from './video-map.js';
 import { publishLabel, editCommitMessage, setCommitMessage, setCommitLine, goingLiveLabel, TAKES, sayLonger, initGuide, guideSync, guidePublished, guideUndone, guideWaiting, START_URL, START_LABEL } from './firstrun.js';
 import { revertPublish, publishRecord, restage } from './undo-publish.js';
 import { phoneLook, saysTrouble, drawnPage } from './phone-look.js';
@@ -1549,6 +1550,7 @@ function markBlank(el) {
 }
 
 function decorateField(el, key) {
+  if (el.tagName === 'IFRAME') return;   // a video or a map has a button of its own (video-map.js)
   if (el.hasAttribute(SOURCE_ATTR)) return;   // §4.3: data-kiln-source wins, on every decorate path
   markBlank(el);
   el.classList.add('kiln-field');
@@ -2830,6 +2832,7 @@ function applyUndoStep(s, dir) {
     if (back && !ops.includes(back)) ops.push(back);
     return node.isConnected ? node : null;
   }
+  if (s.frame) return s.frame.run(dir);   // a video or a map at another address, or taken away (video-map.js)
   if (s.structural) {   // a section that was added (gallery/events/blocks) — or removed
     // For an ADD, "before" = section gone; for a REMOVAL it's the mirror image.
     // `unstaged` = a pending insert withdrawn via ✕: node AND its insert op
@@ -3897,7 +3900,7 @@ function dropPending(key) {
 
 const STRUCTURAL_WORDS = {
   annotate: ['Made editable', 'plain'], remove: ['No longer editable', 'plain'],
-  removeSection: ['Removed', 'remove'], insertAfter: ['Added', 'add'], appendMain: ['Added', 'add'], replaceForm: ['Changed', 'change'], swapForm: ['Made to work', 'change'], removeForm: ['Removed', 'remove'],
+  removeSection: ['Removed', 'remove'], insertAfter: ['Added', 'add'], appendMain: ['Added', 'add'], replaceForm: ['Changed', 'change'], swapForm: ['Made to work', 'change'], removeForm: ['Removed', 'remove'], frame: ['Changed', 'change'],
 };
 
 /**
@@ -4028,9 +4031,9 @@ function publishItems({ light = false } = {}) {
   }
   state.pendingStructural.forEach((op, i) => {
     const [word, tone] = STRUCTURAL_WORDS[op.op] || ['Changed', 'plain'];
-    const at = editHistory.undo.findIndex(e => e.steps.some(st => (st.structural && st.structural.op === op) || (op.op === 'swapForm' && st.formSwap?.op === op)));
-    items.push({ id: 'structure:' + i, key: op.key, label: op.op === 'swapForm' ? 'Form' : op.name ? 'New section' : readableName(op.key),
-      parts: [{ type: 'note', tone, text: `${word}: ${op.name || humanizeKey(op.key) || 'a section'}` }], warnings: [],
+    const at = editHistory.undo.findIndex(e => e.steps.some(st => (st.structural && st.structural.op === op) || (op.op === 'swapForm' && st.formSwap?.op === op) || (op.op === 'frame' && st.frame?.op === op)));
+    items.push({ id: 'structure:' + i, key: op.key, ...(op.op === 'frame' ? { ...frameRow(op), warnings: [] } : { label: op.op === 'swapForm' ? 'Form' : op.name ? 'New section' : readableName(op.key),
+      parts: [{ type: 'note', tone, text: `${word}: ${op.name || humanizeKey(op.key) || 'a section'}` }], warnings: [] }),
       drop: at === -1 ? null : () => {
         const [entry] = editHistory.undo.splice(at, 1);
         for (const st of [...entry.steps].reverse()) applyUndoStep(st, 'before');
@@ -4887,6 +4890,7 @@ async function publishNow(opts = {}) {
     const structuralOps = state.pendingStructural.filter(o => !o.form);
     if (localEdits.length || structuralOps.length || restoring) {
       const structDesc = structuralOps.map(s => s.op === 'annotate' ? `+${s.key}`
+        : s.op === 'frame' ? `${s.to ? '' : '-'}${s.kind}`
         : s.op === 'remove' || s.op === 'removeSection' || s.op === 'removeForm' ? `-${s.key}`
         : `+${s.key || 'section'}`);
       result = await editFile(
@@ -4900,7 +4904,7 @@ async function publishNow(opts = {}) {
           // reference newly-annotated keys; then splice the field edits.
           // A restore starts from the old version's text, without the removals it staged itself.
           const start = restoreStart(text, structuralOps, restoring);
-          const t = applyStructural(start.text, start.ops);
+          const t = applyStructural(start.text, start.ops, true);
           // The old form went from the file since it was pressed: its new form has no place there, and is not published as if it had.
           if (start.ops.some(o => o.op === 'swapForm' && !pageHasForm(t, o.formId))) throw said('The old form that yours takes the place of is not in the page’s file any more, so please load the page again and add the form from there');
           const { html, applied, skipped } = applyEdits(t, editsForFile(t, localEdits, lists));
@@ -10279,7 +10283,7 @@ const PICKABLE = new Set(['p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'span', 'a', 
 const KILN_CHROME = '#kiln-fab-wrap,#kiln-topbar,#kiln-toolbar,#kiln-modal,#kiln-imgpop,#kiln-previewbar,#kiln-notices,'
   + '#kiln-presence,#kiln-pickbar,#kiln-update-note,#kiln-sandbox-banner,#kiln-scope-note,.kiln-item-ctl,.kiln-ctl-cell,.kiln-repeat-add,'
   + '.kiln-filterbar,.kiln-filterbar-preview,.kiln-evbar,.kiln-img-handle,'
-  + '#kiln-cmt-layer,#kiln-cmt-hint,#kiln-cmt-pop,#kiln-cmt-composer,#kiln-blocks-layer';
+  + '#kiln-cmt-layer,#kiln-cmt-hint,#kiln-cmt-pop,#kiln-cmt-composer,#kiln-blocks-layer,#kiln-frames-layer';
 
 function isKilnChrome(el) { return !!el.closest(KILN_CHROME); }
 
@@ -10327,7 +10331,7 @@ function pickCandidate(target) {
   return null;
 }
 
-/** Add a NEW gallery or events section to the page (distinct from make-editable,
+/** Add a NEW section to the page: a gallery, events, a video, a map or a form (distinct from make-editable,
  *  which annotates EXISTING content). Inserts a starter block, staged for Publish. */
 function addSectionFlow() {
   const m = modal(`
@@ -10338,6 +10342,10 @@ function addSectionFlow() {
         <span><strong>Photo gallery</strong><br><small>Upload photos; visitors get a grid and a full-screen lightbox.</small></span></label>
       <label class="kiln-role"><input type="radio" name="kiln-add-kind" value="events">
         <span><strong>Events list</strong><br><small>Add events with a form; visitors get list + month/week/day calendar.</small></span></label>
+      <label class="kiln-role"><input type="radio" name="kiln-add-kind" value="video">
+        <span><strong>Video</strong><br><small>From YouTube or Vimeo; visitors play it on the page.</small></span></label>
+      <label class="kiln-role"><input type="radio" name="kiln-add-kind" value="map">
+        <span><strong>Map</strong><br><small>Shows where you are; visitors can zoom in and get directions.</small></span></label>
       ${state.formsOn && mode === 'admin' && !cfg.sandbox ? `<label class="kiln-role"><input type="radio" name="kiln-add-kind" value="form">
         <span><strong>Form</strong><br><small>Visitors fill it in and send it; Kiln emails each entry to you.</small></span></label>` : ''}
     </div>
@@ -10413,6 +10421,12 @@ function insertNewSection(kind, anchor) {
   const look = like ? headingVars(getComputedStyle(like)) : '';
   // Kiln's own plain look for it, unless the site has styles for an event of its own.
   const plain = !siteStyles('kiln-event');
+  if (kind === 'video' || kind === 'map') return addFrame(kind, { look, plain }, (html, key) => {
+    const box = document.createElement('div'); box.innerHTML = html.trim();
+    const node = box.firstElementChild;
+    stageSectionInsert({ node, html, key, anchor });
+    node.querySelectorAll('[data-cms]').forEach(n => decorateField(n, n.getAttribute('data-cms')));
+  });
   const html = `\n<section class="kiln-added${plain ? ' kiln-plain' : ''}" style="padding:2.5rem 0${look ? ';' + look : ''}"><div style="max-width:1080px;margin:0 auto;padding:0 1.25rem">`
     + `<h2 class="kiln-added-title" data-cms="${key}_title">${heading}</h2><div data-cms-repeat="${key}" ${attr}></div></div></section>\n`;
   const wrap = document.createElement('div'); wrap.innerHTML = html.trim();
@@ -11179,8 +11193,17 @@ function stageSectionInsert({ node, html, key, anchor, at = null, name = '' }) {
   return cfg.sandbox ? null : op;
 }
 
+/** Videos and maps can be changed by whoever publishes this whole page (grants.js offersSections says why nobody else). */
+function mayChangeFrames() {
+  if (cfg.sandbox) return true;
+  if (drawnByReact(cfg) || !state.page?.path || !state.page.text || isSuggestMode()) return false;
+  return mode !== 'editor' || (pageInScope() && !state.scope?.keys?.length && state.scope?.mode !== 'review');
+}
+
 /** Boot the block library + section chrome (blocks.js gates itself by feature/scope). */
 function bootBlocks() {
+  initFrames({ state, cfg, modal, setStatus, escapeHtml, isKilnChrome, mayChange: mayChangeFrames, pushUndoEntry, refreshPublishButton,
+    pageText: () => (state.page?.text ? applyStructural(state.page.text) : null) });
   initBlocks({ state, cfg, mode, hasFeature, pageInScope, keyInScope, modal, setStatus, escapeHtml, stopped,
     isKilnChrome, decorateField, setupRepeat, pushUndoEntry, refreshPublishButton, stageSectionInsert,
     // The screen space Kiln's fixed controls are using right now: a section
@@ -11437,13 +11460,18 @@ async function annotateElement(el, kind, key) {
   setStatus(`“${key}” is now editable. Publish to save it to the site`, 'saved');
 }
 
-/** Apply all staged structural changes (annotate/unannotate) to raw page HTML. */
-function applyStructural(text, ops) {
+/** Apply all staged structural changes (annotate/unannotate) to raw page HTML. `whole`: refuse, in words, where one has no place there any more. */
+function applyStructural(text, ops, whole = false) {
   let t = text;
   const swappedAt = [];   // the places, in the file as it was, of the old forms that have given way so far
   for (const s of (ops || state.pendingStructural)) {
     if (s.form) continue;   // a form the service has not kept yet is never written to the page (settleForms keeps it first)
     if (s.op === 'annotate') t = annotateNthTag(t, s.tag, s.nth, s.attrs) || t;
+    else if (s.op === 'frame') {
+      const out = changeFrame(t, s);
+      if (out !== null) t = out;
+      else if (whole) throw said(`The ${s.kind} you changed is not in the page’s file any more, so please load the page again and look at it`);
+    }
     else if (s.op === 'remove') { const out = removeAnnotations(t, s.key); if (out !== null) t = out; }
     else if (s.op === 'appendMain') { const out = appendIntoNthTag(t, 'main', 0, s.html) || appendIntoNthTag(t, 'body', 0, s.html); if (out) t = out; }
     else if (s.op === 'removeSection') { const out = removeKilnSection(t, s.key); if (out !== null) t = out; }
@@ -11631,7 +11659,7 @@ function renderAdminBar() {
         <button id="kiln-pagesettings" class="kiln-fab-item">Page settings</button>
         <button id="kiln-history" class="kiln-fab-item">History &amp; restore</button>
         <button id="kiln-comments" class="kiln-fab-item">💬 Comments</button>
-        ${canMakeEditable() ? `<button id="kiln-addsection" class="kiln-fab-item">＋ ${state.formsOn ? 'Add a section' : 'Add a gallery or events'}</button>` : ''}
+        ${canMakeEditable() ? `<button id="kiln-addsection" class="kiln-fab-item">＋ Add a section</button>` : ''}
       ${canMakeEditable() ? '<button id="kiln-makeblock" class="kiln-fab-item">✨ Make text/images editable</button>' : ''}
       </div>
       <div class="kiln-fab-group">
@@ -11956,7 +11984,7 @@ function renderTopBar() {
     <button id="kiln-findreplace" class="kiln-btn-ghost">Replace</button>
     <button id="kiln-history" class="kiln-btn-ghost">History</button>
     <button id="kiln-comments" class="kiln-btn-ghost">💬 Comments</button>
-    ${canMakeEditable() ? `<button id="kiln-addsection" class="kiln-btn-ghost" title="${state.formsOn ? 'Add a section: a gallery, an events list or a form' : 'Add a gallery or events section'}">＋ Add</button>` + '<button id="kiln-makeblock" class="kiln-btn-ghost" title="Make text/images editable">✨ Editable</button>' : ''}${mode === 'admin' || cfg.sandbox ? '<button id="kiln-suggestions" class="kiln-btn-ghost" title="Review suggested changes">Suggestions <span id="kiln-sug-badge" hidden></span></button>' : ''}<button id="kiln-mysuggestions" class="kiln-btn-ghost" hidden>${escapeHtml(MY_TITLE)}</button>${mode === 'admin' || cfg.sandbox ? '<button id="kiln-invite" class="kiln-btn-ghost">People</button>' : ''}
+    ${canMakeEditable() ? `<button id="kiln-addsection" class="kiln-btn-ghost" title="Add a section: a gallery, events, a video${state.formsOn ? ', a map or a form' : ' or a map'}">＋ Add</button>` + '<button id="kiln-makeblock" class="kiln-btn-ghost" title="Make text/images editable">✨ Editable</button>' : ''}${mode === 'admin' || cfg.sandbox ? '<button id="kiln-suggestions" class="kiln-btn-ghost" title="Review suggested changes">Suggestions <span id="kiln-sug-badge" hidden></span></button>' : ''}<button id="kiln-mysuggestions" class="kiln-btn-ghost" hidden>${escapeHtml(MY_TITLE)}</button>${mode === 'admin' || cfg.sandbox ? '<button id="kiln-invite" class="kiln-btn-ghost">People</button>' : ''}
     <button id="kiln-settings" class="kiln-btn-ghost">Settings</button>
     <button id="kiln-help" class="kiln-btn-ghost" data-href="${escapeHtml(helpLink())}" title="Opens the guide in a new tab">Help</button>
     <button id="kiln-draft" class="kiln-btn-ghost" hidden>Draft</button>
@@ -13785,6 +13813,6 @@ body:has(#kiln-topbar){padding-top:56px!important}
 #kiln-previewbar>span{flex:1 1 100%}
 #kiln-previewbar button{flex:1 1 0}
 #kiln-scope-note,#kiln-presence{max-width:60vw;bottom:calc(14px + env(safe-area-inset-bottom,0px))}
-}` + publishSheetCss(MOBILE_MQ) + imagePickerCss(MOBILE_MQ);
+}` + publishSheetCss(MOBILE_MQ) + imagePickerCss(MOBILE_MQ) + FRAMES_CSS;
   document.head.appendChild(style);
 }

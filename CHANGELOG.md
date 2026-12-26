@@ -6,6 +6,12 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+- **Videos and maps.** "Add a section" has Video (a link from YouTube or Vimeo) and Map (an address, or a link from
+  Google Maps or OpenStreetMap). A video or map from these sites that was on the page before has a "Change video" button
+  while you are signed in: another link, another name for people who can't see it, or off the page. The service lets an
+  invited editor put these on a page and refuses a frame from any other address, as before.
+
 ## [0.21.1] - 2026-12-26
 
 ### Added

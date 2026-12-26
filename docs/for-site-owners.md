@@ -304,10 +304,9 @@ For each person you also set:
 - **Feature grants** (editors) — which menu tools they get: drafts, history, new
   posts, scheduling, the site menu, find & replace, AI assist, theme tokens,
   [adding sections](#adding-a-section), and **Make things
-  editable** (the two tools "Make text/images editable" and "Add a gallery or
-  events"; a suggest-only editor or a reviewer is never shown them. Where forms
-  are on, the owner's menu calls the second tool "Add a section", and only the
-  owner can add a [form](#forms)). **AI
+  editable** (the two tools "Make text/images editable" and "Add a section"; a
+  suggest-only editor or a reviewer is never shown them, and only the owner can
+  add a [form](#forms)). **AI
   assist** does something only on a site whose worker has an AI key (see
   below); a worker that reports it has none is not offered the box.
 - **Suggest-only publishing** (editors) — see below.
@@ -626,6 +625,30 @@ Two things to know:
   stripped when a block is inserted (and the worker refuses them server-side on
   editor publishes). Style blocks with your site's stylesheet; keep behavior in your
   site's own JS, keyed off classes.
+
+## Videos and maps
+
+- **Add one.** In the editor, press **＋ Add a section** in the Kiln menu, choose
+  **Video** or **Map**, and click where it should go. For a video, paste its link
+  from YouTube or Vimeo. For a map, type the address or the name of the place, or
+  paste a link from Google Maps or OpenStreetMap. You see it before you add it.
+- **Change or remove one.** Every video and map from these four has a **Change
+  video** or **Change map** button on it while you are signed in, also one that was
+  on the page before Kiln. A video that is not published yet can be changed too.
+- **Who can.** You, and every invited editor who may publish that whole page.
+  Editors kept to some sections, suggest-only editors and reviewers do not see the
+  button. Adding one is part of the **Make things editable** grant.
+- **What visitors load.** A video is shown by YouTube or Vimeo and a map by Google
+  or OpenStreetMap, so those sites see the visitor's visit, as with any video or
+  map on a website. Kiln uses YouTube's address without cookies until the video is
+  played, and asks Vimeo not to track. If your site has a privacy page, name them
+  there.
+- **No other website can be shown this way.** The service refuses a frame from any
+  other address when an invited editor saves it. You can still put any embed code
+  into the page's file yourself.
+
+On a site with a Content-Security-Policy, add to `frame-src` what you use:
+`https://www.youtube-nocookie.com https://player.vimeo.com https://www.google.com https://www.openstreetmap.org`.
 
 ## Forms
 

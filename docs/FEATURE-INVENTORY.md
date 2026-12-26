@@ -117,6 +117,9 @@ Redirects map legacy `/self-hosted`, `/kiln-cloud`, `/fully-managed` → product
 - **⌘K palette** — pages/fields/actions + site-wide text search, scope-aware.
 - **Block library** — `_blocks/*.html` + section chrome ("+ Add section", ✕ remove);
   `blocks` grant; BLOCK_SANITIZE; shared `stageSectionInsert` with gallery/events.
+- Videos and maps: `src/embeds.js` (the one list of allowed frames, used by the editor
+  and by `worker/sanitize-guard.js`), `src/editor/video-map.js` (add, change, remove;
+  a frame is found in the file by its address, no marks needed). ui-check: "videos and maps".
 - **Theme panel** — `:root` custom-property discovery, live preview, byte-exact
   stylesheet commits; `theme` grant.
 - **AI assist** — `POST /ai/assist` (BYO `AI_API_KEY` secret, Anthropic, SSRF-guarded

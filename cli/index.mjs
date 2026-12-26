@@ -573,6 +573,7 @@ const WORKER_FILES = [
   ['src', 'autotag.js'],
   ['src', 'builder-words.js'],   // autotag.js imports it
   ['src', 'plain-words.js'],   // autotag.js imports it
+  ['src', 'embeds.js'],   // sanitize-guard.js holds a video or a map to its list
   ['src', 'engine.js'],
   ['src', 'file-policy.js'],
   ['src', 'github.js'],

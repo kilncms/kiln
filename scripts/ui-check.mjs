@@ -149,6 +149,7 @@ import { onlyAddsMarks } from '../src/autotag.js';
 import { FORM_TEMPLATES, formHtml as kilnFormHtml } from '../src/editor/forms-panel.js';
 import * as PASTED from '../test/pasted.js';
 import { fakeGitHub } from '../test/github-fake.js';
+import { checkDocumentWrite } from '../worker/sanitize-guard.js';
 
 // Playwright is not a dependency of this repo: point PLAYWRIGHT_DIR at an installed copy,
 // or install it here (npm i --no-save playwright) and the plain name resolves.
@@ -5022,6 +5023,177 @@ async function runOwner(browser, size) {
 }
 
 /**
+ * Videos and maps ("videos and maps"): a video that was on the page before
+ * Kiln is changed, a video and a map are added, one is taken away, everything
+ * goes back and forth with Undo, and what is written to the file is that and
+ * nothing else, and is taken by the service from an invited editor.
+ */
+async function runVideosMaps(browser, size) {
+  const phone = size.width < 600;
+  const scope = `${size.width}x${size.height} videos and maps  `;
+  const WORKER = 'https://worker.invalid', REPO = 'acme/site';
+  const OLD = '<div class="old-video"><iframe width="560" height="315" src="https://www.youtube.com/embed/aaaaaaaaaaa?si=x&amp;rel=0" title="Our tour" frameborder="0" style="max-width:100%" allowfullscreen></iframe></div>';
+  const source = (await (await fetch(URL_ARG)).text()).replace(/(<main\b[^>]*>)/, `$1\n<section style="padding:90px 20px 20px">${OLD}</section>\n`);
+  check(scope, 'the page this is run on has a <main> to put a video in', source.includes(OLD));
+  const pagePath = new URL(URL_ARG).pathname, file = pagePath.replace(/^\/+/, '').replace(/(^|\/)$/, '$1index.html');
+  const b64 = (text) => Buffer.from(text).toString('base64');
+  const NEW = 'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ';
+  const press = async (page, l) => { await l.scrollIntoViewIfNeeded(); await (phone ? l.tap() : l.click()); };
+  const card = (page) => page.locator('#kiln-modal .kiln-modal-card');
+  const shot = async (page, step) => { if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `frames-${step}-${size.width}.png`) }); };
+  const open = async ({ keys = [], scopeMode = null, sandbox = false } = {}) => {
+    const context = await browser.newContext({ viewport: size, isMobile: phone, hasTouch: phone });
+    await context.addInitScript(([repo, signedIn]) => { try { if (signedIn) localStorage.setItem('kiln_editor', JSON.stringify({ session: 'a'.repeat(64), name: 'Sam', repo, role: 'editor' })); localStorage.setItem('kiln_guide', '1'); } catch { /* ignore */ } }, [REPO, !sandbox]);
+    const w = { puts: [], current: source, sent: [] };
+    await context.route('**/*', async (route) => {
+      const req = route.request(), u = new URL(req.url());
+      const json = (body, status = 200) => route.fulfill({ status, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': ORIGIN }, body: JSON.stringify(body) });
+      if (!sandbox && u.origin === ORIGIN && u.pathname.endsWith('kiln-config.js')) return route.fulfill({ contentType: 'text/javascript', body: `window.KILN = { repo: '${REPO}', branch: 'main', worker: '${WORKER}', styles: [] };` });
+      if (u.origin === ORIGIN && u.pathname === pagePath && req.method() === 'GET') return route.fulfill({ contentType: 'text/html; charset=utf-8', body: w.current });
+      if (u.origin === ORIGIN || u.protocol === 'data:' || u.protocol === 'blob:') return route.continue();
+      // the player and the map, played here: a page that says which one it is
+      if (/youtube|vimeo|google|openstreetmap/.test(u.hostname) && req.frame().parentFrame()) return route.fulfill({ contentType: 'text/html', body: `<body style="margin:0;background:#223;color:#fff;font:600 16px sans-serif;display:grid;place-items:center;height:100vh">${u.hostname}</body>` });
+      if (u.origin !== WORKER) return route.abort();
+      const p = decodeURIComponent(u.pathname);
+      if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: { 'Access-Control-Allow-Origin': ORIGIN, 'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-Kiln-Session', 'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE' } });
+      if (p === '/presence') return json({ ok: true, others: [], online: [], scope: { paths: [''], keys, features: ['pagesettings', 'history', 'draft', 'makeeditable'], mode: scopeMode } });
+      if (p === '/healthz') return json({ ok: true, modes: ['html', 'source'], adapters: ['astro'] });
+      if (p === `/gh/repos/${REPO}/contents/${file}`) {
+        if (req.method() === 'GET') return json({ sha: `sha${w.puts.length}`, content: b64(w.current) });
+        const body = JSON.parse(req.postData());
+        w.puts.push(body);
+        w.current = Buffer.from(body.content, 'base64').toString();
+        return json({ commit: { sha: `commit${w.puts.length}` }, content: {} });
+      }
+      if (p.includes('/deployments')) return json([]);
+      if (p.endsWith('/status')) return json({ total_count: 0 });
+      return json({ message: 'Not Found' }, 404);
+    });
+    const page = await context.newPage(), errors = [];
+    page.setDefaultTimeout(8000);
+    page.on('pageerror', (e) => errors.push(String(e)));
+    await page.goto(URL_ARG, { waitUntil: 'load' });
+    await page.locator('#kiln-fab').waitFor({ state: 'visible', timeout: 15000 });
+    await page.waitForTimeout(700);
+    return { context, page, w, errors };
+  };
+  const change = (page) => page.locator('.kiln-frame-change').filter({ visible: true });
+  const sources = (page) => page.evaluate(() => [...document.querySelectorAll('iframe')].filter(f => !f.closest('#kiln-modal, .kiln-blk-card')).map(f => f.getAttribute('src')));
+  const said = async (page) => ((await page.locator('#kiln-frame-say').innerText().catch(() => '')) || '').trim();
+  const undo = async (page, back = true) => { await page.evaluate((b) => document.getElementById(b ? 'kiln-undo-btn' : 'kiln-redo-btn').click(), back); await page.waitForTimeout(200); };
+  /** "Add a section", one kind of it, at the end of the page. */
+  const add = async (page, kind) => {
+    if (!(await page.locator('#kiln-addsection').filter({ visible: true }).count())) { await press(page, page.locator('#kiln-fab')); await page.waitForTimeout(300); }
+    await press(page, page.locator('#kiln-addsection').filter({ visible: true }).first());
+    await press(page, card(page).locator('label.kiln-role', { has: page.locator(`input[value="${kind}"]`) }));
+    if (kind === 'video') await shot(page, '3-kinds');
+    await press(page, page.locator('#kiln-add-go'));
+    await press(page, page.locator('#kiln-spot-end'));
+    await page.locator('#kiln-frame-link').waitFor({ state: 'visible', timeout: 5000 });
+  };
+
+  {
+    const { context, page, w, errors } = await open();
+    const first = change(page).first();
+    check(scope, 'a video that was there before Kiln has "Change video" on it', (await change(page).count()) === 1 && (await first.innerText()) === 'Change video');
+    await first.scrollIntoViewIfNeeded();
+    const b = await box(first), h = await hit(first), f = await box(page.locator('.old-video iframe'));
+    check(scope, 'the button is on the video, can be pressed, and is large enough for a finger', h.ok && b.left >= f.left - 1 && b.top >= f.top - 1 && b.bottom <= f.bottom && (!phone || b.height >= 44), `${h.why || ''} ${JSON.stringify(b)}`);
+    await shot(page, '1-button');
+    await press(page, first);
+    const link = page.locator('#kiln-frame-link');
+    check(scope, 'the dialog holds the link a person knows, and what the video is called', (await link.inputValue()) === 'https://www.youtube.com/watch?v=aaaaaaaaaaa' && (await page.locator('#kiln-frame-name').inputValue()) === 'Our tour', await link.inputValue());
+    check(scope, 'the keyboard is in the link', await link.evaluate(e => document.activeElement === e));
+    await link.fill('https://example.com/a-film');
+    await press(page, page.locator('#kiln-frame-go'));
+    check(scope, 'a link that is no video is refused where it was typed, and the dialog stays', /not a link to a video/.test(await said(page)) && (await link.count()) === 1, await said(page));
+    await link.fill('https://youtu.be/dQw4w9WgXcQ?si=abc');
+    await page.waitForTimeout(900);
+    check(scope, 'the video is shown in the dialog before it goes on the page', (await page.locator('.kiln-frame-see iframe').getAttribute('src')) === NEW && (await said(page)) === '');
+    const fit = await sideways(page), in44 = await card(page).locator('button, input').evaluateAll(xs => xs.filter(x => x.getBoundingClientRect().height && x.getBoundingClientRect().height < 40).map(x => x.id || x.textContent));
+    check(scope, 'the dialog fits the screen', fit.sw === fit.cw && (!phone || !in44.length), `${fit.who} ${in44}`);
+    await shot(page, '2-change');
+    await press(page, page.locator('#kiln-frame-go'));
+    check(scope, 'the page shows the other video', (await sources(page))[0] === NEW, (await sources(page)).join(' '));
+    await undo(page);
+    check(scope, 'Undo shows the first one again, with its name', (await sources(page))[0].includes('aaaaaaaaaaa') && (await page.locator('.old-video iframe').getAttribute('title')) === 'Our tour');
+    await undo(page, false);
+    check(scope, 'and Redo the other', (await sources(page))[0] === NEW);
+
+    await add(page, 'video');
+    await link.fill('https://vimeo.com/123456789');
+    await page.locator('#kiln-frame-name').fill('A tour of our kitchen');
+    await page.waitForTimeout(800);
+    await shot(page, '4-add-video');
+    await press(page, page.locator('#kiln-frame-go'));
+    await page.waitForTimeout(500);
+    check(scope, 'the new video is on the page under its heading, with its own button', (await sources(page)).at(-1) === 'https://player.vimeo.com/video/123456789?dnt=1' && (await page.locator('.kiln-added h2').last().innerText()).toLowerCase() === 'a tour of our kitchen' && (await change(page).count()) === 2, (await sources(page)).join(' '));
+    await page.locator('.kiln-added').last().scrollIntoViewIfNeeded(); await page.waitForTimeout(400);
+    await shot(page, '5-video-on-page');
+    await add(page, 'map');
+    check(scope, 'the map asks for an address', /Address/.test(await card(page).innerText()));
+    await link.fill('12 Main St, Atlanta');
+    await page.waitForTimeout(800);
+    await shot(page, '6-add-map');
+    await page.keyboard.press('Enter');
+    await page.waitForTimeout(500);
+    const MAP = 'https://www.google.com/maps?q=12%20Main%20St%2C%20Atlanta&output=embed';
+    check(scope, 'Enter adds the map', (await sources(page)).at(-1) === MAP);
+    await page.locator('.kiln-added').last().scrollIntoViewIfNeeded(); await page.waitForTimeout(400);
+    await shot(page, '7-map-on-page');
+    // One that waits for Publish itself is changed in its own text.
+    await press(page, page.locator('.kiln-frame-change', { hasText: 'Change map' }));
+    await link.fill('34 Oak Ave, Atlanta');
+    await press(page, page.locator('#kiln-frame-go'));
+    check(scope, 'a map that is not published yet can be changed too', (await sources(page)).at(-1).includes('34%20Oak'));
+
+    await page.waitForTimeout(300);
+    await press(page, page.getByRole('button', { name: /^Publish/ }).filter({ visible: true }).first());
+    const sheet = page.locator('.kiln-ps, #kiln-modal').filter({ visible: true }).first();
+    await sheet.waitFor({ state: 'visible', timeout: 5000 });
+    const words = (await sheet.innerText()).replace(/\s+/g, ' ');
+    check(scope, 'Publish lists the changed video by the links a person knows, and the two that are new', /watch\?v=aaaaaaaaaaa/.test(words) && /watch\?v=dQw4w9WgXcQ/.test(words) && (words.match(/Added:/g) || []).length === 2, words.slice(0, 400));
+    await shot(page, '8-publish');
+    await press(page, sheet.getByRole('button', { name: /^Publish/ }).filter({ visible: true }).last());
+    await page.waitForTimeout(1800);
+    check(scope, 'one write', w.puts.length === 1, `${w.puts.length}`);
+    const out = w.current, want = source.replace('https://www.youtube.com/embed/aaaaaaaaaaa?si=x&amp;rel=0', NEW);
+    const added = out.length - want.length;
+    check(scope, 'the file has the other video where the first was, the two new parts, and nothing else is different', out.includes(OLD.replace(/src="[^"]*"/, `src="${NEW}"`)) && out.includes('data-cms="video_') && out.includes('34%20Oak%20Ave%2C%20Atlanta') && !out.includes('12%20Main')
+      && out.replace(/\n<section class="kiln-added[\s\S]*?<\/section>\n/g, '') === want, `${added} characters more`);
+    check(scope, 'the service takes it from an invited editor', checkDocumentWrite(source, out) === null, String(checkDocumentWrite(source, out)));
+
+    await page.reload({ waitUntil: 'load' });
+    await page.locator('#kiln-fab').waitFor({ state: 'visible', timeout: 15000 });
+    await page.waitForTimeout(900);
+    check(scope, 'after a reload each of the three can be changed', (await change(page).count()) === 3, `${await change(page).count()}`);
+    await press(page, change(page).first());
+    await press(page, page.locator('.kiln-frame-gone'));
+    await page.waitForTimeout(300);
+    check(scope, 'Remove takes the video and the empty box around it off the page', (await page.locator('.old-video').count()) === 0 && (await change(page).count()) === 2);
+    await undo(page);
+    check(scope, 'Undo brings it back where it was', (await sources(page))[0] === NEW && (await page.locator('section > .old-video').count()) === 1);
+    check(scope, 'no script errors', errors.length === 0, errors.join(' | ').slice(0, 300));
+    await context.close();
+  }
+  for (const [who, how] of [['somebody kept to some parts of pages', { keys: ['hero'] }], ['somebody who suggests', { scopeMode: 'suggest' }], ['somebody who only comments', { scopeMode: 'review' }]]) {
+    const { context, page } = await open(how);
+    check(scope, `${who} is not offered it: the service would refuse the write`, (await change(page).count()) === 0);
+    await context.close();
+  }
+  {
+    const { context, page, w, errors } = await open({ sandbox: true });
+    await add(page, 'video');
+    await page.locator('#kiln-frame-link').fill('https://www.youtube.com/shorts/dQw4w9WgXcQ');
+    await press(page, page.locator('#kiln-frame-go'));
+    await page.waitForTimeout(400);
+    const b = await box(page.locator('.kiln-added iframe').last());
+    check(scope, 'the demo: a tall video is added in a tall shape, and nothing is sent', b.height > b.width * 1.6 && w.puts.length === 0 && errors.length === 0, `${JSON.stringify(b)} ${errors.join(' | ')}`);
+    await context.close();
+  }
+}
+
+/**
  * "Make this whole page editable": the second button in the bar of
  * make-editable mode, as an invited editor on a real (not sandbox) site. The
  * worker is played here as in runSignedIn, and so is the site's host: once
@@ -5964,8 +6136,8 @@ async function runForms(browser, size) {
     const item = `${await words(page.locator('#kiln-addsection').first())} ${(await page.locator('#kiln-addsection').first().getAttribute('title')) || ''}`;
     await addSection(page);
     const k = await kinds(page);
-    check(scope, `forms off (${why}): Add a section asks the service nothing about forms and offers no Form`, w.gets === 0 && !k.includes('form') && k.length === 2, `${w.gets} ask(s); ${k.join(', ')}`);
-    check(scope, `forms off (${why}): its menu item says what it always said, with no word of a form`, /gallery or events/.test(item) && !/form|a section/i.test(item), `"${item}"`);
+    check(scope, `forms off (${why}): Add a section asks the service nothing about forms and offers no Form`, w.gets === 0 && !k.includes('form') && k.join() === 'gallery,events,video,map', `${w.gets} ask(s); ${k.join(', ')}`);
+    check(scope, `forms off (${why}): its menu item says what it opens, with no word of a form`, /Add a section/.test(item) && /a map/.test(item) && !/form/i.test(item), `"${item}"`);
     if (why === 'a 404') await shot(page, '1-off-add-a-section');
     check(scope, `forms off (${why}): no script errors and nothing sent`, errors.length === 0 && w.posts.length === 0 && w.blocked.length === 0, [...errors, ...w.blocked].join(' | ').slice(0, 200));
     await context.close();
@@ -7561,6 +7733,7 @@ try {
   // an invited editor granted "Make things editable" on top of the defaults
   await guarded(`${SIZES[0].width}x${SIZES[0].height} granted     `, () => runSignedIn(browser, SIZES[0], { features: ['pagesettings', 'history', 'draft', 'makeeditable'] }));
   // "Make this whole page editable": offered with the grant, asked about, one write of only marks, and where it is not offered
+  for (const size of [SIZES[0], SIZES[1]]) await guarded(`${size.width}x${size.height} videos and maps  `, () => runVideosMaps(browser, size));
   for (const size of [SIZES[0], SIZES[1]]) await guarded(`${size.width}x${size.height} whole page  `, () => runWholePage(browser, size));
   // what only shows on a real site: a bar pinned to the top, blocks its own scripts change, History's way back, the editor's own questions
   for (const size of [SIZES[0], SIZES[1]]) await guarded(`${size.width}x${size.height} real sites  `, () => runRealSites(browser, size));
