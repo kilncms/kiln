@@ -144,6 +144,12 @@ export function pressList(el, cmd, { sel, exec, steps = newSteps() }) {
   if (!off) {
     select(el, sel, was);   // on the words themselves: a point beside a paragraph is read differently by each browser
     run(cmd);
+    // Firefox gives each item the class of the paragraph it was: under a label in capitals the whole list was in capitals. The other browsers do not.
+    const lines = linesOf(el);
+    for (let l = first; l <= last; l++) {
+      const p = pointOf(el, { line: l, at: 0 }, lines), item = p && itemAt(el, p[0]), had = item && item.getAttribute('class');
+      if (had && before.includes(`<p class="${had}"`) && !before.includes(`<li class="${had}"`)) item.removeAttribute('class');
+    }
   } else {
     for (let l = last; l >= first; l--) {
       select(el, sel, { a: { line: l, at: 0 }, f: { line: l, at: 0 } });
@@ -201,6 +207,10 @@ const nothingIn = (n) => wordless(n) && kids(n).every(c => !isEl(c) || tagOf(c) 
 const bare = (n) => !Array.from(n.attributes || []).length;
 const isLoose = (n) => (n.nodeType === 3 ? !wordless(n) : isEl(n) && !isBlockTag(tagOf(n)));
 
+// What holds words, and what a browser writes on it when it moves the words, so that they go on looking as they did.
+const WORDS = /^(?:P|LI|UL|OL|H[1-6]|BLOCKQUOTE|B|STRONG|I|EM|U|S|A|SMALL|SUB|SUP|CODE|MARK)$/;
+const LOOK_OF_WORDS = /^(?:color|caret-color|background-color|font(?:-[a-z-]+)?|letter-spacing|word-spacing|line-height|white-space(?:-collapse)?|text-(?:transform|indent|size-adjust|wrap(?:-mode)?|decoration(?:-[a-z]+)*)|orphans|widows|-webkit-[a-z-]+)\s*:/i;
+
 /** Does this part hold words of its own beside its paragraphs, in none of them? */
 export function holdsLoose(root) { return kids(root).some(isLoose); }
 
@@ -212,7 +222,8 @@ export function holdsLoose(root) { return kids(root).some(isLoose); }
  * paragraph each. With `was`, the part's inside as it was opened, what the
  * browser added on its own goes too, and nothing of the page's: a bullet with
  * nothing after it, a line break after the last word of a line, and the look
- * it writes on words it moved (`<span style>`).
+ * it writes on words it moved: `<span style>`, and in Safari a style on the
+ * paragraph or the bold word itself.
  */
 export function tidyTyped(root, { loose = true, was = null } = {}) {
   const all = (tag, n = root, out = []) => { for (const c of kids(n)) if (isEl(c) && c.getAttribute('contenteditable') !== 'false') { if (tag.test(tagOf(c))) out.push(c); all(tag, c, out); } return out; };
@@ -241,6 +252,16 @@ export function tidyTyped(root, { loose = true, was = null } = {}) {
   for (const span of all(/^(SPAN|FONT)$/)) {
     const names = Array.from(span.attributes || []).map(a => a.name);
     if (names.every(n => /^(style|color|face|size)$/.test(n)) && added(span.outerHTML.slice(0, span.outerHTML.indexOf('>') + 1))) unwrap(span);
+  }
+  // (a picture behind words, or a link drawn as a button by its own style, is somebody's work)
+  const plain = (t) => t.replace(/\s+/g, '').toLowerCase(), had = plain(was);
+  for (const n of all(WORDS)) {
+    const style = n.getAttribute('style');
+    if (!style || /url\(|padding|border/i.test(style) || had.includes(`style="${plain(style).replace(/&/g, '&amp;').replace(/"/g, '&quot;')}"`)) continue;
+    const says = style.split(';').map(d => d.trim()).filter(Boolean);
+    const stays = says.filter(d => !LOOK_OF_WORDS.test(d) || had.includes(plain(d).replace(/&/g, '&amp;').replace(/"/g, '&quot;')));
+    if (stays.length === says.length) continue;
+    if (stays.length) n.setAttribute('style', `${stays.join('; ')};`); else n.removeAttribute('style');
   }
   for (const line of all(/^(LI|P)$/)) {
     if (!added(line.outerHTML)) continue;

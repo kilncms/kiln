@@ -160,6 +160,14 @@ test('tidyTyped: what a browser leaves behind while typing goes, and nothing the
   assert.equal(tidy('<p>a <span style="font-size: 17px;">b</span> <span class="accent">c</span></p>'), '<p>a b <span class="accent">c</span></p>');
   const own = '<p>a <span style="color: red;">b</span></p>';
   assert.equal(tidy(own.replace('a ', 'another '), own), own.replace('a ', 'another '), 'the page\'s own colour stays');
+  // Safari writes the look on the paragraph or the bold word itself.
+  assert.equal(tidy('<p style="font-family: var(--body); color: rgb(42, 39, 34);">Two</p>'), '<p>Two</p>');
+  assert.equal(tidy('<ul><li>Two <b style="font-family: &quot;Fraunces&quot;, serif;">bold</b></li></ul>'), '<ul><li>Two <b>bold</b></li></ul>');
+  assert.equal(tidy('<p style="color: red; font-family: var(--body);">Two</p>', '<ul><li style="color:red">Two</li></ul>'), '<p style="color: red;">Two</p>', 'the line had a colour of its own');
+  assert.equal(tidy('<p style="font-family: &quot;Fraunces&quot;, serif;">Two</p><p>x</p>', '<p style="font-family: &quot;Fraunces&quot;, serif;">Two</p>'), '<p style="font-family: &quot;Fraunces&quot;, serif;">Two</p><p>x</p>');
+  assert.equal(tidy('<p style="text-align: center; color: rgb(1, 2, 3);">Two</p>'), '<p style="text-align: center;">Two</p>', 'where a line stands is not a look a browser hands on');
+  assert.equal(tidy('<p><a href="/x" style="padding: 8px; background-color: green; color: white;">Go</a></p>'), '<p><a href="/x" style="padding: 8px; background-color: green; color: white;">Go</a></p>', 'a button');
+  assert.equal(tidyTyped(page('<div><p style="color: red;">Two</p></div>'), { loose: false }).innerHTML, '<p style="color: red;">Two</p>', 'not known how it was opened: nothing is taken');
 });
 
 test('the editor: the buttons, Backspace, Undo and what is kept all go through these', () => {
