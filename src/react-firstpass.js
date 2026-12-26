@@ -1465,6 +1465,23 @@ export function withWordsBack(path, text, { words, wordsPath }) {
   } catch { return null; }
 }
 
+/** A file without some of its marks: `gone(the words file a mark names, the number of its element)`. Null when it has none of those, or cannot be followed. */
+export function withoutMarks(path, text, gone) {
+  try {
+    const f = open(text, path), cuts = [];
+    for (const [i, el] of f.elements.entries()) for (const a of el.openingElement.attributes) {
+      const file = a.type === 'JSXAttribute' && MARKS.includes(a.name.name) ? markFile(a.value?.type === 'JSXExpressionContainer' ? a.value.expression : a.value) : null;
+      if (!file || !gone(file, i)) continue;
+      let k = a.start;
+      while (/\s/.test(text[k - 1])) k--;
+      cuts.push([k, a.end]);
+    }
+    let out = '', at = 0;
+    for (const [a, b] of cuts.sort((x, y) => x[0] - y[0])) { out += text.slice(at, a); at = b; }
+    return cuts.length ? out + text.slice(at) : null;
+  } catch { return null; }
+}
+
 /** Does a mark name another words file than this one? */
 function otherFile(v, wordsPath) {
   const file = markFile(v);

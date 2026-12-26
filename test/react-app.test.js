@@ -576,6 +576,29 @@ test('every way a file names the list is seen: with a note, put together, by a s
   assert.deepEqual(taken({ 'src/a.ts': 'export const f = (l) => import(`./messages/${l}.ts`);\n', 'src/post.mdx': 'import { Card } from "./Card"\n\n# Hello\n', 'src/Card.tsx': 'export const Card = () => <p>A card</p>;\n' }), ALL);
 });
 
+test('a list or a part the AI wrote anew, without the words Kiln keeps for it: the marks that lead nowhere are written anew too', () => {
+  const file = 'src/kiln/data/services.json', first = passed(SHOP), edited = { ...first, [file]: first[file].replace('Baked at five.', 'Baked at four.') };
+  const anew = { ...edited, 'src/data/services.ts': SERVICES.replace('"Bread"', '"Loaf"') }, plan = pass(anew), after = passed(anew);
+  assert.deepEqual([plan.react.pieces, plan.react.pictures], [7, 2]);
+  assert.equal(after[file], edited[file], 'the old file stays as it is');
+  assert.equal(wordsIn(after, 'src/kiln/data/services-2.json').services[0].title, 'Loaf');
+  for (const page of ['src/pages/List.tsx', 'src/pages/Detail.tsx']) assert.equal(after[page], first[page].replaceAll('data/services.json#', 'data/services-2.json#'), page);
+  // One item of it only: the file it still reads keeps what an editor wrote, and no mark changes.
+  const part = { ...edited, 'src/data/services.ts': edited['src/data/services.ts'].replace('kilnWords.services[1].title', '"Pies"') }, then = passed(part);
+  assert.deepEqual([wordsIn(then, file).services[0].text, wordsIn(then, file).services[1].title, then['src/pages/List.tsx'], then['src/kiln/data/services-2.json']], ['Baked at four.', 'Pies', first['src/pages/List.tsx'], undefined]);
+  // A list of another file under the old marks.
+  const moved = passed({ ...edited, 'src/data/offers.ts': SERVICES, 'src/pages/List.tsx': edited['src/pages/List.tsx'].replace('@/data/services', '@/data/offers') });
+  assert.deepEqual(marksIn(moved['src/pages/List.tsx']).map(m => m.split('#')[0]), ['data/offers.json', 'data/offers.json']);
+  assert.equal(moved[file], edited[file]);
+  // A component whose words are in its code again, under the marks it had.
+  const hero = passed({ 'package.json': PKG, 'tsconfig.json': '{}', 'src/Hero.tsx': 'export default function Hero() {\n  return <div><h1>Old words</h1><img src="/a.jpg" alt="A loaf" /></div>;\n}\n' });
+  const again = passed({ ...hero, 'src/Hero.tsx': hero['src/Hero.tsx'].replace(/import kilnWords.*\n/, '').replace('{kilnWords.h1}', 'New words').replace('{kilnWords.img.src}', '"/b.jpg"').replace('{kilnWords.img.alt}', '"A cake"') });
+  assert.deepEqual([wordsIn(again, 'src/kiln/Hero-2.json'), again['src/kiln/Hero.json']], [{ h1: 'New words', img: { src: '/b.jpg', alt: 'A cake' } }, hero['src/kiln/Hero.json']]);
+  assert.equal(again['src/Hero.tsx'].split('data-kiln-').length, 3);
+  // A mark somebody wrote by hand names a file their own code reads, in whatever way.
+  for (const read of ['import words from "./kiln/about.json";', 'const words = load("about.json");']) assert.deepEqual(pass({ 'package.json': PKG, 'tsconfig.json': '{}', 'src/kiln/about.json': '{"intro":"Hello there"}', 'src/About.tsx': `${read}\nexport default () => <p data-kiln-source="src/kiln/about.json#/intro">{words.intro}</p>;\n` }).changes, [], read);
+});
+
 test('links of a shared list are taken again with a new one beside them', () => {
   const nav = { 'package.json': PKG, 'tsconfig.json': '{}', 'src/data/nav.ts': 'export const nav = [\n  { label: "Home", href: "/" },\n];\n', 'src/Nav.tsx': 'import { nav } from "@/data/nav";\nexport default () => <nav>{nav.map((n) => <a key={n.label} href={n.href}>{n.label}</a>)}</nav>;\n' };
   const first = passed(nav), plan = pass({ ...first, 'src/data/nav.ts': first['src/data/nav.ts'].replace('\n];', '\n  { label: "Shop", href: "/shop" },\n];') });
