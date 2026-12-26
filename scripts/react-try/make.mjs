@@ -22,7 +22,7 @@ const dist = fileURLToPath(new URL('../../dist/', import.meta.url));
 
 let files = { ...{ next: NEXT, start: START, vite: VITE }[kind] };
 for (const [p, t] of Object.entries({ next: NEXT_MORE, start: START_MORE, vite: VITE_MORE }[kind])) files[p] = typeof t === 'function' ? t(files[p]) : t;
-if (kind === 'vite') { const p = JSON.parse(files['package.json']); Object.assign(p.dependencies, RADIX); files['package.json'] = JSON.stringify(p, null, 2) + '\n'; }
+{ const p = JSON.parse(files['package.json']); Object.assign(p.dependencies, kind === 'vite' ? RADIX : { '@radix-ui/react-accordion': RADIX['@radix-ui/react-accordion'] }); files['package.json'] = JSON.stringify(p, null, 2) + '\n'; }
 
 if (process.env.OLD) {
   const p = JSON.parse(files['package.json']);

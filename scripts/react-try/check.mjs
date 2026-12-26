@@ -10,7 +10,8 @@ const [folder, size] = process.argv.slice(2);
 let server = await serve(folder, 'build-old');
 const w = await world(folder, size);
 const { app, check } = w;
-const [head, item, button, story, price] = app.edits.map(e => ({ ...e, ref: `${e.file}#${e.pointer}` }));
+const [head, item, button, story, ...more] = app.edits.map(e => ({ ...e, ref: `${e.file}#${e.pointer}` }));
+const answer = more.find(e => /\/a$/.test(e.pointer)), price = more.find(e => e !== answer);
 const toAbout = 'nav a[href="/about"]', toHome = 'nav a[href="/"]';
 try {
   await step(w, 'a visitor', async () => {
@@ -48,6 +49,19 @@ try {
     await o.retype(e.ref, e.value);
     const s = await o.shows(e.ref);
     check(`${what}: typed, and marked as not published`, s?.text === e.value && s.staged && !s.typing, JSON.stringify(s));
+  });
+  // An answer is not in the page the server sends: it is typed, shut again, and published while it is shut.
+  await step(w, 'an answer', async () => {
+    const arrow = o.page.getByRole('button', { name: /Do you deliver/ }).locator('svg');
+    check('an answer that is shut is not on the page', (await o.part(answer.ref).count()) === 0);
+    await o.press(arrow);
+    await o.part(answer.ref).waitFor({ timeout: 4000 });
+    await o.retype(answer.ref, answer.value);
+    const s = await o.shows(answer.ref);
+    check('an answer: typed, and marked as not published', s?.text === answer.value && s.staged, JSON.stringify(s));
+    await o.press(arrow);
+    await o.page.waitForTimeout(400);
+    check('an answer: shut again', !(await o.part(answer.ref).isVisible().catch(() => false)));
   });
   await step(w, 'another page', async () => {
     await o.press(o.page.locator(toAbout));
