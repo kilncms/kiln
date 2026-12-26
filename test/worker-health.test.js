@@ -177,6 +177,7 @@ test('KLR-10 presence: written on arrival, on moving to another page, and after 
 test('KLR-10 presence: others still see who is here, and stop seeing someone who left', async () => {
   const w = presenceWorld();
   const other = 'b'.repeat(64);
+  w.kv.map.set(`people:${REPO}`, JSON.stringify([...JSON.parse(w.kv.map.get(`people:${REPO}`) || '[]'), { email: 'robin@example.com', name: 'Robin', role: 'editor', days: 30, paths: [''] }]));
   w.kv.map.set(`esess:${other}`, JSON.stringify({ repo: REPO, name: 'Robin', role: 'editor', email: 'robin@example.com', paths: [''], keys: [], features: null, mode: null }));
   await w.ping('/about/', other);
   // Four minutes later Robin has pinged all along (no writes), and Sam arrives: Robin is listed.
@@ -212,6 +213,7 @@ test('presence on Kiln Cloud (the database bound): every ping lists, as before, 
 test('presence: between listings, someone who arrives through another copy shows within two minutes, and someone who leaves shows at once', async () => {
   const w = presenceWorld();
   const other = 'b'.repeat(64);
+  w.kv.map.set(`people:${REPO}`, JSON.stringify([...JSON.parse(w.kv.map.get(`people:${REPO}`) || '[]'), { email: 'robin@example.com', name: 'Robin', role: 'editor', days: 30, paths: [''] }]));
   w.kv.map.set(`esess:${other}`, JSON.stringify({ repo: REPO, name: 'Robin', role: 'editor', email: 'robin@example.com', paths: [''], keys: [], features: null, mode: null }));
   await w.ping('/about/');                                   // Sam lists: nobody else yet
   // Robin's entry is written by another copy of the worker (put straight into KV).
@@ -232,6 +234,7 @@ test('presence: between listings, someone who arrives through another copy shows
 test('presence: a person who arrives through this copy shows at once to someone already listed here', async () => {
   const w = presenceWorld();
   const other = 'b'.repeat(64);
+  w.kv.map.set(`people:${REPO}`, JSON.stringify([...JSON.parse(w.kv.map.get(`people:${REPO}`) || '[]'), { email: 'robin@example.com', name: 'Robin', role: 'editor', days: 30, paths: [''] }]));
   w.kv.map.set(`esess:${other}`, JSON.stringify({ repo: REPO, name: 'Robin', role: 'editor', email: 'robin@example.com', paths: [''], keys: [], features: null, mode: null }));
   await w.ping('/about/');
   w.wait(10_000);
