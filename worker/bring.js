@@ -388,7 +388,7 @@ export async function copyOf(env, { accountId, id, now = Date.now() } = {}) {
   if (!site) return refusal('no_such_site');
   let row = await lastCopy(env, site.id);
   if (row && row.state === 'failed') row = await lastDone(env, site.id) || row;   // as copiesForAccount: a failed redo leaves the finished copy standing
-  const pictures = row && row.state === 'done' ? await picturesOf(env, row.id) : [];
+  const pictures = row && row.state === 'done' ? await picturesOf(env, row, now) : [];
   return { ok: true, bring: { ...shownCopy(row, { now, report: true, at: await lastTold(env, row) }), ...(pictures.length ? { pictures } : {}) } };
 }
 
@@ -397,9 +397,10 @@ export async function copyOf(env, { accountId, id, now = Date.now() } = {}) {
 // For the pages that came out most different, the job sends a small picture of
 // the old page and one of the copy, once its answer was taken. They are signed
 // like the answer. One key for each, `bringpic:<job>:<n>:<side>`, where n is
-// the place in the order (0 the most different) and side is old or new. The
-// page's path is kept beside the picture, as the key's metadata, so one list of
-// the keys says which pictures there are and of what.
+// the place in the order (0 the most different) and side is old or new. Which
+// pictures came, and of which page, is written on the copy's own row
+// (conversions.pictures, migration 0045): a list of the keys can be a minute
+// behind, and the owner opens the report as soon as the copy is ready.
 
 const SIDES = ['old', 'new'];
 const PAGE = /^\/(?!\/)[^\s\\\u0000-\u001f\u007f]{0,199}$/;   // a path of the site itself, never another site's address
@@ -427,18 +428,21 @@ export async function copyPictured(env, { job, n, side, page, bytes, signature }
     const row = await env.kiln_cloud.prepare("SELECT c.id FROM conversions c JOIN sites s ON s.id = c.site_id WHERE c.id = ? AND c.state IN ('copying', 'done')").bind(job).first();
     if (!row) return { status: 404, body: { error: 'not found' } };
     await env.KILN.put(pictureKey(job, n, side), bytes, { expirationTtl: PICTURE_DAYS * 86400, metadata: { page } });
+    await env.kiln_cloud.prepare("UPDATE conversions SET pictures = json_set(COALESCE(pictures, '{}'), ?, ?) WHERE id = ?").bind(`$."${n}:${side}"`, page, job).run();
   } catch { return { status: 503, body: { error: 'try again' } }; }
   return { status: 200, body: { ok: true } };
 }
 
-/** The pictures of a copy, the most different page first: [{ n, page, old, new }], where old and new say whether that one came. */
-async function picturesOf(env, job) {
-  const by = new Map();
+/** The pictures of a copy, the most different page first: [{ n, page, old, new }], where old and new say whether that one came. None once they are too old to be kept. */
+async function picturesOf(env, row, now) {
+  const by = new Map(), add = (at, page) => {
+    const [n, side] = at.split(':');
+    if (page && SIDES.includes(side)) by.set(n, { n: Number(n), page, old: false, new: false, ...by.get(n), [side]: true });
+  };
   try {
-    for (const { name, metadata } of (await env.KILN.list({ prefix: picturesFrom(job) })).keys) {
-      const [n, side] = name.slice(picturesFrom(job).length).split(':');
-      if (metadata?.page) by.set(n, { n: Number(n), page: metadata.page, old: false, new: false, ...by.get(n), [side]: true });
-    }
+    if (row.pictures) { if (now - Number(row.done_at) < PICTURE_DAYS * 86400e3) for (const [at, page] of Object.entries(JSON.parse(row.pictures))) add(at, page); }
+    // A copy from before migration 0045 has them in its keys alone.
+    else for (const { name, metadata } of (await env.KILN.list({ prefix: picturesFrom(row.id) })).keys) add(name.slice(picturesFrom(row.id).length), metadata?.page);
   } catch { /* the report says it in words */ }
   return [...by.values()].sort((a, b) => a.n - b.n);
 }
