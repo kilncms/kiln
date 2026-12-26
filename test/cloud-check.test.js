@@ -185,7 +185,7 @@ test('check: an app React draws is read by the file that writes its page: added,
   // Set up in a way Kiln does not add itself to.
   r = await check(world({ ...VITE, 'vite.config.ts': "export default { base: '/shop/' };" }));
   assert.deepEqual([r.by.files.ok, r.by.files.command], [null, SETUP_COMMAND]);
-  assert.match(r.by.files.detail, /^Not checked\. This app is set up in a way Kiln does not add itself to from here yet\./);
+  assert.match(r.by.files.detail, /^Not checked\. This app is set up in a way Kiln cannot add itself to yet, such as an address or a folder of its own for its pages\./);
 });
 
 test('check: a site a generator builds is reported as it is, with the setup tool and no button, and its live site is still checked', { skip: d1Skip }, async () => {
