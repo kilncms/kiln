@@ -19,8 +19,9 @@ export async function sameCode(path, before, after, words) {
   b = b.replace(/^import kilnWords from "[^"]+";\n/m, '')
     .replace(/,? ?"data-kiln-(?:source|pieces)": (?:"[^"]*"|`[^`]*`)/g, '')
     .replace(/kilnWords((?:\.[\w$]+|\[\d+\])+)/g, (_, p) => JSON.stringify(at(words, p)));
-  for (const n of added) if (!new RegExp(`\\b${n.replace(/\$/g, '\\$')}\\b`).test(a)) b = b.replaceAll(`, ${n}) =>`, ') =>').replaceAll(`, ${n}) {`, ') {');
-  return [plain(a), plain(b)];
+  const was = plain(a);
+  for (const n of added) if (!was.includes(JSON.stringify({ type: 'Identifier', name: n }))) b = b.replaceAll(`, ${n}) =>`, ') =>').replaceAll(`, ${n}) {`, ') {');   // an index the change added
+  return [was, plain(b)];
 }
 
 /** The program without places and spelling. Strings that stand beside each other in an element are one text, as a visitor reads them. */
