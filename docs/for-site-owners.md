@@ -282,7 +282,9 @@ For each person you also set:
   see the login screen again; re-add or renew them in this panel.
 - **Page scope** (editors) — "Pages this editor can change": limit them to specific
   pages or folders, or leave it empty for the whole site. Everything else shows as
-  read-only for them, with a note saying which pages they do have. The files that
+  read-only for them, with a note saying which pages they do have. It is a limit on
+  changing, not on reading: an invited editor can read the files of the site's
+  repository, so keep passwords and private papers out of it. The files that
   run the site itself (its address record, redirects, build settings) are never
   theirs to change, whatever is chosen here.
 - **Section scope** (editors) — within a page, limit them to specific sections. The

@@ -171,9 +171,9 @@ test('a suggester never reads anybody else\'s suggestion', async () => {
   const ana = await list(env, ANA);
   assert.deepEqual(ana.json.suggestions.map(s => s.id[0]), ['4']);
   assert.ok(ana.json.suggestions.every(s => s.email === 'ana@example.com'));
-  // Two missing addresses are not a match: a sign-in without one reads what was sent under its own name, and nothing else.
-  const old = await list(env, OLD);
-  assert.deepEqual(old.json.suggestions.map(s => s.id[0]), ['5']);
+  // A sign-in kept without an address belongs to nobody on the site's list, so it reads nothing.
+  env.KILN.map.set(`esess:${OLD}`, JSON.stringify({ repo: REPO, name: 'Sam', role: 'editor', paths: [''], keys: [], features: null, mode: 'suggest' }));
+  assert.equal((await list(env, OLD)).status, 401);
   // Sam, who has an address, does not read the one kept without an address under the same name.
   assert.ok(!(await list(env, SESSION)).json.suggestions.some(s => s.id[0] === '5' || s.id[0] === '6' || s.id[0] === '4'));
 });

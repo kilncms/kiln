@@ -6,6 +6,37 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.20.3] - 2026-12-26
+
+An audit of the whole product before more people come to it. We found no sign that anyone used one of these faults.
+
+### Security
+- **A stranger could open another site's members pages.** Somebody with a free trial could type a second address of a
+  customer's site (its `pages.dev` address, for example) as the address of a trial site of their own, invite themselves
+  there, and be let in by the customer's members gate. Before a sign-in is handed to a gate, the service now asks the
+  site itself which repository it belongs to. An address that Kiln's hosting gave a site, or a site's own domain there,
+  can no longer be typed for another.
+- **The six-digit code in a sign-in email could be guessed** by sending very many guesses at the same moment: the count
+  of five tries was kept where two requests can read the same number. It is now counted in one step in the database, and
+  so are the sign-in emails asked for. On a service you run without a database the limiter counts the tries.
+- **Removing an editor could fail on a service with about a thousand open sessions**, and the editor stayed in. What a
+  session may do is now read from the site's People list each time it is used, so a removal or a smaller set of pages
+  holds from the next click.
+- An invited editor can no longer add what a site's build would run or fill in (`{{ … }}`, `{% … %}`, `<% … %>`,
+  `<?php`, a block that opens with `---js`) to an .html page. What the page already has stays.
+- The limits on requests count an IPv6 connection as one, not as many. One connection can ask for 30 sign-in emails and
+  start 6 unpaid sites an hour, and sign-in emails to addresses with no account yet have a share of their own, so a
+  flood of made-up addresses cannot keep customers out.
+- On Kiln Cloud, a site whose Kiln files are older than 0.5.0 can no longer be signed in to with GitHub until it is
+  updated: those files were handed the GitHub token itself. A repository under a GitHub name that has since changed hands
+  can no longer be added by the name's last owner.
+- `kiln rescue`: a site on the internet can no longer send the copier on to an address inside your own network (a router,
+  a file server), whose page would have ended up in the copy.
+
+### Changed
+- The README and the guides say what Kiln does today, and that a limit on pages is a limit on changing them, not on
+  reading them.
+
 ## [0.20.2] - 2026-12-26
 
 ### Fixed

@@ -59,7 +59,15 @@ test('GitHub sign-in: the owner’s access is not handed to an address whose rep
   await env.KILN.put('state:n2', JSON.stringify({ origin: 'https://club.example', returnTo: '/' }));
   await withFetch(github(true), async () => {
     const res = await get(env, '/auth/callback?code=c&state=n2');
-    assert.equal(res.status, 302, 'the site’s owner signs in as before');
+    assert.equal(res.status, 403, 'nor to the site of a repository they can change: whoever else can change it may have typed the address');
+    assert.match(await res.text(), /This site needs a newer Kiln first[\s\S]*press Update Kiln on the site's row/);
+  });
+  // An address the service itself lists still signs in this way.
+  env.ALLOWED_ORIGINS = 'https://club.example';
+  await env.KILN.put('state:n4', JSON.stringify({ origin: 'https://club.example', returnTo: '/' }));
+  await withFetch(github(true), async () => {
+    const res = await get(env, '/auth/callback?code=c&state=n4');
+    assert.equal(res.status, 302);
     assert.match(res.headers.get('Location'), /^https:\/\/club\.example\/#kiln-token=ghu_owner/);
   });
 });

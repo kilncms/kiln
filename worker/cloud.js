@@ -290,6 +290,22 @@ async function repoInstalled(env, repo) {
   return r.ok;
 }
 
+/**
+ * Is a repository under this person's own GitHub name theirs? The name in the session was read when they signed in, and
+ * a GitHub name can be given up and taken by somebody else within the session's time. So the account that has the app
+ * on the repository is asked for its number, which nobody else ever gets. An answer without one leaves it to the name.
+ */
+async function ownNameStands(env, sess, repo) {
+  if (repo.split('/')[0].toLowerCase() !== String(sess.login || '').toLowerCase()) return false;
+  const me = githubNumber(sess);
+  if (me === null) return true;
+  try {
+    const r = await fetch(`${GH}/repos/${repo}/installation`, { headers: { Authorization: `Bearer ${await appJwt(await creds(env))}`, Accept: 'application/vnd.github+json', 'User-Agent': UA } });
+    const account = r.ok ? Number((await r.json())?.account?.id) : NaN;
+    return !(account > 0) || account === me;
+  } catch { return true; }   // GitHub did not say: the next question to it, whether the app is there, decides
+}
+
 // ─── Which repositories Kiln can reach for a person (GET /cloud/github) ───────
 
 const REPO_NAME = /^[\w.-]+\/[\w.-]+$/;
@@ -1761,8 +1777,7 @@ async function lookAtRepo(env, { sess, repo, origin, tools = {}, worker, now = D
   if (inKeepOrg(env, repo)) return refused(403, { error: keepSentence('in_keep_org'), code: 'in_keep_org' });
   let o = null;
   if (origin) { o = liveOrigin(origin); if (!o) return refused(400, { error: LIVE_ADDRESS_SAY, code: 'not_an_address' }); }
-  const owner = repo.split('/')[0].toLowerCase();
-  const ownsIt = owner === String(sess.login || '').toLowerCase() || await userCanPush(sess.gh, repo);
+  const ownsIt = await ownNameStands(env, sess, repo) || await userCanPush(sess.gh, repo);
   if (!ownsIt) return refused(403, { error: NOT_YOUR_REPO });
   if (!(await repoInstalled(env, repo))) return refused(409, { error: 'The Kiln app is not installed on that repository yet.', install_url: await installUrlFor(env) });
   if (o && await addressOfAnother(env, o, { repo })) {
@@ -4285,8 +4300,7 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     // (owner === their login) is theirs by definition; otherwise (an org repo)
     // verify push via their token. The owner-match first means an expired user
     // token can't wrongly block someone registering their own personal repo.
-    const owner = repo.split('/')[0].toLowerCase();
-    const ownsIt = owner === String(sess.login || '').toLowerCase() || await userCanPush(sess.gh, repo);
+    const ownsIt = await ownNameStands(env, sess, repo) || await userCanPush(sess.gh, repo);
     if (!ownsIt) {
       return json({ error: NOT_YOUR_REPO }, 403);
     }

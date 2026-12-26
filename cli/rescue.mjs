@@ -1456,11 +1456,35 @@ function stillThereLines(notCopied, again) {
 
 // ─── crawl + download + write ────────────────────────────────────────────────
 
-const get = (url) => fetch(url, {
-  headers: headersFor(url),
-  redirect: 'follow',
-  signal: AbortSignal.timeout(15000),
-});
+/** Does an address lead to this computer or to the network around it (a router, a file server, a cloud's own pages)? */
+export function atHome(url) {
+  let host;
+  try { host = new URL(url).hostname.toLowerCase().replace(/\.$/, ''); } catch { return false; }
+  if (host === 'localhost' || /\.(local|internal|localhost|lan|home\.arpa)$/.test(host)) return true;
+  if (host.startsWith('[')) return /^\[(::1?\]|::ffff:|f[cd]|fe[89ab])/.test(host);
+  const [a, b] = /^\d+(\.\d+){3}$/.test(host) ? host.split('.').map(Number) : [];
+  return a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127);
+}
+const HOPS = 10;
+
+/**
+ * Asks for an address. A site on the internet never leads this tool to an address at home: neither by a link in its
+ * pages nor by sending it on, for what is found there would end up in the copy. A site that is itself at home (one being
+ * built on this computer) is copied like any other.
+ */
+let siteAtHome = false;
+export async function get(url) {
+  const signal = AbortSignal.timeout(15000);
+  for (let at = String(url), hop = 0; ; hop++) {
+    if (!siteAtHome && atHome(at)) throw Object.assign(new Error('an address on a private network, not asked'), { settled: true });
+    const r = await fetch(at, { headers: headersFor(at), redirect: siteAtHome ? 'follow' : 'manual', signal });
+    const to = r.status >= 300 && r.status < 400 ? r.headers.get('location') : null;
+    if (!to) return hop ? Object.defineProperties(r, { redirected: { value: true } }) : r;
+    r.body?.cancel?.().catch(() => {});
+    if (hop >= HOPS) throw Object.assign(new Error('it sends visitors round in a circle'), { settled: true });
+    at = new URL(to, at).href;
+  }
+}
 
 /**
  * The same, for a site that does not answer the first time: tried again after
@@ -1474,7 +1498,7 @@ export async function getPatiently(url, waits = [], deps = {}) {
   for (let n = 0; ; n++) {
     let res = null, err = null;
     try { res = await ask(url); } catch (e) { err = e; }
-    const again = err ? !['ENOTFOUND', 'ERR_INVALID_URL'].includes(err.cause?.code) : PASSING.has(res.status);
+    const again = err ? !err.settled && !['ENOTFOUND', 'ERR_INVALID_URL'].includes(err.cause?.code) : PASSING.has(res.status);
     if (!again || n >= waits.length) { if (err) throw err; return res; }
     const asked = Number(res?.headers?.get?.('retry-after')) * 1000;
     res?.body?.cancel?.().catch(() => {});
@@ -1544,6 +1568,7 @@ export async function rescueCmd(startUrl, args = {}) {
     if (!startUrl) throw new Error('missing url');
     start = new URL(/^https?:\/\//i.test(startUrl) ? startUrl : `https://${startUrl}`);
   } catch { fail('Usage: kiln rescue <url> [--out=dir] [--max-pages=N] [--delay=ms] [--max-asset-mb=N] [--max-total-mb=N] [--keep-scripts] [--no-tag] [--dry] [--menu-shim] [--render [--browser=path]] [--try] [--no-check] [--no-menu-check] [--check-minutes=N] [--max-minutes=N] [--tell=address] [--pictures=dir]'); info('What each option does: npx github:kilncms/kiln#release rescue --help'); process.exit(1); }
+  siteAtHome = atHome(start.href);
   let origin = start.origin;
   const out = args.out || `rescued-${start.hostname}`;
   const maxPages = Math.max(1, Number(args['max-pages']) || 50);

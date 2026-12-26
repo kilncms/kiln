@@ -1073,6 +1073,15 @@ async function authCallback(url, env) {
   // register an address for a trial. So a GitHub sign-in is handed only to an
   // address whose repository this person may change; otherwise a stranger's
   // trial address could collect a site owner's GitHub access.
+  // On Kiln Cloud it has ended for customers' sites: every one of them has editor files from after 0.5.0, whose sign-in
+  // never hands the token to the page. It is left for the addresses the service itself lists (ALLOWED_ORIGINS).
+  if (env.kiln_cloud && !listedByHand(env, state.origin)) {
+    return html(`<h1>This site needs a newer Kiln first</h1>
+      <p>You signed in with GitHub, and nothing was shared with <strong>${esc(state.origin)}</strong>. The Kiln files on this site are from
+      before version 0.5.0, and signing in to them this way has ended.</p>
+      <p>If this is your site, open your Kiln dashboard and press Update Kiln on the site's row. Then sign in again here.</p>
+      <p><a class="btn" href="${esc(dashboardPlace(env).dash)}">Open the Kiln dashboard</a></p>`, 403);
+  }
   const bound = await repoForOrigin(env, state.origin);
   const may = bound === null ? 'yes' : await userPushAnswer(tok.access_token, bound, { fresh: true });
   // GitHub did not say (it is busy, or asks everyone to wait): that is said, and nobody is told the site is not theirs.
@@ -4581,6 +4590,9 @@ async function emailCodeFinish(request, env) {
  * origin→repo in D1; the canonical instance's static sites are listed here.
  * Returns null when unknown (single-tenant self-host worker — no cross-tenant risk).
  */
+/** Is this one of the addresses the operator wrote down for this service, by hand? */
+const listedByHand = (env, origin) => String(env.ALLOWED_ORIGINS || '').split(',').some(s => s.trim() === origin);
+
 async function repoForOrigin(env, origin) {
   if (STATIC_SITES[origin]) return STATIC_SITES[origin];   // before any row: anyone may type an address for a trial site
   if (env.kiln_cloud) {

@@ -5,15 +5,17 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import { createHash, generateKeyPairSync } from 'node:crypto';
 import worker from '../worker/index.js';
 import { fakeKV, withFetch, jsonRes, b64 } from './worker-harness.js';
 import { cloudEnv, addSite, addAccount, d1Skip } from './d1-fake.js';
 import { checkDocumentWrite, checkNewPageWrite } from '../worker/sanitize-guard.js';
+import { atHome, get as copierGet, getPatiently } from '../cli/rescue.mjs';
 import { onRequest as gate } from '../templates/functions/members/_middleware.js';
 import { onRequestPost as redeem } from '../templates/functions/api/member-redeem-google.js';
 
 const SERVICE = 'https://worker.example';
+const PK8 = generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ type: 'pkcs8', format: 'der' }).toString('base64');
 const sha = (s) => createHash('sha256').update(s).digest('hex');
 
 /** Ada's club has members pages; Mallory has a trial, and has typed `address` for a site of their own. */
@@ -143,4 +145,38 @@ test('what a site\'s build would run or fill in is not an editor\'s to add, and 
   assert.match(checkDocumentWrite(page('Hi', '---js\n{ a: 1 }\n---\n'), page('Hi', '---js\n{ a: 2 }\n---\n')), /^code block:/);
   assert.match(checkDocumentWrite(null, '---js\n{ a: 1 }\n---\n<h1>x</h1>'), /^code block:/);
   assert.equal(checkNewPageWrite(page('New page'), [page('Title')]), null, 'a new page may have what its template has');
+});
+
+test('a repository under a GitHub name that has changed hands is not its last owner\'s to add', { skip: d1Skip }, async () => {
+  const look = async (accountId) => {
+    const env = cloudEnv(fakeKV({ 'csess:tok-a': { account_id: 'acct-b', login: 'bea', uid: 7, gh: 'gho_a' },
+      'app:creds': { slug: 'kiln-cms', app_id: 1, client_id: 'cid', client_secret: 's', pk8: PK8 } }));
+    addAccount(env, { id: 'acct-b', github_login: 'bea', github_id: 7 });
+    return withFetch(async (url) => {
+      if (/\/repos\/bea\/club\/installation$/.test(url)) return jsonRes({ id: 77, account: { id: accountId, login: 'bea' } });
+      if (/\/repos\/bea\/club$/.test(url)) return jsonRes({ id: 31, full_name: 'bea/club', permissions: { push: false } });
+      return jsonRes({ message: 'Not Found' }, 404);
+    }, async () => (await (await worker.fetch(new Request(`${SERVICE}/cloud/sites/look?${new URLSearchParams({ repo: 'bea/club', origin: 'https://club.example' })}`, { headers: { Authorization: 'Bearer tok-a' } }), env)).json()));
+  };
+  assert.equal((await look(7)).add.error, undefined, 'the person\'s own');
+  assert.equal((await look(8)).add.status, 403, 'somebody else has the name now');
+});
+
+test('copying a website: a site on the internet cannot send the copier to an address at home', async () => {
+  for (const u of ['http://localhost:8080/', 'http://127.0.0.1/', 'http://10.0.0.1/', 'http://192.168.1.1/admin', 'http://172.20.0.4/', 'http://169.254.169.254/latest/meta-data/', 'http://[::1]/', 'http://[fd00::1]/', 'http://[::ffff:7f00:1]/', 'http://2130706433/', 'https://nas.local/', 'http://printer.lan/']) assert.equal(atHome(u), true, u);
+  for (const u of ['https://example.com/', 'https://172.15.0.1/', 'https://8.8.8.8/', 'https://10.example.com/', 'https://localhost.example.com/']) assert.equal(atHome(u), false, u);
+  const asked = [];
+  const site = async (url) => { asked.push(url);
+    if (url.endsWith('/old')) return new Response(null, { status: 301, headers: { location: '/new' } });
+    if (url.endsWith('/round')) return new Response(null, { status: 302, headers: { location: '/round' } });
+    if (url.endsWith('/trick.png')) return new Response(null, { status: 302, headers: { location: 'http://192.168.1.1/admin' } });
+    return new Response('here'); };
+  await withFetch(site, async () => {
+    assert.equal(await (await copierGet('https://club.example/old')).text(), 'here', 'an address that has moved is followed');
+    await assert.rejects(copierGet('https://club.example/trick.png'), /private network/);
+    await assert.rejects(copierGet('http://127.0.0.1:8080/'), /private network/);
+    await assert.rejects(getPatiently('https://club.example/trick.png', [60000, 60000]), /private network/, 'and it is not asked again');
+    await assert.rejects(copierGet('https://club.example/round'), /circle/);
+  });
+  assert.equal(asked.some(u => /192\.168|127\.0/.test(u)), false);
 });
