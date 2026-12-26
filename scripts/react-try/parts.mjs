@@ -107,7 +107,7 @@ export default function About() {
 };
 
 export const START_MORE = {
-  'src/routes/__root.tsx': (text) => text.replace('component: () => <Outlet />,', 'component: () => (\n    <>\n      <Nav />\n      <Outlet />\n    </>\n  ),').replace('import type { ReactNode } from "react";', 'import type { ReactNode } from "react";\nimport Nav from "../components/Nav";'),
+  'src/routes/__root.tsx': (text) => text.replace('{ charSet: "utf-8" }', '{ charSet: "utf-8" }, { name: "viewport", content: "width=device-width, initial-scale=1" }').replace('component: () => <Outlet />,', 'component: () => (\n    <>\n      <Nav />\n      <Outlet />\n    </>\n  ),').replace('import type { ReactNode } from "react";', 'import type { ReactNode } from "react";\nimport Nav from "../components/Nav";'),
   'src/routes/index.tsx': (text) => text.replace('      <Features />\n', '      <Features />\n      <Count />\n').replace('import Features', 'import Count from "../components/Count";\nimport Features'),
   'src/routes/about.tsx': `import { createFileRoute } from "@tanstack/react-router";
 import Story from "../components/Story";
