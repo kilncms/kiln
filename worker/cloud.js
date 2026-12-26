@@ -4624,6 +4624,8 @@ export async function handleCloud(request, env, url, path, tools = {}) {
       const hosted = hostingOn(env) && !!(await hostingRow(env, site.id));
       const read = hosted ? await readPages({ token, repo: site.repo }) : null;
       const plan = await planPrepare({ token, repo: site.repo, worker: selfOrigin(url, env), read });
+      // An app React draws may be shown by Lovable or Bolt itself, where a change goes live only when Publish is pressed. The settings file keeps it, for the editor.
+      if (plan.react) plan.react.publishIn = hosted ? null : publisherOf(site.origin, url.searchParams.get('publishes_at')) || plan.react.publishIn || null;
       // A site Astro builds, or an app React draws, has no pages of its own in the repository to add that line to.
       const charset = hosted && !plan.astro && !plan.react && (plan.state === 'ready' || plan.state === 'prepared') ? await planCharset({ token, repo: site.repo, read }) : null;
       const owed = !!charset && charset.state === 'ready';
@@ -4663,7 +4665,7 @@ export async function handleCloud(request, env, url, path, tools = {}) {
       if (plan.state !== 'ready') {
         // A site this cannot take: say why, and what does take it.
         const body = { ok: false, ...shown, error: prepareSentence(plan.state, { repo: site.repo, generator: plan.generator }), code: plan.state,
-          ...(['built', 'too_big', 'astro_no_layout', 'astro_unusual', 'react_no_layout', 'react_unusual'].includes(plan.state) ? { command: SETUP_COMMAND } : {}) };
+          ...(['built', 'too_big', 'astro_no_layout', 'astro_unusual', 'react_no_layout'].includes(plan.state) ? { command: SETUP_COMMAND } : {}) };
         return json(body, write ? 409 : 200);
       }
       if (!write) return json({ ok: true, ...shown });
@@ -4701,8 +4703,7 @@ export async function handleCloud(request, env, url, path, tools = {}) {
         else line = { ...shown.charset, state: 'not_done', code: again.state, error: charsetSentence(again.state, { repo: site.repo, generator: again.generator, branch: again.branch }) };
       }
       // For a site Astro builds: what happens next, and where the guide is.
-      // An app React draws may be shown by Lovable or Bolt itself, where a change goes live only when Publish is pressed.
-      const publisher = hosted ? null : publisherOf(site.origin, url.searchParams.get('publishes_at'));
+      const publisher = plan.react ? plan.react.publishIn : null;
       const next = plan.astro ? { astro: { ...shown.astro, after: astroAfter({ hosted }), guide: ASTRO_GUIDE } }
         : plan.react ? { react: { ...shown.react, after: reactAfter({ hosted, publisher }), guide: ASTRO_GUIDE, ...(publisher ? { publish_in: publisher } : {}) } } : {};
       return json({ ok: true, ...shown, ...next, state: 'done', commit: { sha: done.sha, url: done.url }, ...(line ? { charset: line } : {}) });
@@ -4778,7 +4779,7 @@ export async function handleCloud(request, env, url, path, tools = {}) {
         return refused(code, code === 'moved' || code === 'protected' ? 409 : 502, code === 'protected' ? { branch: plan.branch } : {});
       }
       await markFirstPass(env, site.id, done.sha);
-      const publisher = plan.react && !(hostingOn(env) && await hostingRow(env, site.id)) ? publisherOf(site.origin, url.searchParams.get('publishes_at')) : null;
+      const publisher = plan.react && !(hostingOn(env) && await hostingRow(env, site.id)) ? publisherOf(site.origin, url.searchParams.get('publishes_at')) || plan.publishIn : null;
       return json({ ok: true, ...shown, state: 'done', commit: { sha: done.sha, url: done.url }, ...(plan.astro || plan.react ? { sentences: movedSentences(plan, { publisher }), ...(publisher ? { publish_in: publisher } : {}) } : {}) });
     } finally {
       if (write) { try { await env.KILN.delete(lock); } catch { /* it runs out by itself in two minutes */ } }

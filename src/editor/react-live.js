@@ -216,6 +216,8 @@ export function ownHosting(hostname) {
 
 /** A host that builds from GitHub has said something by then. */
 export const NO_WORD_MS = 3 * 60 * 1000;
+/** The same where the site's settings name Lovable or Bolt: a host that builds from GitHub, taken since, has spoken by then. */
+export const HINT_MS = 25 * 1000;
 /** A build that was announced is done by then. */
 export const SLOW_MS = 10 * 60 * 1000;
 /** How long the site is asked, and how long a publish is remembered in this browser. */
@@ -226,13 +228,15 @@ export const APP_KEPT_MS = 7 * 24 * 60 * 60 * 1000;
  * Where a published change stands: 'live', 'failed', 'building', 'press' (it
  * waits for Publish at the maker's), 'unseen' (its host says it is done, and
  * the site does not show it), 'slow'.
+ *   maker   Lovable or Bolt, when this address is theirs
+ *   hint    the same, when only the site's settings say so (`publishIn`)
  *   signal  what the host told GitHub: null nothing, else 'building', 'published' or 'failed'
  */
-export function appStanding({ live = false, signal = null, elapsed = 0, maker = null } = {}) {
+export function appStanding({ live = false, signal = null, elapsed = 0, maker = null, hint = null } = {}) {
   if (live) return 'live';
   if (signal === 'failed') return 'failed';
   if (maker) return 'press';
-  if (!signal) return elapsed >= NO_WORD_MS ? 'press' : 'building';
+  if (!signal) return elapsed >= (hint ? HINT_MS : NO_WORD_MS) ? 'press' : 'building';
   if (elapsed < SLOW_MS) return 'building';
   return signal === 'published' ? 'unseen' : 'slow';
 }

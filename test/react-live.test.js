@@ -124,6 +124,9 @@ test('what is said while it is not on the site', () => {
   assert.equal(appStanding({ elapsed: SLOW_MS, signal: 'building' }), 'slow');
   assert.equal(appStanding({ elapsed: SLOW_MS, signal: 'published' }), 'unseen');
   assert.equal(appStanding({ maker: 'Lovable' }), 'press');
+  // Only the site's settings say Lovable: a host taken since has half a minute to speak, and is believed.
+  assert.deepEqual([5000, 30000].map(elapsed => appStanding({ hint: 'Lovable', elapsed })), ['building', 'press']);
+  assert.equal(appStanding({ hint: 'Lovable', elapsed: 30000, signal: 'building' }), 'building');
   assert.equal(appStanding({ maker: 'Lovable', live: true }), 'live');
   assert.equal(appStanding({ signal: 'failed' }), 'failed');
   assert.equal(appSays('press', { maker: 'Lovable', owner: true }), 'Saved. Press Publish in Lovable to put it on your site.');

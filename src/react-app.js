@@ -25,6 +25,7 @@
  */
 
 import { parse } from '@babel/parser';
+import { isWordsFile } from './adapters/words-file.js';
 import { appSettings, changeReact, checkReactChange, passingParts, skippedPath, tallyReact } from './react-firstpass.js';
 
 export const REACT_KINDS = Object.freeze({ vite: 'Vite', start: 'TanStack Start', next: 'Next.js' });
@@ -252,9 +253,6 @@ export function reactPassFiles(paths, base = '') {
   };
 }
 
-// A words file with one of these names would be taken for a tool's own settings, and Kiln never writes those. The rule is
-// src/adapters/words-file.js's: package.json, never Package.json, which is the words of a component called Package.
-const TOOL_FILE = /(?:^|\/)(?:(?:package|package-lock|npm-shrinkwrap|vercel|now|[tj]sconfig(?:\.[^/]*)?)\.json|(?<!src\/)kiln\/[tj]sconfig[^a-z/][^/]*\.json)$/;
 
 /**
  * The first pass over a whole app, worked out and checked, not written.
@@ -304,7 +302,8 @@ export function planReactPass(files, paths = [], { base = '' } = {}) {
     const c = changeReact(f.path, f.text, options);
     if (c.none) continue;
     if (c.left) { left.push({ path: f.path, why: c.left }); continue; }
-    if (TOOL_FILE.test(c.wordsPath)) { left.push({ path: f.path, why: 'path' }); continue; }
+    // A name a tool reads as its own settings, which Kiln never writes.
+    if (!isWordsFile(c.wordsPath)) { left.push({ path: f.path, why: 'path' }); continue; }
     if (taken(c.wordsPath)) { left.push({ path: f.path, why: 'words_file' }); continue; }
     let wrong;
     try { wrong = checkReactChange({ path: f.path, before: f.text, after: c.text, words: JSON.parse(c.wordsText), ...options }); } catch { wrong = 'words'; }
@@ -336,6 +335,11 @@ export function publisherOf(origin, said = null) {
   try { host = new URL(String(origin || '')).hostname.toLowerCase(); } catch { return null; }
   const on = (d) => host === d || host.endsWith(`.${d}`);
   return on('lovable.app') || on('lovableproject.com') ? 'Lovable' : on('bolt.host') ? 'Bolt' : null;
+}
+
+/** The tool named in a site's settings file (assets/kiln-config.js), which Kiln writes when the owner says where they press Publish: a site at Lovable may have an address of its own. */
+export function publishInOf(config) {
+  return /\bpublishIn\s*:\s*['"`](Lovable|Bolt)['"`]/.exec(String(config || ''))?.[1] || null;
 }
 
 const WHY_LEFT = [
