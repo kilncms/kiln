@@ -50,9 +50,9 @@ jobs:
         run: |
           python3 -m http.server 8967 --bind 127.0.0.1 -d demo-site >/dev/null 2>&1 &
           sleep 2
-          node scripts/ui-check.mjs http://localhost:8967/ --only "$PART" --shots "$RUNNER_TEMP/shots" > "$RUNNER_TEMP/said.txt" 2>&1; ended=$?
+          node scripts/ui-check.mjs http://localhost:8967/ --only "$PART" --shots "$RUNNER_TEMP/shots" > "$RUNNER_TEMP/said.txt" 2>&1 && ended=0 || ended=$?
           grep -v '^  ok' "$RUNNER_TEMP/said.txt" || true
-          grep -q 'ui-check: 0/0' "$RUNNER_TEMP/said.txt" && { echo "no part is called $PART"; exit 1; }
+          if grep -q 'ui-check: 0/0' "$RUNNER_TEMP/said.txt"; then echo "no part is called $PART"; exit 1; fi
           exit $ended
       - if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
