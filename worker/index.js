@@ -113,6 +113,7 @@ import { keepStripeFeesFresh } from './four-numbers.js';
 import { securityOn, noteSecurity, pruneSecurityLog } from './security-log.js';
 import { problemsOn, noteProblem, notePublishFailed, pruneProblems, refusedAfterRetries, refusedAtDoor } from './problems.js';
 import { featuresOn, noteFeature, pruneFeatureUse } from './feature-use.js';
+import { visitsOn, takeVisit, pruneVisits } from './visits.js';
 import { noteEditorDay, pruneEditorDays } from './editor-days.js';
 import { alertsOn, alertSecurity, alertPublishes, alertTest } from './alerts.js';
 import { ownerAlertsOn, morningSummary, alertSignInMail, alertNewAddresses } from './owner-alerts.js';
@@ -256,6 +257,7 @@ export default {
     // Feature use (feature-use.js): weeks older than 400 days, and the rows of sites no longer on Kiln, go. It is
     // not called while FEATURE_USE is off.
     if (featuresOn(env)) await cronJob('features', () => pruneFeatureUse(env));
+    if (visitsOn(env)) await cronJob('visits', () => pruneVisits(env));
     // The days a site's editor was opened (editor-days.js): days older than 400 days, and those of sites no longer
     // on Kiln, go. It runs wherever there is a database, also after EDITOR_DAYS was turned off again, so that
     // nothing is kept longer because the recording stopped.
@@ -366,6 +368,8 @@ async function routeRequest(request, env, ctx) {
     // Anonymous usage from copies of Kiln that people run themselves (usage.js): public, small, no session.
     // It answers 404 while USAGE_RECEIVER is off.
     if (path === '/usage/ping') return await usagePing(request, env);
+    // A page opened on a site whose owner has visitor numbers on (visits.js): public, small, no session, and always the same empty answer.
+    if (path === '/visit') return await takeVisit(request, env, { hasAccess: siteHasAccess, address: addressOf(request) });
     if (path.startsWith('/cloud/') || path.startsWith('/admin/cloud/')) {
       // What the dashboard does to a site's repository reads every page from
       // GitHub (and the checklist visits the site itself), so one address cannot

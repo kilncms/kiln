@@ -7,7 +7,7 @@ capability across the app, worker, CLI, demo, and marketing site._
 
 | Type | How they sign in | What they can do |
 |---|---|---|
-| **Visitor** | nothing | sees a plain static site + the ~3 KB boot shim; galleries/filters/calendars run for them |
+| **Visitor** | nothing | sees a plain static site + the ~4 KB boot shim; galleries/filters/calendars run for them |
 | **Owner / admin** | GitHub (App OAuth, push access to the repo) | full editing, People & access, settings, history, schedule, everything |
 | **Invited editor** | Google (added by email) | inline editing scoped to granted paths + section keys + granted menu tools; no GitHub account |
 | **Member** | Google (added by email) | unlocks gated `/members/` pages, PDFs, and assets; no editing |
@@ -16,7 +16,7 @@ capability across the app, worker, CLI, demo, and marketing site._
 
 ## 1. Visitor runtime (loaded on every page)
 
-- `kiln.js` boot shim (~3 KB gzip): detects `/kiln`, loads editor only after sign-in, otherwise inert.
+- `kiln.js` boot shim (~4 KB gzip): detects `/kiln`, loads editor only after sign-in, otherwise inert.
 - `kiln-features.js` (lazy, ~8 KB gzip) — visitor-facing dynamic behavior driven by attributes:
   - `data-kiln-gallery` — image gallery + lightbox
   - `data-kiln-filters` — client-side filtering of card lists

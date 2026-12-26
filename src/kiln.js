@@ -88,8 +88,43 @@
       window.__KILN_OVER = 1;
       loadEditor(over);
     }
-    // Normal page, no session: do nothing. No button, no clutter. To edit,
+    // Normal page, no session: nothing to see. No button, no clutter. To edit,
     // a visitor would have to know to go to /kiln and sign in.
+    if (!admin && !editor && !onEntry && !over) countVisits();
+  }
+
+  /**
+   * Visitor numbers, for a site whose owner switched them on (`visits: true` in kiln-config.js).
+   * One small note per page opened: which page, the other site the visit came from, and whether the screen is
+   * a phone's. Nothing is kept in the browser and nothing says who this is. A page loaded again or gone back to is
+   * not a visit, and a page shown inside another one, or opened by a test program, is nobody's.
+   */
+  function countVisits() {
+    if (cfg.visits !== true || !cfg.worker || !cfg.repo || !window.fetch || navigator.webdriver || window.top !== window.self || !/^https?:$/.test(location.protocol)) return;
+    var last = null;
+    function send(first) {
+      if (location.pathname === last) return;
+      last = location.pathname;
+      var from = '', tag = first && /[?&](?:utm_source|ref)=([^&#]{1,120})/.exec(location.search);
+      try { from = new URL(document.referrer).hostname; } catch (e) { /* none was said */ }
+      var own = from && from.replace(/^www\./, '') === location.hostname.replace(/^www\./, '');
+      try { tag = tag ? decodeURIComponent(tag[1].replace(/\+/g, ' ')) : ''; } catch (e) { tag = ''; }
+      // Plain text, so the browser asks nothing first; `omit`, so no cookie goes along, not even an editor's.
+      fetch(String(cfg.worker).replace(/\/+$/, '') + '/visit', { method: 'POST', credentials: 'omit', keepalive: true, body: JSON.stringify({
+        repo: cfg.repo, path: last, first: first && !own, from: first && !own ? from : '', tag: own ? '' : tag, phone: Math.min(screen.width, window.innerWidth) < 700,
+      }) }).catch(function () { /* not counted */ });
+    }
+    function start() {
+      var nav = window.performance && performance.getEntriesByType && performance.getEntriesByType('navigation')[0];
+      if (!nav || (nav.type !== 'reload' && nav.type !== 'back_forward')) send(true); else last = location.pathname;
+      // An app React draws changes its page without a load.
+      if (cfg.adapter !== 'react') return;
+      var push = history.pushState;
+      history.pushState = function () { var r = push.apply(this, arguments); setTimeout(send, 0); return r; };
+      window.addEventListener('popstate', function () { last = null; });   // gone back: the next page is a new one, whichever it is
+    }
+    // A page a browser fetched ahead is opened when it is shown.
+    if (document.prerendering) document.addEventListener('prerenderingchange', start, { once: true }); else start();
   }
 
   /** One of Kiln's other scripts, from beside this one. A script added like this never holds the page up. */

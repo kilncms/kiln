@@ -12,6 +12,7 @@ request is answered is the operator's promise to make, in the privacy policy.
 | A Kiln Cloud account: GitHub login, public email, when it was last at the dashboard, (only while `CAMPAIGN_TAGS` is on) the campaign tags of the link it was made from, (only while `CAME_FROM_PAGES` is on) the page of Kiln's it landed on and the site that sent it, (only while `FIRST_QUESTIONS` is on) what a new person answered on their first visit: where their site is now, who will edit it and how they heard of Kiln, and (only while `ADDRESS_CONFIRM` is on) an address they gave and have not confirmed yet (cleared after 30 days if it is never confirmed; the link sent to it is kept with the address in the key-value store for 24 hours, and confirms nothing once the account is gone) | D1 `accounts` | Never |
 | How many sign-in links were asked for an address: a scrambled copy (SHA-256) of the address and a count | KV `ecount:…`, `ecountday:…` | 15 minutes; a day |
 | A Cloud site: repository, address, plan, subscription id, and (only while `EDITOR_DAYS` is on) how many changes were published and when the first was | D1 `sites` | When the site is removed |
+| A Cloud site's visitor numbers, once its owner switched them on: counts by the day of visits, pages, where from and phones, nothing about a visitor (only while `VISITS` is on) | D1 `visit_days`, `visit_parts` | After 400 days, when the owner deletes them, and when the site is removed |
 | The days a Cloud site's editor was opened, one row a day and nothing else (only while `EDITOR_DAYS` is on) | D1 `editor_days` | After 400 days, and when the site is removed |
 | The operator's card and log about a Cloud customer (only while `CUSTOMER_CARD` is on): the operator's notes, what the operator wrote to the person and what the person answered, calls, what they came for, why they left, what they asked for and when they were told about it, and the next step with its day | D1 `customer_card`, `customer_log` | Never: removed with the account, by hand (below) |
 | The automatic notes (only while `AUTO_NOTES` is on, or `mine` for the operator's own accounts): each note sent, and each try the operator sent to one of his own accounts (`via` 'try'), is a line of the card's log; the stop link's token, when the person stopped the notes and a pause the operator set are on the account's row; marks that each note went once, ids only | D1 `customer_log`, `accounts`, `gates` | With the account, by hand (below); the marks with it too |
@@ -76,7 +77,10 @@ There is no button for this yet: the operator does it.
    the account's id first with `SELECT id FROM accounts WHERE github_login =
    '<login>'`):
    `npx wrangler d1 execute kiln_cloud --remote --command
-   "DELETE FROM editor_days WHERE site_id IN (SELECT id FROM sites WHERE
+   "DELETE FROM visit_days WHERE site_id IN (SELECT id FROM sites WHERE
+   account_id = '<id>'); DELETE FROM visit_parts WHERE site_id IN (SELECT id
+   FROM sites WHERE account_id = '<id>');
+   DELETE FROM editor_days WHERE site_id IN (SELECT id FROM sites WHERE
    account_id = '<id>'); DELETE FROM editor_days WHERE site_id NOT IN
    (SELECT id FROM sites);
    DELETE FROM customer_log WHERE account_id = '<id>'; DELETE FROM
