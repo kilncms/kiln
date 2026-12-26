@@ -6848,13 +6848,14 @@ async function sourcePageSettings() {
 function renderSourceToolbar(el, ref, parsed) {
   removeToolbar();
   // A link: its address is typed here, beside its words (or alone, when only the address is a field).
+  // (An app's text on a phone: the other buttons fill the one row there is, so where it comes from is left out.)
   const hrefRef = el.tagName === 'A' ? (parsed.type === 'url' ? ref : sourceHrefOf.get(el)) : null;
   const tb = document.createElement('div');
   tb.id = 'kiln-toolbar';
   tb.innerHTML = `
     ${TB_GRIP}
     <span class="kiln-tb-label" title="${escapeHtml(parsed.rawPointer)}">${escapeHtml(sourceLabel(parsed).split(' · ')[0])}</span>
-    <button class="kiln-tb-fmt kiln-src-where" title="${escapeHtml(`${parsed.path}#${parsed.rawPointer}`)}">Where does this come from?</button>
+    <button class="kiln-tb-fmt kiln-src-where"${reactOn && isMobileEditor() ? ' style="display:none"' : ''} title="${escapeHtml(`${parsed.path}#${parsed.rawPointer}`)}">Where does this come from?</button>
     ${reactOn && pressable(el) ? `<button class="kiln-tb-fmt kiln-src-press" title="Keep this edit and press it, as a visitor does">${pressable(el).matches('a[href]') ? 'Follow the link' : 'Press the button'}</button>` : ''}
     ${hrefRef ? `<input class="kiln-href-input" data-act="href" type="text" value="${escapeHtml(sourceText(hrefRef, el, 'href'))}"
       placeholder="https://… or /page" title="Where this link goes" aria-label="Where this link goes" autocomplete="off" autocapitalize="off" spellcheck="false">` : ''}
@@ -12382,7 +12383,8 @@ function refreshPublishButton() {
   if (sched) {
     // There while there is an edit to schedule or something scheduled to see (scheduled-changes.js).
     if (!sched.dataset.label) sched.dataset.label = sched.textContent;
-    const item = scheduleItem({ may: !sched.dataset.gated, edits: nHtml || (reactFiles() && !closed ? state.pendingSource.size : 0), scheduled: state.scheduled, label: sched.dataset.label });
+    const nLater = nHtml || (reactFiles() && !closed ? state.pendingSource.size : 0);   // an app's edits are all to its words files
+    const item = scheduleItem({ may: !sched.dataset.gated, edits: nLater, scheduled: state.scheduled, label: sched.dataset.label });
     sched.style.display = item.show ? '' : 'none';
     sched.textContent = item.label;
     // With nothing unpublished, the group holds "Scheduled changes (N)" alone: no heading and no Discard.
