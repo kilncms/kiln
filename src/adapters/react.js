@@ -18,7 +18,7 @@
 
 import { parsePointer } from './pointer.js';
 import { applyJsonEdits, validateJson } from './json-splice.js';
-import { isWordsFile } from './words-file.js';
+import { isWordsFile, placeName } from './words-file.js';
 
 /** The longest text one part may hold, in characters. */
 export const WORDS_MAX = 20000;
@@ -79,7 +79,7 @@ export default {
   /** The file at a glance, for History's preview: each string under its place, written as words. */
   fields(text) {
     const fields = {};
-    for (const s of strings(parseJson(String(text)))) fields[s.path.map(p => (/^\d+$/.test(p) ? String(Number(p) + 1) : p)).join(' ')] = s.value;
+    for (const s of strings(parseJson(String(text)))) fields[placeName(s.path)] = s.value;
     return { format: 'json', fields, body: '' };
   },
 
@@ -103,6 +103,7 @@ export default {
       if (had === undefined) { no('pointer not found in source'); continue; }
       if (typeof had !== 'string') { no('type mismatch'); continue; }
       if (typeof e.value !== 'string' || (e.type && e.type !== 'string' && e.type !== 'text')) { no('unsupported value type'); continue; }
+      if (!e.value.trim()) { no('empty'); continue; }   // a text with no words cannot be clicked again
       if (e.value.length > WORDS_MAX) { no('too long'); continue; }
       good.push({ key, segs, value: e.value });
     }

@@ -1,1 +1,0 @@
-import{j as n}from"./index-BmXWlZ7r.js";const e="One oven, two bakers",o="We started in a garage in 2014 and never moved out.",s={h1:e,p:o};function t(){return n.jsxs("main",{children:[n.jsx("h1",{"data-kiln-source":"src/kiln/pages/About.json#/h1",children:s.h1}),n.jsx("p",{className:"lead","data-kiln-source":"src/kiln/pages/About.json#/p",children:s.p})]})}export{t as default};

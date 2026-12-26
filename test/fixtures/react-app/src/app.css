@@ -13,3 +13,6 @@ button { font: inherit; border: 1px solid #d9c5b0; background: #fff; border-radi
 .day.on { background: #2b2320; color: #fff; }
 .question { border-top: 1px solid #eadfd3; padding: 8px 0; }
 .question button { display: flex; justify-content: space-between; width: 100%; text-align: left; background: none; border: 0; padding: 8px 0; }
+.shade { position: fixed; inset: 0; z-index: 50; background: rgb(0 0 0 / 55%); display: grid; place-items: center; }
+.dialog { pointer-events: auto; background: #fffaf4; border-radius: 14px; padding: 8px 20px 20px; width: min(26rem, calc(100vw - 72px)); outline: none; }
+.ask { margin-top: 18px; }

@@ -19,6 +19,12 @@
  * a host answers with its home page or its "not found" page. Never a page
  * that does not exist.
  *
+ * An app that React draws in the browser is the other way round: its host
+ * answers every address with the same empty page, and the app draws the page
+ * that belongs to it. There the app's own links and its sitemap say which
+ * pages there are, and a page is called what the link to it says. Nothing
+ * else can be read of such a page, so its words are not searched.
+ *
  * Everything here is pure or takes its fetching from the caller, so it runs
  * in node. main.js wires it to the page and the repository.
  */
@@ -129,6 +135,44 @@ function decodeEntities(s) {
 
 const MAX_PAGES = 60;
 
+/** What a page is called when only its address is known: /our-story is "Our story". */
+export function addressName(pathname) {
+  const last = pageKey(pathname).split('/').pop().replace(/[-_]+/g, ' ').trim();
+  return last ? last[0].toUpperCase() + last.slice(1) : 'Home';
+}
+
+/**
+ * The links of an app as it moves between its pages: { seen(anchors) → whether
+ * one is new, hrefs(), names() }. A page is called what the first plain link to
+ * it says; a link to a place on a page says nothing about the page.
+ */
+export function linkBook(here) {
+  const said = new Map();   // href as written, made whole → words
+  return {
+    seen(anchors) {
+      let fresh = false;
+      for (const a of anchors) {
+        let u;
+        try { u = new URL(a.getAttribute('href'), here()); } catch { continue; }
+        const words = (a.textContent || '').replace(/\s+/g, ' ').trim() || a.getAttribute('aria-label') || '';
+        if (said.has(u.href) && (said.get(u.href) || !words)) continue;
+        fresh = fresh || !said.has(u.href);
+        said.set(u.href, words.slice(0, 60));
+      }
+      return fresh;
+    },
+    hrefs: () => [...said.keys()],
+    names() {
+      const out = new Map();
+      for (const [href, words] of said) {
+        const u = new URL(href);
+        if (words && !u.hash && !u.search && !out.has(pageKey(u.pathname))) out.set(pageKey(u.pathname), words);
+      }
+      return out;
+    },
+  };
+}
+
 /**
  * The site's real pages: [{ url, title, flat }], this page first, then by
  * address. Never throws: what cannot be asked is left out.
@@ -137,11 +181,12 @@ const MAX_PAGES = 60;
  *   here        the address of the page being looked at
  *   hrefs       the link addresses on it
  *   treePaths   async () => the repository's file paths (may throw)
+ *   names       an app's pages by pageKey, as its links call them (linkBook)
  *   fetchPage   async (pathname) => { ok, type, path, text }: the built site's
  *               answer for an address; `path` is where it ended up after any
  *               redirect, `type` its content type
  */
-export async function builtPages({ adapter, here, hrefs, treePaths, fetchPage }) {
+export async function builtPages({ adapter, here, hrefs, treePaths, fetchPage, names = new Map() }) {
   let herePath = '/';
   let base = 'https://site.invalid/';
   try { const u = new URL(here); herePath = u.pathname; base = u.origin + '/'; } catch { /* no address: the home page stands in */ }
@@ -172,6 +217,15 @@ export async function builtPages({ adapter, here, hrefs, treePaths, fetchPage })
   // its home page (or a "not found" page) with a 200 for anything is found out here.
   const nowhere = await ask(`/kiln-no-such-page-${Math.random().toString(36).slice(2, 10)}/`);
   const hollow = nowhere.ok && isHtml(nowhere) ? readPage(nowhere.text).flat : null;
+  // An app: the empty page it is drawn into, which its host gives for any address of it, some with a 404.
+  const frame = adapter === 'react' ? await ask(herePath) : null;
+  const frameFlat = frame && isHtml(frame) ? readPage(frame.text).flat : null;
+  const drawnThere = (res, key) => {
+    if (frameFlat === null || !isHtml(res)) return false;
+    const flat = readPage(res.text).flat;
+    if (res.ok) return flat === hollow || (flat === frameFlat && key !== pageKey(herePath));
+    return flat === frameFlat && isHtml(nowhere) && readPage(nowhere.text).flat === frameFlat;
+  };
 
   // Asked in turn, six at a time. A page that is there is read for its own
   // links too, which is how the pages behind a route with a parameter are
@@ -198,6 +252,11 @@ export async function builtPages({ adapter, here, hrefs, treePaths, fetchPage })
     let res = await ask(pathname);
     // Built as a file rather than a folder: the same route without its slash.
     if (!res.ok && pathname.length > 1 && pathname.endsWith('/')) res = await ask(pathname.slice(0, -1));
+    const asked = pageKey(res.path || pathname);
+    if (drawnThere(res, asked)) {
+      if (!isSignInPage(res.path || pathname) && !found.has(asked)) found.set(asked, { url: res.path || pathname, title: names.get(asked) || addressName(asked), flat: '' });
+      return;
+    }
     if (!res.ok || !isHtml(res)) return;
     const page = readPage(res.text);
     const at = res.path || pathname;

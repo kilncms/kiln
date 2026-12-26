@@ -139,7 +139,7 @@ import { hostingOn } from './hosting.js';
 import { keyInScope, hasSectionLimit, checkSectionWrite, strictUtf8FromB64, scheduledKeyRefusal, SECTION_REFUSALS } from './section-scope.js';
 import { adapterIds, getAdapter } from '../src/adapters/index.js';
 import { isWordsFile } from '../src/adapters/words-file.js';
-import { sourceModeRefusal, validateSourceRequest, refuseSourcePath, typedEditProblems, changedSinceRead, markdownProblems, picturesToCheck, duplicateCandidates, entryRequest, ENTRY_EXISTS, SOURCE_FILE_GONE, validateSourceSet, validateRevertSet, planSourceSet, SET_HEAD_MOVED, SET_NOTHING_APPLIED, wordsPutBack, WORDS_FILE_STAYS } from './source.js';
+import { sourceModeRefusal, validateSourceRequest, refuseSourcePath, typedEditProblems, changedSinceRead, markdownProblems, picturesToCheck, duplicateCandidates, entryRequest, ENTRY_EXISTS, SOURCE_FILE_GONE, validateSourceSet, validateRevertSet, planSourceSet, SET_HEAD_MOVED, SET_NOTHING_APPLIED, wordsPutBack, WORDS_FILE_STAYS, sourcePathSensitive } from './source.js';
 import { emailIn } from './replies-in.js';
 import { uploadProblem, editorFileKind, isUploadKind, base64Bytes, base64Head, UPLOAD_MAX_BYTES, FILE_MESSAGES } from '../src/file-policy.js';
 
@@ -1881,7 +1881,8 @@ async function runDueSchedules(env) {
         // Made suggest-only or comment-only, or no longer allowed to schedule,
         // since this was set: it does not go out.
         const mayStillPublish = p && p.mode !== 'suggest' && p.mode !== 'review' && hasGrant(p, 'schedule');
-        if (!p || !mayStillPublish || isSensitivePath(v.path) || !pathInScope(v.path, p.paths) || !kindOk) {
+        const kept = v.kind === 'source' ? sourcePathSensitive(v.path, isSensitivePath) : isSensitivePath(v.path);
+        if (!p || !mayStillPublish || kept || !pathInScope(v.path, p.paths) || !kindOk) {
           await drop(k.name);
           continue;
         }

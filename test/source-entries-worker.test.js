@@ -130,3 +130,21 @@ test('content-file edits on a schedule: checked when made, applied to the file a
   assert.equal(gh.read(`${DIR}/spring-fair.md`), FAIR.replace('order: 1', 'order: 5'));
   assert.equal(env.KILN.map.has(key), false);
 });
+
+test('the words of an app on a schedule: put into the file as it is when it fires, whatever its component is called', async () => {
+  const FILE = 'src/kiln/components/Package.json';
+  const WORDS = '{\n  "h1": "Three sizes",\n  "p": "From one person to twenty."\n}\n';
+  const gh = fakeGitHub({ repo: REPO, files: { [FILE]: WORDS, 'package.json': '{ "scripts": { "build": "vite build" } }\n' } });
+  const env = editorEnv(GRANTED, { [`people:${REPO}`]: [{ email: 'sam@example.com', name: 'Sam', role: 'editor', paths: [''], features: GRANTED.features }] });
+  const at = new Date(Date.now() + 3600e3).toISOString();
+  const make = (file, edits) => withFetch(gh.handler, () => call(env, 'POST', '/schedule', { body: { repo: REPO, at, desc: 'Sizes', source: { adapter: 'react', file, edits } } }));
+  assert.notEqual((await make('package.json', [{ pointer: '/scripts/build', value: 'x', key: 'k' }])).status, 200);
+  const ok = await make(FILE, [{ pointer: '/h1', value: 'Four sizes', key: 'h', was: 'Three sizes' }]);
+  assert.equal(ok.status, 200, JSON.stringify(ok.json));
+  gh.commit({ [FILE]: WORDS.replace('twenty', 'thirty') });
+  const key = [...env.KILN.map.keys()].find(k => k.startsWith('sched:'));
+  env.KILN.map.set(key, JSON.stringify({ ...JSON.parse(env.KILN.map.get(key)), at: Date.now() - 1000 }));
+  await withFetch(gh.handler, () => worker.scheduled({}, env));
+  assert.equal(gh.read(FILE), WORDS.replace('twenty', 'thirty').replace('Three', 'Four'));
+  assert.equal(env.KILN.map.has(key), false);
+});

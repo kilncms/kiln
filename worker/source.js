@@ -56,7 +56,7 @@ export function sourceModeRefusal(actor) {
 export function refuseSourcePath(file, actor, { isSensitivePath, pathInScope }, { adapter = null, anyEditable = false } = {}) {
   const clean = safeSourcePath(file);
   if (!clean) return { status: 400, error: 'bad file path' };
-  if (isSensitivePath(clean)) return { status: 403, error: 'forbidden path for editor' };
+  if (sourcePathSensitive(clean, isSensitivePath)) return { status: 403, error: 'forbidden path for editor' };
   if (!pathInScope(clean, actor && actor.paths)) return { status: 403, error: 'outside your editing scope' };
   const adapters = adapter ? [adapter] : adapterIds().map(getAdapter);
   if (anyEditable) {
@@ -328,6 +328,16 @@ function addedToken(before, after) {
 }
 
 // ─── The words files of a React app ─────────────────────────────────────────
+
+/**
+ * isSensitivePath for a content file. It refuses the files a host reads by name
+ * (package.json, vercel.json) in any spelling; a words file may be called
+ * Package.json after its component (words-file.js leaves out the real ones), so
+ * it is judged by its folders alone. Every other file is judged as it is.
+ */
+export function sourcePathSensitive(file, isSensitivePath) {
+  return isSensitivePath(isWordsFile(file) ? String(file).replace(/[^/]+$/, 'words.json') : file);
+}
 
 /** Said when somebody asks to copy, add or remove a words file: the app's code reads each by name. */
 export const WORDS_FILE_STAYS = 'the words of an app are kept in files its code reads, so Kiln adds, copies and removes none';

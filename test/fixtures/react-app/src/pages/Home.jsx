@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import Ask from '../components/Ask.jsx';
 import Questions from '../components/Questions.jsx';
 import kilnWords from "../kiln/pages/Home.json";
 
@@ -40,6 +41,7 @@ export default function Home() {
       </div>
       <p className="hours" role="tabpanel" data-kiln-source={`src/kiln/pages/Home.json#/days/${day}/hours`}>{days[day].hours}</p>
       <Questions />
+      <Ask />
     </main>
   );
 }
