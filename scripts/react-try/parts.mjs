@@ -292,11 +292,13 @@ export default function Shop() {
   'src/App.tsx': (text) => text.replace('    <Features />\n', '    <Features />\n    <Shop />\n').replace('import Hero from "./components/Hero";', 'import Hero from "./components/Hero";\nimport Shop from "./components/Shop";'),
   'src/main.tsx': (text) => text.replace('import App from "./App.tsx";', 'import App from "./App.tsx";\nimport "./index.css";'),
 };
+/** What the first pass leaves in the code and an owner's developer may mark by hand (docs/react-apps.md): [words in the code, key]. */
+export const BY_HAND = { 'src/components/Shop.tsx': [['<DropdownMenuItem>Station Road<', 'shop_2'], ['<TabsContent value="loaves">Rye, wheat and spelt.<', 'loaves'], ['<TabsContent value="rolls">Poppy seed and plain.<', 'rolls']] };
 export const RADIX = { '@radix-ui/react-accordion': '^1.2.0', '@radix-ui/react-dialog': '^1.1.0', '@radix-ui/react-dropdown-menu': '^2.1.0', '@radix-ui/react-tabs': '^1.1.0' };
 
 /** What is typed in the browser, and what the second build holds: [words, new words]. */
 export const EDITS = {
   next: [['Bread worth getting up for', 'Bread at six sharp'], ['Slow dough', 'Slower dough'], ['Order a loaf', 'Order two loaves'], ['We started with one oven in 1998.', 'We started with two ovens in 1998.'], ['Four dollars for a small loaf.', 'Five dollars for a small loaf.']],
   start: [['Bread worth getting up for', 'Bread at six sharp'], ['Slow dough', 'Slower dough'], ['Order a loaf', 'Order two loaves'], ['We started with one oven in 1998.', 'We started with two ovens in 1998.']],
-  vite: [['Cakes to order', 'Cakes for a party'], ['Station Road', 'Harbor Road'], ['Only on Saturdays.', 'Only on Sundays.']],
+  vite: [['Cakes to order', 'Cakes for a party'], ['We bake for up to forty people.', 'We bake for up to fifty people.'], ['Close the window', 'Close it again'], ['Our shops', 'Both our shops'], ['Station Road', 'Harbor Road'], ['Yes, any card will do.', 'Yes, every card will do.'], ['Rolls', 'Small rolls'], ['Rye, wheat and spelt.', 'Rye, wheat and oats.'], ['Poppy seed and plain.', 'Sesame and plain.']],
 };

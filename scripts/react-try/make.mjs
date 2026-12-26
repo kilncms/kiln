@@ -12,7 +12,7 @@ import { VITE, START, NEXT } from '../../test/react-sites.js';
 import { findReactApp, withReactLines, reactPassFiles, planReactPass } from '../../src/react-app.js';
 import { KILN_PAGE, kilnConfigFile, withKilnTags } from '../../worker/prepare.js';
 import adapter from '../../src/adapters/react.js';
-import { NEXT_MORE, START_MORE, VITE_MORE, RADIX, EDITS } from './parts.mjs';
+import { NEXT_MORE, START_MORE, VITE_MORE, RADIX, EDITS, BY_HAND } from './parts.mjs';
 
 const [kind, to] = process.argv.slice(2);
 if (!EDITS[kind] || !to) { console.error('node scripts/react-try/make.mjs next|start|vite <folder>'); process.exit(2); }
@@ -34,6 +34,13 @@ const plan = planReactPass([...need.settings, ...need.components].map(path => ({
 for (const c of plan.changes) files[c.path] = c.text;
 console.log(`${kind}: ${plan.react.pieces} texts moved out of ${plan.react.files} files; left: ${JSON.stringify(plan.react.left)}`);
 
+if (kind === 'vite') for (const [p, list] of Object.entries(BY_HAND)) for (const [from, key] of list) {
+  const file = p.replace('src/', 'src/kiln/').replace(/\.tsx$/, '.json');
+  const [tag, text] = from.slice(0, -1).split('>');
+  if (!files[p].includes(from)) { console.log(`the first pass moved “${text}” by itself`); continue; }
+  files[p] = files[p].replace(from, `${tag} data-kiln-source="${file}#/${key}">{kilnWords.${key}}<`);
+  files[file] = `${JSON.stringify({ ...JSON.parse(files[file]), [key]: text }, null, 2)}\n`;
+}
 mkdirSync(out, { recursive: true });
 const put = (p, text) => { mkdirSync(dirname(join(out, p)), { recursive: true }); writeFileSync(join(out, p), text); };
 for (const [p, text] of Object.entries(files)) put(p, text);
