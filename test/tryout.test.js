@@ -57,11 +57,11 @@ test('try-out: a draft saved in the demo is offered back as the page opens, with
 
 test('try-out: "Schedule for later" asks nothing of the worker, and says what a real site does', () => {
   // the demo used to ask the real worker for its schedules and print the answer: "forbidden"
-  const panel = main.slice(main.indexOf('function schedulePanel('), main.indexOf('// ─── Settings (admin)'));
+  const panel = main.slice(main.indexOf('function scheduledList('), main.indexOf('// ─── Settings (admin)'));
   const demoList = panel.indexOf("if (cfg.sandbox) { list.innerHTML = `<p class=\"kiln-dim\">${escapeHtml(demoSays('schedule'))}</p>`; return; }");
   // fetchScheduled() is the one place the list is asked for now (it also keeps the menu item's count)
   assert.ok(demoList !== -1 && demoList < panel.indexOf('await fetchScheduled()'), 'the list is not asked for in the demo');
-  assert.ok(main.slice(main.indexOf('async function fetchScheduled()'), main.indexOf('function schedulePanel(')).includes('await ask(`/schedules'));
+  assert.ok(main.slice(main.indexOf('async function fetchScheduled()'), main.indexOf('function scheduledList(')).includes('await ask(`/schedules'));
   assert.ok(main.includes("if (!cfg.sandbox && !state.scheduledAsked && (mode === 'admin' || (hasFeature('schedule') && !isSuggestMode()))) {"), 'nor is the count for the menu item');
   const go = panel.slice(panel.indexOf("#kiln-sc-go').onclick"));
   assert.ok(go.indexOf('if (cfg.sandbox)') !== -1 && go.indexOf('if (cfg.sandbox)') < go.indexOf("await whileSending(() => ask('/schedule'"), 'nothing is sent in the demo');

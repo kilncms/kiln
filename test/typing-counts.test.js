@@ -134,9 +134,16 @@ const inOrder = (src, first, then, why) => {
 
 test('a short moment after a key in the open part, the count is drawn again', () => {
   const typing = part('const typingPause', "window.addEventListener('pagehide'");
-  assert.ok(typing.includes('afterLastKey(() => { if (state.active) refreshPublishButton(); }, TYPING_PAUSE)'));
+  assert.ok(typing.includes('afterLastKey(() => { if (state.active) refreshPublishButton(); else if (sourceActive) savePendingToStorage(); }, TYPING_PAUSE)'));
   assert.ok(typing.includes('typingPause.key();'));
-  assert.ok(typing.includes('const saveTypingNow = () => { if (state.active) typingPause.now(); };'));
+  assert.ok(typing.includes('const saveTypingNow = () => { if (state.active || sourceActive?.surface) typingPause.now(); };'));
+});
+
+test('the box of a content file\'s value: what stands in it is kept in the browser too, and it stages nothing', () => {
+  const typing = part('const typingPause', "window.addEventListener('pagehide'");
+  assert.ok(typing.includes('if (!state.active && sourceActive?.surface?.contains(e.target)) { typingPause.key(); return; }'));
+  const open = part('function withOpenSource(', '\n}\n');
+  assert.ok(open.includes('return new Map(pending).set(a.ref,'), 'a copy, never the staged edits themselves');
 });
 
 test('only a key in the part that is open counts: not one in a dialog of the editor, a toolbar or a part edited through a box', () => {
@@ -158,7 +165,7 @@ test('drawing the count writes the copy kept in the browser, with the open part 
   inOrder(draw, 'const n = changeCount();', 'state.shownCount = n;', 'the number shown is the one kept');
   inOrder(draw, 'state.shownCount = n;', 'savePendingToStorage();', 'the copy is written after the number is known');
   const save = part('function savePendingToStorage() {', '\nfunction withOpenBox(');
-  assert.ok(save.includes('draftRecord(withOpenBox(state.pending), state.pendingSource, Date.now(), state.typed, state.shownCount)'));
+  assert.ok(save.includes('draftRecord(withOpenBox(state.pending), withOpenSource(state.pendingSource), Date.now(), state.typed, state.shownCount)'));
 });
 
 test('typing stages nothing and gives Undo no step', () => {
