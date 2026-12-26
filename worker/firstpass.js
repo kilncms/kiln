@@ -31,11 +31,18 @@
  * them back from the words file): one that fails is left alone and named. A
  * words file that is there already is never written over.
  *
+ * An app React draws (Lovable, Bolt, v0) has its words in its components. The
+ * same button moves them the same way, into words files the editor can save to
+ * (src/react-app.js works it out, over src/react-firstpass.js), and the same
+ * rules hold: each changed component is checked, one that fails is left alone
+ * and named, all of it is one commit.
+ *
  * The routes are in cloud.js (GET and POST /cloud/sites/firstpass).
  */
 
 import { autotag, onlyAddsMarks } from '../src/autotag.js';
 import { tallyAstro, changeAstro, checkAstroChange } from '../src/astro-firstpass.js';
+import { planReactPass, reactPassFiles, reactReportSentences, reactBeforeSentences, reactAfterSentences, MAX_REACT_FILES, MAX_REACT_BYTES } from '../src/react-app.js';
 import { frontmatterRange, readFrontmatterValue } from '../src/adapters/frontmatter.js';
 import { readPages, commitChange, inTurn, readText, MAX_ASTRO_FILES, MAX_PAGE_BYTES } from './prepare.js';
 
@@ -50,14 +57,19 @@ export { onlyAddsMarks };
  * nothing. `state` is 'ready' (there is something to mark), 'nothing' (the
  * pass finds nothing more to mark), 'report' (a site Astro builds: what a
  * first pass could mark, counted and not written), or one of readPages'
- * reasons the pages were not read. With `astroChange`, a site Astro builds
- * that has words safe to move is 'ready' too, and the plan holds the change.
+ * reasons the pages were not read. With `astroChange`, a site Astro builds (or
+ * an app React draws) that has words safe to move is 'ready' too, and the plan
+ * holds the change.
  */
 export async function planFirstPass({ token, repo, astroChange = false }) {
   const site = await readPages({ token, repo });
   if (site.state === 'built' && site.kind === 'astro' && site.entries) {
     const report = await planAstroReport({ token, repo, site, change: astroChange });
     if (report) return report;
+  }
+  if (site.state === 'built' && site.kind === 'react' && site.app.state === 'ok') {
+    const plan = await planReactFirstPass({ token, repo, site, change: astroChange });
+    if (plan) return plan;
   }
   if (site.state !== 'ok') return site;
   const changes = [], skipped = [...site.skipped];
@@ -106,6 +118,28 @@ async function planAstroReport({ token, repo, site, change = false }) {
   if (!change) return plan;
   const moved = planAstroChange(files, site.paths || site.entries.map(e => e.path));
   return { ...plan, ...moved, state: moved.changes.length ? 'ready' : 'report' };
+}
+
+/**
+ * The same for an app React draws: every component is read, and the plan has
+ * the shape of an Astro one (`report`, and with `change` the change). `react`
+ * stands where `astro` would. Null when the app has more component files than
+ * are read here.
+ */
+async function planReactFirstPass({ token, repo, site, change = false }) {
+  const { base } = site.app;
+  const need = reactPassFiles(site.paths, base);
+  if (need.components.length > MAX_REACT_FILES) return null;
+  const by = new Map(site.entries.map(e => [e.path, e]));
+  const wanted = [...need.settings, ...need.components].map(p => by.get(p));
+  const read = await inTurn(wanted, (e) => (Number(e.size) > MAX_REACT_BYTES ? { tooLarge: true } : readText(token, repo, e.sha)));
+  // A component GitHub would not hand over might be the one that hands a mark on: no change is better than a wrong count.
+  if (read.some(r => r.failed)) return { state: 'github' };
+  const files = wanted.map((e, i) => ({ path: e.path, mode: e.mode || '100644', text: read[i].text }));
+  const moved = planReactPass(files, site.paths, { base });
+  const plan = { branch: site.branch, head: site.head, treeSha: site.treeSha, generator: site.generator, state: 'report', report: moved.report, reads: 'react' };
+  if (!change) return plan;
+  return { ...plan, changes: moved.changes, react: moved.react, state: moved.changes.length ? 'ready' : 'report' };
 }
 
 /** The words a words file holds, as the service's YAML reader gives them: { key: words }, or null when it does not read as written. */
@@ -176,7 +210,8 @@ const REPORT_FILES = 10;      // the files with the most text a first pass could
 const REPORT_UNREAD = 20;     // names of files that could not be read, at most
 const LEFT_NAMES = 20;        // names of files the change left alone, at most
 
-const leftShown = (l) => ({ mixed: l.mixed, from_code: l.fromCode, with_tags: l.withTags, in_loop: l.inLoop, marked: l.marked });
+const leftShown = (l) => ({ mixed: l.mixed, from_code: l.fromCode, with_tags: l.withTags, in_loop: l.inLoop ?? l.inList, marked: l.marked,
+  ...(l.otherPart === undefined ? {} : { other_part: l.otherPart, other: l.otherTag + l.odd + l.outside }) });   // in an app React draws
 const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
 const COUNTS = 'This counts the text written in your page templates. A line inside a list that repeats counts once here, however many times it shows on the site.';
@@ -239,7 +274,18 @@ export function publicFirstPass(plan, { repo } = {}) {
       unread: r.unread.slice(0, REPORT_UNREAD),
       unread_count: r.unread.length,
     };
-    out.sentences = astroReportSentences(r);
+    out.sentences = plan.reads === 'react' ? reactReportSentences(r) : astroReportSentences(r);
+  }
+  if (plan.react) {
+    // The same fields as for a site Astro builds, just below.
+    if (plan.state === 'ready') {
+      out.move = { pieces: plan.react.pieces, files: plan.react.files };
+      out.sentences = reactBeforeSentences(plan);
+    }
+    if (plan.react.left.length) {
+      out.left_alone = plan.react.left.slice(0, LEFT_NAMES).map(l => ({ path: l.path, why: l.why }));
+      out.left_alone_count = plan.react.left.length;
+    }
   }
   if (plan.astro) {
     // `move`: what one press will move. `left_alone`: the templates it will not touch, and why.
@@ -269,6 +315,7 @@ export function publicFirstPass(plan, { repo } = {}) {
 /** Mark what a `ready` plan describes: one commit, or a PrepareError and nothing changed. */
 export async function applyFirstPass({ token, repo, plan, author }) {
   if (plan.astro) return applyAstroChange({ token, repo, plan, author });
+  if (plan.react) return applyReactChange({ token, repo, plan, author });
   const t = plan.totals;
   const what = [
     t.fields ? count(t.fields, 'piece of text', 'pieces of text') : '',
@@ -290,6 +337,20 @@ async function applyAstroChange({ token, repo, plan, author }) {
     + `Each one shows in the same place as before. Made from the Kiln dashboard by ${author.name}.`;
   const commit = await commitChange({ token, repo, branch: plan.branch, head: plan.head, treeSha: plan.treeSha, texts: plan.changes, message, author });
   return { ...commit, pages: files, pieces };
+}
+
+/** The change for an app React draws: every changed component and every new words file in one commit, in the owner's name. */
+async function applyReactChange({ token, repo, plan, author }) {
+  const { pieces, files } = plan.react;
+  const message = `Mark what can be edited\n\n${count(pieces, 'text', 'texts')} in ${count(files, 'component file', 'component files')} moved into files Kiln can edit. `
+    + `Each one shows in the same place as before. Made from the Kiln dashboard by ${author.name}.`;
+  const commit = await commitChange({ token, repo, branch: plan.branch, head: plan.head, treeSha: plan.treeSha, texts: plan.changes, message, author });
+  return { ...commit, pages: files, pieces };
+}
+
+/** What the owner reads after the press, on a site whose words were moved out of its code. `publisher`: src/react-app.js publisherOf. */
+export function movedSentences(plan, { publisher = null } = {}) {
+  return plan.react ? reactAfterSentences(plan, { publisher }) : plan.astro ? astroAfterSentences(plan) : null;
 }
 
 /** The sentences that differ from adding Kiln; the rest are prepareSentence's. */

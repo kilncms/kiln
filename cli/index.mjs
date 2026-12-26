@@ -200,6 +200,10 @@ async function detectSiteMode({ cloud = false } = {}) {
   } catch { return { mode: 'html' }; }   // detection is best-effort — never block setup
   const { files, builtHtml } = listLocalTree();
   const detected = detectGenerators(files);
+  if (!detected.some(d => d.confidence >= 0.5)) {
+    const react = await reactHere();
+    if (react) return askReact(react);
+  }
   if (!detected.length) return { mode: 'html' };
 
   const gen = detected[0];
@@ -263,6 +267,60 @@ async function detectSiteMode({ cloud = false } = {}) {
     console.log('     from this kiln version, or source fields will be locked read-only.');
   }
   return { mode: 'source', adapter: adapter.id, generator: gen.displayName, hints, publicDir: generatorPublicDir(hints, files) };
+}
+
+/** Every file of the site, forward slashes, without installed packages and Git's own. */
+function allFiles(root = '.') {
+  const files = [];
+  (function walk(dir, rel) {
+    let entries;
+    try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    for (const e of entries) {
+      if (e.name === 'node_modules' || e.name === '.git') continue;
+      const r = rel ? `${rel}/${e.name}` : e.name;
+      if (e.isDirectory()) walk(path.join(dir, e.name), r); else if (e.isFile()) files.push(r);
+    }
+  })(root, '');
+  return files;
+}
+
+/**
+ * The React app in this folder, as the service sees it (src/react-app.js), or
+ * null. `under` is this folder's place in its Git repository ('' at the top):
+ * a mark names its words file by the path from there.
+ */
+async function reactHere() {
+  let mod;
+  try { mod = await import(pathToFileURL(path.join(PKG_ROOT, 'src', 'react-app.js')).href); } catch { return null; }   // needs @babel/parser: detection never blocks setup
+  const paths = allFiles();
+  const read = async (p) => { try { return { text: readFileSync(p, 'utf8') }; } catch { return { notText: true }; } };
+  const app = await mod.findReactApp({ paths, pages: sitePages().map(p => p.split(path.sep).join('/')), read });
+  if (!app || app.state === 'github') return null;
+  const prefix = shTry('git rev-parse --show-prefix');
+  return { mod, app, paths, under: prefix.ok ? prefix.out.trim() : '' };
+}
+
+/** The wizard's question for an app React draws, and what its answer means for the rest of the run. */
+async function askReact({ mod, app, paths, under }) {
+  hr('How is this site built?');
+  info(`This looks like a React app, built with ${app.name}.`);
+  if (app.state !== 'ok') {
+    warn(app.state === 'react_no_layout'
+      ? "Kiln could not find the file that writes the <body> of this app's pages, so it cannot add itself here."
+      : 'This app names a base, a root, a public folder or a layout in a way Kiln does not add itself to yet.');
+    info('Setup goes on in HTML mode, which edits the HTML files in this repository.');
+    return { mode: 'html' };
+  }
+  console.log(`
+   1. The pages are files in the repository.
+      You edit the page, Kiln saves the page.
+   2. The pages are drawn by an app. (we think this one: we found ${app.name})
+      Kiln moves the app's words into files of their own, once. After that you
+      edit the page, Kiln saves those files and never touches the code.
+`);
+  if ((await ask('Choose 1 or 2', '2')).trim() === '1') return { mode: 'html' };
+  ok('source mode: edits go to the files that hold the app\'s words');
+  return { mode: 'source', adapter: 'react', generator: app.name, hints: {}, publicDir: app.publicDir, react: { mod, app, paths, under } };
 }
 
 /** The folder a generator copies into the built site as it is: Astro's
@@ -339,7 +397,9 @@ async function doctor(args) {
       const { generatorSignals } = await import(pathToFileURL(path.join(PKG_ROOT, 'src', 'adapters', 'detect.js')).href);
       const { files, builtHtml } = listLocalTree();
       const sig = generatorSignals(builtHtml ? [...files, builtHtml] : files);
-      const gen = sig.detected[0];
+      // An app React draws may keep its pages in src/pages, which alone is a faint sign of Astro.
+      const app = sig.detected.some(d => d.confidence >= 0.5) ? null : (await reactHere())?.app;
+      const gen = app ? undefined : sig.detected[0];
       const editable = gen && ['astro'].includes(gen.id);
       if (mode !== 'source' && gen && !editable) {
         // A generator Kiln has no source mode for: say what HTML mode does there, and nothing about a mode that does not exist.
@@ -350,9 +410,11 @@ async function doctor(args) {
         if (builtHtml) warn(`this repo looks like a generator build (${gen.displayName}), but the site is in HTML mode. Kiln can see ${builtHtml}, and that file is regenerated on every build: any edit to it is erased the next time the site publishes. Switch to source mode (mode: 'source' in kiln-config.js) to edit the content it is built from`);
         else warn(`this repo looks like a generator build (${gen.displayName}), but the site is in HTML mode: edits to generated pages don't survive a rebuild. Switch to source mode (mode: 'source' in kiln-config.js) to edit the content files it is built from`);
       }
+      if (mode !== 'source' && app) warn(`this repo is a React app (${app.name}), but the site is in HTML mode: its pages hold no words to edit. Run the setup wizard here again and choose 2`);
+      if (mode === 'source' && adapterId === 'react' && !app) warn("kiln-config.js names the react adapter, but Kiln sees no React app it knows in this folder. Run doctor in the app's folder");
       if (mode === 'source') {
-        check('source mode configured', !!adapterId, adapterId ? `adapter: ${adapterId}` : "kiln-config.js sets mode: 'source' but no adapter — add adapter: 'astro'");
-        if (!gen) warn("kiln-config.js says source mode, but this directory doesn't look generator-built — run doctor from the repo root of the generator project");
+        check('source mode configured', !!adapterId, adapterId ? `adapter: ${adapterId}` : "kiln-config.js sets mode: 'source' but no adapter — add adapter: 'astro' (or 'react' for a React app)");
+        if (!gen && adapterId !== 'react') warn("kiln-config.js says source mode, but this directory doesn't look generator-built — run doctor from the repo root of the generator project");
       }
     } catch { /* detection is best-effort — a missing module must never break doctor */ }
     if (mode === 'source') {
@@ -497,7 +559,7 @@ async function doctor(args) {
 
 /** The worker's code as the self-host wizard lays it out in kiln-worker/. The
  *  worker is several modules: worker/index.js imports ./cloud.js (which imports
- *  ./runbook.js, ./mail.js, ./prepare.js, ./firstpass.js which uses ../src/autotag.js and ../src/astro-firstpass.js, ./update.js, ./sitecheck.js, ./hosting.js which uses ./members-gate.js, ./not-found.js, ./settings-files.js and ../src/members-area.js, ./members-area.js which uses ../src/github.js and ../src/editor/new-from-site.js, ./hosted.js, ./lookafter.js, ./domain.js, ./domain-mail.js, ./old-files.js, ./keeps.js, ./bring.js, ./register.js), ./keeps.js, ./sanitize-guard.js, ./section-scope.js, ./signin-trouble.js, ./source.js, ../src/engine.js,
+ *  ./runbook.js, ./mail.js, ./prepare.js, ./firstpass.js which uses ../src/autotag.js, ../src/astro-firstpass.js and ../src/react-app.js, ./update.js, ./sitecheck.js, ./hosting.js which uses ./members-gate.js, ./not-found.js, ./settings-files.js and ../src/members-area.js, ./members-area.js which uses ../src/github.js and ../src/editor/new-from-site.js, ./hosted.js, ./lookafter.js, ./domain.js, ./domain-mail.js, ./old-files.js, ./keeps.js, ./bring.js, ./register.js), ./keeps.js, ./sanitize-guard.js, ./section-scope.js, ./signin-trouble.js, ./source.js, ../src/engine.js,
  *  ../src/file-policy.js and ../src/adapters/. The folder mirrors this
  *  repository's layout so every relative import still resolves. One list, for
  *  the wizard that first writes them and for `update --worker` that replaces
@@ -506,6 +568,8 @@ async function doctor(args) {
 const WORKER_FILES = [
   ...['index.js', 'activity.js', 'address.js', 'alerts.js', 'asks.js', 'auto-notes.js', 'auto-notes-admin.js', 'billing.js', 'card-failed.js', 'daily-check.js', 'daily-totals.js', 'four-numbers.js', 'field-words.js', 'forms.js', 'github-token.js', 'body.js', 'bring.js', 'files-in.js', 'cloud.js', 'customer-card.js', 'domain-mail.js', 'domain.js', 'editor-days.js', 'engage.js', 'first-answers.js', 'gates.js', 'firstpass.js', 'hosted.js', 'hosting.js', 'host-signals.js', 'joins.js', 'keeps.js', 'live-match.js', 'lookafter.js', 'mail.js', 'members-area.js', 'members-gate.js', 'not-found.js', 'settings-files.js', 'needs.js', 'old-files.js', 'operator-copy.js', 'operator-write.js', 'own-host.js', 'own-move.js', 'own-moved.js', 'owner-alerts.js', 'past-sites.js', 'prepare.js', 'prospects.js', 'register.js', 'replies-in.js', 'runbook.js', 'sanitize-guard.js', 'section-scope.js', 'security-log.js', 'problems.js', 'feature-use.js', 'signin-notice.js', 'signin-trouble.js', 'sitecheck.js', 'source.js', 'update.js', 'usage.js'].map(f => ['worker', f]),
   ['src', 'astro-firstpass.js'],   // firstpass.js reads a site Astro builds with it
+  ['src', 'react-app.js'],         // prepare.js and firstpass.js know an app React draws by it
+  ['src', 'react-firstpass.js'],   // react-app.js reads its components with it
   ['src', 'autotag.js'],
   ['src', 'builder-words.js'],   // autotag.js imports it
   ['src', 'plain-words.js'],   // autotag.js imports it
@@ -519,7 +583,7 @@ const WORKER_FILES = [
   ...['astro.js', 'detect.js', 'frontmatter.js', 'index.js', 'json-splice.js', 'markdown.js', 'pictures.js', 'pointer.js', 'toml-splice.js', 'yaml-splice.js'].map(f => ['src', 'adapters', f]),
 ];
 /** What the worker's own package.json must list for wrangler to bundle it. */
-const WORKER_DEPS = { parse5: '^8.0.0', yaml: '^2.0.0' };
+const WORKER_DEPS = { parse5: '^8.0.0', yaml: '^2.0.0', '@babel/parser': '^7.29.21' };
 
 /** Add any dependency the worker needs and its package.json lacks. Never removes or changes one. */
 function mergeWorkerDeps(workerDir) {
@@ -628,9 +692,13 @@ ${isSource ? `  mode:   'source',\n  adapter: '${siteMode.adapter}',\n` : ''}  s
       console.log(`      mode:   'source',\n      adapter: '${siteMode.adapter}',`);
     }
   }
-  if (!existsSync(at('kiln.html'))) {
-    wrote.push(at('kiln.html'));
-    writeFileSync(at('kiln.html'), `<!doctype html>
+  const react = (isSource && siteMode.react?.app) || null;
+  // An app React draws: a page in a folder of its own, which every host shows at /kiln (Next.js: a page of the app).
+  const signIn = react ? react.signIn.path : at('kiln.html'), signInShown = react ? signIn : shown('kiln.html');
+  if (!existsSync(signIn)) {
+    wrote.push(signIn);
+    mkdirSync(path.dirname(signIn), { recursive: true });
+    writeFileSync(signIn, react?.signIn.text || `<!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex"><title>Sign in · Kiln</title>
@@ -640,14 +708,17 @@ ${isSource ? `  mode:   'source',\n  adapter: '${siteMode.adapter}',\n` : ''}  s
 <script src="/assets/kiln.js" defer></script>
 </body></html>
 `);
-    ok(`wrote ${shown('kiln.html')} (your /kiln sign-in page)`);
-  } else ok(`${shown('kiln.html')} already present (left untouched)`);
+    ok(`wrote ${signInShown} (your /kiln sign-in page)`);
+  } else ok(`${signInShown} already present (left untouched)`);
   // Security headers: Cloudflare Pages and Netlify read a _headers file from
   // the root of what gets published. An existing file is the owner's — never
   // touched. A generator publishes only its public folder as it is, so there
   // the file goes into that folder; one with no such folder is told where.
   const HEADERS_DOC = 'https://github.com/kilncms/kiln/blob/main/docs/for-site-owners.md#security-headers';
-  if (isSource && !base) {
+  if (react) {
+    // None is written: Lovable, Bolt and v0 show the app inside a page of their own, which that file would refuse.
+    info(`security headers: not added, because the tools that make apps like this show them inside a page of their own. See ${HEADERS_DOC}`);
+  } else if (isSource && !base) {
     info(`security headers: copy Kiln's _headers file into the folder your build publishes as-is. See ${HEADERS_DOC}`);
   } else if (!existsSync(at('_headers'))) {
     cpSync(path.join(PKG_ROOT, 'templates', '_headers'), at('_headers'));
@@ -766,6 +837,7 @@ function withKilnTags(html, lines = KILN_TAGS) {
  */
 async function offerScriptTags(siteMode = null) {
   hr('Loading the editor on your pages');
+  if (siteMode?.react) return offerReactTags(siteMode);
   if (siteMode?.mode === 'source') return siteMode.adapter === 'astro' ? offerAstroTags(siteMode) : tellWhereTagsGo(siteMode, KILN_TAGS);
   const pages = sitePages();
   // Page templates that are whole pages need the two lines as well: a new
@@ -860,9 +932,68 @@ async function offerAstroTags(siteMode) {
   return wrote;
 }
 
+/**
+ * An app React draws: the two lines go into the file that writes <body>
+ * (index.html, app/layout.tsx or src/routes/__root.tsx), the same way the
+ * service puts them there. Named first, written after a yes.
+ */
+async function offerReactTags({ react: { mod, app } }) {
+  const done = app.shells.map(s => ({ path: s.path, ...mod.withReactLines(s.text, s.path, withKilnTags) }));
+  const todo = done.filter(d => d.state === 'added'), left = done.filter(d => d.state === 'no-body');
+  const lines = app.kind === 'vite' ? KILN_TAGS : mod.REACT_TAGS;
+  if (left.length) warn(`add these two lines at the end of <body> by hand in ${left.map(d => d.path).join(', ')}:\n     ${lines.join('\n     ')}`);
+  if (!todo.length) { if (!left.length) ok(`${done.map(d => d.path).join(', ')} already load${done.length === 1 ? 's' : ''} kiln.js — nothing to add`); return []; }
+  console.log(`  The editor starts only on pages that load it. This app writes its pages in\n  ${todo.map(d => d.path).join(', ')}, which needs these two lines at the end of <body>:\n     ${lines.join('\n     ')}\n`);
+  if (!await yes(`Add the two script tags to ${todo.length === 1 ? 'it' : `these ${todo.length} files`} now?`, 'y')) {
+    warn('not added. Until the app has those two lines, signing in at /kiln brings you back to a page with no editor.');
+    return [];
+  }
+  for (const d of todo) writeFileSync(d.path, d.text);
+  ok(`added the two script tags to ${todo.map(d => d.path).join(', ')} (review with: git diff). Every page of the app loads the editor after the next build.`);
+  return todo.map(d => d.path);
+}
+
+/** The first pass over an app React draws, worked out from the files as they are now (src/react-app.js planReactPass). */
+function reactPass({ mod, app, under }) {
+  const paths = allFiles();
+  const need = mod.reactPassFiles(paths, app.base);
+  const files = [...need.settings, ...need.components].map(p => ({ path: under + p, text: readFileSync(p, 'utf8') }));
+  const plan = mod.planReactPass(files, paths.map(p => under + p), { base: (under + app.base).replace(/\/$/, '') });
+  return { ...plan, changes: plan.changes.map(c => ({ ...c, path: c.path.slice(under.length) })) };
+}
+
+/** Say what a pass over the app did, or would do. Returns the files it wrote. */
+function writeReactPass(plan, { mod }, { dry = false } = {}) {
+  if (!plan.changes.length) {
+    for (const s of mod.reactReportSentences(plan.report)) info(s);
+    return [];
+  }
+  const changed = plan.changes.filter(c => !c.path.endsWith('.json'));
+  if (!dry) for (const c of plan.changes) { mkdirSync(path.dirname(c.path), { recursive: true }); writeFileSync(c.path, c.text); }
+  for (const c of changed) console.log(`  ${dry ? '~' : '✓'} ${c.path}`);
+  for (const l of plan.react.left) console.log(`  · ${l.path}  (left as it is: Kiln could not be sure the change is safe there)`);
+  const n = plan.react.pieces;
+  ok(`${n} ${n === 1 ? 'text' : 'texts'} ${dry ? 'can be moved' : 'moved'} into files Kiln can edit, out of ${changed.length} ${changed.length === 1 ? 'file' : 'files'}${dry ? '   (dry run: nothing written)' : ''}`);
+  const stays = mod.reactLeftSentence(plan.report);
+  if (stays) info(stays);
+  return dry ? [] : plan.changes.map(c => c.path);
+}
+
+/** The wizard's offer of that pass. */
+async function offerReactPass(react) {
+  hr('Making the app\'s words editable');
+  const plan = reactPass(react);
+  if (!plan.changes.length) return writeReactPass(plan, react);
+  const n = plan.react.pieces;
+  console.log(`  Kiln can move ${n} ${n === 1 ? 'text' : 'texts'} out of ${plan.react.files} ${plan.react.files === 1 ? 'file' : 'files'} of the app's code into files it can edit.\n  Each one goes on showing in the same place, and your pages look the same.\n`);
+  if (!await yes('Move them now? (review with git diff after)', 'y')) { info('not moved. Do it any time with: npx github:kilncms/kiln#release tag'); return []; }
+  return writeReactPass(plan, react);
+}
+
 /** Offer the first-pass auto-tagger. Shared by both modes.
  *  Returns the list of files it actually rewrote (for the scoped commit). */
-async function offerAutotag() {
+async function offerAutotag(siteMode = null) {
+  if (siteMode?.react) return offerReactPass(siteMode.react);
   hr('Making pages editable');
   console.log(`
   Kiln edits only what you mark editable. Pick how you want to do that:
@@ -907,7 +1038,7 @@ async function cloudPrep(repo, siteMode = null) {
 
   const kilnFiles = wireSite(repo, WORKER, siteMode);
   kilnFiles.push(...await offerScriptTags(siteMode));
-  kilnFiles.push(...await offerAutotag());
+  kilnFiles.push(...await offerAutotag(siteMode));
 
   hr('Done — 2 clicks left (in your browser)');
   console.log(`
@@ -1301,7 +1432,7 @@ crons = ["*/5 * * * *"]
   kilnFiles.push(...await offerScriptTags(siteMode));
 
   // 7. Making pages editable.
-  kilnFiles.push(...await offerAutotag());
+  kilnFiles.push(...await offerAutotag(siteMode));
 
   // 8. Members (optional)
   if (await yes('\nSet up a members-only area (gated pages + documents)?', 'n')) {
@@ -1378,6 +1509,18 @@ function undoAdvice(files, listedAbove = false) {
 }
 
 async function tagCmd(args) {
+  // An app React draws: its words move out of the code, as the dashboard's button does it.
+  const react = existsSync('package.json') ? await reactHere() : null;
+  if (react?.app.state === 'ok') {
+    hr(args.dry ? 'Mark what can be edited (dry run)' : 'Mark what can be edited');
+    const wrote = writeReactPass(reactPass(react), react, { dry: !!args.dry });
+    if (wrote.length) console.log(`
+  Review it before committing:
+    git diff              see exactly what was moved
+  To undo it, put back the files marked ✓ above and delete the new files in the kiln folder:
+    git checkout -- followed by each file, and git clean -n shows the new ones`);
+    process.exit(0);
+  }
   const { autotag } = await import(pathToFileURL(path.join(PKG_ROOT, 'src', 'autotag.js')).href);
   hr(args.dry ? 'Auto-tag (dry run)' : 'Auto-tag');
   const files = sitePages();
@@ -1412,8 +1555,10 @@ async function update() {
   // A generated site has no pages at the top of its repository: its sign-in
   // page sits in the folder the build publishes as it is (Astro: public/), and
   // the address that page names is inside that folder.
-  let prefix = null, root = '.';
-  for (const r of ['.', 'public']) {
+  let prefix = null, root = '.', kind = null;
+  // An app React draws has its page at the top, and Kiln's files in public/ all the same.
+  try { if (/\badapter\s*:\s*['"]react['"]/.test(readFileSync('public/assets/kiln-config.js', 'utf8'))) { prefix = '/assets/'; root = 'public'; kind = 'react'; } } catch { /* another kind of site */ }
+  for (const r of prefix === null ? ['.', 'public'] : []) {
     let htmls = [];
     try { htmls = readdirSync(r).filter(f => f.endsWith('.html')); } catch { /* no such folder */ }
     for (const f of htmls) {
@@ -1423,7 +1568,7 @@ async function update() {
     if (prefix !== null) break;
   }
   if (prefix === null) { fail('No page here loads kiln.js — run the wizard first (npx github:kilncms/kiln#release).'); process.exit(1); }
-  countRun('update', root === 'public' ? 'astro' : 'html');
+  countRun('update', kind || (root === 'public' ? 'astro' : 'html'));
   // The folder comes out of the site's own HTML. It is only written to when it
   // is a folder of this site: not another address, and not somewhere above.
   if (/^([a-z][a-z0-9+.-]*:)?\/\//i.test(prefix)) {
@@ -1464,7 +1609,7 @@ async function update() {
   // is offered one, in the folder its sign-in page is published from. An
   // existing file is the owner's and is never touched.
   const headers = path.join(root, '_headers');
-  if (!existsSync(headers)) {
+  if (kind !== 'react' && !existsSync(headers)) {
     info(`This site has no _headers file. Kiln's sets security headers on every page: other sites cannot frame yours, and browsers use HTTPS only.`);
     if (await yes(`Add it as ${headers.split(path.sep).join('/')}?`, 'y')) {
       cpSync(path.join(PKG_ROOT, 'templates', '_headers'), headers);

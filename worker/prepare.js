@@ -20,6 +20,9 @@
  * nothing the second time, and asking again after adding a page adds the two
  * lines to that page alone.
  *
+ * An app React draws (Lovable, Bolt, v0) is added to in its own way:
+ * src/react-app.js says which kinds are known and where everything goes.
+ *
  * A site that a generator builds (Astro, Eleventy, Hugo, Jekyll) is refused
  * with the reason: its pages are made from other files, and where Kiln's
  * files go depends on the build. The setup tool handles those.
@@ -32,6 +35,7 @@
  */
 
 import { detectGenerators } from '../src/adapters/detect.js';
+import { findReactApp, withReactLines, reactBefore } from '../src/react-app.js';
 
 const GH = 'https://api.github.com';
 const UA = 'kiln-cloud';
@@ -107,9 +111,20 @@ export async function readAstroSettings({ token, repo, entries }) {
 
 /**
  * Kiln's own files in a site, each with the place it goes. `astro` is an
- * Astro plan's `astro` ({ publicDir }); with none, the places of a plain site.
+ * Astro plan's `astro` ({ publicDir }) and `react` a React plan's `react`
+ * ({ publicDir, signIn }); with neither, the places of a plain site. A React
+ * app gets no headers file: Lovable, Bolt and v0 show an app inside a page of
+ * their own while it is made, and that file tells a browser to refuse it.
  */
-function ownFiles(astro) {
+function ownFiles(astro, react = null) {
+  if (react) {
+    return {
+      release: EDITOR_FILES.map(([to, from]) => [`${react.publicDir}/${to}`, from]),
+      config: `${react.publicDir}/${CONFIG_FILE}`,
+      signIn: react.signIn.path,
+      headers: null,
+    };
+  }
   const at = astro ? `${astro.publicDir}/` : '';
   return {
     release: [...EDITOR_FILES.map(([to, from]) => [at + to, from]), [at + HEADERS_FILE[0], HEADERS_FILE[1]], ...(astro ? [ASTRO_HELPER] : [])],
@@ -140,7 +155,8 @@ const quoted = (s) => `'${String(s).replace(/[\\']/g, '\\$&').replace(/[\r\n]/g,
  * previewPattern), written only for a site that has one: with it the editor
  * writes a suggestion to a branch of its own and shows "Open preview".
  * `mode` and `adapter` are written for a site a generator builds ('source' and
- * 'astro'): the editor then changes the files the site is built from.
+ * 'astro') and for an app React draws ('source' and 'react'): the editor then
+ * changes the files the site is built from.
  */
 export function kilnConfigFile({ repo, branch, worker, siteName = '', preview = '', mode = '', adapter = '' }) {
   return `window.KILN = {
@@ -348,6 +364,12 @@ export async function readText(token, repo, sha) {
   } catch { return { notText: true }; }
 }
 
+/** Reads a file of the repository by its path, from the listing: readText's answers, and nothing for one that is too large. */
+const fileReader = ({ token, repo, entries }) => {
+  const by = new Map(entries.map(e => [e.path, e]));
+  return async (path) => { const e = by.get(path); return !e ? { notText: true } : Number(e.size) > MAX_PAGE_BYTES ? { tooLarge: true } : readText(token, repo, e.sha); };
+};
+
 /**
  * The settings file among a repository's files as GitHub lists them, or null.
  * A site a generator builds keeps it in a folder of its own (public/assets,
@@ -439,6 +461,11 @@ export async function readPages({ token, repo }) {
   const generator = detectGenerators(paths).find(g => g.confidence >= 0.5);
   // `kind`, `entries` and `cut` are for adding Kiln to a site Astro builds (planPrepareAstro).
   if (generator) return { ...base, state: 'built', generator: generator.displayName, kind: generator.id, entries, paths, cut: !!tree.truncated };
+  // An app React draws: its one page holds no words, so it is not a site of plain pages either. `app` is what
+  // src/react-app.js found. Nothing more is read for a repository whose files do not look like one.
+  const app = tree.truncated ? null : await findReactApp({ paths, pages: paths.filter(isSitePage), read: fileReader({ token, repo, entries }) });
+  if (app?.state === 'github') return { state: 'github' };
+  if (app) return { ...base, state: 'built', generator: app.name, kind: 'react', app, entries, paths, cut: false };
   const pages = entries.filter(e => isSitePage(e.path)).sort((a, b) => (a.path < b.path ? -1 : 1));
   if (!pages.length) return { ...base, state: 'no_pages' };
   if (tree.truncated || pages.length > MAX_PAGES) return { ...base, state: 'too_big', pageCount: pages.length };
@@ -474,10 +501,11 @@ export async function readPages({ token, repo }) {
 export async function planPrepare({ token, repo, worker, read = null, astro = true }) {
   // `read` is what readPages answered, when the caller has read the pages already.
   const site = read || await readPages({ token, repo });
-  // A site Astro builds is added to in its own way. Any other generator is the
+  // A site Astro builds, and an app React draws, are added to in their own way. Any other generator is the
   // setup tool's job. `astro: false` is for a caller that only asks about a
   // site's own pages (sitecheck.js): it is told 'built', as it always was.
   if (astro && site.state === 'built' && site.kind === 'astro' && site.entries) return planPrepareAstro({ token, repo, worker, site });
+  if (astro && site.state === 'built' && site.kind === 'react') return planPrepareReact({ token, repo, worker, site });
   if (site.state !== 'ok') return site;
   const { entries, paths } = site;
   const base = { branch: site.branch, head: site.head, treeSha: site.treeSha };
@@ -594,6 +622,51 @@ export async function planPrepareAstro({ token, repo, worker, site }) {
   return { ...base, state: ready ? 'ready' : 'prepared', astro: { publicDir, already }, changes, files: { add, kept }, otherWorker };
 }
 
+/**
+ * What adding Kiln would change in a repository that holds an app React draws,
+ * from what readPages answered about it (`site.app`, src/react-app.js). Writes
+ * nothing. Kiln's files go in the public folder and the two lines in the file
+ * that writes <body>. `state` is 'ready' or 'prepared' as for a plain site, or
+ * why nothing can be added from here:
+ *
+ *   react_no_layout  no layout file writes <body>
+ *   react_unusual    the settings name a base, a root or a public folder that
+ *                    is not a plain name, or every layout is under a folder
+ *                    that changes (app/[locale]/layout.tsx)
+ *   github           GitHub did not answer
+ */
+export async function planPrepareReact({ token, repo, worker, site }) {
+  const { app, entries } = site;
+  const base = { branch: site.branch, head: site.head, treeSha: site.treeSha, generator: site.generator };
+  if (app.state !== 'ok') return { ...base, state: app.state };
+  const modes = new Map(entries.map(e => [e.path, e.mode || '100644']));
+  const changes = [];
+  let already = 0;
+  for (const f of app.shells) {
+    const done = withReactLines(f.text, f.path, withKilnTags);
+    if (done.state === 'already') already++;
+    else if (done.state === 'added') changes.push({ path: f.path, mode: modes.get(f.path), text: done.text });
+  }
+  if (!changes.length && !already) return { ...base, state: 'react_no_layout' };
+
+  // Kiln's own files: only what is missing, and never in place of a file that is there.
+  const own = ownFiles(null, app);
+  const have = new Set(site.paths);
+  const ours = [...own.release.map(([to]) => to), own.config, own.signIn];
+  const add = ours.filter(p => !have.has(p)), kept = ours.filter(p => have.has(p));
+  const ready = changes.length > 0 || add.length > 0;
+
+  let otherWorker = null;
+  if (have.has(own.config)) {
+    const cfg = await readText(token, repo, entries.find(e => e.path === own.config).sha);
+    const named = cfg.text ? cfg.text.match(/\bworker\s*:\s*['"`]([^'"`]+)['"`]/)?.[1] : null;
+    const same = (a, b) => { try { return new URL(a).origin === new URL(b).origin; } catch { return a === b; } };
+    if (named && worker && !same(named, worker)) otherWorker = named;
+  }
+  const { kind, name, publicDir, signIn, madeWith } = app;
+  return { ...base, state: ready ? 'ready' : 'prepared', react: { kind, name, base: app.base, publicDir, signIn, madeWith, already }, changes, files: { add, kept }, otherWorker };
+}
+
 const listed = (names) => {
   const shown = names.slice(0, 12), more = names.length - shown.length;
   if (more) return `${shown.join(', ')} and ${more} more`;
@@ -634,6 +707,19 @@ export function publicPlan(plan, { repo } = {}) {
       public_dir: plan.astro.publicDir,
       layouts: { already: plan.astro.already, add: plan.changes.length, add_names: plan.changes.slice(0, 12).map(c => c.path) },
       ...(plan.state === 'ready' ? { before: astroBefore(plan) } : {}),
+    };
+    out.pages = { total: 0, already: 0, add: 0, add_names: [], skipped: [], skipped_count: 0 };
+    out.files = plan.files;
+    if (plan.otherWorker) out.other_worker = plan.otherWorker;
+    return out;
+  }
+  if (plan.react) {
+    // An app React draws, in the shape of the Astro answer above.
+    const r = plan.react;
+    out.react = {
+      kind: r.kind, name: r.name, base: r.base, public_dir: r.publicDir, sign_in: r.signIn.path, made_with: r.madeWith,
+      layouts: { already: r.already, add: plan.changes.length, add_names: plan.changes.slice(0, 12).map(c => c.path) },
+      ...(plan.state === 'ready' ? { before: reactBefore(r, { add: plan.files.add, lines: plan.changes.map(c => c.path) }) } : {}),
     };
     out.pages = { total: 0, already: 0, add: 0, add_names: [], skipped: [], skipped_count: 0 };
     out.files = plan.files;
@@ -694,7 +780,7 @@ export async function applyPrepare({ token, repo, worker, plan, author, releaseB
   const entries = [];
 
   // Kiln's own files, byte for byte as released.
-  const own = ownFiles(plan.astro);
+  const own = ownFiles(plan.astro, plan.react);
   const fromRelease = own.release.filter(([to]) => wanted.has(to));
   const fetched = await inTurn(fromRelease, async ([to, from]) => {
     let r;
@@ -711,19 +797,22 @@ export async function applyPrepare({ token, repo, worker, plan, author, releaseB
 
   // The site's own settings, the sign-in page, and each page with its two lines.
   const texts = [];
-  if (wanted.has(own.config)) texts.push({ path: own.config, mode: '100644', text: kilnConfigFile({ repo, branch: plan.branch, worker, ...(plan.astro ? { mode: 'source', adapter: 'astro' } : {}) }) });
-  if (wanted.has(own.signIn)) texts.push({ path: own.signIn, mode: '100644', text: KILN_PAGE });
+  if (wanted.has(own.config)) texts.push({ path: own.config, mode: '100644', text: kilnConfigFile({ repo, branch: plan.branch, worker, ...(plan.astro ? { mode: 'source', adapter: 'astro' } : plan.react ? { mode: 'source', adapter: 'react' } : {}) }) });
+  if (wanted.has(own.signIn)) texts.push({ path: own.signIn, mode: '100644', text: plan.react?.signIn.text || KILN_PAGE });
   const templates = plan.templates?.changes || [];
   texts.push(...plan.changes, ...templates);
 
   const n = plan.changes.length, t = templates.length;
-  const message = plan.astro
+  const message = plan.react
+    ? `Add Kiln to this site\n\n${n ? `${listed(plan.changes.map(c => c.path))} now load${n === 1 ? 's' : ''} the editor, so every page of the app does too. ` : ''}Added from the Kiln dashboard by ${author.name}.`
+    : plan.astro
     ? `Add Kiln to this site\n\n${n ? `${n} layout file${n === 1 ? ' now loads' : 's now load'} the editor, so every page built from ${n === 1 ? 'it' : 'them'} does too. ` : ''}Added from the Kiln dashboard by ${author.name}.`
     : `Add Kiln to this site\n\n${n ? `${n} page${n === 1 ? ' now loads' : 's now load'} the editor. ` : ''}`
     + `${t ? `${t} page template${t === 1 ? ' now loads' : 's now load'} the editor too, so a new page made from ${t === 1 ? 'it' : 'one'} can be edited. ` : ''}Added from the Kiln dashboard by ${author.name}.`;
   const commit = await commitChange({ token, repo, branch: plan.branch, head: plan.head, treeSha: plan.treeSha, entries, texts, message, author });
-  // On a site Astro builds the two lines went into layout files, not pages.
-  return { ...commit, pages: plan.astro ? 0 : n, templates: t, files: [...wanted], ...(plan.astro ? { layouts: n } : {}) };
+  // On a site Astro builds, and in an app React draws, the two lines went into layout files, not pages.
+  const layouts = !!(plan.astro || plan.react);
+  return { ...commit, pages: layouts ? 0 : n, templates: t, files: [...wanted], ...(layouts ? { layouts: n } : {}) };
 }
 
 /**
@@ -769,6 +858,8 @@ export function prepareSentence(code, { repo = 'the repository', generator = '',
     case 'built': return `This site is built by ${generator || 'a site generator'} before it is published, so its pages are made from other files, and Kiln cannot add itself from here yet. Run the setup tool in the site's folder instead.`;
     case 'astro_no_layout': return 'Kiln could not find the file that ends your pages (a layout with a closing body tag) in the src folder. Nothing was changed. Ask the person who built the site to run the setup tool in the site\'s folder.';
     case 'astro_unusual': return 'This site is set up in a way Kiln does not add itself to from here yet. Nothing was changed. Ask the person who built the site to run the setup tool in the site\'s folder.';
+    case 'react_no_layout': return 'Kiln could not find the file that writes the <body> of this app\'s pages. Nothing was changed. Ask the person who built the app to run the setup tool in its folder.';
+    case 'react_unusual': return 'This app is set up in a way Kiln does not add itself to from here yet. Nothing was changed. Ask the person who built the app to run the setup tool in its folder.';
     case 'no_pages': return `Kiln found no web pages (files ending in .html) in ${repo}. It looks at the top of the repository and in its folders, apart from build folders such as public and dist. If the site's pages are in another repository, add that one instead.`;
     case 'too_big': return `This site has more than ${MAX_PAGES} pages, which is more than Kiln adds itself to from here. Run the setup tool in the site's folder instead.`;
     case 'empty': return `${repo} has no files yet. Put the site's pages in it first, then come back.`;

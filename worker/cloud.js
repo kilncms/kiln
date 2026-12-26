@@ -18,7 +18,7 @@
  *                                  (for a site Kiln hosts, both also cover the character-set
  *                                  line on pages and page templates that have none: `charset`
  *                                  in the answer, and a second commit of its own)
- *   GET  /cloud/sites/firstpass  → what a first pass at what can be edited would mark (for a site Astro builds: what it would move out of the templates, with a report of the rest)
+ *   GET  /cloud/sites/firstpass  → what a first pass at what can be edited would mark (for a site Astro builds: what it would move out of the templates, with a report of the rest; the same for an app React draws. `?publishes_at=lovable` or `bolt` when the owner said so)
  *   POST /cloud/sites/firstpass  → mark it (firstpass.js), in one commit
  *   POST /cloud/sites/remove     → cancel its subscription, then delete a site
  *   GET  /cloud/sites/update     → which Kiln editor the site's repository holds, and what an update would replace
@@ -125,7 +125,8 @@ import { troubleBody, forDashboard, githubSilent, UNCONFIRMED_GOOGLE, DASHBOARD_
 import { startSignIn, startedHere, signInOver, STARTED_ELSEWHERE } from './signin-trouble.js';
 import { dayWords, customerMailOn, mailAddress, addressSql, accountAddress, sendOnce, operatorFirst, accountsJoinedMail, siteAddedMail, siteStartedMail, trialEndingMail, trialEndedMail, editingStoppedMail, hostingEndingMail, domainNameServersMail, domainLiveMail, domainReminderMail, domainPutAwayMail, domainMovedMail, forwardOnMail, forwardWaitingMail, trialEndsAt, TRIAL_NOTICE_DAYS } from './mail.js';
 import { planPrepare, applyPrepare, publicPlan, prepareSentence, PrepareError, SETUP_COMMAND, readPages, VIA_KILN, astroAfter, ASTRO_GUIDE, gh } from './prepare.js';
-import { planFirstPass, applyFirstPass, publicFirstPass, firstPassSentence, astroAfterSentences } from './firstpass.js';
+import { planFirstPass, applyFirstPass, publicFirstPass, firstPassSentence, movedSentences } from './firstpass.js';
+import { publisherOf, reactAfter } from '../src/react-app.js';
 import { planUpdate, applyUpdate, publicUpdate, updateSentence, editorStanding, latestStamp, rememberLatest, noteRepoBuild, UPDATE_COMMAND } from './update.js';
 import { checkSite, editingOffLine, domainWaitingLine } from './sitecheck.js';
 import { noteActivity, notePublished, noteSiteRemoved, forgetActivity, activityOn, activityPage, recentActivity, subscriptionStarts } from './activity.js';
@@ -1776,7 +1777,8 @@ async function lookAtRepo(env, { sess, repo, origin, tools = {}, worker, now = D
         live = await liveMatch({ origin: o, page: liveAsked, plan, token, repo });
         // Ready: what the commit "Add Kiln to this site" would add and change, by name, so the wizard can show it before
         // anything is made; with it, what "Mark a first pass of what can be edited" would mark (read only, as its GET).
-        prepare = plan.state === 'ready' || plan.state === 'prepared' ? { ...publicPlan(plan, { repo }), state: plan.state } : { state: plan.state, sentence: prepareSentence(plan.state, { repo }) };
+        const publisher = plan.react ? publisherOf(o) : null;   // Lovable or Bolt shows the app itself: a change goes live when Publish is pressed there
+        prepare = plan.state === 'ready' || plan.state === 'prepared' ? { ...publicPlan(plan, { repo }), state: plan.state, ...(publisher ? { publish_in: publisher } : {}) } : { state: plan.state, sentence: prepareSentence(plan.state, { repo }) };
         if (plan.state === 'ready') {
           try {
             const fp = publicFirstPass(await planFirstPass({ token, repo, astroChange: true }), { repo });
@@ -4596,8 +4598,8 @@ export async function handleCloud(request, env, url, path, tools = {}) {
       const hosted = hostingOn(env) && !!(await hostingRow(env, site.id));
       const read = hosted ? await readPages({ token, repo: site.repo }) : null;
       const plan = await planPrepare({ token, repo: site.repo, worker: selfOrigin(url, env), read });
-      // A site Astro builds has no pages of its own in the repository to add that line to.
-      const charset = hosted && !plan.astro && (plan.state === 'ready' || plan.state === 'prepared') ? await planCharset({ token, repo: site.repo, read }) : null;
+      // A site Astro builds, or an app React draws, has no pages of its own in the repository to add that line to.
+      const charset = hosted && !plan.astro && !plan.react && (plan.state === 'ready' || plan.state === 'prepared') ? await planCharset({ token, repo: site.repo, read }) : null;
       const owed = !!charset && charset.state === 'ready';
       const shown = { ...publicPlan(plan, { repo: site.repo }), ...(charset ? { charset: publicCharset(charset) } : {}) };
       const author = await commitAuthor(env, sess);
@@ -4635,7 +4637,7 @@ export async function handleCloud(request, env, url, path, tools = {}) {
       if (plan.state !== 'ready') {
         // A site this cannot take: say why, and what does take it.
         const body = { ok: false, ...shown, error: prepareSentence(plan.state, { repo: site.repo, generator: plan.generator }), code: plan.state,
-          ...(['built', 'too_big', 'astro_no_layout', 'astro_unusual'].includes(plan.state) ? { command: SETUP_COMMAND } : {}) };
+          ...(['built', 'too_big', 'astro_no_layout', 'astro_unusual', 'react_no_layout', 'react_unusual'].includes(plan.state) ? { command: SETUP_COMMAND } : {}) };
         return json(body, write ? 409 : 200);
       }
       if (!write) return json({ ok: true, ...shown });
@@ -4673,7 +4675,10 @@ export async function handleCloud(request, env, url, path, tools = {}) {
         else line = { ...shown.charset, state: 'not_done', code: again.state, error: charsetSentence(again.state, { repo: site.repo, generator: again.generator, branch: again.branch }) };
       }
       // For a site Astro builds: what happens next, and where the guide is.
-      const next = plan.astro ? { astro: { ...shown.astro, after: astroAfter({ hosted }), guide: ASTRO_GUIDE } } : {};
+      // An app React draws may be shown by Lovable or Bolt itself, where a change goes live only when Publish is pressed.
+      const publisher = hosted ? null : publisherOf(site.origin, url.searchParams.get('publishes_at'));
+      const next = plan.astro ? { astro: { ...shown.astro, after: astroAfter({ hosted }), guide: ASTRO_GUIDE } }
+        : plan.react ? { react: { ...shown.react, after: reactAfter({ hosted, publisher }), guide: ASTRO_GUIDE, ...(publisher ? { publish_in: publisher } : {}) } } : {};
       return json({ ok: true, ...shown, ...next, state: 'done', commit: { sha: done.sha, url: done.url }, ...(line ? { charset: line } : {}) });
     } finally {
       if (write) { try { await env.KILN.delete(lock); } catch { /* it runs out by itself in two minutes */ } }
@@ -4691,6 +4696,9 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     if (site.kept || (hostingOn(env) && await hostingRow(env, site.id))) {
       return json({ ok: true, signal: { state: 'unknown', say: 'kiln_hosts', hosts: [], connected: false, commit: null, since: null } });
     }
+    // Lovable and Bolt publish an app only when somebody presses Publish there, and leave no mark on GitHub: nothing to wait for.
+    const publisher = publisherOf(site.origin, url.searchParams.get('publishes_at'));
+    if (publisher) return json({ ok: true, signal: { state: 'none', say: 'press_publish', publish_in: publisher, hosts: [], connected: false, commit: null, since: null }, guides: HOST_GUIDES });
     let said = null;
     try { said = (await env.kiln_cloud.prepare('SELECT own_host FROM sites WHERE id = ?').bind(site.id).first())?.own_host || null; } catch { /* the column arrives with its migration */ }
     const signal = await publishSignal({ token, repo: site.repo, made: await madeFor(env, site.id), said });
@@ -4744,7 +4752,8 @@ export async function handleCloud(request, env, url, path, tools = {}) {
         return refused(code, code === 'moved' || code === 'protected' ? 409 : 502, code === 'protected' ? { branch: plan.branch } : {});
       }
       await markFirstPass(env, site.id, done.sha);
-      return json({ ok: true, ...shown, state: 'done', commit: { sha: done.sha, url: done.url }, ...(plan.astro ? { sentences: astroAfterSentences(plan) } : {}) });
+      const publisher = plan.react && !(hostingOn(env) && await hostingRow(env, site.id)) ? publisherOf(site.origin, url.searchParams.get('publishes_at')) : null;
+      return json({ ok: true, ...shown, state: 'done', commit: { sha: done.sha, url: done.url }, ...(plan.astro || plan.react ? { sentences: movedSentences(plan, { publisher }), ...(publisher ? { publish_in: publisher } : {}) } : {}) });
     } finally {
       if (write) { try { await env.KILN.delete(lock); } catch { /* it runs out by itself in two minutes */ } }
     }

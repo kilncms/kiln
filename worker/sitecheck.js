@@ -29,6 +29,7 @@
  * The route is in cloud.js (GET /cloud/sites/check).
  */
 
+import { publisherOf } from '../src/react-app.js';
 import { planPrepare, publicPlan, prepareSentence, withKilnTags, SETUP_COMMAND, settingsEntry, withPreview } from './prepare.js';
 import { membersArea, MEMBERS_OFF_SENTENCE } from './hosting.js';
 
@@ -354,7 +355,10 @@ async function liveLines(home, base, plan, timeoutMs, hosted = false) {
   }
   const inRepo = plan.state === 'prepared';
   const builtElsewhere = plan.state === 'built' || plan.state === 'too_big';
+  const publisher = plan.kind === 'react' ? publisherOf(base) : null;
   const next = inRepo ? notPublished
+    : publisher ? `If Kiln is in the repository, press Publish in ${publisher}, then check again.`
+    : plan.kind === 'react' ? 'If Kiln is in the repository, wait for your host to publish it, then check again. If it is not, press Add Kiln first.'
     : builtElsewhere ? 'Run the setup tool in the site\'s folder, publish the site, and check again.'
     : hosted ? 'Add Kiln to the repository first (see the line about the repository above). Kiln publishes it in a few seconds. Then check again.'
     : 'Add Kiln to the repository first (see the line about the repository above), wait for your host to publish it, and check again.';
