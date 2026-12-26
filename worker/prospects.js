@@ -153,6 +153,8 @@ export function connectionGroup(ip) {
   const full = tail === undefined ? h : [...h, ...Array(Math.max(0, 8 - h.length - t.length)).fill('0'), ...t];
   return `${full.slice(0, 4).map(x => (parseInt(x, 16) || 0).toString(16)).join(':')}::/64`;
 }
+/** The connection for the counts of sign-in emails and new sites: a hash with a secret of the service and the day, so it means nothing the next day. */
+export const connectionHash = (env, ip, now) => hmac(turnstileSecret(env) || 'kiln', `from:${Math.floor(now / DAY)}:${connectionGroup(ip)}`);
 /** The connection, as the hourly count holds it: a hash with a secret and the day, so it means nothing the next day. */
 const connectionKey = async (env, ip, now) => `pask:${await hmac(turnstileSecret(env), `ip:${Math.floor(now / DAY)}:${connectionGroup(ip)}`)}`;
 /** The address, as its 30-day mark holds it (gates never hold what a person typed). */

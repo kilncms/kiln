@@ -106,7 +106,7 @@ import { autoNotesMode } from './engage.js';
 import { askForToken } from './github-token.js';
 import { autoNotesPeople, githubCodeForToken } from './cloud.js';
 import { startedHere, signInOver, STARTED_ELSEWHERE } from './signin-trouble.js';
-import { handleCloud, selfOrigin, googleDashboardSignIn, emailDashboardSignIn, keptOwnerAtSite, keptOwnerAddress, expireStaleTrials, cloudSiteForOrigin, cloudOriginStanding, repoPlanEnded, userCanPush, userPushAnswer, ghWithNewToken, siteHasAccess, hostingDownAt, hostingEndReason, hostingEndedNote, membersClosedNote, noticeEndingHosting, sweepDomains, sweepForwards, markPrepared, markFirstPass } from './cloud.js';
+import { handleCloud, knownToTheDashboard, selfOrigin, googleDashboardSignIn, emailDashboardSignIn, keptOwnerAtSite, keptOwnerAddress, expireStaleTrials, cloudSiteForOrigin, cloudOriginStanding, repoPlanEnded, userCanPush, userPushAnswer, ghWithNewToken, siteHasAccess, hostingDownAt, hostingEndReason, hostingEndedNote, membersClosedNote, noticeEndingHosting, sweepDomains, sweepForwards, markPrepared, markFirstPass } from './cloud.js';
 import { dailyCheckOn, runDailySiteChecks } from './daily-check.js';
 import { totalsOn } from './daily-totals.js';
 import { keepStripeFeesFresh } from './four-numbers.js';
@@ -115,7 +115,7 @@ import { problemsOn, noteProblem, notePublishFailed, pruneProblems, refusedAfter
 import { featuresOn, noteFeature, pruneFeatureUse } from './feature-use.js';
 import { noteEditorDay, pruneEditorDays } from './editor-days.js';
 import { alertsOn, alertSecurity, alertPublishes, alertTest } from './alerts.js';
-import { ownerAlertsOn, morningSummary, alertSignInMail } from './owner-alerts.js';
+import { ownerAlertsOn, morningSummary, alertSignInMail, alertNewAddresses } from './owner-alerts.js';
 import { handleGithubWebhook, sweepHosting, publishOwed, previewDecided } from './hosted.js';
 import { VIA_KILN } from './prepare.js';
 import { inKeepOrg, keepsReady, keptStands } from './keeps.js';
@@ -126,8 +126,9 @@ import { customerMailOn, sendMail, mailAddress, signInLinkMail } from './mail.js
 import { EMAIL_LINKS_PER_DAY, addressLinkOpen, confirmAddress, addressPages, prunePendingAddresses } from './address.js';
 import { addressConfirmOn, usageReceiverOn, prospectsOn, cardFailedNoteOn } from './engage.js';
 import { readPing, receivePing, runPublicNumbers, prunePings, weeklyPing, PING_MAX_BYTES } from './usage.js';
-import { pruneGates } from './gates.js';
-import { connectionGroup, prospectsAsk, pruneProspects, sendWaitingProspects } from './prospects.js';
+import { giveBack, pruneGates, take } from './gates.js';
+import { STATIC_SITES, siteAnswersFor } from './whose-address.js';
+import { connectionGroup, connectionHash, prospectsAsk, pruneProspects, sendWaitingProspects } from './prospects.js';
 import { formsPublic, pruneForms, formsOnlyHost, formsEditor, formsForOwner } from './forms.js';
 import { readBodyCapped, readBytesCapped } from './body.js';   // the body read with a cap on its size (also forms.js)
 import { githubTrouble, googleTrouble, troubleBody, troubleLog, githubSilent, GITHUB_DID_NOT_ANSWER, STALE_SIGN_IN, HALF_A_SIGN_IN, UNCONFIRMED_GOOGLE } from './signin-trouble.js';
@@ -879,7 +880,7 @@ async function tooOften(env, request, { open = false, limit = null } = {}) {
 /** The address count: sign-in routes, the dashboard, and whatever comes without a session. Null to carry on. */
 async function rateLimited(request, env) {
   if (!env.RL) return null;
-  const { success } = await env.RL.limit({ key: addressOf(request) });
+  const { success } = await env.RL.limit({ key: connectionGroup(addressOf(request)) });
   return success ? null : tooOften(env, request, { limit: 'address' });
 }
 
@@ -887,7 +888,7 @@ async function rateLimited(request, env) {
 async function standingLimited(request, env) {
   const limiter = env.RL_ROOMY || env.RL;
   if (!limiter) return null;
-  const { success } = await limiter.limit({ key: `standing:${addressOf(request)}` });
+  const { success } = await limiter.limit({ key: `standing:${connectionGroup(addressOf(request))}` });
   return success ? null : tooOften(env, request, { open: true, limit: 'standing' });
 }
 
@@ -1647,11 +1648,26 @@ function schedAuthor(actor) {
 /** The author's address on a scheduled change: a kept owner's own, and the editors' shared one for everybody else. */
 const schedEmail = (v) => (v && v.kept && v.byEmail) || EDITOR_COMMIT_EMAIL;
 
+/**
+ * An invited editor's session as the site's People list has that person now, or null when it opens nothing any more:
+ * there is no such session, its time is up, or the person is not an editor on the list. What they may do is read from
+ * the list, not from the day they signed in. So taking somebody off the list, or keeping them to other pages, holds
+ * from the next request on, whether or not their sessions could be cleared away.
+ */
+async function editorSession(env, id) {
+  const e = await env.KILN.get(`esess:${id}`, 'json');
+  if (!e || (e.exp && e.exp < Date.now())) return null;
+  if (e.role !== 'editor') return e;
+  const p = (await getPeople(env, e.repo)).find(x => x.email === e.email);
+  if (!p || p.role !== 'editor') return null;
+  return { ...e, paths: p.paths || [''], keys: p.keys || [], features: p.features || null, mode: p.mode === 'suggest' || p.mode === 'review' ? p.mode : null };
+}
+
 async function authActor(request, env, repo) {
   // Either an admin's GitHub token (push access) or an editor session for this repo.
   const sess = request.headers.get('X-Kiln-Session');
   if (sess && /^[a-f0-9]{64}$/.test(sess)) {
-    const e = await env.KILN.get(`esess:${sess}`, 'json');
+    const e = await editorSession(env, sess);
     // A session is on a repository, not on a spelling: a site whose config
     // still has the name from before a rename or a transfer is the same site.
     // And not on a name either: if the name asked with now answers as another
@@ -2070,7 +2086,7 @@ async function presencePing(request, env) {
   let who = null, role = null, scope = null;
   const sess = request.headers.get('X-Kiln-Session');
   if (sess && /^[a-f0-9]{64}$/.test(sess)) {
-    const e = await env.KILN.get(`esess:${sess}`, 'json');
+    const e = await editorSession(env, sess);
     if (e && (!e.exp || e.exp >= Date.now()) && e.role === 'editor' && (e.repo === repo || await sameOnRecord(env, e.repo, repo)) && !(await answersAsAnother(env, repo, e.rid))) {
       who = e.name; role = 'editor';
       scope = { paths: e.paths || [''], keys: e.keys || [], features: e.features || null, mode: e.mode || null };  // editor UI uses this to gate handles + menu + suggest-mode publish
@@ -3869,16 +3885,38 @@ async function savePerson(env, repo, { email, name, role, days, paths, keys, fea
 }
 
 /** Delete every live esess for one person on one repo (scope change / removal). */
-async function purgeEditorSessions(env, repo, addr) {
-  let cursor;
-  do {
-    const page = await env.KILN.list({ prefix: 'esess:', cursor });
-    for (const k of page.keys) {
-      const v = await env.KILN.get(k.name, 'json');
-      if (v && v.repo === repo && v.email === addr) await env.KILN.delete(k.name);
-    }
-    cursor = page.list_complete ? null : page.cursor;
-  } while (cursor);
+const purgeEditorSessions = (env, repo, addr) => clearSessions(env, 'esess:', repo, addr);
+
+// How many sessions without a note of whose they are one request reads: a request may ask the store about a thousand times.
+const UNMARKED_SESSIONS_READ = 300;
+
+/** Whose session a key is, kept beside it so that a listing answers it: a hash of the repository and the address. */
+const sessionMark = async (repo, addr) => ({ of: (await sha256Hex(`${String(repo).toLowerCase()} ${String(addr || '').toLowerCase()}`)).slice(0, 32) });
+
+/**
+ * Clear away the sessions one person holds on one repository. This is tidying: what a session opens is judged by the
+ * People list each time it is used (editorSession, memberCheck), so a removal has worked before this begins, and it
+ * never fails because of this. A session made since they carry a mark is found by the listing alone; older ones are
+ * read one by one, up to a number.
+ */
+async function clearSessions(env, prefix, repo, addr) {
+  try {
+    const { of } = await sessionMark(repo, addr);
+    let cursor, read = 0;
+    do {
+      const page = await env.KILN.list({ prefix, cursor });
+      for (const k of page.keys) {
+        let theirs = k.metadata?.of === of;
+        if (!k.metadata?.of && read < UNMARKED_SESSIONS_READ) {
+          read++;
+          const v = await env.KILN.get(k.name, 'json');
+          theirs = !!v && v.repo === repo && v.email === addr;
+        }
+        if (theirs) await env.KILN.delete(k.name);
+      }
+      cursor = page.list_complete ? null : page.cursor;
+    } while (cursor);
+  } catch (e) { console.warn(JSON.stringify({ evt: 'sessions_not_cleared', detail: String(e?.message || e).slice(0, 160) })); }
 }
 
 async function peopleRemove(request, env) {
@@ -4107,7 +4145,7 @@ async function signInAtSite(env, state, who) {
     // is what its editor compares.
     await env.KILN.put(`esess:${session}`,
       JSON.stringify({ repo: home, name: displayName, role: 'editor', email, paths: person.paths || [''], keys: person.keys || [], features: person.features || null, mode: person.mode === 'suggest' || person.mode === 'review' ? person.mode : null, created: Date.now(), exp, ...(rid !== null && { rid }) }),
-      person.days ? { expirationTtl: person.days * 24 * 3600 } : undefined);
+      { metadata: await sessionMark(home, email), ...(person.days && { expirationTtl: person.days * 24 * 3600 }) });
     const fp = { 'kiln-esession': session, 'kiln-name': displayName, 'kiln-repo': state.repo };
     if (exp) fp['kiln-exp'] = String(exp);
     const frag = new URLSearchParams(fp);
@@ -4154,6 +4192,10 @@ async function signInAtSite(env, state, who) {
 
 const EMAIL_SIGN_IN_SECONDS = 15 * 60;
 const EMAIL_CODE_TRIES = 5;
+const EMAIL_LINKS_PER_CONNECTION = 30;   // in an hour, from one home, office or server
+const NEW_ADDRESSES_AN_HOUR = 200;       // sign-in emails to addresses with no account yet, for the whole service
+const NEW_ADDRESSES_A_DAY = 600;
+const DAY_MS = 24 * 3600e3;
 const EMAIL_LINKS_PER_ADDRESS = 3;   // in any 15 minutes, counted for every address asked for
 // And in any 24 hours, the links that come with a code. Three every 15 minutes with five tries each would
 // let someone make 1,440 guesses a day at the codes sent to one person; eight a day is 40, a chance of
@@ -4315,15 +4357,21 @@ async function emailLoginSend(request, url, env, ctx = null) {
   const [was, wasToday] = await Promise.all([env.KILN.get(countKey, 'json'), env.KILN.get(dayKey, 'json')]);
   const count = was && was.until > now ? was : { n: 0, until: now + EMAIL_SIGN_IN_SECONDS * 1000 };
   const today = wasToday && wasToday.until > now ? wasToday : { n: 0, until: now + 24 * 3600 * 1000 };
-  if (count.n >= EMAIL_LINKS_PER_ADDRESS) {
+  const tooManyLinks = async () => {
     await noteSecurity(env, { kind: 'rate_limited', repo: place.repo, detail: 'signin_email' });   // the security log (security-log.js): never the address
     return privatePage(html(`<h1>Too many sign-in links for this address</h1>
       <p>Sign-in links for this address were asked for ${EMAIL_LINKS_PER_ADDRESS} times in the last 15 minutes, so no more are sent for now. Use a link or code you already have, or try again in 15 minutes.</p>
       ${backToSite(place)}`, 429));
-  }
+  };
+  if (count.n >= EMAIL_LINKS_PER_ADDRESS) return tooManyLinks();
   // Past the day's count the email carries the link and no code (see EMAIL_LINKS_PER_DAY). Like the counts,
   // this depends on the address alone, on a site's list or not, so it tells nobody who is invited.
-  const linkOnly = today.n >= EMAIL_LINKS_PER_DAY;
+  // Both counts are also kept in the database, where a look and a count are one step (gates.js): KV would let through any
+  // number of requests that arrive together, each with a code of its own to guess at.
+  const gates = [`signin:${scrambled}`, `signinday:${scrambled}`];
+  const counted = async (key, most, until) => { if (!env.kiln_cloud) return true; try { return await take(env.kiln_cloud, key, { most, until, now }); } catch { return true; } };
+  if (!(await counted(gates[0], EMAIL_LINKS_PER_ADDRESS, count.until))) return tooManyLinks();
+  const linkOnly = today.n >= EMAIL_LINKS_PER_DAY || !(await counted(gates[1], EMAIL_LINKS_PER_DAY, today.until));
   // Sending is also counted for the network address the request comes from (RL_MAIL, a minute at a
   // time, as the other limits are), so one machine cannot have Kiln write to address after address.
   if (env.RL_MAIL) {
@@ -4333,6 +4381,24 @@ async function emailLoginSend(request, url, env, ctx = null) {
       return privatePage(html(`<h1>Too many sign-in links from here</h1>
         <p>Many sign-in links were asked for from this network in the last minute, so this one was not sent. Wait a minute and try again.</p>
         ${backToSite(place)}`, 429));
+    }
+  }
+  // The same by the hour, exactly: a home, an office or a class asks for a few, a machine that writes to strangers for thousands.
+  const hour = Math.floor(now / 3600e3);
+  if (env.kiln_cloud && !(await counted(`mailfrom:${await connectionHash(env, addressOf(request), now)}:${hour}`, EMAIL_LINKS_PER_CONNECTION, (hour + 1) * 3600e3))) {
+    await noteSecurity(env, { kind: 'rate_limited', repo: place.repo, detail: 'signin_network' });
+    return privatePage(html(`<h1>Too many sign-in links from here</h1>
+      <p>Many sign-in links were asked for from this network in the last hour, so this one was not sent. Try again in an hour, or sign in another way.</p>
+      ${backToSite(place)}`, 429));
+  }
+  // An address with no account yet gets its email from a share of its own. The emails a service may send in a day are
+  // numbered, and without this a flood of made-up addresses would use up the ones customers sign in with.
+  if (place.for === 'dashboard' && env.kiln_cloud && !(await knownToTheDashboard(env, email))) {
+    const day = Math.floor(now / DAY_MS);
+    const room = await counted(`newmail:h:${hour}`, NEW_ADDRESSES_AN_HOUR, (hour + 1) * 3600e3) && await counted(`newmail:d:${day}`, NEW_ADDRESSES_A_DAY, (day + 1) * DAY_MS);
+    if (!room) {
+      await alertNewAddresses(env, { anHour: NEW_ADDRESSES_AN_HOUR, aDay: NEW_ADDRESSES_A_DAY, now });
+      return privatePage(html(emailNotSent(place), 503));
     }
   }
   await Promise.all([
@@ -4368,7 +4434,7 @@ async function emailLoginSend(request, url, env, ctx = null) {
     if (place.for) {
       const went = await send();
       if (!went.ok) {
-        await Promise.all([countKey, dayKey].map(key => uncountLink(env, key, ctx)));
+        await Promise.all([...[countKey, dayKey].map(key => uncountLink(env, key, ctx)), ...(env.kiln_cloud ? gates.map(key => giveBack(env.kiln_cloud, key).catch(() => {})) : [])]);
         return went.reason === 'address blocked' ? emailAskPage(place, { note: ADDRESS_BLOCKED, email: typed }, 400) : privatePage(html(emailNotSent(place), 503));
       }
     }
@@ -4448,6 +4514,26 @@ function emailSignedIn(env, rec) {
  * it cannot be guessed and only the inbox has it, and voiding it would let
  * whoever asked for the email cancel it for the person it went to.
  */
+/**
+ * Which try at a window's code this is, 1 and up; more than EMAIL_CODE_TRIES means none is left. In the database the
+ * count and the look are one statement (gates.js). KV cannot do that: it goes on answering an old count, and a
+ * thousand guesses sent at once would each be the first. A service somebody runs without a database has the limiter
+ * instead, which counts five a minute for the window. A database that cannot count lets nobody try: the link in the
+ * same email still signs in.
+ */
+async function codeTry(env, key, rec) {
+  const gate = `code:${key.slice(-64)}`, none = EMAIL_CODE_TRIES + 1;
+  if (env.kiln_cloud) {
+    try {
+      if (!(await take(env.kiln_cloud, gate, { most: EMAIL_CODE_TRIES, until: rec.exp }))) return none;
+      const row = await env.kiln_cloud.prepare('SELECT n FROM gates WHERE key = ?').bind(gate).first();
+      return Number(row?.n) || none;
+    } catch { return none; }
+  }
+  if (env.RL_MAIL && !(await env.RL_MAIL.limit({ key: gate })).success) return none;
+  return (Number(rec.tries) || 0) + 1;
+}
+
 async function emailCodeFinish(request, env) {
   const form = await request.formData().catch(() => null);
   const get = (k) => (form ? form.get(k) : null);
@@ -4462,13 +4548,18 @@ async function emailCodeFinish(request, env) {
   if (!rec || !(rec.exp > Date.now()) || rec.for !== place.for || rec.origin !== place.origin || rec.repo !== place.repo || rec.returnTo !== place.returnTo) {
     return privatePage(html(codeGone(place), 410));
   }
-  const right = !!rec.code && /^\d{6}$/.test(code) && (await sha256Hex(`${req}:${code}`)) === rec.code;
+  // The try is counted before it is judged, in one step, so that guesses sent side by side cannot all be the first.
+  const nth = await codeTry(env, key, rec);
+  const right = nth > 0 && nth <= EMAIL_CODE_TRIES && !!rec.code && /^\d{6}$/.test(code) && (await sha256Hex(`${req}:${code}`)) === rec.code;
   if (!right) {
     // The count first (or the end of the code, at the last try), before anything else is waited for: the
     // security log is a database write that can take seconds, and a guess sent meanwhile must find the count.
-    const tries = (Number(rec.tries) || 0) + 1;
-    if (tries >= EMAIL_CODE_TRIES) await env.KILN.delete(key);
-    else await env.KILN.put(key, JSON.stringify({ ...rec, tries }), { expirationTtl: secondsLeft(rec.exp) });
+    const tries = Math.max((Number(rec.tries) || 0) + 1, nth);
+    // (KV takes one write a second for a key. One it does not take is no loss where the database or the limiter holds the count.)
+    try {
+      if (tries >= EMAIL_CODE_TRIES) await env.KILN.delete(key);
+      else await env.KILN.put(key, JSON.stringify({ ...rec, tries }), { expirationTtl: secondsLeft(rec.exp) });
+    } catch (e) { if (!env.kiln_cloud && !env.RL_MAIL) throw e; }
     // The security log (security-log.js): a code typed wrong, for the site it was asked at; never the code or the address.
     await noteSecurity(env, { kind: 'wrong_code', repo: place.repo });
     if (tries >= EMAIL_CODE_TRIES) {
@@ -4491,14 +4582,14 @@ async function emailCodeFinish(request, env) {
  * Returns null when unknown (single-tenant self-host worker — no cross-tenant risk).
  */
 async function repoForOrigin(env, origin) {
+  if (STATIC_SITES[origin]) return STATIC_SITES[origin];   // before any row: anyone may type an address for a trial site
   if (env.kiln_cloud) {
     try {
       const row = await cloudSiteForOrigin(env, origin);
       if (row) return row.repo;
     } catch { /* D1 unreachable — fall through */ }
   }
-  const STATIC = { 'https://npu-i-site.pages.dev': 'NPU-I/npu-i' };
-  return STATIC[origin] || null;
+  return null;
 }
 
 /**
@@ -4548,6 +4639,10 @@ async function googleClaim(request, env) {
       return json({ error: 'sign-in not valid for this site' }, 403);
     }
   }
+  // The rows above are what people typed. The gate that asks says only its address, and lets in whoever gets a yes here,
+  // so the site itself has to be the one of that repository: otherwise somebody who typed a customer's other address
+  // for a trial site of their own could walk into that customer's members pages (whose-address.js).
+  if (!(await siteAnswersFor(env, origin, data.repo, (a, b) => sameRepository(env, a, b)))) return json({ error: 'sign-in not valid for this site' }, 403);
   // A site whose gate re-checks the list asks for a session id to put in its
   // cookie. The cookie itself is signed by the site and cannot be taken back;
   // this record can, and the gate asks about it (memberCheck).
@@ -4560,7 +4655,7 @@ async function googleClaim(request, env) {
     const { home } = await shelf(env, data.repo);
     const rid = await idOnRecord(env, home);
     await env.KILN.put(`msess:${sid}`, JSON.stringify({ repo: home, email: data.email || null, origin: data.origin, ...(data.pass && { pass: data.pass, ...(data.os && { os: data.os }) }), ...(rid !== null && { rid }) }),
-      days ? { expirationTtl: days * 24 * 3600 } : undefined);
+      { metadata: await sessionMark(home, data.email), ...(days && { expirationTtl: days * 24 * 3600 }) });
   }
   return json({ ok: true, name: data.name, days: data.days, ...(sid ? { sid } : {}) });
 }
@@ -4646,17 +4741,7 @@ async function memberPass(request, env) {
 }
 
 /** End every member sign-in one person holds on one repo's site. */
-async function purgeMemberSessions(env, repo, addr) {
-  let cursor;
-  do {
-    const page = await env.KILN.list({ prefix: 'msess:', cursor });
-    for (const k of page.keys) {
-      const v = await env.KILN.get(k.name, 'json');
-      if (v && v.repo === repo && v.email === addr) await env.KILN.delete(k.name);
-    }
-    cursor = page.list_complete ? null : page.cursor;
-  } while (cursor);
-}
+const purgeMemberSessions = (env, repo, addr) => clearSessions(env, 'msess:', repo, addr);
 
 // ─── API tokens (headless scoped access — Phase 0 of the REST API) ──────────
 // atok:<sha256hex(secret)> → { id, repo, name, paths, keys, kind?, readonly, created, exp }
@@ -5144,7 +5229,7 @@ async function usagePing(request, env) {
   if (request.method !== 'POST') return plain(405, { error: 'POST only' });
   const limiter = env.RL_ROOMY || env.RL;
   if (limiter) {
-    const { success } = await limiter.limit({ key: `usage:${addressOf(request)}` });
+    const { success } = await limiter.limit({ key: `usage:${connectionGroup(addressOf(request))}` });
     if (!success) return tooOften(env, request, { limit: 'usage_address' });
   }
   const got = await readBodyCapped(request, PING_MAX_BYTES);
@@ -5242,8 +5327,8 @@ function contentsFile(cleanPath, repo) {
 // `startsWith` prefix yet lands on repo B. Any `..` segment, decoded, is
 // refused before it can slip past either.
 function proxyPathTraverses(ghPath) {
-  let decoded = ghPath;
-  try { decoded = decodeURIComponent(ghPath); } catch { /* keep raw */ }
+  let decoded;
+  try { decoded = decodeURIComponent(ghPath); } catch { return true; }   // what cannot be read cannot be judged
   return /(^|[/\\])\.\.([/\\]|$)/.test(decoded) || /%2e%2e/i.test(ghPath);
 }
 
@@ -5428,10 +5513,9 @@ async function ghProxy(request, env, ghPath) {
   if (owner) return ownerProxy(request, env, owner, ghPath);
   const sessId = request.headers.get('X-Kiln-Session') || '';
   if (!/^[a-f0-9]{64}$/.test(sessId)) return json({ error: 'missing session' }, 401);
-  const sess = await env.KILN.get(`esess:${sessId}`, 'json');
+  // The stored expiry counts, not only KV's TTL, and the People list as it is now (editorSession).
+  const sess = await editorSession(env, sessId);
   if (!sess) return json({ error: 'session expired' }, 401);
-  // Trust the stored expiry, not only KV's TTL.
-  if (sess.exp && sess.exp < Date.now()) return json({ error: 'session expired' }, 401);
   if (sess.role !== 'editor') return json({ error: 'not an editor session' }, 403);
   // Everything below reaches GitHub by the session's name. If that name now
   // answers as another repository than the one the session was made for,
@@ -5454,6 +5538,8 @@ async function ghProxy(request, env, ghPath) {
   }
 
   if (proxyPathTraverses(ghPath)) return json({ error: 'bad path' }, 400);
+  // A write says all it has to say in its body, and the body is what is checked below. Nothing beside it reaches GitHub.
+  if (!['GET', 'HEAD'].includes(request.method)) ghPath = ghPath.split('?')[0];
 
   if (!proxyAllowed(request.method, ghPath, sess.repo)) {
     return json({ error: 'path not allowed', path: ghPath }, 403);

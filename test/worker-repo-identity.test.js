@@ -230,7 +230,9 @@ test('KLR-08 the member sign-in check compares repositories, not spellings: an o
   db.exec("INSERT INTO sites (id, account_id, repo, origin, plan, status, created_at) VALUES ('s1', 'a1', ?, ?, 'cloud', 'active', 1)", NEW, ORIGIN);
   const code = 'c'.repeat(32);
   const w = world({ [`gcode:${code}`]: { name: 'Bea', days: 30, repo: OLD, origin: ORIGIN, email: BEA.email } }, { kiln_cloud: db });
-  await withFetch(github(renamed), async () => {
+  // The site itself is asked whose it is: its settings file still has the old name.
+  const site = async (url, init) => (url === `${ORIGIN}/assets/kiln-config.js` ? new Response(`window.KILN_CONFIG = { repo: '${OLD}' };`, { status: 200 }) : github(renamed)(url, init));
+  await withFetch(site, async () => {
     const r = await ask(w.env, 'POST', '/google/claim', { body: { code, origin: ORIGIN } });
     assert.equal(r.status, 200, JSON.stringify(r.json));
     assert.equal(r.json.ok, true);

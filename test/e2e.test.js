@@ -80,6 +80,7 @@ function staging({ files = FILES, token = 'owner-token', smoke = false, rename =
       if (intercept.fn) { const r = await intercept.fn(url, init); if (r) return r; }
       return url.startsWith(STAGING_WORKER) ? worker.fetch(new Request(url, init), env) : globalThis.fetch(url, init);
     },
+    kvGet: async (key) => kv.map.get(key) ?? null,
     kvPut: async (key, value, ttl) => { kvCalls.push(['put', key, ttl]); kv.map.set(key, value); },
     kvDelete: async (key) => { kvCalls.push(['delete', key]); kv.map.delete(key); },
     log: (l) => lines.push(l),
@@ -148,8 +149,9 @@ test('KLR-22 it leaves the repository as it found it: same head, same page, no b
   assert.deepEqual(s.gh.paths(), ['.kiln-e2e', '_templates/page.html', 'assets/site.css', 'index.html'], 'no upload, page or stylesheet left behind');
   assert.equal(s.gh.read('_templates/page.html'), STARTING_PAGE, 'the starting page is as it was');
   assert.equal([...s.kv.map.keys()].some(k => k.startsWith('esess:')), false);
-  assert.deepEqual(s.kvCalls.map(c => c[0]), ['put', 'put', 'put', 'put', 'delete', 'delete', 'delete', 'delete']);   // three editors and the one limited to some parts
-  assert.deepEqual(s.kvCalls.filter(c => c[0] === 'put').map(c => c[2]), [900, 900, 900, 900], 'sessions expire by themselves in 15 minutes even if cleanup never ran');
+  assert.deepEqual(s.kvCalls.map(c => c[0]), ['put', 'put', 'put', 'put', 'put', 'delete', 'delete', 'delete', 'delete', 'delete']);   // the People list with the run's editors, three of them, and the one limited to some parts
+  assert.equal(s.kv.map.has(`people:${REPO}`), false, 'the list is as it was: none');
+  assert.deepEqual(s.kvCalls.filter(c => c[0] === 'put').map(c => c[2]), [900, 900, 900, 900, 900], 'sessions expire by themselves in 15 minutes even if cleanup never ran');
 });
 
 test('KLR-22 a repository that is not marked as a test repository is never written to', async () => {

@@ -156,10 +156,12 @@ export function realIo(cfg) {
     const r = spawnSync(process.execPath, [path.join(ROOT, 'node_modules', 'wrangler', 'bin', 'wrangler.js'), ...args, '--binding', 'KILN', ...where],
       { cwd: path.join(ROOT, 'worker'), encoding: 'utf8', env: { ...process.env, CI: 'true', WRANGLER_SEND_METRICS: 'false' } });
     if (r.status !== 0) throw new Error(kvFailure(args, `${r.stderr || ''}\n${r.stdout || ''}`));
+    return r;
   };
   return {
     fetch: (url, init) => fetch(url, init),
-    kvPut: (key, value, ttl) => wrangler('kv', 'key', 'put', key, value, '--ttl', String(ttl)),
+    kvGet: (key) => { try { return wrangler('kv', 'key', 'get', key).stdout.trim() || null; } catch (err) { if (/404|not found/i.test(err.message)) return null; throw err; } },
+    kvPut: (key, value, ttl) => wrangler('kv', 'key', 'put', key, value, ...(ttl ? ['--ttl', String(ttl)] : [])),
     kvDelete: (key) => wrangler('kv', 'key', 'delete', key),
     log: (line) => console.log(line),
     sleep: (ms) => new Promise(r => setTimeout(r, ms)),
@@ -268,14 +270,35 @@ export async function repoReady(cfg, io, { step }) {
  * Short-lived editor sessions, written straight into the worker's KV (see the
  * note at the top of this file). `make(label, extra)` returns the editor's
  * transport through the worker; `keys` is what cleanup must delete.
+ *
+ * A session opens only what the repository's People list lets that person do,
+ * so `seats` ({ label: what they may do }) names everyone the run will sign in.
+ * They are added to the list once, before the first session: KV can go on
+ * answering an old list for a minute after it changes. `unseat()` puts the
+ * list back as it was.
  */
-export function editorSessions(cfg, io) {
+export function editorSessions(cfg, io, seats = {}) {
   const keys = [];
-  const make = async (label, extra = {}) => {
+  const LIST = `people:${cfg.repo}`, OURS = '@kilncms.invalid';
+  let before;   // the list as it was, once it has been read
+  const seat = async () => {
+    if (before !== undefined) return;
+    const was = await io.kvGet(LIST);
+    const theirs = was ? JSON.parse(was).filter(p => !String(p.email).endsWith(OURS)) : [];
+    await io.kvPut(LIST, JSON.stringify([...theirs, ...Object.entries(seats).map(([label, may]) => ({ email: `e2e-${label}${OURS}`, name: `Kiln E2E ${label}`, role: 'editor', days: 1, paths: [''], ...may }))]), theirs.length ? undefined : SESSION_TTL);
+    before = theirs;
+  };
+  const unseat = async () => {
+    if (before === undefined) return;
+    if (before.length) await io.kvPut(LIST, JSON.stringify(before)); else await io.kvDelete(LIST);
+  };
+  const make = async (label) => {
+    if (!seats[label]) throw new Error(`no seat for the editor "${label}"`);
+    await seat();
     const id = io.hex(32);
     const key = `esess:${id}`;
     keys.push(key);
-    await io.kvPut(key, JSON.stringify({ repo: cfg.repo, name: `Kiln E2E ${label}`, role: 'editor', email: `e2e-${label}@kilncms.invalid`, paths: [''], keys: [], features: null, mode: null, exp: io.now() + SESSION_TTL * 1000, ...extra }), SESSION_TTL);
+    await io.kvPut(key, JSON.stringify({ repo: cfg.repo, name: `Kiln E2E ${label}`, role: 'editor', email: `e2e-${label}@kilncms.invalid`, paths: [''], keys: [], features: null, mode: null, exp: io.now() + SESSION_TTL * 1000, ...seats[label] }), SESSION_TTL);
     const headers = { 'X-Kiln-Session': id, 'Content-Type': 'application/json' };
     return {
       id, name: `Kiln E2E ${label}`,
@@ -309,14 +332,14 @@ export function editorSessions(cfg, io) {
   };
   /** KV may take a moment to show a new key at the edge: wait until the worker knows this session. */
   const settle = async (editor) => {
-    for (let i = 0; i < 20; i++) {
+    for (let i = 0; i < 50; i++) {
       const res = await editor.raw('GET', `/repos/${cfg.repo}`);
       if (res.status !== 401) return;
       await io.sleep(1500);
     }
-    throw new Error('the worker still does not know the session after 30 seconds');
+    throw new Error('the worker still does not know the session after 75 seconds');
   };
-  return { make, makeOwner, settle, keys };
+  return { make, makeOwner, settle, keys, unseat };
 }
 
 /**
@@ -325,11 +348,12 @@ export function editorSessions(cfg, io) {
  * started, provided its head is a commit this run made. `same()` is the
  * caller's own last look (is the content what it was?).
  */
-export async function putBack({ cfg, io, record, owner, sessions, refsMade = [], start, lastOurs, wrote, run, same = async () => true }) {
+export async function putBack({ cfg, io, record, owner, sessions, unseat = async () => {}, refsMade = [], start, lastOurs, wrote, run, same = async () => true }) {
   const R = cfg.repo;
   for (const key of sessions) {
     try { await io.kvDelete(key); } catch (err) { record(`cleanup: end session ${key.slice(0, 14)}…`, false, `${err.message}; it expires by itself within 15 minutes`); }
   }
+  try { await unseat(); } catch (err) { record('cleanup: the People list is as it was', false, err.message); }
   if (sessions.length) io.log(`   ended ${sessions.length} editor session${sessions.length > 1 ? 's' : ''}`);
   if (!(owner && start)) return;
   for (const ref of refsMade) {
@@ -489,6 +513,7 @@ export async function followsARename({ cfg, io, owner, step, record, run, field,
     if (made.thread || made.schedule || made.token) {
       record('rename: what this step stored in the worker is removed again', left.length === 0, left.length ? `still there: ${left.join(', ')}. They are named "E2E ${run}"` : '');
     }
+    if (renamed) { try { await io.kvDelete(`people:${renamed}`); } catch { /* not under this name */ } }
     // Sessions the move ended are not there for cleanup to delete.
     if (tried && sessions) {
       for (const key of [...sessions]) {
@@ -510,7 +535,12 @@ export async function run(cfg, rawIo) {
   const getJson = async (url, headers = {}) => { const res = await io.fetch(url, { headers }); return { status: res.status, body: await res.json().catch(() => ({})) }; };
 
   const run = io.hex(4);
-  const editors = editorSessions(cfg, io);   // their KV keys are deleted at the end
+  const editors = editorSessions(cfg, io, {   // their KV keys are deleted at the end
+    default: {},
+    granted: { features: ['newpost', 'theme', 'draft', 'pagesettings', 'history', 'makeeditable'] },
+    suggest: { mode: 'suggest' },
+    parts: { keys: ['kiln_e2e_no_such_part_'] },
+  });
   const refsMade = [];       // 'heads/x' | 'tags/y' this run created
   let owner = null;          // direct transport with the maintainer's token
   let start = null;          // branch head before the first write
@@ -568,8 +598,8 @@ export async function run(cfg, rawIo) {
     let plain, granted, suggest;
     await step('three short-lived editor sessions made (default tools; New page + Theme; suggest-only)', async () => {
       plain = await editors.make('default');
-      granted = await editors.make('granted', { features: ['newpost', 'theme', 'draft', 'pagesettings', 'history', 'makeeditable'] });
-      suggest = await editors.make('suggest', { mode: 'suggest' });
+      granted = await editors.make('granted');
+      suggest = await editors.make('suggest');
       await editors.settle(plain);
     });
     const head = async () => (await owner.request('GET', `/repos/${R}/git/ref/${encodeURIComponent('heads/' + cfg.branch)}`)).object.sha;
@@ -661,7 +691,7 @@ export async function run(cfg, rawIo) {
     await refused('refused: a new page, without the New page tool', () => plain.raw('PUT', `${P}/contents/kiln-e2e-${run}.html`, { message: 'x', branch: cfg.branch, content: b64('<!doctype html><title>x</title><p>x</p>') }), 403, 'grant_required');
     await refused('refused: an editor limited to some parts of a page changing words outside them', async () => {
       // As People & access makes one who may edit only the named parts. No part of the test page has this name, so every change is outside it.
-      const limited = await editors.make('parts', { keys: ['kiln_e2e_no_such_part_'] });
+      const limited = await editors.make('parts');
       await editors.settle(limited);
       const cur = await getFile(limited.gh, R, 'index.html', cfg.branch);
       return limited.raw('PUT', `${P}/contents/index.html`, { message: 'x', branch: cfg.branch, sha: cur.sha, content: b64(cur.text.replace(/<\/body>/i, '<p>kiln e2e</p></body>')) });
@@ -785,7 +815,7 @@ export async function run(cfg, rawIo) {
     if (!(err instanceof Stop)) record('the run itself', false, err.message);
   } finally {
     // ── Put everything back, whatever happened ──
-    await putBack({ cfg, io, record, owner, sessions: editors.keys, refsMade, start, lastOurs, wrote, run,
+    await putBack({ cfg, io, record, owner, sessions: editors.keys, unseat: editors.unseat, refsMade, start, lastOurs, wrote, run,
       same: async () => (await getFile(owner, R, 'index.html', cfg.branch)).text === original });
   }
   return finish();

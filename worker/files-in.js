@@ -540,7 +540,7 @@ async function keyedSite(env, accountId, key) {
  * and `note` are startKept's. Answers startKept's answer, with `again: true`
  * when this key had already started the site (nothing is made then).
  */
-export async function filesStart(env, { accountId, name, key, plan = null, worker, by = '', sign, pkcs1 = null, register, forget = async () => {}, note = async () => {}, now = Date.now() } = {}) {
+export async function filesStart(env, { accountId, from = '', name, key, plan = null, worker, by = '', sign, pkcs1 = null, register, forget = async () => {}, note = async () => {}, now = Date.now() } = {}) {
   if (!keepsReady(env)) return refusal('not_set_up');
   if (plan != null && plan !== '' && plan !== 'hosting' && plan !== 'managed') return refusal('not_hosted');
   if (typeof key !== 'string' || !KEY.test(key)) return refusal('bad_key');
@@ -551,7 +551,7 @@ export async function filesStart(env, { accountId, name, key, plan = null, worke
   try { await env.kiln_cloud.prepare('DELETE FROM uploads WHERE account_id = ? AND ukey = ? AND NOT EXISTS (SELECT 1 FROM sites s WHERE s.id = uploads.site_id AND s.account_id = uploads.account_id AND s.kept = 1)').bind(accountId, key).run(); }
   catch { return refusal('not_set_up'); }
   return startKept(env, {
-    accountId, name, worker, by, sign, pkcs1, register, forget, note, now, empty: true,
+    accountId, from, name, worker, by, sign, pkcs1, register, forget, note, now, empty: true,
     about: ["Its files: from a folder or a .zip on the person's computer"],
     onMade: ({ id, branch }) => env.kiln_cloud.prepare("INSERT INTO uploads (site_id, account_id, ukey, branch, state, tries, created_at, updated_at) VALUES (?, ?, ?, ?, 'waiting', 0, ?, ?)")
       .bind(id, accountId, key, branch || 'main', now, now).run(),

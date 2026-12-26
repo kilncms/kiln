@@ -1010,6 +1010,7 @@ async function ownerAt(w, address) {
 }
 /** An invited editor reads a page of the site from `address`: the browser hands the answer to the page only when `allowed` is that address. */
 async function editorAt(w, address) {
+  await w.env.KILN.put('people:ada/club', JSON.stringify([{ email: 'sam@example.com', name: 'Sam', role: 'editor', days: 30, paths: [''] }]));
   await w.env.KILN.put(`esess:${EDITOR}`, JSON.stringify({ repo: 'ada/club', name: 'Sam', role: 'editor', email: 'sam@example.com', paths: [''], keys: [], features: null, mode: null }));
   const r = await call(w.env, 'GET', '/gh/repos/ada/club/contents/index.html', { session: EDITOR, headers: { Origin: address } });
   return { status: r.status, allowed: r.res.headers.get('Access-Control-Allow-Origin') };
