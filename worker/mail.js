@@ -9,6 +9,8 @@
  *   comes down soon  seven days before that day
  *   payment failed   a charge did not go through: the day editing stops if
  *                    none does, and where the bill is paid (card-failed.js)
+ *   something waits  suggestions and comments the owner has not answered, in
+ *                    one email with one button (waiting-notices.js)
  *   name servers     a hosted site that is being put on its owner's own
  *                    domain: the two name servers to enter where the domain
  *                    was bought
@@ -114,16 +116,20 @@ export const planOf = (plan) => (plan === 'managed' ? 'Kiln Cloud + hosting' : '
 /**
  * Paragraphs → the plain text and the simple HTML of one message. A line that is only a web address becomes a link.
  * `signed`: the last paragraph is the signature (the operator's name, and Kiln under it), so no "Kiln" line is added.
+ * A paragraph that is { label, link } is a button, and in the plain text the words with the link under them.
+ * `off`: { label, link }, the link in the small print that leads to where the email is switched off.
  * The postal address (POSTAL) is the last line of every message.
  */
-function message(subject, paragraphs, why, { signed = false } = {}) {
-  const text = `${paragraphs.join('\n\n')}\n\n${signed ? '' : 'Kiln\n'}${why}\n${POSTAL}\n`;
+function message(subject, paragraphs, why, { signed = false, off = null } = {}) {
+  const text = `${paragraphs.map(p => (typeof p === 'object' ? `${p.label}:\n${p.link}` : p)).join('\n\n')}\n\n${signed ? '' : 'Kiln\n'}${why}\n${off ? `${off.label}: ${off.link}\n` : ''}${POSTAL}\n`;
   const line = (l) => (/^https?:\/\/\S+$/.test(l) ? `<a href="${esc(l)}" style="color:#1d4ed8">${esc(l)}</a>` : esc(l));
   const html = [
     '<div style="font:16px/1.55 -apple-system,BlinkMacSystemFont,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#1d2330;max-width:560px">',
-    ...paragraphs.map(p => `<p style="margin:0 0 16px">${String(p).split('\n').map(line).join('<br>')}</p>`),
+    ...paragraphs.map(p => (typeof p === 'object'
+      ? `<p style="margin:24px 0"><a href="${esc(p.link)}" style="display:inline-block;background:#1d2330;color:#ffffff;text-decoration:none;font-weight:600;padding:12px 20px;border-radius:8px">${esc(p.label)}</a></p>`
+      : `<p style="margin:0 0 16px">${String(p).split('\n').map(line).join('<br>')}</p>`)),
     ...(signed ? [] : ['<p style="margin:24px 0 4px">Kiln</p>']),
-    `<p style="margin:${signed ? '24px 0 0' : '0'};color:#6b7280;font-size:13px">${esc(why)}</p>`,
+    `<p style="margin:${signed ? '24px 0 0' : '0'};color:#6b7280;font-size:13px">${esc(why)}${off ? ` <a href="${esc(off.link)}" style="color:#6b7280">${esc(off.label)}</a>` : ''}</p>`,
     `<p style="margin:4px 0 0;color:#6b7280;font-size:13px">${esc(POSTAL)}</p>`,
     '</div>',
   ].join('\n');
@@ -643,6 +649,58 @@ export function domainMovedMail({ name, tempUrl, dashboard }) {
     `To bring ${name} back, open your Kiln account page and set it up again on the site's row. We will then write to you again with the two name servers to enter.`,
     dashboard,
   ], whyLine(name));
+}
+
+/**
+ * A piece of somebody else's words for an email: one line, shortened at a word, and nothing a mail program would make
+ * a link of. A whole web address becomes "(link)"; a dot between letters, as in a site's bare name, gets a space after
+ * it, and an @ a space on each side. The caller still escapes it.
+ */
+export function plainPiece(v, max = 140) {
+  const s = String(v ?? '').slice(0, 4000)
+    .replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, ' ').replace(/\p{Cf}+/gu, '')
+    .replace(/[a-z][a-z0-9+.-]*:\/\/\S*/gi, '(link)').replace(/\bwww\.\S+/gi, '(link)').replace(/\b(?:mailto|tel|sms|javascript|data):(?=\S)/gi, '')
+    .replace(/([\p{L}\p{N}_-])[.\u3002\uff0e\uff61](?=[\p{L}\p{N}-]*\p{L})/gu, '$1. ').replace(/\s*@\s*/g, ' @ ')
+    .replace(/\s+/g, ' ').trim();
+  if (s.length <= max) return s;
+  const cut = s.slice(0, max), at = cut.lastIndexOf(' ');
+  return `${(at > max * 0.6 ? cut.slice(0, at) : cut).replace(/[\ud800-\udbff]$/, '').replace(/[\s,.;:]+$/, '')}\u2026`;
+}
+
+const countWords = (n, one, many = `${one}s`) => (n === 1 ? `1 ${one}` : `${n} ${many}`);
+const WAITING_SHOWN = 5;   // that many people and pages are named; the rest are counted
+/**
+ * Sent when suggestions or comments wait for a site's owner (waiting-notices.js), one email for all of them. `items`,
+ * the newest first: { kind: 'suggestion' | 'comment', by, path (the page's address on the site), words, n (changes in a
+ * suggestion, new messages in a comment's thread), reply }. `total`: how many wait, which may be more than `items`.
+ * `link`: the place in the editor where they are answered.
+ */
+export function waitingMail({ origin, items, total = items.length, link, dashboard }) {
+  const host = hostOf(origin);
+  const page = (path) => { const p = String(path || '/').replace(/\.html?$/i, '').replace(/(.)\/$/, '$1'); let read = p; try { read = decodeURIComponent(p); } catch { /* as it is written */ } return read === '/' ? 'the home page' : `the page ${plainPiece(read, 60)}`; };
+  const did = (g) => (g.kind === 'suggestion' ? `suggested ${g.n === 1 ? 'a change' : `${g.n} changes`}` : g.reply && g.items === 1 ? 'replied to a comment' : `left ${g.n === 1 ? 'a comment' : `${g.n} comments`}`);
+  // One line for a person on a page, however many they left there, with the newest of their words.
+  const groups = new Map();
+  for (const i of items) {
+    const by = plainPiece(i.by, 60) || 'Somebody', where = page(i.path), key = JSON.stringify([i.kind, by, where]);
+    const g = groups.get(key);
+    if (g) { g.n += i.n; g.items++; g.words = g.words || plainPiece(i.words); }
+    else groups.set(key, { kind: i.kind, by, where, n: i.n, items: 1, reply: !!i.reply, words: plainPiece(i.words) });
+  }
+  const all = [...groups.values()], shown = all.slice(0, WAITING_SHOWN);
+  const suggested = items.filter(i => i.kind === 'suggestion').length, said = items.length - suggested, only = total === 1 && all.length === 1 ? all[0] : null;
+  const rest = total - shown.reduce((n, g) => n + g.items, 0);
+  const many = total > items.length || (suggested && said);   // both kinds, or more than were read
+  const waits = total > items.length ? `${total} things wait` : [suggested && countWords(suggested, 'suggestion'), said && countWords(said, 'comment')].filter(Boolean).join(' and ') + (total === 1 ? ' waits' : ' wait');
+  return message(only ? `${only.by} ${did(only)} on ${host}` : many ? `${total} things wait for you on ${host}` : `${countWords(total, suggested ? 'suggestion' : 'comment')} wait for you on ${host}`, [
+    'Hello,',
+    `${waits} for you on ${host}.`,
+    ...shown.map(g => `${g.by} ${did(g)} on ${g.where}${g.words ? `:\n\u201c${g.words}\u201d` : '.'}`),
+    ...(rest > 0 ? [`And ${rest} more.`] : []),
+    ...(suggested ? ['Your site stays as it is until you approve a suggestion.'] : []),
+    { label: suggested ? (total === 1 ? 'See the suggestion' : 'See what waits') : (total === 1 ? 'See the comment' : 'See the comments'), link },
+  ], `You are getting this because ${host} is on Kiln Cloud with this email address. We gather what arrives, so you get one email and not one for each.`,
+  { off: { label: 'Turn these emails off', link: `${String(dashboard).replace(/\/+$/, '')}/#/account` } });
 }
 
 /**

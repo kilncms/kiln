@@ -30,6 +30,8 @@
  *                      one moves into the person's own GitHub (own-move.js, migration 0036). "test" is a third value:
  *                      on only for the accounts the operator left off the list as his own (his test accounts)
  *   CARD_FAILED_NOTE   one email to the customer, by itself, when a charge fails (card-failed.js)
+ *   WAITING_NOTICES    one email to a site's owner when suggestions or comments wait for them, and the count on the site's card
+ *                      in the dashboard (waiting-notices.js, migration 0047)
  *
  * Each is on only when its setting is exactly "on", there is a database, and
  * what it stands on is there too (said at each below). While one is off its
@@ -43,7 +45,7 @@ import { cardOn } from './customer-card.js';
 import { bringOn } from './bring.js';
 
 /** The settings, in the order above. */
-export const ENGAGE_SWITCHES = Object.freeze(['FIRST_QUESTIONS', 'ADDRESS_CONFIRM', 'LEAVING_QUESTIONS', 'CAME_FROM_PAGES', 'EDITOR_DAYS', 'SET_UP_FOR_ME', 'OPERATOR_COPY', 'AUTO_NOTES', 'REPLIES_IN', 'PROSPECTS', 'CARD_EARLY', 'USAGE_RECEIVER', 'ONE_ACCOUNT', 'OWN_HOST_MOVE', 'FORMS', 'CARD_FAILED_NOTE']);
+export const ENGAGE_SWITCHES = Object.freeze(['FIRST_QUESTIONS', 'ADDRESS_CONFIRM', 'LEAVING_QUESTIONS', 'CAME_FROM_PAGES', 'EDITOR_DAYS', 'SET_UP_FOR_ME', 'OPERATOR_COPY', 'AUTO_NOTES', 'REPLIES_IN', 'PROSPECTS', 'CARD_EARLY', 'USAGE_RECEIVER', 'ONE_ACCOUNT', 'OWN_HOST_MOVE', 'FORMS', 'CARD_FAILED_NOTE', 'WAITING_NOTICES']);
 
 const set = (env, name) => String(env?.[name] || '').trim() === 'on' && !!env?.kiln_cloud;
 
@@ -91,6 +93,8 @@ export const prospectsOn = (env) => set(env, 'PROSPECTS') && customerMailOn(env)
 export const cardEarlyOn = (env) => set(env, 'CARD_EARLY');
 /** One email to the customer when a charge fails (card-failed.js). Needs customer mail (the sender). Off: only the operator hears, as before. */
 export const cardFailedNoteOn = (env) => set(env, 'CARD_FAILED_NOTE') && customerMailOn(env);
+/** What waits for a site's owner is counted and told (waiting-notices.js). The count needs no customer mail; the email does, and sendWaiting asks. */
+export const waitingNoticesOn = (env) => set(env, 'WAITING_NOTICES');
 /** One person, one account (cloud.js, joins.js): a Google sign-in or an emailed link with a proved address joins the one account that has it. */
 export const oneAccountOn = (env) => set(env, 'ONE_ACCOUNT');
 /**

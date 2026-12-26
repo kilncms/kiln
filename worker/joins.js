@@ -148,7 +148,8 @@ export async function joinAccounts(env, kept, joined, by, { now = Date.now(), ad
         notes_token = CASE WHEN notes_token IS NULL THEN ${jv('notes_token')} ELSE notes_token END,
         notes_stopped_at = CASE WHEN ${stopEarlier} THEN ${jv('notes_stopped_at')} ELSE notes_stopped_at END,
         notes_stopped_by = CASE WHEN ${stopEarlier} THEN ${jv('notes_stopped_by')} ELSE notes_stopped_by END,
-        notes_paused_until = CASE WHEN ${jv('notes_paused_until')} IS NOT NULL AND (notes_paused_until IS NULL OR ${jv('notes_paused_until')} > notes_paused_until) THEN ${jv('notes_paused_until')} ELSE notes_paused_until END
+        notes_paused_until = CASE WHEN ${jv('notes_paused_until')} IS NOT NULL AND (notes_paused_until IS NULL OR ${jv('notes_paused_until')} > notes_paused_until) THEN ${jv('notes_paused_until')} ELSE notes_paused_until END${columns.includes('waiting_off_at') ? `,
+        waiting_off_at = COALESCE(waiting_off_at, ${jv('waiting_off_at')})` : ''}
       WHERE id = ?`, K),
     // 4. The rows that carry the account's id.
     ...['sites', 'forwards', 'registrations', 'kept_starts', 'conversions', 'activity', 'customer_log', ...(uploads ? ['uploads'] : [])]

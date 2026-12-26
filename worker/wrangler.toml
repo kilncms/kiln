@@ -112,6 +112,9 @@ CARD_EARLY = "off"
 # One email to a customer, by itself, when a charge fails: which site, the day editing stops, where the bill is paid
 # (card-failed.js). Needs customer mail. While it is anything but "on", only the operator hears of it.
 CARD_FAILED_NOTE = "off"
+# One email to a site's owner when suggestions or comments wait for them, and the count on the site's card in the dashboard
+# (waiting-notices.js, migration 0047). Off until the privacy page lists what is kept for it.
+WAITING_NOTICES = "off"
 USAGE_RECEIVER = "off"
 # The weekly anonymous ping a self-hosted copy sends (usage.js). Kiln's own service never sends it (it has the
 # kiln_cloud database); this says so in words too.
@@ -338,6 +341,7 @@ CARD_EARLY = "on"
 # (card-failed.js). Needs customer mail and a Stripe key that may read Invoices and Subscriptions. On since 2026-12-22, the
 # day the privacy page listed what it keeps; off, only the operator hears of it and nothing is kept for it.
 CARD_FAILED_NOTE = "on"
+WAITING_NOTICES = "on"
 # Anonymous usage counts from the open-source version (POST /usage/ping, usage.js) and, once a day, the public
 # npm and GitHub numbers; the operator reads them at GET /admin/cloud/usage (the admin's Insights).
 USAGE_RECEIVER = "on"
@@ -539,6 +543,7 @@ CARD_EARLY = "on"
 # (card-failed.js). Needs customer mail and a Stripe key that may read Invoices and Subscriptions. On since 2026-12-22, the
 # day the privacy page listed what it keeps; off, only the operator hears of it and nothing is kept for it.
 CARD_FAILED_NOTE = "on"
+WAITING_NOTICES = "on"
 # Anonymous usage counts from the open-source version (POST /usage/ping, usage.js) and, once a day, the public
 # npm and GitHub numbers; the operator reads them at GET /admin/cloud/usage (the admin's Insights).
 USAGE_RECEIVER = "on"
