@@ -7,9 +7,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { sameCode } from '../scripts/react-apps/same-code.mjs';
+import { attrsRefs, isLinkAddress, isPictureAddress, placeKind } from '../src/adapters/app-address.js';
 import {
   readReact, tallyReact, shownText, passingParts, appSettings, wordsPathFor, wordsImportFor, wordsFileText,
-  changeReact, checkReactChange, skippedPath, REASONS, TEXT_TAGS,
+  changeReact, checkReactChange, withWordsBack, skippedPath, REASONS, TEXT_TAGS,
 } from '../src/react-firstpass.js';
 
 const PATH = 'src/components/Hero.tsx';
@@ -123,7 +124,7 @@ test('react change: paths', () => {
 
 const LIST = 'const features = [\n  { icon: Zap, title: "Fast", text: \'It\\\'s quick\', href: "/fast" },\n  { icon: Star, title: "Good", text: `Very good`, href: "/good" },\n];\n';
 test('react change: a list written out in the file keeps its place and shape', () => {
-  const c = changed(comp('{features.map((feature) => (\n        <a key={feature.title} href={feature.href}>\n          <feature.icon className="w-4" />\n          <h3>{feature.title}</h3>\n          <p className="t">{feature.text}</p>\n        </a>\n      ))}', LIST));
+  const c = changed(comp('{features.map((feature) => (\n        <a key={feature.title} href={feature.href}>\n          <feature.icon className="w-4" />\n          <h3>{feature.title}</h3>\n          <p className="t">{feature.text}</p>\n        </a>\n      ))}', LIST), { attrs: false });
   assert.match(c.text, /\{ icon: Zap, title: kilnWords\.features\[0\]\.title, text: kilnWords\.features\[0\]\.text, href: "\/fast" \}/);
   assert.match(c.text, /features\.map\(\(feature, i\) => \(/);
   assert.ok(c.text.includes('<h3 data-kiln-source={`src/kiln/components/Hero.json#/features/${i}/title`}>{feature.title}</h3>'), c.text);
@@ -144,7 +145,7 @@ test('react change: lists inside lists, lists of words, objects, and the item th
   const c = changed(comp('{plans.map((plan) => <div><h3>{plan.name}</h3><ul>{plan.points.map((point) => <li key={point}>{point}</li>)}</ul></div>)}', plans));
   assert.deepEqual(c.words, { plans: [{ name: 'Free', points: ['One', 'Two'] }, { name: 'Pro', points: ['Three'] }] });
   assert.match(c.text, /\/plans\/\$\{i\}\/points\/\$\{index\}`/);
-  const d = changed(comp('{links.shop.map((l) => <a href={l.href}>{l.label}</a>)}<h2>{links.title}</h2>', 'const links = { title: "Shop", shop: [{ label: "New", href: "/new" }] };\n'));
+  const d = changed(comp('{links.shop.map((l) => <a href={l.href}>{l.label}</a>)}<h2>{links.title}</h2>', 'const links = { title: "Shop", shop: [{ label: "New", href: "/new" }] };\n'), { attrs: false });
   assert.deepEqual(d.words, { links: { title: 'Shop', shop: [{ label: 'New' }] } });
   assert.match(d.text, /<h2 data-kiln-source="src\/kiln\/components\/Hero\.json#\/links\/title">\{links\.title\}/);
   const e = changed('const quotes = [{ text: "One" }, { text: "Two" }];\nfunction Q() {\n  const [at, setAt] = useState(0);\n  const q = quotes[at];\n  const next = () => setAt((at + 1) % quotes.length);\n  return <p onClick={next}>{q.text}</p>;\n}\n');
@@ -349,4 +350,126 @@ test('react change: a compiler that is not Kiln\'s reads the same program before
     const [was, now] = await sameCode(PATH, code, c.text, c.words);
     assert.equal(now, was, c.text);
   }
+});
+
+// ── Pictures and link addresses ──────────────────────────────────────────────
+
+/** The first change, taken back with the words file as it is by then, and made again. */
+function again(code, words = null, options = {}) {
+  const c = changed(code, options), now = words ? words(structuredClone(c.words)) : c.words;
+  const back = withWordsBack(PATH, c.text, { words: now, wordsPath: c.wordsPath });
+  assert.ok(back, c.text);
+  const two = changeReact(PATH, back.text, { ...options, keep: back.keep });
+  assert.equal(checkReactChange({ path: PATH, before: back.text, after: two.text, words: JSON.parse(two.wordsText), ...options }), null, two.text);
+  return { c, now, two };
+}
+const attrsOf = (code, options) => readReact(code, PATH, options).attrs.map(a => `${a.kind} ${a.names.join('+')} ${a.value}`);
+
+test('react pictures: an address and a description that stand as strings', () => {
+  const c = changed(comp('<img src="/hero.jpg" alt="Bread &amp; butter" className="w-full" />\n      <h1>Words</h1>\n      <img src={"https://x.org/a?w=1"} />'));
+  assert.ok(c.text.includes('<img src={kilnWords.img.src} alt={kilnWords.img.alt} className="w-full" data-kiln-attrs="src/kiln/components/Hero.json#src=/img/src alt=/img/alt" />'), c.text);
+  assert.ok(c.text.includes('<img src={kilnWords.img_2.src} data-kiln-attrs="src/kiln/components/Hero.json#src=/img_2/src" />'), c.text);
+  assert.deepEqual(c.words, { img: { src: '/hero.jpg', alt: 'Bread & butter' }, h1: 'Words', img_2: { src: 'https://x.org/a?w=1' } });
+});
+
+test('react pictures: one the code imports stays, until the words file names another', () => {
+  const code = comp('<img src={hero} alt="" />', 'import hero from "@/assets/hero.jpg";\n');
+  const c = changed(code);
+  assert.ok(c.text.includes('<img src={kilnWords.img.src || hero} alt={kilnWords.img.alt} data-kiln-attrs='), c.text);
+  assert.deepEqual(c.words, { img: { src: '', alt: '' } });
+  const r = again(code, (w) => { w.img.src = '/images/new.jpg'; return w; });
+  assert.equal(r.two.text, r.c.text, 'the picture of the code is still there to go back to');
+  assert.deepEqual(r.two.words, r.now);
+  assert.deepEqual(attrsOf(comp('<img src={hero} />', 'import { hero } from "./pictures.jpg";\n')), []);
+  assert.deepEqual(attrsOf(comp('<img src={hero} />', 'import hero from "./hero";\n')), []);
+});
+
+test('react pictures: next/image only with a size of its own', () => {
+  const next = 'import Image from "next/image";\nimport hero from "./hero.png";\n';
+  assert.equal(attrsOf(comp('<Image src="/a.png" alt="A" width={10} height={10} /><Image src={hero} alt="A" fill />', next)).length, 2);
+  changed(comp('<Image src={hero} alt="A" fill />', next));
+  for (const jsx of ['<Image src={hero} alt="A" />', '<Image src={hero} alt="A" width={10} />', '<Image src={hero} alt="A" fill placeholder="blur" />', '<Image src="/a.png" alt="A" fill loader={x} />']) assert.deepEqual(attrsOf(comp(jsx, next)), [], jsx);
+});
+
+test('react pictures and links: left where code has a say', () => {
+  for (const jsx of ['<img src="/a.png" {...props} />', '<img src="/a.png" onError={x} />', '<img src="/a.png" srcSet="/b.png 2x" />', '<img ref={r} src="/a.png" />', '<img src={props.src} />', '<img src={`/a/${x}.png`} />',
+    '<picture><source srcSet="/a.webp" /><img src="/a.png" /></picture>', '<img src="data:image/png;base64,AAAA" />', '<img src="/api/picture" />',
+    '<a href="javascript:void(0)">x</a>', '<a href=" javascript:alert(1)">x</a>', '<a href="/a.pdf" download>x</a>', '<a href="#b" onClick={(e) => { e.preventDefault(); go(); }}>x</a>', '<a href="#b" onClick={props.go}>x</a>', '<a href={open ? "/a" : "/b"}>x</a>', '<a href="about">x</a>']) {
+    const r = readReact(comp(jsx), PATH);
+    assert.deepEqual(r.attrs, [], jsx);
+    assert.equal(r.more.picturesLeft + r.more.linksLeft, 1, jsx);
+  }
+  assert.deepEqual(attrsOf(comp('<a href="#b" onClick={() => setOpen(false)}>x</a>')), ['link href #b']);
+});
+
+test('react links: an address beside words, in a plain link and in the routers\' own', () => {
+  const c = changed(comp('<a href="tel:+1404">Call us</a>\n      <Button asChild><Link to="/menu">Menu <Arrow /></Link></Button>', 'import { Link } from "react-router-dom";\n'));
+  assert.ok(c.text.includes('<a href={kilnWords.linkTo.href} data-kiln-source="src/kiln/components/Hero.json#/a" data-kiln-attrs="src/kiln/components/Hero.json#href=/linkTo/href">{kilnWords.a}</a>'), c.text);
+  assert.ok(c.text.includes('<Link to={kilnWords.linkTo_2.href} data-kiln-pieces="src/kiln/components/Hero.json#/link?at=0" data-kiln-attrs="src/kiln/components/Hero.json#href=/linkTo_2/href">'), c.text);
+  const t = 'import { Link } from "@tanstack/react-router";\n';
+  assert.ok(changed(comp('<Link to="/menu">Menu</Link>', t)).text.includes('#page=/linkTo/href"'));
+  assert.deepEqual(attrsOf(comp('<Link to="/m/$id" params={{ id }}>Menu</Link>', t)), []);
+  const n = 'import Link from "next/link";\n';
+  assert.deepEqual(attrsOf(comp('<Link href="/menu">Menu</Link>', n)), ['link href /menu']);
+  assert.deepEqual(attrsOf(comp('<Link href="/menu">Menu</Link>', n), { typedRoutes: true }), []);
+});
+
+test('react pictures and links: those of a list, under a last key that says what they are', () => {
+  const code = comp('{team.map((p) => <li key={p.name}><img src={p.photo || "/none.png"} alt={p.name} /><b>{p.name}</b><a href={p.url} className={path === p.url ? "on" : ""}>Read</a></li>)}',
+    'import ann from "./ann.jpg";\nconst team = [\n  { name: "Ann", photo: ann, url: "https://ann.org" },\n  { name: "Bo", photo: "/bo.jpg", url: "/bo" },\n];\n');
+  const c = changed(code);
+  assert.ok(c.text.includes('{ name: kilnWords.team[0].name, photo: kilnWords.team[0].photo.src || ann, url: kilnWords.team[0].url.href }'), c.text);
+  assert.ok(c.text.includes('alt={p.name} data-kiln-attrs={`src/kiln/components/Hero.json#src=/team/${i}/photo/src`} />'), 'a name that is shown is words, and no description of its own');
+  assert.ok(c.text.includes('data-kiln-attrs={`src/kiln/components/Hero.json#href=/team/${i}/url/href`}>'), c.text);
+  assert.deepEqual(c.words.team, [{ name: 'Ann', photo: { src: '' }, url: { href: 'https://ann.org' } }, { name: 'Bo', photo: { src: '/bo.jpg' }, url: { href: '/bo' } }]);
+  const r = again(code, (w) => { w.team[0].photo.src = '/images/ann-2.jpg'; w.team[1].url.href = '/bob'; return w; });
+  assert.equal(r.two.text, r.c.text);
+  assert.deepEqual(r.two.words, r.now);
+  // The list's own key says it already; an address that is shown as words too, or handed on, stays.
+  assert.deepEqual(changed(comp('{l.map((x) => <a href={x.href}>{x.label}</a>)}', 'const l = [{ label: "One", href: "/one" }];\n')).words, { l: [{ label: 'One', href: '/one' }] });
+  assert.deepEqual(attrsOf(comp('{l.map((x) => <a href={x.href}>{x.href}</a>)}', 'const l = [{ href: "/one" }];\n')), []);
+  assert.deepEqual(attrsOf(comp('{l.map((x) => <a href={x.href} onClick={() => go(x.href)}>One</a>)}', 'const l = [{ href: "/one" }];\n')), []);
+});
+
+test('react pictures and links: an app marked before gets only those by a second pass', () => {
+  const code = comp('<img src="/a.png" alt="A" />\n      <a href="/b">Go</a>\n      <p>Words</p>\n      {l.map((x) => <a href={x.href}>{x.label}</a>)}', 'const l = [{ label: "One", href: "/one" }];\n');
+  const old = changed(code, { attrs: false });
+  assert.ok(!old.text.includes('data-kiln-attrs'));
+  const words = { ...old.words, p: 'Other words' };
+  const back = withWordsBack(PATH, old.text, { words, wordsPath: old.wordsPath });
+  const now = changeReact(PATH, back.text, { keep: back.keep });
+  assert.equal(checkReactChange({ path: PATH, before: back.text, after: now.text, words: JSON.parse(now.wordsText) }), null);
+  assert.deepEqual(now.words, { img: { src: '/a.png', alt: 'A' }, linkTo: { href: '/b' }, a: 'Go', p: 'Other words', l: [{ label: 'One', href: '/one' }] });
+  for (const m of old.text.match(/data-kiln-source=(?:"[^"]*"|\{`[^`]*`\})/g)) assert.ok(now.text.includes(m), m);
+});
+
+test('react check: a wrong mark or address is found', () => {
+  const code = comp('<img src="/a.png" alt="A" />\n      <a href="/b">Go</a>');
+  const c = changed(code), check = (text, words = c.words) => checkReactChange({ path: PATH, before: code, after: text, words });
+  assert.equal(check(c.text.replace('#src=/img/src alt=/img/alt', '#src=/img/alt alt=/img/src')), 'place');
+  assert.equal(check(c.text.replace('#src=/img/src alt=/img/alt', '#src=/img/src')), 'place');
+  assert.equal(check(c.text.replace('#href=/linkTo/href', '#page=/linkTo/href')), 'place');
+  assert.equal(check(c.text.replace(' data-kiln-attrs="src/kiln/components/Hero.json#href=/linkTo/href"', '')), 'place');
+  assert.equal(check(c.text, { ...c.words, linkTo: { href: '/other' } }), 'value');
+  assert.equal(check(c.text.replace('<img src', '<img loading="lazy" src')), 'attribute');
+  const pic = comp('<img src={hero} />', 'import hero from "./hero.jpg";\nimport other from "./other.jpg";\n'), p = changed(pic);
+  assert.notEqual(checkReactChange({ path: PATH, before: pic, after: p.text.replace('|| hero', '|| other'), words: p.words }), null);
+});
+
+test('app addresses: what may stand at a place that is used as one', () => {
+  for (const v of ['/a', '/', '#', '#menu', '/#menu', '?x=1', 'https://x.org/a', 'http://x.org', 'mailto:a@b.org', 'tel:+1 404'.replace(' ', ''), 'sms:123']) assert.ok(isLinkAddress(v), v);
+  for (const v of ['', 'about', 'javascript:alert(1)', 'JaVaScRiPt:alert(1)', ' javascript:x', 'java\nscript:x', 'java\tscript:x', '\u0001javascript:x', '\u200bjavascript:x', 'data:text/html,x', 'vbscript:x', 'blob:x', 'file:///x', '//evil.org', '/\\evil.org', '\\\\evil.org', 'https:/x', 'https://a@b.org', 'https://', 'mailto:', 5, null, `/${'a'.repeat(3000)}`]) assert.ok(!isLinkAddress(v), JSON.stringify(v));
+  for (const v of ['/a.png', '/lovable-uploads/a b.JPG', '/a.svg?v=2', 'https://x.org/photo?w=1']) assert.ok(isPictureAddress(v), v);
+  for (const v of ['', '/a', '/api/x', '//x.org/a.png', '/../a.png', '/%2e%2e/a.png', '/a\\b.png', 'http://x.org/a.png', 'data:image/png;base64,A', 'javascript:x.png', 'a.png', 'blob:https://x.org/a.png']) assert.ok(!isPictureAddress(v), JSON.stringify(v));
+  assert.deepEqual(attrsRefs('src/kiln/A.json#src=/img/src alt=/img/alt'), [{ name: 'src', ref: 'src/kiln/A.json#/img/src' }, { name: 'alt', ref: 'src/kiln/A.json#/img/alt' }]);
+  assert.deepEqual(attrsRefs('src/kiln/A.json#page=/link/href'), [{ name: 'page', ref: 'src/kiln/A.json#/link/href' }]);
+  for (const m of ['', 'src/kiln/A.json#/img/src', 'src/kiln/A.json#src=/h1', 'src/kiln/A.json#src=/img/href', 'src/kiln/A.json#src=/a/src src=/b/src', 'src/kiln/A.json#onclick=/a/src']) assert.equal(attrsRefs(m), null, m);
+  assert.equal(placeKind(['team', '0', 'photo', 'src']), 'src');
+  assert.equal(placeKind(['href']), null, 'a text that is only called that stands at the top');
+});
+
+test('react pictures and links: another compiler reads the same program', async () => {
+  const code = comp('<img src={hero} alt="A &amp; B" /><a href="/b">Go</a>{l.map((x) => <a href={x.url}><img src={x.pic} alt="" /></a>)}', 'import hero from "./hero.jpg";\nconst l = [{ url: "/one", pic: hero }, { url: "/two", pic: "/two.png" }];\n');
+  const c = changed(code), [was, now] = await sameCode(PATH, code, c.text, c.words);
+  assert.equal(was, now);
 });
