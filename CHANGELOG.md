@@ -69,7 +69,7 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A picture for shared links is written with its whole address and as a JPEG. A path alone, as before, is ignored by most
   services that show a shared link.
 - In the Suggestions panel one very long word pushed Review, Decline and Approve out of reach.
-- In Safari on a computer the last button of the text toolbar fell to a second row.
+- In Safari and Firefox on a computer the last button of the text toolbar fell to a second row.
 - On a phone the last line of a page could lie under the pencil and Publish with no way to scroll it clear, so it could not
   be touched.
 - **Mark what can be edited**, in an app made with Lovable, Bolt or v0: a text that the code spells out as a type
