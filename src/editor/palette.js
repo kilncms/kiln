@@ -14,6 +14,7 @@ const ACTIONS = [
   { id: 'kiln-findreplace', label: 'Find & replace' },
   { id: 'kiln-newpost', label: 'New post or page' },
   { id: 'kiln-menu', label: 'Site menu' },
+  { id: 'kiln-siteicon', label: 'Site icon: the small picture in a browser’s tab' },
   { id: 'kiln-pagesettings', label: 'Page settings' },
   { id: 'kiln-makeblock', label: 'Make text or images editable' },
   // `withForms`: its words where the service says this site may have forms (deps.formsOn).

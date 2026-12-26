@@ -7195,6 +7195,82 @@ async function runLook(browser, size) {
 }
 
 /**
+ * The site's icon ("site icon"): chosen from the site's own pictures, cut to a square or kept whole, shown in its three
+ * places, and written on every page in one change. An invited editor is not offered it.
+ */
+async function runIcon(browser, size) {
+  const scope = `${size.width}x${size.height} site icon`;
+  const page0 = (title, up, icon) => `<!doctype html>\n<html lang="en"><head>\n  <meta charset="utf-8">\n  <title>${title}</title>${icon}\n  <meta name="viewport" content="width=device-width,initial-scale=1">\n</head><body><main><h1 data-cms="t">${title}</h1><img src="${up}assets/mark.png" alt="" data-cms="pic" width="120"></main><script src="${up}assets/kiln-config.js"></script><script src="${up}assets/kiln.js" defer></script></body></html>\n`;
+  const old = '\n  <link rel="icon" type="image/svg+xml" href="/vite.svg">';
+  const first = { 'index.html': page0('The Mill', '/', old), 'about.html': page0('About', '/', ''), 'news/one.html': page0('One', '../', old), 'assets/mark.png': 'not read from here' };
+  const shape = await (async () => {
+    const page = await browser.newPage();
+    const url = await page.evaluate(() => { const c = document.createElement('canvas'); c.width = 900; c.height = 300; const g = c.getContext('2d'); g.fillStyle = '#c2410c'; g.beginPath(); g.arc(450, 150, 140, 0, 7); g.fill(); g.fillStyle = '#1e3a8a'; g.fillRect(0, 130, 260, 40); return c.toDataURL('image/png'); });
+    await page.close();
+    return Buffer.from(url.split(',')[1], 'base64');
+  })();
+  for (const invited of [false, true]) {
+    const g = fakeGitHub({ repo: 'acme/site', files: first, author: { name: 'Rosa (via Kiln)', email: 'a@b.c', date: '2026-12-01T10:00:00' } });
+    const text = () => Object.fromEntries(g.paths().map(f => [f, g.read(f)]));
+    const own = await ownSite(browser, size, { name: invited ? 'icon-editor' : 'icon', css: 'body{margin:0;font:18px/1.6 system-ui}main{padding:80px 6vw 240px}', invited, files: text(),
+      more: async ({ p, m, req, w }) => {
+        if (!p.startsWith('/gh/repos/')) return null;
+        const u = new URL(req.url()), r = await g.handler(`https://api.github.com${u.pathname.slice(3)}${u.search}`, { method: m, body: req.postData() || undefined });
+        if (r && m !== 'GET') w.files = text();
+        return r ? { r } : null;
+      } });
+    const { page, press, shot, w } = own, m = page.locator('#kiln-modal').last();
+    await own.context.route('**/assets/mark.png', (route) => route.fulfill({ contentType: 'image/png', body: shape }));
+    await own.context.route('**/vite.svg', (route) => route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10" fill="#646cff"/></svg>' }));
+    const until = async (fn, ms = 8000) => { for (let i = 0; i < ms / 100; i++) { if (await fn()) return true; await page.waitForTimeout(100); } return false; };
+    const words = async (id) => page.locator(id).innerText();
+    try {
+      await own.go('index.html');
+      await page.keyboard.press(process.platform === 'darwin' ? 'Meta+k' : 'Control+k');
+      const input = page.locator('.kiln-pal-input, #kiln-pal input').first();
+      await input.waitFor({ state: 'visible', timeout: 5000 });
+      await input.fill('site icon');
+      const row = page.locator('.kiln-pal-item', { hasText: 'Site icon' });
+      if (invited) { check(scope, 'an invited editor is not offered the site’s icon', !(await row.count()) && !(await page.locator('#kiln-siteicon').count())); continue; }
+      await press(row.first());
+      await page.locator('#kiln-icon-pick').waitFor({ state: 'visible', timeout: 5000 });
+      const shown = () => page.locator('#kiln-modal [data-icon="48"]').first().evaluate(e => e.style.backgroundImage);
+      check(scope, 'the icon the site has is in all three places, and there is nothing to save yet', /vite\.svg/.test(await shown()) && await page.locator('#kiln-icon-go').isDisabled() && (await words('[data-icon-title]')) === 'The Mill');
+      await press(page.locator('#kiln-icon-pick'));
+      await press(page.locator('#kiln-pick-tab-site'));
+      await press(page.locator('.kiln-pick-tile').first());
+      await page.locator('.kiln-crop-keep').waitFor({ state: 'visible', timeout: 6000 });
+      const f = await box(page.locator('.kiln-crop-keep'));
+      check(scope, 'a wide picture is cut to a square, and can be kept whole', Math.abs(f.width / f.height - 1) < 0.03 && /For an icon[\s\S]*The whole picture/.test(await m.innerText()), JSON.stringify(f));
+      await press(page.locator('.kiln-crop-shapes button', { hasText: 'The whole picture' }));
+      await press(page.locator('#kiln-crop-go'));
+      const wholeOne = await until(async () => /^url\("data:image\/png/.test(await shown())) && await shown();
+      await press(page.locator('#kiln-icon-pick'));
+      await press(page.locator('#kiln-pick-tab-site'));
+      await press(page.locator('.kiln-pick-tile').first());
+      await page.locator('.kiln-crop-keep').waitFor({ state: 'visible', timeout: 6000 });
+      await press(page.locator('#kiln-crop-go'));
+      check(scope, 'both ways it is shown at once', !!wholeOne && await until(async () => { const now = await shown(); return /^url\("data:image\/png/.test(now) && now !== wholeOne; }));
+      const wide = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth }));
+      check(scope, 'nothing goes sideways', wide.sw === wide.cw, JSON.stringify(wide));
+      const low = size.width < 500 ? await m.locator('button:visible').evaluateAll(els => els.filter(e => e.getBoundingClientRect().height < 43.5).map(e => e.innerText)) : [];
+      check(scope, 'its buttons are large enough for a finger', !low.length, low.join());
+      await shot('chosen');
+      const was = new Map(g.paths().map(x => [x, g.read(x)]));
+      await press(page.locator('#kiln-icon-go'));
+      check(scope, 'Save says on how many pages it is', await until(async () => /Saved on 3 pages ✓/.test(await words('#kiln-icon-status'))), await words('#kiln-icon-status'));
+      const changed = g.paths().filter(x => g.read(x) !== was.get(x)), pngs = changed.filter(x => /^assets\/uploads\/site-icon-\w+-(?:48|180|192)\.png$/.test(x));
+      check(scope, 'one change: the three pages and three small files', changed.length === 6 && pngs.length === 3 && g.commits.size === 2, changed.join(' '));
+      check(scope, 'each page names it the way it finds its own files, and the old one is gone', /href="\/assets\/uploads\/site-icon-/.test(g.read('index.html')) && /href="\.\.\/assets\/uploads\/site-icon-/.test(g.read('news/one.html')) && !/vite\.svg/.test(g.read('index.html') + g.read('news/one.html')) && /<title>About<\/title>\n  <link rel="icon"/.test(g.read('about.html')));
+      const head = [...g.blobs.values()].filter(b => b[0] === 0x89 && b[1] === 0x50).map(b => [b.readUInt32BE(16), b.readUInt32BE(20)]).sort((a, b) => a[0] - b[0]);
+      check(scope, 'the files are pictures of 48, 180 and 192 pixels', JSON.stringify(head) === '[[48,48],[180,180],[192,192]]', JSON.stringify(head));
+      check(scope, 'this tab shows it at once', await page.evaluate(() => [...document.querySelectorAll('head link[rel~="icon"]')].map(l => l.href.slice(0, 15)).join()) === 'data:image/png;');
+      check(scope, 'no script errors', w.errors.length === 0, w.errors.join(' | ').slice(0, 300));
+    } finally { await own.context.close(); }
+  }
+}
+
+/**
  * A page gets another address ("an address"): Page settings, the question, the change of the site, the way to the page
  * once it is live, and its History, which goes on at the old address. The wide pass is on a host that reads
  * `_redirects`, the narrow one on a host that does not. Then a page made from the site's own template goes into the
@@ -8115,6 +8191,7 @@ try {
   // a page deleted with its address leading on, the check of the whole site, and the whole site back to an earlier day
   for (const size of [SIZES[0], SIZES[1]]) await guarded(`${size.width}x${size.height} the whole site`, () => runWholeSite(browser, size));
   for (const size of [{ width: 1280, height: 900 }, { width: 390, height: 844 }]) await guarded(`${size.width}x${size.height} page settings`, () => runLook(browser, size));
+  for (const size of [{ width: 1280, height: 900 }, { width: 390, height: 844 }]) await guarded(`${size.width}x${size.height} site icon`, () => runIcon(browser, size));
   for (const size of [{ width: 1280, height: 900 }, { width: 390, height: 844 }]) await guarded(`${size.width}x${size.height} an address`, () => runAddress(browser, size));
   // the form a copied site still shows, made to work where it stands
   for (const size of [SIZES[0], SIZES[2]]) await guarded(`${size.width}x${size.height} old form`, () => runOldForm(browser, size));

@@ -59,6 +59,7 @@ import { initAssist, openAssistMenu, assistAltText, draftFill } from './assist.j
 import { initBlocks } from './blocks.js';
 import { widest } from '../srcset.js';
 import { CROP_CSS, askCrop, canCrop, cutOut, cutsOff, placeShape } from './crop-picture.js';
+import { ICON_CSS, iconFiles, iconHtml, iconSaved, iconStep, saveIconEverywhere, showIcon } from './site-icon-panel.js';
 import { LOOK_CSS, SHARED, drawLook, wholeAddress, lookHtml, sharedFile, titleBeside } from './page-look.js';
 import { FRAMES_CSS, addFrame, changeFrame, frameRow, initFrames } from './video-map.js';
 import { publishLabel, editCommitMessage, setCommitMessage, setCommitLine, goingLiveLabel, TAKES, sayLonger, initGuide, guideSync, guidePublished, guideUndone, guideWaiting, START_URL, START_LABEL } from './firstrun.js';
@@ -9624,33 +9625,89 @@ function shownPicture(address) {
   try { const u = new URL(address, location.href); return state.sharedHere?.get(u.pathname) || (/^\/assets\//.test(u.pathname) && /^https?:$/.test(u.protocol) ? location.origin + u.pathname : u.href); } catch { return ''; }
 }
 
-/**
- * "Choose a picture…" for the link somebody shares: one from this device or
- * one of the site's, the part of it that shows, and `put({ url, base64 })`.
- * The panel it was opened from is set aside meanwhile, as it is.
- */
+/** "Choose a picture…" for the link somebody shares: the picture, the part of it that shows, and `put({ url, base64 })`. */
 function pickShared(say, put) {
-  const over = (html, opts = {}) => { const d = modal(html, { ...opts, over: true }); d.classList.add('kiln-keeps-edit'); return d; };
-  const take = async (bmp) => {
+  pickPicture('The picture for shared links', say, async (bmp, over) => {
     const cut = await askCrop({ modal: over, bmp, place: SHARED.w / SHARED.h, named: 'For a shared link', title: 'Which part shows', button: 'Use this part' });
     if (cut) put(await sharedFile(bmp, cut));
-  };
+  });
+}
+
+/**
+ * A picture from this device or one of the site's, handed to `take(bmp, over)`
+ * (`over`: opens a dialog over this one). The panel it was opened from is set
+ * aside meanwhile, as it is.
+ */
+function pickPicture(title, say, took) {
+  const over = (html, opts = {}) => { const d = modal(html, { ...opts, over: true }); d.classList.add('kiln-keeps-edit'); return d; };
+  const take = (bmp) => took(bmp, over);
   const unread = 'That picture could not be read. Choose a JPEG, PNG or WebP picture.';
   openImagePicker({
-    modal: over, title: 'The picture for shared links',
+    modal: over, title,
     upload: () => {
       const input = document.createElement('input');
       input.type = 'file';
       input.accept = 'image/*';
-      input.onchange = () => { if (input.files[0]) createImageBitmap(input.files[0]).then(take).catch((err) => { console.warn('[kiln] shared picture', err); say(unread); }); };
+      input.onchange = () => { if (input.files[0]) createImageBitmap(input.files[0]).then(take).catch((err) => { console.warn('[kiln] picture', err); say(unread); }); };
       input.click();
     },
-    choose: (image) => { urlToBitmap(image.url).then(take).catch((err) => { console.warn('[kiln] shared picture', err); say(unread); }); },
+    choose: (image) => { urlToBitmap(image.url).then(take).catch((err) => { console.warn('[kiln] picture', err); say(unread); }); },
     request: cfg.sandbox ? null : (method, at) => state.gh.request(method, at),
     stopped, repo: cfg.repo, branch: cfg.branch || 'main', root: cfg.root || '',
     paths: mode === 'editor' ? (state.scope?.paths || null) : null,
     pageImages,
   });
+}
+
+// ─── The site's icon ─────────────────────────────────────────────────────────
+
+/** Its owner's, on a site whose pages are files: it is a line in the head of each of them. */
+function offersSiteIcon() { return mode === 'admin' && !cfg.sandbox && cfg.mode !== 'source'; }
+
+function siteIconPanel() {
+  const m = modal(iconHtml), $ = (id) => m.querySelector('#kiln-icon-' + id), status = $('status'), seen = lookedAt();
+  const host = location.host.replace(/^www\./, ''), now = { title: document.title || host, site: seen.site || host, host };
+  let files = null, stamp = '';   // one name for one picture, so that a second press goes on where the first one stopped
+  const show = () => {
+    showIcon(m, { ...now, at: (px) => (files ? files.find(f => f.px === px).url : px === 180 ? document.querySelector('head link[rel~="apple-touch-icon"][href]')?.href || seen.icon : seen.icon) });
+    $('go').disabled = !files;
+    $('pick').textContent = files || seen.icon ? 'Another picture…' : 'Choose a picture…';
+  };
+  show();
+  $('pick').onclick = () => pickPicture('The picture for the site’s icon', (says) => { status.textContent = says; }, async (picked, over) => {
+    const { width: w, height: h } = picked;
+    let part = { x: 0, y: 0, w, h };
+    if (Math.abs(w / h - 1) > 0.03) {
+      part = await askCrop({ modal: over, bmp: picked, place: 1, named: 'For an icon', title: 'Which part shows', button: 'Use this part' });
+      if (!part) return;
+    }
+    // "The whole picture" keeps a wide mark whole, with space around it (site-icon-panel.js fitted).
+    files = iconFiles(picked, part); stamp = Date.now().toString(36); status.textContent = '';
+    show();
+  });
+  $('go').onclick = async () => {
+    const branch = cfg.branch || 'main';
+    $('go').disabled = $('pick').disabled = true;
+    try {
+      const done = await whileSending(() => saveIconEverywhere({ gh: state.gh, repo: cfg.repo, branch, root: cfg.root || '', here: state.page.path || '', files, stamp, onStep: (s) => { status.textContent = iconStep(s); } }));
+      status.textContent = iconSaved(done);
+      if (done.err) $('go').disabled = false;
+      if (!done.commit) return;
+      const here = done.changed.find(c => c.path === state.page.path);
+      if (here) {
+        if (state.page.text !== undefined) await loadPageSource();
+        journalAdd({ type: 'compare', target: location.pathname, expect: djb2(here.text), desc: 'Site icon', sha: done.commit.sha });
+      }
+      // This tab shows it at once.
+      for (const l of document.querySelectorAll('head link[rel~="icon"]')) l.remove();
+      const l = document.head.appendChild(document.createElement('link'));
+      l.rel = 'icon'; l.href = files[0].url;
+    } catch (err) {
+      console.error('[kiln] site icon', err);
+      status.textContent = stopped(err, 'saved') || notDone('The icon was not saved.', err);
+      $('go').disabled = false;
+    } finally { $('pick').disabled = false; }
+  };
 }
 
 /**
@@ -11934,6 +11991,7 @@ function renderAdminBar() {
         <button id="kiln-palette-btn" class="kiln-fab-item">Search &amp; jump <span class="kiln-pal-kbd">⌘K</span></button>
         <button id="kiln-menu" class="kiln-fab-item">Site menu</button>
         <button id="kiln-theme" class="kiln-fab-item">Theme</button>
+        ${offersSiteIcon() ? '<button id="kiln-siteicon" class="kiln-fab-item">Site icon</button>' : ''}
         <button id="kiln-findreplace" class="kiln-fab-item">Find &amp; replace</button>
         ${mode === 'admin' || cfg.sandbox ? '<button id="kiln-suggestions" class="kiln-fab-item">Suggestions <span id="kiln-sug-badge" hidden></span></button>' : ''}
         <button id="kiln-mysuggestions" class="kiln-fab-item" hidden>${escapeHtml(MY_TITLE)}</button>
@@ -12152,6 +12210,7 @@ function renderAdminBar() {
   fab.querySelector('#kiln-newpost').onclick = close(() => (generated() ? newEntryPanel({ collection: state.pageEntry?.collection }) : newContent()));
   fab.querySelector('#kiln-menu').onclick = close(menuEditor);
   fab.querySelector('#kiln-theme').onclick = close(openThemePanel);
+  if (offersSiteIcon()) fab.querySelector('#kiln-siteicon').onclick = close(siteIconPanel);
   fab.querySelector('#kiln-history').onclick = close(() => (generated() ? sourceHistoryPanel() : historyPanel()));
   fab.querySelector('#kiln-done').onclick = close(doneEditing);
   fab.querySelector('#kiln-discard').onclick = close(discardEdits);
@@ -14084,6 +14143,6 @@ body:has(#kiln-topbar){padding-top:56px!important}
 #kiln-previewbar>span{flex:1 1 100%}
 #kiln-previewbar button{flex:1 1 0}
 #kiln-scope-note,#kiln-presence{max-width:60vw;bottom:calc(14px + env(safe-area-inset-bottom,0px))}
-}` + publishSheetCss(MOBILE_MQ) + imagePickerCss(MOBILE_MQ) + FRAMES_CSS + CROP_CSS + LOOK_CSS;
+}` + publishSheetCss(MOBILE_MQ) + imagePickerCss(MOBILE_MQ) + FRAMES_CSS + CROP_CSS + LOOK_CSS + ICON_CSS;
   document.head.appendChild(style);
 }

@@ -22,6 +22,8 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Page settings show how the page looks from outside**: about how Google shows it, and as a link somebody shares, while
   you type. The picture of the shared link is chosen there, from your device or from the site, with the part of it that
   shows. The owner can keep a page out of search engines with one tick, which also takes it out of the sitemap.
+- **Site icon.** The owner chooses the small picture in a browser's tab, in a search and on a phone's home screen, sees it in
+  all three places first, and it goes on every page in one change. For sites made of HTML pages.
 - **Videos and maps.** "Add a section" has Video (a link from YouTube or Vimeo) and Map (an address, or a link from
   Google Maps or OpenStreetMap). A video or map from these sites that was on the page before has a "Change video" button
   while you are signed in: another link, another name for people who can't see it, or off the page. The service lets an

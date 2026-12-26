@@ -16,7 +16,7 @@
  */
 
 const IMAGE_RE = /\.(png|jpe?g|webp|avif|gif|svg)$/i;
-const ICON_RE = /^(favicon|apple-touch-icon|android-chrome|mstile|safari-pinned-tab)/i;
+const ICON_RE = /^(favicon|site-icon-|apple-touch-icon|android-chrome|mstile|safari-pinned-tab)/i;
 const PER_PAGE = 24;
 
 // ─── pure helpers ────────────────────────────────────────────────────────────

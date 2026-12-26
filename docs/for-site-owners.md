@@ -511,6 +511,13 @@ Two things worth knowing:
   gets one with the owner's next new page, when the site's own address is known, and
   `robots.txt` names it. Pages that ask search engines to stay away (`noindex`), members
   pages and templates are not listed.
+- **Site icon** — the small picture in a browser's tab, beside the site's name in a search,
+  and on a phone's home screen. In the menu under Whole site: choose a picture from your
+  device or from the site, the part of it that shows, or the whole of it, and see it in the
+  three places. **Save to all pages** writes it on every page in one commit and takes the old
+  icon's lines out. Search engines and phones show the new one after some days or weeks. Only
+  the owner has it, on a site made of HTML pages; a site that is built from content files, or
+  is an app, keeps its icon in its own code.
 - **Where a deleted page's address leads** — the question before a delete asks where
   visitors go who still have the address: the home page, another page, or nowhere. The
   lines for it go into `_redirects`, at the top, under a comment that starts with
