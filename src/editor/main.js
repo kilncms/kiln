@@ -119,7 +119,8 @@ import { listAsFile, ListLoss, LIST_NOT_WHOLE, LIST_NOT_WHOLE_DRAFT } from './li
 import { holdsBlocks, BLOCK_CMDS, NO_LIST_HERE, NO_FORMAT_HERE, NO_LIST_TITLE, holdsBlockMarkup, inlineHtml, isBlockTag } from './one-paragraph.js';
 import { richHtml, headingsOf } from './paste-rich.js';
 import { newWords, newDetails } from './new-words.js';
-import { pressList, afterUndo, backspaceInList, endOf, holdsLoose, pressedLook, tidyTyped, withoutLooks, newSteps } from './list-button.js';
+import { pressList, afterUndo, backspaceInList, endOf, holdsLoose, tidyTyped, newSteps } from './list-button.js';
+import { copyOf, newWatch, noteBefore, noteInput, pressedLook, withoutLooks } from './typed-looks.js';
 import { notForText, showAsKept } from './looks.js';
 import { askFirst, askWhich, tell, ownDialogCopy } from './own-dialogs.js';
 import { offersWholePage, wholePagePass, wholePageWrite, wholePageCopy, wholePageMessage, servesMarks, wholePageNote, fileIsBehind,
@@ -277,7 +278,7 @@ const state = {
 // stack works at the "committed change" level, like Canva's.
 const editHistory = { undo: [], redo: [] };
 let undoBucket = null;   // when set, stagePending records into this composite entry
-let openedWith = { loose: true, was: null, pressed: new Set(), steps: newSteps() };   // the part being typed in: as it was opened (did it hold words in no paragraph? every look that is its own), the looks pressed for since, and what the list buttons did (list-button.js)
+let openedWith = { loose: true, was: null, ...newWatch(), steps: newSteps() };   // the part being typed in: as it was opened (did it hold words in no paragraph? every look that is its own), what the person did since (typed-looks.js), and what the list buttons did (list-button.js)
 let activeOriginalHtml = null;   // the currently-edited element's own pre-edit HTML, as the file would hold it (for Esc)
 
 /** Group several stagePending calls into ONE undo entry (e.g. a multi-section restore). */
@@ -2188,7 +2189,7 @@ document.addEventListener('pointerup', (e) => {
   if (!from || Math.hypot(e.clientX - from.x, e.clientY - from.y) > 10) return;
   // A button gets its click, and the bar folds then. Folding it now moves the page under the finger, and Safari
   // gave the click to what had come to lie there: Undo did nothing.
-  if (!e.target.closest?.('.kiln-item-ctl, button, a[href], input, select, textarea, [role="button"]')) closeItemControls();
+  if (!e.target.closest?.('.kiln-item-ctl, button:not(:disabled), a[href], input, select, textarea, [role="button"]')) closeItemControls();
 }, true);
 
 /** Comma-tags on a repeat block → visitors get automatic filter pills. */
@@ -2713,7 +2714,7 @@ function stageContainer(container, key) {
  */
 function opening(el, key = null) {
   const was = [el.innerHTML, key && activeOriginalHtml, key && state.undoBase.get(key)].filter(h => typeof h === 'string');
-  return { loose: holdsLoose(el), was: was.join('\n'), pressed: new Set(), steps: newSteps() };
+  return { loose: holdsLoose(el), was: was.join('\n'), ...newWatch(), steps: newSteps() };
 }
 
 function startEditing(el, key) {
@@ -3071,7 +3072,7 @@ let copiedHere = null;   // { text, html }
 for (const type of ['copy', 'cut']) document.addEventListener(type, (e) => {
   const sel = window.getSelection();
   copiedHere = null;
-  if (!richPartAt(e.target) || !sel.rangeCount || sel.isCollapsed) return;
+  if (!partTypedIn(e.target) || !sel.rangeCount || sel.isCollapsed) return;   // also out of a heading: a word of it is a word, and not a heading where it is pasted
   const range = sel.getRangeAt(0), box = document.createElement('div');
   box.appendChild(range.cloneContents());
   // With what the words stand in: the bold or the link around them, the list around its items
@@ -3100,6 +3101,7 @@ function pasteRich(e, el) {
     : richHtml(new DOMParser().parseFromString(pasted, 'text/html').body, { heading: headingsOf(levels), classes: !md && Array.isArray(cfg.styles) ? cfg.styles.map(s => s.class) : [], underline: !md })
       || escapeHtml(words).trim().replace(/\r?\n/g, '<br>');
   if (!put) return;
+  if (copiedHere && put === copiedHere.html && typeof openedWith.was === 'string') openedWith.was += `\n${put}`;   // from another part of this page: its colors come along
   const sel = window.getSelection(), line = sel.anchorNode?.nodeType === 1 && sel.anchorNode !== el && !sel.anchorNode.textContent ? sel.anchorNode : null;
   document.execCommand('insertHTML', false, DOMPurify.sanitize(put, SANITIZE));
   // Firefox leaves the empty line that was pasted into below what came in. One Undo takes both back.
@@ -3117,7 +3119,13 @@ function richPartAt(node) {
   const el = state.active || (sourceActive?.rich ? sourceActive.el : null);
   return el && el.isContentEditable && holdsBlocks(el.tagName) && !el.hasAttribute('data-cms-plain') && node instanceof Node && el.contains(node) ? el : null;
 }
+/** The part being typed in that `node` is in, of one line or of several, or null. */
+function partTypedIn(node) {
+  const el = state.active || (sourceActive?.rich ? sourceActive.el : null);
+  return el && el.isContentEditable && node instanceof Node && el.contains(node) ? el : null;
+}
 document.addEventListener('beforeinput', (e) => {
+  if (partTypedIn(e.target)) noteBefore(openedWith, e.inputType, window.getSelection().rangeCount ? window.getSelection().getRangeAt(0) : null);
   const el = e.inputType === 'deleteContentBackward' ? richPartAt(e.target) : null;
   const cmd = el && backspaceInList(el, window.getSelection());
   if (!cmd) return;
@@ -3125,8 +3133,8 @@ document.addEventListener('beforeinput', (e) => {
   pressList(el, cmd, browserList());
 }, true);
 document.addEventListener('input', (e) => {
-  const look = pressedLook(e.inputType);
-  if (look) openedWith.pressed.add(look);
+  const typed = partTypedIn(e.target);
+  if (typed) noteInput(openedWith, typed, e.inputType);
   const el = richPartAt(e.target);
   if (!el) return;
   if (/^history/.test(e.inputType || '')) afterUndo(el, e.inputType, browserList());
@@ -3144,9 +3152,11 @@ function asHeld(box, el) {
   if (state.active === el && openedWith.was !== null) withoutLooks(box, openedWith.was, openedWith.pressed);
   return holdsBlockMarkup(box) ? inlineHtml(box) : box.innerHTML;
 }
+/** A copy of a part; while it is typed in, with a mark on what was typed or pressed, which asHeld takes off again (typed-looks.js). */
+const copyTyped = (el) => (el.hasAttribute('data-cms-plain') || openedWith.was === null || (el !== state.active && el !== sourceActive?.el) ? el.cloneNode(true) : copyOf(el, openedWith));
 /** The part's inside now, or `html` in its place, as the part can hold it; the editor's own controls aside. */
 function heldHtml(el, html = null) {
-  const box = el.cloneNode(html === null);
+  const box = html === null ? copyTyped(el) : el.cloneNode(false);
   if (html !== null) box.innerHTML = html;
   box.querySelectorAll('.kiln-item-ctl, .kiln-ctl-cell, .kiln-repeat-add, #kiln-toolbar').forEach(n => n.remove());
   return el.hasAttribute('data-cms-plain') ? box.innerHTML : asHeld(box, el);
@@ -3247,7 +3257,7 @@ function commitEdit(el, key) {
  * blob previews swapped for their real repo paths.
  */
 function committedHtml(el, plain = el.hasAttribute('data-cms-plain')) {
-  const clone = el.cloneNode(true);
+  const clone = plain ? el.cloneNode(true) : copyTyped(el);
   insideAsFile(clone, el);
   clone.querySelectorAll('.kiln-item-ctl, .kiln-ctl-cell, .kiln-repeat-add, #kiln-toolbar').forEach(n => n.remove());
   if (plain) return escapeHtml(clone.textContent);
@@ -6144,7 +6154,7 @@ function commitRichSource(opts = {}) {
   const a = sourceActive;
   if (!a?.rich) return;
   const f = state.sourceFields.get(a.ref);
-  const held = tidyTyped(a.el.cloneNode(true), openedWith);   // the page can hold it so (list-button.js)
+  const held = tidyTyped(copyTyped(a.el), openedWith);   // the page can hold it so (list-button.js)
   const r = f?.richPrep ? richPlan(held, f.richPrep) : { unchanged: true };
   if (r.error) {
     console.warn('[kiln] formatted text not written:', a.ref, r.error);
@@ -12704,6 +12714,8 @@ function renderToolbar(el, key, opts = {}) {
         pressList(el, cmd, browserList());
         return;
       } else {
+        const look = pressedLook(cmd);
+        if (look) openedWith.pressed.add(look);   // with nothing selected Chrome says nothing of it, and writes it with the next letter
         document.execCommand(cmd, false, null);
       }
       el.focus();

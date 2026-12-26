@@ -115,6 +115,8 @@ const spelled = (v) => String(v).toLowerCase()
   .trim().replace(/\s+/g, ' ').replace(/ ?([(),/]) ?/g, '$1').replace(/(^|[^\d.])\.(?=\d)/g, '$10.').replace(/(^|[^\d.])0px/g, '$10').replace(/'/g, '"');
 /** One value, however it is spelled: a script that sets one declaration makes the browser write all of them anew, `#b45309` as `rgb(180, 83, 9)`. */
 export const sameValue = (a, b) => a === b || spelled(a) === spelled(b);
+/** What a person can change of a word's look here. The rest, a place or a size, is a moving script's. */
+const LOOK = /^(?:color|background(?:-color)?|font(?:-[a-z]+)?|text-decoration(?:-[a-z]+)?|-webkit-text-fill-color)$/;
 
 /**
  * The class and style an element INSIDE a field is published with.
@@ -136,7 +138,7 @@ export function insideAttrs(live, file, began = null) {
   const sameClass = cls.length === F.length && cls.every((t, i) => t === F[i]);
   // style
   const lm = new Map(styleDecls(live.style)), fm = new Map(styleDecls(file.style)), bm = new Map(styleDecls(b.style));
-  const scripts = (p) => bm.has(p) && (!fm.has(p) || !sameValue(fm.get(p), bm.get(p)));
+  const scripts = (p) => bm.has(p) && (!fm.has(p) || !(LOOK.test(p) ? sameValue(fm.get(p), bm.get(p)) : fm.get(p) === bm.get(p)));
   const out = new Map(fm);
   let touched = false;
   for (const p of fm.keys()) if (bm.has(p) && !scripts(p) && !lm.has(p)) { out.delete(p); touched = true; }

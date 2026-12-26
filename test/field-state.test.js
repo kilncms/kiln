@@ -393,7 +393,9 @@ test('wired: what Undo goes back to is taken when the person begins, never only 
 test('insideAttrs: a script that sets one declaration writes the others anew, and those are still the file’s', () => {
   const file = { class: null, style: 'color:#b45309;margin:0 .5em' }, began = { class: null, style: 'color: rgb(180, 83, 9); margin: 0px 0.5em; opacity: 1;' };
   assert.equal(insideAttrs(began, file, began).style, file.style, 'untouched: byte for byte');
-  assert.equal(insideAttrs({ class: null, style: 'opacity: 1;' }, file, began).style, null, 'Clear took the look off; the opacity is the script’s');
+  assert.equal(insideAttrs({ class: null, style: 'margin: 0px 0.5em; opacity: 1;' }, file, began).style, 'margin: 0 .5em;', 'Clear took the color off; the opacity is the script’s');
+  const at = (y) => ({ class: null, style: `transform: translateY(${y});` });
+  assert.equal(insideAttrs(at('-120px'), { class: null, style: 'transform:translateY(0)' }, at('0px')).style, 'transform:translateY(0)', 'a place a script moves on is not the person’s, also when it began at the file’s');
   assert.equal(insideAttrs({ class: null, style: 'color: rgb(1, 2, 3); margin: 0px 0.5em; opacity: 1;' }, file, began).style, 'color: rgb(1, 2, 3); margin: 0 .5em;');
   assert.equal(insideAttrs({ class: null, style: 'opacity: 1;' }, { class: null, style: 'opacity:0' }, { class: null, style: 'opacity: 1;' }).style, 'opacity:0', 'what the script changed stays the file’s');
 });

@@ -23,6 +23,7 @@
  * that the tests run them in node (on test/tiny-dom.js).
  */
 import { isBlockTag, liftBlocks } from './one-paragraph.js';
+import { withoutLooks } from './typed-looks.js';
 
 const SPACE = /[ \t\r\n\f]/;
 const isEl = (n) => n && n.nodeType === 1;
@@ -207,65 +208,6 @@ const nothingIn = (n) => wordless(n) && kids(n).every(c => !isEl(c) || tagOf(c) 
 const bare = (n) => !Array.from(n.attributes || []).length;
 const isLoose = (n) => (n.nodeType === 3 ? !wordless(n) : isEl(n) && !isBlockTag(tagOf(n)));
 
-// What holds words, and what a browser writes on it when it moves the words, so that they go on looking as they did.
-const WORDS = /^(?:P|LI|UL|OL|H[1-6]|BLOCKQUOTE|B|STRONG|I|EM|U|S|A|SMALL|SUB|SUP|CODE|MARK)$/;
-const LOOK_OF_WORDS = /^(?:color|caret-color|background-color|font(?:-[a-z-]+)?|letter-spacing|word-spacing|line-height|white-space(?:-collapse)?|text-(?:transform|indent|size-adjust|wrap(?:-mode)?|decoration(?:-[a-z]+)*)|orphans|widows|-webkit-[a-z-]+)\s*:/i;
-
-const STYLE_ATTR = /\sstyle\s*=\s*(?:"([^"]*)"|'([^']*)')/gi;
-const plain = (t) => String(t).replace(/\s+/g, '').toLowerCase();
-/** What a style says, a declaration each, written the one way this browser writes it: `#b45309` and `rgb(180, 83, 9)` are one color, `font` is its parts. */
-function saysOf(doc, style) {
-  const css = doc.createElement('i').style;
-  if (css && typeof css.getPropertyValue === 'function') {
-    css.cssText = style;
-    return Array.from(css, name => ({ name, value: css.getPropertyValue(name) }));
-  }
-  return style.split(';').map(d => d.trim()).filter(Boolean).map(d => ({ name: d.slice(0, d.indexOf(':')).trim().toLowerCase(), value: d.slice(d.indexOf(':') + 1).trim() }));
-}
-/** Takes the declarations `goes` picks out of an element's style. True when nothing of it is left. An untouched style stays as it was written. */
-function dropSays(n, goes) {
-  const style = n.getAttribute('style'); if (!style) return true;
-  const says = saysOf(n.ownerDocument, style), stays = says.filter(d => !goes(d));
-  if (stays.length === says.length) return !says.length;
-  if (!stays.length) { n.removeAttribute('style'); return true; }
-  if (n.style && typeof n.style.removeProperty === 'function') for (const d of says) { if (!stays.includes(d)) n.style.removeProperty(d.name); }
-  else n.setAttribute('style', `${stays.map(d => `${d.name}: ${d.value}`).join('; ')};`);
-  return false;
-}
-
-/** The browser commands that write a look of the person's own, and what they write. */
-const PRESSED = { formatBold: 'font-weight', formatItalic: 'font-style', formatUnderline: 'text-decoration', formatStrikeThrough: 'text-decoration' };
-/** The look an input event says the person gave the words, from a button or the keyboard: 'font-weight' … or null. */
-export const pressedLook = (inputType) => PRESSED[inputType] || null;
-
-/**
- * Takes off the look a browser writes on words it moved or was given to paste, so that they go on looking as they did:
- * `<span style>`, and in Safari a style on the paragraph or the bold word itself. What `was` (the part's inside as it
- * was opened, and as the file has it) says anywhere is the page's own, and stays, also when the browser wrote it anew
- * on another element, as it does when a colored word is made bold. So does what the person pressed for (`pressed`, of
- * pressedLook): "normal" on a word of a heading is somebody's B, while a moved word brings its weight as a number. And
- * so do a picture behind words, and a link drawn as a button by its own style.
- */
-export function withoutLooks(root, was, pressed = new Set()) {
-  const doc = root.ownerDocument, had = new Set();
-  for (const m of was.matchAll(STYLE_ATTR)) for (const d of saysOf(doc, (m[1] ?? m[2]).replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&'))) had.add(plain(`${d.name}:${d.value}`));
-  const own = (d) => had.has(plain(`${d.name}:${d.value}`)) || [...pressed].some(p => d.name.startsWith(p) && !/\d/.test(d.value));
-  const inside = (n = root, out = []) => { for (const c of kids(n)) if (isEl(c) && c.getAttribute('contenteditable') !== 'false') { out.push(c); inside(c, out); } return out; };
-  for (const n of inside()) {
-    if (/^(?:SPAN|FONT)$/.test(tagOf(n))) {
-      const looks = Array.from(n.attributes || []).filter(a => a.name !== 'style'), html = n.outerHTML;
-      if (looks.some(a => !/^(color|face|size)$/.test(a.name)) || was.includes(html.slice(0, html.indexOf('>') + 1))) continue;
-      const bareNow = dropSays(n, d => !own(d));
-      for (const a of looks) if (!plain(was).includes(plain(`${a.name}="${a.value}"`))) n.removeAttribute(a.name);
-      if (bareNow && !Array.from(n.attributes || []).length) { for (const c of kids(n)) n.parentNode.insertBefore(c, n); n.remove(); }
-      continue;
-    }
-    const style = WORDS.test(tagOf(n)) && n.getAttribute('style');
-    if (style && !/url\(|padding|border/i.test(style)) dropSays(n, d => LOOK_OF_WORDS.test(`${d.name}:`) && !own(d));
-  }
-  return root;
-}
-
 /** Does this part hold words of its own beside its paragraphs, in none of them? */
 export function holdsLoose(root) { return kids(root).some(isLoose); }
 
@@ -277,8 +219,7 @@ export function holdsLoose(root) { return kids(root).some(isLoose); }
  * paragraph each. With `was`, the part's inside as it was opened, what the
  * browser added on its own goes too, and nothing of the page's: a bullet with
  * nothing after it, a line break after the last word of a line, and the look
- * it writes on words it moved: `<span style>`, and in Safari a style on the
- * paragraph or the bold word itself.
+ * it writes on words it moved (typed-looks.js).
  */
 export function tidyTyped(root, { loose = true, was = null, pressed } = {}) {
   const all = (tag, n = root, out = []) => { for (const c of kids(n)) if (isEl(c) && c.getAttribute('contenteditable') !== 'false') { if (tag.test(tagOf(c))) out.push(c); all(tag, c, out); } return out; };

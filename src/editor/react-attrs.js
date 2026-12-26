@@ -129,18 +129,21 @@ export function sheetParts(kind, { was, value, before = '', after = '' }) {
 // ─── On the page ─────────────────────────────────────────────────────────────
 
 const SOLID = 'a, button, input, select, textarea, label, summary, video, audio, iframe, canvas, svg, img, object, embed, [role="button"], [contenteditable]';
-const getsPress = (el, doc) => el !== doc.body && el !== doc.documentElement && doc.defaultView?.getComputedStyle(el).position === 'fixed';
+const isFixed = (el, doc) => el !== doc.body && el !== doc.documentElement && doc.defaultView?.getComputedStyle(el).position === 'fixed';
+const fixedBox = (el, doc) => { for (let n = el; n; n = n.parentElement) if (isFixed(n, doc)) return n; return null; };
 /**
  * The picture at x, y that lies under something with nothing in it: the shade
  * over a photograph, the empty part of the box that holds the words on it.
  * Null when anything a person can read or press is above it, or something laid over the whole screen, as the dark behind
- * an open menu or a window is: a press there closes that, and is the app's.
+ * an open menu or a window is: a press there closes that, and is the app's. But for a picture that is fixed itself, with
+ * its shade beside it.
  */
 export function pictureUnder(doc, x, y, { chrome, ours }) {
+  let shade = null;
   for (const el of doc.elementsFromPoint(x, y)) {
     if (el.closest(chrome)) return null;
-    if (ours(el)) return el;
-    if (getsPress(el, doc)) return null;
+    if (ours(el)) return !shade || fixedBox(el, doc)?.parentElement === shade.parentElement ? el : null;
+    if (!shade && isFixed(el, doc)) shade = el;
     if (el.matches(SOLID) || [...el.childNodes].some(n => n.nodeType === 3 && /\S/.test(n.data))) return null;
   }
   return null;
@@ -351,9 +354,25 @@ export function appPlaces(o) {
     const ours = (el) => pictures.has(el) && el.classList.contains('kiln-field');
     const at = (e) => (e.target.closest?.(`.kiln-field, .kiln-source-locked, ${o.chrome}`) ? null : pictureUnder(doc, e.clientX, e.clientY, { chrome: o.chrome, ours }));
     // The press has to begin over the picture too: a window that goes at the first touch has gone when the click comes.
-    let begun = null;
-    doc.addEventListener('pointerdown', (e) => { begun = at(e); }, true);
+    let begun = null, from = null, waits = 0;
+    doc.addEventListener('pointerdown', (e) => {
+      begun = ours(e.target) ? e.target : at(e);   // the picture itself, where the shade comes with the finger
+      from = e.pointerType === 'touch' && begun ? [e.clientX, e.clientY] : null;
+    }, true);
+    // On an iPhone a tap makes a click only on what looks as if it could be pressed, and a shade does not. No click, and still there: it was meant for the picture.
+    doc.addEventListener('pointerup', (e) => {
+      const at0 = from, img = begun;
+      from = null;
+      if (!at0 || Math.hypot(e.clientX - at0[0], e.clientY - at0[1]) > 10 || o.busy()) return;
+      clearTimeout(waits);
+      waits = setTimeout(() => {
+        const open = doc.getElementById('kiln-toolbar');
+        if (!o.busy() && open?._kilnFor !== img && pictureUnder(doc, at0[0], at0[1], { chrome: o.chrome, ours }) === img && !ours(e.target)) openPicture(img);
+      }, 350);
+    }, true);
+    doc.addEventListener('pointercancel', () => { from = null; }, true);
     doc.addEventListener('click', (e) => {
+      clearTimeout(waits);
       if (!e.detail || e.button || e.metaKey || e.ctrlKey || o.busy()) return;   // not a finger or a mouse; or it closes what is open
       const img = at(e);
       if (!img || img !== begun) return;

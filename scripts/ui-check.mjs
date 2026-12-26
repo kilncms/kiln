@@ -2006,6 +2006,20 @@ async function runWriting(browser, size) {
   check(scope, 'B on a word of a heading makes it lighter, and it stays so', BROWSER === 'firefox' || (/font-weight: ?normal/.test(has) && COLOR.test(has)), has);
   has = await inOwn(0, 18, 'removeFormat');
   check(scope, 'Clear takes the look off', has === 'Fresh bread daily!', has);
+  // the words of that heading, pasted into a text of several paragraphs, are words there (Safari, driven, would write to the clipboard of the person whose computer this is)
+  if (BROWSER !== 'webkit') {
+    await own.click({ position: { x: 8, y: 8 } });
+    await own.evaluate((el) => getSelection().selectAllChildren(el));
+    await page.keyboard.press('ControlOrMeta+c');
+    await page.locator('#kiln-toolbar .kiln-tb-save').click();
+    const into = page.locator('[data-cms="writing_0_0"]');
+    await into.click();
+    await page.keyboard.press('ControlOrMeta+v');
+    await page.waitForTimeout(120);
+    const now = await into.innerHTML();
+    check(scope, 'words copied out of a heading are pasted as words', /bread/.test(now) && !/<h\d/.test(now), now);
+    await page.keyboard.press('Escape');
+  }
   has = await inOwn(3, 3);
   check(scope, 'opened again and left as it is, the change still waits to be published', has.replace(/<\/?span>/g, '') === 'Fresh bread daily!', has);   // a span that says nothing may stay
   check(scope, 'no errors on the page', errors.length === 0, errors[0] || '');

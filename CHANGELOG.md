@@ -63,7 +63,10 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - On an iPhone, with a block's bar of buttons open, a tap on Undo could do nothing: the bar folded under the finger, the
   page moved, and Safari gave the tap to what had come to lie there.
 - B, I and Clear keep to what they are for. Making a colored word bold took its color away in a text of several
-  paragraphs, B on a word of a bold paragraph did nothing, and Clear did nothing on a word a fade-in had shown.
+  paragraphs, B on a word of a bold paragraph did nothing, and Clear did nothing on a word a fade-in had shown. A colored
+  word deleted and typed anew, or copied to another text, keeps its color, and a word copied out of a heading does not
+  make a heading where it is pasted.
+- In apps made with v0 and Lovable's newer kind, a picture under a shade can be opened with a tap on an iPhone.
 - Redo after Undo of a replaced picture showed a broken picture until the page was published, and the full-size original
   that goes with it was not sent.
 - On a site of more than 100 pages, a change of the menu or of a shared header or footer reached the first 100 only. It
