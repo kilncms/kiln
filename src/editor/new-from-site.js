@@ -431,7 +431,7 @@ export async function createNew({ gh, repo, branch, root = '', kind, title, line
 
 /** Did the service refuse a change for the sitemap in it? One from before this says only "outside your editing scope", without the file, so that may be it. */
 export const refusedSitemap = (err) => !!err && ([403, 413, 415].includes(err.status) && isSitemapPath(err.data?.path)
-  || err.status === 403 && !err.data?.path && /outside your editing scope/.test(`${err.data?.error || ''} ${err.message || ''}`));
+  || err.status === 403 && !err.data?.path && /outside your editing scope/.test(err.data?.error || ''));
 
 /**
  * Undo: take away what createNew wrote. Every file must still be as it left

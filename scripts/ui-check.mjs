@@ -6786,6 +6786,121 @@ async function runWholeSite(browser, size) {
 }
 
 /**
+ * A page gets another address ("an address"): Page settings, the question, the change of the site, the way to the page
+ * once it is live, and its History, which goes on at the old address. The wide pass is on a host that reads
+ * `_redirects`, the narrow one on a host that does not. Then a page made from the site's own template goes into the
+ * sitemap, for the owner and for an invited editor.
+ */
+async function runAddress(browser, size) {
+  const scope = `${size.width}x${size.height} an address`;
+  const page0 = (title, main) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${title}</title><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/mill.css"></head><body><nav data-cms-menu="nav"><a href="/">Home</a> <a href="/about.html">About</a></nav><main>${main}</main><script src="/assets/kiln-config.js"></script><script src="/assets/kiln.js"></script></body></html>`;
+  const css = 'body{margin:0;font:18px/1.6 system-ui}nav,main{padding:24px 6vw}main{padding-bottom:240px}nav a{margin-right:12px}';
+  const first = { 'index.html': page0('Mill', '<h1 data-cms="title">The Mill</h1><p data-cms="intro">Read <a href="about.html#team">about us</a>.</p>'), 'about.html': page0('About the mill', '<h1 data-cms="title">About us</h1>'), 'mill.css': 'x', 'menu.html': page0('Menu', '<h1 data-cms="title">Menu</h1>'),
+    '_templates/page.html': page0('{{title}}', '<h1 data-cms="page_title">{{title}}</h1>'), 'sitemap.xml': '<?xml version="1.0"?>\n<urlset>\n<url><loc>https://mill.example/</loc></url>\n<url><loc>https://mill.example/about.html</loc></url>\n</urlset>\n' };
+  const start = async (invited) => {
+    const g = fakeGitHub({ repo: 'acme/site', files: first, author: { name: 'Rosa (via Kiln)', email: 'a@b.c', date: '2026-12-01T10:00:00' } });
+    g.commit({ 'about.html': first['about.html'].replace('About us', 'About all of us') }, { by: { name: 'Rosa (via Kiln)', email: 'a@b.c', date: '2026-12-03T10:00:00' }, message: 'Edit about.html: title (via Kiln)' });
+    const text = () => Object.fromEntries(g.paths().map(f => [f, g.read(f)])), asked = [];
+    const own = await ownSite(browser, size, { name: invited ? 'address-editor' : 'address', css, invited, files: text(),
+      service: async ({ p, req, json }) => { if (p === '/page/moved') { const b = JSON.parse(req.postData() || '{}'); asked.push(b.ask ? 'ask' : `${b.part} ${b.from} ${b.to}`); await json(b.ask ? { ok: true } : { ok: true, moved: 0, next: { people: { part: 'comments' }, comments: { part: 'suggestions', skip: 0 }, suggestions: { part: 'schedules' } }[b.part] || null }); return true; } if (invited && p === '/presence') { await json({ ok: true, others: [], online: [], scope: { paths: [''], features: ['newpost', 'images'] } }); return true; } if (!invited || p !== '/auth/session') return null; await json({ ok: true, role: 'editor', name: 'Sam', repo: 'acme/site', paths: [''], features: ['newpost', 'images'], exp: Date.now() + 9e9 }); return true; },
+      more: async ({ p, m, req, w }) => {
+        if (!p.startsWith('/gh/repos/')) return null;
+        const u = new URL(req.url()), r = await g.handler(`https://api.github.com${u.pathname.slice(3)}${u.search}`, { method: m, body: req.postData() || undefined });
+        if (r && m !== 'GET') setTimeout(() => { w.files = text(); }, 1500);   // the host takes a moment
+        return r ? { r } : null;
+      } });
+    own.w.headers = own.phone ? { 'x-github-request-id': '1' } : { Server: 'Netlify' };
+    return { g, own, asked };
+  };
+  const tools = ({ page, press }) => ({
+    last: page.locator('#kiln-modal').last(),
+    until: async (fn, ms = 8000) => { for (let i = 0; i < ms / 100; i++) { if (await fn()) return true; await page.waitForTimeout(100); } return false; },
+    jump: async (word, name) => {
+      await page.keyboard.press(process.platform === 'darwin' ? 'Meta+k' : 'Control+k');
+      const input = page.locator('.kiln-pal-input, #kiln-pal input').first();
+      await input.waitFor({ state: 'visible', timeout: 5000 });
+      await input.fill(word);
+      await press(page.locator('.kiln-pal-item', { hasText: name }).first());
+      await page.locator('#kiln-modal').last().waitFor({ state: 'visible', timeout: 5000 });
+    },
+    inside: async (what) => {
+      const bad = await page.locator('#kiln-modal').last().locator('button:visible, .kiln-ps-addr-in:visible').evaluateAll(els => els.map(e => { const r = e.getBoundingClientRect(); return { t: (e.innerText || e.className).slice(0, 24), h: Math.round(r.height), out: r.left < 0 || r.right > innerWidth + 1 }; }));
+      const wide = await sideways(page);
+      if (size.width < 600) check(scope, `${what}: what is pressed is at least 40 px tall on a phone`, bad.every(x => x.h >= 40), JSON.stringify(bad.filter(x => x.h < 40)));
+      check(scope, `${what}: every control is on the screen and nothing goes sideways`, bad.every(x => !x.out) && wide.sw === wide.cw, `${JSON.stringify(bad.filter(x => x.out))} ${wide.sw}/${wide.cw}`);
+    },
+  });
+  {
+    const { g, own, asked } = await start(false), { page, w, press, shot, phone } = own, { last, until, jump, inside } = tools(own);
+    try {
+      await own.go('');
+      await jump('page settings', 'Page settings');
+      check(scope, 'the home page has no address to change', (await page.locator('#kiln-ps-addr').count()) === 0);
+      await own.go('about.html');
+      await jump('page settings', 'Page settings');
+      const box = page.locator('#kiln-ps-addr'), go = page.locator('#kiln-ps-move');
+      check(scope, 'Page settings shows the address, and the button waits for another one', (await box.inputValue()) === 'about' && await go.isDisabled());
+      await box.scrollIntoViewIfNeeded();
+      await box.fill('Menu');
+      await press(go);
+      await until(async () => /another page/.test(await page.locator('#kiln-ps-move-said').innerText()));
+      check(scope, 'an address another page has is refused, in the line under the box', (await page.locator('#kiln-ps-move-said').innerText()) === '/menu.html is another page or folder of this site, so please pick another.', await page.locator('#kiln-ps-move-said').innerText());
+      await shot('taken');
+      await inside('page settings');
+      await box.fill('Our Story!');
+      await press(go);
+      await page.locator('#kiln-ask-go').waitFor({ state: 'visible', timeout: 6000 });
+      check(scope, 'the question names both addresses and what goes along', /\/about\.html becomes \/our-story\.html/.test(await last.innerText()) && /go along/.test(await last.innerText()), (await last.innerText()).slice(0, 400));
+      await shot('question');
+      await inside('the question');
+      const before = g.head();
+      await press(page.locator('#kiln-ask-go'));
+      await until(() => g.read('our-story.html') !== null);
+      check(scope, 'the page, its links and the sitemap change in one go', g.commits.get(g.head()).parents[0] === before && ['index.html', 'menu.html', '_templates/page.html', 'our-story.html'].every(f => g.read(f).includes('"/our-story.html"')) && g.read('index.html').includes('"our-story.html#team"') && g.read('sitemap.xml') === first['sitemap.xml'].replace('about', 'our-story'), g.read('index.html'));
+      check(scope, phone ? 'the old address keeps a small page that leads on' : 'the old address leads on by _redirects', phone ? /kiln-moved/.test(g.read('about.html')) && g.read('_redirects') === null : g.read('about.html') === null && /^\/about \/our-story\.html 301$/m.test(g.read('_redirects')));
+      await page.locator('#kiln-mv-open').waitFor({ state: 'visible', timeout: 6000 });
+      check(scope, 'what people left on the page is moved by the service', asked.slice(-4).join() === ['people', 'comments', 'suggestions', 'schedules'].map(p => `${p} about.html our-story.html`).join(), asked.join());
+      await shot('changed');
+      await inside('what was done');
+      await until(async () => !(await page.locator('#kiln-mv-open').isDisabled()), 15000);
+      await shot('live');
+      await press(page.locator('#kiln-mv-open'));
+      await page.waitForURL(/our-story\.html$/, { timeout: 8000 }).catch(() => {});
+      await page.waitForTimeout(1200);
+      check(scope, 'the button opens the page at its new address', /\/our-story\.html$/.test(page.url()) && (await page.locator('h1').innerText()) === 'About all of us', page.url());
+      if (phone) { await page.goto(new URL('/about.html?a=1#team', ORIGIN).href); await page.waitForURL(/our-story/, { timeout: 5000 }).catch(() => {}); check(scope, 'the old address leads there, with what stood behind it', /\/our-story\.html\?a=1#team$/.test(page.url()), page.url()); await own.go('our-story.html'); }
+      await jump('history', 'History');
+      await until(async () => (await last.locator('.kiln-hist-row').count()) > 0);
+      const older = last.getByRole('button', { name: /older versions/i });
+      if (await older.count()) { await press(older); await page.waitForTimeout(700); }
+      const rows = await last.locator('.kiln-hist-row strong').allInnerTexts();
+      check(scope, 'History says it, and goes on with the page as it was before', rows[0] === 'Changed this page’s address, which was /about.html' && rows.some(r => /^Edited title/.test(r)), rows.join(' | '));
+      await shot('history');
+      check(scope, 'no script errors', w.errors.length === 0, w.errors.join(' | ').slice(0, 300));
+      check(scope, 'nothing outside the local server was needed', w.blocked.length === 0, w.blocked.slice(0, 3).join(', '));
+    } finally { await own.context.close(); }
+  }
+  for (const invited of [false, true]) {
+    const { g, own } = await start(invited), { page, w, press, shot } = own, { last, until, jump } = tools(own), who = invited ? 'an invited editor' : 'the owner';
+    try {
+      await own.go('');
+      await jump('new page', /New (?:post|page)/);
+      await last.locator('#kiln-np-title').waitFor({ state: 'visible', timeout: 6000 });
+      const kind = last.locator('input[value="page"]');
+      if (await kind.count()) await kind.check({ force: true }).catch(() => {});
+      await last.locator('#kiln-np-title').fill('Opening hours');
+      await page.waitForTimeout(500);
+      await shot('new-page');
+      await press(last.locator('#kiln-np-go'));
+      await until(() => g.paths().some(p => /opening-hours/.test(p)));
+      const made = g.paths().find(p => /opening-hours/.test(p));
+      check(scope, `a page ${who} makes from the site's template goes into the sitemap in the same change`, !!made && /https:\/\/mill\.example\/opening-hours/.test(g.read('sitemap.xml')) && g.commits.get(g.head()).message.startsWith('New page: Opening hours'), `${made} ${g.read('sitemap.xml')} ${(await last.innerText()).slice(0, 200)}`);
+      check(scope, `no script errors (${who})`, w.errors.length === 0, w.errors.join(' | ').slice(0, 300));
+    } finally { await own.context.close(); }
+  }
+}
+
+/**
  * The look on a phone from the publish sheet ("on a phone"), on a site that lets nobody frame its pages: a word too
  * long for a phone, words cut off by a box of a fixed height, and words that end up on others are said beside the edit
  * that did it; an edit that harms nothing, and what was wrong before, are not; the site's scripts do not run a second
@@ -7588,6 +7703,7 @@ try {
   for (const size of [SIZES[0], SIZES[1]]) await guarded(`${size.width}x${size.height} on a phone`, () => runPhoneLook(browser, size));
   // a page deleted with its address leading on, the check of the whole site, and the whole site back to an earlier day
   for (const size of [SIZES[0], SIZES[1]]) await guarded(`${size.width}x${size.height} the whole site`, () => runWholeSite(browser, size));
+  for (const size of [{ width: 1280, height: 900 }, { width: 390, height: 844 }]) await guarded(`${size.width}x${size.height} an address`, () => runAddress(browser, size));
   // the form a copied site still shows, made to work where it stands
   for (const size of [SIZES[0], SIZES[2]]) await guarded(`${size.width}x${size.height} old form`, () => runOldForm(browser, size));
   // the publish sheet's warnings, each put right where it is said

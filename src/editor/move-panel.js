@@ -12,12 +12,12 @@ import { askFirst } from './own-dialogs.js';
 export const ADDRESS_CSS = `
 .kiln-ps-addr-row{display:flex;gap:8px;align-items:center;margin-top:4px}
 .kiln-ps-addr-in{flex:1;min-width:0;display:flex;align-items:center;border:1.5px solid #e5e7eb;border-radius:10px;padding:0 12px;background:#fff;color:#6b7280;font-size:14px}
-.kiln-ps-addr-in:focus-within{border-color:#f97316}
+.kiln-ps-addr-in:focus-within{border-color:#6366f1}
 .kiln-ps-addr-in span{flex:none;max-width:45%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.kiln-modal .kiln-ps-addr-in input{flex:1;min-width:0;width:auto;border:0;margin:0;padding:10px 0;background:none;box-shadow:none;outline:none;border-radius:0}
-.kiln-ps-addr-row .kiln-btn-ghost{flex:none;min-height:44px;color:#1c1c28;border:1.5px solid #e5e7eb;background:#f9fafb;border-radius:10px}
-.kiln-ps-addr-row .kiln-btn-ghost:disabled{opacity:.5}
-@media (max-width:640px){.kiln-ps-addr-row{flex-direction:column;align-items:stretch}.kiln-ps-addr-in{min-height:44px}}
+#kiln-modal .kiln-ps-addr-in input#kiln-ps-addr{flex:1;min-width:0;width:auto;border:0;margin:0;padding:10px 0;background:none;box-shadow:none;outline:none;border-radius:0}
+#kiln-modal .kiln-ps-addr-row .kiln-btn-ghost{flex:none;min-height:44px;color:#1c1c28;border:1.5px solid #e5e7eb;background:#f9fafb;border-radius:10px}
+#kiln-modal .kiln-ps-addr-row .kiln-btn-ghost:disabled{color:#6b7280;opacity:1;cursor:default}
+@media (max-width:640px){.kiln-ps-addr-row{flex-direction:column;align-items:stretch}.kiln-ps-addr-in{min-height:44px}#kiln-modal #kiln-ps-del{min-height:44px}}
 `;
 
 const said = (href) => { try { return decodeURI(href); } catch { return href; } };
@@ -122,7 +122,7 @@ function madePanel(deps, { from, to, href, made, along }) {
   const pages = made.pages ? ` Links were changed on ${made.pages} page${made.pages === 1 ? '' : 's'}.` : '';
   const m = deps.modal(`<h3>The address is changed</h3>
     <p class="kiln-dim">${deps.escapeHtml(`This page is at ${to} now, and ${from} leads there.${pages}`)}</p>
-    <p class="kiln-np-step" id="kiln-mv-along" role="status">${along ? '' : 'Its comments, suggestions, scheduled changes or editors did not go along yet.'}</p>
+    ${along ? '' : '<p class="kiln-np-step" id="kiln-mv-along" role="status">Its comments, suggestions, scheduled changes or editors did not go along yet.</p>'}
     <p class="kiln-np-step" id="kiln-mv-status" role="status">Saved ✓ The site is rebuilding, ${deps.takes}.</p>
     <div class="kiln-modal-actions">
       ${along ? '' : '<button class="kiln-btn-ghost" id="kiln-mv-again">Try again</button>'}

@@ -49,7 +49,8 @@ that publish back as one more ordinary commit and returns the edits to the page.
   title, description, and social image; **+ New** creates posts and pages from your
   `_templates/`, or from one of the site's own pages when there are none. The owner
   can delete a page there, choose where visitors go who still have its address, and
-  bring it back from **Deleted pages** in Search & jump.
+  bring it back from **Deleted pages** in Search & jump. The owner can also change the
+  page's address there: the links to it follow, and the old address leads to the new one.
 - **The whole site at once (the owner, in Search & jump)** — **Check the whole site**
   lists dead links, missing or undescribed pictures and what search engines would miss,
   and points a dead link at the right page everywhere. **The whole site, back to an
@@ -103,7 +104,8 @@ setup. **New post or page** makes the new one from a page the site already has:
   and the last step says how many pages have it. When the menu is not changed, the last step
   shows the address to paste into a link.
 
-Everything is saved as one commit. An address that is already taken is refused. The owner
+Everything is saved as one commit, with the page's entry in the site's sitemap when it
+has one. An address that is already taken is refused. The owner
 can press **Undo** right after: the new pages go, and the changed ones are again the files
 they were. Later, **Page settings** has **Delete this page**; its line in the blog list and
 its link in the menu are then taken off separately. A sitemap or feed file on the site is not

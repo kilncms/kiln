@@ -13051,7 +13051,7 @@ function injectStyles() {
   // any rule of the site's own comes later.
   const added = document.createElement('style');
   added.setAttribute('data-kiln', '1');
-  added.textContent = ADDED_CSS + ADDRESS_CSS;
+  added.textContent = ADDED_CSS;
   document.head.insertBefore(added, document.head.firstChild);
   const style = document.createElement('style');
   // Marked so block previews can collect the SITE's styles without dragging
@@ -13392,6 +13392,7 @@ img.kiln-field:hover{outline-style:solid;filter:brightness(.9)}
 .kiln-role small{color:#4b5563;line-height:1.45}
 .kiln-summary{cursor:pointer;font-size:13px;color:#6b7280;padding:4px 0;font-weight:600}
 .kiln-linkrow{display:flex;gap:8px;margin-top:8px}
+${ADDRESS_CSS}
 .kiln-linkrow input{flex:1;font-size:12px;color:#374151}
 .kiln-linkrow .kiln-btn-ghost{color:#1c1c28;border:1.5px solid #e5e7eb;background:#f9fafb;border-radius:10px;margin-top:4px;flex:none}
 .kiln-inv-ok{font-size:13px;color:#047857;margin-top:12px}

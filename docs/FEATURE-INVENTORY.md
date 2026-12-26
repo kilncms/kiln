@@ -42,6 +42,8 @@ Toolbar / menu features (each grantable per-editor to invited editors):
 - Image edit / upload / resize (Small / Medium / Large)
 - Repeats: add "New item", remove, reorder
 - **Page settings**
+- **The address of a page** (owner only, in Page settings: the last part of it; links, menu and sitemap follow in the same change, the old address leads on, comments, suggestions, scheduled changes and editors' pages go along)
+- **The sitemap** (a new page goes into it in the same change, also an invited editor's; a site without one gets one with the owner's next page)
 - **History & restore** (browse commits, restore a prior version)
 - **Deleted pages** (owner only, in Search & jump and right after a delete: a deleted page's file back as it was; the question before the delete lets its old address lead to another page)
 - **The whole site, back to an earlier day** (owner only, in Search & jump and History: pick a day, read what changes, one commit, Undo; Kiln's and the host's own files stay)
