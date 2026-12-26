@@ -32,14 +32,16 @@ test('words a Next.js page has in its data and does not show yet, such as an ans
     ['$', '$L7', null, { 'data-kiln-inside': `${at}/1/a`, children: '$$5 a loaf.' }],
     ['$', '$L7', null, { 'data-kiln-inside': `${at}/2/a`, children: '$L9' }],
     ['$', 'p', null, { 'data-kiln-pieces': 'src/kiln/components/Faq.json#/p?at=0,2', children: ['Ring ', ['$', 'b', null, { children: 'us' }], ' today'] }],
-    ['$', 'p', null, { 'data-kiln-source': 'src/kiln/components/Faq.json#/late', children: 7 }],
+    ['$', 'p', null, { 'data-kiln-source': 'src/kiln/components/Faq.json#/late', children: 2024 }],
+    ['$', '$L7', null, { 'data-kiln-inside': `${at}/3/a`, children: '$1f' }],
   ] }]);
+  const long = `We’re closed on Mondays.\n7:T3,no `.repeat(40).trim();     // a line in it that looks like a row
   const cut = row.indexOf('Saturdays') + 4, push = (s) => `<script>self.__next_f.push(${JSON.stringify([1, s]).replace(/</g, '\\u003c')})</script>`;
-  const { parts } = readAppPage(`<h3><button data-kiln-inside="${at}/0/q">Do you deliver?<svg></svg></button></h3><div hidden data-kiln-inside="${at}/0/a"></div>
-    <script>(self.__next_f=self.__next_f||[]).push([0])</script>${push(`5:I["x"]\n6:${row.slice(0, cut)}`)}${push(row.slice(cut) + '\n')}<script>self.__next_f.push(not json)</script>`, here);
+  const { parts } = readAppPage(`<h3><button data-kiln-inside="${at}/0/q">Do you deliver?<svg><title>Open</title></svg></button></h3><div hidden data-kiln-inside="${at}/0/a"></div>
+    <script>(self.__next_f=self.__next_f||[]).push([0])</script>${push(`5:I["x"]\n1f:T${new TextEncoder().encode(long).length.toString(16)},${long.slice(0, 700)}`)}${push(`${long.slice(700)}6:${row.slice(0, cut)}`)}${push(row.slice(cut) + '\n')}<script>self.__next_f.push(not json)</script>`, here);
   assert.deepEqual([...parts], [
     [`${at}/0/q`, ['Do you deliver?']], [`${at}/0/a`, ['Only on "good" Saturdays, <br> at $5.']], [`${at}/1/a`, ['$5 a loaf.']],
-    ['src/kiln/components/Faq.json#/p/0', ['Ring ']], ['src/kiln/components/Faq.json#/p/1', [' today']], ['src/kiln/components/Faq.json#/late', ['7']],
+    ['src/kiln/components/Faq.json#/p/0', ['Ring ']], ['src/kiln/components/Faq.json#/p/1', [' today']], ['src/kiln/components/Faq.json#/late', ['2024']], [`${at}/3/a`, [long]],
   ], 'what the page shows is asked first, and what only stands for something else is left out');
   assert.deepEqual([...readAppPage(`<div hidden data-kiln-inside="${at}/0/a"></div>`, here).parts], [], 'a shut answer with no data says nothing, rather than that its words are gone');
 });

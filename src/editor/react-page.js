@@ -192,7 +192,7 @@ export function wrapInside(el, attr) {
   // The one text among the children, which may have been handed on in a list of their own.
   const props = own(at, '__reactProps$'), isText = (c) => (typeof c === 'string' && c !== '') || typeof c === 'number';
   const places = [];
-  const seek = (all) => all.forEach((c, i) => { if (Array.isArray(c)) seek(c); else if (isText(c)) places.push(i); });
+  const seek = (all) => all.forEach((c, i) => { if (Array.isArray(c)) seek(c); else if (isText(c) && /\S/.test(c)) places.push(i); });   // not the space before an icon
   seek([].concat(props?.children ?? []));
   const box = places.length === 1 ? boxed(at, attr, places, () => ref) : null;
   return box && named(box[0]);
@@ -261,17 +261,23 @@ export function pressable(el) {
   return (el && el.closest && el.closest('a[href], button, summary, [role="button"], [role="tab"], [role="menuitem"], [role="link"]')) || null;
 }
 
+const ICON = 64;    // no icon in a button is larger
 /**
  * Whether a finger set down at x, y is on an icon beside the words that `el`
  * shows, in the same button: the arrow of a question. A phone's browser gives
- * such a press to the words when they are near, and says so in the click.
+ * such a press to the words when they are near, and says so in the click. A
+ * picture is no icon, nor is anything that lies behind the words.
  */
 export function onIconBeside(el, x, y) {
   const part = pressable(el.parentElement);   // the words have a role of their own while they can be edited
   if (!part) return false;
+  const range = el.ownerDocument.createRange();
+  range.selectNodeContents(el);
+  const lines = [...range.getClientRects()];
   return [...part.querySelectorAll('svg, img')].some((i) => {
     const b = i.getBoundingClientRect();
-    return !el.contains(i) && x >= b.left && x <= b.right && y >= b.top && y <= b.bottom;
+    return !el.contains(i) && b.width <= ICON && b.height <= ICON && x >= b.left && x <= b.right && y >= b.top && y <= b.bottom
+      && !lines.some(l => l.left < b.right - 1 && l.right > b.left + 1 && l.top < b.bottom - 1 && l.bottom > b.top + 1);
   });
 }
 

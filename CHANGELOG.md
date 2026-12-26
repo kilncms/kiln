@@ -6,6 +6,8 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.21.1] - 2026-12-26
+
 ### Added
 - **Questions and answers in a React app can be edited.** Lovable, Bolt and v0 make them with ready-made parts
   (shadcn/ui's accordion) that show their words beside an arrow or inside a box of their own. A click on a question types
