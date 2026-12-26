@@ -65,8 +65,9 @@ export const SOURCE_ATTR = 'data-kiln-source';
 /**
  * The attribute of an element whose own text has tags or code beside it
  * (`Build <span>faster</span> sites`). Its pointer leads to an array of strings: the
- * element's own pieces of text, in order. Nothing is wrapped, so nothing on the
- * page can look different.
+ * element's own pieces of text, in order. Nothing is wrapped, so everything
+ * stays where it is (two texts that become one, `od{" "}`, can move the letters
+ * after them by a hundredth of a point).
  */
 export const PIECES_ATTR = 'data-kiln-pieces';
 
