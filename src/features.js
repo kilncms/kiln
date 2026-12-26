@@ -7,6 +7,7 @@
  *   [data-kiln-events]    event list with month/week/day/list calendar views
  *   .kiln-doc             uploaded-document chips/cards (styling only)
  *   form.kiln-form[data-kiln-form]  a Kiln form, sent in place (the plain post still works without this)
+ *   [data-kiln-notice]    the notice on every page: a header pinned to the top of the screen begins under it
  *
  * Zero dependencies. Every behavior is presentational — the HTML in the repo
  * remains the single source of truth, and all of this degrades gracefully
@@ -42,11 +43,61 @@
     injectCss();
     initForms();   // also while editing: the editor itself keeps a Kiln form from sending then
     const editing = editingSession();
+    initNotice(editing);
     if (!editing) {
       initFilters();
       initGalleries();
       initEvents();
     }
+  }
+
+  // ─── The notice on every page ──────────────────────────────────────────────
+  // It is first in the page, so a header the site pins to the top of the screen
+  // (fixed), or lays over the top of the page (absolute), would cover it. Such
+  // a header begins under the notice for as long as that is on the screen, and
+  // is back in its own place once the notice is scrolled away.
+
+  function initNotice(editing) {
+    const notice = document.querySelector('[data-kiln-notice]');
+    if (!notice || !notice.offsetHeight) return;
+    const moved = new Map();   // element → { top: where it begins by itself, own: its own inline top }
+    let lookedAtTop = false;
+    const isOver = (el) => /^(fixed|absolute)$/.test(getComputedStyle(el).position);
+    const look = () => {
+      const atTop = window.scrollY < 2, box = notice.getBoundingClientRect(), from = box.top + window.scrollY;
+      notice.style.zIndex = 'auto';   // as the page would draw it: what covers it is found by looking
+      for (const x of [0.04, 0.5, 0.96]) for (const y of [3, box.height / 2, box.height - 3]) {
+        for (const hit of document.elementsFromPoint(box.left + box.width * x, from + y)) {
+          if (notice.contains(hit)) break;
+          let bar = null;
+          for (let p = hit; p && p !== document.body && p !== document.documentElement; p = p.parentElement) if (isOver(p)) bar = p;
+          if (!bar || moved.has(bar) || bar.contains(notice) || (!atTop && getComputedStyle(bar).position !== 'fixed') || bar.closest('[id^="kiln-"]')) continue;
+          // Inside a part that is being edited its style would be saved with the page.
+          if (editing && bar.parentElement.closest('[data-cms],[data-cms-repeat],[data-cms-menu]')) continue;
+          const at = bar.getBoundingClientRect(), top = parseFloat(getComputedStyle(bar).top);
+          if (at.height > window.innerHeight / 2 || isNaN(top)) continue;   // a layer over the whole page is meant to cover it
+          // A page that leaves room for its header, only not quite enough: the notice goes down by the rest.
+          if (from > 8) notice.style.marginTop = `${Math.max(parseFloat(notice.style.marginTop) || 0, at.bottom - from)}px`;
+          else moved.set(bar, { top, own: bar.style.getPropertyValue('top'), strong: bar.style.getPropertyPriority('top') });
+        }
+      }
+      notice.style.zIndex = '1';
+      if (atTop) lookedAtTop = true;
+    };
+    const place = () => {
+      if (!lookedAtTop && window.scrollY < 2) look();
+      const shown = Math.max(0, notice.getBoundingClientRect().bottom);
+      for (const [bar, was] of moved) {
+        const by = getComputedStyle(bar).position === 'fixed' ? shown : notice.offsetHeight;
+        if (by) bar.style.setProperty('top', `${was.top + by}px`, 'important');
+        else if (was.own) bar.style.setProperty('top', was.own, was.strong);
+        else bar.style.removeProperty('top');
+      }
+    };
+    look();
+    place();
+    window.addEventListener('scroll', place, { passive: true });
+    window.addEventListener('resize', place);
   }
 
   // ─── Tag filters ───────────────────────────────────────────────────────────

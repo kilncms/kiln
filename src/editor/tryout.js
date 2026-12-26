@@ -18,6 +18,7 @@ const REAL = {
   newpage: ['Nothing is created in the demo', 'this makes a new page from the site’s own template and puts it live in about a minute'],
   pagesettings: ['Nothing is saved in the demo', 'this changes the title and description that search results and link previews show'],
   menu: ['Nothing is saved in the demo', 'this changes the menu on every page at once'],
+  notice: ['Nothing is saved in the demo', 'this puts one line at the top of every page at once, and takes it off again after its last day'],
   findreplace: ['Nothing is replaced in the demo', 'this finds the words on every page and replaces them in one go'],
   people: ['Nobody is added in the demo', 'the people you add here sign in with Google and edit only what you let them'],
   ai: ['Nothing here in the demo', 'this rewrites, shortens or translates the text you are editing, using the site owner’s own AI key'],

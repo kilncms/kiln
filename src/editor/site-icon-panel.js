@@ -100,6 +100,6 @@ export const ICON_CSS = `
 .kiln-icon-search small{display:block;font:400 11.5px/1.3 Arial,sans-serif;color:#4d5156;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .kiln-icon-phone{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;background:#3f4a63;padding:8px}
 .kiln-icon-phone i{width:52px;height:52px;border-radius:12px;background-size:cover}
-.kiln-icon-phone small{max-width:100%;font:500 11px/1.3 var(--kiln-font);color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kiln-icon-phone small{max-width:100%;background:#3f4a63;font:500 11px/1.3 var(--kiln-font);color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 @media(max-width:560px){.kiln-icon-looks{grid-template-columns:1fr;gap:10px}.kiln-icon-looks figure>div{min-height:92px}}
 `;

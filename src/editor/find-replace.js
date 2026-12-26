@@ -55,6 +55,7 @@
  */
 import { parse, parseFragment } from 'parse5';
 import { commitFresh } from '../github.js';
+import { isNotice } from '../engine.js';
 
 /** No more pages than this are searched in one go. */
 export const FIND_PAGES_MAX = 100;
@@ -114,6 +115,8 @@ function wordRuns(html) {
         continue;
       }
       if (!child.tagName) continue;   // a comment, the doctype
+      // The notice on every page is changed in its own panel: neither searched nor counted.
+      if (isNotice(child)) { const at = child.sourceCodeLocation; if (at) runs.push({ start: at.startOffset, end: at.endOffset, notice: true }); continue; }
       attrRuns(child, html, runs);
       if (NOT_WORDS.has(child.tagName)) continue;
       walk(child, inBody || child.tagName === 'body', child.tagName === 'title');
@@ -223,6 +226,7 @@ export function replaceWords(html, find, repl = '', { samples = 3 } = {}) {
     if (run.start < pos || run.end < run.start) continue;   // never write over a place twice
     const gap = html.slice(pos, run.start), raw = html.slice(run.start, run.end);
     left += countMatches(gap, find);
+    if (run.notice) { out += gap + raw; pos = run.end; continue; }
     const { spans, missed } = spansIn(run, raw, find);
     left += missed;
     let piece = '', p = 0;

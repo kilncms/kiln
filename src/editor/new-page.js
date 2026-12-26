@@ -19,6 +19,8 @@
  * committing are in main.js.
  */
 
+import { withoutOver } from '../site-notice.js';
+
 // ─── The page that is written ─────────────────────────────────────────────────
 
 export const CHARSET_TAG = '<meta charset="utf-8">';
@@ -114,7 +116,7 @@ function withKiln(html, files) {
  * 'config', 'editor'.
  */
 export function readyPage(html, files) {
-  const text = String(html ?? '');
+  const text = withoutOver(String(html ?? ''));   // a notice whose last day is over is not put on a new page
   const a = withCharset(text);
   const b = withKiln(a.html, files);
   return { html: b.html, added: [...(a.added ? ['charset'] : []), ...b.added] };

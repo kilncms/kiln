@@ -57,18 +57,19 @@ const readable = (read, p) => read(p.path, p.sha).catch(err => { if (err.status 
  *   of, looked  how many pages the site has, and how many this change looked at
  *   tooMany  GitHub names only a part of this repository's files: nothing was written
  *   commit   the last one made; null when nothing was written
+ *   tries    how often one change had to be worked out again, because somebody published meanwhile
  *   err      what stopped it after some pages were written already: the others are as they were
  * Throws what a request threw before anything was written.
  */
 export async function changeEveryPage({ gh, repo, branch, root = '', here = '', change, message, along = [], onStep = () => {}, wait }) {
   onStep({ step: 'finding' });
-  const sum = { changed: [], same: 0, left: 0, of: 0, looked: 0, commit: null };
+  const sum = { changed: [], same: 0, left: 0, of: 0, looked: 0, tries: 0, commit: null };
   for (let from = 0; from === 0 || from < Math.min(sum.of, ALL_MAX); from += MENU_PAGES_MAX) {
     let part;
     try { part = await some({ gh, repo, branch, root, here, change, message, along: sum.commit ? [] : along, onStep, wait, from }); }
     catch (err) { if (!sum.commit) throw err; return { ...sum, err }; }
     if (part.tooMany) return { ...sum, tooMany: true };
-    sum.changed.push(...part.changed); sum.same += part.same; sum.left += part.left; sum.looked += part.looked; sum.of = part.of;
+    sum.changed.push(...part.changed); sum.same += part.same; sum.left += part.left; sum.looked += part.looked; sum.of = part.of; sum.tries = Math.max(sum.tries, part.tries || 1);
     sum.commit = part.commit || sum.commit;
   }
   return sum;

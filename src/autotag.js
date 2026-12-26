@@ -29,6 +29,7 @@
 
 import { parse } from 'parse5';
 import { isBuilderName } from './builder-words.js';
+import { isNotice } from './engine.js';
 import { attrOf, elementChildren, textOf, wordsOf, factOf, closedThatDay, notItsWords, filledByScripts, isFilledBy, isWorded, mostlyLinks, nameWords, wordsBeside } from './plain-words.js';
 
 const FIELD_TAGS = new Set(['h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'p', 'blockquote', 'figcaption']);
@@ -75,7 +76,7 @@ function holdsTag(node, tags) {
 }
 const isForm = (node) => node.tagName === 'form' && !holdsTag(node, PAGE_PARTS);
 /** Nothing in here is ever marked: code, drawings, and forms. */
-const skipped = (node) => SKIP_SUBTREES.has(node.tagName) || isForm(node);
+const skipped = (node) => SKIP_SUBTREES.has(node.tagName) || isForm(node) || isNotice(node);   // the notice on every page is changed in its own panel
 
 // What a button or a line of a list may hold and still be changed as words.
 // An icon drawn inside (svg, img) is not among them: changing the words would
@@ -397,7 +398,7 @@ export function autotag(raw) {
   (function findRepeats(n, ancestors) {
     if (skipped(n) || (n.tagName && ownsInside(n))) return;
     const kids = elementChildren(n).filter(k => k.tagName !== 'template');
-    if (n.tagName && !hasCms(n) && !insideRepeat(ancestors) && !inMenu(ancestors, n) && kids.length >= 3 && !holdsMarked(n, marked)) {
+    if (n.tagName && !hasCms(n) && !insideRepeat(ancestors) && !inMenu(ancestors, n) && kids.length >= 3 && !kids.some(isNotice) && !holdsMarked(n, marked)) {
       const sigs = kids.map(signature);
       const top = sigs.sort().filter((s, i, a) => s === a[0]).length >= 3 ? sigs[0] : null;
       const share = kids.filter(k => signature(k) === sigs[0]).length / kids.length;

@@ -1151,7 +1151,7 @@ async function runSafetyNet(browser, size) {
   await toTop();
   if (!(await menu.isVisible())) { await press(pencil); await page.waitForTimeout(350); }
   const shown = await page.evaluate(() => [...document.querySelectorAll('#kiln-fab-menu button')].filter(b => b.getClientRects().length).map(b => b.id));
-  const wanted = ['kiln-newpost', 'kiln-pagesettings', 'kiln-history', 'kiln-menu', 'kiln-findreplace', 'kiln-invite', 'kiln-theme', 'kiln-suggestions', 'kiln-settings', 'kiln-help', 'kiln-done'];
+  const wanted = ['kiln-newpost', 'kiln-pagesettings', 'kiln-history', 'kiln-menu', 'kiln-findreplace', 'kiln-invite', 'kiln-theme', 'kiln-sitenotice', 'kiln-suggestions', 'kiln-settings', 'kiln-help', 'kiln-done'];
   check(scope, 'the demo\'s menu has what a real site\'s menu has', wanted.every(id => shown.includes(id)), wanted.filter(id => !shown.includes(id)).join(', '));
   check(scope, 'and leaves out Comments and Sign out', !shown.includes('kiln-comments') && !shown.includes('kiln-signout'));
   {
@@ -1173,13 +1173,13 @@ async function runSafetyNet(browser, size) {
     await shot('full-menu');
   }
   if (phone) { await press(pencil); await page.waitForTimeout(250); }
-  const acts = { 'kiln-newpost': ['#kiln-np-go', '#kiln-np-said', 'Nothing is created in the demo'], 'kiln-pagesettings': ['#kiln-ps-go', '#kiln-ps-status', 'Nothing is saved in the demo'],
+  const acts = { 'kiln-sitenotice': ['#kiln-nt-go', '#kiln-nt-status', 'Nothing is saved in the demo'], 'kiln-newpost': ['#kiln-np-go', '#kiln-np-said', 'Nothing is created in the demo'], 'kiln-pagesettings': ['#kiln-ps-go', '#kiln-ps-status', 'Nothing is saved in the demo'],
     'kiln-menu': ['#kiln-menu-save', '#kiln-menu-status', 'Nothing is saved in the demo'], 'kiln-findreplace': ['#kiln-fr-scan', '#kiln-fr-status', 'Nothing is replaced in the demo'],
     'kiln-invite': ['#kiln-p-add', '#kiln-people-list', 'Nobody is added in the demo'] };
   for (const [id, [go, where, says]] of Object.entries(acts)) {
     await item(id);
     const opened = (await dialog.count()) === 1;
-    for (const [sel, value] of [['#kiln-np-title', 'A new page'], ['#kiln-fr-find', 'shirt'], ['#kiln-fr-repl', 'tee'], ['#kiln-p-email', 'pat@example.com']]) { if (await page.locator(sel).count()) await page.locator(sel).fill(value); }
+    for (const [sel, value] of [['#kiln-np-title', 'A new page'], ['#kiln-nt-text', 'Closed on Monday'], ['#kiln-fr-find', 'shirt'], ['#kiln-fr-repl', 'tee'], ['#kiln-p-email', 'pat@example.com']]) { if (await page.locator(sel).count()) await page.locator(sel).fill(value); }
     if (await page.locator(go).count()) { await page.locator(go).scrollIntoViewIfNeeded().catch(() => {}); await press(page.locator(go)); }
     await page.waitForTimeout(400);
     said = await words(page.locator(where));
@@ -5027,13 +5027,14 @@ async function runOwner(browser, size) {
  * `sandbox` by a visitor of the demo. The worker is played here: `w.current`
  * is the page's file, `w.puts` every write of it, `w.files` the other files.
  */
-async function asInvited(browser, size, source, { keys = [], scopeMode = null, sandbox = false } = {}) {
+async function asInvited(browser, size, source, { keys = [], scopeMode = null, sandbox = false, owner = false, site = null } = {}) {
   const phone = size.width < 600, WORKER = 'https://worker.invalid', REPO = 'acme/site';
   const pagePath = new URL(URL_ARG).pathname, file = pagePath.replace(/^\/+/, '').replace(/(^|\/)$/, '$1index.html');
   const b64 = (text) => Buffer.from(text).toString('base64');
   const context = await browser.newContext({ viewport: size, isMobile: phone, hasTouch: phone });
-  await context.addInitScript(([repo, signedIn]) => { try { if (signedIn) localStorage.setItem('kiln_editor', JSON.stringify({ session: 'a'.repeat(64), name: 'Sam', repo, role: 'editor' })); localStorage.setItem('kiln_guide', '1'); } catch { /* ignore */ } }, [REPO, !sandbox]);
-  const w = { puts: [], current: source, files: new Map(), blobs: [], tree: [] };
+  // `owner`: signed in as the site's owner. `site`: its other pages, path → text, for what reads them all.
+  await context.addInitScript(([repo, signedIn, owner]) => { try { if (owner) localStorage.setItem('kiln_admin', JSON.stringify({ session: 'a'.repeat(64), login: 'erik', repo, exp: Date.now() + 9e9 })); else if (signedIn) localStorage.setItem('kiln_editor', JSON.stringify({ session: 'a'.repeat(64), name: 'Sam', repo, role: 'editor' })); localStorage.setItem('kiln_guide', '1'); } catch { /* ignore */ } }, [REPO, !sandbox, owner]);
+  const w = { puts: [], current: source, files: new Map(Object.entries(site || {}).map(([p, t]) => [p, Buffer.from(t)])), blobs: [], tree: [], commits: [] };
   await context.route('**/*', async (route) => {
     const req = route.request(), u = new URL(req.url());
     const json = (body, status = 200) => route.fulfill({ status, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': ORIGIN }, body: JSON.stringify(body) });
@@ -5046,7 +5047,10 @@ async function asInvited(browser, size, source, { keys = [], scopeMode = null, s
     const p = decodeURIComponent(u.pathname);
     if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: { 'Access-Control-Allow-Origin': ORIGIN, 'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-Kiln-Session', 'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE' } });
     if (p === '/presence') return json({ ok: true, others: [], online: [], scope: { paths: [''], keys, features: ['pagesettings', 'history', 'draft', 'makeeditable'], mode: scopeMode } });
-    if (p === '/healthz') return json({ ok: true, modes: ['html', 'source'], adapters: ['astro'] });
+    if (p === '/healthz') return json({ ok: true, modes: ['html', 'source'], adapters: ['astro'], ...(owner && { ownerSessions: true }) });
+    if (owner && p === '/auth/session') return json({ ok: true, login: 'erik', exp: Date.now() + 9e9 });
+    if (site && req.method() === 'GET' && p.startsWith(`/gh/repos/${REPO}/git/trees/`)) return json({ tree: [{ type: 'blob', path: file, sha: `sha${w.puts.length}` }, ...[...w.files].map(([path, b]) => ({ type: 'blob', path, sha: `f${path}${b.length}` }))] });
+    if (site && req.method() === 'GET' && w.files.has(p.slice(`/gh/repos/${REPO}/contents/`.length))) { const path = p.slice(`/gh/repos/${REPO}/contents/`.length), b = w.files.get(path); return json({ sha: `f${path}${b.length}`, content: b.toString('base64') }); }
     if (p === `/gh/repos/${REPO}/contents/${file}`) {
       if (req.method() === 'GET') return json({ sha: `sha${w.puts.length}`, content: b64(w.current) });
       const body = JSON.parse(req.postData());
@@ -5060,7 +5064,7 @@ async function asInvited(browser, size, source, { keys = [], scopeMode = null, s
     if (p.startsWith(`${at}/commits/`)) return json({ sha: 'head', tree: { sha: 'tree' } });
     if (p === `${at}/blobs`) { const b = said(); w.blobs.push(Buffer.from(b.content, b.encoding === 'base64' ? 'base64' : 'utf8')); return json({ sha: `blob${w.blobs.length - 1}` }, 201); }
     if (p === `${at}/trees`) { w.tree.push(...said().tree); return json({ sha: 'tree1' }, 201); }
-    if (p === `${at}/commits`) return json({ sha: 'commit1', tree: { sha: 'tree1' } }, 201);
+    if (p === `${at}/commits`) { w.commits.push(said().message); return json({ sha: 'commit1', tree: { sha: 'tree1' } }, 201); }
     if (p.startsWith(`${at}/refs/`)) {
       for (const t of w.tree.splice(0)) { const bytes = t.sha ? w.blobs[Number(t.sha.slice(4))] : Buffer.from(t.content); if (t.path === file) { w.current = bytes.toString(); w.puts.push(t); } else w.files.set(t.path, bytes); }
       return json({ object: { sha: 'commit1' } });
@@ -5336,6 +5340,148 @@ async function runCropping(browser, size) {
   const inText = /data-cms="crop_text"[\s\S]*?<img[^>]*src="([^"]*)"/.exec(w.current)?.[1] || '';
   check(scope, 'the page names the cropped files, and each of them was uploaded', w.puts.length === 1 && [src('crop_plain'), src('crop_cover'), inText].every(u => /^\/assets\/uploads\//.test(u) && names.includes(u.slice(1))), `${[src('crop_plain'), src('crop_cover'), inText].map(u => u.slice(0, 60)).join(' ')} | ${names.join(' ')} | ${w.puts.length}`);
   check(scope, 'the service takes it from an invited editor', checkDocumentWrite(source, w.current) === null, String(checkDocumentWrite(source, w.current)));
+  check(scope, 'no script errors', errors.length === 0, errors.join(' | ').slice(0, 300));
+  await context.close();
+}
+
+/**
+ * "Notice on every page": the owner writes it, sees it, and one change puts it
+ * on every page; visitors see it with scripts and without, under no header,
+ * and not after its last day; an invited editor's publish leaves it alone;
+ * taken off, every file is what it was.
+ */
+async function runSiteNotice(browser, size) {
+  const phone = size.width < 600;
+  const scope = `${size.width}x${size.height} site notice  `;
+  const source = await (await fetch(URL_ARG)).text();
+  const other = '<!doctype html>\r\n<html><head><title>Hours</title></head>\r\n<body><a href="#main">Skip to content</a>\r\n<main id="main"><h1>Hours</h1></main></body></html>';
+  const SITE = { 'hours.html': other, '_templates/page.html': source, 'kiln.html': '<!doctype html><title>Sign in</title><body></body>' };
+  const press = async (l) => { await l.scrollIntoViewIfNeeded(); await (phone ? l.tap() : l.click()); };
+  const shot = async (page, step) => { if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `notice-${step}-${size.width}.png`) }); };
+  const item = async (page, id) => { if (!(await page.locator('#kiln-fab-menu').isVisible())) { await press(page.locator('#kiln-fab')); await page.waitForTimeout(350); } await press(page.locator(`#${id}`)); await page.waitForTimeout(300); };
+  const say = async (page) => (await page.locator('#kiln-nt-status').innerText()).trim();
+  const day = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+  const raw = (html) => /<div data-kiln-notice[\s\S]*?<\/div>/.exec(html)?.[0] || '';
+  const LINE = 'Closed December 24 to January 2. Orders placed by December 20 arrive in time, and all others leave in January.';
+
+  const { context, page, w, errors } = await asInvited(browser, size, source, { owner: true, site: SITE });
+  await item(page, 'kiln-sitenotice');
+  const go = page.locator('#kiln-nt-go'), card = page.locator('#kiln-modal .kiln-modal-card'), bar = page.locator('.kiln-nt-see > div');
+  check(scope, 'the owner\'s panel opens, with no way to take off what is not there', (await card.isVisible()) && !(await page.locator('#kiln-nt-off').count()));
+  await press(go);
+  check(scope, 'with nothing written it says so', /^Write what the notice says/.test(await say(page)), await say(page));
+  await page.locator('#kiln-nt-text').fill(LINE);
+  await page.locator('#kiln-nt-link').fill('contact us');
+  await press(go);
+  check(scope, 'a link that is none is refused in words', /^That link does not lead anywhere/.test(await say(page)) && !w.commits.length);
+  await page.locator('#kiln-nt-link').fill('hours.html');
+  await page.locator('#kiln-nt-until').fill(day(-1));
+  await press(go);
+  check(scope, 'and so is a last day that is over', /over, so nobody would see/.test(await say(page)) && !w.commits.length, await say(page));
+  await page.locator('#kiln-nt-until').fill(day(7));
+  const swatches = page.locator('.kiln-nt-colors label');
+  check(scope, 'the site\'s own color is offered beside dark and light', (await swatches.count()) === 3 && /The site’s color/.test(await swatches.last().innerText()), await swatches.allInnerTexts().then(x => x.join(', ')));
+  await press(swatches.last());
+  const ratio = await bar.evaluate((el) => { const c = (v) => { const [r, g, b] = v.match(/\d+/g).map(Number).map(x => x / 255).map(x => (x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4)); return 0.2126 * r + 0.7152 * g + 0.0722 * b; }; const s = getComputedStyle(el), [a, b] = [c(s.color), c(s.backgroundColor)].sort((m, n) => n - m); return (a + 0.05) / (b + 0.05); });
+  check(scope, 'the picture of it has the words, the link and a color they can be read on', (await bar.innerText()).trim() === LINE && (await bar.locator('a').getAttribute('href')) === '/hours.html' && ratio >= 4.5, String(ratio));
+  const fit = await sideways(page), small = await page.locator('#kiln-modal button, .kiln-nt-colors label').evaluateAll(xs => xs.filter(x => x.getBoundingClientRect().height && x.getBoundingClientRect().height < 44).map(x => x.textContent));
+  await go.scrollIntoViewIfNeeded();
+  check(scope, 'the panel fits the screen, and its buttons a finger', fit.sw === fit.cw && (!phone || !small.length) && (await hit(go)).ok, `${fit.who} ${small}`);
+  await page.locator('#kiln-nt-text').scrollIntoViewIfNeeded();
+  await shot(page, '1-panel');
+  await go.scrollIntoViewIfNeeded();
+  await shot(page, '2-panel-end');
+  await press(go);
+  await page.locator('#kiln-nt-status', { hasText: /Live/ }).waitFor({ timeout: 9000 }).catch(() => {});
+  const pages = () => [w.current, String(w.files.get('hours.html')), String(w.files.get('_templates/page.html'))];
+  const piece = raw(w.current);
+  check(scope, 'one change puts it on every page, first or after a skip link, and nothing else changes', w.commits.length === 1 && w.commits[0].startsWith('Put a notice on 3 pages') && pages().every(t => t.split(piece).length === 2)
+    && w.current.replace(`\n${piece}`, '') === source && pages()[1] === other.replace('content</a>', `content</a>\r\n${piece}`) && !String(w.files.get('kiln.html')).includes('notice'), w.commits.join(' | '));
+  check(scope, 'it says when the page has it', /^Live ✓ The notice is on 3 pages/.test(await say(page)), await say(page));
+  await shot(page, '3-live');
+  await press(page.locator('.kiln-nt-acts button'));
+  await page.waitForTimeout(1800);
+  await page.locator('#kiln-fab').waitFor({ state: 'visible', timeout: 15000 });
+  await shot(page, '4-owner');
+  const mine = await page.evaluate(() => { const n = document.querySelector('body > [data-kiln-notice]').getBoundingClientRect(), s = document.getElementById('kiln-status').getBoundingClientRect(); return { y: scrollY, top: n.top, bottom: n.bottom, said: s.height ? s.top : null }; });
+  check(scope, 'loaded again, the page begins at its top with the bar in sight, and Kiln\'s line of words is not on it', mine.y === 0 && mine.top === 0 && (mine.said === null || mine.said >= mine.bottom), JSON.stringify(mine));
+  await press(page.locator('body > [data-kiln-notice] a'));
+  await page.waitForTimeout(400);
+  check(scope, 'pressed by its owner it opens the panel, with what it says now', page.url().replace(/#.*$/, '') === URL_ARG && (await page.locator('#kiln-nt-text').inputValue()) === LINE && (await page.locator('#kiln-nt-link').inputValue()) === '/hours.html' && (await page.locator('#kiln-nt-until').inputValue()) === day(7), page.url());
+
+  // Visitors. The page as it is now, with this site's header as it is, pinned to the screen, and laid over the page.
+  const visit = async (html, how = {}) => {
+    const c = await browser.newContext({ viewport: size, isMobile: phone, hasTouch: phone, ...how });
+    await c.route('**/*', (r) => { const u = new URL(r.request().url()); if (u.origin === ORIGIN && u.pathname.endsWith('kiln-config.js')) return r.fulfill({ contentType: 'text/javascript', body: "window.KILN = { repo: 'acme/site', branch: 'main', worker: 'https://worker.invalid', styles: [] };" }); return u.origin === ORIGIN && u.pathname === new URL(URL_ARG).pathname ? r.fulfill({ contentType: 'text/html; charset=utf-8', body: html }) : u.origin === ORIGIN || u.protocol === 'data:' ? r.continue() : r.abort(); });
+    const p = await c.newPage(), wrong = [];
+    p.on('pageerror', (e) => wrong.push(String(e)));
+    await p.goto(URL_ARG, { waitUntil: 'load' });
+    await p.waitForTimeout(500);
+    return { p, wrong, done: () => c.close() };
+  };
+  const seen = (p) => p.evaluate(() => { const n = document.querySelector('[data-kiln-notice]'), b = n.getBoundingClientRect(), h = document.querySelector('.site-header').getBoundingClientRect(), on = (y) => n.contains(document.elementFromPoint(innerWidth / 2, y));
+    return { top: b.top, bottom: b.bottom, width: b.width, wide: innerWidth, clear: b.height > 0 && [b.top + 3, (b.top + b.bottom) / 2, b.bottom - 3].every(on), header: h.top, sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth }; });
+  const styled = (css) => w.current.replace('</head>', `<style>.site-header{${css}}</style></head>`);
+  for (const [name, html] of [['as it is', w.current], ['pinned', styled('position:fixed!important;top:0;left:0;right:0')], ['over the page', styled('position:absolute!important;top:0;left:0;right:0')], ['pinned, above everything', styled('position:fixed!important;top:0!important;left:0;right:0;z-index:99999')]]) {
+    const { p, wrong, done } = await visit(html);
+    const s = await seen(p);
+    check(scope, `a visitor sees the whole bar at the top, the header (${name}) under it`, s.clear && s.top === 0 && s.width === s.wide && Math.abs(s.header - s.bottom) <= 1 && s.sideways <= 0 && !wrong.length, JSON.stringify(s) + wrong.join(' '));
+    if (name === 'pinned') await shot(p, '5-visitor-pinned');
+    if (name === 'as it is') await shot(p, '5-visitor');
+    await p.evaluate(() => window.scrollTo({ top: 600, behavior: 'instant' }));
+    await p.waitForTimeout(500);
+    const after = await p.evaluate(() => document.querySelector('.site-header').getBoundingClientRect().top);
+    if (/pinned/.test(name)) check(scope, `scrolled past it, the header (${name}) is at its own place again`, after === 0, String(after));
+    await done();
+  }
+  {
+    const { p, done } = await visit(w.current, { javaScriptEnabled: false });
+    check(scope, 'without scripts it is there too', await p.locator('[data-kiln-notice]').isVisible());
+    await done();
+    for (const [n, shows] of [[0, true], [-1, false]]) {
+      const v = await visit(w.current.replace(/data-until="[^"]*"/, `data-until="${day(n)}"`));
+      check(scope, shows ? 'on its last day it still shows' : 'the day after it is gone, and the header is where it was', (await v.p.locator('[data-kiln-notice]').count()) === (shows ? 1 : 0) && (shows || (await v.p.evaluate(() => document.querySelector('.site-header').getBoundingClientRect().top)) === 0));
+      await v.done();
+    }
+  }
+
+  // An invited editor: no such item, and a publish of theirs leaves it byte for byte.
+  {
+    const e = await asInvited(browser, size, w.current);
+    await press(e.page.locator('#kiln-fab'));
+    await e.page.waitForTimeout(350);
+    check(scope, 'an invited editor is not offered it', !(await e.page.locator('#kiln-sitenotice').count()));
+    await e.page.keyboard.press('Escape');
+    const field = e.page.locator('h1[data-cms], h1 [data-cms]').first(), key = await field.getAttribute('data-cms');
+    await press(field);
+    await e.page.keyboard.press('End');
+    await e.page.keyboard.type(' today');
+    const done = e.page.locator('#kiln-toolbar').getByRole('button', { name: /^(Done|Save)/ });
+    if (await done.count()) await press(done.first());
+    await e.page.waitForTimeout(400);
+    await press(e.page.getByRole('button', { name: /^Publish/ }).filter({ visible: true }).first());
+    const sheet = e.page.locator('#kiln-modal').filter({ visible: true });
+    await sheet.waitFor({ state: 'visible', timeout: 5000 });
+    await press(sheet.getByRole('button', { name: /^Publish/ }).filter({ visible: true }).last());
+    await e.page.waitForTimeout(2000);
+    check(scope, 'a publish of theirs leaves it byte for byte, and the service takes the page', e.w.puts.length === 1 && e.w.current !== w.current && e.w.current.split(`\n${piece}`).length === 2 && checkDocumentWrite(w.current, e.w.current) === null, `${key} ${e.w.puts.length} ${checkDocumentWrite(w.current, e.w.current)}`);
+    check(scope, 'no script errors for them', !e.errors.length, e.errors.join(' | ').slice(0, 300));
+    await e.context.close();
+  }
+
+  // Search & jump has it, and it is taken off again.
+  await page.evaluate(() => document.getElementById('kiln-modal')._kilnClose());
+  await item(page, 'kiln-palette-btn');
+  await page.locator('.kiln-pal-input').fill('notice');
+  await page.waitForTimeout(500);
+  const found = page.locator('.kiln-pal-item', { hasText: 'Notice on every page' });
+  check(scope, 'Search & jump has it', (await found.count()) === 1);
+  await press(found.first());
+  await page.waitForTimeout(400);
+  await shot(page, '6-change');
+  await press(page.locator('#kiln-nt-off'));
+  await page.locator('#kiln-nt-status', { hasText: /Live|not/ }).waitFor({ timeout: 9000 }).catch(() => {});
+  check(scope, 'taken off, every file is what it was', w.commits.length === 2 && w.commits[1] === 'Take the notice off 3 pages (via Kiln)' && pages()[0] === source && pages()[1] === other && pages()[2] === source, `${w.commits[1]} ${await say(page)}`);
   check(scope, 'no script errors', errors.length === 0, errors.join(' | ').slice(0, 300));
   await context.close();
 }
@@ -8175,6 +8321,7 @@ try {
   await guarded(`${SIZES[0].width}x${SIZES[0].height} granted     `, () => runSignedIn(browser, SIZES[0], { features: ['pagesettings', 'history', 'draft', 'makeeditable'] }));
   // "Make this whole page editable": offered with the grant, asked about, one write of only marks, and where it is not offered
   for (const size of [SIZES[0], SIZES[1]]) await guarded(`${size.width}x${size.height} cropping  `, () => runCropping(browser, size));
+  for (const size of [SIZES[0], SIZES[1]]) await guarded(`${size.width}x${size.height} site notice  `, () => runSiteNotice(browser, size));
   for (const size of [SIZES[0], SIZES[1]]) await guarded(`${size.width}x${size.height} videos and maps  `, () => runVideosMaps(browser, size));
   for (const size of [SIZES[0], SIZES[1]]) await guarded(`${size.width}x${size.height} whole page  `, () => runWholePage(browser, size));
   // what only shows on a real site: a bar pinned to the top, blocks its own scripts change, History's way back, the editor's own questions

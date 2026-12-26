@@ -53,6 +53,8 @@ import { initSuggest, suggestChanges, sendSuggestion, suggestionsPanel, sharePre
 import { peopleOnline, onlineLabel, leaveBody, tellLeft } from './online.js';
 import { MY_TITLE, DOT_TITLE } from './my-suggestions.js';
 import { initTheme, openThemePanel } from './theme.js';
+import { NOTICE_CSS, initNotice, offersNotice, openNoticePanel } from './notice-panel.js';
+import { keepNotice } from '../site-notice.js';
 import { openAsked } from './open-asked.js';
 import { initComments, openComments, commentsTick, resumeComment, typedComment } from './comments.js';
 import { initAssist, openAssistMenu, assistAltText, draftFill } from './assist.js';
@@ -2001,6 +2003,7 @@ function setupRepeat(container, key) {
 }
 
 function attachItemControls(container, key, item) {
+  if (item.hasAttribute('data-kiln-notice')) return;   // on a page whose whole body is a list
   if (item.querySelector(':scope > .kiln-item-ctl, :scope > .kiln-ctl-cell')) return;
   item.classList.add('kiln-repeat-item');
   const ctl = document.createElement('div');
@@ -5019,7 +5022,7 @@ async function publishNow(opts = {}) {
           appliedKeys = new Set(applied);
           skippedKeys = new Set(skipped.map(s => s.key));
           for (const s of skipped) console.warn('[kiln] skipped:', s);
-          return html;
+          return keepNotice(text, html);   // the notice on every page is as it is now, whatever is published or restored
         },
         restoring ? pageMessage : (noteMsg || editCommitMessage(state.page.path, [...localEdits.map(e => e.key), ...structDesc]))
       );
@@ -9894,7 +9897,7 @@ function saidAddress(url) { try { return decodeURI(url); } catch { return url; }
 
 /** What deleted-pages.js needs of the editor, for its list and for "Bring it back" right after a delete. */
 function deletedDeps() {
-  return { gh: state.gh, repo: cfg.repo, branch: cfg.branch || 'main', root: cfg.root || '', hosts: [location.host], modal, escapeHtml, stopped, notDone,
+  return { gh: state.gh, repo: cfg.repo, branch: cfg.branch || 'main', root: cfg.root || '', hosts: [location.host], modal, escapeHtml, stopped, notDone, today: state.page?.path ? state.page.text : '',
     sending: whileSending, schedules: fetchScheduled,
     watch: ({ url, text, sha, still }) => {
       _sitePagesCache = null;
@@ -10607,7 +10610,8 @@ const PICKABLE = new Set(['p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'span', 'a', 
 const KILN_CHROME = '#kiln-fab-wrap,#kiln-topbar,#kiln-toolbar,#kiln-modal,#kiln-imgpop,#kiln-previewbar,#kiln-notices,'
   + '#kiln-presence,#kiln-pickbar,#kiln-update-note,#kiln-sandbox-banner,#kiln-scope-note,.kiln-item-ctl,.kiln-ctl-cell,.kiln-repeat-add,'
   + '.kiln-filterbar,.kiln-filterbar-preview,.kiln-evbar,.kiln-img-handle,'
-  + '#kiln-cmt-layer,#kiln-cmt-hint,#kiln-cmt-pop,#kiln-cmt-composer,#kiln-blocks-layer,#kiln-frames-layer';
+  + '#kiln-cmt-layer,#kiln-cmt-hint,#kiln-cmt-pop,#kiln-cmt-composer,#kiln-blocks-layer,#kiln-frames-layer,'
+  + '[data-kiln-notice]';   // the notice on every page is no part of the page: the count of its tags in the file leaves it out too (engine.js)
 
 function isKilnChrome(el) { return !!el.closest(KILN_CHROME); }
 
@@ -11966,6 +11970,7 @@ function renderAdminBar() {
   initAssist({ state, cfg, mode, modal, setStatus, escapeHtml, ask, say,
     stagePending, stageContainer, commitEdit, humanizeKey,
     noAi: () => noteAi({ aiConfigured: false }) });
+  initNotice({ state, cfg, mode, busy: () => !!(state.active || sourceActive || pickMode), modal, escapeHtml, whileSending, journalAdd, djb2, stopped, typedIn, chrome: KILN_CHROME });
   initTheme({ state, cfg, mode, modal, setStatus, escapeHtml, pageInScope, journalAdd, djb2, stopped, whileSending,
     fetchFile: (p) => getFile(state.gh, cfg.repo, p, cfg.branch || 'main') });
   if ((localStorage.getItem('kiln_ui_mode') || 'fab') === 'bar') { renderTopBar(); return; }
@@ -12002,6 +12007,7 @@ function renderAdminBar() {
         <button id="kiln-menu" class="kiln-fab-item">Site menu</button>
         <button id="kiln-theme" class="kiln-fab-item">Theme</button>
         ${offersSiteIcon() ? '<button id="kiln-siteicon" class="kiln-fab-item">Site icon</button>' : ''}
+        ${offersNotice({ mode, cfg, page: state.page }) ? '<button id="kiln-sitenotice" class="kiln-fab-item">Notice on every page</button>' : ''}
         <button id="kiln-findreplace" class="kiln-fab-item">Find &amp; replace</button>
         ${mode === 'admin' || cfg.sandbox ? '<button id="kiln-suggestions" class="kiln-fab-item">Suggestions <span id="kiln-sug-badge" hidden></span></button>' : ''}
         <button id="kiln-mysuggestions" class="kiln-fab-item" hidden>${escapeHtml(MY_TITLE)}</button>
@@ -12221,6 +12227,8 @@ function renderAdminBar() {
   fab.querySelector('#kiln-menu').onclick = close(menuEditor);
   fab.querySelector('#kiln-theme').onclick = close(openThemePanel);
   if (offersSiteIcon()) fab.querySelector('#kiln-siteicon').onclick = close(siteIconPanel);
+  const noticeBtn = fab.querySelector('#kiln-sitenotice');
+  if (noticeBtn) noticeBtn.onclick = close(openNoticePanel);
   fab.querySelector('#kiln-history').onclick = close(() => (generated() ? sourceHistoryPanel() : historyPanel()));
   fab.querySelector('#kiln-done').onclick = close(doneEditing);
   fab.querySelector('#kiln-discard').onclick = close(discardEdits);
@@ -12315,7 +12323,7 @@ function renderTopBar() {
     <button id="kiln-palette-btn" class="kiln-btn-ghost" title="Search &amp; jump (⌘K)">Search</button>
     <button id="kiln-newpost" class="kiln-btn-ghost">+ New</button>
     <button id="kiln-menu" class="kiln-btn-ghost">Menu</button>
-    <button id="kiln-theme" class="kiln-btn-ghost">Theme</button>
+    <button id="kiln-theme" class="kiln-btn-ghost">Theme</button>${offersNotice({ mode, cfg, page: state.page }) ? '\n    <button id="kiln-sitenotice" class="kiln-btn-ghost" title="Notice on every page">Notice</button>' : ''}
     <button id="kiln-pagesettings" class="kiln-btn-ghost">Page</button>
     <button id="kiln-findreplace" class="kiln-btn-ghost">Replace</button>
     <button id="kiln-history" class="kiln-btn-ghost">History</button>
@@ -12347,6 +12355,8 @@ function renderTopBar() {
   bar.querySelector('#kiln-newpost').onclick = newContent;
   bar.querySelector('#kiln-menu').onclick = menuEditor;
   bar.querySelector('#kiln-theme').onclick = openThemePanel;
+  const noticeBtn = bar.querySelector('#kiln-sitenotice');
+  if (noticeBtn) noticeBtn.onclick = openNoticePanel;
   bar.querySelector('#kiln-pagesettings').onclick = pageSettingsPanel;
   bar.querySelector('#kiln-findreplace').onclick = findReplacePanel;
   bar.querySelector('#kiln-palette-btn').onclick = openPalette;
@@ -12913,7 +12923,7 @@ function siteBarsBottom() {
   const screen = { width: window.innerWidth, height: window.innerHeight, atTop: window.scrollY < 4 };
   let from = 0;
   for (let i = 0; i < 5; i++) {
-    const at = document.elementsFromPoint(Math.round(screen.width / 2), from + 10).find(e => !isKilnChrome(e) && e !== document.documentElement && e !== document.body);
+    const at = document.elementsFromPoint(Math.round(screen.width / 2), from + 10).find(e => (!isKilnChrome(e) || e.closest('body > [data-kiln-notice]')) && e !== document.documentElement && e !== document.body);
     let reach = 0;
     for (let n = at; n && n !== document.body && n !== document.documentElement; n = n.parentElement) {
       const r = n.getBoundingClientRect(), pos = getComputedStyle(n).position;
@@ -14153,6 +14163,6 @@ body:has(#kiln-topbar){padding-top:56px!important}
 #kiln-previewbar>span{flex:1 1 100%}
 #kiln-previewbar button{flex:1 1 0}
 #kiln-scope-note,#kiln-presence{max-width:60vw;bottom:calc(14px + env(safe-area-inset-bottom,0px))}
-}` + publishSheetCss(MOBILE_MQ) + imagePickerCss(MOBILE_MQ) + FRAMES_CSS + CROP_CSS + LOOK_CSS + ICON_CSS;
+}` + publishSheetCss(MOBILE_MQ) + imagePickerCss(MOBILE_MQ) + FRAMES_CSS + CROP_CSS + LOOK_CSS + ICON_CSS + NOTICE_CSS;
   document.head.appendChild(style);
 }

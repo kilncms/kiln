@@ -15,6 +15,7 @@ const ACTIONS = [
   { id: 'kiln-newpost', label: 'New post or page' },
   { id: 'kiln-menu', label: 'Site menu' },
   { id: 'kiln-siteicon', label: 'Site icon: the small picture in a browser’s tab' },
+  { id: 'kiln-sitenotice', label: 'Notice on every page' },
   { id: 'kiln-pagesettings', label: 'Page settings' },
   { id: 'kiln-makeblock', label: 'Make text or images editable' },
   // `says`: what this person can add is in the button's own title.
@@ -386,7 +387,7 @@ function sitePages() {
 /** Raw page HTML → { flat: visible text, title } for matching and snippets. */
 function flatten(raw) {
   const doc = new DOMParser().parseFromString(raw, 'text/html');
-  doc.querySelectorAll('script,style,noscript').forEach(n => n.remove());
+  doc.querySelectorAll('script,style,noscript,[data-kiln-notice]').forEach(n => n.remove());
   return { flat: (doc.body?.textContent || '').replace(/\s+/g, ' ').trim(), title: (doc.title || '').trim() };
 }
 

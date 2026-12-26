@@ -270,6 +270,26 @@ Invited editors don't get the panel by default — grant **Theme (colors & fonts
 People & access (their stylesheet writes stay inside their page scope, like
 everything else).
 
+## A notice on every page
+
+**Notice on every page**, in the Kiln menu under *Whole site*, puts one short line at the
+top of your site: "Closed December 24 to January 2". Write the line (up to 140 characters),
+and if you like a link and the last day it should show. Pick dark, light or your site's own
+color, look at the bar in the panel, and press **Publish**. It goes onto every page in one
+change, also the members' pages and the pages new ones are made from.
+
+- After its last day it is gone by itself, by each visitor's own calendar. The next time you
+  save a notice, or make a page from another, the old one is cleaned out of the files too.
+- To change it, open the panel again, or click the bar while you are signed in. **Take it
+  off** removes it from every page, and leaves each file as it was before.
+- A header that stays at the top of the screen begins under the notice, and moves back to its
+  own place when the notice is scrolled away.
+- Only you see this panel. The people you invite cannot open it, and what they publish leaves
+  the notice as it is. Going back to an earlier version of a page keeps today's notice.
+- One change writes up to 100 pages; a larger site gets several, one after the other, up to 1,000 pages.
+- It is for sites whose pages are HTML files. On a site built with Astro, or made as a React
+  app, the menu does not offer it.
+
 ## Inviting people
 
 Open **People & access** in the Kiln menu. Add a person by their email address and

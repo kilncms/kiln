@@ -38,6 +38,7 @@
  */
 import { parse } from 'parse5';
 import { autotag } from '../autotag.js';
+import { isNotice } from '../engine.js';
 import { attrOf, classesOf, contentOf, cut, els, find, findAll, isEl, oneLine, pageOnly, partMoved, readTitle, shows, startTag, textOf, walk, within, without } from './page-from-page.js';
 import { collectCmsKeys, uniquifyCmsKeys } from './cms-keys.js';
 
@@ -128,6 +129,7 @@ function nameOf(run) {
 function countTags(doc) {
   const seen = new Map(), nth = new Map();
   walk(doc, n => {
+    if (isEl(n) && isNotice(n)) return false;   // Kiln's own (engine.js findNthTag does not count it either)
     if (!isEl(n) || !n.sourceCodeLocation?.startTag) return;
     const i = seen.get(n.tagName) || 0;
     nth.set(n, i);

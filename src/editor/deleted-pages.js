@@ -25,10 +25,11 @@
  *
  * Everything but the dialog at the end runs in node (test/deleted-pages.test.js).
  */
-import { getFile, putBinaryFile, decodeContent, branchHead, commitFilesOn, HeadMoved } from '../github.js';
+import { getFile, putBinaryFile, decodeContent, encodeContent, branchHead, commitFilesOn, HeadMoved } from '../github.js';
 import { linksBack } from './page-links.js';
+import { keepNotice } from '../site-notice.js';
 import { sitemapChanges } from './site-map.js';
-import { lastChangeUrl } from './draft-state.js';
+import { blobSha, lastChangeUrl } from './draft-state.js';
 import { movedIn } from './older-versions.js';
 import { placeSaid } from './your-pages.js';
 import { scheduledWhenLong } from './scheduled-changes.js';
@@ -179,7 +180,7 @@ export function besideIt(path, root = '') {
  *   { ok: false, reason: 'back' }        the same page is there again already
  * Throws when it cannot be read or GitHub refuses for another reason. Nothing is written then.
  */
-export async function bringBack({ gh, repo, branch, path, root = '', sha: gone = '', when = '', from = [], blob = '', hosts = [], wait = (ms) => new Promise(r => setTimeout(r, ms)), attempts = 4 }) {
+export async function bringBack({ gh, repo, branch, path, root = '', sha: gone = '', when = '', from = [], blob = '', hosts = [], today = '', wait = (ms) => new Promise(r => setTimeout(r, ms)), attempts = 4 }) {
   let sha = blob, base64 = '';
   if (gone && !blob) {
     // Made anew after this delete and then deleted some other way (a push):
@@ -203,6 +204,12 @@ export async function bringBack({ gh, repo, branch, path, root = '', sha: gone =
   // (GitHub leaves a file over a megabyte out of the first answer)
   if (!base64) base64 = (await gh.request('GET', `/repos/${repo}/git/blobs/${sha}`)).content;
   base64 = base64.replace(/\s/g, '');
+  // The notice on every page (site-notice.js) is the one of `today`, a page as it is now, not the one of the day this was deleted.
+  let file = { path, sha };
+  try {
+    const was = decodeContent(base64), now = today ? keepNotice(today, was) : was;
+    if (now !== was) { const text = (/^77u\//.test(base64) ? '\ufeff' : '') + now; base64 = encodeContent(text); sha = await blobSha(text); file = { path, base64 }; }
+  } catch { /* a page in an old encoding comes back as it was */ }
 
   let left = 0;
   if (gone) {
@@ -215,7 +222,7 @@ export async function bringBack({ gh, repo, branch, path, root = '', sha: gone =
       if (!links?.length && !maps.length) break;   // the page alone, below
       const is = await ifThere(gh.request('GET', contents(repo, path, head.sha)));
       if (is) return is.sha === sha ? { ok: false, reason: 'back' } : { ok: false, reason: 'taken', by: path };
-      try { return { ok: true, commit: await commitFilesOn(gh, repo, branch, head, [{ path, sha }, ...(links || []), ...maps], bringBackMessage(path)), base64, left }; }
+      try { return { ok: true, commit: await commitFilesOn(gh, repo, branch, head, [file, ...(links || []), ...maps], bringBackMessage(path)), base64, left }; }
       catch (err) { if (!(err instanceof HeadMoved) || t >= attempts) throw err; }
     }
   }
@@ -301,8 +308,8 @@ const OLDER_READING = 'Reading…';
  * back, or the sentence that says why it is not. Throws what bringBack throws.
  */
 export async function bringPageBack(deps, row) {
-  const { gh, repo, branch, root = '', hosts = [], sending, watch, wait, at = '' } = deps;
-  const r = await sending(() => bringBack({ gh, repo, branch, root, hosts, ...row, ...(wait ? { wait } : {}) }));
+  const { gh, repo, branch, root = '', hosts = [], sending, watch, wait, at = '', today = '' } = deps;
+  const r = await sending(() => bringBack({ gh, repo, branch, root, hosts, today, ...row, ...(wait ? { wait } : {}) }));
   if (!r.ok) return takenWords(r, root);
   row.left = r.left || 0;
   let text = null;

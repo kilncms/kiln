@@ -29,6 +29,15 @@ export function attrNameAllowed(name) {
 }
 
 /**
+ * The notice on every page (site-notice.js) is Kiln's own element: it is not
+ * one of the page's parts, so it is not counted when the Nth <tag> of a page
+ * is looked for. A person who opened the page before it was put there, and
+ * publishes after, still means the same part.
+ */
+export const NOTICE_MARK = 'data-kiln-notice';
+export const isNotice = (node) => !!node.attrs?.some(a => a.name === NOTICE_MARK);
+
+/**
  * Defense-in-depth URL scheme sanitization for href/src attribute values.
  * Editor-side staging also sanitizes, but attribute splices bypass DOMPurify,
  * so the engine independently neutralizes dangerous schemes. Allows relative/
@@ -276,6 +285,8 @@ export function applyEdits(raw, edits) {
   return { html: out, applied: applied.reverse(), skipped };
 }
 
+const inNotice = (node) => { for (let p = node; p; p = p.parentNode) if (isNotice(p)) return true; return false; };
+
 /**
  * Make-editable support: locate the Nth occurrence (0-based, tree order) of a
  * tag in the raw source. Returns { start, end, attrInsert, text } for its start
@@ -291,7 +302,7 @@ export function findNthTag(raw, tag, nth) {
   const t = String(tag).toLowerCase();
   let i = -1, found = null;
   walk(doc, (node) => {
-    if (found || node.tagName !== t || !node.sourceCodeLocation?.startTag) return;
+    if (found || node.tagName !== t || !node.sourceCodeLocation?.startTag || inNotice(node)) return;
     i++;
     if (i === nth) found = node;
   });
@@ -333,7 +344,7 @@ export function appendIntoNthTag(raw, tag, nth, html) {
   const t = String(tag).toLowerCase();
   let i = -1, found = null;
   walk(doc, (node) => {
-    if (found || node.tagName !== t || !node.sourceCodeLocation?.startTag) return;
+    if (found || node.tagName !== t || !node.sourceCodeLocation?.startTag || inNotice(node)) return;
     i++;
     if (i === nth) found = node;
   });
@@ -352,7 +363,7 @@ export function insertAfterNthTag(raw, tag, nth, html) {
   const t = String(tag).toLowerCase();
   let i = -1, found = null;
   walk(doc, (node) => {
-    if (found || node.tagName !== t || !node.sourceCodeLocation?.startTag) return;
+    if (found || node.tagName !== t || !node.sourceCodeLocation?.startTag || inNotice(node)) return;
     i++;
     if (i === nth) found = node;
   });
