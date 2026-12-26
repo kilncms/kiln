@@ -1,0 +1,1293 @@
+/**
+ * A reader for the components of an app React draws (.tsx, .jsx and .js files),
+ * such as the ones Lovable, Bolt and v0 make.
+ *
+ * The words of such an app stand in its code. Kiln never edits code, so its
+ * words are moved once into words files Kiln can edit: this file says which
+ * words of a component can be moved without changing what a visitor sees, works
+ * out the change, and checks a changed component before anyone writes it. It is
+ * the same idea as src/astro-firstpass.js. Nothing here writes a file.
+ *
+ *   readReact(text, path)      one component file: the text elements that can be
+ *                              taken with their places, and how many are left
+ *                              under each reason
+ *   tallyReact(files)          the numbers over many files
+ *   passingParts(files)        which of the app's own components hand a mark on
+ *                              to the element that shows their words
+ *   appSettings(files)         can this app's build take the change at all?
+ *   changeReact(path, text)    the changed component and its words file
+ *   checkReactChange(…)        is a changed component the old one with exactly
+ *                              that done to it, and nothing else?
+ *
+ * Plain functions over strings. The code is read by a real parser
+ * (@babel/parser), which gives the exact place of everything; the change is
+ * made by cutting at those places, never by printing the code anew. A file it
+ * cannot follow answers `{ unread: true }`; nothing here throws.
+ *
+ * What is looked at: every element whose own content holds words, and every
+ * text element whose content is code. An element is TAKEN when
+ *   - it is an element of the page (a lowercase tag of TEXT_TAGS), or a part
+ *     that is known to hand its attributes on to one (motion.h1, a router's
+ *     Link, a part of `passes`), so that the mark ends up on the page;
+ *   - its content is words only: text and string literals, read exactly as
+ *     React shows them; or one string of a list (or object) written out in the
+ *     same file, reached through a direct `.map`, that no code uses for
+ *     anything but showing it;
+ *   - it is inside a component, and neither it nor an element around it is
+ *     already marked.
+ * Every other one is counted under one reason:
+ *   marked     it, or an element around it, is already marked
+ *   mixed      words together with code
+ *   withTags   words with tags among them
+ *   otherPart  its words are handed to, or come from, another component
+ *   inList     its words come from a list that cannot be followed safely
+ *   fromCode   its content is code
+ *   otherTag   words in a tag that is not taken (option, code, …)
+ *   odd        white space or characters that builds do not all read alike
+ *   outside    words in code that is not a component
+ * With `{ pieces: true }` the words of `mixed` and `withTags` elements are taken
+ * too, piece by piece: see PIECES_ATTR.
+ */
+
+import { parse } from '@babel/parser';
+
+/** The tags whose words are taken. */
+export const TEXT_TAGS = [
+  'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'p', 'blockquote', 'figcaption',
+  'li', 'dt', 'dd', 'td', 'th', 'caption', 'div', 'span', 'a', 'button', 'label', 'legend', 'summary',
+  'strong', 'b', 'em', 'i', 'small', 'mark', 'u', 's', 'cite', 'q', 'time', 'address', 'abbr', 'sup', 'sub',
+];
+/** The name the words are imported under. A file that already uses it is left alone. */
+export const WORDS_NAME = 'kilnWords';
+/** The attribute that says which words file, and which place in it, an element's words come from. */
+export const SOURCE_ATTR = 'data-kiln-source';
+/**
+ * Only with `{ pieces: true }`: the attribute of an element whose own text has
+ * tags or code beside it. Its pointer leads to an array of strings: the
+ * element's own pieces of text, in order. Nothing is wrapped, so nothing on the
+ * page can look different.
+ */
+export const PIECES_ATTR = 'data-kiln-pieces';
+
+export const REASONS = ['mixed', 'withTags', 'otherPart', 'inList', 'fromCode', 'otherTag', 'odd', 'outside', 'marked'];
+
+const TEXT = new Set(TEXT_TAGS);
+const READING = new Set(['h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'p', 'blockquote', 'figcaption', 'li']);   // {children} in one of these is words
+const UNSEEN = new Set(['head', 'title', 'script', 'style', 'svg', 'noscript', 'template', 'textarea', 'iframe', 'canvas', 'math', 'Head', 'Helmet', 'Script']);
+const MACROS = new Set(['Trans', 'Translate', 'T', 'Plural', 'FormattedMessage']);   // a build step reads what is inside these
+const WORDY = /[\p{L}\p{N}]/u;
+const NAME = /^[A-Za-z_$][\w$]*$/;
+const MOTION = new Set(['framer-motion', 'motion/react', 'motion/react-client', 'framer-motion/client']);
+const MOTION_SPACE = new Set(['motion/react-m', 'motion/react-client', 'framer-motion/m', 'framer-motion/client']);   // import * as motion from …
+// Links that put every attribute they do not know on their <a>.
+const LINKS = { 'react-router-dom': ['Link', 'NavLink'], 'react-router': ['Link', 'NavLink'], '@tanstack/react-router': ['Link'], 'next/link': ['default'] };
+// The parts of a Radix primitive that are one element, with the words given to them as its content.
+const RADIX = /^(?:@radix-ui\/react-[a-z-]+|radix-ui)$/;
+const RADIX_PARTS = new Set(['Title', 'Description', 'Trigger', 'Close', 'Action', 'Cancel', 'Fallback', 'Label']);
+const SAID_ATTRS = new Set(['alt', 'aria-label', 'title']);   // attributes that hold words and decide nothing
+const ICON_CLASS = /(?:^|\s)(?:material-(?:icons|symbols)[\w-]*|icon-\S+|fa[srbl]?|sr-only)(?:\s|$)/;
+const VALUE_TS = new Set(['TSAsExpression', 'TSSatisfiesExpression', 'TSNonNullExpression', 'TSTypeAssertion', 'TSInstantiationExpression', 'TSParameterProperty', 'TSExportAssignment', 'TSEnumDeclaration', 'TSEnumBody', 'TSEnumMember', 'TSModuleDeclaration', 'TSModuleBlock']);
+const SKIP_KEYS = new Set(['type', 'start', 'end', 'loc', 'extra', 'range', 'leadingComments', 'trailingComments', 'innerComments', 'comments', 'errors', 'tokens']);
+
+const isFn = (n) => n.type === 'ArrowFunctionExpression' || n.type === 'FunctionExpression' || n.type === 'FunctionDeclaration' || n.type === 'ObjectMethod' || n.type === 'ClassMethod' || n.type === 'ClassPrivateMethod';
+const isMember = (n) => n?.type === 'MemberExpression' || n?.type === 'OptionalMemberExpression';
+const isCall = (n) => n?.type === 'CallExpression' || n?.type === 'OptionalCallExpression';
+const isPlainTemplate = (n) => n?.type === 'TemplateLiteral' && n.expressions.length === 0 && typeof n.quasis[0].value.cooked === 'string';
+const isString = (n) => n?.type === 'StringLiteral' || isPlainTemplate(n);
+const stringOf = (n) => (n.type === 'StringLiteral' ? n.value : n.quasis[0].value.cooked);
+/** What stands inside `x as T`, `x satisfies T` and `x!`. */
+const bare = (n) => { while (n && (n.type === 'TSAsExpression' || n.type === 'TSSatisfiesExpression' || n.type === 'TSNonNullExpression')) n = n.expression; return n; };
+
+// ── The file as the parser sees it ───────────────────────────────────────────
+
+const KINDS = /\.(tsx|jsx|js)$/;
+const NOT_LOOKED = [
+  [/(?:^|\/)components\/ui\//, 'ui'],
+  [/\.(?:test|spec|cy|e2e)\.[a-z]+$|(?:^|\/)(?:__tests__|__mocks__|tests?|e2e|cypress|playwright)\//, 'test'],
+  [/\.stories\.[a-z]+$|(?:^|\/)(?:stories|\.storybook)\//, 'story'],
+  [/\.config\.[a-z]+$|(?:^|\/)(?:node_modules|dist|build|out|\.next|\.output|public|supabase|scripts|server|api|functions)\//, 'config'],
+  [/(?:^|\/)(?:opengraph-image|twitter-image|icon|apple-icon|sitemap|robots|manifest|middleware)\d*\.[a-z]+$|(?:^|\/)emails?\//, 'notAPage'],
+  [/(?:^|\/)kiln\//, 'words'],
+];
+
+/** Why a file is not looked at, from its path alone; null when it is. */
+export function skippedPath(path) {
+  const p = String(path || '');
+  if (!KINDS.test(p)) return 'kind';
+  for (const [re, why] of NOT_LOOKED) if (re.test(p)) return why;
+  return null;
+}
+
+/** Parse one file and note, for everything in it, what is around it, which name stands for what, and where. */
+function open(text, path) {
+  const plugins = /\.tsx$/.test(String(path || 'x.tsx')) ? ['jsx', 'typescript'] : ['jsx'];
+  const program = parse(text, { sourceType: 'module', plugins }).program;
+  const up = new Map();                 // node -> the node around it
+  const refs = new Map();               // name -> the places it is used
+  const binds = new Map();              // name -> the places it is made: { node, scope, kind, murky }
+  const names = new Set();              // every name in the file, for choosing a new one
+  const elements = [], consts = [], types = new Map();
+  const put = (map, key, value) => { const l = map.get(key); if (l) l.push(value); else map.set(key, [value]); };
+  const bound = new Set();
+
+  const bind = (id, scope, kind, murky = false) => {
+    if (!id) return;
+    if (id.type === 'Identifier') { bound.add(id); put(binds, id.name, { node: id, scope, kind, murky }); return; }
+    if (id.type === 'ObjectPattern') { for (const p of id.properties) bind(p.type === 'RestElement' ? p.argument : p.value, scope, kind, murky); return; }
+    if (id.type === 'ArrayPattern') { for (const p of id.elements) bind(p, scope, kind, murky); return; }
+    if (id.type === 'AssignmentPattern') { bind(id.left, scope, kind, murky); return; }
+    if (id.type === 'RestElement') { bind(id.argument, scope, kind, murky); return; }
+    if (id.type === 'TSParameterProperty') bind(id.parameter, scope, kind, murky);
+  };
+  const isRef = (n, over, key) => {
+    if (bound.has(n)) return false;
+    const t = over.type;
+    if (key === 'property' && (isMember(over) || t === 'JSXMemberExpression')) return !!over.computed;
+    if (key === 'key') return !!over.computed;
+    if (key === 'name') return t === 'JSXOpeningElement' && (n.type !== 'JSXIdentifier' || !/^[a-z]/.test(n.name));
+    if (t === 'JSXNamespacedName' || t === 'MetaProperty' || key === 'label') return false;
+    if (t === 'ImportSpecifier' || t === 'ImportDefaultSpecifier' || t === 'ImportNamespaceSpecifier') return false;
+    if (t === 'ExportSpecifier') return key === 'local';
+    if (t === 'JSXMemberExpression') { let top = over; while (up.get(top)?.type === 'JSXMemberExpression') top = up.get(top); return up.get(top)?.type === 'JSXOpeningElement'; }
+    return true;
+  };
+
+  const walk = (n, over, key, scope, inType) => {
+    up.set(n, over);
+    const t = n.type;
+    if (t === 'Identifier' || t === 'JSXIdentifier') {
+      names.add(n.name);
+      if (!inType && isRef(n, over, key)) put(refs, n.name, n);
+    }
+    if (inType && t === 'TSTypeQuery') {          // typeof something, in a type: a use of that something
+      let e = n.exprName;
+      while (e?.type === 'TSQualifiedName') e = e.left;
+      if (e?.type === 'Identifier') put(refs, e.name, e);
+    }
+    if (t.startsWith('TS') && !VALUE_TS.has(t)) inType = true;
+    if (t === 'TSInterfaceDeclaration' || t === 'TSTypeAliasDeclaration') put(types, n.id.name, n);
+    let inner = scope;
+    if (!inType) {
+      if (t === 'JSXElement') elements.push(n);
+      if (isFn(n)) {
+        if (t === 'FunctionDeclaration') bind(n.id, scope, 'function', over.type !== 'Program' && !over.type.startsWith('Export') && !(over.type === 'BlockStatement' && isFn(up.get(over))));
+        if (t === 'FunctionExpression' && n.id) bind(n.id, n, 'function');
+        for (const p of n.params) bind(p, n, 'param');
+        inner = n;
+      } else if (t === 'ClassDeclaration') bind(n.id, scope, 'class');
+      else if (t === 'ClassExpression') { if (n.id) bind(n.id, scope, 'class', true); }
+      else if (t === 'CatchClause') bind(n.param, scope, 'let', true);
+      else if (t === 'TSEnumDeclaration' || t === 'TSModuleDeclaration') bind(n.id, scope, 'const');
+      else if (t === 'ImportDeclaration') for (const s of n.specifiers) bind(s.local, scope, 'import');
+      else if (t === 'VariableDeclaration') {
+        const plain = over.type === 'Program' || over.type === 'ExportNamedDeclaration' || (over.type === 'BlockStatement' && isFn(up.get(over)));
+        for (const d of n.declarations) {
+          bind(d.id, scope, n.kind, !plain);
+          if (n.kind === 'const' && plain && d.id.type === 'Identifier' && d.init) consts.push({ d, exported: over.type === 'ExportNamedDeclaration' });
+        }
+      }
+    }
+    for (const k of Object.keys(n)) {
+      if (SKIP_KEYS.has(k)) continue;
+      const v = n[k];
+      if (Array.isArray(v)) { for (const c of v) if (c && typeof c.type === 'string') walk(c, n, k, inner, inType); }
+      else if (v && typeof v.type === 'string') walk(v, n, k, inner, inType);
+    }
+  };
+  walk(program, null, null, program, false);
+
+  /** What a name means at a place: its binding, null (not made in this file) or 'murky' (cannot be told for sure). */
+  const resolve = (name, at) => {
+    const all = binds.get(name);
+    if (!all) return null;
+    for (let n = at; n; n = up.get(n)) {
+      if (n !== program && !isFn(n)) continue;
+      const here = all.filter(b => b.scope === n);
+      if (here.length) return here.length === 1 && !here[0].murky ? here[0] : 'murky';
+    }
+    return null;
+  };
+  /** Every use of the thing a binding made; null when one of them cannot be told for sure. */
+  const usesOf = (b) => {
+    const out = [];
+    for (const r of refs.get(b.node.name) || []) {
+      const to = resolve(b.node.name, r);
+      if (to === 'murky') return null;
+      if (to === b) out.push(r);
+    }
+    return out;
+  };
+  const bindingAt = (id) => (binds.get(id.name) || []).find(b => b.node === id) || null;
+  const steady = (b) => b.kind === 'const' || (b.kind === 'param' && (usesOf(b) || [null]).every(r => r && up.get(r).type !== 'AssignmentExpression' && up.get(r).type !== 'UpdateExpression'));
+
+  const breaks = [];
+  for (let k = text.indexOf('\n'); k >= 0; k = text.indexOf('\n', k + 1)) breaks.push(k);
+  const lineOf = (pos) => { let lo = 0, hi = breaks.length; while (lo < hi) { const m = (lo + hi) >> 1; if (breaks[m] < pos) lo = m + 1; else hi = m; } return lo + 1; };
+  return { text, program, up, refs, names, elements, consts, types, resolve, usesOf, bindingAt, steady, lineOf };
+}
+
+// ── Words as React shows them ────────────────────────────────────────────────
+
+const ODD_SPACE = /[\v\f\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]/;
+const CODE_REF = /&#(?:[xX]([0-9a-fA-F]+)|([0-9]+));/g;
+
+/**
+ * The text of a piece of JSX as React shows it: lines are trimmed and joined
+ * with one space, lines with nothing on them vanish, space at the outer ends
+ * stays when it is on the line of a tag, and character references are read.
+ * Null for the few cases in which Babel, TypeScript, esbuild and SWC do not all
+ * do the same: a tab between words, a rare space at the end of a line, white
+ * space written as a character reference.
+ */
+export function shownText(value, raw) {
+  if (/[\u2028\u2029\v\f]/.test(raw)) return null;
+  for (const m of raw.matchAll(CODE_REF)) {
+    const c = m[1] ? parseInt(m[1], 16) : parseInt(m[2], 10);
+    if (!(c > 32) || c === 0x85 || c === 0x2028 || c === 0x2029 || c > 0x10ffff || (c >= 0xd800 && c <= 0xdfff)) return null;
+  }
+  const trim = (s) => s.split(/\r\n|\n|\r/).map((l, i, all) => {
+    if (i > 0) l = l.replace(/^[ \t]+/, '');
+    if (i < all.length - 1) l = l.replace(/[ \t]+$/, '');
+    return l;
+  });
+  const lines = trim(raw);
+  for (let i = 0; i < lines.length; i++) {
+    if (i > 0 && ODD_SPACE.test(lines[i].charAt(0))) return null;
+    if (i < lines.length - 1 && ODD_SPACE.test(lines[i].slice(-1))) return null;
+  }
+  const out = trim(value).filter(Boolean).join(' ');
+  return out.includes('\t') ? null : out;
+}
+
+/** The content of an element, piece by piece: words, code, tags. Text that React does not show is `blank`. */
+function contentOf(f, el) {
+  const parts = [];
+  let odd = false, code = false, tags = false, note = false;
+  for (const c of el.children) {
+    if (c.type === 'JSXText') {
+      const s = shownText(c.value, f.text.slice(c.start, c.end));
+      if (s === null) { odd = true; parts.push({ node: c, words: '' }); } else parts.push(s ? { node: c, words: s } : { node: c, blank: true });
+    } else if (c.type === 'JSXExpressionContainer') {
+      if (c.expression.type === 'JSXEmptyExpression') { note = true; parts.push({ node: c, note: true }); }
+      else if (isString(c.expression)) parts.push({ node: c, words: stringOf(c.expression) });
+      else { code = true; parts.push({ node: c, code: c.expression }); }
+    } else if (c.type === 'JSXSpreadChild') { code = true; parts.push({ node: c, code: c.expression }); }
+    else { tags = true; parts.push({ node: c, tag: true }); }
+  }
+  const words = parts.some(p => p.words && WORDY.test(p.words)) || odd;
+  return { parts, odd, code, tags, note, words };
+}
+
+/**
+ * The words that stand together in an element's content, each run with the place
+ * it takes in the code. Space React does not show (a line break with the space
+ * around it) stays outside that place, so the code keeps its lines.
+ */
+function runsOf(f, content) {
+  const runs = [];
+  let now = [];
+  const close = () => {
+    while (now.length && now[0].blank) now.shift();
+    while (now.length && now[now.length - 1].blank) now.pop();
+    if (now.length) {
+      const a = now[0].node, b = now[now.length - 1].node;
+      let start = a.start, end = b.end;
+      if (a.type === 'JSXText') { const m = /^[ \t\r\n]*/.exec(f.text.slice(a.start, a.end))[0]; if (/[\r\n]/.test(m)) start += m.length; }
+      if (b.type === 'JSXText') { const m = /[ \t\r\n]*$/.exec(f.text.slice(b.start, b.end))[0]; if (/[\r\n]/.test(m)) end -= m.length; }
+      runs.push({ start, end, words: now.map(p => p.words || '').join('') });
+    }
+    now = [];
+  };
+  for (const p of content.parts) { if (p.blank || p.words !== undefined) now.push(p); else close(); }
+  close();
+  return runs;
+}
+
+// ── Which element a mark ends up on ──────────────────────────────────────────
+
+/** Where a name was imported from: { from, name } with 'default' and '*' for the other two kinds; null when it was not. */
+function importOf(f, name, at) {
+  const b = f.resolve(name, at);
+  if (!b || b === 'murky' || b.kind !== 'import') return null;
+  const s = f.up.get(b.node), d = f.up.get(s);
+  const what = s.type === 'ImportDefaultSpecifier' ? 'default' : s.type === 'ImportNamespaceSpecifier' ? '*' : (s.imported.name ?? s.imported.value);
+  return { from: d.source.value, name: what };
+}
+
+/** The file an import names, without its ending, as the possible paths from the repository's root. */
+function importedPaths(from, path, base) {
+  const root = base ? `${base}/` : '';
+  let full;
+  if (/^[@~]\//.test(from)) return [`${root}src/${from.slice(2)}`, `${root}${from.slice(2)}`, `${root}app/${from.slice(2)}`].map(p => p.replace(KINDS, ''));
+  if (from.startsWith('./') || from.startsWith('../')) {
+    const at = path.split('/').slice(0, -1);
+    for (const s of from.split('/')) { if (s === '..') { if (!at.length) return []; at.pop(); } else if (s !== '.' && s) at.push(s); }
+    full = at.join('/');
+  } else if (from.startsWith('src/') || from.startsWith('components/')) full = root + from;
+  return full ? [full.replace(KINDS, '')] : [];
+}
+
+const nameOf = (n) => (n.type === 'JSXIdentifier' ? n.name : n.type === 'JSXMemberExpression' ? `${nameOf(n.object)}.${n.property.name}` : '');
+const attrNamed = (el, name) => el.openingElement.attributes.find(a => a.type === 'JSXAttribute' && a.name.name === name);
+const attrText = (a) => (a?.value?.type === 'StringLiteral' ? a.value.value : a?.value?.type === 'JSXExpressionContainer' && isString(a.value.expression) ? stringOf(a.value.expression) : '');
+
+/** The tag of an element of the page, the name of a part that hands its attributes on to one, or null. */
+function landsOn(f, el, opts) {
+  const n = el.openingElement.name;
+  if (n.type === 'JSXIdentifier' && /^[a-z]/.test(n.name)) return n.name;
+  if (n.type === 'JSXMemberExpression') {
+    if (n.object.type !== 'JSXIdentifier' || !/^[a-z][a-z0-9]*$/.test(n.property.name)) return null;
+    const from = importOf(f, n.object.name, el);
+    const motion = from && ((MOTION.has(from.from) && (from.name === 'motion' || from.name === 'm')) || (MOTION_SPACE.has(from.from) && from.name === '*'));
+    return motion ? n.property.name : null;
+  }
+  if (n.type !== 'JSXIdentifier') return null;
+  const from = importOf(f, n.name, el);
+  if (!from || attrNamed(el, 'asChild')) return null;
+  if (LINKS[from.from]?.includes(from.name)) return attrNamed(el, 'legacyBehavior') || attrNamed(el, 'passHref') ? null : 'a';
+  if (!opts.passes) return null;
+  for (const p of importedPaths(from.from, opts.path || '', opts.base || '')) {
+    const list = opts.passes[p] || opts.passes[`${p}/index`];
+    if (list) return list.includes(from.name) ? 'span' : null;
+  }
+  return null;
+}
+
+const isMark = (name) => /^data-(?:kiln|cms)(?:-|$)/.test(name);
+const marks = (el) => el.openingElement.attributes.some(a => a.type === 'JSXAttribute' && typeof a.name.name === 'string' && isMark(a.name.name));
+
+/** Is this place inside something React draws as a component: a function or class with a capital letter, or the file's default export? */
+function inComponent(f, el) {
+  for (let n = f.up.get(el); n; n = f.up.get(n)) {
+    if (n.type === 'ClassMethod' && n.key?.name === 'render') return true;
+    if (!isFn(n)) continue;
+    if (n.type === 'ObjectMethod') continue;
+    if (n.id && /^[A-Z]/.test(n.id.name)) return true;
+    let o = f.up.get(n);
+    while (isCall(o) && o.arguments[0] && !isMember(f.up.get(o))) { if (!/^(?:React\.)?(?:memo|forwardRef|observer)$/.test(f.text.slice(o.callee.start, o.callee.end))) break; o = f.up.get(o); }
+    if (o?.type === 'ExportDefaultDeclaration') return true;
+    if (o?.type === 'VariableDeclarator' && o.id.type === 'Identifier' && /^[A-Z]/.test(o.id.name)) return true;
+    if (o?.type === 'ObjectProperty' && /^(?:component|\w+Component)$/.test(o.key?.name || '')) return true;
+  }
+  return false;
+}
+
+/**
+ * Can the words of this element carry a mark? Null when it can, else the
+ * reason. 'unseen' is for places whose words are not on the page as elements.
+ */
+function whyNot(f, el, opts) {
+  const name = nameOf(el.openingElement.name);
+  if (UNSEEN.has(name) || MACROS.has(name)) return 'unseen';
+  for (let n = f.up.get(el); n; n = f.up.get(n)) {
+    if (n.type !== 'JSXElement') continue;
+    const over = nameOf(n.openingElement.name);
+    if (UNSEEN.has(over) || MACROS.has(over)) return 'unseen';
+    if (marks(n) && !attrNamed(n, PIECES_ATTR)) return 'marked';
+  }
+  if (marks(el)) return 'marked';
+  if (ICON_CLASS.test(attrText(attrNamed(el, 'className')))) return 'unseen';   // an icon's name, or words only a screen reader says
+  const tag = landsOn(f, el, opts);
+  if (tag === null) return 'otherPart';
+  if (!TEXT.has(tag)) return 'otherTag';
+  for (const a of el.openingElement.attributes) {
+    // The content written between the tags wins over a spread's, and the mark goes after it.
+    if (a.type === 'JSXSpreadAttribute') { if (/kiln|data-cms/.test(f.text.slice(a.start, a.end))) return 'marked'; continue; }
+    if (a.name.type !== 'JSXIdentifier' || ['children', 'dangerouslySetInnerHTML', 'contentEditable'].includes(a.name.name)) return 'fromCode';
+  }
+  return inComponent(f, el) ? null : 'outside';
+}
+
+// ── Lists (and objects) written out in the file ──────────────────────────────
+//
+// `const features = [{ icon: Zap, title: "Fast" }, …]`. A string in it can be
+// moved when every use of it in the file is known, at least one of them is an
+// element whose whole content it is, and no other use decides anything. The
+// uses are followed from the list's name: through `.map(` with the function
+// written right there, `.title`, `{ title }`, a const that stands for an item,
+// `list[active]`, and into lists inside items. Anything else done with a thing
+// (handed to a function or a component, spread, filtered, sorted, compared, its
+// type asked for) spoils that thing and everything in it.
+
+const GOOD_METHODS = new Set(['charAt', 'slice', 'substring', 'toUpperCase', 'toLowerCase', 'trim']);   // they answer with a string whatever the words are
+
+function followLists(f, opts) {
+  const roots = [];
+  for (const { d, exported } of f.consts) {
+    const init = bare(d.init);
+    if (!(init.type === 'ArrayExpression' || init.type === 'ObjectExpression' || isString(init))) continue;
+    if (exported || d.id.name === '__proto__' || !holdsString(init)) continue;
+    const b = f.bindingAt(d.id);
+    const uses = b && !b.murky ? f.usesOf(b) : null;
+    if (!uses) continue;
+    const root = { name: d.id.name, d, places: new Map(), indexes: [] };
+    const start = { root, steps: [], values: [{ node: init, at: [] }], missing: 0 };
+    for (const u of uses) use(f, opts, u, start);
+    roots.push(root);
+  }
+  return roots;
+}
+
+const holdsString = (n) => isString(n) || (n?.type === 'ArrayExpression' ? n.elements.some(holdsString) : n?.type === 'ObjectExpression' ? n.properties.some(p => p.type === 'ObjectProperty' && holdsString(bare(p.value))) : false);
+const placeKey = (cur) => cur.steps.map(s => (s.key !== undefined ? s.key : '*')).join('/');
+function placeOf(cur) {
+  const key = placeKey(cur);
+  let p = cur.root.places.get(key);
+  if (!p) cur.root.places.set(key, p = { key, showings: [], spoiled: false, guards: [], values: new Map(), missing: 0 });
+  for (const v of cur.values) p.values.set(v.node, v);
+  p.missing = Math.max(p.missing, cur.missing);
+  return p;
+}
+const spoil = (cur) => { placeOf(cur).spoiled = true; };
+function kindOf(cur) {
+  if (!cur.values.length) return 'none';
+  if (cur.values.every(v => v.node.type === 'ArrayExpression' && v.node.elements.every(e => e && e.type !== 'SpreadElement'))) return 'array';
+  if (cur.values.every(v => v.node.type === 'ObjectExpression' && v.node.properties.every(p => (p.type === 'ObjectProperty' || p.type === 'ObjectMethod') && !p.computed))) return 'object';
+  if (cur.values.every(v => isString(v.node))) return 'string';
+  return 'other';
+}
+/** The same thing one step in: the value under a key. */
+function under(cur, key) {
+  const values = [];
+  let missing = 0;
+  for (const v of cur.values) {
+    const all = v.node.properties.filter(p => (p.key.name ?? p.key.value) === key);
+    if (!all.length) { missing++; continue; }
+    const p = all[all.length - 1];
+    values.push({ node: p.type === 'ObjectProperty' ? bare(p.value) : p, at: [...v.at, key] });
+  }
+  return { root: cur.root, steps: [...cur.steps, { key }], values, missing };
+}
+/** The same thing one step in: the items of an array, by an index, or the one at `n`. */
+function items(cur, index, n) {
+  const values = [];
+  for (const v of cur.values) v.node.elements.forEach((e, i) => { if (n === undefined || i === n) values.push({ node: bare(e), at: [...v.at, i] }); });
+  return { root: cur.root, steps: [...cur.steps, n === undefined ? { index } : { n }], values, missing: 0 };
+}
+
+/** One use of a followed thing: `node` is where the code names it. */
+function use(f, opts, node, cur) {
+  let over = f.up.get(node);
+  while (over.type === 'TSNonNullExpression') { node = over; over = f.up.get(over); }
+  const kind = kindOf(cur);
+  if (kind === 'none' || kind === 'other') return spoil(cur);
+
+  if (over.type === 'VariableDeclarator' && over.init === node && f.up.get(over).kind === 'const') return give(f, opts, over.id, cur);
+  if ((isMember(over) || over.type === 'JSXMemberExpression') && over.object === node) {
+    const key = !over.computed ? over.property.name : isString(over.property) ? stringOf(over.property) : null;
+    if (kind === 'array') {
+      if (key === 'length') return;
+      const call = f.up.get(over);
+      if (key === 'map' && isCall(call) && call.callee === over) return follow(f, opts, call, cur);
+      if (over.computed && over.property.type === 'NumericLiteral') return use(f, opts, over, items(cur, null, over.property.value));
+      if (over.computed && over.property.type === 'Identifier') {
+        const b = f.resolve(over.property.name, over);
+        if (b && b !== 'murky' && f.steady(b)) return use(f, opts, over, items(cur, { binding: b, name: b.node.name }));
+      }
+      return spoil(cur);
+    }
+    if (kind === 'object') {
+      if (key === null || !cur.values.some(v => v.node.properties.some(p => (p.key.name ?? p.key.value) === key))) return key === null ? spoil(cur) : undefined;
+      const sub = under(cur, key);
+      return over.type === 'JSXMemberExpression' ? spoil(sub) : use(f, opts, over, sub);
+    }
+  }
+  if (kind === 'string') return word(f, opts, node, cur);
+  spoil(cur);
+}
+
+/** A name, or `{ title, icon: Icon }`, that now stands for the thing. */
+function give(f, opts, id, cur) {
+  if (id.type === 'Identifier') {
+    const b = f.bindingAt(id), uses = b && !b.murky ? f.usesOf(b) : null;
+    if (!uses) return spoil(cur);
+    for (const u of uses) use(f, opts, u, cur);
+    return;
+  }
+  if (id.type !== 'ObjectPattern' || kindOf(cur) !== 'object' || id.properties.some(p => p.type === 'RestElement' || p.computed)) return spoil(cur);
+  for (const p of id.properties) {
+    const sub = under(cur, p.key.name ?? p.key.value);
+    if (!sub.values.length) continue;
+    if (p.value.type === 'Identifier' || p.value.type === 'ObjectPattern') give(f, opts, p.value, sub); else spoil(sub);
+  }
+}
+
+/** `list.map((item, i) => …)`. */
+function follow(f, opts, call, cur) {
+  const fn = call.arguments[0];
+  if (call.arguments.length !== 1 || !(fn.type === 'ArrowFunctionExpression' || fn.type === 'FunctionExpression') || fn.async || fn.generator || fn.params.length > 2) return spoil(cur);
+  if (!fn.params.length) return;
+  const [item, second] = fn.params;
+  if (item.type !== 'Identifier' && item.type !== 'ObjectPattern') return spoil(cur);
+  if (item.typeAnnotation && cur.root.d.init.type === 'TSAsExpression') return spoil(cur);   // `as const` with a type of its own at the item
+  let index;
+  if (second) {
+    if (second.type !== 'Identifier' || second.optional) return spoil(cur);
+    const b = f.bindingAt(second);
+    if (!b || !f.steady(b)) return spoil(cur);
+    index = { binding: b, name: second.name };
+  } else {
+    index = cur.root.indexes.find(x => x.fn === fn);
+    if (!index) cur.root.indexes.push(index = { fn, after: item, name: null });   // one is added when the change is made
+  }
+  give(f, opts, item, items(cur, index));
+}
+
+/** One use of a string: does an element show it, is it harmless, or does something hang on it? */
+function word(f, opts, node, cur) {
+  const place = placeOf(cur);
+  let n = node, over = f.up.get(n), whole = true;
+  for (;;) {
+    // What a string method answers, when it answers whatever the words are: initials, capitals, the first letters.
+    if (isMember(over) && over.object === n) {
+      whole = false;
+      if (over.computed) { if (over.property.type !== 'NumericLiteral') return spoil(cur); n = over; over = f.up.get(n); if (isMember(over) && over.object === n) return spoil(cur); continue; }
+      const call = f.up.get(over), m = over.property.name;
+      if (!isCall(call) || call.callee !== over) return spoil(cur);
+      if (m === 'split') { const end = initials(f, call); if (!end) return spoil(cur); n = end; over = f.up.get(n); continue; }
+      if (!GOOD_METHODS.has(m) || !call.arguments.every(a => a.type === 'NumericLiteral')) return spoil(cur);
+      n = call; over = f.up.get(n); continue;
+    }
+    if (over.type === 'TemplateLiteral' || (over.type === 'BinaryExpression' && over.operator === '+')) { whole = false; n = over; over = f.up.get(n); continue; }
+    if (over.type === 'ConditionalExpression' && over.test !== n) { whole = false; n = over; over = f.up.get(n); continue; }
+    if (over.type === 'LogicalExpression' && over.operator === '&&' && over.right === n) { whole = false; n = over; over = f.up.get(n); continue; }
+    break;
+  }
+  // Only asked whether there are any words.
+  if (n === node && ((over.type === 'LogicalExpression' && over.operator === '&&' && over.left === n) || (over.type === 'ConditionalExpression' && over.test === n))) { place.guards.push(over); return; }
+  if (over.type !== 'JSXExpressionContainer') return spoil(cur);
+  const holder = f.up.get(over);
+  if (holder.type === 'JSXAttribute') {
+    const name = holder.name.name, el = f.up.get(holder);
+    if (name === 'key' && opts.keys !== false) return;
+    if (SAID_ATTRS.has(name) && (name !== 'title' || /^[a-z]/.test(nameOf(el.name)))) return;
+    return spoil(cur);
+  }
+  if (holder.type === 'JSXFragment') return;
+  const lands = landsOn(f, holder, opts);
+  if (lands === null) return spoil(cur);                     // handed to another component, which may do anything with it
+  const c = contentOf(f, holder);
+  if (whole && !c.words && !c.tags && !c.note && c.parts.filter(p => p.code).length === 1 && !c.parts.some(p => p.words) && whyNot(f, holder, opts) === null) {
+    place.showings.push({ el: holder, steps: cur.steps });
+  }
+}
+
+/** `name.split(" ").map((n) => n[0]).join("")`: the call that ends it, or null for anything else done with the pieces. */
+function initials(f, split) {
+  if (split.arguments.length !== 1 || !isString(split.arguments[0])) return null;
+  const next = (call, name) => { const m = f.up.get(call), c = f.up.get(m); return isMember(m) && m.object === call && !m.computed && m.property.name === name && isCall(c) && c.callee === m ? c : null; };
+  const map = next(split, 'map'), fn = map?.arguments[0];
+  if (!map || fn?.type !== 'ArrowFunctionExpression' || fn.params.length !== 1 || fn.params[0].type !== 'Identifier') return null;
+  const b = fn.body, one = fn.params[0].name;
+  const first = (isMember(b) && b.computed && b.object.name === one && b.property.type === 'NumericLiteral')
+    || (isCall(b) && isMember(b.callee) && b.callee.object.name === one && b.callee.property.name === 'charAt' && b.arguments.every(a => a.type === 'NumericLiteral'));
+  const join = first ? next(map, 'join') : null;
+  return join && join.arguments.every(isString) ? join : null;
+}
+
+// ── What a list's written type says about a string in it ─────────────────────
+
+/** Does the type at `steps` inside `type` take any string? Unknown is no. */
+function takesString(f, type, steps, optional = false, depth = 0) {
+  if (!type || depth > 20) return false;
+  if (type.type === 'TSTypeAnnotation') return takesString(f, type.typeAnnotation, steps, optional, depth + 1);
+  if (type.type === 'TSParenthesizedType' || (type.type === 'TSTypeOperator' && type.operator === 'readonly')) return takesString(f, type.typeAnnotation, steps, optional, depth + 1);
+  if (type.type === 'TSAnyKeyword') return true;
+  const name = type.type === 'TSTypeReference' ? f.text.slice(type.typeName.start, type.typeName.end) : null;
+  const given = type.typeArguments?.params || type.typeParameters?.params;
+  if (!steps.length) {
+    if (type.type === 'TSStringKeyword' || (name && /^(?:React\.)?ReactNode$/.test(name))) return true;
+    if (type.type === 'TSUnionType') return type.types.some(t => t.type === 'TSStringKeyword');
+    if (name && !given) { const own = f.types.get(name); return own?.length === 1 && own[0].type === 'TSTypeAliasDeclaration' && takesString(f, own[0].typeAnnotation, steps, optional, depth + 1); }
+    return false;
+  }
+  const [step, ...rest] = steps;
+  if (step.key === undefined) {
+    if (type.type === 'TSArrayType') return takesString(f, type.elementType, rest, optional, depth + 1);
+    if ((name === 'Array' || name === 'ReadonlyArray') && given?.length === 1) return takesString(f, given[0], rest, optional, depth + 1);
+  }
+  if (name && !given) {
+    const own = f.types.get(name);
+    if (own?.length !== 1) return false;
+    return own[0].type === 'TSInterfaceDeclaration' ? takesString(f, own[0].body, steps, optional, depth + 1) : takesString(f, own[0].typeAnnotation, steps, optional, depth + 1);
+  }
+  if (step.key === undefined) return false;
+  if (name === 'Record' && given?.length === 2) return takesString(f, given[1], rest, optional, depth + 1);
+  const members = type.type === 'TSInterfaceBody' ? type.body : type.type === 'TSTypeLiteral' ? type.members : null;
+  const m = members?.find(x => x.type === 'TSPropertySignature' && !x.computed && (x.key.name ?? x.key.value) === step.key);
+  return !!m && takesString(f, m.typeAnnotation, rest, optional, depth + 1);
+}
+
+/** The strings of a list that can be moved, and the elements that show them. */
+function movable(f, root) {
+  const spoiled = [...root.places.values()].filter(p => p.spoiled).map(p => p.key);
+  const written = root.d.id.typeAnnotation
+    || (root.d.init.type === 'TSSatisfiesExpression' || root.d.init.type === 'TSAsExpression' ? root.d.init.typeAnnotation : null);
+  const asConst = written?.type === 'TSTypeReference' && f.text.slice(written.start, written.end) === 'const';
+  const out = [];
+  for (const p of root.places.values()) {
+    if (!p.showings.length || spoiled.some(s => s === '' || s === p.key || p.key.startsWith(`${s}/`))) continue;
+    const values = [...p.values.values()];
+    if (!values.every(v => isString(v.node)) || !values.some(v => WORDY.test(stringOf(v.node)))) continue;
+    if (!values.every(v => v.at.every(k => typeof k === 'number' || (NAME.test(k) && k !== '__proto__')))) continue;
+    const inside = (el, guard) => { for (let n = el; n; n = f.up.get(n)) if (n === guard) return true; return false; };
+    if (p.missing && !p.showings.every(s => p.guards.some(g => inside(s.el, g)))) continue;   // an element for an item that has no such words
+    if (written && !asConst && !takesString(f, written, p.showings[0].steps)) continue;
+    const reach = (s) => s.steps.every(x => !x.index || x.index.fn || f.resolve(x.index.name, s.el) === x.index.binding);
+    if (!p.showings.every(reach)) continue;                  // the index has another meaning where the element is
+    out.push({ place: p, values, showings: p.showings });
+  }
+  return out;
+}
+
+// ── Reading ──────────────────────────────────────────────────────────────────
+
+const holdsElements = (n) => { let yes = false; (function look(x) { if (yes || !x || typeof x.type !== 'string') return; if (x.type === 'JSXElement' || x.type === 'JSXFragment') { yes = true; return; } for (const k of Object.keys(x)) { if (SKIP_KEYS.has(k)) continue; const v = x[k]; if (Array.isArray(v)) v.forEach(look); else if (v && typeof v === 'object') look(v); } })(n); return yes; };
+const LOOPS = /^(?:map|filter|slice|sort|flatMap|forEach|reduce|concat|reverse)$/;
+
+/** Where the words of a piece of code come from: a list, the component's own arguments, or other code. */
+function originOf(f, code) {
+  let n = bare(code);
+  while (n && (isMember(n) || isCall(n) || n.type === 'LogicalExpression')) n = bare(isMember(n) ? n.object : isCall(n) ? n.callee : n.left);
+  if (n?.type !== 'Identifier') return 'fromCode';
+  for (let b = f.resolve(n.name, n), i = 0; b && b !== 'murky' && i < 5; i++) {
+    if (b.kind === 'param') {
+      const call = f.up.get(b.scope);
+      if (isCall(call) && isMember(call.callee) && LOOPS.test(call.callee.property.name || '')) return 'inList';
+      return b.scope.params[0] && b.scope.params[0].start <= b.node.start && b.node.end <= b.scope.params[0].end ? 'otherPart' : 'fromCode';
+    }
+    if (b.kind !== 'const') return 'fromCode';
+    let d = b.node;
+    while (d && d.type !== 'VariableDeclarator') d = f.up.get(d);
+    let from = bare(d?.init);
+    if (from?.type === 'ArrayExpression' || from?.type === 'ObjectExpression') return 'inList';
+    while (from && isMember(from)) from = bare(from.object);
+    if (from?.type !== 'Identifier') return 'fromCode';
+    b = f.resolve(from.name, from);
+  }
+  return 'fromCode';
+}
+
+function study(text, path, options = {}) {
+  const f = open(text, path);
+  const opts = { ...options, path };
+  const left = Object.fromEntries(REASONS.map(r => [r, 0]));
+  const more = { noWords: 0, unseen: 0, strings: 0 };
+  const taken = [], leftAt = [];
+  const shows = new Map();     // element -> the string of a list it shows
+  const lists = [];
+  if (!f.program.directives.some(d => d.value.value === 'use server')) {
+    for (const root of followLists(f, opts)) {
+      const moved = movable(f, root);
+      if (!moved.length) continue;
+      lists.push({ root, moved });
+      for (const m of moved) for (const s of m.showings) shows.set(s.el, { root, m, s });
+    }
+  }
+  const leave = (why, el, words) => { left[why]++; leftAt.push({ why, tag: nameOf(el.openingElement.name), line: f.lineOf(el.start), words }); };
+  for (const el of f.elements) {
+    if (shows.has(el)) { taken.push({ kind: 'list', el, tag: landsOn(f, el, opts), ...shows.get(el) }); continue; }
+    const c = contentOf(f, el);
+    const why = whyNot(f, el, opts);
+    const said = c.parts.map(p => p.words || (p.code ? '{…}' : p.tag ? '<…>' : '')).join('').trim().slice(0, 80);
+    if (c.words) {
+      if (why === 'unseen') { more.unseen++; continue; }
+      if (why === 'marked') { leave('marked', el, said); continue; }
+      if (c.odd) { leave('odd', el, said); continue; }
+      if (c.code || c.tags || c.note) {
+        const runs = opts.pieces && !why ? runsOf(f, c).filter(r => WORDY.test(r.words)) : [];
+        if (runs.length) taken.push({ kind: 'pieces', el, tag: landsOn(f, el, opts), runs });
+        else leave(c.code || c.note ? 'mixed' : 'withTags', el, said);
+        continue;
+      }
+      if (why) { leave(why, el, said); continue; }
+      const runs = runsOf(f, c);
+      if (runs.length === 1) taken.push({ kind: 'words', el, tag: landsOn(f, el, opts), runs }); else leave('odd', el, said);
+      continue;
+    }
+    if (why === 'unseen') continue;
+    if (!c.code || c.tags) { if (!c.tags && c.parts.some(p => p.words)) more.noWords++; continue; }
+    const code = c.parts.filter(p => p.code).map(p => p.code);
+    const tag = landsOn(f, el, opts);
+    if (tag === null || !TEXT.has(tag) || code.some(holdsElements)) continue;       // it holds other elements, or is not a text element
+    if (code.every(x => x.type === 'Identifier' && x.name === 'children') && !READING.has(tag)) continue;
+    if (why === 'marked') { leave('marked', el, ''); continue; }
+    leave(why === 'outside' ? 'outside' : code.map(x => originOf(f, x)).sort((a, b) => (a === 'inList' ? -1 : b === 'inList' ? 1 : a === 'otherPart' ? -1 : 1))[0], el, f.text.slice(code[0].start, code[0].end).slice(0, 80));
+  }
+  for (const t of taken) if (t.kind !== 'list') more.strings += t.runs.length;
+  for (const l of lists) for (const m of l.moved) more.strings += m.values.length;
+  const total = taken.length + Object.values(left).reduce((a, b) => a + b, 0);
+  return { f, opts, taken, lists, left, leftAt, more, total };
+}
+
+/**
+ * Read one component file. `options`: base (the app's folder in the
+ * repository, '' when it is the root), passes (from passingParts), pieces (see
+ * PIECES_ATTR), keys (false leaves a string that is also used as `key={…}`).
+ * Answers
+ *   { safe: [{ kind, tag, start, end, openEnd, line, words }], left: { …REASONS },
+ *     leftAt: [{ why, tag, line, words }], total, more: { strings, noWords, unseen } }
+ * `kind` is 'words' (the element's own words), 'list' (a string of a list, for
+ * every item at once; `words` is the first of them) or 'pieces'. more.strings is
+ * how many strings would go into the words file. Or
+ *   { skipped: why }   a file that is not looked at (a test, components/ui, …)
+ *   { unread: true }   a file it cannot follow
+ * Never throws.
+ */
+export function readReact(text, path = 'Component.tsx', options = {}) {
+  const why = skippedPath(path);
+  if (why) return { skipped: why };
+  if (typeof text !== 'string') return { unread: true };
+  try {
+    const s = study(text, path, options);
+    return {
+      safe: s.taken.map(t => ({ kind: t.kind, tag: t.tag, start: t.el.start, end: t.el.end, openEnd: t.el.openingElement.end, line: s.f.lineOf(t.el.start), words: t.kind === 'list' ? stringOf(t.m.values[0].node) : t.runs.map(r => r.words).join(' … ') })),
+      left: s.left, leftAt: s.leftAt, total: s.total, more: s.more,
+    };
+  } catch { return { unread: true }; }
+}
+
+/**
+ * The numbers over many files: [{ path, text }]. Answers { files, skipped,
+ * total, safe, strings, left, unread: [path], perFile: [{ path, total, safe,
+ * left }] }, perFile with the most safe text first.
+ */
+export function tallyReact(files, options = {}) {
+  const out = { files: 0, skipped: 0, total: 0, safe: 0, strings: 0, left: Object.fromEntries(REASONS.map(r => [r, 0])), unread: [], perFile: [] };
+  for (const file of files || []) {
+    const r = readReact(file?.text, file?.path, options);
+    if (r.skipped) { out.skipped++; continue; }
+    out.files++;
+    if (r.unread) { out.unread.push(file?.path); continue; }
+    out.total += r.total; out.safe += r.safe.length; out.strings += r.more.strings;
+    for (const k of REASONS) out.left[k] += r.left[k];
+    out.perFile.push({ path: file.path, total: r.total, safe: r.safe.length, left: { ...r.left } });
+  }
+  out.unread.sort();
+  out.perFile.sort((x, y) => (y.safe - x.safe) || (y.total - x.total) || (x.path < y.path ? -1 : 1));
+  return out;
+}
+
+// ── The app's own components that hand a mark on ─────────────────────────────
+
+/**
+ * Which components of the app put the attributes they are given on the very
+ * element that shows what is written between their tags, such as shadcn's
+ * Button and CardTitle: `<h3 className={…} {...props} />`. Read from their own
+ * code, never guessed from a name. Answers { 'src/components/ui/button':
+ * ['Button'] }, paths without the ending, for the option `passes`.
+ */
+export function passingParts(files, options = {}) {
+  const out = {};
+  for (const file of files || []) {
+    if (typeof file?.text !== 'string' || !KINDS.test(file.path || '') || !file.text.includes('...')) continue;
+    try {
+      const f = open(file.text, file.path);
+      const names = partsOf(f, { ...options, path: file.path, passes: null });
+      if (names.length) out[file.path.replace(KINDS, '')] = names;
+    } catch { /* a file it cannot follow has no such part */ }
+  }
+  return out;
+}
+
+function partsOf(f, opts) {
+  const passing = new Set(), out = new Set();
+  const look = (name, value) => {
+    let n = value;
+    while (isCall(n) && /^(?:React\.)?(?:memo|forwardRef)$/.test(f.text.slice(n.callee.start, n.callee.end))) n = n.arguments[0];
+    if (n && isFn(n) && handsOn(f, n, opts)) passing.add(name);
+  };
+  const statement = (s) => {
+    if (s?.type === 'FunctionDeclaration' && s.id) { look(s.id.name, s); return [s.id.name]; }
+    if (s?.type === 'VariableDeclaration' && s.kind === 'const') return s.declarations.filter(d => d.id.type === 'Identifier').map(d => { if (d.init) look(d.id.name, d.init); return d.id.name; });
+    return [];
+  };
+  const exported = [];
+  for (const s of f.program.body) {
+    if (s.type === 'ExportNamedDeclaration') {
+      if (s.declaration) exported.push(...statement(s.declaration).map(n => [n, n]));
+      else if (!s.source) for (const x of s.specifiers) if (x.type === 'ExportSpecifier') exported.push([x.local.name, x.exported.name ?? x.exported.value]);
+    } else if (s.type === 'ExportDefaultDeclaration') {
+      if (s.declaration.type === 'Identifier') exported.push([s.declaration.name, 'default']);
+      else { look('default', s.declaration); exported.push(['default', 'default']); }
+    } else statement(s);
+  }
+  for (const [local, name] of exported) if (passing.has(local)) out.add(name);
+  return [...out].sort();
+}
+
+/** Does this component put the rest of what it is given on the one element that shows its children? */
+function handsOn(f, fn, opts) {
+  const given = fn.params[0];
+  let rest = null, kids = null;
+  if (given?.type === 'Identifier') rest = f.bindingAt(given);
+  else if (given?.type === 'ObjectPattern') for (const p of given.properties) {
+    if (p.type === 'RestElement') rest = p.argument.type === 'Identifier' ? f.bindingAt(p.argument) : null;
+    else if ((p.key.name ?? p.key.value) === 'children') { if (p.value.type !== 'Identifier') return false; kids = f.bindingAt(p.value); }
+  }
+  if (!rest) return false;
+  const uses = f.usesOf(rest);
+  if (uses?.length !== 1) return false;
+  const spread = f.up.get(uses[0]);
+  if (spread.type !== 'JSXSpreadAttribute') return false;
+  const open = f.up.get(spread), el = f.up.get(open);
+  // Drawn always, and straight away: nothing but tags between it and the component's one return.
+  let n = f.up.get(el);
+  while (n.type === 'JSXElement' || n.type === 'JSXFragment') n = f.up.get(n);
+  if (n !== fn && !(n.type === 'ReturnStatement' && f.up.get(f.up.get(n)) === fn && fn.body.body.filter(s => s.type === 'ReturnStatement').length === 1 && !fn.body.body.some(s => /^(?:If|Switch|Try|For|While)/.test(s.type)))) return false;
+  const after = open.attributes.slice(open.attributes.indexOf(spread) + 1);
+  if (after.some(a => a.type === 'JSXSpreadAttribute' || a.name.name === 'children') || attrNamed(el, 'dangerouslySetInnerHTML')) return false;
+  const c = contentOf(f, el);
+  if (kids) {
+    const at = f.usesOf(kids);
+    if (at?.length !== 1 || c.words || c.tags || c.parts.filter(p => p.code).length !== 1 || c.parts.find(p => p.code).code !== at[0]) return false;
+  } else if (c.words || c.code || c.tags) return false;
+  // On what: an element of the page, `asChild ? Slot : "button"`, a primitive, a link.
+  const tag = landsOn(f, el, opts);
+  if (tag !== null) return tag !== 'input' && tag !== 'textarea' && tag !== 'img';
+  const name = open.name;
+  if (name.type === 'JSXMemberExpression' && name.object.type === 'JSXIdentifier') {
+    const from = importOf(f, name.object.name, el);
+    if (!from || !RADIX.test(from.from)) return false;
+    return RADIX_PARTS.has(name.property.name) || (name.property.name === 'Root' && (from.from === '@radix-ui/react-label' || from.name === 'Label'));
+  }
+  if (name.type === 'JSXIdentifier') {
+    const b = f.resolve(name.name, el), d = b && b !== 'murky' && b.kind === 'const' ? f.up.get(b.node) : null;
+    const x = d?.type === 'VariableDeclarator' ? d.init : null;
+    return x?.type === 'ConditionalExpression' && x.test.name === 'asChild' && x.alternate.type === 'StringLiteral' && /^[a-z]/.test(x.alternate.value);
+  }
+  return false;
+}
+
+/**
+ * Can this app's build take the change? `files` holds at least its
+ * package.json and tsconfig files. Answers { json, lists, why }: json is false
+ * when its type check would refuse an import of a .json file, lists is false
+ * when it would refuse `kilnWords.features[0].title`; then change it with
+ * `{ lists: false }`, or not at all.
+ */
+export function appSettings(files, { base = '' } = {}) {
+  const root = base ? `${base}/` : '';
+  const textOf = (name) => (files || []).find(x => x?.path === root + name)?.text;
+  const loose = (t) => { try { return JSON.parse(String(t).replace(/"(?:[^"\\]|\\.)*"|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, m => (m[0] === '"' ? m : '')).replace(/,(\s*[}\]])/g, '$1')); } catch { return null; } };
+  const pkg = loose(textOf('package.json')) || {};
+  const build = String(pkg.scripts?.build || '');
+  const next = !!(pkg.dependencies?.next || pkg.devDependencies?.next);
+  if (!next && !/\btsc\b/.test(build)) return { json: true, lists: true, why: null };      // nothing checks types on the way to the site
+  const settings = {};
+  for (const name of ['tsconfig.json', 'tsconfig.app.json']) {
+    const t = textOf(name);
+    if (t === undefined) continue;
+    const c = loose(t);
+    if (!c) return { json: false, lists: false, why: name };
+    Object.assign(settings, c.compilerOptions, c.include ? { include: c.include } : {});
+  }
+  const bundler = /^bundler$/i.test(settings.moduleResolution || '') || /^(?:node20|nodenext|preserve)$/i.test(settings.module || '');
+  if (!next && (settings.resolveJsonModule === false || (settings.resolveJsonModule === undefined && !bundler))) return { json: false, lists: false, why: 'resolveJsonModule' };
+  if (!next && settings.composite === true && !(settings.include || []).some(x => x.endsWith('.json'))) return { json: false, lists: false, why: 'composite' };
+  if (settings.noUncheckedIndexedAccess === true) return { json: true, lists: false, why: 'noUncheckedIndexedAccess' };
+  return { json: true, lists: true, why: null };
+}
+
+// ── The change ───────────────────────────────────────────────────────────────
+//
+// For `src/components/Hero.tsx`: the words go into
+// `src/kiln/components/Hero.json`, the component imports that file as
+// `kilnWords`, shows `{kilnWords.h1}` where the words stood, and the element
+// gets `data-kiln-source="src/kiln/components/Hero.json#/h1"`. A list keeps its
+// place and its shape; each moved string in it becomes
+// `kilnWords.features[0].title`, and the element that shows it names its place
+// with the map's own index. Nothing else changes, not a space.
+
+// A path that can stand, as it is, in a quoted import, in an attribute, in a template string and before a `#`.
+const PLAIN_PATH = /^(?:[A-Za-z0-9._@+()[\]$~-]+\/)*[A-Za-z0-9._@+()[\]$~-]+\.(?:tsx|jsx|js)$/;
+
+/** The words file of a component: 'src/components/Hero.tsx' → 'src/kiln/components/Hero.json', 'app/page.tsx' → 'kiln/app/page.json'. Null for a path this does not handle. */
+export function wordsPathFor(path, { base = '' } = {}) {
+  const p = String(path || ''), root = base ? `${String(base).replace(/\/+$/, '')}/` : '';
+  if (!PLAIN_PATH.test(p) || p.length > 400 || p.split('/').some(s => s === '.' || s === '..') || !p.startsWith(root)) return null;
+  const own = p.slice(root.length).replace(KINDS, '');
+  return own.startsWith('src/') ? `${root}src/kiln/${own.slice(4)}.json` : `${root}kiln/${own}.json`;
+}
+
+/** The words file as the component imports it: '../kiln/components/Hero.json'. */
+export function wordsImportFor(path, options = {}) {
+  const words = wordsPathFor(path, options);
+  if (!words) return null;
+  const a = String(path).split('/').slice(0, -1), b = words.split('/');
+  let k = 0;
+  while (k < a.length && k < b.length - 1 && a[k] === b[k]) k++;
+  return `${a.length > k ? '../'.repeat(a.length - k) : './'}${b.slice(k).join('/')}`;
+}
+
+/** The words file's text: two spaces, the keys in the order of the page, one line feed at the end. */
+export const wordsFileText = (words) => `${JSON.stringify(words, null, 2)}\n`;
+
+const importLine = (rel) => `import ${WORDS_NAME} from "${rel}";`;
+const codeFor = (at) => WORDS_NAME + at.map(k => (typeof k === 'number' ? `[${k}]` : `.${k}`)).join('');
+const pointerFor = (at) => at.map(k => `/${k}`).join('');
+/** Where a new attribute goes: after the last one. */
+const attrPlace = (el) => { const o = el.openingElement; return o.attributes.length ? o.attributes[o.attributes.length - 1].end : (o.typeArguments || o.typeParameters || o.name).end; };
+
+/** Where the import line goes, and what is added there; null when the line cannot stand on its own. */
+function importPlace(f, line) {
+  const { text, program } = f;
+  const first = text.indexOf('\n');
+  const nl = first > 0 && text[first - 1] === '\r' ? '\r\n' : '\n';
+  const imports = program.body.filter(s => s.type === 'ImportDeclaration');
+  const last = imports[imports.length - 1] || program.directives[program.directives.length - 1];
+  if (last) {
+    let k = text.indexOf('\n', last.end);
+    if (k < 0) k = text.length;
+    if (text[k - 1] === '\r') k--;
+    if (!/^[ \t]*(?:\/\/.*)?$/.test(text.slice(last.end, k))) return null;
+    return { at: k, add: `${nl}${line}` };
+  }
+  const body = program.body[0];
+  if (!body) return null;
+  let k = body.start;
+  while (k > 0 && text[k - 1] !== '\n') k--;
+  if (k === 0 && text.charCodeAt(0) === 0xFEFF) k = 1;
+  return /^[ \t]*$/.test(text.slice(k, body.start)) ? { at: k, add: `${line}${nl}` } : null;
+}
+
+/** A new name for something, from the first that is free. */
+function free(taken, name) {
+  let k = name;
+  for (let i = 2; taken.has(k) || k in {}; i++) k = `${name}_${i}`;
+  taken.add(k);
+  return k;
+}
+const keyFor = (el) => { const n = nameOf(el.openingElement.name).split('.').pop(); return n[0].toLowerCase() + n.slice(1); };
+
+/**
+ * Move a component's safe words out. Answers
+ *   { none: true }                       nothing in it can be moved
+ *   { left: 'skipped' | 'unread' | 'name' | 'path' | 'place' }  left alone: not
+ *                                        a file that is looked at, one it cannot
+ *                                        follow, one that uses the name
+ *                                        `kilnWords`, a path that is not plain,
+ *                                        no line for the import to stand on
+ *   { path, text, wordsPath, words, wordsText, pieces: [{ pointer, words, line }] }
+ * `text` is the new code, `words` the words file as an object and `wordsText`
+ * as text. Options as for readReact, and lists: false to leave lists alone.
+ * Never throws. The answer is not yet checked: checkReactChange does that.
+ */
+export function changeReact(path, text, options = {}) {
+  if (skippedPath(path)) return { left: 'skipped' };
+  if (typeof text !== 'string') return { left: 'unread' };
+  try {
+    const s = study(text, path, options), { f } = s;
+    const wordsPath = wordsPathFor(path, options), rel = wordsImportFor(path, options);
+    const lists = options.lists === false ? [] : s.lists;
+    const own = s.taken.filter(t => t.kind !== 'list');
+    if (!own.length && !lists.length) return { none: true };
+    if (f.names.has(WORDS_NAME) || text.includes(WORDS_NAME)) return { left: 'name' };
+    if (!wordsPath) return { left: 'path' };
+    const place = importPlace(f, importLine(rel));
+    if (!place) return { left: 'place' };
+
+    const edits = [{ start: place.at, end: place.at, text: place.add }];
+    const words = {}, pieces = [];
+    const keys = new Set(), inFile = new Set(f.names);
+    for (const l of lists) l.key = free(keys, l.root.name);
+    const entries = [
+      ...own.map(t => ({ at: t.el.start, own: t })),
+      ...lists.map(l => ({ at: Math.min(...l.moved.flatMap(m => m.showings.map(x => x.el.start))), list: l })),
+    ].sort((a, b) => a.at - b.at);
+    for (const e of entries) {
+      if (e.own) {
+        const t = e.own, key = free(keys, keyFor(t.el)), whole = t.kind === 'words';
+        words[key] = whole ? t.runs[0].words : t.runs.map(r => r.words);
+        t.runs.forEach((r, i) => {
+          const at = whole ? [key] : [key, i];
+          edits.push({ start: r.start, end: r.end, text: `{${codeFor(at)}}` });
+          pieces.push({ pointer: pointerFor(at), words: r.words, line: f.lineOf(r.start) });
+        });
+        const p = attrPlace(t.el);
+        edits.push({ start: p, end: p, text: ` ${whole ? SOURCE_ATTR : PIECES_ATTR}="${wordsPath}#/${key}"` });
+        continue;
+      }
+      const { root, moved, key } = e.list;
+      const values = moved.flatMap(m => m.values).sort((a, b) => a.node.start - b.node.start);
+      // The shape the strings had, with only them in it: an item nothing was taken from stays as {}, so every index is right.
+      const shape = (node, at) => {
+        const v = values.find(x => x.node === node);
+        if (v) {
+          const p = [key, ...at], w = stringOf(node);
+          edits.push({ start: node.start, end: node.end, text: codeFor(p) });
+          pieces.push({ pointer: pointerFor(p), words: w, line: f.lineOf(node.start) });
+          return w;
+        }
+        const holds = values.some(x => x.node.start >= node.start && x.node.end <= node.end);
+        if (node.type === 'ArrayExpression') return holds ? node.elements.map((x, i) => shape(bare(x), [...at, i]) ?? {}) : undefined;
+        if (node.type !== 'ObjectExpression' || !holds) return undefined;
+        const o = {};
+        for (const p of node.properties) { if (p.type !== 'ObjectProperty') continue; const k = p.key.name ?? p.key.value, w = shape(bare(p.value), [...at, k]); if (w !== undefined) o[k] = w; }
+        return o;
+      };
+      words[key] = shape(bare(root.d.init), []);
+      for (const m of moved) for (const x of m.showings) {
+        for (const step of x.steps) {
+          if (!step.index?.fn || step.index.name) continue;
+          const ix = step.index;
+          ix.name = ['i', 'index', 'kilnIndex'].find(n => !inFile.has(n));
+          for (let i = 2; !ix.name; i++) if (!inFile.has(`kilnIndex${i}`)) ix.name = `kilnIndex${i}`;
+          inFile.add(ix.name);
+          const bareParam = text[f.up.get(ix.after).start] !== '(' && ix.fn.type === 'ArrowFunctionExpression' && ix.fn.params[0].start === ix.fn.start;
+          if (bareParam) edits.push({ start: ix.after.start, end: ix.after.end, text: `(${text.slice(ix.after.start, ix.after.end)}, ${ix.name})` });
+          else edits.push({ start: ix.after.end, end: ix.after.end, text: `, ${ix.name}` });
+        }
+        const live = x.steps.some(st => st.index);
+        const to = `${wordsPath}#/${key}${x.steps.map(st => `/${st.key ?? st.n ?? `\${${st.index.name}}`}`).join('')}`;
+        const p = attrPlace(x.el);
+        edits.push({ start: p, end: p, text: live ? ` ${SOURCE_ATTR}={\`${to}\`}` : ` ${SOURCE_ATTR}="${to}"` });
+      }
+    }
+    edits.sort((a, b) => a.start - b.start || a.end - b.end);
+    let out = '', at = 0;
+    for (const e of edits) { if (e.start < at) return { left: 'unread' }; out += text.slice(at, e.start) + e.text; at = e.end; }
+    return { path, text: out + text.slice(at), wordsPath, words, wordsText: wordsFileText(words), pieces };
+  } catch { return { left: 'unread' }; }
+}
+
+// ── The check ────────────────────────────────────────────────────────────────
+
+const lookUp = (words, at) => at.reduce((v, k) => (v !== null && typeof v === 'object' && Object.hasOwn(v, k) ? v[k] : undefined), words);
+/** `kilnWords.features[0].title` → ['features', 0, 'title']; null for any other code. */
+function wordsPlace(n) {
+  const at = [];
+  while (n?.type === 'MemberExpression') {
+    if (n.computed ? n.property.type !== 'NumericLiteral' : n.property.type !== 'Identifier') return null;
+    at.unshift(n.computed ? n.property.value : n.property.name);
+    n = n.object;
+  }
+  return at.length && n?.type === 'Identifier' && n.name === WORDS_NAME ? at : null;
+}
+const leaves = (v, at = []) => (typeof v === 'string' ? [at] : v && typeof v === 'object' ? Object.keys(v).flatMap(k => leaves(v[k], [...at, Array.isArray(v) ? Number(k) : k])) : [null]);
+
+/** Go through both programs side by side. Throws the name of the first difference that is not one of the listed ones. */
+function sideBySide(was, now, words) {
+  const spans = [], used = new Map(), marked = [];
+  const value = (a, b, at, shown) => {
+    if (lookUp(words, at) !== shown) throw 'value';
+    const key = pointerFor(at);
+    if (used.has(key)) throw 'value';
+    used.set(key, b);
+    spans.push([a.start, a.end, b.start, b.end]);
+  };
+  const children = (a, b) => {
+    // Both contents as runs of words and the other things between them.
+    const cut = (f, el) => {
+      const c = contentOf(f, el), out = [];
+      const runs = runsOf(f, c);
+      for (const p of c.parts) {
+        if (p.blank) continue;
+        const at = p.code ? wordsPlace(p.code) : null;
+        if (at) out.push({ at, start: p.node.start, end: p.node.end });
+        else if (p.words !== undefined) { const r = runs.find(x => x.start < p.node.end && p.node.start < x.end); if (r && out[out.length - 1]?.run !== r) out.push({ run: r, start: r.start, end: r.end }); }
+        else out.push({ node: p.node });
+      }
+      return out;
+    };
+    const x = cut(was, a), y = cut(now, b);
+    if (x.length !== y.length) throw 'differs';
+    x.forEach((p, i) => {
+      const q = y[i];
+      if (p.run && q.at) value(p, q, q.at, p.run.words);
+      else if (p.run && q.run) { if (p.run.words !== q.run.words) throw 'differs'; }
+      else if (p.node && q.node) same(p.node, q.node);
+      else throw 'differs';
+    });
+  };
+  const same = (a, b) => {
+    if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') { if (a !== b) throw 'differs'; return; }
+    if (a.type !== b.type) {
+      const at = isString(a) ? wordsPlace(b) : null;
+      if (!at) throw 'differs';
+      value(a, b, at, stringOf(a));
+      return;
+    }
+    if (a.type === 'JSXElement') {
+      const x = a.openingElement.attributes, y = b.openingElement.attributes;
+      if (y.length === x.length + 1) {
+        const m = y[y.length - 1];
+        if (m.type !== 'JSXAttribute' || (m.name.name !== SOURCE_ATTR && m.name.name !== PIECES_ATTR)) throw 'attribute';
+        const from = x.length ? x[x.length - 1].end : attrPlace(a), end = y.length > 1 ? y[y.length - 2].end : (b.openingElement.typeArguments || b.openingElement.typeParameters || b.openingElement.name).end;
+        if (now.text.slice(end, m.start) !== ' ') throw 'attribute';
+        spans.push([from, from, end, m.end]);
+        marked.push({ el: b, was: a, m });
+      } else if (y.length !== x.length) throw 'attribute';
+      same(a.openingElement.name, b.openingElement.name);
+      x.forEach((p, i) => same(p, y[i]));
+      children(a, b);
+      return;
+    }
+    if (isFn(a) && b.params.length === a.params.length + 1) {
+      const [p, q] = b.params, o = a.params[0], call = now.up.get(b);
+      if (a.params.length !== 1 || q.type !== 'Identifier' || q.typeAnnotation || !isCall(call) || call.callee.property?.name !== 'map' || was.names.has(q.name)) throw 'differs';
+      const body = was.text.slice(o.start, o.end);
+      if (now.text.slice(p.end, q.end) === `, ${q.name}` && a.start !== o.start) spans.push([o.end, o.end, p.end, q.end]);
+      else if (a.start === o.start && now.text.slice(p.start - 1, q.end + 1) === `(${body}, ${q.name})`) spans.push([o.start, o.end, p.start - 1, q.end + 1]);
+      else throw 'differs';
+      same(o, p);
+      for (const k of Object.keys(a)) if (!SKIP_KEYS.has(k) && k !== 'params') same(a[k], b[k]);
+      return;
+    }
+    if (Array.isArray(a)) { if (a.length !== b.length) throw 'differs'; a.forEach((x, i) => same(x, b[i])); return; }
+    for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) if (!SKIP_KEYS.has(k)) same(a[k] ?? null, b[k] ?? null);
+  };
+  return { same, spans, used, marked };
+}
+
+/** Where a shown piece of code comes from, read backwards: the const it is part of, and the steps into it. Null when it cannot be told. */
+function cameFrom(f, code) {
+  const n = bare(code);
+  if (isMember(n)) {
+    const r = cameFrom(f, n.object);
+    if (!r) return null;
+    if (!n.computed) r.steps.push({ key: n.property.name });
+    else if (n.property.type === 'NumericLiteral') r.steps.push({ n: n.property.value });
+    else if (n.property.type === 'Identifier') r.steps.push({ index: f.resolve(n.property.name, n) });
+    else return null;
+    return r;
+  }
+  if (n?.type !== 'Identifier') return null;
+  const b = f.resolve(n.name, n);
+  if (!b || b === 'murky') return null;
+  // The way from the whole pattern to this name: { a: { b } } is a, then b.
+  const keys = [];
+  let at = b.node;
+  while (f.up.get(at).type === 'ObjectProperty') { const p = f.up.get(at); keys.unshift({ key: p.key.name ?? p.key.value }); at = f.up.get(p); }
+  const over = f.up.get(at);
+  if (b.kind === 'const' && over.type === 'VariableDeclarator') {
+    const init = bare(over.init);
+    if (!keys.length && (init.type === 'ArrayExpression' || init.type === 'ObjectExpression' || wordsPlace(init))) return { d: over, steps: [] };
+    const r = cameFrom(f, init);
+    if (r) r.steps.push(...keys);
+    return r;
+  }
+  if (b.kind === 'param' && b.scope.params[0] === at) {
+    const call = f.up.get(b.scope);
+    if (!isCall(call) || call.callee.property?.name !== 'map' || call.arguments[0] !== b.scope) return null;
+    const r = cameFrom(f, call.callee.object), second = b.scope.params[1];
+    if (r) r.steps.push({ index: second ? f.bindingAt(second) : null }, ...keys);
+    return r;
+  }
+  return null;
+}
+
+/** Does the mark of this element name the very words it shows, for every item? */
+function rightMark(f, el, m, wordsPath, covered) {
+  const v = m.value?.type === 'JSXExpressionContainer' ? m.value.expression : m.value;
+  const prefix = `${wordsPath}#/`;
+  const c = contentOf(f, el), code = c.parts.filter(p => p.code).map(p => p.code);
+  if (m.name.name === PIECES_ATTR) {
+    if (v?.type !== 'StringLiteral' || !v.value.startsWith(prefix)) return false;
+    const key = v.value.slice(prefix.length), own = code.map(wordsPlace).filter(Boolean);
+    own.forEach(at => covered.add(pointerFor(at)));
+    return own.length > 0 && own.every((at, i) => at.length === 2 && at[0] === key && at[1] === i);
+  }
+  if (c.words || c.tags || code.length !== 1) return false;
+  const direct = wordsPlace(code[0]);
+  if (direct) { covered.add(pointerFor(direct)); return v?.type === 'StringLiteral' && v.value === `${wordsPath}#${pointerFor(direct)}`; }
+  // The pointer in steps: words, numbers, and names of an index.
+  let parts;
+  if (v?.type === 'StringLiteral') parts = v.value.startsWith(prefix) ? v.value.slice(prefix.length).split('/') : null;
+  else if (v?.type === 'TemplateLiteral' && v.quasis[0].value.cooked.startsWith(prefix)) {
+    parts = v.quasis.map((q, i) => (i ? q.value.cooked : q.value.cooked.slice(prefix.length))).reduce((all, q, i) => {
+      if (i) all[all.length - 1] = v.expressions[i - 1];
+      const cut = q.split('/');
+      if (i ? cut[0] !== '' : false) all.push(null);
+      return i ? [...all, ...cut.slice(1)] : cut;
+    }, []);
+  }
+  if (!parts || parts.includes(null)) return false;
+  const from = cameFrom(f, code[0]);
+  if (!from || parts.length !== from.steps.length + 1) return false;
+  let any = false;
+  const visit = (node, steps, at) => {
+    node = bare(node);
+    if (!steps.length) {
+      const place = wordsPlace(node);
+      if (!place || pointerFor(place) !== `/${parts[0]}${pointerFor(at)}`) return false;
+      covered.add(pointerFor(place)); any = true;
+      return true;
+    }
+    const [s, ...rest] = steps, part = parts[at.length + 1];
+    if (s.key !== undefined) {
+      if (part !== s.key || node?.type !== 'ObjectExpression') return false;
+      const p = node.properties.filter(x => (x.key?.name ?? x.key?.value) === s.key).pop();
+      return p ? visit(p.value, rest, [...at, s.key]) : true;       // an item without it draws no such element
+    }
+    if (node?.type !== 'ArrayExpression') return false;
+    if (s.n !== undefined) return part === String(s.n) && !!node.elements[s.n] && visit(node.elements[s.n], rest, [...at, s.n]);
+    if (part?.type !== 'Identifier' || !s.index || f.resolve(part.name, el) !== s.index) return false;
+    return node.elements.every((e, i) => visit(e, rest, [...at, i]));
+  };
+  return visit(from.d.init, from.steps, []) && any;
+}
+
+/**
+ * The check before a changed component is written. `before` is the file as it
+ * was, `after` the changed one, `words` what the words file holds, as the
+ * caller read it back. Options as they were given to changeReact. Null when the
+ * change is exactly the one described above, else the first thing wrong:
+ *   'words'      no words, or something in the words file that is not a string
+ *   'import'     the import line is not there once, in its place
+ *   'attribute'  something else than Kiln's attribute was added to an element
+ *   'value'      a value is not what the words were, is used twice or never
+ *   'place'      a mark does not name the words its element shows
+ *   'differs'    the two programs differ in anything else, or, with every
+ *                change put back, the file is not what it was, byte for byte
+ *   'unsafe'     words were moved that the reader does not call safe
+ *   'unread'     one of the two cannot be followed
+ *   'counts'     read again, a moved piece still counts as safe, or another count changed
+ * Never throws.
+ */
+export function checkReactChange({ path, before, after, words, ...options }) {
+  try {
+    const wordsPath = wordsPathFor(path, options), rel = wordsImportFor(path, options);
+    if (!wordsPath || typeof before !== 'string' || typeof after !== 'string') return 'unread';
+    const places = words && typeof words === 'object' && !Array.isArray(words) ? leaves(words) : [];
+    if (!places.length || places.includes(null)) return 'words';
+
+    let s, now;
+    try { s = study(before, path, options); now = open(after, path); } catch { return 'unread'; }
+    const was = s.f, line = importLine(rel), spot = importPlace(was, line);
+    if (!spot || after.split(line).length !== 2) return 'import';
+    const extra = now.program.body.filter(n => n.type === 'ImportDeclaration' && after.slice(n.start, n.end) === line);
+    if (extra.length !== 1) return 'import';
+    const lead = spot.add.indexOf(line), at = extra[0].start - lead;
+    if (after.slice(at, at + spot.add.length) !== spot.add) return 'import';
+
+    const pair = sideBySide(was, now, words);
+    try {
+      pair.same(was.program.directives, now.program.directives);
+      pair.same(was.program.body, now.program.body.filter(n => n !== extra[0]));
+    } catch (why) { if (typeof why === 'string') return why; throw why; }
+    if (places.some(p => !pair.used.has(pointerFor(p))) || pair.used.size !== places.length) return 'value';
+
+    // Everything put back: the old file, byte for byte.
+    const spans = [...pair.spans, [spot.at, spot.at, at, at + spot.add.length]].sort((a, b) => a[2] - b[2] || a[3] - b[3]);
+    let back = '', k = 0;
+    for (const [a, b, c, d] of spans) { if (c < k) return 'differs'; back += after.slice(k, c) + before.slice(a, b); k = d; }
+    if (back + after.slice(k) !== before) return 'differs';
+
+    // Every mark names what its element shows, and every moved string is shown by a marked element.
+    const covered = new Set();
+    for (const x of pair.marked) if (!rightMark(now, x.el, x.m, wordsPath, covered)) return 'place';
+    if (places.some(p => !covered.has(pointerFor(p)))) return 'place';
+
+    // Only elements the reader calls safe were touched.
+    const safe = new Map(s.taken.map(t => [t.el, t.kind]));
+    for (const x of pair.marked) if (safe.get(x.was) === undefined || (safe.get(x.was) === 'pieces') !== (x.m.name.name === PIECES_ATTR)) return 'unsafe';
+
+    // Read again: what was moved counts as marked now, and nothing else has moved.
+    const again = study(after, path, options);
+    const kept = (r) => Object.fromEntries(REASONS.filter(x => x !== 'marked').map(x => [x, r.left[x]]));
+    if (again.taken.length !== s.taken.length - pair.marked.length) return 'counts';
+    if (JSON.stringify(kept(again)) !== JSON.stringify(kept(s)) && !options.pieces) return 'counts';
+    return null;
+  } catch { return 'unread'; }
+}
