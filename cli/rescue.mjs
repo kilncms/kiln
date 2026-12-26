@@ -34,6 +34,7 @@
  */
 import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
+import { lookup } from 'node:dns/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parse, serialize } from 'parse5';
@@ -1461,11 +1462,22 @@ export function atHome(url) {
   let host;
   try { host = new URL(url).hostname.toLowerCase().replace(/\.$/, ''); } catch { return false; }
   if (host === 'localhost' || /\.(local|internal|localhost|lan|home\.arpa)$/.test(host)) return true;
-  if (host.startsWith('[')) return /^\[(::1?\]|::ffff:|f[cd]|fe[89ab])/.test(host);
+  if (host.startsWith('[')) return /^\[(::1?\]|::ffff:|64:ff9b:|f[cd]|fe[89ab])/.test(host);
   const [a, b] = /^\d+(\.\d+){3}$/.test(host) ? host.split('.').map(Number) : [];
   return a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127);
 }
 const HOPS = 10;
+
+/** The same for a public name that points there, by asking where the name leads. One that leads nowhere is not at home. Asked once a name. */
+const led = new Map();
+export function leadsHome(url, { ask = lookup } = {}) {
+  if (atHome(url)) return Promise.resolve(true);
+  let host;
+  try { host = new URL(url).hostname; } catch { return Promise.resolve(false); }
+  if (host.startsWith('[') || /^\d+(\.\d+){3}$/.test(host)) return Promise.resolve(false);   // an address in numbers: judged above
+  if (!led.has(host)) led.set(host, ask(host, { all: true }).then(all => all.some(({ address, family }) => atHome(`http://${family === 6 ? `[${address}]` : address}/`)), () => false));
+  return led.get(host);
+}
 
 /**
  * Asks for an address. A site on the internet never leads this tool to an address at home: neither by a link in its
@@ -1476,7 +1488,7 @@ let siteAtHome = false;
 export async function get(url) {
   const signal = AbortSignal.timeout(15000);
   for (let at = String(url), hop = 0; ; hop++) {
-    if (!siteAtHome && atHome(at)) throw Object.assign(new Error('an address on a private network, not asked'), { settled: true });
+    if (!siteAtHome && await leadsHome(at)) throw Object.assign(new Error('an address on a private network, not asked'), { settled: true });
     const r = await fetch(at, { headers: headersFor(at), redirect: siteAtHome ? 'follow' : 'manual', signal });
     const to = r.status >= 300 && r.status < 400 ? r.headers.get('location') : null;
     if (!to) return hop ? Object.defineProperties(r, { redirected: { value: true } }) : r;
@@ -1568,7 +1580,8 @@ export async function rescueCmd(startUrl, args = {}) {
     if (!startUrl) throw new Error('missing url');
     start = new URL(/^https?:\/\//i.test(startUrl) ? startUrl : `https://${startUrl}`);
   } catch { fail('Usage: kiln rescue <url> [--out=dir] [--max-pages=N] [--delay=ms] [--max-asset-mb=N] [--max-total-mb=N] [--keep-scripts] [--no-tag] [--dry] [--menu-shim] [--render [--browser=path]] [--try] [--no-check] [--no-menu-check] [--check-minutes=N] [--max-minutes=N] [--tell=address] [--pictures=dir]'); info('What each option does: npx github:kilncms/kiln#release rescue --help'); process.exit(1); }
-  siteAtHome = atHome(start.href);
+  // A name of your own that leads into your network is your own site too. Not where Kiln copies for somebody else, who only typed it.
+  siteAtHome = atHome(start.href) || (!process.env.GITHUB_ACTIONS && await leadsHome(start.href));
   let origin = start.origin;
   const out = args.out || `rescued-${start.hostname}`;
   const maxPages = Math.max(1, Number(args['max-pages']) || 50);
@@ -1944,7 +1957,8 @@ export async function rescueCmd(startUrl, args = {}) {
     s.asked = true;
     await sleep(delay);
     try {
-      const res = await fetch(s.url, { method: 'HEAD', headers: { 'user-agent': UA }, redirect: 'follow', signal: AbortSignal.timeout(15000) });
+      if (!siteAtHome && await leadsHome(s.url)) continue;
+      const res = await fetch(s.url, { method: 'HEAD', headers: { 'user-agent': UA }, redirect: siteAtHome ? 'follow' : 'manual', signal: AbortSignal.timeout(15000) });
       const len = Number(res.headers.get('content-length') || 0);
       if (res.ok && len) s.bytes = len;
     } catch { /* size stays unknown */ }

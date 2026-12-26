@@ -1820,6 +1820,12 @@ async function scheduleCancel(request, env) {
   if (!actor || !/^[a-f0-9]{32}$/.test(id || '')) return json({ error: 'forbidden' }, 403);
   const v = await env.KILN.get(`sched:${id}`, 'json');
   if (!v || (v.repo !== repo && !(await shelf(env, repo)).names.includes(v.repo))) return json({ error: 'not found' }, 404);
+  // Whoever may schedule a change to that page may take one back, and nobody else but an owner.
+  if (!actor.admin) {
+    if (actor.mode === 'suggest' || actor.mode === 'review') return json({ error: 'You can suggest changes here, not cancel a scheduled publish. Ask a site owner to cancel it.' }, 403);
+    if (!hasGrant(actor, 'schedule')) return grantRefusal('schedule');
+    if (!pathInScope(v.path, actor.paths)) return json({ error: 'outside your editing scope' }, 403);
+  }
   await env.KILN.delete(`sched:${id}`);
   return json({ ok: true });
 }
@@ -4379,8 +4385,6 @@ async function emailLoginSend(request, url, env, ctx = null) {
   // number of requests that arrive together, each with a code of its own to guess at.
   const gates = [`signin:${scrambled}`, `signinday:${scrambled}`];
   const counted = async (key, most, until) => { if (!env.kiln_cloud) return true; try { return await take(env.kiln_cloud, key, { most, until, now }); } catch { return true; } };
-  if (!(await counted(gates[0], EMAIL_LINKS_PER_ADDRESS, count.until))) return tooManyLinks();
-  const linkOnly = today.n >= EMAIL_LINKS_PER_DAY || !(await counted(gates[1], EMAIL_LINKS_PER_DAY, today.until));
   // Sending is also counted for the network address the request comes from (RL_MAIL, a minute at a
   // time, as the other limits are), so one machine cannot have Kiln write to address after address.
   if (env.RL_MAIL) {
@@ -4400,12 +4404,17 @@ async function emailLoginSend(request, url, env, ctx = null) {
       <p>Many sign-in links were asked for from this network in the last hour, so this one was not sent. Try again in an hour, or sign in another way.</p>
       ${backToSite(place)}`, 429));
   }
+  // Counted for the address only now: requests this service turned away for where they come from send nothing, and must
+  // not use up the links of the person whose address was typed.
+  if (!(await counted(gates[0], EMAIL_LINKS_PER_ADDRESS, count.until))) return tooManyLinks();
+  const linkOnly = today.n >= EMAIL_LINKS_PER_DAY || !(await counted(gates[1], EMAIL_LINKS_PER_DAY, today.until));
   // An address with no account yet gets its email from a share of its own. The emails a service may send in a day are
   // numbered, and without this a flood of made-up addresses would use up the ones customers sign in with.
   if (place.for === 'dashboard' && env.kiln_cloud && !(await knownToTheDashboard(env, email))) {
     const day = Math.floor(now / DAY_MS);
     const room = await counted(`newmail:h:${hour}`, NEW_ADDRESSES_AN_HOUR, (hour + 1) * 3600e3) && await counted(`newmail:d:${day}`, NEW_ADDRESSES_A_DAY, (day + 1) * DAY_MS);
     if (!room) {
+      await Promise.all(gates.map(key => giveBack(env.kiln_cloud, key).catch(() => {})));   // nothing was sent
       await alertNewAddresses(env, { anHour: NEW_ADDRESSES_AN_HOUR, aDay: NEW_ADDRESSES_A_DAY, now });
       return privatePage(html(emailNotSent(place), 503));
     }

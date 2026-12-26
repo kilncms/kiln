@@ -293,10 +293,30 @@ const OTHER_ENCODING = /[\0\x1b]/g;
  * that is plain files it does nothing, but this guard is not told which kind a site is: such a tag is let through only
  * where the page, or the template a new page is made from, already has the very same one.
  */
-const BUILD_TAG = /\{\{[\s\S]*?(?:\}\}|$)|\{%[\s\S]*?(?:%\}|$)|<%[\s\S]*?(?:%>|$)|<\?(?:php\b|=)[\s\S]*?(?:\?>|$)/gi;
+const BUILD_OPENER = /\{\{|\{%|<%|<\?(?:php\b|=)/gi;
+const BUILD_CLOSER = { '{{': '}}', '{%': '%}', '<%': '%>', '<?': '?>' };
+// The same characters in a plain page's own script or address, where no such language would read a tag: a block in a
+// block of minified script, an address with `{%22`, a string or a pattern that holds `<%`.
+const NOT_A_TAG = {
+  '{{': /^(?:(?:let|var|const|function|class|throw|return)\s|(?:if|for|while|switch)\(|(?:try|do)\{)/,
+  '{%': /^(?:\d|[A-F][0-9A-F])/,
+  '<%': /^["'`\\)\]]/,
+};
 const BUILD_CODE_BLOCK = /^\uFEFF?---[ \t]*[a-z][^\n]*/i;
 function buildTagsOf(html) {
-  const text = String(html || ''), out = (text.match(BUILD_TAG) || []).map(say => ({ where: '', say: `build tag:${say}` }));
+  const text = String(html || ''), out = [], gone = new Set();   // gone: closers that do not come any more, looked for once
+  BUILD_OPENER.lastIndex = 0;
+  for (let m; (m = BUILD_OPENER.exec(text));) {
+    const kind = m[0].slice(0, 2), from = m.index + m[0].length;
+    const odd = NOT_A_TAG[kind]?.test(text.slice(from, from + 12));
+    const at = odd || gone.has(kind) ? -1 : text.indexOf(BUILD_CLOSER[kind], from);
+    if (at < 0 && !odd) gone.add(kind);
+    // One that is never closed is not a tag to these languages, so it counts as its two characters: the text after it may
+    // change, and closing it makes a new tag. PHP is the exception: it runs to the end of the file without a closer.
+    const end = at >= 0 ? at + 2 : kind === '<?' ? text.length : from;
+    out.push({ where: '', say: `build tag:${text.slice(m.index, end)}` });
+    BUILD_OPENER.lastIndex = end;
+  }
   const block = BUILD_CODE_BLOCK.exec(text);
   // The whole block counts, not its first line: a page that has one may not have another put in its place.
   if (block) out.push({ where: '', say: `code block:${text.slice(0, (text.indexOf('\n---', block[0].length) + 4) || undefined)}` });
