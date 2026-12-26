@@ -2,7 +2,8 @@
  * One of our own small apps, with Kiln added and its words moved the way the
  * dashboard does it, installed and built twice: as it is, and with other words
  * in its words files (what a publish leads to). check.mjs opens it. A third time
- * with other pictures and links; addresses.mjs opens that one.
+ * with other pictures and links, and other words in the list two components
+ * share; addresses.mjs and shared-check.mjs open that one.
  *   node scripts/react-try/make.mjs next|start|vite <empty folder outside the repository>
  * OLD=1: with React 18, and Next.js 14, which most apps of 2023 and 2024 have.
  */
@@ -15,6 +16,7 @@ import { findReactApp, withReactLines, reactPassFiles, planReactPass } from '../
 import { KILN_PAGE, kilnConfigFile, withKilnTags } from '../../worker/prepare.js';
 import adapter from '../../src/adapters/react.js';
 import { withShelf, pictures, shelfWords, ADDRESSES } from './shelf.mjs';
+import { withShared, sharedWords, SHARED } from './shared.mjs';
 import { NEXT_MORE, START_MORE, VITE_MORE, RADIX, EDITS, BY_HAND } from './parts.mjs';
 
 const [kind, to] = process.argv.slice(2);
@@ -26,6 +28,7 @@ let files = { ...{ next: NEXT, start: START, vite: VITE }[kind] };
 for (const [p, t] of Object.entries({ next: NEXT_MORE, start: START_MORE, vite: VITE_MORE }[kind])) files[p] = typeof t === 'function' ? t(files[p]) : t;
 { const p = JSON.parse(files['package.json']); Object.assign(p.dependencies, kind === 'vite' ? RADIX : { '@radix-ui/react-accordion': RADIX['@radix-ui/react-accordion'] }); files['package.json'] = JSON.stringify(p, null, 2) + '\n'; }
 withShelf(kind, files);
+withShared(kind, files);
 
 if (process.env.OLD) {
   const p = JSON.parse(files['package.json']);
@@ -88,13 +91,14 @@ if (kind === 'start') run('npx tsc --noEmit -p tsconfig.json');
 for (const e of edits) put(e.file, adapter.applyEdits(readFileSync(join(out, e.file), 'utf8'), [{ pointer: e.pointer, value: e.value }], e.file).content);
 build('build-new');
 for (const [p, text] of Object.entries(words)) put(p, text);
-{
-  const file = shelfWords(kind), had = JSON.parse(words[file]), at = (p) => p.slice(1).split('/').reduce((v, k) => v?.[k], had);
-  for (const [p, was] of ADDRESSES) if (at(p) !== was) throw new Error(`${file}${p} holds ${JSON.stringify(at(p))}, not ${JSON.stringify(was)}`);
-  const r = adapter.applyEdits(words[file], ADDRESSES.map(([pointer, , value]) => ({ pointer, value })), file);
+const other = [[shelfWords(kind), ADDRESSES], [sharedWords(kind), SHARED(kind)]];
+for (const [file, all] of other) {
+  const had = JSON.parse(words[file]), at = (p) => p.slice(1).split('/').reduce((v, k) => v?.[k], had);
+  for (const [p, was] of all) if (at(p) !== was) throw new Error(`${file}${p} holds ${JSON.stringify(at(p))}, not ${JSON.stringify(was)}`);
+  const r = adapter.applyEdits(words[file], all.map(([pointer, , value]) => ({ pointer, value })), file);
   if (r.skipped.length) throw new Error(JSON.stringify(r.skipped));
   put(file, r.content);
-  build('build-addresses');
-  put(file, words[file]);
 }
+build('build-addresses');
+for (const [file] of other) put(file, words[file]);
 console.log(`${kind}: built three times in ${out}`);

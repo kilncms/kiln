@@ -57,6 +57,25 @@ The words are in `src/kiln/components/Hero.json`. (An app with no `src` folder
 gets a `kiln` folder at its top.) All of it is one commit, which you can undo
 on GitHub.
 
+A list may also stand in a file of its own, such as `src/data/services.ts`,
+that several parts of the app show: a page with all services and a page for each
+of them. Then that file reads its words from `src/kiln/data/services.json`, and
+each part that shows one names the same place:
+
+```jsx
+// src/data/services.ts
+export const services: Service[] = [
+  { slug: "bread", title: kilnWords.services[0].title, text: kilnWords.services[0].text },
+  …
+// the page with all of them
+{services.map((s, i) => <h3 data-kiln-source={`src/kiln/data/services.json#/services/${i}/title`}>{s.title}</h3>)}
+// the page of one: const service = services.find((s) => s.slug === slug)
+<h1 data-kiln-source={`src/kiln/data/services.json#/services/${services.indexOf(service)}/title`}>{service.title}</h1>
+```
+
+One edit changes both pages. The `slug` stays in the code, because the app looks
+a service up by it.
+
 **Every file is checked before it is written.** Kiln puts the words back into
 the changed file and compares it with the file you had: they must be the same,
 character for character, apart from the marks. A file that fails the check, or
@@ -92,8 +111,11 @@ folder such as `app/[locale]`, an app served under an address of its own
 What stays in the code, and Kiln says so when it counts:
 
 - words that come from a database or are worked out by the app,
-- most words one part of the app hands to another, and lists kept in a file
-  that several parts share,
+- most words one part of the app hands to another,
+- in a list, whatever the app also uses for something else: what it looks an
+  item up by, sorts or compares, a word in an address, the name of an icon or a
+  color. If Kiln cannot follow what the app does with a list, the whole list
+  stays,
 - pictures, the addresses of links, new or removed list items, new pages, the
   page's title and description, and the look.
 

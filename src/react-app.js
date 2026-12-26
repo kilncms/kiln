@@ -415,11 +415,11 @@ export function planReactPass(files, paths = [], { base = '' } = {}) {
     return back && c.text === f.text ? { same: c, wordsPath: c.wordsPath } : { c, o, back };      // the marks it has already
   };
 
-  let done = new Map();
+  let done = new Map(), at = {};
   for (let round = 0; ; round++) {
-    done = new Map();
+    done = new Map(); at = {};
     // First where each shared list has its words, then everything, with the marks that name those places.
-    const at = {}, data = new Set(), pages = new Set();
+    const data = new Set(), pages = new Set();
     for (const f of files) {
       if (!(f.path in shared.lists)) continue;
       const got = one(f, { ...options, shared: { lists: shared.lists, shows: {} }, at });
@@ -452,11 +452,13 @@ export function planReactPass(files, paths = [], { base = '' } = {}) {
   }
 
   // The numbers, from the files as they are. In one of an earlier pass its marks count as made, and what is new in it is added.
-  const o = { ...options, shared }, plain = looked.filter(f => !before.get(f.path));
+  const plain = looked.filter(f => !before.get(f.path));
   const report = tallyReact(looked, { ...options, shared: { lists: {}, shows: Object.fromEntries(Object.entries(shared.shows).filter(([p]) => plain.some(f => f.path === p))) } });
   for (const f of looked) {
-    if (!before.get(f.path) || !shared.shows[f.path]?.some(x => !x.had)) continue;
-    const less = readReact(was(f), f.path, options), more = readReact(was(f), f.path, o);
+    // A list of this very file that carried its marks before is not new either: they went with the words that were put back.
+    const all = (before.get(f.path) && shared.shows[f.path]) || [], had = all.filter(x => x.had || (x.from === f.path && at[`${x.from}#${x.id}`] && f.text.includes(placeOf(x, at[`${x.from}#${x.id}`]))));
+    if (had.length === all.length) continue;
+    const less = readReact(was(f), f.path, { ...options, shared: { lists: {}, shows: { [f.path]: had } } }), more = readReact(was(f), f.path, { ...options, shared: { lists: {}, shows: { [f.path]: all } } });
     if (less.unread || more.unread) continue;
     report.safe += more.safe.length - less.safe.length;
     for (const k of REASONS) report.left[k] += more.left[k] - less.left[k];
@@ -487,11 +489,14 @@ export function planReactPass(files, paths = [], { base = '' } = {}) {
   return { report, changes, react: { pieces, pictures, links, files: changed, left } };
 }
 
-/** Does a mark an earlier pass wrote name the place its list has now? */
-function saysSo(x, { wordsPath, key }) {
-  const way = x.way.map(w => (w.key !== undefined || w.n !== undefined ? `/${w.key ?? w.n}` : w.fn !== undefined ? null : `/\${${w.code}}`));
-  return !way.includes(null) && x.had.includes(`${wordsPath}#`) && x.had.includes(`/${key}${way.join('')}${x.more.map(k => `/${k}`).join('')}`);
+/** The place in the words file that a mark for this element names, up to the number of a `map` (whose name the component chose). */
+function placeOf(x, { key }) {
+  let to = `/${key}`;
+  for (const w of x.way) { if (w.fn !== undefined) return `${to}/\${`; to += w.key !== undefined || w.n !== undefined ? `/${w.key ?? w.n}` : `/\${${w.code}}`; }
+  return to + x.more.map(k => `/${k}`).join('');
 }
+/** Does a mark an earlier pass wrote name the place its list has now? */
+const saysSo = (x, to) => x.had.includes(`${to.wordsPath}#`) && x.had.includes(placeOf(x, to));
 
 // ── What the owner is told ───────────────────────────────────────────────────
 

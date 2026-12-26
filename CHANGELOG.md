@@ -7,6 +7,11 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Added
+- **Lists that several parts of a Lovable, Bolt or v0 app share.** Newer apps keep their services, projects, team or
+  questions in a file of their own, such as `src/data/services.ts`, and show them on more than one page. Their texts can
+  now be edited too, and one edit changes every page that shows it. What the app looks an item up by, sorts or compares
+  stays in the code. In an app that is marked already, press **Mark what can be edited** once more.
+- Apps whose type check has `noUncheckedIndexedAccess` get the texts of their lists too.
 - **An email when something waits for you.** The owner of a site on Kiln Cloud gets one email when a suggestion from an
   invited editor or an AI assistant, or somebody else's comment, waits for them: sent once things have been quiet for ten
   minutes, and at most every six hours. Its button opens the suggestions or comments in the editor. The site's card in the

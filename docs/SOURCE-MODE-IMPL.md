@@ -521,6 +521,44 @@ is the contract now.
 - `/healthz` gains `sourceAddresses: true`. An editor offers no picture and no
   link of an app without it.
 
+### Lists several components share (2026-12)
+- **What is taken.** An exported constant of a module of the app (`.ts`, `.js`,
+  `.tsx`, …): an array of objects or strings, an object, or one string, written
+  out, with a type annotation, `satisfies` or `as const`. Its module becomes a
+  changed file like a component: `src/data/services.ts` reads
+  `src/kiln/data/services.json`. A component that shows a text of it carries the
+  mark with the path of *that* words file; when it has no words of its own it
+  gets no words file and no import.
+- **Reading** (`src/react-lists.js`, `sharedLists`). Every use of the list is
+  followed through all modules of the app: imports, re-exports, aliases, `map`,
+  `filter`, `find`, `[key]`, props of the app's own components, `useState`, a
+  TanStack loader. A field that is compared, put into an address, a class, a key
+  of another list, an id or an unknown call is left out; a list that goes where
+  it cannot be followed is left out whole. The app's tests do not count. Modules
+  run outside the build (`scripts/`, `*.config.*`, …) that import a list keep it
+  in the code. If one module could not be read, no list is taken.
+- **How a mark names the item.** The number of the `map`; for an item that was
+  looked up or filtered, `${services.indexOf(service)}`; for a copy a loader
+  hands on, `${services.findIndex((k) => k.slug === service.slug)}`, by a field
+  whose values are all different and stay in the code. A copy that is not found
+  gives `-1`, which names no place, so the editor offers nothing there. An
+  element that may show one of two lists gets no mark.
+- **Lists as objects.** With `noUncheckedIndexedAccess` a list in JSON would not
+  pass the app's type check (`kilnWords.services[0]` may be undefined there). In
+  such an app every list is written `{ "0": …, "1": … }`. Pointers are the same.
+  `putBack` treats such an object as a list: another number of items leaves it
+  as it is.
+- **The check.** `checkReactChange` holds each changed file, the module too, to
+  the same rule as before. For a mark that names another file, `leadsHome` walks
+  back from what the element shows, through the files as they will be, to the
+  string in the list; the place must be the very one there. Every text of a
+  module must be named by some mark (`namedElsewhere`). If one file fails, its
+  lists are taken out of the plan and all is worked out again.
+- **Limits.** The service reads the other modules only when all of them, with
+  the components, are at most `MAX_REACT_FILES` files and `MAX_REACT_TOTAL`
+  bytes and none is larger than `MAX_REACT_MODULE_BYTES`. Otherwise the pass
+  goes on as before, without shared lists.
+
 ## CLI + fixtures + integration (owner: cli workstream)
 
 - Wizard: detection step via `detectGenerators` on the local file listing;
