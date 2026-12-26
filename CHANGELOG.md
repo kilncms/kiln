@@ -6,6 +6,8 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.22.0] - 2026-12-26
+
 ### Added
 - **Lists that several parts of a Lovable, Bolt or v0 app share.** Newer apps keep their services, projects, team or
   questions in a file of their own, such as `src/data/services.ts`, and show them on more than one page. Their texts can

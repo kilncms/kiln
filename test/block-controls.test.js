@@ -64,6 +64,6 @@ test('a tap on plain words folds an open bar away on an iPhone too, where such a
   assert.match(taps, /addEventListener\('click', \(e\) => \{\s*if \(!e\.target\.closest\?\.\('\.kiln-item-ctl'\)\) closeItemControls\(\);/);
   // a finger down and up in the same place is a tap; the mouse is left to click
   assert.match(taps, /addEventListener\('pointerdown'[\s\S]*e\.pointerType === 'mouse' \? null/);
-  assert.match(taps, /addEventListener\('pointerup'[\s\S]*Math\.hypot\([^)]*\) > 10\) return;[\s\S]*closest\?\.\('\.kiln-item-ctl, button, a\[href\], input, select, textarea, \[role=\"button\"\]'\)\) closeItemControls\(\);/, 'a button gets its click, and the bar folds with that: folding it before moves the page under the finger');
+  assert.match(taps, /addEventListener\('pointerup'[\s\S]*Math\.hypot\([^)]*\) > 10\) return;[\s\S]*closest\?\.\('\.kiln-item-ctl, button:not\(:disabled\), a\[href\], input, select, textarea, \[role=\"button\"\]'\)\) closeItemControls\(\);/, 'a button gets its click, and the bar folds with that: folding it before moves the page under the finger');
 });
 
