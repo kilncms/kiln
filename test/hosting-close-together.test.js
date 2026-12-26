@@ -215,9 +215,10 @@ test('close together: a copy that was cut off is made again by the minute job on
     const real = Date.now;
     try {
       // The run is stopped in the middle: nothing after this moment happens.
-      w.once('deploy', () => new Promise(() => {}));
+      // Waiting for the moment itself, not for a fixed time: on a busy machine the run gets there later.
+      const reached = new Promise(r => w.once('deploy', () => { r(); return new Promise(() => {}); }));
       w.notice(w.change());
-      await new Promise(r => setTimeout(r, 100));
+      await reached;
       assert.equal(w.up(), page(0));
       await w.minute();
       assert.equal(w.up(), page(0), 'it may still be running');
