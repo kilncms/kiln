@@ -38,7 +38,7 @@ const finish = (word, code) => {
 };
 
 // Made-up settings, so that an app whose own are not in its repository starts at all. They lead nowhere.
-const env = { PATH: process.env.PATH, HOME: process.env.HOME, CI: '1', NODE_OPTIONS: '--max-old-space-size=6144', NEXT_TELEMETRY_DISABLED: '1' };
+const env = { PATH: process.env.PATH, HOME: process.env.HOME, CI: '1', NODE_OPTIONS: '--max-old-space-size=6144', NEXT_TELEMETRY_DISABLED: '1', NITRO_PRESET: 'node-server' };   // Lovable's newer apps are built for Cloudflare unless told otherwise
 for (const pre of ['VITE_', 'NEXT_PUBLIC_', '']) Object.assign(env, { [`${pre}SUPABASE_URL`]: 'https://example.supabase.co', [`${pre}SUPABASE_ANON_KEY`]: 'none', [`${pre}SUPABASE_PUBLISHABLE_KEY`]: 'none' });
 const run = (cmd, minutes) => {
   const r = spawnSync('bash', ['-c', cmd], { cwd: dir, env, encoding: 'utf8', timeout: minutes * 60000, maxBuffer: 1e8 });
@@ -49,7 +49,7 @@ const has = (f) => existsSync(join(dir, f));
 async function serve() {
   let stop;
   if (next || !existsSync(join(dir, 'dist/index.html'))) {
-    const cmd = next ? `npx next start -p ${PORT}` : has('.output/server/index.mjs') ? 'node .output/server/index.mjs' : `npx vite preview --port ${PORT} --host 127.0.0.1`;
+    const cmd = next ? `npx next start -p ${PORT}` : has('.output/server/wrangler.json') ? `"${process.cwd()}/node_modules/.bin/wrangler" dev -c .output/server/wrangler.json --port ${PORT} --ip 127.0.0.1` : has('.output/server/index.mjs') ? 'node .output/server/index.mjs' : `npx vite preview --port ${PORT} --host 127.0.0.1`;
     const p = spawn('bash', ['-c', cmd], { cwd: dir, env: { ...env, PORT: String(PORT), HOST: '127.0.0.1' }, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
     let said = ''; for (const s of [p.stdout, p.stderr]) s.on('data', d => { said += d; });
     stop = async () => { try { process.kill(-p.pid, 'SIGKILL'); } catch { /* it ended by itself */ } await new Promise(r => setTimeout(r, 1500)); };
@@ -126,7 +126,7 @@ let browser, next = false;
 try { await fetchApp(app, dir); } catch (e) { finish(`skipped: ${e.message}`, 0); }
 next = ['mjs', 'js', 'ts'].some(x => has(`next.config.${x}`)) || /"next"\s*:/.test(readFileSync(join(dir, 'package.json'), 'utf8'));
 const install = has('package-lock.json') ? 'npm ci --no-audit --no-fund || npm install --legacy-peer-deps --no-audit --no-fund'
-  : has('pnpm-lock.yaml') ? 'npx --yes pnpm@9 install --no-frozen-lockfile' : has('yarn.lock') ? 'npx --yes yarn@1 install' : 'npx --yes bun@1 install';
+  : has('pnpm-lock.yaml') ? 'npx --yes pnpm@10 install --no-frozen-lockfile' : has('yarn.lock') ? 'npx --yes yarn@1 install' : 'npx --yes bun@1 install';
 console.log(`install: ${install}`);
 let r = run(install, 10);
 if (!r.ok) { console.log(r.out.slice(-3000)); finish('skipped: it does not install as it is', 0); }
@@ -139,7 +139,9 @@ let failed = 0;
 const must = (ok, s) => { if (!ok) failed++; say(`${ok ? 'ok' : 'FAILED'}: ${s}`); };
 try {
   browser = await chromium.launch();
-  const was = await look(browser, 'before'), twin = await look(browser, 'before-again');
+  let was;
+  try { was = await look(browser, 'before'); } catch (e) { console.log(run('ls -la . dist .output .output/server 2>&1 | head -60', 1).out); await browser.close(); finish(`skipped: it does not start here as it is (${String(e.message).slice(0, 200)})`, 0); }
+  const twin = await look(browser, 'before-again');
   if (was[1280].text.trim().length < 80) { console.log(was[1280].errors.slice(0, 5)); await browser.close(); finish('skipped: its first page shows no words here', 0); }
   const typesWas = types();
   const files = filesOf(dir);

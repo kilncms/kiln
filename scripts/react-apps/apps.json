@@ -1,7 +1,7 @@
 [
-  {"id":1092184410,"sha":"02152f84a62556f23f228aacc2f8a0f2c401f9dc","kind":"lovable","build":true},
+  {"id":1092184410,"sha":"02152f84a62556f23f228aacc2f8a0f2c401f9dc","kind":"lovable"},
   {"id":1240250610,"sha":"40525c2e2f1995f78178803290fb5badb8af0a56","kind":"lovable"},
-  {"id":1115000620,"sha":"41ed0f27b841517d190d29103965c29f030db552","kind":"lovable"},
+  {"id":1115000620,"sha":"41ed0f27b841517d190d29103965c29f030db552","kind":"lovable","build":true},
   {"id":1201734630,"sha":"1019b7e0254be3aa3bd471693b8d5f51f759e291","kind":"lovable","build":true},
   {"id":1321984041,"sha":"7a0f7e65fcf2bbc436394e0dee728b22991d01b5","kind":"lovable"},
   {"id":1028865051,"sha":"86791cb353f1d1190980aab563ea67f365148cde","kind":"lovable","build":true},
