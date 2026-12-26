@@ -217,6 +217,23 @@ export async function scriptsNow(address, { getPage, getScript }) {
 export const firstWords = (shown) => shown.find(words => words !== '');
 
 /**
+ * What was published from this browser and the running app may not hold yet,
+ * kept in `saved`: Map(ref → { was: [words], value }). `was` holds every text
+ * the app may still show until it is built again: of several publishes some
+ * may be built and the last not.
+ */
+export function keepWords(saved, ref, was, value) {
+  const had = saved.get(ref)?.was || [];
+  saved.set(ref, { was: was === undefined || had.includes(was) ? had : [...had, was], value });
+}
+export function keepSaved(saved, files) {
+  for (const f of files) for (const r of f.refs || []) keepWords(saved, r.ref, r.was, r.value);
+}
+
+/** The words a text stands at when its element is first seen: what was published, where the app still draws words from before. */
+export const standsAt = (saved, drawn) => (saved?.was.includes(drawn) ? saved.value : drawn);
+
+/**
  * An earlier visit's publish, judged by what the running app itself draws:
  * `drawn(ref)` is what it was built with for a reference, or undefined when
  * that text has not been on this page. 'waiting', 'live', 'over', or null

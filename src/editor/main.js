@@ -31,7 +31,7 @@ import { uploadProblem, fileRefusalText, UPLOAD_MAX_BYTES, FILE_MESSAGES } from 
 import { generatorSignals } from '../adapters/detect.js';
 import { isWordsFile, placeName } from '../adapters/words-file.js';
 import { drawnByReact, reactReady, reactHas, drawnWords, pressable, press, NOT_IN_APPS, PUT_TOGETHER, PIECES_ATTR, wrapPieces, isPiece, settlePiece, keepEdges } from './react-page.js';
-import { lookLive, savedStands, firstWords, readScripts, scriptsNow, ownHosting, appStanding, appSays, nextLook, APP_WATCH_MS, APP_KEPT_MS } from './react-live.js';
+import { lookLive, savedStands, firstWords, keepWords, keepSaved, standsAt, readScripts, scriptsNow, ownHosting, appStanding, appSays, nextLook, APP_WATCH_MS, APP_KEPT_MS } from './react-live.js';
 import {
   scanSourceRefs, groupSourceEdits, matchAppliedRefs, matchSkippedRefs, resolveBuildState,
   revertRequest, parseSourceCapabilities, saveSummary, friendlyRef, STILL_BUILDING_COPY,
@@ -5331,10 +5331,7 @@ function reactField(ref, was) {
  * `ref` holds `value` on GitHub by now, and `was` before: the running script may still draw `was`, or words from
  * before that, wherever its element comes. Those are then shown as they are now (reactLook).
  */
-function reactKeep(ref, was, value) {
-  const had = reactSaved.get(ref)?.was || [];
-  reactSaved.set(ref, { was: was === undefined || had.includes(was) ? had : [...had, was], value });
-}
+function reactKeep(ref, was, value) { keepWords(reactSaved, ref, was, value); }
 
 async function initReactFields() {
   state.sourceFields = new Map();
@@ -5345,7 +5342,7 @@ async function initReactFields() {
   quietPointer({ win: window, chrome: KILN_CHROME, typing: () => sourceActive?.el || null,
     takes: (e) => !reactPassing && !e.metaKey && !e.ctrlKey && !!e.target.closest(`.kiln-field[${SOURCE_ATTR}]`) });
   // What was published from this browser and is not in the running script yet: shown wherever its element comes.
-  for (const rec of readBuilds()) for (const c of rec.files) for (const r of c.refs || []) reactKeep(r.ref, r.was, r.value);
+  for (const rec of readBuilds()) keepSaved(reactSaved, rec.files);
   reactLook();
   reactWatcher = new MutationObserver((records) => {
     if (!records.some(reactMatters)) return;
@@ -5453,8 +5450,7 @@ function reactLook() {
     const f = reactField(ref);
     if (f.boot === undefined && firstWords(n.shown) !== undefined) {
       f.boot = firstWords(n.shown);
-      const saved = reactSaved.get(ref);
-      state.sourceBase.set(ref, saved?.was.includes(f.boot) ? saved.value : f.boot);
+      state.sourceBase.set(ref, standsAt(reactSaved.get(ref), f.boot));
     }
     f.els = n.els;
     f.shown = n.shown;
@@ -7374,6 +7370,7 @@ function writeBuilds(list) {
   try { if (list.length) localStorage.setItem(buildsKey(), JSON.stringify(list.slice(-5))); else localStorage.removeItem(buildsKey()); } catch { /* storage blocked: a reload shows the page as built */ }
 }
 function rememberBuild(committed) {
+  if (reactOn) keepSaved(reactSaved, committed);   // its element may be on another page, not seen since this one was loaded
   const rec = buildRecord(committed);
   if (rec) writeBuilds([...readBuilds(), rec]);
 }

@@ -89,6 +89,14 @@ try {
     check('"Published" once the new build is served', /Published/.test(last), last);
     const s = await o.shows(head.ref);
     check('the page shows the new words, no longer as an edit', s?.text === head.value && !s.staged, JSON.stringify(s));
+    // On to the other page from a page of the build before: its scripts are gone from the server by now.
+    await o.press(o.page.locator(toAbout));
+    await o.page.waitForTimeout(400);
+    if (await o.page.locator('#kiln-toolbar .kiln-src-press').count()) await o.press(o.page.locator('#kiln-toolbar .kiln-src-press'));
+    await o.part(story.ref).waitFor({ timeout: 8000 });
+    await o.page.waitForTimeout(1500);
+    const next = await o.shows(story.ref);
+    check('the other page after "Published", without a reload: the new words', next?.text === story.value && !next.staged && next.field, JSON.stringify(next));
     await o.go('/');
     await o.page.waitForTimeout(1500);
     const again = await o.shows(head.ref);
