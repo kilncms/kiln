@@ -275,6 +275,32 @@ export function withPreview(text, pattern) {
   return { state: 'done', text: `${src.slice(0, nl + 1)}  preview: ${quoted(want)},${eol}${src.slice(nl + 1)}` };
 }
 
+/**
+ * A settings file's text with visitor numbers switched on or off (visits.js):
+ * the line `visits: true,` after the `worker:` line, or `false` in it. Answers
+ * { state, text? } as withPreview does: `same`, `done`, or `unknown` when Kiln
+ * cannot tell where the line belongs or a person wrote something else there.
+ */
+export function withVisits(text, on) {
+  const src = String(text ?? ''), obj = settingsKeys(src);
+  if (!obj) return { state: 'unknown' };
+  const lineOf = (k) => ({ from: src.lastIndexOf('\n', k.at - 1) + 1, nl: src.indexOf('\n', k.at) });
+  const had = obj.keys.filter(k => k.name === 'visits').pop();
+  if (had) {
+    const m = /^\s*:\s*(true|false)\s*$/.exec(src.slice(had.after, had.comma < 0 ? obj.end : had.comma));
+    if (!m) return { state: 'unknown' };
+    if ((m[1] === 'true') === on) return { state: 'same' };
+    const at = src.indexOf(m[1], had.after);
+    return { state: 'done', text: src.slice(0, at) + String(on) + src.slice(at + m[1].length) };
+  }
+  if (!on) return { state: 'same' };
+  const worker = obj.keys.find(k => k.name === 'worker' && !src.slice(lineOf(k).from, k.at).trim());
+  if (!worker) return { state: 'unknown' };
+  const { nl } = lineOf(worker);
+  if (nl < 0 || worker.comma < 0 || worker.comma > nl || !obj.lineStarts.has(nl + 1)) return { state: 'unknown' };
+  return { state: 'done', text: `${src.slice(0, nl + 1)}  visits: true,${src[nl - 1] === '\r' ? '\r\n' : '\n'}${src.slice(nl + 1)}` };
+}
+
 /** Is this path one of the site's own pages? Build folders, tool folders and Kiln's own two pages are not. */
 export function isSitePage(path) {
   const parts = String(path).split('/');

@@ -59,6 +59,10 @@ PROBLEM_TALLY = "off"
 # times each feature was used in a week, counts only. Off until the privacy
 # page says so. While it is anything but "on", nothing is written or read.
 FEATURE_USE = "off"
+# Visitor numbers (worker/visits.js, migration 0046): how many visits a site had, for its owner, once the owner switches
+# them on in the dashboard. Counts by the day only, nothing about a visitor. While it is anything but "on", nothing is
+# written or read, and no site can switch them on.
+VISITS = "off"
 # The customer card (worker/customer-card.js, migration 0028): the card and the
 # log the operator keeps about a customer: notes, what the operator wrote and
 # what the person answered, what they came for, why they left, what they asked
@@ -271,6 +275,10 @@ PROBLEM_TALLY = "on"
 # times each feature was used in a week, counts only. Off until the privacy
 # page says so. While it is anything but "on", nothing is written or read.
 FEATURE_USE = "on"
+# Visitor numbers (worker/visits.js, migration 0046): how many visits a site had, for its owner, once the owner switches
+# them on in the dashboard. Counts by the day only, nothing about a visitor. While it is anything but "on", nothing is
+# written or read, and no site can switch them on.
+VISITS = "on"
 # The customer card (worker/customer-card.js, migration 0028): the card and the
 # log the operator keeps about a customer: notes, what the operator wrote and
 # what the person answered, what they came for, why they left, what they asked
@@ -468,6 +476,10 @@ PROBLEM_TALLY = "on"
 # times each feature was used in a week, counts only. Off until the privacy
 # page says so. While it is anything but "on", nothing is written or read.
 FEATURE_USE = "on"
+# Visitor numbers (worker/visits.js, migration 0046): how many visits a site had, for its owner, once the owner switches
+# them on in the dashboard. Counts by the day only, nothing about a visitor. While it is anything but "on", nothing is
+# written or read, and no site can switch them on.
+VISITS = "on"
 # The customer card (worker/customer-card.js, migration 0028): the card and the
 # log the operator keeps about a customer: notes, what the operator wrote and
 # what the person answered, what they came for, why they left, what they asked

@@ -31,6 +31,7 @@ const SITE_ROUTES = [
   ['POST', '/cloud/sites/editor'],
   ['POST', '/cloud/sites/remove'],
   ['GET', '/cloud/sites/update'], ['POST', '/cloud/sites/update'],
+  ['GET', '/cloud/sites/visits'], ['POST', '/cloud/sites/visits'],
   ['GET', '/cloud/portal'],
   ['GET', '/cloud/sites/check'],
   ['GET', '/cloud/checkout'],

@@ -145,6 +145,7 @@ import { usagePage, markPublished } from './usage.js';
 import { securityOn, noteSecurity, securityPage } from './security-log.js';
 import { problemsOn, noteProblem, forgetProblems, problemsPage } from './problems.js';
 import { featuresOn, noteFeature, forgetFeatureUse, featuresPage } from './feature-use.js';
+import { visitsOn, visitsPage, switchVisits, visitsSentence, forgetVisits } from './visits.js';
 import { switchPlan, previewPlan, movedThenCancelled, endMoveWait, moveWaits } from './own-moved.js';
 import { ownHostMailFacts } from './own-host.js';
 import { addressConfirmOn, cardEarlyOn, cardFailedNoteOn, cameFromPagesOn, editorDaysOn, firstQuestionsOn, notReady, autoNotesOn, autoNotesMode, usageReceiverOn, oneAccountOn, ownHostMoveMode, ownHostMoveFor } from './engage.js';
@@ -5467,6 +5468,7 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     await forgetUpload(env, site.id);   // a site made from files: its upload row, so its key is free again (files-in.js)
     await forgetProblems(env, site.id); await forgetFeatureUse(env, site.id);   // the problem tally and feature use go with the site
     await forgetEditorDays(env, site.id);   // and so do the days its editor was opened
+    await forgetVisits(env, site.id);   // and its visitor numbers (visits.js)
     await forgetPictures(env, site.id);   // and the pictures of its copy (bring.js)
     // Its owner's editing session ends with it, at once and not a minute later (keptStands).
     if (kept && site.repo) { try { await env.KILN.delete(keptStandsKey(sess.account_id, site.repo)); } catch { /* it is forgotten within the minute anyway */ } }
@@ -5476,6 +5478,45 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     // Its forwarded email address was switched off with it (hosted.js forwardComesDown). A rule Cloudflare kept is the operator's to delete: one note says which.
     if (gone.forward?.left) { const told = forwardLeftNote({ address: gone.forward.address, site: site.repo || site.origin, by: signedInAs(sess) }); await notifyOwner(env, told.subject, told.lines); }
     return json({ ok: true, subscription: cancel.state, ...(cancel.ends_at ? { ends_at: cancel.ends_at } : {}), ...domainLeft(gone), ...(await nameLeft(env, site.id)) });
+  }
+
+  // Visitor numbers (visits.js). GET ?site=&days= says whether they are on and what was counted. POST { id, on, zone }
+  // is the owner's switch: on, the site's editor files are brought up to date first when they are older than this
+  // release (an older one cannot count), then one line goes into the settings file. POST { id, forget: true } deletes
+  // what was counted.
+  if (path === '/cloud/sites/visits' && (request.method === 'GET' || request.method === 'POST') && visitsOn(env)) {
+    const asked = await ownedSite(request, env, url, sess, tools, { needToken: false, needAccess: false });
+    if (asked.response) return asked.response;
+    const { site, write, body, access, token } = asked;
+    const shown = async (extra = {}) => json({ ok: true, ...extra, visits: await visitsPage(env, site.id, { days: url.searchParams.get('days') || body?.days }) });
+    if (!write) return await shown();
+    if (body.forget === true) return (await forgetVisits(env, site.id)) ? await shown() : json({ error: 'The numbers could not be deleted just now. Please try again.', code: 'not_deleted' }, 503);
+    if (typeof body.on !== 'boolean') return json({ error: 'Say whether visits are counted: on, true or false.', code: 'bad_request' }, 400);
+    if (body.on && !access) return json({ error: 'The plan for this site has ended, so nothing can be counted for it.', code: 'plan_ended' }, 403);
+    if (body.on && !token) return site.kept ? keptNotReached() : json({ error: visitsSentence('no_access', { repo: site.repo }), code: 'no_access', install_url: await installUrlFor(env) }, 409);
+    // One change to a site's files at a time: the same lock as the editor's update.
+    const lock = `updlock:${site.id}`;
+    if (await env.KILN.get(lock)) return json({ error: updateSentence('busy', { repo: site.repo }), code: 'busy' }, 409);
+    await env.KILN.put(lock, '1', { expirationTtl: 120 });
+    try {
+      const author = await commitAuthor(env, sess);
+      if (body.on) {
+        const plan = await planUpdate({ token, repo: site.repo, worker: selfOrigin(url, env), releaseBase: env.KILN_RELEASE_BASE });
+        if (plan.state === 'behind') {
+          try {
+            const done = await applyUpdate({ token, repo: site.repo, plan, author, releaseBase: env.KILN_RELEASE_BASE });
+            await rememberLatest(env, plan.latest); await noteRepoBuild(env, site.repo, done.to);
+          } catch (e) {
+            const code = e instanceof PrepareError ? e.code : 'github';
+            console.warn(JSON.stringify({ evt: 'visits_update_failed', repo: site.repo, code }));
+            return json({ error: updateSentence(code, { repo: site.repo, branch: plan.branch }), code }, code === 'moved' || code === 'protected' ? 409 : 502);
+          }
+        } else if (plan.state !== 'current') return json({ error: updateSentence(plan.state, { repo: site.repo }), code: plan.state }, 409);
+      }
+      const out = await switchVisits(env, { site, token, on: body.on, zone: body.zone, author });
+      if (!out.ok) return json({ error: visitsSentence(out.code, { repo: site.repo, branch: out.branch, on: body.on }), code: out.code }, out.code === 'github' ? 502 : 409);
+      return await shown({ commit: out.commit });
+    } finally { try { await env.KILN.delete(lock); } catch { /* it runs out by itself in two minutes */ } }
   }
 
   // Bring the Kiln editor in the site's repository up to the released one
@@ -5938,6 +5979,7 @@ export async function handleCloud(request, env, url, path, tools = {}) {
       await forgetUpload(env, site.id);   // a site made from files: its upload row, so its key is free again (files-in.js)
       await forgetProblems(env, site.id); await forgetFeatureUse(env, site.id);   // the problem tally and feature use go with the site
       await forgetEditorDays(env, site.id);   // and so do the days its editor was opened
+      await forgetVisits(env, site.id);   // and its visitor numbers (visits.js)
       await forgetPictures(env, site.id);   // and the pictures of its copy (bring.js)
       // What the owner's own Remove does after the row is gone: their editing session ends, the site is marked as gone,
       // and for a site Kiln kept the files of, the operator gets the note that names the day its repository may be deleted.

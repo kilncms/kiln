@@ -35,10 +35,11 @@ export function fakeD1({ upTo = Infinity } = {}) {
   return {
     db,
     prepare: (sql) => statement(sql),
-    /** As D1 does it: every statement is carried out, or none is. */
+    /** As D1 does it: every statement is carried out, or none is, and one that reads answers its rows. */
     async batch(list) {
       db.exec('BEGIN');
-      try { const out = list.map(s => ({ success: true, meta: { changes: Number(db.prepare(s.sql).run(...s.args).changes) } })); db.exec('COMMIT'); return out; }
+      try { const out = list.map(s => (/^\s*SELECT\b/i.test(s.sql) ? { success: true, results: db.prepare(s.sql).all(...s.args), meta: { changes: 0 } }
+        : { success: true, results: [], meta: { changes: Number(db.prepare(s.sql).run(...s.args).changes) } })); db.exec('COMMIT'); return out; }
       catch (e) { db.exec('ROLLBACK'); throw e; }
     },
     /** Test conveniences, not part of D1. */
@@ -72,7 +73,7 @@ export function addSite(env, over = {}) {
   // What a later migration added, when a test gives it: how far set-up got, whether Kiln keeps the files,
   // what was paid for, and when a change was last published through Kiln (0020). A database the column
   // has not reached is left without it.
-  for (const column of ['prepared_at', 'firstpass_at', 'kept', 'name', 'access_until', 'billing_period', 'paid_until', 'last_publish']) {
+  for (const column of ['prepared_at', 'firstpass_at', 'kept', 'name', 'access_until', 'billing_period', 'paid_until', 'last_publish', 'visits_on', 'visits_zone']) {
     if (s[column] === undefined) continue;
     try { env.kiln_cloud.exec(`UPDATE sites SET ${column} = ? WHERE id = ?`, s[column], s.id); } catch { /* not on this database yet */ }
   }
