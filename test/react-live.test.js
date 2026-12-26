@@ -82,6 +82,10 @@ test('a page drawn on a server says it in its HTML, and a new script alone is no
   const edits = [{ ref: LEAD, value: 'Baked at four.', was: LEAD_WORDS, page: '/uicheck-react/served' }];
   const look = () => lookLive({ edits, here, getPage: s.getPage, getScript: s.getScript, before });
   assert.equal(readAppPage(await s.getPage(`${here}served`), here).parts.get(LEAD)[0], LEAD_WORDS);
+  const week = readAppPage('<p data-kiln-pieces="src/kiln/components/Parts.json#/p?at=1,3"><b data-kiln-source="src/kiln/components/Parts.json#/b">Now:</b> Open <!-- -->6<!-- --> days a week</p>', here).parts;
+  assert.deepEqual(week.get('src/kiln/components/Parts.json#/p/1'), [' Open ', '6', ' days a week'], 'words beside a tag and a number: the element’s own texts');
+  assert.deepEqual(week.get('src/kiln/components/Parts.json#/b'), ['Now:']);
+  assert.equal(week.has('src/kiln/components/Parts.json#/p'), false);
   s.build('One oven, two bakers', 'One oven');
   assert.equal(await look(), false);
   assert.equal(await lookLive({ edits: [{ ...edits[0], value: LEAD_WORDS }], here, getPage: s.getPage, getScript: s.getScript, before }), true);
