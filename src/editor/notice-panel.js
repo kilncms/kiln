@@ -12,12 +12,23 @@ import { NOTICE_MARK, indexHtml } from '../engine.js';
 import { hrefOf } from './new-from-site.js';
 import { saveNoticeEverywhere } from './notice-save.js';
 import { MENU_PAGES_MAX } from './menu-save.js';
+import { fullAddress } from './link-dialog.js';
 import { notDone } from './plain-failure.js';
 import { demoSays } from './tryout.js';
 import { drawnByReact } from './react-page.js';
 
 let deps = null;
-export function initNotice(d) { if (!deps) deps = d; }
+export function initNotice(d) {
+  if (deps) return;
+  deps = d;
+  // Pressed by its owner, the bar on the page opens the panel. For everybody else its link is a link.
+  document.addEventListener('click', (e) => {
+    if (e.metaKey || e.ctrlKey || deps.busy() || !(e.target instanceof Element) || !e.target.closest(`body > [${NOTICE_MARK}]`) || !offersNotice({ mode: d.mode, cfg: d.cfg, page: d.state.page })) return;
+    e.preventDefault();
+    e.stopPropagation();
+    openNoticePanel();
+  }, true);
+}
 
 /** Is it offered to this person on this page? */
 export const offersNotice = ({ mode, cfg, page }) => !!cfg.sandbox || (mode === 'admin' && !!page?.path && !cfg.adapter && !drawnByReact(cfg));
@@ -28,6 +39,9 @@ export function siteBase(pathname, rel) {
   for (const end of [at, at.replace(/\.html?$/i, ''), at.replace(/\/$/, '')]) if (end && path.endsWith(end)) return path.slice(0, path.length - end.length).replace(/\/+$/, '');
   return '';
 }
+
+/** The link as it was typed, as every page can use it (site-notice.js noticeLink): "example.com" and "pat@example.com" are what they look like. */
+export const typedLink = (typed, base = '') => noticeLink(fullAddress(String(typed ?? '').trim()), base);
 
 // ─── The site's own color ────────────────────────────────────────────────────
 
@@ -121,7 +135,7 @@ export function openNoticePanel() {
   see.addEventListener('click', (e) => e.preventDefault());   // the link of the picture of it leads nowhere
   const root = String(cfg.root || '').replace(/^\/+|\/+$/g, '');
   const base = cfg.sandbox || !state.page?.path ? '' : siteBase(location.pathname, state.page.path.slice(root ? root.length + 1 : 0));
-  const typed = () => ({ text: noticeText($('text').value), href: noticeLink($('link').value, base), until: $('until').value, color: m.querySelector('[name="kiln-nt-color"]:checked')?.value });
+  const typed = () => ({ text: noticeText($('text').value), href: typedLink($('link').value, base), until: $('until').value, color: m.querySelector('[name="kiln-nt-color"]:checked')?.value });
   const draw = () => {
     const n = typed(), said = [...n.text].length;
     see.innerHTML = noticeHtml({ ...n, text: n.text || EXAMPLE, href: n.href || '' }).replace(` ${NOTICE_MARK}`, '');

@@ -293,7 +293,7 @@ test('publicChange: who did it and what, for a copied site whose owner signed in
       assert.deepEqual(by(message, { email: me.email }), { who: 'us', did }, `${message}, with the owner's own address`);
     }
     for (const [message, did] of [['Edit index.html: title (via Kiln)', 'changed the home page'], ['Edit opening-hours.html: intro, hours (via Kiln)', 'changed the \u201copening hours\u201d page'], ['Edit services/index.html: intro (via Kiln)', 'changed the \u201cservices\u201d page'],
-      ['Publish 1 page together (via Kiln)', 'changed one page'], ['Update menu on 5 pages (via Kiln)', 'changed the menu'], ['Upload 2 files (via Kiln)', 'added 2 files'], ['New page: Our team (via Kiln)', 'added a page'],
+      ['Publish 1 page together (via Kiln)', 'changed one page'], ['Update menu on 5 pages (via Kiln)', 'changed the menu'], ['Put a notice on 5 pages (via Kiln)\n\nClosed on Monday', 'put a notice on the site'], ['Take the notice off 1 page (via Kiln)', 'took the notice off the site'], ['Upload 2 files (via Kiln)', 'added 2 files'], ['New page: Our team (via Kiln)', 'added a page'],
       ['Delete old.html (via Kiln)', 'deleted the \u201cold\u201d page'], ['Undo "Edit index.html: title" (via Kiln)', 'undid a change'], ['Restore about.html to December 1 (via Kiln)', 'put back an earlier version of the \u201cabout\u201d page'], ['Something I typed myself (via Kiln)', null]]) {
       assert.deepEqual(by(message), { who: 'you', did }, message);
     }

@@ -1889,8 +1889,6 @@ function tapNotHere(e) {
   const at = e.target instanceof Element ? e.target : null;
   if (!at || !document.getElementById('kiln-status') || document.documentElement.classList.contains('kiln-cmt-placing')) return;
   if (sayOldForm(e, at)) return;
-  // The notice on every page: its owner changes it in its own panel.
-  if (at.closest('[data-kiln-notice]') && !at.closest('#kiln-modal') && offersNotice({ mode, cfg, page: state.page })) { e.preventDefault(); e.stopPropagation(); openNoticePanel(); return; }
   if (at.closest(KILN_CHROME) || at.closest('[data-cms], [data-kiln-source], input, textarea, select, button, label, summary, [contenteditable="true"]')) return;
   if (!document.querySelector('.kiln-field') && !canMakeEditable()) return;   // nothing on this page is this person's to change
   const picture = /^(IMG|PICTURE|VIDEO|CANVAS)$/.test(at.tagName) || !!at.closest('svg');
@@ -11896,7 +11894,7 @@ function renderAdminBar() {
   initAssist({ state, cfg, mode, modal, setStatus, escapeHtml, ask, say,
     stagePending, stageContainer, commitEdit, humanizeKey,
     noAi: () => noteAi({ aiConfigured: false }) });
-  initNotice({ state, cfg, modal, escapeHtml, whileSending, journalAdd, djb2, stopped, typedIn, chrome: KILN_CHROME });
+  initNotice({ state, cfg, mode, busy: () => !!(state.active || sourceActive || pickMode), modal, escapeHtml, whileSending, journalAdd, djb2, stopped, typedIn, chrome: KILN_CHROME });
   initTheme({ state, cfg, mode, modal, setStatus, escapeHtml, pageInScope, journalAdd, djb2, stopped, whileSending,
     fetchFile: (p) => getFile(state.gh, cfg.repo, p, cfg.branch || 'main') });
   if ((localStorage.getItem('kiln_ui_mode') || 'fab') === 'bar') { renderTopBar(); return; }

@@ -1548,6 +1548,8 @@ const THEY_DID = [
   [/^Page settings: (\S+)$/, (m) => pageSaid(m[1]) && `changed the settings of ${pageSaid(m[1])}`],
   [/^(?:Publish|Update shared content on) (\d{1,4}) pages?(?: together)?$/, (m) => `changed ${pagesSaid(m[1])}`],
   [/^Update menu on \d{1,4} pages?$/, () => 'changed the menu'],
+  [/^Put a notice on \d{1,4} pages?$/, () => 'put a notice on the site'],
+  [/^Take the notice off \d{1,4} pages?$/, () => 'took the notice off the site'],
   [/^Replace \u201c.*\u201d on (\d{1,4}) pages?$/, (m) => `replaced words on ${pagesSaid(m[1])}`],
   [/^Upload (\d{1,4}) files?$/, (m) => `added ${Number(m[1]) === 1 ? 'a file' : `${Number(m[1])} files`}`],
   [/^New [a-z ]{1,20}: /, () => 'added a page'],

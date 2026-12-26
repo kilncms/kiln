@@ -578,7 +578,7 @@ const WORKER_FILES = [
   ['src', 'file-policy.js'],
   ['src', 'github.js'],
   ['src', 'members-area.js'],
-  ...['place.js', 'sitemap.js'].map(f => ['src', f]),
+  ...['place.js', 'site-notice.js', 'sitemap.js'].map(f => ['src', f]),
   ['src', 'srcset.js'],   // page-from-page.js reads a picture's list of files with it
   // members-area.js makes the members pages the way the editor makes a page from one of the site's own
   ...['forwarding.js', 'menu-links.js', 'menu-save.js', 'new-from-site.js', 'new-page.js', 'new-words.js', 'page-address.js', 'page-from-page.js', 'plain-failure.js', 'post-list.js', 'sign-in-ended.js', 'site-map.js'].map(f => ['src', 'editor', f]),

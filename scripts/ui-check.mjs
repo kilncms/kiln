@@ -5427,7 +5427,7 @@ async function runSiteNotice(browser, size) {
     await done();
     for (const [n, shows] of [[0, true], [-1, false]]) {
       const v = await visit(w.current.replace(/data-until="[^"]*"/, `data-until="${day(n)}"`));
-      check(scope, shows ? 'on its last day it still shows' : 'the day after it is gone, and the header is where it was', (await v.p.locator('[data-kiln-notice]').isVisible()) === shows && (shows || (await v.p.evaluate(() => document.querySelector('.site-header').getBoundingClientRect().top)) === 0));
+      check(scope, shows ? 'on its last day it still shows' : 'the day after it is gone, and the header is where it was', (await v.p.locator('[data-kiln-notice]').count()) === (shows ? 1 : 0) && (shows || (await v.p.evaluate(() => document.querySelector('.site-header').getBoundingClientRect().top)) === 0));
       await v.done();
     }
   }

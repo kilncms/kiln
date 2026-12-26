@@ -10,7 +10,7 @@ import { readFileSync } from 'node:fs';
 import { parse } from 'parse5';
 import { NOTICE_COLORS, contrast, isOver, keepNotice, noticeHtml, noticeLink, noticeText, readNotice, todayHere, withNotice, withoutOver, wordsOn } from '../src/site-notice.js';
 import { noticePages, saveNoticeEverywhere } from '../src/editor/notice-save.js';
-import { noticeRest, offersNotice, siteBase } from '../src/editor/notice-panel.js';
+import { noticeRest, offersNotice, siteBase, typedLink } from '../src/editor/notice-panel.js';
 import { annotateNthTag, applyEdits, findNthTag } from '../src/engine.js';
 import { autotag } from '../src/autotag.js';
 import { factsOf } from '../src/editor/site-check.js';
@@ -47,7 +47,7 @@ test('hostile words, links, colors and days are words, or nothing', () => {
   assert.deepEqual(tags, ['html', 'head', 'body', 'div']);
   assert.ok(!/\{\{|<%|url\(|javascript:/.test(bad));
   assert.match(readNotice(`<body>${bad}</body>`).text, /^<\/div><script>alert\(1\)<\/script>"><img src=x onerror=alert\(1\)> \{\{ secret \}\}/);
-  for (const no of ['javascript:alert(1)', 'JAVA\tSCRIPT:alert(1)', 'java script:x', 'data:text/html,x', 'vbscript:x', '/\\evil.example', 'https:///x', 'contact us', 'mailto:', 'ftp://x.example/a']) assert.equal(noticeLink(no), null, no);
+  for (const no of ['javascript:alert(1)', 'JAVA\tSCRIPT:alert(1)', 'java script:x', 'data:text/html,x', 'vbscript:x', '/\\evil.example', 'https:///x', 'contact us', 'mailto:', 'ftp://x.example/a']) for (const link of [noticeLink, typedLink]) assert.equal(link(no), null, no);
   assert.equal(noticeLink('https://x.example/"onmouseover="x'), 'https://x.example/"onmouseover="x');
   assert.match(noticeHtml({ text: 'x', href: 'https://x.example/"onmouseover="x' }), /href="https:\/\/x\.example\/&quot;onmouseover=&quot;x"/);
   assert.equal(noticeText('  two\nlines\u202e and   spaces '), 'two lines and spaces');
@@ -57,9 +57,9 @@ test('hostile words, links, colors and days are words, or nothing', () => {
 test('a link works from every folder of the site', () => {
   const to = { '': '', '/contact.html': '/contact.html', 'contact.html': '/contact.html', './a/b/': '/a/b/', '../hours.html': '/hours.html', '#hours': '/#hours', 'example.com/x': 'https://example.com/x', '//x.example/y': 'https://x.example/y',
     'pat@example.com': 'mailto:pat@example.com', '+1 (404) 555-0100': 'tel:+14045550100', 'tel:+14045550100': 'tel:+14045550100', 'https://x.example/?a=1&b=2': 'https://x.example/?a=1&b=2' };
-  for (const [typed, link] of Object.entries(to)) assert.equal(noticeLink(typed), link, typed);
-  assert.equal(noticeLink('contact.html', '/shop'), '/shop/contact.html');
-  assert.equal(noticeLink('/contact.html', '/shop'), '/contact.html');
+  for (const [typed, link] of Object.entries(to)) { assert.equal(typedLink(typed), link, typed); assert.equal(noticeLink(link), link, 'kept as it is when it is written'); }
+  assert.equal(typedLink('contact.html', '/shop'), '/shop/contact.html');
+  assert.equal(typedLink('/contact.html', '/shop'), '/contact.html');
   assert.equal(siteBase('/about.html', 'about.html'), '');
   assert.equal(siteBase('/about', 'about.html'), '');
   assert.equal(siteBase('/', 'index.html'), '');
@@ -121,11 +121,12 @@ test('the last day still shows it; the day after it is over, by the visitor\'s o
   // kiln.js itself, on its own: the few lines that hide it.
   const shim = readFileSync(new URL('../src/kiln.js', import.meta.url), 'utf8');
   const at = (now, until) => {
-    const n = { dataset: until ? { until } : {}, style: {} };
-    class Clock extends Date { constructor(...a) { super(...(a.length ? a : [now])); } }
+    let gone = false;
+    const n = { dataset: until ? { until } : {}, remove() { gone = true; } };
+    class Clock extends Date { static now() { return now.getTime(); } }
     const lines = /    var n = document\.querySelector\('\[data-kiln-notice\]'\);\n.*\n/.exec(shim)[0];
     vm.runInNewContext(lines, { document: { querySelector: () => n }, Date: Clock });
-    return n.style.display === 'none';
+    return gone;
   };
   assert.equal(at(new Date(2027, 0, 2, 23, 30), '2027-01-02'), false);
   assert.equal(at(new Date(2027, 0, 3, 0, 1), '2027-01-02'), true);

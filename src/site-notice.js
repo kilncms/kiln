@@ -9,7 +9,7 @@
  *   <div data-kiln-notice data-until="2027-01-02" role="region" aria-label="Notice" style="…">…</div>
  *
  * It stands first in <body>, or after a "Skip to content" link that is first.
- * After its last day kiln.js hides it, by the visitor's own calendar, and it
+ * After its last day kiln.js takes it off the screen, by the visitor's own calendar, and it
  * is not carried along when a page is made from another.
  *
  * Every other byte of a page stays as it was: a notice goes in with one line
@@ -20,7 +20,6 @@
  */
 import { parse } from 'parse5';
 import { NOTICE_MARK, isNotice, safeUrl } from './engine.js';
-import { fullAddress } from './editor/link-dialog.js';
 
 /** The most a notice may say. */
 export const NOTICE_MAX = 140;
@@ -48,7 +47,8 @@ export const noticeText = (typed) => [...oneLine(typed)].slice(0, NOTICE_MAX).jo
 
 /**
  * The address as every page can use it, '' for none, or null for one that
- * cannot be a link here. The same notice stands on pages in different
+ * cannot be a link here. ("example.com" is made a web address before it comes
+ * here, typedLink in notice-panel.js.) The same notice stands on pages in different
  * folders, so an address on this site always begins at its top; `base` is
  * where that is ('' or '/shop' for a site that lives in a folder of its host).
  */
@@ -56,7 +56,7 @@ export function noticeLink(typed, base = '') {
   const raw = String(typed ?? '').trim();
   if (!raw) return '';
   if (/^\+?[\d\s().-]{6,}$/.test(raw) && raw.replace(/\D/g, '').length >= 6) return `tel:${raw.replace(/[^\d+]/g, '')}`;
-  let v = fullAddress(raw);
+  let v = raw;
   if (/[\s\\\u0000-\u001f\u007f]/.test(v) || safeUrl(v) !== v) return null;
   if (v.startsWith('//')) v = `https:${v}`;
   if (/^[a-z][a-z0-9+.-]*:/i.test(v)) return /^(?:https?:\/\/[^/]|mailto:[^?]|tel:\+?\d)/i.test(v) ? v : null;

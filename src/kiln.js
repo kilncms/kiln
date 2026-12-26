@@ -38,8 +38,8 @@
   function boot() {
     // The notice on every page (site-notice.js) is gone after its last day, by the visitor's own clock.
     var n = document.querySelector('[data-kiln-notice]');
-    if (n && new Date(n.dataset.until + 'T23:59:59') < new Date()) n.style.display = 'none';
-    loadFeaturesIfUsed(n);
+    if (n && new Date(n.dataset.until + 'T23:59') < Date.now()) n.remove();
+    loadFeaturesIfUsed();
     captureAdminToken();
     captureGoogleSession();
 
@@ -147,8 +147,8 @@
    * live in a separate runtime so this shim stays tiny. Load it only when the
    * page actually uses one of them.
    */
-  function loadFeaturesIfUsed(notice) {
-    if (notice || document.querySelector('[data-kiln-tags],[data-kiln-filters],[data-kiln-gallery],[data-kiln-events],.kiln-doc,form.kiln-form[data-kiln-form]')) add('kiln-features.js');
+  function loadFeaturesIfUsed() {
+    if (document.querySelector('[data-kiln-notice],[data-kiln-tags],[data-kiln-filters],[data-kiln-gallery],[data-kiln-events],.kiln-doc,form.kiln-form[data-kiln-form]')) add('kiln-features.js');
   }
 
   /** The dedicated Kiln entry page, served at /kiln (kiln.html at the site root). */
