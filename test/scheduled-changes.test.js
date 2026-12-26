@@ -134,7 +134,7 @@ test('scheduled changes: the editor draws the list from these words, again after
   assert.doesNotMatch(panel, /if \(!state\.pending\.size\) return;/);
   // The menu item follows the count the service gives, and both menus open the list alone when there is nothing to schedule.
   const refresh = between('function refreshPublishButton()', '\nfunction ', );
-  assert.ok(refresh.includes('scheduleItem({ may: !sched.dataset.gated, edits: nHtml, scheduled: state.scheduled, label: sched.dataset.label })'));
+  assert.match(refresh, /scheduleItem\(\{ may: !sched\.dataset\.gated, edits: nHtml(?: \|\| \(reactFiles\(\) && !closed \? state\.pendingSource\.size : 0\))?, scheduled: state\.scheduled, label: sched\.dataset\.label \}\)/);   // in an app React draws, the edits wait as content-file edits
   assert.equal(main.match(/onclick = (close\()?openScheduleItem\)?;/g).length, 2, 'the menu and the bar');
   const fetched = between('async function fetchScheduled()', '\n}');
   assert.ok(fetched.includes('mergeScheduled(data.schedules || [], { made: state.scheduledMade, cancelled: state.scheduledGone })'));
