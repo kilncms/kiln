@@ -1130,6 +1130,10 @@ function handsOn(f, fn, opts) {
   return false;
 }
 
+/** The files of an app that say how it is built, as far as this looks. */
+const NEXT_CONFIGS = ['next.config.ts', 'next.config.mjs', 'next.config.js', 'next.config.cjs'];
+export const SETTINGS_FILES = ['package.json', 'tsconfig.json', 'tsconfig.app.json', ...NEXT_CONFIGS];
+
 /**
  * Can this app's build take the change? `files` holds at least its
  * package.json and tsconfig files. Answers { json, lists, why }: json is false
@@ -1139,8 +1143,6 @@ function handsOn(f, fn, opts) {
  * there, and true, when Next.js checks every link of the app against its pages
  * (next.config, to be among `files`): an address read from a file is refused then.
  */
-const NEXT_CONFIGS = ['next.config.ts', 'next.config.mjs', 'next.config.js', 'next.config.cjs'];
-export const SETTINGS_FILES = ['package.json', 'tsconfig.json', 'tsconfig.app.json', ...NEXT_CONFIGS];
 export function appSettings(files, { base = '' } = {}) {
   const root = base ? `${base}/` : '';
   const textOf = (name) => (files || []).find(x => x?.path === root + name)?.text;

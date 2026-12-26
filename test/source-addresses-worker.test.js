@@ -3,6 +3,7 @@
 // only gives way to a picture the code brings, and whoever is kept to a part of the site stays in it.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import worker from '../worker/index.js';
 import { changeReact } from '../src/react-firstpass.js';
 import { componentsOf, bringsPicture } from '../worker/source.js';
 import { appFolder, publicFile } from '../src/adapters/words-file.js';
@@ -162,4 +163,22 @@ test('going back to an earlier version holds addresses to the same rule', async 
   assert.deepEqual([r.words.linkTo.href, r.words.img_2.src, r.words.img.src, r.words.team[1].url.href, r.words.link, r.json.lists_kept], ['/menu', '/images/bo.jpg', '', '/bob', 'The menu', true]);
   const parts = await back(mixed, { keys: ['hero'] });
   assert.deepEqual([parts.words.team[1].url.href, parts.words.img.src, parts.words.link], ['/bo', '/images/new hall.webp', 'The menu']);
+});
+
+test('a link changed on a schedule: held to the rules when it goes out, and to what the editor may change by then', async () => {
+  const goes = async (value, keys) => {
+    const gh = fakeGitHub({ repo: REPO, files: FILES }), person = { email: 'sam@example.com', name: 'Sam', role: 'editor', paths: [''], features: ['schedule'] };
+    const env = editorEnv({ features: ['schedule'] }, { [`people:${REPO}`]: [person] });
+    const made = await withFetch(gh.handler, () => call(env, 'POST', '/schedule', { body: { repo: REPO, at: new Date(Date.now() + 36e5).toISOString(), source: { adapter: 'react', file: WORDS, edits: [{ pointer: '/linkTo/href', value, key: 'k', type: 'text' }, { pointer: '/link', value: 'Drinks', key: 'w' }] } } }));
+    assert.equal(made.status, 200, JSON.stringify(made.json));
+    const key = [...env.KILN.map.keys()].find(k => k.startsWith('sched:'));
+    env.KILN.map.set(key, JSON.stringify({ ...JSON.parse(env.KILN.map.get(key)), at: Date.now() - 1000 }));
+    env.KILN.map.set(`people:${REPO}`, JSON.stringify([{ ...person, keys }]));
+    await withFetch(gh.handler, () => worker.scheduled({}, env));
+    const w = JSON.parse(gh.read(WORDS));
+    return [w.linkTo.href, w.link];
+  };
+  assert.deepEqual(await goes('/drinks', []), ['/drinks', 'Drinks']);
+  assert.deepEqual(await goes('//evil.example', []), ['/menu', 'Drinks']);
+  assert.deepEqual(await goes('/drinks', ['hero']), ['/menu', 'Drinks']);
 });

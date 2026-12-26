@@ -1,7 +1,8 @@
 /**
  * One of our own small apps, with Kiln added and its words moved the way the
  * dashboard does it, installed and built twice: as it is, and with other words
- * in its words files (what a publish leads to). check.mjs opens it.
+ * in its words files (what a publish leads to). check.mjs opens it. A third time
+ * with other pictures and links; addresses.mjs opens that one.
  *   node scripts/react-try/make.mjs next|start|vite <empty folder outside the repository>
  * OLD=1: with React 18, and Next.js 14, which most apps of 2023 and 2024 have.
  */
@@ -13,6 +14,7 @@ import { VITE, START, NEXT } from '../../test/react-sites.js';
 import { findReactApp, withReactLines, reactPassFiles, planReactPass } from '../../src/react-app.js';
 import { KILN_PAGE, kilnConfigFile, withKilnTags } from '../../worker/prepare.js';
 import adapter from '../../src/adapters/react.js';
+import { withShelf, pictures, shelfWords, ADDRESSES } from './shelf.mjs';
 import { NEXT_MORE, START_MORE, VITE_MORE, RADIX, EDITS, BY_HAND } from './parts.mjs';
 
 const [kind, to] = process.argv.slice(2);
@@ -23,6 +25,7 @@ const dist = fileURLToPath(new URL('../../dist/', import.meta.url));
 let files = { ...{ next: NEXT, start: START, vite: VITE }[kind] };
 for (const [p, t] of Object.entries({ next: NEXT_MORE, start: START_MORE, vite: VITE_MORE }[kind])) files[p] = typeof t === 'function' ? t(files[p]) : t;
 { const p = JSON.parse(files['package.json']); Object.assign(p.dependencies, kind === 'vite' ? RADIX : { '@radix-ui/react-accordion': RADIX['@radix-ui/react-accordion'] }); files['package.json'] = JSON.stringify(p, null, 2) + '\n'; }
+withShelf(kind, files);
 
 if (process.env.OLD) {
   const p = JSON.parse(files['package.json']);
@@ -39,7 +42,7 @@ files['public/assets/kiln-config.js'] = kilnConfigFile({ repo: 'acme/oven', bran
 const need = reactPassFiles(Object.keys(files));
 const plan = planReactPass([...need.settings, ...need.components].map(path => ({ path, mode: '100644', text: files[path] })), Object.keys(files));
 for (const c of plan.changes) files[c.path] = c.text;
-console.log(`${kind}: ${plan.react.pieces} texts moved out of ${plan.react.files} files; left: ${JSON.stringify(plan.react.left)}`);
+console.log(`${kind}: ${plan.react.pieces} texts, ${plan.react.pictures} pictures and ${plan.react.links} links moved out of ${plan.react.files} files; left: ${JSON.stringify(plan.react.left)}`);
 
 if (kind === 'vite') for (const [p, list] of Object.entries(BY_HAND)) for (const [from, key] of list) {
   const file = p.replace('src/', 'src/kiln/').replace(/\.tsx$/, '.json');
@@ -50,7 +53,7 @@ if (kind === 'vite') for (const [p, list] of Object.entries(BY_HAND)) for (const
 }
 mkdirSync(out, { recursive: true });
 const put = (p, text) => { mkdirSync(dirname(join(out, p)), { recursive: true }); writeFileSync(join(out, p), text); };
-for (const [p, text] of Object.entries(files)) put(p, text);
+for (const [p, text] of [...Object.entries(files), ...Object.entries(pictures(kind))]) put(p, text);
 const editor = () => { for (const f of ['kiln.js', 'kiln-editor.js', 'kiln-features.js']) cpSync(join(dist, f), join(out, 'public/assets', f)); };
 editor();
 
@@ -73,14 +76,25 @@ const run = (cmd, env = {}) => {
   const r = spawnSync('/bin/sh', ['-c', cmd], { cwd: out, encoding: 'utf8', env: { ...process.env, NEXT_TELEMETRY_DISABLED: '1', CI: '1', ...env } });
   if (r.status !== 0) { console.error(`${cmd}: ${r.status}\n${(r.stdout + r.stderr).slice(-3000)}`); process.exit(1); }
 };
-if (!existsSync(join(out, 'node_modules'))) run('npm install --no-audit --no-fund --loglevel=error');
+if (Object.keys(JSON.parse(files['package.json']).dependencies).some(n => !existsSync(join(out, 'node_modules', n)))) run('npm install --no-audit --no-fund --loglevel=error');
 const build = (name) => {
   rmSync(join(out, name), { recursive: true, force: true });
   run('npm run build', kind === 'next' ? { DIST_DIR: name } : {});
   if (kind !== 'next') renameSync(join(out, 'dist'), join(out, name));
 };
 build('build-old');
+// Next.js checks the types as it builds, the Vite app before it does; TanStack Start writes its list of pages first and checks nothing.
+if (kind === 'start') run('npx tsc --noEmit -p tsconfig.json');
 for (const e of edits) put(e.file, adapter.applyEdits(readFileSync(join(out, e.file), 'utf8'), [{ pointer: e.pointer, value: e.value }], e.file).content);
 build('build-new');
 for (const [p, text] of Object.entries(words)) put(p, text);
-console.log(`${kind}: built twice in ${out}`);
+{
+  const file = shelfWords(kind), had = JSON.parse(words[file]), at = (p) => p.slice(1).split('/').reduce((v, k) => v?.[k], had);
+  for (const [p, was] of ADDRESSES) if (at(p) !== was) throw new Error(`${file}${p} holds ${JSON.stringify(at(p))}, not ${JSON.stringify(was)}`);
+  const r = adapter.applyEdits(words[file], ADDRESSES.map(([pointer, , value]) => ({ pointer, value })), file);
+  if (r.skipped.length) throw new Error(JSON.stringify(r.skipped));
+  put(file, r.content);
+  build('build-addresses');
+  put(file, words[file]);
+}
+console.log(`${kind}: built three times in ${out}`);
