@@ -1,9 +1,11 @@
 name: CI
 
-# Every push to every branch, and every pull request. scripts/release.mjs
+# Every push to every branch, and every pull request; the check/ branches carry
+# a commit that is tested on its own branch already. scripts/release.mjs
 # refuses to release a commit unless every job here passed for it.
 on:
   push:
+    branches-ignore: ['check/**']
   pull_request:
 
 permissions:
