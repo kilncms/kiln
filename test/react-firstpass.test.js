@@ -6,6 +6,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { sameCode } from '../scripts/react-apps/same-code.mjs';
 import {
   readReact, tallyReact, shownText, passingParts, appSettings, wordsPathFor, wordsImportFor, wordsFileText,
   changeReact, checkReactChange, skippedPath, REASONS, TEXT_TAGS,
@@ -52,6 +53,7 @@ test('react reader: every other element is left under the reason that fits', () 
   counts(comp('<button>Start <Arrow /></button>'), 0, { withTags: 1 });
   counts(comp('<p data-kiln-source="src/kiln/a.json#/p">Words</p><div data-cms="x"><p>Words</p></div>'), 0, { marked: 2 });
   counts(comp('<p dangerouslySetInnerHTML={{ __html: "x" }}>Words</p>'), 0, { fromCode: 1 });
+  counts(comp('<span ref={count}>0</span>'), 0, { fromCode: 1 });                     // a script fills it in
   counts('const row = { text: <p>Words</p> };\nconst helper = () => <p>Words</p>;', 0, { outside: 2 });
   counts(comp('<p>one\ttwo</p><p>a&#32;</p>'), 0, { odd: 2 });
   counts(comp('<Trans>Hello <b>world</b></Trans>'), 0);
@@ -145,6 +147,9 @@ test('react change: lists inside lists, lists of words, objects, and the item th
   assert.match(d.text, /<h2 data-kiln-source="src\/kiln\/components\/Hero\.json#\/links\/title">\{links\.title\}/);
   const e = changed('const quotes = [{ text: "One" }, { text: "Two" }];\nfunction Q() {\n  const [at, setAt] = useState(0);\n  const q = quotes[at];\n  const next = () => setAt((at + 1) % quotes.length);\n  return <p onClick={next}>{q.text}</p>;\n}\n');
   assert.match(e.text, /\/quotes\/\$\{at\}\/text/);
+  const g = changed(comp('<ul>{["One", "Two"].map((x) => <li key={x}>{x}</li>)}</ul>{[{ icon: <A />, t: "Three" }].map((x, n) => <p key={n}><b>{x.t}</b><i>{x.icon}</i></p>)}'));
+  assert.deepEqual(g.words, { list: ['One', 'Two'], list_2: [{ t: 'Three' }] });
+  assert.match(g.text, /\{\[kilnWords\.list\[0\], kilnWords\.list\[1\]\]\.map\(\(x, i\) =>/);
   // The same name for both indexes: the outer one cannot be reached from the inner element.
   const f = changed(comp('{plans.map((plan, i) => <div><h3>{plan.name}</h3>{plan.points.map((point, i) => <li key={i}>{point}</li>)}</div>)}', plans));
   assert.deepEqual(f.words, { plans: [{ name: 'Free' }, { name: 'Pro' }] });
@@ -199,6 +204,8 @@ test('react reader: names that mean something else inside are not mixed up', () 
   assert.equal(c.text.split('data-kiln-source').length, 2);
   // One made in a block may or may not be meant: left alone.
   nothing('const features = [{ title: "Outer" }];\nfunction A() { if (x) { const features = get(); use(features); } return <div>{features.map((f) => <p>{f.title}</p>)}</div>; }\n');
+  // Made in a block of another function: it cannot be this one.
+  changed('const features = [{ title: "Outer" }];\nfunction A() { useEffect(() => { if (x) { const i = 1; show(i); } }); return <div>{features.map((f, i) => <p key={i}>{f.title}</p>)}</div>; }\n');
   // Two lists of one name, each in its own component.
   const d = changed('function A() { const l = ["One"]; return <ul>{l.map((x) => <li>{x}</li>)}</ul>; }\nfunction B() { const l = ["Two"]; return <ul>{l.map((x) => <li>{x}</li>)}</ul>; }\n');
   assert.deepEqual(d.words, { l: ['One'], l_2: ['Two'] });
@@ -217,6 +224,7 @@ test('react reader: parts that hand a mark on to the element that shows the word
   ];
   const passes = passingParts(files);
   assert.deepEqual(passes, { 'src/components/ui/button': ['Button'], 'src/components/ui/card': ['CardTitle', 'Plain'], 'src/components/ui/dialog': ['DialogTitle'] });
+  assert.deepEqual(passingParts([...files, { path: 'src/components/Big.tsx', text: 'import { Button } from "@/components/ui/button";\nexport default function Big(props) { return <Button size="lg" {...props} />; }' }])['src/components/Big'], ['default']);
   const code = comp('<Button size="lg">Start</Button><Button asChild><a href="/">Go</a></Button><CardTitle>Title</CardTitle><CardBox>Box</CardBox>', 'import { Button } from "@/components/ui/button";\nimport { CardTitle, CardBox } from "./ui/card";\n');
   counts(code, 3, { otherPart: 1 }, { passes });
   counts(code, 1, { otherPart: 3 });
@@ -268,4 +276,20 @@ test('react reader: the numbers over many files', () => {
   const t = tallyReact([{ path: PATH, text: comp('<p>Words</p><p>Hi {name}</p>') }, { path: 'src/a.test.tsx', text: '' }, { path: 'src/B.tsx', text: 'const <' }]);
   assert.deepEqual([t.files, t.skipped, t.total, t.safe, t.strings, t.left.mixed, t.unread], [2, 1, 2, 1, 1, 1, ['src/B.tsx']]);
   assert.equal(wordsFileText({ a: 'x' }), '{\n  "a": "x"\n}\n');
+});
+
+test('react change: a compiler that is not Kiln\'s reads the same program before and after', async () => {
+  const lines = [
+    '<p>Fish &amp; chips&nbsp;&copy; &#8217; &hellip;</p>', '<p>\n   One\n   two   three\n\n  four </p>', '<p> a </p>', '<p>\r\n  One\r\n  two\r\n</p>',
+    '<p className="x">Hello{" "}\n   {"wor"}{`ld`}</p>', '<h1>Build <span>faster</span> sites{" "}\n <b>now</b></h1>', '<p>It\'s “q” \\n {\'\\n\'}</p>', '<p>10\u00a0000 — &lt;b&gt; &apos;x&apos; &bogus; & </p>',
+    '{f.map(x => <p key={x.t}>{x.t}</p>)}', '{["a", "b"].map((x) => <b>{x}</b>)}', '{f.map(function (x) { return <i>{x.t}</i>; })}', '<button>Go <Arrow /></button>', '<p>© {year} Acme,\n  Inc.</p>',
+  ];
+  for (const jsx of lines) for (const pieces of [false, true]) {
+    const code = `const f = [{ t: 'It\\'s \\u00e9', u: "/x" }, { t: \`Two\n lines\` }];\nexport default function H() {\n  return <div>${jsx}</div>;\n}\n`;
+    const c = changeReact(PATH, code, { pieces });
+    if (c.none) continue;
+    assert.equal(checkReactChange({ path: PATH, before: code, after: c.text, words: c.words, pieces }), null, c.text);
+    const [was, now] = await sameCode(PATH, code, c.text, c.words);
+    assert.equal(now, was, c.text);
+  }
 });

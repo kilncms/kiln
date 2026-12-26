@@ -126,7 +126,7 @@ function open(text, path) {
   const refs = new Map();               // name -> the places it is used
   const binds = new Map();              // name -> the places it is made: { node, scope, kind, murky }
   const names = new Set();              // every name in the file, for choosing a new one
-  const elements = [], consts = [], types = new Map();
+  const elements = [], consts = [], inline = [], types = new Map();
   const put = (map, key, value) => { const l = map.get(key); if (l) l.push(value); else map.set(key, [value]); };
   const bound = new Set();
 
@@ -156,7 +156,7 @@ function open(text, path) {
     up.set(n, over);
     const t = n.type;
     if (t === 'Identifier' || t === 'JSXIdentifier') {
-      names.add(n.name);
+      if (t === 'Identifier' || over.type === 'JSXMemberExpression' || !/^[a-z]/.test(n.name)) names.add(n.name);   // <i> is a tag, not a name
       if (!inType && isRef(n, over, key)) put(refs, n.name, n);
     }
     if (inType && t === 'TSTypeQuery') {          // typeof something, in a type: a use of that something
@@ -169,6 +169,7 @@ function open(text, path) {
     let inner = scope;
     if (!inType) {
       if (t === 'JSXElement') elements.push(n);
+      if (t === 'ArrayExpression' && key === 'object' && isMember(over) && !over.computed && over.property.name === 'map') inline.push(n);
       if (isFn(n)) {
         if (t === 'FunctionDeclaration') bind(n.id, scope, 'function', over.type !== 'Program' && !over.type.startsWith('Export') && !(over.type === 'BlockStatement' && isFn(up.get(over))));
         if (t === 'FunctionExpression' && n.id) bind(n.id, n, 'function');
@@ -212,8 +213,8 @@ function open(text, path) {
     const out = [];
     for (const r of refs.get(b.node.name) || []) {
       const to = resolve(b.node.name, r);
-      if (to === 'murky') return null;
-      if (to === b) out.push(r);
+      if (to === 'murky') { for (let n = r; n; n = up.get(n)) if (n === b.scope) return null; }   // elsewhere it cannot be this one
+      else if (to === b) out.push(r);
     }
     return out;
   };
@@ -223,7 +224,7 @@ function open(text, path) {
   const breaks = [];
   for (let k = text.indexOf('\n'); k >= 0; k = text.indexOf('\n', k + 1)) breaks.push(k);
   const lineOf = (pos) => { let lo = 0, hi = breaks.length; while (lo < hi) { const m = (lo + hi) >> 1; if (breaks[m] < pos) lo = m + 1; else hi = m; } return lo + 1; };
-  return { text, program, up, refs, names, elements, consts, types, resolve, usesOf, bindingAt, steady, lineOf };
+  return { text, program, up, refs, names, elements, consts, inline, types, resolve, usesOf, bindingAt, steady, lineOf };
 }
 
 // ── Words as React shows them ────────────────────────────────────────────────
@@ -386,6 +387,7 @@ function whyNot(f, el, opts) {
     if (marks(n) && !attrNamed(n, PIECES_ATTR)) return 'marked';
   }
   if (marks(el)) return 'marked';
+  if (attrNamed(el, 'ref')) return 'fromCode';           // code holds on to this element: a counter, a typing effect
   if (ICON_CLASS.test(attrText(attrNamed(el, 'className')))) return 'unseen';   // an icon's name, or words only a screen reader says
   const tag = landsOn(f, el, opts);
   if (tag === null) return 'otherPart';
@@ -416,19 +418,27 @@ function followLists(f, opts) {
   for (const { d, exported } of f.consts) {
     const init = bare(d.init);
     if (!(init.type === 'ArrayExpression' || init.type === 'ObjectExpression' || isString(init))) continue;
-    if (exported || d.id.name === '__proto__' || !holdsString(init)) continue;
+    if (d.id.name === '__proto__' || !holdsString(init)) continue;
+    const root = { name: d.id.name, d, places: new Map(), indexes: [], because: exported ? 'exported' : null };
+    roots.push(root);
     const b = f.bindingAt(d.id);
-    const uses = b && !b.murky ? f.usesOf(b) : null;
-    if (!uses) continue;
-    const root = { name: d.id.name, d, places: new Map(), indexes: [] };
+    const uses = b && !b.murky && !exported ? f.usesOf(b) : null;
+    if (!uses) { root.because ??= 'name'; continue; }
     const start = { root, steps: [], values: [{ node: init, at: [] }], missing: 0 };
     for (const u of uses) use(f, opts, u, start);
+  }
+  // `{["One", "Two"].map((x) => …)}`: written straight into the page, so nothing else can use it.
+  for (const n of f.inline) {
+    if (!holdsString(n)) continue;
+    const root = { name: 'list', d: { init: n, id: {} }, places: new Map(), indexes: [], because: null };
     roots.push(root);
+    use(f, opts, n, { root, steps: [], values: [{ node: n, at: [] }], missing: 0 });
   }
   return roots;
 }
 
-const holdsString = (n) => isString(n) || (n?.type === 'ArrayExpression' ? n.elements.some(holdsString) : n?.type === 'ObjectExpression' ? n.properties.some(p => p.type === 'ObjectProperty' && holdsString(bare(p.value))) : false);
+/** Words, or words that were moved already: read again, a changed list is still the same list. */
+const holdsString = (n) => isString(n) || !!wordsPlace(n) || (n?.type === 'ArrayExpression' ? n.elements.some(e => holdsString(bare(e))) : n?.type === 'ObjectExpression' ? n.properties.some(p => p.type === 'ObjectProperty' && holdsString(bare(p.value))) : false);
 const placeKey = (cur) => cur.steps.map(s => (s.key !== undefined ? s.key : '*')).join('/');
 function placeOf(cur) {
   const key = placeKey(cur);
@@ -438,7 +448,8 @@ function placeOf(cur) {
   p.missing = Math.max(p.missing, cur.missing);
   return p;
 }
-const spoil = (cur) => { placeOf(cur).spoiled = true; };
+/** Leave this and everything in it alone; `at` is the code that is the reason, for whoever asks. */
+const spoil = (cur, at) => { const p = placeOf(cur); p.spoiled = true; p.because ??= at; };
 function kindOf(cur) {
   if (!cur.values.length) return 'none';
   if (cur.values.every(v => v.node.type === 'ArrayExpression' && v.node.elements.every(e => e && e.type !== 'SpreadElement'))) return 'array';
@@ -470,7 +481,7 @@ function use(f, opts, node, cur) {
   let over = f.up.get(node);
   while (over.type === 'TSNonNullExpression') { node = over; over = f.up.get(over); }
   const kind = kindOf(cur);
-  if (kind === 'none' || kind === 'other') return spoil(cur);
+  if (kind === 'none' || kind === 'other') return spoil(cur, over);
 
   if (over.type === 'VariableDeclarator' && over.init === node && f.up.get(over).kind === 'const') return give(f, opts, over.id, cur);
   if ((isMember(over) || over.type === 'JSXMemberExpression') && over.object === node) {
@@ -484,47 +495,47 @@ function use(f, opts, node, cur) {
         const b = f.resolve(over.property.name, over);
         if (b && b !== 'murky' && f.steady(b)) return use(f, opts, over, items(cur, { binding: b, name: b.node.name }));
       }
-      return spoil(cur);
+      return spoil(cur, over);
     }
     if (kind === 'object') {
-      if (key === null || !cur.values.some(v => v.node.properties.some(p => (p.key.name ?? p.key.value) === key))) return key === null ? spoil(cur) : undefined;
+      if (key === null || !cur.values.some(v => v.node.properties.some(p => (p.key.name ?? p.key.value) === key))) return key === null ? spoil(cur, over) : undefined;
       const sub = under(cur, key);
-      return over.type === 'JSXMemberExpression' ? spoil(sub) : use(f, opts, over, sub);
+      return over.type === 'JSXMemberExpression' ? spoil(sub, over) : use(f, opts, over, sub);
     }
   }
   if (kind === 'string') return word(f, opts, node, cur);
-  spoil(cur);
+  spoil(cur, over);
 }
 
 /** A name, or `{ title, icon: Icon }`, that now stands for the thing. */
 function give(f, opts, id, cur) {
   if (id.type === 'Identifier') {
     const b = f.bindingAt(id), uses = b && !b.murky ? f.usesOf(b) : null;
-    if (!uses) return spoil(cur);
+    if (!uses) return spoil(cur, id);
     for (const u of uses) use(f, opts, u, cur);
     return;
   }
-  if (id.type !== 'ObjectPattern' || kindOf(cur) !== 'object' || id.properties.some(p => p.type === 'RestElement' || p.computed)) return spoil(cur);
+  if (id.type !== 'ObjectPattern' || kindOf(cur) !== 'object' || id.properties.some(p => p.type === 'RestElement' || p.computed)) return spoil(cur, id);
   for (const p of id.properties) {
     const sub = under(cur, p.key.name ?? p.key.value);
     if (!sub.values.length) continue;
-    if (p.value.type === 'Identifier' || p.value.type === 'ObjectPattern') give(f, opts, p.value, sub); else spoil(sub);
+    if (p.value.type === 'Identifier' || p.value.type === 'ObjectPattern') give(f, opts, p.value, sub); else spoil(sub, p);
   }
 }
 
 /** `list.map((item, i) => …)`. */
 function follow(f, opts, call, cur) {
   const fn = call.arguments[0];
-  if (call.arguments.length !== 1 || !(fn.type === 'ArrowFunctionExpression' || fn.type === 'FunctionExpression') || fn.async || fn.generator || fn.params.length > 2) return spoil(cur);
+  if (call.arguments.length !== 1 || !(fn.type === 'ArrowFunctionExpression' || fn.type === 'FunctionExpression') || fn.async || fn.generator || fn.params.length > 2) return spoil(cur, call);
   if (!fn.params.length) return;
   const [item, second] = fn.params;
-  if (item.type !== 'Identifier' && item.type !== 'ObjectPattern') return spoil(cur);
-  if (item.typeAnnotation && cur.root.d.init.type === 'TSAsExpression') return spoil(cur);   // `as const` with a type of its own at the item
+  if (item.type !== 'Identifier' && item.type !== 'ObjectPattern') return spoil(cur, call);
+  if (item.typeAnnotation && cur.root.d.init.type === 'TSAsExpression') return spoil(cur, call);   // `as const` with a type of its own at the item
   let index;
   if (second) {
-    if (second.type !== 'Identifier' || second.optional) return spoil(cur);
+    if (second.type !== 'Identifier' || second.optional) return spoil(cur, call);
     const b = f.bindingAt(second);
-    if (!b || !f.steady(b)) return spoil(cur);
+    if (!b || !f.steady(b)) return spoil(cur, call);
     index = { binding: b, name: second.name };
   } else {
     index = cur.root.indexes.find(x => x.fn === fn);
@@ -541,11 +552,11 @@ function word(f, opts, node, cur) {
     // What a string method answers, when it answers whatever the words are: initials, capitals, the first letters.
     if (isMember(over) && over.object === n) {
       whole = false;
-      if (over.computed) { if (over.property.type !== 'NumericLiteral') return spoil(cur); n = over; over = f.up.get(n); if (isMember(over) && over.object === n) return spoil(cur); continue; }
+      if (over.computed) { if (over.property.type !== 'NumericLiteral') return spoil(cur, over); n = over; over = f.up.get(n); if (isMember(over) && over.object === n) return spoil(cur, over); continue; }
       const call = f.up.get(over), m = over.property.name;
-      if (!isCall(call) || call.callee !== over) return spoil(cur);
-      if (m === 'split') { const end = initials(f, call); if (!end) return spoil(cur); n = end; over = f.up.get(n); continue; }
-      if (!GOOD_METHODS.has(m) || !call.arguments.every(a => a.type === 'NumericLiteral')) return spoil(cur);
+      if (!isCall(call) || call.callee !== over) return spoil(cur, over);
+      if (m === 'split') { const end = initials(f, call); if (!end) return spoil(cur, over); n = end; over = f.up.get(n); continue; }
+      if (!GOOD_METHODS.has(m) || !call.arguments.every(a => a.type === 'NumericLiteral')) return spoil(cur, over);
       n = call; over = f.up.get(n); continue;
     }
     if (over.type === 'TemplateLiteral' || (over.type === 'BinaryExpression' && over.operator === '+')) { whole = false; n = over; over = f.up.get(n); continue; }
@@ -555,17 +566,17 @@ function word(f, opts, node, cur) {
   }
   // Only asked whether there are any words.
   if (n === node && ((over.type === 'LogicalExpression' && over.operator === '&&' && over.left === n) || (over.type === 'ConditionalExpression' && over.test === n))) { place.guards.push(over); return; }
-  if (over.type !== 'JSXExpressionContainer') return spoil(cur);
+  if (over.type !== 'JSXExpressionContainer') return spoil(cur, over);
   const holder = f.up.get(over);
   if (holder.type === 'JSXAttribute') {
     const name = holder.name.name, el = f.up.get(holder);
     if (name === 'key' && opts.keys !== false) return;
     if (SAID_ATTRS.has(name) && (name !== 'title' || /^[a-z]/.test(nameOf(el.name)))) return;
-    return spoil(cur);
+    return spoil(cur, over);
   }
   if (holder.type === 'JSXFragment') return;
   const lands = landsOn(f, holder, opts);
-  if (lands === null) return spoil(cur);                     // handed to another component, which may do anything with it
+  if (lands === null) return spoil(cur, over);                     // handed to another component, which may do anything with it
   const c = contentOf(f, holder);
   if (whole && !c.words && !c.tags && !c.note && c.parts.filter(p => p.code).length === 1 && !c.parts.some(p => p.words) && whyNot(f, holder, opts) === null) {
     place.showings.push({ el: holder, steps: cur.steps });
@@ -625,16 +636,18 @@ function movable(f, root) {
     || (root.d.init.type === 'TSSatisfiesExpression' || root.d.init.type === 'TSAsExpression' ? root.d.init.typeAnnotation : null);
   const asConst = written?.type === 'TSTypeReference' && f.text.slice(written.start, written.end) === 'const';
   const out = [];
+  const within = (el, guard) => { for (let n = el; n; n = f.up.get(n)) if (n === guard) return true; return false; };
+  const reach = (el) => (s) => !s.index || !!s.index.fn || f.resolve(s.index.name, el) === s.index.binding;
   for (const p of root.places.values()) {
-    if (!p.showings.length || spoiled.some(s => s === '' || s === p.key || p.key.startsWith(`${s}/`))) continue;
+    if (!p.showings.length || spoiled.some(k => k === '' || k === p.key || p.key.startsWith(`${k}/`))) continue;
     const values = [...p.values.values()];
-    if (!values.every(v => isString(v.node)) || !values.some(v => WORDY.test(stringOf(v.node)))) continue;
-    if (!values.every(v => v.at.every(k => typeof k === 'number' || (NAME.test(k) && k !== '__proto__')))) continue;
-    const inside = (el, guard) => { for (let n = el; n; n = f.up.get(n)) if (n === guard) return true; return false; };
-    if (p.missing && !p.showings.every(s => p.guards.some(g => inside(s.el, g)))) continue;   // an element for an item that has no such words
-    if (written && !asConst && !takesString(f, written, p.showings[0].steps)) continue;
-    const reach = (s) => s.steps.every(x => !x.index || x.index.fn || f.resolve(x.index.name, s.el) === x.index.binding);
-    if (!p.showings.every(reach)) continue;                  // the index has another meaning where the element is
+    if (!values.every(v => isString(v.node))) p.because = 'values';
+    else if (!values.some(v => WORDY.test(stringOf(v.node)))) p.because = 'noWords';
+    else if (!values.every(v => v.at.every(k => typeof k === 'number' || (NAME.test(k) && k !== '__proto__')))) p.because = 'key';
+    else if (p.missing && !p.showings.every(x => p.guards.some(g => within(x.el, g)))) p.because = 'missing';   // an element for an item that has no such words
+    else if (written && !asConst && !takesString(f, written, p.showings[0].steps)) p.because = 'type';
+    else if (!p.showings.every(x => x.steps.every(reach(x.el)))) p.because = 'index';                          // the index has another meaning where the element is
+    if (p.because) continue;
     out.push({ place: p, values, showings: p.showings });
   }
   return out;
@@ -646,16 +659,19 @@ const holdsElements = (n) => { let yes = false; (function look(x) { if (yes || !
 const LOOPS = /^(?:map|filter|slice|sort|flatMap|forEach|reduce|concat|reverse)$/;
 
 /** Where the words of a piece of code come from: a list, the component's own arguments, or other code. */
-function originOf(f, code) {
+function originOf(f, code, depth = 0) {
   let n = bare(code);
+  if (depth > 5) return 'fromCode';
   while (n && (isMember(n) || isCall(n) || n.type === 'LogicalExpression')) n = bare(isMember(n) ? n.object : isCall(n) ? n.callee : n.left);
+  if (n?.type === 'ArrayExpression') return n.elements.some(e => e?.type === 'SpreadElement') ? originOf(f, n.elements.find(e => e?.type === 'SpreadElement').argument, depth + 1) : 'inList';
   if (n?.type !== 'Identifier') return 'fromCode';
   for (let b = f.resolve(n.name, n), i = 0; b && b !== 'murky' && i < 5; i++) {
     if (b.kind === 'param') {
       const call = f.up.get(b.scope);
-      if (isCall(call) && isMember(call.callee) && LOOPS.test(call.callee.property.name || '')) return 'inList';
+      if (isCall(call) && isMember(call.callee) && LOOPS.test(call.callee.property.name || '')) return originOf(f, call.callee.object, depth + 1);
       return b.scope.params[0] && b.scope.params[0].start <= b.node.start && b.node.end <= b.scope.params[0].end ? 'otherPart' : 'fromCode';
     }
+    if (b.kind === 'import') return depth || !isCall(bare(code)) ? 'inList' : 'fromCode';   // a list in another file
     if (b.kind !== 'const') return 'fromCode';
     let d = b.node;
     while (d && d.type !== 'VariableDeclarator') d = f.up.get(d);
@@ -670,21 +686,31 @@ function originOf(f, code) {
 
 function study(text, path, options = {}) {
   const f = open(text, path);
+  if (f.program.directives.some(d => d.value.value === 'use server')) throw new Error('not a page');
   const opts = { ...options, path };
   const left = Object.fromEntries(REASONS.map(r => [r, 0]));
   const more = { noWords: 0, unseen: 0, strings: 0 };
   const taken = [], leftAt = [];
   const shows = new Map();     // element -> the string of a list it shows
   const lists = [];
-  if (!f.program.directives.some(d => d.value.value === 'use server')) {
-    for (const root of followLists(f, opts)) {
-      const moved = movable(f, root);
-      if (!moved.length) continue;
-      lists.push({ root, moved });
-      for (const m of moved) for (const s of m.showings) shows.set(s.el, { root, m, s });
-    }
+  const roots = followLists(f, opts);
+  for (const root of roots) {
+    const moved = movable(f, root);
+    if (!moved.length) continue;
+    lists.push({ root, moved });
+    for (const m of moved) for (const s of m.showings) shows.set(s.el, { root, m, s });
   }
-  const leave = (why, el, words) => { left[why]++; leftAt.push({ why, tag: nameOf(el.openingElement.name), line: f.lineOf(el.start), words }); };
+  const leave = (why, el, words, because) => { left[why]++; leftAt.push({ why, tag: nameOf(el.openingElement.name), line: f.lineOf(el.start), words, own: contentOf(f, el).words, ...(because ? { because } : {}) }); };
+  /** Why the list a piece of code shows was not taken: a word, or the code that stands in the way. */
+  const because = (code) => {
+    const from = cameFrom(f, code), root = from && roots.find(r => r.d === from.d || r.d.init === from.d.init);
+    if (!root) return null;
+    const key = placeKey(from);
+    const all = [...(root.places.get(key)?.values.keys() || [])];
+    if (all.length && !all.some(n => (isString(n) ? WORDY.test(stringOf(n)) : wordsPlace(n)))) return 'noWords';      // an icon, a number, a picture
+    const at = root.because || [...root.places.values()].filter(p => p.because && (p.key === '' || p.key === key || key.startsWith(`${p.key}/`))).map(p => p.because)[0];
+    return !at || typeof at === 'string' ? at || null : `${f.lineOf(at.start)}: ${f.text.slice(at.start, at.end).replace(/\s+/g, ' ').slice(0, 80)}`;
+  };
   for (const el of f.elements) {
     if (shows.has(el)) { taken.push({ kind: 'list', el, tag: landsOn(f, el, opts), ...shows.get(el) }); continue; }
     const c = contentOf(f, el);
@@ -712,7 +738,11 @@ function study(text, path, options = {}) {
     if (tag === null || !TEXT.has(tag) || code.some(holdsElements)) continue;       // it holds other elements, or is not a text element
     if (code.every(x => x.type === 'Identifier' && x.name === 'children') && !READING.has(tag)) continue;
     if (why === 'marked') { leave('marked', el, ''); continue; }
-    leave(why === 'outside' ? 'outside' : code.map(x => originOf(f, x)).sort((a, b) => (a === 'inList' ? -1 : b === 'inList' ? 1 : a === 'otherPart' ? -1 : 1))[0], el, f.text.slice(code[0].start, code[0].end).slice(0, 80));
+    const stands = because(code[0]);
+    if (stands === 'noWords') { more.noWords++; continue; }
+    const origins = code.map(x => originOf(f, x));
+    const reason = why === 'outside' ? why : ['inList', 'otherPart', 'fromCode'].find(x => origins.includes(x));
+    leave(reason, el, f.text.slice(code[0].start, code[0].end).slice(0, 80), stands);
   }
   for (const t of taken) if (t.kind !== 'list') more.strings += t.runs.length;
   for (const l of lists) for (const m of l.moved) more.strings += m.values.length;
@@ -726,10 +756,11 @@ function study(text, path, options = {}) {
  * PIECES_ATTR), keys (false leaves a string that is also used as `key={…}`).
  * Answers
  *   { safe: [{ kind, tag, start, end, openEnd, line, words }], left: { …REASONS },
- *     leftAt: [{ why, tag, line, words }], total, more: { strings, noWords, unseen } }
+ *     leftAt: [{ why, tag, line, words, own, because }], total, more: { strings, noWords, unseen } }
  * `kind` is 'words' (the element's own words), 'list' (a string of a list, for
  * every item at once; `words` is the first of them) or 'pieces'. more.strings is
- * how many strings would go into the words file. Or
+ * how many strings would go into the words file. `own` says that the words left
+ * stand in the element itself, `because` what stands in the way of a list. Or
  *   { skipped: why }   a file that is not looked at (a test, components/ui, …)
  *   { unread: true }   a file it cannot follow
  * Never throws.
@@ -778,14 +809,17 @@ export function tallyReact(files, options = {}) {
  * ['Button'] }, paths without the ending, for the option `passes`.
  */
 export function passingParts(files, options = {}) {
-  const out = {};
+  const out = {}, read = [];
   for (const file of files || []) {
-    if (typeof file?.text !== 'string' || !KINDS.test(file.path || '') || !file.text.includes('...')) continue;
-    try {
-      const f = open(file.text, file.path);
-      const names = partsOf(f, { ...options, path: file.path, passes: null });
-      if (names.length) out[file.path.replace(KINDS, '')] = names;
-    } catch { /* a file it cannot follow has no such part */ }
+    if (typeof file?.text !== 'string' || !KINDS.test(file.path || '') || !file.text.includes('{...')) continue;
+    try { read.push([file.path, open(file.text, file.path)]); } catch { /* a file it cannot follow has no such part */ }
+  }
+  for (let round = 0, before = -1; round < 4 && before !== Object.values(out).flat().length; round++) {   // again, for a part made of a part
+    before = Object.values(out).flat().length;
+    for (const [path, f] of read) {
+      const names = partsOf(f, { ...options, path, passes: out });
+      if (names.length) out[path.replace(KINDS, '')] = names;
+    }
   }
   return out;
 }
@@ -1170,7 +1204,8 @@ function cameFrom(f, code) {
   if (b.kind === 'param' && b.scope.params[0] === at) {
     const call = f.up.get(b.scope);
     if (!isCall(call) || call.callee.property?.name !== 'map' || call.arguments[0] !== b.scope) return null;
-    const r = cameFrom(f, call.callee.object), second = b.scope.params[1];
+    const list = call.callee.object;
+    const r = list.type === 'ArrayExpression' ? { d: { init: list }, steps: [] } : cameFrom(f, list), second = b.scope.params[1];
     if (r) r.steps.push({ index: second ? f.bindingAt(second) : null }, ...keys);
     return r;
   }
