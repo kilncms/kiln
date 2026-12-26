@@ -566,7 +566,7 @@ async function doctor(args) {
  *  them (test/cli-update-worker.test.js follows the imports and fails if a
  *  file the worker needs is missing from it). */
 const WORKER_FILES = [
-  ...['index.js', 'activity.js', 'address.js', 'alerts.js', 'app-build.js', 'asks.js', 'auto-notes.js', 'auto-notes-admin.js', 'billing.js', 'card-failed.js', 'daily-check.js', 'daily-totals.js', 'four-numbers.js', 'field-words.js', 'forms.js', 'github-token.js', 'body.js', 'bring.js', 'files-in.js', 'cloud.js', 'customer-card.js', 'domain-mail.js', 'domain.js', 'editor-days.js', 'engage.js', 'first-answers.js', 'gates.js', 'firstpass.js', 'hosted.js', 'hosting.js', 'host-signals.js', 'joins.js', 'keeps.js', 'live-match.js', 'lookafter.js', 'mail.js', 'members-area.js', 'members-gate.js', 'not-found.js', 'settings-files.js', 'needs.js', 'old-files.js', 'operator-copy.js', 'operator-write.js', 'own-host.js', 'own-move.js', 'own-moved.js', 'owner-alerts.js', 'past-sites.js', 'prepare.js', 'prospects.js', 'register.js', 'replies-in.js', 'runbook.js', 'sanitize-guard.js', 'section-scope.js', 'security-log.js', 'problems.js', 'feature-use.js', 'signin-notice.js', 'signin-trouble.js', 'sitecheck.js', 'source.js', 'update.js', 'usage.js', 'whose-address.js'].map(f => ['worker', f]),
+  ...['index.js', 'activity.js', 'address.js', 'alerts.js', 'app-build.js', 'asks.js', 'auto-notes.js', 'auto-notes-admin.js', 'billing.js', 'card-failed.js', 'daily-check.js', 'daily-totals.js', 'four-numbers.js', 'field-words.js', 'forms.js', 'github-token.js', 'body.js', 'bring.js', 'files-in.js', 'cloud.js', 'customer-card.js', 'domain-mail.js', 'domain.js', 'editor-days.js', 'engage.js', 'first-answers.js', 'gates.js', 'firstpass.js', 'hosted.js', 'hosting.js', 'host-signals.js', 'joins.js', 'keeps.js', 'live-match.js', 'lookafter.js', 'mail.js', 'members-area.js', 'members-gate.js', 'not-found.js', 'settings-files.js', 'needs.js', 'old-files.js', 'operator-copy.js', 'operator-write.js', 'own-host.js', 'own-move.js', 'own-moved.js', 'owner-alerts.js', 'page-moved.js', 'past-sites.js', 'prepare.js', 'prospects.js', 'register.js', 'replies-in.js', 'runbook.js', 'sanitize-guard.js', 'section-scope.js', 'security-log.js', 'problems.js', 'feature-use.js', 'signin-notice.js', 'signin-trouble.js', 'sitecheck.js', 'source.js', 'update.js', 'usage.js', 'whose-address.js'].map(f => ['worker', f]),
   ['src', 'astro-firstpass.js'],   // firstpass.js reads a site Astro builds with it
   ['src', 'react-app.js'],         // prepare.js and firstpass.js know an app React draws by it
   ['src', 'react-firstpass.js'],   // react-app.js reads its components with it
@@ -578,9 +578,10 @@ const WORKER_FILES = [
   ['src', 'file-policy.js'],
   ['src', 'github.js'],
   ['src', 'members-area.js'],
+  ...['place.js', 'sitemap.js'].map(f => ['src', f]),
   ['src', 'srcset.js'],   // page-from-page.js reads a picture's list of files with it
   // members-area.js makes the members pages the way the editor makes a page from one of the site's own
-  ...['forwarding.js', 'menu-links.js', 'menu-save.js', 'new-from-site.js', 'new-page.js', 'new-words.js', 'page-address.js', 'page-from-page.js', 'plain-failure.js', 'post-list.js', 'sign-in-ended.js'].map(f => ['src', 'editor', f]),
+  ...['forwarding.js', 'menu-links.js', 'menu-save.js', 'new-from-site.js', 'new-page.js', 'new-words.js', 'page-address.js', 'page-from-page.js', 'plain-failure.js', 'post-list.js', 'sign-in-ended.js', 'site-map.js'].map(f => ['src', 'editor', f]),
   ...['astro.js', 'detect.js', 'frontmatter.js', 'index.js', 'json-splice.js', 'markdown.js', 'pictures.js', 'pointer.js', 'react.js', 'toml-splice.js', 'words-file.js', 'yaml-splice.js'].map(f => ['src', 'adapters', f]),
 ];
 /** What the worker's own package.json must list for wrangler to bundle it. */

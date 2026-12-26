@@ -489,6 +489,24 @@ Two things worth knowing:
   (up to 14 days after its time), and the list says so first. The links that went
   with the page come back too; ones you took out by hand are yours to put back. Only
   the site's owner can delete a page, and only the owner sees this list.
+- **The address of a page** — **Page settings** has **Address**, where the owner changes
+  the last part of it: `/about.html` becomes `/our-story.html`. It is one commit: the
+  page, every link to it on the site, the menu, and its entry in the sitemap. The old
+  address goes on working. On a host that reads `_redirects` (Kiln's hosting, Cloudflare,
+  Netlify) it leads on by lines in that file, under a comment that starts with `# Kiln:`;
+  on any other host a small page stays there that does the same. Change the address back
+  and the page is where it was, and the address it had in between leads to it. Comments,
+  waiting suggestions, scheduled changes and who may edit the page go along, and History
+  goes on with the versions from before. Text somebody else has typed there and not
+  published does not. Links in a feed or written by a script are not changed: they get
+  there through the old address, and so do links beyond the first 100 pages. The home
+  page and the pages Kiln itself needs keep theirs, and so do the pages of a site that is
+  built from content files or is an app.
+- **The sitemap** — a new page or post goes into the site's `sitemap.xml` in the same
+  commit, written the way the other entries are, whoever makes it. A site that has none
+  gets one with the owner's next new page, when the site's own address is known, and
+  `robots.txt` names it. Pages that ask search engines to stay away (`noindex`), members
+  pages and templates are not listed.
 - **Where a deleted page's address leads** — the question before a delete asks where
   visitors go who still have the address: the home page, another page, or nowhere. The
   lines for it go into `_redirects`, at the top, under a comment that starts with

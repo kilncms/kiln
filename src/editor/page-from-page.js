@@ -688,10 +688,10 @@ const inCss = (css, move) => css.replace(/url\(\s*(['"]?)([^'")]+)\1\s*\)/gi, (m
   .replace(/(@import\s+)(['"])([^'"]+)\2/gi, (m, a, q, u) => `${a}${q}${move(u)}${q}`);
 const samePlace = (href) => String(href).replace(/[?#].*$/, '').replace(/(?:^|\/)index\.html?$/i, m => (m[0] === '/' ? '/' : '')).replace(/\.html?$/i, '').replace(/\/+$/, '');
 
-function rewriteAddresses(html, { from, to, fromHref, ids, frame, home }) {
+function rewriteAddresses(html, { from, to, fromHref, ids, frame, home, stays = null }) {
   const doc = parse(html, { sourceCodeLocationInfo: true });
   const base = find(doc, n => n.tagName === 'base' && attrOf(n, 'href') !== undefined);
-  const move = (u) => (base ? u : relocate(u, from, to));
+  const move = (u) => (base || stays?.(u) ? u : relocate(u, from, to));
   const cuts = [];
   const isSource = (href) => {
     const h = String(href || '').trim();
@@ -731,7 +731,7 @@ function rewriteAddresses(html, { from, to, fromHref, ids, frame, home }) {
       if (v !== a.value) set[name] = v;
     }
     // "You are on this page" was said of the page this one was made from.
-    if (n.tagName === 'a' && saysHere(n)) {
+    if (n.tagName === 'a' && !stays && saysHere(n)) {
       for (let x = n, i = 0; isEl(x) && i < 4 && (x === n || ['li', 'div', 'span', 'ul'].includes(x.tagName)); x = x.parentNode, i++) {
         if (x !== n && findAll(x, y => y.tagName === 'a').length > 1 && x.tagName !== 'li') break;
         const cls = classesOf(x), left = cls.filter(c => !CURRENT.test(c));
@@ -753,6 +753,8 @@ function rewriteAddresses(html, { from, to, fromHref, ids, frame, home }) {
 
 /** The page at `from` as it reads in the folder of `to`: every address in it leads where it led. Nothing else changes. */
 export const pageMoved = (html, from, to) => partMoved(html, from, to, new Set());
+/** The same page at another address, that of `to`: "you are here" goes on being true, and an address `own` knows as the page's own stays as it is. */
+export const pageAtNewAddress = (html, from, to, own) => rewriteAddresses(html, { from, to, fromHref: '', ids: new Set(), frame: new Set(), home: false, stays: own });
 /** The same for a part of the page at `from`: a link to one of `ids`, places on that page the part does not hold, leads to them there. */
 export const partMoved = (html, from, to, ids) => rewriteAddresses(html, { from, to, fromHref: '', ids, frame: new Set(), home: false });
 

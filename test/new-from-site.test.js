@@ -660,7 +660,7 @@ test('a new page at the address of a deleted one: its owner takes the address ba
   const rules = withForward('/old /new 301\n', 'opening-hours/index.html', '/');
   await onSite({ ...wordpress(), _redirects: rules }, async ({ create, git, commits }) => {
     const before = commits();
-    await assert.rejects(create('page', 'Opening hours'), (e) => /belonged to a page that was deleted and leads to another page now/.test(e.kilnFriendly || e.message));
+    await assert.rejects(create('page', 'Opening hours'), (e) => /belonged to a page that was deleted or moved, and leads to another page now/.test(e.kilnFriendly || e.message));
     assert.equal(commits(), before);
     const made = await create('page', 'Opening hours', { owner: true });
     assert.equal(made.href, '/opening-hours/');

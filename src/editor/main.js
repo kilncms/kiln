@@ -89,7 +89,7 @@ import { noteList, noteCopy, fileTrue, noteInside, noteAs, beginInside, settleIn
 import { writeInside, rememberInside } from './keep-inside.js';
 import { keepLink, LINK_KEPT } from './keep-link.js';
 import { readyPage, kilnFilesOn, missingWords, noPostList } from './new-page.js';
-import { lookAtSite, hrefOf, leadsOn, offers, createNew, takeBack, inFolders, lineLabel, menuWords, menuTick, stillForMembers } from './new-from-site.js';
+import { lookAtSite, hrefOf, leadsOn, offers, createNew, takeBack, refusedSitemap, inFolders, lineLabel, menuWords, menuTick, stillForMembers } from './new-from-site.js';
 import { pageMoved, WRITE_HERE } from './page-from-page.js';
 import { guardedNow, inMembersArea, isSignInPage } from '../members-area.js';
 import { pageAddress } from './page-address.js';
@@ -128,9 +128,12 @@ import { demoSays, demoShort, DEMO_DRAFT_SAVED, DEMO_HISTORY_EMPTY, DEMO_HISTORY
 import { offersDeletedPages, deletedPagesPanel, bringPageBack, BACK_WITHIN, pageEvent, deletedPath, broughtBackPath, besideIt, NOT_BROUGHT_BACK_LEAD } from './deleted-pages.js';
 import { linksOffered, deleteWithLinks } from './page-links.js';
 import { siteCheckPanel } from './site-check.js';
+import { sitemapAlong } from './site-map.js';
+import { addressRow, wireAddress, ADDRESS_CSS } from './move-panel.js';
+import { pageItself } from './move-page.js';
 import { offersWholeSite, wholeSitePanel, undoSiteBack, siteBackCopy, tookSiteBack, changeSaid, CANNOT } from './whole-site.js';
-import { FORWARDS_FILE, canForward, readsForwards, forwardChoices, forwardedByKiln, withoutForward } from './forwarding.js';
-import { commitPager, addPartRows, OLDER_LABEL, OLDER_LOADING, OLDER_FAILED, FIRST_OF_PAGE, FIRST_OF_PART } from './older-versions.js';
+import { leadsAway, smallPages, FORWARDS_FILE, canForward, readsForwards, forwardChoices, forwardedByKiln, withoutForward } from './forwarding.js';
+import { commitPager, movedIn, addPartRows, OLDER_LABEL, OLDER_LOADING, OLDER_FAILED, FIRST_OF_PAGE, FIRST_OF_PART } from './older-versions.js';
 
 // Only settings a script wrote count: an element called KILN can stand in their place.
 const cfg = {}.toString.call(window.KILN) === '[object Object]' ? window.KILN : {};
@@ -1016,6 +1019,9 @@ async function loadPageSource() {
   const candidates = pageFileCandidates(location.pathname, cfg.root || '');
   try {
     state.page = await resolvePageFile(state.gh, cfg.repo, candidates, cfg.branch || 'main');
+    // The page has a new address, and the site still shows it at the old one for a minute: its file is where the small page there leads (move-page.js).
+    const away = leadsAway(state.page.text);
+    if (away) { const path = decodeURIComponent(new URL(away, `https://site.invalid/${state.page.path.split('/').map(encodeURIComponent).join('/')}`).pathname.slice(1)).replace(/\/$/, '/index.html'); state.page = { path, ...await getFile(state.gh, cfg.repo, path, cfg.branch || 'main') }; }
   } catch (err) {
     if (err.status === 404) {
       // The URL doesn't map to an HTML file in the repo — almost always a site
@@ -8215,7 +8221,7 @@ function newContent() {
         const made = await createNew({
           gh: state.gh, repo: cfg.repo, branch, root, kind, title, slug, line: chosen.line, date: kind === 'post' ? dateHere() : '',
           start: chosen.start, starts: chosen.compare, list: chosen.list, seen: chosen.seen, mine: canChange, owner: mode === 'admin', menuKey: chosen.menuKey, origin: location.origin, ready,
-          draft: (html, keys) => aiDraft(html, [keys.body]), notForText, members,
+          draft: (html, keys) => aiDraft(html, [keys.body]), notForText, members, sitemap: sitemapHere(),
           onStep: (step) => { status.textContent = step.step === 'menu' ? `Putting it in the menu… ${step.done}/${step.of}` : ownerWords('Saving to GitHub…', state.kept); },
         });
         _sitePagesCache = null;
@@ -8252,7 +8258,8 @@ function newContent() {
         files.push({ path: filePath, text: pageHtml });
       }
 
-      const { commit } = await commitFresh(state.gh, cfg.repo, branch, async ({ list, read }) => {
+      let map = sitemapHere();
+      const write = () => commitFresh(state.gh, cfg.repo, branch, async ({ list, read }) => {
         // Somebody may have made a page with this very title meanwhile: theirs is not written over.
         const there = new Map(((await list())?.tree || []).filter(t => t.type === 'blob').map(t => [t.path, t.sha]));
         if (there.has(filePath)) throw said(`${href} is already a page on this site, so please pick another title`);
@@ -8265,9 +8272,12 @@ function newContent() {
           const left = withoutForward(lines, rel);
           all.push(left.trim() ? { path: rules, text: left } : { path: rules, gone: true });
         }
+        if (map) all.push(...await sitemapAlong({ there, read, root, add: [{ rel, html: files[0].text }], make: map.make, editor: mode !== 'admin' }));
         return { files: all,
           message: `New ${kind}: ${title} (via Kiln)\n\n${newDetails({ pages: [filePath], list: kind === 'post' ? index : '' })}` };
       });
+      // A service from before this lets an invited editor write no sitemap: the page is made without it.
+      const { commit } = await write().catch(err => { if (!map || !refusedSitemap(err)) throw err; map = null; return write(); });
 
       journalAdd({ type: 'url', target: href, desc: `New ${kind} “${title}”`, sha: commit.sha });
       status.innerHTML = `Saved ✓ The site is rebuilding, ${TAKES}.<br>
@@ -8313,6 +8323,17 @@ function membersCanOpen(status, open, href) {
   status.textContent = 'Saved ✓ Only members can open it. It is at its address in a minute.';
   open.disabled = false;
   open.onclick = () => { window.location.assign(href); };
+}
+
+/**
+ * What puts a new page into the site's sitemap (site-map.js), or null to leave the sitemap alone: a site built from
+ * content files makes its own. An invited editor's page goes into the sitemap there is; only the owner's makes one.
+ */
+function sitemapHere() {
+  if (cfg.mode === 'source') return null;
+  const root = cfg.root ? cfg.root.replace(/\/+$/, '') + '/' : '';
+  const at = state.page?.path?.startsWith(root) ? state.page.path.slice(root.length) : '';
+  return { make: { here: location.href, at, bare: !!at && !/(?:^|\/)index\.html?$/i.test(at) && !/\.html?$/i.test(location.pathname) } };
 }
 
 /** Today, as this site's visitors would write it. */
@@ -8648,8 +8669,9 @@ async function listSitePages() {
   }
   const tree = await state.gh.request('GET',
     `/repos/${cfg.repo}/git/trees/${encodeURIComponent(cfg.branch || 'main')}?recursive=1`);
-  _sitePagesCache = tree.tree.filter(t => t.type === 'blob' && t.path.endsWith('.html')
-    && !t.path.startsWith('_templates/') && !t.path.startsWith('_blocks/')).map(t => t.path);
+  const pages = tree.tree.filter(t => t.type === 'blob' && t.path.endsWith('.html') && !t.path.startsWith('_templates/') && !t.path.startsWith('_blocks/'));
+  const moved = await smallPages(pages.map(t => [t.path, t.size]), async (p) => (await getFile(state.gh, cfg.repo, p, cfg.branch || 'main')).text);   // an old address that leads on is no page
+  _sitePagesCache = pages.map(t => t.path).filter(p => !moved.includes(p));
   return _sitePagesCache;
 }
 
@@ -8953,9 +8975,24 @@ async function invitePanel() {
 // ─── History (per-page restore points) ───────────────────────────────────────
 
 const histCache = new Map();   // sha → file text (avoid re-fetching per field/commit)
+const histPaths = [];   // the files this page was before it got the address it has now, newest first (commitPager tells)
+const pagesPast = () => commitPager(state.gh, cfg.repo, state.page.path, undefined, { onPath: (p) => { if (!histPaths.includes(p)) histPaths.push(p); } });
 async function histFile(sha) {
-  if (!histCache.has(sha)) histCache.set(sha, (await getFile(state.gh, cfg.repo, state.page.path, sha)).text);
+  if (!histCache.has(sha)) histCache.set(sha, await textThen(sha));
   return histCache.get(sha);
+}
+/** The page's text at that change, wherever it was then, as it reads at the address it has now. */
+async function textThen(sha) {
+  const now = state.page.path, root = cfg.root ? cfg.root.replace(/\/+$/, '') + '/' : '';
+  let none = null;
+  for (const path of [now, ...histPaths.filter(p => p !== now)]) {
+    try {
+      const { text } = await getFile(state.gh, cfg.repo, path, sha);
+      if (leadsAway(text)) continue;   // it was somewhere else then, and led there from here
+      return path === now ? text : pageItself(text, { from: path.slice(root.length), to: now.slice(root.length), hosts: [location.host] });
+    } catch (err) { if (err.status !== 404) throw err; none ||= err; }
+  }
+  throw none || Object.assign(new Error('not there then'), { status: 404 });
 }
 
 /** "hero_headline" → "hero headline", for the middle of a sentence (names.js). */
@@ -8977,6 +9014,8 @@ function describeCommit(msg) {
     return 'Edited ' + keys.slice(0, 3).join(', ') + (keys.length > 3 ? ` and ${keys.length - 3} more` : '');
   }
   if ((m = first.match(/^Upload (\d+) file/))) return `Added ${m[1]} photo${+m[1] > 1 ? 's' : ''} or file${+m[1] > 1 ? 's' : ''}`;
+  const to = movedIn(first), cutRoot = (p) => '/' + p.slice(cfg.root ? cfg.root.replace(/\/+$/, '').length + 1 : 0);
+  if (to) return to.to === state.page?.path || histPaths.includes(to.to) ? `Changed this page’s address, which was ${cutRoot(to.from)}` : `Changed the links to ${cutRoot(to.from)}, which is at ${cutRoot(to.to)} now`;
   const event = pageEvent(first, state.page?.path);
   if (event) return event === 'gone' ? 'Deleted this page' : 'Brought this page back';
   // Another page's delete took the links to it out here, or its return put them back (page-links.js).
@@ -9356,7 +9395,7 @@ async function historyPanel(resume = null) {
 
   // Every publish is listed: the newest 20 first, then 20 more each time
   // "Show older versions" is pressed, down to the first version.
-  const pager = commitPager(state.gh, cfg.repo, state.page.path);
+  const pager = pagesPast();
   let commits = [];
   try {
     commits = await pager.next();
@@ -9368,7 +9407,7 @@ async function historyPanel(resume = null) {
   const addRow = (c) => {
     const i = shown++;
     // The page was not there after a delete, and not before it was brought back (deleted-pages.js).
-    const event = pageEvent(c.commit.message, state.page.path);
+    const event = pageEvent(c.commit.message, state.page.path) || ([state.page.path, ...histPaths].includes(movedIn(c.commit.message)?.to) ? 'moved' : '');
     const div = document.createElement('div');
     div.className = 'kiln-inv-row kiln-hist-row';
     const when = new Date(c.commit.author.date).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
@@ -9522,7 +9561,7 @@ async function fieldHistoryPanel(key, isRepeat = false) {
   }
   // The page's publishes 20 at a time, as in the page's History; each page
   // read adds the versions where this section changed.
-  const pager = commitPager(state.gh, cfg.repo, state.page.path);
+  const pager = pagesPast();
   const loadPage = async () => {
     const commits = await pager.next();
     const items = [];
@@ -9561,6 +9600,8 @@ function pageSettingsPanel() {
   }
   const cur = readHead(state.page.text);
   const listed = cfg.mode !== 'source';   // whether Search & jump has "Deleted pages" (palette.js)
+  const top = cfg.root ? cfg.root.replace(/^\/+|\/+$/g, '').length + 1 : 0;
+  const moves = mode === 'admin' && listed && !cfg.sandbox ? addressRow(state.page.path.slice(top), escapeHtml) : '';
   const m = modal(`
     <h3>Page settings: ${escapeHtml(state.page.path)}</h3>
     <label>Page title (browser tab + search results)
@@ -9578,6 +9619,7 @@ function pageSettingsPanel() {
       <button class="kiln-btn-publish" id="kiln-ps-go">Publish</button>
     </div>
     <p class="kiln-np-step" id="kiln-ps-status"></p>
+    ${moves ? `<hr class="kiln-hr">${moves}` : ''}
     ${mode === 'admin' ? `<hr class="kiln-hr"><h4>Danger zone</h4>
       <div class="kiln-inv-row" style="border-color:#fecaca">
         <span><strong>Delete this page</strong><small>Removes ${escapeHtml(state.page.path)} from the site.${listed ? ' Deleted pages, in Search &amp; jump, can bring it back.' : ''}</small></span>
@@ -9602,6 +9644,12 @@ function pageSettingsPanel() {
       status.textContent = 'Saved ✓ You can close this. Kiln will say when it is live.';
     } catch (err) { status.textContent = stopped(err, 'published', typedIn(m)) || notDone('The settings were not published.', err); }
   };
+  wireAddress(m, { gh: state.gh, repo: cfg.repo, branch: cfg.branch || 'main', root: cfg.root || '', path: state.page.path, modal, escapeHtml, stopped, notDone, sending: whileSending, takes: TAKES,
+    waiting: () => state.pending.size + state.pendingSource.size + state.pendingStructural.length + state.pendingBinaries.size > 0,
+    draft: () => draftOfPage({ gh: state.gh, repo: cfg.repo, path: state.page.path, branch: cfg.branch || 'main', pageText: state.page.text }),
+    ask: cfg.worker ? (body) => ask('/page/moved', { method: 'POST', body }).then(data => ({ ok: true, data }), err => ({ ok: false, status: err.status })) : null,
+    // What is typed here from now on goes to the page where it is.
+    done: ({ path, href, sha }) => { _sitePagesCache = null; forgetPages(); histCache.clear(); state.page.path = path; loadMovedPage(path); journalAdd({ type: 'url', target: href, desc: `“${saidAddress(href)}”`, sha }); } });
   const delBtn = m.querySelector('#kiln-ps-del');
   if (delBtn) delBtn.onclick = async () => {
     const status = m.querySelector('#kiln-ps-status');
@@ -9635,6 +9683,12 @@ function pageSettingsPanel() {
       } catch (err) { status.textContent = stopped(err, 'deleted') || notDone('The page was not deleted.', err); }
     })();
   };
+}
+
+/** The page's file as it is at its new address, for as long as this tab stays at the old one. */
+async function loadMovedPage(path) {
+  try { state.page = { ...state.page, ...await getFile(state.gh, cfg.repo, path, cfg.branch || 'main'), path }; }
+  catch (err) { console.warn('[kiln] the page could not be read at its new address', err); }
 }
 
 /**
@@ -13459,6 +13513,7 @@ img.kiln-field:hover{outline-style:solid;filter:brightness(.9)}
 .kiln-role small{color:#4b5563;line-height:1.45}
 .kiln-summary{cursor:pointer;font-size:13px;color:#6b7280;padding:4px 0;font-weight:600}
 .kiln-linkrow{display:flex;gap:8px;margin-top:8px}
+${ADDRESS_CSS}
 .kiln-linkrow input{flex:1;font-size:12px;color:#374151}
 .kiln-linkrow .kiln-btn-ghost{color:#1c1c28;border:1.5px solid #e5e7eb;background:#f9fafb;border-radius:10px;margin-top:4px;flex:none}
 .kiln-inv-ok{font-size:13px;color:#047857;margin-top:12px}
