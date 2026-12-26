@@ -477,6 +477,131 @@ test('a list somebody uses in a way Kiln cannot see stays in the code: in a scri
   assert.ok(wordsIn(fine, 'src/kiln/data/services.json'));
 });
 
+// ── What a fresh reader found (2026-12-26): each of these moved a text the app also used for something else, or marked the wrong one ──
+
+/** Which words of the first service are taken, with these files beside the shop. */
+const taken = (more, had = SHOP) => Object.keys(wordsIn(passed({ ...had, ...more }), 'src/kiln/data/services.json')?.services[0] || {});
+const ALL = ['title', 'text', 'photo', 'points'], USES = 'import { services } from "@/data/services";\n';
+
+test('a list that a tool reads by itself stays in the code, however many files lie between, and one the app alone reads does not', () => {
+  const slugs = `${USES}export const routes = services.map((s) => s.slug);\n`, build = (script) => PKG.replace(/"build":\s*"/, (m) => `${m}${script} && `);
+  assert.deepEqual(taken({ 'src/lib/routes.ts': slugs }), ALL);
+  assert.deepEqual(taken({ 'src/lib/routes.ts': slugs, 'scripts/sitemap.mjs': 'import { routes } from "../src/lib/routes.js";\nconsole.log(routes);\n' }), []);
+  assert.deepEqual(taken({ 'src/lib/routes.ts': slugs, 'src/lib/all.ts': 'export * from "./routes";\n', 'api/list.ts': 'import { routes } from "../src/lib/all";\nexport default routes;\n' }), []);
+  for (const file of ['generate-sitemap.mjs', 'prerender.js', 'build-tools/map.ts']) assert.deepEqual(taken({ 'src/lib/routes.ts': slugs, [file]: `import { routes } from "${file.includes('/') ? '../' : './'}src/lib/routes";\nconsole.log(routes);\n` }), [], file);
+  assert.notEqual(build('tsx src/lib/map.ts'), PKG);
+  assert.deepEqual(taken({ 'src/lib/map.ts': `${USES}console.log(services[0].slug);\n`, 'package.json': build('tsx src/lib/map.ts') }), []);
+  assert.deepEqual(taken({ 'scripts/words.mjs': 'import fs from "node:fs";\nconsole.log(fs.readFileSync("src/data/services.ts", "utf8").length);\n' }), [], 'read as a text');
+  // Files of the app outside src/ that the app itself imports, a test, and a component a tool would never run.
+  assert.deepEqual(taken({ 'shared/names.ts': 'export const names = ["a"];\n', 'src/lib/n.ts': 'export { names } from "../../shared/names";\n', 'src/lib/routes.ts': slugs, 'e2e/shop.ts': 'import { routes } from "../src/lib/routes";\nroutes;\n' }), ALL);
+});
+
+test('a type that asks for the very words keeps them in the code: a string that is its own type no longer fits once it is read from a file', () => {
+  const CONST = SERVICES.replace(': Service[] =', ' =').replace(/\];\s*$/, '] as const;\n'), keys = (more, data = CONST) => taken({ 'src/data/services.ts': data, ...more });
+  assert.match(CONST, /\] as const;/);
+  assert.deepEqual(keys({}), ALL);
+  assert.deepEqual(keys({}, SERVICES.replace(': Service[] =', ' =').replace('"Bread"', '"Bread" as const')), ['text', 'photo', 'points'], '`kilnWords… as const` is no program');
+  assert.deepEqual(keys({}, SERVICES.replace(': Service[] =', ' =').replace('"Bread"', '"Bread" satisfies "Bread" | "Cakes"')), ['text', 'photo', 'points']);
+  assert.deepEqual(keys({}, SERVICES.replace(': Service[] =', ' =').replace('"Bread"', '"Bread" satisfies string')), ALL);
+  const tag = (type, how = 'export function Tag({ name }: { name: N }) { return <b>{name}</b>; }') => ({ 'src/parts/Tag.tsx': `type N = ${type};\n${how}\n`, 'src/pages/Tags.tsx': `${USES}import { Tag } from "../parts/Tag";\nexport default () => <div>{services.map((s) => <Tag key={s.slug} name={s.title} />)}</div>;\n` });
+  assert.deepEqual(keys(tag('"Bread" | "Cakes"')), ['text', 'photo', 'points']);
+  assert.deepEqual(keys(tag('string')), ALL);
+  assert.deepEqual(keys(tag('"Bread" | "Cakes"'), SERVICES.replace(': Service[] =', ' =')), ALL, 'a list whose strings are any strings to the compiler');
+  assert.deepEqual(keys(tag('string', 'export const Tag: (p: { name: "Bread" | "Cakes" }) => any = ({ name }) => <b>{name}</b>;')), ['text', 'photo', 'points'], 'a type that stands somewhere else');
+  for (const code of ['const named = (t: "Bread" | "Cakes") => t.length;\nexport const n = named(services[0].title);', 'export function first(): { title: "Bread" } { return services[0]; }', 'export const one: { title: "Bread" } = services[0];',
+    'export const first: () => { title: string } = () => services[0];', 'import { useState } from "react";\nexport const useIt = () => { const [t] = useState<{ title: "Bread" }>(services[0]); return t.slug; };']) assert.ok(!keys({ 'src/lib/use.ts': `${USES}${code}\n` }).includes('title'), code);
+  assert.ok(keys({ 'src/lib/use.ts': `${USES}const first = (s: { title: string }) => s.title.length;\nexport const n = first(services[0]);\n` }).includes('title'));
+  // A const that is nothing but a string is its own type too.
+  const line = (type) => Object.keys(passed({ 'package.json': PKG, 'tsconfig.json': '{}', 'src/data/line.ts': 'export const line = "Bread";\n', 'src/Tag.tsx': `export const Tag = ({ name }: { name: ${type} }) => <b>{name}</b>;\n`, 'src/Page.tsx': `import { line } from "./data/line";\nimport { Tag } from "./Tag";\nexport default () => <div><h1>{line}</h1><Tag name={line} /></div>;\n` })).includes('src/kiln/data/line.json');
+  assert.deepEqual([line('string'), line('"Bread" | "Cakes"')], [true, false]);
+});
+
+test('a copy that is sorted where it stands: its items say themselves which they are', () => {
+  const page = (code, shown = '{all.map((s, i) => <h3 key={s.slug}>{s.title}</h3>)}') => marksIn(passed({ ...SHOP, 'src/pages/List.tsx': `${USES}export default function List() {\n  ${code}\n  return <div>${shown}</div>;\n}\n` })['src/pages/List.tsx']);
+  const own = ['data/services.json#/services/${services.indexOf(s)}/title'];
+  for (const code of ['const all = services.slice(); all.sort((x, y) => x.slug < y.slug ? 1 : -1);', 'const all = services.slice(0); all.reverse();', 'const all = [...services]; all.sort((x, y) => x.slug < y.slug ? 1 : -1);', 'const all = services.slice().reverse();']) assert.deepEqual(page(code), own, code);
+  assert.deepEqual(page('const all = services.slice(); all.reverse();', '<h3>{all[0].title}</h3>'), [], 'the first of them may be any');
+  // The check knows that a place in the copy is none in the list.
+  const files = Object.entries({ ...SHOP, 'src/data/services.ts': 'import kilnWords from "../kiln/data/services.json";\nexport const services = [{ slug: "b", title: kilnWords.services[0].title }];\n' }).map(([path, text]) => ({ path, text }));
+  const before = `${USES}export default function List() { const all = services.slice(); all.sort(); return <div>{all.map((s, i) => <h3>{s.title}</h3>)}</div>; }\n`, after = before.replace('<h3>', '<h3 data-kiln-source={`src/kiln/data/services.json#/services/${i}/title`}>');
+  const shown = { el: before.indexOf('<h3>'), attr: null, kind: null, from: 'src/data/services.ts', id: 'const 0', key: '*/title', more: [], way: [], had: null, words: 'x' };
+  assert.equal(checkReactChange({ path: 'src/pages/List.tsx', before, after, words: null, all: appFiles([...files.filter(f => f.path !== 'src/pages/List.tsx'), { path: 'src/pages/List.tsx', text: after }], {}), covered: new Set(), shared: { lists: {}, shows: { 'src/pages/List.tsx': [shown] } } }), 'place');
+});
+
+test('what is sent, kept or compared as JSON is no text of the page; its data for search engines is', () => {
+  const uses = (code) => taken({ 'src/lib/use.tsx': `${USES}${code}\n` }), kept = ['text', 'photo', 'points'];
+  for (const code of ['export const send = () => fetch("/api/book", { method: "POST", body: JSON.stringify({ service: services[0].title }) });', 'export const same = (x) => JSON.stringify(services[0].title) === x;',
+    'export const keep = () => localStorage.setItem("done", JSON.stringify(services.map((s) => ({ t: s.title }))));', 'export const A = () => <script dangerouslySetInnerHTML={{ __html: JSON.stringify({ t: services[0].title }) }} />;',
+    'export const A = () => <div data-all={JSON.stringify({ t: services[0].title })} />;', 'export const Route = createFileRoute("/a")({ head: () => ({ scripts: [{ children: JSON.stringify({ t: services[0].title }) }] }) });',
+    'export const Route = createFileRoute("/a")({ head: () => ({ scripts: [{ children: `track("${services[0].title}")` }] }) });']) assert.deepEqual(uses(code), kept, code);
+  for (const code of ['export const A = () => <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify({ "@type": "ItemList", items: services.map((s) => ({ name: s.title })) }).replace(/</g, "\\u003c") }} />;',
+    'export const Route = createFileRoute("/a")({ head: () => ({ scripts: [{ type: "application/ld+json", children: JSON.stringify({ name: services[0].title }) }] }) });']) assert.deepEqual(uses(code), ALL, code);
+});
+
+test('what an async function answers with is followed once it is awaited; whoever takes the promise may do anything with it', () => {
+  const get = { 'src/api.ts': `${USES}export const getService = async (slug: string) => services.find((s) => s.slug === slug);\nexport const getAll = async () => services;\n` };
+  const uses = (code) => taken({ ...get, 'src/pages/One.tsx': `import { useEffect, useState } from "react";\nimport { getAll, getService } from "@/api";\n${code}\n` });
+  for (const code of ['export const f = (slug) => getService(slug).then((s) => { if (s?.title === "Bread") alert(1); });', 'export default function One({ slug }) { const [s, setS] = useState(null); useEffect(() => { getService(slug).then(setS); }, [slug]); return s && s.title === "Bread" ? <hr /> : null; }',
+    'export const f = (slug) => { const p = getService(slug); p.finally(() => 1); };', 'export const f = async () => (await Promise.all([getAll()]))[0][0].title === "Bread";', 'export const f = () => getAll().then((all) => all[0].title);']) assert.deepEqual(uses(code), [], code);
+  assert.deepEqual(uses('export const f = async (slug) => { const s = await getService(slug); return s.title === "Bread"; };'), ['text', 'photo', 'points']);
+  assert.deepEqual(uses('export const f = async (slug) => { const p = getService(slug); return (await p).slug; };'), ALL);
+  // Nothing stands under these names: a method is given the whole item all the same, and a name that is only read is not there.
+  assert.deepEqual(taken({ 'src/lib/use.ts': `${USES}export const has = services[0].hasOwnProperty("title");\n` }), []);
+  assert.deepEqual(taken({ 'src/lib/use.ts': `${USES}export const more = (services[0] as Service).subtitle, less = services[0].subtitle;\n`.replace('(services[0] as Service).subtitle, less = ', '') }), ALL);
+});
+
+test('the same words by two ways: one with the name, one with a key the code works out', () => {
+  const kept = ['text', 'photo', 'points'];
+  assert.deepEqual(taken({ 'src/lib/use.ts': `${USES}export const by = (key) => [...services].sort((a, b) => a[key].localeCompare(b[key]));\n` }), []);
+  assert.deepEqual(taken({ 'src/lib/use.ts': `${USES}export const find = (key, x) => services.find((s) => s[key] === x);\n` }), []);
+  assert.deepEqual(taken({ 'src/lib/use.ts': `${USES}export const find = (x) => services.find((s) => s["title"] === x);\n` }), kept);
+  const pages = 'export const pages = { home: { title: "Home page", text: "Hello there" }, about: { title: "About us", text: "Who we are" } };\n';
+  const words = (shown, code) => wordsIn(passed({ 'package.json': PKG, 'tsconfig.json': '{}', 'src/data/pages.ts': pages, 'src/Home.tsx': `import { pages } from "@/data/pages";\nexport default ({ k }) => <div>${shown}</div>;\n`, 'src/lib/use.tsx': `import { pages } from "@/data/pages";\n${code}\n` }), 'src/kiln/data/pages.json');
+  const HOME = '<h1>{pages.home.title}</h1><p>{pages.home.text}</p>';
+  assert.deepEqual(words(HOME, ''), { pages: { home: { title: 'Home page', text: 'Hello there' } } });
+  assert.deepEqual(words(HOME, 'export const f = (k) => pages[k].title === "Home page";'), { pages: { home: { text: 'Hello there' } } });
+  assert.deepEqual(words(HOME, 'export const F = ({ k }) => <section id={pages[k].title} />;'), { pages: { home: { text: 'Hello there' } } });
+  assert.deepEqual(words('<h1>{pages[k].title}</h1><p>{pages[k].text}</p>', 'export const f = (x) => pages.home.title === x;'), { pages: { home: { text: 'Hello there' }, about: { text: 'Who we are' } } });
+  assert.deepEqual(words('<h1>{pages[k].title}</h1><h2>{pages.about.title}</h2>', ''), { pages: { home: { title: 'Home page' }, about: { title: 'About us' } } });
+});
+
+test('every way a file names the list is seen: with a note, put together, by a short name, as a text, and from a page written in MDX', () => {
+  for (const [file, code] of Object.entries({
+    'src/a.ts': 'export const f = async (x) => (await import(/* webpackChunkName: "s" */ "./data/services")).services.some((s) => s.title === x);',
+    'src/b.ts': 'export const f = (n) => import(`./data/${n}.ts`);', 'src/c.ts': 'export const f = (n) => import("./data/" + n + ".ts");', 'src/d.ts': 'export const f = (n) => import(`@/data/${n}.ts`);',
+    'src/e.ts': 'import { services } from "services";\nexport const n = services[0].title === "x";', 'src/f.ts': 'import text from "./data/services.ts?raw";\nexport default text;',
+    'src/g.ts': 'export const f = () => import("./data/services").then((m) => m.services[0].title === "x");', 'src/h.ts': 'import { services } from // the shop\n  "./data/services";\nexport const n = services.reduce((n, s) => n + s.title, "");',
+    'src/post.mdx': 'import { services } from "@/data/services"\n\n<Pick only={services[0].title} />' })) assert.deepEqual(taken({ [file]: `${code}\n` }), [], file);
+  assert.deepEqual(taken({ 'src/index.ts': 'export * from "./data/services";\n', 'src/post.mdx': 'import { services } from "."\n\n<Pick only={services[0].title} />\n' }), [], 'through another file');
+  assert.deepEqual(taken({ 'src/a.ts': 'export const f = (l) => import(`./messages/${l}.ts`);\n', 'src/post.mdx': 'import { Card } from "./Card"\n\n# Hello\n', 'src/Card.tsx': 'export const Card = () => <p>A card</p>;\n' }), ALL);
+});
+
+test('links of a shared list are taken again with a new one beside them', () => {
+  const nav = { 'package.json': PKG, 'tsconfig.json': '{}', 'src/data/nav.ts': 'export const nav = [\n  { label: "Home", href: "/" },\n];\n', 'src/Nav.tsx': 'import { nav } from "@/data/nav";\nexport default () => <nav>{nav.map((n) => <a key={n.label} href={n.href}>{n.label}</a>)}</nav>;\n' };
+  const first = passed(nav), plan = pass({ ...first, 'src/data/nav.ts': first['src/data/nav.ts'].replace('\n];', '\n  { label: "Shop", href: "/shop" },\n];') });
+  assert.deepEqual([plan.react.pieces, plan.react.links, plan.changes.map(c => c.path)], [1, 1, ['src/data/nav.ts', 'src/kiln/data/nav.json']]);
+});
+
+test('Next.js: what a page hands to a part that runs in the browser is a copy, found again by its slug', () => {
+  const next = (first, more = {}) => ({ 'package.json': NEXT['package.json'], 'data/services.ts': 'export const services = [{ slug: "bread", title: "Bread" }, { slug: "cake", title: "Cake" }];\n',
+    'components/Card.jsx': `${first}import { services } from "@/data/services";\nexport function Card({ service }) { return <h3 title={\`1 of \${services.length}\`}>{service.title}</h3>; }\n`,
+    'app/page.jsx': 'import { services } from "@/data/services";\nimport { Card } from "@/components/Card";\nexport default function Page() { return <div>{services.map((s) => <Card key={s.slug} service={s} />)}</div>; }\n', ...more });
+  const mark = (files, page = 'components/Card.jsx') => marksIn(passed(files)[page]);
+  assert.deepEqual(mark(next('"use client";\n')), ['kiln/data/services.json#/services/${services.findIndex((k) => k.slug === service.slug)}/title']);
+  assert.deepEqual(mark(next('')), ['kiln/data/services.json#/services/${services.indexOf(service)}/title']);
+  assert.deepEqual(mark({ ...next('"use client";\n'), 'package.json': PKG }), ['kiln/data/services.json#/services/${services.indexOf(service)}/title'], 'elsewhere those words mean nothing');
+  // The answer of a function on the server is one too.
+  const pick = { 'app/actions.ts': '"use server";\nimport { services } from "@/data/services";\nexport async function getService(slug: string) { return services.find((s) => s.slug === slug); }\n',
+    'components/Pick.jsx': '"use client";\nimport { useState } from "react";\nimport { services } from "@/data/services";\nimport { getService } from "@/app/actions";\nexport function Pick() { const [s, setS] = useState(services[0]); return <div onClick={async () => { const x = await getService("cake"); setS(x); }}><h3>{s.title}</h3></div>; }\n' };
+  assert.ok(mark(next('', pick), 'components/Pick.jsx').every(m => /findIndex/.test(m)));
+});
+
+test('a file that starts with a byte order mark is read like any other, and again by the next marking', () => {
+  const bare = SERVICES.replace(/^import .*\n/gm, '').trimStart().replace(': Service[]', '').replace('photo: oven', 'photo: "/oven.jpg"');
+  assert.match(bare, /^export const services = /);
+  assert.deepEqual(taken({ 'src/data/services.ts': `\uFEFF${bare}` }), ALL);
+});
+
 test('an app whose type check says that a list may be shorter than it is: its lists are written with their numbers as names', () => {
   const strict = { 'tsconfig.json': '{ "compilerOptions": { "moduleResolution": "bundler", "noUncheckedIndexedAccess": true } }' }, after = shop(strict);
   assert.deepEqual(wordsIn(after, 'src/kiln/data/services.json').services['1'], { title: 'Cakes', text: 'Ordered by noon.', photo: { src: '/cake.jpg' }, points: { 0: 'Fresh' } });

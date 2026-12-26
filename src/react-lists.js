@@ -23,29 +23,37 @@
  *     function; a component of the app that is given it; what a TanStack
  *     route's loader answers with, and Route.useLoaderData();
  *   - whether there is one (`!x`, `x === y`);
- *   - the page's own title and description, and data for search engines, which
- *     say the words and nothing else.
+ *   - the page's own title and description, and its data for search engines (a
+ *     script of type application/ld+json), which say the words and nothing else.
+ * What an async function answers with is the thing only once it is awaited.
  *
  * Which item an element shows is known in one of three ways, and the mark
  * says it: the map's own index; `services.indexOf(service)` for an item that
  * was looked up or filtered; `services.findIndex((k) => k.slug === service.slug)`
- * for a copy of one, as a loader hands it on. The last two are right for
+ * for a copy of one, as a loader hands it on, or a page Next.js draws on the
+ * server to a part of it that runs in the browser. The last two are right for
  * whatever stands there: an item that is not of the list has the place -1,
  * which no words file has. Where none of the three can be written, the words
  * are shown without a mark, and an edit made elsewhere changes them too.
  */
 
 import {
-  ATTRS_ATTR, INSIDE_ATTR, SOURCE_ATTR, WORDS_NAME, addressOf, ask, attrNamed, bare, give, holdsPicture, heldPlace, holdsString, importOf, isCall, isFn, isMember, isString,
-  items, kindOf, movable, open, placeKey, pointerFor, skippedPath, spoil, stringOf, under, use, wordsImportOf, wordsPlace,
+  ATTRS_ATTR, INSIDE_ATTR, SOURCE_ATTR, WORDS_NAME, addressOf, ask, attrNamed, bare, fits, give, holdsPicture, heldPlace, holdsString, importOf, isCall, isFn, isMember, isString,
+  items, kindOf, movable, nameOf, open, placeKey, pointerFor, skippedPath, spoil, stringOf, typeGiven, under, use, wordsImportOf, wordsPlace,
 } from './react-firstpass.js';
 
 const NAME = /^[A-Za-z_$][\w$]*$/;
 const MODULE = /\.(?:[cm]?[jt]s|[jt]sx)$/;
 const TRIES = ['.ts', '.tsx', '.js', '.jsx', '.mjs', '.mts'];
-/** Files a tool runs by itself, outside the app's build: what they import has to stay as it is. */
-const RUN_ALONE = /\.config\.[a-z]+$|^(?:scripts|server|api|functions|supabase|convex|netlify|workers?|cypress|e2e|playwright)\//;
+/** Files a tool runs by itself, outside the app's build: what they import has to stay as it is, and what that imports. A plain Node does not read a .json file the way the app's build does. */
+const RUN_ALONE = /\.config\.[a-z]+$|^(?:scripts?|tools?|bin|tasks|server|api|functions|supabase|convex|netlify|workers?|cypress|e2e|playwright)\//;
+/** The files of its own that Next.js looks for beside the app's folders. */
+const NEXT_OWN = /^(?:middleware|proxy|instrumentation(?:-client)?)\.[jt]s$/;
 const GENERATED = /routeTree\.gen\.[jt]s$/;
+// The path an import names. There may be a note before it (`import(/* webpackChunkName: "x" */ "../data")`), and one that is called may be put together while the app runs.
+const GAP = '(?:\\s|/\\*(?:[^*]|\\*(?!/)){0,400}\\*/|//[^\\n]*\\n)*';
+const NAMED = new RegExp(`\\b(?:from|import)${GAP}(["'])([^"'\\n]+)\\1`, 'g');
+const CALLED = new RegExp(`\\b(?:import|require)${GAP}\\(${GAP}(["'\`])([^"'\`\\n]+)\\1${GAP}(\\+|\\.concat\\b)?`, 'g');
 const MOST_USES = 6000;               // of one list: more than this is not followed
 
 // ── The app's files ──────────────────────────────────────────────────────────
@@ -94,36 +102,69 @@ export function appFiles(files, { base = '', paths = null } = {}) {
       return f;
     },
     importers(path) { return (seen ||= look()).importers.get(path) || new Set(); },
-    /** Why a file's lists cannot be followed whoever asks: something names it in a way that cannot be told. */
+    /** Why a file's lists cannot be followed whoever asks: something names it in a way that cannot be told, or takes it into a file this does not read. */
     unsure(path) {
-      const { odd, globs } = (seen ||= look()), segs = path.replace(MODULE, '').split('/'), last = segs.pop();
-      return odd.has(last === 'index' ? segs.pop() : last) || globs.some(g => path.startsWith(g));
+      const { odd, globs, blind } = (seen ||= look()), segs = path.replace(MODULE, '').split('/'), last = segs.pop();
+      return blind.has(path) || odd.has(last === 'index' ? segs.pop() : last) || globs.some(g => path.startsWith(g));
+    },
+    /** Is a file read by one a tool runs by itself, through as many others as it takes, or named in one (which may read it as a text)? */
+    alone(path) {
+      const { importers, tools, alone } = (seen ||= look());
+      if (alone.has(path)) return alone.get(path);
+      const all = new Set([path]), name = path.split('/').pop();
+      let yes = tools.some(p => by.get(p).includes(name));
+      for (const p of yes ? [] : all) for (const q of importers.get(p) || []) if (tools.includes(q)) yes = true; else if (!asksAnything(q)) all.add(q);
+      alone.set(path, yes);
+      return yes;
     },
     get loadersElsewhere() { return (seen ||= look()).loaders; },
+    /** Next.js: a part with "use client" is given copies by a page that has none. */
+    get next() { return (seen ||= look()).next; },
   };
   let seen = null;
   function look() {
-    const importers = new Map(), odd = new Set(), globs = [];
-    let loaders = false, installed = null;
-    try { const p = JSON.parse(files.find(x => x.path === `${root}package.json`).text); installed = new Set(Object.keys({ ...p.dependencies, ...p.devDependencies })); } catch { /* then every short name counts */ }
+    const importers = new Map(), odd = new Set(), globs = [], blind = new Set();
+    let loaders = false, installed = null, scripts = '';
+    try { const p = JSON.parse(files.find(x => x.path === `${root}package.json`).text); installed = new Set(Object.keys({ ...p.dependencies, ...p.devDependencies })); scripts = Object.values(p.scripts || {}).join(' '); } catch { /* then every short name counts */ }
+    /** The folders a path begins with that is put together while the app runs, or stands for many files. */
+    const begins = (start, path) => (!start ? [''] : start.startsWith('/') ? [root + start.slice(1)] : /^[@~]\//.test(start) ? ['src/', '', 'app/'].map(x => root + x + start.slice(2)) : [joined(start.replace(/[^/]*$/, ''), path) ?? '']);
+    /** One path a file imports; `unread`: that file is none this follows. */
+    const one = (said, path, unread) => {
+      const [from, query] = said.split('?'), to = app.resolve(from, path);
+      if (to && (unread || query !== undefined)) blind.add(to);
+      else if (to) { if (!importers.has(to)) importers.set(to, new Set()); importers.get(to).add(path); }
+      else if (!/^(?:\.|node:)/.test(from) && !installed?.has(from.split('/').slice(0, from[0] === '@' ? 2 : 1).join('/'))) odd.add(from.replace(MODULE, '').split('/').pop().replace(/^[@#$~]+/, ''));    // a short name of the app's own for a file or a folder, maybe
+    };
+    const imports = (path, text, unread = false) => {
+      for (const m of text.matchAll(NAMED)) one(m[2], path, unread);
+      for (const m of text.matchAll(CALLED)) { const cut = m[2].indexOf('${'); if (m[3] || cut >= 0) globs.push(...begins(cut < 0 ? m[2] : m[2].slice(0, cut), path)); else one(m[2], path, unread); }
+    };
+    for (const x of files || []) if (typeof x?.text === 'string' && /\.mdx$/.test(x.path)) imports(x.path, x.text, true);
     for (const [path, text] of by) {
       if (GENERATED.test(path)) continue;
       // What a loader answered with, read by another way than its own route's.
       loaders ||= /\buseLoaderData\s*\(\s*\{/.test(text) || (/\bgetRouteApi\b/.test(text) && /\buseLoaderData\b/.test(text)) || (/\b(?:useMatch(?:es)?|useRouterState|\.matches)\b/.test(text) && /\bloaderData\b/.test(text));
-      for (const m of text.matchAll(/(?:\bfrom|\bimport|\brequire\s*\(|\bimport\s*\()\s*(["'`])([^"'`\n]+)\1/g)) {
-        const to = app.resolve(m[2], path);
-        if (to) { if (!importers.has(to)) importers.set(to, new Set()); importers.get(to).add(path); }
-        else if (m[2].includes('/') && !/^(?:\.|node:)/.test(m[2]) && !installed?.has(m[2].split('/').slice(0, m[2][0] === '@' ? 2 : 1).join('/'))) odd.add(m[2].replace(MODULE, '').split('/').pop());    // a short name of the app's own for a folder, maybe
-      }
+      imports(path, text);
       for (const m of text.matchAll(/(?:\.glob(?:Eager)?\s*(?:<[^>(]*>)?|require\.context)\s*\(\s*(\[[^\]]*\]|["'`][^"'`]*["'`])/g)) for (const [, , said] of m[1].matchAll(/(["'`])([^"'`]*)\1/g)) {
-        const start = said.replace(/^!/, '').split('*')[0];
-        globs.push(start.startsWith('/') ? root + start.slice(1) : /^[@~]\//.test(start) ? `${root}src/${start.slice(2)}` : joined(start.replace(/[^/]*$/, ''), path) ?? '');
+        globs.push(...begins(said.replace(/^!/, '').split('*')[0], path));
       }
     }
-    return { importers, odd, globs, loaders };
+    // Run by themselves: by their folder, by a script of package.json, or a file nobody imports beside the app's own folders. A component is drawn by the app, wherever it stands.
+    const ran = new Set([...scripts.matchAll(/[\w@./-]+/g)].flatMap(([w]) => { const p = joined(w, `${root}package.json`); return p ? ['', ...TRIES].map(x => p + x) : []; }));
+    const has = (dir) => [...by.keys()].some(p => p.startsWith(root + dir)), inSrc = has('src/') && !has('app/') && !has('pages/');
+    const tools = [...by.keys()].filter(p => {
+      const own = p.slice(root.length);
+      if (asksAnything(p)) return false;
+      if (RUN_ALONE.test(own)) return true;
+      return !/x$/.test(p) && (ran.has(p) || by.get(p).startsWith('#!') || (!importers.has(p) && !NEXT_OWN.test(own) && (inSrc ? !own.startsWith('src/') : !own.includes('/'))));
+    });
+    return { importers, odd, globs, blind, loaders, tools, alone: new Map(), next: !installed || installed.has('next') };
   }
   return app;
 }
+
+/** A test asks what it likes. */
+const asksAnything = (path) => ['test', 'story'].includes(skippedPath(path.replace(MODULE, '.tsx')));
 
 /** Where a name is made that a file hands out: { f, value (its code), id }, through as many files as it takes; null when it cannot be told. */
 function exportedAs(app, path, name, depth = 0) {
@@ -200,7 +241,7 @@ function plainWay(f, n) {
 export function pickItems(cur) {
   const values = [];
   for (const v of cur.values) v.node.elements.forEach((e, i) => values.push({ node: bare(e), at: [...v.at, i] }));
-  return { root: cur.root, steps: [...cur.steps, { index: { pick: true, list: cur.loose.list, item: null, of: cur.values, at: placeKey(cur) } }], values, missing: 0, copy: cur.copy, typed: cur.typed };
+  return { root: cur.root, steps: [...cur.steps, { index: { pick: true, list: cur.loose.list, item: null, of: cur.values, at: placeKey(cur), copied: cur.copy } }], values, missing: 0, copy: cur.copy, typed: cur.typed };
 }
 const listAt = (f, node, cur) => ({ ...plainWay(f, node), whole: !cur.steps.length });
 const loosely = (f, node, cur) => (cur.loose ? cur : { ...cur, loose: { list: listAt(f, node, cur) } });
@@ -208,8 +249,14 @@ const loosely = (f, node, cur) => (cur.loose ? cur : { ...cur, loose: { list: li
 function onItsOwn(cur) {
   const last = cur.steps[cur.steps.length - 1];
   if (cur.loose || !last || last.key !== undefined || last.index?.pick || last.index?.dictionary) return cur;
-  return { ...cur, steps: [...cur.steps.slice(0, -1), { index: { pick: true, list: { whole: cur.steps.length === 1 }, item: null, of: null, at: '' } }] };
+  const steps = cur.steps.slice(0, -1), { up } = cur.root.f, of = new Map();
+  for (const v of cur.values) { let n = up.get(v.node); while (/^TS/.test(n.type)) n = up.get(n); of.set(n, { node: n, at: v.at.slice(0, -1) }); }
+  return { ...cur, steps: [...steps, { index: { pick: true, list: { whole: cur.steps.length === 1 }, item: null, of: [...of.values()], at: placeKey({ steps }), copied: cur.copy } }] };
 }
+/** The same handed on as a copy: the list does not hold that very item, only one that says the same. */
+const copied = (cur) => ({ ...cur, copy: true, steps: cur.steps.map(s => (s.index?.pick ? { index: { ...s.index, copy: true } } : s)) });
+const says = (all, what) => (all || []).some(d => d.value.value === what);
+const inBrowser = (f) => says(f.program.directives, 'use client');
 /** The one of an object whose key the code works out: `projects[key]`. */
 function oneOf(cur, f, key) {
   const values = [];
@@ -221,7 +268,7 @@ function oneOf(cur, f, key) {
 const wayKey = (cur) => cur.steps.map(s => (s.key !== undefined ? s.key : s.n !== undefined ? `#${s.n}` : s.index.fn ? `fn${s.index.fn.start}` : `${s.index.name || s.index.list?.code || '*'}@${(s.index.item?.binding || s.index.binding)?.node.start ?? ''}`)).join('/');
 /** Was this use looked at before, for the same thing? A list that goes round in circles ends here. */
 export function wentElsewhere(f, cur, node) {
-  const { root } = cur, key = `${f.path}:${node.type}:${node.start}:${node.end}:${cur.part ? 1 : 0}${cur.loose ? 1 : 0}${cur.copy ? 1 : 0}:${wayKey(cur)}`;
+  const { root } = cur, key = `${f.path}:${node.type}:${node.start}:${node.end}:${cur.part ? 1 : 0}${cur.loose ? 1 : 0}${cur.copy ? 1 : 0}${cur.promised ? 1 : 0}:${wayKey(cur)}`;
   root.now = f;
   if (root.seen.has(key)) return true;
   if (root.seen.size > MOST_USES) { spoil({ ...cur, steps: [], values: [] }, 'uses'); return true; }
@@ -251,8 +298,8 @@ function outside(f, opts, name, cur, visit) {
   const { app, path } = f, { root } = cur;
   if (!app || app.unsure(path)) return spoil(cur, 'import');
   const own = !cur.steps.length && f === root.f;
-  const from = [...app.importers(path)].filter(p => !['test', 'story'].includes(skippedPath(p.replace(MODULE, '.tsx'))));
-  if (from.some(p => RUN_ALONE.test(p.slice(app.root.length)))) return spoil(cur, 'alone');
+  if (app.alone(path)) return spoil(cur, 'alone');
+  const from = [...app.importers(path)].filter(p => !asksAnything(p));
   for (const p of from) {
     const g = app.open(p);
     if (!g) return spoil(cur, 'unread');
@@ -357,7 +404,8 @@ function routeOption(f, fn) {
 function toPage(f, opts, fn, key, cur) {
   const at = routeOption(f, fn);
   if (at?.key !== 'loader' || !at.route || f.app.loadersElsewhere) return false;
-  const next = { ...cur, copy: true, steps: cur.steps.map(s => (s.index?.pick ? { index: { ...s.index, copy: true } } : s)) }, keys = key === null ? [] : [key];
+  const next = { ...copied(cur), promised: false }, keys = key === null ? [] : [key];      // what it answers with is awaited for the page
+  if (fn.returnType) fits(f, fn.returnType, cur, keys);
   for (const p of at.options.properties) {
     const g = p.type === 'ObjectMethod' ? p : p.type === 'ObjectProperty' && isFn(p.value) ? p.value : null;
     if (g && g !== fn && g.params[0]) heldBy(f, opts, g.params[0], ['loaderData', ...keys], next);
@@ -373,18 +421,22 @@ function toPage(f, opts, fn, key, cur) {
   return true;
 }
 
-/** What a function answers with goes to whoever calls it. */
+/** What a function answers with goes to whoever calls it, by way of a promise when it is async. */
 function answered(f, opts, fn, cur) {
   const over = f.up.get(fn);
+  if (fn.async) cur = { ...cur, promised: true };
   if (isCall(over) && over.arguments[0] === fn) {
     if (!/^(?:React\.)?useMemo$/.test(textOf(f, over.callee))) return false;
+    for (const type of [fn.returnType, typeGiven(over)]) if (type) fits(f, type, cur);
     use(f, opts, over, cur);
     return true;
   }
   if (toPage(f, opts, fn, null, cur)) return true;
   const id = fn.type === 'FunctionDeclaration' ? fn.id : over?.type === 'VariableDeclarator' && over.init === fn && f.up.get(over).kind === 'const' ? over.id : null;
   if (id?.type !== 'Identifier' || fn.generator || /^[A-Z][a-z]/.test(id.name)) return false;
-  const next = onItsOwn({ ...cur, typed: cur.typed || !!fn.returnType });
+  // A type at the name says it for the function: `const get: () => Service = () => …`.
+  if (fn.returnType || id.typeAnnotation) fits(f, id.typeAnnotation ? null : fn.returnType, cur);
+  const own = onItsOwn({ ...cur, typed: cur.typed || !!fn.returnType }), next = says([...f.program.directives, ...(fn.body.directives || [])], 'use server') ? copied(own) : own;
   everywhere(f, opts, id, cur, (g, o, u) => {
     const call = g.up.get(u);
     if (isCall(call) && call.callee === u) use(g, o, call, next); else if (call.type !== 'TSTypeQuery' && !inDeps(g, u, call)) spoil(cur, call);
@@ -392,11 +444,19 @@ function answered(f, opts, fn, cur) {
   return true;
 }
 
+/** An argument of a function of the app is given it, under these names; the type written there has to take any string. */
+function given(to, opts, at, keys, cur) {
+  const id = to.fn.params[at];
+  fits(to.f, (id.type === 'AssignmentPattern' ? id.left : id).typeAnnotation, cur, keys);
+  heldBy(to.f, optsIn(opts, to.f), id, keys, cur);
+}
+
 /** Given to a component of the app under a name of its own. */
 function toPart(f, opts, el, name, cur) {
   const n = el.openingElement.name, to = n.type === 'JSXIdentifier' && /^[A-Z]/.test(n.name) ? functionCalled(f, n.name, el) : null;
   if (!to || name === 'children' || name === 'ref' || name === 'key') return false;
-  if (to.fn.params[0]) heldBy(to.f, optsIn(opts, to.f), to.fn.params[0], [name], { ...onItsOwn(cur), typed: true });
+  const next = { ...onItsOwn(cur), typed: true };
+  if (to.fn.params[0]) given(to, opts, 0, [name], f.app.next && inBrowser(to.f) && !inBrowser(f) ? copied(next) : next);
   return true;
 }
 
@@ -409,7 +469,12 @@ export function goesOn(f, opts, node, over, kind, cur) {
   const { root } = cur;
   root.now = f;
   const on = (n, c = cur) => { use(f, opts, n, c); return true; };
-  if (over.type === 'TSTypeQuery') return !root.asConst;                      // with `as const` its type is the words themselves
+  if (over.type === 'TSTypeQuery') { if (root.asConst) return false; fits(f, null, cur); return true; }      // with `as const` its type is the words themselves
+  if (cur.promised) {
+    // Still to come: a `.then`, or anything else that takes it, may do what it likes with it.
+    if (over.type === 'AwaitExpression') return on(over, { ...cur, promised: false });
+    if (!['ArrowFunctionExpression', 'ReturnStatement', 'ExpressionStatement'].includes(over.type) && !(over.type === 'VariableDeclarator' && over.id.type === 'Identifier')) { spoil(cur, over); return true; }
+  }
   if (over.type === 'JSXAttribute') return typeof over.name.name === 'string' && toPart(f, opts, f.up.get(f.up.get(over)), over.name.name, cur);
   if (over.type === 'AwaitExpression') return on(over);
   if (over.type === 'ArrowFunctionExpression' && over.body === node) return answered(f, opts, over, cur);
@@ -434,18 +499,19 @@ export function goesOn(f, opts, node, over, kind, cur) {
   }
   if (isCall(over) && over.arguments.includes(node)) {
     const at = over.arguments.indexOf(node), b = over.callee.type === 'Identifier' ? f.resolve(over.callee.name, over) : null;
-    if (/^(?:React\.)?useState$/.test(textOf(f, over.callee))) { const d = f.up.get(over); return d.type === 'VariableDeclarator' && d.id.type === 'ArrayPattern' && toState(d.id.elements[0]); }
+    if (/^(?:React\.)?useState$/.test(textOf(f, over.callee))) { const d = f.up.get(over); return d.type === 'VariableDeclarator' && d.id.type === 'ArrayPattern' && toState(d.id.elements[0], over); }
     if (!b || b === 'murky' || at !== over.arguments.lastIndexOf(node)) return false;
     const pair = f.up.get(b.node);
-    if (pair.type === 'ArrayPattern' && pair.elements[1] === b.node && at === 0) { const d = f.up.get(pair); return isCall(d?.init) && /^(?:React\.)?useState$/.test(textOf(f, d.init.callee)) && toState(pair.elements[0]); }
+    if (pair.type === 'ArrayPattern' && pair.elements[1] === b.node && at === 0) { const d = f.up.get(pair); return isCall(d?.init) && /^(?:React\.)?useState$/.test(textOf(f, d.init.callee)) && toState(pair.elements[0], d.init); }
     const to = functionCalled(f, over.callee.name, over), param = to?.fn.params[at];
     if (!to || to.fn.params.some(p => p.type === 'RestElement')) return false;
-    if (param) heldBy(to.f, optsIn(opts, to.f), param, [], { ...onItsOwn(cur), typed: true });
+    if (param) given(to, opts, at, [], { ...onItsOwn(cur), typed: true });
     return true;
   }
-  function toState(id) {
+  function toState(id, made) {
     if (!id) return true;
     if (id.type !== 'Identifier') return false;
+    if (typeGiven(made)) fits(f, typeGiven(made), cur);
     give(f, opts, id, { ...onItsOwn(cur), typed: true });
     return true;
   }
@@ -475,7 +541,7 @@ export function goesOn(f, opts, node, over, kind, cur) {
     if (!each(1)) return false;
     return name === 'filter' ? on(call, { ...loosely(f, node, cur), own: true }) : name === 'find' || name === 'findLast' ? on(call, items(loosely(f, node, cur))) : true;
   }
-  if (name === 'slice') return on(call, args.length && !(args[0].type === 'NumericLiteral' && args[0].value === 0) ? { ...loosely(f, node, cur), own: true } : { ...cur, own: true });
+  if (name === 'slice') return on(call, { ...loosely(f, node, cur), own: true });      // whoever has the copy may sort it where it stands
   if (/^(?:toSorted|toReversed|sort|reverse)$/.test(name)) {
     if (!name.startsWith('to') && !cur.own) return false;                      // sorted where it stands: its order is no longer the written one, for everybody
     if (args.length && !each(2)) return false;
@@ -487,14 +553,21 @@ export function goesOn(f, opts, node, over, kind, cur) {
   return false;
 }
 
-const PAGE_SAYS = new Set(['title', 'description', 'content', 'keywords', 'siteName', 'alt', 'absolute', 'default', 'children', 'openGraph', 'twitter', 'meta', 'scripts']);
-/** Do these words end up only in what a page says about itself: its title, its description, its data for search engines? */
+const PAGE_SAYS = new Set(['title', 'description', 'content', 'keywords', 'siteName', 'alt', 'absolute', 'default', 'openGraph', 'twitter', 'meta']);
+const isLinkedData = (n) => { n = n?.type === 'JSXExpressionContainer' ? n.expression : n; return isString(n) && stringOf(n) === 'application/ld+json'; };
+/**
+ * Do these words end up only in what a page says about itself: its title, its description, its data for search engines?
+ * The last is JSON.stringify inside a script of type application/ld+json, and nowhere else: what is sent, kept or
+ * compared as JSON is no text of the page.
+ */
 export function saysOfPage(f, n) {
   const keys = [];
+  let data = false;
   for (let at = n, over = f.up.get(n); over; at = over, over = f.up.get(over)) {
     if (over.type === 'ObjectProperty') {
       if (over.value !== at) return false;
       keys.push(over.key.name ?? over.key.value);
+      if (data && keys.join() === 'children' && !isLinkedData(f.up.get(over).properties.find(p => p.key?.name === 'type')?.value)) return false;
       const beside = f.up.get(over).properties.find(p => ['name', 'property', 'rel'].includes(p.key?.name) && p !== over)?.value;
       if (isString(beside) && /url|image|robots|type|card|canonical/.test(stringOf(beside))) return false;
       continue;
@@ -503,14 +576,25 @@ export function saysOfPage(f, n) {
     if (over.type === 'ConditionalExpression' ? over.test !== at : over.type === 'LogicalExpression') continue;
     if (isFn(over)) {
       const holder = f.up.get(over), option = routeOption(f, over);
-      if (option) return option.key === 'head' && keys.length > 1 && keys.every(k => PAGE_SAYS.has(k));
-      if (over.type === 'FunctionDeclaration') return over.id?.name === 'generateMetadata' && keys.length > 0 && keys.every(k => PAGE_SAYS.has(k));
+      if (option) return option.key === 'head' && (data ? keys.join() === 'children,scripts' : keys.length > 1 && keys.every(k => PAGE_SAYS.has(k)));
+      if (over.type === 'FunctionDeclaration') return !data && over.id?.name === 'generateMetadata' && keys.length > 0 && keys.every(k => PAGE_SAYS.has(k));
       if (!isCall(holder) || holder.arguments[0] !== over || !isMember(holder.callee) || !/^(?:map|flatMap)$/.test(holder.callee.property.name || '')) return false;
       over = holder;
       continue;
     }
-    if (isCall(over)) return textOf(f, over.callee) === 'JSON.stringify' && over.arguments[0] === at;
-    if (over.type === 'VariableDeclarator') return over.id.name === 'metadata' && f.up.get(f.up.get(over)).type === 'ExportNamedDeclaration' && keys.length > 0 && keys.every(k => PAGE_SAYS.has(k));
+    if (isCall(over)) {
+      if (data || textOf(f, over.callee) !== 'JSON.stringify' || over.arguments[0] !== at) return false;
+      data = true;
+      keys.length = 0;
+      const m = f.up.get(over), call = f.up.get(m);      // .replace(/</g, "\\u003c"), as Next.js advises
+      if (isMember(m) && m.object === over && m.property.name === 'replace' && isCall(call) && call.callee === m && call.arguments.every(a => isString(a) || a.type === 'RegExpLiteral')) over = call;
+      continue;
+    }
+    if (over.type === 'JSXExpressionContainer') {
+      const attr = f.up.get(over), tag = f.up.get(attr);
+      return data && keys.join() === '__html' && attr.type === 'JSXAttribute' && attr.name.name === 'dangerouslySetInnerHTML' && /^script$/i.test(nameOf(tag.name)) && isLinkedData(attrNamed(f.up.get(tag), 'type')?.value);
+    }
+    if (over.type === 'VariableDeclarator') return !data && over.id.name === 'metadata' && f.up.get(f.up.get(over)).type === 'ExportNamedDeclaration' && keys.length > 0 && keys.every(k => PAGE_SAYS.has(k));
     return false;
   }
   return false;
@@ -527,6 +611,9 @@ function tellingKey(arrays, one = null) {
   return (one ? [one] : ['slug', 'id', 'key', 'handle', 'code', ...all]).filter(k => all.includes(k)).find(k => list.every(l => { const had = l.map(o => valueOf(o, k)); return !had.includes(undefined) && new Set(had).size === l.length; })) || null;
 }
 
+/** What the items of these arrays hold under a key. */
+const valuesUnder = (arrays, key) => arrays.flatMap(v => v.node.elements.map((e, i) => ({ node: bare(bare(e).properties.filter(p => (p.key?.name ?? p.key?.value) === key).pop().value), at: [...v.at, i, key] })));
+
 /** For root.shows: can the mark of this element name the item, and with which code? `attr`: the attribute that shows it, null for its content. */
 function showsIt(root, f, el, cur, attr) {
   const stands = (name, binding) => f.resolve(name, el) === binding;
@@ -542,11 +629,12 @@ function showsIt(root, f, el, cur, attr) {
     if (x.fn) { if (!f.up.has(x.fn) || el.start < x.fn.start || el.end > x.fn.end) ok = false; return { fn: x.fn.start }; }
     if (x.dictionary) { if (!x.name || !x.refs.every(r => stands(r.name, r.binding))) ok = false; return { code: x.name }; }
     if (!x.pick) { if (!stands(x.name, x.binding)) ok = false; return { code: x.name }; }
-    let list = x.list?.code && x.list.refs.every(r => stands(r.name, r.binding)) ? x.list.code : null;
-    if (!list && x.list?.whole) { const name = f === root.f ? root.name : root.named.get(f.path), b = name && f.resolve(name, el); if (b && b !== 'murky' && (b.kind === 'import' || b.scope === f.program)) list = name; }
-    const telling = x.copy ? tellingKey(x.of) : null;
-    if (!list || !x.item || !stands(x.item.name, x.item.binding) || !f.steady(x.item.binding) || unsure || (x.typed && /\.tsx?$/.test(f.path) && !root.typed) || (x.copy && !telling)) { ok = false; return { code: null }; }
-    if (telling) { root.telling.add(`${x.at ? `${x.at}/` : ''}*/${telling}`); const k = x.item.name === 'k' || list === 'k' ? 'x' : 'k'; return { code: `${list}.findIndex((${k}) => ${k}.${telling} === ${x.item.name}.${telling})` }; }
+    let list = x.list?.code && x.list.refs.every(r => stands(r.name, r.binding)) ? x.list.code : null, { copy } = x;
+    if (!list && x.list?.whole) { copy ||= x.copied; const name = f === root.f ? root.name : root.named.get(f.path), b = name && f.resolve(name, el); if (b && b !== 'murky' && (b.kind === 'import' || b.scope === f.program)) list = name; }
+    const telling = copy ? tellingKey(x.of) : null;
+    if (!list || !x.item || !stands(x.item.name, x.item.binding) || !f.steady(x.item.binding) || unsure || (x.typed && /\.tsx?$/.test(f.path) && !root.typed) || (copy && !telling)) { ok = false; return { code: null }; }
+    // Two items that say the same there could not be told apart any more: it stays in the code.
+    if (telling) { spoil({ root, steps: [{ key: `${x.at ? `${x.at}/` : ''}*/${telling}` }], values: valuesUnder(x.of, telling), missing: 0 }, 'telling'); const k = x.item.name === 'k' || list === 'k' ? 'x' : 'k'; return { code: `${list}.findIndex((${k}) => ${k}.${telling} === ${x.item.name}.${telling})` }; }
     return { code: `${list}.indexOf(${x.item.name})` };
   });
   const mine = attr ? [ATTRS_ATTR] : [SOURCE_ATTR, INSIDE_ATTR], had = mine.map(n => attrNamed(el, n)).find(Boolean);
@@ -589,7 +677,7 @@ export function sharedLists(files, options = {}) {
       // In a component, a list nobody else can see is the reader's own to follow.
       if (!uses || (!exported && !uses.some(u => /^Export/.test(f.up.get(u).type)) && !path.endsWith('.ts'))) return;
       const asConst = /\bas\s+const\b/.test(f.text.slice(init.end, d.init.end));
-      const root = { name: d.id.name || 'list', d, f, id: `const ${i}`, wide: true, asConst, typed: !!d.id.typeAnnotation, places: new Map(), indexes: [], because: null, seen: new Set(), named: new Map(), telling: new Set(), now: f };
+      const root = { name: d.id.name || 'list', d, f, id: `const ${i}`, wide: true, asConst, typed: !!d.id.typeAnnotation, places: new Map(), indexes: [], because: null, seen: new Set(), named: new Map(), now: f };
       root.shows = (g, el, cur, attr) => showsIt(root, g, el, cur, attr);
       const start = { root, steps: [], values: [{ node: init, at: [] }], missing: 0 };
       // Who imports it is noted first: a page that is given an item by another way may still ask the list for its place.
@@ -608,14 +696,12 @@ export function sharedLists(files, options = {}) {
   }
   for (const all of at.values()) if (all.size > 1) for (const l of all.values()) for (const x of l) x.ok = false;
   for (const { path, f, root } of found) {
-    for (const key of root.telling) { const p = root.places.get(key); if (p) { p.asked = true; p.because ??= 'telling'; } }
     const good = movable(f, root), why = {};
     for (const [key, p] of root.places) if (p.because && (p.showings.length || p.addresses.length || p.spoiled)) why[key] = p.because;
     if (Object.keys(why).length) plan.because[`${path} ${root.name}`] = why;
     const fields = [];
     for (const m of good) {
       const key = m.place.key, kind = m.kind || null;
-      if (root.telling.has(key)) continue;
       fields.push({ key, kind, more: m.more, values: m.values.map(v => v.node.start) });
       const first = m.values[0], words = kind ? addressOf(f, first.node, kind).words : stringOf(first.node);
       for (const x of m.kind ? m.addresses : m.showings) {
@@ -703,7 +789,6 @@ function cameHome(f, code, looked, depth = 0) {
     else { const way = plainWay(f, n.property); if (!way) return null; r.steps.push({ way }); }
     return r;
   }
-  if (isCall(n) && isMember(n.callee) && n.callee.property.name === 'slice' && (!n.arguments.length || (n.arguments[0].type === 'NumericLiteral' && n.arguments[0].value === 0))) return cameHome(f, n.callee.object, looked, depth + 1);
   if (n.type !== 'Identifier') return null;
   const b = f.resolve(n.name, n);
   if (!b || b === 'murky') return null;

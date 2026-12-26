@@ -525,11 +525,11 @@ function addressed(f, el) {
   return { kind: 'href', name: ROUTER_LINKS.has(from?.from) ? 'to' : 'href', from: from?.from };
 }
 
-/** The same, where nothing but the address decides what is shown or where it leads; `as` is its name in the mark. */
-function canAddress(f, el, opts) {
+/** The same, where nothing but the address decides what is shown or where it leads; `as` is its name in the mark. `again`: an earlier pass marked its address, and maybe its words, for a list of another file. */
+function canAddress(f, el, opts, again = false) {
   if (opts.attrs === false) return null;
   const on = addressed(f, el);
-  if (!on || !attrNamed(el, on.name) || marks(el)) return null;
+  if (!on || !attrNamed(el, on.name) || (marks(el) && !(again && [SOURCE_ATTR, INSIDE_ATTR].some(x => attrNamed(el, x))))) return null;
   const all = el.openingElement.attributes;
   if (all.some(a => a.type !== 'JSXAttribute' || a.name.type !== 'JSXIdentifier')) return null;     // a spread may hold another one
   const has = (...names) => names.some(x => attrNamed(el, x));
@@ -655,7 +655,12 @@ export function use(f, opts, node, cur) {
       return spoil(cur, over);
     }
     if (kind === 'object') {
-      if (key === null || !cur.values.some(v => v.node.properties.some(p => (p.key.name ?? p.key.value) === key))) return key === null ? spoil(cur, over) : undefined;
+      if (key === null) return spoil(cur, over);
+      if (!cur.values.some(v => v.node.properties.some(p => (p.key.name ?? p.key.value) === key))) {
+        // Nothing stands there. A method every object has, or one nobody knows, is given the whole of it all the same.
+        if (cur.root.wide && (key in {} || (isCall(f.up.get(over)) && f.up.get(over).callee === over))) spoil(cur, over);
+        return;
+      }
       const sub = under(cur, key);
       return over.type === 'JSXMemberExpression' ? spoil(sub, over) : use(f, opts, over, sub);
     }
@@ -666,6 +671,7 @@ export function use(f, opts, node, cur) {
 
 /** A name, or `{ title, icon: Icon }`, that now stands for the thing. */
 export function give(f, opts, id, cur) {
+  if (id.typeAnnotation) fits(f, id.typeAnnotation, cur);
   if (id.type === 'Identifier') {
     if (cur.root.wide) return leavesFile(f, opts, id, cur);
     const b = f.bindingAt(id), uses = b && !b.murky ? f.usesOf(b) : null;
@@ -725,7 +731,10 @@ export function word(f, opts, node, cur) {
     if (n === node && over.type === 'LogicalExpression' && over.operator === '||' && over.left === n && isString(over.right)) { orElse = true; n = over; over = f.up.get(n); continue; }
     break;
   }
-  if (n === node && ((over.type === 'BinaryExpression' && /^[!=]==?$/.test(over.operator)) || (isCall(over) && over.arguments.includes(n) && asksOnly(over)))) return ask(cur, over);
+  if (n === node && ((over.type === 'BinaryExpression' && /^[!=]==?$/.test(over.operator)) || (isCall(over) && over.arguments.includes(n) && asksOnly(over)))) {
+    if (isCall(over) && over.callee.type === 'Identifier') fits(f, typeAsked(f, over, n), cur);
+    return ask(cur, over);
+  }
   // Only asked whether there are any words.
   if ((n === node || (wide && f.up.get(node) === n && n.type === 'LogicalExpression' && n.right === node && n.operator === '&&')) && ((over.type === 'LogicalExpression' && over.operator === '&&' && over.left === n) || (over.type === 'ConditionalExpression' && over.test === n))) { place.guards.push({ start: over.start, end: over.end, path: f.path }); return; }
   if (over.type !== 'JSXExpressionContainer') {
@@ -735,7 +744,7 @@ export function word(f, opts, node, cur) {
   const holder = f.up.get(over);
   if (holder.type === 'JSXAttribute') {
     const name = holder.name.name, el = f.up.get(holder), at = f.up.get(el);
-    const on = whole && (name === 'src' || name === 'href' || name === 'to' || name === 'alt') ? canAddress(f, at, opts) : null;
+    const on = whole && (name === 'src' || name === 'href' || name === 'to' || name === 'alt') ? canAddress(f, at, opts, wide && !!attrNamed(at, ATTRS_ATTR)) : null;
     const shown = (kind, as) => ({ el: at, attr: holder, kind, as, steps: cur.steps, ...(wide && cur.root.shows(f, at, cur, holder)) });
     if (on?.name === name) { place.addresses.push(shown(on.kind, on.as)); return; }
     if (orElse) return spoil(cur, f.up.get(node));
@@ -812,9 +821,64 @@ function takesString(f, type, steps, optional = false, depth = 0) {
   return !!m && takesString(f, m.typeAnnotation, rest, optional, depth + 1);
 }
 
+/** The first type a call is given: `useState<Service>(…)`. */
+export const typeGiven = (call) => (call.typeArguments || call.typeParameters)?.params[0] || null;
+/** The type a function of this file asks for where it is given `n`; null when that cannot be told. */
+function typeAsked(f, call, n) {
+  const b = f.resolve(call.callee.name, call), over = b && b !== 'murky' ? f.up.get(b.node) : null, fn = b?.kind === 'function' ? over : b?.kind === 'const' ? over?.init : null;
+  return (fn && isFn(fn) && fn.params[call.arguments.indexOf(n)]?.typeAnnotation) || null;
+}
+const isConst = (f, n) => n.type === 'TSAsExpression' && f.text.slice(n.typeAnnotation.start, n.typeAnnotation.end) === 'const';
+/** Is this string its own type: one under `as const`, or a const (or default) that is nothing but the string? */
+function ownType(f, node) {
+  for (let n = node, over = f.up.get(n); over; n = over, over = f.up.get(n)) {
+    if (isConst(f, over)) return true;
+    if (over.type === 'VariableDeclarator') return !over.id.typeAnnotation && bare(over.init) === node;
+    if (!/^(?:Object|Array)Expression$|^ObjectProperty$|^TS\w+Expression$/.test(over.type)) return over.type === 'ExportDefaultDeclaration' && bare(over.declaration) === node;
+  }
+  return false;
+}
+/**
+ * A followed thing goes where the code writes a type (`type`, in the file f; null for one that cannot be told), under
+ * `keys` there. A string that is its own type fits `"Bread" | "Cake"` and no longer does once it is read from a file:
+ * it stays in the code unless that type takes any string.
+ */
+export function fits(f, type, cur, keys = []) {
+  if (cur.part || !/\.(?:[cm]?ts|tsx)$/.test(f.path || '')) return;
+  const home = cur.root.f || f;
+  const look = (n, at, way) => {
+    n = bare(n);
+    if (n?.type === 'ArrayExpression') n.elements.forEach((e, i) => look(e, [...at, i], [...way, {}]));
+    else if (n?.type === 'ObjectExpression') { for (const p of n.properties) if (p.type === 'ObjectProperty' && !p.computed) { const key = p.key.name ?? p.key.value; look(p.value, [...at, key], [...way, { key }]); } }
+    else if (isString(n) && ownType(home, n) && !takesString(f, type, [...keys.map(key => ({ key })), ...way])) spoil({ ...cur, steps: [...cur.steps, ...way], values: [{ node: n, at }] }, type || 'type');
+  };
+  if (cur.root.wide) cur.root.now = f;
+  for (const v of cur.values) look(v.node, v.at, []);
+}
+/** May this string be read from a file as far as the types written around it go, from its own quotes to the whole list? */
+function wrapped(f, node) {
+  const way = [];
+  for (let n = node, over = f.up.get(n); over; n = over, over = f.up.get(n)) {
+    if (over.type === 'ObjectProperty') way.unshift({ key: over.key.name ?? over.key.value });
+    else if (over.type === 'ArrayExpression') way.unshift({});
+    else if (over.type === 'TSSatisfiesExpression') { if (!takesString(f, over.typeAnnotation, way)) return false; }
+    else if (isConst(f, over)) { if (!way.length) return false; }                       // `kilnWords.title as const` is no program
+    else if (!/^ObjectExpression$|^TS\w+Expression$/.test(over.type)) break;
+  }
+  return true;
+}
+
 /** The strings of a list that can be moved, and the elements that show them. */
 export function movable(f, root) {
-  const spoiled = [...root.places.values()].filter(p => p.spoiled).map(p => p.key);
+  // Decided for each string and not for each way the code has to it: `pages.home.title` and `pages[key].title` are the same words.
+  const places = [...root.places.values()], spoiled = places.filter(p => p.spoiled), gone = new Map(spoiled.flatMap(p => [...p.values.keys()].map(n => [n, p]))), ways = new Map();
+  for (const p of places) for (const n of p.values.keys()) ways.set(n, [...(ways.get(n) || []), p]);
+  const goneBy = (p) => {
+    const by = spoiled.find(q => q.key === '' || q.key === p.key || p.key.startsWith(`${q.key}/`));
+    if (by) return by;
+    for (const v of p.values.keys()) for (let n = v; n && n !== root.d; n = f.up.get(n)) if (gone.has(n)) return gone.get(n);
+    return null;
+  };
   const written = root.d.id.typeAnnotation
     || (root.d.init.type === 'TSSatisfiesExpression' || root.d.init.type === 'TSAsExpression' ? root.d.init.typeAnnotation : null);
   const asConst = written?.type === 'TSTypeReference' && f.text.slice(written.start, written.end) === 'const';
@@ -823,29 +887,31 @@ export function movable(f, root) {
   const within = (x, g) => g.start <= x.el.start && x.el.end <= g.end && g.path === (x.path ?? f.path);
   const reach = (el) => (s) => !s.index || !!s.index.fn || f.resolve(s.index.name, el) === s.index.binding;
   const markable = (all) => (root.wide ? all.filter(x => x.ok) : all);
-  for (const p of root.places.values()) {
-    if (spoiled.some(k => k === '' || k === p.key || p.key.startsWith(`${k}/`))) continue;
-    const values = [...p.values.values()];
+  for (const p of places) {
+    const by = goneBy(p);
+    if (by) { if (by !== p) p.because ??= by.because; continue; }
+    const values = [...p.values.values()], near = [...new Set([...p.values.keys()].flatMap(n => ways.get(n)))];      // every way there is to these strings
+    const asked = near.some(q => q.asked), said = near.some(q => q.said), addressed = near.some(q => q.addresses.length);
     const all = p.addresses.length ? p.addresses : p.showings.length || p.said ? [] : p.alts, to = markable(all), seen = markable(p.showings);      // a name shown under its picture is words
     if (all.length && !to.length) { p.because ??= 'index'; continue; }
     if (to.length) {                  // an address, or a picture's description: used as that and as nothing else, everywhere
       const kind = to[0].kind, steps = to[0].steps, last = steps[steps.length - 1]?.key;
       const is = values.map(v => addressOf(f, v.node, kind));
       const free = (v, i) => !is[i].own || ['ObjectProperty', 'ArrayExpression'].includes(f.up.get(v.node).type);
-      const ok = !p.showings.length && !p.said && !(p.addresses.length && p.alts.length) && !(p.asked && kind === 'alt') && all.every(x => x.kind === kind)
-        && is.every(Boolean) && values.every(free) && values.every(v => v.at.every(k => typeof k === 'number' || (NAME.test(k) && k !== '__proto__')))
+      const ok = !near.some(q => q.showings.length) && !said && !(addressed && near.some(q => q.alts.length)) && !(asked && kind === 'alt') && near.every(q => q.addresses.every(x => x.kind === kind))
+        && is.every(Boolean) && values.every(v => wrapped(f, v.node)) && values.every(free) && values.every(v => v.at.every(k => typeof k === 'number' || (NAME.test(k) && k !== '__proto__')))
         && !(p.missing && !to.every(x => p.guards.some(g => within(x, g)))) && (!written || asConst || takesString(f, written, steps))
         && (root.wide || to.every(x => x.steps.every(reach(x.el))));
       if (ok) out.push({ place: p, kind, values: values.map((v, i) => ({ ...v, is: is[i], kind })), showings: [], addresses: to, more: last === kind ? [] : [kind] });
       continue;
     }
-    if (!p.showings.length || p.asked) continue;
+    if (!p.showings.length || asked || addressed) continue;
     if (!seen.length) { p.because ??= 'index'; continue; }
     if (!values.every(v => isString(v.node))) p.because = 'values';
     else if (!values.some(v => WORDY.test(stringOf(v.node)))) p.because = 'noWords';
     else if (!values.every(v => v.at.every(k => typeof k === 'number' || (NAME.test(k) && k !== '__proto__')))) p.because = 'key';
     else if (p.missing && !seen.every(x => p.guards.some(g => within(x, g)))) p.because = 'missing';   // an element for an item that has no such words
-    else if (written && !asConst && !takesString(f, written, p.showings[0].steps)) p.because = 'type';
+    else if ((written && !asConst && !takesString(f, written, p.showings[0].steps)) || !values.every(v => wrapped(f, v.node))) p.because = 'type';
     else if (!root.wide && !seen.every(x => x.steps.every(reach(x.el)))) p.because = 'index';                          // the index has another meaning where the element is
     if (p.because) continue;
     out.push({ place: p, values, showings: seen, addresses: [], more: [] });
@@ -1295,7 +1361,7 @@ const keyFor = (el) => { const n = nameOf(el.openingElement.name).split('.').pop
 
 /** The words file a component was given by an earlier pass, as a path of the repository (`paths`: a Set of what is there, for an import written with `@/`); null when it imports none. */
 export function wordsImportOf(path, text, { base = '', paths = null } = {}) {
-  const all = [...String(text || '').matchAll(/^import\s+kilnWords\s+from\s*(["'])([^"'\n]+\.json)\1/gm)];
+  const all = [...String(text || '').matchAll(/^\uFEFF?import\s+kilnWords\s+from\s*(["'])([^"'\n]+\.json)\1/gm)];
   if (all.length !== 1) return null;
   const rel = all[0][2], root = base ? `${base}/` : '';
   if (rel.startsWith('@/')) return [`${root}src/${rel.slice(2)}`, root + rel.slice(2)].find(p => paths?.has(p)) || null;

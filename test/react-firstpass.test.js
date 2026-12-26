@@ -10,7 +10,7 @@ import { sameCode } from '../scripts/react-apps/same-code.mjs';
 import { attrsRefs, isLinkAddress, isPictureAddress, placeKind } from '../src/adapters/app-address.js';
 import {
   readReact, tallyReact, shownText, passingParts, appSettings, wordsPathFor, wordsImportFor, wordsFileText,
-  changeReact, checkReactChange, placesKept, withWordsBack, skippedPath, REASONS, TEXT_TAGS,
+  changeReact, checkReactChange, placesKept, withWordsBack, skippedPath, wordsImportOf, REASONS, TEXT_TAGS,
 } from '../src/react-firstpass.js';
 
 const PATH = 'src/components/Hero.tsx';
@@ -198,6 +198,23 @@ test('react reader: a list with a written type is moved only when the type takes
   changed(list('').replace('];', '] as const;'));
   changed(list('').replace('];', '] satisfies { title: string }[];'));
   nothing(list('').replace('];', '] satisfies Item[];'));
+});
+
+test('react reader: a string whose type is the string itself stays where the code asks for that very type', () => {
+  const p = '{list.map((x) => <p>{x.title}</p>)}', left = (before, jsx = p) => nothing(comp(jsx, before));
+  // Read from a file it is any string, and `kilnWords.list[0].title as const` is no program at all.
+  left('const list = [{ title: "Fast" as const }, { title: "Slow" as const }];\n');
+  left('const title = "Fast" as const;\n', '<h1>{title}</h1>');
+  left('type T = "Fast" | "Slow";\nconst list = [{ title: "Fast" satisfies T }];\n');
+  left('type Item = { title: "Fast" | "Slow" };\nconst list = [{ title: "Fast" } satisfies Item];\n');
+  left('const list = [{ title: "Fast" }] as const;\nconst first: { title: "Fast" } = list[0];\n');
+  left('const title = "Fast";\nconst same: "Fast" = title;\n', '<h1>{title}</h1>');
+  const links = (type) => comp('{nav.map((n) => <a href={n.to} className={isOn(n.to) ? "on" : ""}><Icon /></a>)}', `const nav = [{ to: "/a" }, { to: "/b" }] as const;\nfunction isOn(path: ${type}) { return path === "/a"; }\n`);
+  changed(links('string'));
+  nothing(links('"/a" | "/b"'));
+  // Another string of the item, or the item itself, may be written that way.
+  assert.deepEqual(changed(comp(p, 'const list = [{ title: "Fast", tone: "warm" as const }];\n')).words, { list: [{ title: 'Fast' }] });
+  assert.deepEqual(changed(comp(p, 'const list = [{ title: "Fast" } as const, { title: "Slow" } satisfies { title: string }];\n')).words, { list: [{ title: 'Fast' }, { title: 'Slow' }] });
 });
 
 test('react reader: names that mean something else inside are not mixed up', () => {
@@ -441,6 +458,12 @@ test('react pictures and links: an app marked before gets only those by a second
   assert.equal(checkReactChange({ path: PATH, before: back.text, after: now.text, words: JSON.parse(now.wordsText) }), null);
   assert.deepEqual(now.words, { img: { src: '/a.png', alt: 'A' }, linkTo: { href: '/b' }, a: 'Go', p: 'Other words', l: [{ label: 'One', href: '/one' }] });
   for (const m of old.text.match(/data-kiln-source=(?:"[^"]*"|\{`[^`]*`\})/g)) assert.ok(now.text.includes(m), m);
+});
+
+test('react, a further pass: a component that starts with a byte order mark', () => {
+  const code = '\uFEFFexport default function Hero() {\n  return <h1>Bread</h1>;\n}\n', c = changed(code);
+  const back = withWordsBack(PATH, c.text, { words: c.words, wordsPath: wordsImportOf(PATH, c.text) });
+  assert.equal(back?.text, code.replace('Bread', '{"Bread"}'));
 });
 
 test('react, a further pass: lists written straight into the page keep their places, whatever stands around them', () => {
