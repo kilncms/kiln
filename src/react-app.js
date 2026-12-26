@@ -34,6 +34,7 @@ export const MAX_REACT_FILES = 400;
 export const MAX_REACT_BYTES = 300 * 1024;
 const MAX_LAYOUTS = 60;
 const MAX_BASE_DEPTH = 3;          // apps/web/package.json, no deeper
+const MAX_BASES = 40;              // a repository with more packages than this holds more than one app
 
 /**
  * The two lines as JSX, for a page a framework writes out. Both are deferred:
@@ -56,7 +57,7 @@ const withoutComments = (src) => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(
 function kindsByName(paths, root) {
   const own = paths.filter(p => p.startsWith(root) && !NOT_THE_APP.test(p.slice(root.length))).map(p => p.slice(root.length));
   const appDir = own.some(p => p.startsWith('app/')) ? 'app' : 'src/app';
-  const layouts = own.filter(p => new RegExp(`^${appDir}/(?:.+/)?layout\\.(?:tsx|jsx|js)$`).test(p));
+  const layouts = own.filter(p => p.startsWith(`${appDir}/`) && /\/layout\.(?:tsx|jsx|js)$/.test(p));
   const rootRoute = own.find(p => /^src\/routes\/__root\.(?:tsx|jsx)$/.test(p));
   const vite = own.includes('index.html') && own.some(p => VITE_SETTINGS.test(p)) && own.some(p => COMPONENT.test(p));
   const kinds = [...(layouts.length ? ['next'] : []), ...(rootRoute ? ['start'] : []), ...(vite ? ['vite'] : [])];
@@ -93,7 +94,9 @@ const MODULE_FROM_CODE = /<script\b(?=[^>]*\btype=["']module["'])(?=[^>]*\bsrc=[
 export async function findReactApp({ paths, pages = [], read }) {
   const bases = paths.filter(p => /(?:^|\/)package\.json$/.test(p) && !NOT_THE_APP.test(p)).map(p => p.slice(0, -'package.json'.length))
     .filter(b => b.split('/').length - 1 <= MAX_BASE_DEPTH);
-  const could = bases.map(root => ({ root, ...kindsByName(paths, root) })).filter(b => b.kinds.length);
+  const look = (list) => list.map(root => ({ root, ...kindsByName(paths, root) })).filter(b => b.kinds.length);
+  let could = bases.includes('') ? look(['']) : [];
+  if (!could.length) could = bases.length > MAX_BASES ? [] : look(bases.filter(Boolean));
   if (!could.length) return null;
   // The app at the top of the repository. Else the only one in a folder, when the repository has no web pages beside it.
   const at = could.find(b => b.root === '') || (could.length === 1 && pages.every(p => p.startsWith(could[0].root)) ? could[0] : null);
@@ -119,7 +122,7 @@ export async function findReactApp({ paths, pages = [], read }) {
   }
 
   const base = root.replace(/\/$/, '');
-  const madeWith = Object.keys(deps).some(d => d === 'lovable-tagger' || d.startsWith('@lovable.dev/')) || own.some(p => p.startsWith('.lovable/')) || paths.some(p => p.startsWith(`${root}.lovable/`)) ? 'lovable'
+  const madeWith = Object.keys(deps).some(d => d === 'lovable-tagger' || d.startsWith('@lovable.dev/')) || paths.some(p => p.startsWith(`${root}.lovable/`)) ? 'lovable'
     : paths.some(p => p.startsWith(`${root}.bolt/`)) ? 'bolt' : null;
   const about = { kind, name: REACT_KINDS[kind], base, madeWith };
   const stop = (state) => ({ state, ...about });
@@ -249,8 +252,9 @@ export function reactPassFiles(paths, base = '') {
   };
 }
 
-// A words file with one of these names would be taken for a tool's own settings, and Kiln never writes those (src/adapters).
-const TOOL_FILE = /(?:^|\/)(?:package|package-lock|npm-shrinkwrap|vercel|now|tsconfig[^/]*|jsconfig[^/]*)\.json$/i;
+// A words file with one of these names would be taken for a tool's own settings, and Kiln never writes those. The rule is
+// src/adapters/words-file.js's: package.json, never Package.json, which is the words of a component called Package.
+const TOOL_FILE = /(?:^|\/)(?:(?:package|package-lock|npm-shrinkwrap|vercel|now|[tj]sconfig(?:\.[^/]*)?)\.json|(?<!src\/)kiln\/[tj]sconfig[^a-z/][^/]*\.json)$/;
 
 /**
  * The first pass over a whole app, worked out and checked, not written.
@@ -331,7 +335,7 @@ export function publisherOf(origin, said = null) {
   let host = '';
   try { host = new URL(String(origin || '')).hostname.toLowerCase(); } catch { return null; }
   const on = (d) => host === d || host.endsWith(`.${d}`);
-  return on('lovable.app') ? 'Lovable' : on('bolt.host') ? 'Bolt' : null;
+  return on('lovable.app') || on('lovableproject.com') ? 'Lovable' : on('bolt.host') ? 'Bolt' : null;
 }
 
 const WHY_LEFT = [

@@ -114,15 +114,16 @@ test('the pass moves the words of every component it can be sure of, and names t
     'src/components/._Hero.tsx': '\u0000 a leftover of a Mac',
     'src/kiln/components/hero.json': '{}',                                   // there already, but for a capital
     'src/components/Features.jsx': 'export default () => <p>Another one</p>;', // the same words file as Features.tsx
-    'src/pages/Package.tsx': 'export default () => <h1>What you get</h1>;',    // a words file named package.json
+    'src/pages/package.tsx': 'export default () => <h1>What you get</h1>;',    // a words file named package.json
+    'src/plans/Package.tsx': 'export default () => <h1>What you get</h1>;',    // one named Package.json, which no tool reads
     'src/pages/Broken.tsx': 'export default () => <h1>Oh no</h2>;',
     'src/pages/Named.tsx': 'const kilnWords = 1;\nexport default () => <h1>Mine</h1>;',
   });
   assert.deepEqual(odd.react.left, [
     { path: 'src/components/Features.tsx', why: 'words_file' }, { path: 'src/components/Hero.tsx', why: 'words_file' },
-    { path: 'src/pages/Broken.tsx', why: 'unread' }, { path: 'src/pages/Named.tsx', why: 'name' }, { path: 'src/pages/Package.tsx', why: 'path' },
+    { path: 'src/pages/Broken.tsx', why: 'unread' }, { path: 'src/pages/Named.tsx', why: 'name' }, { path: 'src/pages/package.tsx', why: 'path' },
   ]);
-  assert.deepEqual(odd.changes.map(c => c.path), ['src/components/Features.jsx', 'src/kiln/components/Features.json']);
+  assert.deepEqual(odd.changes.map(c => c.path), ['src/components/Features.jsx', 'src/kiln/components/Features.json', 'src/plans/Package.tsx', 'src/kiln/plans/Package.json']);
 
   // An app whose own settings stop its code from reading a words file is left whole.
   const shut = pass({ ...VITE, 'tsconfig.json': '{ "compilerOptions": { "resolveJsonModule": false } }' });
