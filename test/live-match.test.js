@@ -180,6 +180,6 @@ test('the look at an app React draws: what one press would add and move, who pub
   const { body } = await look(w, 'https://bakery.lovable.app');
   assert.equal(body.add.ok, true);
   assert.deepEqual([body.prepare.state, body.prepare.react.kind, body.prepare.react.layouts.add_names, body.prepare.publish_in], ['ready', 'vite', ['index.html'], 'Lovable']);
-  assert.deepEqual(body.prepare.firstpass, { state: 'ready', move: { pieces: HERO_AND_FEATURES, files: 2 } });
+  assert.deepEqual(body.prepare.firstpass, { state: 'ready', move: { pieces: HERO_AND_FEATURES, pictures: 0, links: 0, files: 2 } });
   assert.equal(snapshot(w.env), before);
 });

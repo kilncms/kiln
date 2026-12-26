@@ -15,9 +15,9 @@ export async function sameCode(path, before, after, words) {
   const kind = path.endsWith('.tsx') ? 'tsx' : 'jsx';
   const a = await js(before, kind);
   let b = await js(after, kind);
-  const added = new Set([...b.matchAll(/"data-kiln-(?:source|inside)": `[^`]*`/g)].flatMap(m => [...m[0].matchAll(/\$\{([\w$]+)\}/g)].map(x => x[1])));
+  const added = new Set([...b.matchAll(/"data-kiln-(?:source|inside|attrs)": `[^`]*`/g)].flatMap(m => [...m[0].matchAll(/\$\{([\w$]+)\}/g)].map(x => x[1])));
   b = b.replace(/^import kilnWords from "[^"]+";\n/m, '')
-    .replace(/,? ?"data-kiln-(?:source|pieces|inside)": (?:"[^"]*"|`[^`]*`)/g, '')
+    .replace(/,?\s*"data-kiln-(?:source|pieces|inside|attrs)": (?:"[^"]*"|`[^`]*`)/g, '')
     .replace(/kilnWords((?:\.[\w$]+|\[\d+\])+)/g, (_, p) => JSON.stringify(at(words, p)));
   const was = plain(a);
   for (const n of added) if (!was.includes(JSON.stringify({ type: 'Identifier', name: n }))) b = b.replaceAll(`, ${n}) =>`, ') =>').replaceAll(`, ${n}) {`, ') {');   // an index the change added
@@ -31,6 +31,7 @@ function plain(code) {
     if (Array.isArray(n)) return n.map(go);
     if (!n || typeof n !== 'object') return n;
     if (said(n) !== null) return ['text', said(n)];
+    if (n.type === 'LogicalExpression' && n.operator === '||' && said(n.left) === '') return go(n.right);      // a picture the code brings: "" || hero
     if (n.type === 'CallExpression' && n.callee.property?.name === 'createElement') {
       const [what, given, ...kids] = n.arguments, out = [];
       for (const k of kids) { const t = said(k); if (t !== null && typeof out[out.length - 1] === 'string') out[out.length - 1] += t; else out.push(t ?? go(k)); }
