@@ -1,0 +1,62 @@
+name: React apps
+
+# Tries src/react-firstpass.js on real, public apps made with Lovable, Bolt and
+# v0. They are other people's code: they are installed, built and opened only
+# here, on GitHub's runner, which is thrown away afterwards. No secrets, a token
+# that can only read, and that token is not left where the apps could find it.
+# Runs by hand, or on a branch named check/react-<something>; never on main.
+on:
+  push:
+    branches: ['check/react-*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: react-apps-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  read:
+    name: every app, read as text
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts
+      - run: node scripts/react-apps/read.mjs "$RUNNER_TEMP/apps"
+
+  build:
+    name: ${{ matrix.app }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        # The apps marked "build" in scripts/react-apps/apps.json.
+        app: [1028865051, 1201734630, 1092184410, 999185690, 984815131, 1401298705, 1326603261, 1305881140, 1004184961, 1122636600]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts
+      - run: npm install --no-save --ignore-scripts playwright@1.66.1
+      - run: npx playwright install --with-deps chromium
+      - run: node scripts/react-apps/build.mjs ${{ matrix.app }} "$RUNNER_TEMP/try"
+      - if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: pictures-${{ matrix.app }}
+          path: ${{ runner.temp }}/try/pictures
+          retention-days: 3
+          if-no-files-found: ignore
