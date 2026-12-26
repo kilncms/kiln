@@ -4457,7 +4457,10 @@ async function runMedia(browser, size) {
     await page.waitForTimeout(150);
     const kopen = await kfocused();
     check(scope, 'keyboard: Enter opens its toolbar, named, with the keyboard on its first button', kopen.inToolbar && kopen.act === 'replace' && kopen.toolbar === 'Picture tools: Cover', JSON.stringify(kopen));
-    await page.keyboard.press('Tab'); await page.keyboard.type('typed and dropped');
+    // The next button is Crop, and then the box for the description.
+    await page.keyboard.press('Tab'); const kcrop = await kfocused(); await page.keyboard.press('Tab'); const kalt = await kfocused();
+    check(scope, 'keyboard: Tab goes on to Crop and then to the description', kcrop.act === 'crop' && kalt.act === 'alt', JSON.stringify([kcrop.act, kalt.act]));
+    await page.keyboard.type('typed and dropped');
     await page.keyboard.press('Escape'); await page.waitForTimeout(150);
     const kback = await kfocused();
     check(scope, 'keyboard: Esc puts the toolbar away, keeps nothing typed, and the keyboard is back on the picture', !kback.inToolbar && !(await page.locator('#kiln-toolbar').count()) && (kback.src || '').startsWith(`${FILE}#/frontmatter/cover`)
