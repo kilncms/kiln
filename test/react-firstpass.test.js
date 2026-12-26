@@ -10,7 +10,7 @@ import { sameCode } from '../scripts/react-apps/same-code.mjs';
 import { attrsRefs, isLinkAddress, isPictureAddress, placeKind } from '../src/adapters/app-address.js';
 import {
   readReact, tallyReact, shownText, passingParts, appSettings, wordsPathFor, wordsImportFor, wordsFileText,
-  changeReact, checkReactChange, withWordsBack, skippedPath, REASONS, TEXT_TAGS,
+  changeReact, checkReactChange, placesKept, withWordsBack, skippedPath, REASONS, TEXT_TAGS,
 } from '../src/react-firstpass.js';
 
 const PATH = 'src/components/Hero.tsx';
@@ -441,6 +441,45 @@ test('react pictures and links: an app marked before gets only those by a second
   assert.equal(checkReactChange({ path: PATH, before: back.text, after: now.text, words: JSON.parse(now.wordsText) }), null);
   assert.deepEqual(now.words, { img: { src: '/a.png', alt: 'A' }, linkTo: { href: '/b' }, a: 'Go', p: 'Other words', l: [{ label: 'One', href: '/one' }] });
   for (const m of old.text.match(/data-kiln-source=(?:"[^"]*"|\{`[^`]*`\})/g)) assert.ok(now.text.includes(m), m);
+});
+
+test('react, a further pass: lists written straight into the page keep their places, whatever stands around them', () => {
+  const page = (lists) => `const Shop = () => {
+  const items = [{ t: "Flour", to: "/flour" }];
+  return <div>${lists}{items.map((x) => <a href={x.to}>{x.t}</a>)}</div>;
+};
+const Other = () => {
+  const items = [{ t: "Rye" }, { t: "Oats" }];
+  return <ul>{items.map((x) => <li>{x.t}</li>)}{["Four", "Five"].map((x) => <li key={x}>{x}</li>)}<img src="/a.png" alt="A" /></ul>;
+};
+export default function Page() { return <><Shop /><Other />{[{ q: "Why?", a: ["Since", "Because"] }].map((x) => <p>{x.q}{x.a.map((y) => <b>{y}</b>)}</p>)}</>; }
+`;
+  const code = page('{["One", "Two"].map((x) => <b>{x}</b>)}{["Three"].map((x) => <i>{x}</i>)}');
+  const old = changed(code, { attrs: false }), words = JSON.parse(old.wordsText);
+  assert.deepEqual(Object.keys(words).sort(), ['items', 'items_2', 'list', 'list_2', 'list_3', 'list_4']);
+  words.list[1] = 'Second'; words.items_2[0].t = 'Spelt';
+  const second = (text, w = words) => {
+    const back = withWordsBack(PATH, text, { words: w, wordsPath: old.wordsPath });
+    assert.ok(back);
+    const two = changeReact(PATH, back.text, { keep: back.keep });
+    assert.equal(checkReactChange({ path: PATH, before: back.text, after: two.text, words: JSON.parse(two.wordsText) }), null);
+    return { back, two, ...placesKept(back, two) };
+  };
+  const plain = second(old.text);
+  assert.deepEqual([plain.kept, plain.fresh], [true, 3], 'a link, a picture and what it shows');
+  const items = [{ ...words.items[0], to: { href: '/flour' } }];
+  assert.deepEqual(plain.two.words, { ...words, items, img: { src: '/a.png', alt: 'A' } });
+  // A list that came before all the others since gets a name of its own, and takes nobody's place.
+  const more = second(old.text.replace('<div>', '<div>{["Zero"].map((x) => <s>{x}</s>)}'));
+  assert.deepEqual([more.kept, more.fresh, more.two.words], [true, 4, { ...words, items, img: { src: '/a.png', alt: 'A' }, list_5: ['Zero'] }]);
+  // Moved by somebody: the words go where the code has them now.
+  const swapped = second(old.text.replace('{ t: kilnWords.items_2[0].t }, { t: kilnWords.items_2[1].t }', '{ t: kilnWords.items_2[1].t }, { t: kilnWords.items_2[0].t }'));
+  assert.deepEqual([swapped.kept, swapped.two.words.items_2], [true, [{ t: 'Oats' }, { t: 'Spelt' }]]);
+  // Two places would be exchanged, or a text would go back into the code: not kept.
+  const wrong = structuredClone(plain.back); wrong.keep.lists.set('list 0', ['list_2']).set('list 1', ['list']);
+  assert.equal(placesKept(wrong, changeReact(PATH, wrong.text, { keep: wrong.keep })).kept, false);
+  const handed = second(old.text.replace('{items.map((x, i) => <li', '<Rows rows={items} />{items.map((x, i) => <li'));
+  assert.equal(handed.kept, false);
 });
 
 test('react check: a wrong mark or address is found', () => {

@@ -1262,12 +1262,14 @@ export function wordsImportOf(path, text, { base = '', paths = null } = {}) {
  * the marks and the import are gone. It is what a further pass starts from, so that words written into the component
  * since are moved like all others and checkReactChange can hold the result to the same rule.
  *   words, wordsPath   the words file it imports, read, and its path
- * Answers { text, count, keep: { keys: Map(number of the element → its place), attrs: the same for its addresses, lists: Map(name of the list → [its place]) } },
- * or null when it uses the words in a way Kiln did not write. Never throws.
+ * Answers { text, refs, keep: { keys: Map(number of the element → its place), attrs: the same for its addresses, lists: Map(rootId → [its place]) } },
+ * or null when it uses the words in a way Kiln did not write. `refs` says where each of them stands in `text`:
+ * { start, end, pointer, words, stays }; `stays` when it stands where Kiln put it, and not where somebody moved it since.
+ * placesKept holds the further pass to them. Never throws.
  */
 export function withWordsBack(path, text, { words, wordsPath }) {
   try {
-    const f = open(text, path), edits = [], keys = new Map(), attrs = new Map(), lists = new Map();
+    const f = open(text, path), edits = [], refs = [], keys = new Map(), attrs = new Map(), lists = new Map();
     const lines = f.program.body.filter(n => n.type === 'ImportDeclaration' && n.specifiers.some(s => s.local.name === WORDS_NAME));
     const line = lines[0];
     if (lines.length !== 1 || line.specifiers.length !== 1 || line.specifiers[0].type !== 'ImportDefaultSpecifier') return null;
@@ -1279,7 +1281,9 @@ export function withWordsBack(path, text, { words, wordsPath }) {
     if (from > 0 && text[from - 1] === '\n') { from--; if (text[from - 1] === '\r') from--; } else to += /^\r?\n/.exec(text.slice(to))?.[0].length || 0;
     edits.push([from, to, '']);
 
-    let count = 0;
+    /** Does the mark of an element name this place? */
+    const says = (el, names, at) => el.openingElement.attributes.some(a => a.type === 'JSXAttribute' && names.includes(a.name.name) && a.value?.type === 'StringLiteral'
+      && (a.name.name === ATTRS_ATTR ? (markParts(a.value, wordsPath) || []).some(x => pointerFor(x.parts) === pointerFor(at)) : a.value.value.split('?')[0] === `${wordsPath}#/${at[0]}`));
     for (const r of f.refs.get(WORDS_NAME) || []) {
       const at = [];
       let n = r;
@@ -1291,16 +1295,28 @@ export function withWordsBack(path, text, { words, wordsPath }) {
       }
       const own = at.reduce((o, k) => (o && typeof o === 'object' && Object.hasOwn(o, k) ? o[k] : undefined), words);
       if (typeof own !== 'string') return null;
-      edits.push([n.start, n.end, JSON.stringify(own)]);
-      count++;
+      const ref = { pointer: pointerFor(at), words: own, stays: false };
+      refs.push(ref);
+      edits.push([n.start, n.end, JSON.stringify(own), ref]);
       let over = f.up.get(n);
-      while (over?.type === 'LogicalExpression') over = f.up.get(over);      // kilnWords.img.src || hero
-      if (over?.type === 'JSXExpressionContainer') continue;
-      let d = n;
-      while (d && d.type !== 'VariableDeclarator') d = f.up.get(d);
-      if (d?.id.type !== 'Identifier') return null;
-      const has = lists.get(d.id.name) || [];
-      if (!has.includes(at[0])) lists.set(d.id.name, [...has, at[0]]);
+      if (over?.type === 'LogicalExpression' && over.operator === '||' && over.left === n && over.right.type === 'Identifier') { n = over; over = f.up.get(n); }      // kilnWords.img.src || hero
+      if (over?.type === 'JSXExpressionContainer') {
+        const holder = f.up.get(over);
+        ref.stays = holder.type === 'JSXElement' ? says(holder, at.length === 1 ? [SOURCE_ATTR, INSIDE_ATTR] : [PIECES_ATTR], at) : holder.type === 'JSXAttribute' && says(f.up.get(f.up.get(holder)), [ATTRS_ATTR], at);
+        continue;
+      }
+      // In a list: the whole of what is written out there, and the way from it to here.
+      const way = [];
+      for (;; n = over, over = f.up.get(n)) {
+        if (over?.type === 'ArrayExpression') way.unshift(over.elements.indexOf(n));
+        else if (over?.type === 'ObjectProperty' && over.value === n && !over.computed) way.unshift(over.key.name ?? over.key.value);
+        else if (over?.type !== 'ObjectExpression' && !/^TS(?:As|Satisfies|NonNull)Expression$/.test(over?.type)) break;
+      }
+      const id = rootId(f, n);
+      if (id === null) return null;
+      ref.stays = [way, at[at.length - 1] === way[way.length - 1] ? way : [...way, at[at.length - 1]]].some(w => pointerFor([at[0], ...w]) === ref.pointer);
+      const has = lists.get(id) || [];
+      if (!has.includes(at[0])) lists.set(id, [...has, at[0]]);
     }
 
     const prefix = `${wordsPath}#/`;
@@ -1317,9 +1333,9 @@ export function withWordsBack(path, text, { words, wordsPath }) {
         edits.push([k, a.end, '']);
         continue;
       }
-      const says = v?.type === 'StringLiteral' ? v.value : v?.type === 'TemplateLiteral' ? v.quasis[0].value.cooked : '';
-      if (!says.startsWith(prefix)) return null;
-      const key = v.type === 'StringLiteral' ? says.slice(prefix.length).split('?')[0] : '';
+      const said = v?.type === 'StringLiteral' ? v.value : v?.type === 'TemplateLiteral' ? v.quasis[0].value.cooked : '';
+      if (!said.startsWith(prefix)) return null;
+      const key = v.type === 'StringLiteral' ? said.slice(prefix.length).split('?')[0] : '';
       if (NAME.test(key)) keys.set(i, key);
       let k = a.start;
       while (/\s/.test(text[k - 1])) k--;
@@ -1327,10 +1343,28 @@ export function withWordsBack(path, text, { words, wordsPath }) {
     }
     edits.sort((a, b) => a[0] - b[0]);
     let out = '', at = 0;
-    for (const [a, b, t] of edits) { if (a < at) return null; out += text.slice(at, a) + t; at = b; }
+    for (const [a, b, t, ref] of edits) { if (a < at) return null; out += text.slice(at, a); if (ref) Object.assign(ref, { start: out.length, end: out.length + t.length }); out += t; at = b; }
     out += text.slice(at);
-    return out.includes(WORDS_NAME) ? null : { text: out, count, keep: { keys, attrs, lists } };
+    return out.includes(WORDS_NAME) ? null : { text: out, refs, keep: { keys, attrs, lists } };
   } catch { return null; }
+}
+
+/** What a list is known by from one pass to the next, whatever its name: its number among those of the file. `n` is the list as it is written; null when it is none that is followed. */
+function rootId(f, n) {
+  const own = f.inline.indexOf(n), named = f.consts.findIndex(c => c.d.init === n);
+  return own >= 0 ? `list ${own}` : named >= 0 ? `const ${named}` : null;
+}
+
+/**
+ * A further pass over a component of an earlier one: `back` is what withWordsBack answered, `change` what changeReact made
+ * of it. `kept` is false when a text would be lost (it stood in the words file and would stand in the code again) or would
+ * change its place although nobody moved it; such a component is left as it is. `fresh` is how many strings are new in the words file.
+ */
+export function placesKept(back, change) {
+  const moved = change?.moved || [], now = new Map(moved.map(m => [m.pointer, m.words]));
+  const over = (m, r) => m.start <= r.start && r.end <= m.end;
+  const kept = back.refs.every(r => { const m = moved.find(x => over(x, r)); return !!m && (!r.stays || m.pointer === r.pointer || now.get(r.pointer) === r.words); });
+  return { kept, fresh: moved.filter(m => { const had = back.refs.filter(r => over(m, r)); return had.length !== 1 || had[0].words !== m.words; }).length };
 }
 
 /**
@@ -1341,9 +1375,10 @@ export function withWordsBack(path, text, { words, wordsPath }) {
  *                                        follow, one that uses the name
  *                                        `kilnWords`, a path that is not plain,
  *                                        no line for the import to stand on
- *   { path, text, wordsPath, words, wordsText, pieces: [{ pointer, words, line }] }
+ *   { path, text, wordsPath, words, wordsText, pieces: [{ pointer, words, line }], moved }
  * `text` is the new code, `words` the words file as an object and `wordsText`
- * as text. Options as for readReact.
+ * as text; `moved` is every string that went there, addresses too, with where
+ * it stood: [{ start, end, pointer, words }]. Options as for readReact.
  * Never throws. The answer is not yet checked: checkReactChange does that.
  */
 export function changeReact(path, text, options = {}) {
@@ -1361,13 +1396,13 @@ export function changeReact(path, text, options = {}) {
     if (!place) return { left: 'place' };
 
     const edits = [{ start: place.at, end: place.at, text: place.add }];
-    const words = {}, pieces = [];
+    const words = {}, pieces = [], moved = [];
     // `keep` (withWordsBack): the places the words had before, which they keep; everything new gets a name nobody has.
     const keep = { keys: new Map(), attrs: new Map(), lists: new Map(), ...options.keep };
     const keys = new Set([...keep.keys.values(), ...keep.attrs.values(), ...[...keep.lists.values()].flat()]), inFile = new Set(f.names);
     const place0 = new Map(f.elements.map((el, i) => [el, i])), given = new Set();
     const keyOf = (kept, name) => { if (kept === undefined || given.has(kept)) return free(keys, name); given.add(kept); return kept; };
-    for (const l of lists) l.key = keyOf((keep.lists.get(l.root.name) || []).find(k => !given.has(k)), l.root.name);
+    for (const l of lists) l.key = keyOf((keep.lists.get(rootId(f, l.root.d.init)) || []).find(k => !given.has(k)), l.root.name);
     const entries = [
       ...own.map(t => ({ at: t.el.start, own: t })),
       ...lists.map(l => ({ at: Math.min(...l.moved.flatMap(m => [...m.showings, ...m.addresses].map(x => x.el.start))), list: l })),
@@ -1378,6 +1413,7 @@ export function changeReact(path, text, options = {}) {
     /** An address in the code, and where the words file has it. */
     const move = (n, is, at, quoted) => {
       const gone = is.left || n;
+      moved.push({ start: gone.start, end: gone.end, pointer: pointerFor(at), words: is.words });
       edits.push({ start: gone.start, end: gone.end, text: quoted ? `{${codeFor(at)}}` : is.own && !is.left ? `${codeFor(at)} || ${f.text.slice(n.start, n.end)}` : codeFor(at) });
     };
     for (const e of entries) {
@@ -1398,13 +1434,14 @@ export function changeReact(path, text, options = {}) {
           const at = whole ? [key] : [key, i];
           edits.push({ start: r.start, end: r.end, text: `{${codeFor(at)}}` });
           pieces.push({ pointer: pointerFor(at), words: r.words, line: f.lineOf(r.start) });
+          moved.push({ start: r.start, end: r.end, pointer: pointerFor(at), words: r.words });
         });
         const p = attrPlace(t.el);
         edits.push({ start: p, end: p, text: ` ${whole ? attrFor(f, t.el, s.opts) : PIECES_ATTR}="${wordsPath}#/${key}${whole ? '' : `?at=${t.at.join(',')}`}"` });
         continue;
       }
-      const { root, moved, key } = e.list;
-      const values = moved.flatMap(m => m.values).sort((a, b) => a.node.start - b.node.start);
+      const { root, moved: all, key } = e.list;
+      const values = all.flatMap(m => m.values).sort((a, b) => a.node.start - b.node.start);
       // The shape the strings had, with only them in it: an item nothing was taken from stays as {}, so every index is right.
       const shape = (node, at) => {
         const v = values.find(x => x.node === node);
@@ -1417,6 +1454,7 @@ export function changeReact(path, text, options = {}) {
           const p = [key, ...at], w = stringOf(node);
           edits.push({ start: node.start, end: node.end, text: codeFor(p) });
           pieces.push({ pointer: pointerFor(p), words: w, line: f.lineOf(node.start) });
+          moved.push({ start: node.start, end: node.end, pointer: pointerFor(p), words: w });
           return w;
         }
         const holds = values.some(x => x.node.start >= node.start && x.node.end <= node.end);
@@ -1427,7 +1465,7 @@ export function changeReact(path, text, options = {}) {
         return o;
       };
       words[key] = shape(bare(root.d.init), []);
-      for (const m of moved) for (const x of [...m.showings, ...m.addresses]) {
+      for (const m of all) for (const x of [...m.showings, ...m.addresses]) {
         for (const step of x.steps) {
           if (!step.index?.fn || step.index.name) continue;
           const ix = step.index;
@@ -1450,7 +1488,7 @@ export function changeReact(path, text, options = {}) {
     edits.sort((a, b) => a.start - b.start || a.end - b.end);
     let out = '', at = 0;
     for (const e of edits) { if (e.start < at) return { left: 'unread' }; out += text.slice(at, e.start) + e.text; at = e.end; }
-    return { path, text: out + text.slice(at), wordsPath, words, wordsText: wordsFileText(words), pieces };
+    return { path, text: out + text.slice(at), wordsPath, words, wordsText: wordsFileText(words), pieces, moved };
   } catch { return { left: 'unread' }; }
 }
 

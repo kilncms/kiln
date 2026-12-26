@@ -7,6 +7,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { findReactApp, withReactLines, planReactPass, reactPassFiles, reactWordsFiles, publisherOf, reactLeftSentence, reactReportSentences, reactBeforeSentences, reactAfterSentences, reactBefore, reactAfter, REACT_TAGS, NEXT_SIGN_IN } from '../src/react-app.js';
+import { changeReact } from '../src/react-firstpass.js';
 import { withKilnTags, isSitePage, KILN_TAGS } from '../worker/prepare.js';
 import { VITE, START, NEXT, HERO_AND_FEATURES } from './react-sites.js';
 
@@ -217,6 +218,19 @@ test('a further marking never writes over words another part reads, and leaves a
     const plan = pass({ ...app, 'src/parts/Plans.tsx': text, [PLANS]: words });
     assert.deepEqual([plan.changes, plan.react.left], [[], [{ path: 'src/parts/Plans.tsx', why: 'name' }]], what);
   }
+});
+
+test('an app marked before pictures and links gets them by the next marking, and what would lose a text is left', () => {
+  const part = PART.replace('<section className="plans">', '<section className="plans">\n      <img src="/loaf.jpg" alt="A loaf" />').replace('or by the year</p>', 'or by the year</p>\n      <a href="/order">Order</a>');
+  const old = changeReact('src/parts/Plans.tsx', part, { attrs: false });
+  const app = { ...APP, 'src/parts/Plans.tsx': old.text, [PLANS]: old.wordsText.replace('Order', 'Order now') }, was = JSON.parse(app[PLANS]);
+  const plan = pass(app), now = put(app, plan);
+  assert.deepEqual([plan.react.pieces, plan.react.files, plan.react.left], [0, 1, []]);
+  assert.deepEqual(JSON.parse(now[PLANS]), { ...was, img: { src: '/loaf.jpg', alt: 'A loaf' }, linkTo: { href: '/order' } });
+  assert.deepEqual(pass(now).changes, [], 'and nothing by the one after it');
+  // The list is handed to another part by now: its texts could not be moved again.
+  const handed = pass({ ...app, 'src/parts/Plans.tsx': old.text.replace('<ul>', '<Card plans={plans} /><ul>') });
+  assert.deepEqual([handed.changes, handed.react.left], [[], [{ path: 'src/parts/Plans.tsx', why: 'name' }]]);
 });
 
 test('a large or odd file does not hold the service up', () => {

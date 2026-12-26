@@ -25,8 +25,9 @@
  */
 
 import { parse } from '@babel/parser';
+import { placeKind } from './adapters/app-address.js';
 import { isWordsFile } from './adapters/words-file.js';
-import { appSettings, changeReact, checkReactChange, passingParts, skippedPath, tallyReact, wordsImportOf, wordsPathFor, withWordsBack, WORDS_NAME } from './react-firstpass.js';
+import { appSettings, changeReact, checkReactChange, passingParts, placesKept, skippedPath, tallyReact, wordsImportOf, wordsPathFor, withWordsBack, WORDS_NAME } from './react-firstpass.js';
 
 export const REACT_KINDS = Object.freeze({ vite: 'Vite', start: 'TanStack Start', next: 'Next.js' });
 /** More component files than this is the setup tool's job: each one is a request to GitHub. */
@@ -360,7 +361,7 @@ export function planReactPass(files, paths = [], { base = '' } = {}) {
     readers.set(from, (readers.get(from) || 0) + 1);
   }
   for (const f of looked) {
-    let before = f.text, had = 0, opts = options, own = null;
+    let before = f.text, back = null, opts = options, own = null;
     let c = changeReact(f.path, before, opts);
     if (c.none) continue;
     if (c.left === 'name') {
@@ -368,12 +369,16 @@ export function planReactPass(files, paths = [], { base = '' } = {}) {
       const from = wordsImportOf(f.path, f.text, { base, paths: there });
       let words = null;
       try { words = JSON.parse(textOf.get(from)); } catch { /* not a words file, or not read */ }
-      const back = words && isWordsFile(from) ? withWordsBack(f.path, f.text, { words, wordsPath: from }) : null;
+      back = words && isWordsFile(from) ? withWordsBack(f.path, f.text, { words, wordsPath: from }) : null;
       if (!back) { left.push({ path: f.path, why: 'name' }); continue; }
-      before = back.text; had = back.count; opts = { ...options, keep: back.keep };
+      before = back.text; opts = { ...options, keep: back.keep };
       if (readers.get(from) === 1) own = from;
       c = changeReact(f.path, before, opts);
-      if (c.none || c.pieces?.length <= had) continue;                  // nothing new in it after all
+      if (!c.left) {
+        const { kept, fresh } = placesKept(back, c);
+        if (!fresh) continue;                                           // nothing new in it after all
+        if (!kept) c = { left: 'name' };                                // a text would be lost, or go to another place
+      }
     }
     if (c.left) { left.push({ path: f.path, why: c.left }); continue; }
     // Where its words go: the file they are in, its own name, or that name with a number. Never a name a tool reads as
@@ -387,7 +392,7 @@ export function planReactPass(files, paths = [], { base = '' } = {}) {
     if (wrong) { left.push({ path: f.path, why: 'unsafe' }); continue; }
     hold(name);
     changes.push({ path: f.path, mode: f.mode || '100644', text: c.text }, { path: name, mode: '100644', text: c.wordsText });
-    pieces += c.pieces.length - had;
+    pieces += back ? c.pieces.length - back.refs.filter(r => !placeKind(r.pointer.slice(1).split('/'))).length : c.pieces.length;
     components++;
   }
   left.sort((x, y) => (x.path < y.path ? -1 : 1));
