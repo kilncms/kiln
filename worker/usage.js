@@ -36,7 +36,7 @@ const WEEKS = 12;
 const ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const VERSION_RE = /^\d{1,4}\.\d{1,4}\.\d{1,6}(-[0-9A-Za-z.]{1,20})?$/;
 export const COMMANDS = Object.freeze(['create', 'update', 'worker-weekly']);
-export const ADAPTERS = Object.freeze(['html', 'astro']);
+export const ADAPTERS = Object.freeze(['html', 'astro', 'react']);
 export const OSES = Object.freeze(['linux', 'darwin', 'win32', 'other']);
 export const BUCKETS = Object.freeze(['0', '1', '2-5', '6+']);
 

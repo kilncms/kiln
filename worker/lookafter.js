@@ -254,7 +254,7 @@ export async function lookAfter(env, { site, token, author, worker, firstpassAt 
 
     // 2. The line of the settings file that gives a suggestion a preview of its own.
     // Not for a site Astro builds: a suggestion's branch holds source there, not pages, so it gets no preview.
-    const previews = plan?.astro || /^astro_/.test(plan?.state || '') ? null : await previewsStep(env, { site, token, author, shut });
+    const previews = plan?.astro || plan?.react || /^(?:astro|react)_/.test(plan?.state || '') ? null : await previewsStep(env, { site, token, author, shut });
     if (previews) {
       steps.push(previews);
       await markPreviews(env, site.id, previews);
@@ -301,6 +301,8 @@ export async function lookAfter(env, { site, token, author, worker, firstpassAt 
       if (firstpassAt) steps.push({ step: 'marks', state: 'nothing', detail: 'A first pass at what can be edited was already made on this site.' });
       // A site Astro builds is marked from the dashboard, where its owner sees first what would move out of the templates.
       else if (unread && unread.state === 'built' && (unread.kind === 'astro' || /astro/i.test(String(unread.generator || '')))) steps.push({ step: 'marks', state: 'nothing', code: 'astro_button', detail: 'On a site Astro builds, Kiln does not mark text by itself. Press Mark what can be edited on this row: Kiln shows first how much of the text in your templates it can take, and moves it when you say.' });
+      // An app React draws the same: its owner sees first what would move out of the code.
+      else if (unread && unread.state === 'built' && unread.kind === 'react') steps.push({ step: 'marks', state: 'nothing', code: 'react_button', detail: 'In an app that React draws, Kiln does not mark text by itself. Press Mark what can be edited on this row: Kiln shows first how much of the text in the app it can take, and moves it when you say.' });
       else if (unread) steps.push({ step: 'marks', state: 'not_done', code: unread.state, detail: marksSay(unread.state) });
       else if (shut) steps.push({ step: 'marks', state: 'not_done', code: 'protected', detail: marksSay('protected') });
       else {

@@ -75,7 +75,7 @@ export function buildPing({ id, version, cmd, adapter, nodeVersion = process.ver
     id,
     v: version,
     cmd,
-    ...(adapter === 'html' || adapter === 'astro' ? { adapter } : {}),
+    ...(['html', 'astro', 'react'].includes(adapter) ? { adapter } : {}),
     node: Number(String(nodeVersion).split('.')[0]),
     os: ['linux', 'darwin', 'win32'].includes(platform) ? platform : 'other',
   };
