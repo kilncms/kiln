@@ -25,7 +25,7 @@ async function hostedAt(env, origin) {
   if (!host) return null;
   for (const [sql, ...of] of [
     ['SELECT s.id, s.repo FROM hosting h JOIN sites s ON s.id = h.site_id WHERE h.url = ? LIMIT 1', origin],
-    ['SELECT s.id, s.repo FROM domains d JOIN sites s ON s.id = d.site_id WHERE d.live_at IS NOT NULL AND d.name IN (?, ?) LIMIT 1', host, bare(host)],
+    ["SELECT s.id, s.repo FROM domains d JOIN sites s ON s.id = d.site_id WHERE d.state = 'live' AND d.name IN (?, ?) LIMIT 1", host, bare(host)],   // not one that has left (put_away): its owner may use it anywhere
   ]) {
     try { const row = await env.kiln_cloud.prepare(sql).bind(...of).first(); if (row) return row; }
     catch { /* a database the table has not reached: nothing is hosted from it */ }
@@ -47,7 +47,8 @@ export async function addressOfAnother(env, origin, { siteId = null, repo = '', 
 }
 
 const CONFIG_AT = '/assets/kiln-config.js';
-const repoIn = (text) => /\brepo\s*:\s*['"`]([\w.-]+\/[\w.-]+)['"`]/.exec(String(text || ''))?.[1] || null;
+const COMMENTS = /\/\*[\s\S]*?\*\/|(?<=^|\s)\/\/[^\n]*/g;
+const repoIn = (text) => /\brepo['"]?\s*:\s*['"`]([\w.-]+\/[\w.-]+)['"`]/.exec(String(text || '').replace(COMMENTS, ''))?.[1] || null;
 
 /** The repository the site at `origin` names in its own settings file, or null when none can be read there. */
 async function repoNamedAt(origin) {

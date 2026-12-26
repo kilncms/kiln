@@ -10,7 +10,8 @@ import worker from '../worker/index.js';
 import { fakeKV, withFetch, jsonRes, b64 } from './worker-harness.js';
 import { cloudEnv, addSite, addAccount, d1Skip } from './d1-fake.js';
 import { checkDocumentWrite, checkNewPageWrite } from '../worker/sanitize-guard.js';
-import { atHome, get as copierGet, getPatiently } from '../cli/rescue.mjs';
+import { atHome, get as copierGet, getPatiently, leadsHome } from '../cli/rescue.mjs';
+import { addressOfAnother, siteAnswersFor } from '../worker/whose-address.js';
 import { onRequest as gate } from '../templates/functions/members/_middleware.js';
 import { onRequestPost as redeem } from '../templates/functions/api/member-redeem-google.js';
 
@@ -69,7 +70,7 @@ test('members: on a site of one\'s own the same steps work', { skip: d1Skip }, a
 test('an address Kiln\'s hosting gave a site, or a site\'s own live domain, cannot be typed for another', { skip: d1Skip }, async () => {
   const hosted = (env) => {
     env.kiln_cloud.exec('INSERT INTO hosting (site_id, name, url, state, created_at, updated_at) VALUES (?,?,?,?,?,?)', 'site-ada', 'club-12345678', 'https://club-12345678.kiln-sites.workers.dev', 'live', 1, 1);
-    env.kiln_cloud.exec('INSERT INTO domains (site_id, name, state, live_at, created_at, updated_at) VALUES (?,?,?,?,?,?)', 'site-ada', 'club.org', 'registered', 1, 1, 1);
+    env.kiln_cloud.exec('INSERT INTO domains (site_id, name, state, live_at, created_at, updated_at) VALUES (?,?,?,?,?,?)', 'site-ada', 'club.org', 'live', 1, 1, 1);
   };
   for (const address of ['https://club-12345678.kiln-sites.workers.dev', 'https://club.org', 'https://www.club.org', 'https://made-up.kiln-sites.workers.dev', 'https://npu-i-site.pages.dev']) {
     const r = await strangerAt(address, { prepare: hosted });
@@ -179,4 +180,77 @@ test('copying a website: a site on the internet cannot send the copier to an add
     await assert.rejects(copierGet('https://club.example/round'), /circle/);
   });
   assert.equal(asked.some(u => /192\.168|127\.0/.test(u)), false);
+});
+
+// ─── What the second reader found (2026-12-26) ──────────────────────────────
+
+test('ordinary pages whose scripts and addresses look like a build tag are edited as before', () => {
+  const page = (rest, h1) => `<!doctype html><html><head>${rest}</head><body><h1>${h1}</h1><style>.a{width:100%}</style><script>var o={a:{b:1}}</script></body></html>`;
+  for (const rest of ['<link rel="x" href="/s?q={%22a%22:1}">', '<script>function a(){{let b=1;c(b)}return 2}</script>', '<script>var open="<%";</script>', '<script>var t="{{";</script><!-- never closed -->']) {
+    const old = rest.includes('"{{"') ? `<html><body>${rest}<h1>Hi</h1></body></html>` : page(rest, 'Hi');
+    assert.equal(checkDocumentWrite(old, old.replace('<h1>Hi', '<h1>Hello')), null, rest);
+  }
+  const open = '<html><body><p>{{ x</p><h1>Hi</h1></body></html>';
+  assert.equal(checkDocumentWrite(open, open.replace('Hi', 'Hello')), null, 'an opener nobody closes');
+  assert.match(String(checkDocumentWrite(open, open.replace('Hi', '}}'))), /^build tag:/, 'closing it makes a tag');
+  assert.match(String(checkDocumentWrite(open, open.replace('Hi', '{{ y'))), /^build tag:/, 'one more is one too many');
+  assert.match(String(checkDocumentWrite(page('<link href="/s?q={%22a%22:1}">', 'Hi'), page('<link href="/s?q={% x %}">', 'Hi'))), /^build tag:/);
+  assert.match(String(checkDocumentWrite('<?php a(); <h1>Hi</h1>', '<?php a(); <h1>b()</h1>')), /^build tag:/, 'PHP runs to the end of the file');
+  const many = `<html><body>${'{{ '.repeat(200000)}<h1>Hi</h1></body></html>`, start = Date.now();
+  checkDocumentWrite(many, many.replace('<h1>Hi', '<h1>Hello'));
+  assert.ok(Date.now() - start < 8000, 'a page full of openers is read in one go');
+});
+
+test('a domain that has left Kiln\'s hosting is its owner\'s to use elsewhere', { skip: d1Skip }, async () => {
+  const env = cloudEnv(fakeKV({}), { HOSTING_SUBDOMAIN: 'kiln-sites' });
+  addSite(env, { id: 'old', repo: 'ada/old', origin: 'https://club-1.kiln-sites.workers.dev', plan: 'managed', status: 'canceled' });
+  env.kiln_cloud.exec('INSERT INTO domains (site_id, name, state, reason, live_at, created_at, updated_at) VALUES (?,?,?,?,?,?,?)', 'old', 'club.org', 'put_away', 'moved', 1, 1, 1);
+  assert.equal(await addressOfAnother(env, 'https://club.org', { repo: 'ada/new' }), false);
+  for (const says of ["window.KILN = { repo: 'ada/new' }", 'window.KILN = {"repo": "ada/new"}', "// repo: 'owner/name' is yours\nwindow.KILN = { repo: 'ada/new' } // http://a.example"]) {
+    await withFetch(async (u) => (u === 'https://club.org/assets/kiln-config.js' ? new Response(says) : new Response('', { status: 404 })), async () => {
+      assert.equal(await siteAnswersFor(env, 'https://club.org', 'ada/new'), true, says);
+      assert.equal(await siteAnswersFor(env, 'https://club.org', 'ada/old'), false, says);
+    });
+  }
+});
+
+test('asking for somebody else\'s sign-in emails from a connection that has had its share does not use up theirs', { skip: d1Skip }, async () => {
+  const sent = [], minute = new Map();
+  const env = cloudEnv(fakeKV({}));
+  env.RL_MAIL = { limit: async ({ key }) => { minute.set(key, (minute.get(key) || 0) + 1); return { success: minute.get(key) <= 5 }; } };
+  env.CUSTOMER_MAIL_FROM = 'kiln@worker.example'; env.NOTIFY = { send: async (m) => { sent.push(m.to); return { messageId: '1' }; } };
+  const ask = (email, ip) => worker.fetch(new Request(`${SERVICE}/email/login`, { method: 'POST', headers: { 'CF-Connecting-IP': ip }, body: new URLSearchParams({ for: 'dashboard', email }) }), env);
+  await withFetch(async () => jsonRes({}), async () => {
+    for (let i = 0; i < 5; i++) assert.equal((await ask(`w${i}@x.example`, '198.51.100.9')).status, 200);
+    for (let i = 0; i < 4; i++) assert.equal((await ask('ada@x.example', '198.51.100.9')).status, 429);
+    assert.equal((await ask('ada@x.example', '203.0.113.5')).status, 200, 'the person, from their own connection');
+  });
+  assert.equal(sent.filter(to => String(to).includes('ada@')).length, 1);
+});
+
+test('a scheduled publish is cancelled by whoever may schedule that page, and by nobody else but an owner', async () => {
+  const people = (mode, more = {}) => ({ email: 'ed@x.example', name: 'Ed', role: 'editor', days: 30, paths: [''], features: ['posts', 'schedule'], ...(mode ? { mode } : {}), ...more });
+  const cancel = async (person) => {
+    const SESSION = 'c'.repeat(64), id = 'd'.repeat(32);
+    const kv = fakeKV({ [`people:${REPO}`]: [person], 'itok:acme/site': 't', [`sched:${id}`]: { repo: REPO, path: 'index.html', at: Date.now() + 9e6, by: 'Ada' },
+      [`esess:${SESSION}`]: { repo: REPO, name: 'Ed', role: 'editor', email: 'ed@x.example', paths: [''], exp: Date.now() + 9e6 } });
+    return withFetch(github, async () => {
+      const r = await worker.fetch(new Request(`${SERVICE}/schedule/cancel`, { method: 'POST', headers: { Origin: ORIGIN, 'X-Kiln-Session': SESSION }, body: JSON.stringify({ repo: REPO, id }) }), { ALLOWED_ORIGINS: ORIGIN, KILN: kv });
+      return [r.status, !!(await kv.get(`sched:${id}`, 'json'))];
+    });
+  };
+  assert.deepEqual(await cancel(people('review')), [403, true], 'comments only');
+  assert.deepEqual(await cancel(people('suggest')), [403, true], 'suggestions only');
+  assert.deepEqual(await cancel(people(null, { features: ['posts'] })), [403, true], 'not allowed to schedule');
+  assert.deepEqual(await cancel(people(null, { paths: ['blog/'] })), [403, true], 'another page than theirs');
+  assert.deepEqual(await cancel(people(null)), [200, false]);
+});
+
+test('copying a website: a public name that points at an address at home counts as one at home', async () => {
+  const names = { 'trick.example': [{ address: '127.0.0.1', family: 4 }], 'six.example': [{ address: 'fd00::1', family: 6 }], 'club-two.example': [{ address: '93.184.216.34', family: 4 }] };
+  const ask = async (host) => { if (!names[host]) throw new Error('ENOTFOUND'); return names[host]; };
+  assert.equal(await leadsHome('http://trick.example/', { ask }), true);
+  assert.equal(await leadsHome('http://six.example/', { ask }), true);
+  assert.equal(await leadsHome('http://club-two.example/', { ask }), false);
+  assert.equal(await leadsHome('http://nowhere.example/', { ask }), false);
 });
