@@ -894,7 +894,7 @@ async function offerAutotag() {
   return taggedFiles;
 }
 
-/** Kiln Cloud / Managed prep: we run the worker + GitHub App, so this only
+/** Kiln Cloud prep: we run the worker + GitHub App, so this only
  *  points your repo at our infrastructure and wires the files. No Cloudflare
  *  login, no worker deploy, no app registration. */
 async function cloudPrep(repo, siteMode = null) {
@@ -1068,10 +1068,10 @@ async function wizard() {
   info(hasGh ? 'gh CLI found' : 'gh CLI not found (fine if your site is already on GitHub)');
   info('wrangler runs via npx (no install needed)');
 
-  // How will Kiln run? Cloud/Managed = we run the plumbing; self-host = you do.
+  // How will Kiln run? Cloud = we run the plumbing; self-host = you do.
   hr('How will you run Kiln?');
-  console.log(`   1. Kiln Cloud / Managed — we run the worker + GitHub App (paid, 7 days free; simplest)
-   2. Self-hosted — you run your own worker + GitHub App (free, open source)\n`);
+  console.log(`   1. Kiln Cloud: we run the sign-in service and the GitHub App (paid, 7 days free; simplest)
+   2. Self-hosted: you run your own sign-in service and GitHub App (free, open source)\n`);
   let mode = (await ask('Choose 1 or 2', '1')).trim();
   if (!['1', '2'].includes(mode)) mode = '1';   // unrecognized input → the shown default (Cloud)
   const isCloud = mode === '1';
@@ -1111,7 +1111,7 @@ async function wizard() {
   const siteMode = await detectSiteMode({ cloud: isCloud });
   countRun('create', siteMode?.mode === 'source' ? siteMode.adapter : 'html');
 
-  // Cloud/Managed: everything past here (worker, app, Pages) is ours to run.
+  // Cloud: everything past here (worker, app, Pages) is ours to run.
   if (isCloud) return cloudPrep(repo, siteMode);
 
   // 2. Worker

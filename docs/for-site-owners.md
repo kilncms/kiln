@@ -372,8 +372,8 @@ page, built by your host, before you approve.
 
 One prerequisite: Google sign-in needs a one-time OAuth client setup on your worker
 (two secrets, about five minutes). See
-[Google sign-in setup](google-sign-in.md). Kiln Cloud and
-managed sites have this done already.
+[Google sign-in setup](google-sign-in.md). On Kiln Cloud
+this is done already.
 
 Send invitees the matching one-pager so you don't have to explain anything:
 [for-editors.md](for-editors.md) or [for-members.md](for-members.md).

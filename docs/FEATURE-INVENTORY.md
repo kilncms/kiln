@@ -12,12 +12,12 @@ capability across the app, worker, CLI, demo, and marketing site._
 | **Invited editor** | Google (added by email) | inline editing scoped to granted paths + section keys + granted menu tools; no GitHub account |
 | **Member** | Google (added by email) | unlocks gated `/members/` pages, PDFs, and assets; no editing |
 | **Self-hoster** | runs their own worker | deploys `kiln-auth` to their Cloudflare account; owns all data |
-| **Managed / Cloud customer** | GitHub identity on app.kilncms.com | registers a site, pays via Stripe, Kiln hosts the worker |
+| **Kiln Cloud customer** | GitHub, Google or an email link on app.kilncms.com | registers a site, pays via Stripe, Kiln hosts the worker |
 
 ## 1. Visitor runtime (loaded on every page)
 
 - `kiln.js` boot shim (~3 KB gzip): detects `/kiln`, loads editor only after sign-in, otherwise inert.
-- `kiln-features.js` (lazy, ~5 KB gzip) — visitor-facing dynamic behavior driven by attributes:
+- `kiln-features.js` (lazy, ~8 KB gzip) — visitor-facing dynamic behavior driven by attributes:
   - `data-kiln-gallery` — image gallery + lightbox
   - `data-kiln-filters` — client-side filtering of card lists
   - `data-kiln-tags` — tag chips / filtering
@@ -77,7 +77,7 @@ Toolbar / menu features (each grantable per-editor to invited editors):
 - On Kiln's hosting: the same gate in the site's Worker (`worker/members-gate.js`); the owner makes, opens and closes the area from the dashboard (`worker/members-area.js`, `MEMBERS_AREA`)
 - `/members/pass` — the owner, and an editor whose pages take in all of `members/`, open the members pages with the sign-in they edit with
 
-## 6. Kiln Cloud / Managed billing (`worker/cloud.js`)
+## 6. Kiln Cloud billing (`worker/cloud.js`)
 
 - GitHub-identity dashboard sessions (bearer token, server-side OAuth token)
 - Site registration with push-access verification + app-install check
@@ -85,7 +85,7 @@ Toolbar / menu features (each grantable per-editor to invited editors):
 - Signed webhook (`/cloud/webhook/stripe`) — the only thing that flips a site to `active`; replay-guarded
 - 7-day self-serve trial, clock anchored to first registration (no trial farming)
 - Owner-only admin: overview (MRR/ARR/insights), grant status, diagnose, runbook
-- **Pricing (backend):** Cloud **$4.99/mo**, Managed **$14.99/mo** (cloud.js:344)
+- **Pricing (backend):** Kiln Cloud **$4.99/mo** or $49.99/yr, Kiln Cloud + hosting **$14.99/mo** or $149.99/yr
 
 ## 7. CLI (`npx github:kilncms/kiln#release`, `cli/index.mjs`)
 

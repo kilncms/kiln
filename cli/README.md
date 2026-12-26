@@ -27,4 +27,4 @@ Not `npx create-kiln`: that name on npm belongs to an unrelated project
 Needs Node 20 or newer and git. Guides, self-hosting and the source:
 <https://github.com/kilncms/kiln>.
 
-Licence: AGPL-3.0-only.
+License: AGPL-3.0-only.
