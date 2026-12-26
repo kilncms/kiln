@@ -138,7 +138,8 @@ import { afterMoves, unfinishedMoves } from './own-moved.js';
 import { hostingOn } from './hosting.js';
 import { keyInScope, hasSectionLimit, checkSectionWrite, strictUtf8FromB64, scheduledKeyRefusal, SECTION_REFUSALS } from './section-scope.js';
 import { adapterIds, getAdapter } from '../src/adapters/index.js';
-import { sourceModeRefusal, validateSourceRequest, refuseSourcePath, typedEditProblems, changedSinceRead, markdownProblems, picturesToCheck, duplicateCandidates, entryRequest, ENTRY_EXISTS, SOURCE_FILE_GONE, validateSourceSet, validateRevertSet, planSourceSet, SET_HEAD_MOVED, SET_NOTHING_APPLIED } from './source.js';
+import { isWordsFile } from '../src/adapters/words-file.js';
+import { sourceModeRefusal, validateSourceRequest, refuseSourcePath, typedEditProblems, changedSinceRead, markdownProblems, picturesToCheck, duplicateCandidates, entryRequest, ENTRY_EXISTS, SOURCE_FILE_GONE, validateSourceSet, validateRevertSet, planSourceSet, SET_HEAD_MOVED, SET_NOTHING_APPLIED, wordsPutBack, WORDS_FILE_STAYS } from './source.js';
 import { emailIn } from './replies-in.js';
 import { uploadProblem, editorFileKind, isUploadKind, base64Bytes, base64Head, UPLOAD_MAX_BYTES, FILE_MESSAGES } from '../src/file-policy.js';
 
@@ -3274,6 +3275,9 @@ async function sourceRevertSet(request, env, body) {
       const same = [];
       for (const o of olds) {
         const cur = await sourceRead(h, repo, o.file, head);
+        const words = wordsPutBack(o.file, cur ? utf8FromB64(cur.content) : null, utf8FromB64(o.old.content));
+        if (words?.error) return json({ error: words.error, code: 'words_not_back', file: o.file }, words.status);
+        if (words) o.restore = b64FromUtf8(words.text);
         if (cur && cur.content.replace(/\s/g, '') === o.restore) { same.push(o.file); continue; }
         // The same content guard as the one-file revert: nothing that runs which the file does not have now. Fails closed.
         if (!actor.admin) {
@@ -3390,6 +3394,7 @@ async function sourceRemove(request, env) {
   if (!adapter) return json({ error: 'unknown adapter' }, 400);
   const p = refuseSourcePath(body.file, d.actor, { isSensitivePath, pathInScope }, { adapter });
   if (p.error) return json({ error: p.error }, p.status);
+  if (isWordsFile(p.file)) return json({ error: WORDS_FILE_STAYS }, 400);
   if (!hasGrant(d.actor, 'newpost')) return grantRefusal('newpost', p.file);
   const h = await installationHeaders(env, d.repo);
   if (!h) return json({ error: 'app not installed on repo', repo: d.repo }, 503);
@@ -3532,9 +3537,13 @@ async function sourceRevert(request, env) {
     const old = await sourceRead(h, repo, p.file, toSha);
     if (!old) return json({ error: 'that file does not exist at that commit — nothing to revert to' }, 404);
     // Base64 passed through untouched (whitespace stripped) — exact bytes back.
-    const restore = old.content.replace(/\s/g, '');
+    let restore = old.content.replace(/\s/g, '');
     for (let attempt = 0; attempt < 2; attempt++) {
       const cur = await sourceRead(h, repo, p.file, branch);
+      // The words of a React app: the words go back, the file's keys stay (wordsPutBack).
+      const words = wordsPutBack(p.file, cur ? utf8FromB64(cur.content) : null, utf8FromB64(old.content));
+      if (words?.error) return json({ error: words.error }, words.status);
+      if (words) restore = b64FromUtf8(words.text);
       // Deleted at head → the PUT (no sha) recreates it; that IS the revert.
       if (cur && cur.content.replace(/\s/g, '') === restore) {
         return json({ ok: true, file: p.file, unchanged: true });
@@ -3586,6 +3595,7 @@ async function sourceDuplicate(request, env) {
   if (refuse) return json({ error: refuse.error }, refuse.status);
   const p = refuseSourcePath(file, actor, { isSensitivePath, pathInScope }, { anyEditable: true });
   if (p.error) return json({ error: p.error }, p.status);
+  if (isWordsFile(p.file)) return json({ error: WORDS_FILE_STAYS }, 400);
   // A copy is a new page or entry: outside every part of a page.
   if (!actor.admin && hasSectionLimit(actor.keys)) return sectionRefused(SECTION_REFUSALS.duplicate, p.file);
 
