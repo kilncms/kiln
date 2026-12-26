@@ -53,6 +53,7 @@ import { initSuggest, suggestChanges, sendSuggestion, suggestionsPanel, sharePre
 import { peopleOnline, onlineLabel, leaveBody, tellLeft } from './online.js';
 import { MY_TITLE, DOT_TITLE } from './my-suggestions.js';
 import { initTheme, openThemePanel } from './theme.js';
+import { openAsked } from './open-asked.js';
 import { initComments, openComments, commentsTick, resumeComment, typedComment } from './comments.js';
 import { initAssist, openAssistMenu, assistAltText, draftFill } from './assist.js';
 import { initBlocks } from './blocks.js';
@@ -510,6 +511,7 @@ async function init() {
   sayFormsBehind();   // a Kiln form on this page that is older than the service's list (nothing is asked where forms are off)
   startedUp = true;
   for (const open of onceStarted.splice(0)) open();
+  openAsked({ suggestions: mode === 'admin' ? suggestionsPanel : null, comments: openComments }, { busy: () => !!document.getElementById('kiln-modal') });   // the link of the owner's email
   // A Save in Settings chose "Several pages together" with edits waiting and could not show them (it reloaded
   // the editor for a new layout, or the site settings were not saved): they are shown now, once.
   if (waitingLaterOpens(tabStorage(), way(), otherWaiting().length)) openWaitingSheet();
@@ -13661,6 +13663,9 @@ ${ADDRESS_CSS}
   border-radius:9px;background:var(--kiln-warn);color:#1c1300;font-size:10.5px;font-weight:700;
   padding:0 5px;margin-left:5px;vertical-align:1px}
 #kiln-sug-badge[hidden]{display:none!important}
+/* A suggestion's own words never push its buttons out of the panel, however long a word in them is; where both do not fit side by side the buttons go under them. */
+.kiln-sug-item>.kiln-inv-row{flex-wrap:wrap}
+.kiln-sug-item>.kiln-inv-row>span:first-child{flex:1 1 200px;min-width:0;overflow-wrap:anywhere}
 .kiln-sug-item{border:1.5px solid #f3f4f6;border-radius:10px;padding:2px 4px}
 .kiln-sug-item .kiln-inv-row{border:none;padding:7px 8px}
 .kiln-sug-actions{display:flex;gap:6px;align-items:center;flex:none}

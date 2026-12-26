@@ -69,7 +69,7 @@
       // Signed in. The /kiln entry page just bounces to the live site, which
       // then loads in edit mode automatically (below).
       if (onEntry) {
-        location.replace(cfg.home || '/');
+        location.replace(cameTo() || cfg.home || '/');
         return;
       }
       if (sessionStorage.getItem('kiln_pause') === '1') {
@@ -215,8 +215,7 @@
         'Kiln is not set up here yet: kiln-config.js has no <code>worker</code>.</p>';
       return;
     }
-    // ?to=: the page of this site that sent the person here to sign in again, encoded as it came. The worker puts the site's own address before it.
-    var to = (/to=(%2F[^&]*)/.exec(location.search) || 0)[1] || encodeURIComponent(cfg.home || '/');
+    var to = encodeURIComponent(cameTo().slice(location.origin.length) || cfg.home || '/');
     var q = 'origin=' + encodeURIComponent(location.origin) + '&return_to=' + to +
       '&repo=' + encodeURIComponent(cfg.repo || '');
 
@@ -257,6 +256,12 @@
 
     wrap.appendChild(card);
     document.body.appendChild(wrap);
+  }
+
+  /** ?to=: the page of this site the person was on or was sent to, always with the site's own address before it, or ''. */
+  function cameTo() {
+    var to = /[?&]to=(%2F[^&]*)/.exec(location.search);
+    try { return to ? location.origin + decodeURIComponent(to[1]) : ''; } catch (e) { return ''; }
   }
 
   function loginButton(kind, title, sub, href) {

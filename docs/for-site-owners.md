@@ -327,6 +327,10 @@ Tick **Suggest-only publishing** on a person and their Publish button becomes
 your **Suggestions** panel (Kiln menu → Whole site) with their name, the page, and an
 optional note. You see a per-section before/after, then **Approve** or **Decline**.
 
+On Kiln Cloud you get an email when suggestions or comments wait for you: one for all
+of them, at most every six hours, with a button that opens them. You can switch it off
+under **Account** in your dashboard, and the site's card there shows how many wait.
+
 Approving merges the suggestion into the *current* page — their edits re-apply
 section by section on top of anything published since, so approving an old
 suggestion doesn't wipe newer work — and the commit carries their name as author.

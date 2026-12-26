@@ -121,6 +121,7 @@ import { handleGithubWebhook, sweepHosting, publishOwed, previewDecided } from '
 import { VIA_KILN } from './prepare.js';
 import { inKeepOrg, keepsReady, keptStands } from './keeps.js';
 import { bringOn } from './bring.js';
+import { waitsForOwner, waitingDone, sendWaiting, pruneWaiting, suggestionItem, commentItem, ownPath } from './waiting-notices.js';
 import { sweepBrings, sweepRegistrations, sweepRenewals, notePublish, sendCardFailedNotes, writeDailyTotals } from './cloud.js';
 import { billingOn, keepPricesFresh } from './billing.js';
 import { customerMailOn, sendMail, mailAddress, signInLinkMail } from './mail.js';
@@ -276,6 +277,9 @@ export default {
     if (env.kiln_cloud && prospectsOn(env)) await cronJob('prospects_waiting', () => sendWaitingProspects(env));
     // The email to a customer whose card was declined (card-failed.js). It is not called while CARD_FAILED_NOTE is off.
     if (cardFailedNoteOn(env)) await cronJob('card_failed', () => sendCardFailedNotes(env));
+    // One email to a site's owner when suggestions or comments wait for them (waiting-notices.js, WAITING_NOTICES). The rows
+    // it reads go with their site and after 180 days, whatever the setting says now.
+    if (env.kiln_cloud) await cronJob('waiting', async () => { await pruneWaiting(env); return sendWaiting(env, { names: async (repo) => (await shelf(env, repo, { step: false })).names, hasAccess: siteHasAccess }); });
     // Form entries (forms.js) go after 90 days, and the forms and entries of a site no longer on Kiln, whatever FORMS says now.
     if (env.kiln_cloud) await cronJob('forms', () => pruneForms(env));
     // The automatic notes (auto-notes.js): the note each customer's stage calls for, by itself. Nothing while AUTO_NOTES is off;
@@ -2302,7 +2306,7 @@ async function commentCounts(request, env, url) {
 }
 
 async function commentPost(request, env) {
-  const { repo, path, thread, text, anchor } = await request.json().catch(() => ({}));
+  const { repo, path, thread, text, anchor, at } = await request.json().catch(() => ({}));
   if (!/^[\w.-]+\/[\w.-]+$/.test(repo || '')) return json({ error: 'bad repo' }, 400);
   const actor = await authActor(request, env, repo);
   if (!actor) return json({ error: 'unauthorized' }, 401);
@@ -2324,11 +2328,14 @@ async function commentPost(request, env) {
     t.messages = [...(t.messages || []), msg];
     // Replying to a resolved thread does NOT reopen it — reopening is explicit.
     await found.save(t);
+    if (t.status === 'open') await waitsForOwner(env, { names: [repo, ...names], item: commentItem(v.page, thread), at: msg.ts, actor });
     return json({ thread: t });
   }
   const id = [...crypto.getRandomValues(new Uint8Array(6))].map(b => b.toString(16).padStart(2, '0')).join('');
-  const t = { id, page: v.page, status: 'open', anchor: v.anchor, created: Date.now(), resolved: null, messages: [msg] };
+  // `at`: the page's address, which its file name does not always tell: the owner's email leads there (waiting-notices.js).
+  const t = { id, page: v.page, ...(ownPath(at) && { at }), status: 'open', anchor: v.anchor, created: Date.now(), resolved: null, messages: [msg] };
   await env.KILN.put(commentKey(names[0], v.page, id), JSON.stringify(t));
+  await waitsForOwner(env, { names: [repo, ...names], item: commentItem(v.page, id), at: msg.ts, actor });
   return json({ thread: t });
 }
 
@@ -2350,6 +2357,7 @@ async function commentResolve(request, env) {
   t.status = resolved ? 'resolved' : 'open';
   t.resolved = resolved ? { by: actor.name, ts: Date.now() } : null;
   await found.save(t);
+  if (resolved) await waitingDone(env, { names: [repo, ...names], item: commentItem(page, thread) });
   return json({ thread: t });
 }
 
@@ -2363,7 +2371,9 @@ async function commentDelete(request, env) {
   const page = normalizePagePath(path);
   if (!page || !/^[a-f0-9]{12}$/.test(String(thread || ''))) return json({ error: 'bad request' }, 400);
   // Under every name it may be filed under, or an unfinished move would bring it back.
-  for (const name of (await shelf(env, repo)).names) await env.KILN.delete(commentKey(name, page, thread));
+  const { names } = await shelf(env, repo);
+  for (const name of names) await env.KILN.delete(commentKey(name, page, thread));
+  await waitingDone(env, { names: [repo, ...names], item: commentItem(page, thread) });
   return json({ ok: true });
 }
 
@@ -2448,7 +2458,9 @@ async function suggestionCreate(request, env) {
     id, page: v.page, by: actor.name, email: actor.email, ts: Date.now(), note: v.note,
     edits: rememberWords(await pageNow(env, repo, v.page), v.edits), branch: v.branch, baseSha: v.baseSha, status: 'open', decided: null, commit: null,
   };
-  await env.KILN.put(`sug:${(await shelf(env, repo)).home}:${id}`, JSON.stringify(sug));
+  const { names, home } = await shelf(env, repo);
+  await env.KILN.put(`sug:${home}:${id}`, JSON.stringify(sug));
+  await waitsForOwner(env, { names: [repo, ...names], item: suggestionItem(id), at: sug.ts, actor });
   return json({ suggestion: sug });
 }
 
@@ -2510,6 +2522,7 @@ async function assistantSuggests(env, tok, { page, source, edits, applied, skipp
     return json({ error: `This is more than one suggestion may hold (${ASSISTANT_SUGGESTION_MAX / 1000} KB). Nothing was sent. Send fewer fields at a time.` }, 413);
   }
   await env.KILN.put(`sug:${home}:${id}`, record);
+  await waitsForOwner(env, { names: [tok.repo, ...names], item: suggestionItem(id) });
   return answer(id, waiting + 1);
 }
 
@@ -2586,7 +2599,8 @@ async function suggestionDecide(request, env) {
   // Deciding lands (or buries) someone else's words on the live site — owner only.
   if (!actor.admin) return json({ error: 'admin only' }, 403);
   if (!/^[a-f0-9]{12}$/.test(String(id || '')) || typeof approve !== 'boolean') return json({ error: 'bad request' }, 400);
-  const found = await shelfFind(env, (await shelf(env, repo)).names, name => `sug:${name}:${id}`);
+  const { names } = await shelf(env, repo);
+  const found = await shelfFind(env, names, name => `sug:${name}:${id}`);
   if (!found) return json({ error: 'not found' }, 404);
   const sug = found.value;
   if (sug.status !== 'open') return json({ error: 'already decided' }, 409);
@@ -2599,6 +2613,7 @@ async function suggestionDecide(request, env) {
     sug.edits = forgetWords(sug.edits);
     delete sug.asked;
     await found.save(sug, sug.assistant ? { expirationTtl: ASSISTANT_DECIDED_KEPT } : undefined);
+    await waitingDone(env, { names: [repo, ...names], item: suggestionItem(id) });
   };
 
   if (!approve) {

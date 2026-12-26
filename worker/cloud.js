@@ -155,6 +155,7 @@ import { ownAccounts, fourNumbers, readCosts, saveCosts, keptStripeFees } from '
 import { autoOverview, withoutAutomatic, notesPage, saveNote, previewOf, customerAuto, weekFacts, repliesWaiting, kilnSent, yesterdayStart, noteReadyLines, mailLog } from './auto-notes-admin.js';
 import { askAddress, addressFor, withAddressStates } from './address.js';
 import { countPublish, forgetEditorDays, editorDaysBySite } from './editor-days.js';
+import { waitingForAccount, setWaitingMail, forgetWaiting, answerLink } from './waiting-notices.js';
 import { alertPayments, alertStripeRefused } from './alerts.js';   // alerts.js imports notifyOwner from here
 import { askForToken } from './github-token.js';   // GitHub asked for a person's token, from another city when it turns this one away
 import { cardFailed, sendCardFailed, writesAboutCard, cardNotesSent, cardNoteAt } from './card-failed.js';   // the customer's email when a charge fails (CARD_FAILED_NOTE)
@@ -4107,7 +4108,11 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     // `address`: whether to ask this person for an address, the one waiting for its link, and whether the one in
     // use is confirmed (address.js). Left out while ADDRESS_CONFIRM is off.
     const address = await addressFor(env, sess.account_id);
-    return json({ account, operator: isCloudAdmin(sess, env), run_by: operatorFirst(env) || null, ...(welcome ? { welcome } : {}), ...(address ? { address } : {}), ...(setUp ? { set_up: setUp } : {}), sites: rows, ...(filesUploadOn(env) ? { files_upload: true } : {}), billing: billingOn(env), mail: customerMailOn(env), prepare: can, firstpass: can, editor_latest: editors.latest, hosting: can && hostingOn(env), domains, forwarding, keeps: can && keepsReady(env), brings: can && bringOn(env), looks: true, registers, ...(billingOn(env) && yearlyOn(env) ? { yearly: true } : {}), ...(cloudYearlyOn(env) ? { yearly_cloud: true } : {}), ...(ownHost ? { own_host_move: true } : {}), ...(ownHost && billingOn(env) ? { change_plan: true } : {}), ...(can && membersAreaOn(env) ? { members_area: true } : {}), ...(formsOn(env) ? { forms: true } : {}), ...(visitsOn(env) ? { visits: true } : {}), ...(tools.tokens ? { assistants: true } : {}) });
+    // `waiting_mail`: whether this person gets the email when suggestions or comments wait for them, and on each site `waiting`:
+    // how many do (and how many of them are suggestions), with the link that opens them in the editor (waiting-notices.js). Left out while WAITING_NOTICES is off.
+    const waiting = await waitingForAccount(env, sess.account_id);
+    if (waiting) for (const r of rows) { const w = waiting.sites[r.id]; r.waiting = w ? { n: w.n, suggestions: w.suggestions, panel: w.panel, link: answerLink(r.origin, w.panel, w.path) } : { n: 0 }; }
+    return json({ account, ...(waiting ? { waiting_mail: waiting.mail } : {}), operator: isCloudAdmin(sess, env), run_by: operatorFirst(env) || null, ...(welcome ? { welcome } : {}), ...(address ? { address } : {}), ...(setUp ? { set_up: setUp } : {}), sites: rows, ...(filesUploadOn(env) ? { files_upload: true } : {}), billing: billingOn(env), mail: customerMailOn(env), prepare: can, firstpass: can, editor_latest: editors.latest, hosting: can && hostingOn(env), domains, forwarding, keeps: can && keepsReady(env), brings: can && bringOn(env), looks: true, registers, ...(billingOn(env) && yearlyOn(env) ? { yearly: true } : {}), ...(cloudYearlyOn(env) ? { yearly_cloud: true } : {}), ...(ownHost ? { own_host_move: true } : {}), ...(ownHost && billingOn(env) ? { change_plan: true } : {}), ...(can && membersAreaOn(env) ? { members_area: true } : {}), ...(formsOn(env) ? { forms: true } : {}), ...(visitsOn(env) ? { visits: true } : {}), ...(tools.tokens ? { assistants: true } : {}) });
   }
 
   // Which repositories Kiln's GitHub App can reach for the person signed in:
@@ -4193,6 +4198,13 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     if (email !== '' && email !== null && !clean) return json({ error: 'That does not look like an email address. Please check it and try again.' }, 400);
     await setAddressNow(env, sess.account_id, clean);
     return json({ ok: true, email: clean });
+  }
+
+  // The owner's own switch for the email that says something waits for them (waiting-notices.js).
+  if (path === '/cloud/account/waiting' && request.method === 'POST') {
+    if (!sess) return json({ error: 'not signed in' }, 401);
+    const out = await setWaitingMail(env, sess.account_id, await request.json().catch(() => null));
+    return json(out.body, out.status);
   }
 
   // The campaign tags of the link a person followed to Kiln (utm_source, utm_medium, utm_campaign), recorded on
@@ -5442,6 +5454,7 @@ export async function handleCloud(request, env, url, path, tools = {}) {
   // very address a GitHub sign-in sends an owner to (index.js makes both).
   // The session carries no GitHub token and reaches that one repository only.
   if (path === '/cloud/sites/editor' && request.method === 'POST') {
+    const toWaiting = (await request.clone().json().catch(() => null))?.waiting === true;
     const asked = await ownedSite(request, env, url, sess, {}, { needToken: false, needAccess: false });
     if (asked.response) return asked.response;
     const { site } = asked;
@@ -5449,7 +5462,9 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     if (!kept || kept.account_id !== sess.account_id) return json({ error: EDITOR_NOT_KEPT, code: 'not_kept' }, 403);
     const opened = await openKeptEditor(env, tools, { site, accountId: sess.account_id, who: () => editorPerson(env, sess) });
     if (!opened.url) return json({ error: opened.error, code: opened.code }, opened.status);
-    return json({ ok: true, url: opened.url });
+    // { waiting: true }: pressed on what waits for them, so the editor opens there (waiting-notices.js). The sign-in stays after the #.
+    const w = toWaiting ? (await waitingForAccount(env, sess.account_id))?.sites[site.id] : null;
+    return json({ ok: true, url: w ? opened.url.replace(/\/kiln(?=#)/, answerLink('', w.panel, w.path)) : opened.url });
   }
 
   if (path === '/cloud/sites/remove' && request.method === 'POST') {
@@ -5469,6 +5484,7 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     await forgetProblems(env, site.id); await forgetFeatureUse(env, site.id);   // the problem tally and feature use go with the site
     await forgetEditorDays(env, site.id);   // and so do the days its editor was opened
     await forgetVisits(env, site.id);   // and its visitor numbers (visits.js)
+    await forgetWaiting(env, site.id);   // and what waited there for its owner (waiting-notices.js)
     await forgetPictures(env, site.id);   // and the pictures of its copy (bring.js)
     // Its owner's editing session ends with it, at once and not a minute later (keptStands).
     if (kept && site.repo) { try { await env.KILN.delete(keptStandsKey(sess.account_id, site.repo)); } catch { /* it is forgotten within the minute anyway */ } }
@@ -5980,6 +5996,7 @@ export async function handleCloud(request, env, url, path, tools = {}) {
       await forgetProblems(env, site.id); await forgetFeatureUse(env, site.id);   // the problem tally and feature use go with the site
       await forgetEditorDays(env, site.id);   // and so do the days its editor was opened
       await forgetVisits(env, site.id);   // and its visitor numbers (visits.js)
+      await forgetWaiting(env, site.id);   // and what waited there for its owner (waiting-notices.js)
       await forgetPictures(env, site.id);   // and the pictures of its copy (bring.js)
       // What the owner's own Remove does after the row is gone: their editing session ends, the site is marked as gone,
       // and for a site Kiln kept the files of, the operator gets the note that names the day its repository may be deleted.

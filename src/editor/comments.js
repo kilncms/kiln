@@ -482,7 +482,7 @@ function openComposer(point, anchor, text = '') {
     if (!text) { ta.focus(); return; }
     post.disabled = true;
     try {
-      const data = await api('/comments', { path: pagePage, text, ...(anchor && { anchor }) });
+      const data = await api('/comments', { path: pagePage, at: location.pathname, text, ...(anchor && { anchor }) });
       threads = [data.thread, ...threads];
       close();
       renderPins();
