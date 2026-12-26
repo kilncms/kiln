@@ -19,7 +19,7 @@
  */
 import { parse } from 'parse5';
 import { SOURCE_ATTR } from '../adapters/pointer.js';
-import { PIECES_ATTR, piecesRef } from './react-page.js';
+import { PIECES_ATTR, INSIDE_ATTR, piecesRef } from './react-page.js';
 
 // ─── Words in a script ───────────────────────────────────────────────────────
 
@@ -56,14 +56,47 @@ function sameSite(name, base) {
   return u.origin + u.pathname;
 }
 
-/** What a page's HTML says: { parts: Map(ref → [words]), scripts: [address] }. */
+/** The JSON value that begins at `i`, or undefined. */
+function jsonAt(text, i) {
+  let depth = 0, k = i;
+  for (; k < text.length; k++) {
+    if (text[k] === '"') { for (k++; k < text.length && text[k] !== '"'; k++) if (text[k] === '\\') k++; } else if (text[k] === '[' || text[k] === '{') depth++; else if (text[k] === ']' || text[k] === '}') depth--;
+    if (depth <= 0) break;
+  }
+  try { return JSON.parse(text.slice(i, k + 1)); } catch { return undefined; }
+}
+
+/**
+ * What a Next.js page says in its own data of marked words that are not in its HTML, such as an answer that is shut:
+ * [[ref, words]]. The data is what the server drew, in pieces that may end anywhere: `self.__next_f.push([1,"…"])`.
+ */
+function inFlight(pushed) {
+  const out = [], all = pushed.map((t) => {
+    const m = /^\s*(?:\(?self\.__next_f\s*=\s*self\.__next_f\s*\|\|\s*\[\]\)?|self\.__next_f)\.push\((\[[\s\S]*\])\)\s*;?\s*$/.exec(t);
+    try { const a = m && JSON.parse(m[1]); return a && a[0] === 1 && typeof a[1] === 'string' ? a[1] : ''; } catch { return ''; }
+  }).join('');
+  // A text that begins with a dollar sign has a second one there; with one alone it stands for something else.
+  const said = (c) => (typeof c === 'number' ? String(c) : typeof c === 'string' && !/^\$(?!\$)/.test(c) ? c.replace(/^\$\$/, '$') : null);
+  const mark = new RegExp(`"(${SOURCE_ATTR}|${INSIDE_ATTR}|${PIECES_ATTR})":("(?:[^"\\\\]|\\\\.)*"),"children":`, 'g');
+  for (let m; (m = mark.exec(all));) {
+    const children = jsonAt(all, mark.lastIndex), ref = JSON.parse(m[2]), some = m[1] === PIECES_ATTR ? piecesRef(ref) : null;
+    if (some) some.at.forEach((n, i) => { const w = said([].concat(children)[n]); if (w !== null) out.push([`${some.ref}/${i}`, w]); });
+    else if (m[1] !== PIECES_ATTR) { const w = said(children); if (w !== null) out.push([ref, w]); }
+  }
+  return out;
+}
+
+/** What a page's HTML says: { parts: Map(ref → [words]), scripts: [address] }. Words that are not shown yet are not in it. */
 export function readAppPage(html, address) {
   const parts = new Map();
   const scripts = new Set();
+  const pushed = [];
   const words = (n) => (n.nodeName === '#text' ? n.value : (n.childNodes || []).map(words).join(''));
   const walk = (n) => {
     const attrs = Object.fromEntries((n.attrs || []).map(a => [a.name, a.value]));
-    if (attrs[SOURCE_ATTR]) parts.set(attrs[SOURCE_ATTR], [...(parts.get(attrs[SOURCE_ATTR]) || []), words(n)]);
+    const one = attrs[SOURCE_ATTR] || attrs[INSIDE_ATTR];
+    if (one && words(n).trim()) parts.set(one, [...(parts.get(one) || []), words(n)]);      // a part that is shut is there without its words
+    if (n.nodeName === 'script' && !attrs.src && words(n).includes('__next_f')) pushed.push(words(n));
     // Words with tags or code beside them: any of the element's own texts may be the part that is asked for.
     const some = piecesRef(attrs[PIECES_ATTR]);
     if (some) {
@@ -78,6 +111,8 @@ export function readAppPage(html, address) {
     if (n.content) walk(n.content);
   };
   walk(parse(String(html)));
+  const shown = new Set(parts.keys());
+  if (pushed.length) for (const [ref, w] of inFlight(pushed)) if (!shown.has(ref)) parts.set(ref, [...(parts.get(ref) || []), w]);
   return { parts, scripts: [...scripts] };
 }
 

@@ -1250,7 +1250,9 @@ async function runSafetyNet(browser, size) {
   if (phone && keys.length) {
     const key2 = keys[keys.length - 1];
     const second = page.locator(`[data-cms-repeat="${key2}"] > .kiln-repeat-item`).nth(1);
-    await second.scrollIntoViewIfNeeded();
+    // Clear of the site's own header, which stays at the top: a button under it is put away on purpose.
+    await second.evaluate(el => window.scrollBy({ top: el.getBoundingClientRect().top - 160, behavior: 'instant' }));
+    await page.waitForTimeout(400);
     await second.locator('.kiln-ctl-more').tap({ timeout: 8000 }).catch(async (err) => {
       // Said in full: it has happened on GitHub's machines and nowhere else.
       await shot('no-tap');
@@ -7450,7 +7452,42 @@ async function runReact(browser, size) {
     check(scope, 'a part cannot be left empty', now.text === 'Loaves for quiet Sundays at home' && /was not kept/.test(await statusLine(page)), `${JSON.stringify(now)} ${await statusLine(page)}`);
     await publish(page);
     const is = JSON.parse(worker.files[PARTS]);
-    check(scope, 'Publish writes each part in its place', worker.commits.length === 1 && worker.commits[0].edits.length === 4 && !worker.commits[0].skipped.length && JSON.stringify(is) === JSON.stringify({ h2: ['Loaves for ', ' Sundays at home'], em: 'quiet', p: [' Open ', ' days every week'], b: 'Now:', key: [' Show the holidays'] }), JSON.stringify(is));
+    check(scope, 'Publish writes each part in its place', worker.commits.length === 1 && worker.commits[0].edits.length === 4 && !worker.commits[0].skipped.length && JSON.stringify(is) === JSON.stringify({ h2: ['Loaves for ', ' Sundays at home'], em: 'quiet', p: [' Open ', ' days every week'], b: 'Now:', key: [' Show the holidays'], foldTrigger: 'How long does a loaf keep?', foldContent: 'Three days, in a cloth.' }), JSON.stringify(is));
+  });
+
+  // ── a question and its answer, whose parts show the words somewhere inside themselves ──
+  for (const start of [AT, `${AT}served`]) await visit(start, async ({ page, worker, shot }) => {
+    const Q = `${PARTS}#/foldTrigger`, A = `${PARTS}#/foldContent`;
+    const arrow = page.locator('.fold-key svg'), inFold = () => page.locator('.fold').evaluate(el => ({ text: el.textContent, marks: el.querySelectorAll('[data-kiln-source], .kiln-field, .kiln-source-field').length, seen: !el.hidden }));
+    await part(page, Q).waitFor({ timeout: 15000 });
+    check(scope, 'an answer that is shut has nothing to edit yet', (await part(page, A).count()) === 0 && !(await inFold()).seen);
+    await open(page, Q); await page.keyboard.press(all); await page.keyboard.type('Does it keep for a week or for less than that?');
+    let now = [await shows(page, Q), await inFold()];
+    check(scope, 'a question’s words are typed, spaces too, and it stays shut', now[0]?.typing && now[0].text === 'Does it keep for a week or for less than that?' && !now[1].seen && await arrow.isVisible(), JSON.stringify(now));
+    await press(arrow); await page.waitForTimeout(200);
+    now = [await shows(page, Q), await inFold()];
+    check(scope, 'its arrow keeps the words and opens the answer', now[0]?.staged && !now[0].typing && now[1].seen && now[1].text === 'Three days, in a cloth.', JSON.stringify(now));
+    await retype(page, A, 'Four days, in a cloth.');
+    await shot('question');
+    await press(arrow); await page.waitForTimeout(150); await press(arrow); await page.waitForTimeout(200);
+    now = [await shows(page, A), await inFold()];
+    check(scope, 'the answer’s words are there when it is opened again', now[0]?.staged && now[0].text === 'Four days, in a cloth.' && now[1].marks === 1, JSON.stringify(now));
+    await useIt(page, `${PARTS}#/key/0`);
+    now = await inFold();
+    check(scope, 'words of the app’s own in the same place are not taken for the answer', now.text === '1970' && now.marks === 0, JSON.stringify(now));
+    await useIt(page, `${PARTS}#/key/0`);
+    now = [await shows(page, A), await inFold()];
+    check(scope, 'and the answer comes back with its edit', now[0]?.staged && now[0].text === 'Four days, in a cloth.', JSON.stringify(now));
+    if (size.width >= 1000) {
+      await press(page.locator('#kiln-publish-quick')); await press(page.locator('#kiln-pubsheet-phone'));
+      await page.locator('.kiln-ps-phone--there iframe').waitFor({ timeout: 8000 }).catch(() => {});
+      const seen = await page.locator('.kiln-ps-phone iframe').evaluate(f => f.contentDocument.body.innerText).catch(String);
+      check(scope, '“See it on a phone” shows the app as it is drawn, with the edits', /Four days, in a cloth\./.test(seen) && /Does it keep for a week/.test(seen) && /slow/.test(seen), seen.slice(0, 300));
+      await page.keyboard.press('Escape'); await page.waitForTimeout(300);
+    }
+    await publish(page);
+    const is = JSON.parse(worker.files[PARTS]);
+    check(scope, 'Publish writes the question and the answer', is.foldTrigger === 'Does it keep for a week or for less than that?' && is.foldContent === 'Four days, in a cloth.' && worker.commits[0].edits.length === 2 && !worker.commits[0].skipped.length, JSON.stringify(worker.commits));
   });
 
   await visit(`${AT}served`, async ({ page, worker, shot }) => {
@@ -7530,7 +7567,7 @@ try {
   // a page a generator built: a field someone else changed, the site's real pages, and what a suggest-only or comment-only editor is offered
   for (const size of [SIZES[0], SIZES[1]]) await guarded(`${size.width}x${size.height} generated   `, () => runGenerated(browser, size));
   // an app React draws: typing while it draws, parts that come and go, pages with no load, and when a change is on the site
-  for (const size of SIZES.slice(0, 3)) await guarded(`${size.width}x${size.height} react       `, () => runReact(browser, size));
+  for (const size of SIZES.slice(0, 3).filter(z => !process.env.UI_CHECK_WIDTH || z.width === Number(process.env.UI_CHECK_WIDTH))) await guarded(`${size.width}x${size.height} react       `, () => runReact(browser, size));   // UI_CHECK_WIDTH=390: one of them, so that three can run side by side
   // formatted text from a content file: the toolbar, a bold word, a new item, a table that takes no typing, the file's own Markdown
   for (const size of [SIZES[0], SIZES[1]]) await guarded(`${size.width}x${size.height} formatted   `, () => runFormatted(browser, size));
   // pictures and link addresses from a content file: replaced, described, checked against the site's schema, the pictures committed first

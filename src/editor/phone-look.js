@@ -49,6 +49,23 @@ export function newTrouble(before, after, phone = PHONE) {
 }
 export const saysTrouble = (kind) => SAYS[kind];
 
+/**
+ * A page as it stands in the browser, as a file: without what `chrome` names,
+ * with the rules a script put into its style sheets, and free to be scrolled.
+ */
+export function drawnPage(doc, chrome) {
+  const page = doc.documentElement.cloneNode(true);
+  const rules = (sheet) => { try { return [...sheet.cssRules].map(r => r.cssText).join('\n'); } catch { return ''; } };
+  const copies = page.querySelectorAll('style');
+  doc.querySelectorAll('style').forEach((s, i) => { if (!s.textContent.trim() && s.sheet && copies[i]) copies[i].textContent = rules(s.sheet); });
+  for (const sheet of doc.adoptedStyleSheets || []) { const s = doc.createElement('style'); s.textContent = rules(sheet); page.querySelector('head').append(s); }
+  page.querySelectorAll(chrome).forEach(n => n.remove());
+  const body = page.querySelector('body');
+  body.style.removeProperty('overflow');
+  body.removeAttribute('data-scroll-locked');
+  return `<!doctype html>${page.outerHTML}`;
+}
+
 /** The page's file as a page that stands still: no scripts, frames, counters or things that start by themselves. */
 function stillPage(html, address) {
   const doc = new DOMParser().parseFromString(html, 'text/html');
@@ -171,6 +188,8 @@ function measure(frame, parts) {
 /**
  * deps: {
  *   address()   the page's own address: its file is read there, once per page
+ *   drawn()     optional, for an app that draws its page itself: the page as it is now, as a
+ *               file (drawnPage). Its own file has no words in it, or none but the published ones
  *   parts()     → [{ id, sel, before: { html | text, attrs }, after: {…} }], the edits
  *               as they are now; `sel` finds the part in the page's file
  *   file(html)  optional: the page's file with the sections in it that were added, and
@@ -181,7 +200,8 @@ function measure(frame, parts) {
  */
 export function phoneLook(deps) {
   let file = null;
-  const page = () => {
+  const page = async () => {
+    if (deps.drawn) return deps.drawn();
     file ||= (async () => {
       const res = await fetch(deps.address(), { credentials: 'same-origin' });
       if (!res.ok || !/html/i.test(res.headers.get('content-type') || 'html')) return null;

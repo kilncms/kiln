@@ -6,6 +6,16 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+- **Questions and answers in a React app can be edited.** Lovable, Bolt and v0 make them with ready-made parts
+  (shadcn/ui's accordion) that show their words beside an arrow or inside a box of their own. A click on a question types
+  in it, its arrow opens the answer, and an answer that is shut keeps its edit. The items of a menu and the words of a tab
+  are taken too. In an app that is set up already, press "Mark what can be edited" once more.
+
+### Fixed
+- "See it on a phone" showed an empty phone in an app made with Vite, and the old words of some texts in other apps. It
+  shows the page as it is drawn, with your edits.
+
 ## [0.21.0] - 2026-12-26
 
 ### Added

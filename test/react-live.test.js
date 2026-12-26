@@ -24,6 +24,34 @@ test('words are found however a build wrote them', () => {
   assert.equal(countWords(plainScript('a=""'), ''), 0);
 });
 
+test('words a Next.js page has in its data and does not show yet, such as an answer that is shut', () => {
+  const at = 'src/kiln/components/Faq.json#/faqs', here = 'https://bakery.example/faq';
+  const row = JSON.stringify(['$', '$L5', null, { value: 'a', children: [
+    ['$', '$L6', null, { className: 'text-left', 'data-kiln-inside': `${at}/0/q`, children: 'Do you deliver?' }],
+    ['$', '$L7', null, { 'data-kiln-inside': `${at}/0/a`, children: 'Only on "good" Saturdays, <br> at $5.' }],
+    ['$', '$L7', null, { 'data-kiln-inside': `${at}/1/a`, children: '$$5 a loaf.' }],
+    ['$', '$L7', null, { 'data-kiln-inside': `${at}/2/a`, children: '$L9' }],
+    ['$', 'p', null, { 'data-kiln-pieces': 'src/kiln/components/Faq.json#/p?at=0,2', children: ['Ring ', ['$', 'b', null, { children: 'us' }], ' today'] }],
+    ['$', 'p', null, { 'data-kiln-source': 'src/kiln/components/Faq.json#/late', children: 7 }],
+  ] }]);
+  const cut = row.indexOf('Saturdays') + 4, push = (s) => `<script>self.__next_f.push(${JSON.stringify([1, s]).replace(/</g, '\\u003c')})</script>`;
+  const { parts } = readAppPage(`<h3><button data-kiln-inside="${at}/0/q">Do you deliver?<svg></svg></button></h3><div hidden data-kiln-inside="${at}/0/a"></div>
+    <script>(self.__next_f=self.__next_f||[]).push([0])</script>${push(`5:I["x"]\n6:${row.slice(0, cut)}`)}${push(row.slice(cut) + '\n')}<script>self.__next_f.push(not json)</script>`, here);
+  assert.deepEqual([...parts], [
+    [`${at}/0/q`, ['Do you deliver?']], [`${at}/0/a`, ['Only on "good" Saturdays, <br> at $5.']], [`${at}/1/a`, ['$5 a loaf.']],
+    ['src/kiln/components/Faq.json#/p/0', ['Ring ']], ['src/kiln/components/Faq.json#/p/1', [' today']], ['src/kiln/components/Faq.json#/late', ['7']],
+  ], 'what the page shows is asked first, and what only stands for something else is left out');
+  assert.deepEqual([...readAppPage(`<div hidden data-kiln-inside="${at}/0/a"></div>`, here).parts], [], 'a shut answer with no data says nothing, rather than that its words are gone');
+});
+
+test('a shut answer is live when a new script has its words', async () => {
+  const ref = 'src/kiln/components/Faq.json#/faqs/0/a', html = (n) => `<div data-kiln-inside="${ref}"></div><script src="/assets/index-${n}.js"></script>`;
+  const js = { a1b2c3d4: 'x={a:"Only on Saturdays."}', e5f6a7b8: 'x={a:"Every day."}' };
+  const look = (n) => lookLive({ edits: [{ ref, value: 'Every day.', was: 'Only on Saturdays.', page: SITE }], here: SITE, getPage: async () => html(n), getScript: async (u) => js[/-(\w+)\.js/.exec(u)[1]] ?? null, before: new Map([[`${SITE}assets/index-a1b2c3d4.js`, js.a1b2c3d4]]) });
+  assert.equal(await look('a1b2c3d4'), false);
+  assert.equal(await look('e5f6a7b8'), true);
+});
+
 test('scripts named in scripts, from the folder they are in', () => {
   const at = `${SITE}app/assets/index-a1b2c3d4.js`;
   assert.deepEqual(scriptsNamedIn('m.f=["assets/About-x1y2z3w4.js","assets/a.css"];import("./Map-11223344.js");"https://cdn.example/x.js"', at), [`${SITE}app/assets/About-x1y2z3w4.js`, `${SITE}app/assets/Map-11223344.js`]);

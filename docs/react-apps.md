@@ -80,6 +80,10 @@ folder such as `app/[locale]`, an app served under an address of its own
 - Change headings, paragraphs, button and link words, labels, and the words of
   items in a list the code writes out. Bold and italic words in a sentence are
   edited where they stand.
+- Change questions and answers in an accordion, the words of tabs and the items
+  of a menu, as Lovable, Bolt and v0 make them (shadcn/ui). A click on a
+  question types in it; its arrow opens the answer.
+- Look at the page on a phone before publishing.
 - Undo and redo, reload without losing what was typed, publish several texts
   together, schedule a publish, see History and go back to an earlier version.
 - If somebody else changed the same words in the meantime, Kiln shows both and
@@ -88,7 +92,7 @@ folder such as `app/[locale]`, an app served under an address of its own
 What stays in the code, and Kiln says so when it counts:
 
 - words that come from a database or are worked out by the app,
-- words one part of the app hands to another,
+- most words one part of the app hands to another,
 - pictures, the addresses of links, new or removed list items, new pages, the
   page's title and description, and the look.
 

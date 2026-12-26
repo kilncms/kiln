@@ -3,7 +3,8 @@
 What Lovable or Bolt would make, after its words were moved into words files
 (`src/kiln/`). `built/` is its build, committed, so the check needs no React
 installed: two pages with moving between them and no load, a list, a row of
-tabs that shows every text in one element, an accordion, and one page drawn
+tabs that shows every text in one element, an accordion, a question and answer whose parts show their words
+inside themselves (as shadcn's do), and one page drawn
 on a server (`served.html`), which React takes over late on purpose.
 
 `node scripts/ui-check.mjs <url> --only react` serves it at `/uicheck-react/`.

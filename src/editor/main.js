@@ -30,7 +30,7 @@ import { SOURCE_ATTR, parseSourceRef, safeSourcePath } from '../adapters/pointer
 import { uploadProblem, fileRefusalText, UPLOAD_MAX_BYTES, FILE_MESSAGES } from '../file-policy.js';
 import { generatorSignals } from '../adapters/detect.js';
 import { isWordsFile, placeName } from '../adapters/words-file.js';
-import { drawnByReact, reactReady, reactHas, drawnWords, pressable, press, NOT_IN_APPS, PUT_TOGETHER, PIECES_ATTR, wrapPieces, isPiece, settlePiece, keepEdges } from './react-page.js';
+import { drawnByReact, reactReady, reactHas, drawnWords, pressable, onIconBeside, press, NOT_IN_APPS, PUT_TOGETHER, PIECES_ATTR, INSIDE_ATTR, wrapPieces, wrapInside, insideGone, isPiece, settlePiece, keepEdges } from './react-page.js';
 import { lookLive, savedStands, firstWords, keepWords, keepSaved, standsAt, readScripts, scriptsNow, ownHosting, appStanding, appSays, nextLook, APP_WATCH_MS, APP_KEPT_MS } from './react-live.js';
 import {
   scanSourceRefs, groupSourceEdits, matchAppliedRefs, matchSkippedRefs, resolveBuildState,
@@ -58,7 +58,7 @@ import { initAssist, openAssistMenu, assistAltText, draftFill } from './assist.j
 import { initBlocks } from './blocks.js';
 import { publishLabel, editCommitMessage, setCommitMessage, setCommitLine, goingLiveLabel, TAKES, sayLonger, initGuide, guideSync, guidePublished, guideUndone, guideWaiting, START_URL, START_LABEL } from './firstrun.js';
 import { revertPublish, publishRecord, restage } from './undo-publish.js';
-import { phoneLook, saysTrouble } from './phone-look.js';
+import { phoneLook, saysTrouble, drawnPage } from './phone-look.js';
 import { withAlt, withoutLink, withHref, meantPage, meantPart } from './warning-fixes.js';
 import { BUILD_FAILED_LINE, buildFailedCopy, causeOf, takeBack as takeChangeBack, TAKEN_BACK, TAKEN_BACK_CHANGED, TAKEN_BACK_MANY } from './build-failed.js';
 import { latestStamp, isStale, UPDATE_COMMAND } from './update-check.js';
@@ -308,6 +308,7 @@ let reactOn = false;                  // the marked words of this page are kept 
 const reactDressed = new WeakMap();   // element → the reference it was last given
 const reactSaved = new Map();         // ref → { was: [words], value }: published from this browser, not in the running script (reactKeep)
 let reactWatcher = null;              // the MutationObserver
+let reactFinger = null;               // where a finger was last set down, or null after a mouse
 let reactPassing = null;              // the element "Press the button" is pressing: this one click is the app's
 let reactLater = null, reactLaterN = 0;   // marked elements React has not taken over yet are looked for again
 let reactUnsure = null;               // an earlier visit's publish, until one of its texts is seen (settleReact)
@@ -4164,6 +4165,7 @@ function editsForPhone() {
 function phoneFor() {
   if (isMobileEditor() || (!editsForPhone().length && !state.pendingStructural.length)) return null;
   phoneLooker ||= phoneLook({ address: () => location.href.split('#')[0], parts: editsForPhone,
+    drawn: reactOn ? () => drawnPage(document, `${KILN_CHROME},style[data-kiln]`) : null,
     // Sections added or taken out, and forms made to work, as Publish will write them (a form Kiln does not keep yet too).
     file: (html) => applyStructural(html, state.pendingStructural.map(({ form, ...op }) => op)),
     pictures: () => new Map([...document.querySelectorAll('img[data-kiln-src]')].map(i => [i.getAttribute('data-kiln-src'), i.src])) });
@@ -5339,8 +5341,10 @@ async function initReactFields() {
   state.sourceCaps = await fetchSourceCaps();
   reactOn = true;
   besideAppDialogs({ win: window, doc: document, chrome: KILN_CHROME, escape: escapeKiln });
+  window.addEventListener('pointerdown', (e) => { reactFinger = e.pointerType === 'touch' ? [e.clientX, e.clientY] : null; }, true);
+  const words = (e) => e.target.closest(`.kiln-field[${SOURCE_ATTR}]`);
   quietPointer({ win: window, chrome: KILN_CHROME, typing: () => sourceActive?.el || null,
-    takes: (e) => !reactPassing && !e.metaKey && !e.ctrlKey && !!e.target.closest(`.kiln-field[${SOURCE_ATTR}]`) });
+    takes: (e) => !reactPassing && !e.metaKey && !e.ctrlKey && !!words(e) && !(reactFinger && onIconBeside(words(e), ...reactFinger)) });
   // What was published from this browser and is not in the running script yet: shown wherever its element comes.
   for (const rec of readBuilds()) keepSaved(reactSaved, rec.files);
   reactLook();
@@ -5353,7 +5357,7 @@ async function initReactFields() {
     reactLook();
     if (moved && sourceActive === a && a.el.isConnected) { if (!a.surface.contains(document.activeElement)) a.surface.focus(); putCaret(a.surface, a.caret); }
   });
-  reactWatcher.observe(document.documentElement, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: [SOURCE_ATTR, PIECES_ATTR, 'class'] });
+  reactWatcher.observe(document.documentElement, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: [SOURCE_ATTR, PIECES_ATTR, INSIDE_ATTR, 'class'] });
   document.addEventListener('selectionchange', () => { if (sourceActive?.surface) keepCaret(sourceActive); });
   document.addEventListener('click', (e) => {
     if (sourceActive && !sourceActive.el.contains(e.target) && !e.target.closest('#kiln-toolbar') && !e.target.closest('.kiln-keeps-edit') && !e.target.closest('#kiln-modal')) {
@@ -5388,8 +5392,8 @@ function reactMatters(r) {
   if (r.type === 'attributes') return r.attributeName !== 'class' || r.target.hasAttribute(SOURCE_ATTR);
   const at = r.target.nodeType === 1 ? r.target : r.target.parentElement;
   if (!at || isKilnChrome(at) || sourceActive?.el.contains(at)) return false;
-  if (at.closest(`[${SOURCE_ATTR}]`)) return true;
-  const marked = `[${SOURCE_ATTR}],[${PIECES_ATTR}]`;
+  if (at.closest(`[${SOURCE_ATTR}],[${INSIDE_ATTR}]`)) return true;
+  const marked = `[${SOURCE_ATTR}],[${PIECES_ATTR}],[${INSIDE_ATTR}]`;
   return at.hasAttribute(PIECES_ATTR) || [...r.addedNodes, ...r.removedNodes].some(n => n.nodeType === 1 && (n.matches(marked) || n.querySelector(marked)));
 }
 
@@ -5404,7 +5408,15 @@ function reactLook() {
     if (!own) dressReact(el, el.getAttribute(PIECES_ATTR), null, true);
     else for (const p of own) if (sourceActive?.el !== p) settlePiece(p);
   }
-  const all = [...document.querySelectorAll(`[${SOURCE_ATTR}],[${PIECES_ATTR}]`)].filter(el => !isKilnChrome(el));
+  // A part that shows its words inside itself: the element there that holds them is the one to click.
+  for (const el of document.querySelectorAll(`[${INSIDE_ATTR}]`)) {
+    if (isKilnChrome(el) || !reactHas(el)) continue;
+    const own = wrapInside(el, SOURCE_ATTR);
+    if (!own) dressReact(el, el.getAttribute(INSIDE_ATTR), null, true);
+    else for (const p of own) if (isPiece(p) && sourceActive?.el !== p) settlePiece(p);
+  }
+  for (const el of document.querySelectorAll(`[${SOURCE_ATTR}]`)) if (insideGone(el, SOURCE_ATTR)) el.removeAttribute(SOURCE_ATTR);
+  const all = [...document.querySelectorAll(`[${SOURCE_ATTR}],[${PIECES_ATTR}],[${INSIDE_ATTR}]`)].filter(el => !isKilnChrome(el));
   const has = (el) => isPiece(el) || reactHas(el);
   reactAnySeen = reactAnySeen || all.some(has);
   const els = (reactAnySeen ? all.filter(has) : all).filter(el => el.hasAttribute(SOURCE_ATTR));
@@ -5430,7 +5442,7 @@ function reactLook() {
   }
   // An element React kept and gave words that are not marked: nothing of the editor's stays on it.
   for (const el of document.querySelectorAll('.kiln-source-field')) {
-    if (reactDressed.has(el) && !isPiece(el) && !el.hasAttribute(SOURCE_ATTR) && !el.hasAttribute(PIECES_ATTR)) undressReact(el);
+    if (reactDressed.has(el) && ![SOURCE_ATTR, PIECES_ATTR, INSIDE_ATTR].some(a => el.hasAttribute(a))) undressReact(el);
   }
   const now = new Map();
   for (const el of els) {
@@ -5527,6 +5539,10 @@ function reactClicked(e) {
   if (reactPassing && (el === reactPassing || reactPassing.contains(el) || el.contains(reactPassing))) return;   // "Press the button"
   const part = pressable(e.target);
   if ((e.metaKey || e.ctrlKey) && part) return;
+  if (e.detail && reactFinger && onIconBeside(el, ...reactFinger)) {   // the arrow was meant, as with a mouse
+    if (sourceActive?.el === el) commitSourceEdit({ away: true });
+    return;
+  }
   const why = sourceLockWhy.get(el);
   if (why) {
     setStatus(why, 'idle', { hold: 9000 });

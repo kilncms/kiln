@@ -15,9 +15,9 @@ export async function sameCode(path, before, after, words) {
   const kind = path.endsWith('.tsx') ? 'tsx' : 'jsx';
   const a = await js(before, kind);
   let b = await js(after, kind);
-  const added = new Set([...b.matchAll(/"data-kiln-source": `[^`]*`/g)].flatMap(m => [...m[0].matchAll(/\$\{([\w$]+)\}/g)].map(x => x[1])));
+  const added = new Set([...b.matchAll(/"data-kiln-(?:source|inside)": `[^`]*`/g)].flatMap(m => [...m[0].matchAll(/\$\{([\w$]+)\}/g)].map(x => x[1])));
   b = b.replace(/^import kilnWords from "[^"]+";\n/m, '')
-    .replace(/,? ?"data-kiln-(?:source|pieces)": (?:"[^"]*"|`[^`]*`)/g, '')
+    .replace(/,? ?"data-kiln-(?:source|pieces|inside)": (?:"[^"]*"|`[^`]*`)/g, '')
     .replace(/kilnWords((?:\.[\w$]+|\[\d+\])+)/g, (_, p) => JSON.stringify(at(words, p)));
   const was = plain(a);
   for (const n of added) if (!was.includes(JSON.stringify({ type: 'Identifier', name: n }))) b = b.replaceAll(`, ${n}) =>`, ') =>').replaceAll(`, ${n}) {`, ') {');   // an index the change added
