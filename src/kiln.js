@@ -100,9 +100,9 @@
   /**
    * An app that could not draw itself. For a second or two after a publish a host may send the new page while the
    * script it names is not there yet, and then the page stays white. It is loaded again, three times at most. Only
-   * when it is certain: nothing is on the page, and what the browser got for the app's script is no script.
-   * The same when a visitor has the app open while it is published and a part of it that is fetched later is gone
-   * (Vite says so); not while somebody edits, who may be in the middle of a sentence.
+   * when it is certain: nothing is on the page, and what the browser got for the app's script is no script. Never
+   * when a part the app fetches later is missing (vite:preloadError): the page is there, and may hold a message
+   * somebody is writing.
    */
   function comeBack() {
     function again() {
@@ -113,7 +113,6 @@
         setTimeout(function () { location.reload(); }, tried.length * 900);
       } catch (e) { /* nothing can be remembered here: better a white page than one that loads for ever */ }
     }
-    window.addEventListener('vite:preloadError', function () { if (!document.getElementById('kiln-fab')) again(); });
     function look() {
       var s = document.querySelector('script[type="module"][src]');
       if (!s || !window.fetch || s.src.indexOf(location.origin + '/') || ![].every.call(document.body.children, function (n) { return /^(SCRIPT|STYLE|LINK|NOSCRIPT|TEMPLATE)$/.test(n.tagName) || /^kiln/.test(n.id) || (!n.firstElementChild && !n.textContent.trim()); })) return;

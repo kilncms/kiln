@@ -129,15 +129,18 @@ export function sheetParts(kind, { was, value, before = '', after = '' }) {
 // ─── On the page ─────────────────────────────────────────────────────────────
 
 const SOLID = 'a, button, input, select, textarea, label, summary, video, audio, iframe, canvas, svg, img, object, embed, [role="button"], [contenteditable]';
+const getsPress = (el, doc) => el !== doc.body && el !== doc.documentElement && doc.defaultView?.getComputedStyle(el).position === 'fixed';
 /**
  * The picture at x, y that lies under something with nothing in it: the shade
  * over a photograph, the empty part of the box that holds the words on it.
- * Null when anything a person can read or press is above it.
+ * Null when anything a person can read or press is above it, or something laid over the whole screen, as the dark behind
+ * an open menu or a window is: a press there closes that, and is the app's.
  */
 export function pictureUnder(doc, x, y, { chrome, ours }) {
   for (const el of doc.elementsFromPoint(x, y)) {
     if (el.closest(chrome)) return null;
     if (ours(el)) return el;
+    if (getsPress(el, doc)) return null;
     if (el.matches(SOLID) || [...el.childNodes].some(n => n.nodeType === 3 && /\S/.test(n.data))) return null;
   }
   return null;
@@ -284,8 +287,9 @@ export function appPlaces(o) {
   /** A description or an address as typed: staged when it changed and may stand there, else why not is said. */
   function put(p, typed) {
     if (!p || typed === null || typed === undefined || !state.sourceBase.has(p.ref)) return;
-    const v = p.kind === 'href' ? typedAddress(p.name, typed) : String(typed).replace(/\s+/g, ' ').trim();
-    if (v === value(p)) return;
+    const spaced = (t) => String(t).replace(/\s+/g, ' ').trim();
+    const v = p.kind === 'href' ? typedAddress(p.name, typed) : spaced(typed);
+    if (v === value(p) || (p.kind !== 'href' && v === spaced(value(p)))) return;   // two spaces in the code are nobody's change
     const no = p.kind === 'href' ? linkProblem(p.name, v) : null;
     if (no) { o.say(`${v ? `“${v.slice(0, 40)}”` : 'That'} was not kept. ${no}`, 'error', { hold: 12000 }); return; }
     stage(p.ref, v);
@@ -346,10 +350,13 @@ export function appPlaces(o) {
   function start() {
     const ours = (el) => pictures.has(el) && el.classList.contains('kiln-field');
     const at = (e) => (e.target.closest?.(`.kiln-field, .kiln-source-locked, ${o.chrome}`) ? null : pictureUnder(doc, e.clientX, e.clientY, { chrome: o.chrome, ours }));
+    // The press has to begin over the picture too: a window that goes at the first touch has gone when the click comes.
+    let begun = null;
+    doc.addEventListener('pointerdown', (e) => { begun = at(e); }, true);
     doc.addEventListener('click', (e) => {
       if (!e.detail || e.button || e.metaKey || e.ctrlKey || o.busy()) return;   // not a finger or a mouse; or it closes what is open
       const img = at(e);
-      if (!img) return;
+      if (!img || img !== begun) return;
       e.preventDefault(); e.stopPropagation();
       openPicture(img);
     }, true);

@@ -119,7 +119,7 @@ import { listAsFile, ListLoss, LIST_NOT_WHOLE, LIST_NOT_WHOLE_DRAFT } from './li
 import { holdsBlocks, BLOCK_CMDS, NO_LIST_HERE, NO_FORMAT_HERE, NO_LIST_TITLE, holdsBlockMarkup, inlineHtml, isBlockTag } from './one-paragraph.js';
 import { richHtml, headingsOf } from './paste-rich.js';
 import { newWords, newDetails } from './new-words.js';
-import { pressList, afterUndo, backspaceInList, endOf, holdsLoose, tidyTyped, withoutLooks, newSteps } from './list-button.js';
+import { pressList, afterUndo, backspaceInList, endOf, holdsLoose, pressedLook, tidyTyped, withoutLooks, newSteps } from './list-button.js';
 import { notForText, showAsKept } from './looks.js';
 import { askFirst, askWhich, tell, ownDialogCopy } from './own-dialogs.js';
 import { offersWholePage, wholePagePass, wholePageWrite, wholePageCopy, wholePageMessage, servesMarks, wholePageNote, fileIsBehind,
@@ -277,7 +277,7 @@ const state = {
 // stack works at the "committed change" level, like Canva's.
 const editHistory = { undo: [], redo: [] };
 let undoBucket = null;   // when set, stagePending records into this composite entry
-let openedWith = { loose: true, was: null, steps: newSteps() };   // the part being typed in, as it was opened (did it hold words in no paragraph?), and what the list buttons did (list-button.js)
+let openedWith = { loose: true, was: null, pressed: new Set(), steps: newSteps() };   // the part being typed in: as it was opened (did it hold words in no paragraph? every look that is its own), the looks pressed for since, and what the list buttons did (list-button.js)
 let activeOriginalHtml = null;   // the currently-edited element's own pre-edit HTML, as the file would hold it (for Esc)
 
 /** Group several stagePending calls into ONE undo entry (e.g. a multi-section restore). */
@@ -2186,7 +2186,9 @@ document.addEventListener('pointerup', (e) => {
   const from = tapFrom;
   tapFrom = null;
   if (!from || Math.hypot(e.clientX - from.x, e.clientY - from.y) > 10) return;
-  if (!e.target.closest?.('.kiln-item-ctl')) closeItemControls();
+  // A button gets its click, and the bar folds then. Folding it now moves the page under the finger, and Safari
+  // gave the click to what had come to lie there: Undo did nothing.
+  if (!e.target.closest?.('.kiln-item-ctl, button, a[href], input, select, textarea, [role="button"]')) closeItemControls();
 }, true);
 
 /** Comma-tags on a repeat block → visitors get automatic filter pills. */
@@ -2705,6 +2707,15 @@ function stageContainer(container, key) {
   stagePending(key, { html, lost });
 }
 
+/**
+ * A part as it is opened: on the page, where the site's scripts may have written a look anew; as the file has it; and
+ * as it was before what is staged for it. A look that stands in one of the three is not the browser's (withoutLooks).
+ */
+function opening(el, key = null) {
+  const was = [el.innerHTML, key && activeOriginalHtml, key && state.undoBase.get(key)].filter(h => typeof h === 'string');
+  return { loose: holdsLoose(el), was: was.join('\n'), pressed: new Set(), steps: newSteps() };
+}
+
 function startEditing(el, key) {
   // COMMIT the previous field, don't cancel it. Clicking from one field straight
   // into another never reaches the document-level click-away commit (the new
@@ -2733,7 +2744,7 @@ function startEditing(el, key) {
   // Enter makes a paragraph in every browser (Chrome and Firefox would make a <div>, which is not kept)
   try { document.execCommand('defaultParagraphSeparator', false, 'p'); } catch { /* an older browser: tidyTyped reads a <div> as a paragraph */ }
   el.focus();
-  openedWith = { loose: holdsLoose(el), was: el.innerHTML, steps: newSteps() };
+  openedWith = opening(el, key);
   window.getSelection().collapse(...endOf(el));
   renderToolbar(el, key);
 }
@@ -3114,6 +3125,8 @@ document.addEventListener('beforeinput', (e) => {
   pressList(el, cmd, browserList());
 }, true);
 document.addEventListener('input', (e) => {
+  const look = pressedLook(e.inputType);
+  if (look) openedWith.pressed.add(look);
   const el = richPartAt(e.target);
   if (!el) return;
   if (/^history/.test(e.inputType || '')) afterUndo(el, e.inputType, browserList());
@@ -3128,7 +3141,7 @@ document.addEventListener('input', (e) => {
  */
 function asHeld(box, el) {
   if (holdsBlocks(el.tagName)) return tidyTyped(box, state.active === el ? openedWith : {}).innerHTML;
-  if (state.active === el && openedWith.was !== null) withoutLooks(box, openedWith.was);
+  if (state.active === el && openedWith.was !== null) withoutLooks(box, openedWith.was, openedWith.pressed);
   return holdsBlockMarkup(box) ? inlineHtml(box) : box.innerHTML;
 }
 /** The part's inside now, or `html` in its place, as the part can hold it; the editor's own controls aside. */
@@ -6100,7 +6113,7 @@ async function startRichSource(el, ref, parsed) {
   try { document.execCommand('defaultParagraphSeparator', false, 'p'); } catch { /* an older browser: a DIV is read as a paragraph */ }
   el.addEventListener('beforeinput', guardKept);
   el.focus();
-  openedWith = { loose: holdsLoose(el), was: el.innerHTML, steps: newSteps() };
+  openedWith = opening(el);
   window.getSelection().collapse(...endOf(el));
   richToolbar(el, parsed);
 }

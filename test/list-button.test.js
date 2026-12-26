@@ -9,7 +9,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { linesOf, placeOf, pointOf, endOf, pressList, afterUndo, backspaceInList, holdsLoose, tidyTyped, withoutLooks, newSteps } from '../src/editor/list-button.js';
+import { linesOf, placeOf, pointOf, endOf, pressList, afterUndo, backspaceInList, holdsLoose, tidyTyped, withoutLooks, pressedLook, newSteps } from '../src/editor/list-button.js';
 import { page } from './tiny-dom.js';
 
 const UL = 'insertUnorderedList', OL = 'insertOrderedList';
@@ -178,12 +178,24 @@ test('withoutLooks: the same in a part that is one line', () => {
   assert.equal(kept('<img style="width: 40%;" src="/a.webp"> <i class="icon" style="color: red;"></i>', '<i class="icon" style="color: red;"></i>'), '<img style="width: 40%;" src="/a.webp"> <i class="icon" style="color: red;"></i>');
 });
 
+test('withoutLooks: what the page had anywhere stays, declaration by declaration, and what somebody pressed for', () => {
+  const kept = (html, was = '', pressed = []) => withoutLooks(page(`<h1>${html}</h1>`), was, new Set(pressed)).innerHTML;
+  const was = 'Fresh <span style="color: red; opacity: 1;">bread</span>\nFresh <span style="color:red">bread</span>';
+  assert.equal(kept('Fresh <span style="color:red">bread</span>!', was), 'Fresh <span style="color:red">bread</span>!', 'as the file has it, while a script wrote it anew on the page');
+  assert.equal(kept('Fresh <b><span style="color: red; font-size: 32px;">bread</span></b>', was), 'Fresh <b><span style="color: red;">bread</span></b>', 'the browser wrote the color anew, and a size of its own');
+  assert.equal(kept('Fresh <span style="font-weight: normal;">bread</span>', '', ['font-weight']), 'Fresh <span style="font-weight: normal;">bread</span>', 'B on a word of a heading');
+  assert.equal(kept('Fresh <span style="font-weight: 400; font-size: 16px;">bread</span>', '', ['font-weight']), 'Fresh bread', 'a moved word brings a number');
+  assert.equal(kept('Fresh <span style="font-weight: normal;">bread</span>'), 'Fresh bread', 'nobody pressed B');
+  assert.equal(kept('<font color="red" face="Arial">bread</font>', '<font color="red">bread</font>'), '<font color="red">bread</font>');
+  assert.deepEqual(['formatBold', 'formatItalic', 'formatUnderline', 'insertText', undefined].map(pressedLook), ['font-weight', 'font-style', 'text-decoration', null, null]);
+});
+
 test('the editor: the buttons, Backspace, Undo and what is kept all go through these', () => {
   const main = readFileSync(new URL('../src/editor/main.js', import.meta.url), 'utf8');
   assert.match(main, /if \(oneBlock\) \{ setStatus\(NO_LIST_HERE, 'idle'\); el\.focus\(\); return; \}\s*\n\s*el\.focus\(\);\s*\n\s*pressList\(el, cmd, browserList\(\)\);/);
   assert.match(main, /e\.inputType === 'deleteContentBackward' \? richPartAt\(e\.target\) : null;/);
   assert.match(main, /afterUndo\(el, e\.inputType, browserList\(\)\);\s*\n\s*showAsKept\(el\);/);
-  assert.match(main, /if \(state\.active === el && openedWith\.was !== null\) withoutLooks\(box, openedWith\.was\);/);
+  assert.match(main, /if \(state\.active === el && openedWith\.was !== null\) withoutLooks\(box, openedWith\.was, openedWith\.pressed\);/);
   assert.match(main, /if \(holdsBlocks\(el\.tagName\)\) return tidyTyped\(box, state\.active === el \? openedWith : \{\}\)\.innerHTML;/);
   const open = main.slice(main.indexOf('function withOpenBox('), main.indexOf('function openListHtml('));
   assert.equal(open.match(/heldHtml\(el/g).length, 4, 'the copy kept in the browser while typing, and what it is compared with');

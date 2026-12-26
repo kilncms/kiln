@@ -73,9 +73,7 @@ test('coming back: never where nothing is wrong, and not for ever', { skip }, as
   assert.equal(never.loads, 4, 'three times at most');
 });
 
-test('coming back: a part of the app that is fetched later is gone after a publish', { skip }, async () => {
-  const gone = () => { dispatchEvent(new Event('vite:preloadError')); };
-  const [visitor, editor] = await Promise.all([opened(['there'], { then: gone }), opened(['there'], { then: () => { const f = document.createElement('div'); f.id = 'kiln-fab'; document.body.append(f); dispatchEvent(new Event('vite:preloadError')); } })]);
-  assert.equal(visitor.loads, 2);
-  assert.equal(editor.loads, 1, 'not while somebody edits');
+test('coming back: a part the app fetches later is missing: the page is there and stays, with what is typed on it', { skip }, async () => {
+  const { loads } = await opened(['there'], { then: () => { dispatchEvent(new Event('vite:preloadError')); } });
+  assert.equal(loads, 1);
 });
