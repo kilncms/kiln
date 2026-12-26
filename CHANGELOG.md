@@ -59,9 +59,11 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Nobody limited to pages or folders was affected, and nobody could change files outside the folders they were given.
 
 ### Fixed
-- An app made with Lovable, Bolt or v0 could show a white page when somebody opened it in the second or two after a
-  publish, while the host had the new page and not yet the script it names. `kiln.js` notices that nothing was drawn and
-  loads the page again by itself, three times at most.
+- An app made with Lovable, Bolt or v0 could show a white page when somebody opened it in the minute after a publish: for
+  up to 42 seconds our hosting answers some requests from the old version and some from the new, and a page of one asked
+  the other for a script it did not have. The scripts of the version before stay up for one more publish now, which also
+  helps somebody who still has the app open; and `kiln.js` notices when nothing was drawn, on any host, and loads the
+  page again by itself after half a second, up to six times within half a minute.
 - On an iPhone, with a block's bar of buttons open, a tap on Undo could do nothing: the bar folded under the finger, the
   page moved, and Safari gave the tap to what had come to lie there.
 - B, I and Clear keep to what they are for. Making a colored word bold took its color away in a text of several

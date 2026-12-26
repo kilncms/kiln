@@ -259,7 +259,7 @@ export async function publishSite(env, { site, token, wanted = null, onlyNew = f
       const still = async (sure) => await lock.still(sure) && !(sure && await shutSince(env, site.id, round));
       let out;
       try {
-        out = await deploySite(env, { token, repo: site.repo, name: row.name, first: !row.deployed_at, siteId: site.id, have: onlyNew || n > 1 ? up : null, called, still });
+        out = await deploySite(env, { token, repo: site.repo, name: row.name, first: !row.deployed_at, siteId: site.id, have: onlyNew || n > 1 ? up : null, up, called, still });
       } catch (e) {
         const reason = e instanceof HostingError ? e.code : 'cloudflare';
         console.warn(JSON.stringify({ evt: 'hosting_failed', repo: site.repo, name: row.name, reason, detail: e instanceof HostingError ? e.detail : String(e?.message || e).slice(0, 300) }));

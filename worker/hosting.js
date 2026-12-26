@@ -284,6 +284,26 @@ export async function readTree({ token, repo, branch: named = null, commit = nul
   return { state: 'ok', branch, head, entries: tree.tree || [] };
 }
 
+/**
+ * The scripts and style sheets of the copy of an app that is up (`commit`) which the new one does not have. An app's
+ * build gives them new names with every change of a word, and for up to a minute after a copy Cloudflare answers some
+ * requests from the old one and some from the new: a page of the old copy then asked the new one for a script it did
+ * not have, and stayed white. Somebody with the app open since before needs them as well, for a part it fetches later.
+ * Only names with a build's fingerprint in them, which nobody else gives a file; they are left out again with the next
+ * copy. Cloudflare has them already, so nothing is sent. When GitHub does not say, the copy goes up without them.
+ */
+const PRINTED = /^\/(?:[\w-]+\/)*[\w.[\]-]*[-.][\w-]{8,}\.(?:m?js|css)$/;
+const LAST_FILES = 300;
+async function lastScripts({ token, repo, commit, files }) {
+  try {
+    const listing = await gh(token, 'GET', `/repos/${repo}/git/trees/${commit}?recursive=1`);
+    if (!listing.ok) return [];
+    const now = new Set(files.map(f => f.path.toLowerCase()));
+    const last = publishedFiles((await listing.json()).tree).files.filter(f => PRINTED.test(f.path) && !f.path.startsWith('/members/') && !now.has(f.path.toLowerCase()));
+    return last.length > LAST_FILES || files.length + last.length > LIMITS.files ? [] : last;
+  } catch { return []; }
+}
+
 async function fileBytes(token, repo, sha) {
   const r = await gh(token, 'GET', `/repos/${repo}/git/blobs/${sha}`, null, 'application/vnd.github.raw');
   if (!r.ok) throw new HostingError('github', `blob ${sha}: ${r.status}`);
@@ -403,12 +423,15 @@ async function settingsText(token, repo, entry) {
  * row, for a home page that says none. It is not one of the site's files, so
  * it is not in `files` or `sent`.
  *
+ * `up` is the commit that is up now. An app keeps that one's scripts for one more
+ * copy (lastScripts below).
+ *
  * `still` is asked before each group of files is sent, and, with true, at the
  * last moment before the deploy: may this copy go on? When it may not (another
  * copy of the site has begun meanwhile), it stops with the HostingError
  * 'overtaken' and deploys nothing, so an older copy never replaces a newer one.
  */
-export async function deploySite(env, { token, repo, name, first = false, siteId = null, branch = null, commit = null, preview = false, have = null, called = '', still = async () => true }) {
+export async function deploySite(env, { token, repo, name, first = false, siteId = null, branch = null, commit = null, preview = false, have = null, up = null, called = '', still = async () => true }) {
   if (!hostingOn(env)) throw new HostingError('not_set_up');
   const started = Date.now();
   let tree = await readTree({ token, repo, branch, commit, have });
@@ -444,9 +467,10 @@ export async function deploySite(env, { token, repo, name, first = false, siteId
   if (files.length > LIMITS.files) return say({ state: 'too_big', branch: tree.branch, head: tree.head, fileCount: files.length });
 
   const missing = app ? null : await notFoundFor({ token, repo, files, called });
+  const last = app && up && up !== tree.head ? await lastScripts({ token, repo, commit: up, files }) : [];
   const script = `/workers/scripts/${encodeURIComponent(name)}`;
   const list = async () => {
-    const made = await buildManifest(missing ? [...files, missing] : files);
+    const made = await buildManifest([...files, ...last, ...(missing ? [missing] : [])]);
     return { ...made, session: (await cloudflare(env, 'POST', `${script}/assets-upload-session`, { json: { manifest: made.manifest } })).result || {} };
   };
   let listed;

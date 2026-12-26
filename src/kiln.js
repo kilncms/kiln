@@ -98,24 +98,27 @@
   }
 
   /**
-   * An app that could not draw itself. For a second or two after a publish a host may send the new page while the
-   * script it names is not there yet, and then the page stays white. It is loaded again, three times at most. Only
-   * when it is certain: nothing is on the page, and what the browser got for the app's script is no script. Never
-   * when a part the app fetches later is missing (vite:preloadError): the page is there, and may hold a message
-   * somebody is writing.
+   * An app that could not draw itself. For up to a minute after a publish a host may send the new page while the script
+   * it names is not there yet, and then the page stays white. It is loaded again, after half a second and each time after
+   * a longer wait: six times in half a minute at most. Only when it is certain: nothing is on the page, and what the browser got for the
+   * app's script is no script. Never when a part the app fetches later is missing (vite:preloadError): the page is
+   * there, and may hold a message somebody is writing.
    */
   function comeBack() {
+    function white() {
+      return [].every.call(document.body.children, function (n) { return /^(SCRIPT|STYLE|LINK|NOSCRIPT|TEMPLATE)$/.test(n.tagName) || /^kiln/.test(n.id) || (!n.firstElementChild && !n.textContent.trim()); });
+    }
     function again() {
       try {
-        var tried = (JSON.parse(sessionStorage.getItem('kiln_again')) || []).filter(function (t) { return t > Date.now() - 6e4; });
-        if (tried.push(Date.now()) > 3) return;
+        var tried = (JSON.parse(sessionStorage.getItem('kiln_again')) || []).filter(function (t) { return t > Date.now() - 12e4; });
+        if (tried.push(Date.now()) > 6) return;
         sessionStorage.setItem('kiln_again', JSON.stringify(tried));
-        setTimeout(function () { location.reload(); }, tried.length * 900);
+        setTimeout(function () { if (white()) location.reload(); }, 300 * Math.pow(2.2, tried.length - 1));
       } catch (e) { /* nothing can be remembered here: better a white page than one that loads for ever */ }
     }
     function look() {
       var s = document.querySelector('script[type="module"][src]');
-      if (!s || !window.fetch || s.src.indexOf(location.origin + '/') || ![].every.call(document.body.children, function (n) { return /^(SCRIPT|STYLE|LINK|NOSCRIPT|TEMPLATE)$/.test(n.tagName) || /^kiln/.test(n.id) || (!n.firstElementChild && !n.textContent.trim()); })) return;
+      if (!s || !window.fetch || s.src.indexOf(location.origin + '/') || !white()) return;
       // What the browser got for it a moment ago, held against what is there now: refused, no script, or another one.
       var got = performance.getEntriesByName(s.src)[0];
       if (got && got.responseStatus > 399) return again();
@@ -124,7 +127,7 @@
         return r.blob().then(function (b) { if (got && got.decodedBodySize >= 0 && got.decodedBodySize !== b.size) again(); });
       }).catch(function () { /* offline */ });
     }
-    if (document.readyState === 'complete') setTimeout(look, 500); else window.addEventListener('load', function () { setTimeout(look, 500); });
+    if (document.readyState === 'complete') setTimeout(look, 200); else window.addEventListener('load', function () { setTimeout(look, 200); });
   }
 
   /**

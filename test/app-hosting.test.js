@@ -74,6 +74,30 @@ test('an app: the built pages go up, and an address with no file of its own gets
   assert.doesNotMatch(config, /\/index\.html 200/);
 });
 
+test('an app: the scripts of the copy that was up stay for one more, for the pages that still ask for them', { skip: d1Skip }, async () => {
+  const page = (n) => `<!doctype html><title>Club</title><div id="root"></div><script type="module" src="/assets/index-${n}.js"></script>`;
+  const of = (n, more = {}) => ({ 'index.html': page(n), [`assets/index-${n}.js`]: `draw("${n}")`, [`assets/index-${n}.css`]: `a{}/*${n}*/`, 'robots.txt': 'x', ...more });
+  const w = world(app({ [BUILD_FILE]: buildFile({ tool: 'app-npm' }) })), names = () => Object.keys(w.cf.scripts.get(NAME).manifest).sort();
+  const goUp = async (files) => { build(w, files); await ask(w, 'POST', '/cloud/sites/hosting/build', { id: 'site1' }); };
+  await withFetch(w.handler, async () => {
+    await switchOn(w);
+    await goUp(of('Ab12Cd34', { 'assets/Menu-Zz_9-x1Y.js': 'menu()', 'assets/oven-Pq12Rs34.jpg': 'oven', 'assets/words.js': 'by hand', 'prices.pdf': 'old prices' }));
+    assert.equal((await hosting(w)).files, 8);
+    await goUp(of('Ef56Gh78'));
+    assert.deepEqual(names(), ['/assets/Menu-Zz_9-x1Y.js', '/assets/index-Ab12Cd34.css', '/assets/index-Ab12Cd34.js', '/assets/index-Ef56Gh78.css', '/assets/index-Ef56Gh78.js', '/index.html', '/robots.txt'], 'no picture, no document and nothing with a name of its own');
+    const h = await hosting(w);
+    assert.equal(h.state, 'live');
+    assert.equal(h.files, 4, 'they are not counted among the site\u2019s files');
+    await goUp(of('Ij90Kl12'));
+    assert.deepEqual(names(), ['/assets/index-Ef56Gh78.css', '/assets/index-Ef56Gh78.js', '/assets/index-Ij90Kl12.css', '/assets/index-Ij90Kl12.js', '/index.html', '/robots.txt'], 'one copy back, not two');
+    // GitHub does not say what the last copy had: the new one goes up without it
+    const up = w.gh.head('kiln-built');
+    await withFetch(async (url, init) => (String(url).includes(`/git/trees/${up}`) ? new Response('{}', { status: 404 }) : w.handler(url, init)), () => goUp(of('Mn34Op56')));
+    assert.equal((await hosting(w)).state, 'live');
+    assert.deepEqual(names(), ['/assets/index-Mn34Op56.css', '/assets/index-Mn34Op56.js', '/index.html', '/robots.txt']);
+  });
+});
+
 test('an app Kiln\'s hosting cannot serve is refused before anything is built, in a sentence that says why', { skip: d1Skip }, async () => {
   const look = async (files) => { const w = world(files); return withFetch(w.handler, () => hostingLook({ token: 't', repo: 'ada/club' })); };
   const client = 'src/integrations/supabase/client.ts', reads = 'createClient(import.meta.env.VITE_SUPABASE_URL, import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY)';
