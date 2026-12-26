@@ -12847,7 +12847,7 @@ function siteBarsBottom() {
   const screen = { width: window.innerWidth, height: window.innerHeight, atTop: window.scrollY < 4 };
   let from = 0;
   for (let i = 0; i < 5; i++) {
-    const at = document.elementsFromPoint(Math.round(screen.width / 2), from + 10).find(e => !isKilnChrome(e) && e !== document.documentElement && e !== document.body);
+    const at = document.elementsFromPoint(Math.round(screen.width / 2), from + 10).find(e => (!isKilnChrome(e) || e.closest('body > [data-kiln-notice]')) && e !== document.documentElement && e !== document.body);
     let reach = 0;
     for (let n = at; n && n !== document.body && n !== document.documentElement; n = n.parentElement) {
       const r = n.getBoundingClientRect(), pos = getComputedStyle(n).position;

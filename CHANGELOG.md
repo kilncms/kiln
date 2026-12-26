@@ -13,6 +13,11 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   invited editor put these on a page and refuses a frame from any other address, as before.
 - **Crop.** A picture's toolbar has Crop: drag the frame over the part that stays, in any shape, in the shape its place on
   the page has, square, wide or tall. For pictures of their own, in galleries, in texts and from content files.
+- **Notice on every page.** The site's owner writes one short line ("Closed December 24 to January 2"), with a link and a
+  last day if they like, and one change puts it at the top of every page. It is gone by itself after its last day, by the
+  visitor's own calendar, and can be changed or taken off at any time. A header pinned to the top of the screen begins
+  under it. For sites whose pages are HTML files; self-hosters need the new `kiln.js` and `kiln-features.js` for the last day
+  and the header.
 
 ### Fixed
 - Redo after Undo of a replaced picture showed a broken picture until the page was published, and the full-size original

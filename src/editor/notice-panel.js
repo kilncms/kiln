@@ -185,7 +185,7 @@ function watch(m, status, text, live) {
         status.textContent = `Live ✓ ${live}`;
         const b = m.querySelector('.kiln-nt-acts button');
         b.textContent = 'Reload to see it';
-        b.onclick = () => location.reload();
+        b.onclick = () => location.replace(location.pathname + location.search);   // from the top: a plain reload keeps the page where it was, with the bar just out of sight
         return;
       }
     } catch { /* asked again */ }

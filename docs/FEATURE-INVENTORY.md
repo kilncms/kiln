@@ -53,6 +53,7 @@ Toolbar / menu features (each grantable per-editor to invited editors):
 - **Schedule publishing** (field-level edits re-applied at fire time)
 - **Edit site menu** (cross-page nav)
 - **Find & replace**
+- **Notice on every page** (owner only): one short line at the top of every page, with an optional link and last day, in dark, light or the site's own color; one commit for all pages (up to 100), taken off the same way; hidden after its last day by the visitor's own calendar; a pinned header begins under it; HTML sites only
 - **Make things editable** (annotate elements live: "✨ Make text/images editable")
 - **People & access** (owner only) — add editors/members by email, set role, expiry days, path scope, section keys, feature grants
 - **Presence** — "who else is editing this page right now" (advisory, per-field merge at publish)
