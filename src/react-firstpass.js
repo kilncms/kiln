@@ -84,8 +84,9 @@ const LINKS = { 'react-router-dom': ['Link', 'NavLink'], 'react-router': ['Link'
 // The parts of a Radix primitive that are one element, with the words given to them as its content.
 const RADIX = /^(?:@radix-ui\/react-[a-z-]+|radix-ui)$/;
 const RADIX_PARTS = new Set(['Title', 'Description', 'Trigger', 'Close', 'Action', 'Cancel', 'Fallback', 'Label']);
+const VALUES = new Set(['option', 'textarea', 'script', 'style']);   // what is written in these is a value or code, not only words
 const SAID_ATTRS = new Set(['alt', 'aria-label', 'title']);   // attributes that hold words and decide nothing
-const ICON_CLASS = /(?:^|\s)(?:material-(?:icons|symbols)[\w-]*|icon-\S+|fa[srbl]?|sr-only)(?:\s|$)/;
+const ICON_CLASS = /(?:^|\s)(?:material-(?:icons|symbols)[\w-]*|fa[srbl]?|sr-only)(?:\s|$)/;
 const VALUE_TS = new Set(['TSAsExpression', 'TSSatisfiesExpression', 'TSNonNullExpression', 'TSTypeAssertion', 'TSInstantiationExpression', 'TSParameterProperty', 'TSExportAssignment', 'TSEnumDeclaration', 'TSEnumBody', 'TSEnumMember', 'TSModuleDeclaration', 'TSModuleBlock']);
 const SKIP_KEYS = new Set(['type', 'start', 'end', 'loc', 'extra', 'range', 'leadingComments', 'trailingComments', 'innerComments', 'comments', 'errors', 'tokens']);
 
@@ -576,7 +577,7 @@ function word(f, opts, node, cur) {
   }
   if (holder.type === 'JSXFragment') return;
   const lands = landsOn(f, holder, opts);
-  if (lands === null) return spoil(cur, over);                     // handed to another component, which may do anything with it
+  if (lands === null || VALUES.has(lands)) return spoil(cur, over);   // handed to another component, which may do anything with it, or a form's value
   const c = contentOf(f, holder);
   if (whole && !c.words && !c.tags && !c.note && c.parts.filter(p => p.code).length === 1 && !c.parts.some(p => p.words) && whyNot(f, holder, opts) === null) {
     place.showings.push({ el: holder, steps: cur.steps });
@@ -878,7 +879,7 @@ function handsOn(f, fn, opts) {
   } else if (c.words || c.code || c.tags) return false;
   // On what: an element of the page, `asChild ? Slot : "button"`, a primitive, a link.
   const tag = landsOn(f, el, opts);
-  if (tag !== null) return tag !== 'input' && tag !== 'textarea' && tag !== 'img';
+  if (tag !== null) return TEXT.has(tag);
   const name = open.name;
   if (name.type === 'JSXMemberExpression' && name.object.type === 'JSXIdentifier') {
     const from = importOf(f, name.object.name, el);

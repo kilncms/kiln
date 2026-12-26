@@ -162,7 +162,7 @@ test('react reader: a string that code uses for anything but showing it is not m
     '<p onClick={() => pick(f.title)}>{f.title}</p>', '<p className={open === f.title ? "on" : ""}>{f.title}</p>',
     '<p style={{ color: f.title }}>{f.title}</p>', '<div><p>{f.title}</p>{icons[f.title]}</div>', '<div><p>{f.title}</p><Card title={f.title} /></div>',
     '<div><p>{f.title}</p><Card {...f} /></div>', '<div><p>{f.title}</p>{show(f)}</div>', '<div><p>{f.title}</p>{f.title.split(" ")[1][0]}</div>',
-    '<div><p>{f.title}</p><Badge>{f.title}</Badge></div>', '{ switch (f.title) { case "Fast": return null; } return <p>{f.title}</p>; }',
+    '<div><p>{f.title}</p><Badge>{f.title}</Badge></div>', '<div><p>{f.title}</p><select><option>{f.title}</option></select></div>', '{ switch (f.title) { case "Fast": return null; } return <p>{f.title}</p>; }',
   ]) nothing(map(inner));
   // These say it, ask whether it is there, or show a part of it.
   for (const inner of [
@@ -219,7 +219,7 @@ test('react reader: parts that hand a mark on to the element that shows the word
   counts(comp('<Link href="/" legacyBehavior>Words</Link>', 'import Link from "next/link";\n'), 0, { otherPart: 1 });
   const files = [
     { path: 'src/components/ui/button.tsx', text: 'import { Slot } from "@radix-ui/react-slot";\nconst Button = React.forwardRef<A, B>(({ className, asChild = false, ...props }, ref) => {\n  const Comp = asChild ? Slot : "button";\n  return <Comp className={cn(className)} ref={ref} {...props} />;\n});\nconst buttonVariants = cva("x");\nexport { Button, buttonVariants };\n' },
-    { path: 'src/components/ui/card.tsx', text: 'function CardTitle({ className, children, ...props }) { return <h3 {...props}>{children}</h3>; }\nfunction CardBox({ children, ...props }) { return <div {...props}><b>{children}</b></div>; }\nfunction CardLoad({ children, ...props }) { return <div {...props}>{children}{icon}</div>; }\nfunction CardMaybe(props) { if (x) return null; return <div {...props} />; }\nfunction Plain(props) { return <div {...props} />; }\nexport { CardTitle, CardBox, CardLoad, CardMaybe, Plain };\n' },
+    { path: 'src/components/ui/card.tsx', text: 'function CardTitle({ className, children, ...props }) { return <h3 {...props}>{children}</h3>; }\nfunction CardBox({ children, ...props }) { return <div {...props}><b>{children}</b></div>; }\nfunction CardLoad({ children, ...props }) { return <div {...props}>{children}{icon}</div>; }\nfunction CardMaybe(props) { if (x) return null; return <div {...props} />; }\nfunction Plain(props) { return <div {...props} />; }\nfunction Choice(props) { return <option {...props} />; }\nexport { CardTitle, CardBox, CardLoad, CardMaybe, Plain, Choice };\n' },
     { path: 'src/components/ui/dialog.tsx', text: 'import * as D from "@radix-ui/react-dialog";\nconst DialogTitle = ({ className, ...props }) => <D.Title {...props} />;\nconst DialogContent = ({ children, ...props }) => <D.Portal><D.Content {...props}>{children}<X /></D.Content></D.Portal>;\nexport { DialogTitle, DialogContent };\n' },
   ];
   const passes = passingParts(files);
