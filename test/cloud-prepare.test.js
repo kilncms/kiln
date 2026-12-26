@@ -425,7 +425,7 @@ test('prepare: the service adds what the setup tool adds (the same two lines, th
   const cli = readFileSync(path.join(ROOT, 'cli', 'index.mjs'), 'utf8');
   const tags = cli.match(/const KILN_TAGS = \[(.+?)\];/)[1];
   assert.deepEqual(Function(`return [${tags}]`)(), KILN_TAGS);
-  const signIn = cli.match(/writeFileSync\(at\('kiln\.html'\), `([\s\S]+?)`\);/)[1];
+  const signIn = cli.match(/writeFileSync\(signIn, react\?\.signIn\.text \|\| `([\s\S]+?)`\);/)[1];
   assert.equal(signIn, KILN_PAGE);
   const list = (name) => Function(`return ${cli.match(new RegExp(`const ${name} = (\\[[^\\]]+\\]);`))[1]}`)();
   const never = list('NEVER').filter(d => d !== '.git'), notAtTop = list('NOT_AT_TOP');

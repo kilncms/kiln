@@ -68,6 +68,8 @@ test('an app set up in a way Kiln does not add itself to is named as one, and a 
   for (const line of ["base: '/'", 'base: "./"', '// base: "/x/"']) assert.equal((await findIn(vite(line))).state, 'ok', line);
   assert.equal((await findIn(vite("publicDir: './static'"))).signIn.path, 'static/kiln/index.html');
   assert.equal((await findIn({ ...NEXT, 'next.config.mjs': "export default { basePath: '/docs' };" })).state, 'react_unusual');
+  assert.equal((await findIn({ ...NEXT, 'next.config.mjs': "export default { pageExtensions: ['page.mdx'] };" })).state, 'react_unusual');
+  assert.equal((await findIn({ ...NEXT, 'next.config.mjs': "export default { pageExtensions: ['js', 'jsx', 'mdx', 'ts', 'tsx'] };" })).state, 'ok');
   // A layout under a folder that changes has no address of its own for the sign-in page; one under a group in ( ) has.
   assert.equal((await findIn({ ...without(NEXT, 'app/layout.tsx'), 'app/[locale]/layout.tsx': NEXT['app/layout.tsx'] })).state, 'react_unusual');
   const group = await findIn({ ...without(NEXT, 'app/layout.tsx'), 'app/(site)/layout.tsx': NEXT['app/layout.tsx'], 'app/(site)/news/layout.tsx': 'export default ({ children }) => <div>{children}</div>;' });
@@ -109,6 +111,7 @@ test('the pass moves the words of every component it can be sure of, and names t
 
   const odd = pass({
     ...VITE,
+    'src/components/._Hero.tsx': '\u0000 a leftover of a Mac',
     'src/kiln/components/hero.json': '{}',                                   // there already, but for a capital
     'src/components/Features.jsx': 'export default () => <p>Another one</p>;', // the same words file as Features.tsx
     'src/pages/Package.tsx': 'export default () => <h1>What you get</h1>;',    // a words file named package.json

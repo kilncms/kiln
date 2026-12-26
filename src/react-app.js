@@ -132,7 +132,11 @@ export async function findReactApp({ paths, pages = [], read }) {
     if (file.failed) return { state: 'github' };
     if (typeof file.text !== 'string') return stop('react_unusual');
     const src = withoutComments(file.text);
-    if (kind === 'next') { if (/\b(?:basePath|pageExtensions)\s*:/.test(src)) return stop('react_unusual'); }
+    if (kind === 'next') {
+      // Pages with other endings beside the usual ones (mdx) are fine; without the layout's own ending the sign-in page would not be one.
+      const endings = /\bpageExtensions\s*:\s*(\[[^\]]*\]|[^,}\n]*)/.exec(src)?.[1];
+      if (/\bbasePath\s*:/.test(src) || (endings && !/(['"`])[tj]sx?\1/.test(endings))) return stop('react_unusual');
+    }
     else {
       const based = [...src.matchAll(/\bbase\s*:\s*([^,}\n]*)/g)].map(m => m[1].trim());
       if (based.some(v => !/^(['"`])(?:\.?\/)?\1$/.test(v)) || /\broot\s*:/.test(src)) return stop('react_unusual');
@@ -237,7 +241,8 @@ export function withReactLines(text, path, page) {
 /** The files a first pass has to read: every component (shadcn's own among them, to see which hand a mark on) and the app's settings. */
 export function reactPassFiles(paths, base = '') {
   const root = base ? `${base}/` : '';
-  const own = paths.filter(p => p.startsWith(root) && !NOT_THE_APP.test(p.slice(root.length)));
+  // A name that starts with a dot is a leftover of somebody's computer (._Hero.tsx), not a component.
+  const own = paths.filter(p => p.startsWith(root) && !NOT_THE_APP.test(p.slice(root.length)) && !/(?:^|\/)\.[^/]*$/.test(p));
   return {
     settings: ['package.json', 'tsconfig.json', 'tsconfig.app.json'].map(n => root + n).filter(p => own.includes(p)),
     components: own.filter(p => { const why = skippedPath(p); return why === null || why === 'ui'; }).sort(),
