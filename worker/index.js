@@ -99,7 +99,7 @@ const GH = 'https://api.github.com';
 const UA = 'kiln-auth-worker';
 // Reported by /healthz for the editor's capability handshake (§13). Keep in
 // step with package.json "version" when cutting a release.
-const WORKER_VERSION = '0.20.2';
+const WORKER_VERSION = '0.20.3';
 
 import { runAutoNotes, stopNotesPage, stopNotes } from './auto-notes.js';
 import { autoNotesMode } from './engage.js';
@@ -1079,7 +1079,7 @@ async function authCallback(url, env) {
     return html(`<h1>This site needs a newer Kiln first</h1>
       <p>You signed in with GitHub, and nothing was shared with <strong>${esc(state.origin)}</strong>. The Kiln files on this site are from
       before version 0.5.0, and signing in to them this way has ended.</p>
-      <p>If this is your site, open your Kiln dashboard and press Update Kiln on the site's row. Then sign in again here.</p>
+      <p>If this is your site, open the site in your Kiln dashboard, choose Settings and press Update Kiln. Then sign in again here.</p>
       <p><a class="btn" href="${esc(dashboardPlace(env).dash)}">Open the Kiln dashboard</a></p>`, 403);
   }
   const bound = await repoForOrigin(env, state.origin);
