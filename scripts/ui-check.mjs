@@ -6901,6 +6901,8 @@ async function runOldForm(browser, size) {
   const old = page.locator('form#comp-f1'), made = page.locator('#comp-f1 form.kiln-form');
   const says = async () => ((await line.isVisible()) ? (await line.innerText()).replace(/\s+/g, ' ').trim() : '');
   const dress = (at) => at.evaluate(b => { let t = b; while (t.firstElementChild) t = t.firstElementChild; const c = getComputedStyle(b), w = getComputedStyle(t), r = b.getBoundingClientRect(); return [c.backgroundColor, c.borderTopWidth, c.borderTopColor.replace(/.*/, x => (c.borderTopWidth === '0px' ? '' : x)), c.borderRadius, w.color, w.fontWeight, w.fontFamily, w.fontSize, w.textTransform, `${Math.round(r.width / 6)}`].join(' | '); });
+  // The last number is a sixth of its width: it may round to its neighbor.
+  const alike = (a, b) => { const [x, y] = [a, b].map(t => t.split(' | ')), [m, n] = [x.pop(), y.pop()]; return x.join() === y.join() && Math.abs(m - n) <= 1; };
   const spot = () => page.locator('#comp-f1').evaluate(n => { const r = n.getBoundingClientRect(); return `${Math.round(r.left)} ${Math.round(r.top + scrollY)} ${Math.round(r.width)}`; });
   const step = async (name) => { const b = page.locator(`#kiln-${name}-btn`).filter({ visible: true }).first(); if (!(await b.count())) return false; await press(b); await page.waitForTimeout(300); return true; };
   try {
@@ -6937,7 +6939,7 @@ async function runOldForm(browser, size) {
     await made.waitFor({ state: 'visible', timeout: 5000 });
     await page.waitForTimeout(400);
     check(scope, 'the new form stands where the old one stood, as wide, with the heading it had', (await spot()) === was && (await page.locator('#comp-f1 h3').innerText()) === 'Write to the bakery' && (await old.count()) === 0, `${was} / ${await spot()}`);
-    check(scope, 'its button looks as the old one did, colour, corners, letters and size', (await dress(made.locator('button'))) === dressed && /^rgb\(168, 72, 31\)/.test(dressed), `${dressed} / ${await dress(made.locator('button'))}`);
+    check(scope, 'its button looks as the old one did, colour, corners, letters and size', alike(await dress(made.locator('button')), dressed) && /^rgb\(168, 72, 31\)/.test(dressed), `${dressed} / ${await dress(made.locator('button'))}`);
     check(scope, 'the service has checked it and keeps nothing yet', checks.length === 1 && kept.length === 0 && w.puts.length === 0, `${checks.length} ${kept.length}`);
     await shot('made');
 
@@ -6988,7 +6990,7 @@ async function runOldForm(browser, size) {
     await go('contact.html');
     await press(made.locator('button'));
     await panel.waitFor({ state: 'visible', timeout: 5000 }).catch(() => {});
-    check(scope, 'the button keeps its look in the file, after a change of the form too', (await dress(made.locator('button'))) === dressed && /<button type="submit" style="background-color:rgb\(168, 72, 31\);/.test(put), `${await dress(made.locator('button'))} ${put.slice(-200)}`);
+    check(scope, 'the button keeps its look in the file, after a change of the form too', alike(await dress(made.locator('button')), dressed) && /<button type="submit" style="background-color:rgb\(168, 72, 31\);/.test(put), `${await dress(made.locator('button'))} ${put.slice(-200)}`);
     check(scope, 'from then on it is a form like any other', /Change this form/.test(await panel.innerText()) && (await panel.getByRole('button', { name: 'Remove the form' }).count()) === 1);
     await page.keyboard.press('Escape');
     await page.waitForTimeout(300);
