@@ -13,6 +13,7 @@ import assert from 'node:assert/strict';
 import worker from '../worker/index.js';
 import { fakeKV, withFetch, githubWrites } from './worker-harness.js';
 import { cloudEnv, addSite, d1Skip } from './d1-fake.js';
+import { VITE } from './react-sites.js';
 import { fakeGitHub } from './github-fake.js';
 import { fakeCloudflare } from './cloudflare-fake.js';
 import { withCharset, CHARSET_TAG, charsetSentence, careOwed, owedDue } from '../worker/lookafter.js';
@@ -627,6 +628,19 @@ const ASTRO = {
   'src/pages/index.astro': "---\nimport Base from '../layouts/Base.astro';\n---\n<Base><h1>Hi</h1></Base>\n",
   'src/content/site/home.md': '---\nheading: Hi\n---\n',
 };
+
+test('look after: an app React draws gets Kiln the way the button adds it, and its words are moved only from the button', { skip: d1Skip }, async () => {
+  const w = world({ 'ada/club': VITE });
+  await withFetch(w.handler, async () => {
+    const [kiln, charset, marks] = (await (await switchOn(w.env)).json()).looked_after;
+    assert.equal(kiln.detail, 'Kiln added its files to ada/club, and 1 layout file now loads the editor.');
+    assert.equal(charset.state, 'not_done');
+    assert.deepEqual([marks.step, marks.state, marks.code], ['marks', 'nothing', 'react_button']);
+    assert.match(marks.detail, /^In an app that React draws, Kiln does not mark text by itself\. Press Mark what can be edited on this row/);
+  });
+  assert.equal(w.gh.read('src/components/Hero.tsx'), VITE['src/components/Hero.tsx']);
+  assert.match(w.gh.read('public/assets/kiln-config.js'), /adapter: 'react',/);
+});
 
 test('look after: a site Astro builds gets Kiln the way the button adds it, in the public folder and the layout file', { skip: d1Skip }, async () => {
   const w = world({ 'ada/club': ASTRO });

@@ -123,7 +123,7 @@ export const START = {
     name: 'bakery', private: true, type: 'module',
     scripts: { dev: 'vite dev', build: 'vite build' },
     dependencies: { '@tanstack/react-router': '^1.130.0', '@tanstack/react-start': '^1.130.0', react: '^19.0.0', 'react-dom': '^19.0.0' },
-    devDependencies: { '@types/react': '^19.0.0', '@types/react-dom': '^19.0.0', '@vitejs/plugin-react': '^5.0.0', typescript: '^5.6.0', vite: '^7.0.0' },
+    devDependencies: { '@types/react': '^19.0.0', '@types/react-dom': '^19.0.0', '@vitejs/plugin-react': '^6.0.0', typescript: '^5.6.0', vite: '^8.0.0' },
   }, null, 2)}\n`,
   'tsconfig.json': TSCONFIG,
   'vite.config.ts': `import { tanstackStart } from "@tanstack/react-start/plugin/vite";

@@ -11,6 +11,7 @@ import assert from 'node:assert/strict';
 import worker from '../worker/index.js';
 import { fakeKV, withFetch, githubWrites } from './worker-harness.js';
 import { cloudEnv, addSite, d1Skip } from './d1-fake.js';
+import { VITE } from './react-sites.js';
 import { fakeGitHub } from './github-fake.js';
 import { KILN_TAGS, KILN_PAGE, kilnConfigFile, SETUP_COMMAND } from '../worker/prepare.js';
 import { previewPattern } from '../worker/hosting.js';
@@ -163,6 +164,28 @@ test('check: a repository without Kiln says how many pages and which files, and 
   assert.equal(r.by.files.ok, false);
   assert.match(r.by.files.detail, /^Kiln found no web pages/);
   assert.equal(r.by.files.fix, undefined);
+});
+
+test('check: an app React draws is read by the file that writes its page: added, missing something, or set up in a way Kiln does not know', { skip: d1Skip }, async () => {
+  const shell = VITE['index.html'], loads = shell.replace('</body>', `${TAGS}</body>`);
+  const added = { ...VITE, 'index.html': loads, 'public/assets/kiln.js': 'x', 'public/assets/kiln-editor.js': 'x', 'public/assets/kiln-features.js': 'x', 'public/assets/kiln-config.js': SETTINGS, 'public/kiln/index.html': KILN_PAGE };
+  const live = { 'index.html': loads, 'assets/kiln.js': 'x', 'kiln.html': KILN_PAGE };
+  let r = await check(world(added, { served: live }));
+  assert.equal(r.body.all_ok, true, JSON.stringify(r.body.checks));
+  assert.equal(r.by.files.detail, "Kiln's files are in ada/club, and index.html loads the editor, so every page of the app does.");
+  // In the repository, and not published yet.
+  r = await check(world(added, { served: VITE, over: { '/kiln': answer(404) } }));
+  assert.equal(r.by.live.detail, `The home page at ${SITE} does not load Kiln. If Kiln is in the repository, wait for your host to publish it, then check again. If it is not, press Add Kiln first.`);
+  // Not in the repository.
+  r = await check(world(VITE));
+  assert.equal(r.by.files.ok, false);
+  assert.match(r.by.files.detail, /^index\.html does not have the two lines that load the editor\. These files are missing from ada\/club: public\/assets\/kiln\.js, /);
+  assert.deepEqual(r.by.files.fix, { action: 'prepare', label: 'Add Kiln to this site' });
+  assert.match(r.by.settings.detail, /It is added along with Kiln's other files/);
+  // Set up in a way Kiln does not add itself to.
+  r = await check(world({ ...VITE, 'vite.config.ts': "export default { base: '/shop/' };" }));
+  assert.deepEqual([r.by.files.ok, r.by.files.command], [null, SETUP_COMMAND]);
+  assert.match(r.by.files.detail, /^Not checked\. This app is set up in a way Kiln does not add itself to from here yet\./);
 });
 
 test('check: a site a generator builds is reported as it is, with the setup tool and no button, and its live site is still checked', { skip: d1Skip }, async () => {

@@ -4,6 +4,7 @@
 // site Astro builds, and the look itself (`live_match`, still writing nothing).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { VITE, HERO_AND_FEATURES } from './react-sites.js';
 import { generateKeyPairSync } from 'node:crypto';
 import worker from '../worker/index.js';
 import { livePieces, compareLive, liveMatch, homeOf } from '../worker/live-match.js';
@@ -170,4 +171,15 @@ test('the look says whether the live site comes from the files Kiln would change
   const numbered = await look(world({ 'index.html': HOME }, HOME), 'https://10.0.0.1');
   assert.equal(numbered.body.add.status, 400, 'a numbered address is refused before anything is asked, as before');
   assert.equal(numbered.calls.filter(c => c.url.startsWith('https://10.')).length, 0);
+});
+
+test('the look at an app React draws: what one press would add and move, who publishes it, and nothing written', { skip: d1Skip }, async () => {
+  forgetHostSignals();
+  const w = world(VITE);
+  const before = snapshot(w.env);
+  const { body } = await look(w, 'https://bakery.lovable.app');
+  assert.equal(body.add.ok, true);
+  assert.deepEqual([body.prepare.state, body.prepare.react.kind, body.prepare.react.layouts.add_names, body.prepare.publish_in], ['ready', 'vite', ['index.html'], 'Lovable']);
+  assert.deepEqual(body.prepare.firstpass, { state: 'ready', move: { pieces: HERO_AND_FEATURES, files: 2 } });
+  assert.equal(snapshot(w.env), before);
 });
