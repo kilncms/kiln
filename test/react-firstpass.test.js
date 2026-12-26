@@ -286,6 +286,8 @@ test('react reader: what an app\'s build takes', () => {
   assert.equal(appSettings(app('tsc -b && vite build', '{ /* a note */ "compilerOptions": { "moduleResolution": "bundler", "paths": { "@/*": ["./src/*"] }, }, }')).json, true);
   assert.equal(appSettings(app('tsc && vite build', '{ "compilerOptions": { "moduleResolution": "node" } }')).json, false);
   assert.equal(appSettings(app('tsc && vite build', '{ "compilerOptions": { "moduleResolution": "Bundler", "noUncheckedIndexedAccess": true } }')).lists, false);
+  assert.deepEqual(appSettings(app('vite build', '{ "compilerOptions": { "noUncheckedIndexedAccess": true } }')), { json: true, lists: false, why: 'noUncheckedIndexedAccess' });
+  assert.equal(appSettings(app('vite build', 'not a settings file')).json, true);
   assert.equal(appSettings(app('next build', '{ "compilerOptions": {} }', { next: '15' })).json, true);
   const code = comp('<h1>Words</h1>{features.map((f) => <p>{f.title}</p>)}', LIST);
   assert.deepEqual(changeReact(PATH, code, { lists: false }).words, { h1: 'Words' });
