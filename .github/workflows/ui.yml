@@ -61,3 +61,20 @@ jobs:
           path: ${{ runner.temp }}/shots
           retention-days: 3
           if-no-files-found: ignore
+
+  tests:
+    name: the tests that need a browser
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts
+      - run: npm install --no-save --ignore-scripts playwright@1.66.1
+      - run: npx playwright install --with-deps chromium
+      # ci.yml leaves them out: Playwright is not a dependency of this repository.
+      - run: KILN_PLAYWRIGHT="$PWD/node_modules/playwright" node --test $(grep -rl KILN_PLAYWRIGHT test --include='*.test.js')
