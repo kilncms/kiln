@@ -137,6 +137,7 @@ test('clock: the sentence is the editor\'s, not the shim\'s, and the shim stays 
   // and by 90 for asking the service which ways there are at this site, so that each button names the people it is for.
   // and by 480 for visitor numbers, which run only on a site whose owner switched them on (countVisits).
   // and by 20 for going on to the part an email leads to (waiting-notices.js).
+  // and by 80 for the notice on every page (site-notice.js): gone after its last day, before anything else is asked or loaded.
   const built = readFileSync(path.join(ROOT, 'dist', 'kiln.js'));
-  assert.ok(gzipSync(built).length <= 3127 + 300 + 60 + 90 + 480 + 20, `dist/kiln.js is ${built.length} bytes, ${gzipSync(built).length} gzipped`);
+  assert.ok(gzipSync(built).length <= 3127 + 300 + 60 + 90 + 480 + 20 + 80, `dist/kiln.js is ${built.length} bytes, ${gzipSync(built).length} gzipped`);
 });

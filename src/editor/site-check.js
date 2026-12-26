@@ -20,7 +20,7 @@
  * Pure of the page but for the dialog at the end; tested in node
  * (test/site-check.test.js).
  */
-import { hidesPage } from '../engine.js';
+import { hidesPage, isNotice } from '../engine.js';
 import { parse } from 'parse5';
 import { commitFresh, getFile } from '../github.js';
 import { lookAtSite, isOwnPage } from './new-from-site.js';
@@ -44,6 +44,7 @@ export function factsOf(html) {
   const f = { title: '', description: '', hidden: false, base: false, ids: new Set(), links: [], pictures: [] };
   let titled = false;
   (function walk(n, quiet, link) {
+    if (isNotice(n)) return;   // the same on every page, and changed in its own panel
     if (n.tagName) {
       const id = attr(n, 'id');
       if (id) f.ids.add(id);

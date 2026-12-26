@@ -39,7 +39,8 @@
  */
 import { parse } from 'parse5';
 import { inSrcset } from '../srcset.js';
-import { indexHtml } from '../engine.js';
+import { indexHtml, isNotice } from '../engine.js';
+import { keepNotice, withoutOver } from '../site-notice.js';
 
 // ─── Small readers ───────────────────────────────────────────────────────────
 
@@ -180,6 +181,7 @@ const holdsForm = (n) => !!find(n, x => x.tagName === 'form' || attrOf(x, 'data-
 
 /** Is this part the site's (its header, menu, footer), going by what it is or is called? Asked only outside <main>. */
 function namedSite(n) {
+  if (isNotice(n)) return true;
   if (pageOnly(n)) return false;
   for (let p = n.parentNode; p; p = p.parentNode) if (p.tagName === 'article') return false;
   if (n.tagName === 'nav' || n.tagName === 'footer' || n.tagName === 'aside') return true;
@@ -811,7 +813,7 @@ export function suits(html, others = []) {
  * cannot be told from the rest: nothing is guessed at.
  */
 export function pageFrom({ source, others = [], from, to, fromHref = '', href, origin = '', title, description = '', kind = 'page', date = '', list = null, notForText }) {
-  const text = String(source ?? '');
+  const text = withoutOver(String(source ?? ''));   // the notice on every page goes along, unless its last day is over
   const name = oneLine(title);
   const attempt = (known) => {
     const parts = readParts(parse(text, { sourceCodeLocationInfo: true }), known, { dated: !!date });
@@ -824,7 +826,7 @@ export function pageFrom({ source, others = [], from, to, fromHref = '', href, o
     const { fields } = indexHtml(html);
     const words = (k) => { const f = fields.get(k); return f?.inner ? html.slice(f.inner.start, f.inner.end) : null; };
     if (!(words(made.keys.title) || '').includes(escText(name)) || !words(made.keys.body)) return null;
-    return { html, keys: made.keys, full: headed.full, site: headed.site };
+    return { html: keepNotice(text, html), keys: made.keys, full: headed.full, site: headed.site };
   };
   const known = readOthers(others);
   // Two pages with the same words everywhere say nothing about which part is whose.
