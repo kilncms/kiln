@@ -411,7 +411,7 @@ test('members on hosting: a sign-in begun at one address of a hosted site can be
     const env = cloudEnv(fakeKV({ [`gcode:${CODE}`]: { name: 'Ada', days: 30, repo: REPO, origin: ADDRESS, email: ADA.email }, [`people:${REPO}`]: [ADA] }));
     addSite(env, { origin: OWN, status: 'active' });
     env.kiln_cloud.exec('INSERT INTO hosting (site_id, name, url, state, created_at, updated_at) VALUES (?,?,?,?,?,?)', 'site-1', NAME, ADDRESS, 'live', Date.now(), Date.now());
-    env.kiln_cloud.exec('INSERT INTO domains (site_id, name, state, live_at, created_at, updated_at) VALUES (?,?,?,?,?,?)', 'site-1', 'club.org', 'registered', Date.now(), Date.now(), Date.now());
+    env.kiln_cloud.exec('INSERT INTO domains (site_id, name, state, live_at, created_at, updated_at) VALUES (?,?,?,?,?,?)', 'site-1', 'club.org', 'live', Date.now(), Date.now(), Date.now());
     addSite(env, { id: 'site-2', repo: 'bob/shop', origin: 'https://shop.example', status: 'active' });
     return env;
   };

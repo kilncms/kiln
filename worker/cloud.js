@@ -126,6 +126,7 @@ import { troubleBody, forDashboard, githubSilent, UNCONFIRMED_GOOGLE, DASHBOARD_
 import { startSignIn, startedHere, signInOver, STARTED_ELSEWHERE } from './signin-trouble.js';
 import { dayWords, customerMailOn, mailAddress, addressSql, accountAddress, sendOnce, operatorFirst, accountsJoinedMail, siteAddedMail, siteStartedMail, trialEndingMail, trialEndedMail, editingStoppedMail, hostingEndingMail, domainNameServersMail, domainLiveMail, domainReminderMail, domainPutAwayMail, domainMovedMail, forwardOnMail, forwardWaitingMail, trialEndsAt, TRIAL_NOTICE_DAYS } from './mail.js';
 import { planPrepare, applyPrepare, publicPlan, prepareSentence, PrepareError, SETUP_COMMAND, readPages, VIA_KILN, astroAfter, ASTRO_GUIDE, gh } from './prepare.js';
+import { take } from './gates.js';
 import { planFirstPass, applyFirstPass, publicFirstPass, firstPassSentence, movedSentences } from './firstpass.js';
 import { publisherOf, reactAfter } from '../src/react-app.js';
 import { planUpdate, applyUpdate, publicUpdate, updateSentence, editorStanding, latestStamp, rememberLatest, noteRepoBuild, UPDATE_COMMAND } from './update.js';
@@ -305,6 +306,18 @@ async function ownNameStands(env, sess, repo) {
     const account = r.ok ? Number((await r.json())?.account?.id) : NaN;
     return !(account > 0) || account === me;
   } catch { return true; }   // GitHub did not say: the next question to it, whether the app is there, decides
+}
+
+/**
+ * Setting up a domain makes a zone at Cloudflare and writes two emails; setting up mail for it can write to an inbox. Both
+ * can be stopped and set up again, so they are counted: `SET_UPS_A_DAY` of each kind for one account in a day.
+ */
+const SET_UPS_A_DAY = 12;
+const MANY_SET_UPS = { error: 'That is a lot of set-ups for one day, so this one waits. Try again tomorrow, or write to hello@kilncms.com and we will do it with you.', code: 'many_set_ups' };
+async function setUpsLeft(env, kind, accountId, now = Date.now()) {
+  const day = Math.floor(now / 864e5);
+  try { return await take(env.kiln_cloud, `setup:${kind}:${accountId}:${day}`, { most: SET_UPS_A_DAY, until: (day + 1) * 864e5, now }); }
+  catch { return true; }   // a count that cannot be kept stands in nobody's way
 }
 
 // ─── Which repositories Kiln can reach for a person (GET /cloud/github) ───────
@@ -3256,10 +3269,9 @@ async function ownedSite(request, env, url, sess, tools = {}, { needToken = true
   if (!access && needAccess) {
     return { response: json({ error: 'Editing is switched off for this site, so Kiln cannot change its repository. Subscribe on the site\'s row, then try again.', code: 'plan_ended' }, 403) };
   }
-  const owner = String(site.repo).split('/')[0].toLowerCase();
   // `askedAfter`: the caller asks GitHub itself right after, with no shortcut for a repository under the
   // person's own login, and tells GitHub's own limits from a "no" (peopleSite), so GitHub is not asked twice.
-  if (!mine && !askedAfter && !(owner === String(sess.login || '').toLowerCase() || await userCanPush(sess.gh, site.repo))) {
+  if (!mine && !askedAfter && !(await ownNameStands(env, sess, site.repo) || await userCanPush(sess.gh, site.repo))) {
     await noteSecurity(env, { kind: 'cross_account', account_id: sess.account_id, site_id: site.id, detail: 'repo' });   // the security log (security-log.js)
     return { response: json({ error: NOT_YOUR_REPO, code: 'not_yours' }, 403) };
   }
@@ -4969,6 +4981,7 @@ export async function handleCloud(request, env, url, path, tools = {}) {
         const { name, look, stop } = await lookAtDomain(env, site, body.name);
         const seller = look.seller ? sellerHelp(look.seller).name : null;
         if (stop) return refuse(stop, stop === 'not_a_domain' ? 400 : stop === 'not_set_up' ? 503 : 409, { name, seller });
+        if (!(await setUpsLeft(env, 'domain', sess.account_id))) return json(MANY_SET_UPS, 429);
         const failed = async (e, stage) => {
           const code = e instanceof DomainError ? e.code : 'cloudflare';
           console.warn(JSON.stringify({ evt: 'domain_setup_failed', repo: site.repo, name, stage, reason: code, detail: detail(e) }));
@@ -5128,6 +5141,7 @@ export async function handleCloud(request, env, url, path, tools = {}) {
         // An inbox this account has not shown to be its own is taken only when Cloudflare writes to it at this asking. One that a row
         // of any account forwards to or waits for (inboxInUse) is somebody's, and is refused before anything is made.
         const ours = await mine(inbox);
+        if (!(await setUpsLeft(env, 'mail', sess.account_id))) return json(MANY_SET_UPS, 429);
         const notOurs = () => refuse('inbox_elsewhere', 409, { address, inbox, name, forward: publicForward(row) });
         // On Cloudflare's list, confirmed or not, and no row of any account uses it or waits for it: it was left behind (by a
         // stop, or by an asking nobody finished). It is taken off the list and put on again, so Cloudflare writes to it afresh.
