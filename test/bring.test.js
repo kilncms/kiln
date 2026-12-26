@@ -260,7 +260,7 @@ test('a person brings a site in: an empty private repository, the site\'s row, t
   const [copy] = copies(w.env);
   assert.match(copy.id, /^[0-9a-f]{32}$/);
   assert.deepEqual({ ...copy, id: 0, asked_at: 0, created_at: 0, updated_at: 0 },
-    { id: 0, site_id: site.id, account_id: 'acct-g', address: 'https://www.oakbakery.com', branch: 'main', state: 'copying', reason: null, pages: null, rendered: null, report: null, tries: 1, asked_at: 0, done_at: null, created_at: 0, updated_at: 0, by_operator: null });
+    { id: 0, site_id: site.id, account_id: 'acct-g', address: 'https://www.oakbakery.com', branch: 'main', state: 'copying', reason: null, pages: null, pictures: null, rendered: null, report: null, tries: 1, asked_at: 0, done_at: null, created_at: 0, updated_at: 0, by_operator: null });
 
   // the job
   const { say } = w.hub.jobs[0].inputs;
@@ -1149,6 +1149,22 @@ test('side by side: the pictures the job sends are kept for 30 days, listed with
   assert.equal((await seePicture(w, id, '0', 'old', '')).status, 401, 'nobody signed in');
   for (const [n, side] of [['1', 'old'], ['7', 'old'], ['0', 'both'], ['', ''], ['0:new', 'old']]) assert.equal((await seePicture(w, id, n, side)).status, 404, `${n} ${side}`);
   plain(bringSentence('no_picture'));
+});
+
+test('side by side: the pictures are there as soon as they came, though the list of the keys is a minute behind; a copy from before has them by its keys; none is promised once they are gone', { skip: d1Skip }, async () => {
+  const w = world(), { id, job } = await copiedSite(w), shown = async () => (await ask(w, 'GET', `/cloud/sites/bring?site=${id}`)).json.bring.pictures;
+  const list = w.env.KILN.list; w.env.KILN.list = async () => ({ keys: [], list_complete: true });
+  for (const side of ['old', 'new']) assert.equal(await picture(w, { job, side }), 200);
+  assert.equal(await picture(w, { job, side: 'new' }), 200, 'sent a second time');
+  const both = [{ n: 0, page: '/menu/', old: true, new: true }];
+  assert.deepEqual(await shown(), both);
+  w.env.KILN.list = list;
+  w.env.kiln_cloud.exec('UPDATE conversions SET pictures = NULL');
+  assert.deepEqual(await shown(), both, 'by its keys');
+  w.env.kiln_cloud.exec(`UPDATE conversions SET pictures = '{"0:old":"/menu/"}', done_at = done_at - ${31 * 86400e3}`);
+  assert.equal(await shown(), undefined, 'the pictures are kept for 30 days');
+  w.env.kiln_cloud.exec("UPDATE conversions SET pictures = 'not json'");
+  assert.equal(await shown(), undefined);
 });
 
 test('side by side: a picture with a wrong signature, one that is too big, one that is no JPEG and one for a copy that is not there are refused and kept nowhere', { skip: d1Skip }, async () => {

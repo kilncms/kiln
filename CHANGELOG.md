@@ -6,6 +6,11 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+- **The pictures of the old page and the new one are there as soon as a copy is ready.** For the first minute "What to
+  check" could open without them. Which pictures came is now written on the copy itself. Adds the database migration
+  `0045_copy_pictures.sql`.
+
 ## [0.20.1] - 2026-12-25
 
 ### Fixed
