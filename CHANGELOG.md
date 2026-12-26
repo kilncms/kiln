@@ -43,8 +43,11 @@ An audit of the whole product before more people come to it. We found no sign th
 - On Kiln Cloud, a site whose Kiln files are older than 0.5.0 can no longer be signed in to with GitHub until it is
   updated: those files were handed the GitHub token itself. A repository under a GitHub name that has since changed hands
   can no longer be added by the name's last owner.
-- `kiln rescue`: a site on the internet can no longer send the copier on to an address inside your own network (a router,
-  a file server), whose page would have ended up in the copy.
+- `kiln rescue`: the copier no longer follows a site on the internet to an address inside your own network (a router, a
+  file server), also when a public name points there. That page would have ended up in the copy.
+- Only an owner, or an editor who may schedule changes to that page, can cancel a scheduled publish. Before, anyone
+  invited to the site could, also somebody who may only comment.
+- Setting up a domain, or mail for one, is limited to twelve times a day for an account.
 
 ### Changed
 - The README and the guides say what Kiln does today, and that a limit on pages is a limit on changing them, not on
