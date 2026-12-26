@@ -18,10 +18,14 @@ export async function fetchApp({ id, sha }, dir) {
   let last;
   for (let i = 0; i < 5; i++) {
     if (i) await new Promise(r => setTimeout(r, i * 20000));
-    const res = await fetch(`https://api.github.com/repositories/${id}/tarball/${sha}`, { headers: { 'User-Agent': 'react-apps-check' } });
-    if (!res.ok) { last = res.status; continue; }
+    let file;
+    try {
+      const res = await fetch(`https://api.github.com/repositories/${id}/tarball/${sha}`, { headers: { 'User-Agent': 'react-apps-check' } });
+      if (!res.ok) { last = res.status; continue; }
+      file = Buffer.from(await res.arrayBuffer());
+    } catch (e) { last = e.message; continue; }
     mkdirSync(dir, { recursive: true });
-    writeFileSync(`${dir}.tgz`, Buffer.from(await res.arrayBuffer()));
+    writeFileSync(`${dir}.tgz`, file);
     execFileSync('tar', ['-xzf', `${dir}.tgz`, '--strip-components=1', '-C', dir]);
     return;
   }
