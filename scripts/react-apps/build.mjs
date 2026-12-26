@@ -134,6 +134,11 @@ async function open(browser, address, width, reword, links) {
     await page.clock.runFor(8000);
     await page.waitForTimeout(500);
     if (await page.evaluate(() => { const all = [...document.querySelectorAll('video')]; for (const v of all) { v.pause(); v.currentTime = 0; } return all.length; })) await page.waitForTimeout(500);   // a film plays in its own time
+    // A strip of logos that slides along for ever: where it stands depends on when its script began. Put at its start.
+    await page.evaluate(() => { window.__stood = new Map([...document.querySelectorAll('[style*="translate"]')].map(e => [e, e.style.transform])); });
+    await page.clock.runFor(700);
+    await page.waitForTimeout(100);
+    await page.evaluate(() => { for (const [e, was] of window.__stood) if (e.style.transform !== was) e.style.transform = 'none'; });
     links.push(...await page.evaluate(() => [...document.querySelectorAll('a[href]')].map(a => a.href)));
     if (reword.length) await page.evaluate((all) => {
       for (const { to, strings, n, now } of all) for (const el of document.querySelectorAll('[data-kiln-source],[data-kiln-pieces]')) {
