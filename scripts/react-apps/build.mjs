@@ -6,21 +6,24 @@
  *
  * 1. The app as it is. When it does not install, build or show words: skipped,
  *    and said so; that is not a pass.
- * 2. The same app with its words moved: the text of its first page, its tags
- *    and its picture at 1280 and 390 wide must be what they were, a type check
- *    must not find more than before, and every mark on the page must name the
- *    words its element shows.
- * 3. One word changed in one words file: only that word may differ.
- * 4. The same as 2 with the words beside tags and code moved too (`pieces`).
- * The page is opened twice in step 1; what differs between those two is the
- * page's own doing (a random picture, a moving part) and is not counted.
+ * 2. The same app with its words moved. Its first page and up to three more,
+ *    found from the app's own links, are opened at 1280 and 390 wide: the text,
+ *    the tags, the picture and the HTML its server sends must be what they were,
+ *    a type check must not find more than before, and every mark on a page must
+ *    name the words its element shows.
+ * 3. Up to three strings changed in the words files: one of the first page, one
+ *    of another page, and one that has tags or code beside it. Exactly those
+ *    may differ, on every page.
+ * The pages are opened twice in step 1; what differs between those two is the
+ * page's own doing (a moving part) and is not counted.
+ * The other way of moving words, without pieces, is only read (read.mjs).
  */
 import { spawn, spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { join, extname } from 'node:path';
 import { createRequire } from 'node:module';
-import { APPS, changesFor, fetchApp, filesOf, putBack, write } from './lib.mjs';
+import { APPS, changesFor, fetchApp, filesOf, write } from './lib.mjs';
 
 if (!process.env.GITHUB_ACTIONS) { console.error('This installs and starts other people\'s code. It runs on GitHub\'s runner only.'); process.exit(2); }
 const { chromium } = createRequire(import.meta.url)('playwright');
@@ -38,7 +41,7 @@ const finish = (word, code) => {
 };
 
 // Made-up settings, so that an app whose own are not in its repository starts at all. They lead nowhere.
-const env = { PATH: process.env.PATH, HOME: process.env.HOME, CI: '1', NODE_OPTIONS: '--max-old-space-size=6144', NEXT_TELEMETRY_DISABLED: '1', NITRO_PRESET: 'node-server' };   // Lovable's newer apps are built for Cloudflare unless told otherwise
+const env = { PATH: process.env.PATH, HOME: process.env.HOME, CI: '1', NODE_OPTIONS: '--max-old-space-size=6144', NEXT_TELEMETRY_DISABLED: '1', NITRO_PRESET: 'node-server', ...app?.env };   // Lovable's newer apps are built for Cloudflare unless told otherwise
 for (const pre of ['VITE_', 'NEXT_PUBLIC_', '']) Object.assign(env, { [`${pre}SUPABASE_URL`]: 'https://example.supabase.co', [`${pre}SUPABASE_ANON_KEY`]: 'none', [`${pre}SUPABASE_PUBLISHABLE_KEY`]: 'none' });
 const run = (cmd, minutes) => {
   const r = spawnSync('bash', ['-c', cmd], { cwd: dir, env, encoding: 'utf8', timeout: minutes * 60000, maxBuffer: 1e8 });
@@ -46,9 +49,13 @@ const run = (cmd, minutes) => {
 };
 const has = (f) => existsSync(join(dir, f));
 
+/** The folder of an app that is only files, or null when a server draws its pages. */
+const plainFiles = () => (next ? ['out'] : ['dist']).map(d => join(dir, d)).find(d => existsSync(join(d, 'index.html'))) || null;
+
 async function serve() {
   let stop;
-  if (next || !existsSync(join(dir, 'dist/index.html'))) {
+  const root = plainFiles();
+  if (!root) {
     const cmd = next ? `npx next start -p ${PORT}` : has('.output/server/wrangler.json') ? `"${process.cwd()}/node_modules/.bin/wrangler" dev -c .output/server/wrangler.json --port ${PORT} --ip 127.0.0.1` : has('.output/server/index.mjs') ? 'node .output/server/index.mjs' : `npx vite preview --port ${PORT} --host 127.0.0.1`;
     const p = spawn('bash', ['-c', cmd], { cwd: dir, env: { ...env, PORT: String(PORT), HOST: '127.0.0.1' }, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
     let said = ''; for (const s of [p.stdout, p.stderr]) s.on('data', d => { said += d; });
@@ -59,64 +66,112 @@ async function serve() {
   }
   const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.json': 'application/json', '.woff2': 'font/woff2' };
   const server = createServer((req, res) => {
-    const p = join(dir, 'dist', decodeURIComponent(new URL(req.url, 'http://x').pathname).replace(/\.\./g, ''));
-    const file = existsSync(p) && statSync(p).isFile() ? p : join(dir, 'dist/index.html');
+    const p = join(root, decodeURIComponent(new URL(req.url, 'http://x').pathname).replace(/\.\./g, ''));
+    const file = [p, `${p}.html`, join(p, 'index.html')].find(x => existsSync(x) && statSync(x).isFile()) || join(root, 'index.html');
     res.writeHead(200, { 'content-type': TYPES[extname(file)] || 'application/octet-stream' }); res.end(readFileSync(file));
   });
   await new Promise(r => server.listen(PORT, '127.0.0.1', r));
   return () => new Promise(r => { server.closeAllConnections(); server.close(r); });
 }
 
-/** The first page as a visitor finds it, at both widths. `reword`: { pointer, to } is put into the page by hand, to know what the text should become. */
-async function look(browser, name, reword) {
-  const stop = await serve(), out = {};
+const HOME = `http://127.0.0.1:${PORT}`, MOST = 4;
+/** What the server sends, without scripts, addresses of built files, comments and Kiln's marks. */
+const sent = (html) => html.replace(/<script\b[\s\S]*?<\/script>|<style\b[\s\S]*?<\/style>|<link\b[^>]*>|<!--[\s\S]*?-->| data-kiln-(?:source|pieces)="[^"]*"/g, '').replace(/([\w-]+)-[\w-]{8}\.(png|jpe?g|webp|svg|avif|gif|mp4)/g, '$1.$2');
+
+/**
+ * The pages as a visitor finds them, at both widths: { pages, [address]: { html, 1280, 390 } }.
+ * `pages`: which; without it the first page and what it links to, and so on, up to four.
+ * `reword`: [{ to, strings, n, now }], put into the pages by hand, to know what they should become.
+ */
+async function look(browser, name, pages, reword = []) {
+  const stop = await serve(), out = { pages: [] }, todo = pages ? [...pages] : ['/'], met = new Set(todo);
   try {
-    out.html = await (await fetch(`http://127.0.0.1:${PORT}/`)).text();
-    for (const width of WIDTHS) {
-      const context = await browser.newContext({ viewport: { width, height: 900 }, reducedMotion: 'reduce', timezoneId: 'UTC', locale: 'en-US' });
-      const page = await context.newPage(), errors = [];
-      page.on('console', m => { if (m.type() === 'error') errors.push(m.text().slice(0, 200)); });
-      page.on('pageerror', e => errors.push(String(e).slice(0, 200)));
-      await page.route(u => u.hostname !== '127.0.0.1', r => r.abort());      // nothing from elsewhere: it would differ from one time to the next
-      await page.addInitScript(() => { let n = 1; Math.random = () => { n = (n * 16807) % 2147483647; return n / 2147483647; }; });
-      await page.clock.install({ time: new Date('2026-01-05T10:00:00Z') });   // the page's own clock, so moving parts stand at the same point
-      await page.goto(`http://127.0.0.1:${PORT}/`, { waitUntil: 'load', timeout: 60000 });
-      await page.waitForTimeout(1500);
-      await page.clock.runFor(3000);
-      const tall = Math.min(await page.evaluate(() => document.documentElement.scrollHeight), 20000);
-      for (let y = 0; y < tall; y += 600) { await page.evaluate(v => window.scrollTo(0, v), y); await page.waitForTimeout(60); await page.clock.runFor(400); }
-      await page.evaluate(() => window.scrollTo(0, 0));
-      await page.waitForTimeout(200);
-      await page.clock.runFor(8000);
-      await page.waitForTimeout(500);
-      if (reword) await page.evaluate(({ pointer, to }) => { for (const el of document.querySelectorAll('[data-kiln-source]')) if (el.getAttribute('data-kiln-source') === pointer) el.textContent = to; }, reword);
-      out[width] = {
-        errors,
-        text: await page.evaluate(() => document.body.innerText),
-        tags: await page.evaluate(() => { const b = document.body.cloneNode(true); for (const x of b.querySelectorAll('script,style,link,template')) x.remove(); const w = document.createTreeWalker(b, NodeFilter.SHOW_COMMENT), gone = []; while (w.nextNode()) gone.push(w.currentNode); gone.forEach(x => x.remove()); for (const x of [b, ...b.querySelectorAll('*')]) { x.removeAttribute('data-kiln-source'); x.removeAttribute('data-kiln-pieces'); } b.normalize(); return b.innerHTML.replace(/([\w-]+)-[\w-]{8}\.(png|jpe?g|webp|svg|avif|gif|mp4)/g, '$1.$2'); }),
-        marks: await page.evaluate(() => [...document.querySelectorAll('[data-kiln-source],[data-kiln-pieces]')].map(e => ({ to: e.getAttribute('data-kiln-source') || e.getAttribute('data-kiln-pieces'), pieces: e.hasAttribute('data-kiln-pieces'), text: e.textContent, own: [...e.childNodes].filter(n => n.nodeType === 3).map(n => n.data), kids: e.childElementCount, seen: !!e.offsetParent }))),
-        png: (await page.screenshot({ fullPage: true, animations: 'disabled', timeout: 60000 })),
-      };
-      writeFileSync(join(shots, `${name}-${width}.png`), out[width].png);
-      await context.close();
+    while (todo.length && out.pages.length < MOST) {
+      const address = todo.shift(), one = {}, links = [];
+      try {
+        one.html = await (await fetch(HOME + address, { signal: AbortSignal.timeout(60000) })).text();
+        for (const width of WIDTHS) {
+          one[width] = await open(browser, address, width, reword, links);
+          writeFileSync(join(shots, `${name}${address.replace(/[^\w-]+/g, '_')}${width}.png`), one[width].png);
+        }
+      } catch (e) {
+        if (pages || !out.pages.length) throw e;
+        console.log(`${address} cannot be opened as it is: ${String(e.message).slice(0, 200)}`);
+        continue;
+      }
+      out.pages.push(address); out[address] = one;
+      if (!pages) for (const l of links) {
+        const u = new URL(l), path = u.pathname.replace(/(.)\/+$/, '$1');
+        if (u.origin !== HOME || met.has(path) || /\.\w+$|^\/api\//.test(path)) continue;
+        met.add(path); todo.push(path);
+      }
     }
   } finally { await stop(); }
   return out;
 }
 
-/** How many points of two pictures differ, leaving out those that differ between `a` and `twin` anyway. */
+async function open(browser, address, width, reword, links) {
+  const context = await browser.newContext({ viewport: { width, height: 900 }, reducedMotion: 'reduce', timezoneId: 'UTC', locale: 'en-US' });
+  try {
+    const page = await context.newPage(), errors = [];
+    page.on('console', m => { if (m.type() === 'error') errors.push(m.text().slice(0, 200)); });
+    page.on('pageerror', e => errors.push(String(e).slice(0, 200)));
+    await page.route(u => u.hostname !== '127.0.0.1', r => r.abort());      // nothing from elsewhere: it would differ from one time to the next
+    await page.addInitScript(() => { let n = 1; Math.random = () => { n = (n * 16807) % 2147483647; return n / 2147483647; }; });
+    await page.clock.install({ time: new Date('2026-01-05T10:00:00Z') });
+    await page.goto(HOME + address, { waitUntil: 'load', timeout: 60000 });
+    await page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(1500);
+    // From here on time only passes when told to, so that moving parts stand at the same point every time.
+    await page.clock.pauseAt(new Date('2026-01-05T10:01:00Z'));
+    await page.clock.runFor(3000);
+    // Down the page twice: what appears when it comes into view is told so by the browser in its own time, and may miss the first.
+    for (const wait of [80, 120]) for (let y = 0; y < Math.min(await page.evaluate(() => document.documentElement.scrollHeight), 20000); y += 450) { await page.evaluate(v => window.scrollTo(0, v), y); await page.waitForTimeout(wait); await page.clock.runFor(400); }
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.waitForTimeout(200);
+    await page.clock.pauseAt(new Date('2026-01-05T10:05:00Z'));   // however long the page was
+    await page.clock.runFor(8000);
+    await page.waitForTimeout(500);
+    if (await page.evaluate(() => { const all = [...document.querySelectorAll('video')]; for (const v of all) { v.pause(); v.currentTime = 0; } return all.length; })) await page.waitForTimeout(500);   // a film plays in its own time
+    links.push(...await page.evaluate(() => [...document.querySelectorAll('a[href]')].map(a => a.href)));
+    if (reword.length) await page.evaluate((all) => {
+      for (const { to, strings, n, now } of all) for (const el of document.querySelectorAll('[data-kiln-source],[data-kiln-pieces]')) {
+        if (el.getAttribute('data-kiln-source') === to) el.textContent = now;
+        if (el.getAttribute('data-kiln-pieces') !== to) continue;
+        const own = [...el.childNodes].filter(x => x.nodeType === 3);
+        for (let i = 0, k = 0; i < strings.length; i++, k++) { while (own[k] && own[k].data !== strings[i]) k++; if (i === n && own[k]) own[k].data = now; }
+      }
+    }, reword);
+    return {
+      errors,
+      text: await page.evaluate(() => document.body.innerText),
+      tags: await page.evaluate(() => { const b = document.body.cloneNode(true); for (const x of b.querySelectorAll('script,style,link,template')) x.remove(); const w = document.createTreeWalker(b, NodeFilter.SHOW_COMMENT), gone = []; while (w.nextNode()) gone.push(w.currentNode); gone.forEach(x => x.remove()); for (const x of [b, ...b.querySelectorAll('*')]) { x.removeAttribute('data-kiln-source'); x.removeAttribute('data-kiln-pieces'); } b.normalize(); return b.innerHTML.replace(/\brecharts\d+-/g, 'recharts-').replace(/([\w-]+)-[\w-]{8}\.(png|jpe?g|webp|svg|avif|gif|mp4)/g, '$1.$2'); }),
+      marks: await page.evaluate(() => [...document.querySelectorAll('[data-kiln-source],[data-kiln-pieces]')].map(e => ({ to: e.getAttribute('data-kiln-source') || e.getAttribute('data-kiln-pieces'), pieces: e.hasAttribute('data-kiln-pieces'), text: e.textContent, own: [...e.childNodes].filter(n => n.nodeType === 3).map(n => n.data), kids: e.childElementCount, seen: !!e.offsetParent }))),
+      alive: await page.evaluate(() => [...document.querySelectorAll('body *')].some(e => Object.keys(e).some(k => k.startsWith('__reactFiber$')))),   // React has taken the page over
+      boxes: await page.evaluate(() => [...document.body.querySelectorAll('*')].filter(e => !/^(?:script|style|link|template)$/i.test(e.tagName)).map(e => { const b = e.getBoundingClientRect(); return [b.x, b.y, b.width, b.height]; })),
+      png: await page.screenshot({ fullPage: true, animations: 'disabled', timeout: 60000 }),
+    };
+  } finally { await context.close(); }
+}
+
+/** How many points of two pictures differ, leaving out the lines that differ between `a` and `twin` anyway. */
 async function points(browser, a, b, twin) {
   const page = await browser.newPage();
   const n = await page.evaluate(async (all) => {
     const read = async (s) => { const i = new Image(); i.src = `data:image/png;base64,${s}`; await i.decode(); const c = new OffscreenCanvas(i.width, i.height), g = c.getContext('2d'); g.drawImage(i, 0, 0); return g.getImageData(0, 0, i.width, i.height); };
     const [x, y, z] = [await read(all[0]), await read(all[1]), await read(all[2])];
-    if (x.width !== y.width || x.height !== y.height) return x.height === z.height ? `height ${x.height} became ${y.height}` : 0;
-    let own = 0, differ = 0;
-    for (let i = 0; i < x.data.length; i += 4) {
-      const off = (p, q) => Math.abs(p.data[i] - q.data[i]) + Math.abs(p.data[i + 1] - q.data[i + 1]) + Math.abs(p.data[i + 2] - q.data[i + 2]) > 12;
-      if (z.height === x.height && off(x, z)) own++; else if (off(x, y)) differ++;
-    }
-    return { differ, own };
+    if (x.width !== y.width || x.height !== y.height) return x.height === z.height ? { differ: `all (the height ${x.height} became ${y.height})`, own: 0 } : { differ: 0, own: 'all' };
+    let own = 0, differ = 0, shade = 0;
+    const off = (p, q, i) => Math.abs(p.data[i] - q.data[i]) + Math.abs(p.data[i + 1] - q.data[i + 1]) + Math.abs(p.data[i + 2] - q.data[i + 2]) > 12;
+    // `od{" "}` is two texts to the browser and becomes one, and the letters after it may stand a hundredth of a point elsewhere:
+    // their edges get another shade. A letter that moved by one point differs by far more than a quarter of the range.
+    const far = (p, q, i) => Math.max(Math.abs(p.data[i] - q.data[i]), Math.abs(p.data[i + 1] - q.data[i + 1]), Math.abs(p.data[i + 2] - q.data[i + 2])) > 64;
+    // A strip that runs along (a row of logos, say) stands somewhere else every time: its lines are left out, whole. Its text and tags are compared all the same.
+    const moving = new Set(), high = x.height;
+    if (z.height === high) for (let i = 0; i < x.data.length; i += 4) if (off(x, z, i)) { own++; const line = Math.floor(i / 4 / x.width); for (let l = line - 6; l <= line + 6; l++) moving.add(l); }
+    for (let i = 0; i < x.data.length; i += 4) if (!moving.has(Math.floor(i / 4 / x.width)) && off(x, y, i)) { if (far(x, y, i)) differ++; else shade++; }
+    if (moving.size > high / 5) return { differ: differ || 'more than a fifth of the page moves by itself, so nothing is known about its', own };
+    return { differ, own, shade };
   }, [a, b, twin].map(p => p.toString('base64')));
   await page.close();
   return n;
@@ -130,7 +185,7 @@ const install = has('package-lock.json') ? 'npm ci --no-audit --no-fund || npm i
 console.log(`install: ${install}`);
 let r = run(install, 10);
 if (!r.ok) { console.log(r.out.slice(-3000)); finish('skipped: it does not install as it is', 0); }
-const build = () => { for (const d of ['dist', '.next', '.output', 'node_modules/.vite']) rmSync(join(dir, d), { recursive: true, force: true }); return run('npm run build', 12); };
+const build = () => { for (const d of ['dist', 'out', '.next', '.output', 'node_modules/.vite']) rmSync(join(dir, d), { recursive: true, force: true }); return run('npm run build', 12); };
 const types = () => { const p = has('tsconfig.app.json') ? 'tsconfig.app.json' : has('tsconfig.json') ? 'tsconfig.json' : null; if (!p || !has('node_modules/typescript')) return null; return run(`npx tsc --noEmit -p ${p}`, 8).out.split('\n').filter(l => /error TS\d+/.test(l)).map(l => l.replace(/\(\d+,\d+\)/, '')); };
 r = build();
 if (!r.ok) { console.log(r.out.slice(-3000)); finish('skipped: it does not build as it is', 0); }
@@ -141,36 +196,48 @@ try {
   browser = await chromium.launch();
   let was;
   try { was = await look(browser, 'before'); } catch (e) { console.log(run('ls -la . dist .output .output/server 2>&1 | head -60', 1).out); await browser.close(); finish(`skipped: it does not start here as it is (${String(e.message).slice(0, 200)})`, 0); }
-  const twin = await look(browser, 'before-again');
-  if (was[1280].text.trim().length < 80) { console.log(was[1280].errors.slice(0, 5)); await browser.close(); finish('skipped: its first page shows no words here', 0); }
+  const twin = await look(browser, 'before-again', was.pages);
+  if (was['/'][1280].text.trim().length < 80) { console.log(was['/'][1280].errors.slice(0, 5)); await browser.close(); finish('skipped: its first page shows no words here', 0); }
   const typesWas = types();
   const files = filesOf(dir);
 
+  say(`${was.pages.length} pages opened: ${was.pages.join(' ')}`);
+  for (const at of was.pages) if (!was[at][1280].alive) say(`${at}: React does not take this page over here, before the change either (${was[at][1280].errors.slice(0, 2).join(' | ')})`);
+  const drawn = !plainFiles();
+  const calm = (tags) => tags.replace(/ style="[^"]*"/g, '');
+  /** What of two things that should be equal is not. What differs between `a` and its twin differs by itself. */
+  const differ = (a, b, t, what) => (a === b ? '' : a !== t ? `${what} differs by itself` : `${what.toUpperCase()} DIFFERS`);
+  const tagsDiffer = (a, b, own, other) => { const d = own === other ? differ(a, b, a, 'tags') : differ(calm(a), calm(b), calm(own) === calm(other) ? calm(a) : null, 'tags without styles'); if (/DIFFERS/.test(d)) { const [x, y] = own === other ? [a, b] : [calm(a), calm(b)], k = Array.from({ length: x.length }, (_, i) => i).find(i => x[i] !== y[i]) ?? x.length; console.log(x.slice(Math.max(0, k - 100), k + 200), '\n---\n', y.slice(Math.max(0, k - 100), k + 200)); } return d; };
+  /** How far any element stands from where it stood. One that moves by itself is left out. */
+  const shift = (a, b, t) => {
+    if (a.length !== b.length || a.length !== t.length) return a.length === t.length ? 'ANOTHER NUMBER OF ELEMENTS' : '';
+    let most = 0;
+    a.forEach((x, i) => x.forEach((v, k) => { if (Math.abs(v - t[i][k]) < 0.01) most = Math.max(most, Math.abs(v - b[i][k])); }));
+    return most >= 0.25 ? `ELEMENTS STAND ELSEWHERE: up to ${most.toFixed(2)} points` : most >= 0.005 ? `elements stand up to ${most.toFixed(3)} points elsewhere` : '';
+  };
   const compare = async (now, label) => {
-    for (const w of WIDTHS) {
-      const a = was[w], b = now[w], t = twin[w];
-      must(a.text === b.text || a.text !== t.text, `${label}, ${w} wide: ${a.text === b.text ? `the same text (${a.text.length} characters)` : a.text !== t.text ? 'the text differs by itself from one time to the next' : 'the text differs'}`);
-      must(a.tags === b.tags || a.tags !== t.tags, `${label}, ${w} wide: ${a.tags === b.tags ? 'the same tags' : a.tags !== t.tags ? 'the tags differ by themselves from one time to the next' : 'the tags differ'}`);
-      if (a.tags !== b.tags && a.tags === t.tags) { const k = [...a.tags].findIndex((x, i) => x !== b.tags[i]); console.log(a.tags.slice(k - 100, k + 200), '\n---\n', b.tags.slice(k - 100, k + 200)); }
-      const p = await points(browser, a.png, b.png, t.png);
-      must(p.differ === 0, `${label}, ${w} wide: ${typeof p === 'string' ? p : `${p.differ} points of the picture differ${p.own ? ` (${p.own} differ by themselves)` : ''}`}`);
-      const more = (x) => x.errors.filter(e => /hydrat|did not match|Minified React error/i.test(e)).length;
-      must(more(b) <= more(a), `${label}, ${w} wide: ${b.errors.length} messages of trouble in the browser, ${a.errors.length} before`);
+    for (const at of was.pages) {
+      if (drawn) { const d = differ(sent(was[at].html), sent(now[at].html), sent(twin[at].html), 'the HTML the server sends'); must(!/DIFFERS/.test(d), `${label}, ${at}: ${d || 'the same HTML from the server'}, ${(now[at].html.match(/data-kiln-(?:source|pieces)=/g) || []).length} marks in it`); }
+      for (const w of WIDTHS) {
+        const a = was[at][w], b = now[at][w], t = twin[at][w], p = await points(browser, a.png, b.png, t.png);
+        const more = (x) => x.errors.filter(e => /hydrat|did not match|Minified React error/i.test(e)).length;
+        const faults = [differ(a.text, b.text, t.text, 'text'), tagsDiffer(a.tags, b.tags, a.tags, t.tags), p.differ ? `PICTURE DIFFERS: ${p.differ} points` : '', p.own ? `${p.own} points of the picture differ by themselves` : '', p.shade ? `${p.shade} points at the edges of letters have another shade` : '', shift(a.boxes, b.boxes, t.boxes), more(b) > more(a) ? `REACT COMPLAINS: ${b.errors.slice(0, 3).join(' | ')}` : '', a.alive && !b.alive ? 'REACT DOES NOT TAKE IT OVER' : ''].filter(Boolean);
+        must(!faults.some(x => /[A-Z]{4}/.test(x)), `${label}, ${at}, ${w} wide: ${faults.length ? faults.join('; ') : `the same text (${a.text.length} characters), tags and picture`}`);
+      }
     }
   };
-  /** Every mark on the page names the words its element shows. */
+  const valueAt = (to) => { const [file, at] = to.split('#'); return at.split('/').slice(1).reduce((o, k) => o?.[k], JSON.parse(readFileSync(join(dir, file), 'utf8'))); };
+  /** Every mark on the pages names the words its element shows. */
   const marksRight = (now, label) => {
-    let bad = 0, n = 0;
-    const cache = {};
-    for (const w of WIDTHS) for (const m of now[w].marks) {
-      n++;
-      const [file, at] = m.to.split('#'), words = cache[file] ||= JSON.parse(readFileSync(join(dir, file), 'utf8'));
-      const v = at.split('/').slice(1).reduce((o, k) => o?.[k], words);
-      const good = m.pieces ? Array.isArray(v) && v.every((s, i) => m.own.indexOf(s, i ? m.own.indexOf(v[i - 1]) + 1 : 0) >= 0) : m.text === v && m.kids === 0;
-      if (!good) { bad++; if (bad < 6) console.log('mark', m, v); }
+    let bad = 0, n = 0, pieces = 0;
+    for (const at of now.pages) for (const w of WIDTHS) for (const m of now[at][w].marks) {
+      n++; if (m.pieces) pieces++;
+      const v = valueAt(m.to);
+      let k = -1;
+      const good = m.pieces ? Array.isArray(v) && v.every(s => (k = m.own.indexOf(s, k + 1)) >= 0) : m.text === v && m.kids === 0;
+      if (!good) { bad++; if (bad < 6) console.log('mark', at, m, v); }
     }
-    must(n > 0 && !bad, `${label}: ${n} marks on the page, ${bad} of them name other words than their element shows`);
-    if (next || !existsSync(join(dir, 'dist/index.html'))) say(`${label}: ${(now.html.match(/data-kiln-source=/g) || []).length} marks in the HTML the server sends`);
+    must(n > 0 && !bad, `${label}: ${n} marks on the pages, ${pieces} of them pieces; ${bad} name other words than their element shows`);
   };
 
   const changes = changesFor(files);
@@ -180,36 +247,41 @@ try {
   if (!r.ok) { console.log(r.out.slice(-4000)); must(false, 'it builds after the change'); await browser.close(); finish('FAILED: it does not build after the change', 1); }
   const typesNow = types();
   if (typesWas) { const fresh = typesNow.filter(l => !typesWas.includes(l)); fresh.slice(0, 8).forEach(l => console.log(l)); must(!fresh.length, `the type check finds ${typesNow.length} faults, ${typesWas.length} before, ${fresh.length} of them new`); }
-  const now = await look(browser, 'after');
+  const now = await look(browser, 'after', was.pages);
   await compare(now, 'moved');
   marksRight(now, 'moved');
 
-  // One word, in one words file.
-  const once = now[1280].marks.filter(m => !m.pieces && m.seen && /\p{L}{4,}/u.test(m.text) && now[1280].marks.filter(x => x.to === m.to).length === 1 && now[1280].text.split(m.text).length === 2);
-  const pick = once[Math.floor(once.length / 3)];
-  if (!pick) say('no element on the first page to change one word of');
+  // A few words changed in the words files. Only strings that stand on the pages nowhere but in their own elements (not in an alt text too).
+  const inTags = (s) => s.replace(/&/g, '&amp;').replace(/\u00a0/g, '&nbsp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const own = (m, s) => /\p{L}{4,}/u.test(s) && m.seen && now.pages.every(at => WIDTHS.every(w => now[at][w].tags.split(inTags(s)).length - 1 === now[at][w].marks.filter(x => x.to === m.to).length));
+  const reword = [];
+  const change = (at, pieces, but = []) => {
+    const all = now[at][1280].marks.filter(m => m.pieces === pieces && !but.includes(m.to)).flatMap(m => (pieces ? valueAt(m.to) : [m.text]).map((s, n) => ({ to: m.to, strings: pieces ? valueAt(m.to) : null, n, s, m }))).filter(x => own(x.m, x.s));
+    const x = all[Math.floor(all.length / 3)];
+    if (!x) return false;
+    reword.push({ to: x.to, strings: x.strings, n: x.n, now: x.s.replace(/\p{L}{4,}/u, 'Changed'), at });
+    return true;
+  };
+  change('/', false);
+  const first = now['/'][1280].marks.map(m => m.to);
+  now.pages.slice(1).some(at => change(at, false, first));
+  now.pages.some(at => change(at, true));
+  if (!reword.length) say('no words on these pages to change');
   else {
-    const [file, at] = pick.to.split('#'), words = JSON.parse(readFileSync(join(dir, file), 'utf8')), keys = at.split('/').slice(1);
-    const holder = keys.slice(0, -1).reduce((o, k) => o[k], words), to = pick.text.replace(/\p{L}{4,}/u, 'Changed');
-    const want = await look(browser, 'one-word-by-hand', { pointer: pick.to, to });
-    holder[keys.at(-1)] = to;
-    writeFileSync(join(dir, file), `${JSON.stringify(words, null, 2)}\n`);
+    const want = await look(browser, 'words-by-hand', was.pages, reword);
+    for (const x of reword) {
+      const [file, at] = x.to.split('#'), words = JSON.parse(readFileSync(join(dir, file), 'utf8')), keys = [...at.split('/').slice(1), ...(x.strings ? [x.n] : [])];
+      keys.slice(0, -1).reduce((o, k) => o[k], words)[keys.at(-1)] = x.now;
+      writeFileSync(join(dir, file), `${JSON.stringify(words, null, 2)}\n`);
+    }
     r = build();
-    must(r.ok, 'it builds with one word changed in a words file');
-    const got = await look(browser, 'one-word');
-    for (const w of WIDTHS) {
-      must(got[w].tags === want[w].tags && got[w].tags !== now[w].tags, `one word, ${w} wide: exactly that word is different on the page`);
-      must(got[w].text === want[w].text || was[w].text !== twin[w].text, `one word, ${w} wide: the text is the old one with that word`);
+    must(r.ok, 'it builds with words changed in the words files');
+    const got = await look(browser, 'words', was.pages);
+    for (const at of was.pages) for (const w of WIDTHS) {
+      const mine = reword.filter(x => x.at === at), d = [tagsDiffer(want[at][w].tags, got[at][w].tags, was[at][w].tags, twin[at][w].tags), differ(want[at][w].text, got[at][w].text, was[at][w].text === twin[at][w].text ? want[at][w].text : null, 'text')].filter(Boolean);
+      must(!d.some(x => /DIFFERS/.test(x)) && (!mine.length || got[at][w].tags !== now[at][w].tags), `words changed, ${at}, ${w} wide: ${d.join('; ') || 'exactly those words are different'}${mine.length ? ` (${mine.map(x => (x.strings ? 'a piece' : 'an element')).join(', ')} chosen here)` : ''}`);
     }
   }
-  putBack(dir, changes, rmSync);
-
-  // The words beside tags and code as well.
-  const more = changesFor(files, { pieces: true });
-  write(dir, more);
-  r = build();
-  if (!r.ok) { console.log(r.out.slice(-4000)); must(false, 'it builds with pieces'); }
-  else { const all = await look(browser, 'pieces'); await compare(all, 'pieces'); marksRight(all, 'pieces'); }
   await browser.close();
 } catch (e) { console.log(e); say(`FAILED: ${String(e.message || e).slice(0, 300)}`); failed++; }
 finish(failed ? `FAILED: ${failed} things are not as they were` : 'passed', failed ? 1 : 0);

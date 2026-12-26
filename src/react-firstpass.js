@@ -65,8 +65,9 @@ export const SOURCE_ATTR = 'data-kiln-source';
 /**
  * The attribute of an element whose own text has tags or code beside it
  * (`Build <span>faster</span> sites`). Its pointer leads to an array of strings: the
- * element's own pieces of text, in order. Nothing is wrapped, so nothing on the
- * page can look different.
+ * element's own pieces of text, in order. Nothing is wrapped, so everything
+ * stays where it is (two texts that become one, `od{" "}`, can move the letters
+ * after them by a hundredth of a point).
  */
 export const PIECES_ATTR = 'data-kiln-pieces';
 
@@ -901,8 +902,8 @@ function handsOn(f, fn, opts) {
  * Can this app's build take the change? `files` holds at least its
  * package.json and tsconfig files. Answers { json, lists, why }: json is false
  * when its type check would refuse an import of a .json file, lists is false
- * when it would refuse `kilnWords.features[0].title`; then change it with
- * `{ lists: false }`, or not at all.
+ * when a type check would refuse `kilnWords.features[0].title`, even one the
+ * build does not run; then change it with `{ lists: false }`.
  */
 export function appSettings(files, { base = '' } = {}) {
   const root = base ? `${base}/` : '';
@@ -911,15 +912,18 @@ export function appSettings(files, { base = '' } = {}) {
   const pkg = loose(textOf('package.json')) || {};
   const build = String(pkg.scripts?.build || '');
   const next = !!(pkg.dependencies?.next || pkg.devDependencies?.next);
-  if (!next && !/\btsc\b/.test(build)) return { json: true, lists: true, why: null };      // nothing checks types on the way to the site
+  const checked = next || /\btsc\b/.test(build);      // are types checked on the way to the site?
   const settings = {};
   for (const name of ['tsconfig.json', 'tsconfig.app.json']) {
     const t = textOf(name);
     if (t === undefined) continue;
     const c = loose(t);
-    if (!c) return { json: false, lists: false, why: name };
+    if (!c && checked) return { json: false, lists: false, why: name };
+    if (!c) continue;
     Object.assign(settings, c.compilerOptions, c.include ? { include: c.include } : {});
   }
+  // Its site would be built either way, but its owner would find new faults in the code: `kilnWords.features[0]` may be missing, says this setting.
+  if (!checked) return settings.noUncheckedIndexedAccess === true ? { json: true, lists: false, why: 'noUncheckedIndexedAccess' } : { json: true, lists: true, why: null };
   const bundler = /^bundler$/i.test(settings.moduleResolution || '') || /^(?:node20|nodenext|preserve)$/i.test(settings.module || '');
   if (!next && (settings.resolveJsonModule === false || (settings.resolveJsonModule === undefined && !bundler))) return { json: false, lists: false, why: 'resolveJsonModule' };
   if (!next && settings.composite === true && !(settings.include || []).some(x => x.endsWith('.json'))) return { json: false, lists: false, why: 'composite' };
