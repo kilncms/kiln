@@ -1,0 +1,174 @@
+/**
+ * Kiln beside the real Radix parts shadcn is made of: a dialog, a menu, an
+ * accordion, tabs. In a real browser, on the Vite app.
+ *   node scripts/react-try/parts-check.mjs <folder make.mjs filled> desk|phone
+ */
+import { serve, step, world } from './lib.mjs';
+
+const [folder, size] = process.argv.slice(2);
+let server = await serve(folder, 'build-old');
+const w = await world(folder, size);
+const { app, check } = w;
+const [title, inside, closer, label, shop, card, rollsTab, loaves, rolls] = app.edits.map(e => ({ ...e, ref: `${e.file}#${e.pointer}` }));
+const J = JSON.stringify;
+try {
+  await step(w, 'a visitor', async () => {
+    const v = await w.person(null);
+    await v.go('/');
+    await v.press(v.page.getByRole('button', { name: 'Ask about a cake' }));
+    await v.page.getByRole('dialog').waitFor({ timeout: 3000 });
+    await v.page.keyboard.press('Escape');
+    await v.press(v.page.getByRole('tab', { name: 'Rolls' }));
+    await v.page.getByText('Poppy seed and plain.').waitFor({ timeout: 3000 });
+    check('a visitor: the parts work, no console error', v.errors.length === 0, v.errors.join(' | '));
+    await v.close();
+  });
+
+  const o = await w.person('owner');
+  const p = o.page;
+  const dialog = p.getByRole('dialog').filter({ has: p.locator('input[name=who]') }), menu = p.getByRole('menu').filter({ hasText: 'Our shops' }).or(p.getByRole('menu').filter({ hasText: 'Both our shops' }));
+  const there = (l) => l.first().isVisible().catch(() => false);
+  const useIt = async () => { await o.press(p.locator('#kiln-toolbar .kiln-src-press')); await p.waitForTimeout(300); };
+  await o.go('/');
+
+  await step(w, 'dialog', async () => {
+    await o.press(p.getByText('Ask about a cake'));
+    await p.waitForTimeout(200);
+    check('a click on the dialog’s button types in it and opens nothing', !(await there(dialog)) && await there(p.locator('#kiln-toolbar')));
+    await useIt();
+    check('“Press the button” opens the dialog', await there(dialog));
+    await o.shot('dialog');
+    await o.retype(title.ref, title.value);
+    let s = await o.shows(title.ref);
+    check('dialog, title: typed, Done pressed, the dialog is still open', s?.text === title.value && s.staged && await there(dialog), J(s));
+    await o.open(inside.ref);
+    await o.type(inside.value);
+    await o.shot('dialog-typing');
+    await o.press(dialog.locator('[data-kiln-source]').first());   // away, onto the title
+    await p.waitForTimeout(200);
+    s = await o.shows(inside.ref);
+    check('dialog, paragraph: a press elsewhere in the dialog keeps it', s?.text === inside.value && s.staged && !s.typing && await there(dialog), J(s));
+    await o.done();
+    await o.retype(closer.ref, closer.value);
+    s = await o.shows(closer.ref);
+    check('dialog, its closing button: spaces are typed and it does not close', s?.text === closer.value && s.staged && await there(dialog), J(s));
+  });
+  await step(w, 'Kiln over the dialog', async () => {
+    await o.press(p.locator('#kiln-fab'));
+    await p.waitForTimeout(300);
+    const item = p.locator('#kiln-fab-wrap button:visible, #kiln-fab-wrap [role=menuitem]:visible').filter({ hasText: /Search/ }).first();
+    await o.press(item);
+    const box = p.locator('#kiln-modal input:visible').first();
+    await box.waitFor({ timeout: 4000 });
+    await o.press(box);
+    await p.keyboard.type('hero x');
+    await p.waitForTimeout(300);
+    check('Kiln’s menu and a window of its own can be used, typing included', await box.inputValue() === 'hero x' && await there(dialog), await box.inputValue());
+    await o.shot('dialog-kiln');
+    await p.keyboard.press('Escape');
+    await p.waitForTimeout(300);
+    check('Esc closes Kiln’s window first', !(await there(p.locator('#kiln-modal'))) && await there(dialog));
+    await p.keyboard.press('Escape');
+    await p.waitForTimeout(400);
+    check('Esc again closes the dialog', !(await there(dialog)));
+    check('the page takes the pointer again', await p.evaluate(() => getComputedStyle(document.body).pointerEvents) === 'auto');
+    await o.press(p.getByText('Ask about a cake'));
+    await useIt();
+    const s = [await o.shows(title.ref), await o.shows(inside.ref), await o.shows(closer.ref)];
+    check('opened again, the edits are there', s.every(x => x?.staged) && s[0].text === title.value && s[2].text === closer.value, J(s));
+    await o.press(dialog.locator('button.x'));
+    await p.waitForTimeout(300);
+    check('the dialog’s own X closes it', !(await there(dialog)));
+  });
+
+  await step(w, 'menu', async () => {
+    await o.press(p.getByText('Choose a shop'));
+    await p.waitForTimeout(400);
+    const now = { menu: await there(menu), toolbar: await there(p.locator('#kiln-toolbar')), typing: await p.evaluate(() => document.activeElement?.textContent) };
+    check('a click on the menu’s button types in it, and the menu stays shut', !now.menu && now.toolbar && now.typing === 'Choose a shop', J(now));
+    if (now.toolbar) {
+      await p.keyboard.press('Escape');
+      await p.keyboard.press('Enter');   // the keyboard is on the button's words
+      await p.waitForTimeout(250);
+      const key = { menu: await there(menu), toolbar: await there(p.locator('#kiln-toolbar')) };
+      check('Enter on the menu’s button types in it too', !key.menu && key.toolbar, J(key));
+      await useIt();
+    }
+    check('the menu can be opened', await there(menu));
+    await o.retype(label.ref, label.value);
+    let s = await o.shows(label.ref);
+    check('menu, its heading: typed, the menu is still open', s?.text === label.value && s.staged && await there(menu), J(s));
+    await o.open(shop.ref);
+    await p.keyboard.press(process.platform === 'darwin' ? 'Meta+A' : 'Control+A');
+    await p.keyboard.type('Harbor');
+    if (!o.phone) { const b = await p.getByText('Main Street', { exact: true }).last().boundingBox(); await p.mouse.move(b.x + 8, b.y + 8, { steps: 4 }); await p.mouse.move(b.x + 500, b.y + 300, { steps: 4 }); }
+    await p.keyboard.type(' Road');
+    s = await o.shows(shop.ref);
+    check('menu, an item: the mouse moves away and the typing goes on', s?.text === shop.value && s.typing, J(s));
+    await o.shot('menu-typing');
+    await o.done();
+    s = await o.shows(shop.ref);
+    check('menu, an item: kept, the menu is still open', s?.text === shop.value && s.staged && await there(menu), J(s));
+    await p.keyboard.press('Escape');
+    await p.waitForTimeout(300);
+    check('Esc closes the menu', !(await there(menu)));
+  });
+
+  await step(w, 'accordion', async () => {
+    const head = p.getByRole('button', { name: 'Can I pay by card?' });
+    await o.press(head);
+    await p.waitForTimeout(300);
+    await o.retype(card.ref, card.value);
+    await o.press(head);
+    await p.waitForTimeout(300);
+    check('accordion: it closes', !(await there(o.part(card.ref))));
+    await o.press(head);
+    await p.waitForTimeout(300);
+    const s = await o.shows(card.ref);
+    check('accordion: opened again, the edit is there', s?.text === card.value && s.staged, J(s));
+  });
+
+  await step(w, 'tabs', async () => {
+    await o.retype(loaves.ref, loaves.value);
+    await o.open(rollsTab.ref);
+    await o.type(rollsTab.value);
+    await o.done();
+    await p.waitForTimeout(200);
+    if (!(await there(o.part(rolls.ref)))) { await o.open(rollsTab.ref); await useIt(); }
+    let s = [await o.shows(rollsTab.ref), await o.shows(rolls.ref)];
+    check('tabs: a tab’s name typed, its panel shows its own words, unmarked', s[0]?.text === rollsTab.value && s[0].staged && s[1]?.text === rolls.was && !s[1].staged, J(s));
+    await o.retype(rolls.ref, rolls.value);
+    s = await o.shows(rolls.ref);
+    check('tabs: the words of a panel that was shut at first', s?.text === rolls.value && s.staged, J(s));
+    await o.open(app.edits[6].file + '#/tabsTrigger');
+    await useIt();
+    s = await o.shows(loaves.ref);
+    check('tabs: back on the first, its edit is there', s?.text === loaves.value && s.staged && await there(o.part(loaves.ref)), J(s));
+  });
+
+  await step(w, 'publish', async () => {
+    if (await there(p.locator('#kiln-toolbar'))) await o.done();
+    await o.press(p.getByText('Ask about a cake'));
+    await useIt();
+    check('(the dialog is open again)', await there(dialog));
+    await o.publish();
+    const sent = o.worker.commits.flatMap(c => c.edits.map(e => `${c.file}#${e.pointer} = ${e.value}`)).sort();
+    const want = app.edits.map(e => `${e.file}#${e.pointer} = ${e.value}`).sort();
+    check('Publish pressed while the dialog is open: every text to its place', J(sent) === J(want), J(sent));
+    const before = o.worker.commits.flatMap(c => c.edits.map(e => [e.was, app.edits.find(x => x.pointer === e.pointer)?.was]));
+    check('each with the words from before', before.every(([a, b]) => a === b), J(before.filter(([a, b]) => a !== b)));
+    await p.waitForTimeout(5000);
+    const wait = await o.status();
+    check('not "Published" while the old build is served', wait && !/Published/.test(wait), wait);
+    await server.stop();
+    server = await serve(folder, 'build-new');
+    let last = '';
+    const until = Date.now() + 25000;
+    while (Date.now() < until && !/Published/.test(last)) { await p.waitForTimeout(300); last = await o.status() || last; }
+    check('"Published" once the new build is served', /Published/.test(last), last);
+  });
+  const errs = o.errors.filter(e => !/ERR_CONNECTION|Failed to fetch|NetworkError|Load failed/i.test(e));
+  check('the whole visit: no console error, nothing outside', errs.length === 0 && o.outside.length === 0, [...errs, ...o.outside].join(' | '));
+} finally { await w.close(); await server.stop(); }
+console.log(w.bad() ? `${w.bad()} failed` : 'all well');
+process.exit(w.bad() ? 1 : 0);

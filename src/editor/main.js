@@ -31,7 +31,7 @@ import { uploadProblem, fileRefusalText, UPLOAD_MAX_BYTES, FILE_MESSAGES } from 
 import { generatorSignals } from '../adapters/detect.js';
 import { isWordsFile, placeName } from '../adapters/words-file.js';
 import { drawnByReact, reactReady, reactHas, drawnWords, pressable, press, NOT_IN_APPS, PUT_TOGETHER } from './react-page.js';
-import { lookLive, savedStands, readScripts, ownHosting, appStanding, appSays, nextLook, APP_WATCH_MS, APP_KEPT_MS } from './react-live.js';
+import { lookLive, savedStands, firstWords, readScripts, ownHosting, appStanding, appSays, nextLook, APP_WATCH_MS, APP_KEPT_MS } from './react-live.js';
 import {
   scanSourceRefs, groupSourceEdits, matchAppliedRefs, matchSkippedRefs, resolveBuildState,
   revertRequest, parseSourceCapabilities, saveSummary, friendlyRef, STILL_BUILDING_COPY,
@@ -48,7 +48,7 @@ import { pictureValue, pictureFileName } from '../adapters/pictures.js';
 import { fieldSchema, valueProblem, problemSentence, readSchemaDoc } from './source-schema.js';
 import { initPalette, openPalette, forgetPages } from './palette.js';
 import { builtPages, linkBook } from './site-pages.js';
-import { besideAppDialogs } from './app-dialog.js';
+import { besideAppDialogs, quietPointer } from './app-dialog.js';
 import { initSuggest, suggestChanges, sendSuggestion, suggestionsPanel, sharePreviewPanel, refreshSuggestBadge, mySuggestionsPanel, startSuggestSigns } from './suggest.js';
 import { peopleOnline, onlineLabel, leaveBody, tellLeft } from './online.js';
 import { MY_TITLE, DOT_TITLE } from './my-suggestions.js';
@@ -5333,6 +5333,8 @@ async function initReactFields() {
   state.sourceCaps = await fetchSourceCaps();
   reactOn = true;
   besideAppDialogs({ win: window, doc: document, chrome: KILN_CHROME, escape: escapeKiln });
+  quietPointer({ win: window, chrome: KILN_CHROME, typing: () => sourceActive?.el || null,
+    takes: (e) => !reactPassing && !e.metaKey && !e.ctrlKey && !!e.target.closest(`.kiln-field[${SOURCE_ATTR}]`) });
   // What was published from this browser and is not in the running script yet: shown wherever its element comes.
   for (const rec of readBuilds()) for (const c of rec.files) for (const r of c.refs || []) {
     reactSaved.set(r.ref, { was: reactSaved.get(r.ref)?.was ?? r.was, value: r.value });
@@ -5412,8 +5414,8 @@ function reactLook() {
   }
   for (const [ref, n] of now) {
     const f = reactField(ref);
-    if (f.boot === undefined) {
-      f.boot = n.shown[0];
+    if (f.boot === undefined && firstWords(n.shown) !== undefined) {
+      f.boot = firstWords(n.shown);
       const saved = reactSaved.get(ref);
       state.sourceBase.set(ref, saved && f.boot === saved.was ? saved.value : f.boot);
     }
