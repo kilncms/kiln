@@ -92,7 +92,8 @@ folder such as `app/[locale]`, an app served under an address of its own
 What stays in the code, and Kiln says so when it counts:
 
 - words that come from a database or are worked out by the app,
-- most words one part of the app hands to another,
+- most words one part of the app hands to another, and lists kept in a file
+  that several parts share,
 - pictures, the addresses of links, new or removed list items, new pages, the
   page's title and description, and the look.
 
