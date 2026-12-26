@@ -20,6 +20,7 @@ const items = [
   ['src/astro-firstpass.js', 'src/astro-firstpass.js'],   // worker/firstpass.js imports it
   ['src/react-app.js', 'src/react-app.js'],               // worker/prepare.js and worker/firstpass.js import it, and so does the wizard
   ['src/react-firstpass.js', 'src/react-firstpass.js'],   // react-app.js imports it
+  ['src/react-lists.js', 'src/react-lists.js'],           // and this one, which imports react-firstpass.js
   ['src/autotag.js', 'src/autotag.js'],   // rescue.mjs auto-tags via PKG_ROOT/src/autotag.js
   ['src/builder-words.js', 'src/builder-words.js'],   // autotag.js imports it
   ['src/adapters', 'src/adapters'],       // source mode: wizard detection + doctor + worker copy step

@@ -47,5 +47,18 @@ export function isWordsFile(path) {
   return src === before.length - 1;
 }
 
+/** The folder of the app a words file belongs to, '' when that is the repository itself: 'apps/web/src/kiln/App.json' → 'apps/web'. */
+export function appFolder(path) {
+  const segs = String(path).split('/'), before = segs.slice(0, Math.max(0, segs.indexOf('kiln')));
+  if (before[before.length - 1] === 'src') before.pop();
+  return before.join('/');
+}
+
+/** The file a picture's address on the site itself names: '/images/hall.jpg' → 'public/images/hall.jpg', in the app's folder. Null for a web address. `address` has passed isPictureAddress. */
+export function publicFile(path, address) {
+  if (!/^\/(?!\/)/.test(address)) return null;
+  try { return [appFolder(path), 'public', decodeURIComponent(address.split(/[?#]/)[0]).slice(1)].filter(Boolean).join('/'); } catch { return null; }
+}
+
 /** One text's name in a whole file read as fields (react.js `fields`): its place, counted from 1 as a person counts. */
 export const placeName = (segs) => segs.map(p => (/^\d+$/.test(p) ? String(Number(p) + 1) : p)).join(' ');

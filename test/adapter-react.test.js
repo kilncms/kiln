@@ -126,3 +126,40 @@ test('the words of a component called Package or Vercel are written; the files a
   // The rule itself is as strict as it was, for every other way of writing a file.
   for (const f of ['src/kiln/components/Package.json', 'src/kiln/Vercel.json', 'Package.json']) assert.ok(isSensitivePath(f), f);
 });
+
+const PLACES = '{\n  "img": { "src": "/images/a.jpg", "alt": "A loaf" },\n  "own": { "src": "" },\n  "linkTo": { "href": "/menu" },\n  "news": [{ "src": "The Bakery Times", "href": "Read it" }],\n  "href": "Words"\n}\n';
+const place = (pointer, value, more = {}) => { const r = react.applyEdits(PLACES, [{ pointer, value, ...more }], FILE); return r.applied.length ? JSON.parse(r.content) : r.skipped[0].reason; };
+
+test('what a place holds is decided by its last key and what stands there now, and an address takes only an address', () => {
+  const p = react.parse(PLACES);
+  assert.deepEqual(['/img/src', '/img/alt', '/own/src', '/linkTo/href', '/news/0/src', '/news/0/href', '/href', '/img', '/nothing/src'].map(x => react.kindAt(p, x)), ['src', 'alt', 'src', 'href', null, null, null, null, null]);
+  assert.equal(place('/img/src', 'https://x.example/b.png').img.src, 'https://x.example/b.png');
+  assert.equal(place('/linkTo/href', 'tel:+1404').linkTo.href, 'tel:+1404');
+  assert.equal(place('/news/0/src', 'The Daily Loaf').news[0].src, 'The Daily Loaf');
+  assert.equal(place('/href', 'Other words').href, 'Other words');
+  assert.equal(place('/img/src', 'A loaf'), 'needs to be a picture on this site');
+  assert.equal(place('/linkTo/href', 'menu'), 'not a safe URL');
+  assert.equal(place('/img/src', 'javascript:x.png'), 'script markup is not allowed');
+  assert.equal(place('/linkTo/href', '//evil.example'), 'not a safe URL');
+  // Empty: a picture that needs no description, or one of the code's own, for whoever has read the code.
+  assert.equal(place('/img/alt', '').img.alt, '');
+  assert.equal(place('/img/alt', ' '), 'empty');
+  for (const at of ['/img/src', '/linkTo/href', '/href', '/news/0/src']) assert.equal(place(at, ''), 'empty', at);
+  assert.equal(place('/img/src', '', { ownPicture: true }).img.src, '');
+  assert.equal(place('/linkTo/href', '', { ownPicture: true }), 'empty');
+  assert.equal(place('/own/src', '').own.src, '', 'as it was');
+});
+
+test('an earlier address comes back only when it may stand there', () => {
+  const back = (then, options) => { const r = react.putBack(PLACES, then, FILE, options); return [JSON.parse(r.text), r.kept]; };
+  assert.deepEqual(back('{"linkTo":{"href":"javascript:x"},"img":{"src":"","alt":""},"news":[{"src":"The Loaf"}]}').map(x => x.linkTo?.href ?? x), ['/menu', true]);
+  const [w] = back('{"linkTo":{"href":"/old"},"img":{"src":"","alt":""},"news":[{"src":"The Loaf"}]}', { ownPicture: (s) => s.join('/') === 'img/src' });
+  assert.deepEqual([w.linkTo.href, w.img, w.news[0].src], ['/old', { src: '', alt: '' }, 'The Loaf']);
+  assert.deepEqual(back('{"linkTo":{"href":"/old"},"img":{"alt":"x"},"href":"Then"}', { addresses: false }), [{ ...JSON.parse(PLACES), href: 'Then' }, true]);
+});
+
+test('an earlier version of a list written with its numbers as names: with an item more or less by now it stays as it is', () => {
+  const now = '{"list":{"0":{"t":"New"},"1":{"t":"Two"}},"h1":"Now"}', back = (then) => { const r = react.putBack(now, then, 'src/kiln/data/a.json'); return [JSON.parse(r.text), r.kept]; };
+  assert.deepEqual(back('{"list":{"0":{"t":"Old"},"1":{"t":"Two"}},"h1":"Then"}'), [{ list: { 0: { t: 'Old' }, 1: { t: 'Two' } }, h1: 'Then' }, false]);
+  assert.deepEqual(back('{"list":{"0":{"t":"Old"}},"h1":"Then"}'), [{ list: { 0: { t: 'New' }, 1: { t: 'Two' } }, h1: 'Then' }, true]);
+});

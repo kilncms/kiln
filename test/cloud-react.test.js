@@ -187,6 +187,31 @@ test('first pass, React: a file the pass cannot be sure of is left and named, a 
   });
 });
 
+test('first pass, React: a list in a file of its own is read with the app and changed in the same commit; with more modules than are read here it stays in the code', { skip: d1Skip }, async () => {
+  const app = { ...withKiln(VITE, 'index.html'),
+    'src/data/loaves.ts': 'export const loaves = [{ id: "rye", name: "Dark rye" }, { id: "oat", name: "Oat loaf" }];\n',
+    'src/components/Loaves.tsx': 'import { loaves } from "../data/loaves";\nexport default () => <ul>{loaves.map((l) => <li key={l.id}>{l.name}</li>)}</ul>;\n',
+    'src/components/One.tsx': 'import { loaves } from "../data/loaves";\nexport default ({ id }: { id: string }) => { const loaf = loaves.find((l) => l.id === id); return loaf ? <p>{loaf.name}</p> : null; };\n' };
+  const { gh, env, handler } = world(app), had = gh.commits.size;
+  await withFetch(handler, async () => {
+    assert.equal((await press(env, 'firstpass')).ok, true);
+    assert.equal((await look(env, 'firstpass')).state === 'ready', false, 'nothing is left to do');
+  });
+  assert.equal(gh.commits.size, had + 1);
+  assert.equal(gh.read('src/data/loaves.ts'), 'import kilnWords from "../kiln/data/loaves.json";\nexport const loaves = [{ id: "rye", name: kilnWords.loaves[0].name }, { id: "oat", name: kilnWords.loaves[1].name }];\n');
+  assert.deepEqual(JSON.parse(gh.read('src/kiln/data/loaves.json')), { loaves: [{ name: 'Dark rye' }, { name: 'Oat loaf' }] });
+  assert.match(gh.read('src/components/Loaves.tsx'), /<li key=\{l\.id\} data-kiln-source=\{`src\/kiln\/data\/loaves\.json#\/loaves\/\$\{i\}\/name`\}>/);
+  assert.match(gh.read('src/components/One.tsx'), /loaves\/\$\{loaves\.indexOf\(loaf\)\}\/name/);
+
+  const wide = world({ ...app, ...Object.fromEntries(Array.from({ length: MAX_REACT_FILES }, (_, i) => [`src/lib/m${i}.ts`, 'export const n = 1;'])) });
+  await withFetch(wide.handler, async (calls) => {
+    assert.equal((await press(wide.env, 'firstpass')).ok, true);
+    assert.ok(calls.length < 60, 'the other modules are not read');
+  });
+  assert.equal(wide.gh.read('src/data/loaves.ts'), app['src/data/loaves.ts']);
+  assert.match(wide.gh.read('src/components/Features.tsx'), /kilnWords/, 'everything else is moved as before');
+});
+
 test('a live app is never said to come from other files: its words are in components that are not read for that', async () => {
   const words = '<title>Another title</title><h1>One long line of words here</h1><p>A second long line of words</p><p>A third long line of words</p>';
   const plan = { state: 'ready', branch: 'main', react: { already: 0 }, changes: [{ path: 'index.html', text: VITE['index.html'] }] };

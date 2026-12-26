@@ -16,7 +16,9 @@ import { riskyUrls, pictureUrls } from '../src/adapters/markdown.js';
 import { picturePlace } from '../src/adapters/pictures.js';
 import { isHtmlPath } from './sanitize-guard.js';
 import { hasSectionLimit, SECTION_REFUSALS } from './section-scope.js';
-import { isWordsFile } from '../src/adapters/words-file.js';
+import { isWordsFile, publicFile } from '../src/adapters/words-file.js';
+import { addressProblem, placeKind } from '../src/adapters/app-address.js';
+import { wordsImportOf, WORDS_NAME } from '../src/react-firstpass.js';
 
 /** Per-request edit cap (IMPL contract rule 3: 1..100). */
 export const SOURCE_EDITS_MAX = 100;
@@ -107,7 +109,8 @@ export function validateSourceRequest({ file, edits, adapter: adapterId, actor }
     // A top-level field the file may not have yet (a draft mark, an order, a description): added on a line of its own.
     if (e.add === true) clean.add = true;
     // A React app's words are plain text, whatever their key is called: /body there is no Markdown text.
-    if (adapter.id === 'react') clean.plain = true;
+    // And what kind of place it is the file says (appPlaces), so what the request calls it is dropped.
+    if (adapter.id === 'react') { clean.plain = true; delete clean.type; }
     // What the field held when the editor read it, when the editor says so (changedSinceRead).
     if (isSingleValue(e.was)) clean.was = e.was;
     cleanEdits.push(clean);
@@ -154,7 +157,8 @@ const NO = /^(false|no|off)$/i;
  * a number is a number however it is written, and an entry's text is its
  * words (proseWords).
  */
-export function sameAsRead(current, was, { pointer, type, plain } = {}) {
+export function sameAsRead(current, was, { pointer, type, plain, kind } = {}) {
+  if (kind === 'src' || kind === 'href') return current === was;      // an address is the same one or another
   if (current === null || current === undefined) return spaced(was) === '';
   if (pointer === '/body' && !plain) return proseWords(current) === proseWords(was);
   if (typeof current === 'boolean' || type === 'boolean') {
@@ -351,17 +355,64 @@ export function sourcePathSensitive(file, isSensitivePath) {
 export const WORDS_FILE_STAYS = 'the words of an app are kept in files its code reads, so Kiln adds, copies and removes none';
 
 /**
+ * Pictures and links of a React app (app-address.js), once its words file has
+ * been read. What kind of place an edit names is decided from the file alone.
+ * `currentOf(edit)` is what the file holds there. Returns
+ *   edits   the edits, each with the `kind` of its place
+ *   skips   those refused already: [{ key, reason }]
+ *   check   a picture on the site itself: its file must be in the repository
+ *           before anything names it
+ *   empty   an address that is to give way to the picture the code brings: only
+ *           where the code brings one (bringsPicture)
+ */
+export function appPlaces(edits, { adapter, file }, parsed) {
+  const out = { edits: [], skips: [], check: [], empty: [] };
+  for (const e of edits || []) {
+    const kind = adapter.kindAt(parsed, e.pointer), had = adapter.read(parsed, e.pointer), edit = { ...e, kind };
+    out.edits.push(edit);
+    if (!kind) continue;
+    if (kind !== 'src' || e.value === had) continue;
+    if (e.value === '') { out.empty.push(edit); continue; }
+    const why = addressProblem(kind, e.value);
+    if (why) { out.skips.push({ key: e.key, reason: why }); continue; }
+    const path = publicFile(file, e.value);
+    if (path) out.check.push({ key: e.key, path });
+  }
+  return out;
+}
+
+/** Does a request name a picture or a link by its pointer? Before the file is read, for what is only written later. */
+export const namesAddress = (edits) => (edits || []).some(e => placeKind(parsePointer(e.pointer)));
+
+/** The files whose words a words file can be, in the order to look: 'src/kiln/Hero-2.json' → src/Hero-2.tsx, …, src/Hero.tsx, …. A .ts file holds lists that components share. */
+export function componentsOf(file) {
+  if (!isWordsFile(file)) return [];
+  const segs = file.split('/');
+  segs.splice(segs.indexOf('kiln'), 1);
+  const own = segs.join('/').replace(/\.json$/, ''), stem = own.replace(/-[2-9]$/, '');
+  return [...new Set([own, stem])].flatMap(p => ['.tsx', '.ts', '.jsx', '.js'].map(x => p + x));
+}
+
+/** Does this component read its words from `file`, and bring a picture of its own for the place `segs`: `kilnWords.img.src || hero`? */
+export function bringsPicture(component, code, file, segs) {
+  if (wordsImportOf(component, code, { base: '', paths: new Set([file]) }) !== file) return false;
+  const place = segs.map(s => (/^\d+$/.test(s) ? `\\[${s}\\]` : `\\.${s.replace(/[^\w]/g, '\\$&')}`)).join('');
+  return new RegExp(`(?<![\\w$.])${WORDS_NAME}${place}\\s*\\|\\|\\s*[A-Za-z_$]`).test(code);
+}
+
+/**
  * What going back to an earlier version writes for `file`, given its text now
  * (null when it is not there) and then: { text } or { status, error } to
- * refuse. `kept`: a list with more or fewer items than then stayed as it is.
+ * refuse. `kept`: a list with more or fewer items than then stayed as it is,
+ * or an address that may not stand there. `options` as for react.js putBack.
  * Null for any file that is no words file: those go back whole.
  * A words file keeps the keys it has now (react.js putBack), because the code
  * reads them.
  */
-export function wordsPutBack(file, now, then) {
+export function wordsPutBack(file, now, then, options = {}) {
   if (!isWordsFile(file)) return null;
   if (now === null) return { status: 404, error: SOURCE_FILE_GONE };
-  const back = getAdapter('react').putBack(now, then, file);
+  const back = getAdapter('react').putBack(now, then, file, options);
   return back || { status: 422, error: 'that version is not a words file' };
 }
 

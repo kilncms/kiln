@@ -25,14 +25,18 @@
  */
 
 import { parse } from '@babel/parser';
+import { placeKind } from './adapters/app-address.js';
 import { isWordsFile } from './adapters/words-file.js';
-import { appSettings, changeReact, checkReactChange, passingParts, skippedPath, tallyReact, wordsImportOf, wordsPathFor, withWordsBack, WORDS_NAME } from './react-firstpass.js';
+import { appSettings, SETTINGS_FILES, changeReact, checkReactChange, namedElsewhere, passingParts, placesKept, readReact, REASONS, skippedPath, tallyReact, wordsImportOf, wordsPathFor, withWordsBack, WORDS_NAME } from './react-firstpass.js';
+import { appFiles, prunedLists, sharedLists } from './react-lists.js';
 
 export const REACT_KINDS = Object.freeze({ vite: 'Vite', start: 'TanStack Start', next: 'Next.js' });
 /** More component files than this is the setup tool's job: each one is a request to GitHub. */
 export const MAX_REACT_FILES = 400;
 /** A component file larger than this is left alone and named. */
 export const MAX_REACT_BYTES = 128 * 1024;
+/** One of the app's other modules (MODULES below) is only read, for who imports what; one larger than this keeps every shared list in the code. */
+export const MAX_REACT_MODULE_BYTES = 512 * 1024;
 /** All of them together: more than this is the setup tool's job too. */
 export const MAX_REACT_TOTAL = 2.5 * 1024 * 1024;
 const MAX_LAYOUTS = 60;
@@ -282,14 +286,25 @@ export function withReactLines(text, path, page) {
 
 // ── The first pass ───────────────────────────────────────────────────────────
 
-/** The files a first pass has to read: every component (shadcn's own among them, to see which hand a mark on) and the app's settings. */
+// Files that hold code: a list the app keeps in one of them may be shown by a component, and any of them may do something else with it.
+const MODULES = /\.(?:[cm]?[jt]s|[jt]sx|mdx)$/;
+const NOT_MODULES = /\.d\.[cm]?ts$|^(?:public|supabase|convex)\//;
+
+/**
+ * The files a first pass has to read: every component (shadcn's own among them, to see which hand a mark on), the app's
+ * settings, and its other modules, for the lists its components share. Without the last ones the pass still works, and
+ * leaves those lists in the code.
+ */
 export function reactPassFiles(paths, base = '') {
   const root = base ? `${base}/` : '';
   // A name that starts with a dot is a leftover of somebody's computer (._Hero.tsx), not a component.
   const own = paths.filter(p => p.startsWith(root) && !NOT_THE_APP.test(p.slice(root.length)) && !/(?:^|\/)\.[^/]*$/.test(p));
+  const components = own.filter(p => { if (SETTINGS_FILES.includes(p.slice(root.length))) return false; const why = skippedPath(p); return why === null || why === 'ui'; }).sort();
+  const read = new Set(components);
   return {
-    settings: ['package.json', 'tsconfig.json', 'tsconfig.app.json'].map(n => root + n).filter(p => own.includes(p)),
-    components: own.filter(p => { const why = skippedPath(p); return why === null || why === 'ui'; }).sort(),
+    modules: own.filter(p => MODULES.test(p) && !read.has(p) && !NOT_MODULES.test(p.slice(root.length)) && !SETTINGS_FILES.includes(p.slice(root.length)) && !['test', 'story'].includes(skippedPath(p.replace(MODULES, '.tsx')))).sort(),
+    settings: SETTINGS_FILES.map(n => root + n).filter(p => paths.includes(p)),
+    components,
   };
 }
 
@@ -329,11 +344,9 @@ export function reactWordsFiles(files, paths, base = '') {
 export function planReactPass(files, paths = [], { base = '' } = {}) {
   const settings = appSettings(files, { base });
   const passes = passingParts(files, { base });
-  const options = { base, passes, ...(settings.lists ? {} : { lists: false }) };
-  const looked = files.filter(f => skippedPath(f.path) === null);
-  const report = tallyReact(looked, options);
-  const none = { report, changes: [], react: { pieces: 0, files: 0, left: [] } };
-  if (!settings.json) return { ...none, report: { ...report, blocked: settings.why } };
+  const options = { base, passes, ...(settings.numbered && { numbered: true }), ...(settings.typedRoutes ? { typedRoutes: true } : {}) };
+  const looked = files.filter(f => skippedPath(f.path) === null && !SETTINGS_FILES.includes(base ? f.path.slice(base.length + 1) : f.path));
+  if (!settings.json) return { report: { ...tallyReact(looked, options), blocked: settings.why }, changes: [], react: { pieces: 0, pictures: 0, links: 0, files: 0, left: [] } };
 
   // Files and folders that are there, without regard to capitals: two names that differ only there are one file on many computers.
   const held = new Set(), folders = new Set();
@@ -350,49 +363,140 @@ export function planReactPass(files, paths = [], { base = '' } = {}) {
     return false;
   };
 
-  const changes = [], left = [];
-  let pieces = 0, components = 0;
   const there = new Set(paths), textOf = new Map(files.map(f => [f.path, f.text]));
   const readers = new Map();                // words file -> how many components read it
+  const before = new Map();                 // path -> { text, back, from }: a file of an earlier pass as it reads without it; null when that cannot be told
   for (const f of files) {
-    if (typeof f.text !== 'string' || !f.text.includes(WORDS_NAME)) continue;
+    if (typeof f.text !== 'string' || !MODULES.test(f.path) || !f.text.includes(WORDS_NAME)) continue;
     const from = wordsImportOf(f.path, f.text, { base, paths: there });
     readers.set(from, (readers.get(from) || 0) + 1);
+    let words = null;
+    try { words = JSON.parse(textOf.get(from)); } catch { /* not a words file, or not read */ }
+    const back = words && isWordsFile(from) ? withWordsBack(f.path, f.text, { words, wordsPath: from }) : null;
+    before.set(f.path, back ? { text: back.text, back, from } : null);
   }
-  for (const f of looked) {
-    let before = f.text, had = 0, opts = options, own = null;
-    let c = changeReact(f.path, before, opts);
-    if (c.none) continue;
-    if (c.left === 'name') {
-      // A component of an earlier pass, with words in its code that are not moved yet.
-      const from = wordsImportOf(f.path, f.text, { base, paths: there });
-      let words = null;
-      try { words = JSON.parse(textOf.get(from)); } catch { /* not a words file, or not read */ }
-      const back = words && isWordsFile(from) ? withWordsBack(f.path, f.text, { words, wordsPath: from }) : null;
-      if (!back) { left.push({ path: f.path, why: 'name' }); continue; }
-      before = back.text; had = back.count; opts = { ...options, keep: back.keep };
-      if (readers.get(from) === 1) own = from;
-      c = changeReact(f.path, before, opts);
-      if (c.none || c.pieces?.length <= had) continue;                  // nothing new in it after all
+  const was = (f) => before.get(f.path)?.text ?? f.text;
+
+  // The lists files share: only when every file that could use one was read.
+  const { modules, components } = reactPassFiles(paths.length ? paths : files.map(f => f.path), base);
+  const code = [...modules, ...components], known = code.every(p => typeof textOf.get(p) === 'string');
+  const closed = new Set([...before].filter(([, b]) => !b).map(([p]) => p));
+  const studied = known ? files.map(f => ({ ...f, text: was(f) })) : [];
+  let shared = known ? sharedLists(studied, { ...options, closed }) : { lists: {}, shows: {} };
+
+  const names = new Map();                  // component -> its words file, once it has one
+  /** What becomes of one file: null (nothing to do), { left: why }, or { path, mode, text, words, … }. */
+  const one = (f, opts) => {
+    let c = changeReact(f.path, was(f), opts);
+    if (c.none) return null;
+    const had = before.get(f.path);
+    if (had === null) return { left: 'name' };
+    let o = opts, back = null, own = null;
+    if (had) {
+      back = had.back; o = { ...opts, keep: back.keep };
+      if (readers.get(had.from) === 1) own = had.from;
+      c = changeReact(f.path, was(f), o);
+      if (!c.left) {
+        const { kept, fresh } = placesKept(back, c);
+        if (!kept) c = { left: 'name' };                                // a text would be lost, or go to another place
+        else if (!fresh && !c.others) return { same: c, wordsPath: had.from };     // nothing new in it after all
+      }
     }
-    if (c.left) { left.push({ path: f.path, why: c.left }); continue; }
+    if (c.left) return { left: c.left };
+    if (!c.wordsText) return { c, o, back };                            // only marks, for the lists of other files
     // Where its words go: the file they are in, its own name, or that name with a number. Never a name a tool reads as
     // its own settings, and never over a file that is there.
     const usual = wordsPathFor(f.path, { base });
-    const name = own || [usual, ...[2, 3, 4, 5, 6, 7, 8, 9].map(n => usual.replace(/\.json$/, `-${n}.json`))].find(p => isWordsFile(p) && !taken(p));
-    if (!name) { left.push({ path: f.path, why: isWordsFile(usual.replace(/\.json$/, '-2.json')) ? 'words_file' : 'path' }); continue; }
-    if (name !== c.wordsPath) { opts = { ...opts, wordsPath: name }; c = changeReact(f.path, before, opts); }
-    let wrong = c.left || c.none;
-    if (!wrong) try { wrong = checkReactChange({ path: f.path, before, after: c.text, words: JSON.parse(c.wordsText), ...opts }); } catch { wrong = 'words'; }
-    if (wrong) { left.push({ path: f.path, why: 'unsafe' }); continue; }
-    hold(name);
-    changes.push({ path: f.path, mode: f.mode || '100644', text: c.text }, { path: name, mode: '100644', text: c.wordsText });
-    pieces += c.pieces.length - had;
-    components++;
+    const name = own || names.get(f.path) || [usual, ...[2, 3, 4, 5, 6, 7, 8, 9].map(n => usual.replace(/\.json$/, `-${n}.json`))].find(p => isWordsFile(p) && !taken(p));
+    if (!name) return { left: isWordsFile(usual.replace(/\.json$/, '-2.json')) ? 'words_file' : 'path' };
+    if (!names.has(f.path)) { names.set(f.path, name); hold(name); }
+    if (name !== c.wordsPath) { o = { ...o, wordsPath: name }; c = changeReact(f.path, was(f), o); }
+    if (c.left || c.none) return { left: 'unsafe' };
+    return back && c.text === f.text ? { same: c, wordsPath: c.wordsPath } : { c, o, back };      // the marks it has already
+  };
+
+  let done = new Map(), at = {};
+  for (let round = 0; ; round++) {
+    done = new Map(); at = {};
+    // First where each shared list has its words, then everything, with the marks that name those places.
+    const data = new Set(), pages = new Set();
+    for (const f of files) {
+      if (!(f.path in shared.lists)) continue;
+      const got = one(f, { ...options, shared: { lists: shared.lists, shows: {} }, at });
+      const c = got?.c || got?.same;
+      if (!c?.keys) { data.add(f.path); continue; }
+      for (const l of shared.lists[f.path]) at[`${f.path}#${l.id}`] = { wordsPath: got.wordsPath || c.wordsPath, key: c.keys[l.id] };
+    }
+    // A mark of an earlier pass that no longer says what it should: its list is left as it is.
+    for (const all of Object.values(shared.shows)) for (const x of all) if (x.had && at[`${x.from}#${x.id}`] && !saysSo(x, at[`${x.from}#${x.id}`])) data.add(x.from);
+    if (!data.size) {
+      const o = { ...options, shared, at };
+      for (const f of files) if ((looked.includes(f) || f.path in shared.lists) && typeof f.text === 'string') { const got = one(f, o); if (got) done.set(f.path, got); }
+      else if (looked.includes(f)) done.set(f.path, { left: 'unread' });
+      const app = appFiles(files.map(f => ({ path: f.path, text: done.get(f.path)?.c?.text ?? f.text })), { base, paths: [...there, ...names.values()] }), covered = new Set();
+      for (const p of Object.keys(shared.shows)) namedElsewhere(p, app, covered);
+      for (const [path, got] of done) {
+        if (got.c) {
+          let wrong;
+          try { wrong = checkReactChange({ path, before: before.get(path)?.text ?? textOf.get(path), after: got.c.text, words: got.c.wordsText === null ? null : JSON.parse(got.c.wordsText), ...got.o, all: app, covered }); } catch { wrong = 'words'; }
+          if (wrong) done.set(path, { left: 'unsafe', wrong });
+        }
+        if (done.get(path).left && path in shared.lists) data.add(path);
+        if (done.get(path).left && shared.shows[path]?.some(x => !x.had)) pages.add(path);
+      }
+    }
+    if (!data.size && !pages.size) break;
+    // A list whose file cannot be changed after all, or an element that cannot carry its mark: again without them.
+    shared = round < 4 ? prunedLists(shared, { data, closed: pages }) : { lists: {}, shows: {} };
+    if (round >= 4) for (const p of [...data, ...pages]) names.delete(p);
+  }
+
+  // The numbers, from the files as they are. In one of an earlier pass its marks count as made, and what is new in it is added.
+  const plain = looked.filter(f => !before.get(f.path));
+  const report = tallyReact(looked, { ...options, shared: { lists: {}, shows: Object.fromEntries(Object.entries(shared.shows).filter(([p]) => plain.some(f => f.path === p))) } });
+  for (const f of looked) {
+    // A list of this very file that carried its marks before is not new either: they went with the words that were put back.
+    const all = (before.get(f.path) && shared.shows[f.path]) || [], had = all.filter(x => x.had || (x.from === f.path && at[`${x.from}#${x.id}`] && f.text.includes(placeOf(x, at[`${x.from}#${x.id}`]))));
+    if (had.length === all.length) continue;
+    const less = readReact(was(f), f.path, { ...options, shared: { lists: {}, shows: { [f.path]: had } } }), more = readReact(was(f), f.path, { ...options, shared: { lists: {}, shows: { [f.path]: all } } });
+    if (less.unread || more.unread) continue;
+    report.safe += more.safe.length - less.safe.length;
+    for (const k of REASONS) report.left[k] += more.left[k] - less.left[k];
+    for (const k of ['pictures', 'links', 'picturesLeft', 'linksLeft']) report[k] += more.more[k] - less.more[k];
+  }
+
+  const changes = [], left = [];
+  let pieces = 0, pictures = 0, links = 0, changed = 0;
+  for (const f of files) {
+    const got = done.get(f.path);
+    if (!got || got.same) continue;
+    if (got.left) { if (looked.includes(f)) left.push({ path: f.path, why: got.left }); continue; }
+    const { c, back } = got;
+    changes.push({ path: f.path, mode: f.mode || '100644', text: c.text });
+    if (!c.wordsText) continue;
+    changes.push({ path: c.wordsPath, mode: '100644', text: c.wordsText });
+    const words = new Set(c.pieces.map(p => p.pointer)), had = (back?.refs || []).map(r => c.moved.find(m => m.start <= r.start && r.end <= m.end)?.pointer);
+    let fresh = 0;
+    for (const m of c.moved) {
+      if (had.includes(m.pointer)) continue;
+      fresh++;
+      const kind = words.has(m.pointer) ? null : placeKind(m.pointer.slice(1).split('/'));
+      if (!kind) pieces++; else if (kind === 'src') pictures++; else if (kind === 'href') links++;      // a description belongs to its picture
+    }
+    if (fresh) changed++;
   }
   left.sort((x, y) => (x.path < y.path ? -1 : 1));
-  return { report, changes, react: { pieces, files: components, left } };
+  return { report, changes, react: { pieces, pictures, links, files: changed, left } };
 }
+
+/** The place in the words file that a mark for this element names, up to the number of a `map` (whose name the component chose). */
+function placeOf(x, { key }) {
+  let to = `/${key}`;
+  for (const w of x.way) { if (w.fn !== undefined) return `${to}/\${`; to += w.key !== undefined || w.n !== undefined ? `/${w.key ?? w.n}` : `/\${${w.code}}`; }
+  return to + x.more.map(k => `/${k}`).join('');
+}
+/** Does a mark an earlier pass wrote name the place its list has now? */
+const saysSo = (x, to) => x.had.includes(`${to.wordsPath}#`) && x.had.includes(placeOf(x, to));
 
 // ── What the owner is told ───────────────────────────────────────────────────
 
@@ -433,41 +537,48 @@ export function reactLeftSentence(report) {
   if (parts.length === 1) return k === 1 ? `1 more text stays in the code, because it ${parts[0][1]}.` : `${k} more texts stay in the code, because they ${parts[0][2]}.`;
   return `${k} more texts stay in the code: ${listOf(parts.map(([n, one, many]) => `${n} ${n === 1 ? one : many}`))}.`;
 }
+/** '48 texts, 3 pictures and 12 links': only what there is. `as`: how the last two are called. */
+export const reactWhat = ({ pieces = 0, pictures = 0, links = 0 }, as = ['picture', 'link']) => listOf([
+  [pieces, 'text', 'texts'], [pictures, as[0], as[0] + (as[0].endsWith('s') ? 'es' : 's')], [links, as[1], as[1] + (as[1].endsWith('s') ? 'es' : 's')],
+].filter(([n]) => n).map(([n, one, many]) => count(n, one, many)));
+/** What stays in the code, texts first, then pictures and links: a sentence for each that there is. */
+export function reactLeftSentences(report) {
+  const pictures = Number(report.picturesLeft) || 0, links = Number(report.linksLeft) || 0, one = pictures + links === 1;
+  return [reactLeftSentence(report), pictures + links ? `${reactWhat({ pictures, links })} ${one ? 'stays' : 'stay'} in the code, because ${one ? 'it comes' : 'they come'} from a database or the app does something of its own with ${one ? 'it' : 'them'}.` : ''].filter(Boolean);
+}
 const couldNotRead = (n) => `Kiln could not read ${count(n, 'file', 'files')} of this app, so ${n === 1 ? 'it is' : 'they are'} not counted.`;
 
 /** The sentences under the report, when there is nothing Kiln can move. */
 export function reactReportSentences(report) {
   if (report.blocked) return ['This app is set up in a way that does not let Kiln move its words out of the code. Nothing was changed. A developer can allow it: with "resolveJsonModule": true in tsconfig.json, the app\'s code can read the files Kiln edits.'];
-  const marked = Number(report.left.marked) || 0;
+  const marked = reactWhat({ pieces: Number(report.left.marked) || 0, pictures: report.picturesMarked, links: report.linksMarked });
   const out = [marked
-    ? `Kiln has nothing more to mark by itself in this app. ${count(marked, 'text can', 'texts can')} be edited already.`
-    : 'Kiln found no text in this app\'s code that it can mark by itself.'];
-  const left = reactLeftSentence(report);
-  if (left) out.push(left);
+    ? `Kiln has nothing more to mark by itself in this app. ${marked} can be edited already.`
+    : 'Kiln found no text, picture or link in this app\'s code that it can mark by itself.'];
+  out.push(...reactLeftSentences(report));
   if (report.unread.length) out.push(couldNotRead(report.unread.length));
   return out;
 }
 
 /** What the owner reads before the change is made. */
 export function reactBeforeSentences(plan) {
-  const { pieces: n, files: f } = plan.react;
-  const out = [`Kiln will move ${count(n, 'text', 'texts')} out of ${count(f, 'file', 'files')} of this app's code into ${f === 1 ? 'a file' : 'files'} it can edit, and leave ${n === 1 ? 'it' : 'each one'} showing in the same place. Your pages will look the same. Press Mark them to make this change.`];
-  const left = reactLeftSentence(plan.report);
-  if (left) out.push(left);
+  const { pieces: n, pictures = 0, links = 0, files: f } = plan.react;
+  const stays = pictures + links ? 'everything on your pages in the same place' : `${n === 1 ? 'it' : 'each one'} showing in the same place`;
+  const out = [`Kiln will move ${reactWhat(plan.react, ['picture address', 'link address'])} out of ${count(f, 'file', 'files')} of this app's code into ${f === 1 ? 'a file' : 'files'} it can edit, and leave ${stays}. Your pages will look the same. Press Mark them to make this change.`];
+  out.push(...reactLeftSentences(plan.report));
   if (plan.report.unread.length) out.push(couldNotRead(plan.report.unread.length));
   return out;
 }
 
 /** What they read after it is made. `publisher` is publisherOf's answer. */
 export function reactAfterSentences(plan, { publisher = null } = {}) {
-  const { pieces: n, left } = plan.react;
-  const it = n === 1 ? 'it' : 'any of them';
-  const out = [`${count(n, 'text', 'texts')} can now be edited. ${publisher
+  const { pieces: n, pictures = 0, links = 0, left } = plan.react;
+  const it = n + pictures + links === 1 ? 'it' : 'any of them';
+  const out = [`${reactWhat(plan.react)} can now be edited. ${publisher
     ? `This change goes live when you press Publish in ${publisher}. Then open your site's address with /kiln at the end, sign in and click ${it}.`
     : `Your site is building again. When it is done, open your site's address with /kiln at the end, sign in and click ${it}.`}`];
   if (publisher) out.push(`Each edit you save in Kiln also goes live when you press Publish in ${publisher}.`);
-  const stays = reactLeftSentence(plan.report);
-  if (stays) out.push(stays);
+  out.push(...reactLeftSentences(plan.report));
   if (left.length) out.push(reactLeftAlone(left));
   return out;
 }
@@ -487,6 +598,6 @@ export function reactAfter({ publisher = null, hosted = false } = {}) {
     publisher ? `Kiln is in your repository. It goes live when you press Publish in ${publisher}. Then open your site's address with /kiln at the end and sign in.`
       : hosted ? 'Kiln is in your repository.'
         : 'Kiln is in your repository. Your host is building the site again, which usually takes a minute or two. Then open your site\'s address with /kiln at the end and sign in.',
-    'Nothing on your pages can be edited yet. Press Mark what can be edited, and Kiln shows which texts it can take.',
+    'Nothing on your pages can be edited yet. Press Mark what can be edited, and Kiln shows which texts, pictures and links it can take.',
   ];
 }
