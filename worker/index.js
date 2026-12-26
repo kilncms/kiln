@@ -142,6 +142,9 @@ import { adapterIds, getAdapter } from '../src/adapters/index.js';
 import { isWordsFile } from '../src/adapters/words-file.js';
 import { sourceModeRefusal, validateSourceRequest, refuseSourcePath, typedEditProblems, changedSinceRead, markdownProblems, picturesToCheck, duplicateCandidates, entryRequest, ENTRY_EXISTS, SOURCE_FILE_GONE, validateSourceSet, validateRevertSet, planSourceSet, SET_HEAD_MOVED, SET_NOTHING_APPLIED, wordsPutBack, WORDS_FILE_STAYS, sourcePathSensitive } from './source.js';
 import { emailIn } from './replies-in.js';
+import { isSitemapPath, addsOnly } from '../src/sitemap.js';
+import { saysOfItself } from '../src/editor/site-map.js';
+import { isOwnPage } from '../src/editor/new-from-site.js';
 import { uploadProblem, editorFileKind, isUploadKind, base64Bytes, base64Head, UPLOAD_MAX_BYTES, FILE_MESSAGES } from '../src/file-policy.js';
 
 // UTF-8-safe base64 (GitHub content is base64; edits re-applied at cron time).
@@ -5727,9 +5730,9 @@ async function ghProxy(request, env, ghPath) {
       return json({ error: 'forbidden path for editor' }, 403);
     }
     // Whether a picture for a members page is a new file is seen when the commit is made (commitDiffInScope).
-    if (tree.some(e => e && (!e.path || !(pathInScope(e.path, sess.paths) || memberPictureAllowed(e.path, sess.paths, true))))) {
-      return json({ error: 'outside your editing scope' }, 403);
-    }
+    // The site's sitemap goes along with a new page; what was done to it is judged when the commit is made too (sitemapGoesAlong).
+    const outside = tree.find(e => e && (!e.path || !(pathInScope(e.path, sess.paths) || memberPictureAllowed(e.path, sess.paths, true) || isSitemapPath(e.path))));
+    if (outside) return json({ error: 'outside your editing scope', path: outside.path }, 403);
     // No deletes: a `sha: null` entry removes the file at that path.
     const gone = tree.find(e => e && e.sha === null);
     if (gone) return json({ error: NO_DELETE_MESSAGE, code: 'no_delete', path: gone.path }, 403);
@@ -5738,9 +5741,10 @@ async function ghProxy(request, env, ghPath) {
     // file's bytes.
     for (const e of tree) {
       if (!e) continue;
+      if (!REGULAR_FILE_MODES.includes(String(e.mode))) return json({ error: 'editors may only commit regular files', path: e.path }, 403);
+      if (isSitemapPath(e.path)) continue;
       const needs = writeGrantNeeded(sess, e.path);
       if (needs) return grantRefusal(needs, e.path);
-      if (!REGULAR_FILE_MODES.includes(String(e.mode))) return json({ error: 'editors may only commit regular files', path: e.path }, 403);
       const unfit = uploadProblem(e.path, typeof e.content === 'string' ? { size: new TextEncoder().encode(e.content).length } : undefined);
       if (unfit) return json({ error: unfit.error, code: unfit.code, path: e.path }, unfit.status);
     }
@@ -5930,6 +5934,25 @@ async function branchTemplates(env, repo, branch, path) {
 }
 
 /**
+ * Is this change of the sitemap at `path` the one Kiln makes with a new page:
+ * an entry for each page the same commit adds, and nothing else? Kiln's own
+ * words for it are worked out here again and compared (sitemap.js addsOnly).
+ * A page for members, a template, or one that says it is hidden is never told
+ * to search engines, so an entry for one is not taken.
+ *   read   a blob's base64 text by its sha
+ */
+async function sitemapGoesAlong(path, { before, after, changed, entry, read }) {
+  if (!REGULAR_FILE_MODES.includes(String(entry.get(path).mode)) || !(entry.get(path).size <= UPLOAD_MAX_BYTES)) return false;
+  const added = [];
+  for (const p of changed) {
+    if (!before.has(p) && isHtmlPath(p) && !saysOfItself(utf8FromB64(await read(after.get(p)))).hidden) added.push(p);
+  }
+  if (!added.length) return false;
+  const [had, has] = [strictUtf8FromB64(await read(before.get(path))), strictUtf8FromB64(await read(after.get(path)))];
+  return had !== null && has !== null && addsOnly({ path, before: had, after: has, added, files: before.keys(), fits: isOwnPage });
+}
+
+/**
  * Reject a proposed commit whose diff (vs its first parent) touches any path
  * outside the editor's scope or any sensitive path. Returns a 403 Response to
  * short-circuit, or null when the commit is in-scope. Fails CLOSED on any error.
@@ -5960,12 +5983,28 @@ async function commitDiffInScope(env, itok, sess, bodyText, { branch } = {}) {
     const after = new Map();
     const entry = new Map();   // path → the new tree's entry (mode + size) for the file-type gate
     for (const e of newTree.tree || []) if (e.type === 'blob') { after.set(e.path, e.sha); entry.set(e.path, e); }
+    const blobsRead = new Map();
+    const blobB64 = async (sha) => {
+      if (!blobsRead.has(sha)) {
+        const r = await fetch(`${GH}/repos/${sess.repo}/git/blobs/${sha}`, { headers: { Authorization: `Bearer ${itok}`, Accept: 'application/vnd.github+json', 'User-Agent': UA } });
+        if (!r.ok) throw new Error(`blob ${sha} ${r.status}`);
+        blobsRead.set(sha, (await r.json()).content);
+      }
+      return blobsRead.get(sha);
+    };
     // Every path whose blob changed, was added, or was removed must be in scope.
     const changed = new Set();
     for (const [p, sha] of after) if (before.get(p) !== sha) changed.add(p);
     for (const p of before.keys()) if (!after.has(p)) changed.add(p);
+    // The site's sitemap may go along with a new page, with that page's entry and nothing else (sitemapGoesAlong). A
+    // sitemap in the editor's own folder is no exception: .xml is a type editors may not write.
+    const along = new Set();
+    for (const p of changed) {
+      if (isSitemapPath(p) && !isSensitivePath(p) && before.has(p) && after.has(p) && await sitemapGoesAlong(p, { before, after, changed, entry, read: (sha) => blobB64(sha) })) along.add(p);
+    }
     for (const p of changed) {
       if (isSensitivePath(p)) return json({ error: 'commit touches a forbidden path', path: p }, 403);
+      if (along.has(p)) continue;
       if (!pathInScope(p, sess.paths) && !memberPictureAllowed(p, sess.paths, !before.has(p))) return json({ error: 'commit touches a path outside your scope', path: p }, 403);
     }
     // No deletes, however the tree was built: a `sha: null` entry, or a tree
@@ -5998,6 +6037,7 @@ async function commitDiffInScope(env, itok, sess, bodyText, { branch } = {}) {
       if (!after.has(p)) continue; // a removal carries nothing to judge
       const e = entry.get(p);
       if (!REGULAR_FILE_MODES.includes(String(e.mode))) return json({ error: 'editors may only commit regular files', path: p }, 403);
+      if (along.has(p)) continue;
       const refuseFile = (problem) => json({ error: problem.error, code: problem.code, path: p }, problem.status);
       const wrongType = uploadProblem(p);
       if (wrongType) return refuseFile(wrongType);
@@ -6016,15 +6056,6 @@ async function commitDiffInScope(env, itok, sess, bodyText, { branch } = {}) {
     // Content guard on the git-data write path (new post / multi-file commit):
     // for every changed HTML blob, diff its markup against the parent version and
     // refuse any newly-introduced executable content. Fails CLOSED on any error.
-    const blobsRead = new Map();
-    const blobB64 = async (sha) => {
-      if (!blobsRead.has(sha)) {
-        const r = await fetch(`${GH}/repos/${sess.repo}/git/blobs/${sha}`, { headers: { Authorization: `Bearer ${itok}`, Accept: 'application/vnd.github+json', 'User-Agent': UA } });
-        if (!r.ok) throw new Error(`blob ${sha} ${r.status}`);
-        blobsRead.set(sha, (await r.json()).content);
-      }
-      return blobsRead.get(sha);
-    };
     const blobText = async (sha) => utf8FromB64(await blobB64(sha));
     for (const p of changed) {
       if (!isHtmlPath(p) || !after.has(p)) continue; // removals need no content check

@@ -86,7 +86,7 @@ import { noteList, noteCopy, fileTrue, noteInside, noteAs, beginInside, settleIn
 import { writeInside, rememberInside } from './keep-inside.js';
 import { keepLink, LINK_KEPT } from './keep-link.js';
 import { readyPage, kilnFilesOn, missingWords, noPostList } from './new-page.js';
-import { lookAtSite, hrefOf, leadsOn, offers, createNew, takeBack, inFolders, lineLabel, menuWords, menuTick, stillForMembers } from './new-from-site.js';
+import { lookAtSite, hrefOf, leadsOn, offers, createNew, takeBack, refusedSitemap, inFolders, lineLabel, menuWords, menuTick, stillForMembers } from './new-from-site.js';
 import { pageMoved, WRITE_HERE } from './page-from-page.js';
 import { guardedNow, inMembersArea, isSignInPage } from '../members-area.js';
 import { pageAddress } from './page-address.js';
@@ -125,7 +125,7 @@ import { demoSays, demoShort, DEMO_DRAFT_SAVED, DEMO_HISTORY_EMPTY, DEMO_HISTORY
 import { offersDeletedPages, deletedPagesPanel, bringPageBack, BACK_WITHIN, pageEvent, deletedPath, broughtBackPath, besideIt, NOT_BROUGHT_BACK_LEAD } from './deleted-pages.js';
 import { linksOffered, deleteWithLinks } from './page-links.js';
 import { siteCheckPanel } from './site-check.js';
-import { sitemapChanges } from './site-map.js';
+import { sitemapAlong } from './site-map.js';
 import { offersWholeSite, wholeSitePanel, undoSiteBack, siteBackCopy, tookSiteBack, changeSaid, CANNOT } from './whole-site.js';
 import { FORWARDS_FILE, canForward, readsForwards, forwardChoices, forwardedByKiln, withoutForward } from './forwarding.js';
 import { commitPager, addPartRows, OLDER_LABEL, OLDER_LOADING, OLDER_FAILED, FIRST_OF_PAGE, FIRST_OF_PART } from './older-versions.js';
@@ -8156,7 +8156,8 @@ function newContent() {
         files.push({ path: filePath, text: pageHtml });
       }
 
-      const { commit } = await commitFresh(state.gh, cfg.repo, branch, async ({ list, read }) => {
+      let map = sitemapHere();
+      const write = () => commitFresh(state.gh, cfg.repo, branch, async ({ list, read }) => {
         // Somebody may have made a page with this very title meanwhile: theirs is not written over.
         const there = new Map(((await list())?.tree || []).filter(t => t.type === 'blob').map(t => [t.path, t.sha]));
         if (there.has(filePath)) throw said(`${href} is already a page on this site, so please pick another title`);
@@ -8169,15 +8170,12 @@ function newContent() {
           const left = withoutForward(lines, rel);
           all.push(left.trim() ? { path: rules, text: left } : { path: rules, gone: true });
         }
-        const map = sitemapHere();
-        if (map) {
-          const inSite = new Map([...there].filter(([p]) => p.startsWith(root)).map(([p, sha]) => [p.slice(root.length), sha]));
-          const file = async (name) => (inSite.has(name) ? read(root + name, inSite.get(name)).catch(err => { if (err.code === 'NOT_UTF8') return null; throw err; }) : null);
-          for (const c of await sitemapChanges({ files: inSite, file, add: [{ rel, html: files[0].text }], make: map.make })) all.push({ path: root + c.rel, text: (c.bom ? '\ufeff' : '') + c.after });
-        }
+        if (map) all.push(...await sitemapAlong({ there, read, root, add: [{ rel, html: files[0].text }], make: map.make, editor: mode !== 'admin' }));
         return { files: all,
           message: `New ${kind}: ${title} (via Kiln)\n\n${newDetails({ pages: [filePath], list: kind === 'post' ? index : '' })}` };
       });
+      // A service from before this lets an invited editor write no sitemap: the page is made without it.
+      const { commit } = await write().catch(err => { if (!map || !refusedSitemap(err)) throw err; map = null; return write(); });
 
       journalAdd({ type: 'url', target: href, desc: `New ${kind} “${title}”`, sha: commit.sha });
       status.innerHTML = `Saved ✓ The site is rebuilding, ${TAKES}.<br>
@@ -8227,10 +8225,10 @@ function membersCanOpen(status, open, href) {
 
 /**
  * What puts a new page into the site's sitemap (site-map.js), or null to leave the sitemap alone: a site built from
- * content files makes its own. The owner's pages only: the service lets an invited editor write no such file.
+ * content files makes its own. An invited editor's page goes into the sitemap there is; only the owner's makes one.
  */
 function sitemapHere() {
-  if (mode !== 'admin' || cfg.mode === 'source') return null;
+  if (cfg.mode === 'source') return null;
   const root = cfg.root ? cfg.root.replace(/\/+$/, '') + '/' : '';
   const at = state.page?.path?.startsWith(root) ? state.page.path.slice(root.length) : '';
   return { make: { here: location.href, at, bare: !!at && !/(?:^|\/)index\.html?$/i.test(at) && !/\.html?$/i.test(location.pathname) } };

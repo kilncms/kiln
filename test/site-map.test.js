@@ -1,10 +1,10 @@
 /** The sitemap goes along when a page is made, undone, deleted and brought back (src/editor/site-map.js, new-from-site.js, page-links.js, deleted-pages.js). */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { makeGh } from '../src/github.js';
+import { makeGh, commitFresh } from '../src/github.js';
 import { fakeGitHub } from './github-fake.js';
 import { withFetch } from './worker-harness.js';
-import { sitemapChanges, publicAddress, ownHost, withSitemapLine, saysOfItself, sitemapFiles } from '../src/editor/site-map.js';
+import { sitemapChanges, sitemapAlong, publicAddress, ownHost, withSitemapLine, saysOfItself, sitemapFiles } from '../src/editor/site-map.js';
 import { createNew, takeBack } from '../src/editor/new-from-site.js';
 import { deleteWithLinks } from '../src/editor/page-links.js';
 import { bringBack } from '../src/editor/deleted-pages.js';
@@ -113,4 +113,32 @@ test('a service that refuses the sitemap: the page is made without it', async ()
   assert.equal(refused, 1);
   assert.ok(g.read('our-team.html'));
   assert.equal(g.read('sitemap.xml'), map('/', '/about.html'));
+});
+
+test('a page made from the site\'s own template: the same, worked out again when somebody saved meanwhile', async () => {
+  const top = 'site/', start = Object.fromEntries(Object.entries(site({ 'sitemap.xml': `\ufeff${map('/', '/about.html')}` })).map(([p, t]) => [top + p, t]));
+  for (const editor of [false, true]) {
+    const gh = fakeGitHub({ repo: 'ada/club', files: start });
+    let once = true;
+    gh.onWrite(() => {   // two people at once: a page and its entry come in between the reading and the writing
+      if (!once) return;
+      once = false;
+      gh.commit({ 'site/theirs.html': page('Theirs'), 'site/sitemap.xml': `\ufeff${map('/', '/about.html', '/theirs.html')}` });
+    });
+    await withFetch((url, init) => gh.handler(String(url), init), async () => {
+      const write = (rel) => commitFresh(makeGh({ token: () => 'tok' }), 'ada/club', 'main', async ({ list, read }) => {
+        const there = new Map((await list()).tree.map(t => [t.path, t.sha]));
+        return { files: [{ path: top + rel, text: page('New') }, ...await sitemapAlong({ there, read, root: top, add: [{ rel, html: page('New') }], make, editor })], message: 'x' };
+      }, { wait: async () => {} });
+      const r = await write('new.html');
+      assert.equal(r.tries, 2);
+      assert.equal(gh.read('site/sitemap.xml'), `\ufeff${map('/', '/about.html', '/theirs.html', '/new.html')}`);
+      assert.ok(gh.read('site/theirs.html') && gh.read('site/new.html'));
+    });
+  }
+  // No sitemap yet: the owner's page makes one, an invited editor's does not.
+  for (const editor of [false, true]) {
+    const files = await sitemapAlong({ there: new Map(Object.keys(site()).map(p => [p, p])), read: async (p) => ({ text: site()[p], sha: p }), add: NEW, make, editor });
+    assert.deepEqual(files.map(f => f.path), editor ? [] : ['sitemap.xml']);
+  }
 });

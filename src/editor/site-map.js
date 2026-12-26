@@ -164,3 +164,14 @@ export async function sitemapChanges({ files, file, add, make = null, editor = f
   if (robots && line !== robots.text) changes.push({ rel: ROBOTS, before: robots.text, sha: robots.sha, bom: !!robots.bom, after: line });
   return changes;
 }
+
+/**
+ * The same for a change commitFresh works out: the files to write along,
+ * [{ path, text }]. `there` is every file of the repository with its version
+ * (a Map), `read(path, sha)` reads one, `root` is the site's folder ('site/').
+ */
+export async function sitemapAlong({ there, read, root = '', add, make = null, editor = false, now }) {
+  const files = new Map([...there].filter(([p]) => p.startsWith(root)).map(([p, sha]) => [p.slice(root.length), sha]));
+  const file = async (rel) => (files.has(rel) ? read(root + rel, files.get(rel)).catch(err => { if (err.code === 'NOT_UTF8') return null; throw err; }) : null);
+  return (await sitemapChanges({ files, file, add, make, editor, ...(now ? { now } : {}) })).map(c => ({ path: root + c.rel, text: (c.bom ? '\ufeff' : '') + c.after }));
+}

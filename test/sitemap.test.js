@@ -71,6 +71,8 @@ test('the service: an added page is taken, and nothing else with it', () => {
   for (const wrong of [before, `${after} `, after.replace('/new.html', '/other.html'), after.replace('s.example/new', 'evil.example/new'), after.replace('2026-12-26', '2020-01-01'),
     after.replace('<lastmod>2026-12-26', '<lastmod>2026-12-26<x/>'), after.replace('about', 'gone'), after.replace('</urlset>', '<x:script xmlns:x="http://www.w3.org/1999/xhtml">alert(1)</x:script></urlset>')]) assert.equal(ask(wrong), false, wrong.slice(-160));
   assert.equal(ask(after, []), false, 'no page was made');
+  assert.equal(ask(after, ['new.html'], { fits: () => false }), false, 'a page that is not one to list');
+  assert.equal(ask(before.replace('</urlset>', `${'<url>'.repeat(50000)}</urlset>`)), false, 'told by its length alone');
   assert.ok(isSitemapPath('site/post-sitemap.xml') && !isSitemapPath('feed.xml') && !isSitemapPath('sitemap.xml.html'));
 });
 

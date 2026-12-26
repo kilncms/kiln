@@ -27,6 +27,7 @@ export const isSitemapPath = (path) => /(?:^|\/)[\w.-]*sitemap[\w.-]*\.xml$/i.te
 
 const TEXT_MAX = 10 * 1024 * 1024;
 export const ENTRIES_MAX = 50000;   // the most a sitemap may hold
+const ENTRY_TEXT_MAX = 8000;         // no address is longer than 2,048 letters
 const LOOKED_AT = 500;              // entries that tell how the others are written
 
 /** Comments and <?…?> as spaces, so that every place in the text stays where it is. */
@@ -189,16 +190,23 @@ export const newSitemap = (addresses) => `<?xml version="1.0" encoding="UTF-8"?>
  * `added` are the pages the same change makes, `files` the site's files before
  * it, all as paths of the repository. What Kiln would write is worked out here
  * again and compared, so nothing else can come in with it. The day an entry
- * says has to be about now.
+ * says has to be about now. `fits` says whether a page of the site is one to
+ * list at all, by its path from the top of the site.
  */
-export function addsOnly({ path, before, after, added, files, now = Date.now() }) {
+export function addsOnly({ path, before, after, added, files: all, now = Date.now(), fits = () => true }) {
+  // First what costs nothing: the file as it was, with one piece put in, and a short one.
+  const more = after.length - before.length, files = [...all];
+  if (!(more > 0 && more <= ENTRY_TEXT_MAX * added.length)) return false;
+  let same = 0;
+  while (same < before.length && before[same] === after[same]) same++;
+  if (!after.endsWith(before.slice(same))) return false;
   const dirs = String(path).split('/').slice(0, -1);
   for (let i = 0; i <= dirs.length; i++) {   // the site may be in a folder of the repository, and its sitemap in one of the site's
     const root = i ? `${dirs.slice(0, i).join('/')}/` : '';
     const inside = (list) => [...list].filter(f => f.startsWith(root)).map(f => f.slice(root.length));
     const mine = new Set(inside(files));
     let text = before;
-    for (const rel of inside(added).sort()) {
+    for (const rel of inside(added).filter(rel => fits(rel)).sort()) {
       const map = readSitemap(after), named = map && namesPage(map, rel, mine), entry = map?.entries.find(e => e.url && named(e.url.href));
       if (!entry) continue;
       const lastmod = childrenOf(after.slice(entry.start, entry.end)).find(c => c.name === 'lastmod')?.value || null;
