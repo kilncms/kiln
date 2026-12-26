@@ -6205,10 +6205,13 @@ async function keepStripeCustomer(env, site, customer) {
  * statement: written apart, a notice cut off between the two would leave the
  * dashboard telling a paying hosting customer that their own host will publish.
  */
-async function applyStripeState(env, { site, subId, state, at, end = null, plan = null }) {
+async function applyStripeState(env, { site, subId, state, at, end = null, plan = null, from = null }) {
   const lastKey = `stripeat:${subId}`;
-  const last = Number(await env.KILN.get(lastKey)) || 0;
-  if (at < last) return false;
+  // The time of the last change, with a "p" behind it when the payment page was what said it. That page's notice is made
+  // a second after the subscription's own and may well get here first. It says that somebody paid, and nothing of the
+  // period or the day it is paid up to: those are in the subscription's notice, which counts then although it is older.
+  const said = String(await env.KILN.get(lastKey) || ''), last = parseInt(said, 10) || 0;
+  if (at < last) return from === 'subscription' && said.endsWith('p') && state.access === 'yes' ? { status: state.status, until: null } : false;
   const until = state.access === 'until' ? end : state.access === 'grace' ? at + PAST_DUE_GRACE_DAYS * 86400 * 1000 : null;
   const endedAt = state.access === 'no' ? Math.min(end ?? Infinity, at, Date.now()) : null;
   const setUntil = state.access === 'grace'
@@ -6221,7 +6224,7 @@ async function applyStripeState(env, { site, subId, state, at, end = null, plan 
     try { await record(", chosen_plan = CASE WHEN kept = 1 AND chosen_plan = 'cloud' THEN 'hosting' ELSE chosen_plan END"); }
     catch (e) { if (!notReady(e)) throw e; await record(); }   // a database migration 0035 has not reached: the payment is recorded all the same
   } else await record();
-  await env.KILN.put(lastKey, String(at), { expirationTtl: 400 * 86400 });
+  await env.KILN.put(lastKey, `${at}${from === 'page' ? 'p' : ''}`, { expirationTtl: 400 * 86400 });
   return { status: state.status, until };
 }
 
@@ -6293,7 +6296,7 @@ async function stripeCheckoutDone(env, s, at) {
   // its subscription, which every free-days job leaves alone (no reminder, no expiry, no note), and Stripe
   // charges on that day. Only Stripe's signed notice gets here: nothing the browser says marks a card.
   const trial = nothingDue && Number(s.metadata && s.metadata.charges_on) > 0;
-  const applied = await applyStripeState(env, { site, subId, state: trial ? STRIPE_STATE.trialing : STRIPE_STATE.active, at, plan: s.metadata && s.metadata.plan });
+  const applied = await applyStripeState(env, { site, subId, state: trial ? STRIPE_STATE.trialing : STRIPE_STATE.active, at, plan: s.metadata && s.metadata.plan, from: 'page' });
   if (applied && trial) await keepChargesOn(env, site.id, Number(s.metadata.charges_on));
   // The activity record (activity.js): a subscription that started, unless this site was already paid by it.
   // A card taken for the trial is not a subscription paid for yet: that is said once, at the first charge
@@ -6327,7 +6330,7 @@ async function stripeSubscriptionChanged(env, type, sub, at) {
   await keepStripeCustomer(env, site, idOf(sub.customer));
   const end = state.access === 'until' ? (secondsToMs(sub.cancel_at) ?? (sub.status === 'trialing' ? secondsToMs(sub.trial_end) : null) ?? periodEndOf(sub))
     : state.access === 'no' ? secondsToMs(sub.ended_at) : null;
-  const applied = await applyStripeState(env, { site, subId, state, at, end, plan: planForPrice(env, priceOf(sub)) });
+  const applied = await applyStripeState(env, { site, subId, state, at, end, plan: planForPrice(env, priceOf(sub)), from: 'subscription' });
   if (!applied) return { ignored: 'older than the last change' };
   // In Stripe's trial (CARD_EARLY): the day of the first charge, as Stripe has it.
   if (state.status === 'trialing' && Number(sub.trial_end) > 0) await keepChargesOn(env, site.id, Number(sub.trial_end) * 1000);

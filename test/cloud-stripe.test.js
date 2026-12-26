@@ -295,6 +295,39 @@ test('webhook: the same event twice changes the site once, and an older change a
   assert.equal(row(env).status, 'past_due');
 });
 
+test('webhook: the payment page\'s message may come before the subscription\'s, which is a second older: what is paid for, and until when, is on record either way', { skip: d1Skip }, async () => {
+  const now = Math.floor(Date.now() / 1000) - 30, yearly = Math.floor((Date.now() + 365 * DAY) / 1000);
+  const page = event('checkout.session.completed', { id: 'cs_1', object: 'checkout.session', mode: 'subscription', payment_status: 'paid', amount_total: 4900, client_reference_id: 'site-1', metadata: { site_id: 'site-1' }, customer: 'cus_1', subscription: 'sub_1' }, { created: now + 1, id: 'evt_page' });
+  const year = { items: { data: [{ current_period_end: yearly, price: { id: 'price_managed_y' } }] } };
+  const made = event('customer.subscription.created', subscription(year), { created: now, id: 'evt_made' });
+  const stand = (env) => { const r = row(env); return [r.status, r.access_until, r.plan, r.billing_period, r.paid_until, r.stripe_subscription_id]; };
+  for (const order of [[made, page], [page, made]]) {
+    const env = stripeEnv();
+    addSite(env, { status: 'trialing' });
+    for (const body of order) assert.equal((await deliver(env, body)).status, 200);
+    assert.deepEqual(stand(env), ['active', null, 'managed', 'year', yearly * 1000, 'sub_1'], `first ${JSON.parse(order[0]).type}`);
+  }
+  // Paid before by the month: what the new subscription pays for stands, not what the old one did
+  let env = stripeEnv();
+  addSite(env, { status: 'canceled' });
+  env.kiln_cloud.exec("UPDATE sites SET billing_period = 'month', paid_until = 1000 WHERE id = 'site-1'");
+  await deliver(env, page); await deliver(env, made);
+  assert.deepEqual(stand(env), ['active', null, 'managed', 'year', yearly * 1000, 'sub_1']);
+  // Only the subscription's notice of a payment counts though older. A charge that failed before the one that went through
+  // (another card tried on the page) and an older end do not undo what the page said.
+  env = stripeEnv();
+  addSite(env, { status: 'trialing' });
+  await deliver(env, page);
+  await deliver(env, event('invoice.payment_failed', { id: 'in_1', customer: 'cus_1', parent: { subscription_details: { subscription: 'sub_1', metadata: { site_id: 'site-1' } } } }, { created: now }));
+  await deliver(env, event('customer.subscription.updated', subscription({ status: 'past_due' }), { created: now }));
+  await deliver(env, event('customer.subscription.updated', subscription({ cancel_at_period_end: true }), { created: now }));
+  assert.deepEqual([row(env).status, row(env).access_until], ['active', null]);
+  // And once the subscription itself has said something newer, an older notice of it is old again.
+  await deliver(env, event('customer.subscription.updated', subscription(year), { created: now + 5 }));
+  await deliver(env, event('customer.subscription.updated', subscription(), { created: now }));
+  assert.deepEqual([row(env).billing_period, row(env).paid_until], ['year', yearly * 1000]);
+});
+
 test('webhook: each Stripe status comes to the site\'s status and to how long it can still be edited', { skip: d1Skip }, async () => {
   const at = Math.floor(Date.now() / 1000) - 3600;
   // Paid and active: editing on, the paid period on record.
