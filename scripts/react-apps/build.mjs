@@ -77,7 +77,7 @@ async function serve() {
 
 const HOME = `http://127.0.0.1:${PORT}`, MOST = 4;
 /** What the server sends, without scripts, addresses of built files, comments and Kiln's marks. */
-const sent = (html) => html.replace(/<script\b[\s\S]*?<\/script>|<style\b[\s\S]*?<\/style>|<link\b[^>]*>|<!--[\s\S]*?-->| data-kiln-(?:source|pieces)="[^"]*"/g, '').replace(/([\w-]+)-[\w-]{8}\.(png|jpe?g|webp|svg|avif|gif|mp4)/g, '$1.$2');
+const sent = (html) => html.replace(/<script\b[\s\S]*?<\/script>|<style\b[\s\S]*?<\/style>|<link\b[^>]*>|<!--[\s\S]*?-->| data-kiln-(?:source|pieces|inside)="[^"]*"/g, '').replace(/([\w-]+)-[\w-]{8}\.(png|jpe?g|webp|svg|avif|gif|mp4)/g, '$1.$2');
 
 /**
  * The pages as a visitor finds them, at both widths: { pages, [address]: { html, 1280, 390 } }.
@@ -141,25 +141,37 @@ async function open(browser, address, width, reword, links) {
     await page.evaluate(() => { for (const [e, was] of window.__stood) if (e.style.transform !== was) e.style.transform = 'none'; });
     links.push(...await page.evaluate(() => [...document.querySelectorAll('a[href]')].map(a => a.href)));
     if (reword.length) await page.evaluate((all) => {
-      for (const { to, strings, n, now } of all) for (const el of document.querySelectorAll('[data-kiln-source],[data-kiln-pieces]')) {
+      for (const { to, strings, n, now } of all) for (const el of document.querySelectorAll('[data-kiln-source],[data-kiln-pieces],[data-kiln-inside]')) {
         if (el.getAttribute('data-kiln-source') === to) el.textContent = now;
+        if (el.getAttribute('data-kiln-inside') === to) { const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT); while (w.nextNode()) if (w.currentNode.data.trim()) { w.currentNode.data = now; break; } }
         if (el.getAttribute('data-kiln-pieces') !== to) continue;
         const own = [...el.childNodes].filter(x => x.nodeType === 3);
         for (let i = 0, k = 0; i < strings.length; i++, k++) { while (own[k] && own[k].data !== strings[i]) k++; if (i === n && own[k]) own[k].data = now; }
       }
     }, reword);
-    return {
+    const seen = {
       errors,
       text: await page.evaluate(() => document.body.innerText),
-      tags: await page.evaluate(() => { const b = document.body.cloneNode(true); for (const x of b.querySelectorAll('script,style,link,template')) x.remove(); const w = document.createTreeWalker(b, NodeFilter.SHOW_COMMENT), gone = []; while (w.nextNode()) gone.push(w.currentNode); gone.forEach(x => x.remove()); for (const x of [b, ...b.querySelectorAll('*')]) { x.removeAttribute('data-kiln-source'); x.removeAttribute('data-kiln-pieces'); } b.normalize(); return b.innerHTML.replace(/\brecharts\d+-/g, 'recharts-').replace(/([\w-]+)-[\w-]{8}\.(png|jpe?g|webp|svg|avif|gif|mp4)/g, '$1.$2'); }),
+      tags: await page.evaluate(() => { const b = document.body.cloneNode(true); for (const x of b.querySelectorAll('script,style,link,template')) x.remove(); const w = document.createTreeWalker(b, NodeFilter.SHOW_COMMENT), gone = []; while (w.nextNode()) gone.push(w.currentNode); gone.forEach(x => x.remove()); for (const x of [b, ...b.querySelectorAll('*')]) { x.removeAttribute('data-kiln-source'); x.removeAttribute('data-kiln-pieces'); x.removeAttribute('data-kiln-inside'); } b.normalize(); return b.innerHTML.replace(/\brecharts\d+-/g, 'recharts-').replace(/([\w-]+)-[\w-]{8}\.(png|jpe?g|webp|svg|avif|gif|mp4)/g, '$1.$2'); }),
       // `asked`: the words of a text in parts as the editor finds them, by what React keeps.
       marks: await page.evaluate(`(() => { const piecesIn = ${piecesIn};
         const at = (e) => (/\\?at=([\\d,]+)$/.exec(e.getAttribute('data-kiln-pieces') || '') || [0, ''])[1].split(',').map(Number);
-        return [...document.querySelectorAll('[data-kiln-source],[data-kiln-pieces]')].map(e => ({ asked: e.hasAttribute('data-kiln-pieces') ? (piecesIn(e, at(e)) || []).map(p => p.node.isConnected && p.node.data === p.words ? p.words : '') : null,  to: e.getAttribute('data-kiln-source') || e.getAttribute('data-kiln-pieces'), pieces: e.hasAttribute('data-kiln-pieces'), text: e.textContent, own: [...e.childNodes].filter(n => n.nodeType === 3).map(n => n.data), kids: e.childElementCount, seen: !!e.offsetParent })); })()`),
+        return [...document.querySelectorAll('[data-kiln-source],[data-kiln-pieces],[data-kiln-inside]')].map(e => ({ inside: e.hasAttribute('data-kiln-inside'), asked: e.hasAttribute('data-kiln-pieces') ? (piecesIn(e, at(e)) || []).map(p => p.node.isConnected && p.node.data === p.words ? p.words : '') : null,  to: e.getAttribute('data-kiln-source') || e.getAttribute('data-kiln-pieces') || e.getAttribute('data-kiln-inside'), pieces: e.hasAttribute('data-kiln-pieces'), text: e.textContent, own: [...e.childNodes].filter(n => n.nodeType === 3).map(n => n.data), kids: e.childElementCount, seen: !!e.offsetParent })); })()`),
       alive: await page.evaluate(() => [...document.querySelectorAll('body *')].some(e => Object.keys(e).some(k => k.startsWith('__reactFiber$')))),   // React has taken the page over
       boxes: await page.evaluate(() => [...document.body.querySelectorAll('*')].filter(e => !/^(?:script|style|link|template)$/i.test(e.tagName)).map(e => { const b = e.getBoundingClientRect(); return [b.x, b.y, b.width, b.height]; })),
       png: await page.screenshot({ fullPage: true, animations: 'disabled', timeout: 60000 }),
     };
+    // The answers that are shut, opened one after another: what each shows, and by which mark.
+    seen.opened = await page.evaluate(async () => {
+      const out = [];
+      for (const b of [...document.querySelectorAll('button[data-kiln-inside][aria-expanded="false"]')].slice(0, 12)) {
+        b.click();
+        await new Promise(r => setTimeout(r, 350));
+        for (const e of document.getElementById(b.getAttribute('aria-controls'))?.parentElement.querySelectorAll('[data-kiln-inside]') || []) if (e !== b && e.textContent) out.push({ to: e.getAttribute('data-kiln-inside'), text: e.textContent });
+      }
+      return out;
+    });
+    return seen;
   } finally { await context.close(); }
 }
 
@@ -229,7 +241,7 @@ try {
   const compare = async (now, label) => {
     for (const at of was.pages) {
       let again = null;
-      if (drawn) { const d = differ(sent(was[at].html), sent(now[at].html), sent(twin[at].html), 'the HTML the server sends'); must(!/DIFFERS/.test(d), `${label}, ${at}: ${d || 'the same HTML from the server'}, ${(now[at].html.match(/data-kiln-(?:source|pieces)=/g) || []).length} marks in it`); }
+      if (drawn) { const d = differ(sent(was[at].html), sent(now[at].html), sent(twin[at].html), 'the HTML the server sends'); must(!/DIFFERS/.test(d), `${label}, ${at}: ${d || 'the same HTML from the server'}, ${(now[at].html.match(/data-kiln-(?:source|pieces|inside)=/g) || []).length} marks in it`); }
       for (const w of WIDTHS) {
         const a = was[at][w], t = twin[at][w];
         const faultsOf = async (b) => {
@@ -257,9 +269,11 @@ try {
       n++; if (m.pieces) pieces++;
       const v = valueAt(m.to);
       let k = -1;
-      const good = m.pieces ? Array.isArray(v) && v.every(s => (k = m.own.indexOf(s, k + 1)) >= 0) && JSON.stringify(m.asked) === JSON.stringify(v) : m.text === v && m.kids === 0;
+      const good = m.pieces ? Array.isArray(v) && v.every(s => (k = m.own.indexOf(s, k + 1)) >= 0) && JSON.stringify(m.asked) === JSON.stringify(v) : m.inside ? m.text === v || m.text === '' : m.text === v && m.kids === 0;   // '': an answer that is shut
       if (!good) { bad++; if (bad < 6) console.log('mark', at, m, v); }
     }
+    const opened = now.pages.flatMap(at => WIDTHS.flatMap(w => now[at][w].opened)), wrong = opened.filter(m => m.text !== valueAt(m.to));
+    if (opened.length) must(!wrong.length, `${label}: ${opened.length} answers opened, ${wrong.length} show other words than their mark names${wrong.length ? JSON.stringify(wrong[0]) : ''}`);
     must(n > 0 && !bad, `${label}: ${n} marks on the pages, ${pieces} of them pieces; ${bad} name other words than their element shows`);
   };
 

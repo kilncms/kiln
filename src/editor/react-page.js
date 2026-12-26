@@ -61,6 +61,9 @@ export function drawnWords(el) {
 /** A text of the page with parts in it: `<h1 data-kiln-pieces="…Hero.json#/h1?at=0,2">Build <b>faster</b> sites</h1>`. */
 export const PIECES_ATTR = 'data-kiln-pieces';
 const PIECE = 'kiln-text';
+const HTML = 'http://www.w3.org/1999/xhtml';
+/** A part of the app that shows its words somewhere inside itself: the question of an FAQ with an arrow beside it, its answer in a box. */
+export const INSIDE_ATTR = 'data-kiln-inside';
 
 /** `…Hero.json#/h1?at=0,2` as { ref, at: [0, 2] }: where the words are, and which of the element's children they are. */
 export function piecesRef(mark) {
@@ -130,7 +133,11 @@ function guard(el) {
  */
 export function wrapPieces(el, attr) {
   const mark = piecesRef(el.getAttribute(PIECES_ATTR));
-  const found = mark && el.namespaceURI === 'http://www.w3.org/1999/xhtml' ? piecesIn(el, mark.at) : null;
+  return mark ? boxed(el, attr, mark.at, (i) => `${mark.ref}/${i}`) : null;
+}
+
+function boxed(el, attr, at, refOf) {
+  const found = el.namespaceURI === HTML ? piecesIn(el, at) : null;
   // Each text is where React put it, or in its own element here (typed in, it may have been taken out of that one).
   if (!found || !found.every(({ node }) => node.parentNode === el || boxOf.get(node)?.parentNode === el)) return null;
   guard(el);
@@ -150,10 +157,51 @@ export function wrapPieces(el, attr) {
       boxOf.set(node, box);
     }
     inBox.set(box, { node, words });
-    const ref = `${mark.ref}/${i}`;
+    const ref = refOf(i);
     if (box.getAttribute(attr) !== ref) box.setAttribute(attr, ref);
     return box;
   });
+}
+
+const shownIn = new WeakMap();    // a part with INSIDE_ATTR -> the element of the app that shows its words, and nothing else
+const insideOf = new WeakMap();   // the element that was named in it -> that part
+
+/**
+ * The element that shows the words of a part marked with INSIDE_ATTR: the
+ * app's own where they are all it holds, else one around them, as wrapPieces
+ * makes it. In a list: empty while the part shows none (an answer that is
+ * shut), null when there are more words in it than those.
+ */
+export function wrapInside(el, attr) {
+  const ref = el.getAttribute(INSIDE_ATTR);
+  const named = (at) => { insideOf.set(at, el); if (at.getAttribute(attr) !== ref) at.setAttribute(attr, ref); return [at]; };
+  const known = shownIn.get(el);
+  if (known && known.isConnected && el.contains(known) && typeof drawnWords(known) === 'string') return named(known);
+  shownIn.delete(el);
+  const holders = new Set();
+  const look = (n) => { for (const c of n.childNodes) {
+    if (c.nodeType === 3) { if (/\S/.test(c.data)) holders.add(n); }
+    else if (c.nodeType === 1 && c.namespaceURI === HTML) { if (inBox.has(c)) holders.add(n); else look(c); }
+  } };
+  look(el);
+  if (!holders.size) return [];
+  if (holders.size > 1) return null;
+  const [at] = holders;
+  if (!reactHas(at)) return [];
+  if (typeof drawnWords(at) === 'string') { shownIn.set(el, at); return named(at); }
+  // The one text among the children, which may have been handed on in a list of their own.
+  const props = own(at, '__reactProps$'), isText = (c) => (typeof c === 'string' && c !== '') || typeof c === 'number';
+  const places = [];
+  const seek = (all) => all.forEach((c, i) => { if (Array.isArray(c)) seek(c); else if (isText(c)) places.push(i); });
+  seek([].concat(props?.children ?? []));
+  const box = places.length === 1 ? boxed(at, attr, places, () => ref) : null;
+  return box && named(box[0]);
+}
+
+/** Whether `el` was named inside a part that has let go of those words: React may keep the elements and show others in them. */
+export function insideGone(el, attr) {
+  const part = insideOf.get(el);
+  return !!part && (part.getAttribute(INSIDE_ATTR) !== el.getAttribute(attr) || !part.contains(el));
 }
 
 /** What was typed there, back in React's own text: a browser may have put another in its place. */
@@ -199,7 +247,7 @@ export async function reactReady({ doc, attr, now = Date.now, wait = (ms) => new
       // The effects of the first drawing run now; and what each marked element holds is React's by then.
       await wait(60);
       if (rootsDone(doc)) {
-        const marked = [...doc.querySelectorAll(`[${attr}],[${PIECES_ATTR}]`)];
+        const marked = [...doc.querySelectorAll(`[${attr}],[${PIECES_ATTR}],[${INSIDE_ATTR}]`)];
         if (!marked.length || marked.some(reactHas)) return 'ready';
       }
     }
@@ -211,6 +259,20 @@ export async function reactReady({ doc, attr, now = Date.now, wait = (ms) => new
 /** What a person presses: the link, the button or the tab that `el` is, or is in. */
 export function pressable(el) {
   return (el && el.closest && el.closest('a[href], button, summary, [role="button"], [role="tab"], [role="menuitem"], [role="link"]')) || null;
+}
+
+/**
+ * Whether a finger set down at x, y is on an icon beside the words that `el`
+ * shows, in the same button: the arrow of a question. A phone's browser gives
+ * such a press to the words when they are near, and says so in the click.
+ */
+export function onIconBeside(el, x, y) {
+  const part = pressable(el.parentElement);   // the words have a role of their own while they can be edited
+  if (!part) return false;
+  return [...part.querySelectorAll('svg, img')].some((i) => {
+    const b = i.getBoundingClientRect();
+    return !el.contains(i) && x >= b.left && x <= b.right && y >= b.top && y <= b.bottom;
+  });
 }
 
 /**

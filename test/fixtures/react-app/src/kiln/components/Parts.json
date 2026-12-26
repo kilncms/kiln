@@ -11,5 +11,7 @@
   "b": "Now:",
   "key": [
     " Show the holidays"
-  ]
+  ],
+  "foldTrigger": "How long does a loaf keep?",
+  "foldContent": "Three days, in a cloth."
 }

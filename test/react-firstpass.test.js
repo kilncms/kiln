@@ -225,12 +225,43 @@ test('react reader: parts that hand a mark on to the element that shows the word
     { path: 'src/components/ui/dialog.tsx', text: 'import * as D from "@radix-ui/react-dialog";\nconst DialogTitle = ({ className, ...props }) => <D.Title {...props} />;\nconst DialogContent = ({ children, ...props }) => <D.Portal><D.Content {...props}>{children}<X /></D.Content></D.Portal>;\nexport { DialogTitle, DialogContent };\n' },
   ];
   const passes = passingParts(files);
-  assert.deepEqual(passes, { 'src/components/ui/button': ['Button'], 'src/components/ui/card': ['CardTitle', 'Plain'], 'src/components/ui/dialog': ['DialogTitle'] });
+  assert.deepEqual(passes, { 'src/components/ui/button': ['Button'], 'src/components/ui/card': ['CardBox>', 'CardTitle', 'Plain'], 'src/components/ui/dialog': ['DialogTitle'] });
   assert.deepEqual(passingParts([...files, { path: 'src/components/Big.tsx', text: 'import { Button } from "@/components/ui/button";\nexport default function Big(props) { return <Button size="lg" {...props} />; }' }])['src/components/Big'], ['default']);
   const code = comp('<Button size="lg">Start</Button><Button asChild><a href="/">Go</a></Button><CardTitle>Title</CardTitle><CardBox>Box</CardBox>', 'import { Button } from "@/components/ui/button";\nimport { CardTitle, CardBox } from "./ui/card";\n');
-  counts(code, 3, { otherPart: 1 }, { passes });
+  counts(code, 4, {}, { passes });
   counts(code, 1, { otherPart: 3 });
   assert.match(changed(code, { passes }).text, /<Button size="lg" data-kiln-source="src\/kiln\/components\/Hero\.json#\/button">\{kilnWords\.button\}<\/Button>/);
+});
+
+test('react reader: parts that show the words they are given inside themselves, such as a question and its answer', () => {
+  const ui = (name, text) => ({ path: `src/components/ui/${name}.tsx`, text });
+  // shadcn's accordion as it was until 2024, and as it is now.
+  const old = ui('accordion', 'import * as React from "react";\nimport * as AccordionPrimitive from "@radix-ui/react-accordion";\nimport { ChevronDown } from "lucide-react";\nconst Accordion = AccordionPrimitive.Root;\nconst AccordionItem = React.forwardRef<A, B>(({ className, ...props }, ref) => <AccordionPrimitive.Item ref={ref} className={cn("border-b", className)} {...props} />);\nconst AccordionTrigger = React.forwardRef<A, B>(({ className, children, ...props }, ref) => (\n  <AccordionPrimitive.Header className="flex">\n    <AccordionPrimitive.Trigger ref={ref} className={cn("flex", className)} {...props}>\n      {children}\n      <ChevronDown className="h-4 w-4" />\n    </AccordionPrimitive.Trigger>\n  </AccordionPrimitive.Header>\n));\nconst AccordionContent = React.forwardRef<A, B>(({ className, children, ...props }, ref) => (\n  <AccordionPrimitive.Content ref={ref} className="text-sm" {...props}>\n    <div className={cn("pb-4 pt-0", className)}>{children}</div>\n  </AccordionPrimitive.Content>\n));\nexport { Accordion, AccordionItem, AccordionTrigger, AccordionContent };\n');
+  const now = ui('faq', 'import { Accordion as AccordionPrimitive } from "radix-ui";\nimport { ChevronDownIcon } from "lucide-react";\nfunction AccordionTrigger({ className, children, ...props }: React.ComponentProps<typeof AccordionPrimitive.Trigger>) {\n  return (\n    <AccordionPrimitive.Header className="flex">\n      <AccordionPrimitive.Trigger data-slot="accordion-trigger" className={cn("flex", className)} {...props}>\n        {children}\n        <ChevronDownIcon />\n      </AccordionPrimitive.Trigger>\n    </AccordionPrimitive.Header>\n  );\n}\nfunction AccordionContent({ className, children, ...props }) {\n  return <AccordionPrimitive.Content {...props}><div className={cn("pt-0", className)}>{children}</div></AccordionPrimitive.Content>;\n}\nexport { AccordionTrigger, AccordionContent };\n');
+  const more = [
+    ui('menu', 'import * as M from "@radix-ui/react-dropdown-menu";\nimport { DropdownMenu as D } from "radix-ui";\nconst Item = ({ className, ...props }) => <M.Item {...props} />;\nconst Item2 = (props) => <D.Item {...props} />;\nexport { Item, Item2 };\n'),
+    ui('tabs', 'import * as T from "@radix-ui/react-tabs";\nconst TabsContent = (props) => <T.Content {...props} />;\nexport { TabsContent };\n'),
+    // Said twice, shown in a second place, words or code of its own beside them, not always drawn: none of these.
+    ui('tooltip', 'import * as T from "@radix-ui/react-tooltip";\nexport const Tip = (props) => <T.Content {...props} />;\n'),
+    ui('select', 'import * as S from "@radix-ui/react-select";\nexport const SelectItem = ({ children, ...props }) => <S.Item {...props}><S.ItemText>{children}</S.ItemText></S.Item>;\n'),
+    ui('odd', 'import { Star } from "./mine";\nimport { X } from "lucide-react";\nexport const Words = ({ children, ...props }) => <p {...props}><b>{children}</b> now</p>;\nexport const Mine = ({ children, ...props }) => <p {...props}>{children}<Star /></p>;\nexport const Twice = ({ children, ...props }) => <p {...props}><b>{children}</b><i>{children}</i></p>;\nexport const Maybe = ({ children, open, ...props }) => <p {...props}><b>{open && children}</b></p>;\nexport const Named = ({ children, ...props }) => <p {...props}><X>close</X>{children}</p>;\nexport const Drawn = ({ children, ...props }) => <p {...props}><svg><title>arrow</title></svg>{children}</p>;\nexport const Fine = ({ children, ...props }) => <p {...props}><svg viewBox="0 0 1 1"><path d="M0 0" /></svg>{/* the words */}<span>{children}</span></p>;\n'),
+  ];
+  const passes = passingParts([old, now, ...more]);
+  assert.deepEqual(passes, {
+    'src/components/ui/accordion': ['AccordionContent>', 'AccordionTrigger>'], 'src/components/ui/faq': ['AccordionContent>', 'AccordionTrigger>'],
+    'src/components/ui/menu': ['Item', 'Item2'], 'src/components/ui/tabs': ['TabsContent'], 'src/components/ui/odd': ['Fine>'],
+  });
+  const top = 'import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";\n';
+  const list = changed(`${top}const faqs = [{ q: "Do you deliver?", a: "On Saturdays." }, { q: "By card?", a: "Yes." }];\nexport default function Faq() { return <Accordion type="single">{faqs.map((faq, i) => (<AccordionItem key={i} value={`+"`${i}`"+`}><AccordionTrigger className="text-left">{faq.q}</AccordionTrigger><AccordionContent>{faq.a}</AccordionContent></AccordionItem>))}</Accordion>; }\n`, { passes });
+  assert.match(list.text, /<AccordionTrigger className="text-left" data-kiln-inside=\{`src\/kiln\/components\/Hero\.json#\/faqs\/\$\{i\}\/q`\}>\{faq\.q\}<\/AccordionTrigger>/);
+  assert.match(list.text, /<AccordionContent data-kiln-inside=\{`src\/kiln\/components\/Hero\.json#\/faqs\/\$\{i\}\/a`\}>/);
+  assert.deepEqual(list.words, { faqs: [{ q: 'Do you deliver?', a: 'On Saturdays.' }, { q: 'By card?', a: 'Yes.' }] });
+  const one = comp('<AccordionTrigger>Do you deliver?</AccordionTrigger><AccordionContent>Only <b>on</b> Saturdays.</AccordionContent>', top);
+  counts(one, 2, { withTags: 1 }, { passes });                 // the bold word is an element of its own; the words beside it have no place that could be named
+  const after = changed(one, { passes });
+  assert.match(after.text, /<AccordionTrigger data-kiln-inside="src\/kiln\/components\/Hero\.json#\/\w+">\{kilnWords\.\w+\}<\/AccordionTrigger>/);
+  // The other mark there would name an element that holds more than the words.
+  assert.equal(checkReactChange({ path: PATH, before: one, after: after.text.replace('<AccordionTrigger data-kiln-inside', '<AccordionTrigger data-kiln-source'), words: after.words, passes }), 'unsafe');
 });
 
 test('react change: words beside tags or code are taken piece by piece, nothing is wrapped', () => {

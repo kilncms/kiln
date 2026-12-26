@@ -72,6 +72,13 @@ export const SOURCE_ATTR = 'data-kiln-source';
  * code puts beside them (`© {year} Acme`) is so never taken for one.
  */
 export const PIECES_ATTR = 'data-kiln-pieces';
+/**
+ * The attribute of a part that shows the words it is given somewhere inside
+ * itself: shadcn's AccordionTrigger puts an arrow beside them, its
+ * AccordionContent another element around them. Its pointer leads to a string,
+ * as that of SOURCE_ATTR does, and nothing else in the part is words.
+ */
+export const INSIDE_ATTR = 'data-kiln-inside';
 
 export const REASONS = ['mixed', 'withTags', 'otherPart', 'inList', 'fromCode', 'otherTag', 'odd', 'outside', 'marked'];
 
@@ -88,6 +95,9 @@ const LINKS = { 'react-router-dom': ['Link', 'NavLink'], 'react-router': ['Link'
 // The parts of a Radix primitive that are one element, with the words given to them as its content.
 const RADIX = /^(?:@radix-ui\/react-[a-z-]+|radix-ui)$/;
 const RADIX_PARTS = new Set(['Title', 'Description', 'Trigger', 'Close', 'Action', 'Cancel', 'Fallback', 'Label']);
+// Parts that are one element in these and something else in others: a tooltip's Content says its words twice, a list's Item is shown in its button too.
+const RADIX_ALSO = { accordion: 'Content', collapsible: 'Content', tabs: 'Content', 'dropdown-menu': 'Item', 'context-menu': 'Item', menubar: 'Item' };
+const ICONS = /^(?:lucide-react|react-icons(?:\/[\w-]+)*|@heroicons\/react(?:\/[\w-]+)*|@radix-ui\/react-icons|@tabler\/icons-react|@phosphor-icons\/react(?:\/[\w-]+)*)$/;
 const VALUES = new Set(['option', 'textarea', 'script', 'style']);   // what is written in these is a value or code, not only words
 const SAID_ATTRS = new Set(['alt', 'aria-label', 'title']);   // attributes that hold words and decide nothing
 const ICON_CLASS = /(?:^|\s)(?:material-(?:icons|symbols)[\w-]*|fa[srbl]?|sr-only)(?:\s|$)/;
@@ -359,6 +369,23 @@ const nameOf = (n) => (n.type === 'JSXIdentifier' ? n.name : n.type === 'JSXMemb
 const attrNamed = (el, name) => el.openingElement.attributes.find(a => a.type === 'JSXAttribute' && a.name.name === name);
 const attrText = (a) => (a?.value?.type === 'StringLiteral' ? a.value.value : a?.value?.type === 'JSXExpressionContainer' && isString(a.value.expression) ? stringOf(a.value.expression) : '');
 
+/**
+ * Is this one of the app's own parts that hand their attributes on (passingParts)? 'on' the very element that shows the
+ * words, 'in' when the words are somewhere inside that element, null when neither.
+ */
+function partOf(f, el, opts) {
+  const n = el.openingElement.name;
+  if (!opts.passes || n.type !== 'JSXIdentifier' || /^[a-z]/.test(n.name) || attrNamed(el, 'asChild')) return null;
+  const from = importOf(f, n.name, el);
+  if (!from || LINKS[from.from]) return null;
+  for (const p of importedPaths(from.from, opts.path || '', opts.base || '')) {
+    const list = opts.passes[p] || opts.passes[`${p}/index`];
+    if (list) return list.includes(from.name) ? 'on' : list.includes(`${from.name}>`) ? 'in' : null;
+  }
+  return null;
+}
+const attrFor = (f, el, opts) => (partOf(f, el, opts) === 'in' ? INSIDE_ATTR : SOURCE_ATTR);
+
 /** The tag of an element of the page, the name of a part that hands its attributes on to one, or null. */
 function landsOn(f, el, opts) {
   const n = el.openingElement.name;
@@ -373,12 +400,7 @@ function landsOn(f, el, opts) {
   const from = importOf(f, n.name, el);
   if (!from || attrNamed(el, 'asChild')) return null;
   if (LINKS[from.from]?.includes(from.name)) return attrNamed(el, 'legacyBehavior') || attrNamed(el, 'passHref') ? null : 'a';
-  if (!opts.passes) return null;
-  for (const p of importedPaths(from.from, opts.path || '', opts.base || '')) {
-    const list = opts.passes[p] || opts.passes[`${p}/index`];
-    if (list) return list.includes(from.name) ? 'span' : null;
-  }
-  return null;
+  return partOf(f, el, opts) ? 'span' : null;
 }
 
 const isMark = (name) => /^data-(?:kiln|cms)(?:-|$)/.test(name);
@@ -750,7 +772,7 @@ function study(text, path, options = {}) {
       if (c.odd) { leave('odd', el, said); continue; }
       if (c.code || c.tags || c.note) {
         // Children spread into the element cannot be counted.
-        const runs = opts.pieces !== false && !why && !c.parts.some(p => p.node.type === 'JSXSpreadChild') ? runsOf(f, c).filter(r => WORDY.test(r.words)) : [];
+        const runs = opts.pieces !== false && !why && partOf(f, el, opts) !== 'in' && !c.parts.some(p => p.node.type === 'JSXSpreadChild') ? runsOf(f, c).filter(r => WORDY.test(r.words)) : [];
         if (runs.length) taken.push({ kind: 'pieces', el, tag: landsOn(f, el, opts), runs, at: childrenAt(c, runs) });
         else leave(c.code || c.note ? 'mixed' : 'withTags', el, said);
         continue;
@@ -836,7 +858,9 @@ export function tallyReact(files, options = {}) {
  * element that shows what is written between their tags, such as shadcn's
  * Button and CardTitle: `<h3 className={…} {...props} />`. Read from their own
  * code, never guessed from a name. Answers { 'src/components/ui/button':
- * ['Button'] }, paths without the ending, for the option `passes`.
+ * ['Button'] }, paths without the ending, for the option `passes`. A name with
+ * `>` behind it is a part that shows them somewhere inside that element, and no
+ * other words there: { 'src/components/ui/accordion': ['AccordionTrigger>'] }.
  */
 export function passingParts(files, options = {}) {
   const out = {}, could = (files || []).filter(x => typeof x?.text === 'string' && KINDS.test(x.path || '') && x.text.includes('{...'));
@@ -858,11 +882,12 @@ export function passingParts(files, options = {}) {
 }
 
 function partsOf(f, opts) {
-  const passing = new Set(), out = new Set();
+  const passing = new Map(), out = new Set();
   const look = (name, value) => {
     let n = value;
     while (isCall(n) && /^(?:React\.)?(?:memo|forwardRef)$/.test(f.text.slice(n.callee.start, n.callee.end))) n = n.arguments[0];
-    if (n && isFn(n) && handsOn(f, n, opts)) passing.add(name);
+    const how = n && isFn(n) && handsOn(f, n, opts);
+    if (how) passing.set(name, how);
   };
   const statement = (s) => {
     if (s?.type === 'FunctionDeclaration' && s.id) { look(s.id.name, s); return [s.id.name]; }
@@ -879,11 +904,31 @@ function partsOf(f, opts) {
       else { look('default', s.declaration); exported.push(['default', 'default']); }
     } else statement(s);
   }
-  for (const [local, name] of exported) if (passing.has(local)) out.add(name);
+  for (const [local, name] of exported) if (passing.has(local)) out.add(passing.get(local) === 'in' ? `${name}>` : name);
   return [...out].sort();
 }
 
-/** Does this component put the rest of what it is given on the one element that shows its children? */
+/** Is `kid` all that this element holds, at any depth, but for elements around it and icons beside it? */
+function holdsOnly(f, el, kid) {
+  let seen = 0;
+  const gap = (n) => (n.type === 'JSXText' ? !/\S/.test(n.value) : n.type === 'JSXExpressionContainer' && n.expression.type === 'JSXEmptyExpression');
+  const drawing = (n) => gap(n) || (n.type === 'JSXElement' && n.children.every(drawing));      // an <svg>, with no words in it
+  const fine = (n) => {
+    if (gap(n)) return true;
+    if (n.type === 'JSXFragment') return n.children.every(fine);
+    if (n.type === 'JSXExpressionContainer' && n.expression === kid) { seen++; return true; }
+    if (n.type !== 'JSXElement') return false;
+    const name = n.openingElement.name;
+    if (n.openingElement.attributes.some(a => a.type === 'JSXSpreadAttribute' || a.name.name === 'children' || a.name.name === 'dangerouslySetInnerHTML')) return false;
+    if (name.type !== 'JSXIdentifier') return false;
+    if (/^[a-z]/.test(name.name)) return name.name === 'svg' ? n.children.every(drawing) : !VALUES.has(name.name) && n.children.every(fine);
+    const from = importOf(f, name.name, n);
+    return !!from && ICONS.test(from.from) && n.children.every(gap);
+  };
+  return el.children.every(fine) && seen === 1;
+}
+
+/** Does this component put the rest of what it is given on the one element that shows its children? 'on', 'in' when they are further inside it (holdsOnly), or false. */
 function handsOn(f, fn, opts) {
   const given = fn.params[0];
   let rest = null, kids = null;
@@ -905,23 +950,26 @@ function handsOn(f, fn, opts) {
   const after = open.attributes.slice(open.attributes.indexOf(spread) + 1);
   if (after.some(a => a.type === 'JSXSpreadAttribute' || a.name.name === 'children') || attrNamed(el, 'dangerouslySetInnerHTML')) return false;
   const c = contentOf(f, el);
+  let how = 'on';
   if (kids) {
     const at = f.usesOf(kids);
-    if (at?.length !== 1 || c.words || c.tags || c.parts.filter(p => p.code).length !== 1 || c.parts.find(p => p.code).code !== at[0]) return false;
+    if (at?.length !== 1) return false;
+    if (c.words || c.tags || c.parts.filter(p => p.code).length !== 1 || c.parts.find(p => p.code).code !== at[0]) { if (!holdsOnly(f, el, at[0])) return false; how = 'in'; }
   } else if (c.words || c.code || c.tags) return false;
   // On what: an element of the page, `asChild ? Slot : "button"`, a primitive, a link.
   const tag = landsOn(f, el, opts);
-  if (tag !== null) return TEXT.has(tag);
+  if (tag !== null) return TEXT.has(tag) && (partOf(f, el, opts) === 'in' ? 'in' : how);
   const name = open.name;
   if (name.type === 'JSXMemberExpression' && name.object.type === 'JSXIdentifier') {
     const from = importOf(f, name.object.name, el);
     if (!from || !RADIX.test(from.from)) return false;
-    return RADIX_PARTS.has(name.property.name) || (name.property.name === 'Root' && (from.from === '@radix-ui/react-label' || from.name === 'Label'));
+    const what = name.property.name, set = from.from === 'radix-ui' ? from.name.replace(/(?<=[a-z])(?=[A-Z])/g, '-').toLowerCase() : from.from.replace('@radix-ui/react-', '');
+    return (RADIX_PARTS.has(what) || RADIX_ALSO[set] === what || (what === 'Root' && (from.from === '@radix-ui/react-label' || from.name === 'Label'))) && how;
   }
   if (name.type === 'JSXIdentifier') {
     const b = f.resolve(name.name, el), d = b && b !== 'murky' && b.kind === 'const' ? f.up.get(b.node) : null;
     const x = d?.type === 'VariableDeclarator' ? d.init : null;
-    return x?.type === 'ConditionalExpression' && x.test.name === 'asChild' && x.alternate.type === 'StringLiteral' && /^[a-z]/.test(x.alternate.value);
+    return x?.type === 'ConditionalExpression' && x.test.name === 'asChild' && x.alternate.type === 'StringLiteral' && /^[a-z]/.test(x.alternate.value) && how;
   }
   return false;
 }
@@ -1093,7 +1141,7 @@ export function withWordsBack(path, text, { words, wordsPath }) {
 
     const prefix = `${wordsPath}#/`;
     for (const [i, el] of f.elements.entries()) for (const a of el.openingElement.attributes) {
-      if (a.type !== 'JSXAttribute' || (a.name.name !== SOURCE_ATTR && a.name.name !== PIECES_ATTR)) continue;
+      if (a.type !== 'JSXAttribute' || ![SOURCE_ATTR, PIECES_ATTR, INSIDE_ATTR].includes(a.name.name)) continue;
       const v = a.value?.type === 'JSXExpressionContainer' ? a.value.expression : a.value;
       const says = v?.type === 'StringLiteral' ? v.value : v?.type === 'TemplateLiteral' ? v.quasis[0].value.cooked : '';
       if (!says.startsWith(prefix)) return null;
@@ -1160,7 +1208,7 @@ export function changeReact(path, text, options = {}) {
           pieces.push({ pointer: pointerFor(at), words: r.words, line: f.lineOf(r.start) });
         });
         const p = attrPlace(t.el);
-        edits.push({ start: p, end: p, text: ` ${whole ? SOURCE_ATTR : PIECES_ATTR}="${wordsPath}#/${key}${whole ? '' : `?at=${t.at.join(',')}`}"` });
+        edits.push({ start: p, end: p, text: ` ${whole ? attrFor(f, t.el, s.opts) : PIECES_ATTR}="${wordsPath}#/${key}${whole ? '' : `?at=${t.at.join(',')}`}"` });
         continue;
       }
       const { root, moved, key } = e.list;
@@ -1196,7 +1244,7 @@ export function changeReact(path, text, options = {}) {
         const live = x.steps.some(st => st.index);
         const to = `${wordsPath}#/${key}${x.steps.map(st => `/${st.key ?? st.n ?? `\${${st.index.name}}`}`).join('')}`;
         const p = attrPlace(x.el);
-        edits.push({ start: p, end: p, text: live ? ` ${SOURCE_ATTR}={\`${to}\`}` : ` ${SOURCE_ATTR}="${to}"` });
+        edits.push({ start: p, end: p, text: live ? ` ${attrFor(f, x.el, s.opts)}={\`${to}\`}` : ` ${attrFor(f, x.el, s.opts)}="${to}"` });
       }
     }
     edits.sort((a, b) => a.start - b.start || a.end - b.end);
@@ -1267,7 +1315,7 @@ function sideBySide(was, now, words) {
       const x = a.openingElement.attributes, y = b.openingElement.attributes;
       if (y.length === x.length + 1) {
         const m = y[y.length - 1];
-        if (m.type !== 'JSXAttribute' || (m.name.name !== SOURCE_ATTR && m.name.name !== PIECES_ATTR)) throw 'attribute';
+        if (m.type !== 'JSXAttribute' || ![SOURCE_ATTR, PIECES_ATTR, INSIDE_ATTR].includes(m.name.name)) throw 'attribute';
         const from = x.length ? x[x.length - 1].end : attrPlace(a), end = y.length > 1 ? y[y.length - 2].end : (b.openingElement.typeArguments || b.openingElement.typeParameters || b.openingElement.name).end;
         if (now.text.slice(end, m.start) !== ' ') throw 'attribute';
         spans.push([from, from, end, m.end]);
@@ -1440,7 +1488,7 @@ export function checkReactChange({ path, before, after, words, ...options }) {
 
     // Only elements the reader calls safe were touched.
     const safe = new Map(s.taken.map(t => [t.el, t.kind]));
-    for (const x of pair.marked) if (safe.get(x.was) === undefined || (safe.get(x.was) === 'pieces') !== (x.m.name.name === PIECES_ATTR)) return 'unsafe';
+    for (const x of pair.marked) if (safe.get(x.was) === undefined || x.m.name.name !== (safe.get(x.was) === 'pieces' ? PIECES_ATTR : attrFor(was, x.was, s.opts))) return 'unsafe';
 
     // Read again: what was moved is marked now, and every other element is what it was before.
     const again = study(after, path, options), moved = new Set(pair.marked.map(x => x.was));
