@@ -138,6 +138,9 @@ export function readDraft(saved, { now = Date.now(), known = () => true, keep = 
     // new picture was shown from ends with the page, and is not kept.)
     if (v.md === true && typeof v.html === 'string' && typeof v.words === 'string') Object.assign(entry, { md: true, html: v.html, words: v.words });
     if (typeof v.upload === 'string' && /^[\w.-][\w./-]*$/.test(v.upload) && !v.upload.split('/').includes('..')) entry.upload = v.upload;
+    // An app's words: what they were before the edit, and the page it was made on.
+    if (typeof v.was === 'string') entry.was = v.was;
+    if (typeof v.page === 'string' && /^\/(?!\/)/.test(v.page)) entry.page = v.page;
     source[ref] = entry;
   }
   // The number to say: the one the Publish button showed when this was saved.

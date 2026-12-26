@@ -1,0 +1,14 @@
+{
+  "h1": "Bread worth getting up for",
+  "p": "Baked before sunrise, gone by noon. It’s \"just\" flour, water & salt.",
+  "button": "Order a loaf",
+  "breads": [
+    { "name": "Country loaf", "about": "Slow, dark and a little sour." },
+    { "name": "Seeded rye", "about": "Three seeds, two days." },
+    { "name": "Olive stick", "about": "Best the same morning." }
+  ],
+  "days": [
+    { "day": "Weekdays", "hours": "From 6 until noon" },
+    { "day": "Weekend", "hours": "From 6 until noon" }
+  ]
+}

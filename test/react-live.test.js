@@ -1,0 +1,157 @@
+/** Is a change on an app's site yet, and what is said while it is not (src/editor/react-live.js, react-page.js). */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, readdirSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { plainScript, countWords, readAppPage, scriptsNamedIn, readScripts, lookLive, ownHosting, appStanding, appSays, NO_WORD_MS, SLOW_MS } from '../src/editor/react-live.js';
+import { drawnByReact, drawnWords, reactHas, rootsDone, reactReady } from '../src/editor/react-page.js';
+import { lockReason, sourceLabel, isBody, buildStanding, skipSentence } from '../src/editor/source-fields.js';
+import { readDraft, draftRecord } from '../src/editor/saved-edits.js';
+import { parseSourceRef } from '../src/adapters/pointer.js';
+
+const SITE = 'https://bakery.example/';
+const BUILT = fileURLToPath(new URL('./fixtures/react-app/built/', import.meta.url));
+const H1 = 'src/kiln/pages/Home.json#/h1';
+const LEAD = 'src/kiln/pages/Home.json#/p';
+const ABOUT = 'src/kiln/pages/About.json#/p';
+const LEAD_WORDS = 'Baked before sunrise, gone by noon. It’s "just" flour, water & salt.';
+
+test('words are found however a build wrote them', () => {
+  const words = 'It’s "just" flour';
+  for (const js of [`a="It’s \\"just\\" flour"`, `a='It’s "just" flour'`, 'a=`It\\u2019s "just" flour`', `a=JSON.parse('{"p":"It\\u2019s \\\\"just\\\\" flour"}')`, `a="It\\u{2019}s \\x22just\\x22 flour"`]) assert.equal(countWords(plainScript(js), words), 1, js);
+  assert.equal(countWords(plainScript('a="Yes please",b="yes",c="Yes"'), 'Yes'), 1);
+  assert.equal(countWords(plainScript('a="one\\ntwo"'), 'one\ntwo'), 1);
+  assert.equal(countWords(plainScript('a=""'), ''), 0);
+});
+
+test('scripts named in scripts, from the folder they are in', () => {
+  const at = `${SITE}app/assets/index-a1b2c3d4.js`;
+  assert.deepEqual(scriptsNamedIn('m.f=["assets/About-x1y2z3w4.js","assets/a.css"];import("./Map-11223344.js");"https://cdn.example/x.js"', at), [`${SITE}app/assets/About-x1y2z3w4.js`, `${SITE}app/assets/Map-11223344.js`]);
+});
+
+/** The fixture's own build as a site; `change(name, text)` makes the next one. */
+function site() {
+  const files = new Map(readdirSync(`${BUILT}assets`).map(n => [`/uicheck-react/assets/${n}`, readFileSync(`${BUILT}assets/${n}`, 'utf8')]));
+  const html = { app: readFileSync(`${BUILT}index.html`, 'utf8'), served: readFileSync(`${BUILT}served.html`, 'utf8') };
+  const s = {
+    asked: [],
+    getPage: async (a) => (new URL(a).pathname.endsWith('/served') ? html.served : html.app),
+    getScript: async (a) => { s.asked.push(a); return files.get(new URL(a).pathname) ?? '<!doctype html>'; },
+    before: async () => readScripts(readAppPage(html.app, `${SITE}uicheck-react/`).scripts, s.getScript),
+    build(from, to) {
+      for (const [name, text] of [...files]) {
+        if (!text.includes(from)) continue;
+        const next = name.replace(/-[\w-]{8}\.js$/, `-${Math.random().toString(36).slice(2, 10).padEnd(8, 'x')}.js`);
+        files.delete(name); files.set(next, text.replaceAll(from, to));
+        const was = name.split('/').pop(), is = next.split('/').pop();
+        html.app = html.app.replaceAll(was, is); html.served = html.served.replaceAll(was, is).replaceAll(from, to);
+        if (!name.includes('/index-')) s.build(was, is);
+      }
+    },
+  };
+  return s;
+}
+const here = `${SITE}uicheck-react/`;
+
+test('an app drawn in the browser: live once the page names a script that holds the new words', async () => {
+  const s = site();
+  const before = await s.before();
+  const edits = [{ ref: H1, value: 'Bread at six', was: 'Bread worth getting up for', page: '/uicheck-react/' }];
+  const look = () => lookLive({ edits, here, getPage: s.getPage, getScript: s.getScript, before });
+  assert.equal(await look(), false);
+  s.build('One oven, two bakers', 'One oven');            // somebody else's change went live
+  assert.equal(await look(), false);
+  s.build('Bread worth getting up for', 'Bread at six');
+  assert.equal(await look(), true);
+});
+
+test('words in a part of the app that is loaded later, and words the app had elsewhere already', async () => {
+  const s = site();
+  const before = await s.before();
+  assert.ok([...before.keys()].some(k => /About-/.test(k)));
+  const edits = [{ ref: ABOUT, value: 'Home', was: 'We started in a garage in 2014 and never moved out.', page: '/uicheck-react/about' }];
+  const look = () => lookLive({ edits, here, getPage: s.getPage, getScript: s.getScript, before });
+  assert.equal(await look(), false);
+  s.build('We started in a garage in 2014 and never moved out.', 'Home');
+  assert.equal(await look(), true);
+});
+
+test('a page drawn on a server says it in its HTML, and a new script alone is not enough', async () => {
+  const s = site();
+  const before = await s.before();
+  const edits = [{ ref: LEAD, value: 'Baked at four.', was: LEAD_WORDS, page: '/uicheck-react/served' }];
+  const look = () => lookLive({ edits, here, getPage: s.getPage, getScript: s.getScript, before });
+  assert.equal(readAppPage(await s.getPage(`${here}served`), here).parts.get(LEAD)[0], LEAD_WORDS);
+  s.build('One oven, two bakers', 'One oven');
+  assert.equal(await look(), false);
+  assert.equal(await lookLive({ edits: [{ ...edits[0], value: LEAD_WORDS }], here, getPage: s.getPage, getScript: s.getScript, before }), true);
+});
+
+test('words taken away are live when they are gone; a page that does not answer is not live', async () => {
+  const s = site();
+  const before = await s.before();
+  const edits = [{ ref: H1, value: '', was: 'Bread worth getting up for' }];
+  const look = () => lookLive({ edits, here, getPage: s.getPage, getScript: s.getScript, before });
+  assert.equal(await look(), false);
+  s.build('"Bread worth getting up for"', '""');
+  s.build('`Bread worth getting up for`', '``');
+  assert.equal(await look(), true);
+  assert.equal(await lookLive({ edits, here, getPage: async () => null, getScript: s.getScript, before }), false);
+});
+
+test('what is said while it is not on the site', () => {
+  assert.equal(ownHosting('little-oven.lovable.app'), 'Lovable');
+  assert.equal(ownHosting('little-oven.bolt.host'), 'Bolt');
+  assert.equal(ownHosting('lovable.app.example.com'), null);
+  assert.equal(appStanding({ elapsed: 0 }), 'building');
+  assert.equal(appStanding({ elapsed: NO_WORD_MS }), 'press');
+  assert.equal(appStanding({ elapsed: NO_WORD_MS, signal: 'building' }), 'building');
+  assert.equal(appStanding({ elapsed: SLOW_MS, signal: 'building' }), 'slow');
+  assert.equal(appStanding({ elapsed: SLOW_MS, signal: 'published' }), 'unseen');
+  assert.equal(appStanding({ maker: 'Lovable' }), 'press');
+  assert.equal(appStanding({ maker: 'Lovable', live: true }), 'live');
+  assert.equal(appStanding({ signal: 'failed' }), 'failed');
+  assert.equal(appSays('press', { maker: 'Lovable', owner: true }), 'Saved. Press Publish in Lovable to put it on your site.');
+  assert.match(appSays('press', { owner: false }), /ask the site’s owner to press Publish/);
+  const rec = { sha: 'a', files: [], at: Date.now() - 24 * 3600 * 1000 };
+  assert.equal(buildStanding(rec), 'gone');
+  assert.equal(buildStanding(rec, Date.now(), 7 * 24 * 3600 * 1000), 'late');
+});
+
+const el = (props, fiber = {}) => ({ __reactFiber$x1: fiber, __reactProps$x1: props });
+test('what React says an element shows, and when it is done with the page', async () => {
+  assert.equal(drawnWords(el({ children: 'Hello' })), 'Hello');
+  assert.equal(drawnWords(el({ children: 0 })), '0');
+  assert.equal(drawnWords(el({})), '');
+  assert.equal(drawnWords(el({ children: ['a', 'b'] })), undefined);
+  assert.equal(drawnWords(el({ dangerouslySetInnerHTML: { __html: 'x' } })), undefined);
+  assert.equal(drawnWords({}), null);
+  assert.ok(reactHas(el({})) && !reactHas({}));
+  const root = { stateNode: { current: { child: null, memoizedState: { isDehydrated: true } } } };
+  const doc = { documentElement: {}, body: { children: [{}, { __reactContainer$x1: root }] }, querySelectorAll: () => [el({})] };
+  assert.equal(rootsDone({ documentElement: {}, body: { children: [] } }), null);
+  assert.equal(rootsDone(doc), false);
+  let t = 0;
+  const wait = async (ms) => { t += ms; if (t > 500) root.stateNode.current = { child: {}, memoizedState: { isDehydrated: false } }; };
+  assert.equal(await reactReady({ doc, attr: 'data-kiln-source', now: () => t, wait }), 'ready');
+  assert.equal(await reactReady({ doc: { documentElement: {}, body: { children: [] }, querySelectorAll: () => [] }, attr: 'x', now: () => t, wait, limit: 400 }), 'late');
+  assert.ok(drawnByReact({ mode: 'source', adapter: 'react' }) && !drawnByReact({ mode: 'source', adapter: 'astro' }) && !drawnByReact({ adapter: 'react' }));
+});
+
+test('the editor\'s rules for a words file', () => {
+  const caps = (adapters) => ({ source: true, adapters });
+  const p = (r) => parseSourceRef(r);
+  assert.equal(lockReason({ parsed: p(H1), adapter: 'react', caps: caps(['astro', 'react']) }), null);
+  assert.match(lockReason({ parsed: p(H1), adapter: 'react', caps: caps(['astro']) }), /needs to update Kiln/);
+  assert.match(lockReason({ parsed: p('package.json#/name'), adapter: 'react', caps: caps(['react']) }), /never changes/);
+  assert.match(lockReason({ parsed: p(H1), adapter: 'react', caps: caps(['react']), seat: 'suggest' }), /suggestion/);
+  assert.equal(isBody(p('src/kiln/components/Card.json#/body')), false);
+  assert.equal(isBody(p('src/content/posts/a.md#/body')), true);
+  assert.equal(sourceLabel(p('src/kiln/components/Questions.json#/questions/0/q')), 'Questions 1 q · Questions');
+  assert.match(skipSentence('too long'), /too long/);
+});
+
+test('an edit keeps what the words were and where it was made', () => {
+  const kept = readDraft(JSON.parse(JSON.stringify(draftRecord(new Map(), new Map([[H1, { value: 'New', was: 'Old', page: '/about' }]])))));
+  assert.deepEqual(kept.source[H1], { value: 'New', was: 'Old', page: '/about' });
+});

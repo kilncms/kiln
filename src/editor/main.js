@@ -29,6 +29,9 @@ import { EDITOR_SET_PAGES_MAX, waitingItemLabel, editedAgo, setLabel, dropPageCo
 import { SOURCE_ATTR, parseSourceRef, safeSourcePath } from '../adapters/pointer.js';
 import { uploadProblem, fileRefusalText, UPLOAD_MAX_BYTES, FILE_MESSAGES } from '../file-policy.js';
 import { generatorSignals } from '../adapters/detect.js';
+import { isWordsFile } from '../adapters/words-file.js';
+import { drawnByReact, reactReady, reactHas, drawnWords, pressable, press, NOT_IN_APPS, PUT_TOGETHER } from './react-page.js';
+import { lookLive, readScripts, ownHosting, appStanding, appSays, nextLook, APP_WATCH_MS, APP_KEPT_MS } from './react-live.js';
 import {
   scanSourceRefs, groupSourceEdits, matchAppliedRefs, matchSkippedRefs, resolveBuildState,
   revertRequest, parseSourceCapabilities, saveSummary, friendlyRef, STILL_BUILDING_COPY,
@@ -298,6 +301,14 @@ function stageBinary(repoPath, base64) {
   refreshPublishButton();
 }
 
+// A page React draws (initReactFields): start-up reaches these through the Publish button and the menu.
+let reactOn = false;                  // the marked words of this page are kept up with as React draws
+const reactDressed = new WeakMap();   // element → the reference it was last given
+const reactSaved = new Map();         // ref → { was, value }: published from this browser, not in the running script
+let reactWatcher = null;              // the MutationObserver
+let reactPassing = null;              // the element "Press the button" is pressing: this one click is the app's
+let reactAnySeen = false;             // React's own marks were found; without them every marked element is taken as it is
+
 // Two names that init() reaches, through runJournal() and checkForDraft(). They
 // are declared here, above the line that starts the editor, so they hold their
 // values whenever start-up gets to them: a name declared further down is
@@ -344,6 +355,8 @@ async function init() {
     console.error('[kiln] window.KILN.repo and .worker are required');
     return;
   }
+  // A page React draws is left alone until React has it: not one element of Kiln's is on it before (react-page.js).
+  if (drawnByReact(cfg)) await reactReady({ doc: document, attr: SOURCE_ATTR });
   // An owner without GitHub is remembered in this browser (rememberKept), so
   // the card below leads the Google way even when the sign-in is already gone.
   state.kept = mode === 'admin' && wasKept();
@@ -435,6 +448,12 @@ async function init() {
     // [data-kiln-source] fields still work. Everything else stays fatal.
     const sourcey = cfg.mode === 'source' || document.querySelector(`[${SOURCE_ATTR}]`);
     if (err.status !== 404 || !sourcey) throw err;
+    state.page = { path: '', text: '', sha: null };
+    state.fields = indexHtml('');
+    state.baseline = {};
+  }
+  // An app's index.html is the empty frame its script draws into, never the page that is shown: no page file here.
+  if (drawnByReact(cfg)) {
     state.page = { path: '', text: '', sha: null };
     state.fields = indexHtml('');
     state.baseline = {};
@@ -1226,6 +1245,7 @@ function openHelp() {
 
 /** The two structure tools: granted, on a page this person can write, by someone who publishes. */
 function canMakeEditable() {
+  if (drawnByReact(cfg)) return false;   // marks are put into an app's code once, never from the page
   return offersMakeEditable({ mode, sandbox: !!cfg.sandbox, features: state.scope?.features,
     scopeMode: state.scope?.mode || null, pageInScope: mode === 'editor' && !cfg.sandbox ? pageInScope() : true });
 }
@@ -4178,6 +4198,7 @@ function requestPublish() {
     jump: (item) => {
       document.querySelector('#kiln-modal [data-close]')?.click();
       const el = item.key ? elementForKey(item.key) : sourceFieldEls(state.sourceFields?.get(item.sourceRef))[0];
+      if (!el && reactOn) sayWhereReact(item.sourceRef);
       if (!el) return;
       el.scrollIntoView({ behavior: 'smooth', block: 'center' });
       el.classList.add('kiln-flash');
@@ -5185,6 +5206,7 @@ function sourceSurface(el, parsed) {
 }
 
 async function initSourceFields() {
+  if (drawnByReact(cfg)) return initReactFields();
   const els = [...document.querySelectorAll(`[${SOURCE_ATTR}]`)].filter(el => !isKilnChrome(el));
   if (!els.length) return;   // §13: not one new code path on pages without provenance
   const scan = scanSourceRefs(els.map(el => ({
@@ -5272,6 +5294,277 @@ async function initSourceFields() {
   resumeSourceBuilds();
 }
 
+// ─── A page React draws ──────────────────────────────────────────────────────
+// The words of an app are kept in words files and drawn by its script, which
+// goes on drawing: elements come and go with tabs, menus and pages, and one
+// element can be given another text. So the marked elements are looked up
+// again after every drawing (reactLook), each shows its staged words, and an
+// edit belongs to its reference and never to an element. What React asked an
+// element to show is read from React (react-page.js), not from the page.
+
+/** Whether this person may change the words `parsed` names, wherever they are shown. */
+function reactMayEdit(parsed) {
+  return !!parsed && !lockReason({ parsed, caps: state.sourceCaps, paths: state.scope?.paths, adapter: cfg.adapter, seat: isSuggestMode() ? 'suggest' : null });
+}
+
+/** History and Schedule for an app's words files: where the worker has them for content files. */
+function reactFiles() {
+  return reactOn && !!state.sourceCaps?.entries && !!state.gh && !isSuggestMode();
+}
+
+/** The field for a reference, made when it is first heard of: on the page, or in an edit brought back. */
+function reactField(ref, was) {
+  let f = state.sourceFields.get(ref);
+  if (!f) {
+    f = { parsed: parseSourceRef(ref), els: [], shown: [], boot: undefined, react: true };
+    state.sourceFields.set(ref, f);
+    if (was !== undefined && !state.sourceBase.has(ref)) state.sourceBase.set(ref, was);
+  }
+  return f;
+}
+
+async function initReactFields() {
+  state.sourceFields = new Map();
+  if (mode === 'editor' && state.scope?.mode === 'review') return;
+  state.sourceCaps = await fetchSourceCaps();
+  reactOn = true;
+  // What was published from this browser and is not in the running script yet: shown wherever its element comes.
+  for (const rec of readBuilds()) for (const c of rec.files) for (const r of c.refs || []) {
+    reactSaved.set(r.ref, { was: reactSaved.get(r.ref)?.was ?? r.was, value: r.value });
+  }
+  reactLook();
+  reactWatcher = new MutationObserver((records) => { if (records.some(reactMatters)) reactLook(); });
+  reactWatcher.observe(document.documentElement, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: [SOURCE_ATTR, 'class'] });
+  document.addEventListener('click', (e) => {
+    if (sourceActive && !sourceActive.el.contains(e.target) && !e.target.closest('#kiln-toolbar') && !e.target.closest('.kiln-keeps-edit') && !e.target.closest('#kiln-modal')) {
+      commitSourceEdit({ away: true });
+    }
+  }, true);   // before the app's own click, which may take the element away
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && sourceActive) cancelSourceEdit();
+  });
+  if (!document.querySelector('.kiln-field') && document.querySelector('.kiln-source-locked')) {
+    const why = sourceLockWhy.get(document.querySelector('.kiln-source-locked'));
+    if (why && !isSuggestMode()) setStatus(why, 'idle', { hold: 12000 });
+  }
+  const last = readBuilds().pop();
+  if (last) watchApp(last.files, last.at, last);
+}
+
+/** Whether something on the page changed that the marked elements depend on. */
+function reactMatters(r) {
+  if (r.type === 'attributes') return r.attributeName === SOURCE_ATTR || r.target.hasAttribute(SOURCE_ATTR);
+  const at = r.target.nodeType === 1 ? r.target : r.target.parentElement;
+  if (!at || isKilnChrome(at) || sourceActive?.el.contains(at)) return false;
+  if (at.closest(`[${SOURCE_ATTR}]`)) return true;
+  return [...r.addedNodes, ...r.removedNodes].some(n => n.nodeType === 1 && (n.hasAttribute(SOURCE_ATTR) || n.querySelector(`[${SOURCE_ATTR}]`)));
+}
+
+/** Every marked element React has drawn, as it is now: named, editable or not, and showing what is staged. */
+function reactLook() {
+  const all = [...document.querySelectorAll(`[${SOURCE_ATTR}]`)].filter(el => !isKilnChrome(el));
+  reactAnySeen = reactAnySeen || all.some(reactHas);
+  const els = reactAnySeen ? all.filter(reactHas) : all;
+  const typing = sourceActive;
+  let goOn = null;
+  if (typing && (!typing.el.isConnected || typing.el.getAttribute(SOURCE_ATTR) !== typing.ref)) {
+    // The element being typed in is gone, or shows another text by now. Drawn again in the same moment, it is
+    // typed on in the new one; otherwise what was typed is kept as an edit, to be seen when its element is back.
+    goOn = els.find(el => el.getAttribute(SOURCE_ATTR) === typing.ref && !reactDressed.has(el)) || null;
+    if (goOn) { sourceActive = null; if (typing.el.isConnected) endSourceEditing(typing); }
+    else { typing.taken = true; commitSourceEdit({ away: true }); }
+  }
+  const now = new Map();
+  for (const el of els) {
+    const ref = el.getAttribute(SOURCE_ATTR);
+    const parsed = parseSourceRef(ref);
+    const drawn = drawnWords(el);
+    // Words of its own, one text and no parts: anything else is React's to keep whole.
+    const together = drawn === undefined || (el.children.length > 0 && sourceActive?.el !== el);
+    if (parsed && !together) {
+      if (!now.has(ref)) now.set(ref, { els: [], shown: [] });
+      now.get(ref).els.push(el);
+      now.get(ref).shown.push(drawn ?? (reactDressed.get(el) === ref ? reactField(ref).boot ?? el.textContent : el.textContent));
+    }
+    dressReact(el, ref, parsed, together);
+  }
+  for (const [ref, n] of now) {
+    const f = reactField(ref);
+    if (f.boot === undefined) {
+      f.boot = n.shown[0];
+      const saved = reactSaved.get(ref);
+      state.sourceBase.set(ref, saved && f.boot === saved.was ? saved.value : f.boot);
+    }
+    f.els = n.els;
+    f.shown = n.shown;
+  }
+  for (const [ref, f] of state.sourceFields) {
+    if (!now.has(ref)) { f.els = []; f.shown = []; } else syncSourceDom(ref);
+  }
+  if (goOn) typeOnReact(goOn, typing);
+  reactWatcher?.takeRecords();   // what was written just now is not news
+}
+
+/** One marked element: what it is called, and whether it takes typing. React may write its class anew, so this is said again. */
+function dressReact(el, ref, parsed, together) {
+  const why = together ? PUT_TOGETHER
+    : lockReason({ parsed, tag: el.tagName, caps: state.sourceCaps, paths: state.scope?.paths, adapter: cfg.adapter, seat: isSuggestMode() ? 'suggest' : null });
+  const has = (c, on) => { if (el.classList.contains(c) !== on) el.classList.toggle(c, on); };
+  has('kiln-source-field', true);
+  has('kiln-field', !why);
+  has('kiln-source-locked', !!why);
+  if (sourceActive?.el === el) has('kiln-editing', true);
+  const first = !reactDressed.has(el);
+  if (first) {
+    el.addEventListener('click', reactClicked);
+    el.addEventListener('input', () => {
+      if (sourceActive?.el !== el) return;
+      const held = el.cloneNode(true);
+      for (const br of held.querySelectorAll('br')) br.replaceWith('\n');
+      sourceActive.typed = held.textContent;
+      const sel = window.getSelection();
+      const r = document.createRange();
+      if (sel.rangeCount && el.contains(sel.anchorNode)) { r.selectNodeContents(el); r.setEnd(sel.anchorNode, sel.anchorOffset); sourceActive.caret = r.toString().length; }
+    });
+    // A letter typed here is not a key of the app's (arrows on a row of tabs, a space on a button).
+    for (const type of ['keydown', 'keypress', 'keyup']) el.addEventListener(type, (e) => {
+      if (sourceActive?.el !== el || e.key === 'Escape' || e.key === 'Tab' || e.metaKey || e.ctrlKey) return;
+      e.stopPropagation();
+      if (type === 'keyup' && e.key === ' ') e.preventDefault();   // a button is pressed by the space let go
+    });
+  }
+  if (first || reactDressed.get(el) !== ref || (sourceLockWhy.get(el) || null) !== why) {
+    reactDressed.set(el, ref);
+    if (why) { sourceLockWhy.set(el, why); el.title = why; } else sourceLockWhy.delete(el);
+    if (sourceActive?.el !== el) reachSource(el, parsed ? sourceLabel(parsed).split(' · ')[0] : undefined);
+  }
+}
+
+function reactClicked(e) {
+  const el = e.currentTarget;
+  if (reactPassing && (el === reactPassing || reactPassing.contains(el) || el.contains(reactPassing))) return;   // "Press the button"
+  const part = pressable(e.target);
+  if ((e.metaKey || e.ctrlKey) && part) return;
+  const why = sourceLockWhy.get(el);
+  if (why) {
+    setStatus(why, 'idle', { hold: 9000 });
+    if (!part) e.preventDefault();
+    return;   // a link or a button that cannot be changed still works
+  }
+  const ref = el.getAttribute(SOURCE_ATTR);
+  const f = state.sourceFields.get(ref);
+  if (!f) return;
+  e.preventDefault(); e.stopPropagation();
+  if (!sourceActive || sourceActive.el !== el) startSourceEditing(el, ref, f.parsed);
+}
+
+/** "Press the button" and "Follow the link" in the toolbar: the click goes to the app, as a visitor's does. */
+function pressReact(el) {
+  const part = el.isConnected ? pressable(el) : null;
+  if (!part) return;
+  reactPassing = part;
+  try { press(part, window); } finally { reactPassing = null; }
+}
+
+/** The element being typed in was drawn again as a new one: the typing goes on there, with the cursor where it was. */
+function typeOnReact(el, was) {
+  startSourceEditing(el, was.ref, was.parsed);
+  const a = sourceActive;
+  if (!a || a.el !== el) return;
+  a.originalText = was.originalText;
+  a.typed = was.typed;
+  if (el.textContent !== was.typed) el.textContent = was.typed;
+  const text = el.firstChild;
+  if (text?.nodeType === 3) window.getSelection().collapse(text, Math.min(was.caret ?? text.length, text.length));
+}
+
+/** An edit whose text is not on screen: where it was made. */
+function sayWhereReact(ref) {
+  const at = state.pendingSource.get(ref)?.page;
+  setStatus(at && at !== location.pathname ? `That text is not on this page. You changed it on ${at}.` : 'That text is not on screen just now. Open the part of the page it is in.', 'idle', { hold: 9000 });
+}
+
+/** The menu's items that would write pages, menus or styles say that these are the app's. */
+function appMenu(box, close) {
+  for (const [what, says] of Object.entries(NOT_IN_APPS)) {
+    const item = box.querySelector(`#kiln-${what}`);
+    if (item) item.onclick = close(() => setStatus(says, 'idle', { hold: 9000 }));
+  }
+  const history = box.querySelector('#kiln-history');
+  if (history) history.onclick = close(() => sourceHistoryPanel());
+  const page = box.querySelector('#kiln-pagesettings');
+  if (page) page.onclick = close(() => sourcePageSettings());
+}
+
+/** The scripts this page was loaded with, read once: what a newer build is compared with. */
+let appScripts = null;
+function appBefore() {
+  appScripts = appScripts || readScripts([...document.querySelectorAll('script[src], link[rel~="modulepreload"][href]')].map(n => n.src || n.href)
+    .filter(u => { try { const a = new URL(u); return a.origin === location.origin && /\.m?js$/.test(a.pathname) && !/\/kiln(-[a-z]+)?(\.min)?\.js$/.test(a.pathname); } catch { return false; } })
+    .map(u => u.replace(/[?#].*$/, '')), (u) => appGet(u, 'default'));
+  return appScripts;
+}
+async function appGet(address, cache = 'no-store') {
+  const res = await fetch(address, { cache, credentials: 'same-origin' });
+  return res.ok || cache === 'page' ? res.text() : null;
+}
+
+/**
+ * A publish of an app's words, until it is on the site: the site itself is
+ * asked (react-live.js), and what its host told GitHub only says whether to
+ * go on waiting. `rec`: the record of an earlier visit's publish.
+ */
+function watchApp(committed, started, rec = null) {
+  const sha = committed[committed.length - 1].sha;
+  const mine = ++sourceWatch;
+  const edits = committed.flatMap(c => c.refs || []);
+  const maker = ownHosting(location.hostname);
+  const owner = mode === 'admin';
+  const before = appBefore();
+  let shown = '';
+  const look = async () => {
+    const page = async (address) => {
+      const u = new URL(address);
+      u.searchParams.set('kilncb', String(Date.now()));
+      const res = await fetch(u, { cache: 'no-store', credentials: 'same-origin' });
+      return /html/i.test(res.headers.get('content-type') || 'html') ? res.text() : null;   // a host answers an app's inner address with its one page, whatever the status
+    };
+    return lookLive({ edits, here: location.href, getPage: page, getScript: appGet, before: await before });
+  };
+  const say = (standing) => {
+    if (standing === 'building') { if (shown !== standing) setStatus(SAVED_BUILDING_COPY, 'saving'); }
+    else if (shown !== standing) setStatus(standing === 'slow' ? STILL_BUILDING_COPY : appSays(standing, { maker, owner }), 'saved', { hold: MOBILE_MQ.matches ? 20000 : 10 * 60 * 1000 });
+    shown = standing;
+  };
+  const tick = async () => {
+    if (mine !== sourceWatch) return;
+    let live = false;
+    try { live = await look() && await stillThere(look); } catch { live = false; }
+    let signal = null;
+    if (!live) {
+      const { status, deployStatuses } = await buildSignals(sha);
+      if ((status?.total_count || 0) > 0 || deployStatuses?.length) signal = resolveBuildState({ status, deployStatuses, elapsedMs: 0 });
+      // Going back to an earlier version names no words to look for: there the host's word has to do.
+      if (!edits.length && signal === 'published') live = true;
+    }
+    if (mine !== sourceWatch) return;
+    const elapsed = Date.now() - started;
+    const standing = appStanding({ live, signal, elapsed, maker });
+    if (standing === 'live') {
+      forgetBuild(sha);
+      setStatus('Published ✓', 'saved');
+      setStatusIdle();
+      return;
+    }
+    if (standing === 'failed') { sourceBuildFailedBanner(committed, sha); return; }
+    say(standing);
+    if (Date.now() - watching < APP_WATCH_MS) setTimeout(tick, nextLook(elapsed, standing));
+  };
+  const watching = Date.now();
+  if (!rec) say(appStanding({ maker }));
+  setTimeout(tick, rec ? 500 : 3000);
+}
+
 /** GET /healthz once per boot; anything that isn't new-style JSON = old worker. */
 async function fetchSourceCaps() {
   // Old workers say plain 'ok', and an unreachable worker gives null: read-only beats a dead Publish.
@@ -5341,6 +5634,7 @@ function startSourceEditing(el, ref, parsed) {
   sel.removeAllRanges();
   sel.addRange(range);
   renderSourceToolbar(el, ref, parsed);
+  if (reactOn) sourceActive.typed = sourceActive.originalText;
   // The page may show a date or a number in the site's own way ("September
   // 20, 2026"). What is typed here is the value itself: say how it is written.
   if (!typedValue(surface.textContent, parsed.type).ok) setStatus(typeHint(parsed.type), 'idle', { hold: 12000 });
@@ -5376,7 +5670,8 @@ function commitSourceEdit(opts = {}) {
   // Where Enter was pressed WebKit puts an element and Chromium a line break:
   // either way it is a line break.
   for (const br of a.surface.querySelectorAll('br')) br.replaceWith('\n');
-  const value = a.surface.textContent;
+  // An element React took away, or gave to another text, holds what was typed no longer (reactLook).
+  const value = a.taken ? a.typed : a.surface.textContent;
   // Anything else a browser left in an entry's one paragraph goes: the
   // paragraph holds words and nothing else.
   if (a.surface.children.length) a.surface.textContent = value;
@@ -6463,6 +6758,7 @@ function renderSourceToolbar(el, ref, parsed) {
     ${TB_GRIP}
     <span class="kiln-tb-label" title="${escapeHtml(parsed.rawPointer)}">${escapeHtml(sourceLabel(parsed).split(' · ')[0])}</span>
     <button class="kiln-tb-fmt kiln-src-where" title="${escapeHtml(`${parsed.path}#${parsed.rawPointer}`)}">Where does this come from?</button>
+    ${reactOn && pressable(el) ? `<button class="kiln-tb-fmt kiln-src-press" title="Keep this edit and press it, as a visitor does">${pressable(el).matches('a[href]') ? 'Follow the link' : 'Press the button'}</button>` : ''}
     ${hrefRef ? `<input class="kiln-href-input" data-act="href" type="text" value="${escapeHtml(sourceText(hrefRef, el, 'href'))}"
       placeholder="https://… or /page" title="Where this link goes" aria-label="Where this link goes" autocomplete="off" autocapitalize="off" spellcheck="false">` : ''}
     <span class="kiln-tb-gap"></span>
@@ -6485,6 +6781,10 @@ function renderSourceToolbar(el, ref, parsed) {
     span.title = `${parsed.path}#${parsed.rawPointer}`;
     e.currentTarget.replaceWith(span);
   };
+  const go = tb.querySelector('.kiln-src-press');
+  if (go) go.onclick = (e) => { e.stopPropagation(); e.preventDefault(); commitSourceEdit(); pressReact(el); };
+  // A dialog of the app closes when something outside it is pressed: this bar is not outside it.
+  if (reactOn) { tb.style.pointerEvents = 'auto'; for (const t of ['pointerdown', 'mousedown', 'focusin']) tb.addEventListener(t, (e) => e.stopPropagation()); }
   tb.querySelector('.kiln-tb-save').onclick = (e) => { e.stopPropagation(); commitSourceEdit(); };
   tb.querySelector('.kiln-tb-cancel').onclick = (e) => { e.stopPropagation(); cancelSourceEdit(); };
   const addr = tbAddress();
@@ -6514,6 +6814,9 @@ function stageSourcePending(ref, value, opts = {}) {
     const entry = typeof value === 'object' ? { ...value } : { value };
     const type = f?.parsed?.type;
     if (type) entry.type = type;
+    // Kept with the edit, because its element may not be there when it is published or brought back: what the
+    // words were before, and the page they were changed on.
+    if (f?.react) { entry.was = prev?.was ?? String(state.sourceBase.get(ref) ?? ''); entry.page = prev?.page ?? location.pathname; }
     state.pendingSource.set(ref, entry);
     if (step) step.nextEntry = { ...entry };
   }
@@ -6632,6 +6935,7 @@ function showNotSaved(list) {
   bar.querySelectorAll('button[data-i]').forEach(btn => {
     btn.onclick = () => {
       const el = sourceFieldEls(state.sourceFields?.get(list[+btn.dataset.i].ref)).find(n => n.isConnected);
+      if (!el && reactOn) sayWhereReact(list[+btn.dataset.i].ref);
       if (!el) return;
       el.scrollIntoView({ block: 'center', behavior: 'smooth' });
       el.classList.add('kiln-flash');
@@ -6707,7 +7011,7 @@ async function publishSource(note = '', opts = {}) {
       // uses so an edit made DURING the commit round-trip is never dropped.
       if (state.pendingSource.has(ref) && JSON.stringify(state.pendingSource.get(ref)) === snapshot.get(ref)) {
         const v = state.pendingSource.get(ref);
-        done.push({ ref, value: v.value, was: state.sourceBase.get(ref), ...(v.type && { type: v.type }) });
+        done.push({ ref, value: v.value, was: state.sourceBase.get(ref), ...(v.type && { type: v.type }), ...(v.page && { page: v.page }) });
         state.pendingSource.delete(ref);
         state.sourceTheirs.delete(ref);
         state.sourceBase.set(ref, v.value);   // the committed value is the new baseline
@@ -6770,6 +7074,7 @@ function sourceWas(ref) {
   if (f.richRead !== undefined) return f.richRead;
   if (f.read !== undefined) return f.read;   // a picture's path, as read from the file
   const base = state.sourceBase.get(ref);
+  if (f.react) return base;   // a words file holds the words exactly as they are shown, on this page or not
   if (base !== f.boot) return readAs([base], f.parsed.type);
   // A read-only place shows something that is not the value (a link's label).
   return readAs(f.els.map((el, i) => (el.classList.contains('kiln-source-locked') ? null : f.shown[i])), f.parsed.type);
@@ -6827,23 +7132,30 @@ function keepTheirs(ref, theirs) {
 // status + deployments). NEVER "Published" on commit success alone.
 const SOURCE_POLL_MS = 10000;
 
+/** What the site's host told GitHub about the build of a commit: its status, and its newest deployment's. */
+async function buildSignals(sha) {
+  let status = null;
+  let deployStatuses = null;
+  try { status = await state.gh.request('GET', `/repos/${cfg.repo}/commits/${encodeURIComponent(sha)}/status`); } catch { /* keep polling */ }
+  try {
+    const deployments = await state.gh.request('GET', `/repos/${cfg.repo}/deployments?sha=${encodeURIComponent(sha)}&per_page=1`);
+    if (Array.isArray(deployments) && deployments.length) {
+      deployStatuses = await state.gh.request('GET', `/repos/${cfg.repo}/deployments/${deployments[0].id}/statuses?per_page=1`);
+    }
+  } catch { /* keep polling */ }
+  return { status, deployStatuses };
+}
+
 let sourceWatch = 0;   // the newest watcher: a later publish's build carries the earlier ones
 
 function watchSourceBuild(committed, started = Date.now()) {
+  if (reactOn) { watchApp(committed, started); return; }
   const sha = committed[committed.length - 1].sha;   // the LAST commit triggers the build that carries them all
   const mine = ++sourceWatch;
   setStatus(SAVED_BUILDING_COPY, 'saving');
   const tick = async () => {
     if (mine !== sourceWatch) return;
-    let status = null;
-    let deployStatuses = null;
-    try { status = await state.gh.request('GET', `/repos/${cfg.repo}/commits/${encodeURIComponent(sha)}/status`); } catch { /* keep polling */ }
-    try {
-      const deployments = await state.gh.request('GET', `/repos/${cfg.repo}/deployments?sha=${encodeURIComponent(sha)}&per_page=1`);
-      if (Array.isArray(deployments) && deployments.length) {
-        deployStatuses = await state.gh.request('GET', `/repos/${cfg.repo}/deployments/${deployments[0].id}/statuses?per_page=1`);
-      }
-    } catch { /* keep polling */ }
+    const { status, deployStatuses } = await buildSignals(sha);
     if (mine !== sourceWatch) return;
     const verdict = resolveBuildState({
       status, deployStatuses, elapsedMs: Date.now() - started, timeoutMs: BUILD_WATCH_MS,
@@ -6862,7 +7174,7 @@ function watchSourceBuild(committed, started = Date.now()) {
 // from before the build: without this it shows the old words and says nothing.
 const buildsKey = () => `kiln_building:${cfg.repo}`;
 function readBuilds() {
-  try { return (JSON.parse(localStorage.getItem(buildsKey())) || []).filter(r => buildStanding(r) !== 'gone'); } catch { return []; }
+  try { return (JSON.parse(localStorage.getItem(buildsKey())) || []).filter(r => buildStanding(r, Date.now(), drawnByReact(cfg) ? APP_KEPT_MS : undefined) !== 'gone'); } catch { return []; }
 }
 function writeBuilds(list) {
   try { if (list.length) localStorage.setItem(buildsKey(), JSON.stringify(list.slice(-5))); else localStorage.removeItem(buildsKey()); } catch { /* storage blocked: a reload shows the page as built */ }
@@ -9463,7 +9775,7 @@ function schedulePanel(at, opts) {
   // `opts.listOnly`: what is already scheduled, without the part that schedules.
   let listOnly = opts?.listOnly === true;
   // Edits to content files only: the worker's scheduler applies them to the files at that time.
-  if (!listOnly && !state.pending.size && state.pendingSource.size && sourceEntriesOn) return scheduleSourcePanel(at);
+  if (!listOnly && !state.pending.size && state.pendingSource.size && (sourceEntriesOn || reactFiles())) return scheduleSourcePanel(at);
   if (!state.pending.size) {
     if (!listOnly && !state.scheduled) return;
     listOnly = true;
@@ -11308,7 +11620,7 @@ function renderAdminBar() {
   const close = (fn) => () => { setMenu(false); fn(); };
   fab.querySelector('#kiln-publish').onclick = close(requestPublish);
   // On a page built from content files these work on its entries.
-  const generated = () => !cfg.sandbox && !state.page?.path && sourceEntriesOn;
+  const generated = () => !cfg.sandbox && !state.page?.path && (sourceEntriesOn || reactFiles());
   fab.querySelector('#kiln-newpost').onclick = close(() => (generated() ? newEntryPanel({ collection: state.pageEntry?.collection }) : newContent()));
   fab.querySelector('#kiln-menu').onclick = close(menuEditor);
   fab.querySelector('#kiln-theme').onclick = close(openThemePanel);
@@ -11336,6 +11648,7 @@ function renderAdminBar() {
   if (inviteBtn) inviteBtn.onclick = close(invitePanel);
   const makeBtn = fab.querySelector('#kiln-makeblock');
   if (makeBtn) makeBtn.onclick = close(makeEditableMode);
+  if (drawnByReact(cfg)) appMenu(fab, close);
   const addSecBtn = fab.querySelector('#kiln-addsection');
   if (addSecBtn) addSecBtn.onclick = close(addSectionFlow);
 
@@ -11442,6 +11755,7 @@ function renderTopBar() {
   bar.querySelector('#kiln-palette-btn').onclick = openPalette;
   bar.querySelector('#kiln-history').onclick = historyPanel;
   bar.querySelector('#kiln-comments').onclick = openComments;
+  if (drawnByReact(cfg)) appMenu(bar, (fn) => fn);
   bar.querySelector('#kiln-done').onclick = doneEditing;
   bar.querySelector('#kiln-discard').onclick = discardEdits;
   bar.querySelector('#kiln-waiting').onclick = () => openWaitingSheet();
@@ -12070,6 +12384,8 @@ function setStatus(text, kind, opts) {
 // ─── Crash-proof pending edits ───────────────────────────────────────────────
 
 function pendingStorageKey() {
+  // An app's edits are the app's: they go with the person from page to page, without a load in between.
+  if (drawnByReact(cfg)) return `kiln_pending:${cfg.repo}:(app)`;
   return `kiln_pending:${cfg.repo}:${state.page?.path || location.pathname}`;
 }
 
@@ -12251,7 +12567,7 @@ function offerPendingRestore() {
     // What these edits were made against, read now: the copy itself can be rewritten before an answer is given.
     prior = priorFacts(stored);
     // A content-file edit comes back only to a field that is on this page and can be edited now.
-    saved = readDraft(stored, { keep: keptFor(way()), known: (ref) => !!state.sourceFields?.get(ref)?.els.some(el => el.classList.contains('kiln-source-field') && !el.classList.contains('kiln-source-locked')) });
+    saved = readDraft(stored, { keep: keptFor(way()), known: (ref) => (drawnByReact(cfg) ? reactMayEdit(parseSourceRef(ref)) : !!state.sourceFields?.get(ref)?.els.some(el => el.classList.contains('kiln-source-field') && !el.classList.contains('kiln-source-locked'))) });
     ts = stored?.ts;
   } catch { return; }
   if (!saved) return;
@@ -12355,6 +12671,7 @@ async function restoreSaved(saved, kept, signedInAgain, quiet = false, prior = n
       entry.html = holder.innerHTML;
     }
     state.pendingSource.set(ref, entry);
+    if (reactOn) reactField(ref, entry.was);
     syncSourceDom(ref);
   }
   refreshPublishButton();   // also rewrites the saved copy from what is staged: what was typed is taken out of it here

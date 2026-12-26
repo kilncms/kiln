@@ -1,0 +1,226 @@
+/**
+ * Is a published change on the site yet, when the site is an app?
+ *
+ * The page of a site drawn in the browser holds no words: they are in the
+ * script the build wrote, under a name that changes with what is in it. So
+ * the page is asked again. Where its HTML holds the edited part (an app drawn
+ * on a server), the part itself says whether it is live. Where it does not,
+ * the HTML has to name other scripts than this page was loaded with, and
+ * those have to hold the new words, more often than the ones they replace.
+ * The parts of an app that are loaded later are scripts named inside scripts,
+ * and are followed.
+ *
+ * And why it is not on the site: Lovable's and Bolt's own hosting take a
+ * change from GitHub and show it only once somebody presses Publish there.
+ * No build reports back from them, so waiting would say "rebuilding" for
+ * ever (appStanding, appSays).
+ *
+ * Pure: the caller fetches (test/react-live.test.js).
+ */
+import { parse } from 'parse5';
+import { SOURCE_ATTR } from '../adapters/pointer.js';
+
+// ─── Words in a script ───────────────────────────────────────────────────────
+
+/** A script's text with its escapes undone, however often it was written inside a string, and no backslash left. */
+export function plainScript(text) {
+  const chr = (hex, whole) => { try { return String.fromCodePoint(parseInt(hex, 16)); } catch { return whole; } };
+  return String(text)
+    .replace(/\\+u\{([0-9a-fA-F]{1,6})\}/g, (m, h) => chr(h, m))
+    .replace(/\\+u([0-9a-fA-F]{4})/g, (m, h) => chr(h, m))
+    .replace(/\\+x([0-9a-fA-F]{2})/g, (m, h) => chr(h, m))
+    .replace(/\\+n/g, '\n').replace(/\\+r/g, '\r').replace(/\\+t/g, '\t')
+    .replace(/\\+/g, '');
+}
+
+/** How often `words` stand in a script (already plain) as a whole string of their own. */
+export function countWords(plain, words) {
+  const want = plainScript(JSON.stringify(String(words)).slice(1, -1));
+  if (!want) return 0;
+  let n = 0;
+  for (let i = plain.indexOf(want); i !== -1; i = plain.indexOf(want, i + 1)) {
+    if (/["'`]/.test(plain[i - 1] || '') && /["'`]/.test(plain[i + want.length] || '')) n++;
+  }
+  return n;
+}
+
+// ─── Scripts of a page, and scripts named in scripts ─────────────────────────
+
+const isScript = (url) => /\.m?js$/i.test(url.pathname);
+
+function sameSite(name, base) {
+  let u;
+  try { u = new URL(name, base); } catch { return null; }
+  if (u.origin !== new URL(base).origin || !isScript(u) || /\/kiln(-[a-z]+)?(\.min)?\.js$/.test(u.pathname)) return null;
+  return u.origin + u.pathname;
+}
+
+/** What a page's HTML says: { parts: Map(ref → [words]), scripts: [address] }. */
+export function readAppPage(html, address) {
+  const parts = new Map();
+  const scripts = new Set();
+  const words = (n) => (n.nodeName === '#text' ? n.value : (n.childNodes || []).map(words).join(''));
+  const walk = (n) => {
+    const attrs = Object.fromEntries((n.attrs || []).map(a => [a.name, a.value]));
+    if (attrs[SOURCE_ATTR]) parts.set(attrs[SOURCE_ATTR], [...(parts.get(attrs[SOURCE_ATTR]) || []), words(n)]);
+    const name = n.nodeName === 'script' ? attrs.src
+      : n.nodeName === 'link' && (/\bmodulepreload\b/i.test(attrs.rel || '') || attrs.as === 'script') ? attrs.href : null;
+    const at = name ? sameSite(name, address) : null;
+    if (at) scripts.add(at);
+    for (const c of n.childNodes || []) walk(c);
+    if (n.content) walk(n.content);
+  };
+  walk(parse(String(html)));
+  return { parts, scripts: [...scripts] };
+}
+
+/** The scripts a script names, as addresses of this site. */
+export function scriptsNamedIn(text, address) {
+  const out = new Set();
+  const re = /["'`]((?:\.{0,2}\/)?[\w@~+()[\]$./-]*[\w)\]-]\.m?js)["'`]/g;
+  let m;
+  while ((m = re.exec(text)) && out.size < 400) {
+    let name = m[1];
+    // "assets/About-x.js": from the top of the app, which is where this script's own folder of that name is.
+    if (!/^(?:\.{0,2}\/)/.test(name)) {
+      const folder = `/${name.split('/')[0]}/`;
+      const here = new URL(address).pathname;
+      const at = name.includes('/') ? here.indexOf(folder) : -1;
+      name = at === -1 ? (name.includes('/') ? `/${name}` : `./${name}`) : `${here.slice(0, at)}/${name}`;
+    }
+    const u = sameSite(name, address);
+    if (u) out.add(u);
+  }
+  return [...out];
+}
+
+export const SCRIPTS_MAX = 40;
+
+/**
+ * Every script reached from `first`: Map(address → plain text). `get(address)`
+ * gives a script's text, or null when it is not there. `skip`: addresses not
+ * read again (they are known, and their name says what is in them).
+ */
+export async function readScripts(first, get, { skip = new Set(), max = SCRIPTS_MAX } = {}) {
+  const out = new Map();
+  const seen = new Set(first);
+  let todo = [...first];
+  while (todo.length && out.size < max) {
+    const now = todo.filter(u => !skip.has(u)).slice(0, max - out.size);
+    todo = [];
+    for (const address of now) {   // one after another: this is a page somebody is working on
+      let text = null;
+      try { text = await get(address); } catch { text = null; }
+      if (typeof text !== 'string' || /^\s*</.test(text)) continue;   // a page sent in place of a script that is gone
+      out.set(address, plainScript(text));
+      for (const u of scriptsNamedIn(text, address)) if (!seen.has(u)) { seen.add(u); todo.push(u); }
+    }
+  }
+  return out;
+}
+
+/** A name that changes with what is in it: index-B3x9_aQz.js, 4bd1b696-52a5b2.js. */
+const namedByContent = (address) => /[.-][A-Za-z0-9_-]{6,}\.m?js$/.test(address);
+
+// ─── Live, or not yet ────────────────────────────────────────────────────────
+
+const flat = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
+
+/**
+ * One look at the site.
+ *
+ *   edits     [{ ref, value, was, page }] as published; none: any new build will do
+ *   here      the address of the page that is open
+ *   getPage   async (address) => its HTML, or null
+ *   getScript async (address) => its text, or null
+ *   before    Map(address → plain text): the scripts this page was loaded with (readScripts)
+ *
+ * Returns true when every edit is on the site, false when one is not.
+ */
+export async function lookLive({ edits, here, getPage, getScript, before }) {
+  const pages = [...new Set((edits.length ? edits : [{}]).map(e => new URL(e.page || here, here).href))].slice(0, 3);
+  const parts = new Map();
+  const scripts = new Set();
+  let answered = false;
+  for (const address of pages) {
+    let html = null;
+    try { html = await getPage(address); } catch { html = null; }
+    if (typeof html !== 'string') continue;
+    answered = true;
+    const p = readAppPage(html, address);
+    for (const [ref, words] of p.parts) parts.set(ref, [...(parts.get(ref) || []), ...words]);
+    p.scripts.forEach(s => scripts.add(s));
+  }
+  if (!answered) return false;
+  const inScript = [];
+  for (const e of edits) {
+    if (!parts.has(e.ref)) { inScript.push(e); continue; }
+    if (!parts.get(e.ref).some(w => flat(w) === flat(e.value))) return false;
+  }
+  if (edits.length && !inScript.length) return true;
+  const known = new Set([...before.keys()].filter(namedByContent));
+  const now = await readScripts([...scripts], getScript, { skip: known });
+  // A script under the same name and with the same text is no news.
+  for (const [address, text] of now) if (before.get(address) === text) now.delete(address);
+  if (!now.size) return false;
+  if (!edits.length) return true;
+  // What the new scripts stand in the place of: those of before that nobody names any more, or that changed.
+  const named = new Set([...scripts, ...now.keys()]);
+  const gone = [...before].filter(([address]) => !named.has(address) || now.has(address)).map(([, text]) => text);
+  const count = (texts, words) => texts.reduce((n, t) => n + countWords(t, words), 0);
+  const texts = [...now.values()];
+  return inScript.every(e => {
+    const fewer = count(texts, e.was ?? '') < count(gone, e.was ?? '');
+    if (flat(e.value) === '') return fewer;
+    const n = count(texts, e.value);
+    return n > count(gone, e.value) || (n > 0 && fewer);
+  });
+}
+
+// ─── What to say while it is not ─────────────────────────────────────────────
+
+/** The maker whose own hosting this address is: a change shows there only after Publish is pressed. */
+export function ownHosting(hostname) {
+  const h = String(hostname || '').toLowerCase();
+  if (/(^|\.)(lovable\.app|lovableproject\.com)$/.test(h)) return 'Lovable';
+  if (/(^|\.)(bolt\.host|bolt\.new)$/.test(h)) return 'Bolt';
+  return null;
+}
+
+/** A host that builds from GitHub has said something by then. */
+export const NO_WORD_MS = 3 * 60 * 1000;
+/** A build that was announced is done by then. */
+export const SLOW_MS = 10 * 60 * 1000;
+/** How long the site is asked, and how long a publish is remembered in this browser. */
+export const APP_WATCH_MS = 45 * 60 * 1000;
+export const APP_KEPT_MS = 7 * 24 * 60 * 60 * 1000;
+
+/**
+ * Where a published change stands: 'live', 'failed', 'building', 'press' (it
+ * waits for Publish at the maker's), 'unseen' (its host says it is done, and
+ * the site does not show it), 'slow'.
+ *   signal  what the host told GitHub: null nothing, else 'building', 'published' or 'failed'
+ */
+export function appStanding({ live = false, signal = null, elapsed = 0, maker = null } = {}) {
+  if (live) return 'live';
+  if (signal === 'failed') return 'failed';
+  if (maker) return 'press';
+  if (!signal) return elapsed >= NO_WORD_MS ? 'press' : 'building';
+  if (elapsed < SLOW_MS) return 'building';
+  return signal === 'published' ? 'unseen' : 'slow';
+}
+
+/** The status line for 'press' and 'unseen'. `owner`: this person can open Lovable or Bolt. */
+export function appSays(standing, { maker = null, owner = false } = {}) {
+  if (standing === 'unseen') return 'Saved. The site’s host says it is done, but the site is not showing the change yet. Reload this page in a few minutes to see it.';
+  if (standing !== 'press') return '';
+  if (maker) return owner ? `Saved. Press Publish in ${maker} to put it on your site.` : `Saved. It shows on the site once the site’s owner presses Publish in ${maker}.`;
+  return owner ? 'Saved, but your site is not showing it yet. If you publish the site from Lovable or Bolt, press Publish there now.'
+    : 'Saved, but the site is not showing it yet. If it is published from Lovable or Bolt, ask the site’s owner to press Publish there.';
+}
+
+/** How long to wait before the next look. */
+export function nextLook(elapsed, standing) {
+  if (standing === 'press') return elapsed < SLOW_MS ? 10000 : 30000;
+  return elapsed < 60000 ? 5000 : elapsed < SLOW_MS ? 10000 : 30000;
+}
