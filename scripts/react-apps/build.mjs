@@ -24,7 +24,8 @@ import { createServer } from 'node:http';
 import { join, extname } from 'node:path';
 import { createRequire } from 'node:module';
 import { piecesIn } from '../../src/editor/react-page.js';
-import { APPS, changesFor, fetchApp, filesOf, write } from './lib.mjs';
+import { APPS, fetchApp, planFor, writePlan } from './lib.mjs';
+import { attrsRefs } from '../../src/adapters/app-address.js';
 
 if (!process.env.GITHUB_ACTIONS) { console.error('This installs and starts other people\'s code. It runs on GitHub\'s runner only.'); process.exit(2); }
 const { chromium } = createRequire(import.meta.url)('playwright');
@@ -77,7 +78,7 @@ async function serve() {
 
 const HOME = `http://127.0.0.1:${PORT}`, MOST = 4;
 /** What the server sends, without scripts, addresses of built files, comments and Kiln's marks. */
-const sent = (html) => html.replace(/<script\b[\s\S]*?<\/script>|<style\b[\s\S]*?<\/style>|<link\b[^>]*>|<!--[\s\S]*?-->| data-kiln-(?:source|pieces|inside)="[^"]*"/g, '').replace(/([\w-]+)-[\w-]{8}\.(png|jpe?g|webp|svg|avif|gif|mp4)/g, '$1.$2');
+const sent = (html) => html.replace(/<script\b[\s\S]*?<\/script>|<style\b[\s\S]*?<\/style>|<link\b[^>]*>|<!--[\s\S]*?-->| data-kiln-(?:source|pieces|inside|attrs)="[^"]*"/g, '').replace(/([\w-]+)-[\w-]{8}\.(png|jpe?g|webp|svg|avif|gif|mp4)/g, '$1.$2');
 
 /**
  * The pages as a visitor finds them, at both widths: { pages, [address]: { html, 1280, 390 } }.
@@ -152,11 +153,13 @@ async function open(browser, address, width, reword, links) {
     const seen = {
       errors,
       text: await page.evaluate(() => document.body.innerText),
-      tags: await page.evaluate(() => { const b = document.body.cloneNode(true); for (const x of b.querySelectorAll('script,style,link,template')) x.remove(); const w = document.createTreeWalker(b, NodeFilter.SHOW_COMMENT), gone = []; while (w.nextNode()) gone.push(w.currentNode); gone.forEach(x => x.remove()); for (const x of [b, ...b.querySelectorAll('*')]) { x.removeAttribute('data-kiln-source'); x.removeAttribute('data-kiln-pieces'); x.removeAttribute('data-kiln-inside'); } b.normalize(); return b.innerHTML.replace(/\brecharts\d+-/g, 'recharts-').replace(/\b(recharts-[a-z]+-)\d+/g, '$1n').replace(/([\w-]+)-[\w-]{8}\.(png|jpe?g|webp|svg|avif|gif|mp4)/g, '$1.$2'); }),
+      tags: await page.evaluate(() => { const b = document.body.cloneNode(true); for (const x of b.querySelectorAll('script,style,link,template')) x.remove(); const w = document.createTreeWalker(b, NodeFilter.SHOW_COMMENT), gone = []; while (w.nextNode()) gone.push(w.currentNode); gone.forEach(x => x.remove()); for (const x of [b, ...b.querySelectorAll('*')]) { x.removeAttribute('data-kiln-source'); x.removeAttribute('data-kiln-pieces'); x.removeAttribute('data-kiln-inside'); x.removeAttribute('data-kiln-attrs'); } b.normalize(); return b.innerHTML.replace(/\brecharts\d+-/g, 'recharts-').replace(/\b(recharts-[a-z]+-)\d+/g, '$1n').replace(/([\w-]+)-[\w-]{8}\.(png|jpe?g|webp|svg|avif|gif|mp4)/g, '$1.$2'); }),
       // `asked`: the words of a text in parts as the editor finds them, by what React keeps.
       marks: await page.evaluate(`(() => { const piecesIn = ${piecesIn};
         const at = (e) => (/\\?at=([\\d,]+)$/.exec(e.getAttribute('data-kiln-pieces') || '') || [0, ''])[1].split(',').map(Number);
         return [...document.querySelectorAll('[data-kiln-source],[data-kiln-pieces],[data-kiln-inside]')].map(e => ({ inside: e.hasAttribute('data-kiln-inside'), asked: e.hasAttribute('data-kiln-pieces') ? (piecesIn(e, at(e)) || []).map(p => p.node.isConnected && p.node.data === p.words ? p.words : '') : null,  to: e.getAttribute('data-kiln-source') || e.getAttribute('data-kiln-pieces') || e.getAttribute('data-kiln-inside'), pieces: e.hasAttribute('data-kiln-pieces'), text: e.textContent, own: [...e.childNodes].filter(n => n.nodeType === 3).map(n => n.data), kids: e.childElementCount, seen: !!e.offsetParent })); })()`),
+      // Each marked picture and link: the mark, and what the element has.
+      places: await page.evaluate(() => [...document.querySelectorAll('[data-kiln-attrs]')].map(e => ({ mark: e.getAttribute('data-kiln-attrs'), src: e.getAttribute('src'), alt: e.getAttribute('alt'), href: e.getAttribute('href') }))),
       alive: await page.evaluate(() => [...document.querySelectorAll('body *')].some(e => Object.keys(e).some(k => k.startsWith('__reactFiber$')))),   // React has taken the page over
       boxes: await page.evaluate(() => [...document.body.querySelectorAll('*')].filter(e => !/^(?:script|style|link|template)$/i.test(e.tagName)).map(e => { const b = e.getBoundingClientRect(); return [b.x, b.y, b.width, b.height]; })),
       png: await page.screenshot({ fullPage: true, animations: 'disabled', timeout: 60000 }),
@@ -220,7 +223,7 @@ try {
   const twin = await look(browser, 'before-again', was.pages);
   if (was['/'][1280].text.trim().length < 80) { console.log(was['/'][1280].errors.slice(0, 5)); await browser.close(); finish('skipped: its first page shows no words here', 0); }
   const typesWas = types();
-  const files = filesOf(dir);
+  const plan = planFor(dir);   // before anything is built: a build leaves files of its own in the app
 
   say(`${was.pages.length} pages opened: ${was.pages.join(' ')}`);
   for (const at of was.pages) if (!was[at][1280].alive) say(`${at}: React does not take this page over here, before the change either (${was[at][1280].errors.slice(0, 2).join(' | ')})`);
@@ -241,7 +244,7 @@ try {
   const compare = async (now, label) => {
     for (const at of was.pages) {
       let again = null;
-      if (drawn) { const d = differ(sent(was[at].html), sent(now[at].html), sent(twin[at].html), 'the HTML the server sends'); must(!/DIFFERS/.test(d), `${label}, ${at}: ${d || 'the same HTML from the server'}, ${(now[at].html.match(/data-kiln-(?:source|pieces|inside)=/g) || []).length} marks in it`); }
+      if (drawn) { const d = differ(sent(was[at].html), sent(now[at].html), sent(twin[at].html), 'the HTML the server sends'); must(!/DIFFERS/.test(d), `${label}, ${at}: ${d || 'the same HTML from the server'}, ${(now[at].html.match(/data-kiln-(?:source|pieces|inside|attrs)=/g) || []).length} marks in it`); }
       for (const w of WIDTHS) {
         const a = was[at][w], t = twin[at][w];
         const faultsOf = async (b) => {
@@ -274,12 +277,21 @@ try {
     }
     const opened = now.pages.flatMap(at => WIDTHS.flatMap(w => now[at][w].opened)), wrong = opened.filter(m => m.text !== valueAt(m.to));
     if (opened.length) must(!wrong.length, `${label}: ${opened.length} answers opened, ${wrong.length} show other words than their mark names${wrong.length ? JSON.stringify(wrong[0]) : ''}`);
+    // A picture or link: what its place holds is what the element has. '' is the picture the code itself brings; next/image writes the address into one of its own.
+    let places = 0, off = 0;
+    for (const at of now.pages) for (const w of WIDTHS) for (const m of now[at][w].places) for (const { name, ref } of attrsRefs(m.mark) || [{ name: 'mark', ref: null }]) {
+      places++;
+      const v = ref ? valueAt(ref) : null, has = m[name === 'page' ? 'href' : name];
+      const good = typeof v === 'string' && ((name === 'src' && (v === '' || (has || '').includes(encodeURIComponent(v)))) || has === v || (name === 'page' && (has || '').replace(/\/$/, '') === v.replace(/\/$/, '')));
+      if (!good) { off++; if (off < 6) console.log('place', at, m, name, v); }
+    }
+    must(!off, `${label}: ${places} addresses and descriptions marked, ${off} are not what their element has`);
     must(n > 0 && !bad, `${label}: ${n} marks on the pages, ${pieces} of them pieces; ${bad} name other words than their element shows`);
   };
 
-  const changes = changesFor(files);
-  write(dir, changes);
-  say(`${changes.length} components changed, ${changes.reduce((n, c) => n + c.pieces.length, 0)} strings moved`);
+  const changed = plan.changes.map(c => c.path).filter(p => !p.endsWith('.json'));
+  writePlan(dir, plan);
+  say(`${changed.length} files changed, ${plan.react.pieces} texts, ${plan.react.pictures} pictures and ${plan.react.links} links moved; lists that stand in a file of their own: ${changed.filter(p => /\.[cm]?[jt]s$/.test(p)).join(', ') || 'none'}`);
   r = build();
   if (!r.ok) { console.log(r.out.slice(-4000)); must(false, 'it builds after the change'); await browser.close(); finish('FAILED: it does not build after the change', 1); }
   const typesNow = types();

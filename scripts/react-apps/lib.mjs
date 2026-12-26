@@ -9,6 +9,7 @@ import { execFileSync } from 'node:child_process';
 import { lstatSync, mkdirSync, readFileSync, readdirSync, writeFileSync, existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { appSettings, changeReact, checkReactChange, passingParts, skippedPath } from '../../src/react-firstpass.js';
+import { planReactPass, reactPassFiles, reactWordsFiles } from '../../src/react-app.js';
 
 export const APPS = JSON.parse(readFileSync(new URL('./apps.json', import.meta.url), 'utf8'));
 
@@ -63,6 +64,28 @@ export function changesFor(files, options = {}) {
     out.push({ ...c, before: f.text });
   }
   return out;
+}
+
+/** The first pass as the service makes it, over the app in `dir`: planReactPass's answer, the lists that components share among it. */
+export function planFor(dir) {
+  const paths = [];
+  (function go(pre) {
+    for (const n of readdirSync(join(dir, pre))) {
+      const p = pre ? `${pre}/${n}` : n;
+      if (/(?:^|\/)(?:node_modules|\.git|dist|build|out|\.next|\.output)$/.test(p)) continue;
+      const s = lstatSync(join(dir, p));
+      if (s.isDirectory()) go(p); else if (s.isFile()) paths.push(p);
+    }
+  })('');
+  const read = (p) => ({ path: p, mode: '100644', text: lstatSync(join(dir, p)).size < 512000 ? readFileSync(join(dir, p), 'utf8') : undefined });
+  const need = reactPassFiles(paths), got = [...need.settings, ...need.components, ...need.modules].map(read);
+  const plan = planReactPass([...got, ...reactWordsFiles(got, paths).map(read)], paths);
+  if (plan.react.left.length) console.log('left alone:', plan.react.left.map(x => `${x.path} (${x.why})`).join(', ').slice(0, 1500));
+  return plan;
+}
+/** What planFor answered, written into the app. */
+export function writePlan(dir, plan) {
+  for (const c of plan.changes) { mkdirSync(dirname(join(dir, c.path)), { recursive: true }); writeFileSync(join(dir, c.path), c.text); }
 }
 
 export function write(dir, changes) {
