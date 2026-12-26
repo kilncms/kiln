@@ -7330,7 +7330,7 @@ async function runReact(browser, size) {
     // a whole file
     await menu(page, 'kiln-history');
     const files = await box(page).locator('#kiln-sh-file option').allInnerTexts();
-    check(scope, 'History offers each part of the app on this page', files.length === 4 && files.includes('Home'), files.join());
+    check(scope, 'History offers each part of the app on this page', files.length === 5 && files.includes('Home') && files.includes('Parts'), files.join());
     await box(page).locator('#kiln-sh-file').selectOption(HOME); await page.waitForTimeout(400);
     await press(box(page).locator('button', { hasText: 'Preview' }).nth(1)); await page.waitForTimeout(400);
     const preview = await said(page);
