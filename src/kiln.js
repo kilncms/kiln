@@ -40,6 +40,7 @@
     var n = document.querySelector('[data-kiln-notice]');
     if (n && new Date(n.dataset.until + 'T23:59') < Date.now()) n.remove();
     loadFeaturesIfUsed();
+    if (cfg.adapter === 'react') comeBack();
     captureAdminToken();
     captureGoogleSession();
 
@@ -94,6 +95,37 @@
     // Normal page, no session: nothing to see. No button, no clutter. To edit,
     // a visitor would have to know to go to /kiln and sign in.
     if (!admin && !editor && !onEntry && !over) countVisits();
+  }
+
+  /**
+   * An app that could not draw itself. For a second or two after a publish a host may send the new page while the
+   * script it names is not there yet, and then the page stays white. It is loaded again, three times at most. Only
+   * when it is certain: nothing is on the page, and what the browser got for the app's script is no script.
+   * The same when a visitor has the app open while it is published and a part of it that is fetched later is gone
+   * (Vite says so); not while somebody edits, who may be in the middle of a sentence.
+   */
+  function comeBack() {
+    function again() {
+      try {
+        var tried = (JSON.parse(sessionStorage.getItem('kiln_again')) || []).filter(function (t) { return t > Date.now() - 6e4; });
+        if (tried.push(Date.now()) > 3) return;
+        sessionStorage.setItem('kiln_again', JSON.stringify(tried));
+        setTimeout(function () { location.reload(); }, tried.length * 900);
+      } catch (e) { /* nothing can be remembered here: better a white page than one that loads for ever */ }
+    }
+    window.addEventListener('vite:preloadError', function () { if (!document.getElementById('kiln-fab')) again(); });
+    function look() {
+      var s = document.querySelector('script[type="module"][src]');
+      if (!s || !window.fetch || s.src.indexOf(location.origin + '/') || ![].every.call(document.body.children, function (n) { return /^(SCRIPT|STYLE|LINK|NOSCRIPT|TEMPLATE)$/.test(n.tagName) || /^kiln/.test(n.id) || (!n.firstElementChild && !n.textContent.trim()); })) return;
+      // What the browser got for it a moment ago, held against what is there now: refused, no script, or another one.
+      var got = performance.getEntriesByName(s.src)[0];
+      if (got && got.responseStatus > 399) return again();
+      fetch(s.src, { cache: 'force-cache' }).then(function (r) {
+        if (!r.ok || !/script/.test(r.headers.get('content-type'))) return again();
+        return r.blob().then(function (b) { if (got && got.decodedBodySize >= 0 && got.decodedBodySize !== b.size) again(); });
+      }).catch(function () { /* offline */ });
+    }
+    if (document.readyState === 'complete') setTimeout(look, 500); else window.addEventListener('load', function () { setTimeout(look, 500); });
   }
 
   /**

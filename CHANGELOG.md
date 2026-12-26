@@ -57,6 +57,10 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Nobody limited to pages or folders was affected, and nobody could change files outside the folders they were given.
 
 ### Fixed
+- An app made with Lovable, Bolt or v0 could show a white page when somebody opened it in the second or two after a
+  publish, while the host had the new page and not yet the script it names. `kiln.js` notices that and loads the page
+  again by itself, three times at most. The same when a visitor has the app open and a part of it that is fetched later is
+  gone after a publish.
 - Redo after Undo of a replaced picture showed a broken picture until the page was published, and the full-size original
   that goes with it was not sent.
 - On a site of more than 100 pages, a change of the menu or of a shared header or footer reached the first 100 only. It
