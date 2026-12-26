@@ -345,15 +345,16 @@ export const WORDS_FILE_STAYS = 'the words of an app are kept in files its code 
 /**
  * What going back to an earlier version writes for `file`, given its text now
  * (null when it is not there) and then: { text } or { status, error } to
- * refuse. Null for any file that is no words file: those go back whole.
+ * refuse. `kept`: a list with more or fewer items than then stayed as it is.
+ * Null for any file that is no words file: those go back whole.
  * A words file keeps the keys it has now (react.js putBack), because the code
  * reads them.
  */
 export function wordsPutBack(file, now, then) {
   if (!isWordsFile(file)) return null;
   if (now === null) return { status: 404, error: SOURCE_FILE_GONE };
-  const text = getAdapter('react').putBack(now, then, file);
-  return text === null ? { status: 422, error: 'that version is not a words file' } : { text };
+  const back = getAdapter('react').putBack(now, then, file);
+  return back || { status: 422, error: 'that version is not a words file' };
 }
 
 // ─── Entries: a new one, a copy, one removed ────────────────────────────────

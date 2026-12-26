@@ -12,15 +12,23 @@
  * kiln), what a build wrote, installed packages, a folder that starts with a
  * dot, and a `kiln` folder somewhere inside src (src/locales/kiln/en.json).
  *
+ * And in a folder of that name with no src before it (kiln/app/page.json, or a
+ * package of the repository that is called kiln) nothing that stands straight
+ * in it, except the words of an app's two or three files that stand there
+ * themselves: project.json, turbo.json, wrangler.json and whatever comes next
+ * lie exactly there.
+ *
  * Package.json, Vercel.json, Now.json and tsconfig-panel.json are the words of
  * the components Package.tsx, Vercel.tsx, Now.tsx and tsconfig-panel.tsx: the
  * tools look for their files in small letters, and for no name with a dash.
  */
 
 // Read by name wherever they lie, exactly as written here.
-const TOOL_FILE = /^(?:package|package-lock|npm-shrinkwrap|vercel|now|[tj]sconfig(?:\..*)?)\.json$/;
+const TOOL_FILE = /^(?:package|package-lock|npm-shrinkwrap|vercel|now|[tj]sconfig(?:\..*)?|project|workspace|wrangler|turbo|nx|deno|jsr|firebase|composer|lerna|angular|nest-cli|netlify|railway|render|fly|staticwebapp\.config|manifest|components|biome|renovate|cypress|serverless|tauri\.conf|capacitor\.config|babel\.config|api-extractor|tslint|eslint|bower|rush|knip|typedoc|global|appsettings(?:\..*)?|local\.settings|host|function|bunfig|metadata|config|settings|secrets|env)\.json$/;
 // Named by another configuration file (tsconfig-base.json), which lies where a package starts: straight in its folder.
 const TOOL_PART = /^[tj]sconfig[^a-z].*\.json$/i;
+// Components that stand straight in an app without a src folder: App.jsx, main.jsx, and Next.js's own.
+const AT_THE_TOP = /^(?:App|main|Main|index|Index)(?:-[2-9])?\.json$/;
 const NOT_SOURCE = new Set(['node_modules', 'dist', 'build', 'out', 'public', 'static', 'coverage', 'vendor']);
 
 export function isWordsFile(path) {
@@ -35,7 +43,8 @@ export function isWordsFile(path) {
   if (before.some(s => NOT_SOURCE.has(s))) return false;
   if (TOOL_PART.test(name) && k === segs.length - 1 && before[before.length - 1] !== 'src') return false;
   const src = before.indexOf('src');
-  return src === -1 || src === before.length - 1;
+  if (src === -1) return k < segs.length - 1 || AT_THE_TOP.test(name);
+  return src === before.length - 1;
 }
 
 /** One text's name in a whole file read as fields (react.js `fields`): its place, counted from 1 as a person counts. */

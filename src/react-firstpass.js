@@ -134,10 +134,17 @@ function open(text, path) {
   const elements = [], consts = [], inline = [], types = new Map();
   const put = (map, key, value) => { const l = map.get(key); if (l) l.push(value); else map.set(key, [value]); };
   const bound = new Set();
+  const made = new Map();               // name -> scope -> the places it is made there
 
   const bind = (id, scope, kind, murky = false) => {
     if (!id) return;
-    if (id.type === 'Identifier') { bound.add(id); put(binds, id.name, { node: id, scope, kind, murky }); return; }
+    if (id.type === 'Identifier') {
+      const b = { node: id, scope, kind, murky };
+      bound.add(id); put(binds, id.name, b);
+      if (!made.has(id.name)) made.set(id.name, new Map());
+      put(made.get(id.name), scope, b);
+      return;
+    }
     if (id.type === 'ObjectPattern') { for (const p of id.properties) bind(p.type === 'RestElement' ? p.argument : p.value, scope, kind, murky); return; }
     if (id.type === 'ArrayPattern') { for (const p of id.elements) bind(p, scope, kind, murky); return; }
     if (id.type === 'AssignmentPattern') { bind(id.left, scope, kind, murky); return; }
@@ -204,24 +211,26 @@ function open(text, path) {
 
   /** What a name means at a place: its binding, null (not made in this file) or 'murky' (cannot be told for sure). */
   const resolve = (name, at) => {
-    const all = binds.get(name);
+    const all = made.get(name);
     if (!all) return null;
     for (let n = at; n; n = up.get(n)) {
-      if (n !== program && !isFn(n)) continue;
-      const here = all.filter(b => b.scope === n);
-      if (here.length) return here.length === 1 && !here[0].murky ? here[0] : 'murky';
+      const here = all.get(n);
+      if (here) return here.length === 1 && !here[0].murky ? here[0] : 'murky';
     }
     return null;
   };
+  const used = new Map();               // name -> { by: binding -> its uses, murky: uses that cannot be told }
   /** Every use of the thing a binding made; null when one of them cannot be told for sure. */
   const usesOf = (b) => {
-    const out = [];
-    for (const r of refs.get(b.node.name) || []) {
-      const to = resolve(b.node.name, r);
-      if (to === 'murky') { for (let n = r; n; n = up.get(n)) if (n === b.scope) return null; }   // elsewhere it cannot be this one
-      else if (to === b) out.push(r);
+    const name = b.node.name;
+    if (!used.has(name)) {
+      const all = { by: new Map(), murky: [] };
+      for (const r of refs.get(name) || []) { const to = resolve(name, r); if (to === 'murky') all.murky.push(r); else if (to) put(all.by, to, r); }
+      used.set(name, all);
     }
-    return out;
+    const { by, murky } = used.get(name);
+    for (const r of murky) for (let n = r; n; n = up.get(n)) if (n === b.scope) return null;   // elsewhere it cannot be this one
+    return by.get(b) || [];
   };
   const bindingAt = (id) => (binds.get(id.name) || []).find(b => b.node === id) || null;
   const steady = (b) => b.kind === 'const' || (b.kind === 'param' && (usesOf(b) || [null]).every(r => r && up.get(r).type !== 'AssignmentExpression' && up.get(r).type !== 'UpdateExpression'));
@@ -830,17 +839,20 @@ export function tallyReact(files, options = {}) {
  * ['Button'] }, paths without the ending, for the option `passes`.
  */
 export function passingParts(files, options = {}) {
-  const out = {}, read = [];
-  for (const file of files || []) {
-    if (typeof file?.text !== 'string' || !KINDS.test(file.path || '') || !file.text.includes('{...')) continue;
-    try { read.push([file.path, open(file.text, file.path)]); } catch { /* a file it cannot follow has no such part */ }
-  }
-  for (let round = 0, before = -1; round < 4 && before !== Object.values(out).flat().length; round++) {   // again, for a part made of a part
-    before = Object.values(out).flat().length;
-    for (const [path, f] of read) {
-      const names = partsOf(f, { ...options, path, passes: out });
-      if (names.length) out[path.replace(KINDS, '')] = names;
+  const out = {}, could = (files || []).filter(x => typeof x?.text === 'string' && KINDS.test(x.path || '') && x.text.includes('{...'));
+  const last = (p) => p.split('/').slice(p.endsWith('/index') ? -2 : -1)[0];
+  // One tree at a time: those of a large app do not fit beside each other. Again for a part made of a part, but only
+  // the files that name one of the last round's.
+  for (let round = 0, now = could; round < 4 && now.length; round++) {
+    const more = [];
+    for (const file of now) {
+      const key = file.path.replace(KINDS, '');
+      let names;
+      try { names = partsOf(open(file.text, file.path), { ...options, path: file.path, passes: out }); } catch { continue; }   // a file it cannot follow has no such part
+      if (names.length > (out[key]?.length || 0)) more.push(last(key));
+      if (names.length) out[key] = names;
     }
+    now = more.length ? could.filter(x => more.some(n => x.text.includes(n))) : [];
   }
   return out;
 }
@@ -930,12 +942,14 @@ export function appSettings(files, { base = '' } = {}) {
   const next = !!(pkg.dependencies?.next || pkg.devDependencies?.next);
   const checked = next || /\btsc\b/.test(build);      // are types checked on the way to the site?
   const settings = {};
+  let extended = false;
   for (const name of ['tsconfig.json', 'tsconfig.app.json']) {
     const t = textOf(name);
     if (t === undefined) continue;
     const c = loose(t);
     if (!c && checked) return { json: false, lists: false, why: name };
     if (!c) continue;
+    if (c.extends) extended = true;
     Object.assign(settings, c.compilerOptions, c.include ? { include: c.include } : {});
   }
   // Its site would be built either way, but its owner would find new faults in the code: `kilnWords.features[0]` may be missing, says this setting.
@@ -944,6 +958,8 @@ export function appSettings(files, { base = '' } = {}) {
   if (!next && (settings.resolveJsonModule === false || (settings.resolveJsonModule === undefined && !bundler))) return { json: false, lists: false, why: 'resolveJsonModule' };
   if (!next && settings.composite === true && !(settings.include || []).some(x => x.endsWith('.json'))) return { json: false, lists: false, why: 'composite' };
   if (settings.noUncheckedIndexedAccess === true) return { json: true, lists: false, why: 'noUncheckedIndexedAccess' };
+  // Settings taken from a file that is not read here may hold that one too.
+  if (extended && settings.noUncheckedIndexedAccess === undefined) return { json: true, lists: false, why: 'extends' };
   return { json: true, lists: true, why: null };
 }
 
@@ -960,10 +976,11 @@ export function appSettings(files, { base = '' } = {}) {
 // A path that can stand, as it is, in a quoted import, in an attribute, in a template string and before a `#`.
 const PLAIN_PATH = /^(?:[A-Za-z0-9._@+()[\]$~-]+\/)*[A-Za-z0-9._@+()[\]$~-]+\.(?:tsx|jsx|js)$/;
 
-/** The words file of a component: 'src/components/Hero.tsx' → 'src/kiln/components/Hero.json', 'app/page.tsx' → 'kiln/app/page.json'. Null for a path this does not handle. */
-export function wordsPathFor(path, { base = '' } = {}) {
+/** The words file of a component: 'src/components/Hero.tsx' → 'src/kiln/components/Hero.json', 'app/page.tsx' → 'kiln/app/page.json'. Null for a path this does not handle. `wordsPath`: another one, when that name is taken. */
+export function wordsPathFor(path, { base = '', wordsPath = null } = {}) {
   const p = String(path || ''), root = base ? `${String(base).replace(/\/+$/, '')}/` : '';
   if (!PLAIN_PATH.test(p) || p.length > 400 || p.split('/').some(s => s === '.' || s === '..') || !p.startsWith(root)) return null;
+  if (wordsPath) return wordsPath;
   const own = p.slice(root.length).replace(KINDS, '');
   return own.startsWith('src/') ? `${root}src/kiln/${own.slice(4)}.json` : `${root}kiln/${own}.json`;
 }
@@ -1018,6 +1035,82 @@ function free(taken, name) {
 }
 const keyFor = (el) => { const n = nameOf(el.openingElement.name).split('.').pop(); return n[0].toLowerCase() + n.slice(1); };
 
+/** The words file a component was given by an earlier pass, as a path of the repository (`paths`: a Set of what is there, for an import written with `@/`); null when it imports none. */
+export function wordsImportOf(path, text, { base = '', paths = null } = {}) {
+  const all = [...String(text || '').matchAll(/^import\s+kilnWords\s+from\s*(["'])([^"'\n]+\.json)\1/gm)];
+  if (all.length !== 1) return null;
+  const rel = all[0][2], root = base ? `${base}/` : '';
+  if (rel.startsWith('@/')) return [`${root}src/${rel.slice(2)}`, root + rel.slice(2)].find(p => paths?.has(p)) || null;
+  if (!/^\.\.?\//.test(rel)) return null;
+  const to = String(path).split('/').slice(0, -1);
+  for (const s of rel.split('/')) { if (s === '..') { if (!to.length) return null; to.pop(); } else if (s !== '.') to.push(s); }
+  return to.join('/');
+}
+
+/**
+ * A component of an earlier pass as it reads without it: every use of `kilnWords` is the words themselves again, and
+ * the marks and the import are gone. It is what a further pass starts from, so that words written into the component
+ * since are moved like all others and checkReactChange can hold the result to the same rule.
+ *   words, wordsPath   the words file it imports, read, and its path
+ * Answers { text, count, keep: { keys: Map(number of the element → its place), lists: Map(name of the list → [its place]) } },
+ * or null when it uses the words in a way Kiln did not write. Never throws.
+ */
+export function withWordsBack(path, text, { words, wordsPath }) {
+  try {
+    const f = open(text, path), edits = [], keys = new Map(), lists = new Map();
+    const lines = f.program.body.filter(n => n.type === 'ImportDeclaration' && n.specifiers.some(s => s.local.name === WORDS_NAME));
+    const line = lines[0];
+    if (lines.length !== 1 || line.specifiers.length !== 1 || line.specifiers[0].type !== 'ImportDefaultSpecifier') return null;
+    // The whole line goes, with the line break before it, as it was added; the first line of a file goes with the one after it.
+    let from = line.start, to = line.end;
+    while (from > 0 && /[ \t]/.test(text[from - 1])) from--;
+    while (/[ \t]/.test(text[to] || '')) to++;
+    if ((from > 0 && text[from - 1] !== '\n' && text.charCodeAt(from - 1) !== 0xFEFF) || !/^(?:\r?\n|$)/.test(text.slice(to))) return null;
+    if (from > 0 && text[from - 1] === '\n') { from--; if (text[from - 1] === '\r') from--; } else to += /^\r?\n/.exec(text.slice(to))?.[0].length || 0;
+    edits.push([from, to, '']);
+
+    let count = 0;
+    for (const r of f.refs.get(WORDS_NAME) || []) {
+      const at = [];
+      let n = r;
+      for (let o = f.up.get(n); o?.type === 'MemberExpression' && o.object === n; o = f.up.get(n)) {
+        const k = o.property;
+        if (!o.computed ? k.type !== 'Identifier' : k.type !== 'NumericLiteral' && k.type !== 'StringLiteral') return null;
+        at.push(o.computed ? k.value : k.name);
+        n = o;
+      }
+      const own = at.reduce((o, k) => (o && typeof o === 'object' && Object.hasOwn(o, k) ? o[k] : undefined), words);
+      if (typeof own !== 'string') return null;
+      edits.push([n.start, n.end, JSON.stringify(own)]);
+      count++;
+      if (f.up.get(n)?.type === 'JSXExpressionContainer') continue;
+      let d = n;
+      while (d && d.type !== 'VariableDeclarator') d = f.up.get(d);
+      if (d?.id.type !== 'Identifier') return null;
+      const has = lists.get(d.id.name) || [];
+      if (!has.includes(at[0])) lists.set(d.id.name, [...has, at[0]]);
+    }
+
+    const prefix = `${wordsPath}#/`;
+    for (const [i, el] of f.elements.entries()) for (const a of el.openingElement.attributes) {
+      if (a.type !== 'JSXAttribute' || (a.name.name !== SOURCE_ATTR && a.name.name !== PIECES_ATTR)) continue;
+      const v = a.value?.type === 'JSXExpressionContainer' ? a.value.expression : a.value;
+      const says = v?.type === 'StringLiteral' ? v.value : v?.type === 'TemplateLiteral' ? v.quasis[0].value.cooked : '';
+      if (!says.startsWith(prefix)) return null;
+      const key = v.type === 'StringLiteral' ? says.slice(prefix.length).split('?')[0] : '';
+      if (NAME.test(key)) keys.set(i, key);
+      let k = a.start;
+      while (/\s/.test(text[k - 1])) k--;
+      edits.push([k, a.end, '']);
+    }
+    edits.sort((a, b) => a[0] - b[0]);
+    let out = '', at = 0;
+    for (const [a, b, t] of edits) { if (a < at) return null; out += text.slice(at, a) + t; at = b; }
+    out += text.slice(at);
+    return out.includes(WORDS_NAME) ? null : { text: out, count, keep: { keys, lists } };
+  } catch { return null; }
+}
+
 /**
  * Move a component's safe words out. Answers
  *   { none: true }                       nothing in it can be moved
@@ -1047,15 +1140,19 @@ export function changeReact(path, text, options = {}) {
 
     const edits = [{ start: place.at, end: place.at, text: place.add }];
     const words = {}, pieces = [];
-    const keys = new Set(), inFile = new Set(f.names);
-    for (const l of lists) l.key = free(keys, l.root.name);
+    // `keep` (withWordsBack): the places the words had before, which they keep; everything new gets a name nobody has.
+    const keep = options.keep || { keys: new Map(), lists: new Map() };
+    const keys = new Set([...keep.keys.values(), ...[...keep.lists.values()].flat()]), inFile = new Set(f.names);
+    const place0 = new Map(f.elements.map((el, i) => [el, i])), given = new Set();
+    const keyOf = (kept, name) => { if (kept === undefined || given.has(kept)) return free(keys, name); given.add(kept); return kept; };
+    for (const l of lists) l.key = keyOf((keep.lists.get(l.root.name) || []).find(k => !given.has(k)), l.root.name);
     const entries = [
       ...own.map(t => ({ at: t.el.start, own: t })),
       ...lists.map(l => ({ at: Math.min(...l.moved.flatMap(m => m.showings.map(x => x.el.start))), list: l })),
     ].sort((a, b) => a.at - b.at);
     for (const e of entries) {
       if (e.own) {
-        const t = e.own, key = free(keys, keyFor(t.el)), whole = t.kind === 'words';
+        const t = e.own, key = keyOf(keep.keys.get(place0.get(t.el)), keyFor(t.el)), whole = t.kind === 'words';
         words[key] = whole ? t.runs[0].words : t.runs.map(r => r.words);
         t.runs.forEach((r, i) => {
           const at = whole ? [key] : [key, i];

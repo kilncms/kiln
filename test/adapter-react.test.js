@@ -14,9 +14,9 @@ const TEXT = '{\n  "h1": "Build faster",\n  "body": "Plain *words*",\n  "n": 3,\
 const one = (pointer, value, more = {}) => react.applyEdits(TEXT, [{ pointer, value, ...more }], FILE);
 
 test('it writes words files and no other JSON', () => {
-  for (const p of [FILE, 'kiln/app/page.json', 'src/kiln/App.json', 'apps/web/src/kiln/App.json', 'web/kiln/app/(shop)/[slug]/page.json', 'src/kiln/routes/__root.json', 'src/kiln/components/project.json',
+  for (const p of [FILE, 'kiln/app/page.json', 'src/kiln/App.json', 'apps/web/src/kiln/App.json', 'web/kiln/app/(shop)/[slug]/page.json', 'src/kiln/routes/__root.json', 'src/kiln/components/Project.json', 'src/kiln/components/project-2.json', 'kiln/App.json', 'kiln/App-2.json',
     'src/kiln/Package.json', 'src/kiln/components/Vercel.json', 'kiln/components/Now.json', 'src/kiln/components/tsconfig-panel.json', 'src/kiln/tsconfig-panel.json']) assert.ok(react.canEdit(p), p);
-  for (const p of ['package.json', 'tsconfig.json', 'src/kiln/package.json', 'packages/kiln/package.json', 'src/kiln/components/vercel.json', 'kiln/now.json', 'kiln/tsconfig.app.json', 'packages/kiln/tsconfig-base.json', 'src/Package.json', 'Vercel.json', 'src/kiln/package-lock.json', 'src/data/words.json', 'src/locales/kiln/en.json', 'src/locales/en.json',
+  for (const p of ['package.json', 'tsconfig.json', 'src/kiln/package.json', 'packages/kiln/package.json', 'src/kiln/components/vercel.json', 'kiln/now.json', 'kiln/tsconfig.app.json', 'packages/kiln/tsconfig-base.json', 'src/Package.json', 'apps/kiln/project.json', 'src/kiln/components/project.json', 'kiln/wrangler.json', 'packages/kiln/turbo.json', 'kiln/app/firebase.json', 'packages/kiln/anything.json', 'kiln/app.json', 'packages/kiln/api-spec.json', 'kiln/web/appsettings.Production.json', 'Vercel.json', 'src/kiln/package-lock.json', 'src/data/words.json', 'src/locales/kiln/en.json', 'src/locales/en.json',
     'public/kiln/a.json', 'dist/kiln/a.json', 'node_modules/kiln/a.json', '.next/kiln/a.json', 'src/kiln/.cache/a.json', 'kiln.json', 'src/kiln.json', 'src/kiln/Hero.tsx', 'src/kiln/Hero.json.js', 'src/kiln/.json', '', null]) assert.ok(!react.canEdit(p), String(p));
   assert.equal(getAdapter('react'), react);
   assert.deepEqual(detectAll(['package.json', 'src/App.tsx']), []);
@@ -29,6 +29,11 @@ test('one string for another, and every other byte as it was', () => {
   assert.equal(JSON.parse(r.content).features[0].about, 'It’s quick');
   const crlf = TEXT.replace(/\n/g, '\r\n');
   assert.equal(react.applyEdits(crlf, [{ pointer: '/h1', value: 'x' }], FILE).content, crlf.replace('"Build faster"', '"x"'));
+});
+
+test('an address that runs code is no text; a word that only looks like one is', () => {
+  for (const v of ['javascript:alert(1)', ' JaVa\tScript:x', 'vbscript:x', 'data:text/html,x']) assert.match(one('/h1', v).skipped[0].reason, /script markup/, v);
+  for (const v of ['Learn JavaScript: a short course', 'Data: what we keep', 'https://example.com', 'Open: 9 to 5']) assert.deepEqual(one('/h1', v).applied.length, 1, v);
 });
 
 test('no key is added or removed, and only a string takes words', () => {
@@ -98,8 +103,11 @@ test('the worker: words files are not entries', () => {
 test('going back to an earlier version puts the words back and keeps the keys the code reads now', () => {
   const then = '{"h1":"Old","gone":"x","features":[{"title":"Was fast"}]}';
   const r = wordsPutBack(FILE, TEXT, then);
-  assert.equal(r.text, TEXT.replace('"Build faster"', '"Old"').replace('"Fast"', '"Was fast"'));
+  assert.equal(r.text, TEXT.replace('"Build faster"', '"Old"'), 'a list with other items by now stays as it is: its places mean other items');
+  const same = wordsPutBack(FILE, TEXT, '{"features":[{"title":"Was fast"},{"title":"Safe"}]}');
+  assert.deepEqual(same, { text: TEXT.replace('"Fast"', '"Was fast"'), kept: false });
   assert.equal(wordsPutBack(FILE, TEXT, TEXT).text, TEXT);
+  assert.deepEqual([r.kept, wordsPutBack(FILE, TEXT, TEXT).kept], [true, false], 'the list had one item then and has two now');
   assert.equal(wordsPutBack(FILE, null, then).status, 404);
   assert.equal(wordsPutBack(FILE, TEXT, 'nonsense').status, 422);
   assert.equal(wordsPutBack('src/content/a.md', 'a', 'b'), null);

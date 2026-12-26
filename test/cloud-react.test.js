@@ -165,12 +165,13 @@ test('first pass, React: a file the pass cannot be sure of is left and named, a 
   const some = world({ ...VITE, 'src/pages/Broken.tsx': 'export default () => <h1>Oh no</h2>;', 'src/kiln/components/Features.json': '{}\n' });
   await withFetch(some.handler, async () => {
     const seen = await look(some.env, 'firstpass');
-    assert.deepEqual(seen.left_alone, [{ path: 'src/components/Features.tsx', why: 'words_file' }, { path: 'src/pages/Broken.tsx', why: 'unread' }]);
+    assert.deepEqual(seen.left_alone, [{ path: 'src/pages/Broken.tsx', why: 'unread' }]);
     const done = await press(some.env, 'firstpass');
-    assert.equal(done.sentences.at(-1), 'Kiln left 2 files as they were, because it could not be sure the change was safe there.');
+    assert.equal(done.sentences.at(-1), 'Kiln left 1 file as it was, because it could not be sure the change was safe there.');
   });
   assert.equal(some.gh.read('src/kiln/components/Features.json'), '{}\n', 'a words file is never written over');
-  assert.equal(some.gh.read('src/components/Features.tsx'), VITE['src/components/Features.tsx']);
+  assert.match(some.gh.read('src/components/Features.tsx'), /Features-2\.json/);
+  assert.equal(some.gh.read('src/pages/Broken.tsx'), 'export default () => <h1>Oh no</h2>;');
 
   const silent = world(VITE), was = silent.gh.head();
   silent.gh.failOn((method, p) => method === 'POST' && /\/git\/trees$/.test(p));
@@ -181,7 +182,7 @@ test('first pass, React: a file the pass cannot be sure of is left and named, a 
   await withFetch(many.handler, async (calls) => {
     const seen = await look(many.env, 'firstpass');
     assert.equal(seen.code, 'app_large');
-    assert.match(seen.error, /^This app has more than \d+ component files/);
+    assert.match(seen.error, /^This app has more code than Kiln can read from here\. Nothing was changed\./);
     assert.ok(calls.length < 20, 'its components are not read');
   });
 });

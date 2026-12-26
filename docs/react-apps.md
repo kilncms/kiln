@@ -109,15 +109,18 @@ Publish saves the change to GitHub. What happens next is up to your host:
   `'Bolt'`) into `public/assets/kiln-config.js` if the site has an address of
   its own.
 - **Kiln Cloud + hosting** takes apps made with Vite and React. GitHub builds
-  the app after each change, with a build file you approve once. An app made
-  with TanStack Start or Next.js needs a host that runs it.
+  the app after each change, with a build file you approve once. The app has to
+  be at the top of its repository, not in a folder of it. An app made with
+  TanStack Start or Next.js needs a host that runs it.
 
 ## Building on
 
 Go on in Lovable, Bolt or v0 as before: they read the changed files from
-GitHub. When the AI writes a part of the page anew, its words may be in the
-code again. Press **Mark what can be edited** once more, and Kiln moves the new
-ones. Words files already there are never written over.
+GitHub. When the AI adds something to a page, its words are in the code at
+first. Press **Mark what can be edited** once more, and Kiln moves the new ones.
+Texts it moved before keep their place, with the words you gave them. When the
+AI writes a whole part anew, without the words Kiln keeps for it, that part
+shows what the AI wrote: its words get a new file, and the old one stays.
 
 If you write a component yourself, any element can point at a string in a JSON
 file under `src/kiln/`:
