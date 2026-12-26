@@ -25,6 +25,8 @@
  * Pure of the editor, tested in node (test/react-page.test.js).
  */
 
+import { ATTRS_ATTR } from '../adapters/app-address.js';
+
 /** Whether this site's pages are drawn by React from words files. */
 export function drawnByReact(cfg) {
   return !!cfg && !cfg.sandbox && cfg.mode === 'source' && cfg.adapter === 'react';
@@ -35,6 +37,12 @@ const own = (node, ...starts) => {
   const key = Object.keys(node).find(k => starts.some(s => k.startsWith(s)));
   return key === undefined ? undefined : node[key];
 };
+
+/** What React last asked this element to be: its props, or undefined when it is not React's. */
+export function drawnProps(el) {
+  const props = own(el, '__reactProps$', '__reactEventHandlers$');
+  return props && typeof props === 'object' ? props : undefined;
+}
 
 /** True once React has this element for its own. */
 export function reactHas(el) {
@@ -247,7 +255,7 @@ export async function reactReady({ doc, attr, now = Date.now, wait = (ms) => new
       // The effects of the first drawing run now; and what each marked element holds is React's by then.
       await wait(60);
       if (rootsDone(doc)) {
-        const marked = [...doc.querySelectorAll(`[${attr}],[${PIECES_ATTR}],[${INSIDE_ATTR}]`)];
+        const marked = [...doc.querySelectorAll(`[${attr}],[${PIECES_ATTR}],[${INSIDE_ATTR}],[${ATTRS_ATTR}]`)];
         if (!marked.length || marked.some(reactHas)) return 'ready';
       }
     }

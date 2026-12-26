@@ -7805,7 +7805,9 @@ async function runOldForm(browser, size) {
  * drawn on a server that React takes over late. An unpublished change is
  * there through all of it; a publish is "Published" once the site names a
  * script that holds the words, and where nobody builds the site the line says
- * what to press.
+ * what to press. Pictures are replaced, cropped and described and links led
+ * elsewhere the same way: with Undo, a reload, the publish sheet, somebody
+ * else who was faster, and three people or services that are offered none of it.
  */
 async function runReact(browser, size) {
   const phone = size.width < 600;
@@ -7819,15 +7821,17 @@ async function runReact(browser, size) {
   const { readFile, readdir } = await import('node:fs/promises');
   const press = (locator) => (phone ? locator.tap() : locator.click());
   const built = new Map();
-  for (const n of await readdir(new URL('built/assets/', APP))) built.set(n, await readFile(new URL(`built/assets/${n}`, APP), 'utf8'));
+  for (const n of await readdir(new URL('built/assets/', APP))) built.set(n, await readFile(new URL(`built/assets/${n}`, APP), /\.png$/.test(n) ? null : 'utf8'));
+  const pictures = new Map();
+  for (const n of await readdir(new URL('built/pictures/', APP))) pictures.set(n, await readFile(new URL(`built/pictures/${n}`, APP)));
   const html = { app: await readFile(new URL('built/index.html', APP), 'utf8'), served: await readFile(new URL('built/served.html', APP), 'utf8') };
   const HOME = 'src/kiln/pages/Home.json', NAV = 'src/kiln/components/Nav.json', ASKED = 'src/kiln/components/Questions.json', ABOUT = 'src/kiln/pages/About.json', ASK = 'src/kiln/components/Ask.json', PARTS = 'src/kiln/components/Parts.json';
   const words = {};
   for (const f of [HOME, NAV, ASKED, ABOUT, ASK, PARTS]) words[f] = await readFile(new URL(f, APP), 'utf8');
 
-  const visit = async (start, fn, { signed = 'editor', keep = null } = {}) => {
+  const visit = async (start, fn, { signed = 'editor', keep = null, health = {}, may = {} } = {}) => {
     const context = keep || await browser.newContext({ viewport: size, isMobile: phone, hasTouch: phone });
-    const worker = { files: { ...words }, commits: [], next: [], status: { total_count: 0 }, reverts: [], schedules: [], past: {} };
+    const worker = { uploads: {}, blobs: [], reads: 0, files: { ...words }, commits: [], next: [], status: { total_count: 0 }, reverts: [], schedules: [], past: {} };
     // Every version of a file, the newest first: two from before this visit, then what is published.
     const save = (file, text, what = `Kiln: update ${file}`) => {
       const sha = String(1000 + Object.values(worker.past).flat().length).padEnd(40, 'd');
@@ -7859,20 +7863,42 @@ async function runReact(browser, size) {
         if (m) {
           const at = m[1] === 'index-NEWbuild.js' ? [...built.keys()].find(n => /^index-.*\.js$/.test(n)) : m[1];
           if (!built.has(at)) return route.fulfill({ status: 404, contentType: 'text/html', body: '<h1>Not found</h1>' });
-          return route.fulfill({ contentType: at.endsWith('.css') ? 'text/css' : 'text/javascript', body: m[1] === 'index-NEWbuild.js' ? swap(built.get(at)) : built.get(at) });
+          return route.fulfill({ contentType: at.endsWith('.png') ? 'image/png' : at.endsWith('.css') ? 'text/css' : 'text/javascript', body: m[1] === 'index-NEWbuild.js' ? swap(built.get(at)) : built.get(at) });
         }
         return route.fulfill({ contentType: 'text/html; charset=utf-8', body: name(u.pathname === `${AT}served` ? swap(html.served) : html.app) });
+      }
+      const shelf = u.origin === ORIGIN && /^\/(pictures|images)\/(.+)$/.exec(decodeURIComponent(u.pathname));
+      if (shelf) {
+        const up = worker.live && worker.uploads[`public${decodeURIComponent(u.pathname)}`];
+        if (up) return route.fulfill({ contentType: 'image/webp', body: Buffer.from(up, 'base64') });
+        return pictures.has(shelf[2]) ? route.fulfill({ contentType: 'image/png', body: pictures.get(shelf[2]) }) : route.fulfill({ status: 404, contentType: 'text/html', body: '<h1>Not found</h1>' });
       }
       if (u.origin === ORIGIN || u.protocol === 'data:' || u.protocol === 'blob:') return route.continue();
       if (u.origin !== WORKER) return refuse(route, blocked);
       const p = decodeURIComponent(u.pathname);
       if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: { 'Access-Control-Allow-Origin': ORIGIN, 'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-Kiln-Session', 'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, OPTIONS' } });
-      if (p === '/presence') return json({ ok: true, others: [], online: [], scope: { paths: [''], keys: [], features: ['pagesettings', 'history', 'draft', 'schedule', 'findreplace', 'makeeditable', 'newpost'], mode: null } });
-      if (p === '/healthz') return json({ ok: true, modes: ['html', 'source'], adapters: ['astro', 'react'], sourceWas: true, sourceMarkdown: true, sourceMedia: true, sourceEntries: true });
+      if (p === '/presence') return json({ ok: true, others: [], online: [], scope: { paths: [''], keys: [], features: ['pagesettings', 'history', 'draft', 'schedule', 'findreplace', 'makeeditable', 'newpost'], mode: null, ...may } });
+      if (p === '/healthz') return json({ ok: true, modes: ['html', 'source'], adapters: ['astro', 'react'], sourceWas: true, sourceMarkdown: true, sourceMedia: true, sourceEntries: true, sourceAddresses: true, ...health });
+      if (p === '/source/read') {
+        const b = JSON.parse(req.postData());
+        worker.reads++;
+        return json({ value: b.pointer.split('/').slice(1).reduce((o, k) => o?.[k], JSON.parse(worker.files[b.file])), sha: 'f'.repeat(40) });
+      }
+      const git = p.startsWith(`/gh/repos/${REPO}/`) ? p.slice(`/gh/repos/${REPO}/`.length) : '';
+      if (git === 'git/ref/heads/main') return json({ object: { sha: 'a'.repeat(40) } });
+      if (git.startsWith('git/commits/') && req.method() === 'GET') return json({ sha: 'a'.repeat(40), tree: { sha: 'b'.repeat(40) } });
+      if (git === 'git/blobs') { worker.blobs.push(JSON.parse(req.postData()).content); return json({ sha: `blob${worker.blobs.length - 1}` }, 201); }
+      if (git === 'git/trees') { for (const t of JSON.parse(req.postData()).tree) worker.uploads[t.path] = t.content ?? worker.blobs[Number(t.sha.slice(4))]; return json({ sha: 'c'.repeat(40) }, 201); }
+      if (git === 'git/commits') return json({ sha: 'd'.repeat(40) }, 201);
+      if (git.startsWith('git/refs/')) return json({ object: { sha: 'd'.repeat(40) } });
+      if (git.startsWith('contents/public/')) { const at = git.slice('contents/'.length); return worker.uploads[at] ? json({ path: at, content: worker.uploads[at], encoding: 'base64' }) : json({ message: 'Not Found' }, 404); }
       if (p === '/source/commit') {
         const body = JSON.parse(req.postData());
-        const r = adapter.applyEdits(worker.files[body.file], body.edits, body.file);
-        worker.commits.push({ ...body, was: worker.files[body.file], is: r.content, skipped: r.skipped });
+        const at = (e) => e.pointer.split('/').slice(1).reduce((o, k) => o?.[k], JSON.parse(worker.files[body.file]));
+        const moved = body.edits.filter(e => e.was !== undefined && e.was !== at(e)).map(e => ({ key: e.key, reason: 'changed since it was read', current: at(e) }));
+        const r = adapter.applyEdits(worker.files[body.file], body.edits.filter(e => !moved.some(x => x.key === e.key)), body.file);
+        r.skipped.push(...moved);
+        if (r.applied.length) worker.commits.push({ ...body, was: worker.files[body.file], is: r.content, skipped: r.skipped });
         if (!r.applied.length) return json({ error: 'no edits could be applied', skipped: r.skipped }, 422);
         return json({ ok: true, file: body.file, commit: save(body.file, r.content), applied: r.applied, skipped: r.skipped });
       }
@@ -7928,8 +7954,8 @@ async function runReact(browser, size) {
   const H1 = `${HOME}#/h1`;
 
   await visit(AT, async ({ page, worker, shot }) => {
-    const first = await page.evaluate(() => ({ marked: document.querySelectorAll('[data-kiln-source]').length, open: document.querySelectorAll('.kiln-field').length }));
-    check(scope, 'every marked text the app drew can be edited', first.marked === 26 && first.open === 26, JSON.stringify(first));
+    const first = await page.evaluate(() => ({ marked: document.querySelectorAll('[data-kiln-source]').length, open: document.querySelectorAll('.kiln-field[data-kiln-source]').length }));
+    check(scope, 'every marked text the app drew can be edited', first.marked === 29 && first.open === 29, JSON.stringify(first));
     await shot('open');
 
     // ── typing while the app draws again ───────────────────────────────────
@@ -8180,6 +8206,147 @@ async function runReact(browser, size) {
     await open(page, `${ASK}#/button`);
     check(scope, 'the page is as it was: its texts can be edited again', (await shows(page, `${ASK}#/button`))?.typing === true, JSON.stringify(now));
   });
+
+  // ── pictures, their descriptions, and where links lead ────────────────────
+  const png = (await readFile(new URL('built/pictures/oven.png', APP)));
+  const img = (page, at) => page.locator(`img[data-kiln-attrs*="${at}"]`).first();
+  const look = (page, at) => img(page, at).evaluate(el => ({ src: el.getAttribute('src').replace(/^blob:.*/, 'blob'), alt: el.alt, there: el.complete && el.naturalWidth > 0, staged: el.classList.contains('kiln-modified'), field: el.classList.contains('kiln-field') }));
+  const bar = (page, act) => page.locator(`#kiln-toolbar [data-act="${act}"]`);
+  const openPicture = async (page, at) => { await img(page, at).scrollIntoViewIfNeeded(); await press(img(page, at)); await bar(page, 'done').waitFor({ timeout: 5000 }); await page.waitForTimeout(150); };
+  const replace = async (page, name) => { const [chosen] = await Promise.all([page.waitForEvent('filechooser'), press(bar(page, 'replace'))]); await chosen.setFiles({ name, mimeType: 'image/png', buffer: png }); await page.waitForFunction(() => /Picture added/.test(document.getElementById('kiln-status')?.textContent || ''), null, { timeout: 8000 }); };
+  const fits = (page) => page.evaluate(() => [...document.querySelectorAll('#kiln-toolbar button, #kiln-toolbar input')].filter(b => b.getClientRects().length).map(b => { const r = b.getBoundingClientRect(); return { what: b.textContent.trim() || b.getAttribute('aria-label'), left: r.left, right: innerWidth - r.right, top: r.top, bottom: innerHeight - r.bottom, high: r.height }; }));
+  const allFit = (list) => list.length > 1 && list.every(b => b.left >= 0 && b.right >= 0 && b.top >= 0 && b.bottom >= 0 && (!phone || b.high >= 43.5));
+  const HERO = '#src=/img/src', PHOTO = '/photos/0/photo/src', FIRST = `${HOME}#/photos/0/name`, SEE = `${HOME}#/a`;
+  await visit(AT, async ({ page, worker, shot }) => {
+    let now = await look(page, HERO);
+    check(scope, 'a picture of the app can be changed', now.field && now.there && /loaf-/.test(now.src), JSON.stringify(now));
+    // The photograph lies under a shade: a press on the shade is meant for it.
+    const box = await img(page, HERO).boundingBox();
+    if (!phone) { await page.mouse.move(box.x + box.width / 2, box.y + 40); await page.waitForTimeout(120); check(scope, 'a picture under a shade is outlined when the mouse is on it', await img(page, HERO).evaluate(el => el.hasAttribute('data-kiln-under'))); }
+    const openHero = async () => { await img(page, HERO).scrollIntoViewIfNeeded(); await page.waitForTimeout(100); const b = await img(page, HERO).boundingBox(); if (phone) await page.touchscreen.tap(b.x + b.width / 2, b.y + 40); else await page.mouse.click(b.x + b.width / 2, b.y + 40); await bar(page, 'done').waitFor({ timeout: 5000 }); await page.waitForTimeout(150); };
+    await openHero();
+    check(scope, 'its toolbar has Replace, Crop, the description from the file, and Done', (await bar(page, 'replace').count()) === 1 && (await bar(page, 'crop').count()) === 1 && (await bar(page, 'alt').inputValue()) === 'A round loaf on a board' && (await bar(page, 'href').count()) === 0 && (await bar(page, 'press').count()) === 0);
+    let place = await fits(page);
+    check(scope, 'all of it is on the screen, and high enough for a finger', allFit(place), JSON.stringify(place));
+    await shot('picture');
+    await replace(page, 'New loaf.png');
+    now = await look(page, HERO);
+    check(scope, 'the chosen picture is there at once, marked as not published', now.src === 'blob' && now.there && now.staged, JSON.stringify(now));
+    const publishable = () => page.evaluate(() => { const b = document.getElementById('kiln-publish-quick'); return !!b && !b.hidden && b.getClientRects().length > 0; });
+    await press(bar(page, 'done')); await page.waitForTimeout(150);
+    await press(page.locator('#kiln-undo-wrap button:first-of-type')); await page.waitForTimeout(200);
+    now = await look(page, HERO);
+    check(scope, 'Undo: the app’s own picture again, and nothing left to publish', /loaf-/.test(now.src) && !now.staged && !(await publishable()), JSON.stringify(now));
+    await press(page.locator('#kiln-undo-wrap button:last-of-type')); await page.waitForTimeout(200);
+    now = await look(page, HERO);
+    check(scope, 'Redo: the new one', now.src === 'blob' && now.there && now.staged && await publishable(), JSON.stringify(now));
+    await openHero();
+    await bar(page, 'alt').fill('A dark loaf');
+    await press(bar(page, 'done')); await page.waitForTimeout(150);
+    await page.evaluate(() => { window.__app.again(); window.__app.anew(); }); await page.waitForTimeout(250);
+    now = await look(page, HERO);
+    check(scope, 'the app draws the page anew: the picture and its description are there', now.src === 'blob' && now.there && now.staged && now.alt === 'A dark loaf', JSON.stringify(now));
+
+    // ── a picture in a link, in a list ─────────────────────────────────────
+    await openPicture(page, PHOTO);
+    check(scope, 'a picture in a link has the link’s address too; one description for the whole list is not offered', (await bar(page, 'href').inputValue()) === 'https://example.com/rye' && (await bar(page, 'alt').count()) === 0 && (await bar(page, 'press').innerText()) === 'Follow the link');
+    place = await fits(page);
+    check(scope, 'and all of that is on the screen', allFit(place), JSON.stringify(place));
+    await shot('picture-link');
+    await press(bar(page, 'crop'));
+    await page.locator('#kiln-modal .kiln-btn-publish').waitFor({ timeout: 6000 });
+    await shot('picture-crop');
+    const square = page.locator('#kiln-modal button', { hasText: /Square/ }).first();
+    if (await square.count()) await press(square);
+    await press(page.locator('#kiln-modal .kiln-btn-publish')); await page.waitForTimeout(700);
+    now = await look(page, PHOTO);
+    check(scope, 'the picture is cropped', now.src === 'blob' && now.there && now.staged && /cropped/.test(await statusLine(page)), `${JSON.stringify(now)} ${await statusLine(page)}`);
+    if (await bar(page, 'href').count()) { await bar(page, 'href').fill('javascript:alert(1)'); await press(bar(page, 'done')); await page.waitForTimeout(150); }
+    check(scope, 'an address that is none is not kept, and it is said', /was not kept\. This needs to be a web address/.test(await statusLine(page)), await statusLine(page));
+    const lead = (sel) => page.locator(sel).evaluate(el => ({ href: el.getAttribute('href'), staged: el.classList.contains('kiln-modified') }));
+    const link = 'a[data-kiln-attrs*="/photos/0/to/href"]';
+    await open(page, FIRST);
+    await page.waitForFunction(() => document.querySelector('#kiln-toolbar [data-act="href"]')?.disabled === false);
+    await bar(page, 'href').fill('example.org/dark-rye'); await done(page);
+    now = await lead(link);
+    check(scope, 'words in a link: the address beside them, made whole', now.href === 'https://example.org/dark-rye' && now.staged, JSON.stringify(now));
+    await press(page.locator('#kiln-undo-wrap button:first-of-type')); await page.waitForTimeout(150);
+    const undone = await lead(link);
+    await press(page.locator('#kiln-undo-wrap button:last-of-type')); await page.waitForTimeout(150);
+    now = await lead(link);
+    check(scope, 'Undo and Redo work on an address', undone.href === 'https://example.com/rye' && !undone.staged && now.href === 'https://example.org/dark-rye' && now.staged, JSON.stringify([undone, now]));
+    await open(page, SEE); await page.waitForTimeout(250);
+    place = await fits(page);
+    check(scope, 'the toolbar of a link’s words is on the screen', allFit(place), JSON.stringify(place));
+    await shot('link');
+    await bar(page, 'href').fill('/uicheck-react/#breads'); await bar(page, 'href').press('Enter'); await page.waitForTimeout(150);
+    check(scope, 'Enter keeps it', (await lead('.over a')).href === '/uicheck-react/#breads');
+    // ── a link with no words ───────────────────────────────────────────────
+    await page.locator('.icon').scrollIntoViewIfNeeded(); await press(page.locator('.icon')); await page.waitForTimeout(300);
+    check(scope, 'a link that is only an icon: its address is typed in the toolbar', (await bar(page, 'href').inputValue()) === 'https://instagram.com/littleoven');
+    await shot('icon-link');
+    await bar(page, 'href').fill('https://instagram.com/oven'); await done(page);
+    now = await lead('.icon');
+    check(scope, 'and is kept', now.href === 'https://instagram.com/oven' && now.staged, JSON.stringify(now));
+
+    // ── a load in between, and the sheet ───────────────────────────────────
+    await page.reload({ waitUntil: 'load' });
+    await page.locator('#kiln-modal').waitFor({ timeout: 15000 });
+    await press(page.locator('#kiln-modal .kiln-btn-publish')); await page.waitForTimeout(500);
+    now = [await look(page, HERO), await look(page, PHOTO), await lead(link), await lead('.icon')];
+    check(scope, 'after a reload all of it is offered back, the pictures too', now.every(x => x.staged) && now[0].src === 'blob' && now[0].there && now[0].alt === 'A dark loaf' && now[1].src === 'blob' && now[2].href === 'https://example.org/dark-rye', JSON.stringify(now));
+    await press(page.locator('#kiln-publish-quick')); await page.waitForTimeout(500);
+    const sheet = await page.locator('#kiln-modal').innerText();
+    check(scope, 'the publish sheet names each: pictures, the description, where links go', /Picture · Home/.test(sheet) && /6 changes to publish/.test(sheet) && /New picture: new-loaf-/.test(sheet) && /Link goes to/i.test(sheet) && /https:\/\/example\.org\/dark-rye/.test(sheet) && /Picture description/i.test(sheet), sheet.slice(0, 700));
+    check(scope, 'with the picture from before and the new one', (await page.locator('#kiln-modal img').evaluateAll(l => l.map(i => i.complete && i.naturalWidth > 0))).join() === 'true,true,true,true', JSON.stringify(await page.locator('#kiln-modal img').evaluateAll(l => l.map(i => i.src))));
+    await shot('sheet');
+    await press(page.locator('#kiln-pubsheet-go')); await page.waitForTimeout(1200);
+    const edits = worker.commits.flatMap(c => c.edits), sent = Object.fromEntries(edits.map(e => [e.pointer, e]));
+    const up = Object.keys(worker.uploads), src = sent['/img/src']?.value, crop = sent['/photos/0/photo/src']?.value;
+    check(scope, 'the pictures go to the site’s files first, one in images and one beside the picture it was', up.length === 2 && up.includes(`public${src}`) && /^\/images\/new-loaf-\w+\.\w+$/.test(src) && up.includes(`public${crop}`) && /^\/pictures\/rye/.test(crop), `${up} ${src} ${crop}`);
+    check(scope, 'the words file gets all six in their places, with what stood there', edits.length === 6 && worker.commits.length === 1 && !worker.commits[0].skipped.length && sent['/img/src'].was === '' && sent['/photos/0/to/href'].was === 'https://example.com/rye' && sent['/img/alt'].value === 'A dark loaf', JSON.stringify(edits).slice(0, 700));
+    check(scope, 'the line says that the site is rebuilding', /Saved\. The site is rebuilding/.test(await statusLine(page)), await statusLine(page));
+    // ── not live yet: a reload shows what was published, out of the files ──
+    await page.reload({ waitUntil: 'load' }); await page.locator('#kiln-fab').waitFor({ state: 'visible', timeout: 15000 }); await page.waitForTimeout(1200);
+    now = [await look(page, HERO), await look(page, PHOTO), await lead(link), await lead('.icon')];
+    check(scope, 'a reload before the site is built shows the new pictures and addresses, not as edits', now.every(x => !x.staged) && now[0].src === 'blob' && now[0].there && now[0].alt === 'A dark loaf' && now[1].there && now[1].src === 'blob' && now[2].href === 'https://example.org/dark-rye' && now[3].href === 'https://instagram.com/oven', JSON.stringify(now));
+    check(scope, 'and goes on waiting', /Saved\. The site is rebuilding/.test(await statusLine(page)), await statusLine(page));
+    await page.waitForTimeout(3000);
+    check(scope, 'the old build is not taken for the new one', !/Published/.test(await statusLine(page)), await statusLine(page));
+    worker.live = true;
+    worker.next = [['"/pictures/rye.png"', `"${crop}"`], ['https://example.com/rye', 'https://example.org/dark-rye'], ['https://instagram.com/littleoven', 'https://instagram.com/oven'], ['A round loaf on a board', 'A dark loaf'], [/className:"cover",src:[\w$.]+/g, `className:"cover",src:"${src}"`], ['{href:"/uicheck-react/about"}', '{href:"/uicheck-react/#breads"}']];
+    await page.waitForFunction(() => /Published ✓/.test(document.getElementById('kiln-status')?.textContent || ''), null, { timeout: 30000 }).catch(() => {});
+    check(scope, '"Published" once the site has them', /Published ✓/.test(await statusLine(page)), await statusLine(page));
+    await page.reload({ waitUntil: 'load' }); await page.locator('#kiln-fab').waitFor({ state: 'visible', timeout: 15000 }); await page.waitForTimeout(900);
+    now = [await look(page, HERO), await look(page, PHOTO), await lead(link)];
+    check(scope, 'loaded again: the app’s own, with nothing waiting', now[0].src === src && now[1].src === crop && now.every(x => !x.staged) && (await page.evaluate(() => localStorage.getItem('kiln_building:acme/oven'))) === null, JSON.stringify(now));
+  });
+
+  // ── somebody else was faster; the Discard; a schedule ─────────────────────
+  await visit(AT, async ({ page, worker, shot }) => {
+    await open(page, SEE); await page.waitForFunction(() => document.querySelector('#kiln-toolbar [data-act="href"]')?.disabled === false);
+    await bar(page, 'href').fill('/uicheck-react/menu'); await done(page);
+    worker.files[HOME] = worker.files[HOME].replace('"linkTo": { "href": "/uicheck-react/about" }', '"linkTo": { "href": "https://example.net/theirs" }');
+    await publish(page);
+    const asked = await page.locator('#kiln-modal').innerText().catch(() => '');
+    check(scope, 'an address somebody else changed is asked about, with both', /Someone else changed this/.test(asked) && /example\.net\/theirs/.test(asked) && /uicheck-react\/menu/.test(asked) && /Link was changed|Link · Home/.test(asked), asked.slice(0, 300));
+    await shot('theirs');
+    await press(page.locator('#kiln-modal button', { hasText: 'Keep theirs' })); await page.waitForTimeout(300);
+    check(scope, '"Keep theirs" shows theirs', (await page.locator('.over a').getAttribute('href')) === 'https://example.net/theirs');
+    await openPicture(page, PHOTO); await bar(page, 'href').fill('https://example.org/x'); await press(bar(page, 'done')); await page.waitForTimeout(200);
+    await menu(page, 'kiln-schedule');
+    await press(page.locator('#kiln-modal #kiln-ss-go')); await page.waitForTimeout(500);
+    check(scope, 'an address is scheduled like words', worker.schedules.length === 1 && worker.schedules[0].source.edits[0].pointer === '/photos/0/to/href' && worker.schedules[0].source.edits[0].value === 'https://example.org/x', JSON.stringify(worker.schedules).slice(0, 300));
+  });
+
+  // ── who is offered none of this ───────────────────────────────────────────
+  for (const [who, opts] of [['a service that does not know pictures', { health: { sourceAddresses: false } }], ['an editor kept to parts of pages', { may: { keys: ['hero.'] } }], ['an editor who only suggests', { may: { mode: 'suggest' } }]]) await visit(AT, async ({ page, worker }) => {
+    const seen = await page.evaluate(() => ({ pics: document.querySelectorAll('img.kiln-field').length, links: document.querySelectorAll('a.kiln-app-link').length }));
+    await img(page, PHOTO).scrollIntoViewIfNeeded(); await img(page, '/photos/1/photo/src').evaluate(el => el.addEventListener('click', e => e.preventDefault()));
+    await press(img(page, '/photos/1/photo/src')); await page.waitForTimeout(250);
+    const said = await statusLine(page);
+    check(scope, `${who}: no picture and no link is offered`, seen.pics === 0 && seen.links === 0 && (await page.locator('#kiln-toolbar').count()) === 0 && worker.reads === 0 && (opts.health || /can’t be made to this picture yet|You have not been given this part/.test(said)), `${JSON.stringify(seen)} ${said}`);
+  }, opts);
 
   // ── a page drawn on a server, taken over late ────────────────────────────
   // ── words with a colored word, a number or a picture beside them ─────────

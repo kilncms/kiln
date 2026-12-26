@@ -16,3 +16,11 @@ button { font: inherit; border: 1px solid #d9c5b0; background: #fff; border-radi
 .shade { position: fixed; inset: 0; z-index: 50; background: rgb(0 0 0 / 55%); display: grid; place-items: center; }
 .dialog { pointer-events: auto; background: #fffaf4; border-radius: 14px; padding: 8px 20px 20px; width: min(26rem, calc(100vw - 72px)); outline: none; }
 .ask { margin-top: 18px; }
+.hero { position: relative; margin: 16px 0; border-radius: 14px; overflow: hidden; height: 220px; }
+.cover { width: 100%; height: 100%; object-fit: cover; display: block; }
+.shade-over { position: absolute; inset: 0; background: linear-gradient(to top, rgb(0 0 0 / 55%), transparent); }
+.over { position: absolute; left: 18px; bottom: 6px; }
+.over a { color: #fff; font-weight: 600; }
+.photos { list-style: none; padding: 0; display: flex; gap: 14px; }
+.photos img { display: block; max-width: 100%; height: auto; border-radius: 10px; }
+.icon { display: inline-flex; }

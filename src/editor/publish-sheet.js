@@ -183,10 +183,11 @@ export function listChanges(before, after) {
 /**
  * The number on every Publish control: how many things the sheet lists.
  * `items` are the sheet's rows, each with its `parts`; a row with nothing to
- * show for itself is still one thing.
+ * show for itself is still one thing, and a line that says more about the thing
+ * above it (`beside`: a new picture's file name) is none.
  */
 export function countChanges(items) {
-  return items.reduce((n, item) => n + Math.max(1, (item.parts || []).length), 0);
+  return items.reduce((n, item) => n + Math.max(1, (item.parts || []).filter(p => !p.beside).length), 0);
 }
 
 /** Every picture address in a piece of HTML, in order. */

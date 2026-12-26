@@ -65,12 +65,14 @@ function picture(rgb) {
   const head = Buffer.alloc(13); head.writeUInt32BE(120, 0); head.writeUInt32BE(90, 4); head.set([8, 2, 0, 0, 0], 8);
   return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), part('IHDR', head), part('IDAT', deflateSync(Buffer.concat(rows))), part('IEND', Buffer.alloc(0))]);
 }
-export const pictures = (kind) => ({ [`${kind === 'next' ? '' : 'src/'}assets/loaf.png`]: picture([180, 120, 60]), 'public/pictures/oven.png': picture([60, 60, 70]), 'public/pictures/rye.png': picture([110, 70, 40]), 'public/pictures/new one.png': picture([40, 130, 70]) });
+/** Names Kiln gives pictures that are uploaded with the stamp check.mjs gives them (STAMP): the third build has them already. */
+export const STAMP = 'kiln22';
+export const pictures = (kind) => ({ ...Object.fromEntries(['images/new-loaf', 'images/new-country', 'pictures/new-oven'].map((n, i) => [`public/${n}-${STAMP}.webp`, picture([90 + 40 * i, 60, 120])])), [`${kind === 'next' ? '' : 'src/'}assets/loaf.png`]: picture([180, 120, 60]), 'public/pictures/oven.png': picture([60, 60, 70]), 'public/pictures/rye.png': picture([110, 70, 40]), 'public/pictures/new one.png': picture([40, 130, 70]) });
 
 export const shelfWords = (kind) => (kind === 'next' ? 'kiln/components/Shelf.json' : 'src/kiln/components/Shelf.json');
 /** [pointer, what is there, what the third build has]. */
 export const ADDRESSES = [
-  ['/img/src', '', '/pictures/new%20one.png'], ['/img/alt', 'A round loaf', 'A green loaf'], ['/img_2/src', '/pictures/oven.png', '/pictures/rye.png'], ['/img_2/alt', 'The oven', ''],
+  ['/img/src', '', '/images/new-loaf-kiln22.webp'], ['/img/alt', 'A round loaf', 'A green loaf'], ['/img_2/src', '/pictures/oven.png', '/pictures/new-oven-kiln22.webp'], ['/img_2/alt', 'The oven', ''],
   ['/linkTo/href', '/about', '/'], ['/linkTo_2/href', 'tel:+14045550100', 'mailto:shop@example.com'],
-  ['/shelf/0/photo/src', '', '/pictures/oven.png'], ['/shelf/0/url/href', '/about', '#shelf'], ['/shelf/1/photo/src', '/pictures/rye.png', '/pictures/new%20one.png'], ['/shelf/1/url/href', 'https://example.com/rye', '/about?from=rye'],
+  ['/shelf/0/photo/src', '', '/images/new-country-kiln22.webp'], ['/shelf/0/url/href', '/about', '#shelf'], ['/shelf/1/photo/src', '/pictures/rye.png', '/pictures/new%20one.png'], ['/shelf/1/url/href', 'https://example.com/rye', '/about?from=rye'],
 ];

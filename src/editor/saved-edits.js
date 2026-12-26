@@ -141,6 +141,8 @@ export function readDraft(saved, { now = Date.now(), known = () => true, keep = 
     // An app's words: what they were before the edit, and the page it was made on.
     if (typeof v.was === 'string') entry.was = v.was;
     if (typeof v.page === 'string' && /^\/(?!\/)/.test(v.page)) entry.page = v.page;
+    // A picture or a link of an app: what the page made of the address before (react-attrs.js asDrawn).
+    if (typeof v.drawn === 'string' && v.drawn.length <= 4000) entry.drawn = v.drawn;
     source[ref] = entry;
   }
   // The number to say: the one the Publish button showed when this was saved.

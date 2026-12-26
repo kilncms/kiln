@@ -40,7 +40,7 @@ export async function world(folder, sizeName) {
   /** One person's browser. `as`: null, 'owner' or 'editor'. */
   const person = async (as) => {
     const context = await browser.newContext({ viewport: size, hasTouch: phone, ...(engine === 'firefox' ? {} : { isMobile: phone }) });
-    const worker = { files: { ...app.words }, commits: [], other: [], status: { total_count: 0 } };
+    const worker = { files: { ...app.words }, uploads: {}, blobs: [], commits: [], other: [], status: { total_count: 0 } };
     if (as) await context.addInitScript(([key, value]) => {
       try { localStorage.setItem('kiln_guide', '1'); if (location.pathname !== '/kiln') localStorage.setItem(key, value); } catch { /* ignore */ }
     }, as === 'owner' ? ['kiln_admin', JSON.stringify({ session: 'a'.repeat(64), login: 'ada', repo: REPO, exp: Date.now() + 9e9 })] : ['kiln_editor', JSON.stringify({ session: 'a'.repeat(64), name: 'Sam', repo: REPO, role: 'editor' })]);
@@ -53,7 +53,7 @@ export async function world(folder, sizeName) {
       if (u.origin !== WORKER) { outside.push(u.href); return route.abort(); }
       const p = decodeURIComponent(u.pathname);
       if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: { 'Access-Control-Allow-Origin': ORIGIN, 'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-Kiln-Session', 'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS' } });
-      if (p === '/healthz') return json({ ok: true, modes: ['html', 'source'], adapters: ['astro', 'react'], sourceWas: true, sourceMarkdown: true, sourceMedia: true, sourceEntries: true, googleSignIn: true, emailSignIn: true });
+      if (p === '/healthz') return json({ ok: true, modes: ['html', 'source'], adapters: ['astro', 'react'], sourceWas: true, sourceMarkdown: true, sourceMedia: true, sourceEntries: true, sourceAddresses: true, googleSignIn: true, emailSignIn: true });
       if (p === '/auth/session') return json({ ok: true, login: 'ada' });
       if (p === '/presence') return json({ ok: true, others: [], online: [], scope: { paths: [''], keys: [], features: ['history'], mode: null } });
       if (p === '/source/commit') {
@@ -64,6 +64,16 @@ export async function world(folder, sizeName) {
         worker.files[b.file] = r.content;
         return json({ ok: true, file: b.file, commit: { sha: String(1000 + worker.commits.length).padEnd(40, 'd'), parent: 'c'.repeat(40) }, applied: r.applied, skipped: r.skipped });
       }
+      if (p === '/source/read') { const b = JSON.parse(req.postData()); return json({ value: b.pointer.split('/').slice(1).reduce((o, k) => o?.[k], JSON.parse(worker.files[b.file])), sha: 'f'.repeat(40) }); }
+      // A picture that was chosen: its bytes, then the commit that names it.
+      const git = p.startsWith(`/gh/repos/${REPO}/`) ? p.slice(`/gh/repos/${REPO}/`.length) : '';
+      if (git === 'git/ref/heads/main') return json({ object: { sha: 'a'.repeat(40) } });
+      if (git.startsWith('git/commits/') && req.method() === 'GET') return json({ sha: 'a'.repeat(40), tree: { sha: 'b'.repeat(40) } });
+      if (git === 'git/blobs') { worker.blobs.push(JSON.parse(req.postData()).content); return json({ sha: `blob${worker.blobs.length - 1}` }, 201); }
+      if (git === 'git/trees' && req.method() === 'POST') { for (const t of JSON.parse(req.postData()).tree) worker.uploads[t.path] = t.content ?? worker.blobs[Number(t.sha.slice(4))]; return json({ sha: 'c'.repeat(40) }, 201); }
+      if (git === 'git/commits') return json({ sha: 'd'.repeat(40) }, 201);
+      if (git.startsWith('git/refs/')) return json({ object: { sha: 'd'.repeat(40) } });
+      if (git.startsWith('contents/public/')) { const at = git.slice('contents/'.length); return worker.uploads[at] ? json({ path: at, content: worker.uploads[at], encoding: 'base64' }) : json({ message: 'Not Found' }, 404); }
       if (p.startsWith(`/gh/repos/${REPO}/git/trees/`)) return json({ tree: Object.keys(worker.files).map(x => ({ path: x, type: 'blob' })), truncated: false });
       if (p === `/gh/repos/${REPO}`) return json({ full_name: REPO, permissions: { push: true, admin: true }, default_branch: 'main' });
       if (p.endsWith('/status')) return json(worker.status);

@@ -7,6 +7,15 @@
     { "name": "Seeded rye", "about": "Three seeds, two days." },
     { "name": "Olive stick", "about": "Best the same morning." }
   ],
+  "img": { "src": "", "alt": "A round loaf on a board" },
+  "a": "See what is in the oven",
+  "linkTo": { "href": "/uicheck-react/about" },
+  "photos": [
+    { "photo": { "src": "/pictures/rye.png" }, "name": "Dark rye", "to": { "href": "https://example.com/rye" } },
+    { "photo": { "src": "/pictures/oven.png" }, "name": "The oven", "to": { "href": "/uicheck-react/about" } }
+  ],
+  "img_2": { "alt": "" },
+  "linkTo_2": { "href": "https://instagram.com/littleoven" },
   "days": [
     { "day": "Weekdays", "hours": "From 6 until noon" },
     { "day": "Weekend", "hours": "From 6 until noon" }

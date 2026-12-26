@@ -37,6 +37,11 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   invited editor put these on a page and refuses a frame from any other address, as before.
 - **Booking pages.** "Add a section" has Booking page for the owner: paste the link to your page on Calendly, Cal.com, Acuity
   or Google Calendar, and visitors pick a time without leaving the site.
+- **Pictures and links in apps made with Lovable, Bolt and v0.** Click a picture to put another in its place, crop it or
+  describe it, and change where a link or a button leads. They are published, scheduled, undone and asked about like words,
+  and the editor says "Published" once the site shows them. If your app is already set up, press "Mark what can be edited"
+  once more; your texts keep their place. Pictures and links that come from a database or are worked out by the app stay in
+  the code.
 - **Crop.** A picture's toolbar has Crop: drag the frame over the part that stays, in any shape, in the shape its place on
   the page has, square, wide or tall. For pictures of their own, in galleries, in texts and from content files.
 - **Notice on every page.** The site's owner writes one short line ("Closed December 24 to January 2"), with a link and a
@@ -58,6 +63,9 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   reaches up to 1,000 pages now, and waits a minute by itself when so many cannot be read at once. A file that begins with
   a byte order mark keeps it.
 - Taking a deleted page out of the sitemap could take a comment along that had a `<url>` in it.
+- A picture from a content file: undone, it still left a file waiting for Publish, and replaced twice and then undone once,
+  it named a file that was no longer there. The publish sheet counted it as two changes.
+- An empty dark pill stood where the status line is after a picture of a content file was opened.
 - A picture for shared links is written with its whole address and as a JPEG. A path alone, as before, is ignored by most
   services that show a shared link.
 - In the Suggestions panel one very long word pushed Review, Decline and Approve out of reach.
