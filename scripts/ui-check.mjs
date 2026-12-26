@@ -8345,7 +8345,7 @@ async function runReact(browser, size) {
     await img(page, PHOTO).scrollIntoViewIfNeeded(); await img(page, '/photos/1/photo/src').evaluate(el => el.addEventListener('click', e => e.preventDefault()));
     await press(img(page, '/photos/1/photo/src')); await page.waitForTimeout(250);
     const said = await statusLine(page);
-    check(scope, `${who}: no picture and no link is offered`, seen.pics === 0 && seen.links === 0 && (await page.locator('#kiln-toolbar').count()) === 0 && worker.reads === 0 && (opts.health || /can’t be made to this picture yet|You have not been given this part/.test(said)), `${JSON.stringify(seen)} ${said}`);
+    check(scope, `${who}: no picture and no link is offered`, seen.pics === 0 && seen.links === 0 && (await page.locator('#kiln-toolbar').count()) === 0 && worker.reads === 0 && (opts.health || /can’t be made to this picture yet|Your access covers only some parts of pages, and this is kept/.test(said)), `${JSON.stringify(seen)} ${said}`);
   }, opts);
 
   // ── a page drawn on a server, taken over late ────────────────────────────
