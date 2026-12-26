@@ -206,8 +206,8 @@ the way the site was built.
   choose otherwise.
 - **Rescue from a website builder:** `rescue` copies a live Squarespace, Wix or
   WordPress site into plain HTML files, with a report of what did not come across.
-- **React apps from Lovable, Bolt or v0**, edited in their own files: Kiln moves the words
-  written in the code into files of their own, once, and the app stays an app. See
+- **React apps from Lovable, Bolt or v0**, edited in their own files: Kiln moves the words,
+  pictures and links written in the code into files of their own, once, and the app stays an app. See
   [editing a React app](docs/react-apps.md). Or `rescue --render` copies the app into plain
   HTML pages.
 
@@ -512,8 +512,8 @@ or write to hello@kilncms.com. [SECURITY.md](SECURITY.md) lists what matters mos
 - **Astro is the only site generator Kiln edits.** On Eleventy, Hugo and Jekyll it can't edit
   the content files yet, and refuses to edit their built pages, which the next build would
   erase.
-- **In a React app, Kiln edits words.** Pictures, link addresses, new list items and words from
-  a database stay in the code. A Vue or Svelte app can only be copied into plain HTML.
+- **In a React app, Kiln edits words, pictures and links.** New list items, new pages, page titles
+  and words from a database stay in the code. A Vue or Svelte app can only be copied into plain HTML.
 - **One configuration edits one repository.** A monorepo works through the `root` setting.
 - **Editors and members sign in with Google, or with a link sent to their email address.**
   The email link needs a service that can send email: Kiln Cloud can. A worker you run
