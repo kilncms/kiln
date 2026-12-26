@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { plainScript, countWords, readAppPage, scriptsNamedIn, readScripts, lookLive, ownHosting, appStanding, appSays, NO_WORD_MS, SLOW_MS } from '../src/editor/react-live.js';
+import { plainScript, countWords, readAppPage, scriptsNamedIn, readScripts, lookLive, ownHosting, savedStands, appStanding, appSays, NO_WORD_MS, SLOW_MS } from '../src/editor/react-live.js';
 import { drawnByReact, drawnWords, reactHas, rootsDone, reactReady } from '../src/editor/react-page.js';
 import { lockReason, sourceLabel, isBody, buildStanding, skipSentence } from '../src/editor/source-fields.js';
 import { readDraft, draftRecord } from '../src/editor/saved-edits.js';
@@ -97,6 +97,21 @@ test('words taken away are live when they are gone; a page that does not answer 
   s.build('`Bread worth getting up for`', '``');
   assert.equal(await look(), true);
   assert.equal(await lookLive({ edits, here, getPage: async () => null, getScript: s.getScript, before }), false);
+});
+
+test('somebody published other words there since: nothing left to wait for', async () => {
+  const s = site();
+  const before = await s.before();
+  const look = (e) => lookLive({ edits: [e], here, getPage: s.getPage, getScript: s.getScript, before });
+  s.build('Bread worth getting up for', 'Bread at noon');
+  assert.equal(await look({ ref: H1, value: 'Bread at six', was: 'Bread worth getting up for' }), 'over');
+  assert.equal(await look({ ref: H1, value: 'Bread at six', was: 'Bread worth getting up for', page: '/uicheck-react/served' }), 'over');
+  const rec = { files: [{ refs: [{ ref: H1, was: 'a', value: 'b' }, { ref: LEAD, was: 'c', value: 'd' }] }] };
+  const says = (o) => savedStands(rec, (ref) => o[ref]);
+  assert.equal(says({}), null);
+  assert.equal(says({ [H1]: 'b' }), 'live');
+  assert.equal(says({ [H1]: 'a', [LEAD]: 'd' }), 'waiting');
+  assert.equal(says({ [LEAD]: 'x' }), 'over');
 });
 
 test('what is said while it is not on the site', () => {

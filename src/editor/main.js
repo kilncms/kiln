@@ -31,7 +31,7 @@ import { uploadProblem, fileRefusalText, UPLOAD_MAX_BYTES, FILE_MESSAGES } from 
 import { generatorSignals } from '../adapters/detect.js';
 import { isWordsFile } from '../adapters/words-file.js';
 import { drawnByReact, reactReady, reactHas, drawnWords, pressable, press, NOT_IN_APPS, PUT_TOGETHER } from './react-page.js';
-import { lookLive, readScripts, ownHosting, appStanding, appSays, nextLook, APP_WATCH_MS, APP_KEPT_MS } from './react-live.js';
+import { lookLive, savedStands, readScripts, ownHosting, appStanding, appSays, nextLook, APP_WATCH_MS, APP_KEPT_MS } from './react-live.js';
 import {
   scanSourceRefs, groupSourceEdits, matchAppliedRefs, matchSkippedRefs, resolveBuildState,
   revertRequest, parseSourceCapabilities, saveSummary, friendlyRef, STILL_BUILDING_COPY,
@@ -307,6 +307,8 @@ const reactDressed = new WeakMap();   // element → the reference it was last g
 const reactSaved = new Map();         // ref → { was, value }: published from this browser, not in the running script
 let reactWatcher = null;              // the MutationObserver
 let reactPassing = null;              // the element "Press the button" is pressing: this one click is the app's
+let reactLater = null, reactLaterN = 0;   // marked elements React has not taken over yet are looked for again
+let reactUnsure = null;               // an earlier visit's publish, until one of its texts is seen (settleReact)
 let reactAnySeen = false;             // React's own marks were found; without them every marked element is taken as it is
 
 // Two names that init() reaches, through runJournal() and checkForDraft(). They
@@ -5347,8 +5349,20 @@ async function initReactFields() {
     const why = sourceLockWhy.get(document.querySelector('.kiln-source-locked'));
     if (why && !isSuggestMode()) setStatus(why, 'idle', { hold: 12000 });
   }
-  const last = readBuilds().pop();
-  if (last) watchApp(last.files, last.at, last);
+  reactUnsure = readBuilds().pop() || null;
+  settleReact();
+}
+
+/**
+ * An earlier visit's publish: is it in the app that runs here? Said by the
+ * first of its texts that is on the page. Until one is, nothing is said.
+ */
+function settleReact() {
+  const rec = reactUnsure;
+  const stands = rec && savedStands(rec, (ref) => state.sourceFields.get(ref)?.boot);
+  if (!stands) return;
+  reactUnsure = null;
+  if (stands === 'waiting') watchApp(rec.files, rec.at, rec); else forgetBuild(rec.sha);
 }
 
 /** Whether something on the page changed that the marked elements depend on. */
@@ -5365,6 +5379,9 @@ function reactLook() {
   const all = [...document.querySelectorAll(`[${SOURCE_ATTR}]`)].filter(el => !isKilnChrome(el));
   reactAnySeen = reactAnySeen || all.some(reactHas);
   const els = reactAnySeen ? all.filter(reactHas) : all;
+  // Being taken over by React changes nothing on the page that could be noticed: looked for again, for half a minute.
+  clearTimeout(reactLater);
+  if (els.length < all.length && reactLaterN++ < 45) reactLater = setTimeout(reactLook, 700);
   const typing = sourceActive;
   let goOn = null;
   if (typing && (!typing.el.isConnected || typing.el.getAttribute(SOURCE_ATTR) !== typing.ref)) {
@@ -5402,6 +5419,7 @@ function reactLook() {
     if (!now.has(ref)) { f.els = []; f.shown = []; } else syncSourceDom(ref);
   }
   if (goOn) typeOnReact(goOn, typing);
+  if (reactUnsure) settleReact();
   reactWatcher?.takeRecords();   // what was written just now is not news
 }
 
@@ -5430,7 +5448,10 @@ function dressReact(el, ref, parsed, together) {
     for (const type of ['keydown', 'keypress', 'keyup']) el.addEventListener(type, (e) => {
       if (sourceActive?.el !== el || e.key === 'Escape' || e.key === 'Tab' || e.metaKey || e.ctrlKey) return;
       e.stopPropagation();
-      if (type === 'keyup' && e.key === ' ') e.preventDefault();   // a button is pressed by the space let go
+      // A space presses a button, when it is let go, and is never typed into one: it is written here.
+      if (e.key !== ' ' || !el.closest('button, summary') || e.isComposing) return;
+      e.preventDefault();
+      if (type === 'keydown') document.execCommand('insertText', false, ' ');
     });
   }
   if (first || reactDressed.get(el) !== ref || (sourceLockWhy.get(el) || null) !== why) {
@@ -5539,7 +5560,10 @@ function watchApp(committed, started, rec = null) {
   const tick = async () => {
     if (mine !== sourceWatch) return;
     let live = false;
-    try { live = await look() && await stillThere(look); } catch { live = false; }
+    try {
+      live = await look();
+      if (live === true) live = await stillThere(async () => (await look()) === true);
+    } catch { live = false; }
     let signal = null;
     if (!live) {
       const { status, deployStatuses } = await buildSignals(sha);
@@ -5548,6 +5572,7 @@ function watchApp(committed, started, rec = null) {
       if (!edits.length && signal === 'published') live = true;
     }
     if (mine !== sourceWatch) return;
+    if (live === 'over') { forgetBuild(sha); restStatus(); return; }   // somebody has published other words there since
     const elapsed = Date.now() - started;
     const standing = appStanding({ live, signal, elapsed, maker });
     if (standing === 'live') {
@@ -5671,7 +5696,9 @@ function commitSourceEdit(opts = {}) {
   // either way it is a line break.
   for (const br of a.surface.querySelectorAll('br')) br.replaceWith('\n');
   // An element React took away, or gave to another text, holds what was typed no longer (reactLook).
-  const value = a.taken ? a.typed : a.surface.textContent;
+  const words = a.taken ? a.typed : a.surface.textContent;
+  // A browser writes a space at the end of a line as one that does not break; an app's words get the plain one.
+  const value = reactOn && !/\u00a0/.test(a.originalText) ? words.replace(/\u00a0/g, ' ') : words;
   // Anything else a browser left in an entry's one paragraph goes: the
   // paragraph holds words and nothing else.
   if (a.surface.children.length) a.surface.textContent = value;

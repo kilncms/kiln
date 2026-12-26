@@ -135,7 +135,9 @@ const flat = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
  *   getScript async (address) => its text, or null
  *   before    Map(address → plain text): the scripts this page was loaded with (readScripts)
  *
- * Returns true when every edit is on the site, false when one is not.
+ * Returns true when the edits are on the site, false while one is not, and
+ * 'over' when the site shows other words again by now: somebody has published
+ * there since, and there is nothing left to wait for.
  */
 export async function lookLive({ edits, here, getPage, getScript, before }) {
   const pages = [...new Set((edits.length ? edits : [{}]).map(e => new URL(e.page || here, here).href))].slice(0, 3);
@@ -153,11 +155,16 @@ export async function lookLive({ edits, here, getPage, getScript, before }) {
   }
   if (!answered) return false;
   const inScript = [];
+  const seen = [];
   for (const e of edits) {
     if (!parts.has(e.ref)) { inScript.push(e); continue; }
-    if (!parts.get(e.ref).some(w => flat(w) === flat(e.value))) return false;
+    const shown = parts.get(e.ref).map(flat);
+    if (shown.includes(flat(e.value))) seen.push(true);
+    else if (e.was !== undefined && !shown.includes(flat(e.was))) seen.push('over');
+    else return false;
   }
-  if (edits.length && !inScript.length) return true;
+  const verdict = () => (seen.includes(true) ? true : 'over');
+  if (edits.length && !inScript.length) return verdict();
   const known = new Set([...before.keys()].filter(namedByContent));
   const now = await readScripts([...scripts], getScript, { skip: known });
   // A script under the same name and with the same text is no news.
@@ -169,12 +176,32 @@ export async function lookLive({ edits, here, getPage, getScript, before }) {
   const gone = [...before].filter(([address]) => !named.has(address) || now.has(address)).map(([, text]) => text);
   const count = (texts, words) => texts.reduce((n, t) => n + countWords(t, words), 0);
   const texts = [...now.values()];
-  return inScript.every(e => {
-    const fewer = count(texts, e.was ?? '') < count(gone, e.was ?? '');
-    if (flat(e.value) === '') return fewer;
+  for (const e of inScript) {
+    const left = count(texts, e.was ?? '');
+    const fewer = left < count(gone, e.was ?? '');
     const n = count(texts, e.value);
-    return n > count(gone, e.value) || (n > 0 && fewer);
-  });
+    if (flat(e.value) === '' ? fewer : n > count(gone, e.value) || (n > 0 && fewer)) seen.push(true);
+    else if (fewer && !left && !n) seen.push('over');
+    else return false;
+  }
+  return verdict();
+}
+
+/**
+ * An earlier visit's publish, judged by what the running app itself draws:
+ * `drawn(ref)` is what it was built with for a reference, or undefined when
+ * that text has not been on this page. 'waiting', 'live', 'over', or null
+ * while nothing of it has been seen.
+ */
+export function savedStands(rec, drawn) {
+  let found = null;
+  for (const f of rec?.files || []) for (const r of f.refs || []) {
+    const now = drawn(r.ref);
+    if (now === undefined) continue;
+    if (flat(now) === flat(r.was) && flat(r.value) !== flat(r.was)) return 'waiting';
+    found = found === 'live' || flat(now) === flat(r.value) ? 'live' : 'over';
+  }
+  return found;
 }
 
 // ─── What to say while it is not ─────────────────────────────────────────────
