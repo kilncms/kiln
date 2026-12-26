@@ -12,12 +12,14 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   minutes, and at most every six hours. Its button opens the suggestions or comments in the editor. The site's card in the
   dashboard shows how many wait, and the emails can be switched off under Account.
 - **Visitor numbers.** On Kiln Cloud an owner can switch on a page that shows how many people visited, which pages they
-  saw and where they came from. No cookies, and nothing about a visitor is kept. Off until the owner switches it on.
+  saw and where they came from. No cookies, and nothing is kept that could tell who somebody was: no address, and a part of
+  a page's address that looks like an email address or a key is left out. Off until the owner switches it on.
 - **New pages go into your sitemap.** When you or somebody you invited makes a page or a post, it is added to the site's
   sitemap in the same change. If the site has none and its address is known, the owner's next page makes one and names it in
   robots.txt. Hidden pages, members pages and templates are never listed.
 - **Change a page's address.** Page settings has "Address". The links to the page, the menu and the sitemap follow in the
-  same change, and the old address leads to the new one, on any host. Comments, waiting suggestions, scheduled changes and
+  same change, and the old address leads to the new one: by a line in `_redirects` where the host is known to read it, by a
+  small page everywhere else. Comments, waiting suggestions, scheduled changes and
   who may edit the page go along, and History keeps the versions from before.
 - **Page settings show how the page looks from outside**: about how Google shows it, and as a link somebody shares, while
   you type. The picture of the shared link is chosen there, from your device or from the site, with the part of it that
@@ -48,7 +50,9 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Redo after Undo of a replaced picture showed a broken picture until the page was published, and the full-size original
   that goes with it was not sent.
 - On a site of more than 100 pages, a change of the menu or of a shared header or footer reached the first 100 only. It
-  reaches every page now. A file that begins with a byte order mark keeps it.
+  reaches up to 1,000 pages now, and waits a minute by itself when so many cannot be read at once. A file that begins with
+  a byte order mark keeps it.
+- Taking a deleted page out of the sitemap could take a comment along that had a `<url>` in it.
 - A picture for shared links is written with its whole address and as a JPEG. A path alone, as before, is ignored by most
   services that show a shared link.
 - In the Suggestions panel one very long word pushed Review, Decline and Approve out of reach.

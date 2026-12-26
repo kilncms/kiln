@@ -27,7 +27,7 @@
  * Pure of the page, and tested in node (test/move-page.test.js).
  */
 import { parse } from 'parse5';
-import { getFile, commitFilesOn, HeadMoved } from '../github.js';
+import { getFile, commitFilesOn, HeadMoved, patient } from '../github.js';
 import { placeOf, withLast } from '../place.js';
 import { movedInSitemap } from '../sitemap.js';
 import { lookAtSite, hrefOf, isOwnPage, isTaken, wasMade } from './new-from-site.js';
@@ -156,8 +156,19 @@ export function pageItself(html, m) {
   return pageAtNewAddress(linksMoved(html, m.from, m), m.from, m.to, (u) => own.has(place(u)));
 }
 
-/** Does this site lead an old address on by lines in `_redirects`? By the host's own answer when there is one. */
-export const byRules = ({ files, host = '', heads = null }) => (otherHost(heads) ? readsForwards({ files: null, host, heads }) : readsForwards({ files, host, heads }));
+/**
+ * Does this site lead an old address on by lines in `_redirects`? By the host's own answer when there is one. Cloudflare
+ * stands in front of many hosts that read no such file, and not all of them leave a mark. So its name alone is not enough
+ * here: the page has to come as Cloudflare's own hosting sends one, or the site has the files that hosting reads. Where it
+ * is not certain a small page stays at the old address, and that works everywhere.
+ */
+export function byRules({ files, host = '', heads = null }) {
+  if (otherHost(heads)) return readsForwards({ files: null, host, heads });
+  if (!readsForwards({ files, host, heads })) return false;
+  if (files?.has?.(FORWARDS_FILE) || files?.has?.('_headers') || readsForwards({ files: null, host })) return true;
+  const said = (name) => String(heads?.get?.(name) || '');
+  return !/cloudflare/i.test(said('server')) || /^public, max-age=0, must-revalidate$/i.test(said('cache-control').trim());
+}
 
 /** A template is written for the place its pages go to. */
 const readsAs = (rel) => (rel === '_templates/page.html' ? 'page.html' : rel === '_templates/post.html' ? 'blog/post.html' : rel === '_templates/post-card.html' ? 'blog/index.html' : rel);
@@ -185,7 +196,8 @@ async function cannot({ gh, repo, root, rel, to, site }) {
  * other pages a link was changed, and how many pages were not looked at.
  * Throws with nothing written; `kilnFriendly` is the sentence when it cannot be done.
  */
-export async function movePage({ gh, repo, branch, root: at0 = '', path, to: full, hosts = [], top = '', host = '', heads = null, wait = later }) {
+export async function movePage({ gh, repo, branch, root: at0 = '', path, to: full, hosts = [], top = '', host = '', heads = null, wait = later, onWait = () => {} }) {
+  gh = patient(gh, { onWait, wait });
   const root = folder(at0), rel = path.slice(root.length), to = full.slice(root.length);
   for (let t = 1; ; t++) {
     const site = await lookAtSite({ gh, repo, branch, root });

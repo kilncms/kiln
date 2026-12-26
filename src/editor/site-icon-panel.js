@@ -7,6 +7,7 @@
  * the browser, from the part of the picture that was kept.
  */
 import { ICON_FILES, iconPath, withIcon } from '../site-icon.js';
+import { WAITS } from '../github.js';
 import { changeEveryPage } from './every-page.js';
 
 /** Where `cut` of a picture goes on a square of this size: { x, y, w, h }. A cut that is not square is fitted in whole. */
@@ -47,6 +48,7 @@ export function saveIconEverywhere({ files, stamp, root = '', ...rest }) {
 /** What the panel says while and after it saves. */
 export function iconStep({ step, done, of, pages }) {
   if (step === 'reading') return `Reading page ${done} of ${of}…`;
+  if (step === 'waiting') return WAITS;
   if (step === 'committing') return `Saving ${pages} page${pages === 1 ? '' : 's'}…`;
   return 'Finding the pages…';
 }

@@ -174,11 +174,17 @@ function namesPage(map, rel, files) {
 /** A sitemap without the page at `rel`. The same text when it is not in it. */
 export function withoutFromSitemap(xml, rel, files = null) {
   if (!placeIs(rel)) return xml;
-  const named = namesPage(readSitemap(xml), rel, files);
-  return String(xml).replace(/[ \t]*<url>(?:(?!<\/url>)[\s\S])*<\/url>[ \t]*\r?\n?/gi, (entry) => {
-    const loc = /<loc>\s*(?:<!\[CDATA\[)?\s*([^<\]]+?)\s*(?:\]\]>)?\s*<\/loc>/i.exec(entry)?.[1].replace(/&amp;/g, '&');
-    return loc && named(loc) ? '' : entry;
-  });
+  const map = readSitemap(xml), named = namesPage(map, rel, files);
+  if (map?.kind !== 'pages') return xml;
+  let out = '', at = 0;
+  for (const e of map.entries) {
+    if (!named(e.loc)) continue;
+    // Its own line goes with it.
+    const before = /[ \t]*$/.exec(xml.slice(at, e.start))[0].length, after = /^[ \t]*\r?\n?/.exec(xml.slice(e.end))[0].length;
+    out += xml.slice(at, e.start - before);
+    at = e.end + after;
+  }
+  return out + xml.slice(at);
 }
 
 /** A sitemap that names the page at `rel` by its new address, that of the file `to`, wherever it names it. The same text when it does not, or cannot be read for certain. */

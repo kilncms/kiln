@@ -32,6 +32,9 @@ const rows = (env, table) => env.kiln_cloud.prepare(`SELECT * FROM ${table} ORDE
 test('a page has one name, however its address was written', () => {
   for (const [v, want] of [['/', '/'], ['/about', '/about'], ['/about.html', '/about'], ['/about/', '/about'], ['/about/index.html', '/about'], ['/index.html', '/'], ['/caf%C3%A9', '/café'],
     ['/a//b/', '/a/b'], ['/x?token=1#y', '/x'], ['/%E0%A4%A', '/%E0%A4%A'], ['/a\u202Egnp.exe', '/agnp.exe']]) assert.equal(pageName(v), want, v);
+  // What could name a person, or open something of theirs, is not kept, only that there was such a page.
+  for (const [v, want] of [['/unsubscribe/jane@example.com', '/unsubscribe/…'], ['/reset/9f86d081884c7d659a2feaa0c55ad015', '/reset/…'], ['/call/4045551234/now', '/call/…/now'], ['/s/123e4567-e89b-12d3-a456-426614174000', '/s/…'],
+    ['/news/20261226', '/news/20261226'], ['/blog/how-to-bake-24-loaves-of-bread-in-2026', '/blog/how-to-bake-24-loaves-of-bread-in-2026'], ['/team/Alexandra-Constantinopoulos', '/team/Alexandra-Constantinopoulos']]) assert.equal(pageName(v), want, v);
   for (const v of ['about', '', null, 7, `/${'a'.repeat(700)}`]) assert.equal(pageName(v), null);
   assert.equal(pageName(`/${'é'.repeat(300)}`).length, 120);
 });

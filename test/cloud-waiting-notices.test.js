@@ -87,6 +87,25 @@ test('a suggestion, an assistant’s suggestion and a comment: one email, who, w
   assert.equal(p.box.sent.length, 1);
 });
 
+test('a page with a comment that waits gets another address, or is deleted: the email and the card follow', skip, async () => {
+  const move = async (p, body) => { for (let next = {}; next;) { const r = await p.byOwner('POST', '/page/moved', { from: 'about.html', to: 'index.html', ...body, ...next }); assert.equal(r.status, 200, JSON.stringify(r.json)); next = r.json.next; } };
+  for (const told of [false, true]) {
+    const p = place(), t = await p.comment();
+    if (told) assert.equal((await p.due(Date.now() + 11 * MIN)).sent ?? p.box.sent.length, 1);
+    await move(p);
+    assert.match(p.rows()[0].item, /:index\.html$/);
+    if (!told) { await p.due(Date.now() + 11 * MIN); assert.equal(p.box.sent.length, 1, 'the owner is told, though the page moved in between'); }
+    assert.equal(Object.values((await waitingForAccount(p.env, 'acct-1')).sites)[0].n, 1);
+    await p.byOwner('POST', '/comments/resolve', { path: 'index.html', thread: t.id, resolved: true });
+    assert.equal(p.rows().length, 0, 'resolved at the new address, nothing waits');
+  }
+  const p = place(); await p.comment(); await p.suggest();
+  assert.equal((await p.mo('POST', '/page/moved', { from: 'about.html', gone: true })).status, 403);
+  assert.equal(p.rows().length, 2);
+  assert.deepEqual((await p.byOwner('POST', '/page/moved', { from: 'about.html', gone: true })).json, { ok: true });
+  assert.deepEqual(p.rows().map(r => r.item[0]), ['s'], 'the suggestion for another page still waits');
+});
+
 test('ten minutes of quiet, or half an hour after the first', skip, async () => {
   const p = place();
   put(p, 1, T);

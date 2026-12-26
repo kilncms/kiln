@@ -110,11 +110,13 @@ export function olderThanPage(saved, { pageSha = null, lastPublish = null } = {}
  * The draft of a page whose file on the drafts branch differs from the page:
  * null when that file is not a draft, else { from, by, when, older }.
  * One request; a second only for a draft from before 0.6.2 (see the top).
- * Throws what the first request threw: the caller then offers nothing, since
+ * A site where nobody saved a draft yet has no drafts branch: GitHub's 404 is
+ * that answer, and not trouble.
+ * Throws what else the first request threw: the caller then offers nothing, since
  * a copy that cannot be told from a draft is not put in front of anyone.
  */
 export async function draftOfPage({ gh, repo, path, branch, pageText, subtle }) {
-  const rows = await gh.request('GET', lastChangeUrl(repo, path, DRAFT_BRANCH));
+  const rows = await gh.request('GET', lastChangeUrl(repo, path, DRAFT_BRANCH)).catch((err) => { if (err.status === 404) return []; throw err; });
   const saved = readDraftSave(Array.isArray(rows) ? rows[0] : null, path);
   if (!saved) return null;
   const pageSha = saved.from ? await blobSha(pageText, subtle) : null;

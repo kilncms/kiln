@@ -22,19 +22,20 @@
  * (test/menu-save.test.js).
  */
 import { indexHtml } from '../engine.js';
-import { commitFresh } from '../github.js';
+import { commitFresh, patient, WAITS } from '../github.js';
 
 /** No more pages than this go into one change of the site. A larger site gets several, one after the other. */
 export const MENU_PAGES_MAX = 100;
 /** The most pages a save looks at. */
 const LOOKED_MAX = 1000;
 
-/** The pages of a repository's file listing that one change of the menu looks at, from the `from`th on. */
-export function menuPages(tree, from = 0) {
+/** The pages of a repository's file listing that one change of the menu looks at: as many as it holds of those not in `done`. */
+export function menuPages(tree, done = new Set()) {
   return ((tree && tree.tree) || [])
     .filter(t => t.type === 'blob' && typeof t.path === 'string' && t.path.endsWith('.html'))
     .map(t => t.path)
-    .slice(from, Math.min(from + MENU_PAGES_MAX, LOOKED_MAX));
+    .filter(p => !done.has(p))
+    .slice(0, Math.max(0, Math.min(MENU_PAGES_MAX, LOOKED_MAX - done.size)));
 }
 
 /** How many requests one save of the menu makes on a site of `pages` pages. */
@@ -44,6 +45,7 @@ export const menuSaveRequests = (pages) => pages + 6;
 export function menuStepText(step) {
   if (step.step === 'finding') return 'Step 1 of 3 · Finding the site’s pages…';
   if (step.step === 'reading') return `Step 1 of 3 · Reading the site’s pages… ${step.done}/${step.of}`;
+  if (step.step === 'waiting') return WAITS;
   if (step.step === 'committing') return `Saving the menu on ${step.pages} page${step.pages === 1 ? '' : 's'} as one change…`;
   return '';
 }
@@ -81,25 +83,27 @@ export function menuInner(text, menuKey) {
 export async function saveMenuEverywhere({ gh, repo, branch, menuKey, newInner, rewrite, applyEdits, onStep = () => {}, wait }) {
   onStep({ step: 'finding' });
   const sum = { changed: [], skipped: 0, same: 0, commit: null };
-  for (let from = 0, more = true; more; from += MENU_PAGES_MAX) {
+  const slow = patient(gh, { onWait: () => onStep({ step: 'waiting' }), wait }), done = new Set();   // by name: somebody may add or delete a page meanwhile
+  for (let more = true; more; ) {
     let part;
-    try { part = await oneChange({ gh, repo, branch, menuKey, newInner, rewrite, applyEdits, onStep, wait, from }); }
+    try { part = await oneChange({ gh: slow, repo, branch, menuKey, newInner, rewrite, applyEdits, onStep, wait, done }); }
     catch (err) { if (sum.commit) err.partly = sum.changed.length; throw err; }
     sum.changed.push(...part.changed); sum.skipped += part.skipped; sum.same += part.same; sum.commit = part.commit || sum.commit;
+    for (const p of part.pages) done.add(p);
     more = part.more;
   }
   return sum;
 }
 
-function oneChange({ gh, repo, branch, menuKey, newInner, rewrite, applyEdits, onStep, wait, from }) {
+function oneChange({ gh, repo, branch, menuKey, newInner, rewrite, applyEdits, onStep, wait, done }) {
   return commitFresh(gh, repo, branch, async ({ list, read }) => {
     const tree = await list();
     const shas = new Map(((tree && tree.tree) || []).map(t => [t.path, t.sha]));
-    const pages = menuPages(tree, from), more = menuPages(tree, from + MENU_PAGES_MAX).length > 0;
+    const pages = menuPages(tree, done), more = menuPages(tree, new Set([...done, ...pages])).length > 0;
     const changed = [], marked = new Set();   // a file that begins with a byte order mark keeps it
     let skipped = 0, same = 0;
     for (let i = 0; i < pages.length; i++) {
-      onStep({ step: 'reading', done: from + i + 1, of: from + pages.length });
+      onStep({ step: 'reading', done: done.size + i + 1, of: done.size + pages.length });
       const file = await read(pages[i], shas.get(pages[i]));
       if (file.bom) marked.add(pages[i]);
       let inner = newInner;
@@ -115,6 +119,6 @@ function oneChange({ gh, repo, branch, menuKey, newInner, rewrite, applyEdits, o
       else changed.push({ path: pages[i], text: result.html });
     }
     if (changed.length) onStep({ step: 'committing', pages: changed.length });
-    return { files: changed.map(c => (marked.has(c.path) ? { ...c, text: '\ufeff' + c.text } : c)), message: `Update menu on ${changed.length} page${changed.length === 1 ? '' : 's'} (via Kiln)`, changed, skipped, same, more };
+    return { files: changed.map(c => (marked.has(c.path) ? { ...c, text: '\ufeff' + c.text } : c)), message: `Update menu on ${changed.length} page${changed.length === 1 ? '' : 's'} (via Kiln)`, changed, skipped, same, pages, more };
   }, wait ? { wait } : {});
 }

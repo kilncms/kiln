@@ -47,7 +47,7 @@ export function readsForwards({ files, host = '', heads = null }) {
   return /cloudflare/i.test(said('server')) && !otherHost(heads);
 }
 /** Do these answers carry the mark of a host that does not read `_redirects`? Cloudflare stands in front of other hosts too, and those leave their own marks on what they answer. */
-export const otherHost = (heads) => ['x-github-request-id', 'x-vercel-id', 'x-served-by', 'x-amz-request-id', 'x-amz-cf-id', 'x-render-origin-server', 'fly-request-id', 'x-goog-generation', 'x-powered-by', 'via'].some(name => !!heads?.get?.(name));
+export const otherHost = (heads) => ['x-github-request-id', 'x-vercel-id', 'x-served-by', 'x-amz-request-id', 'x-amz-cf-id', 'x-render-origin-server', 'fly-request-id', 'x-goog-generation', 'x-powered-by', 'x-do-app-origin', 'x-do-orig-status', 'via'].some(name => !!heads?.get?.(name));
 
 /** `_redirects` without Kiln's lines for the page at `rel`, whichever way its file is named (about.html, about/index.html): the page is there again. The same text when it has none. */
 export function withoutForward(text, rel) {

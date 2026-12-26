@@ -206,3 +206,9 @@ test('drafts: the branch\'s name and the dialog are each written once, where sta
   assert.match(main, /import \{ DRAFT_BRANCH, [^}]*\} from '\.\/draft-state\.js';/);
   assert.equal(olderThanPage({ from: null, when: '' }, {}), null);
 });
+
+test('drafts: a site where nobody saved a draft yet has no drafts branch, and that is an answer', async () => {
+  const says = (status) => ({ request: async () => { throw Object.assign(new Error(`GitHub ${status}: `), { status }); } });
+  assert.equal(await ask(says(404)), null);
+  for (const status of [500, 429, 403, undefined]) await assert.rejects(ask(says(status)), (err) => err.status === status);
+});

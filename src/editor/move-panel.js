@@ -5,6 +5,7 @@
  */
 import { plainAddress } from './page-address.js';
 import { addressParts, staysWhere, askedMove, movePage } from './move-page.js';
+import { WAITS } from '../github.js';
 import { withLast } from '../place.js';
 import { askFirst } from './own-dialogs.js';
 
@@ -102,7 +103,7 @@ export function wireAddress(m, deps) {
       const top = here.endsWith(place) ? here.slice(0, -place.length).replace(/^\/+/, '') : '';
       const next = plainAddress(input.value);
       const { made, along } = await deps.sending(async () => {
-        const made = await movePage({ ...at, to: look.to, hosts: [url.host], top, host: url.hostname, heads });
+        const made = await movePage({ ...at, to: look.to, hosts: [url.host], top, host: url.hostname, heads, onWait: () => { status.textContent = WAITS; } });
         return { made, along: service !== 'can' || await carryAll(deps.ask, { repo: deps.repo, branch: deps.branch, from: deps.path, to: made.path }) };
       });
       const href = withLast(url.pathname, last, next) || made.href;

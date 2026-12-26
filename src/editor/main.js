@@ -20,6 +20,7 @@ import { sendButton, measureButton, measureBare, lookStyle } from './button-look
 import { readOldForm, wordsKept, oldFormLine, MAKE_IT_WORK, leftOutLine } from './old-form.js';
 import {
   makeGh, getFile, resolvePageFile, editFile, putFile, putBinaryFile, commitFiles, commitFresh, deployStory, branchHead,
+  patient, WAITS,
 } from '../github.js';
 import { publishSet, setStepText, setConflictText, SET_FILES_MAX } from './publish-set.js';
 import { waitingPages, dropPage, keptFor, wayNow, wayOffered, setWay, WAYS, togetherLabel, leaveIsSafe, backLine, NO_ROOM_TEXT, wayShowsWaiting, showWaitingLater, waitingLaterOpens } from './waiting.js';
@@ -102,7 +103,7 @@ import { pageAddress } from './page-address.js';
 import { takeBase, readAttrs } from './baselines.js';
 import { notDone, whyNot, said } from './plain-failure.js';
 import { pictureNotAdded } from './picture-not-added.js';
-import { saveMenuEverywhere, menuPages, menuStepText, MENU_PAGES_MAX, MENU_SAME } from './menu-save.js';
+import { saveMenuEverywhere, menuPages, menuStepText, MENU_SAME } from './menu-save.js';
 import { menuLinks, rewriteMenu, placeForNew, placeInRows } from './menu-links.js';
 import { restoreMessage, restoreSheetLine, pageRestoredLine, restoreNote, restoreStart, restoreHolds, restoreMark, readRestoreMark, differsFromNow, historyIntro,
   RESTORE_KEPT, RESTORE_NOTHING_SHOWN, RESTORE_DEPLOY_NAME, RESTORE_NOT_WHOLE, RESTORE_SUGGEST_NOTE, RESTORE_SUGGEST_NOTHING, RESTORE_UNDONE, RESTORE_NOT_READ,
@@ -5293,15 +5294,19 @@ async function confirmOverwrites(localEdits) {
 /** Apply shared-partial edits to every page that carries those keys, in one commit, made on the very files that were read (commitFresh). */
 async function publishPartials(edits, noteMsg = '') {
   // As many pages as one change of the site holds at a time (menu-save.js); an edit that is there already is no edit, so a second press goes on where the first one stopped.
-  for (let from = 0, more = true; more; from += MENU_PAGES_MAX) {
-    ({ more } = await commitFresh(state.gh, cfg.repo, cfg.branch || 'main', async ({ list, read }) => {
+  const slow = patient(state.gh, { onWait: () => setStatus(WAITS, 'saving') }), done = new Set();
+  for (let more = true; more; ) {
+    let pages = [];
+    ({ more } = await commitFresh(slow, cfg.repo, cfg.branch || 'main', async ({ list, read }) => {
       const tree = await list(), files = [];
-      for (const path of menuPages(tree, from)) {
+      pages = menuPages(tree, done);
+      for (const path of pages) {
         const file = await read(path, tree.tree.find(t => t.path === path).sha), { html, applied } = applyEdits(file.text, edits);
         if (applied.length && html !== file.text) files.push({ path, text: (file.bom ? '\ufeff' : '') + html });
       }
-      return { files, more: menuPages(tree, from + MENU_PAGES_MAX).length > 0, message: noteMsg || `Update shared content on ${files.length} page${files.length > 1 ? 's' : ''} (via Kiln)` };
+      return { files, more: menuPages(tree, new Set([...done, ...pages])).length > 0, message: noteMsg || `Update shared content on ${files.length} page${files.length > 1 ? 's' : ''} (via Kiln)` };
     }));
+    for (const p of pages) done.add(p);
   }
 }
 
@@ -9857,6 +9862,7 @@ function pageSettingsPanel() {
         // The page is gone, so the panel that offered Publish and Delete for it
         // goes too. One dialog says what happens next (own-dialogs.js), and
         // however it is put away the person leaves for the home page.
+        if (cfg.worker) ask('/page/moved', { method: 'POST', body: { repo: cfg.repo, from: state.page.path, gone: true } }).catch(() => {});   // comments on it wait for nobody any more
         const gone = ownDialogCopy('page-deleted', { path: state.page.path, listed, took });
         if (m.isConnected) m._kilnClose();
         // "Bring it back" there leaves them where they are: on the page, which is a page again.

@@ -61,6 +61,10 @@ test('the page leaves the sitemap, whole, whatever address the sitemap was writt
   assert.equal(withoutFromSitemap(all, 'about.html'), map(url('/'), url('/about/team/')));
   assert.equal(withoutFromSitemap(all, 'about/index.html'), map(url('/'), url('/about/team/')));
   assert.equal(withoutFromSitemap(all, 'index.html'), all);
+  // A comment that holds a tag is a comment: it stays whole.
+  const noted = all.replace('<url>', '<!-- sample: <url> -->\n  <url>');
+  assert.equal(withoutFromSitemap(noted, 'about.html'), map(url('/'), url('/about/team/')).replace('<url>', '<!-- sample: <url> -->\n  <url>'));
+  assert.equal(withoutFromSitemap(`<!-- ${all}`, 'about.html'), `<!-- ${all}`);
   assert.equal(withoutFromSitemap(all, 'gone.html'), all);
 });
 

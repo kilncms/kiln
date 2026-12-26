@@ -121,7 +121,7 @@ import { handleGithubWebhook, sweepHosting, publishOwed, previewDecided } from '
 import { VIA_KILN } from './prepare.js';
 import { inKeepOrg, keepsReady, keptStands } from './keeps.js';
 import { bringOn } from './bring.js';
-import { waitsForOwner, waitingDone, sendWaiting, pruneWaiting, suggestionItem, commentItem, ownPath } from './waiting-notices.js';
+import { waitsForOwner, waitingDone, waitingMoved, sendWaiting, pruneWaiting, suggestionItem, commentItem, ownPath } from './waiting-notices.js';
 import { sweepBrings, sweepRegistrations, sweepRenewals, notePublish, sendCardFailedNotes, writeDailyTotals } from './cloud.js';
 import { billingOn, keepPricesFresh } from './billing.js';
 import { customerMailOn, sendMail, mailAddress, signInLinkMail } from './mail.js';
@@ -2210,10 +2210,16 @@ function commentKey(repo, page, id) {
  * `ask`, nothing is done: the answer says that this service can.
  */
 async function pageMoved(request, env) {
-  const { repo, branch = 'main', from: was, to: now, part = 'people', skip = 0, ask } = await request.json().catch(() => ({}));
+  const { repo, branch = 'main', from: was, to: now, part = 'people', skip = 0, ask, gone } = await request.json().catch(() => ({}));
   if (!(await requirePush(request, repo, env))) return forbidden(request, env, repo);
   if (ask) return json({ ok: true });
   const from = normalizePagePath(was), to = normalizePagePath(now);
+  // The page was deleted: comments on it wait for nobody any more (the dashboard's card, the email).
+  if (gone === true) {
+    if (!from || !isHtmlPath(from)) return json({ error: 'bad path' }, 400);
+    await waitingMoved(env, { names: [repo, ...(await shelf(env, repo)).names], from });
+    return json({ ok: true });
+  }
   if (!from || !to || from === to || ![from, to].every(p => isHtmlPath(p) && !isSensitivePath(p))) return json({ error: 'bad path' }, 400);
   if (typeof branch !== 'string' || branch.includes('..') || !/^[\w./-]{1,100}$/.test(branch)) return json({ error: 'bad ref' }, 400);
   if (!['people', 'comments', 'suggestions', 'schedules'].includes(part) || !Number.isInteger(skip) || skip < 0) return json({ error: 'bad part' }, 400);
@@ -2224,7 +2230,7 @@ async function pageMoved(request, env) {
     if (r.status === 404) return json({ error: 'the page is not at that address yet', code: 'not_there' }, 409);
     if (!r.ok) return json({ error: 'could not look at the site' }, 502);
   }
-  return json({ ok: true, ...await carryAlong(env, { repo, from, to, part, skip }, { shelf, shelfEntries, shelfRead, commentKey, keepExpiry, pathInScope, withPeopleLock, getPeople, peopleHome, tokensOf }) });
+  return json({ ok: true, ...await carryAlong(env, { repo, from, to, part, skip }, { shelf, shelfEntries, shelfRead, commentKey, keepExpiry, pathInScope, withPeopleLock, getPeople, peopleHome, tokensOf, waitingMoved }) });
 }
 
 /** Validate a comment write. Returns { error } or the normalized { page, text, anchor }.

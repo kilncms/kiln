@@ -40,24 +40,24 @@ function toTop(doc, rel) {
 
 /**
  * The page with this icon, the same text when it has it, or null when the page
- * has no head to write it in. `rel` is the page's path from the top of the
+ * has no head and no title to write it at. `rel` is the page's path from the top of the
  * site, `stamp` names the icon's files (iconPath).
  */
 export function withIcon(html, { rel, stamp }) {
   const raw = String(html ?? ''), doc = parse(raw, { sourceCodeLocationInfo: true });
   const head = all(doc, n => n.tagName === 'head')[0]?.sourceCodeLocation;
-  if (!head?.startTag) return null;
   const old = all(doc, n => n.tagName === 'link' && NAMES_ICON.test(attr(n, 'rel') || '') && n.sourceCodeLocation);
   const top = toTop(doc, rel), eol = /\r\n/.test(raw) ? '\r\n' : '\n';
   const id = old.map(n => attr(n, 'id')).find(Boolean);   // a script of the page may ask for it by name
   const lines = ICON_FILES.map(({ px, line }, i) => { const l = line(top + iconPath(stamp, px)); return !i && id ? l.replace('<link ', () => `<link id="${emitAttrValue(id, '"')}" `) : l; });
-  const title = all(doc, n => n.tagName === 'title').find(n => n.sourceCodeLocation?.endTag && n.sourceCodeLocation.startOffset < (head.endOffset ?? Infinity));
+  const title = all(doc, n => n.tagName === 'title').find(n => n.sourceCodeLocation?.endTag && n.parentNode?.tagName === 'head');
   const cuts = old.map((n) => {
     const { startOffset, endOffset } = n.sourceCodeLocation;
     const before = /(?:\r?\n)?[ \t]*$/.exec(raw.slice(0, startOffset))[0], alone = /^[ \t]*(?:\r?\n|$)/.test(raw.slice(endOffset));
     return { start: startOffset - (alone ? before.length : 0), end: endOffset, lead: alone && /\n/.test(before) ? before : '' };
   }).sort((a, b) => a.start - b.start);
-  const first = cuts[0], at = first ? first.start : title?.sourceCodeLocation.endOffset ?? head.startTag.endOffset;
+  const first = cuts[0], at = first ? first.start : title?.sourceCodeLocation.endOffset ?? head?.startTag?.endOffset;
+  if (at === undefined) return null;
   const lead = first ? first.lead : `${eol}  `;
   let out = raw.slice(0, at) + lines.map(l => lead + l).join(''), from = first ? first.end : at;
   for (const c of cuts.slice(1)) { out += raw.slice(from, c.start); from = Math.max(from, c.end); }

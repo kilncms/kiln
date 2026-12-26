@@ -62,6 +62,7 @@ export async function carryAlong(env, { repo, from, to, part = 'people', skip = 
       for (const old of new Set([e.key, e.home])) if (old && old !== key) await env.KILN.delete(old);
       moved++;
     });
+    await t.waitingMoved(env, { names: [repo, ...names], from, to });
     return { moved, next: moved && entries.length >= COMMENTS_AT_ONCE ? { part: 'comments' } : { part: 'suggestions', skip: 0 } };
   }
   if (part === 'suggestions') {

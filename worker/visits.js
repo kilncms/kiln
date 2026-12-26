@@ -66,13 +66,16 @@ export const zoneOr = (zone, or = 'America/New_York') => {
   try { new Intl.DateTimeFormat('en-CA', { timeZone: zone }); return zone; } catch { return or; }
 };
 
+/** Could this name a person, or open something of theirs? An email address, a long number, a key. Such a part of an address is never kept. */
+const private_ = (s) => /@/.test(s) || /\d{9,}/.test(s) || /[0-9a-f]{16,}/i.test(s) || /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-/i.test(s) || /^(?=.*\d)(?=.*[a-z])[a-z\d~+=.%]{24,}$/i.test(s);
+
 /** A page's address as one name: /about.html, /about/ and /about/index.html are /about. Null for what is no address. */
 export function pageName(v) {
   if (typeof v !== 'string' || !v.startsWith('/') || v.length > 600) return null;
   let p = v.split(/[?#]/)[0];
   try { p = decodeURIComponent(p); } catch { /* left as it came */ }
   p = p.replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g, '').replace(/\/{2,}/g, '/')
-    .replace(/(^|\/)index\.html?$/i, '$1').replace(/\.html?$/i, '').replace(/\/+$/, '');
+    .replace(/(^|\/)index\.html?$/i, '$1').replace(/\.html?$/i, '').replace(/\/+$/, '').split('/').map(s => (private_(s) ? '…' : s)).join('/');
   return [...(p || '/')].slice(0, 120).join('');
 }
 
@@ -84,7 +87,7 @@ export function readVisit(text) {
   const page = pageName(b.path);
   if (!page) return null;
   const host = typeof b.from === 'string' ? b.from.toLowerCase().replace(/^(?:www|m|l|lm|out|amp)\./, '') : '';
-  const tag = typeof b.tag === 'string' && TAG.test(b.tag.trim()) ? b.tag.trim() : '';
+  const tag = typeof b.tag === 'string' && TAG.test(b.tag.trim()) && !private_(b.tag) ? b.tag.trim() : '';
   return { repo: b.repo, page, visit: b.first === true, from: tag || (HOST.test(host) ? host : ''), on: b.phone === true ? 'phone' : 'computer' };
 }
 

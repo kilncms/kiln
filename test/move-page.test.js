@@ -132,7 +132,11 @@ test('two people at once: worked out again from what is there, and a name taken 
 
 test('which host: its own answer counts before the file', () => {
   const files = new Map([['_redirects', 1]]);
-  assert.deepEqual([byRules({ files, heads: GITHUB }), byRules({ files, heads: null }), byRules({ files: new Map(), heads: NETLIFY }), byRules({ files: new Map(), heads: null }), byRules({ files: new Map(), heads: new Headers({ server: 'cloudflare' }) })], [false, true, true, false, true]);
+  assert.deepEqual([byRules({ files, heads: GITHUB }), byRules({ files, heads: null }), byRules({ files: new Map(), heads: NETLIFY }), byRules({ files: new Map(), heads: null }), byRules({ files: new Map(), heads: new Headers({ server: 'cloudflare', 'cache-control': 'public, max-age=0, must-revalidate' }) })], [false, true, true, false, true]);
+  // Cloudflare in front of a host that says nothing of itself: not certain, so the old address keeps a small page, which works everywhere.
+  const veiled = new Headers({ server: 'cloudflare', 'cache-control': 'max-age=600' });
+  assert.deepEqual([byRules({ files: new Map(), heads: veiled }), byRules({ files: new Map([['_headers', 1]]), heads: veiled }), byRules({ files: new Map(), host: 'x.pages.dev', heads: veiled })], [false, true, true]);
+  assert.equal(byRules({ files: new Map(), heads: new Headers({ server: 'cloudflare', 'x-do-app-origin': 'a' }) }), false);
 });
 
 test('History goes on with the page as it was at its old address; it is not among the deleted pages', () => on(SITE(), async (g, gh) => {

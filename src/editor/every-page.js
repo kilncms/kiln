@@ -10,7 +10,7 @@
  *
  * Pure of the page, and tested in node.
  */
-import { commitFresh } from '../github.js';
+import { commitFresh, patient } from '../github.js';
 import { MENU_PAGES_MAX } from './menu-save.js';
 
 const AT_ONCE = 6;
@@ -64,27 +64,30 @@ const readable = (read, p) => read(p.path, p.sha).catch(err => { if (err.status 
 export async function changeEveryPage({ gh, repo, branch, root = '', here = '', change, message, along = [], onStep = () => {}, wait }) {
   onStep({ step: 'finding' });
   const sum = { changed: [], same: 0, left: 0, of: 0, looked: 0, tries: 0, commit: null };
-  for (let from = 0; from === 0 || from < Math.min(sum.of, ALL_MAX); from += MENU_PAGES_MAX) {
+  const slow = patient(gh, { onWait: () => onStep({ step: 'waiting' }), wait }), done = new Set();   // by name: somebody may add or delete a page meanwhile
+  for (let more = true; more; ) {
     let part;
-    try { part = await some({ gh, repo, branch, root, here, change, message, along: sum.commit ? [] : along, onStep, wait, from }); }
+    try { part = await some({ gh: slow, repo, branch, root, here, change, message, along: sum.commit ? [] : along, onStep, wait, done }); }
     catch (err) { if (!sum.commit) throw err; return { ...sum, err }; }
     if (part.tooMany) return { ...sum, tooMany: true };
-    sum.changed.push(...part.changed); sum.same += part.same; sum.left += part.left; sum.looked += part.looked; sum.of = part.of; sum.tries = Math.max(sum.tries, part.tries || 1);
+    sum.changed.push(...part.changed); sum.same += part.same; sum.left += part.left; sum.looked += part.paths.length; sum.of = Math.max(part.of, sum.looked); sum.tries = Math.max(sum.tries, part.tries || 1);
     sum.commit = part.commit || sum.commit;
+    for (const p of part.paths) done.add(p);
+    more = part.more;
   }
   return sum;
 }
 
-/** One change of them: the pages from `from` on, as many as one change holds. */
-function some({ gh, repo, branch, root, here, change, message, along, onStep, wait, from }) {
+/** One change of them: as many of the pages not `done` as one change holds. */
+function some({ gh, repo, branch, root, here, change, message, along, onStep, wait, done }) {
   return commitFresh(gh, repo, branch, async ({ list, read }) => {
     const tree = await list();
-    if (tree?.truncated) return { files: [], tooMany: true, changed: [], same: 0, left: 0, of: 0, looked: 0 };
-    const { pages: all, of } = everyPage(tree, { root, here }), pages = all.slice(from, from + MENU_PAGES_MAX);
+    if (tree?.truncated) return { files: [], tooMany: true, changed: [], same: 0, left: 0, of: 0, paths: [] };
+    const { pages: all, of } = everyPage(tree, { root, here }), open = all.filter(p => !done.has(p.path)).slice(0, ALL_MAX - done.size), pages = open.slice(0, MENU_PAGES_MAX);
     const files = [], changed = [];
     let same = 0, left = 0;
     for (let i = 0; i < pages.length; i += AT_ONCE) {
-      onStep({ step: 'reading', done: from + Math.min(i + AT_ONCE, pages.length), of: all.length });
+      onStep({ step: 'reading', done: done.size + Math.min(i + AT_ONCE, pages.length), of: done.size + open.length });
       const six = pages.slice(i, i + AT_ONCE), got = await Promise.all(six.map(p => readable(read, p)));
       for (const [j, f] of got.entries()) {
         const after = f && change(f.text, six[j].rel);
@@ -95,6 +98,6 @@ function some({ gh, repo, branch, root, here, change, message, along, onStep, wa
       }
     }
     if (files.length) { onStep({ step: 'committing', pages: files.length }); files.push(...along); }
-    return { files, message: message(`${changed.length} page${changed.length === 1 ? '' : 's'}`), changed, same, left, of, looked: pages.length };
+    return { files, message: message(`${changed.length} page${changed.length === 1 ? '' : 's'}`), changed, same, left, of, paths: pages.map(p => p.path), more: open.length > pages.length };
   }, wait ? { wait } : {});
 }

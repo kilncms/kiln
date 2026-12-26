@@ -142,10 +142,28 @@ test('menu: a site of more pages than one change holds has it on every page, in 
   // Stopped after the first of them: what is written stays, that is known, and the same save goes on.
   const other = fakeRepo(site(240));
   let n = 0;
-  other.refuseWhen(({ method }) => method === 'PATCH' && ++n === 2);
-  await assert.rejects(save(other), (err) => { assert.equal(err.partly, 100); return true; });
+  const broken = { ...other, gh: { request: (m, p, b) => { if (m === 'PATCH' && ++n === 2) throw Object.assign(new Error('GitHub 502: '), { status: 502 }); return other.gh.request(m, p, b); } } };
+  await assert.rejects(save(broken), (err) => { assert.equal(err.partly, 100); return true; });
   const rest = await save(other);
   assert.ok([...other.live().values()].every(t => t.includes('Visit us')), `${rest.changed.length}`);
+});
+
+test('menu: 230 pages through a service that takes 120 requests a minute: it waits, says so, and every page has it', async () => {
+  const repo = fakeRepo(site(230));
+  let used = 0, waits = 0; const said = [];
+  const gh = { request: (...a) => { if (++used > 120) throw Object.assign(new Error('GitHub 429: '), { status: 429, data: { code: 'too_often', retry_after: 60 } }); return repo.gh.request(...a); } };
+  const out = await saveMenuEverywhere({ gh, repo: 'o/r', branch: 'main', menuKey: 'main', newInner: NEW_MENU, applyEdits, onStep: (s) => said.push(menuStepText(s)), wait: async (ms) => { if (ms > 60000) { waits++; used = 0; } } });
+  assert.deepEqual([out.changed.length, waits], [230, 2]);
+  assert.ok([...repo.live().values()].every(t => t.includes('Visit us')));
+  assert.ok(said.includes('This site has many pages, so this goes on in a minute. Please leave this page open.'));
+});
+
+test('menu: a page added or deleted between two changes of a large site leaves no other page out', async () => {
+  const repo = fakeRepo(site(150));
+  let k = 0;
+  const gh = { request: async (m, p, b) => { const r = await repo.gh.request(m, p, b); if (m === 'PATCH' && ++k === 1) { repo.publish('index.html', null); repo.publish('added.html', pageHtml('new')); } return r; } };
+  await saveMenuEverywhere({ gh, repo: 'o/r', branch: 'main', menuKey: 'main', newInner: NEW_MENU, applyEdits, wait: async () => {} });
+  assert.deepEqual([...repo.live()].filter(([, t]) => !t.includes('Visit us')).map(([p]) => p), []);
 });
 
 test('menu: only web pages are looked at, a hundred at the most', () => {

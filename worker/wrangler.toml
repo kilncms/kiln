@@ -226,6 +226,10 @@ routes = [{ pattern = "forms-staging.kilncms.com", custom_domain = true }]
 [env.staging.observability]
 enabled = true
 
+[env.staging.observability.logs]
+enabled = true
+invocation_logs = false
+
 [env.staging.vars]
 # Staging site origins (preview deploys + localhost for `npm run dev`).
 ALLOWED_ORIGINS = "https://staging.kilncms.com,https://kiln-demo.pages.dev,http://localhost:8788,http://localhost:8787,http://127.0.0.1:8788"
@@ -432,6 +436,12 @@ routes = [{ pattern = "auth.kilncms.com", custom_domain = true }, { pattern = "f
 
 [env.production.observability]
 enabled = true
+
+# No line for each request: a visitor's page opened (POST /visit, visits.js) is a request like any other, and such a line has
+# its address and may have the visitor's. What this service itself writes (console) is kept as before.
+[env.production.observability.logs]
+enabled = true
+invocation_logs = false
 
 [env.production.vars]
 ALLOWED_ORIGINS = "https://demo.kilncms.com,https://kiln-demo.pages.dev,https://kiln-demo-mr.pages.dev,https://npu-i-site.pages.dev,https://app.kilncms.com"

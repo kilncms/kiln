@@ -48,6 +48,33 @@ export function makeGh(opts) {
   return { request };
 }
 
+/**
+ * The same `gh` for a change that reads many pages. The Kiln service takes so
+ * many requests a minute from one person; when it says so (429, `too_often`),
+ * that one request is made again a minute later, and so are those beside it,
+ * instead of the whole change stopping. The service refuses before it does
+ * anything, so asking again is safe for a write too. Every other answer is
+ * passed on as it is. `onWait` is told when a wait begins.
+ */
+export function patient(gh, { onWait = () => {}, wait = (ms) => new Promise(r => setTimeout(r, ms)), times = 6 } = {}) {
+  let pause = null;
+  return { ...gh, async request(...asked) {
+    for (let n = 1; ; n++) {
+      while (pause) await pause;
+      try { return await gh.request(...asked); }
+      catch (err) {
+        if (err.status !== 429 || err.data?.code !== 'too_often' || n >= times) throw err;
+        if (!pause) {
+          onWait();
+          pause = Promise.resolve(wait((Math.min(Number(err.data.retry_after) || 60, 120) + 1) * 1000)).then(() => { pause = null; });
+        }
+      }
+    }
+  } };
+}
+/** What a person reads during such a wait. */
+export const WAITS = 'This site has many pages, so this goes on in a minute. Please leave this page open.';
+
 // ─── UTF-8-safe base64 ───────────────────────────────────────────────────────
 
 export function encodeContent(text) {

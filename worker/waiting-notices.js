@@ -125,6 +125,19 @@ export async function waitingDone(env, { names, item }) {
   } catch (e) { if (!notReady(e)) say('waiting_not_cleared', e); }
 }
 
+/** The page `from` has the address `to` now, or is gone (no `to`): the comments that wait there go along, or wait for nobody any more. Never throws. */
+export async function waitingMoved(env, { names, from, to = null }) {
+  if (!waitingNoticesOn(env)) return;
+  const { holes, args } = named(names), old = `:${encodeURIComponent(from)}`;
+  if (!args.length) return;
+  const here = `item LIKE 'c:%' AND substr(item, -length(?)) = ? AND site_id IN (SELECT id FROM sites WHERE lower(repo) IN (${holes}))`;
+  try {
+    const db = env.kiln_cloud;
+    await (to === null ? db.prepare(`DELETE FROM waiting_items WHERE ${here}`).bind(old, old, ...args)
+      : db.prepare(`UPDATE OR REPLACE waiting_items SET item = substr(item, 1, length(item) - length(?)) || ? WHERE ${here}`).bind(old, `:${encodeURIComponent(to)}`, old, old, ...args)).run();
+  } catch (e) { if (!notReady(e)) say('waiting_not_moved', e); }
+}
+
 /** A site was removed. Never throws. */
 export async function forgetWaiting(env, siteId) {
   if (!env?.kiln_cloud || !siteId) return;

@@ -9,6 +9,7 @@
  */
 import { NOTICE_COLORS, NOTICE_MAX, contrast, isOver, noticeHtml, noticeLink, noticeText, readNotice, todayHere, withNotice } from '../site-notice.js';
 import { NOTICE_MARK, indexHtml } from '../engine.js';
+import { WAITS } from '../github.js';
 import { hrefOf } from './new-from-site.js';
 import { saveNoticeEverywhere } from './notice-save.js';
 import { ALL_MAX } from './every-page.js';
@@ -80,6 +81,7 @@ function siteColor(chrome) {
 const pagesOf = (n) => `${n} ${n === 1 ? 'page' : 'pages'}`;
 export function noticeStep(step) {
   if (step.step === 'reading') return `Reading the site’s pages… ${step.done} of ${step.of}`;
+  if (step.step === 'waiting') return WAITS;
   if (step.step === 'committing') return `Saving ${pagesOf(step.pages)} as one change…`;
   return 'Finding the site’s pages…';
 }

@@ -8,7 +8,8 @@ import { pageRecord } from '../src/editor/saved-edits.js';
 import { planSet } from '../src/editor/publish-set.js';
 import { repoInMemory } from './repo-in-memory.js';
 import { commitFresh } from '../src/github.js';
-import { menuPages, MENU_PAGES_MAX } from '../src/editor/menu-save.js';
+import { menuPages } from '../src/editor/menu-save.js';
+import { patient, WAITS } from '../src/github.js';
 import { applyEdits } from '../src/engine.js';
 import { said, whyNot } from '../src/editor/plain-failure.js';
 
@@ -148,14 +149,14 @@ test('a shared part goes into every page as the pages are when it is written', a
   const repo = repoInMemory({ 'index.html': foot('Mon to Fri'), 'menu.html': foot('Mon to Fri', '<p data-cms="soup">Soup $4</p>'), 'plain.html': '<html><body><p>None.</p></body></html>' });
   let done = false;
   repo.beforeEach(({ method, path }) => { if (!done && method === 'POST' && path.endsWith('/git/trees')) { done = true; repo.publish('menu.html', foot('Mon to Fri', '<p data-cms="soup">Soup $5</p>')); } });
-  const run = new Function('state', 'cfg', 'commitFresh', 'applyEdits', 'menuPages', 'MENU_PAGES_MAX', `${body}; return publishPartials;`)({ gh: repo.gh }, { repo: 'o/r', branch: 'main' }, commitFresh, applyEdits, menuPages, MENU_PAGES_MAX);
+  const run = new Function('state', 'cfg', 'commitFresh', 'applyEdits', 'menuPages', 'patient', 'WAITS', 'setStatus', `${body}; return publishPartials;`)({ gh: repo.gh }, { repo: 'o/r', branch: 'main' }, commitFresh, applyEdits, menuPages, patient, WAITS, () => {});
   await run([{ key: 'foot_hours', html: 'Every day' }]);
   assert.equal(repo.live().get('menu.html'), foot('Every day', '<p data-cms="soup">Soup $5</p>'), 'the new price stays');
   assert.equal(repo.live().get('index.html'), foot('Every day'));
   assert.equal([...repo.commits.values()].filter(c => c.message === 'Update shared content on 2 pages (via Kiln)').length, 2, 'worked out twice, live once');
   // A site of more pages than one change holds: every page has it, and a byte order mark stays.
   const big = repoInMemory(Object.fromEntries(Array.from({ length: 130 }, (_, i) => [`p${i}.html`, (i === 129 ? '\ufeff' : '') + foot('Mon to Fri')])));
-  await new Function('state', 'cfg', 'commitFresh', 'applyEdits', 'menuPages', 'MENU_PAGES_MAX', `${body}; return publishPartials;`)({ gh: big.gh }, { repo: 'o/r', branch: 'main' }, commitFresh, applyEdits, menuPages, MENU_PAGES_MAX)([{ key: 'foot_hours', html: 'Every day' }]);
+  await new Function('state', 'cfg', 'commitFresh', 'applyEdits', 'menuPages', 'patient', 'WAITS', 'setStatus', `${body}; return publishPartials;`)({ gh: big.gh }, { repo: 'o/r', branch: 'main' }, commitFresh, applyEdits, menuPages, patient, WAITS, () => {})([{ key: 'foot_hours', html: 'Every day' }]);
   assert.equal([...big.live().values()].filter(t => t.includes('Every day')).length, 130);
   assert.equal(big.live().get('p129.html'), '\ufeff' + foot('Every day'));
 });
