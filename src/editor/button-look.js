@@ -4,8 +4,10 @@
  *
  * A site colours its buttons in ways the new one would miss: `input[type=submit]` in a WordPress theme, a class or an
  * id in a builder's copy. So the old button is measured as it stands on the page, the new one too, and what differs is
- * written on the new button itself, as a style="…" in the page's file. A button nobody has styled carries nothing: a
- * Kiln form has a plain look of its own (forms-panel.js FORM_LOOK_CSS).
+ * written on the new button itself, as a style="…" in the page's file. A third one is measured beside them, which no
+ * rule of the site reaches: what the old button has in common with it is the browser's doing and not the site's (each
+ * browser draws a plain button in its own way, in its own small letters), and is left out. A button nobody has styled
+ * carries nothing: a Kiln form has a plain look of its own (forms-panel.js FORM_LOOK_CSS).
  *
  * lookStyle is pure, and tested in node; the measuring is tested in a browser (scripts/ui-check.mjs "old form").
  */
@@ -69,25 +71,38 @@ export function measureButton(button) {
   }
 }
 
-const sides = (look, what) => SIDES.map(s => look[`${what}-${s}`]);
-
-/** True for a button with a look of its own: something is drawn behind or round its words, and it is not the browser's grey one. */
-export function hasLook(look) {
-  if (!look) return false;
-  const borders = sides(look, 'border'), grey = /^rgb\((239, 239, 239|240, 240, 240|107, 107, 107)\)$/.test(look['background-color']);
-  if (borders.every(b => / outset /.test(b)) && (grey || isClear(look['background-color'])) && look['background-image'] === 'none') return false;
-  return !isClear(look['background-color']) || look['background-image'] !== 'none' || (look['box-shadow'] || 'none') !== 'none'
-    || borders.some(b => b !== '0' && !isClear(b.replace(/^\S+ \S+ /, '')));
+/** The same button as the browser draws it by itself, without any rule of the site's: measured where the old one stands, and gone again. */
+export function measureBare(button) {
+  const bare = button.ownerDocument.createElement(button.tagName);
+  bare.type = 'submit';
+  if (bare.tagName === 'INPUT') bare.value = button.value; else bare.textContent = button.textContent.trim();
+  bare.setAttribute('style', 'all:revert !important;position:absolute !important');
+  button.after(bare);
+  try { return measureButton(bare); } finally { bare.remove(); }
 }
 
+const sides = (look, what) => SIDES.map(s => look[`${what}-${s}`]);
+
+/** True for a button with a look of its own: the site has drawn something behind or round its words. `bare`: the browser's own button (measureBare). */
+export function hasLook(look, bare) {
+  if (!look || !bare) return false;
+  const own = (p) => look[p] !== bare[p];
+  return (own('background-color') && !isClear(look['background-color'])) || look['background-image'] !== 'none' || (own('box-shadow') && look['box-shadow'] !== 'none')
+    || SIDES.some(s => own(`border-${s}`) && look[`border-${s}`] !== '0' && !isClear(look[`border-${s}`].replace(/^\S+ \S+ /, '')));
+}
+
+// Carried whoever set them, once there is a look to carry: words that were black by themselves on a yellow button must
+// not turn white with the page's, and corners nobody rounded were square.
+const ALWAYS = new Set(['color', 'border-radius']);
+
 /** The style="…" that gives a button that looks like `now` the look of `was`: '' when there is nothing to carry. */
-export function lookStyle(was, now) {
-  if (!hasLook(was) || !now) return '';
-  const out = [];
-  for (const p of ['background-color', 'background-image', ...LETTERS, 'border-radius', 'box-shadow']) if (was[p] && was[p] !== now[p]) out.push(`${p}:${was[p]}`);
+export function lookStyle(was, now, bare) {
+  if (!now || !hasLook(was, bare)) return '';
+  const out = [], own = (p) => was[p] !== bare[p];
+  for (const p of ['background-color', 'background-image', ...LETTERS, 'border-radius', 'box-shadow']) if (was[p] && was[p] !== now[p] && (own(p) || ALWAYS.has(p))) out.push(`${p}:${was[p]}`);
   for (const what of ['border', 'padding']) {
     const a = sides(was, what), b = sides(now, what);
-    if (a.every((v, i) => v === b[i])) continue;
+    if (a.every((v, i) => v === b[i]) || !SIDES.some(s => own(`${what}-${s}`))) continue;
     if (a.every(v => v === a[0])) out.push(`${what}:${a[0]}`);
     else if (what === 'padding') out.push(`padding:${a[0] === a[2] && a[1] === a[3] ? `${a[0]} ${a[1]}` : a.join(' ')}`);
     else SIDES.forEach((s, i) => out.push(`border-${s}:${a[i]}`));

@@ -16,7 +16,7 @@
 import DOMPurify from 'dompurify';
 import { indexHtml, applyEdits, attrNameAllowed, pageFileCandidates, editHead, readHead, readValues, findNthTag, annotateNthTag, appendIntoNthTag, insertAfterNthTag, removeAnnotations, removeKilnSection, replaceKilnForm, removeKilnForm, kilnFormNeverClosed, formSign, oldFormSwap, replaceOldForm, oldFormAfter } from '../engine.js';
 import { FORM_TYPES, FORM_TEMPLATES, fromTemplate, formForService, formProblem, formHtml as kilnFormHtml, formSection, buttonTextOf, buttonLookOf, pageHasForm, offFormsOn, formsBroughtBack, formIsBehind, FORM_LOOK_CSS } from './forms-panel.js';
-import { sendButton, measureButton, lookStyle } from './button-look.js';
+import { sendButton, measureButton, measureBare, lookStyle } from './button-look.js';
 import { readOldForm, wordsKept, oldFormLine, MAKE_IT_WORK, leftOutLine } from './old-form.js';
 import {
   makeGh, getFile, resolvePageFile, editFile, putFile, putBinaryFile, commitFiles, commitFresh, deployStory, branchHead,
@@ -9984,7 +9984,7 @@ function makeItWork(old) {
 
 /** The new form in the old one's place: shown now, and in the page's file at Publish. */
 function swapOldForm(old, form, button, mark) {
-  const made = (look) => kilnFormHtml({ id: mark, fields: form.fields, button, look }, ''), wasSend = sendButton(old.el), looked = wasSend && measureButton(wasSend);
+  const made = (look) => kilnFormHtml({ id: mark, fields: form.fields, button, look }, ''), wasSend = sendButton(old.el), looked = wasSend && measureButton(wasSend), bare = looked && measureBare(wasSend);
   let markup = made('');
   const wrap = document.createElement('div');
   wrap.innerHTML = oldFormSwap(state.page.text, old.at, markup, wordsKept)?.html || '';
@@ -9992,7 +9992,7 @@ function swapOldForm(old, form, button, mark) {
   if (!now || !old.el.isConnected) { setStatus('That form is not in the page’s file any more. Load the page again and press the form once more.', 'error'); return; }
   old.el.replaceWith(now);
   // The new button looks as the old one did (button-look.js): both are measured on this page, and what differs is written on it.
-  const send = sendButton(now.querySelector(KILN_FORM)), look = looked && send ? lookStyle(looked, measureButton(send)) : '';
+  const send = sendButton(now.querySelector(KILN_FORM)), look = looked && send ? lookStyle(looked, measureButton(send), bare) : '';
   if (look) { send.setAttribute('style', look); markup = made(look); }
   const op = { op: 'swapForm', at: old.at, html: markup, key: `form_${mark}`, name: form.name, form, button, look, formId: mark };
   now.querySelectorAll('[data-cms]').forEach(n => decorateField(n, n.getAttribute('data-cms')));
