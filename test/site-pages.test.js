@@ -10,7 +10,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { astroRoutes, adapterRoutes, sameSiteLinks, sitemapLocs, locPaths, pageKey, readPage, hrefsIn, builtPages } from '../src/editor/site-pages.js';
+import { astroRoutes, adapterRoutes, sameSiteLinks, sitemapLocs, locPaths, pageKey, readPage, hrefsIn, builtPages, linkBook } from '../src/editor/site-pages.js';
 
 const REPO_FILES = [
   'astro.config.mjs', 'package.json', 'public/kiln.html', 'public/_headers', 'public/assets/kiln.js', 'public/terms.html', 'public/old/index.html',
@@ -155,4 +155,37 @@ test('builtPages: no more than sixty addresses are asked for, however many the s
   const chain = Object.fromEntries(Array.from({ length: 300 }, (_, i) => [i ? `/c${i}/` : '/', html(`c${i}`, `<a href="/c${i + 1}/">next</a> page ${i}`)]));
   const far = await builtPages({ adapter: 'astro', here: 'https://site.example/', hrefs: [], treePaths: async () => [], fetchPage: host(chain) });
   assert.equal(far.length, 60);
+});
+
+// ─── An app its host knows nothing of ────────────────────────────────────────
+
+const FRAME = '<!doctype html><html><head><title>Little Oven</title></head><body><div id="root"></div><script type="module" src="/assets/index-1.js"></script></body></html>';
+/** Every address answers with the app's one empty page; `status404`: as GitHub Pages does, with a 404. */
+const appHost = (more = {}, { status404 = false } = {}) => async (pathname) => {
+  if (more[pathname] !== undefined) return { ok: true, type: pathname.endsWith('.xml') ? 'application/xml' : 'text/html', path: pathname, text: more[pathname] };
+  return { ok: pathname === '/' || !status404, type: 'text/html', path: pathname, text: FRAME };
+};
+const link = (href, textContent, label = null) => ({ textContent, getAttribute: (n) => (n === 'href' ? href : n === 'aria-label' ? label : null) });
+const ask = (book, fetchPage, here = 'https://oven.example/') => builtPages({ adapter: 'react', here, hrefs: book.hrefs(), names: book.names(), treePaths: async () => ['src/App.tsx', 'index.html'], fetchPage });
+
+test('an app: its pages are the ones it links to and its sitemap names, each called what its link says', async () => {
+  const book = linkBook(() => 'https://oven.example/');
+  assert.equal(book.seen([link('/', '', 'Little Oven'), link('/about', ' Our  story '), link('/#prices', 'Prices'), link('https://elsewhere.example/x', 'Elsewhere'), link('mailto:a@b.example', 'Mail')]), true);
+  assert.equal(book.seen([link('/about', 'Read more')]), false);
+  const map = '<urlset><url><loc>https://oven.example/about</loc></url><url><loc>https://oven.example/opening-hours</loc></url></urlset>';
+  for (const status404 of [false, true]) {
+    const pages = await ask(book, appHost({ '/sitemap.xml': map }, { status404 }));
+    assert.deepEqual(pages.map(p => [p.url, p.title]), [['/', status404 ? 'Little Oven' : 'Little Oven'], ['/about', 'Our story'], ['/opening-hours', 'Opening hours']]);
+    assert.ok(pages.every(p => p.flat === ''), 'no page is said to hold the words of another');
+  }
+  // Seen from an inner page, and the links of a page visited before are still known.
+  book.seen([link('/cakes/wedding', 'Wedding cakes')]);
+  assert.deepEqual(urls(await ask(book, appHost(), 'https://oven.example/about')), ['/about', '/', '/cakes/wedding']);
+});
+
+test('an app drawn on a server is listed as any site: a page of its own, and no dead link', async () => {
+  const book = linkBook(() => 'https://site.example/');
+  book.seen([link('/about', 'Our story'), link('/gone', 'Gone')]);
+  const pages = await ask(book, host(SITE), 'https://site.example/');
+  assert.deepEqual(pages.map(p => [p.url, p.title]), [['/', 'Week of Remembrance'], ['/about/', 'About the week']]);
 });

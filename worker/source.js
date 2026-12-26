@@ -15,6 +15,7 @@ import { safeSourcePath, parsePointer } from '../src/adapters/pointer.js';
 import { riskyUrls, pictureUrls } from '../src/adapters/markdown.js';
 import { picturePlace } from '../src/adapters/pictures.js';
 import { isHtmlPath } from './sanitize-guard.js';
+import { isWordsFile } from '../src/adapters/words-file.js';
 
 /** Per-request edit cap (IMPL contract rule 3: 1..100). */
 export const SOURCE_EDITS_MAX = 100;
@@ -55,7 +56,7 @@ export function sourceModeRefusal(actor) {
 export function refuseSourcePath(file, actor, { isSensitivePath, pathInScope }, { adapter = null, anyEditable = false } = {}) {
   const clean = safeSourcePath(file);
   if (!clean) return { status: 400, error: 'bad file path' };
-  if (isSensitivePath(clean)) return { status: 403, error: 'forbidden path for editor' };
+  if (sourcePathSensitive(clean, isSensitivePath)) return { status: 403, error: 'forbidden path for editor' };
   if (!pathInScope(clean, actor && actor.paths)) return { status: 403, error: 'outside your editing scope' };
   const adapters = adapter ? [adapter] : adapterIds().map(getAdapter);
   if (anyEditable) {
@@ -97,6 +98,8 @@ export function validateSourceRequest({ file, edits, adapter: adapterId, actor }
     const clean = { pointer: e.pointer, value: e.value, type: e.type, key: e.key ?? e.pointer };
     // A top-level field the file may not have yet (a draft mark, an order, a description): added on a line of its own.
     if (e.add === true) clean.add = true;
+    // A React app's words are plain text, whatever their key is called: /body there is no Markdown text.
+    if (adapter.id === 'react') clean.plain = true;
     // What the field held when the editor read it, when the editor says so (changedSinceRead).
     if (isSingleValue(e.was)) clean.was = e.was;
     cleanEdits.push(clean);
@@ -143,9 +146,9 @@ const NO = /^(false|no|off)$/i;
  * a number is a number however it is written, and an entry's text is its
  * words (proseWords).
  */
-export function sameAsRead(current, was, { pointer, type } = {}) {
+export function sameAsRead(current, was, { pointer, type, plain } = {}) {
   if (current === null || current === undefined) return spaced(was) === '';
-  if (pointer === '/body') return proseWords(current) === proseWords(was);
+  if (pointer === '/body' && !plain) return proseWords(current) === proseWords(was);
   if (typeof current === 'boolean' || type === 'boolean') {
     const truth = (v) => (typeof v === 'boolean' ? v : YES.test(spaced(v)) ? true : NO.test(spaced(v)) ? false : null);
     return truth(current) !== null && truth(current) === truth(was);
@@ -290,7 +293,7 @@ export function typedEditProblems(edits, { safeUrl, checkFragment }) {
 }
 
 /** An edit to a field that holds Markdown: an entry's body, or a field stamped `?type=markdown`. */
-export const isMarkdownEdit = (e) => !!e && (e.pointer === '/body' || e.type === 'markdown');
+export const isMarkdownEdit = (e) => !!e && !e.plain && (e.pointer === '/body' || e.type === 'markdown');
 
 /**
  * The second half of rule 4, for Markdown, once the file has been read: the
@@ -322,6 +325,35 @@ function addedToken(before, after) {
     return t;
   }
   return null;
+}
+
+// ─── The words files of a React app ─────────────────────────────────────────
+
+/**
+ * isSensitivePath for a content file. It refuses the files a host reads by name
+ * (package.json, vercel.json) in any spelling; a words file may be called
+ * Package.json after its component (words-file.js leaves out the real ones), so
+ * it is judged by its folders alone. Every other file is judged as it is.
+ */
+export function sourcePathSensitive(file, isSensitivePath) {
+  return isSensitivePath(isWordsFile(file) ? String(file).replace(/[^/]+$/, 'words.json') : file);
+}
+
+/** Said when somebody asks to copy, add or remove a words file: the app's code reads each by name. */
+export const WORDS_FILE_STAYS = 'the words of an app are kept in files its code reads, so Kiln adds, copies and removes none';
+
+/**
+ * What going back to an earlier version writes for `file`, given its text now
+ * (null when it is not there) and then: { text } or { status, error } to
+ * refuse. Null for any file that is no words file: those go back whole.
+ * A words file keeps the keys it has now (react.js putBack), because the code
+ * reads them.
+ */
+export function wordsPutBack(file, now, then) {
+  if (!isWordsFile(file)) return null;
+  if (now === null) return { status: 404, error: SOURCE_FILE_GONE };
+  const text = getAdapter('react').putBack(now, then, file);
+  return text === null ? { status: 422, error: 'that version is not a words file' } : { text };
 }
 
 // ─── Entries: a new one, a copy, one removed ────────────────────────────────

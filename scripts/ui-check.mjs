@@ -83,6 +83,7 @@
  * api.github.com, Publish and People & access go through the worker, Sign
  * out ends the session there, an ended session says so, and an owner signed
  * in the old way is moved over (or, with an older worker, carries on as before).
+ * An app React draws ("react"): the small app in test/fixtures/react-app.
  * And formatted text from a content file ("formatted"): the toolbar a plain
  * HTML site has, a bold word and a new list item written back as the file's
  * own Markdown with only those lines changed, a table that takes no typing
@@ -7012,6 +7013,417 @@ async function runOldForm(browser, size) {
   } finally { await guest.context.close(); }
 }
 
+/**
+ * An app React draws ("react"): the small app of test/fixtures/react-app,
+ * built, on a site in source mode with the react adapter, and the worker
+ * played here with the real adapter on the app's words files. The app draws
+ * its page after the script ran and goes on drawing: while a text is typed
+ * in, after it was changed, in one element for several texts (a row of tabs),
+ * in parts that open and close, on another page with no load, and a page
+ * drawn on a server that React takes over late. An unpublished change is
+ * there through all of it; a publish is "Published" once the site names a
+ * script that holds the words, and where nobody builds the site the line says
+ * what to press.
+ */
+async function runReact(browser, size) {
+  const phone = size.width < 600;
+  const scope = `${size.width}x${size.height} react       `;
+  const WORKER = 'https://worker.invalid';
+  const REPO = 'acme/oven';
+  const AT = '/uicheck-react/';
+  const APP = new URL('../test/fixtures/react-app/', import.meta.url);
+  const { default: adapter } = await import('../src/adapters/react.js');
+  const { wordsPutBack } = await import('../worker/source.js');
+  const { readFile, readdir } = await import('node:fs/promises');
+  const press = (locator) => (phone ? locator.tap() : locator.click());
+  const built = new Map();
+  for (const n of await readdir(new URL('built/assets/', APP))) built.set(n, await readFile(new URL(`built/assets/${n}`, APP), 'utf8'));
+  const html = { app: await readFile(new URL('built/index.html', APP), 'utf8'), served: await readFile(new URL('built/served.html', APP), 'utf8') };
+  const HOME = 'src/kiln/pages/Home.json', NAV = 'src/kiln/components/Nav.json', ASKED = 'src/kiln/components/Questions.json', ABOUT = 'src/kiln/pages/About.json', ASK = 'src/kiln/components/Ask.json';
+  const words = {};
+  for (const f of [HOME, NAV, ASKED, ABOUT, ASK]) words[f] = await readFile(new URL(f, APP), 'utf8');
+
+  const visit = async (start, fn, { signed = 'editor', keep = null } = {}) => {
+    const context = keep || await browser.newContext({ viewport: size, isMobile: phone, hasTouch: phone });
+    const worker = { files: { ...words }, commits: [], next: [], status: { total_count: 0 }, reverts: [], schedules: [], past: {} };
+    // Every version of a file, the newest first: two from before this visit, then what is published.
+    const save = (file, text, what = `Kiln: update ${file}`) => {
+      const sha = String(1000 + Object.values(worker.past).flat().length).padEnd(40, 'd');
+      const all = (worker.past[file] = worker.past[file] || []);
+      all.unshift({ sha, parent: all[0]?.sha || null, text, what, who: 'Sam', when: new Date(Date.now() - (9 - all.length) * 3600e3).toISOString() });
+      worker.files[file] = text;
+      return { sha, parent: all[0] === undefined ? null : all[1]?.sha || null };
+    };
+    save(HOME, words[HOME].replace('Bread worth getting up for', 'Bread for early birds').replace('Order a loaf', 'Order'), 'The words moved into files');
+    for (const f of Object.keys(words)) save(f, words[f]);
+    const blocked = [];
+    await context.addInitScript(([repo]) => {
+      try { localStorage.setItem('kiln_editor', JSON.stringify({ session: 'a'.repeat(64), name: 'Sam', repo, role: 'editor' })); localStorage.setItem('kiln_guide', '1'); } catch { /* ignore */ }
+      window.__skew = 0; const now = Date.now.bind(Date); Date.now = () => now() + window.__skew;
+    }, [REPO]);
+    await context.route('**/*', async (route) => {
+      const req = route.request();
+      const u = new URL(req.url());
+      const json = (body, status = 200) => route.fulfill({ status, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': ORIGIN }, body: JSON.stringify(body) });
+      if (u.origin === ORIGIN && u.pathname.endsWith('kiln-config.js')) {
+        return route.fulfill({ contentType: 'text/javascript', body: `window.KILN = { repo: '${REPO}', branch: 'main', worker: '${WORKER}', mode: 'source', adapter: 'react', styles: [] };` });
+      }
+      if (u.origin === ORIGIN && u.pathname === '/sitemap.xml') return route.fulfill({ contentType: 'application/xml', body: `<urlset><url><loc>https://oven.example${AT}about</loc></url><url><loc>https://oven.example${AT}opening-hours</loc></url></urlset>` });
+      if (u.origin === ORIGIN && u.pathname.startsWith(AT)) {
+        // `worker.next`: [from, to] in the scripts of the build that is live by now, under new names.
+        const swap = (t) => worker.next.reduce((x, [a, b]) => x.replaceAll(a, b), t);
+        const name = (t) => (worker.next.length ? t.replace(/index-[\w-]{8}\.js/g, 'index-NEWbuild.js') : t);
+        const m = /\/assets\/(.+)$/.exec(u.pathname);
+        if (m) {
+          const at = m[1] === 'index-NEWbuild.js' ? [...built.keys()].find(n => /^index-.*\.js$/.test(n)) : m[1];
+          if (!built.has(at)) return route.fulfill({ status: 404, contentType: 'text/html', body: '<h1>Not found</h1>' });
+          return route.fulfill({ contentType: at.endsWith('.css') ? 'text/css' : 'text/javascript', body: m[1] === 'index-NEWbuild.js' ? swap(built.get(at)) : built.get(at) });
+        }
+        return route.fulfill({ contentType: 'text/html; charset=utf-8', body: name(u.pathname === `${AT}served` ? swap(html.served) : html.app) });
+      }
+      if (u.origin === ORIGIN || u.protocol === 'data:' || u.protocol === 'blob:') return route.continue();
+      if (u.origin !== WORKER) return refuse(route, blocked);
+      const p = decodeURIComponent(u.pathname);
+      if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: { 'Access-Control-Allow-Origin': ORIGIN, 'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-Kiln-Session', 'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, OPTIONS' } });
+      if (p === '/presence') return json({ ok: true, others: [], online: [], scope: { paths: [''], keys: [], features: ['pagesettings', 'history', 'draft', 'schedule', 'findreplace', 'makeeditable', 'newpost'], mode: null } });
+      if (p === '/healthz') return json({ ok: true, modes: ['html', 'source'], adapters: ['astro', 'react'], sourceWas: true, sourceMarkdown: true, sourceMedia: true, sourceEntries: true });
+      if (p === '/source/commit') {
+        const body = JSON.parse(req.postData());
+        const r = adapter.applyEdits(worker.files[body.file], body.edits, body.file);
+        worker.commits.push({ ...body, was: worker.files[body.file], is: r.content, skipped: r.skipped });
+        if (!r.applied.length) return json({ error: 'no edits could be applied', skipped: r.skipped }, 422);
+        return json({ ok: true, file: body.file, commit: save(body.file, r.content), applied: r.applied, skipped: r.skipped });
+      }
+      if (p === '/source/history') return json({ versions: (worker.past[JSON.parse(req.postData()).file] || []).map(({ text, ...v }) => v) });
+      if (p === '/source/fields') {
+        const b = JSON.parse(req.postData());
+        const text = b.at ? worker.past[b.file]?.find(v => v.sha === b.at)?.text : worker.files[b.file];
+        return text === undefined ? json({ error: 'content file no longer exists' }, 404) : json({ ...adapter.fields(text), sha: 'f'.repeat(40) });
+      }
+      if (p === '/source/revert') {
+        const b = JSON.parse(req.postData());
+        const back = wordsPutBack(b.file, worker.files[b.file], worker.past[b.file].find(v => v.sha === b.toSha)?.text ?? '');
+        worker.reverts.push({ ...b, error: back.error });
+        if (back.error) return json({ error: back.error }, back.status);
+        if (back.text === worker.files[b.file]) return json({ ok: true, file: b.file, unchanged: true });
+        return json({ ok: true, file: b.file, commit: save(b.file, back.text, `Kiln: revert ${b.file}`) });
+      }
+      if (p === '/schedule' && req.method() === 'POST') { const b = JSON.parse(req.postData()); worker.schedules.push(b); return json({ ok: true, id: 'e'.repeat(32), at: Date.parse(b.at) }); }
+      if (p === '/schedules') return json({ schedules: worker.schedules.map((s, i) => ({ id: String(i).repeat(32), at: Date.parse(s.at), desc: s.desc, by: 'Sam', kind: 'source', path: s.source.file })) });
+      if (p.startsWith(`/gh/repos/${REPO}/git/trees/`)) return json({ tree: ['index.html', 'src/App.jsx', ...Object.keys(worker.files)].map(x => ({ path: x, type: 'blob' })), truncated: false });
+      if (p.endsWith('/status')) return json(worker.status);
+      if (p.includes('/deployments')) return json([]);
+      return json({ message: 'Not Found' }, 404);
+    });
+    const page = await context.newPage();
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(String(e)));
+    page.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) errors.push(m.text().slice(0, 200)); });
+    page.on('dialog', (d) => d.accept().catch(() => {}));
+    await page.goto(`${ORIGIN}${start}`, { waitUntil: 'load' });
+    await page.locator('#kiln-fab').waitFor({ state: 'visible', timeout: 15000 });
+    await page.waitForTimeout(500);
+    try { await fn({ page, worker, shot: async (step) => { if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `react-${step}-${size.width}.png`) }); } }); }
+    finally {
+      check(scope, `${start.slice(AT.length) || 'home'}: no script errors, and nothing outside the local server`, errors.length === 0 && blocked.length === 0, [...errors, ...blocked].join(' | ').slice(0, 300));
+      await context.close();
+    }
+  };
+  const part = (page, ref) => page.locator(`[data-kiln-source="${ref}"]`).first();
+  const shows = (page, ref) => part(page, ref).evaluate(el => ({ text: el.textContent, staged: el.classList.contains('kiln-modified'), field: el.classList.contains('kiln-field'), typing: el.isContentEditable })).catch(() => null);
+  const all = process.platform === 'darwin' ? 'Meta+A' : 'Control+A';
+  const open = async (page, ref) => { await part(page, ref).scrollIntoViewIfNeeded(); await press(part(page, ref)); await page.waitForTimeout(150); };
+  const done = async (page) => { await press(page.locator('#kiln-toolbar .kiln-tb-save')); await page.waitForTimeout(150); };
+  const retype = async (page, ref, text) => { await open(page, ref); await page.keyboard.press(all); await page.keyboard.type(text); await done(page); };
+  const useIt = async (page, ref) => { await open(page, ref); await press(page.locator('#kiln-toolbar .kiln-src-press')); await page.waitForTimeout(300); };
+  const statusLine = (page) => page.evaluate(() => { const el = document.getElementById('kiln-status'); return el && !el.hidden ? el.textContent.trim() : ''; });
+  const publish = async (page) => {
+    await press(page.locator('#kiln-publish-quick'));
+    await page.waitForTimeout(450);
+    if (await page.locator('#kiln-pubsheet-go').count()) await press(page.locator('#kiln-pubsheet-go'));
+    await page.waitForTimeout(900);
+  };
+  const H1 = `${HOME}#/h1`;
+
+  await visit(AT, async ({ page, worker, shot }) => {
+    const first = await page.evaluate(() => ({ marked: document.querySelectorAll('[data-kiln-source]').length, open: document.querySelectorAll('.kiln-field').length }));
+    check(scope, 'every marked text the app drew can be edited', first.marked === 19 && first.open === 19, JSON.stringify(first));
+    await shot('open');
+
+    // ── typing while the app draws again ───────────────────────────────────
+    await open(page, H1);
+    await page.keyboard.press(all);
+    await page.keyboard.type('Bread at');
+    await page.evaluate(() => window.__app.again());
+    await page.waitForTimeout(100);
+    await page.keyboard.type(' six');
+    let now = await shows(page, H1);
+    check(scope, 'the app draws the element again while it is typed in: the typing goes on', now.text === 'Bread at six' && now.typing && now.field, JSON.stringify(now));
+    await page.evaluate(() => window.__app.anew());
+    await page.waitForTimeout(150);
+    await page.keyboard.type(' sharp');
+    now = await shows(page, H1);
+    check(scope, 'the app puts a new element in its place: the typing goes on there, where the cursor was', now.text === 'Bread at six sharp' && now.typing, JSON.stringify(now));
+    await shot('typing');
+    await done(page);
+    await page.evaluate(() => { window.__app.again(); window.__app.anew(); });
+    await page.waitForTimeout(150);
+    now = await shows(page, H1);
+    check(scope, 'the change is there after the app drew the page anew, and marked as not published', now.text === 'Bread at six sharp' && now.staged && !now.typing, JSON.stringify(now));
+
+    // ── a button: spaces are typed, nothing is pressed; Esc puts it back ───
+    await retype(page, `${HOME}#/button`, 'Order two loaves');
+    now = await shows(page, `${HOME}#/button`);
+    const counted = await page.locator('.count').innerText();
+    check(scope, 'words with spaces typed on a button, and the button is not pressed by them', now.text === 'Order two loaves' && now.staged && counted === '2 ordered', `${JSON.stringify(now)} ${counted}`);
+    await useIt(page, `${HOME}#/button`);
+    check(scope, '"Press the button" presses it', (await page.locator('.count').innerText()) === '3 ordered', await page.locator('.count').innerText());
+    await open(page, `${HOME}#/p`); await page.keyboard.type('zzz'); await page.keyboard.press('Escape'); await page.waitForTimeout(120);
+    now = await shows(page, `${HOME}#/p`);
+    check(scope, 'Esc puts the words back', now.text.startsWith('Baked before') && !/zzz/.test(now.text) && !now.staged, JSON.stringify(now));
+
+    // ── one element for two texts with the same words ──────────────────────
+    const hours = (i) => `${HOME}#/days/${i}/hours`;
+    await retype(page, hours(0), 'From 5 until noon');
+    await open(page, `${HOME}#/days/1/day`); await page.keyboard.press('Escape'); await page.waitForTimeout(150);
+    now = await shows(page, hours(1));
+    check(scope, 'the next tab uses the same element: it shows its own words, not the change to the other', now?.text === 'From 6 until noon' && !now.staged, JSON.stringify(now));
+    await open(page, `${HOME}#/days/0/day`); await page.keyboard.press('Escape'); await page.waitForTimeout(150);
+    now = await shows(page, hours(0));
+    check(scope, 'and back: the change is there', now?.text === 'From 5 until noon' && now.staged, JSON.stringify(now));
+
+    // ── an answer that is only there while it is open ──────────────────────
+    const answer = `${ASKED}#/questions/0/a`;
+    await useIt(page, `${ASKED}#/questions/0/q`);
+    check(scope, 'a question is opened from its toolbar, and its answer can be edited', (await shows(page, answer))?.field === true);
+    await open(page, answer); await page.keyboard.press(all); await page.keyboard.type('Only by bicycle.');
+    await press(page.locator('.question button i').first());      // closed while it is typed in
+    await page.waitForTimeout(250);
+    const closed = await part(page, answer).count();
+    await press(page.locator('.question button i').first());
+    await page.waitForTimeout(250);
+    now = await shows(page, answer);
+    check(scope, 'the answer is closed while it is typed in: what was typed is kept, and is there when it opens', closed === 0 && now?.text === 'Only by bicycle.' && now.staged, `${closed} ${JSON.stringify(now)}`);
+    await shot('answer');
+
+    // ── another page of the app, with no load, and back ────────────────────
+    await page.evaluate(() => { window.__same = true; });
+    await useIt(page, `${NAV}#/a_2`);
+    await part(page, `${ABOUT}#/h1`).waitFor({ timeout: 5000 });
+    await retype(page, `${ABOUT}#/h1`, 'One oven, three bakers');
+    check(scope, '"Follow the link" goes to the other page without a load, and its words can be edited', (await page.evaluate(() => window.__same === true)) && (await shows(page, `${ABOUT}#/h1`)).staged);
+    await shot('about');
+    await press(page.locator('#kiln-undo-wrap button:first-of-type')); await page.waitForTimeout(150);
+    const undone = await shows(page, `${ABOUT}#/h1`);
+    await press(page.locator('#kiln-undo-wrap button:last-of-type')); await page.waitForTimeout(150);
+    const redone = await shows(page, `${ABOUT}#/h1`);
+    check(scope, 'Undo and Redo work on it', undone.text === 'One oven, two bakers' && !undone.staged && redone.text === 'One oven, three bakers' && redone.staged, JSON.stringify([undone, redone]));
+    await useIt(page, `${NAV}#/a`);
+    now = await shows(page, H1);
+    check(scope, 'back on the first page the change is still there', now.text === 'Bread at six sharp' && now.staged, JSON.stringify(now));
+
+    // ── a load in between: offered back, for this page and the others ──────
+    await page.reload({ waitUntil: 'load' });
+    await page.locator('#kiln-modal').waitFor({ timeout: 15000 });
+    await press(page.locator('#kiln-modal .kiln-btn-publish'));
+    await page.waitForTimeout(400);
+    now = await shows(page, H1);
+    check(scope, 'after a reload the changes are offered back', now.text === 'Bread at six sharp' && now.staged, JSON.stringify(now));
+
+    // ── publish: all five, file by file, only the words changed ────────────
+    await publish(page);
+    const files = worker.commits.map(c => c.file).sort();
+    check(scope, 'Publish sends every change, also those of the page and the answer that are not on screen', files.join() === [ASKED, ABOUT, HOME].sort().join() && worker.commits.reduce((n, c) => n + c.edits.length, 0) === 5, `${files.join()} ${worker.commits.map(c => c.edits.length)}`);
+    const was = Object.fromEntries(worker.commits.flatMap(c => c.edits.map(e => [e.key, e.was])));
+    check(scope, 'each says what the words were before', was[H1] === 'Bread worth getting up for' && was[answer] === 'Only by bicycle, and only when it is dry.' && was[`${ABOUT}#/h1`] === 'One oven, two bakers', JSON.stringify(was).slice(0, 200));
+    const lines = (t) => t.split('\n').length;
+    check(scope, 'the files keep their lines and their keys', worker.commits.every(c => lines(c.was) === lines(c.is) && !c.skipped.length));
+    check(scope, 'the line says that the site is rebuilding', /Saved\. The site is rebuilding/.test(await statusLine(page)), await statusLine(page));
+
+    // ── not live yet: a reload shows the saved words, also elsewhere ───────
+    await page.reload({ waitUntil: 'load' });
+    await page.locator('#kiln-fab').waitFor({ state: 'visible', timeout: 15000 });
+    await page.waitForTimeout(700);
+    now = await shows(page, H1);
+    check(scope, 'reloaded before the site is built: the saved words, nothing waiting', now.text === 'Bread at six sharp' && !now.staged, JSON.stringify(now));
+    await useIt(page, `${NAV}#/a_2`);
+    now = await shows(page, `${ABOUT}#/h1`);
+    check(scope, 'and on the other page', now?.text === 'One oven, three bakers' && !now.staged, JSON.stringify(now));
+
+    // ── nobody builds the site ─────────────────────────────────────────────
+    await page.evaluate(() => { window.__skew = 4 * 60 * 1000; });
+    await page.waitForFunction(() => /press Publish/.test(document.getElementById('kiln-status')?.textContent || ''), null, { timeout: 20000 }).catch(() => {});
+    check(scope, 'no word of a build after minutes: the line says what to press, not "rebuilding"', /ask the site’s owner to press Publish there/.test(await statusLine(page)), await statusLine(page));
+    await shot('press');
+
+    // ── then it is live ────────────────────────────────────────────────────
+    worker.next = [['One oven, two bakers', 'One oven, two bakers']];   // a new build without the changes
+    await page.waitForTimeout(11000);
+    check(scope, 'a new build that does not hold the change is not taken for it', !/Published/.test(await statusLine(page)), await statusLine(page));
+    worker.next = [['Bread worth getting up for', 'Bread at six sharp'], ['Order a loaf', 'Order two loaves'], ['Only by bicycle, and only when it is dry.', 'Only by bicycle.']];
+    // Both days had the same words: the first of them is the changed one.
+    const text = built.get([...built.keys()].find(n => /^index-.*\.js$/.test(n)));
+    const at = text.indexOf('From 6 until noon');
+    const around = text.slice(at - 12, at + 'From 6 until noon'.length);
+    worker.next.push([around, around.replace('From 6', 'From 5')]);
+    const about = [...built.keys()].find(n => /^About-/.test(n));
+    built.set('About-NEWbuild.js', built.get(about).replace('One oven, two bakers', 'One oven, three bakers'));
+    worker.next.push([about, 'About-NEWbuild.js']);
+    await page.waitForFunction(() => /Published ✓/.test(document.getElementById('kiln-status')?.textContent || ''), null, { timeout: 30000 }).catch(() => {});
+    check(scope, 'the site names a script that holds the changes: "Published"', /Published ✓/.test(await statusLine(page)), await statusLine(page));
+    await shot('live');
+    built.delete('About-NEWbuild.js');
+  });
+
+  const menu = async (page, id) => { await press(page.locator('#kiln-fab')); await page.waitForTimeout(350); await press(page.locator(`#${id}`)); await page.waitForTimeout(350); };
+  const box = (page) => page.locator('#kiln-modal');
+  const inBox = (page, text) => box(page).locator('button', { hasText: text }).first();
+  const said = (page) => box(page).innerText().catch(() => '');
+
+  // ── the app's pages, and its earlier versions ─────────────────────────────
+  await visit(AT, async ({ page, worker, shot }) => {
+    await menu(page, 'kiln-palette-btn');
+    await page.waitForFunction(() => /about/.test(document.getElementById('kiln-modal')?.innerText || ''), null, { timeout: 8000 }).catch(() => {});
+    const names = await box(page).locator('.kiln-pal-item').evaluateAll(els => els.map(el => el.innerText.replace(/\s+/g, ' ').trim()));
+    const pages = names.filter(n => n.includes('/uicheck-react/'));
+    check(scope, 'Search & jump lists the pages the app links to and its sitemap names, each once and by its name', pages.length === 3 && /about.*About/.test(pages.join('|')) && /opening-hours.*Opening hours/.test(pages.join('|')), JSON.stringify(names).slice(0, 300));
+    await shot('jump');
+    await press(box(page).locator('.kiln-pal-item', { hasText: '/uicheck-react/about' }).first());
+    await part(page, `${ABOUT}#/h1`).waitFor({ timeout: 10000 }).catch(() => {});
+    check(scope, 'and goes to one', new URL(page.url()).pathname === `${AT}about` && (await part(page, `${ABOUT}#/h1`).count()) === 1, page.url());
+    await page.goBack({ waitUntil: 'load' });
+    await page.locator('#kiln-fab').waitFor({ state: 'visible', timeout: 15000 });
+    await page.waitForTimeout(600);
+
+    // one text
+    await open(page, H1);
+    await press(page.locator('#kiln-toolbar .kiln-src-history'));
+    await page.waitForTimeout(500);
+    const rows = await box(page).locator('.kiln-inv-row').allInnerTexts();
+    check(scope, 'the history of one text holds the versions in which it changed', rows.length === 2 && /Bread worth getting up for/.test(rows[0]) && /now/.test(rows[0]) && /Bread for early birds/.test(rows[1]), JSON.stringify(rows));
+    await shot('text-history');
+    await press(inBox(page, 'Go back to this')); await page.waitForTimeout(250);
+    let now = await shows(page, H1);
+    check(scope, '"Go back to this" puts the earlier words on the page as an edit', now.text === 'Bread for early birds' && now.staged && !worker.commits.length && !worker.reverts.length, JSON.stringify(now));
+    await press(page.locator('#kiln-undo-wrap button:first-of-type')); await page.waitForTimeout(150);
+    now = await shows(page, H1);
+    check(scope, 'and Undo takes them off again', now.text === 'Bread worth getting up for' && !now.staged, JSON.stringify(now));
+    await open(page, H1); await page.keyboard.press(all); await page.keyboard.press('Backspace'); await done(page);
+    now = await shows(page, H1);
+    check(scope, 'a text is not left empty, and the line says so', now.text === 'Bread worth getting up for' && !now.staged && /can’t be left empty/.test(await statusLine(page)), `${JSON.stringify(now)} ${await statusLine(page)}`);
+
+    // a whole file
+    await menu(page, 'kiln-history');
+    const files = await box(page).locator('#kiln-sh-file option').allInnerTexts();
+    check(scope, 'History offers each part of the app on this page', files.length === 4 && files.includes('Home'), files.join());
+    await box(page).locator('#kiln-sh-file').selectOption(HOME); await page.waitForTimeout(400);
+    await press(box(page).locator('button', { hasText: 'Preview' }).nth(1)); await page.waitForTimeout(400);
+    const preview = await said(page);
+    check(scope, 'a version is shown in words', /Bread for early birds/.test(preview) && /Country loaf/.test(preview) && !/\(no text\)|undefined|\[object/.test(preview), preview.slice(0, 200));
+    await shot('preview');
+    await press(box(page).locator('#kiln-pv-back')); await page.waitForTimeout(300);
+    check(scope, 'going back asks first', /Go back to this version\?/.test(await said(page)), (await said(page)).slice(0, 120));
+    await press(inBox(page, /^Go back to this$/)); await page.waitForTimeout(600);
+    const back = JSON.parse(worker.files[HOME]);
+    check(scope, 'the earlier words are in the file, and every key is still there', worker.reverts.length === 1 && back.h1 === 'Bread for early birds' && back.button === 'Order' && Object.keys(back).join() === Object.keys(JSON.parse(words[HOME])).join(), JSON.stringify(worker.reverts));
+    check(scope, 'the line says what happens next', /Saved\. The site is rebuilding/.test(await statusLine(page)), await statusLine(page));
+  });
+
+  // ── a build that fails, and a change for later ────────────────────────────
+  await visit(AT, async ({ page, worker, shot }) => {
+    await retype(page, H1, 'Bread at nine');
+    worker.status = { state: 'failure', total_count: 1, statuses: [{ state: 'failure', context: 'netlify' }] };
+    await publish(page);
+    await page.locator('#kiln-srcfail').waitFor({ timeout: 25000 }).catch(() => {});
+    check(scope, 'a build that failed is said, with the change it was', /Build failed/.test(await page.locator('#kiln-srcfail').innerText().catch(() => '')), await statusLine(page));
+    await shot('failed');
+    await press(page.locator('#kiln-srcfail button', { hasText: 'Undo this change' })); await page.waitForTimeout(500);
+    const now = await shows(page, H1);
+    check(scope, '"Undo this change" puts the file back and keeps the words as an edit', worker.reverts.length === 1 && !worker.reverts[0].error && worker.files[HOME] === words[HOME] && now.text === 'Bread at nine' && now.staged, `${JSON.stringify(worker.reverts)} ${JSON.stringify(now)}`);
+    worker.status = { total_count: 0 };
+    await press(page.locator('#kiln-srcfail-x')).catch(() => {});
+
+    await retype(page, `${HOME}#/button`, 'Order two');
+    await menu(page, 'kiln-schedule');
+    check(scope, '"Schedule for later" takes an app’s edits', /Publish these 2 edits later/.test(await said(page)), (await said(page)).slice(0, 160));
+    await shot('schedule');
+    await press(box(page).locator('#kiln-ss-go')); await page.waitForTimeout(500);
+    const s = worker.schedules[0];
+    check(scope, 'both are scheduled for their file', worker.schedules.length === 1 && s.source.adapter === 'react' && s.source.file === HOME && s.source.edits.map(e => `${e.pointer} ${e.value}`).sort().join('|') === '/button Order two|/h1 Bread at nine', JSON.stringify(s).slice(0, 400));
+    check(scope, 'and it is said', /Scheduled for/.test(await said(page)), (await said(page)).slice(0, 200));
+    await press(box(page).locator('.kiln-modal-x')); await page.waitForTimeout(200);
+    const later = [await shows(page, H1), await shows(page, `${HOME}#/button`)];
+    check(scope, 'the page shows what is on the site until then', later[0].text === 'Bread worth getting up for' && later[1].text === 'Order a loaf' && !later.some(x => x.staged), JSON.stringify(later));
+  });
+
+  // ── a dialog of the app's own ─────────────────────────────────────────────
+  await visit(AT, async ({ page, worker, shot }) => {
+    const there = () => page.locator('.dialog').count();
+    await useIt(page, `${ASK}#/button`);
+    check(scope, 'the app’s dialog opens from the toolbar, and its words can be edited', (await there()) === 1 && (await shows(page, `${ASK}#/h2`))?.field === true);
+    await open(page, `${ASK}#/h2`);
+    await page.keyboard.press(all); await page.keyboard.type('A cake by Friday');
+    let now = await shows(page, `${ASK}#/h2`);
+    check(scope, 'a text in it is typed in', now?.text === 'A cake by Friday' && now.typing, JSON.stringify(now));
+    await shot('dialog');
+    await done(page);
+    now = await shows(page, `${ASK}#/h2`);
+    check(scope, 'Done keeps the edit, and the dialog stays', (await there()) === 1 && now?.staged && now.text === 'A cake by Friday', `${await there()} ${JSON.stringify(now)}`);
+    await open(page, `${ASK}#/p`); await page.keyboard.type('zzz'); await page.keyboard.press('Escape'); await page.waitForTimeout(150);
+    now = await shows(page, `${ASK}#/p`);
+    check(scope, 'Esc puts the words back and leaves the dialog open', (await there()) === 1 && now && !/zzz/.test(now.text) && !now.typing, `${await there()} ${JSON.stringify(now)}`);
+    await menu(page, 'kiln-palette-btn');
+    await page.keyboard.type('hist'); await page.waitForTimeout(200);
+    const typed = await box(page).locator('input').first().inputValue().catch(() => null);
+    check(scope, 'Kiln’s menu and Search & jump work over it, and the keyboard stays in them', typed === 'hist' && (await there()) === 1, `${typed} ${await there()}`);
+    await shot('dialog-jump');
+    await page.keyboard.press('Escape'); await page.waitForTimeout(200);
+    check(scope, 'Esc closes Kiln’s first', (await box(page).count()) === 0 && (await there()) === 1, `${await box(page).count()} ${await there()}`);
+    await open(page, `${ASK}#/p`);
+    await press(page.locator('#kiln-toolbar .kiln-src-history')); await page.waitForTimeout(400);
+    check(scope, 'a text in it has its history', /Tell us by Wednesday/.test(await said(page)) && (await there()) === 1, (await said(page)).slice(0, 120));
+    await press(box(page).locator('.kiln-modal-x')); await page.waitForTimeout(200);
+    await publish(page);
+    check(scope, 'and the change is published from there', worker.commits.length === 1 && worker.commits[0].file === ASK && JSON.parse(worker.files[ASK]).h2 === 'A cake by Friday' && (await there()) === 1, `${worker.commits.length} ${await there()}`);
+    await page.keyboard.press('Escape'); await page.waitForTimeout(200);
+    check(scope, 'with nothing of Kiln’s open, Esc is the app’s', (await there()) === 0, String(await there()));
+    now = await shows(page, `${ASK}#/button`);
+    await open(page, `${ASK}#/button`);
+    check(scope, 'the page is as it was: its texts can be edited again', (await shows(page, `${ASK}#/button`))?.typing === true, JSON.stringify(now));
+  });
+
+  // ── a page drawn on a server, taken over late ────────────────────────────
+  await visit(`${AT}served`, async ({ page, worker, shot }) => {
+    check(scope, 'React takes the page over and finds nothing changed in it', (await page.evaluate(() => Array.isArray(window.__mismatch) && window.__mismatch.length === 0)), JSON.stringify(await page.evaluate(() => window.__mismatch)));
+    await retype(page, H1, 'Bread at seven');
+    await page.evaluate(() => window.__app.anew());
+    await page.waitForTimeout(150);
+    const now = await shows(page, H1);
+    check(scope, 'and its words can be edited like any other', now.text === 'Bread at seven' && now.staged, JSON.stringify(now));
+    await publish(page);
+    worker.next = [['Bread worth getting up for', 'Bread at seven']];
+    await page.waitForFunction(() => /Published ✓/.test(document.getElementById('kiln-status')?.textContent || ''), null, { timeout: 30000 }).catch(() => {});
+    check(scope, 'live is read from the page itself, which holds the words', /Published ✓/.test(await statusLine(page)), await statusLine(page));
+    // ── published, and the tab closed before it was live: the next visit finds it there ──
+    await page.waitForTimeout(4500);
+    await retype(page, H1, 'Bread at eight');
+    await publish(page);
+    worker.next = [['Bread worth getting up for', 'Bread at eight']];
+    await page.reload({ waitUntil: 'load' });
+    await page.locator('#kiln-fab').waitFor({ state: 'visible', timeout: 15000 });
+    await page.waitForTimeout(1500);
+    const after = await page.evaluate(() => localStorage.getItem('kiln_building:acme/oven'));
+    check(scope, 'opened again once the change is on the site: nothing is waited for', after === null && !/Saved/.test(await statusLine(page)) && (await shows(page, H1)).text === 'Bread at eight', `${after} ${await statusLine(page)}`);
+    // what an app cannot take is said when it is asked for
+    await press(page.locator('#kiln-fab')); await page.waitForTimeout(350);
+    await press(page.locator('#kiln-findreplace')); await page.waitForTimeout(250);
+    check(scope, 'Find & replace says that it does not reach an app’s words', /can’t look through an app’s words yet/.test(await statusLine(page)), await statusLine(page));
+    await press(page.locator('#kiln-fab')); await page.waitForTimeout(350);
+    check(scope, 'the menu offers nothing that writes marks or sections into the app', (await page.locator('#kiln-makeblock, #kiln-addsection').count()) === 0);
+    await shot('menu');
+  });
+}
+
 const browser = await engine.launch();
 const guarded = async (label, fn) => {
   if (ONLY && !label.includes(ONLY)) return;
@@ -7057,6 +7469,8 @@ try {
   for (const size of [SIZES[0], SIZES[1]]) await guarded(`${size.width}x${size.height} real sites  `, () => runRealSites(browser, size));
   // a page a generator built: a field someone else changed, the site's real pages, and what a suggest-only or comment-only editor is offered
   for (const size of [SIZES[0], SIZES[1]]) await guarded(`${size.width}x${size.height} generated   `, () => runGenerated(browser, size));
+  // an app React draws: typing while it draws, parts that come and go, pages with no load, and when a change is on the site
+  for (const size of SIZES.slice(0, 3)) await guarded(`${size.width}x${size.height} react       `, () => runReact(browser, size));
   // formatted text from a content file: the toolbar, a bold word, a new item, a table that takes no typing, the file's own Markdown
   for (const size of [SIZES[0], SIZES[1]]) await guarded(`${size.width}x${size.height} formatted   `, () => runFormatted(browser, size));
   // pictures and link addresses from a content file: replaced, described, checked against the site's schema, the pictures committed first

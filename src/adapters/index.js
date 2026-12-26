@@ -3,13 +3,14 @@
  *
  * An adapter teaches Kiln one source format. Adapters are pure modules over
  * text — no network, no filesystem, no credentials. Ship order per §16:
- * astro first; data-file, eleventy, hugo, jekyll follow.
+ * astro first; react edits the words files of a React app and nothing else.
  */
 
 import astro from './astro.js';
+import react from './react.js';
 import { generatorSignals as _generatorSignals } from './detect.js';
 
-const ADAPTERS = new Map([[astro.id, astro]]);
+const ADAPTERS = new Map([[astro.id, astro], [react.id, react]]);
 
 export function getAdapter(id) {
   return ADAPTERS.get(String(id || '')) || null;

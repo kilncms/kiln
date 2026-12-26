@@ -16,6 +16,7 @@
 
 import { parseSourceRef } from '../adapters/pointer.js';
 import { readableName } from './names.js';
+import { isWordsFile } from '../adapters/words-file.js';
 
 /** Tooltip for source fields when the worker predates source mode (§13). */
 export const SOURCE_LOCKED_TIP =
@@ -276,7 +277,8 @@ export function friendlyRef(parsed) {
 
 // ─── Names ───────────────────────────────────────────────────────────────────
 
-const isBodyPointer = (parsed) => !!parsed && parsed.pointer.length === 1 && parsed.pointer[0] === 'body';
+// (In a React app's words file a key called body is a text like any other.)
+const isBodyPointer = (parsed) => !!parsed && parsed.pointer.length === 1 && parsed.pointer[0] === 'body' && !isWordsFile(parsed.path);
 
 /**
  * A field's name as the person editing reads it: what it is, and which entry
@@ -437,8 +439,10 @@ export function markdownText(text) {
 
 // The files each adapter writes (src/adapters/<id>.js canEdit). An adapter not
 // listed is not second-guessed here: the worker decides.
-const EDITABLE = { astro: /\.(md|markdown|mdx)$/i };
+const EDITABLE = { astro: /\.(md|markdown|mdx)$/i, react: { test: isWordsFile } };
 
+/** An app's text with no words left could not be found on the page again. */
+export const NOT_EMPTY = 'This text can’t be left empty.';
 const OWN_FILE = 'This is kept in one of the site’s own files, which Kiln never changes';
 const NOT_YOURS = 'You have not been given this part of the site to edit';
 const GONE = 'The site’s content no longer has this, so reload the page to see how it is now.';
@@ -473,6 +477,8 @@ function inFolders(file, paths) {
 export function lockReason({ parsed, tag = '', caps, paths, adapter = 'astro', plain = true, seat = null, rich = false, media = false } = {}) {
   if (!parsed) return 'This text can’t be edited here. For the site’s owner: its data-kiln-source value is not a reference Kiln can read.';
   if (caps && !caps.source) return 'This page can’t be edited yet. The site’s owner needs to update Kiln first.';
+  // A worker from before this kind of site was known.
+  if (adapter === 'react' && caps && Array.isArray(caps.adapters) && caps.adapters.length && !caps.adapters.includes(adapter)) return 'This page can’t be edited yet. The site’s owner needs to update Kiln first.';
   // A suggest-only editor: the worker takes no suggestion for a content file
   // yet, so nothing here is offered to type into and then refused.
   if (seat === 'suggest') return 'A suggestion can’t be made to this text yet, because it comes from the site’s content files. Ask the site’s owner to change it.';
@@ -524,6 +530,8 @@ export function skipSentence(reason) {
   if (/^not a safe URL/.test(r)) return TYPE_HELP.url;
   if (/^needs to be a picture/.test(r)) return 'This needs to be a picture kept in the site’s own files.';
   if (/^picture not found/.test(r)) return 'The picture it points to is not in the site’s files. Choose or upload the picture again, then publish.';
+  if (/^empty$/.test(r)) return NOT_EMPTY;
+  if (/^too long/.test(r)) return 'That is too long for one part of a page. Make it shorter, then publish again.';
   if (/script markup/.test(r)) return 'It can’t contain code, such as a script tag.';
   if (/^pointer not found/.test(r)) return GONE;
   if (CHANGED_SINCE_READ.test(r)) return 'Someone else changed this. Reload the page to see how it is now.';
@@ -569,10 +577,10 @@ export function buildRecord(committed, now = Date.now()) {
 }
 
 /** 'building' while the build is watched, 'late' until the record is dropped, then 'gone'. */
-export function buildStanding(rec, now = Date.now()) {
+export function buildStanding(rec, now = Date.now(), kept = BUILD_KEPT_MS) {
   if (!rec || typeof rec.sha !== 'string' || !Array.isArray(rec.files) || !(rec.at > 0)) return 'gone';
   const age = now - rec.at;
-  if (age > BUILD_KEPT_MS) return 'gone';
+  if (age > kept) return 'gone';
   return age > BUILD_WATCH_MS ? 'late' : 'building';
 }
 
