@@ -304,7 +304,7 @@ test('second review 2, 3 and 4 in the editor: a switched-off form is said after 
   assert.match(b, /<h3>This page has an older copy of this form<\/h3>/);
   assert.match(b, /id="kiln-form-update" type="button">Update the form on this page<\/button>/);
   const up = fn('updateFormOnPage');
-  assert.match(up, /replaceFormOnPage\(el, known\.id, kilnFormHtml\(\{ id: known\.id, fields: known\.fields, button: buttonTextOf\(el\) \}/);
+  assert.match(up, /replaceFormOnPage\(el, known\.id, kilnFormHtml\(\{ id: known\.id, fields: known\.fields, button: buttonTextOf\(el\), look: buttonLookOf\(el\) \}/);
   assert.doesNotMatch(up, /formsPost|\{ form/, 'nothing is saved at the service: only the page changes');
   const say = fn('sayFormsBehind');
   assert.match(say, /if \(!state\.formsOn \|\| mode !== 'admin' \|\| cfg\.sandbox\) return;/);

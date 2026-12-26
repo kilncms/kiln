@@ -104,7 +104,8 @@ export function formHtml(form, action) {
   }
   lines.push(`  <input type="hidden" name="_kiln_v" value="${fieldsStamp(fields)}">`);   // which field list this page has
   lines.push('  <p style="position:absolute;left:-10000px" aria-hidden="true"><label>Leave this empty <input type="text" name="_kiln_hp" tabindex="-1" autocomplete="off"></label></p>');
-  lines.push(`  <p><button type="submit">${esc(oneLine(form.button, 80) || 'Send')}</button></p>`, '</form>');
+  // `look`: the style of the button this one took the place of (button-look.js). Only the editor hands one in.
+  lines.push(`  <p><button type="submit"${form.look ? ` style="${esc(form.look)}"` : ''}>${esc(oneLine(form.button, 80) || 'Send')}</button></p>`, '</form>');
   return lines.join('\n');
 }
 
@@ -152,4 +153,7 @@ export function offFormsOn(text, list) {
 export const FORM_LOOK_CSS = "@layer kiln-form{\n:where(form.kiln-form) :where(input:not([type=checkbox]):not([type=radio]):not([type=hidden]),select,textarea){box-sizing:border-box;width:100%;max-width:100%;min-height:44px;margin:.3em 0 0;padding:.55em .7em;border:1px solid rgba(127,127,127,.65);border-radius:6px;font:inherit;font-size:max(16px,1em);line-height:1.4}\n:where(form.kiln-form) :where(textarea){min-height:7.5em;resize:vertical}\n:where(form.kiln-form) :where(input[type=checkbox],input[type=radio]){width:1.25em;height:1.25em;margin:0 .5em 0 0;vertical-align:middle}\n:where(form.kiln-form) :where(button){min-height:44px;padding:.55em 1.4em;border:1px solid rgba(127,127,127,.65);border-radius:6px;font:inherit;font-size:max(16px,1em);cursor:pointer}\n}";
 
 /** The button text of a Kiln form already on the page. */
-export const buttonTextOf = (formEl) => oneLine(formEl?.querySelector('button[type="submit"], button:not([type])')?.textContent || '', 80) || 'Send';
+const buttonOn = (formEl) => formEl?.querySelector('button[type="submit"], button:not([type])') || null;
+export const buttonTextOf = (formEl) => oneLine(buttonOn(formEl)?.textContent || '', 80) || 'Send';
+/** And the look that was carried over to it from an old form's, so that a change of the form keeps it. */
+export const buttonLookOf = (formEl) => buttonOn(formEl)?.getAttribute('style') || '';

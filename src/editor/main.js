@@ -15,7 +15,8 @@
 
 import DOMPurify from 'dompurify';
 import { indexHtml, applyEdits, attrNameAllowed, pageFileCandidates, editHead, readHead, readValues, findNthTag, annotateNthTag, appendIntoNthTag, insertAfterNthTag, removeAnnotations, removeKilnSection, replaceKilnForm, removeKilnForm, kilnFormNeverClosed, formSign, oldFormSwap, replaceOldForm, oldFormAfter } from '../engine.js';
-import { FORM_TYPES, FORM_TEMPLATES, fromTemplate, formForService, formProblem, formHtml as kilnFormHtml, formSection, buttonTextOf, pageHasForm, offFormsOn, formsBroughtBack, formIsBehind, FORM_LOOK_CSS } from './forms-panel.js';
+import { FORM_TYPES, FORM_TEMPLATES, fromTemplate, formForService, formProblem, formHtml as kilnFormHtml, formSection, buttonTextOf, buttonLookOf, pageHasForm, offFormsOn, formsBroughtBack, formIsBehind, FORM_LOOK_CSS } from './forms-panel.js';
+import { sendButton, measureButton, lookStyle } from './button-look.js';
 import { readOldForm, wordsKept, oldFormLine, MAKE_IT_WORK, leftOutLine } from './old-form.js';
 import {
   makeGh, getFile, resolvePageFile, editFile, putFile, putBinaryFile, commitFiles, commitFresh, deployStory, branchHead,
@@ -9983,13 +9984,17 @@ function makeItWork(old) {
 
 /** The new form in the old one's place: shown now, and in the page's file at Publish. */
 function swapOldForm(old, form, button, mark) {
-  const markup = kilnFormHtml({ id: mark, fields: form.fields, button }, '');
+  const made = (look) => kilnFormHtml({ id: mark, fields: form.fields, button, look }, ''), wasSend = sendButton(old.el), looked = wasSend && measureButton(wasSend);
+  let markup = made('');
   const wrap = document.createElement('div');
   wrap.innerHTML = oldFormSwap(state.page.text, old.at, markup, wordsKept)?.html || '';
   const now = wrap.firstElementChild;
   if (!now || !old.el.isConnected) { setStatus('That form is not in the page’s file any more. Load the page again and press the form once more.', 'error'); return; }
-  const op = { op: 'swapForm', at: old.at, html: markup, key: `form_${mark}`, name: form.name, form, button, formId: mark };
   old.el.replaceWith(now);
+  // The new button looks as the old one did (button-look.js): both are measured on this page, and what differs is written on it.
+  const send = sendButton(now.querySelector(KILN_FORM)), look = looked && send ? lookStyle(looked, measureButton(send)) : '';
+  if (look) { send.setAttribute('style', look); markup = made(look); }
+  const op = { op: 'swapForm', at: old.at, html: markup, key: `form_${mark}`, name: form.name, form, button, look, formId: mark };
   now.querySelectorAll('[data-cms]').forEach(n => decorateField(n, n.getAttribute('data-cms')));
   swapped.set(op, { was: old.el, now });
   state.pendingStructural.push(op);
@@ -10164,14 +10169,14 @@ function formPanel({ anchor = null, el = null, old = null, fresh = false, anyway
 function stageForm({ el = null, anchor = null, old = null, form, button, was = null }) {
   formLook();
   const shown = el?.getAttribute('data-kiln-form') || '';
-  const had = shown ? stagedForm(shown) : null;
+  const had = shown ? stagedForm(shown) : null, look = buttonLookOf(el);
   if (el && form.id) {   // a published form: the one <form> element is replaced in the page's file
-    replaceFormOnPage(el, form.id, kilnFormHtml({ id: form.id, fields: form.fields, button }, el.getAttribute('action') || ''), { form, button, was });
+    replaceFormOnPage(el, form.id, kilnFormHtml({ id: form.id, fields: form.fields, button, look }, el.getAttribute('action') || ''), { form, button, look, was });
     return;
   }
   const mark = had?.formId || `new${Array.from(crypto.getRandomValues(new Uint8Array(17)), x => 'abcdefghijklmnopqrstuvwxyz0123456789'[x % 36]).join('')}`;
   if (old) { swapOldForm(old, form, button, mark); return; }
-  const markup = kilnFormHtml({ id: mark, fields: form.fields, button }, '');
+  const markup = kilnFormHtml({ id: mark, fields: form.fields, button, look }, '');
   const html = had && inPlace(had) ? markup : formSection(markup);
   if (el && had) {   // made in this visit and changed again before Publish: the same staged section, rewritten
     const wrap = document.createElement('div'); wrap.innerHTML = markup;
@@ -10249,7 +10254,7 @@ async function settleForms() {
       const more = (await unsettleForms(done)) ? FORM_STILL_KEPT : '';
       return refused?.data?.code === 'changed_elsewhere' ? elsewhere(refused, more) : notSaved(said(refused), more);
     }
-    const markup = kilnFormHtml({ id: saved.id, fields: saved.fields, button: op.button }, saved.action);
+    const markup = kilnFormHtml({ id: saved.id, fields: saved.fields, button: op.button, look: op.look }, saved.action);
     if (op.op !== 'replaceForm') {   // a new form: its mark gives way to the id the service gave it
       const shown = [...document.querySelectorAll('form.kiln-form[data-kiln-form]')].find(n => n.getAttribute('data-kiln-form') === op.formId);
       if (shown) { const wrap = document.createElement('div'); wrap.innerHTML = markup; shown.replaceWith(wrap.firstElementChild); }
@@ -10482,7 +10487,7 @@ function formBehindDialog(el, known) {
 /** "Update the form on this page": the form written again from the service's list, with the button's own words, staged for Publish and undone with Undo. Nothing is saved at the service: it has this list already. */
 function updateFormOnPage(el, known) {
   formLook();
-  replaceFormOnPage(el, known.id, kilnFormHtml({ id: known.id, fields: known.fields, button: buttonTextOf(el) }, el.getAttribute('action') || known.action || ''));
+  replaceFormOnPage(el, known.id, kilnFormHtml({ id: known.id, fields: known.fields, button: buttonTextOf(el), look: buttonLookOf(el) }, el.getAttribute('action') || known.action || ''));
   setStatus('The form is up to date. Publish to put it on the page.', 'saved');
 }
 

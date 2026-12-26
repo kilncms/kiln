@@ -6865,12 +6865,15 @@ async function runOldForm(browser, size) {
     + '<div><label for="about">What is it about?</label><select id="about" name="about"><option value="">Select</option><option>Cakes</option><option>Bread &amp; rolls</option></select></div>'
     + box('u', 'A picture', 'name="up" type="file"') + '<div class="trap"><input type="text" name="url2"></div>'
     + '<div class="wixui-text-box"><label for="m"></label><textarea id="m" placeholder="Type your message here..."></textarea></div>', 'Send');
-  const news = form('f2', box('e2', 'Enter your email here', 'name="email" type="email" required=""'), 'Sign Up');
+  // The footer's form has the button of a WordPress theme, which is coloured as input[type=submit]; the other's words are coloured on their own.
+  const news = form('f2', box('e2', 'Enter your email here', 'name="email" type="email" required=""'), 'Sign Up').replace(/<button.*?<\/button>/, '<input type="submit" value="Sign Up">');
   const page0 = (title, main) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${title} | Oak Bakery</title><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="canonical" href="https://oak.wixsite.example/oak"><link rel="stylesheet" href="/mill.css"></head><body><header><form role="search" id="find"><input name="q" aria-label="Search"><button>Find</button></form></header><main>${main}</main><footer><h2>Bread by email</h2>${news}</footer><script src="/assets/kiln-config.js"></script><script src="/assets/kiln.js" defer></script></body></html>`;
   const files = { 'index.html': page0('Home', '<h1 data-cms="title">Oak Bakery</h1>'),
     'contact.html': page0('Contact', `<h1 data-cms="title">Come and see us</h1><section id="comp-s"><div class="grid"><p id="comp-a" data-cms="where">1 Mill Lane</p>${contact}</div></section>`) };
   const css = `body{margin:0;font:18px/1.6 system-ui;color:#234}header,main,footer{padding:16px 6vw}footer{padding-bottom:240px}.grid{display:grid;grid-template-columns:${size.width < 600 ? '1fr' : '1fr 460px'};gap:24px}
-    #comp-a{grid-area:1/1}#comp-f1{grid-area:${size.width < 600 ? '2/1' : '1/2'};background:#f4efe6;padding:16px;box-sizing:border-box}#comp-f2{max-width:420px}.trap{position:absolute;left:-9999px}form input,form textarea,form select{width:90%;padding:6px;font:inherit}`;
+    #comp-a{grid-area:1/1}#comp-f1{grid-area:${size.width < 600 ? '2/1' : '1/2'};background:#f4efe6;padding:16px;box-sizing:border-box}#comp-f2{max-width:420px}.trap{position:absolute;left:-9999px}form input,form textarea,form select{width:90%;padding:6px;font:inherit}
+    .wixui-button{background:rgb(168,72,31);border:0;border-radius:20px;padding:0;width:140px;height:44px;transition:background-color .3s}.wixui-button span{color:rgb(255,250,240);font:700 16px/1.2 Georgia,serif}
+    form input[type=submit]{width:auto;background:rgb(20,90,60);color:rgb(240,255,240);border:2px solid rgb(10,50,30);border-radius:0;padding:10px 30px;text-transform:uppercase}`;
   const before = { ...files };
   const kept = [], checks = [];
   const service = ({ p, m, req, json: answer, WORKER }) => {
@@ -6888,6 +6891,7 @@ async function runOldForm(browser, size) {
   const line = page.locator('#kiln-status'), act = line.locator('.kiln-status-act'), panel = page.locator('#kiln-modal .kiln-form-panel');
   const old = page.locator('form#comp-f1'), made = page.locator('#comp-f1 form.kiln-form');
   const says = async () => ((await line.isVisible()) ? (await line.innerText()).replace(/\s+/g, ' ').trim() : '');
+  const dress = (at) => at.evaluate(b => { let t = b; while (t.firstElementChild) t = t.firstElementChild; const c = getComputedStyle(b), w = getComputedStyle(t), r = b.getBoundingClientRect(); return [c.backgroundColor, c.borderTopWidth, c.borderTopColor.replace(/.*/, x => (c.borderTopWidth === '0px' ? '' : x)), c.borderRadius, w.color, w.fontWeight, w.fontFamily, w.fontSize, w.textTransform, `${Math.round(r.width / 6)}`].join(' | '); });
   const spot = () => page.locator('#comp-f1').evaluate(n => { const r = n.getBoundingClientRect(); return `${Math.round(r.left)} ${Math.round(r.top + scrollY)} ${Math.round(r.width)}`; });
   const step = async (name) => { const b = page.locator(`#kiln-${name}-btn`).filter({ visible: true }).first(); if (!(await b.count())) return false; await press(b); await page.waitForTimeout(300); return true; };
   try {
@@ -6897,7 +6901,7 @@ async function runOldForm(browser, size) {
     await page.waitForTimeout(500);
     check(scope, 'a search box is left alone: nothing is said of it', !(await says()).includes('does not send'), await says());
     await go('contact.html');
-    const was = await spot(), first = loads();
+    const was = await spot(), first = loads(), dressed = await dress(old.locator('button'));
     await old.scrollIntoViewIfNeeded();
     await press(old.locator('input[name="name"]'));
     await page.waitForTimeout(300);
@@ -6924,6 +6928,7 @@ async function runOldForm(browser, size) {
     await made.waitFor({ state: 'visible', timeout: 5000 });
     await page.waitForTimeout(400);
     check(scope, 'the new form stands where the old one stood, as wide, with the heading it had', (await spot()) === was && (await page.locator('#comp-f1 h3').innerText()) === 'Write to the bakery' && (await old.count()) === 0, `${was} / ${await spot()}`);
+    check(scope, 'its button looks as the old one did, colour, corners, letters and size', (await dress(made.locator('button'))) === dressed && /^rgb\(168, 72, 31\)/.test(dressed), `${dressed} / ${await dress(made.locator('button'))}`);
     check(scope, 'the service has checked it and keeps nothing yet', checks.length === 1 && kept.length === 0 && w.puts.length === 0, `${checks.length} ${kept.length}`);
     await shot('made');
 
@@ -6974,8 +6979,22 @@ async function runOldForm(browser, size) {
     await go('contact.html');
     await press(made.locator('button'));
     await panel.waitFor({ state: 'visible', timeout: 5000 }).catch(() => {});
+    check(scope, 'the button keeps its look in the file, after a change of the form too', (await dress(made.locator('button'))) === dressed && /<button type="submit" style="background-color:rgb\(168, 72, 31\);/.test(put), `${await dress(made.locator('button'))} ${put.slice(-200)}`);
     check(scope, 'from then on it is a form like any other', /Change this form/.test(await panel.innerText()) && (await panel.getByRole('button', { name: 'Remove the form' }).count()) === 1);
     await page.keyboard.press('Escape');
+    await page.waitForTimeout(300);
+    // The one in the footer, whose button is an input.
+    const other = page.locator('form#comp-f2 input[type="submit"]'), otherMade = page.locator('#comp-f2 form.kiln-form button');
+    await other.scrollIntoViewIfNeeded();
+    const theirs = await dress(other);
+    await press(other);
+    await press(act);
+    await panel.waitFor({ state: 'visible', timeout: 5000 });
+    await press(panel.locator('#kiln-form-save'));
+    await otherMade.waitFor({ state: 'visible', timeout: 5000 });
+    await page.waitForTimeout(400);
+    check(scope, 'a button that is an input, coloured by its kind, gives its look to the new one', (await dress(otherMade)) === theirs && /^rgb\(20, 90, 60\)/.test(theirs), `${theirs} / ${await dress(otherMade)}`);
+    await shot('made-input');
     check(scope, 'no script errors', w.errors.length === 0, w.errors.join(' | ').slice(0, 200));
     check(scope, 'nothing outside the local server was needed', w.blocked.length === 0, w.blocked.slice(0, 3).join(', '));
   } finally { await own.context.close(); }
