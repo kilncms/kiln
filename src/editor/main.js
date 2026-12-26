@@ -30,7 +30,7 @@ import { SOURCE_ATTR, parseSourceRef, safeSourcePath } from '../adapters/pointer
 import { uploadProblem, fileRefusalText, UPLOAD_MAX_BYTES, FILE_MESSAGES } from '../file-policy.js';
 import { generatorSignals } from '../adapters/detect.js';
 import { isWordsFile, placeName } from '../adapters/words-file.js';
-import { drawnByReact, reactReady, reactHas, drawnWords, pressable, press, NOT_IN_APPS, PUT_TOGETHER } from './react-page.js';
+import { drawnByReact, reactReady, reactHas, drawnWords, pressable, press, NOT_IN_APPS, PUT_TOGETHER, PIECES_ATTR, wrapPieces, isPiece, settlePiece, keepEdges } from './react-page.js';
 import { lookLive, savedStands, readScripts, ownHosting, appStanding, appSays, nextLook, APP_WATCH_MS, APP_KEPT_MS } from './react-live.js';
 import {
   scanSourceRefs, groupSourceEdits, matchAppliedRefs, matchSkippedRefs, resolveBuildState,
@@ -5374,19 +5374,28 @@ function reactMatters(r) {
   const at = r.target.nodeType === 1 ? r.target : r.target.parentElement;
   if (!at || isKilnChrome(at) || sourceActive?.el.contains(at)) return false;
   if (at.closest(`[${SOURCE_ATTR}]`)) return true;
-  return [...r.addedNodes, ...r.removedNodes].some(n => n.nodeType === 1 && (n.hasAttribute(SOURCE_ATTR) || n.querySelector(`[${SOURCE_ATTR}]`)));
+  const marked = `[${SOURCE_ATTR}],[${PIECES_ATTR}]`;
+  return at.hasAttribute(PIECES_ATTR) || [...r.addedNodes, ...r.removedNodes].some(n => n.nodeType === 1 && (n.matches(marked) || n.querySelector(marked)));
 }
 
 /** Every marked element React has drawn, as it is now: named, editable or not, and showing what is staged. */
 function reactLook() {
   // The app's pages are the ones it links to, on every page it was seen on (Search & jump).
   if (reactLinks.seen([...document.querySelectorAll('a[href]')].filter(a => !isKilnChrome(a)))) forgetPages();
-  const all = [...document.querySelectorAll(`[${SOURCE_ATTR}]`)].filter(el => !isKilnChrome(el));
-  reactAnySeen = reactAnySeen || all.some(reactHas);
-  const els = reactAnySeen ? all.filter(reactHas) : all;
+  // Words with tags or code beside them: each gets an element of its own to be typed in.
+  for (const el of document.querySelectorAll(`[${PIECES_ATTR}]`)) {
+    if (isKilnChrome(el) || !reactHas(el)) continue;
+    const own = wrapPieces(el, SOURCE_ATTR);
+    if (!own) dressReact(el, el.getAttribute(PIECES_ATTR), null, true);
+    else for (const p of own) if (sourceActive?.el !== p) settlePiece(p);
+  }
+  const all = [...document.querySelectorAll(`[${SOURCE_ATTR}],[${PIECES_ATTR}]`)].filter(el => !isKilnChrome(el));
+  const has = (el) => isPiece(el) || reactHas(el);
+  reactAnySeen = reactAnySeen || all.some(has);
+  const els = (reactAnySeen ? all.filter(has) : all).filter(el => el.hasAttribute(SOURCE_ATTR));
   // Being taken over by React changes nothing on the page that could be noticed: looked for again, for half a minute.
   clearTimeout(reactLater);
-  if (els.length < all.length && reactLaterN++ < 45) reactLater = setTimeout(reactLook, 700);
+  if (reactAnySeen && !all.every(has) && reactLaterN++ < 45) reactLater = setTimeout(reactLook, 700);
   const typing = sourceActive;
   let goOn = null;
   if (typing && (!typing.el.isConnected || typing.el.getAttribute(SOURCE_ATTR) !== typing.ref)) {
@@ -5507,7 +5516,7 @@ function typeOnReact(el, was) {
 /** What was typed into an app's text, once it is done. */
 function typedInReact(a) {
   // An element React took away, or gave to another text, holds what was typed no longer (reactLook).
-  const words = a.taken ? a.typed : a.surface.textContent;
+  const words = isPiece(a.el) ? keepEdges(a.taken ? a.typed : a.surface.textContent, a.originalText) : a.taken ? a.typed : a.surface.textContent;
   // A browser writes a space at the end of a line as one that does not break; an app's words get the plain one.
   return /\u00a0/.test(a.originalText) ? words : words.replace(/\u00a0/g, ' ');
 }
@@ -9869,8 +9878,10 @@ async function fetchScheduled() {
 }
 
 /** The schedule item in the Kiln menu and in the bar: the list alone when the page has nothing to schedule. */
+/** Whether edits to content files can be scheduled here: the service applies them to the files at their time. */
+const sourceLater = () => sourceEntriesOn || reactFiles();
 function openScheduleItem() {
-  schedulePanel(undefined, { listOnly: !state.pending.size && !(reactFiles() && state.pendingSource.size) });
+  schedulePanel(undefined, { listOnly: !state.pending.size && !(sourceLater() && state.pendingSource.size) });
 }
 
 /** `at`: the time that was chosen before (after signing in again), as the time box holds it. */
@@ -9878,7 +9889,7 @@ function schedulePanel(at, opts) {
   // `opts.listOnly`: what is already scheduled, without the part that schedules.
   let listOnly = opts?.listOnly === true;
   // Edits to content files only: the worker's scheduler applies them to the files at that time.
-  if (!listOnly && !state.pending.size && state.pendingSource.size && (sourceEntriesOn || reactFiles())) return scheduleSourcePanel(at);
+  if (!listOnly && !state.pending.size && state.pendingSource.size && sourceLater()) return scheduleSourcePanel(at);
   if (!state.pending.size) {
     if (!listOnly && !state.scheduled) return;
     listOnly = true;
@@ -12384,7 +12395,7 @@ function refreshPublishButton() {
   if (sched) {
     // There while there is an edit to schedule or something scheduled to see (scheduled-changes.js).
     if (!sched.dataset.label) sched.dataset.label = sched.textContent;
-    const nLater = nHtml || (reactFiles() && !closed ? state.pendingSource.size : 0);   // an app's edits are all to its words files
+    const nLater = nHtml || (sourceLater() && !closed ? state.pendingSource.size : 0);   // on a page a build makes, the edits are to content files
     const item = scheduleItem({ may: !sched.dataset.gated, edits: nLater, scheduled: state.scheduled, label: sched.dataset.label });
     sched.style.display = item.show ? '' : 'none';
     sched.textContent = item.label;

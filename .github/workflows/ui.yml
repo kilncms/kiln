@@ -1,0 +1,63 @@
+name: The editor in a browser
+
+# scripts/ui-check.mjs: the editor driven in a real browser on the public demo
+# site, one part per machine, so that all of it takes about as long as its
+# longest part. No secrets. Runs by hand, or on a branch named
+# check/ui-<something>; never on main.
+on:
+  push:
+    branches: ['check/ui-*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ui-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: ${{ matrix.part }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # What `guarded` in the script calls each part; a size in front takes that size alone.
+        part: [returning, first visit, safety net, undo shows, first edits, get Kiln, lists and links, writing, pasting, keyboard, signed in, waiting on other pages, several pages together,
+               granted, whole page, real sites, generated, 1440x900 react, 390x844 react, 360x740 react, formatted, media, entries, sign-in ended, ended elsewhere, owner, forms,
+               made from own pages, on a phone, the whole site, old form, warnings]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: kilncms/kiln-demo
+          path: demo-site
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts
+      - run: npm install --no-save --ignore-scripts playwright@1.66.1
+      - run: npx playwright install --with-deps chromium
+      - run: npm run build && cp dist/kiln*.js demo-site/assets/
+      - name: the check
+        env:
+          PART: ${{ matrix.part }}
+        run: |
+          python3 -m http.server 8967 --bind 127.0.0.1 -d demo-site >/dev/null 2>&1 &
+          sleep 2
+          node scripts/ui-check.mjs http://localhost:8967/ --only "$PART" --shots "$RUNNER_TEMP/shots" > "$RUNNER_TEMP/said.txt" 2>&1; ended=$?
+          grep -v '^  ok' "$RUNNER_TEMP/said.txt" || true
+          grep -q 'ui-check: 0/0' "$RUNNER_TEMP/said.txt" && { echo "no part is called $PART"; exit 1; }
+          exit $ended
+      - if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: pictures of ${{ matrix.part }}
+          path: ${{ runner.temp }}/shots
+          retention-days: 3
+          if-no-files-found: ignore

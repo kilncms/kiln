@@ -237,7 +237,7 @@ test('react change: words beside tags or code are taken piece by piece, nothing 
   const code = comp('<h1>Build <span>faster</span> sites{" "}\n        <b>now</b></h1>\n      <button>Start <Arrow /></button>\n      <p>© {year} Acme</p>');
   const c = changed(code);
   assert.deepEqual(c.words, { h1: ['Build ', ' sites '], span: 'faster', b: 'now', button: ['Start '], p: [' Acme'] });
-  assert.ok(c.text.includes('<h1 data-kiln-pieces="src/kiln/components/Hero.json#/h1">{kilnWords.h1[0]}<span data-kiln-source="src/kiln/components/Hero.json#/span">{kilnWords.span}</span>{kilnWords.h1[1]}\n        <b '), c.text);
+  assert.ok(c.text.includes('<h1 data-kiln-pieces="src/kiln/components/Hero.json#/h1?at=0,2">{kilnWords.h1[0]}<span data-kiln-source="src/kiln/components/Hero.json#/span">{kilnWords.span}</span>{kilnWords.h1[1]}\n        <b '), c.text);
   counts(code, 5);
   // Turned off, only elements with nothing but words are taken, and the check does not let pieces through.
   counts(code, 2, { withTags: 2, mixed: 1 }, { pieces: false });

@@ -135,7 +135,8 @@ test('scheduled changes: the editor draws the list from these words, again after
   // The menu item follows the count the service gives, and both menus open the list alone when there is nothing to schedule.
   const refresh = between('function refreshPublishButton()', '\nfunction ', );
   assert.ok(refresh.includes('scheduleItem({ may: !sched.dataset.gated, edits: nLater, scheduled: state.scheduled, label: sched.dataset.label })'));
-  assert.ok(refresh.includes('const nLater = nHtml || (reactFiles() && !closed ? state.pendingSource.size : 0);'), 'the page\'s own edits, or an app\'s');
+  assert.ok(refresh.includes('const nLater = nHtml || (sourceLater() && !closed ? state.pendingSource.size : 0);'), 'the page\'s own edits, or those to content files');
+  assert.ok(main.includes('const sourceLater = () => sourceEntriesOn || reactFiles();'), 'on Astro sites and in apps');
   assert.equal(main.match(/onclick = (close\()?openScheduleItem\)?;/g).length, 2, 'the menu and the bar');
   const fetched = between('async function fetchScheduled()', '\n}');
   assert.ok(fetched.includes('mergeScheduled(data.schedules || [], { made: state.scheduledMade, cancelled: state.scheduledGone })'));
