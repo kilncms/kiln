@@ -132,6 +132,7 @@ async function open(browser, address, width, reword, links) {
     await page.clock.pauseAt(new Date('2026-01-05T10:05:00Z'));   // however long the page was
     await page.clock.runFor(8000);
     await page.waitForTimeout(500);
+    if (await page.evaluate(() => { const all = [...document.querySelectorAll('video')]; for (const v of all) { v.pause(); v.currentTime = 0; } return all.length; })) await page.waitForTimeout(500);   // a film plays in its own time
     links.push(...await page.evaluate(() => [...document.querySelectorAll('a[href]')].map(a => a.href)));
     if (reword.length) await page.evaluate((all) => {
       for (const { to, strings, n, now } of all) for (const el of document.querySelectorAll('[data-kiln-source],[data-kiln-pieces]')) {
@@ -147,6 +148,7 @@ async function open(browser, address, width, reword, links) {
       tags: await page.evaluate(() => { const b = document.body.cloneNode(true); for (const x of b.querySelectorAll('script,style,link,template')) x.remove(); const w = document.createTreeWalker(b, NodeFilter.SHOW_COMMENT), gone = []; while (w.nextNode()) gone.push(w.currentNode); gone.forEach(x => x.remove()); for (const x of [b, ...b.querySelectorAll('*')]) { x.removeAttribute('data-kiln-source'); x.removeAttribute('data-kiln-pieces'); } b.normalize(); return b.innerHTML.replace(/\brecharts\d+-/g, 'recharts-').replace(/([\w-]+)-[\w-]{8}\.(png|jpe?g|webp|svg|avif|gif|mp4)/g, '$1.$2'); }),
       marks: await page.evaluate(() => [...document.querySelectorAll('[data-kiln-source],[data-kiln-pieces]')].map(e => ({ to: e.getAttribute('data-kiln-source') || e.getAttribute('data-kiln-pieces'), pieces: e.hasAttribute('data-kiln-pieces'), text: e.textContent, own: [...e.childNodes].filter(n => n.nodeType === 3).map(n => n.data), kids: e.childElementCount, seen: !!e.offsetParent }))),
       alive: await page.evaluate(() => [...document.querySelectorAll('body *')].some(e => Object.keys(e).some(k => k.startsWith('__reactFiber$')))),   // React has taken the page over
+      boxes: await page.evaluate(() => [...document.body.querySelectorAll('*')].filter(e => !/^(?:script|style|link|template)$/i.test(e.tagName)).map(e => { const b = e.getBoundingClientRect(); return [b.x, b.y, b.width, b.height]; })),
       png: await page.screenshot({ fullPage: true, animations: 'disabled', timeout: 60000 }),
     };
   } finally { await context.close(); }
@@ -159,14 +161,17 @@ async function points(browser, a, b, twin) {
     const read = async (s) => { const i = new Image(); i.src = `data:image/png;base64,${s}`; await i.decode(); const c = new OffscreenCanvas(i.width, i.height), g = c.getContext('2d'); g.drawImage(i, 0, 0); return g.getImageData(0, 0, i.width, i.height); };
     const [x, y, z] = [await read(all[0]), await read(all[1]), await read(all[2])];
     if (x.width !== y.width || x.height !== y.height) return x.height === z.height ? { differ: `all (the height ${x.height} became ${y.height})`, own: 0 } : { differ: 0, own: 'all' };
-    let own = 0, differ = 0;
+    let own = 0, differ = 0, shade = 0;
     const off = (p, q, i) => Math.abs(p.data[i] - q.data[i]) + Math.abs(p.data[i + 1] - q.data[i + 1]) + Math.abs(p.data[i + 2] - q.data[i + 2]) > 12;
+    // `od{" "}` is two texts to the browser and becomes one, and the letters after it may stand a hundredth of a point elsewhere:
+    // their edges get another shade. A letter that moved by one point differs by far more than a quarter of the range.
+    const far = (p, q, i) => Math.max(Math.abs(p.data[i] - q.data[i]), Math.abs(p.data[i + 1] - q.data[i + 1]), Math.abs(p.data[i + 2] - q.data[i + 2])) > 64;
     // A strip that runs along (a row of logos, say) stands somewhere else every time: its lines are left out, whole. Its text and tags are compared all the same.
     const moving = new Set(), high = x.height;
     if (z.height === high) for (let i = 0; i < x.data.length; i += 4) if (off(x, z, i)) { own++; const line = Math.floor(i / 4 / x.width); for (let l = line - 6; l <= line + 6; l++) moving.add(l); }
-    for (let i = 0; i < x.data.length; i += 4) if (!moving.has(Math.floor(i / 4 / x.width)) && off(x, y, i)) differ++;
+    for (let i = 0; i < x.data.length; i += 4) if (!moving.has(Math.floor(i / 4 / x.width)) && off(x, y, i)) { if (far(x, y, i)) differ++; else shade++; }
     if (moving.size > high / 5) return { differ: differ || 'more than a fifth of the page moves by itself, so nothing is known about its', own };
-    return { differ, own };
+    return { differ, own, shade };
   }, [a, b, twin].map(p => p.toString('base64')));
   await page.close();
   return n;
@@ -203,13 +208,20 @@ try {
   /** What of two things that should be equal is not. What differs between `a` and its twin differs by itself. */
   const differ = (a, b, t, what) => (a === b ? '' : a !== t ? `${what} differs by itself` : `${what.toUpperCase()} DIFFERS`);
   const tagsDiffer = (a, b, own, other) => { const d = own === other ? differ(a, b, a, 'tags') : differ(calm(a), calm(b), calm(own) === calm(other) ? calm(a) : null, 'tags without styles'); if (/DIFFERS/.test(d)) { const [x, y] = own === other ? [a, b] : [calm(a), calm(b)], k = Array.from({ length: x.length }, (_, i) => i).find(i => x[i] !== y[i]) ?? x.length; console.log(x.slice(Math.max(0, k - 100), k + 200), '\n---\n', y.slice(Math.max(0, k - 100), k + 200)); } return d; };
+  /** How far any element stands from where it stood. One that moves by itself is left out. */
+  const shift = (a, b, t) => {
+    if (a.length !== b.length || a.length !== t.length) return a.length === t.length ? 'ANOTHER NUMBER OF ELEMENTS' : '';
+    let most = 0;
+    a.forEach((x, i) => x.forEach((v, k) => { if (Math.abs(v - t[i][k]) < 0.01) most = Math.max(most, Math.abs(v - b[i][k])); }));
+    return most >= 0.25 ? `ELEMENTS STAND ELSEWHERE: up to ${most.toFixed(2)} points` : most >= 0.005 ? `elements stand up to ${most.toFixed(3)} points elsewhere` : '';
+  };
   const compare = async (now, label) => {
     for (const at of was.pages) {
       if (drawn) { const d = differ(sent(was[at].html), sent(now[at].html), sent(twin[at].html), 'the HTML the server sends'); must(!/DIFFERS/.test(d), `${label}, ${at}: ${d || 'the same HTML from the server'}, ${(now[at].html.match(/data-kiln-(?:source|pieces)=/g) || []).length} marks in it`); }
       for (const w of WIDTHS) {
         const a = was[at][w], b = now[at][w], t = twin[at][w], p = await points(browser, a.png, b.png, t.png);
         const more = (x) => x.errors.filter(e => /hydrat|did not match|Minified React error/i.test(e)).length;
-        const faults = [differ(a.text, b.text, t.text, 'text'), tagsDiffer(a.tags, b.tags, a.tags, t.tags), p.differ ? `PICTURE DIFFERS: ${p.differ} points` : '', p.own ? `${p.own} points of the picture differ by themselves` : '', more(b) > more(a) ? `REACT COMPLAINS: ${b.errors.slice(0, 3).join(' | ')}` : '', a.alive && !b.alive ? 'REACT DOES NOT TAKE IT OVER' : ''].filter(Boolean);
+        const faults = [differ(a.text, b.text, t.text, 'text'), tagsDiffer(a.tags, b.tags, a.tags, t.tags), p.differ ? `PICTURE DIFFERS: ${p.differ} points` : '', p.own ? `${p.own} points of the picture differ by themselves` : '', p.shade ? `${p.shade} points at the edges of letters have another shade` : '', shift(a.boxes, b.boxes, t.boxes), more(b) > more(a) ? `REACT COMPLAINS: ${b.errors.slice(0, 3).join(' | ')}` : '', a.alive && !b.alive ? 'REACT DOES NOT TAKE IT OVER' : ''].filter(Boolean);
         must(!faults.some(x => /[A-Z]{4}/.test(x)), `${label}, ${at}, ${w} wide: ${faults.length ? faults.join('; ') : `the same text (${a.text.length} characters), tags and picture`}`);
       }
     }
