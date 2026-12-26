@@ -120,14 +120,16 @@ async function open(browser, address, width, reword, links) {
     await page.addInitScript(() => { let n = 1; Math.random = () => { n = (n * 16807) % 2147483647; return n / 2147483647; }; });
     await page.clock.install({ time: new Date('2026-01-05T10:00:00Z') });
     await page.goto(HOME + address, { waitUntil: 'load', timeout: 60000 });
+    await page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(1500);
     // From here on time only passes when told to, so that moving parts stand at the same point every time.
     await page.clock.pauseAt(new Date('2026-01-05T10:01:00Z'));
     await page.clock.runFor(3000);
-    const tall = Math.min(await page.evaluate(() => document.documentElement.scrollHeight), 20000);
-    for (let y = 0; y < tall; y += 600) { await page.evaluate(v => window.scrollTo(0, v), y); await page.waitForTimeout(60); await page.clock.runFor(400); }
+    // Down the page twice: what appears when it comes into view is told so by the browser in its own time, and may miss the first.
+    for (const wait of [80, 120]) for (let y = 0; y < Math.min(await page.evaluate(() => document.documentElement.scrollHeight), 20000); y += 450) { await page.evaluate(v => window.scrollTo(0, v), y); await page.waitForTimeout(wait); await page.clock.runFor(400); }
     await page.evaluate(() => window.scrollTo(0, 0));
     await page.waitForTimeout(200);
+    await page.clock.pauseAt(new Date('2026-01-05T10:05:00Z'));   // however long the page was
     await page.clock.runFor(8000);
     await page.waitForTimeout(500);
     links.push(...await page.evaluate(() => [...document.querySelectorAll('a[href]')].map(a => a.href)));
@@ -142,7 +144,7 @@ async function open(browser, address, width, reword, links) {
     return {
       errors,
       text: await page.evaluate(() => document.body.innerText),
-      tags: await page.evaluate(() => { const b = document.body.cloneNode(true); for (const x of b.querySelectorAll('script,style,link,template')) x.remove(); const w = document.createTreeWalker(b, NodeFilter.SHOW_COMMENT), gone = []; while (w.nextNode()) gone.push(w.currentNode); gone.forEach(x => x.remove()); for (const x of [b, ...b.querySelectorAll('*')]) { x.removeAttribute('data-kiln-source'); x.removeAttribute('data-kiln-pieces'); } b.normalize(); return b.innerHTML.replace(/([\w-]+)-[\w-]{8}\.(png|jpe?g|webp|svg|avif|gif|mp4)/g, '$1.$2'); }),
+      tags: await page.evaluate(() => { const b = document.body.cloneNode(true); for (const x of b.querySelectorAll('script,style,link,template')) x.remove(); const w = document.createTreeWalker(b, NodeFilter.SHOW_COMMENT), gone = []; while (w.nextNode()) gone.push(w.currentNode); gone.forEach(x => x.remove()); for (const x of [b, ...b.querySelectorAll('*')]) { x.removeAttribute('data-kiln-source'); x.removeAttribute('data-kiln-pieces'); } b.normalize(); return b.innerHTML.replace(/\brecharts\d+-/g, 'recharts-').replace(/([\w-]+)-[\w-]{8}\.(png|jpe?g|webp|svg|avif|gif|mp4)/g, '$1.$2'); }),
       marks: await page.evaluate(() => [...document.querySelectorAll('[data-kiln-source],[data-kiln-pieces]')].map(e => ({ to: e.getAttribute('data-kiln-source') || e.getAttribute('data-kiln-pieces'), pieces: e.hasAttribute('data-kiln-pieces'), text: e.textContent, own: [...e.childNodes].filter(n => n.nodeType === 3).map(n => n.data), kids: e.childElementCount, seen: !!e.offsetParent }))),
       alive: await page.evaluate(() => [...document.querySelectorAll('body *')].some(e => Object.keys(e).some(k => k.startsWith('__reactFiber$')))),   // React has taken the page over
       png: await page.screenshot({ fullPage: true, animations: 'disabled', timeout: 60000 }),
@@ -150,7 +152,7 @@ async function open(browser, address, width, reword, links) {
   } finally { await context.close(); }
 }
 
-/** How many points of two pictures differ, leaving out those that differ between `a` and `twin` anyway. */
+/** How many points of two pictures differ, leaving out the lines that differ between `a` and `twin` anyway. */
 async function points(browser, a, b, twin) {
   const page = await browser.newPage();
   const n = await page.evaluate(async (all) => {
@@ -158,10 +160,12 @@ async function points(browser, a, b, twin) {
     const [x, y, z] = [await read(all[0]), await read(all[1]), await read(all[2])];
     if (x.width !== y.width || x.height !== y.height) return x.height === z.height ? { differ: `all (the height ${x.height} became ${y.height})`, own: 0 } : { differ: 0, own: 'all' };
     let own = 0, differ = 0;
-    for (let i = 0; i < x.data.length; i += 4) {
-      const off = (p, q) => Math.abs(p.data[i] - q.data[i]) + Math.abs(p.data[i + 1] - q.data[i + 1]) + Math.abs(p.data[i + 2] - q.data[i + 2]) > 12;
-      if (z.height === x.height && off(x, z)) own++; else if (off(x, y)) differ++;
-    }
+    const off = (p, q, i) => Math.abs(p.data[i] - q.data[i]) + Math.abs(p.data[i + 1] - q.data[i + 1]) + Math.abs(p.data[i + 2] - q.data[i + 2]) > 12;
+    // A strip that runs along (a row of logos, say) stands somewhere else every time: its lines are left out, whole. Its text and tags are compared all the same.
+    const moving = new Set(), high = x.height;
+    if (z.height === high) for (let i = 0; i < x.data.length; i += 4) if (off(x, z, i)) { own++; const line = Math.floor(i / 4 / x.width); for (let l = line - 6; l <= line + 6; l++) moving.add(l); }
+    for (let i = 0; i < x.data.length; i += 4) if (!moving.has(Math.floor(i / 4 / x.width)) && off(x, y, i)) differ++;
+    if (moving.size > high / 5) return { differ: differ || 'more than a fifth of the page moves by itself, so nothing is known about its', own };
     return { differ, own };
   }, [a, b, twin].map(p => p.toString('base64')));
   await page.close();
@@ -198,7 +202,7 @@ try {
   const calm = (tags) => tags.replace(/ style="[^"]*"/g, '');
   /** What of two things that should be equal is not. What differs between `a` and its twin differs by itself. */
   const differ = (a, b, t, what) => (a === b ? '' : a !== t ? `${what} differs by itself` : `${what.toUpperCase()} DIFFERS`);
-  const tagsDiffer = (a, b, own, other) => { const d = own === other ? differ(a, b, a, 'tags') : differ(calm(a), calm(b), calm(own) === calm(other) ? calm(a) : null, 'tags without styles'); if (/DIFFERS/.test(d)) { const [x, y] = own === other ? [a, b] : [calm(a), calm(b)], k = [...x].findIndex((c, i) => c !== y[i]); console.log(x.slice(Math.max(0, k - 100), k + 200), '\n---\n', y.slice(Math.max(0, k - 100), k + 200)); } return d; };
+  const tagsDiffer = (a, b, own, other) => { const d = own === other ? differ(a, b, a, 'tags') : differ(calm(a), calm(b), calm(own) === calm(other) ? calm(a) : null, 'tags without styles'); if (/DIFFERS/.test(d)) { const [x, y] = own === other ? [a, b] : [calm(a), calm(b)], k = Array.from({ length: x.length }, (_, i) => i).find(i => x[i] !== y[i]) ?? x.length; console.log(x.slice(Math.max(0, k - 100), k + 200), '\n---\n', y.slice(Math.max(0, k - 100), k + 200)); } return d; };
   const compare = async (now, label) => {
     for (const at of was.pages) {
       if (drawn) { const d = differ(sent(was[at].html), sent(now[at].html), sent(twin[at].html), 'the HTML the server sends'); must(!/DIFFERS/.test(d), `${label}, ${at}: ${d || 'the same HTML from the server'}, ${(now[at].html.match(/data-kiln-(?:source|pieces)=/g) || []).length} marks in it`); }
