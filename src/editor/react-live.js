@@ -209,6 +209,14 @@ export async function scriptsNow(address, { getPage, getScript }) {
 }
 
 /**
+ * The words a reference is known by, from what React draws in its elements
+ * now: undefined while each of them is drawn empty. The panel of a tab that is
+ * not open is (Radix), and "" was never what the file says: an edit sent with
+ * it as the words from before would be refused.
+ */
+export const firstWords = (shown) => shown.find(words => words !== '');
+
+/**
  * An earlier visit's publish, judged by what the running app itself draws:
  * `drawn(ref)` is what it was built with for a reference, or undefined when
  * that text has not been on this page. 'waiting', 'live', 'over', or null

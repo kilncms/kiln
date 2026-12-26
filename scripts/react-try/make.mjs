@@ -1,0 +1,79 @@
+/**
+ * One of our own small apps, with Kiln added and its words moved the way the
+ * dashboard does it, installed and built twice: as it is, and with other words
+ * in its words files (what a publish leads to). check.mjs opens it.
+ *   node scripts/react-try/make.mjs next|start|vite <empty folder outside the repository>
+ */
+import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { spawnSync } from 'node:child_process';
+import { VITE, START, NEXT } from '../../test/react-sites.js';
+import { findReactApp, withReactLines, reactPassFiles, planReactPass } from '../../src/react-app.js';
+import { KILN_PAGE, kilnConfigFile, withKilnTags } from '../../worker/prepare.js';
+import adapter from '../../src/adapters/react.js';
+import { NEXT_MORE, START_MORE, VITE_MORE, RADIX, EDITS, BY_HAND } from './parts.mjs';
+
+const [kind, to] = process.argv.slice(2);
+if (!EDITS[kind] || !to) { console.error('node scripts/react-try/make.mjs next|start|vite <folder>'); process.exit(2); }
+const out = resolve(to);
+const dist = fileURLToPath(new URL('../../dist/', import.meta.url));
+
+let files = { ...{ next: NEXT, start: START, vite: VITE }[kind] };
+for (const [p, t] of Object.entries({ next: NEXT_MORE, start: START_MORE, vite: VITE_MORE }[kind])) files[p] = typeof t === 'function' ? t(files[p]) : t;
+if (kind === 'vite') { const p = JSON.parse(files['package.json']); Object.assign(p.dependencies, RADIX); files['package.json'] = JSON.stringify(p, null, 2) + '\n'; }
+
+const app = await findReactApp({ paths: Object.keys(files), read: async (p) => ({ text: files[p] }) });
+if (app?.kind !== kind) throw new Error(`Kiln does not know the app: ${JSON.stringify(app)}`);
+const shells = app.shells.map(s => s.path || s);
+for (const s of shells) files[s] = withReactLines(files[s], s, withKilnTags).text;
+files[app.signIn.path] = app.signIn.text || KILN_PAGE;
+files['public/assets/kiln-config.js'] = kilnConfigFile({ repo: 'acme/oven', branch: 'main', worker: 'https://worker.invalid', mode: 'source', adapter: 'react' });
+const need = reactPassFiles(Object.keys(files));
+const plan = planReactPass([...need.settings, ...need.components].map(path => ({ path, mode: '100644', text: files[path] })), Object.keys(files));
+for (const c of plan.changes) files[c.path] = c.text;
+console.log(`${kind}: ${plan.react.pieces} texts moved out of ${plan.react.files} files; left: ${JSON.stringify(plan.react.left)}`);
+
+if (kind === 'vite') for (const [p, list] of Object.entries(BY_HAND)) for (const [from, key] of list) {
+  const file = p.replace('src/', 'src/kiln/').replace(/\.tsx$/, '.json');
+  const [tag, text] = from.slice(0, -1).split('>');
+  if (!files[p].includes(from)) { console.log(`the first pass moved “${text}” by itself`); continue; }
+  files[p] = files[p].replace(from, `${tag} data-kiln-source="${file}#/${key}">{kilnWords.${key}}<`);
+  files[file] = `${JSON.stringify({ ...JSON.parse(files[file]), [key]: text }, null, 2)}\n`;
+}
+mkdirSync(out, { recursive: true });
+const put = (p, text) => { mkdirSync(dirname(join(out, p)), { recursive: true }); writeFileSync(join(out, p), text); };
+for (const [p, text] of Object.entries(files)) put(p, text);
+const editor = () => { for (const f of ['kiln.js', 'kiln-editor.js', 'kiln-features.js']) cpSync(join(dist, f), join(out, 'public/assets', f)); };
+editor();
+
+// Which reference holds the words that are changed.
+const words = Object.fromEntries(Object.keys(files).filter(p => /\/?kiln\/.*\.json$/.test(p)).map(p => [p, files[p]]));
+const edits = EDITS[kind].map(([was, value]) => {
+  for (const [file, text] of Object.entries(words)) {
+    const at = (function find(v, p) {
+      if (v === was) return p;
+      if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) { const f = find(x, `${p}/${k}`); if (f) return f; }
+      return null;
+    })(JSON.parse(text), '');
+    if (at) return { file, pointer: at, was, value };
+  }
+  throw new Error(`no words file holds “${was}”`);
+});
+writeFileSync(join(out, 'try.json'), JSON.stringify({ kind, words, edits }, null, 2));
+
+const run = (cmd, env = {}) => {
+  const r = spawnSync('/bin/sh', ['-c', cmd], { cwd: out, encoding: 'utf8', env: { ...process.env, NEXT_TELEMETRY_DISABLED: '1', CI: '1', ...env } });
+  if (r.status !== 0) { console.error(`${cmd}: ${r.status}\n${(r.stdout + r.stderr).slice(-3000)}`); process.exit(1); }
+};
+if (!existsSync(join(out, 'node_modules'))) run('npm install --no-audit --no-fund --loglevel=error');
+const build = (name) => {
+  rmSync(join(out, name), { recursive: true, force: true });
+  run('npm run build', kind === 'next' ? { DIST_DIR: name } : {});
+  if (kind !== 'next') renameSync(join(out, 'dist'), join(out, name));
+};
+build('build-old');
+for (const e of edits) put(e.file, adapter.applyEdits(readFileSync(join(out, e.file), 'utf8'), [{ pointer: e.pointer, value: e.value }], e.file).content);
+build('build-new');
+for (const [p, text] of Object.entries(words)) put(p, text);
+console.log(`${kind}: built twice in ${out}`);

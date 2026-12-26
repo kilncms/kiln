@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { plainScript, countWords, readAppPage, scriptsNamedIn, readScripts, lookLive, scriptsNow, ownHosting, savedStands, appStanding, appSays, NO_WORD_MS, SLOW_MS } from '../src/editor/react-live.js';
+import { plainScript, countWords, readAppPage, scriptsNamedIn, readScripts, lookLive, scriptsNow, ownHosting, savedStands, appStanding, appSays, NO_WORD_MS, SLOW_MS, firstWords } from '../src/editor/react-live.js';
 import { drawnByReact, drawnWords, reactHas, rootsDone, reactReady } from '../src/editor/react-page.js';
 import { lockReason, sourceLabel, isBody, buildStanding, skipSentence } from '../src/editor/source-fields.js';
 import { readDraft, draftRecord } from '../src/editor/saved-edits.js';
@@ -194,4 +194,12 @@ test('the editor\'s rules for a words file', () => {
 test('an edit keeps what the words were and where it was made', () => {
   const kept = readDraft(JSON.parse(JSON.stringify(draftRecord(new Map(), new Map([[H1, { value: 'New', was: 'Old', page: '/about' }]])))));
   assert.deepEqual(kept.source[H1], { value: 'New', was: 'Old', page: '/about' });
+});
+
+test('the words a reference is known by: never the nothing of a panel that is shut', () => {
+  assert.equal(firstWords(['']), undefined);
+  assert.equal(firstWords(['', '']), undefined);
+  assert.equal(firstWords(['', 'Poppy seed and plain.']), 'Poppy seed and plain.');
+  assert.equal(firstWords(['Rolls', 'Loaves']), 'Rolls');
+  assert.equal(firstWords([]), undefined);
 });

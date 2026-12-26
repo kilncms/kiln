@@ -80,6 +80,19 @@ test('the site\'s own tabindex, role and label are left as they are, and kept wh
   assert.deepEqual(link.attrs(), { 'data-cms': 'cta', tabindex: '-1', 'aria-label': 'Order now' });
 });
 
+test('a part with a place in the tab order of its own (a tab, a menu\'s item) is named and opened like any other', () => {
+  const tab = el({ 'data-kiln-source': 'a.json#/tab', tabindex: '-1', role: 'tab' });
+  reachable(tab, 'x');
+  assert.equal(isReachable(tab), true, 'so its name follows its words, and Enter types in it');
+  reachable(tab, 'Edit Tab: Rolls');
+  assert.equal(tab.getAttribute('aria-label'), 'Edit Tab: Rolls');
+  typing(tab, 'Tab', false);
+  assert.deepEqual([tab.getAttribute('role'), tab.getAttribute('tabindex'), tab.getAttribute('aria-label')], ['tab', '-1', 'Tab']);
+  unreach(tab);
+  assert.equal(isReachable(tab), false);
+  assert.deepEqual(tab.attrs(), { 'data-kiln-source': 'a.json#/tab', tabindex: '-1', role: 'tab' });
+});
+
 test('a published field holds no tabindex, role or label the editor put there', () => {
   const inner = el({ 'data-cms': 'prod_name', class: 'kiln-field' });
   const pic = el({ 'data-cms': 'prod_img', 'data-cms-attr': 'src', src: 'a.jpg', alt: 'Jar' });
