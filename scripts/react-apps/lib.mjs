@@ -69,5 +69,3 @@ export function write(dir, changes) {
     writeFileSync(join(dir, c.path), c.text);
   }
 }
-/** The app as it was. */
-export function putBack(dir, changes, rm) { for (const c of changes) { writeFileSync(join(dir, c.path), c.before); rm(join(dir, c.wordsPath)); } }
