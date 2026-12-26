@@ -478,7 +478,7 @@ export default function Page() { return <><Shop /><Other />{[{ q: "Why?", a: ["S
   // Two places would be exchanged, or a text would go back into the code: not kept.
   const wrong = structuredClone(plain.back); wrong.keep.lists.set('list 0', ['list_2']).set('list 1', ['list']);
   assert.equal(placesKept(wrong, changeReact(PATH, wrong.text, { keep: wrong.keep })).kept, false);
-  const handed = second(old.text.replace('{items.map((x, i) => <li', '<Rows rows={items} />{items.map((x, i) => <li'));
+  const handed = second(old.text.replace(/\{items\.map\(\(x, \w+\) => <li/, (m) => `<Rows rows={items} />${m}`));
   assert.equal(handed.kept, false);
 });
 
