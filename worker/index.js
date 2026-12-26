@@ -143,7 +143,7 @@ import { keyInScope, hasSectionLimit, checkSectionWrite, strictUtf8FromB64, sche
 import { adapterIds, getAdapter } from '../src/adapters/index.js';
 import { isWordsFile } from '../src/adapters/words-file.js';
 import { parsePointer } from '../src/adapters/pointer.js';
-import { sourceModeRefusal, validateSourceRequest, refuseSourcePath, typedEditProblems, changedSinceRead, markdownProblems, picturesToCheck, duplicateCandidates, entryRequest, ENTRY_EXISTS, SOURCE_FILE_GONE, validateSourceSet, validateRevertSet, planSourceSet, SET_HEAD_MOVED, SET_NOTHING_APPLIED, wordsPutBack, WORDS_FILE_STAYS, sourcePathSensitive, appPlaces, componentsOf, bringsPicture, namesAddress } from './source.js';
+import { sourceModeRefusal, validateSourceRequest, refuseSourcePath, typedEditProblems, changedSinceRead, markdownProblems, picturesToCheck, duplicateCandidates, entryRequest, ENTRY_EXISTS, SOURCE_FILE_GONE, validateSourceSet, validateRevertSet, planSourceSet, SET_HEAD_MOVED, SET_NOTHING_APPLIED, wordsPutBack, WORDS_FILE_STAYS, sourcePathSensitive, appPlaces, componentsOf, bringsPicture, readsWords, namesAddress } from './source.js';
 import { emailIn } from './replies-in.js';
 import { isSitemapPath, addsOnly } from '../src/sitemap.js';
 import { saysOfItself } from '../src/editor/site-map.js';
@@ -3117,7 +3117,8 @@ async function ownPictures(h, repo, file, ref) {
     const cur = await sourceRead(h, repo, path, encodeURIComponent(ref));
     if (!cur) continue;
     const code = utf8FromB64(cur.content);
-    if (code.includes('kilnWords')) return (segs) => bringsPicture(path, code, file, segs);
+    // hero.ts may stand beside hero.tsx, each with a words file of its own.
+    if (readsWords(path, code, file)) return (segs) => bringsPicture(path, code, file, segs);
   }
   return () => false;
 }

@@ -393,9 +393,12 @@ export function componentsOf(file) {
   return [...new Set([own, stem])].flatMap(p => ['.tsx', '.ts', '.jsx', '.js'].map(x => p + x));
 }
 
+/** Does this component read its words from `file`? */
+export const readsWords = (component, code, file) => wordsImportOf(component, code, { base: '', paths: new Set([file]) }) === file;
+
 /** Does this component read its words from `file`, and bring a picture of its own for the place `segs`: `kilnWords.img.src || hero`? */
 export function bringsPicture(component, code, file, segs) {
-  if (wordsImportOf(component, code, { base: '', paths: new Set([file]) }) !== file) return false;
+  if (!readsWords(component, code, file)) return false;
   const place = segs.map(s => (/^\d+$/.test(s) ? `\\[${s}\\]` : `\\.${s.replace(/[^\w]/g, '\\$&')}`)).join('');
   return new RegExp(`(?<![\\w$.])${WORDS_NAME}${place}\\s*\\|\\|\\s*[A-Za-z_$]`).test(code);
 }
