@@ -14,8 +14,9 @@ const TEXT = '{\n  "h1": "Build faster",\n  "body": "Plain *words*",\n  "n": 3,\
 const one = (pointer, value, more = {}) => react.applyEdits(TEXT, [{ pointer, value, ...more }], FILE);
 
 test('it writes words files and no other JSON', () => {
-  for (const p of [FILE, 'kiln/app/page.json', 'src/kiln/App.json', 'apps/web/src/kiln/App.json', 'web/kiln/app/(shop)/[slug]/page.json', 'src/kiln/routes/__root.json', 'src/kiln/components/project.json']) assert.ok(react.canEdit(p), p);
-  for (const p of ['package.json', 'tsconfig.json', 'src/kiln/package.json', 'src/kiln/Package.json', 'kiln/tsconfig.app.json', 'src/kiln/package-lock.json', 'src/data/words.json', 'src/locales/kiln/en.json', 'src/locales/en.json',
+  for (const p of [FILE, 'kiln/app/page.json', 'src/kiln/App.json', 'apps/web/src/kiln/App.json', 'web/kiln/app/(shop)/[slug]/page.json', 'src/kiln/routes/__root.json', 'src/kiln/components/project.json',
+    'src/kiln/Package.json', 'src/kiln/components/Vercel.json', 'kiln/components/Now.json', 'src/kiln/components/tsconfig-panel.json', 'src/kiln/tsconfig-panel.json']) assert.ok(react.canEdit(p), p);
+  for (const p of ['package.json', 'tsconfig.json', 'src/kiln/package.json', 'packages/kiln/package.json', 'src/kiln/components/vercel.json', 'kiln/now.json', 'kiln/tsconfig.app.json', 'packages/kiln/tsconfig-base.json', 'src/Package.json', 'Vercel.json', 'src/kiln/package-lock.json', 'src/data/words.json', 'src/locales/kiln/en.json', 'src/locales/en.json',
     'public/kiln/a.json', 'dist/kiln/a.json', 'node_modules/kiln/a.json', '.next/kiln/a.json', 'src/kiln/.cache/a.json', 'kiln.json', 'src/kiln.json', 'src/kiln/Hero.tsx', 'src/kiln/Hero.json.js', 'src/kiln/.json', '', null]) assert.ok(!react.canEdit(p), String(p));
   assert.equal(getAdapter('react'), react);
   assert.deepEqual(detectAll(['package.json', 'src/App.tsx']), []);
@@ -45,6 +46,7 @@ test('no key is added or removed, and only a string takes words', () => {
   for (const v of [5, true, null, undefined, { a: 1 }, ['x']]) assert.equal(why(one('/h1', v)), 'unsupported value type');
   assert.equal(why(one('/h1', '5', { type: 'number' })), 'unsupported value type');
   assert.equal(why(one('/h1', 'x'.repeat(WORDS_MAX + 1))), 'too long');
+  for (const v of ['', ' \n']) assert.equal(why(one('/h1', v)), 'empty');
   assert.equal(why(react.applyEdits(TEXT, [{ pointer: '/h1', value: 'x' }], 'package.json')), 'file type not editable by this adapter');
   assert.equal(react.applyEdits('[broken', [{ pointer: '/h1', value: 'x' }], FILE).skipped[0].reason, 'file is not a words file');
   // The app reads the last of two keys with one name; an edit to the first would never be seen.
@@ -102,4 +104,17 @@ test('going back to an earlier version puts the words back and keeps the keys th
   assert.equal(wordsPutBack(FILE, TEXT, 'nonsense').status, 422);
   assert.equal(wordsPutBack('src/content/a.md', 'a', 'b'), null);
   assert.ok(isWordsFile(FILE));
+});
+
+test('the words of a component called Package or Vercel are written; the files a host reads by name never are', () => {
+  const deps = { isSensitivePath, pathInScope };
+  const ask = (file, actor = { paths: [''] }) => validateSourceRequest({ file, edits: [{ pointer: '/h1', value: 'x' }], adapter: 'react', actor }, deps);
+  for (const f of ['src/kiln/components/Package.json', 'src/kiln/Vercel.json', 'kiln/app/Now.json', 'src/kiln/components/tsconfig-panel.json']) assert.equal(ask(f).file, f, f);
+  for (const f of ['package.json', 'vercel.json', 'src/kiln/package.json', 'packages/kiln/package.json', 'apps/kiln/web/vercel.json', 'src/kiln/now.json', 'src/Package.json', 'public/kiln/Package.json',
+    'functions/kiln/Package.json', 'kiln/functions/Package.json']) assert.ok(ask(f).error, f);
+  // The person's own part of the site still counts, and Astro's files are judged as before.
+  assert.equal(ask('src/kiln/components/Package.json', { paths: ['src/kiln/pages'] }).status, 403);
+  assert.equal(refuseSourcePath('src/kiln/components/Package.json', { paths: [''] }, deps, { adapter: getAdapter('astro') }).status, 400);
+  // The rule itself is as strict as it was, for every other way of writing a file.
+  for (const f of ['src/kiln/components/Package.json', 'src/kiln/Vercel.json', 'Package.json']) assert.ok(isSensitivePath(f), f);
 });

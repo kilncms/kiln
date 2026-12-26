@@ -516,7 +516,7 @@ const WORKER_FILES = [
   ['src', 'srcset.js'],   // page-from-page.js reads a picture's list of files with it
   // members-area.js makes the members pages the way the editor makes a page from one of the site's own
   ...['forwarding.js', 'menu-links.js', 'menu-save.js', 'new-from-site.js', 'new-page.js', 'new-words.js', 'page-address.js', 'page-from-page.js', 'plain-failure.js', 'post-list.js', 'sign-in-ended.js'].map(f => ['src', 'editor', f]),
-  ...['astro.js', 'detect.js', 'frontmatter.js', 'index.js', 'json-splice.js', 'markdown.js', 'pictures.js', 'pointer.js', 'toml-splice.js', 'yaml-splice.js'].map(f => ['src', 'adapters', f]),
+  ...['astro.js', 'detect.js', 'frontmatter.js', 'index.js', 'json-splice.js', 'markdown.js', 'pictures.js', 'pointer.js', 'react.js', 'toml-splice.js', 'words-file.js', 'yaml-splice.js'].map(f => ['src', 'adapters', f]),
 ];
 /** What the worker's own package.json must list for wrangler to bundle it. */
 const WORKER_DEPS = { parse5: '^8.0.0', yaml: '^2.0.0' };

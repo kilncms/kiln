@@ -29,13 +29,13 @@ import { EDITOR_SET_PAGES_MAX, waitingItemLabel, editedAgo, setLabel, dropPageCo
 import { SOURCE_ATTR, parseSourceRef, safeSourcePath } from '../adapters/pointer.js';
 import { uploadProblem, fileRefusalText, UPLOAD_MAX_BYTES, FILE_MESSAGES } from '../file-policy.js';
 import { generatorSignals } from '../adapters/detect.js';
-import { isWordsFile } from '../adapters/words-file.js';
+import { isWordsFile, placeName } from '../adapters/words-file.js';
 import { drawnByReact, reactReady, reactHas, drawnWords, pressable, press, NOT_IN_APPS, PUT_TOGETHER } from './react-page.js';
 import { lookLive, savedStands, readScripts, ownHosting, appStanding, appSays, nextLook, APP_WATCH_MS, APP_KEPT_MS } from './react-live.js';
 import {
   scanSourceRefs, groupSourceEdits, matchAppliedRefs, matchSkippedRefs, resolveBuildState,
   revertRequest, parseSourceCapabilities, saveSummary, friendlyRef, STILL_BUILDING_COPY,
-  sourceLabel, typedValue, keptText, typeHint, isBody, plainBody, lockReason, skipSentence, refusalSentence,
+  sourceLabel, typedValue, keptText, typeHint, isBody, plainBody, lockReason, skipSentence, NOT_EMPTY, refusalSentence,
   readAs, changedRefs, theirsText, theirsOrMine, isMarkdownField, buildOutputCopy,
   SAVED_BUILDING_COPY, BUILD_FAILED_COPY, BUILD_WATCH_MS, buildRecord, buildStanding, resumePlan,
 } from './source-fields.js';
@@ -47,7 +47,8 @@ import { collectionsOn, entryFileName, entryForm, entryValues, cannotSentence, d
 import { pictureValue, pictureFileName } from '../adapters/pictures.js';
 import { fieldSchema, valueProblem, problemSentence, readSchemaDoc } from './source-schema.js';
 import { initPalette, openPalette, forgetPages } from './palette.js';
-import { builtPages } from './site-pages.js';
+import { builtPages, linkBook } from './site-pages.js';
+import { besideAppDialogs } from './app-dialog.js';
 import { initSuggest, suggestChanges, sendSuggestion, suggestionsPanel, sharePreviewPanel, refreshSuggestBadge, mySuggestionsPanel, startSuggestSigns } from './suggest.js';
 import { peopleOnline, onlineLabel, leaveBody, tellLeft } from './online.js';
 import { MY_TITLE, DOT_TITLE } from './my-suggestions.js';
@@ -302,6 +303,7 @@ function stageBinary(repoPath, base64) {
 }
 
 // A page React draws (initReactFields): start-up reaches these through the Publish button and the menu.
+const reactLinks = linkBook(() => location.href);   // every link the app has shown since it was loaded
 let reactOn = false;                  // the marked words of this page are kept up with as React draws
 const reactDressed = new WeakMap();   // element → the reference it was last given
 const reactSaved = new Map();         // ref → { was, value }: published from this browser, not in the running script
@@ -5330,6 +5332,7 @@ async function initReactFields() {
   if (mode === 'editor' && state.scope?.mode === 'review') return;
   state.sourceCaps = await fetchSourceCaps();
   reactOn = true;
+  besideAppDialogs({ win: window, doc: document, chrome: KILN_CHROME, escape: escapeKiln });
   // What was published from this browser and is not in the running script yet: shown wherever its element comes.
   for (const rec of readBuilds()) for (const c of rec.files) for (const r of c.refs || []) {
     reactSaved.set(r.ref, { was: reactSaved.get(r.ref)?.was ?? r.was, value: r.value });
@@ -5376,6 +5379,8 @@ function reactMatters(r) {
 
 /** Every marked element React has drawn, as it is now: named, editable or not, and showing what is staged. */
 function reactLook() {
+  // The app's pages are the ones it links to, on every page it was seen on (Search & jump).
+  if (reactLinks.seen([...document.querySelectorAll('a[href]')].filter(a => !isKilnChrome(a)))) forgetPages();
   const all = [...document.querySelectorAll(`[${SOURCE_ATTR}]`)].filter(el => !isKilnChrome(el));
   reactAnySeen = reactAnySeen || all.some(reactHas);
   const els = reactAnySeen ? all.filter(reactHas) : all;
@@ -5497,6 +5502,24 @@ function typeOnReact(el, was) {
   if (el.textContent !== was.typed) el.textContent = was.typed;
   const text = el.firstChild;
   if (text?.nodeType === 3) window.getSelection().collapse(text, Math.min(was.caret ?? text.length, text.length));
+}
+
+/** What was typed into an app's text, once it is done. */
+function typedInReact(a) {
+  // An element React took away, or gave to another text, holds what was typed no longer (reactLook).
+  const words = a.taken ? a.typed : a.surface.textContent;
+  // A browser writes a space at the end of a line as one that does not break; an app's words get the plain one.
+  return /\u00a0/.test(a.originalText) ? words : words.replace(/\u00a0/g, ' ');
+}
+
+/** Esc while a dialog of the app is open: what Kiln has open goes first (app-dialog.js). */
+function escapeKiln() {
+  const m = document.getElementById('kiln-modal');
+  if (m) { if (!m.dataset.busy) m._kilnClose(); return true; }
+  if (sourceActive) { cancelSourceEdit(); return true; }
+  const menu = document.getElementById('kiln-fab-wrap')?._kilnMenu;
+  if (menu?.open()) { menu.close(); return true; }
+  return false;
 }
 
 /** An edit whose text is not on screen: where it was made. */
@@ -5695,10 +5718,7 @@ function commitSourceEdit(opts = {}) {
   // Where Enter was pressed WebKit puts an element and Chromium a line break:
   // either way it is a line break.
   for (const br of a.surface.querySelectorAll('br')) br.replaceWith('\n');
-  // An element React took away, or gave to another text, holds what was typed no longer (reactLook).
-  const words = a.taken ? a.typed : a.surface.textContent;
-  // A browser writes a space at the end of a line as one that does not break; an app's words get the plain one.
-  const value = reactOn && !/\u00a0/.test(a.originalText) ? words.replace(/\u00a0/g, ' ') : words;
+  const value = reactOn ? typedInReact(a) : a.surface.textContent;
   // Anything else a browser left in an entry's one paragraph goes: the
   // paragraph holds words and nothing else.
   if (a.surface.children.length) a.surface.textContent = value;
@@ -5718,7 +5738,7 @@ function commitSourceEdit(opts = {}) {
   const kept = keptText(value, a.parsed.type);
   // What the site's own schema takes (a length, a full address, one of a
   // list): said now, rather than by a build that fails after Publish.
-  const no = kept !== state.sourceBase.get(a.ref) ? schemaSays(a.parsed, kept) : null;
+  const no = reactOn && !kept.trim() ? NOT_EMPTY : kept !== state.sourceBase.get(a.ref) ? schemaSays(a.parsed, kept) : null;
   if (no) {
     a.surface.textContent = a.originalText;
     setStatus(`${kept.trim() ? `“${kept.trim().slice(0, 40)}”` : 'That'} was not kept. ${no}`, 'error', { hold: 12000 });
@@ -6681,6 +6701,55 @@ async function sourceHistoryPanel(file = null) {
   said.textContent = '';
 }
 
+/** How many versions of an app's words file are read at a time, each a request. */
+const TEXT_VERSIONS = 8;
+
+/**
+ * One text of an app, version by version, out of the file that holds it. An
+ * earlier one is put on the page as an edit, and goes out like any other.
+ */
+async function textHistoryPanel(ref) {
+  if (sourceActive) commitSourceEdit({ away: true });
+  const { parsed } = state.sourceFields.get(ref);
+  const m = modal(`<h3>History of this text</h3><div id="kiln-th" class="kiln-inv-list">Loading…</div>`);
+  const box = m.querySelector('#kiln-th');
+  const rows = [];
+  const row = (words, small, button, run) => {
+    const r = document.createElement('div');
+    r.className = 'kiln-inv-row';
+    r.innerHTML = `<span><span class="kiln-hist-prev">${escapeHtml(words.slice(0, 80)) || '<em>(empty)</em>'}</span><small>${small}</small></span>`
+      + (button ? `<button class="kiln-btn-ghost">${UNDO_ICON} ${button}</button>` : '');
+    if (button) r.querySelector('button').onclick = () => { m._kilnClose(); run(); };
+    box.append(r);
+  };
+  const back = (words) => {
+    stageSourcePending(ref, words === state.sourceBase.get(ref) ? null : words);
+    setStatus('The earlier words are on the page. They are not published yet.', 'saved', { hold: 9000 });
+  };
+  const draw = () => {
+    box.textContent = '';
+    const waiting = state.pendingSource.get(ref);
+    if (waiting) row(waiting.value, 'your unpublished edit', 'Undo this', () => stageSourcePending(ref, null));
+    rows.forEach(({ c, v }, i) => row(v, `${i === 0 ? '<b class="kiln-hist-live">now</b> · ' : ''}${escapeHtml([c.when && new Date(c.when).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }), c.who].filter(Boolean).join(' · '))}`,
+      i ? 'Go back to this' : rows.length > 1 ? 'Undo this change' : '', () => back(i ? v : rows[1].v)));
+    if (!box.children.length) box.textContent = 'No versions yet.';
+  };
+  try {
+    const versions = (await entryCall('/source/history', { file: parsed.path })).versions || [];
+    let next = 0;
+    const load = async () => {
+      const some = versions.slice(next, next + TEXT_VERSIONS);
+      const read = await Promise.all(some.map(c => entryCall('/source/fields', { file: parsed.path, at: c.sha }).then(r => r.fields?.[placeName(parsed.pointer)])
+        .catch((err) => { if (err.status === 404 || err.status === 422) return undefined; throw err; })));   // the file was not there then
+      next += some.length;
+      addPartRows(rows, some.map((c, i) => ({ c, v: read[i] })));
+      if (m.isConnected) draw();
+      return next < versions.length;
+    };
+    if (await load()) box.after(olderVersionsControl(load, FIRST_OF_PART).el);
+  } catch (err) { box.textContent = stopped(err) || notDone('The history could not be read.', err); }
+}
+
 /** One version of a content file, read whole: its fields and its text, and a way back to it. */
 async function previewVersion(file, v, back) {
   const m = modal(`<h3>${escapeHtml(versionWords(v.what))}</h3><p class="kiln-dim" id="kiln-pv-state">Reading this version…</p>
@@ -6703,7 +6772,8 @@ async function previewVersion(file, v, back) {
   const pre = document.createElement('pre');
   pre.className = 'kiln-pv-text';
   pre.textContent = String(r.body || '').trim().slice(0, 4000) || '(no text)';
-  box.append(dl, pre);
+  box.append(dl);
+  if (r.body || !isWordsFile(file)) box.append(pre);   // an app's words are all in the list
 }
 
 /** Page settings for a page built from an entry: its title, description and social picture, from the entry's front matter. */
@@ -6789,6 +6859,7 @@ function renderSourceToolbar(el, ref, parsed) {
     ${hrefRef ? `<input class="kiln-href-input" data-act="href" type="text" value="${escapeHtml(sourceText(hrefRef, el, 'href'))}"
       placeholder="https://… or /page" title="Where this link goes" aria-label="Where this link goes" autocomplete="off" autocapitalize="off" spellcheck="false">` : ''}
     <span class="kiln-tb-gap"></span>
+    ${reactFiles() && hasFeature('history') ? '<button class="kiln-tb-fmt kiln-src-history" title="Earlier versions of this text">History</button>' : ''}
     <button class="kiln-tb-save" title="Keep this edit (staged for Publish)">Done</button>
     <button class="kiln-tb-cancel" title="Throw away this edit (Esc)">Revert</button>`;
   // Named and walked like the HTML text toolbar: Tab from the box comes here, and from its last button on to the next part (keyOnPart).
@@ -6808,6 +6879,8 @@ function renderSourceToolbar(el, ref, parsed) {
     span.title = `${parsed.path}#${parsed.rawPointer}`;
     e.currentTarget.replaceWith(span);
   };
+  const past = tb.querySelector('.kiln-src-history');
+  if (past) past.onclick = (e) => { e.stopPropagation(); e.preventDefault(); textHistoryPanel(ref); };
   const go = tb.querySelector('.kiln-src-press');
   if (go) go.onclick = (e) => { e.stopPropagation(); e.preventDefault(); commitSourceEdit(); pressReact(el); };
   // A dialog of the app closes when something outside it is pressed: this bar is not outside it.
@@ -7234,9 +7307,10 @@ function resumeSourceBuilds() {
 /** Undo after a failed build took a file back: its words are on the page again as an unpublished edit. */
 function restageAfterUndo(c) {
   for (const r of c.refs || []) {
+    if (reactOn && parseSourceRef(r.ref)) { reactField(r.ref, r.was); reactSaved.delete(r.ref); }   // its element may be on another page of the app
     if (!state.sourceFields?.has(r.ref)) continue;
     state.sourceBase.set(r.ref, r.was);
-    if (!state.pendingSource.has(r.ref)) state.pendingSource.set(r.ref, r.type ? { value: r.value, type: r.type } : { value: r.value });
+    if (!state.pendingSource.has(r.ref)) state.pendingSource.set(r.ref, { value: r.value, ...(r.type && { type: r.type }), ...(reactOn && { was: r.was, page: location.pathname }) });
     syncSourceDom(r.ref);
   }
   // Nothing of that file is waiting for a build any more.
@@ -9794,7 +9868,7 @@ async function fetchScheduled() {
 
 /** The schedule item in the Kiln menu and in the bar: the list alone when the page has nothing to schedule. */
 function openScheduleItem() {
-  schedulePanel(undefined, { listOnly: !state.pending.size });
+  schedulePanel(undefined, { listOnly: !state.pending.size && !(reactFiles() && state.pendingSource.size) });
 }
 
 /** `at`: the time that was chosen before (after signing in again), as the time box holds it. */
@@ -11380,14 +11454,15 @@ function renderAdminBar() {
     builtPages: () => builtPages({
       adapter: cfg.adapter || 'astro',
       here: location.href,
-      hrefs: [...document.querySelectorAll('a[href]')].filter(a => !a.closest(KILN_CHROME)).map(a => a.getAttribute('href')),
+      hrefs: reactOn ? reactLinks.hrefs() : [...document.querySelectorAll('a[href]')].filter(a => !a.closest(KILN_CHROME)).map(a => a.getAttribute('href')),
+      names: reactLinks.names(),
       treePaths: async () => (await state.gh.request('GET', `/repos/${cfg.repo}/git/trees/${encodeURIComponent(cfg.branch || 'main')}?recursive=1`))
         .tree.filter(t => t.type === 'blob').map(t => t.path),
       fetchPage: async (pathname) => {
         const res = await fetch(pathname, { credentials: 'same-origin' });
         const at = new URL(res.url || pathname, location.href);
         const same = at.origin === location.origin;
-        return { ok: res.ok && same, type: res.headers.get('content-type') || '', path: at.pathname, text: res.ok && same ? await res.text() : '' };
+        return { ok: res.ok && same, type: res.headers.get('content-type') || '', path: at.pathname, text: (res.ok || reactOn) && same ? await res.text() : '' };
       },
     }),
     sourceFieldRows: () => [...(state.sourceFields || [])].map(([ref, f]) => ({ ref, name: sourceName(ref), el: f.els.find(el => el.isConnected && !el.classList.contains('kiln-source-locked')) })).filter(r => r.el) });
@@ -11512,6 +11587,7 @@ function renderAdminBar() {
     btn.setAttribute('aria-expanded', String(open));
     document.documentElement.classList.toggle('kiln-menu-open', open);
   }
+  fab._kilnMenu = { open: () => !menu.hidden, close: () => setMenu(false) };
   const menuItems = () => [...menu.querySelectorAll('button')].filter(b => !b.disabled && b.getClientRects().length);
   const focusItem = (i) => { const items = menuItems(); if (items.length) items[(i + items.length) % items.length].focus(); };
 
@@ -12306,7 +12382,7 @@ function refreshPublishButton() {
   if (sched) {
     // There while there is an edit to schedule or something scheduled to see (scheduled-changes.js).
     if (!sched.dataset.label) sched.dataset.label = sched.textContent;
-    const item = scheduleItem({ may: !sched.dataset.gated, edits: nHtml, scheduled: state.scheduled, label: sched.dataset.label });
+    const item = scheduleItem({ may: !sched.dataset.gated, edits: nHtml || (reactFiles() && !closed ? state.pendingSource.size : 0), scheduled: state.scheduled, label: sched.dataset.label });
     sched.style.display = item.show ? '' : 'none';
     sched.textContent = item.label;
     // With nothing unpublished, the group holds "Scheduled changes (N)" alone: no heading and no Discard.
