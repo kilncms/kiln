@@ -6647,7 +6647,8 @@ async function sourceHistoryPanel(file = null) {
     try {
       const r = await whileSending(() => entryCall('/source/revert', { file: f, toSha: sha }));
       entryRead.delete(f);
-      if (r.unchanged) { setStatus('The file is already as it was then.', 'idle'); return; }
+      if (r.lists_kept) showListStayed();
+      if (r.unchanged) { setStatus(r.lists_kept ? 'Nothing was put back.' : 'The file is already as it was then.', 'idle'); return; }
       const committed = [{ file: f, sha: r.commit.sha, parent: r.commit.parent, refs: [] }];
       rememberBuild(committed);
       watchSourceBuild(committed);
@@ -7021,6 +7022,19 @@ function noticeColumn() {
     document.body.appendChild(col);
   }
   return col;
+}
+
+/** Going back in an app's words left a list alone (react.js putBack): said where "not saved" is said. */
+function showListStayed() {
+  document.getElementById('kiln-srcskip')?.remove();
+  const bar = document.createElement('div');
+  bar.id = 'kiln-srcskip';
+  bar.setAttribute('role', 'status');
+  bar.innerHTML = `
+    <div class="kiln-srcfail-head"><strong>A list stayed as it is.</strong> It has more or fewer items now than it had then, so its earlier words could land in the wrong places.</div>
+    <button class="kiln-btn-ghost" id="kiln-srcskip-x">Got it</button>`;
+  noticeColumn().appendChild(bar);
+  bar.querySelector('#kiln-srcskip-x').onclick = () => bar.remove();
 }
 
 /**

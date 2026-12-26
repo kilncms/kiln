@@ -102,6 +102,9 @@ test('a plain site is hosted from its own files as before, whatever else lies in
     await withFetch(w.handler, async () => { await switchOn(w); assert.equal((await hosting(w)).state, 'live'); });
     assert.match(JSON.stringify(w.cf.scripts.get(NAME)), /"not_found_handling":"404-page"/);
   }
+  // Its words are on the page, and a script of its own happens to lie in src: finished as it is.
+  const w = world({ 'index.html': `<!doctype html><body><h1>Plain</h1><p>${'Bread and cakes. '.repeat(20)}</p><script type="module" src="/src/menu.js"></script></body>`, 'package.json': pkg(), 'vite.config.js': VITE });
+  await withFetch(w.handler, async () => { await switchOn(w); assert.equal((await hosting(w)).state, 'live'); });
 });
 
 test('the line that sends every address to the one page is taken out of an app\'s redirects, and no other', () => {

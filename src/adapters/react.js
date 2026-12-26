@@ -45,6 +45,7 @@ function strings(json, path = [], out = []) {
   return out;
 }
 
+const RUNS = /^(?:(?:javascript|vbscript):|data:(?:[\w.+-]+\/|[,;]))/i;
 const parseJson = (text) => { try { return JSON.parse(text); } catch { return undefined; } };
 
 export default {
@@ -105,6 +106,8 @@ export default {
       if (typeof e.value !== 'string' || (e.type && e.type !== 'string' && e.type !== 'text')) { no('unsupported value type'); continue; }
       if (!e.value.trim()) { no('empty'); continue; }   // a text with no words cannot be clicked again
       if (e.value.length > WORDS_MAX) { no('too long'); continue; }
+      // Words are only ever shown. An address that runs code is refused all the same, should an app make a link of one.
+      if (RUNS.test(e.value.replace(/[\u0000-\u0020\u007f-\u00a0]/g, ''))) { no('script markup is not allowed'); continue; }
       good.push({ key, segs, value: e.value });
     }
     if (!good.length) return { content: raw, applied: [], skipped };
@@ -121,21 +124,27 @@ export default {
    * An earlier version put back into the file as it is now: the strings both
    * hold get their earlier words. The file is not put back whole, because the
    * code may read keys by now that the earlier version does not have, and an
-   * app that reads a missing key shows nothing at all. Returns the new text,
-   * or null when either is not a words file.
+   * app that reads a missing key shows nothing at all. A list that has more or
+   * fewer items by now stays as it is: its places mean other items, and the
+   * words of one would land in another. Returns { text, kept } (`kept`: such a
+   * list was there with other words in it), or null when either is not a words
+   * file.
    */
   putBack(current, earlier, path) {
     const now = parseJson(String(current));
     const then = parseJson(String(earlier));
     if (!isObject(now) || !isObject(then)) return null;
-    const edits = strings(now)
-      .map(s => ({ pointer: s.path, was: s.value, value: at(then, s.path) }))
-      .filter(e => typeof e.value === 'string' && e.value !== e.was)
-      .map((e, i) => ({ key: String(i), segs: e.pointer, value: e.value }));
-    if (!edits.length) return String(current);
+    const sameLists = (segs) => segs.every((_, i) => {
+      const a = at(now, segs.slice(0, i)), b = at(then, segs.slice(0, i));
+      return !Array.isArray(a) || (Array.isArray(b) && a.length === b.length);
+    });
+    const other = strings(now).map(s => ({ segs: s.path, was: s.value, value: at(then, s.path) })).filter(e => typeof e.value === 'string' && e.value !== e.was);
+    const edits = other.filter(e => sameLists(e.segs)).map((e, i) => ({ key: String(i), segs: e.segs, value: e.value }));
+    const kept = edits.length < other.length;
+    if (!edits.length) return { text: String(current), kept };
     if (!this.canEdit(path)) return null;
     const r = applyJsonEdits(String(current), edits);
-    return r.text === null || r.applied.length !== edits.length ? null : r.text;
+    return r.text === null || r.applied.length !== edits.length ? null : { text: r.text, kept };
   },
 
   /** Cheap check before the commit: null, or a plain reason. */

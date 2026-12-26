@@ -42,7 +42,7 @@
 
 import { autotag, onlyAddsMarks } from '../src/autotag.js';
 import { tallyAstro, changeAstro, checkAstroChange } from '../src/astro-firstpass.js';
-import { planReactPass, reactPassFiles, reactReportSentences, reactBeforeSentences, reactAfterSentences, publishInOf, MAX_REACT_FILES, MAX_REACT_BYTES } from '../src/react-app.js';
+import { planReactPass, reactPassFiles, reactWordsFiles, reactReportSentences, reactLeftAlone, reactBeforeSentences, reactAfterSentences, publishInOf, MAX_REACT_FILES, MAX_REACT_BYTES, MAX_REACT_TOTAL } from '../src/react-app.js';
 import { frontmatterRange, readFrontmatterValue } from '../src/adapters/frontmatter.js';
 import { readPages, commitChange, inTurn, readText, MAX_ASTRO_FILES, MAX_PAGE_BYTES } from './prepare.js';
 
@@ -123,8 +123,8 @@ async function planAstroReport({ token, repo, site, change = false }) {
 /**
  * The same for an app React draws: every component is read, and the plan has
  * the shape of an Astro one (`report`, and with `change` the change). `react`
- * stands where `astro` would. 'app_large' when the app has more component files
- * than are read here.
+ * stands where `astro` would. 'app_large' when the app has more component files,
+ * or more in them, than is read here.
  */
 async function planReactFirstPass({ token, repo, site, change = false }) {
   const { base } = site.app;
@@ -132,10 +132,18 @@ async function planReactFirstPass({ token, repo, site, change = false }) {
   if (need.components.length > MAX_REACT_FILES) return { state: 'app_large', generator: site.generator };
   const by = new Map(site.entries.map(e => [e.path, e]));
   const wanted = [...need.settings, ...need.components].map(p => by.get(p));
-  const read = await inTurn(wanted, (e) => (Number(e.size) > MAX_REACT_BYTES ? { tooLarge: true } : readText(token, repo, e.sha)));
+  if (wanted.reduce((n, e) => n + (Number(e.size) > MAX_REACT_BYTES ? 0 : Number(e.size) || 0), 0) > MAX_REACT_TOTAL) return { state: 'app_large', generator: site.generator };
+  const take = async (list) => {
+    const read = await inTurn(list, (e) => (Number(e.size) > MAX_REACT_BYTES ? { tooLarge: true } : readText(token, repo, e.sha)));
+    return read.some(r => r.failed) ? null : list.map((e, i) => ({ path: e.path, mode: e.mode || '100644', text: read[i].text }));
+  };
+  const files = await take(wanted);
   // A component GitHub would not hand over might be the one that hands a mark on: no change is better than a wrong count.
-  if (read.some(r => r.failed)) return { state: 'github' };
-  const files = wanted.map((e, i) => ({ path: e.path, mode: e.mode || '100644', text: read[i].text }));
+  if (!files) return { state: 'github' };
+  // The words that components of an earlier pass read: with them, what was written into one since can be marked too.
+  const words = await take(reactWordsFiles(files, site.paths, base).map(p => by.get(p)).filter(Boolean));
+  if (!words) return { state: 'github' };
+  files.push(...words);
   const moved = planReactPass(files, site.paths, { base });
   // Lovable or Bolt, when the settings file says that is where the owner presses Publish.
   const settings = by.get(`${site.app.publicDir}/assets/kiln-config.js`);
@@ -288,6 +296,7 @@ export function publicFirstPass(plan, { repo } = {}) {
     if (plan.react.left.length) {
       out.left_alone = plan.react.left.slice(0, LEFT_NAMES).map(l => ({ path: l.path, why: l.why }));
       out.left_alone_count = plan.react.left.length;
+      if (plan.state !== 'ready') out.sentences.push(reactLeftAlone(plan.react.left));
     }
   }
   if (plan.astro) {
@@ -359,7 +368,7 @@ export function movedSentences(plan, { publisher = null } = {}) {
 /** The sentences that differ from adding Kiln; the rest are prepareSentence's. */
 export function firstPassSentence(code, { generator = '' } = {}) {
   if (code === 'built') return `This site is built by ${generator || 'a site generator'} before it is published, so what can be edited is set in the files it is built from, not on its pages. The setup tool and the guide for source mode cover those.`;
-  if (code === 'app_large') return `This app has more than ${MAX_REACT_FILES} component files, which is more than Kiln reads from here. Nothing was changed. Write to hello@kilncms.com and we will mark its words for you.`;
+  if (code === 'app_large') return 'This app has more code than Kiln can read from here. Nothing was changed. Write to hello@kilncms.com and we will mark its words for you.';
   if (code === 'busy') return 'Kiln is already marking this site. Give it a minute, then reload this page.';
   if (code === 'report') return 'There is nothing here that Kiln can mark by itself. The report shows where this site\'s text comes from.';
   return null;

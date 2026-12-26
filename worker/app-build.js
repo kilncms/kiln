@@ -11,11 +11,11 @@
  * Kiln installs, builds and runs nothing of it.
  */
 import { gh } from './prepare.js';
+import { MODULE_FROM_CODE, wordsInBody } from '../src/react-app.js';
 
 /** An app that a program answers for at every visit. Kiln's hosting serves ready-made files only. */
 const RUNS_A_PROGRAM = ['next', '@tanstack/react-start', '@tanstack/start', '@remix-run/dev', '@react-router/dev', 'vinxi', 'express', 'hono', 'fastify'];
 const VITE_SETTINGS = /^vite\.config\.(?:ts|js|mjs|mts|cjs|cts)$/;
-const SOURCE_PAGE = /<script\b[^>]*\bsrc=["']\/?(?:\.\/)?src\/[^"']+["']/i;
 const MAX_READ = 300 * 1024;
 
 async function textOf({ token, repo, entry }) {
@@ -50,7 +50,10 @@ export async function appKind({ token, repo, entries }) {
     if (!uses.react) return null;
     if (uses.next || uses['@tanstack/react-start'] || uses['@tanstack/start'] || uses['@remix-run/dev'] || uses['@react-router/dev']) return { refuse: 'build_server' };
     if (!uses.vite || !settings || !at.has('index.html')) return null;
-    if (!SOURCE_PAGE.test(await read(at.get('index.html')) || '')) return null;   // a page that is finished as it is
+    // A page that is finished as it is, whatever its own script is called: it has words of its own. The same two
+    // tests decide in findReactApp whether the repository is an app at all.
+    const page = await read(at.get('index.html')) || '';
+    if (!MODULE_FROM_CODE.test(page) || wordsInBody(page).length > 200) return null;
     const said = withoutComments(await read(settings) || '');
     const folder = /\boutDir\s*:\s*["'`](?:\.\/)?([^"'`]*?)\/?["'`]/.exec(said)?.[1], base = /\bbase\s*:\s*["'`]([^"'`]*)["'`]/.exec(said)?.[1];
     if ((/\boutDir\s*:/.test(said) && folder !== 'dist') || (/\bbase\s*:/.test(said) && !['/', './', ''].includes(base)) || /\broot\s*:/.test(said)) return { refuse: 'app_unusual' };

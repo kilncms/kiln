@@ -958,20 +958,25 @@ function reactPass({ mod, app, under }) {
   const paths = allFiles();
   const need = mod.reactPassFiles(paths, app.base);
   const files = [...need.settings, ...need.components].map(p => ({ path: under + p, text: readFileSync(p, 'utf8') }));
-  const plan = mod.planReactPass(files, paths.map(p => under + p), { base: (under + app.base).replace(/\/$/, '') });
+  const base = (under + app.base).replace(/\/$/, ''), all = paths.map(p => under + p);
+  // The words that components of an earlier pass read: with them, what was written into one since can be marked too.
+  for (const p of mod.reactWordsFiles(files, all, base)) files.push({ path: p, text: readFileSync(p.slice(under.length), 'utf8') });
+  const plan = mod.planReactPass(files, all, { base });
   return { ...plan, changes: plan.changes.map(c => ({ ...c, path: c.path.slice(under.length) })) };
 }
 
 /** Say what a pass over the app did, or would do. Returns the files it wrote. */
 function writeReactPass(plan, { mod }, { dry = false } = {}) {
+  const stayed = () => { for (const l of plan.react.left) console.log(`  · ${l.path}  (left as it is: Kiln could not be sure the change is safe there)`); };
   if (!plan.changes.length) {
+    stayed();
     for (const s of mod.reactReportSentences(plan.report)) info(s);
     return [];
   }
   const changed = plan.changes.filter(c => !c.path.endsWith('.json'));
   if (!dry) for (const c of plan.changes) { mkdirSync(path.dirname(c.path), { recursive: true }); writeFileSync(c.path, c.text); }
   for (const c of changed) console.log(`  ${dry ? '~' : '✓'} ${c.path}`);
-  for (const l of plan.react.left) console.log(`  · ${l.path}  (left as it is: Kiln could not be sure the change is safe there)`);
+  stayed();
   const n = plan.react.pieces;
   ok(`${n} ${n === 1 ? 'text' : 'texts'} ${dry ? 'can be moved' : 'moved'} into files Kiln can edit, out of ${changed.length} ${changed.length === 1 ? 'file' : 'files'}${dry ? '   (dry run: nothing written)' : ''}`);
   const stays = mod.reactLeftSentence(plan.report);

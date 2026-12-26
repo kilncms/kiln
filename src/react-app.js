@@ -26,13 +26,15 @@
 
 import { parse } from '@babel/parser';
 import { isWordsFile } from './adapters/words-file.js';
-import { appSettings, changeReact, checkReactChange, passingParts, skippedPath, tallyReact } from './react-firstpass.js';
+import { appSettings, changeReact, checkReactChange, passingParts, skippedPath, tallyReact, wordsImportOf, wordsPathFor, withWordsBack, WORDS_NAME } from './react-firstpass.js';
 
 export const REACT_KINDS = Object.freeze({ vite: 'Vite', start: 'TanStack Start', next: 'Next.js' });
 /** More component files than this is the setup tool's job: each one is a request to GitHub. */
 export const MAX_REACT_FILES = 400;
 /** A component file larger than this is left alone and named. */
-export const MAX_REACT_BYTES = 300 * 1024;
+export const MAX_REACT_BYTES = 128 * 1024;
+/** All of them together: more than this is the setup tool's job too. */
+export const MAX_REACT_TOTAL = 2.5 * 1024 * 1024;
 const MAX_LAYOUTS = 60;
 const MAX_BASE_DEPTH = 3;          // apps/web/package.json, no deeper
 const MAX_BASES = 40;              // a repository with more packages than this holds more than one app
@@ -50,7 +52,21 @@ const COMPONENT = /\.(?:tsx|jsx)$/;
 const VITE_SETTINGS = /^vite\.config\.[cm]?[jt]s$/;
 const NEXT_SETTINGS = /^next\.config\.[cm]?[jt]s$/;
 const escaped = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-const withoutComments = (src) => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
+/** Settings files and pages longer than this are no longer looked into for a word or two. */
+const MAX_LOOKED_INTO = 200 * 1024;
+/** Text without what stands between two marks; one that is never closed takes the rest with it. */
+function without(src, open, close) {
+  let out = '', at = 0;
+  for (;;) {
+    const a = src.indexOf(open, at);
+    if (a < 0) return out + src.slice(at);
+    out += src.slice(at, a) + ' ';
+    const b = src.indexOf(close, a + open.length);
+    if (b < 0) return out;
+    at = b + close.length;
+  }
+}
+const withoutComments = (src) => without(src.slice(0, MAX_LOOKED_INTO), '/*', '*/').replace(/(^|[^:])\/\/.*$/gm, '$1');
 
 // ── Which app ────────────────────────────────────────────────────────────────
 
@@ -66,11 +82,23 @@ function kindsByName(paths, root) {
 }
 
 /** The words of a page that stand in its <body>: an app React draws has next to none. */
-function wordsInBody(html) {
-  const src = html.replace(/<!--[\s\S]*?(?:-->|$)/g, ' ').replace(/<(script|style|noscript|svg|template)\b[\s\S]*?<\/\1\s*>/gi, ' ');
-  return (/<body\b[^>]*>([\s\S]*)/i.exec(src)?.[1] ?? src).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+export function wordsInBody(html) {
+  let src = without(html.slice(0, MAX_LOOKED_INTO), '<!--', '-->');
+  for (const tag of ['script', 'style', 'noscript', 'svg', 'template']) {
+    let out = '', at = 0;
+    const opens = new RegExp(`<${tag}\\b`, 'gi'), closes = new RegExp(`</${tag}\\s*>`, 'gi');
+    for (let m; (opens.lastIndex = at, m = opens.exec(src));) {
+      out += `${src.slice(at, m.index)} `;
+      closes.lastIndex = m.index;
+      const end = closes.exec(src);
+      if (!end) { at = m.index + 1; out += '<'; break; }      // never closed: what follows is read as it stands
+      at = closes.lastIndex;
+    }
+    src = out + src.slice(at);
+  }
+  return (/<body\b[^>]*>([\s\S]*)/i.exec(src)?.[1] ?? src).replace(/<[^<>]*>/g, ' ').replace(/\s+/g, ' ').trim();
 }
-const MODULE_FROM_CODE = /<script\b(?=[^>]*\btype=["']module["'])(?=[^>]*\bsrc=["']\.?\/?[^"':]+\.(?:tsx|jsx|ts|js)["'])[^>]*>/i;
+export const MODULE_FROM_CODE = /<script\b(?=[^>]*\btype=["']module["'])(?=[^>]*\bsrc=["']\.?\/?[^"':]+\.(?:tsx|jsx|ts|js)["'])[^>]*>/i;
 
 /**
  * The React app a repository holds.
@@ -112,6 +140,14 @@ export async function findReactApp({ paths, pages = [], read }) {
   if (!deps.react) return null;
   const kind = at.kinds.find(k => (k === 'next' ? deps.next : k === 'start' ? deps['@tanstack/react-start'] || deps['@tanstack/start'] : deps.vite));
   if (!kind) return null;
+
+  // Kiln is on this repository already, for pages of its own: it stays a site of plain pages.
+  const mine = own.find(p => /(?:^|\/)kiln-config\.js$/.test(p) && !p.startsWith('public/'));
+  if (mine) {
+    const set = await read(root + mine);
+    if (set.failed) return { state: 'github' };
+    if (!/\badapter\s*:\s*['"`]react['"`]/.test(String(set.text || ''))) return null;
+  }
 
   // A page at the top with words of its own is a plain page, whatever stands beside it.
   let index = null;
@@ -161,6 +197,7 @@ export async function findReactApp({ paths, pages = [], read }) {
     for (const name of own.filter(p => /^[^/]+\.html$/.test(p) && p !== 'index.html').slice(0, 20)) {
       const r = await read(root + name);
       if (r.failed) return { state: 'github' };
+      if (typeof r.text === 'string' && wordsInBody(r.text).length > 200) return null;      // pages of its own, written out
       if (typeof r.text === 'string' && MODULE_FROM_CODE.test(r.text)) shells.push({ path: root + name, text: r.text });
     }
     return found(shells, page);
@@ -203,6 +240,9 @@ export default function KilnSignIn() {
 
 /** Where every <body> of a component closes; null for code that cannot be followed. */
 function bodyEnds(text, path) {
+  try { return bodiesIn(text, path); } catch { return null; }     // nested deeper than it can be walked
+}
+function bodiesIn(text, path) {
   let program;
   try { program = parse(String(text), { sourceType: 'module', plugins: /\.tsx$/.test(path) ? ['jsx', 'typescript'] : ['jsx'] }).program; } catch { return null; }
   const ends = [];
@@ -253,11 +293,18 @@ export function reactPassFiles(paths, base = '') {
   };
 }
 
+/** The words files that components of an earlier pass import. A further pass reads them too, and gives them to planReactPass beside the others. */
+export function reactWordsFiles(files, paths, base = '') {
+  const there = new Set(paths);
+  return [...new Set((files || []).filter(f => typeof f?.text === 'string' && f.text.includes(WORDS_NAME)).map(f => wordsImportOf(f.path, f.text, { base, paths: there })))]
+    .filter(p => p && there.has(p) && isWordsFile(p)).sort();
+}
 
 /**
  * The first pass over a whole app, worked out and checked, not written.
- *   files   [{ path, mode, text }]: what reactPassFiles names (`text` undefined
- *           for one that is too large or is not text)
+ *   files   [{ path, mode, text }]: what reactPassFiles names, and then
+ *           reactWordsFiles (`text` undefined for one that is too large or is
+ *           not text)
  *   paths   every file the repository holds
  *   base    the app's folder in the repository, '' for the top
  * Answers { report, changes: [{ path, mode, text }], react: { pieces, files, left: [{ path, why }] } }.
@@ -266,11 +313,18 @@ export function reactPassFiles(paths, base = '') {
  * read a words file; there is then nothing in `changes`. A component is left
  * alone and named, with why:
  *   'unread'      the reader cannot follow it (or it is too large, or not text)
- *   'name'        it already uses the name `kilnWords`
+ *   'name'        it uses the name `kilnWords` in a way Kiln did not write
  *   'path'        its path, or its words file's name, is one that cannot be used
  *   'place'       there is no line for the import to stand on
- *   'words_file'  its words file is there already (it is never written over)
+ *   'words_file'  there is no free name for its words file
  *   'unsafe'      the changed component did not pass the check
+ *
+ * A component of an earlier pass that has new words in its code by now (the AI
+ * wrote a part anew) is taken again: its words go back into the code first
+ * (withWordsBack), and all of them are moved together, each into the place it
+ * had. Its words file is written over only when no other component reads it.
+ * One that lost its import in the meantime gets a words file of a new name
+ * (Hero-2.json): the old one is never written over.
  */
 export function planReactPass(files, paths = [], { base = '' } = {}) {
   const settings = appSettings(files, { base });
@@ -298,19 +352,42 @@ export function planReactPass(files, paths = [], { base = '' } = {}) {
 
   const changes = [], left = [];
   let pieces = 0, components = 0;
+  const there = new Set(paths), textOf = new Map(files.map(f => [f.path, f.text]));
+  const readers = new Map();                // words file -> how many components read it
+  for (const f of files) {
+    if (typeof f.text !== 'string' || !f.text.includes(WORDS_NAME)) continue;
+    const from = wordsImportOf(f.path, f.text, { base, paths: there });
+    readers.set(from, (readers.get(from) || 0) + 1);
+  }
   for (const f of looked) {
-    const c = changeReact(f.path, f.text, options);
+    let before = f.text, had = 0, opts = options, own = null;
+    let c = changeReact(f.path, before, opts);
     if (c.none) continue;
+    if (c.left === 'name') {
+      // A component of an earlier pass, with words in its code that are not moved yet.
+      const from = wordsImportOf(f.path, f.text, { base, paths: there });
+      let words = null;
+      try { words = JSON.parse(textOf.get(from)); } catch { /* not a words file, or not read */ }
+      const back = words && isWordsFile(from) ? withWordsBack(f.path, f.text, { words, wordsPath: from }) : null;
+      if (!back) { left.push({ path: f.path, why: 'name' }); continue; }
+      before = back.text; had = back.count; opts = { ...options, keep: back.keep };
+      if (readers.get(from) === 1) own = from;
+      c = changeReact(f.path, before, opts);
+      if (c.none || c.pieces?.length <= had) continue;                  // nothing new in it after all
+    }
     if (c.left) { left.push({ path: f.path, why: c.left }); continue; }
-    // A name a tool reads as its own settings, which Kiln never writes.
-    if (!isWordsFile(c.wordsPath)) { left.push({ path: f.path, why: 'path' }); continue; }
-    if (taken(c.wordsPath)) { left.push({ path: f.path, why: 'words_file' }); continue; }
-    let wrong;
-    try { wrong = checkReactChange({ path: f.path, before: f.text, after: c.text, words: JSON.parse(c.wordsText), ...options }); } catch { wrong = 'words'; }
+    // Where its words go: the file they are in, its own name, or that name with a number. Never a name a tool reads as
+    // its own settings, and never over a file that is there.
+    const usual = wordsPathFor(f.path, { base });
+    const name = own || [usual, ...[2, 3, 4, 5, 6, 7, 8, 9].map(n => usual.replace(/\.json$/, `-${n}.json`))].find(p => isWordsFile(p) && !taken(p));
+    if (!name) { left.push({ path: f.path, why: isWordsFile(usual.replace(/\.json$/, '-2.json')) ? 'words_file' : 'path' }); continue; }
+    if (name !== c.wordsPath) { opts = { ...opts, wordsPath: name }; c = changeReact(f.path, before, opts); }
+    let wrong = c.left || c.none;
+    if (!wrong) try { wrong = checkReactChange({ path: f.path, before, after: c.text, words: JSON.parse(c.wordsText), ...opts }); } catch { wrong = 'words'; }
     if (wrong) { left.push({ path: f.path, why: 'unsafe' }); continue; }
-    hold(c.wordsPath);
-    changes.push({ path: f.path, mode: f.mode || '100644', text: c.text }, { path: c.wordsPath, mode: '100644', text: c.wordsText });
-    pieces += c.pieces.length;
+    hold(name);
+    changes.push({ path: f.path, mode: f.mode || '100644', text: c.text }, { path: name, mode: '100644', text: c.wordsText });
+    pieces += c.pieces.length - had;
     components++;
   }
   left.sort((x, y) => (x.path < y.path ? -1 : 1));
@@ -391,9 +468,11 @@ export function reactAfterSentences(plan, { publisher = null } = {}) {
   if (publisher) out.push(`Each edit you save in Kiln also goes live when you press Publish in ${publisher}.`);
   const stays = reactLeftSentence(plan.report);
   if (stays) out.push(stays);
-  if (left.length) out.push(`Kiln left ${count(left.length, 'file as it was', 'files as they were')}, because it could not be sure the change was safe there.`);
+  if (left.length) out.push(reactLeftAlone(left));
   return out;
 }
+/** About the files a pass did not touch (planReactPass `left`). */
+export const reactLeftAlone = (left) => `Kiln left ${count(left.length, 'file as it was', 'files as they were')}, because it could not be sure the change was safe there.`;
 
 /** What a person reads before Kiln is added: what the one change will be. `add` and `lines` are the paths of new and changed files. */
 export function reactBefore({ name, publicDir, signIn }, { add, lines }) {

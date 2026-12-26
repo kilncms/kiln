@@ -6,7 +6,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { findReactApp, withReactLines, planReactPass, reactPassFiles, publisherOf, reactLeftSentence, reactReportSentences, reactBeforeSentences, reactAfterSentences, reactBefore, reactAfter, REACT_TAGS, NEXT_SIGN_IN } from '../src/react-app.js';
+import { findReactApp, withReactLines, planReactPass, reactPassFiles, reactWordsFiles, publisherOf, reactLeftSentence, reactReportSentences, reactBeforeSentences, reactAfterSentences, reactBefore, reactAfter, REACT_TAGS, NEXT_SIGN_IN } from '../src/react-app.js';
 import { withKilnTags, isSitePage, KILN_TAGS } from '../worker/prepare.js';
 import { VITE, START, NEXT, HERO_AND_FEATURES } from './react-sites.js';
 
@@ -19,9 +19,11 @@ const findIn = (files, asked) => find(texts(files), asked);
 const inFolder = (files, dir) => Object.fromEntries(Object.entries(files).map(([p, t]) => [`${dir}/${p}`, t]));
 const without = (files, ...gone) => Object.fromEntries(Object.entries(files).filter(([p]) => !gone.includes(p)));
 const pass = (files, base = '') => {
-  const need = reactPassFiles(Object.keys(files), base);
-  return planReactPass([...need.settings, ...need.components].map(p => ({ path: p, text: files[p] })), Object.keys(files), { base });
+  const need = reactPassFiles(Object.keys(files), base), of = (list) => list.map(p => ({ path: p, text: files[p] }));
+  const read = of([...need.settings, ...need.components]);
+  return planReactPass([...read, ...of(reactWordsFiles(read, Object.keys(files), base))], Object.keys(files), { base });
 };
+const put = (files, plan) => ({ ...files, ...Object.fromEntries(plan.changes.map(c => [c.path, c.text])) });
 
 test('the three kinds are told apart, each with its own place for the two lines and for the sign-in page', async () => {
   const seen = async (files) => { const a = await findIn(files); return [a.state, a.kind, a.name, a.base, a.publicDir, a.shells.map(s => s.path), a.signIn.path, a.signIn.text]; };
@@ -60,6 +62,15 @@ test('everything else is left to what the service did before, and a site of plai
   const asked = [];
   await findIn(others['plain pages with a package.json'], asked);
   assert.deepEqual(asked, [], 'nothing is read');
+});
+
+test('a site of plain pages Kiln is on already, or with one page of its own words beside the app, stays a site of plain pages', async () => {
+  const cfg = (adapter) => `window.KILN = { repo: 'a/b'${adapter ? `, adapter: '${adapter}'` : ''} };`;
+  assert.equal(await findIn({ ...VITE, 'assets/kiln-config.js': cfg('') }), null);
+  assert.equal((await findIn({ ...VITE, 'public/assets/kiln-config.js': cfg('react') })).state, 'ok');
+  assert.equal((await findIn({ ...VITE, 'public/assets/kiln-config.js': cfg('') })).state, 'ok', 'in public it is the app\'s, whatever it says');
+  const own = VITE['index.html'].replace('<div id="root"></div>', `<h1>The Bakery</h1><p>${'Bread and cakes. '.repeat(20)}</p>`);
+  assert.equal(await findIn({ ...VITE, 'about.html': own }), null);
 });
 
 test('an app set up in a way Kiln does not add itself to is named as one, and a comment about such a setting is not the setting', async () => {
@@ -119,16 +130,102 @@ test('the pass moves the words of every component it can be sure of, and names t
     'src/pages/Broken.tsx': 'export default () => <h1>Oh no</h2>;',
     'src/pages/Named.tsx': 'const kilnWords = 1;\nexport default () => <h1>Mine</h1>;',
   });
-  assert.deepEqual(odd.react.left, [
-    { path: 'src/components/Features.tsx', why: 'words_file' }, { path: 'src/components/Hero.tsx', why: 'words_file' },
-    { path: 'src/pages/Broken.tsx', why: 'unread' }, { path: 'src/pages/Named.tsx', why: 'name' }, { path: 'src/pages/package.tsx', why: 'path' },
+  assert.deepEqual(odd.react.left, [{ path: 'src/pages/Broken.tsx', why: 'unread' }, { path: 'src/pages/Named.tsx', why: 'name' }]);
+  // A name that is taken, or that a tool reads as its own settings, is not written: the words go beside it.
+  assert.deepEqual(odd.changes.map(c => c.path), [
+    'src/components/Features.jsx', 'src/kiln/components/Features.json', 'src/components/Features.tsx', 'src/kiln/components/Features-2.json',
+    'src/components/Hero.tsx', 'src/kiln/components/Hero-2.json', 'src/pages/package.tsx', 'src/kiln/pages/package-2.json', 'src/plans/Package.tsx', 'src/kiln/plans/Package.json',
   ]);
-  assert.deepEqual(odd.changes.map(c => c.path), ['src/components/Features.jsx', 'src/kiln/components/Features.json', 'src/plans/Package.tsx', 'src/kiln/plans/Package.json']);
+  assert.match(odd.changes[4].text, /import kilnWords from "\.\.\/kiln\/components\/Hero-2\.json";[\s\S]*data-kiln-source="src\/kiln\/components\/Hero-2\.json#\/h1"/);
+  // An app without a src folder: a component straight at its top has no words file of its own, but App has.
+  const top = pass({ ...NEXT, 'Hero.jsx': 'export default () => <h1>What you get</h1>;', 'App.jsx': 'export default () => <h1>What you get</h1>;' });
+  assert.deepEqual(top.react.left, [{ path: 'Hero.jsx', why: 'path' }]);
+  assert.ok(top.changes.some(c => c.path === 'kiln/App.json'));
 
   // An app whose own settings stop its code from reading a words file is left whole.
   const shut = pass({ ...VITE, 'tsconfig.json': '{ "compilerOptions": { "resolveJsonModule": false } }' });
   assert.deepEqual([shut.changes, shut.report.blocked], [[], 'resolveJsonModule']);
   assert.match(reactReportSentences(shut.report)[0], /^This app is set up in a way that does not let Kiln move its words out of the code\. Nothing was changed\./);
+});
+
+const PART = `import { Card } from "./Card";
+
+const plans = [
+  { name: "Small", text: "One loaf a week" },
+  { name: "Large", text: "Two loaves a week" },
+];
+
+export default function Plans() {
+  return (
+    <section className="plans">
+      <h2>Bread every week</h2>
+      <p>Pay by the <b>month</b> or by the year</p>
+      <ul>{plans.map((p) => <li key={p.name}><h3>{p.name}</h3><p>{p.text}</p></li>)}</ul>
+    </section>
+  );
+}
+`;
+const APP = { 'package.json': '{"dependencies":{"react":"18"},"devDependencies":{"vite":"5"}}', 'src/parts/Plans.tsx': PART };
+const PLANS = 'src/kiln/parts/Plans.json';
+
+test('words written into a part after it was marked are taken by the next marking, and every other text keeps its place and its words', () => {
+  let app = put(APP, pass(APP));
+  assert.deepEqual(pass(app).changes, [], 'nothing new, nothing done');
+  // The owner changes a heading. Then the code gets a new line, one more list item and a class name.
+  app[PLANS] = app[PLANS].replace('"Bread every week"', JSON.stringify('Bread "every" week & more'));
+  const was = JSON.parse(app[PLANS]);
+  app['src/parts/Plans.tsx'] = app['src/parts/Plans.tsx']
+    .replace('      <ul>', '      <h2>Open on Sundays</h2>\n      <ul>').replace('\n];', '\n  { name: "Rye", text: "Fridays only" },\n];').replace('"plans"', '"plans wide"');
+  const plan = pass(app);
+  assert.deepEqual(plan.react, { pieces: 3, files: 1, left: [] });
+  assert.deepEqual(plan.changes.map(c => c.path), ['src/parts/Plans.tsx', PLANS]);
+  app = put(app, plan);
+  const now = JSON.parse(app[PLANS]);
+  const added = Object.keys(now).filter(k => !(k in was));
+  assert.equal(added.length, 1);
+  assert.equal(now[added[0]], 'Open on Sundays');
+  assert.deepEqual({ ...now, [added[0]]: undefined }, { ...was, plans: [...was.plans, { name: 'Rye', text: 'Fridays only' }], [added[0]]: undefined });
+  assert.match(app['src/parts/Plans.tsx'], /className="plans wide"/);
+  assert.equal(app['src/parts/Plans.tsx'].match(/import kilnWords/g).length, 1);
+  assert.deepEqual(pass(app).changes, []);
+  // Windows line ends, and the app in a folder of its repository.
+  let web = Object.fromEntries(Object.entries(APP).map(([p, t]) => [`web/${p}`, t.replace(/\n/g, '\r\n')]));
+  web = put(web, pass(web, 'web'));
+  web['web/src/parts/Plans.tsx'] = web['web/src/parts/Plans.tsx'].replace('      <ul>', '      <h2>Open on Sundays</h2>\r\n      <ul>');
+  const again = pass(web, 'web');
+  assert.equal(again.react.pieces, 1);
+  assert.doesNotMatch(again.changes[0].text, /[^\r]\n/);
+});
+
+test('a further marking never writes over words another part reads, and leaves a part that uses them in its own way', () => {
+  const app = put(APP, pass(APP));
+  const line = '      <h2>Open on Sundays</h2>\n      <ul>';
+  // A copy of the part reads the same words: the changed one gets a file of its own.
+  const twin = { ...app, 'src/parts/PlansToo.tsx': app['src/parts/Plans.tsx'], 'src/parts/Plans.tsx': app['src/parts/Plans.tsx'].replace('      <ul>', line) };
+  const two = pass(twin);
+  assert.deepEqual(two.changes.map(c => c.path), ['src/parts/Plans.tsx', 'src/kiln/parts/Plans-2.json']);
+  assert.match(two.changes[0].text, /Plans-2\.json"/);
+  assert.doesNotMatch(two.changes[0].text, /Plans\.json/);
+  // The part written anew, without the words: the old file stays, whatever it says.
+  const anew = pass({ ...app, 'src/parts/Plans.tsx': PART });
+  assert.deepEqual([anew.react.pieces > 0, anew.changes[1].path], [true, 'src/kiln/parts/Plans-2.json']);
+  // Used in a way Kiln did not write, a words file that is gone, or a place it does not hold: left, and named.
+  const odd = { 'a use of its own': [app['src/parts/Plans.tsx'].replace('      <ul>', `${line.replace('<ul>', '<i>{Object.keys(kilnWords).length}</i><ul>')}`), app[PLANS]],
+    'a place that is not there': [app['src/parts/Plans.tsx'].replace('      <ul>', `${line.replace('<ul>', '<i>{kilnWords.nothing}</i><ul>')}`), app[PLANS]],
+    'words that cannot be read': [app['src/parts/Plans.tsx'].replace('      <ul>', line), '{'] };
+  for (const [what, [text, words]] of Object.entries(odd)) {
+    const plan = pass({ ...app, 'src/parts/Plans.tsx': text, [PLANS]: words });
+    assert.deepEqual([plan.changes, plan.react.left], [[], [{ path: 'src/parts/Plans.tsx', why: 'name' }]], what);
+  }
+});
+
+test('a large or odd file does not hold the service up', () => {
+  const many = `export default function X() { return <ul>${'{["Q"].map((a) => <p>{a}</p>)}'.repeat(1500)}</ul>; }`;
+  const began = process.cpuUsage().user;
+  pass({ ...APP, 'src/parts/Plans.tsx': many });
+  assert.equal(withReactLines(`const x = a${'.b'.repeat(20000)};\nexport default () => <body>x</body>;`, 'app/layout.tsx', withKilnTags).state, 'no-body');
+  withReactLines('<script src="a'.repeat(1000), 'app/layout.tsx', withKilnTags);
+  assert.ok((process.cpuUsage().user - began) / 1e6 < 10, 'it was 48 seconds once');
 });
 
 test('who publishes: Lovable and Bolt by their address, or because the owner said so', () => {

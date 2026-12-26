@@ -3309,7 +3309,7 @@ async function sourceRevertSet(request, env, body) {
         const cur = await sourceRead(h, repo, o.file, head);
         const words = wordsPutBack(o.file, cur ? utf8FromB64(cur.content) : null, utf8FromB64(o.old.content));
         if (words?.error) return json({ error: words.error, code: 'words_not_back', file: o.file }, words.status);
-        if (words) o.restore = b64FromUtf8(words.text);
+        if (words) { o.restore = b64FromUtf8(words.text); o.listsKept = words.kept; }
         if (cur && cur.content.replace(/\s/g, '') === o.restore) { same.push(o.file); continue; }
         // The same content guard as the one-file revert: nothing that runs which the file does not have now. Fails closed.
         if (!actor.admin) {
@@ -3323,7 +3323,8 @@ async function sourceRevertSet(request, env, body) {
         }
         back.push(o);
       }
-      if (!back.length) return json({ ok: true, set: true, unchanged: true, commit: null, files: [], same });
+      const kept = olds.some(o => o.listsKept) ? { lists_kept: true } : {};
+      if (!back.length) return json({ ok: true, set: true, unchanged: true, commit: null, files: [], same, ...kept });
       // Each file's bytes exactly as they were: posted as a blob, never re-encoded.
       const entries = [];
       for (const o of back) {
@@ -3335,7 +3336,7 @@ async function sourceRevertSet(request, env, body) {
         message: `Kiln: revert ${back.length} files to ${toSha.slice(0, 7)}`,
         author: `${actor.name} (via Kiln)`, email: 'kiln-editor@users.noreply.github.com',
       });
-      if (out.sha) return json({ ok: true, set: true, commit: { sha: out.sha, parent: head }, files: back.map(o => o.file), same });
+      if (out.sha) return json({ ok: true, set: true, commit: { sha: out.sha, parent: head }, files: back.map(o => o.file), same, ...kept });
       if (out.failed) return json({ error: 'commit failed', code: 'commit_failed', detail: out.failed }, 502);
     }
     await publishNotTaken(env, repo, 'revert');   // after the tries (problems.js)
@@ -3576,9 +3577,10 @@ async function sourceRevert(request, env) {
       const words = wordsPutBack(p.file, cur ? utf8FromB64(cur.content) : null, utf8FromB64(old.content));
       if (words?.error) return json({ error: words.error }, words.status);
       if (words) restore = b64FromUtf8(words.text);
+      const kept = words?.kept ? { lists_kept: true } : {};
       // Deleted at head → the PUT (no sha) recreates it; that IS the revert.
       if (cur && cur.content.replace(/\s/g, '') === restore) {
-        return json({ ok: true, file: p.file, unchanged: true });
+        return json({ ok: true, file: p.file, unchanged: true, ...kept });
       }
       // `toSha` is whatever the caller names — any commit GitHub can resolve,
       // not necessarily one this site ever published. So an editor's revert
@@ -3605,7 +3607,7 @@ async function sourceRevert(request, env) {
       });
       if (put.ok) {
         const out = await put.json();
-        return json({ ok: true, file: p.file, commit: { sha: out.commit?.sha, parent: out.commit?.parents?.[0]?.sha || null } });
+        return json({ ok: true, file: p.file, commit: { sha: out.commit?.sha, parent: out.commit?.parents?.[0]?.sha || null }, ...kept });
       }
       const err = await put.json().catch(() => ({}));
       const conflict = put.status === 409 || (put.status === 422 && /sha/i.test(err.message || ''));
