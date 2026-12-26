@@ -4108,9 +4108,9 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     // use is confirmed (address.js). Left out while ADDRESS_CONFIRM is off.
     const address = await addressFor(env, sess.account_id);
     // `waiting_mail`: whether this person gets the email when suggestions or comments wait for them, and on each site `waiting`:
-    // how many do, with the link that opens them in the editor (waiting-notices.js). Left out while WAITING_NOTICES is off.
+    // how many do (and how many of them are suggestions), with the link that opens them in the editor (waiting-notices.js). Left out while WAITING_NOTICES is off.
     const waiting = await waitingForAccount(env, sess.account_id);
-    if (waiting) for (const r of rows) { const w = waiting.sites[r.id]; r.waiting = w ? { n: w.n, panel: w.panel, link: answerLink(r.origin, w.panel, w.path) } : { n: 0 }; }
+    if (waiting) for (const r of rows) { const w = waiting.sites[r.id]; r.waiting = w ? { n: w.n, suggestions: w.suggestions, panel: w.panel, link: answerLink(r.origin, w.panel, w.path) } : { n: 0 }; }
     return json({ account, ...(waiting ? { waiting_mail: waiting.mail } : {}), operator: isCloudAdmin(sess, env), run_by: operatorFirst(env) || null, ...(welcome ? { welcome } : {}), ...(address ? { address } : {}), ...(setUp ? { set_up: setUp } : {}), sites: rows, ...(filesUploadOn(env) ? { files_upload: true } : {}), billing: billingOn(env), mail: customerMailOn(env), prepare: can, firstpass: can, editor_latest: editors.latest, hosting: can && hostingOn(env), domains, forwarding, keeps: can && keepsReady(env), brings: can && bringOn(env), looks: true, registers, ...(billingOn(env) && yearlyOn(env) ? { yearly: true } : {}), ...(cloudYearlyOn(env) ? { yearly_cloud: true } : {}), ...(ownHost ? { own_host_move: true } : {}), ...(ownHost && billingOn(env) ? { change_plan: true } : {}), ...(can && membersAreaOn(env) ? { members_area: true } : {}), ...(formsOn(env) ? { forms: true } : {}), ...(tools.tokens ? { assistants: true } : {}) });
   }
 

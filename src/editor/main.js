@@ -13378,6 +13378,9 @@ img.kiln-field:hover{outline-style:solid;filter:brightness(.9)}
   border-radius:9px;background:var(--kiln-warn);color:#1c1300;font-size:10.5px;font-weight:700;
   padding:0 5px;margin-left:5px;vertical-align:1px}
 #kiln-sug-badge[hidden]{display:none!important}
+/* A suggestion's own words never push its buttons out of the panel, however long a word in them is; where both do not fit side by side the buttons go under them. */
+.kiln-sug-item>.kiln-inv-row{flex-wrap:wrap}
+.kiln-sug-item>.kiln-inv-row>span:first-child{flex:1 1 200px;min-width:0;overflow-wrap:anywhere}
 .kiln-sug-item{border:1.5px solid #f3f4f6;border-radius:10px;padding:2px 4px}
 .kiln-sug-item .kiln-inv-row{border:none;padding:7px 8px}
 .kiln-sug-actions{display:flex;gap:6px;align-items:center;flex:none}

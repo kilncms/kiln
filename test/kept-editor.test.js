@@ -13,6 +13,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import worker from '../worker/index.js';
+import { suggestionItem, commentItem } from '../worker/waiting-notices.js';
 import { fakeKV, withFetch, jsonRes, b64 } from './worker-harness.js';
 import { cloudEnv, addSite, d1Skip } from './d1-fake.js';
 
@@ -142,6 +143,36 @@ test('the owner of a site Kiln keeps opens its editor: the answer is the site\'s
   w2.env.kiln_cloud.exec('UPDATE accounts SET name = NULL WHERE id = ?', 'acct-g');
   w2.env.KILN.map.set('csess:rosa', JSON.stringify({ account_id: 'acct-g', login: null, uid: null, gh: null, google: { sub: ROSA.sub, email: ROSA.email } }));
   assert.equal((await open(w2)).record.login, 'rosa');
+});
+
+test('pressed on what waits for them (waiting: true), the editor opens at the suggestions or the comment, still signed in; with nothing waiting, while the setting is off or on a plain press, it is the plain address', { skip: d1Skip }, async () => {
+  const w = world();
+  const press = async (body = { waiting: true }, token = 'rosa') => {
+    const r = await dash(w, '/cloud/sites/editor', { id: 'site-k', ...body }, token);
+    if (r.status !== 200) return r;
+    const u = new URL(r.json.url), m = /^#kiln-owner=([a-f0-9]{64})&kiln-login=Rosa%20Diaz&kiln-exp=\d+$/.exec(u.hash);
+    assert.ok(m, `the sign-in stays whole, after the #: ${r.json.url}`);
+    assert.equal(u.origin + u.pathname, `${SITE}/kiln`);
+    assert.equal((await record(w.env, m[1])).repo, REPO);
+    return { status: 200, to: u.searchParams.get('to'), params: [...u.searchParams.keys()] };
+  };
+  const waits = (item, id = 'site-k') => w.env.kiln_cloud.exec('INSERT INTO waiting_items (site_id, item, first_at, at) VALUES (?, ?, 1, 1)', id, item);
+  const plainOne = { status: 200, to: null, params: [] };
+
+  waits(commentItem('about.html', 'a'.repeat(12)));
+  assert.deepEqual(await press(), plainOne, 'WAITING_NOTICES is off');
+  w.env.WAITING_NOTICES = 'on';
+  assert.deepEqual(await press(), { status: 200, to: '/about.html?kiln-open=comments', params: ['to'] }, 'the page the comment is on');
+  assert.deepEqual(await press({}), plainOne, 'Edit site as before');
+  assert.deepEqual(await press({ waiting: 'yes' }), plainOne, 'only true counts');
+  waits(suggestionItem('b'.repeat(12)));
+  assert.deepEqual(await press(), { status: 200, to: '/?kiln-open=suggestions', params: ['to'] }, 'a suggestion comes first');
+
+  // What waits on somebody else's site is not told and changes nothing, and nobody else gets in this way.
+  w.env.kiln_cloud.exec('DELETE FROM waiting_items');
+  waits(suggestionItem('c'.repeat(12)), 'site-o');
+  assert.deepEqual(await press(), plainOne);
+  for (const token of ['omar', null]) assert.notEqual((await press({ waiting: true }, token)).status, 200);
 });
 
 test('nobody else gets a session for it: another Google account, a GitHub account and a visitor who is not signed in are all refused, and nothing is made', { skip: d1Skip }, async () => {

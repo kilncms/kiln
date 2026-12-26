@@ -201,7 +201,10 @@ test('no address, a plan that ended, emails switched off: none, and the count is
   assert.deepEqual(await p.due(T + QUIET), {});
   const me = (await dash('GET', '/cloud/me')).json;
   assert.equal(me.waiting_mail, false);
-  assert.deepEqual(me.sites[0].waiting, { n: 1, panel: 'suggestions', link: 'https://bakery.example/kiln?to=%2F%3Fkiln-open%3Dsuggestions' });
+  assert.deepEqual(me.sites[0].waiting, { n: 1, suggestions: 1, panel: 'suggestions', link: 'https://bakery.example/kiln?to=%2F%3Fkiln-open%3Dsuggestions' });
+  await p.comment();
+  assert.deepEqual((await dash('GET', '/cloud/me')).json.sites[0].waiting, { ...me.sites[0].waiting, n: 2 }, 'two wait, one of them a suggestion');
+  p.db.exec("DELETE FROM waiting_items WHERE item LIKE 'c:%'");
   assert.deepEqual((await dash('POST', '/cloud/account/waiting', { on: true })).json, { ok: true, on: true });
   assert.deepEqual(await p.due(T + QUIET), { sent: 1 });
   const out = await p.run(() => worker.fetch(new Request('https://worker.example/cloud/account/waiting', { method: 'POST', headers: { Origin: 'https://app.example' }, body: '{"on":false}' }), p.env));

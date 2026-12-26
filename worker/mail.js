@@ -124,7 +124,7 @@ function message(subject, paragraphs, why, { signed = false, off = null } = {}) 
   const text = `${paragraphs.map(p => (typeof p === 'object' ? `${p.label}:\n${p.link}` : p)).join('\n\n')}\n\n${signed ? '' : 'Kiln\n'}${why}\n${off ? `${off.label}: ${off.link}\n` : ''}${POSTAL}\n`;
   const line = (l) => (/^https?:\/\/\S+$/.test(l) ? `<a href="${esc(l)}" style="color:#1d4ed8">${esc(l)}</a>` : esc(l));
   const html = [
-    '<div style="font:16px/1.55 -apple-system,BlinkMacSystemFont,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#1d2330;max-width:560px">',
+    '<div style="font:16px/1.55 -apple-system,BlinkMacSystemFont,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#1d2330;max-width:560px;overflow-wrap:break-word;word-break:break-word">',
     ...paragraphs.map(p => (typeof p === 'object'
       ? `<p style="margin:24px 0"><a href="${esc(p.link)}" style="display:inline-block;background:#1d2330;color:#ffffff;text-decoration:none;font-weight:600;padding:12px 20px;border-radius:8px">${esc(p.label)}</a></p>`
       : `<p style="margin:0 0 16px">${String(p).split('\n').map(line).join('<br>')}</p>`)),
@@ -700,7 +700,7 @@ export function waitingMail({ origin, items, total = items.length, link, dashboa
     ...(suggested ? ['Your site stays as it is until you approve a suggestion.'] : []),
     { label: suggested ? (total === 1 ? 'See the suggestion' : 'See what waits') : (total === 1 ? 'See the comment' : 'See the comments'), link },
   ], `You are getting this because ${host} is on Kiln Cloud with this email address. We gather what arrives, so you get one email and not one for each.`,
-  { off: { label: 'Turn these emails off', link: `${String(dashboard).replace(/\/+$/, '')}/#/account` } });
+  { off: { label: 'Switch these emails off', link: `${String(dashboard).replace(/\/+$/, '')}/#/account` } });
 }
 
 /**

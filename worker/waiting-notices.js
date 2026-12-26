@@ -234,7 +234,7 @@ export async function sendWaiting(env, { now = Date.now(), names = async (repo) 
 // ─── The dashboard ───────────────────────────────────────────────────────────
 
 /**
- * For /cloud/me: { sites: { site id: { n, panel, path } }, mail: whether this account gets the emails }, or null while the
+ * For /cloud/me: { sites: { site id: { n, suggestions (how many of them are; the rest are comments), panel, path } }, mail: whether this account gets the emails }, or null while the
  * setting is off or the database is not ready (the dashboard then shows nothing of it). `panel` and `path` are where the
  * editor opens. Never throws.
  */
@@ -242,11 +242,11 @@ export async function waitingForAccount(env, accountId) {
   if (!waitingNoticesOn(env)) return null;
   try {
     const off = (await env.kiln_cloud.prepare('SELECT waiting_off_at FROM accounts WHERE id = ?').bind(accountId).first())?.waiting_off_at;
-    const rows = (await env.kiln_cloud.prepare('SELECT w.site_id, COUNT(*) AS n, MAX(w.item) AS item FROM waiting_items w JOIN sites s ON s.id = w.site_id WHERE s.account_id = ? GROUP BY w.site_id').bind(accountId).all())?.results || [];
+    const rows = (await env.kiln_cloud.prepare("SELECT w.site_id, COUNT(*) AS n, SUM(w.item LIKE 's:%') AS suggestions, MAX(w.item) AS item FROM waiting_items w JOIN sites s ON s.id = w.site_id WHERE s.account_id = ? GROUP BY w.site_id").bind(accountId).all())?.results || [];
     const sites = {};
     for (const r of rows) {
       const { kind, page } = keyOf(r.item);   // 's:' sorts after 'c:': one suggestion, and the panel is Suggestions
-      sites[r.site_id] = { n: Number(r.n), panel: kind === 's' ? 'suggestions' : 'comments', path: kind === 's' ? '/' : addressOf(decodeURIComponent(page)) };
+      sites[r.site_id] = { n: Number(r.n), suggestions: Number(r.suggestions) || 0, panel: kind === 's' ? 'suggestions' : 'comments', path: kind === 's' ? '/' : addressOf(decodeURIComponent(page)) };
     }
     return { sites, mail: !off };
   } catch (e) { if (!notReady(e)) say('waiting_not_read', e); return null; }
