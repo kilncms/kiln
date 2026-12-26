@@ -79,7 +79,7 @@ export async function sharedFile(bmp, cut = largest(bmp.width, bmp.height, SHARE
 }
 
 export const LOOK_CSS = `
-.kiln-look{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr));gap:14px;margin:14px 0}
+.kiln-look{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,205px),1fr));gap:14px;margin:14px 0}
 .kiln-look figure{margin:0;min-width:0}
 .kiln-look figcaption{font:600 12px var(--kiln-font);color:#4b5563;margin:0 0 6px}
 .kiln-look-search,.kiln-look-none,.kiln-look-card{box-sizing:border-box;border:1.5px solid #e5e7eb;border-radius:12px;background:#fff;text-align:left}

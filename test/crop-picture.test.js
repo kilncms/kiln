@@ -45,6 +45,7 @@ test('the shape of its place is offered first, and only when the place cuts the 
   assert.equal(shapesFor(800, 600, 1)[0].name, 'As the page shows it');
   assert.equal(shapesFor(800, 600, 4 / 3)[0].name, 'Any shape');
   assert.equal(shapesFor(800, 600, null)[0].ratio, null);
+  assert.deepEqual(shapesFor(800, 600, 1.9, 'For a shared link'), [{ name: 'For a shared link', ratio: 1.9 }, { name: 'The whole picture', ratio: 800 / 600 }]);
 });
 
 test('a drawing and a moving picture are left alone; the widest file is what is cut', () => {
