@@ -89,7 +89,7 @@ flowchart LR
     D --> E["Live site"]
 ```
 
-Visitors to the site load one small script (about 3 KB compressed) and nothing else.
+Visitors to the site load one small script (about 4 KB compressed) and nothing else.
 The editor itself loads only after someone signs in. On a plain HTML site Kiln edits the
 page's own HTML at the exact place that changed, so the rest of your hand-written
 formatting is left as it was and each commit's diff is small.
@@ -99,7 +99,7 @@ formatting is left as it was and each commit's diff is small.
 
 | Piece | What it is | Size or cost |
 |---|---|---|
-| `kiln.js` | The script every visitor loads | about 7 KB, 3 KB compressed |
+| `kiln.js` | The script every visitor loads | about 9 KB, 4 KB compressed |
 | `kiln-features.js` | Galleries, filters and calendars for visitors, loaded only on pages that use them | about 23 KB, 8 KB compressed |
 | `kiln-editor.js` | The editor, loaded only after sign-in | about 1.1 MB, 360 KB compressed |
 | Sign-in service (`kiln-auth`) | A Cloudflare Worker: GitHub and Google sign-in, and the commit pipeline every invited editor's change goes through | Cloudflare's free Workers plan for a few editors (see [self-hosting](docs/self-hosting.md)) |

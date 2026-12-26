@@ -86,6 +86,13 @@ test('nothing is counted while the owner has it off, the plan has ended, or the 
   assert.equal((await rows(env, 'visit_days')).length, 0, 'one address that opens too much');
 });
 
+test('a site whose settings file still has the old name of its repository is found', { skip: d1Skip }, async () => {
+  const env = world({ repo: 'ada/club-new' });
+  await env.KILN.put('rname:ada/club', JSON.stringify({ id: 77 })); await env.KILN.put('rid:77', JSON.stringify({ id: 77, name: 'ada/club-new' }));
+  await send(env);
+  assert.equal((await rows(env, 'visit_days')).length, 1);
+});
+
 test('a stranger cannot fill the tables: names beyond the day\'s number go under one, and a full day stops', { skip: d1Skip }, async () => {
   const env = world(), site = { id: 'site-1', zone: 'UTC' }, visit = (page) => ({ page, visit: true, from: '', on: 'phone' });
   for (let i = 0; i < NAMES_A_DAY.page + 20; i++) await countVisit(env, site, visit(`/p${i}`), NOW);
@@ -207,14 +214,15 @@ test('zones: only real ones', () => {
 const SHIM = readFileSync(new URL('../src/kiln.js', import.meta.url), 'utf8');
 function open({ config = {}, at = '/menu.html', search = '', referrer = '', nav = 'navigate', store = {}, framed = false, robot = false, width = 390, host = 'club.example', protocol = 'https:' } = {}) {
   const sent = [], timers = [];
-  const window = { KILN: { repo: 'ada/club', worker: 'https://worker.example/', visits: true, ...config }, innerWidth: width, performance: true, addEventListener() {} };
+  const post = async (url, init) => { if (!url.endsWith('/visit')) return { ok: false, json: async () => ({}) }; assert.deepEqual([init.method, init.credentials, init.keepalive, init.headers], ['POST', 'omit', true, undefined]); sent.push({ url, ...JSON.parse(init.body) }); };
+  const window = { KILN: { repo: 'ada/club', worker: 'https://worker.example/', visits: true, ...config }, innerWidth: width, performance: true, fetch: post, addEventListener() {} };
   window.self = window; window.top = framed ? {} : window;
   const location = { pathname: at, search, hash: '', origin: `${protocol}//${host}`, hostname: host, protocol, replace() {} };
   const part = () => ({ style: {}, querySelector: () => part(), querySelectorAll: () => [], appendChild() {}, addEventListener() {}, setAttribute() {} });
   const history = { replaceState() {}, pushState(a, b, url) { location.pathname = url; } };
   vm.runInNewContext(SHIM, {
-    window, location, history, URL, screen: { width }, fetch: async () => ({ ok: false, json: async () => ({}) }), performance: { getEntriesByType: () => [{ type: nav }] }, setTimeout: (f) => { timers.push(f); },
-    navigator: { webdriver: robot, sendBeacon: (url, body) => { sent.push({ url, ...JSON.parse(body) }); return true; } },
+    window, location, history, URL, screen: { width }, fetch: post, performance: { getEntriesByType: () => [{ type: nav }] }, setTimeout: (f) => { timers.push(f); },
+    navigator: { webdriver: robot },
     document: { readyState: 'complete', currentScript: null, referrer, querySelector: () => null, addEventListener() {}, createElement: () => part(), head: { appendChild() {} }, body: { appendChild() {} } },
     localStorage: { getItem: (k) => store[k] ?? null, setItem() { throw new Error('nothing is kept in the browser'); }, removeItem() {} }, sessionStorage: { getItem: () => null, setItem() { throw new Error('nothing is kept'); } },
   });

@@ -38,7 +38,7 @@ import { readSettingsFile, commitChange, withVisits, PrepareError } from './prep
 
 export const VISIT_MAX_BYTES = 1024;
 export const KEEP_DAYS = 400;
-export const RANGES = Object.freeze([7, 30, 90, 365]);
+export const RANGES = Object.freeze([7, 30, 90, 364]);   // whole weeks for the last one, so the chart can draw it week by week
 /** More pages opened than this in one day are not counted for a site, and the owner sees that the day is full. */
 export const VIEWS_A_DAY = 100000;
 /** Different names one day of a site may have, by kind. What comes after them is counted under OTHERS. */
@@ -97,8 +97,14 @@ async function siteFor(env, repo, host, hasAccess, now) {
   const key = `${host}\n${repo.toLowerCase()}`, had = sites.get(key);
   if (had && had.until > now) return had.site;
   let site = null;
-  const rows = (await env.kiln_cloud.prepare(
-    'SELECT id, origin, status, access_until, visits_zone FROM sites WHERE lower(repo) = lower(?) AND visits_on IS NOT NULL ORDER BY created_at LIMIT 5').bind(repo).all()).results || [];
+  const named = async (name) => (await env.kiln_cloud.prepare(
+    'SELECT id, origin, status, access_until, visits_zone FROM sites WHERE lower(repo) = lower(?) AND visits_on IS NOT NULL ORDER BY created_at LIMIT 5').bind(name).all()).results || [];
+  let rows = await named(repo);
+  // A site whose settings file still has the name its repository had before: the records say what it is called now (rname, rid in index.js).
+  if (!rows.length) {
+    const id = (await env.KILN.get(`rname:${repo.toLowerCase()}`, 'json'))?.id, called = id && (await env.KILN.get(`rid:${id}`, 'json'))?.name;
+    if (typeof called === 'string' && called.toLowerCase() !== repo.toLowerCase()) rows = await named(called);
+  }
   for (const r of rows) {
     if (!hasAccess(r, now) || !(await formHosts(env.kiln_cloud, r.id, r.origin)).includes(host)) continue;
     site = { id: r.id, zone: r.visits_zone || 'UTC' };
@@ -132,7 +138,8 @@ export async function countVisit(env, site, visit, now = Date.now()) {
   return true;
 }
 
-const nothing = () => new Response(null, { status: 204, headers: { 'Cache-Control': 'no-store' } });
+// Any page may read it, because it says nothing: without that a browser would write an error in the page's console.
+const nothing = () => new Response(null, { status: 204, headers: { 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*' } });
 
 /**
  * POST /visit. The answer is always the same empty one: whether the site

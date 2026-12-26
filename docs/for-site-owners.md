@@ -55,7 +55,7 @@ push, visit `yoursite.com/kiln`, and sign in with GitHub.
 `npx github:kilncms/kiln#release --help` lists every command.
 
 There is deliberately no edit button on the site itself. `/kiln` is the only door in,
-and visitors never see any of this — they get your plain site plus a ~3 KB script.
+and visitors never see any of this — they get your plain site plus a ~4 KB script.
 
 Health-check an install any time:
 
@@ -584,6 +584,35 @@ files is enough (`npx github:kilncms/kiln#release update`, see
 [Keeping the editor up to date](#keeping-the-editor-up-to-date)), and the service
 can stay as it is. Kiln Cloud + hosting sites are updated for you. Kiln Cloud sites
 on your own host run the same update command.
+
+## Visitor numbers
+
+*On Kiln Cloud.* The dashboard can show how many visits your site had, day by day,
+which pages were opened, where visits came from and how many were on a phone. It is off
+until you press **Start counting** (your site, then **Visitors**).
+
+**What is counted.** A *visit* is a page opened from somewhere that is not your site: a
+search, a link elsewhere, an address typed. *Pages opened* counts every page. A page
+loaded again, or gone back to, is not counted, and neither are you and your editors while
+signed in, or search engines and other programs that say what they are.
+
+**What is not.** There is no cookie, nothing is kept in the visitor's browser and nobody
+gets a number. Kiln keeps totals for each day and nothing about a person: no network
+address, no browser, no time of day. That also means it cannot say how many different
+*people* came: somebody who comes twice is two visits. Days are kept for 400 days, and
+**Delete the numbers** removes them all at once.
+
+**To see which link worked,** add a name to it: `https://yoursite.com/?ref=flyer` is listed
+under *Where visits came from* as "flyer". `utm_source` works as well.
+
+**What it changes on your site:** one line, `visits: true`, in `kiln-config.js`, written for
+you as a commit. An older Kiln on the site is brought up to date first. Take the line out, or
+press **Stop counting**, and nothing is sent any more. If your site has a
+[Content-Security-Policy](#adding-a-content-security-policy), `connect-src` has to allow your
+worker's address on every page, not only for the editor.
+
+The numbers are honest estimates. Some browsers and blockers stop any counting, and a
+program that pretends to be a person is counted as one.
 
 ## Adding a section
 
