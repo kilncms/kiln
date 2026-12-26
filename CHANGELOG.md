@@ -16,13 +16,17 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **The editor in such an app** waits for React to finish drawing, keeps up when a part of the page is drawn again, keeps
   what was typed through a reload, and watches the site itself until the new words are there. On Lovable's or Bolt's own
   hosting it says that a change goes live when you press Publish there.
-  A sentence with a bold or colored word, a number or an icon in it is edited part by part, where it stands.
+  A sentence with a bold or colored word, a number or an icon in it is edited part by part, where it stands. When the app
+  itself changes a text while you type in it, your words stay. When somebody else published the same text meanwhile, you
+  are asked whose stays. Two tabs keep their own edits side by side.
+- **When the AI adds a page or a text later**, "Mark what can be edited" takes the new words too and leaves every word you
+  changed as it is. Undoing an old publish leaves a list alone when it has other entries by now, and says so.
 - **Kiln Cloud + hosting takes apps made with Vite and React.** GitHub builds the app after each change, with a build
   file the owner approves once. An address inside the app answers when it is opened directly.
 
 ### Fixed
 - On a site Astro builds, "Schedule for later…" was missing from the menu while edits to text were waiting. It is there
-  now, and publishes them at the time you choose.
+  now, publishes them at the time you choose, and lists the changes that are already scheduled.
 
 ## [0.20.3] - 2026-12-26
 
