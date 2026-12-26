@@ -1251,13 +1251,15 @@ async function runSafetyNet(browser, size) {
     const key2 = keys[keys.length - 1];
     const second = page.locator(`[data-cms-repeat="${key2}"] > .kiln-repeat-item`).nth(1);
     await second.scrollIntoViewIfNeeded();
-    // Said in full when it is not there: it has been missing on GitHub's machines and nowhere else.
-    if (!(await second.locator('.kiln-ctl-more').count())) await page.waitForTimeout(2000);
-    if (!(await second.locator('.kiln-ctl-more').count())) {
-      await shot('no-buttons');
-      throw new Error(`the second block has no buttons: ${await second.evaluate(el => [document.body.className, document.documentElement.className, innerWidth, el.children.length, el.className, el.innerHTML.slice(0, 200)].join(' / '))}; ${await page.locator('#kiln-status').innerText().catch(() => 'no line')}`.replace(/\s+/g, ' '));
-    }
-    await second.locator('.kiln-ctl-more').tap();
+    await second.locator('.kiln-ctl-more').tap({ timeout: 8000 }).catch(async (err) => {
+      // Said in full: it has happened on GitHub's machines and nowhere else.
+      await shot('no-tap');
+      const saw = await second.locator('.kiln-ctl-more').evaluate((b) => {
+        const r = b.getBoundingClientRect(), over = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+        return [Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height), getComputedStyle(b).display, 'over it:', over ? `${over.tagName}#${over.id}.${over.className} in ${over.closest('[id^="kiln"]')?.id || 'the page'}` : 'nothing'].join(' ');
+      }).catch(e => `no such button (${String(e.message).slice(0, 80)})`);
+      throw new Error(`the second block's buttons cannot be opened: ${saw}; ${String(err.message).split('\n').filter(l => /intercepts|visible|stable|viewport/.test(l)).slice(-2).join(' ')}`.replace(/\s+/g, ' '));
+    });
     await page.waitForTimeout(350);
     const covered = await page.evaluate((k) => {
       const item = document.querySelectorAll(`[data-cms-repeat="${k}"] > .kiln-repeat-item`)[1];
