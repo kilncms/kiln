@@ -6960,7 +6960,7 @@ async function runFromOwnPages(browser, size) {
     await page.waitForTimeout(300);
     await press(page.locator('#kiln-newpost').filter({ visible: true }).first());
     await page.locator('#kiln-np-title').waitFor({ state: 'visible', timeout: 5000 });
-    await page.locator('input[name="kiln-new-kind"][value="page"]').check({ force: true });
+    await press(page.locator('label.kiln-role', { has: page.locator('input[name="kiln-new-kind"][value="page"]') }));   // its label, as a person does: it waits until the sheet has stopped moving
     await page.locator('#kiln-np-start').waitFor({ state: 'visible', timeout: 8000 });
     await page.locator('#kiln-np-title').fill('Getting here');
     await press(page.locator('#kiln-np-go'));
