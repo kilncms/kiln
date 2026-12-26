@@ -215,7 +215,7 @@ test('members on hosting: a cookie that was changed, or that another site signed
     const [body, sig] = decodeURIComponent(cookies.kiln_member).split('.');
     const longer = Buffer.from(JSON.stringify({ ...JSON.parse(Buffer.from(body, 'base64url').toString()), exp: Date.now() + 3600 * DAY })).toString('base64url');
     const elsewhere = await signToken({ n: 'Ada', exp: Date.now() + DAY, t: 'ms', s: SID }, secretOf('site-2'));
-    for (const forged of [`${longer}.${sig}`, `${body}.${sig.slice(0, -2)}AA`, elsewhere, 'not-a-token', '%E0%A4%A']) {
+    for (const forged of [`${longer}.${sig}`, `${body}.${sig[0] === 'A' ? 'B' : 'A'}${sig.slice(1)}`, elsewhere, 'not-a-token', '%E0%A4%A']) {
       const res = await w.cf.visit(NAME, ask('/members/', { cookies: { ...cookies, kiln_member: encodeURIComponent(forged).replace('%25E0%25A4%25A', '%E0%A4%A') } }));
       assert.equal(res.status, 302, forged.slice(0, 20));
       assert.match(res.headers.get('Location'), /\/members-login\.html\?to=/);
