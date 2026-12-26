@@ -84,7 +84,7 @@ If you are reviewing or reporting, these are the areas that matter most:
   owner's editor makes goes through the worker's proxy, bound to one
   repository and one site address, and the token is renewed on the server.
   (A site still on editor files from before this change keeps the old
-  behaviour, a token in the browser, until its editor files are updated.) Any
+  behavior, a token in the browser, until its editor files are updated.) Any
   way to make an owner session reach another repository, or to read the token
   it holds, is high severity.
 - **Google sign-in for editors and members**: invited people are added to a

@@ -133,7 +133,7 @@ pages together is under
 [Publishing several pages together](#publishing-several-pages-together).
 
 **Eleventy, Hugo and Jekyll.** Not built yet: Kiln can't edit their content
-files. The wizard and `kiln doctor` recognise them and say so, and Kiln edits
+files. The wizard and `kiln doctor` recognize them and say so, and Kiln edits
 only the HTML files committed in the repository. If the repository holds the
 built pages, the editor refuses to edit them and says why: the next build would
 erase the edit.

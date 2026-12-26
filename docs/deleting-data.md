@@ -43,7 +43,7 @@ request is answered is the operator's promise to make, in the privacy policy.
 | Which editor build a site last ran | KV `ebuild:<owner/repo>` | Never |
 | Who is editing which page now | KV `pres:…` | 6½ minutes |
 | Daily backups of D1 and of the KV entries above | the operator's machine | After 14 backups |
-| Billing | Stripe | Cancelled, never deleted, by Kiln |
+| Billing | Stripe | Canceled, never deleted, by Kiln |
 | Commits: "Name (via Kiln)", a no-reply address | the site's own repository | Never |
 | Drafts | the repository's `kiln-drafts` branch | Never |
 | Suggestion previews | branches `kiln/suggest-<name>` | Never |

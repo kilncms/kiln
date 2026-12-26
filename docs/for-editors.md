@@ -50,7 +50,7 @@ headline"). **Done** keeps what you typed; **Revert**, or the Esc key, throws it
 
 Not everything on a page is yours to change: only the parts the owner set up, which
 are the outlined ones. Some things are on a page twice, such as a product in a row
-of favourites and again in the full list, and only one of the two may be set up. If
+of favorites and again in the full list, and only one of the two may be set up. If
 you click the other, the line beside the Kiln button says so ("This copy can't be
 changed here. The same words can, in Products.") and **Show me** takes you to the
 one that can. Changing it there does not change the copy unless the site was built
