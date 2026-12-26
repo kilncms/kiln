@@ -41,6 +41,7 @@
 
 import { gh, refPath, prepareSentence, readAstroSettings } from './prepare.js';
 import { detectGenerators } from '../src/adapters/detect.js';
+import { appKind, APP_INSTALL, withoutCatchAll } from './app-build.js';
 import { membersArea, SIGN_IN_FILE, FIRST_PAGE, CLOSED_FILE } from '../src/members-area.js';
 import { dayWords } from './mail.js';
 import { MEMBERS_GATE_MODULE } from './members-gate.js';
@@ -392,7 +393,10 @@ async function settingsText(token, repo, entry) {
  * is published is the built branch as it is: its files under members/ are
  * guarded or left out exactly as a plain site's are, and its `_headers` and
  * `_redirects` are the ones in the built branch. For a plain site `have` is
- * the commit that is up, and 'same' says the branch still stands there.
+ * the commit that is up, and 'same' says the branch still stands there. An app
+ * made with Vite and React (app-build.js) goes the same way, with two refusals
+ * of its own, 'app_unusual' and 'app_settings'; an address of it that has no
+ * file gets its one page, which draws every address by itself.
  *
  * A site with no /404.html is given a small page of ours for the addresses
  * that are not there (notFoundFor above); `called` is the name on the site's
@@ -409,13 +413,14 @@ export async function deploySite(env, { token, repo, name, first = false, siteId
   const started = Date.now();
   let tree = await readTree({ token, repo, branch, commit, have });
   if (tree.state !== 'ok') return tree;
-  let built = null;
+  let built = null, app = false;
   if (!branch && !commit && !preview) {
     const kind = await builtKind({ token, repo, entries: tree.entries });
     if (kind) {
       const source = { branch: tree.branch, head: tree.head };
       if (kind.refuse) return { state: kind.refuse, ...source };
       built = { tool: kind.tool, source: tree.head, head: null, from: null };
+      app = !!kind.app && !tree.entries.some(e => e.path === `public/${NOT_FOUND_FILE.replace(/^\//, '')}`);
       if (!kind.hasFile) return { state: 'needs_build_file', ...source, built };
       const pages = await readTree({ token, repo, branch: BUILT_BRANCH });
       if (pages.state === 'empty') return { state: 'building', ...source, built };
@@ -438,7 +443,7 @@ export async function deploySite(env, { token, repo, name, first = false, siteId
   if (!files.some(f => f.path === '/index.html')) return say({ state: 'no_home', branch: tree.branch, head: tree.head });
   if (files.length > LIMITS.files) return say({ state: 'too_big', branch: tree.branch, head: tree.head, fileCount: files.length });
 
-  const missing = await notFoundFor({ token, repo, files, called });
+  const missing = app ? null : await notFoundFor({ token, repo, files, called });
   const script = `/workers/scripts/${encodeURIComponent(name)}`;
   const list = async () => {
     const made = await buildManifest(missing ? [...files, missing] : files);
@@ -490,8 +495,9 @@ export async function deploySite(env, { token, repo, name, first = false, siteId
   }
   if (!done) throw new HostingError('cloudflare', 'every file was sent but Cloudflare did not say the set is complete');
 
-  const config = { html_handling: 'auto-trailing-slash', not_found_handling: manifest[NOT_FOUND_FILE] ? '404-page' : 'none' };
+  const config = { html_handling: 'auto-trailing-slash', not_found_handling: app ? 'single-page-application' : manifest[NOT_FOUND_FILE] ? '404-page' : 'none' };
   const ownHeaders = await settingsText(token, repo, headers), ownRedirects = await settingsText(token, repo, redirects);
+  if (app && ownRedirects.text) ownRedirects.text = withoutCatchAll(ownRedirects.text);
   const headersFit = headersThatFit(ownHeaders.text || '', preview ? 99 : 100), redirectsFit = redirectsThatFit(pastTheGate(ownRedirects.text, hadMembers) || '');
   const toMembers = [ownRedirects.text, redirectsFit.text].flatMap(text => leftOutRules(text, hadMembers));
   const headersText = preview ? `${headersFit.text.trimEnd()}\n\n${PREVIEW_HEADERS}`.trimStart() : headersFit.text;
@@ -780,6 +786,8 @@ export function hostingSentence(code, { repo = 'the repository', planEnded = nul
     case 'building': return BUILD_SENTENCES.building;
     case 'build_server': return BUILD_REFUSALS.build_server;
     case 'build_tool': return BUILD_REFUSALS.build_tool;
+    case 'app_unusual': return BUILD_REFUSALS.app_unusual;
+    case 'app_settings': return BUILD_REFUSALS.app_settings;
     case 'astro_unusual': return prepareSentence('astro_unusual');
     case 'refused_names': return `Our hosting does not take the name of one of this site's files, so nothing new goes up. The site is as it was. Write to hello@kilncms.com and we will look at it with you.`;
     case 'refused_redirects': return `Our hosting does not take the site's _redirects file, so nothing new goes up. The site is as it was. Take out the lines you added last, or write to hello@kilncms.com and we will look at it with you.`;
@@ -819,16 +827,18 @@ export const BUILD_LATE_MS = 15 * 60 * 1000;
 
 /** What the owner reads for each place a build can stand. A site whose build is up has no sentence. */
 export const BUILD_SENTENCES = {
-  needs_file: 'Astro has to build this site before Kiln can show it. Press Add the build file. GitHub opens with the file filled in. Press Commit changes there, then come back to this page.',
+  needs_file: 'This site has to be built before Kiln can show it. Press Add the build file. GitHub opens with the file filled in. Press Commit changes there, then come back to this page.',
   building: 'GitHub is building your site. This usually takes one to three minutes. This page updates by itself.',
   failed: 'The last build did not finish, so your site still shows the version from before. Open the build on GitHub to see what went wrong, or undo the last change in the editor.',
   late: 'The build has not finished yet. Open the Actions tab of your repository on GitHub to see where it stands. If Actions is switched off there, switch it on, then press Build again.',
 };
 
-/** What the owner reads when Kiln's hosting cannot take a site Astro builds. */
+/** What the owner reads when Kiln's hosting cannot take a site that has to be built. */
 export const BUILD_REFUSALS = {
   build_server: 'This site runs a program for each visit. Kiln\'s hosting serves ready-made pages only, so it cannot host this site. You can still use Kiln with the host you have now.',
   build_tool: 'This site installs its parts with a tool Kiln\'s build file does not know yet. Write to hello@kilncms.com and we will add it.',
+  app_unusual: 'This app\'s settings put its finished pages in another place than Kiln\'s build file looks. Write to hello@kilncms.com and we will look at it with you.',
+  app_settings: 'This app reads the address of its database from settings that are not in the repository, so a copy on Kiln\'s hosting would not work. You can still use Kiln with the host you have now.',
 };
 
 // The build file for a site that installs with npm and whose default branch
@@ -836,7 +846,7 @@ export const BUILD_REFUSALS = {
 // holds the two together (test/cloud-built.test.js).
 export const BUILD_FILE_TEXT = [
   '# Kiln\'s build file. Each time this site changes, GitHub runs the steps below:',
-  '# it builds the site with Astro and puts the finished pages on a branch named',
+  '# it builds the site and puts the finished pages on a branch named',
   '# kiln-built, and Kiln\'s hosting shows those pages at your site\'s address.',
   '# It uses no password or key of yours, only the pass GitHub gives each run,',
   '# which works for this repository alone and ends when the run ends. The steps',
@@ -895,11 +905,13 @@ export const BUILD_FILE_TEXT = [
 /**
  * The build file for one site: the template, with the site's own default
  * branch where the template says main, and for a site that installs with pnpm
- * the two lines that install and build changed to pnpm's.
+ * the two lines that install and build changed to pnpm's. An app (app-build.js)
+ * has a line of its own to install, and builds with npm whichever tool that is.
  */
 export function buildFile({ tool = 'npm', branch = 'main' } = {}) {
   let text = BUILD_FILE_TEXT;
   if (branch && branch !== 'main') text = text.replace('    branches: [main]', `    branches: [${JSON.stringify(String(branch))}]`);
+  if (APP_INSTALL[tool]) text = text.replace('      - run: npm ci', `      - run: ${APP_INSTALL[tool]}`);
   if (tool === 'pnpm') {
     text = text.replace('      - run: npm ci', '      - run: corepack enable && pnpm install --frozen-lockfile')
       .replace('      - run: npm run build', '      - run: pnpm build');
@@ -922,13 +934,18 @@ export const runsOnServer = (src) => /\boutput\s*:\s*['"`]server['"`]/.test(src)
  * site: { refuse } with why Kiln's hosting does not take it ('build_server',
  * 'astro_unusual', 'build_tool', or 'github' when GitHub would not hand over
  * the settings file), or { tool, hasFile }: which of npm and pnpm installs its
- * parts, and whether the build file is in the repository.
+ * parts, and whether the build file is in the repository. An app made with Vite
+ * and React answers the same way (app-build.js), with `app: true`.
  */
 export async function builtKind({ token, repo, entries }) {
   const files = (entries || []).filter(e => e.type === 'blob');
   const paths = files.map(e => e.path);
   const generator = detectGenerators(paths).find(g => g.confidence >= 0.5);
-  if (!generator || generator.id !== 'astro') return null;
+  if (!generator) {
+    const app = await appKind({ token, repo, entries: files });
+    return app && app.tool ? { ...app, hasFile: paths.includes(BUILD_FILE) } : app;
+  }
+  if (generator.id !== 'astro') return null;
   const settings = await readAstroSettings({ token, repo, entries: files });
   if (settings.state === 'github') return { refuse: 'github' };
   if (settings.src && runsOnServer(settings.src)) return { refuse: 'build_server' };
