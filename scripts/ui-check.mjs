@@ -7295,6 +7295,13 @@ async function runReact(browser, size) {
     await page.locator('#kiln-fab').waitFor({ state: 'visible', timeout: 15000 });
     await page.waitForTimeout(600);
 
+    // the text toolbar keeps to one row, also on a phone and with the most buttons it can have
+    await open(page, `${HOME}#/button`);
+    const tops = await page.locator('#kiln-toolbar button').evaluateAll(els => els.filter(el => el.getClientRects().length).map(el => { const r = el.getBoundingClientRect(); return Math.round(r.top + r.height / 2); }));
+    check(scope, 'the text toolbar is one row', Math.max(...tops) - Math.min(...tops) < 8, tops.join());
+    await shot('toolbar');
+    await page.keyboard.press('Escape'); await page.waitForTimeout(150);
+
     // one text
     await open(page, H1);
     await press(page.locator('#kiln-toolbar .kiln-src-history'));
