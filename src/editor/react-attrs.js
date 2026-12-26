@@ -157,7 +157,9 @@ export function pictureUnder(doc, x, y, { chrome, ours }) {
  *   o.fromFiles(path)         a picture out of the site's files, as an address to show it from, or null
  *   o.paths()                 the folders this person was given, or null
  *   o.busy()                  whether something is open that a click closes first
- *   o.show, o.reach, o.unreach, o.hint, o.label, o.say, o.leave, o.press
+ *   o.passing(el)             whether a click is on its way to the app and not for the editor
+ *   o.keep(ref, was, value)   the file holds `value` already and the running build still draws `was`: shown as `value` from here on
+ *   o.show, o.reach, o.unreach, o.hint, o.say, o.leave, o.press
  */
 export function appPlaces(o) {
   const { state } = o, doc = document;

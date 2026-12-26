@@ -65,7 +65,7 @@ function picture(rgb) {
   const head = Buffer.alloc(13); head.writeUInt32BE(120, 0); head.writeUInt32BE(90, 4); head.set([8, 2, 0, 0, 0], 8);
   return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), part('IHDR', head), part('IDAT', deflateSync(Buffer.concat(rows))), part('IEND', Buffer.alloc(0))]);
 }
-/** Names Kiln gives pictures that are uploaded at the moment check.mjs sets the clock to (STAMP): the third build has them already. */
+/** Names Kiln gives pictures that are uploaded with the stamp check.mjs gives them (STAMP): the third build has them already. */
 export const STAMP = 'kiln22';
 export const pictures = (kind) => ({ ...Object.fromEntries(['images/new-loaf', 'images/new-country', 'pictures/new-oven'].map((n, i) => [`public/${n}-${STAMP}.webp`, picture([90 + 40 * i, 60, 120])])), [`${kind === 'next' ? '' : 'src/'}assets/loaf.png`]: picture([180, 120, 60]), 'public/pictures/oven.png': picture([60, 60, 70]), 'public/pictures/rye.png': picture([110, 70, 40]), 'public/pictures/new one.png': picture([40, 130, 70]) });
 

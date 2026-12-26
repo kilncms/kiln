@@ -1,5 +1,6 @@
 /**
- * An app drawn on a server (Next.js, TanStack Start), in a real browser.
+ * An app drawn on a server (Next.js, TanStack Start), in a real browser. Of the Vite app only the pictures and links
+ * (its words: parts-check.mjs).
  *   node scripts/react-try/check.mjs <folder make.mjs filled> desk|phone
  * BROWSER=firefox|webkit for another browser; DEV=1 starts `next dev`, whose
  * console says more about hydration (nothing is published there).
@@ -11,11 +12,12 @@ const [folder, size] = process.argv.slice(2);
 let server = await serve(folder, 'build-old');
 const w = await world(folder, size);
 const { app, check } = w;
+const words = app.kind !== 'vite';
 const [head, item, button, story, ...more] = app.edits.map(e => ({ ...e, ref: `${e.file}#${e.pointer}` }));
 const answer = more.find(e => /\/a$/.test(e.pointer)), price = more.find(e => e !== answer);
 const toAbout = 'nav a[href="/about"]', toHome = 'nav a[href="/"]';
 try {
-  await step(w, 'a visitor', async () => {
+  if (words) await step(w, 'a visitor', async () => {
     const v = await w.person(null);
     await v.go('/');
     await v.page.waitForTimeout(1500);
@@ -38,21 +40,21 @@ try {
   });
 
   const o = await w.person('owner');
-  await step(w, 'the owner', async () => {
+  if (words) await step(w, 'the owner', async () => {
     await o.go('/');
     await o.page.waitForTimeout(1200);
-    const n = await o.page.evaluate(() => ({ marks: document.querySelectorAll('[data-kiln-source]').length, open: document.querySelectorAll('.kiln-field').length, shut: [...document.querySelectorAll('.kiln-source-locked')].map(e => `${e.textContent}: ${e.title}`) }));
+    const n = await o.page.evaluate(() => ({ marks: document.querySelectorAll('[data-kiln-source]').length, open: document.querySelectorAll('.kiln-field[data-kiln-source]').length, shut: [...document.querySelectorAll('.kiln-source-locked')].map(e => `${e.textContent}: ${e.title}`) }));
     check('the owner: every marked text can be changed', n.marks === n.open, JSON.stringify(n));
     check('the owner: no console error, no hydration warning', o.errors.length === 0, o.errors.join(' | '));
     await o.shot('open');
   });
-  for (const [what, e] of Object.entries({ heading: head, 'list item': item, button, ...(price ? { 'part that came late': price } : {}) })) await step(w, what, async () => {
+  if (words) for (const [what, e] of Object.entries({ heading: head, 'list item': item, button, ...(price ? { 'part that came late': price } : {}) })) await step(w, what, async () => {
     await o.retype(e.ref, e.value);
     const s = await o.shows(e.ref);
     check(`${what}: typed, and marked as not published`, s?.text === e.value && s.staged && !s.typing, JSON.stringify(s));
   });
   // An answer is not in the page the server sends: it is typed, shut again, and published while it is shut.
-  await step(w, 'an answer', async () => {
+  if (words) await step(w, 'an answer', async () => {
     const arrow = o.page.getByRole('button', { name: /Do you deliver/ }).locator('svg');
     check('an answer that is shut is not on the page', (await o.part(answer.ref).count()) === 0);
     await o.press(arrow);
@@ -64,7 +66,7 @@ try {
     await o.page.waitForTimeout(400);
     check('an answer: shut again', !(await o.part(answer.ref).isVisible().catch(() => false)));
   });
-  await step(w, 'another page', async () => {
+  if (words) await step(w, 'another page', async () => {
     await o.press(o.page.locator(toAbout));
     await o.page.waitForTimeout(300);
     if (await o.page.locator('#kiln-toolbar .kiln-src-press').count()) await o.press(o.page.locator('#kiln-toolbar .kiln-src-press'));
@@ -80,14 +82,14 @@ try {
     const s = [await o.shows(head.ref), await o.shows(item.ref), await o.shows(button.ref)];
     check('back on the first page the edits are there', s.every(x => x?.staged) && s[0].text === head.value && s[1].text === item.value && s[2].text === button.value, JSON.stringify(s));
   });
-  await step(w, 'reload', async () => {
+  if (words) await step(w, 'reload', async () => {
     await o.go('/');
     await o.takeBack();
     const s = [await o.shows(head.ref), await o.shows(item.ref), await o.shows(button.ref), ...(price ? [await o.shows(price.ref)] : [])];
     check('a reload keeps what was not published', s.every(x => x?.staged) && s[0].text === head.value && s[2].text === button.value, JSON.stringify(s));
     check('after the reload: no console error, no hydration warning', o.errors.length === 0, o.errors.join(' | '));
   });
-  if (!process.env.DEV) await step(w, 'publish', async () => {
+  if (words && !process.env.DEV) await step(w, 'publish', async () => {
     await o.publish();
     const sent = o.worker.commits.flatMap(c => c.edits.map(e => `${c.file}#${e.pointer} = ${e.value}`)).sort();
     const want = app.edits.map(e => `${e.file}#${e.pointer} = ${e.value}`).sort();
@@ -132,11 +134,11 @@ try {
     for (const [p, name, alt] of [['/img/src', 'New loaf.png', to['/img/alt']], ['/img_2/src', 'New oven.png', to['/img_2/alt']], ['/shelf/0/photo/src', 'New country.png', null]]) {
       await el(p).scrollIntoViewIfNeeded(); await a.press(el(p)); await box('done').waitFor({ timeout: 5000 });
       if (alt === null) check('pictures: one description for a whole list is not offered', await box('alt').count() === 0);
-      await page.evaluate((t) => { window.__now = Date.now; Date.now = () => parseInt(t, 36); }, STAMP);
+      await page.evaluate((t) => { const say = window.__say = Number.prototype.toString; Number.prototype.toString = function (radix) { return radix === 36 && this > 1e12 ? t : say.call(this, radix); }; }, STAMP);
       const [chosen] = await Promise.all([page.waitForEvent('filechooser'), a.press(box('replace'))]);
       await chosen.setFiles({ name, mimeType: 'image/png', buffer: pictures(app.kind)['public/pictures/rye.png'] });
       await page.waitForFunction(() => /Picture added/.test(document.getElementById('kiln-status')?.textContent || ''), null, { timeout: 8000 });
-      await page.evaluate(() => { Date.now = window.__now; });
+      await page.evaluate(() => { Number.prototype.toString = window.__say; });
       if (alt !== null) await box('alt').fill(alt);
       await a.press(box('done')); await page.waitForTimeout(150);
     }

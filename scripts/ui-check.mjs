@@ -7567,7 +7567,9 @@ async function runOldForm(browser, size) {
  * drawn on a server that React takes over late. An unpublished change is
  * there through all of it; a publish is "Published" once the site names a
  * script that holds the words, and where nobody builds the site the line says
- * what to press.
+ * what to press. Pictures are replaced, cropped and described and links led
+ * elsewhere the same way: with Undo, a reload, the publish sheet, somebody
+ * else who was faster, and three people or services that are offered none of it.
  */
 async function runReact(browser, size) {
   const phone = size.width < 600;
