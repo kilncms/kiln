@@ -382,13 +382,13 @@ export function appPlaces(edits, { adapter, file, limited = false }, parsed) {
 /** Does a request name a picture or a link by its pointer? Before the file is read, for what is only written later. */
 export const namesAddress = (edits) => (edits || []).some(e => placeKind(parsePointer(e.pointer)));
 
-/** The components whose words a words file can be, in the order to look: 'src/kiln/Hero-2.json' → src/Hero-2.tsx, …, src/Hero.tsx, …. */
+/** The files whose words a words file can be, in the order to look: 'src/kiln/Hero-2.json' → src/Hero-2.tsx, …, src/Hero.tsx, …. A .ts file holds lists that components share. */
 export function componentsOf(file) {
   if (!isWordsFile(file)) return [];
   const segs = file.split('/');
   segs.splice(segs.indexOf('kiln'), 1);
   const own = segs.join('/').replace(/\.json$/, ''), stem = own.replace(/-[2-9]$/, '');
-  return [...new Set([own, stem])].flatMap(p => ['.tsx', '.jsx', '.js'].map(x => p + x));
+  return [...new Set([own, stem])].flatMap(p => ['.tsx', '.ts', '.jsx', '.js'].map(x => p + x));
 }
 
 /** Does this component read its words from `file`, and bring a picture of its own for the place `segs`: `kilnWords.img.src || hero`? */

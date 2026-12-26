@@ -12,7 +12,7 @@ const at = (words, path) => [...path.matchAll(/\.([\w$]+)|\[(\d+)\]/g)].reduce((
 
 export async function sameCode(path, before, after, words) {
   const js = async (code, loader) => (await transform(code, { loader, jsx: 'transform', charset: 'utf8', target: 'esnext', tsconfigRaw: '{}' })).code;
-  const kind = path.endsWith('.tsx') ? 'tsx' : 'jsx';
+  const kind = path.endsWith('.tsx') ? 'tsx' : path.endsWith('.ts') ? 'ts' : 'jsx';
   const a = await js(before, kind);
   let b = await js(after, kind);
   const added = new Set([...b.matchAll(/"data-kiln-(?:source|inside|attrs)": `[^`]*`/g)].flatMap(m => [...m[0].matchAll(/\$\{([\w$]+)\}/g)].map(x => x[1])));

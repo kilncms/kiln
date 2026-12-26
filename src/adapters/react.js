@@ -57,6 +57,8 @@ const runs = (v) => RUNS.test(v.replace(/[\u0000-\u0020\u007f-\u00a0]/g, ''));
  * `src` ("Source: BBC"); the reader takes addresses only from what is one, so a value that is none is such a text.
  */
 const kindOf = (segs, had) => { const kind = placeKind(segs); return kind && (kind === 'alt' || !addressProblem(kind, had)) ? kind : null; };
+/** How many items a list has: an array, or one written as { "0": …, "1": … } for an app whose type check asks for that. Null for anything else. */
+const itemsOf = (v) => (Array.isArray(v) ? v.length : isObject(v) && Object.keys(v).length && Object.keys(v).every((k, i) => k === String(i)) ? Object.keys(v).length : null);
 const parseJson = (text) => { try { return JSON.parse(text); } catch { return undefined; } };
 
 export default {
@@ -165,7 +167,7 @@ export default {
     if (!isObject(now) || !isObject(then)) return null;
     const sameLists = (segs) => segs.every((_, i) => {
       const a = at(now, segs.slice(0, i)), b = at(then, segs.slice(0, i));
-      return !Array.isArray(a) || (Array.isArray(b) && a.length === b.length);
+      return itemsOf(a) === null || itemsOf(a) === itemsOf(b);
     });
     const other = strings(now).map(s => ({ segs: s.path, was: s.value, value: at(then, s.path) })).filter(e => typeof e.value === 'string' && e.value !== e.was);
     const fits = (e) => {

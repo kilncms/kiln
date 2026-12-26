@@ -317,11 +317,11 @@ test('react reader: what an app\'s build takes', () => {
   assert.deepEqual(appSettings(app('vite build', '{}')), { json: true, lists: true, why: null });
   assert.equal(appSettings(app('tsc -b && vite build', '{ /* a note */ "compilerOptions": { "moduleResolution": "bundler", "paths": { "@/*": ["./src/*"] }, }, }')).json, true);
   assert.equal(appSettings(app('tsc && vite build', '{ "compilerOptions": { "moduleResolution": "node" } }')).json, false);
-  assert.equal(appSettings(app('tsc && vite build', '{ "compilerOptions": { "moduleResolution": "Bundler", "noUncheckedIndexedAccess": true } }')).lists, false);
+  assert.equal(appSettings(app('tsc && vite build', '{ "compilerOptions": { "moduleResolution": "Bundler", "noUncheckedIndexedAccess": true } }')).numbered, true);
   // Settings taken from another file may hold that one; said here to be off, it is off.
   const from = (more) => appSettings(app('tsc && vite build', `{ "extends": "@tsconfig/strictest", "compilerOptions": { "moduleResolution": "Bundler"${more} } }`));
-  assert.deepEqual([from(''), from(', "noUncheckedIndexedAccess": false').lists], [{ json: true, lists: false, why: 'extends' }, true]);
-  assert.deepEqual(appSettings(app('vite build', '{ "compilerOptions": { "noUncheckedIndexedAccess": true } }')), { json: true, lists: false, why: 'noUncheckedIndexedAccess' });
+  assert.deepEqual([from(''), from(', "noUncheckedIndexedAccess": false').numbered], [{ json: true, lists: true, numbered: true, why: 'extends' }, undefined]);
+  assert.deepEqual(appSettings(app('vite build', '{ "compilerOptions": { "noUncheckedIndexedAccess": true } }')), { json: true, lists: true, numbered: true, why: 'noUncheckedIndexedAccess' });
   assert.equal(appSettings(app('vite build', 'not a settings file')).json, true);
   assert.equal(appSettings(app('next build', '{ "compilerOptions": {} }', { next: '15' })).json, true);
   const code = comp('<h1>Words</h1>{features.map((f) => <p>{f.title}</p>)}', LIST);

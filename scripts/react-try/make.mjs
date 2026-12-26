@@ -40,7 +40,7 @@ for (const s of shells) files[s] = withReactLines(files[s], s, withKilnTags).tex
 files[app.signIn.path] = app.signIn.text || KILN_PAGE;
 files['public/assets/kiln-config.js'] = kilnConfigFile({ repo: 'acme/oven', branch: 'main', worker: 'https://worker.invalid', mode: 'source', adapter: 'react' });
 const need = reactPassFiles(Object.keys(files));
-const plan = planReactPass([...need.settings, ...need.components].map(path => ({ path, mode: '100644', text: files[path] })), Object.keys(files));
+const plan = planReactPass([...need.settings, ...need.components, ...need.modules].map(path => ({ path, mode: '100644', text: files[path] })), Object.keys(files));
 for (const c of plan.changes) files[c.path] = c.text;
 console.log(`${kind}: ${plan.react.pieces} texts, ${plan.react.pictures} pictures and ${plan.react.links} links moved out of ${plan.react.files} files; left: ${JSON.stringify(plan.react.left)}`);
 

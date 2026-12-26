@@ -42,7 +42,7 @@
 
 import { autotag, onlyAddsMarks } from '../src/autotag.js';
 import { tallyAstro, changeAstro, checkAstroChange } from '../src/astro-firstpass.js';
-import { planReactPass, reactPassFiles, reactWordsFiles, reactReportSentences, reactLeftAlone, reactBeforeSentences, reactAfterSentences, reactWhat, publishInOf, MAX_REACT_FILES, MAX_REACT_BYTES, MAX_REACT_TOTAL } from '../src/react-app.js';
+import { planReactPass, reactPassFiles, reactWordsFiles, reactReportSentences, reactLeftAlone, reactBeforeSentences, reactAfterSentences, reactWhat, publishInOf, MAX_REACT_FILES, MAX_REACT_BYTES, MAX_REACT_MODULE_BYTES, MAX_REACT_TOTAL } from '../src/react-app.js';
 import { frontmatterRange, readFrontmatterValue } from '../src/adapters/frontmatter.js';
 import { readPages, commitChange, inTurn, readText, MAX_ASTRO_FILES, MAX_PAGE_BYTES } from './prepare.js';
 
@@ -132,14 +132,23 @@ async function planReactFirstPass({ token, repo, site, change = false }) {
   if (need.components.length > MAX_REACT_FILES) return { state: 'app_large', generator: site.generator };
   const by = new Map(site.entries.map(e => [e.path, e]));
   const wanted = [...need.settings, ...need.components].map(p => by.get(p));
-  if (wanted.reduce((n, e) => n + (Number(e.size) > MAX_REACT_BYTES ? 0 : Number(e.size) || 0), 0) > MAX_REACT_TOTAL) return { state: 'app_large', generator: site.generator };
-  const take = async (list) => {
-    const read = await inTurn(list, (e) => (Number(e.size) > MAX_REACT_BYTES ? { tooLarge: true } : readText(token, repo, e.sha)));
+  const sizeOf = (list, most) => list.reduce((n, e) => n + (Number(e.size) > most ? 0 : Number(e.size) || 0), 0);
+  if (sizeOf(wanted, MAX_REACT_BYTES) > MAX_REACT_TOTAL) return { state: 'app_large', generator: site.generator };
+  const take = async (list, most = MAX_REACT_BYTES) => {
+    const read = await inTurn(list, (e) => (Number(e.size) > most ? { tooLarge: true } : readText(token, repo, e.sha)));
     return read.some(r => r.failed) ? null : list.map((e, i) => ({ path: e.path, mode: e.mode || '100644', text: read[i].text }));
   };
   const files = await take(wanted);
   // A component GitHub would not hand over might be the one that hands a mark on: no change is better than a wrong count.
   if (!files) return { state: 'github' };
+  // The app's other modules, for the lists its components share. All of them or none: a list somebody else may use in a way
+  // Kiln has not seen stays in the code, and so do all of them when there is more than can be read here.
+  const modules = need.modules.map(p => by.get(p));
+  if (modules.length + wanted.length <= MAX_REACT_FILES && !modules.some(e => Number(e.size) > MAX_REACT_MODULE_BYTES) && sizeOf(wanted, MAX_REACT_BYTES) + sizeOf(modules, MAX_REACT_MODULE_BYTES) <= MAX_REACT_TOTAL) {
+    const more = await take(modules, MAX_REACT_MODULE_BYTES);
+    if (!more) return { state: 'github' };
+    files.push(...more);
+  }
   // The words that components of an earlier pass read: with them, what was written into one since can be marked too.
   const words = await take(reactWordsFiles(files, site.paths, base).map(p => by.get(p)).filter(Boolean));
   if (!words) return { state: 'github' };

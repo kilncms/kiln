@@ -106,7 +106,7 @@ test('an empty address gives way to the picture the code brings, and only there'
   assert.equal((await run({ pointer: '/img/src', value: '' }, { files: { ...FILES, [PART]: made.text.replace('Hero.json"', 'Hero-2.json"') } })).why, 'empty');
   assert.equal((await run({ pointer: '/img/src', value: '' }, { files: { ...FILES, [PART]: made.text.replace('kilnWords.img.src || ann', 'kilnWords.img.src') } })).why, 'empty');
   assert.equal((await run({ pointer: '/img/src', value: '' }, { files: { [WORDS]: NOW } })).why, 'empty');
-  assert.deepEqual(componentsOf('kiln/app/page-2.json').slice(0, 4), ['app/page-2.tsx', 'app/page-2.jsx', 'app/page-2.js', 'app/page.tsx']);
+  assert.deepEqual(componentsOf('kiln/app/page-2.json').slice(0, 4), ['app/page-2.tsx', 'app/page-2.ts', 'app/page-2.jsx', 'app/page-2.js']);
   assert.ok(bringsPicture(PART, made.text, WORDS, ['team', '0', 'photo', 'src']));
   assert.ok(!bringsPicture(PART, made.text, WORDS, ['team', '1', 'photo', 'src']));
 });

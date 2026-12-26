@@ -157,3 +157,9 @@ test('an earlier address comes back only when it may stand there', () => {
   assert.deepEqual([w.linkTo.href, w.img, w.news[0].src], ['/old', { src: '', alt: '' }, 'The Loaf']);
   assert.deepEqual(back('{"linkTo":{"href":"/old"},"img":{"alt":"x"},"href":"Then"}', { addresses: false }), [{ ...JSON.parse(PLACES), href: 'Then' }, true]);
 });
+
+test('an earlier version of a list written with its numbers as names: with an item more or less by now it stays as it is', () => {
+  const now = '{"list":{"0":{"t":"New"},"1":{"t":"Two"}},"h1":"Now"}', back = (then) => { const r = react.putBack(now, then, 'src/kiln/data/a.json'); return [JSON.parse(r.text), r.kept]; };
+  assert.deepEqual(back('{"list":{"0":{"t":"Old"},"1":{"t":"Two"}},"h1":"Then"}'), [{ list: { 0: { t: 'Old' }, 1: { t: 'Two' } }, h1: 'Then' }, false]);
+  assert.deepEqual(back('{"list":{"0":{"t":"Old"}},"h1":"Then"}'), [{ list: { 0: { t: 'New' }, 1: { t: 'Two' } }, h1: 'Then' }, true]);
+});

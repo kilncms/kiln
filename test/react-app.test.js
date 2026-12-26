@@ -7,7 +7,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { findReactApp, withReactLines, planReactPass, reactPassFiles, reactWordsFiles, publisherOf, reactLeftSentence, reactReportSentences, reactBeforeSentences, reactAfterSentences, reactBefore, reactAfter, REACT_TAGS, NEXT_SIGN_IN } from '../src/react-app.js';
-import { changeReact } from '../src/react-firstpass.js';
+import { changeReact, checkReactChange } from '../src/react-firstpass.js';
+import { appFiles, sharedLists } from '../src/react-lists.js';
 import { withKilnTags, isSitePage, KILN_TAGS } from '../worker/prepare.js';
 import { VITE, START, NEXT, HERO_AND_FEATURES } from './react-sites.js';
 
@@ -21,7 +22,7 @@ const inFolder = (files, dir) => Object.fromEntries(Object.entries(files).map(([
 const without = (files, ...gone) => Object.fromEntries(Object.entries(files).filter(([p]) => !gone.includes(p)));
 const pass = (files, base = '') => {
   const need = reactPassFiles(Object.keys(files), base), of = (list) => list.map(p => ({ path: p, text: files[p] }));
-  const read = of([...need.settings, ...need.components]);
+  const read = of([...need.settings, ...need.components, ...need.modules]);
   return planReactPass([...read, ...of(reactWordsFiles(read, Object.keys(files), base))], Object.keys(files), { base });
 };
 const put = (files, plan) => ({ ...files, ...Object.fromEntries(plan.changes.map(c => [c.path, c.text])) });
@@ -288,4 +289,243 @@ test('the sentences, word for word', () => {
   assert.equal(reactBefore(next, { add: ['public/assets/kiln.js', 'app/kiln/page.tsx'], lines: ['app/layout.tsx'] }), 'This is a React app, built with Next.js. Kiln will add its own files to the public folder, its sign-in page, app/kiln/page.tsx, and two lines to app/layout.tsx. Your pages and your words stay as they are. Press Add Kiln to make this change.');
   assert.equal(reactBefore(next, { add: [], lines: ['app/layout.tsx'] }), 'This is a React app, built with Next.js. Kiln will add two lines to app/layout.tsx. Your pages and your words stay as they are. Press Add Kiln to make this change.');
   assert.match(reactAfter({ publisher: 'Lovable' })[0], /^Kiln is in your repository\. It goes live when you press Publish in Lovable\./);
+});
+
+// ── Lists that several components share ──────────────────────────────────────
+
+const PKG = JSON.stringify({ scripts: { build: 'vite build' }, dependencies: { react: '^19.0.0', 'react-router-dom': '^7.0.0', '@tanstack/react-router': '^1.0.0' } });
+const SERVICES = `import type { Service } from "../types";
+import oven from "../assets/oven.jpg";
+
+export const services: Service[] = [
+  { slug: "bread", kind: "daily", tone: "bg-amber-100", title: "Bread", text: "Baked at five.", photo: oven, points: ["Slow", "Local"] },
+  { slug: "cakes", kind: "order", tone: "bg-rose-100", title: "Cakes", text: "Ordered by noon.", photo: "/cake.jpg", points: ["Fresh"] },
+];
+`;
+const TYPES = 'export interface Service {\n  slug: string;\n  kind: "daily" | "order";\n  tone: string;\n  title: string;\n  text: string;\n  photo: string;\n  points: string[];\n}\n';
+const LISTED = `import { services } from "@/data/services";
+export default function List() {
+  return <ul>{services.map((s) => <li key={s.slug} className={s.tone}><h3>{s.title}</h3><p>{s.text}</p></li>)}</ul>;
+}
+`;
+const DETAIL = `import { useParams } from "react-router-dom";
+import { services } from "../data/services";
+export default function Detail() {
+  const { slug } = useParams();
+  const service = services.find((s) => s.slug === slug);
+  if (!service) return null;
+  return (
+    <article>
+      <h1>{service.title}</h1>
+      <img src={service.photo} alt="" />
+      {service.points.map((p, n) => <b key={p}>{p}</b>)}
+      <p>Made here.</p>
+    </article>
+  );
+}
+`;
+const SHOP = { 'package.json': PKG, 'tsconfig.json': '{}', 'src/types.ts': TYPES, 'src/data/services.ts': SERVICES, 'src/pages/List.tsx': LISTED, 'src/pages/Detail.tsx': DETAIL };
+/** The app after a pass that is right, and only then: nothing left alone, and a second pass changes nothing. */
+const passed = (files) => {
+  const plan = pass(files), after = put(files, plan);
+  assert.deepEqual(plan.react.left, []);
+  assert.deepEqual(pass(after).changes, [], 'a second pass has nothing to do');
+  return after;
+};
+const wordsIn = (files, path) => (files[path] ? JSON.parse(files[path]) : null);
+const shop = (more) => passed({ ...SHOP, ...more });
+/** The marks of a file, without the words file they name. */
+const marksIn = (text) => [...text.matchAll(/data-kiln-(?:source|inside|attrs)=(?:"([^"]*)"|\{`([^`]*)`\})/g)].map(m => (m[1] ?? m[2]).replace(/^src\/kiln\//, ''));
+
+test('a list in a file of its own: its texts go into one words file, and every page that shows one names the same place', () => {
+  const plan = pass(SHOP), after = passed(SHOP);
+  assert.deepEqual(wordsIn(after, 'src/kiln/data/services.json'), { services: [
+    { title: 'Bread', text: 'Baked at five.', photo: { src: '' }, points: ['Slow', 'Local'] },
+    { title: 'Cakes', text: 'Ordered by noon.', photo: { src: '/cake.jpg' }, points: ['Fresh'] },
+  ] });
+  assert.equal(after['src/data/services.ts'], SERVICES
+    .replace('import oven from "../assets/oven.jpg";', 'import oven from "../assets/oven.jpg";\nimport kilnWords from "../kiln/data/services.json";')
+    .replace('"Bread"', 'kilnWords.services[0].title').replace('"Baked at five."', 'kilnWords.services[0].text').replace('photo: oven', 'photo: kilnWords.services[0].photo.src || oven')
+    .replace('"Slow", "Local"', 'kilnWords.services[0].points[0], kilnWords.services[0].points[1]')
+    .replace('"Cakes"', 'kilnWords.services[1].title').replace('"Ordered by noon."', 'kilnWords.services[1].text').replace('"/cake.jpg"', 'kilnWords.services[1].photo.src').replace('"Fresh"', 'kilnWords.services[1].points[0]'));
+  assert.deepEqual(marksIn(after['src/pages/List.tsx']), ['data/services.json#/services/${i}/title', 'data/services.json#/services/${i}/text']);
+  assert.match(after['src/pages/List.tsx'], /services\.map\(\(s, i\) => /);
+  assert.doesNotMatch(after['src/pages/List.tsx'], /kilnWords/, 'a page that only shows the list reads no words file of its own');
+  assert.equal(after['src/kiln/pages/List.json'], undefined);
+  assert.deepEqual(marksIn(after['src/pages/Detail.tsx']), [
+    'data/services.json#/services/${services.indexOf(service)}/title', 'data/services.json#src=/services/${services.indexOf(service)}/photo/src',
+    'data/services.json#/services/${services.indexOf(service)}/points/${n}', 'pages/Detail.json#/p']);
+  assert.deepEqual([plan.react.pieces, plan.react.pictures, plan.react.files], [8, 2, 2]);
+  assert.equal(plan.report.left.inList + plan.report.left.fromCode, 0);
+});
+
+test('what the code asks of a list stays in the code: what a page is looked up by, sorted into, drawn with or named by', () => {
+  const page = `import { services } from "@/data/services";
+export default function List({ active }) {
+  const some = services.filter((s) => s.kind === active);
+  return <ul>{some.map((s) => <li key={s.slug} className={s.tone}><a href={\`/services/\${s.slug}\`}>{s.slug}</a><i>{s.kind}</i><b>{s.tone}</b><p>{s.text}</p></li>)}</ul>;
+}
+`;
+  const after = passed({ ...SHOP, 'src/pages/List.tsx': page, 'src/pages/Detail.tsx': 'export default () => null;\n' });
+  assert.deepEqual(wordsIn(after, 'src/kiln/data/services.json'), { services: [{ text: 'Baked at five.' }, { text: 'Ordered by noon.' }] });
+  assert.deepEqual(marksIn(after['src/pages/List.tsx']), ['data/services.json#/services/${services.indexOf(s)}/text'], 'a filtered list says itself which item it shows');
+  // Asked in another file than the one that shows it.
+  const asks = (code) => wordsIn(shop({ 'src/lib/use.ts': `import { services } from "../data/services";\n${code}\n` }), 'src/kiln/data/services.json')?.services[0];
+  assert.deepEqual(Object.keys(asks('export const has = (t: string) => services.some((s) => s.title === t);')), ['text', 'photo', 'points']);
+  assert.deepEqual(Object.keys(asks('export const slugOf = (t: string) => t.toLowerCase();\nexport const all = services.map((s) => slugOf(s.text));')), ['title', 'photo', 'points']);
+  assert.deepEqual(Object.keys(asks('export const names = services.map((s) => s.title).join(", ");')), ['text', 'photo', 'points']);
+  assert.deepEqual(Object.keys(asks('export const count = services.length, first = services.find((s) => s.slug === "bread");')), ['title', 'text', 'photo', 'points']);
+  for (const code of ['export const byHand = services.reduce((n, s) => n + s.title.length, 0);', 'services.sort((a, b) => a.slug < b.slug ? -1 : 1);', 'services.push({ ...services[0] });', 'export const get = (k: string) => (services as any)[k];', 'save(services);']) assert.equal(asks(code), undefined, code);
+});
+
+test('a list may be handed on: by another file, under another name, as the default, as a const of its own, by a function', () => {
+  const title = (files, page = 'src/pages/Home.tsx') => { const after = passed({ 'package.json': PKG, 'tsconfig.json': '{}', ...files }); return [Object.keys(after).filter(p => p.startsWith('src/kiln/')), marksIn(after[page])]; };
+  const show = (line, list = 'items') => `${line}\nexport default function Home() {\n  return <ul>{${list}.map((x) => <li key={x.id}>{x.title}</li>)}</ul>;\n}\n`;
+  const LISTS = 'export const items = [{ id: 1, title: "One thing" }];\n', mark = ['data/items.json#/items/${i}/title'], file = ['src/kiln/data/items.json'];
+  assert.deepEqual(title({ 'src/data/items.ts': LISTS, 'src/data/index.ts': 'export * from "./items";\n', 'src/pages/Home.tsx': show('import { items } from "@/data";') }), [file, mark]);
+  assert.deepEqual(title({ 'src/data/items.ts': LISTS, 'src/data/index.ts': 'export { items as things } from "./items";\n', 'src/pages/Home.tsx': show('import { things as items } from "../data";') }), [file, mark]);
+  assert.deepEqual(title({ 'src/data/items.ts': LISTS, 'src/pages/Home.tsx': show('import * as data from "../data/items";', 'data.items') }), [file, mark]);
+  assert.deepEqual(title({ 'src/data/items.ts': 'const items = [{ id: 1, title: "One thing" }];\nexport default items;\n', 'src/pages/Home.tsx': show('import items from "../data/items";') }), [file, mark]);
+  assert.deepEqual(title({ 'src/data/items.ts': 'const items = [{ id: 1, title: "One thing" }];\nexport { items };\n', 'src/pages/Home.tsx': show('import { items } from "../data/items";') }), [file, mark]);
+  assert.deepEqual(title({ 'src/data/items.js': 'export default [{ id: 1, title: "One thing" }];\n', 'src/pages/Home.jsx': show('import items from "../data/items.js";') }, 'src/pages/Home.jsx'), [file, ['data/items.json#/list/${i}/title']]);
+  assert.deepEqual(title({ 'src/data/items.ts': `${LISTS}export function getItems() {\n  return items;\n}\n`, 'src/pages/Home.tsx': show('import { getItems } from "../data/items";', 'getItems()') }), [[], []], 'a page that cannot name the list cannot mark it');
+  assert.deepEqual(title({ 'src/data/site.ts': 'export const site = { contact: { name: "Ann Baker" }, title: "The Oven" };\n', 'src/lib/content.ts': 'import { site } from "../data/site";\nexport const contact = site.contact;\n',
+    'src/pages/Home.tsx': 'import { contact } from "../lib/content";\nexport default () => <p>{contact.name}</p>;\n' }), [['src/kiln/data/site.json'], ['data/site.json#/site/contact/name']]);
+  assert.deepEqual(title({ 'src/data/words.ts': 'export const TAGLINE = "Bread by hand";\nexport const steps = ["Mix it", "Bake it"];\n', 'src/pages/Home.tsx': 'import { TAGLINE, steps } from "../data/words";\nexport default () => <div><h1>{TAGLINE}</h1>{steps.map((s) => <p key={s}>{s}</p>)}</div>;\n' }),
+    [['src/kiln/data/words.json'], ['data/words.json#/TAGLINE', 'data/words.json#/steps/${i}']]);
+  // A component's own list, shown there and somewhere else.
+  assert.deepEqual(title({ 'src/pages/Home.tsx': `${LISTS}${show('')}`, 'src/pages/More.tsx': show('import { items } from "./Home";') }), [['src/kiln/pages/Home.json'], ['pages/Home.json#/items/${i}/title']]);
+});
+
+test('a list with a type keeps to it: any string is taken, one of a few is not, and `as const` may not be asked for its type', () => {
+  const words = (data, more = {}) => wordsIn(passed({ 'package.json': PKG, 'tsconfig.json': '{}', 'src/data/items.ts': data, 'src/pages/Home.tsx': 'import { items } from "../data/items";\nexport default () => <ul>{items.map((x) => <li key={x.id}><b>{x.title}</b><i>{x.size}</i></li>)}</ul>;\n', ...more }), 'src/kiln/data/items.json')?.items[0];
+  const LIST = '[{ id: 1, title: "One thing", size: "large" }]';
+  assert.deepEqual(words(`export const items = ${LIST};\n`), { title: 'One thing', size: 'large' });
+  assert.deepEqual(words(`export const items = ${LIST} as const;\n`), { title: 'One thing', size: 'large' });
+  assert.equal(words(`export const items = ${LIST} as const;\nexport type Item = (typeof items)[number];\n`), undefined);
+  assert.deepEqual(words(`export const items = ${LIST};\nexport type Item = (typeof items)[number];\n`), { title: 'One thing', size: 'large' });
+  assert.deepEqual(words(`type Item = { id: number; title: string; size: "large" | "small" };\nexport const items: Item[] = ${LIST};\n`), { title: 'One thing' });
+  assert.deepEqual(words(`import type { Item } from "./types";\nexport const items = ${LIST} satisfies Item[];\n`, { 'src/data/types.ts': 'export { type Item } from "./item";\n', 'src/data/item.ts': 'export interface Item { id: number; title: string; size: "large" | "small" }\n' }), { title: 'One thing' });
+  assert.equal(words(`import type { Item } from "somewhere";\nexport const items: Item[] = ${LIST};\n`), undefined, 'a type that is not there to be read');
+  assert.equal(words('const sizes = ["large"];\nexport const items = [{ id: 1, title: "One thing", size: sizes[0] }, ...sizes.map((s) => ({ id: 2, title: s, size: s }))];\n'), undefined, 'a list that is worked out');
+});
+
+test('a page made by a TanStack route: its loader hands on a copy, which is found again by its slug; its title may say the words', () => {
+  const route = `import { createFileRoute, notFound } from "@tanstack/react-router";
+import { services } from "@/data/services";
+export const Route = createFileRoute("/services/$slug")({
+  loader: ({ params }) => {
+    const service = services.find((s) => s.slug === params.slug);
+    if (!service) throw notFound();
+    return { service };
+  },
+  head: ({ loaderData }) => ({
+    meta: loaderData ? [{ title: \`\${loaderData.service.title} | The Oven\` }, { name: "description", content: loaderData.service.text }] : [],
+    scripts: [{ type: "application/ld+json", children: JSON.stringify({ "@type": "ItemList", itemListElement: services.map((s) => ({ name: s.title })) }) }],
+  }),
+  component: Page,
+});
+function Page() {
+  const { service } = Route.useLoaderData();
+  return <main><h1>{service.title}</h1><p>{service.text}</p></main>;
+}
+`;
+  const files = { ...SHOP, 'src/routes/services.$slug.tsx': route, 'src/routeTree.gen.ts': 'import { Route as A } from "./routes/services.$slug";\nexport const tree = A.update({});\n' };
+  const after = passed(files);
+  assert.deepEqual(marksIn(after['src/routes/services.$slug.tsx']), ['title', 'text'].map(k => `data/services.json#/services/\${services.findIndex((k) => k.slug === service.slug)}/${k}`));
+  // Somebody else may ask for what the loader answered with: then nobody can tell what is done with it.
+  const other = { ...files, 'src/lib/crumbs.ts': 'export const crumbs = (m) => m.useLoaderData({ from: "/services/$slug" });\n' };
+  assert.equal(wordsIn(passed(other), 'src/kiln/data/services.json'), null);
+});
+
+test('an item given to a component of the app is followed there; a component of a package may do anything with it', () => {
+  const card = (body) => ({ 'src/parts/Card.tsx': `export function Card({ service, onPick }) {\n  ${body}\n}\n`, 'src/pages/List.tsx': 'import { services } from "@/data/services";\nimport { Card } from "../parts/Card";\nexport default () => <div>{services.map((s) => <Card key={s.slug} service={s} />)}</div>;\n' });
+  const keys = (files) => Object.keys(wordsIn(shop(files), 'src/kiln/data/services.json')?.services[0] || {});
+  assert.deepEqual(keys(card('return <p>{service.title} {service.text}</p>;')), ['title', 'photo', 'points'], 'text is said there, and marked nowhere');
+  assert.deepEqual(keys(card('return service.title === "Bread" ? <p>{service.text}</p> : null;')), ['photo', 'points']);
+  assert.deepEqual(keys({ 'src/pages/List.tsx': 'import { services } from "@/data/services";\nimport { Card } from "cards";\nexport default () => <div>{services.map((s) => <Card key={s.slug} service={s} />)}</div>;\n' }), []);
+  // Chosen with a click, and shown beside the list.
+  const picked = shop({ 'src/pages/List.tsx': `import { useState } from "react";
+import { services } from "@/data/services";
+export default function List() {
+  const [open, setOpen] = useState(null);
+  return <div>{services.map((s) => <button key={s.slug} onClick={() => setOpen(s)}>{s.title}</button>)}{open && <p>{open.text}</p>}</div>;
+}
+` });
+  assert.deepEqual(marksIn(picked['src/pages/List.tsx']), ['data/services.json#/services/${i}/title', 'data/services.json#/services/${services.indexOf(open)}/text']);
+});
+
+test('an element that shows one of two lists, as it happens, gets no mark', () => {
+  const two = (cond) => passed({ 'package.json': PKG, 'tsconfig.json': '{}', 'src/data.ts': 'export const a = [{ id: 1, t: "First" }];\nexport const b = [{ id: 1, t: "Second" }];\n',
+    'src/Page.tsx': `import { a, b } from "./data";\nexport default function Page({ on }) {\n  const list = ${cond};\n  return <div>{list.map((x) => <p key={x.id}>{x.t}</p>)}<h2>{a[0].t}</h2></div>;\n}\n` });
+  assert.deepEqual(marksIn(two('on ? a : b')['src/Page.tsx']), ['data.json#/a/0/t']);
+  assert.deepEqual(marksIn(two('on ? a : a.filter((x) => x.id > 1)')['src/Page.tsx']), ['data.json#/a/${a.indexOf(x)}/t', 'data.json#/a/0/t']);
+  assert.deepEqual(marksIn(two('[...a, ...b]')['src/Page.tsx']), ['data.json#/a/0/t']);
+});
+
+test('a list somebody uses in a way Kiln cannot see stays in the code: in a script, by a pattern of files, under an unknown name, in a file that was not read', () => {
+  const none = (more, had = SHOP) => { const plan = pass({ ...had, ...more }); assert.equal(plan.changes.some(c => /data\/services/.test(c.path)), false, Object.keys(more)[0]); return plan; };
+  none({ 'scripts/sitemap.ts': 'import { services } from "../src/data/services";\nconsole.log(services);\n' });
+  none({ 'vite.config.ts': 'import { services } from "./src/data/services";\nexport default {};\n' });
+  none({ 'src/lib/all.ts': 'export const all = import.meta.glob("../data/*.ts", { eager: true });\n' });
+  none({ 'src/lib/late.ts': 'export const late = async () => (await import("../data/services")).services;\n' });
+  none({ 'src/lib/short.ts': 'import { services } from "#data/services";\nexport const n = services[0].title === "x";\n' });
+  none({ 'src/lib/large.ts': undefined });
+  none({ 'src/lib/odd.ts': 'import { services } from "../data/services";\nconst <<<' });
+  // A test asks what it likes, and a package of the same last name is no list.
+  const fine = shop({ 'src/a.test.ts': 'import { services } from "./data/services";\nif (services[0].title !== "Bread") throw 1;\n', 'src/lib/router.ts': 'export { Link } from "react-router-dom/services";\n' });
+  assert.ok(wordsIn(fine, 'src/kiln/data/services.json'));
+});
+
+test('an app whose type check says that a list may be shorter than it is: its lists are written with their numbers as names', () => {
+  const strict = { 'tsconfig.json': '{ "compilerOptions": { "moduleResolution": "bundler", "noUncheckedIndexedAccess": true } }' }, after = shop(strict);
+  assert.deepEqual(wordsIn(after, 'src/kiln/data/services.json').services['1'], { title: 'Cakes', text: 'Ordered by noon.', photo: { src: '/cake.jpg' }, points: { 0: 'Fresh' } });
+  assert.match(after['src/data/services.ts'], /kilnWords\.services\[1\]\.points\[0\]/);
+  assert.deepEqual(marksIn(after['src/pages/List.tsx']), marksIn(shop({})['src/pages/List.tsx']));
+});
+
+test('marked again: an app of an earlier version gains its shared lists, a new item and a new page are taken, and every text keeps its place', () => {
+  // As the version before left it: its components are marked, the list is in the code.
+  const own = changeReact('src/pages/Detail.tsx', DETAIL), old = { ...SHOP, 'src/pages/Detail.tsx': own.text, [own.wordsPath]: own.wordsText };
+  const gained = passed(old);
+  assert.deepEqual({ ...gained }, { ...passed(SHOP) });
+  assert.equal(pass(old).react.pieces, 7, 'the text of the page itself was there before');
+
+  // Edited, then built on: an item more in the code, and a page that shows the list too.
+  const file = 'src/kiln/data/services.json', edited = { ...gained, [file]: gained[file].replace('Baked at five.', 'Baked at four.') };
+  const grown = { ...edited, 'src/data/services.ts': edited['src/data/services.ts'].replace('\n];', '\n  { slug: "tea", kind: "daily", tone: "bg-lime-100", title: "Tea", text: "All day.", photo: "/tea.jpg", points: [] },\n];'),
+    'src/pages/Third.tsx': LISTED.replace('List()', 'Third()') };
+  const after = passed(grown), words = wordsIn(after, file).services;
+  assert.deepEqual([words[0].text, words[1].title, words[2].title, words[2].photo], ['Baked at four.', 'Cakes', 'Tea', { src: '/tea.jpg' }]);
+  assert.deepEqual(marksIn(after['src/pages/Third.tsx']), marksIn(after['src/pages/List.tsx']));
+  assert.equal(after['src/pages/List.tsx'], gained['src/pages/List.tsx'], 'a page that is marked already is not written again');
+  assert.equal(pass(grown).react.pieces, 2);
+
+  // The page that showed a text was written anew without it: the list keeps what it has, and nothing goes back into the code.
+  const lost = pass({ ...grown, 'src/pages/List.tsx': 'export default () => null;\n', 'src/pages/Third.tsx': 'export default () => null;\n' });
+  assert.equal(lost.changes.some(c => /services/.test(c.path)), false);
+  assert.deepEqual(lost.react.left, []);
+});
+
+test('the check of a shared list reads every file: a mark that names another place, or a text nobody marks, is found', () => {
+  const plan = pass(SHOP), after = put(SHOP, plan), files = Object.entries(after).filter(([, t]) => typeof t === 'string').map(([path, text]) => ({ path, text }));
+  const shared = sharedLists(Object.entries(SHOP).map(([path, text]) => ({ path, text })), {}), at = { 'src/data/services.ts#const 0': { wordsPath: 'src/kiln/data/services.json', key: 'services' } };
+  const check = (path, change = (t) => t, covered = new Set(), options = { shared, at }) => {
+    const all = appFiles(files.map(f => (f.path === path ? { path, text: change(f.text) } : f)), { paths: Object.keys(after) }), own = after[path.replace(/^src\//, 'src/kiln/').replace(/\.tsx?$/, '.json')];
+    return checkReactChange({ path, before: SHOP[path], after: change(after[path]), words: own ? JSON.parse(own) : null, all, covered, ...options });
+  };
+  const page = 'src/pages/Detail.tsx';
+  assert.equal(check(page), null);
+  assert.equal(check(page, t => t.replace('indexOf(service)}/title', 'indexOf(service)}/text')), 'place');
+  assert.equal(check(page, t => t.replace('/points/${n}', '/points/0')), 'place');
+  assert.equal(check(page, t => t.replace('${services.indexOf(service)}/title', '0/title')), 'place');
+  assert.equal(check(page, t => t.replace('data/services.json#/services', 'data/other.json#/services')), 'place');
+  assert.equal(check(page, t => t.replace('{service.title}', '{service.text}')), 'differs');
+  assert.equal(check('src/pages/List.tsx', t => t.replace('/${i}/title', '/${i}/text')), 'place');
+  assert.equal(check('src/data/services.ts'), 'place', 'nothing says that somebody shows these');
+  const words = JSON.parse(after['src/kiln/data/services.json']), every = new Set();
+  (function go(v, p) { if (typeof v === 'string') every.add(`src/kiln/data/services.json#${p}`); else for (const k of Object.keys(v)) go(v[k], `${p}/${k}`); })(words, '');
+  assert.equal(check('src/data/services.ts', undefined, every), null);
+  assert.equal(check('src/data/services.ts', t => t.replace('slug: "bread"', 'slug: "loaf"'), every), 'differs');
+  assert.equal(check('src/data/services.ts', t => t.replace('[1].title', '[0].title'), every), 'value');
 });

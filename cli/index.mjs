@@ -570,6 +570,7 @@ const WORKER_FILES = [
   ['src', 'astro-firstpass.js'],   // firstpass.js reads a site Astro builds with it
   ['src', 'react-app.js'],         // prepare.js and firstpass.js know an app React draws by it
   ['src', 'react-firstpass.js'],   // react-app.js reads its components with it
+  ['src', 'react-lists.js'],       // and the lists they share with this
   ['src', 'autotag.js'],
   ['src', 'builder-words.js'],   // autotag.js imports it
   ['src', 'plain-words.js'],   // autotag.js imports it
@@ -959,7 +960,7 @@ async function offerReactTags({ react: { mod, app } }) {
 function reactPass({ mod, app, under }) {
   const paths = allFiles();
   const need = mod.reactPassFiles(paths, app.base);
-  const files = [...need.settings, ...need.components].map(p => ({ path: under + p, text: readFileSync(p, 'utf8') }));
+  const files = [...need.settings, ...need.components, ...need.modules].map(p => ({ path: under + p, text: readFileSync(p, 'utf8') }));
   const base = (under + app.base).replace(/\/$/, ''), all = paths.map(p => under + p);
   // The words that components of an earlier pass read: with them, what was written into one since can be marked too.
   for (const p of mod.reactWordsFiles(files, all, base)) files.push({ path: p, text: readFileSync(p.slice(under.length), 'utf8') });
