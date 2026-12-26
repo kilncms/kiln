@@ -196,6 +196,18 @@ export async function lookLive({ edits, here, getPage, getScript, before }) {
 export const firstWords = (shown) => shown.find(words => words !== '');
 
 /**
+ * What was published from this browser and the running app may not hold yet,
+ * kept in `saved`: Map(ref → { was, value }). `was` is what the app shows
+ * until it is built again, so of several publishes the first one's stays.
+ */
+export function keepSaved(saved, files) {
+  for (const f of files) for (const r of f.refs || []) saved.set(r.ref, { was: saved.get(r.ref)?.was ?? r.was, value: r.value });
+}
+
+/** The words a text stands at when its element is first seen: what was published, where the app still draws the words from before. */
+export const standsAt = (saved, drawn) => (saved && drawn === saved.was ? saved.value : drawn);
+
+/**
  * An earlier visit's publish, judged by what the running app itself draws:
  * `drawn(ref)` is what it was built with for a reference, or undefined when
  * that text has not been on this page. 'waiting', 'live', 'over', or null

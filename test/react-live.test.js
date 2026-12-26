@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { plainScript, countWords, readAppPage, scriptsNamedIn, readScripts, lookLive, ownHosting, savedStands, appStanding, appSays, NO_WORD_MS, SLOW_MS, firstWords } from '../src/editor/react-live.js';
+import { plainScript, countWords, readAppPage, scriptsNamedIn, readScripts, lookLive, ownHosting, savedStands, appStanding, appSays, NO_WORD_MS, SLOW_MS, firstWords, keepSaved, standsAt } from '../src/editor/react-live.js';
 import { drawnByReact, drawnWords, reactHas, rootsDone, reactReady } from '../src/editor/react-page.js';
 import { lockReason, sourceLabel, isBody, buildStanding, skipSentence } from '../src/editor/source-fields.js';
 import { readDraft, draftRecord } from '../src/editor/saved-edits.js';
@@ -180,4 +180,18 @@ test('the words a reference is known by: never the nothing of a panel that is sh
   assert.equal(firstWords(['', 'Poppy seed and plain.']), 'Poppy seed and plain.');
   assert.equal(firstWords(['Rolls', 'Loaves']), 'Rolls');
   assert.equal(firstWords([]), undefined);
+});
+
+test('a text published before its element was seen: the published words, until the app draws others', () => {
+  const saved = new Map();
+  const one = (was, value) => [{ file: 'a.json', refs: [{ ref: 'a.json#/p', was, value }] }];
+  keepSaved(saved, one('One oven.', 'Two ovens.'));
+  assert.equal(standsAt(saved.get('a.json#/p'), 'One oven.'), 'Two ovens.', 'the page still draws the words from before');
+  assert.equal(standsAt(saved.get('a.json#/p'), 'Two ovens.'), 'Two ovens.');
+  assert.equal(standsAt(saved.get('a.json#/p'), 'No oven.'), 'No oven.', 'somebody has changed it since');
+  keepSaved(saved, one('Two ovens.', 'Three ovens.'));
+  assert.equal(standsAt(saved.get('a.json#/p'), 'One oven.'), 'Three ovens.', 'published twice, built not once');
+  assert.equal(standsAt(undefined, 'One oven.'), 'One oven.');
+  keepSaved(saved, [{ file: 'b.json' }]);
+  assert.equal(saved.size, 1);
 });
