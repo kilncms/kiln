@@ -152,10 +152,13 @@ test('History goes on with the page as it was at its old address; it is not amon
   assert.deepEqual(rows, []);
 }));
 
-test('a page made at an old address takes it back', () => on({ ...SITE(), 'c.html': page('C', `<p>${'Some words about it. '.repeat(12)}</p>`) }, async (g, gh) => {
+test('a page made at an old address: the owner takes it back, an invited editor is told why not', () => on({ ...SITE(), 'c.html': page('C', `<p>${'Some words about it. '.repeat(12)}</p>`) }, async (g, gh) => {
   await movePage({ gh, ...at(NETLIFY), path: 'about.html', to: 'b.html' });
   const make = (owner) => createNew({ gh, repo: 'ada/club', branch: 'main', root: '', kind: 'page', title: 'About', slug: 'about', start: 'c.html', starts: ['c.html'], owner, wait: async () => {}, mine: () => true, ready: (h) => h, draft: async (h) => h, menuKey: '', list: '', seen: null, origin: 'https://s.example' });
   await assert.rejects(make(false), e => /deleted or moved/.test(e.kilnFriendly || e.message));
+  await make(true);
+  assert.ok(g.read('about.html') && g.read('b.html'));
+  assert.equal(g.read('_redirects') || '', '', 'its lines would hide the new page');
 }));
 
 test('the words before it, and what is asked of the service', async () => {
