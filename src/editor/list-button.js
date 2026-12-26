@@ -211,6 +211,30 @@ const isLoose = (n) => (n.nodeType === 3 ? !wordless(n) : isEl(n) && !isBlockTag
 const WORDS = /^(?:P|LI|UL|OL|H[1-6]|BLOCKQUOTE|B|STRONG|I|EM|U|S|A|SMALL|SUB|SUP|CODE|MARK)$/;
 const LOOK_OF_WORDS = /^(?:color|caret-color|background-color|font(?:-[a-z-]+)?|letter-spacing|word-spacing|line-height|white-space(?:-collapse)?|text-(?:transform|indent|size-adjust|wrap(?:-mode)?|decoration(?:-[a-z]+)*)|orphans|widows|-webkit-[a-z-]+)\s*:/i;
 
+/**
+ * Takes off the look a browser writes on words it moved or was given to paste, so that they go on looking as they did:
+ * `<span style>`, and in Safari a style on the paragraph or the bold word itself. What `was` (the part's inside as it
+ * was opened) says already is the page's own, and stays. So does a picture behind words, and a link drawn as a button
+ * by its own style: that is somebody's work.
+ */
+export function withoutLooks(root, was) {
+  const plain = (t) => t.replace(/\s+/g, '').toLowerCase(), had = plain(was), said = (t) => had.includes(plain(t).replace(/&/g, '&amp;').replace(/"/g, '&quot;'));
+  const inside = (n = root, out = []) => { for (const c of kids(n)) if (isEl(c) && c.getAttribute('contenteditable') !== 'false') { out.push(c); inside(c, out); } return out; };
+  for (const n of inside()) {
+    if (/^(?:SPAN|FONT)$/.test(tagOf(n))) {
+      const names = Array.from(n.attributes || []).map(a => a.name), html = n.outerHTML;
+      if (names.every(x => /^(style|color|face|size)$/.test(x)) && !was.includes(html.slice(0, html.indexOf('>') + 1))) { for (const c of kids(n)) n.parentNode.insertBefore(c, n); n.remove(); }
+      continue;
+    }
+    const style = WORDS.test(tagOf(n)) && n.getAttribute('style');
+    if (!style || /url\(|padding|border/i.test(style)) continue;
+    const says = style.split(';').map(d => d.trim()).filter(Boolean), stays = says.filter(d => !LOOK_OF_WORDS.test(d) || said(d));
+    if (stays.length === says.length) continue;
+    if (stays.length) n.setAttribute('style', `${stays.join('; ')};`); else n.removeAttribute('style');
+  }
+  return root;
+}
+
 /** Does this part hold words of its own beside its paragraphs, in none of them? */
 export function holdsLoose(root) { return kids(root).some(isLoose); }
 
@@ -228,7 +252,6 @@ export function holdsLoose(root) { return kids(root).some(isLoose); }
 export function tidyTyped(root, { loose = true, was = null } = {}) {
   const all = (tag, n = root, out = []) => { for (const c of kids(n)) if (isEl(c) && c.getAttribute('contenteditable') !== 'false') { if (tag.test(tagOf(c))) out.push(c); all(tag, c, out); } return out; };
   const like = (tag) => root.ownerDocument.createElement(tag);
-  const unwrap = (n) => { for (const c of kids(n)) n.parentNode.insertBefore(c, n); n.remove(); };
   for (const d of all(/^DIV$/)) {
     if (kids(d).some(c => isEl(c) && isBlockTag(tagOf(c)))) continue;
     const p = like('p');
@@ -248,21 +271,8 @@ export function tidyTyped(root, { loose = true, was = null } = {}) {
     }
   }
   if (was === null) return root;
+  withoutLooks(root, was);
   const added = (html) => !was.includes(html);
-  for (const span of all(/^(SPAN|FONT)$/)) {
-    const names = Array.from(span.attributes || []).map(a => a.name);
-    if (names.every(n => /^(style|color|face|size)$/.test(n)) && added(span.outerHTML.slice(0, span.outerHTML.indexOf('>') + 1))) unwrap(span);
-  }
-  // (a picture behind words, or a link drawn as a button by its own style, is somebody's work)
-  const plain = (t) => t.replace(/\s+/g, '').toLowerCase(), had = plain(was);
-  for (const n of all(WORDS)) {
-    const style = n.getAttribute('style');
-    if (!style || /url\(|padding|border/i.test(style) || had.includes(`style="${plain(style).replace(/&/g, '&amp;').replace(/"/g, '&quot;')}"`)) continue;
-    const says = style.split(';').map(d => d.trim()).filter(Boolean);
-    const stays = says.filter(d => !LOOK_OF_WORDS.test(d) || had.includes(plain(d).replace(/&/g, '&amp;').replace(/"/g, '&quot;')));
-    if (stays.length === says.length) continue;
-    if (stays.length) n.setAttribute('style', `${stays.join('; ')};`); else n.removeAttribute('style');
-  }
   for (const line of all(/^(LI|P)$/)) {
     if (!added(line.outerHTML)) continue;
     const list = tagOf(line) === 'LI' && bare(line) ? listOf(line) : null;

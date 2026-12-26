@@ -7393,7 +7393,7 @@ async function runIcon(browser, size) {
       await input.waitFor({ state: 'visible', timeout: 5000 });
       await input.fill('site icon');
       const row = page.locator('.kiln-pal-item', { hasText: 'Site icon' });
-      if (invited) { check(scope, 'an invited editor is not offered the site’s icon', !(await row.count()) && !(await page.locator('#kiln-siteicon').count())); continue; }
+      if (invited) { check(scope, 'an invited editor is not offered the site’s icon', !(await row.count()) && !(await page.locator('#kiln-siteicon').count()), `${JSON.stringify(await page.locator('.kiln-pal-item').allInnerTexts()).slice(0, 300)} ${await page.locator('#kiln-siteicon').count()}`); continue; }
       await press(row.first());
       await page.locator('#kiln-icon-pick').waitFor({ state: 'visible', timeout: 5000 });
       const shown = () => page.locator('#kiln-modal [data-icon="48"]').first().evaluate(e => e.style.backgroundImage);

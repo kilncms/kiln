@@ -119,7 +119,7 @@ import { listAsFile, ListLoss, LIST_NOT_WHOLE, LIST_NOT_WHOLE_DRAFT } from './li
 import { holdsBlocks, BLOCK_CMDS, NO_LIST_HERE, NO_FORMAT_HERE, NO_LIST_TITLE, holdsBlockMarkup, inlineHtml, isBlockTag } from './one-paragraph.js';
 import { richHtml, headingsOf } from './paste-rich.js';
 import { newWords, newDetails } from './new-words.js';
-import { pressList, afterUndo, backspaceInList, endOf, holdsLoose, tidyTyped, newSteps } from './list-button.js';
+import { pressList, afterUndo, backspaceInList, endOf, holdsLoose, tidyTyped, withoutLooks, newSteps } from './list-button.js';
 import { notForText, showAsKept } from './looks.js';
 import { askFirst, askWhich, tell, ownDialogCopy } from './own-dialogs.js';
 import { offersWholePage, wholePagePass, wholePageWrite, wholePageCopy, wholePageMessage, servesMarks, wholePageNote, fileIsBehind,
@@ -3128,6 +3128,7 @@ document.addEventListener('input', (e) => {
  */
 function asHeld(box, el) {
   if (holdsBlocks(el.tagName)) return tidyTyped(box, state.active === el ? openedWith : {}).innerHTML;
+  if (state.active === el && openedWith.was !== null) withoutLooks(box, openedWith.was);
   return holdsBlockMarkup(box) ? inlineHtml(box) : box.innerHTML;
 }
 /** The part's inside now, or `html` in its place, as the part can hold it; the editor's own controls aside. */

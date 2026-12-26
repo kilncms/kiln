@@ -9,7 +9,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { linesOf, placeOf, pointOf, endOf, pressList, afterUndo, backspaceInList, holdsLoose, tidyTyped, newSteps } from '../src/editor/list-button.js';
+import { linesOf, placeOf, pointOf, endOf, pressList, afterUndo, backspaceInList, holdsLoose, tidyTyped, withoutLooks, newSteps } from '../src/editor/list-button.js';
 import { page } from './tiny-dom.js';
 
 const UL = 'insertUnorderedList', OL = 'insertOrderedList';
@@ -170,11 +170,20 @@ test('tidyTyped: what a browser leaves behind while typing goes, and nothing the
   assert.equal(tidyTyped(page('<div><p style="color: red;">Two</p></div>'), { loose: false }).innerHTML, '<p style="color: red;">Two</p>', 'not known how it was opened: nothing is taken');
 });
 
+test('withoutLooks: the same in a part that is one line', () => {
+  const kept = (html, was = '') => withoutLooks(page(`<h1>${html}</h1>`), was).innerHTML;
+  assert.equal(kept('A few <b style="color: rgb(42, 39, 34); font-family: var(--body);">red</b> words'), 'A few <b>red</b> words');
+  assert.equal(kept('One <span style="font-size: 2em;">two <em style="color: red;">three</em></span>'), 'One two <em>three</em>');
+  assert.equal(kept('One <em style="color: red;">two</em> more', 'One <em style="color:red">two</em>'), 'One <em style="color: red;">two</em> more');
+  assert.equal(kept('<img style="width: 40%;" src="/a.webp"> <i class="icon" style="color: red;"></i>', '<i class="icon" style="color: red;"></i>'), '<img style="width: 40%;" src="/a.webp"> <i class="icon" style="color: red;"></i>');
+});
+
 test('the editor: the buttons, Backspace, Undo and what is kept all go through these', () => {
   const main = readFileSync(new URL('../src/editor/main.js', import.meta.url), 'utf8');
   assert.match(main, /if \(oneBlock\) \{ setStatus\(NO_LIST_HERE, 'idle'\); el\.focus\(\); return; \}\s*\n\s*el\.focus\(\);\s*\n\s*pressList\(el, cmd, browserList\(\)\);/);
   assert.match(main, /e\.inputType === 'deleteContentBackward' \? richPartAt\(e\.target\) : null;/);
   assert.match(main, /afterUndo\(el, e\.inputType, browserList\(\)\);\s*\n\s*showAsKept\(el\);/);
+  assert.match(main, /if \(state\.active === el && openedWith\.was !== null\) withoutLooks\(box, openedWith\.was\);/);
   assert.match(main, /if \(holdsBlocks\(el\.tagName\)\) return tidyTyped\(box, state\.active === el \? openedWith : \{\}\)\.innerHTML;/);
   const open = main.slice(main.indexOf('function withOpenBox('), main.indexOf('function openListHtml('));
   assert.equal(open.match(/heldHtml\(el/g).length, 4, 'the copy kept in the browser while typing, and what it is compared with');
