@@ -9,7 +9,8 @@ points Kiln at the sources instead. You still click the text on the live page an
 type; Kiln saves the change to the underlying content file, commits it, and your
 host rebuilds the site.
 
-Source mode exists for **Astro**. It does not exist yet for Eleventy, Hugo or
+Source mode exists for **Astro**, and in a form of its own for
+[React apps](react-apps.md). It does not exist yet for Eleventy, Hugo or
 Jekyll: on those sites the wizard and `kiln doctor` say Kiln can't edit their
 content files, Kiln edits only HTML files committed in the repository, and a
 page that is their build output is refused with a sentence instead of being

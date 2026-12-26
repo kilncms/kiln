@@ -196,8 +196,10 @@ the way the site was built.
   choose otherwise.
 - **Rescue from a website builder:** `rescue` copies a live Squarespace, Wix or
   WordPress site into plain HTML files, with a report of what did not come across.
-- **Copy an AI-built React app:** `rescue --render` copies a Lovable, v0 or Bolt app
-  into plain HTML pages you can edit.
+- **React apps from Lovable, Bolt or v0**, edited in their own files: Kiln moves the words
+  written in the code into files of their own, once, and the app stays an app. See
+  [editing a React app](docs/react-apps.md). Or `rescue --render` copies the app into plain
+  HTML pages.
 
 The full list, tool by tool, is in [what editors can do](docs/what-editors-can-do.md) and
 on [kilncms.com/docs](https://kilncms.com/docs).
@@ -311,7 +313,8 @@ From Squarespace, Wix or WordPress, copy the live pages into plain files you own
 npx github:kilncms/kiln#release rescue https://your-site.com
 ```
 
-From an AI-built React app (Lovable, v0, Bolt), copy it into plain HTML once:
+An AI-built React app (Lovable, v0, Bolt) can [stay an app](docs/react-apps.md) and be edited in
+its own repository. To leave the app behind, copy it into plain HTML once:
 
 ```bash
 npm install playwright-core            # small, downloads no browser
@@ -481,6 +484,7 @@ or write to hello@kilncms.com. [SECURITY.md](SECURITY.md) lists what matters mos
 | [Google sign-in](docs/google-sign-in.md) | The one-time Google setup a self-hosted service needs for editors and members |
 | [Members area](docs/members-area.md) | Pages and files only signed-in members can open |
 | [Source mode](docs/source-mode.md) | Editing an Astro site's content files, and what is not done yet |
+| [Editing a React app](docs/react-apps.md) | Lovable, Bolt, v0 and others: what Kiln changes, what can be edited, when it is live |
 | [The command-line tool](docs/cli.md) | Every command, `rescue`, and copying an AI-built app |
 | [KILN_PROMPT.md](KILN_PROMPT.md) | The full attribute reference, written so an AI can make a site Kiln-ready |
 | [kiln-mcp](mcp/README.md) | Letting an AI assistant edit the site safely |
@@ -495,13 +499,11 @@ or write to hello@kilncms.com. [SECURITY.md](SECURITY.md) lists what matters mos
 
 - **Static sites only.** Your host must redeploy when the repository changes, and a
   publish takes about a minute to go live (that is the host's deploy, not Kiln).
-- **Astro is the only generator Kiln edits.** On Eleventy, Hugo and Jekyll it can't edit
+- **Astro is the only site generator Kiln edits.** On Eleventy, Hugo and Jekyll it can't edit
   the content files yet, and refuses to edit their built pages, which the next build would
   erase.
-- **An app that stays an app: not yet. It's in the works.** We plan to let Kiln edit a React,
-  Next.js, Vue or Svelte app from its own code. Until then the app is copied into plain HTML
-  first, and that copy becomes the site's new home. A site visitors must sign in to see does
-  not work.
+- **In a React app, Kiln edits words.** Pictures, link addresses, new list items and words from
+  a database stay in the code. A Vue or Svelte app can only be copied into plain HTML.
 - **One configuration edits one repository.** A monorepo works through the `root` setting.
 - **Editors and members sign in with Google, or with a link sent to their email address.**
   The email link needs a service that can send email: Kiln Cloud can. A worker you run

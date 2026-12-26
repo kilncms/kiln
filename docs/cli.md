@@ -74,9 +74,24 @@ says that it was not compared.
 
 ## If your AI built a React app
 
-Lovable, v0 and Bolt usually build a React app. The file the server sends is
-an empty shell and the words are added by script, so there is no HTML for
-Kiln to edit and plain `rescue` copies nothing useful. Copy it into plain HTML first:
+Run the wizard in the app's folder, as in any other site's. It recognises an app
+made with Vite, TanStack Start or Next.js, adds Kiln to it, and offers to move
+the words written in its code into files Kiln can edit. `tag` does the second
+part alone, and again later:
+
+```bash
+npx github:kilncms/kiln#release tag --dry   # says what it would move, and changes nothing
+npx github:kilncms/kiln#release tag
+```
+
+What changes in the code, and what can be edited afterwards, is in
+[Editing a React app](react-apps.md).
+
+### Copying an AI-built app into plain HTML
+
+To leave the app behind, copy it as people see it. The file its server sends is
+an empty shell and the words are added by script, so plain `rescue` copies
+nothing useful. `--render` does:
 
 ```bash
 npm install playwright-core            # small, downloads no browser
