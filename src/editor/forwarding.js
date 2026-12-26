@@ -18,7 +18,9 @@
  *
  * Pure, tested in node (test/forwarding.test.js).
  */
-import { placeOf } from './post-list.js';
+import { placeOf } from '../place.js';
+
+export { withoutFromSitemap } from '../sitemap.js';
 
 export const FORWARDS_FILE = '_redirects';
 
@@ -81,18 +83,6 @@ export function withForward(text, rel, to) {
   if (place(to) && [to, to.replace(/\/$/, ''), `${to.replace(/\/$/, '')}/`].some(a => taken.has(a))) return null;
   const eol = /\r\n/.test(had) ? '\r\n' : '\n';
   return [MARK, ...mine.map(a => `${a} ${to} 301`)].join(eol) + eol + had;
-}
-
-/** A sitemap without the page at `rel`. The same text when it is not in it. */
-export function withoutFromSitemap(xml, rel) {
-  const place = placeOf('/' + String(rel).split('/').map(encodeURIComponent).join('/'), 'index.html');
-  if (!place) return xml;
-  return String(xml).replace(/[ \t]*<url>(?:(?!<\/url>)[\s\S])*<\/url>[ \t]*\r?\n?/gi, (entry) => {
-    const loc = /<loc>\s*(?:<!\[CDATA\[)?\s*([^<\]]+?)\s*(?:\]\]>)?\s*<\/loc>/i.exec(entry)?.[1].replace(/&amp;/g, '&');
-    let at = null;
-    try { at = loc && placeOf(new URL(loc).pathname, 'index.html'); } catch { /* not an address: left */ }
-    return at === place ? '' : entry;
-  });
 }
 
 /** Where visitors may be sent, for the question: the home page first, then the site's other pages. `start` is the one a page like this most likely belongs to: the page of its own folder, or the home page. */

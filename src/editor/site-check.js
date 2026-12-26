@@ -26,7 +26,9 @@ import { lookAtSite, isOwnPage } from './new-from-site.js';
 import { placeOf } from './post-list.js';
 import { meantPage, meantPart } from './warning-fixes.js';
 import { FORWARDS_FILE } from './forwarding.js';
+import { shutsOut } from '../sitemap.js';
 
+export { shutsOut };
 export const PAGES_AT_ONCE = 100;       // one press reads this many pages: the service and GitHub count what is asked in a minute
 const READING = 6;
 const HEAVY = 1.5 * 1024 * 1024;        // a picture this large takes seconds on a phone
@@ -201,22 +203,6 @@ function inSitePath(src, rel, hosts) {
   try { return decodeURIComponent(p); } catch { return p; }
 }
 const pictureFile = (p, files) => (p === null || p === '' || /^cdn-cgi\/|^\.netlify\//.test(p) ? null : { path: p, missing: !files.has(p) });
-
-/** Does robots.txt keep every search engine out of the whole site? */
-export function shutsOut(robots) {
-  let mine = false, open = false, shut = false, named = false;
-  for (const raw of String(robots || '').split(/\r?\n/)) {
-    const [, field, value] = /^\s*([a-z-]+)\s*:\s*([^#]*)/i.exec(raw) || [];
-    if (!field) continue;
-    const v = value.trim(), k = field.toLowerCase();
-    if (k === 'user-agent') { mine = named ? mine || v === '*' : v === '*'; named = true; continue; }
-    named = false;
-    if (!mine) continue;
-    if (k === 'disallow' && (v === '/' || v === '/*')) shut = true;
-    if (k === 'allow' && v) open = true;
-  }
-  return shut && !open;
-}
 
 /** The href of every link on this page that leads to the dead `place`, pointed at `to`. The rest of the file stays byte for byte. */
 export function relinked(html, rel, { place, to, hosts = [] }) {

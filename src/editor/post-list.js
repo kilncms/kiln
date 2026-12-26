@@ -16,6 +16,9 @@
 import { parse, parseFragment, serialize } from 'parse5';
 import { indexHtml, applyEdits } from '../engine.js';
 import { isEl, els, attrOf, classesOf, find, findAll, textOf, within, walk, oneLine, escText, escAttr, relativeTo } from './page-from-page.js';
+import { placeOf } from '../place.js';
+
+export { placeOf };
 
 /** The part that holds the cards on a list page we made (and on the starter site's). */
 export const POST_LIST = 'post_list';
@@ -35,16 +38,6 @@ const DATE_WORDS = /^(?:\w+,?\s+)?(?:\d{1,2}[./-]\d{1,2}[./-]\d{2,4}|\d{4}-\d{2}
 // post-12, category-news, tag-x: what one post is filed under.
 const OWN_CLASS = /\d|^(?:category|tag|post_tag|sticky|has-post-thumbnail|first|last|odd|even|format)(?:$|-)/i;
 const kindOf = (n) => `${n.tagName}.${classesOf(n).filter(c => !OWN_CLASS.test(c)).sort().join('.')}`;
-
-/** A link of the page at `from` as a path of the site ('blog/hello'), or null when it leads elsewhere. */
-export function placeOf(href, from, hosts = []) {
-  let u;
-  try { u = new URL(String(href ?? '').trim(), `https://site.invalid/${from}`); } catch { return null; }
-  if (!/^https?:$/.test(u.protocol) || (u.host !== 'site.invalid' && !hosts.includes(u.host))) return null;
-  let p = u.pathname;
-  try { p = decodeURIComponent(p); } catch { /* as written */ }
-  return p.replace(/^\/+/, '').replace(/(?:^|\/)index\.html?$/i, '').replace(/\.html?$/i, '').replace(/\/+$/, '');
-}
 
 const titleLink = (card) => {
   const h = find(card, n => HEADING.test(n.tagName) && textOf(n));

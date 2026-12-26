@@ -29,6 +29,7 @@ import { lookAtSite, hrefOf, isOwnPage } from './new-from-site.js';
 import { listAddress, placeOf, postCuts } from './post-list.js';
 import { cut } from './page-from-page.js';
 import { FORWARDS_FILE, withForward, withoutForward, withoutFromSitemap } from './forwarding.js';
+import { sitemapFiles } from './site-map.js';
 
 const TRIES = 3;
 const AT_ONCE = 6;
@@ -38,7 +39,6 @@ const BOM = '\ufeff';
 const whole = (f, text) => (f.bom ? BOM : '') + text;
 const placeAt = (rel) => placeOf(hrefOf(rel), 'index.html');
 const isHtml = (rel) => /\.html?$/i.test(rel);
-const SITEMAP = 'sitemap.xml';
 const LINKS_LINE = (n) => `Its links were taken out on ${n} page${n === 1 ? '' : 's'}.`;
 const FORWARD_LINE = (to) => `Its address leads to ${to} now.`;
 const SITEMAP_LINE = 'It was taken out of the sitemap.';
@@ -127,7 +127,12 @@ export async function deleteWithLinks({ gh, repo, branch, root: at0 = '', path, 
     const target = placeOf(forward, 'index.html');   // still a page of the site?
     const led = !!at && !!forward && (target === '' || at.places.has(target)) && await besides(FORWARDS_FILE, (text) => withForward(text, rel, forward));
     if (led) did.push(FORWARD_LINE(forward));
-    if (at && await besides(SITEMAP, (text) => withoutFromSitemap(text, rel))) did.push(SITEMAP_LINE);
+    if (at) {
+      const { names } = await sitemapFiles({ files: site.files, file: (name) => readable(gh, repo, root + name, site.head.sha) });
+      let out = false;
+      for (const name of names) if (await besides(name, (text) => withoutFromSitemap(text, rel, site.files))) out = true;
+      if (out) did.push(SITEMAP_LINE);
+    }
     const message = `Delete ${path} (via Kiln)${did.length ? `\n\n${did.join('\n')}` : ''}`;
     try { return { commit: await commitFilesOn(gh, repo, branch, site.head, [{ path, gone: true }, ...files], message), menu, list, forward: led ? forward : '', notLed: !!forward && !led }; }
     catch (err) { if (!(err instanceof HeadMoved) || t >= TRIES) throw err; }   // somebody saved meanwhile: read again

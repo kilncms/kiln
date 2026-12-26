@@ -25,8 +25,9 @@
  *
  * Everything but the dialog at the end runs in node (test/deleted-pages.test.js).
  */
-import { putBinaryFile, decodeContent, branchHead, commitFilesOn, HeadMoved } from '../github.js';
+import { getFile, putBinaryFile, decodeContent, branchHead, commitFilesOn, HeadMoved } from '../github.js';
 import { linksBack } from './page-links.js';
+import { sitemapChanges } from './site-map.js';
 import { lastChangeUrl } from './draft-state.js';
 import { placeSaid } from './your-pages.js';
 import { scheduledWhenLong } from './scheduled-changes.js';
@@ -207,10 +208,11 @@ export async function bringBack({ gh, repo, branch, path, root = '', sha: gone =
       const links = await linksBack({ gh, repo, root, path, gone, head, hosts });
       if (links === null && t < attempts) { await wait(500 * t * t); continue; }
       left = links?.left || 0;
-      if (!links?.length) break;   // the page alone, below
+      const maps = await intoSitemap({ gh, repo, root, path, head, base64, links: links || [] });
+      if (!links?.length && !maps.length) break;   // the page alone, below
       const is = await ifThere(gh.request('GET', contents(repo, path, head.sha)));
       if (is) return is.sha === sha ? { ok: false, reason: 'back' } : { ok: false, reason: 'taken', by: path };
-      try { return { ok: true, commit: await commitFilesOn(gh, repo, branch, head, [{ path, sha }, ...links], bringBackMessage(path)), base64, left }; }
+      try { return { ok: true, commit: await commitFilesOn(gh, repo, branch, head, [{ path, sha }, ...(links || []), ...maps], bringBackMessage(path)), base64, left }; }
       catch (err) { if (!(err instanceof HeadMoved) || t >= attempts) throw err; }
     }
   }
@@ -233,6 +235,19 @@ export async function bringBack({ gh, repo, branch, path, root = '', sha: gone =
   }
   if (there) return { ok: false, reason: 'back' };
   throw refused;
+}
+
+/** The sitemap's entry of a page that comes back, when the change that brings it (`links`) does not hold the sitemap as it was. */
+async function intoSitemap({ gh, repo, root: at, path, head, base64, links }) {
+  const bare = String(at || '').replace(/^\/+|\/+$/g, ''), root = bare ? `${bare}/` : '', rel = path.slice(root.length);
+  let html;
+  try { html = decodeContent(base64); } catch { return []; }
+  const tree = await gh.request('GET', `/repos/${repo}/git/trees/${head.tree}?recursive=1`);
+  if (tree.truncated) return [];
+  const files = new Map((tree.tree || []).filter(e => e.type === 'blob' && e.path.startsWith(root)).map(e => [e.path.slice(root.length), Number(e.size) || 0]));
+  const file = (name) => getFile(gh, repo, root + name, head.sha).catch(err => { if (err.status === 404 || err.code === 'NOT_UTF8') return null; throw err; });
+  const changes = await sitemapChanges({ files, file, add: [{ rel, html }] });
+  return changes.filter(c => !links.some(l => l.path === root + c.rel)).map(c => ({ path: root + c.rel, text: (c.bom ? '\ufeff' : '') + c.after }));
 }
 
 // ─── The words ───────────────────────────────────────────────────────────────

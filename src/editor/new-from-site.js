@@ -23,6 +23,7 @@
  * (test/new-from-site.test.js).
  */
 import { getFile, branchHead, commitFilesOn, HeadMoved } from '../github.js';
+import { isSitemapPath } from '../sitemap.js';
 import { applyEdits, indexHtml } from '../engine.js';
 import { said } from './plain-failure.js';
 import { menuLinks, rewriteMenu, placeForNew } from './menu-links.js';
@@ -31,7 +32,8 @@ import { pageFrom, markMenu, readTitle, suits, oneLine } from './page-from-page.
 import { membersArea } from '../members-area.js';
 import { newDetails } from './new-words.js';
 import { addPost, readList, listAddress, ownCard, placeOf, linkTo } from './post-list.js';
-import { FORWARDS_FILE, forwardedByKiln, withoutForward } from './forwarding.js';
+import { FORWARDS_FILE, forwardedByKiln, withoutForward, withoutFromSitemap } from './forwarding.js';
+import { sitemapChanges } from './site-map.js';
 
 /** No more pages than this are offered to start from; each is read to see whether it suits. */
 export const STARTS_MAX = 6;
@@ -303,8 +305,9 @@ export function menuTick(box) {
  *   notForText whether the site draws a paragraph of a class in capitals, or hides it until a script shows it (looks.js)
  *   owner      the site's owner: may take an address back that leads elsewhere since its page was deleted
  *   members    a page for members only: it goes in the folder members/, which the site guards
+ *   sitemap    the site's sitemap gets the page too (site-map.js): { make }, or null to leave it alone
  */
-export async function createNew({ gh, repo, branch, root = '', kind, title, line = '', slug, date = '', start, starts = [], list = null, seen = null, mine = () => true, menuKey = null, origin = '', ready = (h) => h, draft = async (h) => h, notForText, members = false, owner = false, onStep = () => {}, wait = later }) {
+export async function createNew({ gh, repo, branch, root = '', kind, title, line = '', slug, date = '', start, starts = [], list = null, seen = null, mine = () => true, menuKey = null, origin = '', ready = (h) => h, draft = async (h) => h, notForText, members = false, owner = false, sitemap = null, onStep = () => {}, wait = later }) {
   let words = null;   // the page's words are drafted once, however many tries the commit takes
   let before = seen && new Set(seen);
   for (let t = 1; ; t++) {
@@ -402,12 +405,18 @@ export async function createNew({ gh, repo, branch, root = '', kind, title, line
     onStep({ step: 'committing' });
     const details = newDetails({ pages: [...files].filter(([, f]) => f.before === undefined).map(([p]) => root + p), list: kind === 'post' && on ? root + on : '', menu: menuPages ? (kind === 'page' ? title : LIST_TITLE) : '' });
     const message = `New ${kind}: ${title} (via Kiln)\n\n${details}\n\n${MADE_FROM}${root}${start}`;
+    if (sitemap) {
+      const add = [...files].filter(([p, f]) => f.before === undefined && /\.html$/.test(p)).map(([p, f]) => ({ rel: p, html: f.after }));
+      for (const c of await sitemapChanges({ files: site.files, file: read.file, add, make: sitemap.make, editor: !owner })) files.set(c.rel, { before: c.before, sha: c.sha, bom: c.bom, after: c.after, lists: add.map(p => p.rel) });
+    }
     const whole = (f) => (f.bom ? BOM : '') + f.after;
     const done = (commit) => ({ href, listHref: kind === 'post' ? hrefOf(listRel) : '', newList: kind === 'post' && !on, menuPages, menu, commit, details, made: [...files].map(([p, f]) => ({ path: root + p, ...f })) });
     try {
       return done(await commitFilesOn(gh, repo, branch, site.head, [...files].map(([p, f]) => ({ path: root + p, text: whole(f) })), message));
     } catch (err) {
       if (err instanceof HeadMoved) { if (t >= TRIES) throw err; continue; }
+      // A service from before this lets an invited editor write no sitemap: the page is made without it.
+      if (sitemap && refusedSitemap(err)) { sitemap = null; t--; continue; }
       // The address was free when this was read, so a page that is there now and reads like ours is ours.
       const isThere = async (sha) => { const f = await fileOrNull(gh, repo, root + rel, sha); return !f ? false : f.text === files.get(rel).after || null; };
       const there = await wasMade({ gh, repo, branch, head: site.head, err, isThere, wait });
@@ -418,6 +427,9 @@ export async function createNew({ gh, repo, branch, root = '', kind, title, line
   }
 }
 
+/** Did the service refuse a change for the sitemap in it? */
+export const refusedSitemap = (err) => !!err && [403, 413, 415].includes(err.status) && isSitemapPath(err.data?.path);
+
 /**
  * Undo: take away what createNew wrote. Every file must still be as it left
  * it: when somebody has changed one since, nothing is written and the answer
@@ -427,11 +439,17 @@ export async function createNew({ gh, repo, branch, root = '', kind, title, line
 export async function takeBack({ gh, repo, branch, made, title, kind, details = '', wait = later }) {
   for (let t = 1; ; t++) {
     const head = await branchHead(gh, repo, branch);
+    const maps = [];   // a sitemap that was changed since keeps that, and loses what this added to it
     for (const f of made) {
       const now = await fileOrNull(gh, repo, f.path, head.sha);
+      if (f.lists && f.before !== undefined && (!now || now.text !== f.after)) {
+        const text = now && f.lists.reduce((t, rel) => withoutFromSitemap(t, rel), now.text);
+        maps.push(f, ...(now && text !== now.text ? [{ path: f.path, text: (now.bom ? BOM : '') + text }] : []));
+        continue;
+      }
       if (!now || now.text !== f.after || !!now.bom !== !!f.bom) return { ok: false };
     }
-    const back = made.map(f => (f.before === undefined ? { path: f.path, gone: true } : { path: f.path, sha: f.sha }));
+    const back = [...maps.filter(f => !f.lists), ...made.filter(f => !maps.includes(f)).map(f => (f.before === undefined ? { path: f.path, gone: true } : { path: f.path, sha: f.sha }))];
     try {
       const commit = await commitFilesOn(gh, repo, branch, head, back, `Undo "New ${kind}: ${title}" (via Kiln)${details ? `\n\n${details}` : ''}`);
       return { ok: true, commit };
