@@ -20,11 +20,11 @@ const steps = (job) => job.steps.map(s => s.run || s.uses || '');
 const scratch = [];
 after(() => { for (const d of scratch) rmSync(d, { recursive: true, force: true }); });
 
-test('KLR-19 ci.yml runs on every push and every pull request, with read-only permissions and no secret', () => {
+test('KLR-19 ci.yml runs on every push but those to the check/ branches and every pull request, with read-only permissions and no secret', () => {
   const text = readFileSync(path.join(WF, 'ci.yml'), 'utf8');
   const wf = load('ci.yml');
   assert.deepEqual(Object.keys(wf.on).sort(), ['pull_request', 'push']);
-  assert.equal(wf.on.push, null, 'no branch filter: every branch');
+  assert.deepEqual(wf.on.push, { 'branches-ignore': ['check/**'] }, 'every branch; what is on a check/ branch was tested on its own');
   assert.equal(wf.on.pull_request, null);
   assert.deepEqual(wf.permissions, { contents: 'read' });
   assert.doesNotMatch(text, /secrets\./);

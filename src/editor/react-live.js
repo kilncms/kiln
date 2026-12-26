@@ -19,6 +19,7 @@
  */
 import { parse } from 'parse5';
 import { SOURCE_ATTR } from '../adapters/pointer.js';
+import { PIECES_ATTR, piecesRef } from './react-page.js';
 
 // ─── Words in a script ───────────────────────────────────────────────────────
 
@@ -63,6 +64,12 @@ export function readAppPage(html, address) {
   const walk = (n) => {
     const attrs = Object.fromEntries((n.attrs || []).map(a => [a.name, a.value]));
     if (attrs[SOURCE_ATTR]) parts.set(attrs[SOURCE_ATTR], [...(parts.get(attrs[SOURCE_ATTR]) || []), words(n)]);
+    // Words with tags or code beside them: any of the element's own texts may be the part that is asked for.
+    const some = piecesRef(attrs[PIECES_ATTR]);
+    if (some) {
+      const own = (n.childNodes || []).filter(c => c.nodeName === '#text').map(c => c.value);
+      some.at.forEach((_, i) => parts.set(`${some.ref}/${i}`, [...(parts.get(`${some.ref}/${i}`) || []), ...own]));
+    }
     const name = n.nodeName === 'script' ? attrs.src
       : n.nodeName === 'link' && (/\bmodulepreload\b/i.test(attrs.rel || '') || attrs.as === 'script') ? attrs.href : null;
     const at = name ? sameSite(name, address) : null;
