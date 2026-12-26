@@ -87,9 +87,14 @@ export function typing(el, name, multiline) {
   if (multiline) put(el, 'aria-multiline', 'true');
 }
 
-/** True when `el` is a part the editor made reachable. */
+/**
+ * True when `el` is a part the editor made reachable: its place in the tab
+ * order, or only its name (a tab or a menu's item has a place of its own).
+ */
 export function isReachable(el) {
-  return !!el && typeof el.getAttribute === 'function' && (el.getAttribute(FOCUS_MARK) || '').split(' ').includes('tabindex');
+  if (!el || typeof el.getAttribute !== 'function') return false;
+  const mine = (el.getAttribute(FOCUS_MARK) || '').split(' ');
+  return mine.includes('tabindex') || mine.includes('aria-label');
 }
 
 /** Everything the editor added for focus taken off one element. */
