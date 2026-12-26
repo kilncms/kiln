@@ -6,7 +6,7 @@
  * `npm publish` from cli/. The vendored copies are gitignored; the repo root
  * stays the source of truth.
  */
-import { cpSync, rmSync, existsSync } from 'node:fs';
+import { cpSync, rmSync, existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -87,6 +87,18 @@ const items = [
   ['worker/update.js', 'worker/update.js'],                 // imported by worker/cloud.js: updating the editor in a repository from the dashboard
   ['LICENSE', 'LICENSE'],
 ];
+
+// Whatever the files above import goes along too, found by reading them: a list kept by hand falls behind.
+const named = new Set(items.map(([from]) => from));
+const covered = (f) => named.has(f) || items.some(([from]) => f.startsWith(`${from}/`));
+const looked = new Set();
+(function follow(f) {
+  if (looked.has(f) || !existsSync(path.join(ROOT, f))) return;
+  looked.add(f);
+  if (!covered(f)) { items.push([f, f]); named.add(f); }
+  for (const m of readFileSync(path.join(ROOT, f), 'utf8').matchAll(/(?:from|import\()\s*['"](\.[^'"]+\.m?js)['"]/g)) follow(path.posix.join(path.posix.dirname(f), m[1]));
+  if (f === 'worker/index.js') for (const n of [...named]) if (/\.m?js$/.test(n)) follow(n);
+})('worker/index.js');
 
 // What this script puts into cli/. All of it is generated and gitignored.
 const VENDORED = ['dist', 'templates', 'src', 'worker', 'LICENSE'];

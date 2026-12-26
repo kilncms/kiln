@@ -59,7 +59,7 @@ test('restore: the fault, the editable parts written into today’s file leave t
 test('restore: the publish writes the old version’s whole file, byte for byte', () => {
   const out = publishWrites(NOW, staged(NOW, THEN), [], restoring());
   assert.equal(out.html, THEN);
-  assert.deepEqual(readHead(out.html), { title: 'About the bakery', description: 'Bread since 1984.', ogImage: '', shareTitle: null, shareDescription: null });
+  assert.deepEqual(readHead(out.html), { title: 'About the bakery', description: 'Bread since 1984.', ogImage: '', hidden: false, shareTitle: null, shareDescription: null });
 });
 
 test('restore: a version that differs only in its title is a restore too', () => {
@@ -68,6 +68,13 @@ test('restore: a version that differs only in its title is a restore too', () =>
   assert.equal(R.differsFromNow(titled, THEN), true);
   assert.equal(R.differsFromNow(THEN, THEN), false);
   assert.equal(publishWrites(titled, [], [], restoring({ keys: [] })).html, THEN);
+});
+
+test('restore: the note says when the older version tells search engines something else', () => {
+  const hidden = THEN.replace('</title>', '</title>\n  <meta name="robots" content="noindex" />');
+  assert.match(R.restoreNote(hidden, THEN), /Search engines may list it again/);
+  assert.match(R.restoreNote(THEN, hidden), /Search engines are told to leave it out again/);
+  assert.doesNotMatch(R.restoreNote(NOW, THEN), /Search engines/);
 });
 
 test('restore: what was edited after Keep goes on top of the old version', () => {

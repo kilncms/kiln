@@ -48,6 +48,18 @@ test('KLR-20 @kilncms/create packs with everything the wizard copies, a readme, 
   assert.deepEqual(p.left, ['README.md', 'index.mjs', 'menus.mjs', 'moves.mjs', 'new.mjs', 'package-lock.json', 'package.json', 'pairs.mjs', 'prepack.mjs', 'render.mjs', 'rescue.mjs', 'seen.mjs', 'telemetry.mjs', 'tell.mjs', 'visible.mjs']);
 });
 
+test('KLR-20 the package holds every file the service imports, however far down', () => {
+  const { files } = pack('cli'), looked = new Set();
+  const follow = (f, by) => {
+    if (looked.has(f)) return;
+    looked.add(f);
+    assert.ok(files.includes(f), `${by} imports ${f}, which is not in the package`);
+    for (const m of readFileSync(path.join(ROOT, f), 'utf8').matchAll(/(?:from|import\()\s*['"](\.[^'"]+\.m?js)['"]/g)) follow(path.posix.join(path.posix.dirname(f), m[1]), f);
+  };
+  follow('worker/index.js', 'the package');
+  assert.ok(looked.size > 100);
+});
+
 test('KLR-20 kiln-mcp and @kilncms/astro pack with licence and readme, and say where they come from', () => {
   const mcp = pack('mcp');
   assert.deepEqual(mcp.files, ['LICENSE', 'README.md', 'index.mjs', 'lib.mjs', 'package.json']);

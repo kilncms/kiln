@@ -320,3 +320,32 @@ test('page settings: what a shared link says follows the page, and words of its 
   assert.equal(editHead(own, { title: 'About', description: 'Bread.', shareTitle: 'Come and smell the bread', shareDescription: 'A bakery on a hill.', ogImage: '/a.jpg' }), own);
   assert.equal(readHead(same).shareTitle, null);
 });
+
+test('editHead: a page is kept out of search engines, and shown again, with nothing else of the head changed', () => {
+  const page = (more = '') => `<!doctype html>\n<html><head>\n  <title>About</title>${more}\n  <meta name="viewport" content="width=device-width">\n</head><body></body></html>`;
+  const hidden = editHead(page(), { hidden: true });
+  assert.equal(hidden, page('\n  <meta name="robots" content="noindex" />'));
+  assert.equal(readHead(hidden).hidden, true);
+  assert.equal(editHead(hidden, { hidden: true }), hidden);
+  assert.equal(editHead(hidden, { hidden: false }), page());
+  assert.equal(readHead(page()).hidden, false);
+  const robots = (says, name = 'robots') => page(`\n  <meta name="${name}" content="${says}">`);
+  assert.equal(editHead(robots('index, follow, max-image-preview:large'), { hidden: true }), robots('noindex, follow, max-image-preview:large'));
+  assert.equal(editHead(robots('noindex, max-image-preview:large'), { hidden: false }), robots('max-image-preview:large'));
+  for (const says of ['noindex, nofollow', 'none', 'NOINDEX,NOFOLLOW']) assert.equal(editHead(robots(says), { hidden: false }), page());
+  assert.equal(editHead(robots('noindex', 'googlebot'), { hidden: false }), page());
+  assert.equal(readHead(robots('max-snippet:-1')).hidden, false);
+  // Two on one line: only the tag itself goes.
+  assert.equal(editHead('<html><head><title>A</title><meta name="robots" content="noindex"><meta charset="utf-8"></head></html>', { hidden: false }), '<html><head><title>A</title><meta charset="utf-8"></head></html>');
+});
+
+test('editHead: the picture for shared links is put on, changed and taken off, with what describes the old one', () => {
+  const base = '<html><head>\n  <title>About</title>\n  <meta charset="utf-8">\n</head></html>';
+  const on = editHead(base, { ogImage: 'https://hill.example/assets/uploads/a.jpg' });
+  assert.match(on, /<meta property="og:image" content="https:\/\/hill\.example\/assets\/uploads\/a\.jpg" \/>\n  <meta name="twitter:card" content="summary_large_image" \/>/);
+  const carded = '<html><head>\n  <title>A</title>\n  <meta property="og:image" content="/a.jpg">\n  <meta property="og:image:width" content="300">\n  <meta property="og:image:alt" content="A cat">\n  <meta name="twitter:card" content="summary">\n  <meta name="twitter:image" content="/a.jpg">\n</head></html>';
+  assert.equal(editHead(carded, { ogImage: '/b.jpg' }), '<html><head>\n  <title>A</title>\n  <meta property="og:image" content="/b.jpg">\n  <meta name="twitter:card" content="summary">\n  <meta name="twitter:image" content="/b.jpg">\n</head></html>');
+  assert.equal(editHead(carded, { ogImage: null }), '<html><head>\n  <title>A</title>\n  <meta name="twitter:card" content="summary">\n</head></html>');
+  assert.equal(editHead(base, { ogImage: null }), base);
+  assert.equal(readHead(editHead(on, { ogImage: null })).ogImage, '');
+});

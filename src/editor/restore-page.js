@@ -104,6 +104,7 @@ export function restoreNote(nowText, thenText, gone = 0) {
     out.push(then.title ? `The page’s title goes back to “${oneLine(then.title)}”.` : 'The page goes back to having no title.');
   }
   if (then.description !== now.description) out.push('Its description goes back to how it was then.');
+  if (then.hidden !== now.hidden) out.push(then.hidden ? 'Search engines are told to leave it out again, as they were then.' : 'Search engines may list it again, as they could then.');
   if (gone > 0) {
     out.push(`${gone} part${gone > 1 ? 's' : ''} added or made editable since then ${gone > 1 ? 'go' : 'goes'} back too, which this preview cannot show.`);
   }

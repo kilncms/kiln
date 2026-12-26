@@ -170,7 +170,7 @@ test('demo menu: each of those dialogs says the demo\'s sentence where it would 
   let d = says('function newContent()', '\n}\n', 'newpage');
   assert.ok(d.at < d.body.indexOf('getFile(state.gh'), 'new page');
   d = says('function pageSettingsPanel()', '\n}\n', 'pagesettings');
-  assert.ok(d.at < d.body.indexOf('editFile(state.gh'), 'page settings');
+  assert.ok(d.body.indexOf('publishSettings(') !== -1 && d.at < d.body.indexOf('publishSettings('), 'page settings');
   d = says('function menuEditor()', '\n}\n', 'menu');
   // the save itself is in menu-save.js now: the demo's sentence comes before it is handed anything
   assert.ok(d.body.indexOf('saveMenuEverywhere({') !== -1 && d.at < d.body.indexOf('saveMenuEverywhere({'), 'site menu');

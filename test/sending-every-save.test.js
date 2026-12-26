@@ -34,7 +34,7 @@ test('every save: find and replace, Theme, Page settings and Settings', () => {
   counted(theme, "const result = await whileSending(() => editFile(state.gh, cfg.repo, path, cfg.branch || 'main', (text) => {", "Theme's Apply");
   counted(theme, '}, themeCommitMessage(edits.map(e => e.phrase))));', "Theme's Apply, to the end of the save");
   counted(main, 'journalAdd, djb2, stopped, whileSending,', 'Theme (it is handed the counting by the editor)');
-  counted(main, "const result = await whileSending(() => editFile(state.gh, cfg.repo, state.page.path, cfg.branch || 'main',\n        (text) => editHead(", "Page settings' Publish");
+  counted(main, 'const result = await whileSending(() => publishSettings(changes, picture));', "Page settings' Publish");
   counted(main, "const result = await whileSending(() => editFile(state.gh, cfg.repo, cfgPath, cfg.branch || 'main', (text) => {", "Settings' Save");
   counted(main, "}, 'Kiln settings (via Kiln)'));", "Settings' Save, to the end of the save");
 });
