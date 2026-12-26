@@ -32,21 +32,22 @@
  *   - its content is words only: text and string literals, read exactly as
  *     React shows them; or one string of a list (or object) written out in the
  *     same file, reached through a direct `.map`, that no code uses for
- *     anything but showing it;
+ *     anything but showing it; or words with tags or code beside them, which
+ *     are taken piece by piece (see PIECES_ATTR);
  *   - it is inside a component, and neither it nor an element around it is
  *     already marked.
  * Every other one is counted under one reason:
  *   marked     it, or an element around it, is already marked
- *   mixed      words together with code
- *   withTags   words with tags among them
+ *   mixed      words together with code, where the pieces cannot be taken
+ *   withTags   words with tags among them, where the pieces cannot be taken
  *   otherPart  its words are handed to, or come from, another component
  *   inList     its words come from a list that cannot be followed safely
  *   fromCode   its content is code
  *   otherTag   words in a tag that is not taken (option, code, …)
  *   odd        white space or characters that builds do not all read alike
  *   outside    words in code that is not a component
- * With `{ pieces: true }` the words of `mixed` and `withTags` elements are taken
- * too, piece by piece: see PIECES_ATTR.
+ * `{ pieces: false }` takes no pieces, `{ lists: false }` nothing from lists:
+ * what they would have taken is then counted as left.
  */
 
 import { parse } from '@babel/parser';
@@ -62,8 +63,8 @@ export const WORDS_NAME = 'kilnWords';
 /** The attribute that says which words file, and which place in it, an element's words come from. */
 export const SOURCE_ATTR = 'data-kiln-source';
 /**
- * Only with `{ pieces: true }`: the attribute of an element whose own text has
- * tags or code beside it. Its pointer leads to an array of strings: the
+ * The attribute of an element whose own text has tags or code beside it
+ * (`Build <span>faster</span> sites`). Its pointer leads to an array of strings: the
  * element's own pieces of text, in order. Nothing is wrapped, so nothing on the
  * page can look different.
  */
@@ -697,11 +698,12 @@ function study(text, path, options = {}) {
   const roots = followLists(f, opts);
   for (const root of roots) {
     const moved = movable(f, root);
-    if (!moved.length) continue;
+    if (!moved.length || opts.lists === false) continue;
     lists.push({ root, moved });
     for (const m of moved) for (const s of m.showings) shows.set(s.el, { root, m, s });
   }
-  const leave = (why, el, words, because) => { left[why]++; leftAt.push({ why, tag: nameOf(el.openingElement.name), line: f.lineOf(el.start), words, own: contentOf(f, el).words, ...(because ? { because } : {}) }); };
+  const state = new Map();     // element -> 'taken' or the reason it was left; an element that is not counted is not in it
+  const leave = (why, el, words, because) => { left[why]++; state.set(el, why); leftAt.push({ why, tag: nameOf(el.openingElement.name), line: f.lineOf(el.start), words, own: contentOf(f, el).words, ...(because ? { because } : {}) }); };
   /** Why the list a piece of code shows was not taken: a word, or the code that stands in the way. */
   const because = (code) => {
     const from = cameFrom(f, code), root = from && roots.find(r => r.d === from.d || r.d.init === from.d.init);
@@ -722,7 +724,7 @@ function study(text, path, options = {}) {
       if (why === 'marked') { leave('marked', el, said); continue; }
       if (c.odd) { leave('odd', el, said); continue; }
       if (c.code || c.tags || c.note) {
-        const runs = opts.pieces && !why ? runsOf(f, c).filter(r => WORDY.test(r.words)) : [];
+        const runs = opts.pieces !== false && !why ? runsOf(f, c).filter(r => WORDY.test(r.words)) : [];
         if (runs.length) taken.push({ kind: 'pieces', el, tag: landsOn(f, el, opts), runs });
         else leave(c.code || c.note ? 'mixed' : 'withTags', el, said);
         continue;
@@ -745,16 +747,17 @@ function study(text, path, options = {}) {
     const reason = why === 'outside' ? why : ['inList', 'otherPart', 'fromCode'].find(x => origins.includes(x));
     leave(reason, el, f.text.slice(code[0].start, code[0].end).slice(0, 80), stands);
   }
-  for (const t of taken) if (t.kind !== 'list') more.strings += t.runs.length;
+  for (const t of taken) { state.set(t.el, 'taken'); if (t.kind !== 'list') more.strings += t.runs.length; }
   for (const l of lists) for (const m of l.moved) more.strings += m.values.length;
   const total = taken.length + Object.values(left).reduce((a, b) => a + b, 0);
-  return { f, opts, taken, lists, left, leftAt, more, total };
+  return { f, opts, taken, lists, left, leftAt, more, total, state };
 }
 
 /**
  * Read one component file. `options`: base (the app's folder in the
- * repository, '' when it is the root), passes (from passingParts), pieces (see
- * PIECES_ATTR), keys (false leaves a string that is also used as `key={…}`).
+ * repository, '' when it is the root), passes (from passingParts), and three
+ * that are on unless they are false: pieces (see PIECES_ATTR), lists, and keys
+ * (a string that is also used as `key={…}`).
  * Answers
  *   { safe: [{ kind, tag, start, end, openEnd, line, words }], left: { …REASONS },
  *     leftAt: [{ why, tag, line, words, own, because }], total, more: { strings, noWords, unseen } }
@@ -1005,7 +1008,7 @@ const keyFor = (el) => { const n = nameOf(el.openingElement.name).split('.').pop
  *                                        no line for the import to stand on
  *   { path, text, wordsPath, words, wordsText, pieces: [{ pointer, words, line }] }
  * `text` is the new code, `words` the words file as an object and `wordsText`
- * as text. Options as for readReact, and lists: false to leave lists alone.
+ * as text. Options as for readReact.
  * Never throws. The answer is not yet checked: checkReactChange does that.
  */
 export function changeReact(path, text, options = {}) {
@@ -1014,7 +1017,7 @@ export function changeReact(path, text, options = {}) {
   try {
     const s = study(text, path, options), { f } = s;
     const wordsPath = wordsPathFor(path, options), rel = wordsImportFor(path, options);
-    const lists = options.lists === false ? [] : s.lists;
+    const { lists } = s;
     const own = s.taken.filter(t => t.kind !== 'list');
     if (!own.length && !lists.length) return { none: true };
     if (f.names.has(WORDS_NAME) || text.includes(WORDS_NAME)) return { left: 'name' };
@@ -1278,7 +1281,7 @@ function rightMark(f, el, m, wordsPath, covered) {
  *                change put back, the file is not what it was, byte for byte
  *   'unsafe'     words were moved that the reader does not call safe
  *   'unread'     one of the two cannot be followed
- *   'counts'     read again, a moved piece still counts as safe, or another count changed
+ *   'counts'     read again, a moved element still counts as safe, or another one is not what it was
  * Never throws.
  */
 export function checkReactChange({ path, before, after, words, ...options }) {
@@ -1319,11 +1322,13 @@ export function checkReactChange({ path, before, after, words, ...options }) {
     const safe = new Map(s.taken.map(t => [t.el, t.kind]));
     for (const x of pair.marked) if (safe.get(x.was) === undefined || (safe.get(x.was) === 'pieces') !== (x.m.name.name === PIECES_ATTR)) return 'unsafe';
 
-    // Read again: what was moved counts as marked now, and nothing else has moved.
-    const again = study(after, path, options);
-    const kept = (r) => Object.fromEntries(REASONS.filter(x => x !== 'marked').map(x => [x, r.left[x]]));
-    if (again.taken.length !== s.taken.length - pair.marked.length) return 'counts';
-    if (JSON.stringify(kept(again)) !== JSON.stringify(kept(s)) && !options.pieces) return 'counts';
+    // Read again: what was moved is marked now, and every other element is what it was before.
+    const again = study(after, path, options), moved = new Set(pair.marked.map(x => x.was));
+    if (was.elements.length !== again.f.elements.length || moved.size !== pair.marked.length) return 'counts';
+    for (let i = 0; i < was.elements.length; i++) {
+      const a = s.state.get(was.elements[i]), b = again.state.get(again.f.elements[i]);
+      if (moved.has(was.elements[i]) ? b !== undefined && b !== 'marked' : a !== b) return 'counts';
+    }
     return null;
   } catch { return 'unread'; }
 }

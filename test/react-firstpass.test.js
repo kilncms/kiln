@@ -45,12 +45,14 @@ test('react reader: words written in an element of the page are taken, in any of
 });
 
 test('react reader: every other element is left under the reason that fits', () => {
-  counts(comp('<p>Hello {name}</p>'), 0, { mixed: 1 });
+  const whole = { pieces: false };
+  counts(comp('<p>Hello {name}</p>'), 0, { mixed: 1 }, whole);
   counts(comp('<p>{open ? "Close" : "Open"}</p>'), 0, { fromCode: 1 });
   counts(comp('<h1>{props.title}</h1>'), 0, { otherPart: 1 });
   counts('export function H({ title }) { return <h1>{title}</h1>; }', 0, { otherPart: 1 });
-  counts(comp('<h1>Build <span>faster</span> sites</h1>'), 1, { withTags: 1 });      // the span's own words can be marked, the rest cannot
-  counts(comp('<button>Start <Arrow /></button>'), 0, { withTags: 1 });
+  counts(comp('<h1>Build <span>faster</span> sites</h1>'), 1, { withTags: 1 }, whole);      // the span's own words can be marked, the rest cannot
+  counts(comp('<button>Start <Arrow /></button>'), 0, { withTags: 1 }, whole);
+  counts(comp('<p ref={x}>Hello {name}</p><Card>Go <b>now</b></Card>'), 1, { mixed: 1, withTags: 1 });      // where the pieces cannot be taken either
   counts(comp('<p data-kiln-source="src/kiln/a.json#/p">Words</p><div data-cms="x"><p>Words</p></div>'), 0, { marked: 2 });
   counts(comp('<p dangerouslySetInnerHTML={{ __html: "x" }}>Words</p>'), 0, { fromCode: 1 });
   counts(comp('<span ref={count}>0</span>'), 0, { fromCode: 1 });                     // a script fills it in
@@ -231,12 +233,29 @@ test('react reader: parts that hand a mark on to the element that shows the word
   assert.match(changed(code, { passes }).text, /<Button size="lg" data-kiln-source="src\/kiln\/components\/Hero\.json#\/button">\{kilnWords\.button\}<\/Button>/);
 });
 
-test('react change, with pieces: words beside tags or code are taken piece by piece, nothing is wrapped', () => {
+test('react change: words beside tags or code are taken piece by piece, nothing is wrapped', () => {
   const code = comp('<h1>Build <span>faster</span> sites{" "}\n        <b>now</b></h1>\n      <button>Start <Arrow /></button>\n      <p>© {year} Acme</p>');
-  const c = changed(code, { pieces: true });
+  const c = changed(code);
   assert.deepEqual(c.words, { h1: ['Build ', ' sites '], span: 'faster', b: 'now', button: ['Start '], p: [' Acme'] });
   assert.ok(c.text.includes('<h1 data-kiln-pieces="src/kiln/components/Hero.json#/h1">{kilnWords.h1[0]}<span data-kiln-source="src/kiln/components/Hero.json#/span">{kilnWords.span}</span>{kilnWords.h1[1]}\n        <b '), c.text);
-  counts(code, 2, { withTags: 2, mixed: 1 });
+  counts(code, 5);
+  // Turned off, only elements with nothing but words are taken, and the check does not let pieces through.
+  counts(code, 2, { withTags: 2, mixed: 1 }, { pieces: false });
+  assert.deepEqual(changed(code, { pieces: false }).words, { span: 'faster', b: 'now' });
+  assert.equal(checkReactChange({ path: PATH, before: code, after: c.text, words: c.words, pieces: false }), 'unsafe');
+  // What stands inside such an element and is not taken is the same before and after.
+  changed(comp('<h2>Hi {props.name}, <em>{props.day}</em> <i>{open ? "a" : "b"}</i> <Card>Words</Card></h2>'));
+});
+
+test('react change: lists left alone when the caller says so, and the check holds to it', () => {
+  const code = comp('<h1>Words</h1><h2>All {n} <b>{features[0].title}</b></h2>{features.map((f) => <p>{f.title}</p>)}', LIST), off = { lists: false };
+  assert.deepEqual(changed(code, off).words, { h1: 'Words', h2: ['All '] });
+  counts(code, 2, { inList: 2 }, off);
+  counts(code, 4);
+  const c = changed(code);
+  assert.deepEqual(c.words, { h1: 'Words', h2: ['All '], features: [{ title: 'Fast' }, { title: 'Good' }] });
+  assert.equal(checkReactChange({ path: PATH, before: code, after: c.text, words: c.words, ...off }), 'unsafe');
+  nothing(comp('{features.map((f) => <p>{f.title}</p>)}', LIST), off);
 });
 
 test('react check: anything else that changed is found', () => {
@@ -274,7 +293,9 @@ test('react reader: what an app\'s build takes', () => {
 
 test('react reader: the numbers over many files', () => {
   const t = tallyReact([{ path: PATH, text: comp('<p>Words</p><p>Hi {name}</p>') }, { path: 'src/a.test.tsx', text: '' }, { path: 'src/B.tsx', text: 'const <' }]);
-  assert.deepEqual([t.files, t.skipped, t.total, t.safe, t.strings, t.left.mixed, t.unread], [2, 1, 2, 1, 1, 1, ['src/B.tsx']]);
+  assert.deepEqual([t.files, t.skipped, t.total, t.safe, t.strings, t.left.mixed, t.unread], [2, 1, 2, 2, 2, 0, ['src/B.tsx']]);
+  const whole = tallyReact([{ path: PATH, text: comp('<p>Words</p><p>Hi {name}</p>') }], { pieces: false });
+  assert.deepEqual([whole.total, whole.safe, whole.strings, whole.left.mixed], [2, 1, 1, 1]);
   assert.equal(wordsFileText({ a: 'x' }), '{\n  "a": "x"\n}\n');
 });
 
