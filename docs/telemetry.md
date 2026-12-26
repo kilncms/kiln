@@ -16,7 +16,7 @@ Sites on Kiln Cloud send neither: Kiln's own service never sends notes to itself
 | `id` | a random id your computer made the first time, kept in a file on your computer. It is not made from your name, your computer, your folder, your repository or any account. | `"5b0d7e0e-3f7c-4a51-9d1e-2c4f8a6b9e10"` |
 | `v` | the Kiln version | `"0.19.3"` |
 | `cmd` | `create` (the setup) or `update` | `"update"` |
-| `adapter` | `html` for a plain HTML site, `astro` for an Astro site; left out when the tool does not know | `"html"` |
+| `adapter` | `html` for a plain HTML site, `astro` for an Astro site, `react` for an app React draws; left out when the tool does not know | `"html"` |
 | `node` | the major version of Node.js you ran it with | `22` |
 | `os` | the system type: `linux`, `darwin` (Mac), `win32` (Windows) or `other` | `"darwin"` |
 

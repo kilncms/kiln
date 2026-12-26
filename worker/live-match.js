@@ -144,7 +144,8 @@ export async function liveMatch({ origin, page, plan, token, repo }) {
     }
   }
   // Pages that have Kiln already were not read again for the plan; without them, "not there" is not certain.
-  const complete = changed.length <= MAX_FILES && !(plan.pages && plan.pages.already > 0) && !(plan.astro && plan.astro.already > 0);
+  // An app React draws holds its words in many components, which are not read here: its title can match, but nothing can be ruled out.
+  const complete = !plan.react && changed.length <= MAX_FILES && !(plan.pages && plan.pages.already > 0) && !(plan.astro && plan.astro.already > 0);
   const out = compareLive(got.text, files, { complete });
   const home = homeOf(plan.changes.map(c => c.path));
   return { state: out.state, address: origin, file: out.state === 'differs' ? home : (out.file || home),

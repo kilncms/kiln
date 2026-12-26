@@ -28,6 +28,7 @@
     "propagate": "node scripts/propagate-bundles.mjs"
   },
   "dependencies": {
+    "@babel/parser": "^7.29.21",
     "dompurify": "^3.5.1",
     "parse5": "^8.1.1",
     "yaml": "^2.9.0"

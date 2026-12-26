@@ -1,0 +1,409 @@
+/**
+ * An app React draws, such as the ones Lovable, Bolt and v0 make: which kind a
+ * repository holds, where Kiln's two lines and its sign-in page go in it, and
+ * the first pass over all of its components.
+ *
+ * The service (worker/prepare.js, worker/firstpass.js) and the setup tool
+ * (cli/index.mjs) both ask here, so that a repository gets the same change
+ * from either. Nothing here writes a file or asks the network: the caller
+ * hands over the names of the files, and a way to read one.
+ *
+ *   findReactApp(…)      the app in a repository, or null when there is none
+ *                        Kiln knows
+ *   withReactLines(…)    the file that holds the page's <body>, with the two lines
+ *   planReactPass(…)     every component's words moved into files Kiln can edit,
+ *                        each change checked (src/react-firstpass.js does both)
+ *   react…Sentences(…)   what the app's owner is told
+ *
+ * Three kinds are known:
+ *   vite    Vite with an index.html (older Lovable apps, most Bolt apps). The
+ *           browser draws every page.
+ *   start   TanStack Start (newer Lovable apps), src/routes/__root.tsx
+ *   next    Next.js with the App Router (v0), app/layout.tsx
+ * Everything else that uses React answers null, and is told what it was told
+ * before.
+ */
+
+import { parse } from '@babel/parser';
+import { appSettings, changeReact, checkReactChange, passingParts, skippedPath, tallyReact } from './react-firstpass.js';
+
+export const REACT_KINDS = Object.freeze({ vite: 'Vite', start: 'TanStack Start', next: 'Next.js' });
+/** More component files than this is the setup tool's job: each one is a request to GitHub. */
+export const MAX_REACT_FILES = 400;
+/** A component file larger than this is left alone and named. */
+export const MAX_REACT_BYTES = 300 * 1024;
+const MAX_LAYOUTS = 60;
+const MAX_BASE_DEPTH = 3;          // apps/web/package.json, no deeper
+const MAX_BASES = 40;              // a repository with more packages than this holds more than one app
+
+/**
+ * The two lines as JSX, for a page a framework writes out. Both are deferred:
+ * a browser runs deferred scripts in the order they stand, so the settings
+ * still come first, and Next.js stops a build over a script that is not.
+ */
+export const REACT_TAGS = ['<script src="/assets/kiln-config.js" defer />', '<script src="/assets/kiln.js" defer />'];
+const LOADS_KILN = /<script\b[^>]*\bsrc=["'][^"']*\bkiln\.js(?:\?[^"']*)?["']/i;
+
+const NOT_THE_APP = /(?:^|\/)(?:node_modules|\.[^/]+|dist|build|out|coverage)\//;
+const COMPONENT = /\.(?:tsx|jsx)$/;
+const VITE_SETTINGS = /^vite\.config\.[cm]?[jt]s$/;
+const NEXT_SETTINGS = /^next\.config\.[cm]?[jt]s$/;
+const escaped = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const withoutComments = (src) => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
+
+// ── Which app ────────────────────────────────────────────────────────────────
+
+/** The kinds a folder of the repository could be, from the names of its files alone. */
+function kindsByName(paths, root) {
+  const own = paths.filter(p => p.startsWith(root) && !NOT_THE_APP.test(p.slice(root.length))).map(p => p.slice(root.length));
+  const appDir = own.some(p => p.startsWith('app/')) ? 'app' : 'src/app';
+  const layouts = own.filter(p => p.startsWith(`${appDir}/`) && /\/layout\.(?:tsx|jsx|js)$/.test(p));
+  const rootRoute = own.find(p => /^src\/routes\/__root\.(?:tsx|jsx)$/.test(p));
+  const vite = own.includes('index.html') && own.some(p => VITE_SETTINGS.test(p)) && own.some(p => COMPONENT.test(p));
+  const kinds = [...(layouts.length ? ['next'] : []), ...(rootRoute ? ['start'] : []), ...(vite ? ['vite'] : [])];
+  return { own, appDir, layouts, rootRoute, kinds };
+}
+
+/** The words of a page that stand in its <body>: an app React draws has next to none. */
+function wordsInBody(html) {
+  const src = html.replace(/<!--[\s\S]*?(?:-->|$)/g, ' ').replace(/<(script|style|noscript|svg|template)\b[\s\S]*?<\/\1\s*>/gi, ' ');
+  return (/<body\b[^>]*>([\s\S]*)/i.exec(src)?.[1] ?? src).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+}
+const MODULE_FROM_CODE = /<script\b(?=[^>]*\btype=["']module["'])(?=[^>]*\bsrc=["']\.?\/?[^"':]+\.(?:tsx|jsx|ts|js)["'])[^>]*>/i;
+
+/**
+ * The React app a repository holds.
+ *
+ *   paths   every file of the repository
+ *   pages   the ones that are web pages of its own (prepare.js: isSitePage)
+ *   read    async (path) => { text } | { failed: true } | { notText: true }
+ *
+ * Answers null when there is none of the three kinds (the repository is then
+ * treated as it always was); `{ state: 'github' }` when a file could not be
+ * had; `{ state: 'react_unusual' | 'react_no_layout', kind, name, base }` when
+ * there is one that is set up in a way Kiln does not add itself to; else
+ *   { state: 'ok', kind, name, base, publicDir, shells, signIn, madeWith }
+ * `base` is the app's folder in the repository ('' for the top), `publicDir`
+ * the folder served as it is (with `base`), `shells` the files that hold a
+ * <body> ([{ path, text }]), `signIn` the sign-in page ({ path, text: null for
+ * Kiln's usual page }), `madeWith` 'lovable', 'bolt' or null.
+ *
+ * Nothing is read unless the names already look like one of the three, so a
+ * site of plain pages is asked nothing more than before.
+ */
+export async function findReactApp({ paths, pages = [], read }) {
+  const bases = paths.filter(p => /(?:^|\/)package\.json$/.test(p) && !NOT_THE_APP.test(p)).map(p => p.slice(0, -'package.json'.length))
+    .filter(b => b.split('/').length - 1 <= MAX_BASE_DEPTH);
+  const look = (list) => list.map(root => ({ root, ...kindsByName(paths, root) })).filter(b => b.kinds.length);
+  let could = bases.includes('') ? look(['']) : [];
+  if (!could.length) could = bases.length > MAX_BASES ? [] : look(bases.filter(Boolean));
+  if (!could.length) return null;
+  // The app at the top of the repository. Else the only one in a folder, when the repository has no web pages beside it.
+  const at = could.find(b => b.root === '') || (could.length === 1 && pages.every(p => p.startsWith(could[0].root)) ? could[0] : null);
+  if (!at) return null;
+  const { root, own } = at;
+
+  const got = await read(`${root}package.json`);
+  if (got.failed) return { state: 'github' };
+  let pkg = null;
+  try { pkg = JSON.parse(String(got.text).replace(/^\uFEFF/, '')); } catch { return null; }
+  const deps = { ...pkg?.dependencies, ...pkg?.devDependencies };
+  if (!deps.react) return null;
+  const kind = at.kinds.find(k => (k === 'next' ? deps.next : k === 'start' ? deps['@tanstack/react-start'] || deps['@tanstack/start'] : deps.vite));
+  if (!kind) return null;
+
+  // A page at the top with words of its own is a plain page, whatever stands beside it.
+  let index = null;
+  if (own.includes('index.html')) {
+    index = await read(`${root}index.html`);
+    if (index.failed) return { state: 'github' };
+    if (typeof index.text !== 'string' || wordsInBody(index.text).length > 200) return null;
+    if (kind === 'vite' && !MODULE_FROM_CODE.test(index.text)) return null;
+  }
+
+  const base = root.replace(/\/$/, '');
+  const madeWith = Object.keys(deps).some(d => d === 'lovable-tagger' || d.startsWith('@lovable.dev/')) || paths.some(p => p.startsWith(`${root}.lovable/`)) ? 'lovable'
+    : paths.some(p => p.startsWith(`${root}.bolt/`)) ? 'bolt' : null;
+  const about = { kind, name: REACT_KINDS[kind], base, madeWith };
+  const stop = (state) => ({ state, ...about });
+
+  // What its settings say, as far as Kiln has to know it. Comments do not count.
+  let publicDir = 'public';
+  const settings = own.find(p => (kind === 'next' ? NEXT_SETTINGS : VITE_SETTINGS).test(p));
+  if (settings) {
+    const file = await read(root + settings);
+    if (file.failed) return { state: 'github' };
+    if (typeof file.text !== 'string') return stop('react_unusual');
+    const src = withoutComments(file.text);
+    if (kind === 'next') {
+      // Pages with other endings beside the usual ones (mdx) are fine; without the layout's own ending the sign-in page would not be one.
+      const endings = /\bpageExtensions\s*:\s*(\[[^\]]*\]|[^,}\n]*)/.exec(src)?.[1];
+      if (/\bbasePath\s*:/.test(src) || (endings && !/(['"`])[tj]sx?\1/.test(endings))) return stop('react_unusual');
+    }
+    else {
+      const based = [...src.matchAll(/\bbase\s*:\s*([^,}\n]*)/g)].map(m => m[1].trim());
+      if (based.some(v => !/^(['"`])(?:\.?\/)?\1$/.test(v)) || /\broot\s*:/.test(src)) return stop('react_unusual');
+      if (/\bpublicDir\s*:/.test(src)) {
+        const named = src.match(/\bpublicDir\s*:\s*['"`](?:\.\/)?([^'"`]+?)\/?['"`]/)?.[1];
+        if (!named || !/^[\w.-]+(\/[\w.-]+)*$/.test(named) || named.split('/').some(d => d === '.' || d === '..')) return stop('react_unusual');
+        publicDir = named;
+      }
+    }
+  }
+  const found = (shells, signIn) => ({ state: 'ok', ...about, publicDir: root + publicDir, shells, signIn });
+  // Served as a folder's own page, /kiln answers on every host: some of them look for kiln.html only when asked for that name.
+  const page = { path: `${root}${publicDir}/kiln/index.html`, text: null };
+
+  if (kind === 'vite') {
+    // The app's own page, and any other page beside it that starts code the same way.
+    const shells = [{ path: `${root}index.html`, text: index.text }];
+    for (const name of own.filter(p => /^[^/]+\.html$/.test(p) && p !== 'index.html').slice(0, 20)) {
+      const r = await read(root + name);
+      if (r.failed) return { state: 'github' };
+      if (typeof r.text === 'string' && MODULE_FROM_CODE.test(r.text)) shells.push({ path: root + name, text: r.text });
+    }
+    return found(shells, page);
+  }
+
+  if (kind === 'start') {
+    const r = await read(root + at.rootRoute);
+    if (r.failed) return { state: 'github' };
+    return holdsBody(r.text, at.rootRoute) ? found([{ path: root + at.rootRoute, text: r.text }], page) : stop('react_no_layout');
+  }
+
+  // Next.js: a layout that writes <body> is the outermost one of the pages under it.
+  if (at.layouts.length > MAX_LAYOUTS) return stop('react_unusual');
+  const shells = [];
+  for (const path of [...at.layouts].sort((a, b) => a.split('/').length - b.split('/').length || (a < b ? -1 : 1))) {
+    const r = await read(root + path);
+    if (r.failed) return { state: 'github' };
+    if (holdsBody(r.text, path)) shells.push({ path: root + path, text: r.text });
+  }
+  if (!shells.length) return stop('react_no_layout');
+  // Next.js serves only whole file names from public/, so /kiln is a page of the app: an empty one under such a layout,
+  // whose two lines draw the sign-in on it. A folder in ( ) is not part of an address; any other folder would be.
+  const under = new RegExp(`^${escaped(root + at.appDir)}/((?:\\([^/.]+\\)/)*)layout\\.(tsx|jsx|js)$`);
+  const beside = shells.map(s => under.exec(s.path)).find(Boolean);
+  if (!beside) return stop('react_unusual');
+  return found(shells, { path: `${root}${at.appDir}/${beside[1]}kiln/page.${beside[2]}`, text: NEXT_SIGN_IN });
+}
+
+/** The sign-in page of a Next.js app: nothing of its own, because the layout around it loads Kiln. */
+export const NEXT_SIGN_IN = `// Kiln entry point. Visiting /kiln shows the sign-in; there is no edit button on the site.
+// The layout around this page loads Kiln, and Kiln draws the sign-in here.
+export const metadata = { title: "Sign in · Kiln", robots: { index: false } };
+
+export default function KilnSignIn() {
+  return null;
+}
+`;
+
+// ── The two lines ────────────────────────────────────────────────────────────
+
+/** Where every <body> of a component closes; null for code that cannot be followed. */
+function bodyEnds(text, path) {
+  let program;
+  try { program = parse(String(text), { sourceType: 'module', plugins: /\.tsx$/.test(path) ? ['jsx', 'typescript'] : ['jsx'] }).program; } catch { return null; }
+  const ends = [];
+  (function look(n) {
+    if (!n || typeof n !== 'object') return;
+    if (Array.isArray(n)) { n.forEach(look); return; }
+    if (typeof n.type !== 'string') return;
+    if (n.type === 'JSXElement' && n.openingElement.name.name === 'body' && n.closingElement) ends.push(n.closingElement.start);
+    for (const k of Object.keys(n)) if (k !== 'loc' && !k.endsWith('Comments')) look(n[k]);
+  })(program.body);
+  return ends;
+}
+const holdsBody = (text, path) => typeof text === 'string' && /<\/body>/.test(text) && !!bodyEnds(text, path)?.length;
+
+/**
+ * One of the app's shells with the two lines. An .html file is done the way
+ * every page is (`page`: the caller's withKilnTags); a component gets them as
+ * JSX, at the end of each <body>. Answers { text, state } with the states of
+ * withKilnTags: 'added', 'already', 'no-body'.
+ */
+export function withReactLines(text, path, page) {
+  if (/\.html$/.test(path)) { const r = page(text); return { text: r.html, state: r.state }; }
+  if (LOADS_KILN.test(text)) return { text, state: 'already' };
+  const ends = bodyEnds(text, path);
+  if (!ends?.length) return { text, state: 'no-body' };
+  const nl = text.includes('\r\n') ? '\r\n' : '\n';
+  const tags = REACT_TAGS.filter(t => !(t.includes('kiln-config.js') && /kiln-config\.js/.test(text)));
+  let out = text;
+  for (const at of [...ends].sort((a, b) => b - a)) {
+    const lineStart = out.lastIndexOf('\n', at - 1) + 1;
+    const indent = /^[ \t]*/.exec(out.slice(lineStart, at))[0];
+    const lines = tags.map(t => indent + (indent.includes('\t') ? '\t' : '  ') + t + nl).join('');
+    out = lineStart + indent.length === at ? out.slice(0, lineStart) + lines + out.slice(lineStart) : out.slice(0, at) + nl + lines + indent + out.slice(at);
+  }
+  return bodyEnds(out, path)?.length === ends.length ? { text: out, state: 'added' } : { text, state: 'no-body' };
+}
+
+// ── The first pass ───────────────────────────────────────────────────────────
+
+/** The files a first pass has to read: every component (shadcn's own among them, to see which hand a mark on) and the app's settings. */
+export function reactPassFiles(paths, base = '') {
+  const root = base ? `${base}/` : '';
+  // A name that starts with a dot is a leftover of somebody's computer (._Hero.tsx), not a component.
+  const own = paths.filter(p => p.startsWith(root) && !NOT_THE_APP.test(p.slice(root.length)) && !/(?:^|\/)\.[^/]*$/.test(p));
+  return {
+    settings: ['package.json', 'tsconfig.json', 'tsconfig.app.json'].map(n => root + n).filter(p => own.includes(p)),
+    components: own.filter(p => { const why = skippedPath(p); return why === null || why === 'ui'; }).sort(),
+  };
+}
+
+// A words file with one of these names would be taken for a tool's own settings, and Kiln never writes those. The rule is
+// src/adapters/words-file.js's: package.json, never Package.json, which is the words of a component called Package.
+const TOOL_FILE = /(?:^|\/)(?:(?:package|package-lock|npm-shrinkwrap|vercel|now|[tj]sconfig(?:\.[^/]*)?)\.json|(?<!src\/)kiln\/[tj]sconfig[^a-z/][^/]*\.json)$/;
+
+/**
+ * The first pass over a whole app, worked out and checked, not written.
+ *   files   [{ path, mode, text }]: what reactPassFiles names (`text` undefined
+ *           for one that is too large or is not text)
+ *   paths   every file the repository holds
+ *   base    the app's folder in the repository, '' for the top
+ * Answers { report, changes: [{ path, mode, text }], react: { pieces, files, left: [{ path, why }] } }.
+ * `changes` holds each changed component and its new words file. `report` is
+ * tallyReact's, with `blocked` when the app's own settings do not let its code
+ * read a words file; there is then nothing in `changes`. A component is left
+ * alone and named, with why:
+ *   'unread'      the reader cannot follow it (or it is too large, or not text)
+ *   'name'        it already uses the name `kilnWords`
+ *   'path'        its path, or its words file's name, is one that cannot be used
+ *   'place'       there is no line for the import to stand on
+ *   'words_file'  its words file is there already (it is never written over)
+ *   'unsafe'      the changed component did not pass the check
+ */
+export function planReactPass(files, paths = [], { base = '' } = {}) {
+  const settings = appSettings(files, { base });
+  const passes = passingParts(files, { base });
+  const options = { base, passes, ...(settings.lists ? {} : { lists: false }) };
+  const looked = files.filter(f => skippedPath(f.path) === null);
+  const report = tallyReact(looked, options);
+  const none = { report, changes: [], react: { pieces: 0, files: 0, left: [] } };
+  if (!settings.json) return { ...none, report: { ...report, blocked: settings.why } };
+
+  // Files and folders that are there, without regard to capitals: two names that differ only there are one file on many computers.
+  const held = new Set(), folders = new Set();
+  const hold = (p) => {
+    const low = String(p).toLowerCase();
+    held.add(low);
+    for (let k = low.lastIndexOf('/'); k > 0; k = low.lastIndexOf('/', k - 1)) folders.add(low.slice(0, k));
+  };
+  paths.forEach(hold);
+  const taken = (p) => {
+    const low = p.toLowerCase();
+    if (held.has(low) || folders.has(low)) return true;
+    for (let k = low.lastIndexOf('/'); k > 0; k = low.lastIndexOf('/', k - 1)) if (held.has(low.slice(0, k))) return true;   // a file where a folder must be
+    return false;
+  };
+
+  const changes = [], left = [];
+  let pieces = 0, components = 0;
+  for (const f of looked) {
+    const c = changeReact(f.path, f.text, options);
+    if (c.none) continue;
+    if (c.left) { left.push({ path: f.path, why: c.left }); continue; }
+    if (TOOL_FILE.test(c.wordsPath)) { left.push({ path: f.path, why: 'path' }); continue; }
+    if (taken(c.wordsPath)) { left.push({ path: f.path, why: 'words_file' }); continue; }
+    let wrong;
+    try { wrong = checkReactChange({ path: f.path, before: f.text, after: c.text, words: JSON.parse(c.wordsText), ...options }); } catch { wrong = 'words'; }
+    if (wrong) { left.push({ path: f.path, why: 'unsafe' }); continue; }
+    hold(c.wordsPath);
+    changes.push({ path: f.path, mode: f.mode || '100644', text: c.text }, { path: c.wordsPath, mode: '100644', text: c.wordsText });
+    pieces += c.pieces.length;
+    components++;
+  }
+  left.sort((x, y) => (x.path < y.path ? -1 : 1));
+  return { report, changes, react: { pieces, files: components, left } };
+}
+
+// ── What the owner is told ───────────────────────────────────────────────────
+
+const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+const listOf = (parts) => (parts.length < 3 ? parts.join(' and ') : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`);
+
+/**
+ * Who shows the site, when that is Lovable or Bolt itself: 'Lovable', 'Bolt' or
+ * null. There a change in the repository reaches the site only when somebody
+ * presses Publish. `said` is what the owner answered ('lovable', 'bolt'), which
+ * is the only way to know it for a site on a domain of its own.
+ */
+export function publisherOf(origin, said = null) {
+  if (said === 'lovable') return 'Lovable';
+  if (said === 'bolt') return 'Bolt';
+  let host = '';
+  try { host = new URL(String(origin || '')).hostname.toLowerCase(); } catch { return null; }
+  const on = (d) => host === d || host.endsWith(`.${d}`);
+  return on('lovable.app') || on('lovableproject.com') ? 'Lovable' : on('bolt.host') ? 'Bolt' : null;
+}
+
+const WHY_LEFT = [
+  [['fromCode'], 'comes from a database or is worked out by the app', 'come from a database or are worked out by the app'],
+  [['otherPart'], 'is handed from one part of the app to another', 'are handed from one part of the app to another'],
+  [['inList'], 'is in a list Kiln cannot follow safely', 'are in lists Kiln cannot follow safely'],
+  [['mixed', 'withTags', 'otherTag', 'odd', 'outside'], 'stands where Kiln cannot mark it safely', 'stand where Kiln cannot mark them safely'],
+];
+/** What stays in the code, and why: '' when nothing does. */
+export function reactLeftSentence(report) {
+  const parts = WHY_LEFT.map(([keys, one, many]) => [keys.reduce((n, k) => n + (Number(report.left[k]) || 0), 0), one, many]).filter(([n]) => n);
+  const k = parts.reduce((n, p) => n + p[0], 0);
+  if (!k) return '';
+  if (parts.length === 1) return k === 1 ? `1 more text stays in the code, because it ${parts[0][1]}.` : `${k} more texts stay in the code, because they ${parts[0][2]}.`;
+  return `${k} more texts stay in the code: ${listOf(parts.map(([n, one, many]) => `${n} ${n === 1 ? one : many}`))}.`;
+}
+const couldNotRead = (n) => `Kiln could not read ${count(n, 'file', 'files')} of this app, so ${n === 1 ? 'it is' : 'they are'} not counted.`;
+
+/** The sentences under the report, when there is nothing Kiln can move. */
+export function reactReportSentences(report) {
+  if (report.blocked) return ['This app is set up in a way that does not let Kiln move its words out of the code. Nothing was changed. A developer can allow it: with "resolveJsonModule": true in tsconfig.json, the app\'s code can read the files Kiln edits.'];
+  const marked = Number(report.left.marked) || 0;
+  const out = [marked
+    ? `Kiln has nothing more to mark by itself in this app. ${count(marked, 'text can', 'texts can')} be edited already.`
+    : 'Kiln found no text in this app\'s code that it can mark by itself.'];
+  const left = reactLeftSentence(report);
+  if (left) out.push(left);
+  if (report.unread.length) out.push(couldNotRead(report.unread.length));
+  return out;
+}
+
+/** What the owner reads before the change is made. */
+export function reactBeforeSentences(plan) {
+  const { pieces: n, files: f } = plan.react;
+  const out = [`Kiln will move ${count(n, 'text', 'texts')} out of ${count(f, 'file', 'files')} of this app's code into ${f === 1 ? 'a file' : 'files'} it can edit, and leave ${n === 1 ? 'it' : 'each one'} showing in the same place. Your pages will look the same. Press Mark them to make this change.`];
+  const left = reactLeftSentence(plan.report);
+  if (left) out.push(left);
+  if (plan.report.unread.length) out.push(couldNotRead(plan.report.unread.length));
+  return out;
+}
+
+/** What they read after it is made. `publisher` is publisherOf's answer. */
+export function reactAfterSentences(plan, { publisher = null } = {}) {
+  const { pieces: n, left } = plan.react;
+  const it = n === 1 ? 'it' : 'any of them';
+  const out = [`${count(n, 'text', 'texts')} can now be edited. ${publisher
+    ? `This change goes live when you press Publish in ${publisher}. Then open your site's address with /kiln at the end, sign in and click ${it}.`
+    : `Your site is building again. When it is done, open your site's address with /kiln at the end, sign in and click ${it}.`}`];
+  if (publisher) out.push(`Each edit you save in Kiln also goes live when you press Publish in ${publisher}.`);
+  const stays = reactLeftSentence(plan.report);
+  if (stays) out.push(stays);
+  if (left.length) out.push(`Kiln left ${count(left.length, 'file as it was', 'files as they were')}, because it could not be sure the change was safe there.`);
+  return out;
+}
+
+/** What a person reads before Kiln is added: what the one change will be. `add` and `lines` are the paths of new and changed files. */
+export function reactBefore({ name, publicDir, signIn }, { add, lines }) {
+  const files = !add.length ? '' : add.every(p => p === signIn.path) ? `its sign-in page, ${signIn.path},` : `its own files to the ${publicDir} folder${signIn.path.startsWith(`${publicDir}/`) || !add.includes(signIn.path) ? '' : `, its sign-in page, ${signIn.path},`}`;
+  const two = !lines.length ? '' : `two lines to ${listOf(lines)}`;
+  return `This is a React app, built with ${name}. Kiln will add ${[files, two].filter(Boolean).join(' and ')}. Your pages and your words stay as they are. Press Add Kiln to make this change.`;
+}
+
+/** What a person reads once Kiln is in the app's repository. */
+export function reactAfter({ publisher = null, hosted = false } = {}) {
+  return [
+    publisher ? `Kiln is in your repository. It goes live when you press Publish in ${publisher}. Then open your site's address with /kiln at the end and sign in.`
+      : hosted ? 'Kiln is in your repository.'
+        : 'Kiln is in your repository. Your host is building the site again, which usually takes a minute or two. Then open your site\'s address with /kiln at the end and sign in.',
+    'Nothing on your pages can be edited yet. Press Mark what can be edited, and Kiln shows which texts it can take.',
+  ];
+}

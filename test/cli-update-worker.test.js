@@ -128,7 +128,7 @@ test('KLR-11 update --worker: wrangler.toml is never touched, and package.json o
   await run(s, ['update', '--worker'], ['y', 'n']);
   assert.equal(s.read('kiln-worker/wrangler.toml'), TOML);
   const pj = JSON.parse(s.read('kiln-worker/package.json'));
-  assert.deepEqual(pj.dependencies, { parse5: '^8.0.0', yaml: '^2.0.0' }, 'yaml was added; parse5 was left as it was');
+  assert.deepEqual(pj.dependencies, { parse5: '^8.0.0', yaml: '^2.0.0', '@babel/parser': '^7.29.21' }, 'yaml and the parser of React code were added; parse5 was left as it was');
   assert.deepEqual(s.ran(), ['npm install --no-audit --no-fund (in kiln-worker)'], 'the new dependency is installed in the worker folder; nothing is deployed');
   // Nothing outside the worker folder changed.
   assert.ok(!s.has('assets/kiln.js'), 'the editor is the other command');

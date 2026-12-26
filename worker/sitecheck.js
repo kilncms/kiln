@@ -29,7 +29,8 @@
  * The route is in cloud.js (GET /cloud/sites/check).
  */
 
-import { planPrepare, publicPlan, prepareSentence, withKilnTags, SETUP_COMMAND, settingsEntry, withPreview } from './prepare.js';
+import { publisherOf } from '../src/react-app.js';
+import { planPrepare, planPrepareReact, publicPlan, prepareSentence, withKilnTags, SETUP_COMMAND, settingsEntry, withPreview } from './prepare.js';
 import { membersArea, MEMBERS_OFF_SENTENCE } from './hosting.js';
 
 const GH = 'https://api.github.com';
@@ -272,6 +273,19 @@ function repositoryLines(plan, { repo, installUrl, canAdd }) {
       : 'Kiln can add what is missing once editing is switched back on for this site.');
     return [reach, line('files', false, said.join(' '), canAdd ? { fix: { action: 'prepare', label: 'Add Kiln to this site' } } : {})];
   }
+  if (plan.kind === 'react' && plan.added) {
+    // An app React draws: the file that writes <body> says whether every page loads the editor.
+    const { state, files, changes } = plan.added;
+    if (state === 'prepared') return [reach, line('files', true, `Kiln's files are in ${repo}, and ${some(plan.app.shells.map(s => s.path), plan.app.shells.length)} loads the editor, so every page of the app does.`)];
+    if (state === 'ready') {
+      const said = [];
+      if (changes.length) said.push(`${some(changes.map(c => c.path), changes.length)} ${changes.length === 1 ? 'does' : 'do'} not have the two lines that load the editor.`);
+      if (files.add.length) said.push(`${files.add.length === 1 ? 'This file is' : 'These files are'} missing from ${repo}: ${some(files.add, files.add.length, 8)}.`);
+      said.push(canAdd ? 'Press the button and Kiln shows you the change, then adds what is missing.' : 'Kiln can add what is missing once editing is switched back on for this site.');
+      return [reach, line('files', false, said.join(' '), canAdd ? { fix: { action: 'prepare', label: 'Add Kiln to this site' } } : {})];
+    }
+    return [reach, line('files', null, `Not checked. ${prepareSentence(state, { repo })}`, { command: SETUP_COMMAND })];
+  }
   if (plan.state === 'built' || plan.state === 'too_big') {
     const why = plan.state === 'built'
       ? `This site is built by ${plan.generator || 'a site generator'} before it is published, so its pages are made from other files and Kiln cannot tell from the repository whether each page loads the editor.`
@@ -289,7 +303,7 @@ async function settingsLine(plan, { token, repo, worker, hosted = false }) {
   const file = await readSettings(token, repo, plan);
   if (file.failed) return line('settings', null, 'Not checked: GitHub did not answer just now. Please check again in a minute.');
   if (file.missing) {
-    const how = plan.state === 'built' || plan.state === 'too_big' ? 'The setup tool writes it.' : 'It is added along with Kiln\'s other files (the line above).';
+    const how = plan.kind !== 'react' && (plan.state === 'built' || plan.state === 'too_big') ? 'The setup tool writes it.' : 'It is added along with Kiln\'s other files (the line above).';
     return line('settings', null, `Not checked, because the settings file (${CONFIG_FILE}) is not in the repository yet. ${how}`);
   }
   const theirWorker = named(file.text, 'worker'), theirRepo = named(file.text, 'repo');
@@ -354,7 +368,10 @@ async function liveLines(home, base, plan, timeoutMs, hosted = false) {
   }
   const inRepo = plan.state === 'prepared';
   const builtElsewhere = plan.state === 'built' || plan.state === 'too_big';
+  const publisher = plan.kind === 'react' ? publisherOf(base) : null;
   const next = inRepo ? notPublished
+    : publisher ? `If Kiln is in the repository, press Publish in ${publisher}, then check again.`
+    : plan.kind === 'react' ? 'If Kiln is in the repository, wait for your host to publish it, then check again. If it is not, press Add Kiln first.'
     : builtElsewhere ? 'Run the setup tool in the site\'s folder, publish the site, and check again.'
     : hosted ? 'Add Kiln to the repository first (see the line about the repository above). Kiln publishes it in a few seconds. Then check again.'
     : 'Add Kiln to the repository first (see the line about the repository above), wait for your host to publish it, and check again.';
@@ -482,6 +499,8 @@ export async function checkSite({ token, repo, origin, worker, installUrl = INST
       down ? null : visit(`${base}/`, { read: true, timeoutMs }),
     ]);
     unread = plan.state === 'no_access' || plan.state === 'github';
+    // What adding Kiln would still change in an app React draws: nothing, once it is there.
+    if (plan.kind === 'react') plan.added = await planPrepareReact({ token, repo, worker, site: plan });
     checks.push(...repositoryLines(plan, { repo, installUrl, canAdd }));
     checks.push(await settingsLine(plan, { token, repo, worker, hosted: hosted || !!down }));
     if (down) {
