@@ -21,13 +21,15 @@ for (const [name, n] of [['build-old', 1], ['build-addresses', 2]]) {
     await step(w, name, async () => {
       const v = await w.person(null);
       await v.page.goto(ORIGIN, { waitUntil: 'networkidle' });
+      const picture = async () => { await v.page.locator('.bread img').scrollIntoViewIfNeeded(); await v.page.waitForTimeout(500); };
+      await picture();
       let all = await look(v.page);
       const own = all.filter(x => x.ref.startsWith(`${file}#`));
       check(`${name}: every place holds what is shown there`, own.length === 13 && right(all), JSON.stringify(all));
       check(`${name}: the list and the page of one bread name the same place`, at(all, 'span', '/breads/1/name') && at(all, 'h3', '/breads/1/name') && at(all, 'p', '/breads/1/text') && at(all, 'li', '/breads/1/days/0'), JSON.stringify(own.map(x => x.ref)));
       check(`${name}: a filtered list keeps its own numbers`, at(all, 'p', '/breads/2/text'));
       await v.press(v.page.locator('#show-white'));
-      await v.page.waitForTimeout(300);
+      await picture();
       all = await look(v.page);
       check(`${name}: another bread chosen, other places`, at(all, 'h3', '/breads/0/name') && at(all, 'img', '/breads/0/photo/src') && at(all, 'li', '/breads/0/days/1') && right(all), JSON.stringify(all));
       if (kind === 'start') {

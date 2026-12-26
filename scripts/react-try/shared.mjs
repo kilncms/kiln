@@ -45,7 +45,8 @@ export default function BreadList() {
   );
 }
 `;
-const detail = (from) => `import { bakery, breads } from "${from}";
+// Next.js asks for a plain picture of the first page ahead of time, also while another page is open, and Chromium warns of it: so it is lazy there.
+const detail = (from, kind) => `import { bakery, breads } from "${from}";
 
 export default function BreadDetail({ slug }: { slug: string }) {
   const bread = breads.find((b) => b.slug === slug);
@@ -54,7 +55,7 @@ export default function BreadDetail({ slug }: { slug: string }) {
     <article className="bread">
       <h3>{bread.name}</h3>
       <p>{bread.text}</p>
-      <img src={bread.photo} alt="" width={120} height={90} />
+      <img src={bread.photo} alt="" width={120} height={90}${kind === 'next' ? ' loading="lazy"' : ''} />
       <ul>{bread.days.map((d) => <li key={d}>{d}</li>)}</ul>
       <a href={\`tel:\${bakery.contact.phone}\`}>Call</a>
       <small>{bakery.contact.hours}</small>
@@ -94,7 +95,7 @@ export function withShared(kind, files) {
   files[`${folder}breads.ts`] = list(kind);
   if (kind !== 'next') files[`${folder}types.ts`] = type;
   files[`${root}components/BreadList.tsx`] = first + listed(from);
-  files[`${root}components/BreadDetail.tsx`] = detail(from);
+  files[`${root}components/BreadDetail.tsx`] = detail(from, kind);
   change(page, '<Shelf />', '<Shelf />\n      <BreadList />');
   change(page, 'import Shelf', `import BreadList from "${{ next: '@/', start: '../', vite: './' }[kind]}components/BreadList";\nimport Shelf`);
   if (kind !== 'start') return;
