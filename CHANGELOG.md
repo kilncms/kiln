@@ -69,6 +69,9 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A picture for shared links is written with its whole address and as a JPEG. A path alone, as before, is ignored by most
   services that show a shared link.
 - In the Suggestions panel one very long word pushed Review, Decline and Approve out of reach.
+- **Mark what can be edited**, in an app made with Lovable, Bolt or v0: a text that the code spells out as a type
+  (`"Bread" as const`) stays in the code now, because moving it stopped the app's build where that checks types, and a
+  part the AI wrote anew under Kiln's old marks can be marked again.
 - (Self-hosting) The package for `npm create` left out some of the files the service imports.
 
 ## [0.21.1] - 2026-12-26

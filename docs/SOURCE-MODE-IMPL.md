@@ -534,13 +534,30 @@ is the contract now.
   `filter`, `find`, `[key]`, props of the app's own components, `useState`, a
   TanStack loader. A field that is compared, put into an address, a class, a key
   of another list, an id or an unknown call is left out; a list that goes where
-  it cannot be followed is left out whole. The app's tests do not count. Modules
-  run outside the build (`scripts/`, `*.config.*`, …) that import a list keep it
-  in the code. If one module could not be read, no list is taken.
+  it cannot be followed is left out whole. The app's tests do not count. If one
+  module could not be read, no list is taken.
+  - *Each string for itself.* `pages[key].title` and `pages.home.title` are the
+    same words: what one use forbids holds for the other.
+  - *Tools.* A module that a tool runs outside the build (`scripts/`,
+    `*.config.*`, one named in a script of `package.json`, one beside `src/` that
+    nobody imports) keeps every list it reaches, through as many files as it
+    takes, in the code: a plain Node fails at the import of a `.json` file.
+  - *Names it cannot see through.* A path that is put together (`import(\`…${n}\`)`),
+    a pattern of files, an unknown short name, `?raw`, and an `.mdx` file keep the
+    lists they may mean in the code.
+  - *Types.* A string under `as const`, or a const that is only a string, is its
+    own type. It stays where it goes to a written type that does not take any
+    string, or to one that cannot be read (`fits`).
+  - *JSON.* `JSON.stringify` is harmless in a script of type
+    `application/ld+json` and nowhere else.
+  - *Promises.* What an async function answers with is followed after `await`;
+    a `.then`, or anything else that is given the promise, spoils it.
 - **How a mark names the item.** The number of the `map`; for an item that was
-  looked up or filtered, `${services.indexOf(service)}`; for a copy a loader
-  hands on, `${services.findIndex((k) => k.slug === service.slug)}`, by a field
-  whose values are all different and stay in the code. A copy that is not found
+  looked up or filtered, or stands in a list that was copied (it may be sorted
+  where it stands), `${services.indexOf(service)}`; for a copy of the item, as a
+  loader hands it on, a Next.js page to a `"use client"` part, or a server
+  action to whoever calls it, `${services.findIndex((k) => k.slug ===
+  service.slug)}`, by a field whose values are all different and stay in the code. A copy that is not found
   gives `-1`, which names no place, so the editor offers nothing there. An
   element that may show one of two lists gets no mark.
 - **Lists as objects.** With `noUncheckedIndexedAccess` a list in JSON would not
@@ -554,6 +571,11 @@ is the contract now.
   string in the list; the place must be the very one there. Every text of a
   module must be named by some mark (`namedElsewhere`). If one file fails, its
   lists are taken out of the plan and all is worked out again.
+- **Marks that lead nowhere** (`deadMarks`). A list the AI wrote anew has its
+  words in the code again, and the pages kept their marks. A mark whose words
+  file the file of its list does not import, or that no file of the app names at
+  all, is read as if it were not there, and written anew. The old words file is
+  left as it is.
 - **Limits.** The service reads the other modules only when all of them, with
   the components, are at most `MAX_REACT_FILES` files and `MAX_REACT_TOTAL`
   bytes and none is larger than `MAX_REACT_MODULE_BYTES`. Otherwise the pass
