@@ -684,7 +684,7 @@ Two things to know:
   editor publishes). Style blocks with your site's stylesheet; keep behavior in your
   site's own JS, keyed off classes.
 
-## Videos and maps
+## Videos, maps and booking pages
 
 - **Add one.** In the editor, press **＋ Add a section** in the Kiln menu, choose
   **Video** or **Map**, and click where it should go. For a video, paste its link
@@ -701,6 +701,11 @@ Two things to know:
   map on a website. Kiln uses YouTube's address without cookies until the video is
   played, and asks Vimeo not to track. If your site has a privacy page, name them
   there.
+- **A booking page.** You, the owner, also have **Booking page** there: paste the link to
+  your page on Calendly, Cal.com, Acuity (`app.acuityscheduling.com` or `….as.me`) or a
+  Google Calendar, and visitors pick a time on your page. What they type goes to that
+  service and not to Kiln, so name it on your privacy page. An invited editor can neither
+  add one nor change where it leads.
 - **No other website can be shown this way.** The service refuses a frame from any
   other address when an invited editor saves it. You can still put any embed code
   into the page's file yourself.

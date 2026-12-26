@@ -10655,7 +10655,15 @@ function pickCandidate(target) {
   return null;
 }
 
-/** Add a NEW section to the page: a gallery, events, a video, a map or a form (distinct from make-editable,
+/** What this person can add, in one line: a booking page and a form are the owner's (the demo has the first). */
+function addsWords() {
+  const kinds = ['a gallery', 'events', 'a video', 'a map'];
+  if (mode === 'admin' || cfg.sandbox) kinds.push('a booking page');
+  if (state.formsOn && mode === 'admin' && !cfg.sandbox) kinds.push('a form');
+  return `Add a section: ${kinds.slice(0, -1).join(', ')} or ${kinds.at(-1)}`;
+}
+
+/** Add a NEW section to the page: a gallery, events, a video, a map, a booking page or a form (distinct from make-editable,
  *  which annotates EXISTING content). Inserts a starter block, staged for Publish. */
 function addSectionFlow() {
   const m = modal(`
@@ -10670,6 +10678,8 @@ function addSectionFlow() {
         <span><strong>Video</strong><br><small>From YouTube or Vimeo; visitors play it on the page.</small></span></label>
       <label class="kiln-role"><input type="radio" name="kiln-add-kind" value="map">
         <span><strong>Map</strong><br><small>Shows where you are; visitors can zoom in and get directions.</small></span></label>
+      ${mode === 'admin' || cfg.sandbox ? `<label class="kiln-role"><input type="radio" name="kiln-add-kind" value="booking">
+        <span><strong>Booking page</strong><br><small>Your Calendly, Cal.com, Acuity or Google Calendar; visitors pick a time on the page.</small></span></label>` : ''}
       ${state.formsOn && mode === 'admin' && !cfg.sandbox ? `<label class="kiln-role"><input type="radio" name="kiln-add-kind" value="form">
         <span><strong>Form</strong><br><small>Visitors fill it in and send it; Kiln emails each entry to you.</small></span></label>` : ''}
     </div>
@@ -10745,7 +10755,7 @@ function insertNewSection(kind, anchor) {
   const look = like ? headingVars(getComputedStyle(like)) : '';
   // Kiln's own plain look for it, unless the site has styles for an event of its own.
   const plain = !siteStyles('kiln-event');
-  if (kind === 'video' || kind === 'map') return addFrame(kind, { look, plain }, (html, key) => {
+  if (kind === 'video' || kind === 'map' || kind === 'booking') return addFrame(kind, { look, plain }, (html, key) => {
     const box = document.createElement('div'); box.innerHTML = html.trim();
     const node = box.firstElementChild;
     stageSectionInsert({ node, html, key, anchor });
@@ -11526,7 +11536,7 @@ function mayChangeFrames() {
 
 /** Boot the block library + section chrome (blocks.js gates itself by feature/scope). */
 function bootBlocks() {
-  initFrames({ state, cfg, modal, setStatus, escapeHtml, isKilnChrome, mayChange: mayChangeFrames, pushUndoEntry, refreshPublishButton,
+  initFrames({ state, cfg, owner: mode === 'admin' || !!cfg.sandbox, modal, setStatus, escapeHtml, isKilnChrome, mayChange: mayChangeFrames, pushUndoEntry, refreshPublishButton,
     pageText: () => (state.page?.text ? applyStructural(state.page.text) : null) });
   initBlocks({ state, cfg, mode, hasFeature, pageInScope, keyInScope, modal, setStatus, escapeHtml, stopped,
     isKilnChrome, decorateField, setupRepeat, pushUndoEntry, refreshPublishButton, stageSectionInsert,
@@ -11923,7 +11933,7 @@ async function signOut() {
 }
 
 function renderAdminBar() {
-  initPalette({ state, cfg, mode, formsOn: () => state.formsOn, pageInScope, keyInScope, humanizeKey, listSitePages, modal, setStatus, escapeHtml, stopped,
+  initPalette({ state, cfg, mode, pageInScope, keyInScope, humanizeKey, listSitePages, modal, setStatus, escapeHtml, stopped,
     openDeleted: offersDeletedPages({ mode, gh: state.gh, sandbox: cfg.sandbox }) ? () => deletedPagesPanel(deletedDeps()) : null,
     openWholeSite: takesWholeSiteBack() ? openWholeSite : null,
     openSiteCheck: takesWholeSiteBack() ? openSiteCheck : null,
@@ -11983,7 +11993,7 @@ function renderAdminBar() {
         <button id="kiln-pagesettings" class="kiln-fab-item">Page settings</button>
         <button id="kiln-history" class="kiln-fab-item">History &amp; restore</button>
         <button id="kiln-comments" class="kiln-fab-item">💬 Comments</button>
-        ${canMakeEditable() ? `<button id="kiln-addsection" class="kiln-fab-item">＋ Add a section</button>` : ''}
+        ${canMakeEditable() ? `<button id="kiln-addsection" class="kiln-fab-item" title="${addsWords()}">＋ Add a section</button>` : ''}
       ${canMakeEditable() ? '<button id="kiln-makeblock" class="kiln-fab-item">✨ Make text/images editable</button>' : ''}
       </div>
       <div class="kiln-fab-group">
@@ -12310,7 +12320,7 @@ function renderTopBar() {
     <button id="kiln-findreplace" class="kiln-btn-ghost">Replace</button>
     <button id="kiln-history" class="kiln-btn-ghost">History</button>
     <button id="kiln-comments" class="kiln-btn-ghost">💬 Comments</button>
-    ${canMakeEditable() ? `<button id="kiln-addsection" class="kiln-btn-ghost" title="Add a section: a gallery, events, a video${state.formsOn ? ', a map or a form' : ' or a map'}">＋ Add</button>` + '<button id="kiln-makeblock" class="kiln-btn-ghost" title="Make text/images editable">✨ Editable</button>' : ''}${mode === 'admin' || cfg.sandbox ? '<button id="kiln-suggestions" class="kiln-btn-ghost" title="Review suggested changes">Suggestions <span id="kiln-sug-badge" hidden></span></button>' : ''}<button id="kiln-mysuggestions" class="kiln-btn-ghost" hidden>${escapeHtml(MY_TITLE)}</button>${mode === 'admin' || cfg.sandbox ? '<button id="kiln-invite" class="kiln-btn-ghost">People</button>' : ''}
+    ${canMakeEditable() ? `<button id="kiln-addsection" class="kiln-btn-ghost" title="${addsWords()}">＋ Add</button>` + '<button id="kiln-makeblock" class="kiln-btn-ghost" title="Make text/images editable">✨ Editable</button>' : ''}${mode === 'admin' || cfg.sandbox ? '<button id="kiln-suggestions" class="kiln-btn-ghost" title="Review suggested changes">Suggestions <span id="kiln-sug-badge" hidden></span></button>' : ''}<button id="kiln-mysuggestions" class="kiln-btn-ghost" hidden>${escapeHtml(MY_TITLE)}</button>${mode === 'admin' || cfg.sandbox ? '<button id="kiln-invite" class="kiln-btn-ghost">People</button>' : ''}
     <button id="kiln-settings" class="kiln-btn-ghost">Settings</button>
     <button id="kiln-help" class="kiln-btn-ghost" data-href="${escapeHtml(helpLink())}" title="Opens the guide in a new tab">Help</button>
     <button id="kiln-draft" class="kiln-btn-ghost" hidden>Draft</button>

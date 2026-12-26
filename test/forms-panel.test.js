@@ -107,10 +107,9 @@ test('finding 3: with forms off the editor asks nothing about forms, waits on no
   for (const a of asks) assert.ok(MAIN.slice(0, MAIN.indexOf(a)).endsWith('within('), a);
   // Where forms are off, nothing says there is one.
   assert.ok(MAIN.includes('＋ Add a section</button>'));
-  assert.ok(MAIN.includes("title=\"Add a section: a gallery, events, a video${state.formsOn ? ', a map or a form' : ' or a map'}\""));
-  assert.ok(PALETTE.includes("{ id: 'kiln-addsection', label: 'Add a section: a gallery, events, a video or a map', withForms: 'Add a section: a gallery, events, a video, a map or a form' }"));
-  assert.match(PALETTE, /a\.withForms && deps\.formsOn && deps\.formsOn\(\) \? a\.withForms : a\.label/);
-  assert.match(MAIN, /initPalette\(\{ state, cfg, mode, formsOn: \(\) => state\.formsOn,/);
+  assert.equal(MAIN.match(/title="\$\{addsWords\(\)\}"/g).length, 2, 'both places say what can be added');
+  assert.match(MAIN, /if \(state\.formsOn && mode === 'admin' && !cfg\.sandbox\) kinds\.push\('a form'\);/);
+  assert.match(PALETTE, /\(a\.says && el\.title\) \|\| a\.label/);
 });
 
 test('finding 9: where forms are off a form on the page is left alone; a removed form is called that', () => {

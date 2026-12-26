@@ -17,8 +17,8 @@ const ACTIONS = [
   { id: 'kiln-siteicon', label: 'Site icon: the small picture in a browser’s tab' },
   { id: 'kiln-pagesettings', label: 'Page settings' },
   { id: 'kiln-makeblock', label: 'Make text or images editable' },
-  // `withForms`: its words where the service says this site may have forms (deps.formsOn).
-  { id: 'kiln-addsection', label: 'Add a section: a gallery, events, a video or a map', withForms: 'Add a section: a gallery, events, a video, a map or a form' },
+  // `says`: what this person can add is in the button's own title.
+  { id: 'kiln-addsection', label: 'Add a section', says: true },
   { id: 'kiln-suggestions', label: 'Suggestions' },
   { id: 'kiln-mysuggestions', label: 'My suggestions' },
   { id: 'kiln-comments', label: 'Comments' },
@@ -219,7 +219,7 @@ function actionRows() {
   for (const a of ACTIONS) {
     const el = document.getElementById(a.id);
     if (!el || el.disabled || getComputedStyle(el).display === 'none') continue;
-    const label = a.withForms && deps.formsOn && deps.formsOn() ? a.withForms : a.label;
+    const label = (a.says && el.title) || a.label;
     rows.push({ name: label, text: label, run: () => el.click() });
   }
   return rows;

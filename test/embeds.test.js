@@ -80,6 +80,30 @@ test('no other frame gets through, however it is dressed', () => {
 
 import { changeFrame, framesIn, frameRow, frameSection, readTyped } from '../src/editor/video-map.js';
 import { embedLink } from '../src/embeds.js';
+
+test('a booking page is shown from its own link, and only the owner can put one on a page', () => {
+  const inline = 'embed_type=Inline&embed_domain=1', plan = 'https://calendar.google.com/calendar/appointments/schedules/AcZssZ0abc_DEF-123';
+  for (const [typed, src, back = typed] of [
+    ['https://calendly.com/rosa-mill/tour', `https://calendly.com/rosa-mill/tour?${inline}`], ['calendly.com/rosa-mill', `https://calendly.com/rosa-mill?${inline}`, 'https://calendly.com/rosa-mill'],
+    ['https://calendly.com/d/abc-123-xyz/tour?month=2027-01', `https://calendly.com/d/abc-123-xyz/tour?month=2027-01&${inline}`],
+    ['https://cal.com/rosa/tour', 'https://cal.com/rosa/tour'], ['https://cal.com/team/mill/tour', 'https://cal.com/team/mill/tour'],
+    ['https://app.acuityscheduling.com/schedule.php?owner=123456', 'https://app.acuityscheduling.com/schedule.php?owner=123456'], ['https://rosasmill.as.me/', 'https://rosasmill.as.me/'],
+    [plan, `${plan}?gv=true`, `${plan}?gv=true`], ['<iframe src="https://calendar.google.com/calendar/embed?src=a%40group.calendar.google.com&amp;ctz=America%2FNew_York" width="800"></iframe>', 'https://calendar.google.com/calendar/embed?src=a%40group.calendar.google.com&ctz=America%2FNew_York', null],
+  ]) {
+    assert.deepEqual(embedFrom(typed), { kind: 'booking', src }, typed);
+    assert.equal(embedKind(src), 'booking', src);
+    if (back) assert.equal(embedLink(src), back);
+    assert.equal(isEmbed([{ name: 'src', value: src }]), false, `not for an invited editor: ${src}`);
+    const page = (frame) => `<!doctype html><html><head><title>x</title></head><body><main><h1>Hi</h1>${frame}</main></body></html>`, frame = `<iframe src="${src.replace(/&/g, '&amp;')}" title="Book"></iframe>`;
+    assert.ok(checkDocumentWrite(page(''), page(frame)), 'the service refuses a new one');
+    assert.equal(checkDocumentWrite(page(frame), page(frame).replace('Hi', 'Hello')), null, 'and lets an editor change the words of a page that has one');
+  }
+  assert.deepEqual(embedFrom('https://calendar.app.google/AbCdEf123'), { error: 'short_map' });
+  for (const no of ['https://calendly.com/', 'https://calendly.com.evil.example/rosa', 'https://evil.example/?u=calendly.com/rosa', 'https://app.acuityscheduling.com/schedule.php?owner=x', 'https://a.b.as.me/', 'https://calendar.google.com/calendar/u/0/r', 'http://user:pw@calendly.com/rosa']) assert.equal(embedFrom(no).src, undefined, no);
+  assert.match(readTyped('booking', 'https://youtu.be/dQw4w9WgXcQ').problem, /not a link to a booking page/);
+  assert.match(readTyped('video', 'https://calendly.com/rosa').problem, /not a link to a video/);
+  assert.match(frameSection({ kind: 'booking', src: 'https://cal.com/rosa/tour', key: 'booking_1', title: 'Book' }), /height:720px/);
+});
 import { indexHtml, removeKilnSection } from '../src/engine.js';
 
 const A = 'https://www.youtube.com/embed/aaaaaaaaaaa?rel=0&controls=0', FILE = `<!doctype html>

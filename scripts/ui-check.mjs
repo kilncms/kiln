@@ -5041,7 +5041,7 @@ async function asInvited(browser, size, source, { keys = [], scopeMode = null, s
     if (u.origin === ORIGIN && u.pathname === pagePath && req.method() === 'GET') return route.fulfill({ contentType: 'text/html; charset=utf-8', body: w.current });
     if (u.origin === ORIGIN || u.protocol === 'data:' || u.protocol === 'blob:') return route.continue();
     // the player and the map, played here: a page that says which one it is
-    if (/youtube|vimeo|google|openstreetmap/.test(u.hostname) && req.frame().parentFrame()) return route.fulfill({ contentType: 'text/html', body: `<body style="margin:0;background:#223;color:#fff;font:600 16px sans-serif;display:grid;place-items:center;height:100vh">${u.hostname}</body>` });
+    if (/youtube|vimeo|google|openstreetmap|calendly/.test(u.hostname) && req.frame().parentFrame()) return route.fulfill({ contentType: 'text/html', body: `<body style="margin:0;background:#223;color:#fff;font:600 16px sans-serif;display:grid;place-items:center;height:100vh">${u.hostname}</body>` });
     if (u.origin !== WORKER) return route.abort();
     const p = decodeURIComponent(u.pathname);
     if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: { 'Access-Control-Allow-Origin': ORIGIN, 'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-Kiln-Session', 'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE' } });
@@ -5102,11 +5102,13 @@ async function runVideosMaps(browser, size) {
   const said = async (page) => ((await page.locator('#kiln-frame-say').innerText().catch(() => '')) || '').trim();
   const undo = async (page, back = true) => { await page.evaluate((b) => document.getElementById(b ? 'kiln-undo-btn' : 'kiln-redo-btn').click(), back); await page.waitForTimeout(200); };
   /** "Add a section", one kind of it, at the end of the page. */
+  let asked = '';
   const add = async (page, kind) => {
     if (!(await page.locator('#kiln-addsection').filter({ visible: true }).count())) { await press(page, page.locator('#kiln-fab')); await page.waitForTimeout(300); }
     await press(page, page.locator('#kiln-addsection').filter({ visible: true }).first());
     await press(page, card(page).locator('label.kiln-role', { has: page.locator(`input[value="${kind}"]`) }));
     if (kind === 'video') await shot(page, '3-kinds');
+    asked = await page.locator('input[name="kiln-add-kind"]').evaluateAll(xs => xs.map(x => x.value).join());
     await press(page, page.locator('#kiln-add-go'));
     await press(page, page.locator('#kiln-spot-end'));
     await page.locator('#kiln-frame-link').waitFor({ state: 'visible', timeout: 5000 });
@@ -5151,6 +5153,7 @@ async function runVideosMaps(browser, size) {
     await page.locator('.kiln-added').last().scrollIntoViewIfNeeded(); await page.waitForTimeout(400);
     await shot(page, '5-video-on-page');
     await add(page, 'map');
+    check(scope, 'an invited editor is not offered a booking page', asked === 'gallery,events,video,map', asked);
     check(scope, 'the map asks for an address', /Address/.test(await card(page).innerText()));
     await link.fill('12 Main St, Atlanta');
     await page.waitForTimeout(800);
@@ -5209,6 +5212,16 @@ async function runVideosMaps(browser, size) {
     await page.waitForTimeout(400);
     const b = await box(page.locator('.kiln-added iframe').last());
     check(scope, 'the demo: a tall video is added in a tall shape, and nothing is sent', b.height > b.width * 1.6 && w.puts.length === 0 && errors.length === 0, `${JSON.stringify(b)} ${errors.join(' | ')}`);
+    await add(page, 'booking');
+    await page.locator('#kiln-frame-link').fill('https://youtu.be/dQw4w9WgXcQ');
+    await press(page, page.locator('#kiln-frame-go'));
+    check(scope, 'a booking page: a link to something else is refused where it was typed', /not a link to a booking page/.test(await said(page)));
+    await page.locator('#kiln-frame-link').fill('https://calendly.com/rosa-mill/tour');
+    await page.waitForTimeout(800);
+    await shot(page, '9-booking');
+    await press(page, page.locator('#kiln-frame-go'));
+    await page.waitForTimeout(400);
+    check(scope, 'its calendar is on the page, with a button of its own', (await sources(page)).at(-1) === 'https://calendly.com/rosa-mill/tour?embed_type=Inline&embed_domain=1' && (await page.locator('.kiln-frame-change', { hasText: 'Change booking page' }).count()) === 1, (await sources(page)).join(' '));
     await context.close();
   }
 }
@@ -6270,7 +6283,7 @@ async function runForms(browser, size) {
     const item = `${await words(page.locator('#kiln-addsection').first())} ${(await page.locator('#kiln-addsection').first().getAttribute('title')) || ''}`;
     await addSection(page);
     const k = await kinds(page);
-    check(scope, `forms off (${why}): Add a section asks the service nothing about forms and offers no Form`, w.gets === 0 && !k.includes('form') && k.join() === 'gallery,events,video,map', `${w.gets} ask(s); ${k.join(', ')}`);
+    check(scope, `forms off (${why}): Add a section asks the service nothing about forms and offers no Form`, w.gets === 0 && !k.includes('form') && k.join() === 'gallery,events,video,map,booking', `${w.gets} ask(s); ${k.join(', ')}`);
     check(scope, `forms off (${why}): its menu item says what it opens, with no word of a form`, /Add a section/.test(item) && /a map/.test(item) && !/form/i.test(item), `"${item}"`);
     if (why === 'a 404') await shot(page, '1-off-add-a-section');
     check(scope, `forms off (${why}): no script errors and nothing sent`, errors.length === 0 && w.posts.length === 0 && w.blocked.length === 0, [...errors, ...w.blocked].join(' | ').slice(0, 200));

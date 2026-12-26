@@ -1,6 +1,6 @@
 /**
- * Videos and maps on the page: "Add a video", "Add a map", and "Change video"
- * on one that is already there.
+ * Videos, maps and booking pages on the page: "Add a video", "Add a map", and
+ * "Change video" on one that is already there. A booking page is the owner's.
  *
  * Which frames these are is one list, shared with the service (../embeds.js).
  * A frame needs no marks: it is found in the page's file by its address, and
@@ -80,11 +80,11 @@ export function changeFrame(html, { was, nth = 0, to }) {
   return cuts.sort((a, b) => b.start - a.start).reduce((t, c) => t.slice(0, c.start) + c.text + t.slice(c.end), html);
 }
 
-/** A new section with a video or a map in it. `look`: the site's own type for a heading, as CSS. */
+/** A new section with a video, a map or a booking page in it. `look`: the site's own type for a heading, as CSS. */
 export function frameSection({ kind, src, tall = false, title = '', heading = '', key, look = '', plain = true }) {
   const esc = (s) => emitAttrValue(s, '"'), text = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
-  const style = kind === 'map' ? 'display:block;width:100%;height:420px;border:0' : `display:block;width:100%;max-width:${tall ? '360px' : '100%'};aspect-ratio:${tall ? '9/16' : '16/9'};height:auto;margin:0 auto;border:0`;
-  return `\n<section class="kiln-added${plain ? ' kiln-plain' : ''}" style="padding:2.5rem 0${look ? ';' + look : ''}"><div style="max-width:${kind === 'map' ? 1080 : 860}px;margin:0 auto;padding:0 1.25rem">`
+  const style = kind !== 'video' ? `display:block;width:100%;height:${kind === 'map' ? 420 : 720}px;border:0` : `display:block;width:100%;max-width:${tall ? '360px' : '100%'};aspect-ratio:${tall ? '9/16' : '16/9'};height:auto;margin:0 auto;border:0`;
+  return `\n<section class="kiln-added${plain ? ' kiln-plain' : ''}" style="padding:2.5rem 0${look ? ';' + look : ''}"><div style="max-width:${kind === 'video' ? 860 : 1080}px;margin:0 auto;padding:0 1.25rem">`
     + (heading ? `<h2 class="kiln-added-title" data-cms="${key}_title">${text(heading)}</h2>` : '')
     + `<iframe data-cms="${key}" data-cms-attr="src" src="${esc(src)}" title="${esc(title)}" style="${style}" ${FRAME_ATTRS}></iframe></div></section>\n`;
 }
@@ -93,11 +93,14 @@ export function frameSection({ kind, src, tall = false, title = '', heading = ''
 
 const WORDS = {
   video: { one: 'video', link: 'Link to the video', like: 'https://www.youtube.com/watch?v=…', how: 'From YouTube or Vimeo: press Share under the video and copy the link.', heading: 'A tour of our kitchen', name: 'Video' },
+  booking: { one: 'booking page', link: 'Link to your booking page', like: 'https://calendly.com/your-name', how: 'From Calendly, Cal.com, Acuity or Google Calendar.', heading: 'Book a time', name: 'Booking page' },
   map: { one: 'map', link: 'Address, or the name of the place', like: '12 Main St, Atlanta, GA', how: 'A link from Google Maps works too.', heading: 'How to find us', name: 'Map' },
 };
+const NO_BOOKING = 'That is not a link to a booking page on Calendly, Cal.com, Acuity or Google Calendar.';
 const WRONG = {
   video: { empty: 'Paste the link to the video first.', not_public: 'That link does not lead to one video. Open the video itself and copy its link.', kind: 'That is not a link to a video on YouTube or Vimeo.', other_site: 'That is not a link to a video on YouTube or Vimeo.', short_map: 'That is a link to a map, not to a video.' },
-  map: { empty: 'Type the address first.', not_public: 'That is a link to a video, not to a place.', kind: 'That is a link to a video, not to a place.', other_site: 'That link does not lead to a place on Google Maps. Type the address instead.', short_map: 'This short link does not say where it leads. Type the address instead, or open the link and copy the long one from the top of the browser.' },
+  booking: { empty: 'Paste the link to your booking page first.', not_public: NO_BOOKING, kind: NO_BOOKING, other_site: NO_BOOKING, short_map: 'This short link does not say where it leads. Open it and copy the long one from the top of the browser.' },
+  map: { empty: 'Type the address first.', not_public: 'That is a link to a video, not to a place.', kind: 'That link does not lead to a place. Type the address instead.', other_site: 'That link does not lead to a place on Google Maps. Type the address instead.', short_map: 'This short link does not say where it leads. Type the address instead, or open the link and copy the long one from the top of the browser.' },
 };
 
 /** What was typed for a video or a map: { src, tall } or { problem }, in words. */
@@ -114,7 +117,7 @@ const nameFor = (kind, typed) => (kind === 'map' && !/^https?:|^</i.test(typed.t
 
 let deps = null, layer = null, spots = [], queued = 0, ids = 0;
 
-/** deps: { state, cfg, modal, setStatus, escapeHtml, isKilnChrome, pageText, mayChange, mayAdd, pushUndoEntry, refreshPublishButton, addSection } */
+/** deps: { state, cfg, owner, modal, setStatus, escapeHtml, isKilnChrome, pageText, mayChange, mayAdd, pushUndoEntry, refreshPublishButton, addSection } */
 export function initFrames(d) {
   deps = d;
   layer = document.createElement('div');
@@ -129,7 +132,7 @@ export function initFrames(d) {
   new MutationObserver((all) => { if (all.some(m => [...m.addedNodes, ...m.removedNodes].some(n => n.nodeType === 1 && !deps.isKilnChrome(n) && (n.localName === 'iframe' || n.querySelector?.('iframe'))))) refreshFrames(); }).observe(document.body, { childList: true, subtree: true });
   // A site can say in its own settings that it shows no other website. Said once, where the person sees an empty box.
   document.addEventListener('securitypolicyviolation', (e) => {
-    if (/^(?:frame|child|default)-src/.test(e.effectiveDirective || '') && /youtube|vimeo|google|openstreetmap/.test(e.blockedURI || '')) deps.setStatus('This site’s own security settings keep it from showing videos and maps from other websites. Whoever builds the site can allow it.', 'error');
+    if (/^(?:frame|child|default)-src/.test(e.effectiveDirective || '') && /youtube|vimeo|google|openstreetmap|calendly|cal\.com|acuityscheduling|\.as\.me/.test(e.blockedURI || '')) deps.setStatus('This site’s own security settings keep it from showing videos and maps from other websites. Whoever builds the site can allow it.', 'error');
   });
   refreshFrames();
 }
@@ -151,7 +154,7 @@ export function refreshFrames() {
     if (!src) return [];
     const nth = seen.get(src) || 0;
     seen.set(src, nth + 1);
-    return (left && nth >= (left.get(src) || 0)) || !deps.mayChange(el) ? [] : [{ el, src, nth, kind: embedKind(src) }];
+    return (left && nth >= (left.get(src) || 0)) || !deps.mayChange(el) || (embedKind(src) === 'booking' && !deps.owner) ? [] : [{ el, src, nth, kind: embedKind(src) }];
   });
   layer.textContent = '';
   for (const s of spots) {
@@ -177,7 +180,7 @@ function place() {
   }
 }
 
-/** One dialog for both kinds, for a new one and for one that is there. `done(what)` closes it. */
+/** One dialog for all kinds, for a new one and for one that is there. `done(what)` closes it. */
 function dialog({ kind, now = null, save, remove = null }) {
   const w = WORDS[kind], esc = deps.escapeHtml, fresh = !now;
   const m = deps.modal(`<h3>${fresh ? 'Add a' : 'Change the'} ${w.one}</h3>
@@ -196,8 +199,9 @@ function dialog({ kind, now = null, save, remove = null }) {
     if ((got.src || '') === showing) return;
     showing = got.src || '';
     see.hidden = !showing;
-    see.innerHTML = showing ? `<iframe title="${kind === 'map' ? 'The map' : 'The video'} as it will be shown" src="${esc(showing)}" ${FRAME_ATTRS}></iframe>` : '';
+    see.innerHTML = showing ? `<iframe title="The ${w.one} as it will be shown" src="${esc(showing)}" ${FRAME_ATTRS}></iframe>` : '';
     see.classList.toggle('kiln-frame-see--tall', !!got.tall);
+    see.classList.toggle('kiln-frame-see--page', kind === 'booking');
   };
   link.oninput = () => { clearTimeout(wait); say.textContent = ''; wait = setTimeout(() => m.isConnected && look(), 600); };
   if (now) look();
@@ -294,5 +298,6 @@ export const FRAMES_CSS = `
 .kiln-frame-see{margin:12px 0;border-radius:10px;overflow:hidden;background:#f3f4f6}
 .kiln-frame-see iframe{display:block;width:100%;max-width:360px;aspect-ratio:16/9;margin:0 auto;border:0}
 .kiln-frame-see--tall iframe{max-width:150px;aspect-ratio:9/16}
+.kiln-frame-see--page iframe{max-width:100%;aspect-ratio:auto;height:min(38vh,320px)}
 .kiln-modal-actions .kiln-frame-gone{margin-right:auto;color:#b42318}
 `;

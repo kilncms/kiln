@@ -9,10 +9,27 @@
  * inside another. The editor makes such an address from what a person pastes or
  * types (embedFrom), and the service holds a frame to the same list (isEmbed),
  * whoever sent it. No imports: both sides use this file.
+ *
+ * A booking page is the owner's alone to put on a page or to change: what a
+ * visitor types there goes to whoever the page belongs to. The service takes
+ * none from an invited editor.
  */
 
 const YOUTUBE = /^(?:www\.|m\.|music\.)?youtube(?:-nocookie)?\.com$/, GOOGLE = /^(?:www\.|maps\.)?google\.com$/;
 const VIDEO = /^[\w-]{11}$/;
+/** What an invited editor may put on a page (isEmbed). */
+const ANYBODYS = new Set(['video', 'map']);
+
+/** Is this the address of a booking page, or of a calendar shown to everybody? */
+function books(u) {
+  const p = u.pathname, h = u.hostname;
+  if (h === 'calendly.com') return /^\/(?:d\/[\w-]+|[\w.-]+)(?:\/[\w.-]+)?\/?$/.test(p);
+  if (h === 'cal.com' || h === 'app.cal.com') return /^\/(?:(?:team|org)\/)?[\w.+-]+(?:\/[\w.+-]+){0,2}\/?$/.test(p);
+  if (h === 'app.acuityscheduling.com') return p === '/schedule.php' && /^\d+$/.test(u.searchParams.get('owner') || '');
+  if (/^[a-z0-9-]+\.as\.me$/.test(h)) return true;
+  if (h === 'calendar.google.com') return (p === '/calendar/embed' && u.searchParams.has('src')) || /^\/calendar\/(?:u\/\d+\/)?appointments\/schedules\/[\w-]+\/?$/.test(p);
+  return false;
+}
 /** What a player may do on the page. Not the camera, the microphone, the place the visitor is, or paying. */
 const MAY = new Set(['accelerometer', 'autoplay', 'clipboard-write', 'encrypted-media', 'fullscreen', 'gyroscope', 'picture-in-picture', 'web-share']);
 const REFERRER = new Set(['', 'no-referrer', 'no-referrer-when-downgrade', 'origin', 'origin-when-cross-origin', 'same-origin', 'strict-origin', 'strict-origin-when-cross-origin']);
@@ -31,7 +48,7 @@ function read(address) {
   } catch { return null; }
 }
 
-/** What a frame's address shows: 'video', 'map', or '' when it is none of those on the list. */
+/** What a frame's address shows: 'video', 'map', 'booking', or '' when it is none of those on the list. */
 export function embedKind(address) {
   const u = read(address);
   if (!u) return '';
@@ -40,17 +57,17 @@ export function embedKind(address) {
   if (u.hostname === 'player.vimeo.com') return /^\/video\/\d{4,14}$/.test(p) ? 'video' : '';
   if (GOOGLE.test(u.hostname)) return p === '/maps/embed' || p === '/maps/d/embed' || /^\/maps\/embed\/v1\/(?:place|view|directions|streetview|search)$/.test(p) || (/^\/maps\/?$/.test(p) && q.get('output') === 'embed') ? 'map' : '';
   if (u.hostname === 'www.openstreetmap.org') return p === '/export/embed.html' ? 'map' : '';
-  return '';
+  return books(u) ? 'booking' : '';
 }
 
-/** Is this frame one of them, and nothing more? `attrs` is [{ name, value }], as a parser gives them. */
+/** Is this frame a video or a map, and nothing more? `attrs` is [{ name, value }], as a parser gives them. */
 export function isEmbed(attrs) {
   let kind = '';
   const later = attrs.some(a => LATER.test(a.name));
   for (const { name, value } of attrs) {
     const n = String(name).toLowerCase(), v = String(value ?? '');
-    if (LATER.test(n)) { kind = embedKind(v); if (!kind) return false; }
-    else if (n === 'src') { if (later && (v === '' || v === 'about:blank')) continue; kind = embedKind(v); if (!kind) return false; }
+    if (LATER.test(n)) { kind = embedKind(v); if (!ANYBODYS.has(kind)) return false; }
+    else if (n === 'src') { if (later && (v === '' || v === 'about:blank')) continue; kind = embedKind(v); if (!ANYBODYS.has(kind)) return false; }
     else if (n === 'allow') { if (!v.split(';').every(x => !x.trim() || MAY.has(x.trim().toLowerCase()))) return false; }
     else if (n === 'referrerpolicy') { if (!REFERRER.has(v.trim().toLowerCase())) return false; }
     else if (!PLAIN.test(n)) return false;
@@ -70,8 +87,8 @@ const mapOf = (words) => map(`https://www.google.com/maps?q=${encodeURIComponent
 
 /**
  * What a person pasted or typed, as { kind, src, tall? }, or { error } with a
- * word for what is wrong: 'empty', 'short_map' (a shortened map link, which
- * only its own site can read), 'other_site', 'not_public' (a channel, a
+ * word for what is wrong: 'empty', 'short_map' (a shortened link, which only
+ * its own site can read), 'other_site', 'not_public' (a channel, a
  * search: no one video). A link is read whether or not it begins with
  * https://, the code a site gives for sharing is read for its address, and
  * words that are no link are a place on the map.
@@ -82,7 +99,7 @@ export function embedFrom(typed) {
   const code = /<iframe\b[^>]*?\ssrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(text);
   if (code) text = (code[1] ?? code[2] ?? code[3] ?? '').replace(/&amp;/g, '&').trim();
   else if (/[<>]/.test(text)) return { error: 'other_site' };
-  const link = /^(?:https?:)?\/\//i.test(text) || /^(?:[\w-]+\.)+(?:com|be|org|gl|app)(?:[/?#]|$)/i.test(text);
+  const link = /^(?:https?:)?\/\//i.test(text) || /^(?:[\w-]+\.)+(?:com|be|org|gl|app|me|google)(?:[/?#]|$)/i.test(text);
   if (!link) return /^[a-z][a-z0-9+.-]*:/i.test(text) && !/\s/.test(text) ? { error: 'other_site' } : text.length > 200 ? { error: 'other_site' } : mapOf(text.replace(/\s+/g, ' '));
   const u = read(text.replace(/^(?:https?:)?\/\//i, 'https://').replace(/^(?!https:)/i, 'https://').replace(/[\s"'<>`\\]/g, c => `%${c.charCodeAt(0).toString(16).padStart(2, '0')}`));
   if (!u) return { error: 'other_site' };
@@ -100,6 +117,8 @@ export function embedFrom(typed) {
     const secret = m[2] || (/^[0-9a-f]{6,20}$/.test(q.get('h') || '') ? q.get('h') : '');
     return video(`https://player.vimeo.com/video/${m[1]}?${secret ? `h=${secret}&` : ''}dnt=1`);
   }
+  if (host === 'calendar.app.google') return { error: 'short_map' };
+  if (books(new URL(u.pathname + u.search, `https://${host}`))) return { kind: 'booking', src: bookingAddress(host, u) };
   if (host === 'maps.app.goo.gl' || (host === 'goo.gl' && p.startsWith('/maps'))) return { error: 'short_map' };
   if (embedKind(u.href) === 'map') return map(u.href);
   if (GOOGLE.test(host) && (p.startsWith('/maps') || host === 'maps.google.com')) {
@@ -117,6 +136,14 @@ export function embedFrom(typed) {
   return { error: 'other_site' };
 }
 
+/** A booking page's address for being shown inside another page. */
+function bookingAddress(host, u) {
+  const at = new URL(`https://${host}${u.pathname}${u.search}`);
+  if (host === 'calendly.com') { at.searchParams.set('embed_type', 'Inline'); at.searchParams.set('embed_domain', '1'); }
+  if (host === 'calendar.google.com' && /appointments/.test(u.pathname)) at.searchParams.set('gv', 'true');
+  return at.href;
+}
+
 /** The other way round: the link or the words a person would paste for a frame that is on the page. */
 export function embedLink(address) {
   const u = read(address);
@@ -127,7 +154,8 @@ export function embedLink(address) {
     return id === 'videoseries' ? `https://www.youtube.com/playlist?list=${q.get('list') || ''}` : `https://www.youtube.com/watch?v=${id}${start ? `&t=${start}s` : ''}`;
   }
   if (u.hostname === 'player.vimeo.com') return `https://vimeo.com/${u.pathname.slice('/video/'.length)}${/^[0-9a-f]{6,20}$/.test(q.get('h') || '') ? `/${q.get('h')}` : ''}`;
-  return q.get('q') || u.href;
+  if (u.hostname === 'calendly.com') { q.delete('embed_type'); q.delete('embed_domain'); return u.href; }
+  return books(u) ? u.href : q.get('q') || u.href;
 }
 
 function decodeSafe(s) { try { return decodeURIComponent(s); } catch { return s; } }

@@ -32,7 +32,8 @@ that publish back as one more ordinary commit and returns the edits to the page.
   filter buttons.
 - **Crop** — keep one part of a picture, in the shape of its place, square, wide or tall
 - **Videos & maps** — add a video from YouTube or Vimeo or a map of an address, and
-  change or remove the ones on the page (for editors who publish the whole page)
+  change or remove the ones on the page (for editors who publish the whole page); the owner
+  can also put a booking page there, from Calendly, Cal.com, Acuity or Google Calendar
 - **Galleries & events** — add a photo gallery (multi-upload, captions, per-gallery
   thumbnail size; visitors get a full-screen viewer) or an events list (structured
   form; visitors get list + month/week/day calendar views) anywhere on a page — you
