@@ -26,12 +26,20 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Google Maps or OpenStreetMap). A video or map from these sites that was on the page before has a "Change video" button
   while you are signed in: another link, another name for people who can't see it, or off the page. The service lets an
   invited editor put these on a page and refuses a frame from any other address, as before.
+- **Pictures and links in apps made with Lovable, Bolt and v0.** Click a picture to put another in its place, crop it or
+  describe it, and change where a link or a button leads. They are published, scheduled, undone and asked about like words,
+  and the editor says "Published" once the site shows them. If your app is already set up, press "Mark what can be edited"
+  once more; your texts keep their place. Pictures and links that come from a database or are worked out by the app stay in
+  the code.
 - **Crop.** A picture's toolbar has Crop: drag the frame over the part that stays, in any shape, in the shape its place on
   the page has, square, wide or tall. For pictures of their own, in galleries, in texts and from content files.
 
 ### Fixed
 - Redo after Undo of a replaced picture showed a broken picture until the page was published, and the full-size original
   that goes with it was not sent.
+- A picture from a content file: undone, it still left a file waiting for Publish, and replaced twice and then undone once,
+  it named a file that was no longer there. The publish sheet counted it as two changes.
+- An empty dark pill stood where the status line is after a picture of a content file was opened.
 - A picture for shared links is written with its whole address and as a JPEG. A path alone, as before, is ignored by most
   services that show a shared link.
 - In the Suggestions panel one very long word pushed Review, Decline and Approve out of reach.

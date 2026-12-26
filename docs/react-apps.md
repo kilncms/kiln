@@ -53,6 +53,23 @@ const points = [
 {points.map((p, i) => <li key={p.title}><h3 data-kiln-source={`src/kiln/components/Hero.json#/points/${i}/title`}>{p.title}</h3>…</li>)}
 ```
 
+A picture and a link beside those, before:
+
+```jsx
+<img src={hero} alt="A round loaf" />
+<Link to="/menu">See the menu</Link>
+```
+
+and after:
+
+```jsx
+<img src={kilnWords.img.src || hero} alt={kilnWords.img.alt} data-kiln-attrs="src/kiln/components/Hero.json#src=/img/src alt=/img/alt" />
+<Link to={kilnWords.linkTo.href} data-kiln-source="src/kiln/components/Hero.json#/link" data-kiln-attrs="src/kiln/components/Hero.json#href=/linkTo/href">{kilnWords.link}</Link>
+```
+
+A picture your code brings along stays in your code: the words file has an empty
+address for it, and holds one only once somebody puts another picture there.
+
 The words are in `src/kiln/components/Hero.json`. (An app with no `src` folder
 gets a `kiln` folder at its top.) All of it is one commit, which you can undo
 on GitHub.
@@ -83,19 +100,33 @@ folder such as `app/[locale]`, an app served under an address of its own
 - Change questions and answers in an accordion, the words of tabs and the items
   of a menu, as Lovable, Bolt and v0 make them (shadcn/ui). A click on a
   question types in it; its arrow opens the answer.
+- Click a picture to put another in its place, to crop it, or to describe it for
+  people who can't see it. A new picture goes into the folder of the one it
+  replaces, or into `public/images`.
+- Change where a link or a button leads: the address is in the toolbar beside
+  its words. A link that is only an icon or a picture is clicked the same way.
+  A link of TanStack Router can only lead to a page of the app.
 - Look at the page on a phone before publishing.
 - Undo and redo, reload without losing what was typed, publish several texts
   together, schedule a publish, see History and go back to an earlier version.
-- If somebody else changed the same words in the meantime, Kiln shows both and
-  asks.
+- If somebody else changed the same words, picture or address in the meantime,
+  Kiln shows both and asks.
 
 What stays in the code, and Kiln says so when it counts:
 
 - words that come from a database or are worked out by the app,
 - most words one part of the app hands to another, and lists kept in a file
   that several parts share,
-- pictures, the addresses of links, new or removed list items, new pages, the
-  page's title and description, and the look.
+- pictures and links that come from a database or are worked out by the app,
+  pictures in the background of a part, pictures with several sizes written out
+  in the code (`srcSet`, `<picture>`), and links that do something else when
+  they are pressed,
+- new or removed list items, new pages, the page's title and description, and
+  the look.
+
+An editor who was given only some parts of the pages can change neither pictures
+nor links of an app. One who was given folders can put in a new picture only if
+the folder it goes to is among them.
 
 Suggestions and comments are not available in an app yet: an editor who may
 only suggest finds the texts read-only, with a sentence that says why.
@@ -128,11 +159,14 @@ AI writes a whole part anew, without the words Kiln keeps for it, that part
 shows what the AI wrote: its words get a new file, and the old one stays.
 
 If you write a component yourself, any element can point at a string in a JSON
-file under `src/kiln/`:
+file under `src/kiln/`, and a picture or a link at its address there:
 
 ```jsx
 <p data-kiln-source="src/kiln/pages/About.json#/intro">{words.intro}</p>
+<img src={words.photo.src} alt={words.photo.alt} data-kiln-attrs="src/kiln/pages/About.json#src=/photo/src alt=/photo/alt" />
 ```
+
+In the words file the last name of such a place has to be `src`, `alt` or `href`.
 
 The words file and the element must agree: what the element shows is what the
 string holds, and nothing else.

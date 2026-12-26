@@ -2873,6 +2873,7 @@ function applyUndoStep(s, dir) {
   }
   if (s.srcRef) {   // a source-mode field edit (only exists once source fields staged)
     const entry = dir === 'before' ? s.prevEntry : s.nextEntry;
+    swapUpload(state.pendingSource.get(s.srcRef), entry);
     if (entry === undefined) state.pendingSource.delete(s.srcRef);
     else state.pendingSource.set(s.srcRef, { ...entry });
     syncSourceDom(s.srcRef);
@@ -4131,7 +4132,7 @@ function publishItems({ light = false } = {}) {
     else if (v.md && v.words === rf?.richWords) parts = [{ type: 'note', tone: 'plain', text: 'The formatting changed: the words are the same.' }];
     else parts = [{ type: 'text', before: v.md ? (rf?.richWords ?? '') : was, after: v.md ? (v.words ?? '') : v.value }];
     items.push({ id: 'source:' + ref, key: null, sourceRef: ref, label: sourceName(ref), parts, warnings: [],
-      drop: () => { state.pendingSource.delete(ref); syncSourceDom(ref); refreshPublishButton(); } });
+      drop: () => { swapUpload(state.pendingSource.get(ref)); state.pendingSource.delete(ref); syncSourceDom(ref); refreshPublishButton(); } });
   }
   state.pendingStructural.forEach((op, i) => {
     const [word, tone] = STRUCTURAL_WORDS[op.op] || ['Changed', 'plain'];
@@ -6384,9 +6385,6 @@ async function sitePicture(file, owner, place) {
 async function replaceSourcePicture(img, ref, parsed, place, file) {
   const pic = await sitePicture(file, parsed.path, place);
   if (!pic) return false;
-  // A picture replaced twice before publishing: the first upload is not kept.
-  const prev = state.pendingSource.get(ref);
-  if (prev?.upload) state.pendingBinaries.delete(prev.upload);
   stageSourcePending(ref, { value: pic.value, display: pic.display, upload: pic.path });
   setStatus('Picture added. Publish to put it on the site.', 'saved');
 }
@@ -7213,6 +7211,7 @@ function stageSourcePending(ref, value, opts = {}) {
     state.pendingSource.set(ref, entry);
     if (step) step.nextEntry = { ...entry };
   }
+  swapUpload(prev, state.pendingSource.get(ref));
   syncSourceDom(ref);
   if (step) {
     if (undoBucket) undoBucket.steps.push(step);
@@ -7268,6 +7267,13 @@ function syncSourceDom(ref) {
     markSourceModified(el);
     el.title = sourceHint(f.parsed);
   });
+}
+
+/** A picture that waits for Publish goes with the edit that names it: put aside when that edit goes, for Redo, and taken back with it. */
+function swapUpload(was, now) {
+  const gone = was?.upload, back = now?.upload;
+  if (gone && gone !== back && state.pendingBinaries.has(gone)) { putAside.set(gone, state.pendingBinaries.get(gone)); state.pendingBinaries.delete(gone); }
+  if (back && !state.pendingBinaries.has(back) && putAside.has(back)) { stageBinary(back, putAside.get(back)); putAside.delete(back); }
 }
 
 /** A link whose address is the field (its words are not). */
@@ -7518,6 +7524,7 @@ async function askTheirsOrMine(changed, note) {
 /** "Keep theirs": the edit is dropped, and the page shows what the file says now. */
 function keepTheirs(ref, theirs) {
   const f = state.sourceFields?.get(ref);
+  swapUpload(state.pendingSource.get(ref));
   state.pendingSource.delete(ref);
   state.sourceTheirs.delete(ref);
   forgetEditHistory();   // Undo must not bring the dropped edit back as if nobody had been asked
@@ -13518,6 +13525,8 @@ function injectStyles() {
 .kiln-field.kiln-modified{outline:2px solid var(--kiln-warn)}
 img.kiln-field:hover,img.kiln-field[data-kiln-under]{outline-style:solid;filter:brightness(.9)}
 img.kiln-field[data-kiln-under]{outline-color:rgba(99,102,241,.75)}
+/* Inside its edge: an app's picture often fills a box that cuts off what is beside it. */
+img.kiln-app-place{outline-offset:-3px}
 .kiln-app-link.kiln-modified:not(.kiln-field){outline:2px solid var(--kiln-warn);outline-offset:4px}
 /* Source-mode fields (data-kiln-source) ride the kiln-field affordances; a
    locked one (old worker / malformed ref / image type) reads as untouchable. */

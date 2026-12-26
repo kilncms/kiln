@@ -7983,8 +7983,8 @@ async function runReact(browser, size) {
     // The photograph lies under a shade: a press on the shade is meant for it.
     const box = await img(page, HERO).boundingBox();
     if (!phone) { await page.mouse.move(box.x + box.width / 2, box.y + 40); await page.waitForTimeout(120); check(scope, 'a picture under a shade is outlined when the mouse is on it', await img(page, HERO).evaluate(el => el.hasAttribute('data-kiln-under'))); }
-    await openPicture(page, HERO).catch(() => {});
-    if (!(await bar(page, 'done').count())) { const b = await img(page, HERO).boundingBox(); if (phone) await page.touchscreen.tap(b.x + b.width / 2, b.y + 40); else await page.mouse.click(b.x + b.width / 2, b.y + 40); await bar(page, 'done').waitFor({ timeout: 5000 }); }
+    const openHero = async () => { await img(page, HERO).scrollIntoViewIfNeeded(); await page.waitForTimeout(100); const b = await img(page, HERO).boundingBox(); if (phone) await page.touchscreen.tap(b.x + b.width / 2, b.y + 40); else await page.mouse.click(b.x + b.width / 2, b.y + 40); await bar(page, 'done').waitFor({ timeout: 5000 }); await page.waitForTimeout(150); };
+    await openHero();
     check(scope, 'its toolbar has Replace, Crop, the description from the file, and Done', (await bar(page, 'replace').count()) === 1 && (await bar(page, 'crop').count()) === 1 && (await bar(page, 'alt').inputValue()) === 'A round loaf on a board' && (await bar(page, 'href').count()) === 0 && (await bar(page, 'press').count()) === 0);
     let place = await fits(page);
     check(scope, 'all of it is on the screen, and high enough for a finger', allFit(place), JSON.stringify(place));
@@ -7992,6 +7992,15 @@ async function runReact(browser, size) {
     await replace(page, 'New loaf.png');
     now = await look(page, HERO);
     check(scope, 'the chosen picture is there at once, marked as not published', now.src === 'blob' && now.there && now.staged, JSON.stringify(now));
+    const publishable = () => page.evaluate(() => { const b = document.getElementById('kiln-publish-quick'); return !!b && !b.hidden && b.getClientRects().length > 0; });
+    await press(bar(page, 'done')); await page.waitForTimeout(150);
+    await press(page.locator('#kiln-undo-wrap button:first-of-type')); await page.waitForTimeout(200);
+    now = await look(page, HERO);
+    check(scope, 'Undo: the app’s own picture again, and nothing left to publish', /loaf-/.test(now.src) && !now.staged && !(await publishable()), JSON.stringify(now));
+    await press(page.locator('#kiln-undo-wrap button:last-of-type')); await page.waitForTimeout(200);
+    now = await look(page, HERO);
+    check(scope, 'Redo: the new one', now.src === 'blob' && now.there && now.staged && await publishable(), JSON.stringify(now));
+    await openHero();
     await bar(page, 'alt').fill('A dark loaf');
     await press(bar(page, 'done')); await page.waitForTimeout(150);
     await page.evaluate(() => { window.__app.again(); window.__app.anew(); }); await page.waitForTimeout(250);
