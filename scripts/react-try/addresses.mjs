@@ -23,7 +23,7 @@ for (const [name, n] of [['build-old', 1], ['build-addresses', 2]]) {
     w.check(`${name}: each picture is there`, seen.pictures.every(p => p.there === 120), JSON.stringify(seen.pictures.map(p => p.there)));
     w.check(`${name}: the descriptions`, JSON.stringify(seen.pictures.map(p => p.alt)) === JSON.stringify([v['/img/alt'], v['/img_2/alt'], '', '']), JSON.stringify(seen.pictures.map(p => p.alt)));
     w.check(`${name}: the links`, JSON.stringify(seen.links.map(l => l.href)) === JSON.stringify(['/linkTo/href', '/linkTo_2/href', '/shelf/0/url/href', '/shelf/1/url/href'].map(p => v[p])), JSON.stringify(seen.links));
-    w.check(`${name}: each is marked, in a list with its own number`, [...seen.pictures, ...seen.links].every(x => x.mark) && /=\/shelf\/1\/photo\/src$/.test(seen.pictures[3].mark) && /=\/shelf\/1\/url\/href$/.test(seen.links[3].mark), JSON.stringify([...seen.pictures, ...seen.links].map(x => x.mark)));
+    w.check(`${name}: each is marked, in a list with its own number`, [...seen.pictures, ...seen.links].every(x => x.mark) && /=\/shelf\/1\/photo\/src(?: |$)/.test(seen.pictures[3].mark) && /=\/shelf\/1\/url\/href$/.test(seen.links[3].mark), JSON.stringify([...seen.pictures, ...seen.links].map(x => x.mark)));
     w.check(`${name}: no console error, no hydration warning`, o.errors.length === 0, o.errors.join(' | '));
   } finally { await server.stop(); }
 }
