@@ -327,6 +327,22 @@ It's Google-Docs "suggesting" for your website, and the worker enforces it: a
 suggest-mode session physically cannot write to your live branch. They can still
 save drafts; scheduling is off for them (a schedule would publish directly).
 
+If the words on the page have changed since a suggestion was made, **Approve** does not
+publish at once. It shows the words as they were then, as they are now and as
+suggested, and you choose **Use the suggestion** or **Decline**.
+
+### An AI assistant that suggests
+
+On Kiln Cloud, open the site in the dashboard, then **People**, and connect an AI
+assistant. You give it a name, say what it may do and for how long. Unless you choose
+otherwise it suggests: what it writes waits in **Suggestions** with its name until you
+approve it. You are shown its access code once, with settings to copy into Claude
+Desktop, Claude Code or another assistant that speaks MCP. The computer it runs on
+needs [Node](https://nodejs.org). You can stop its access at any time, in the same place.
+
+If you run Kiln's service yourself, [mcp/README.md](../mcp/README.md) says how to make
+the code and set the assistant up.
+
 ### Preview links
 
 Add one line to your `window.KILN` config and Kiln can hand out links to a built
@@ -617,6 +633,10 @@ email each entry to you.
   taking entries when you publish the page. Or press **Make a form** under
   **Forms** in the dashboard, then **Copy the HTML** and paste it into a page
   yourself.
+- **The old form of a copied site.** A contact form that came along from Wix,
+  Squarespace or WordPress still shows on the page and sends nowhere. Click it in the
+  editor and press **Make it work**: a Kiln form with the same questions, choices and
+  button takes its place when you publish.
 - **Limits.** A site can have 20 forms and a form 30 fields. A field is short
   text, an email address, a phone number, long text, a dropdown, a checkbox or a
   date. We refuse a form set up to ask for a password or a card number, and any

@@ -30,6 +30,7 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 
 - Page settings: the title, description and picture that a shared link shows follow the page's own when they said the same before (`og:title`, `twitter:title` and so on), with or without the site's name behind the title. Where they have words of their own, those stay, and Page settings shows them in boxes of their own.
+- Search & jump also finds Suggestions, Comments and People & access.
 - **A new API token suggests unless you ask for something else.** A script that makes its own tokens and publishes with them has to ask for `"kind": "publish"`; `"readonly": false` is not enough. `"readonly": true` still makes one that only reads. Every token that exists keeps doing what it did.
 
 ### Fixed
