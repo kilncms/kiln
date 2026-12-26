@@ -16,8 +16,13 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **The editor in such an app** waits for React to finish drawing, keeps up when a part of the page is drawn again, keeps
   what was typed through a reload, and watches the site itself until the new words are there. On Lovable's or Bolt's own
   hosting it says that a change goes live when you press Publish there.
+  A sentence with a bold or colored word, a number or an icon in it is edited part by part, where it stands.
 - **Kiln Cloud + hosting takes apps made with Vite and React.** GitHub builds the app after each change, with a build
   file the owner approves once. An address inside the app answers when it is opened directly.
+
+### Fixed
+- On a site Astro builds, "Schedule for later…" was missing from the menu while edits to text were waiting. It is there
+  now, and publishes them at the time you choose.
 
 ## [0.20.3] - 2026-12-26
 
