@@ -114,7 +114,8 @@
  * opened (code `billing_not_configured`) until Stripe's keys are added.
  */
 
-import { prospectsPage } from './prospects.js';
+import { connectionHash, prospectsPage } from './prospects.js';
+import { addressOfAnother } from './whose-address.js';
 import { formsCloud, formsOn } from './forms.js';
 import { RUNBOOK_HTML } from './runbook.js';
 import { membersAreaOn, areaLook, areaSentence, switchOn, switchOff } from './members-area.js';
@@ -709,6 +710,18 @@ async function emailMadeAccount(env, email) {
   if (!want) return null;
   try { return await reachedWithoutGitHub((noGitHub) => env.kiln_cloud.prepare(`SELECT * FROM accounts WHERE signin_email = ? AND google_sub IS NULL AND ${noGitHub}`).bind(want).first()); }
   catch { return null; }
+}
+
+/** The connection a request came over, as the counts of new sites hold it (keeps.js): a hash for the day, '' when it cannot be told. */
+async function connectionOf(env, request) {
+  const ip = request.headers.get('CF-Connecting-IP') || '';
+  return ip ? connectionHash(env, ip, Date.now()) : '';
+}
+
+/** Is there any account with this address, however it came by it? Only for whose share a sign-in email is counted in (index.js), never for who gets in. True when it cannot be told. */
+export async function knownToTheDashboard(env, email) {
+  try { return !!(await env.kiln_cloud.prepare('SELECT id FROM accounts WHERE signin_email = ?1 OR lower(google_email) = ?1 OR lower(email) = ?1 LIMIT 1').bind(String(email).toLowerCase()).first()); }
+  catch { return true; }
 }
 
 /**
@@ -1752,7 +1765,7 @@ async function lookAtRepo(env, { sess, repo, origin, tools = {}, worker, now = D
   const ownsIt = owner === String(sess.login || '').toLowerCase() || await userCanPush(sess.gh, repo);
   if (!ownsIt) return refused(403, { error: NOT_YOUR_REPO });
   if (!(await repoInstalled(env, repo))) return refused(409, { error: 'The Kiln app is not installed on that repository yet.', install_url: await installUrlFor(env) });
-  if (o && await env.kiln_cloud.prepare('SELECT id FROM sites WHERE origin = ?').bind(o).first()) {
+  if (o && await addressOfAnother(env, o, { repo })) {
     return refused(409, { error: 'That site address is already on Kiln Cloud. If it is yours and you cannot see it here, write to hello@kilncms.com.' });
   }
   const already = !!(await env.kiln_cloud.prepare('SELECT id FROM sites WHERE lower(repo) = lower(?) LIMIT 1').bind(repo).first());
@@ -4164,7 +4177,7 @@ export async function handleCloud(request, env, url, path, tools = {}) {
   async function bringFor(sess, { address, name, mine, pick = null }) {
     let since = null;   // as for a site that is started: when its free days began, if with an earlier site
     const out = await bringIn(env, {
-      accountId: sess.account_id, address, name, mine, worker: selfOrigin(url, env), dashboard: dash, by: signedInAs(sess), sign: appJwt, pkcs1: tools.pkcs1 || null,
+      accountId: sess.account_id, from: await connectionOf(env, request), address, name, mine, worker: selfOrigin(url, env), dashboard: dash, by: signedInAs(sess), sign: appJwt, pkcs1: tools.pkcs1 || null,
       register: ({ id, repo, origin, name, since: began }) => { since = began; return registerSite(env, { id, accountId: sess.account_id, repo, origin, plan: 'managed', kept: true, name, since: began, way: 'copied' }); },
       forget: async (id) => { const out = await env.kiln_cloud.prepare('DELETE FROM sites WHERE id = ? AND account_id = ? AND kept = 1').bind(id, sess.account_id).run(); await forgetActivity(env, { site_id: id }); await forgetProblems(env, id); await forgetFeatureUse(env, id); return out; },
       note: (subject, lines) => notifyOwner(env, subject, lines),
@@ -4280,8 +4293,7 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     if (!(await repoInstalled(env, repo))) {
       return json({ error: 'The Kiln app is not installed on that repository yet.', install_url: await installUrlFor(env) }, 409);
     }
-    const dupe = await env.kiln_cloud.prepare('SELECT id FROM sites WHERE origin = ?').bind(o).first();
-    if (dupe) return json({ error: 'That site address is already on Kiln Cloud. If it is yours and you cannot see it here, write to hello@kilncms.com.' }, 409);
+    if (await addressOfAnother(env, o, { repo, given: waiting })) return json({ error: 'That site address is already on Kiln Cloud. If it is yours and you cannot see it here, write to hello@kilncms.com.' }, 409);
     // Fair use of the free days: counted from the first time this address, this repository or this GitHub account
     // was seen here (freeDayClock). The repository's number is asked for before anything is written: without it the
     // repository could not be marked, so no mark is written, no row is made, and the person is asked to try again.
@@ -4329,7 +4341,7 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     const o = liveOrigin(origin);
     if (!o) return json({ error: LIVE_ADDRESS_SAY, code: 'not_an_address' }, 400);
     if (o === site.origin) return json({ ok: true, origin: o });
-    if (await env.kiln_cloud.prepare('SELECT id FROM sites WHERE origin = ? AND id != ?').bind(o, site.id).first()) {
+    if (await addressOfAnother(env, o, { siteId: site.id, repo: site.repo })) {
       return json({ error: 'That site address is already on Kiln Cloud. If it is yours and you cannot see it here, write to hello@kilncms.com.', code: 'taken' }, 409);
     }
     await env.kiln_cloud.prepare('UPDATE sites SET origin = ? WHERE id = ?').bind(o, site.id).run();
@@ -4370,7 +4382,7 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     let typed = null;   // the name as it is put on the site's row: what the person typed, tidied
     let since = null;   // when this site's free days began, if they began with an earlier site of the account
     const out = await startKept(env, {
-      accountId: sess.account_id, name, worker: selfOrigin(url, env), by: signedInAs(sess), sign: appJwt, pkcs1: tools.pkcs1 || null,
+      accountId: sess.account_id, from: await connectionOf(env, request), name, worker: selfOrigin(url, env), by: signedInAs(sess), sign: appJwt, pkcs1: tools.pkcs1 || null,
       register: ({ id, repo, origin, name, since: began }) => { typed = name; since = began; return registerSite(env, { id, accountId: sess.account_id, repo, origin, plan: 'managed', kept: true, name, since: began, way: 'starter' }); },
       forget: async (id) => { const out = await env.kiln_cloud.prepare('DELETE FROM sites WHERE id = ? AND account_id = ? AND kept = 1').bind(id, sess.account_id).run(); await forgetActivity(env, { site_id: id }); await forgetProblems(env, id); await forgetFeatureUse(env, id); return out; },
       note: (subject, lines) => notifyOwner(env, subject, lines),
@@ -4472,7 +4484,7 @@ export async function handleCloud(request, env, url, path, tools = {}) {
       const sent = await request.json().catch(() => ({}));
       let typed = null, since = null;
       const out = await filesStart(env, {
-        accountId: sess.account_id, name: sent && sent.name, key: sent && sent.key, plan: sent && sent.plan, worker: selfOrigin(url, env), by: signedInAs(sess), sign: appJwt, pkcs1: tools.pkcs1 || null,
+        accountId: sess.account_id, from: await connectionOf(env, request), name: sent && sent.name, key: sent && sent.key, plan: sent && sent.plan, worker: selfOrigin(url, env), by: signedInAs(sess), sign: appJwt, pkcs1: tools.pkcs1 || null,
         register: ({ id, repo, origin, name, since: began }) => { typed = name; since = began; return registerSite(env, { id, accountId: sess.account_id, repo, origin, plan: 'managed', kept: true, name, since: began, way: 'files' }); },
         forget: async (id) => { const out = await env.kiln_cloud.prepare('DELETE FROM sites WHERE id = ? AND account_id = ? AND kept = 1').bind(id, sess.account_id).run(); await forgetActivity(env, { site_id: id }); await forgetProblems(env, id); await forgetFeatureUse(env, id); await forgetUpload(env, id); return out; },
         note: (subject, lines) => notifyOwner(env, subject, lines),

@@ -286,10 +286,29 @@ export function checkDocumentWrite(oldHtml, newHtml) {
 // ISO-2022-JP (ESC): as other characters than this guard is shown.
 const OTHER_ENCODING = /[\0\x1b]/g;
 
+/**
+ * What a site's own build would run, or fill in, before any browser sees the page. An .html file can be the source of a
+ * page: Eleventy, Jekyll and Hugo read `{{ … }}` and `{% … %}` in it, others `<% … %>`, PHP `<?php`, and Eleventy runs a
+ * block at the top that opens with `---js`. To a browser it is all text, so the reading below never sees it. On a site
+ * that is plain files it does nothing, but this guard is not told which kind a site is: such a tag is let through only
+ * where the page, or the template a new page is made from, already has the very same one.
+ */
+const BUILD_TAG = /\{\{[\s\S]*?(?:\}\}|$)|\{%[\s\S]*?(?:%\}|$)|<%[\s\S]*?(?:%>|$)|<\?(?:php\b|=)[\s\S]*?(?:\?>|$)/gi;
+const BUILD_CODE_BLOCK = /^\uFEFF?---[ \t]*[a-z][^\n]*/i;
+function buildTagsOf(html) {
+  const text = String(html || ''), out = (text.match(BUILD_TAG) || []).map(say => ({ where: '', say: `build tag:${say}` }));
+  const block = BUILD_CODE_BLOCK.exec(text);
+  // The whole block counts, not its first line: a page that has one may not have another put in its place.
+  if (block) out.push({ where: '', say: `code block:${text.slice(0, (text.indexOf('\n---', block[0].length) + 4) || undefined)}` });
+  return out;
+}
+
 /** The first thing `newHtml` holds that `oldHtml` does not account for, in any way the page is read, or null. */
 function addedToPage(oldHtml, newHtml, isNew) {
   const odd = (html) => (html.match(OTHER_ENCODING) || []).length;
   if (odd(newHtml) > odd(oldHtml)) return 'encoding:control character';
+  const built = firstAdded(buildTagsOf(oldHtml), buildTagsOf(newHtml), isNew);
+  if (built != null) return built;
   for (const as of readingsOf(newHtml)) {
     const bad = firstAdded(oldHtml ? tokensOf(as(oldHtml), parse) : [], tokensOf(as(newHtml), parse), isNew);
     if (bad != null) return bad;

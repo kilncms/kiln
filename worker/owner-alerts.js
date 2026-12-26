@@ -501,6 +501,21 @@ export async function alertSignInMail(env, { where = 'the Kiln dashboard', now =
 }
 
 /**
+ * As many sign-in emails went to addresses with no account yet as the whole service sends in an hour or a day
+ * (index.js, NEW_ADDRESSES_AN_HOUR), and one was not sent: told once for that hour of the clock. Never throws.
+ */
+export async function alertNewAddresses(env, { anHour, aDay, now = Date.now() } = {}) {
+  try {
+    return await once(env, 'new_addresses', [Math.floor(now / 3600e3)], 'Kiln: many new people are asking for sign-in emails', [
+      `Kiln sends at most ${anHour} sign-in emails an hour, and ${aDay} a day, to addresses that have no account yet. That number was reached, so one was not sent. The person was shown the Google and GitHub buttons instead.`,
+      'People who already have an account still get their emails.',
+      '',
+      `If these are real sign-ups, good: the numbers can be raised. If not, somebody is typing in made-up addresses: ${adminPage(env)}`,
+    ]);
+  } catch (e) { notSent('new_addresses', e); return false; }
+}
+
+/**
  * The whole service has started as many new sites this hour as it may
  * (keeps.js, STARTS_AN_HOUR), and a customer was turned away (cloud.js
  * tellIfFull): told once for that hour of the clock. Never throws.

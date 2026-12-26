@@ -24,10 +24,12 @@ import { gh, refPath, inTurn, kilnConfigFile } from './prepare.js';
 import { hostingOn, siteName, siteAddress, previewPattern } from './hosting.js';
 import { noteProblem } from './problems.js';
 import { dayIn } from './customer-card.js';
+import { take } from './gates.js';
 
 const CONFIG_FILE = 'assets/kiln-config.js';
 const DEFAULT_STARTER = 'kilncms/kiln-demo';
 export const STARTS_AN_HOUR = 30;           // new kept sites the whole service starts in one hour
+export const STARTS_AN_HOUR_FROM_ONE = 6;   // of those, from one connection whose accounts pay for nothing
 export const STARTS_A_WEEK = 3;             // sites one account starts in 7 days, the ones it removed counted too
 export const STARTS_A_WEEK_PAYING = 10;     // the same for an account that pays for a site
 const DAY = 86400000;
@@ -71,11 +73,12 @@ const SENTENCES = {
   busy: 'Kiln is already starting a site for you. Wait a minute, then reload this page to see it.',
   one_unpaid: 'You already have a site here that is not paid for. Subscribe for that site or remove it, then start a new one.',
   too_many: 'Kiln has started a lot of new sites in the last hour. Please try again in an hour.',
+  too_many_here: 'Several new sites were started from your internet connection in the last hour. Please try again in an hour, or write to hello@kilncms.com.',
   not_started: 'Kiln could not start your site just now. Please try again in a few minutes.',
   half_made: 'Kiln could not finish starting your site, so it is not in your list. Please try again in a few minutes, and write to hello@kilncms.com if it happens again.',
   in_keep_org: 'That repository is one Kiln keeps for a site, so it cannot be added here. Enter a repository of your own.',
 };
-const STATUS = { your_limit: 429, not_set_up: 409, bad_name: 400, busy: 409, one_unpaid: 409, too_many: 429, not_started: 502, half_made: 502, in_keep_org: 403 };
+const STATUS = { your_limit: 429, not_set_up: 409, bad_name: 400, busy: 409, one_unpaid: 409, too_many: 429, too_many_here: 429, not_started: 502, half_made: 502, in_keep_org: 403 };
 
 export const keepSentence = (code) => SENTENCES[code] || SENTENCES.not_started;
 const refusal = (code) => ({ ok: false, code, status: STATUS[code] || 502, error: keepSentence(code) });
@@ -401,7 +404,7 @@ async function fill(token, { starter, repo, branch, config, sleep }) {
  * false, code, status, error }, where `error` is the one sentence the person
  * reads.
  */
-export async function startKept(env, { accountId, name, worker, by = '', sign, pkcs1 = null, register, forget = async () => {}, note = async () => {},
+export async function startKept(env, { accountId, from = '', name, worker, by = '', sign, pkcs1 = null, register, forget = async () => {}, note = async () => {},
   sleep = (ms) => new Promise(r => setTimeout(r, ms)), now = Date.now(),
   empty = false, mayStart = async () => null, onMade = async () => {}, about = [] } = {}) {
   if (!keepsReady(env)) return refusal('not_set_up');
@@ -437,6 +440,14 @@ export async function startKept(env, { accountId, name, worker, by = '', sign, p
     // An account that pays for nothing has its free days once: they began with the first site it started here.
     const first = paying ? null : await env.kiln_cloud.prepare('SELECT MIN(at) AS at FROM kept_starts WHERE account_id = ? AND site_id IS NOT NULL').bind(accountId).first();
     const since = Number(first && first.at) || null;
+    // One connection starts a few an hour until it pays: accounts cost nothing, and without this one person with a
+    // handful of them could use up the whole service's hour, and nobody else could begin.
+    if (!paying && from) {
+      const h = Math.floor(now / 3600000);
+      let room = false;
+      try { room = await take(env.kiln_cloud, `startsfrom:${from}:${h}`, { most: STARTS_AN_HOUR_FROM_ONE, until: (h + 1) * 3600000, now }); } catch { return refusal('not_started'); }
+      if (!room) return refusal('too_many_here');
+    }
     // The whole service's count comes after the account's own, so only a start that passed it is counted there.
     const hour = `keepstarts:${Math.floor(now / 3600000)}`;
     const started = Number(await env.KILN.get(hour)) || 0;

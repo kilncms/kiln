@@ -24,6 +24,16 @@ export function fakeKV(seed = {}) {
   const meta = new Map();   // key → what was put beside it
   const bytesOf = (v) => (v instanceof ArrayBuffer ? new Uint8Array(v.slice(0)) : ArrayBuffer.isView(v) ? new Uint8Array(v.buffer.slice(v.byteOffset, v.byteOffset + v.byteLength)) : null);
   for (const [k, v] of Object.entries(seed)) m.set(k, typeof v === 'string' ? v : JSON.stringify(v));
+  // An editor's session exists only for somebody on the site's People list, and is judged by that list each time it is
+  // used. A test that seeds a session and says nothing of a list means: this person is on it, with what the session says.
+  for (const [k, v] of Object.entries(seed)) {
+    if (!k.startsWith('esess:') || !v || v.role !== 'editor' || !v.repo) continue;
+    const email = v.email || `${k.slice(6, 14)}@editors.example`;
+    if (!v.email) m.set(k, JSON.stringify({ ...v, email }));
+    const list = `people:${v.repo}`, given = seed[list] !== undefined, people = JSON.parse(m.get(list) || '[]');
+    if (given || people.some(p => p.email === email)) continue;
+    m.set(list, JSON.stringify([...people, { email, name: v.name || 'An editor', role: 'editor', days: 30, paths: v.paths || [''], ...(v.keys && { keys: v.keys }), ...(v.features && { features: v.features }), ...(v.mode && { mode: v.mode }) }]));
+  }
   return {
     map: m,
     expires,

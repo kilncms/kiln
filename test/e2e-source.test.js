@@ -45,6 +45,7 @@ function staging({ files = FILES, smoke = false, env: envOver = {} } = {}) {
       if (intercept.fn) { const r = await intercept.fn(url, init); if (r) return r; }
       return url.startsWith(STAGING_WORKER) ? worker.fetch(new Request(url, init), env) : globalThis.fetch(url, init);
     },
+    kvGet: async (key) => kv.map.get(key) ?? null,
     kvPut: async (key, value, ttl) => { kvCalls.push(['put', key, ttl]); kv.map.set(key, value); },
     kvDelete: async (key) => { kvCalls.push(['delete', key]); kv.map.delete(key); },
     log: (l) => lines.push(l),
@@ -119,9 +120,10 @@ test('source e2e leaves the repository as it found it, and no session behind', a
   for (const f of Object.keys(FILES)) assert.equal(s.gh.read(f), FILES[f], f);
   assert.deepEqual([...s.gh.refs.keys()], ['heads/main']);
   assert.equal([...s.kv.map.keys()].some(k => k.startsWith('esess:')), false);
-  assert.deepEqual(s.kvCalls.map(c => c[0]), ['put', 'put', 'put', 'delete', 'delete', 'delete']);
+  assert.deepEqual(s.kvCalls.map(c => c[0]), ['put', 'put', 'put', 'put', 'delete', 'delete', 'delete', 'delete']);   // the People list with the run's editors, then the three of them
+  assert.equal(s.kv.map.has(`people:${REPO}`), false, 'the list is as it was: none');
   // The editor that publishes may only touch the content folder.
-  assert.deepEqual(s.kvCalls.filter(c => c[0] === 'put').map(c => c[2]), [900, 900, 900]);
+  assert.deepEqual(s.kvCalls.filter(c => c[0] === 'put').map(c => c[2]), [900, 900, 900, 900]);
 });
 
 test('source e2e has teeth: a worker that edits the page template, lets an editor out of its folders, or changes a line it was not asked to, fails the run', async () => {

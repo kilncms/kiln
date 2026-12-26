@@ -57,7 +57,7 @@ export async function run(cfg, rawIo, env = process.env) {
   const json = (body, headers = {}) => ({ method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) });
 
   const runId = io.hex(4);
-  const editors = editorSessions(cfg, io);
+  const editors = editorSessions(cfg, io, { events: { paths: [folder] }, site: {}, suggest: { mode: 'suggest' } });
   let owner = null;
   let start = null;
   let original = null;
@@ -102,9 +102,9 @@ export async function run(cfg, rawIo, env = process.env) {
 
     let scoped, whole, suggest;
     await step(`three short-lived editor sessions made (${folder} only; the whole site; suggest-only)`, async () => {
-      scoped = await editors.make('events', { paths: [folder] });
+      scoped = await editors.make('events');
       whole = await editors.make('site');
-      suggest = await editors.make('suggest', { mode: 'suggest' });
+      suggest = await editors.make('suggest');
       await editors.settle(scoped);
     });
     const head = async () => (await owner.request('GET', `/repos/${R}/git/ref/${encodeURIComponent('heads/' + cfg.branch)}`)).object.sha;
@@ -278,7 +278,7 @@ export async function run(cfg, rawIo, env = process.env) {
   } catch (err) {
     if (!(err instanceof Stop)) record('the run itself', false, err.message);
   } finally {
-    await putBack({ cfg, io, record, owner, sessions: editors.keys, start, lastOurs, wrote, run: runId,
+    await putBack({ cfg, io, record, owner, sessions: editors.keys, unseat: editors.unseat, start, lastOurs, wrote, run: runId,
       same: async () => (await getFile(owner, R, FILE, cfg.branch)).text === original && (await getFile(owner, R, TEMPLATE, cfg.branch)).text === templateText });
   }
   return finish();

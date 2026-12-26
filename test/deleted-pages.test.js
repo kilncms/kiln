@@ -267,6 +267,7 @@ function service() {
   addSite(env);   // site-1 of acct-1, ada/club, https://club.example
   env.kiln_cloud.exec('UPDATE sites SET kept = 1 WHERE id = ?', 'site-1');
   kv.map.set(`osess:${OWNER}`, JSON.stringify({ v: 1, kept: true, account_id: 'acct-1', login: 'Ada', email: 'ada@example.com', repo: 'ada/club', rid: 31, origin: CLUB, created: Date.now() }));
+  kv.map.set('people:ada/club', JSON.stringify([{ email: 'eve@example.com', name: 'Eve', role: 'editor', days: 30, paths: [''], features: ['newpost', 'history'] }]));
   kv.map.set(`esess:${EDITOR}`, JSON.stringify({ role: 'editor', repo: 'ada/club', name: 'Eve', email: 'eve@example.com', paths: [''], keys: [], features: ['newpost', 'history'], exp: Date.now() + 86400e3 }));
   const as = (session) => makeGh({ mode: 'proxy', worker: 'https://worker.example', session,
     fetchImpl: (url, init) => worker.fetch(new Request(url, { method: init.method, body: init.body, headers: { ...init.headers, Origin: CLUB } }), env, { waitUntil() {} }) });
