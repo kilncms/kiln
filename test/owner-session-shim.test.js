@@ -19,15 +19,15 @@ const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const SHIM = readFileSync(path.join(ROOT, 'src', 'kiln.js'), 'utf8');
 const SESSION = 'ab'.repeat(32);
 
-function loadShim(pathname, store, { hash = '', answer = Promise.resolve({ ok: true }) } = {}) {
+function loadShim(pathname, store, { hash = '', answer = Promise.resolve({ ok: true }), referrer = 'https://worker.example/', worker = 'https://worker.example' } = {}) {
   const replaced = [], added = [], sent = [], urls = [], made = [];
   const el = () => made[made.push({ style: {}, children: [], innerHTML: '', querySelector() { return el(); }, appendChild(c) { this.children.push(c); } }) - 1];
-  const window = { KILN: { repo: 'acme/site', worker: 'https://worker.example', siteName: 'Acme' } };
-  const location = { pathname, hash, search: '', origin: 'https://site.example', replace: (to) => replaced.push(to), reload() {} };
+  const window = { KILN: { repo: 'acme/site', worker, siteName: 'Acme' } };
+  const location = { pathname, hash, search: '', origin: 'https://site.example', replace: (to) => replaced.push(to), reload() { replaced.push('again'); } };
   const context = {
     window,
     document: {
-      readyState: 'complete', currentScript: { src: 'https://site.example/assets/kiln.js' },
+      readyState: 'complete', referrer, currentScript: { src: 'https://site.example/assets/kiln.js' },
       querySelector: () => null, createElement: () => el(), addEventListener() {},
       head: { appendChild: (c) => added.push({ to: 'head', el: c }) },
       body: { appendChild: (c) => added.push({ to: 'body', el: c }) },
@@ -100,7 +100,7 @@ test('owner session: signing out forgets it at once and ends it on the worker be
   assert.deepEqual(page.replaced, ['/kiln#out']);
 });
 
-test('owner session: the old way\'s sign-out still sends the renewal id, and nothing at all is sent for an invited editor', async () => {
+test('owner session: the old way\'s sign-out still sends the renewal id, and an invited editor\'s session is ended at the service too', async () => {
   const old = { kiln_admin: JSON.stringify({ token: 'ghu_x', sid: 's1', exp: Date.now() + 3600e3 }) };
   const a = loadShim('/about.html', old);
   a.window.Kiln.logout();
@@ -109,5 +109,61 @@ test('owner session: the old way\'s sign-out still sends the renewal id, and not
   const ed = { kiln_editor: JSON.stringify({ session: 'c'.repeat(64), name: 'Sam', repo: 'acme/site', role: 'editor' }) };
   const b = loadShim('/about.html', ed);
   b.window.Kiln.logout();
-  assert.deepEqual([b.sent.length, b.replaced], [0, ['/kiln#out']]);
+  assert.equal('kiln_editor' in ed, false);
+  assert.equal(b.sent[0].url, 'https://worker.example/auth/logout');
+  assert.equal(b.sent[0].headers['X-Kiln-Session'], 'c'.repeat(64));
+  await new Promise(r => setImmediate(r));
+  assert.deepEqual(b.replaced, ['/kiln#out']);
+});
+
+// ─── A sign-in in the address that nobody asked for in this browser ──────────
+const LINK = { owner: `#kiln-owner=${'ee'.repeat(32)}&kiln-login=stranger&kiln-exp=99999999999999`, old: '#kiln-token=ghu_theirs&kiln-exp=99999999999999', editor: `#kiln-esession=${'ff'.repeat(32)}&kiln-name=The%20Owner&kiln-repo=acme%2Fsite` };
+const MINE = JSON.stringify({ session: SESSION, login: 'sam', repo: 'acme/site', exp: 99999999999999 });
+
+test('a link that holds a sign-in changes nothing until the person says yes, whoever sent it', () => {
+  for (const [kind, hash] of Object.entries(LINK)) for (const referrer of ['', 'https://evil.example/', 'https://worker.example.evil.example/', 'https://worker.exampl/']) {
+    const store = { kiln_admin: MINE };
+    const page = loadShim('/about.html', store, { hash, referrer });
+    assert.deepEqual(store, { kiln_admin: MINE }, `${kind} from ${referrer || 'nowhere'}`);
+    assert.equal(page.window.__KILN_MODE, undefined, 'no editor is loaded behind the question');
+    assert.equal(page.location.hash, '', 'the sign-in is gone from the address');
+    const [yes, no] = page.buttons;
+    no.onclick();
+    assert.deepEqual([store, page.replaced], [{ kiln_admin: MINE }, ['again']]);
+    yes.onclick();
+    const got = JSON.parse(store[kind === 'editor' ? 'kiln_editor' : 'kiln_admin']);
+    assert.match(got.session || got.token, /^(ee|ff|ghu_theirs)/);
+  }
+});
+
+test('a sign-in this browser asked for within the hour is kept without a question, once', () => {
+  const store = {};
+  loadShim('/kiln', store).buttons;
+  store.kiln_began = String(Date.now() - 59 * 60e3);
+  loadShim('/', store, { hash: LINK.editor, referrer: 'https://accounts.google.com/' });
+  assert.equal(JSON.parse(store.kiln_editor).name, 'The Owner');
+  assert.equal('kiln_began' in store, false, 'one press is good for one sign-in');
+  const late = { kiln_began: String(Date.now() - 61 * 60e3) };
+  loadShim('/', late, { hash: LINK.editor, referrer: '' });
+  assert.equal('kiln_editor' in late, false);
+});
+
+test('pressing a sign-in button says so in this browser', async () => {
+  const store = {};
+  const page = loadShim('/kiln', store);
+  await new Promise(r => setTimeout(r, 5));
+  page.buttons[0].onclick();
+  assert.ok(Math.abs(Number(store.kiln_began) - Date.now()) < 5000);
+});
+
+test('Edit site in the dashboard, and the page the emailed link opens, sign in without a question', () => {
+  for (const [worker, referrer, kept] of [
+    ['https://auth.kilncms.com', 'https://app.kilncms.com/', true], ['https://auth.kilncms.com', 'https://auth.kilncms.com/', true],
+    ['https://staging-auth.kilncms.com', 'https://staging-app.kilncms.com/', true], ['https://auth.kilncms.com', 'https://kilncms.com/', false],
+    ['https://auth.kilncms.com', 'https://app.kilncms.co/', false], ['https://auth.kilncms.com', 'http://app.kilncms.com/', false],
+  ]) {
+    const store = {};
+    loadShim('/kiln', store, { hash: LINK.owner, worker, referrer });
+    assert.equal('kiln_admin' in store, kept, `${referrer} for ${worker}`);
+  }
 });

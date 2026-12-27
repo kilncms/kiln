@@ -1162,7 +1162,8 @@ async function authLogout(request, env) {
   // An owner session is ended by its id alone: having the id is what signing
   // in gave, and ending it can only take access away.
   const id = request.headers.get('X-Kiln-Session') || '';
-  if (OWNER_SESSION_RE.test(id)) await env.KILN.delete(`osess:${id}`);
+  // An invited editor's has the same shape and is kept under a name of its own.
+  if (OWNER_SESSION_RE.test(id)) await Promise.all([env.KILN.delete(`osess:${id}`), env.KILN.delete(`esess:${id}`)]);
   // The old way, kept for older editor files.
   const { sid } = await request.json().catch(() => ({}));
   if (sid) await env.KILN.delete(`sid:${sid}`);
@@ -4677,11 +4678,15 @@ async function emailOpenPage(url, env) {
   }
   // `for` in the address only picks the words of the page for a link that no longer works.
   if (!rec || !(rec.exp > Date.now())) return privatePage(html(linkGone(url.searchParams.get('for') === 'dashboard' ? dashboardPlace(env) : null), 410));
-  return privatePage(html(`<h1>${rec.for ? 'Sign in to your Kiln dashboard' : `Sign in to ${esc(siteWords(rec.origin))}`}</h1>
+  const page = privatePage(html(`<h1>${rec.for ? 'Sign in to your Kiln dashboard' : `Sign in to ${esc(siteWords(rec.origin))}`}</h1>
     <p>This link signs in ${esc(rec.email)}. Press Sign in to go on.</p>
     <form method="post" action="/email/open"><input type="hidden" name="t" value="${esc(token)}">${rec.for ? placeFields(rec) : ''}
       <p><button class="btn" type="submit">Sign in</button></p>
     </form>`));
+  // The site is told that this service sent the person (its address, never the link): it then takes the sign-in
+  // without asking again, also in a browser that did not ask for the email (src/kiln.js keep).
+  page.headers.set('Referrer-Policy', 'origin');
+  return page;
 }
 
 /** POST /email/open {t}: the link's sign-in. The link is used up first, whatever follows. */

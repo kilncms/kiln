@@ -578,6 +578,7 @@ async function signInAgain() {
   // Still here in a few seconds (the sign-in could not be reached, or the person came straight back): warn again on leaving.
   setTimeout(() => { leavingToSignIn = false; }, 5000);
   try { sessionStorage.setItem(BACK_KEY, '1'); } catch { /* private mode: the edits are offered back instead */ }
+  try { localStorage.setItem('kiln_began', Date.now()); } catch { /* the site asks on the way back (src/kiln.js keep) */ }
   const way = signInWay();
   let entry = way === 'github' || cfg.entry === false ? '' : (typeof cfg.entry === 'string' && cfg.entry) || '/kiln';
   if (entry && !(await fetch(entry, { method: 'HEAD' }).then(r => r.ok, () => false))) entry = '';   // a site without the card: straight to Google, as before
@@ -2832,9 +2833,22 @@ let cameBack = null;   // the block the last write of a list put on the page (ap
  * first among them, are let through for this check (RESTORE_CHECK): without
  * that, a list with one link that opens in a new tab never came back.
  */
-function safeToRestore(html) {
+function safeToRestore(html, el = null) {
   if (html === undefined || html === null) return true;
-  DOMPurify.sanitize(String(html), RESTORE_CHECK);
+  // Read as the page would read it, in a document that runs nothing: a table row means nothing outside a table, and
+  // words in a drawing are read by other rules. It is cleaned in place, so a tag a browser would file under the
+  // page's head counts too.
+  const doc = document.implementation.createHTMLDocument('');
+  const drawing = el && el.namespaceURI !== doc.body.namespaceURI;
+  const row = (/^\s*<(tr|td|th|tbody|thead|tfoot)\b/i.exec(String(html)) || [])[1];   // without the element (words kept for another page), the text says it
+  const kind = !el ? { tr: 'tbody', td: 'tr', th: 'tr', tbody: 'table', thead: 'table', tfoot: 'table' }[row && row.toLowerCase()]
+    : /^(table|thead|tbody|tfoot|tr|select)$/.test(el.localName) && el.localName;
+  const box = drawing ? doc.createElementNS(el.namespaceURI, el.localName) : doc.createElement(kind || 'div');
+  const root = doc.createElement('div');
+  if (drawing) root.append(doc.createElementNS('http://www.w3.org/2000/svg', 'svg'));
+  box.innerHTML = String(html);
+  (drawing ? root.firstChild : root).append(box);
+  try { DOMPurify.sanitize(root, { ...RESTORE_CHECK, IN_PLACE: true }); } catch { return false; }
   // An HTML comment is taken out too, and cannot run: it does not count.
   return DOMPurify.removed.every(r => r.element && r.element.nodeType === Node.COMMENT_NODE);
 }
@@ -2844,9 +2858,9 @@ const NOT_PUT_BACK = 'That could not be put back on the page, because the part h
 
 function applyKeyDom(key, html) {
   if (html === undefined) return null;
-  if (!safeToRestore(html)) { notPutBack++; return null; }
   const esc = CSS.escape(key);
   const rep = document.querySelector(`[data-cms-repeat="${esc}"]`);
+  if (!safeToRestore(html, rep || document.querySelector(`[data-cms="${esc}"]`))) { notPutBack++; return null; }
   cameBack = null;
   if (rep) {
     const had = new Set(rep.children);
@@ -10360,8 +10374,8 @@ async function checkForDraft() {
       const liveF = state.fields.fields.get(key);
       const liveValue = liveF?.inner ? state.page.text.slice(liveF.inner.start, liveF.inner.end) : null;
       if (value === liveValue) continue;
-      if (!safeToRestore(value)) { refused++; continue; }
       const el = document.querySelector(`[data-cms="${CSS.escape(key)}"]`);
+      if (!safeToRestore(value, el)) { refused++; continue; }
       if (el && !el.closest('[data-cms-repeat]')) {
         beginKey(key, el);
         writeInside(el, value);

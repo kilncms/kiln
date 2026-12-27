@@ -484,3 +484,13 @@ test('a change the service saves for the owner of a site a generator builds carr
   const authors = [...gh.commits.values()].map(c => c.author && c.author.name).filter(n => /via Kiln/.test(n || ''));
   assert.deepEqual(authors, ['rosa (via Kiln)']);
 });
+
+test('/auth/logout also ends an invited editor\'s session, and only the one it names', async () => {
+  const e = env(), mine = 'c1'.repeat(32), other = 'c2'.repeat(32);
+  await e.KILN.put(`esess:${mine}`, JSON.stringify({ repo: REPO, name: 'Pat', role: 'editor' }));
+  await e.KILN.put(`esess:${other}`, JSON.stringify({ repo: REPO, name: 'Sam', role: 'editor' }));
+  const r = await call(e, 'POST', '/auth/logout', { session: mine, body: {} });
+  assert.deepEqual(r.json, { ok: true });
+  assert.equal(await e.KILN.get(`esess:${mine}`), null);
+  assert.ok(await e.KILN.get(`esess:${other}`));
+});

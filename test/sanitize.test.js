@@ -87,8 +87,8 @@ test('the check before a part is put back lets a link that opens in a new tab th
 
 test('wired: the check uses those settings, and Undo and Redo never say done when a part was not put back', () => {
   const main = readFileSync(new URL('../src/editor/main.js', import.meta.url), 'utf8');
-  assert.match(main, /DOMPurify\.sanitize\(String\(html\), RESTORE_CHECK\);/);
-  assert.match(main, /if \(!safeToRestore\(html\)\) \{ notPutBack\+\+; return null; \}/);
+  assert.match(main, /DOMPurify\.sanitize\(root, \{ \.\.\.RESTORE_CHECK, IN_PLACE: true \}\);/);   // what it lets back in and what not: restore-check.test.js
+  assert.match(main, /if \(!safeToRestore\(html, rep \|\| document\.querySelector\(`\[data-cms="\$\{esc\}"\]`\)\)\) \{ notPutBack\+\+; return null; \}/);
   for (const fn of ['function undoEdit() {', 'function redoEdit() {']) {
     const body = main.slice(main.indexOf(fn), main.indexOf('\n}\n', main.indexOf(fn)));
     assert.match(body, /notPutBack = 0;/, fn);

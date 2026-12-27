@@ -25,6 +25,8 @@
   window.KILN_VERSION = (typeof __KILN_VERSION__ !== 'undefined') ? __KILN_VERSION__ : 'dev';
   var ADMIN_KEY = 'kiln_admin';
   var EDITOR_KEY = 'kiln_editor';
+  var BEGAN_KEY = 'kiln_began';   // when this browser last pressed a sign-in button here (the editor sets it too)
+  var unasked;                    // a sign-in from the address that waits for a yes: [key, value]
   // Only a real script says where Kiln's files are: a picture named "currentScript" can stand in its place.
   var self = document.currentScript;
   var scriptSrc = (self && self.nodeName === 'SCRIPT' && self.src) || '/assets/kiln.js';
@@ -66,6 +68,8 @@
       editor = { session: 'sandbox', name: 'You', repo: cfg.repo, role: 'editor', sandbox: true };
       write(EDITOR_KEY, editor);
     }
+
+    if (unasked) return askFirst();
 
     var onEntry = isEntryPage();
 
@@ -214,7 +218,7 @@
     var sid = matchFragment(/kiln-sid=([^&]+)/);
     var login = matchFragment(/kiln-login=([^&]+)/);
     exp = exp ? Number(exp[1]) : null;
-    write(ADMIN_KEY, o ? {
+    keep(ADMIN_KEY, o ? {
       session: o[1],
       login: login ? decodeURIComponent(login[1]) : '',
       repo: cfg.repo || '',
@@ -234,7 +238,7 @@
     var name = matchFragment(/kiln-name=([^&]+)/);
     var repo = matchFragment(/kiln-repo=([^&]+)/);
     var exp = matchFragment(/kiln-exp=(\d+)/);
-    write(EDITOR_KEY, {
+    keep(EDITOR_KEY, {
       session: m[1],
       name: name ? decodeURIComponent(name[1].replace(/\+/g, ' ')) : 'Editor',
       repo: repo ? decodeURIComponent(repo[1]) : (cfg.repo || ''),
@@ -242,6 +246,27 @@
       exp: exp ? Number(exp[1]) : null,
     });
     cleanFragment(['kiln-esession', 'kiln-name', 'kiln-repo', 'kiln-exp']);
+  }
+
+  /**
+   * A sign-in from the address is kept when a sign-in button was pressed in this browser within the hour, or when a
+   * page of Kiln's own sent the person here: its sign-in service, or the dashboard beside it (auth.… and app.…).
+   * Any other waits for a yes (askFirst): anybody can write a link that holds a sign-in, of their own or made up.
+   */
+  function keep(key, value) {
+    var from = document.referrer.split('/').slice(0, 3).join('/') + '/';
+    var known = cfg.worker + '/';
+    var ok = read(BEGAN_KEY) > Date.now() - 36e5 || (cfg.worker && (!known.indexOf(from) || !known.replace('auth.', 'app.').indexOf(from)));
+    localStorage.removeItem(BEGAN_KEY);
+    if (ok) write(key, value); else unasked = [key, value];
+  }
+
+  /** The question before a sign-in nobody asked for in this browser. No leaves whatever sign-in was here as it was. */
+  function askFirst() {
+    var btns = entryCard('Sign in to edit?', (cfg.siteName || location.host) + '. The link you opened holds a sign-in.');
+    function choice(title, sub, press) { btns.appendChild(entryButton('', title, sub, press)); }
+    choice('Sign in', 'You asked for this link', function () { write(unasked[0], unasked[1]); location.reload(); });
+    choice('Not now', 'You did not ask for it', function () { location.reload(); });
   }
 
   /** Full-page sign-in shown ONLY on the /kiln entry page. */
@@ -256,22 +281,7 @@
     var q = 'origin=' + encodeURIComponent(location.origin) + '&return_to=' + to +
       '&repo=' + encodeURIComponent(cfg.repo || '');
 
-    var wrap = document.createElement('div');
-    wrap.id = 'kiln-entry';
-    wrap.style.cssText = 'position:fixed;inset:0;z-index:2147483647;display:flex;align-items:center;' +
-      'justify-content:center;padding:20px;background:#f4f3ef;' +
-      'font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif';
-
-    var card = document.createElement('div');
-    card.style.cssText = 'background:#fff;border-radius:18px;box-shadow:0 18px 56px rgba(0,0,0,.16);' +
-      'padding:32px 28px;width:340px;max-width:100%;text-align:center;box-sizing:border-box';
-    card.innerHTML =
-      '<div style="font-size:11px;letter-spacing:.2em;text-transform:uppercase;color:#666;margin-bottom:8px">Kiln</div>' +
-      '<h1 style="font-size:21px;line-height:1.2;margin:0 0 4px;color:#1c1c28">' + (location.hash === '#out' ? 'You are signed out' : 'Sign in to edit') + '</h1>' +
-      '<p style="font-size:13px;color:#666;margin:0 0 22px">' + esc(cfg.siteName || 'this site') + '</p>' +
-      '<div id="kiln-entry-btns"></div>';
-
-    var btns = card.querySelector('#kiln-entry-btns');
+    var btns = entryCard(location.hash === '#out' ? 'You are signed out' : 'Sign in to edit', cfg.siteName || 'this site');
     // Each button says who it is for. The service knows which ways it has and which are the owner's here (`ownerSignIn`);
     // when it is an older one, or does not say so in two seconds, all three stand there.
     var drawn = 0;
@@ -290,9 +300,28 @@
     }
     setTimeout(draw, 2000);
     fetch(cfg.worker + '/healthz?repo=' + encodeURIComponent(cfg.repo || '')).then(function (a) { return a.json(); }).then(draw, function () { draw(); });
+  }
+
+  /** The card over the page that sign-in stands on. Answers the element its buttons go into. */
+  function entryCard(title, line) {
+    var wrap = document.createElement('div');
+    wrap.id = 'kiln-entry';
+    wrap.style.cssText = 'position:fixed;inset:0;z-index:2147483647;display:flex;align-items:center;' +
+      'justify-content:center;padding:20px;background:#f4f3ef;' +
+      'font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif';
+
+    var card = document.createElement('div');
+    card.style.cssText = 'background:#fff;border-radius:18px;box-shadow:0 18px 56px rgba(0,0,0,.16);' +
+      'padding:32px 28px;width:340px;max-width:100%;text-align:center;box-sizing:border-box';
+    card.innerHTML =
+      '<div style="font-size:11px;letter-spacing:.2em;text-transform:uppercase;color:#666;margin-bottom:8px">Kiln</div>' +
+      '<h1 style="font-size:21px;line-height:1.2;margin:0 0 4px;color:#1c1c28">' + title + '</h1>' +
+      '<p style="font-size:13px;color:#666;margin:0 0 22px">' + esc(line) + '</p>' +
+      '<div id="kiln-entry-btns"></div>';
 
     wrap.appendChild(card);
     document.body.appendChild(wrap);
+    return card.querySelector('#kiln-entry-btns');
   }
 
   /** ?to=: the page of this site the person was on or was sent to, always with the site's own address before it, or ''. */
@@ -307,6 +336,13 @@
       : kind === 'google'
       ? '<svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92a5.06 5.06 0 0 1-2.2 3.32v2.77h3.57c2.08-1.92 3.27-4.74 3.27-8.1z"/><path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84A11 11 0 0 0 12 23z"/><path fill="#FBBC05" d="M5.84 14.1A6.6 6.6 0 0 1 5.5 12c0-.73.13-1.43.34-2.1V7.06H2.18A11 11 0 0 0 1 12c0 1.77.43 3.45 1.18 4.94l3.66-2.84z"/><path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.16-3.16A10.97 10.97 0 0 0 12 1 11 11 0 0 0 2.18 7.06l3.66 2.84C6.71 7.3 9.14 5.38 12 5.38z"/></svg>'
       : '<svg width="17" height="17" viewBox="0 0 24 24" fill="#1c1c28" aria-hidden="true"><path d="M12 .5A11.5 11.5 0 0 0 .5 12.26c0 5.2 3.3 9.6 7.86 11.16.58.11.79-.26.79-.57v-2c-3.2.71-3.87-1.58-3.87-1.58-.53-1.37-1.28-1.73-1.28-1.73-1.05-.74.08-.72.08-.72 1.15.08 1.76 1.22 1.76 1.22 1.03 1.81 2.7 1.29 3.36.98.1-.77.4-1.29.73-1.58-2.55-.3-5.23-1.31-5.23-5.82 0-1.29.45-2.34 1.18-3.16-.12-.3-.51-1.5.11-3.12 0 0 .97-.32 3.17 1.21a10.7 10.7 0 0 1 5.78 0c2.2-1.53 3.16-1.21 3.16-1.21.63 1.62.24 2.82.12 3.12.74.82 1.18 1.87 1.18 3.16 0 4.52-2.69 5.51-5.25 5.8.41.37.78 1.08.78 2.18v3.23c0 .31.2.69.8.57a11.77 11.77 0 0 0 7.85-11.16A11.5 11.5 0 0 0 12 .5z"/></svg>';
+    return entryButton(icon, title, sub, function () {
+      try { write(BEGAN_KEY, Date.now()); } catch (e) { /* nothing is kept here: the question is asked on the way back */ }
+      location.href = href;
+    });
+  }
+
+  function entryButton(icon, title, sub, press) {
     var a = document.createElement('button');
     a.type = 'button';
     a.style.cssText = 'display:flex;align-items:center;gap:11px;width:100%;text-align:left;margin:0 0 9px;' +
@@ -316,7 +352,7 @@
     a.onmouseleave = function () { a.style.borderColor = '#e3e3e8'; a.style.boxShadow = 'none'; };
     a.innerHTML = icon + '<span style="flex:1"><strong style="display:block;font-size:14px;color:#1c1c28">' +
       title + '</strong><small style="color:#666;font-size:11.5px">' + sub + '</small></span>';
-    a.onclick = function () { location.href = href; };
+    a.onclick = press;
     return a;
   }
 
@@ -359,6 +395,7 @@
       // The stored sign-in is forgotten at once; the page is left once the
       // worker has been told to end it too (or after three seconds without an answer).
       var admin = read(ADMIN_KEY) || {};
+      var mine = admin.session || (read(EDITOR_KEY) || {}).session;   // the owner's, or an invited editor's
       var h = { 'Content-Type': 'application/json' };
       // The page that follows is the site's sign-in page, which says "You are
       // signed out" and is the way back in. A site that has none, or the demo
@@ -367,8 +404,8 @@
       var go = function () { location.replace(entry || cfg.home || '/'); };
       localStorage.removeItem(ADMIN_KEY);
       localStorage.removeItem(EDITOR_KEY);
-      if (admin.session) h['X-Kiln-Session'] = admin.session;
-      if (!cfg.worker || !(admin.sid || admin.session)) return go();
+      if (mine) h['X-Kiln-Session'] = mine;
+      if (!cfg.worker || cfg.sandbox || !(admin.sid || mine)) return go();
       fetch(cfg.worker + '/auth/logout', { method: 'POST', headers: h, body: JSON.stringify({ sid: admin.sid }) }).then(go, go);
       setTimeout(go, 3000);
     },
