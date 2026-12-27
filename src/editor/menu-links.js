@@ -244,6 +244,13 @@ export function rewriteMenu(inner, origin, rows) {
   const plain = writerFor(inner, items.slice(0, at)), any = writerFor(inner, items);
   let after = -1;   // which of this page's links the last one written was
   const out = [];
+  // A link the dialog never showed (this page's menu has it alone, or somebody added it a moment ago) is nobody's to
+  // take out: it stays behind the link it stands behind. Only where every link the dialog did show was found here:
+  // where one was not, the unknown one may be that very link under another name.
+  const known = new Set(to), sure = to.every(j => j !== -1);
+  const stays = (j) => { while (sure && ++j < items.length && !known.has(j)) out.push({ own: j, text: inner.slice(items[j].start, items[j].end) }); };
+  const gone = new Set();   // this page's links that have been written, or left out
+  stays(-1);
   for (const row of filled) {
     const label = oneLine(row.label);
     const was = Number.isInteger(row.from) ? origin[row.from] : null;
@@ -251,13 +258,16 @@ export function rewriteMenu(inner, origin, rows) {
     if (was && j !== -1) {
       const newWords = label !== was.label;
       const newAddress = oneLine(row.href) !== oneLine(was.href);
-      if (newWords && !label) continue;   // its words were cleared: the link is taken out, as it always was
+      if (newWords && !label) { gone.add(j); stays(j); continue; }   // its words were cleared: the link is taken out, as it always was
       after = j;
       out.push({ text: edited(inner, items[j], newWords ? label : null, newAddress ? safeUrl(oneLine(row.href) || '/') : null) });
+      gone.add(j); stays(j);
     } else if (label) {
       out.push({ added: true, text: (after < at ? plain : any)(label, safeUrl(oneLine(row.href) || '/')) });
     }
   }
+  // Those behind a link that was removed in the dialog.
+  to.forEach(j => { if (j !== -1 && !gone.has(j)) stays(j); });
   let text = lead;
   // A new link stands right behind the one before it. What the page has between two of its own links (it may be the end of a list) stays between them.
   let own = 0;

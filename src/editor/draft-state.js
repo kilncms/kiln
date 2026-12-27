@@ -135,6 +135,16 @@ const dayOf = (when) => {
   return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' });
 };
 
+/** The question before a new draft takes the place of one that was not brought back here (own-dialogs.js askFirst). */
+export function draftOverDraft(draft, { day = dayOf } = {}) {
+  const on = draft.when ? day(draft.when) : '';
+  return {
+    title: 'Replace the draft that is there?',
+    body: `This page has a draft already${draft.by ? `, saved by ${draft.by}` : ''}${on ? ` on ${on}` : ''}. A page holds one draft, so yours would take its place.`,
+    go: 'Replace it', cancel: 'Keep it',
+  };
+}
+
 /**
  * What the dialog says about a draft: { title, body }.
  *   canDelete  this person is shown "Delete draft"

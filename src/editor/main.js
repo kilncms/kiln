@@ -14,7 +14,7 @@
  */
 
 import DOMPurify from 'dompurify';
-import { indexHtml, applyEdits, attrNameAllowed, pageFileCandidates, editHead, readHead, hidesPage, readValues, findNthTag, annotateNthTag, appendIntoNthTag, insertAfterNthTag, removeAnnotations, removeKilnSection, replaceKilnForm, removeKilnForm, kilnFormNeverClosed, formSign, oldFormSwap, replaceOldForm, oldFormAfter } from '../engine.js';
+import { indexHtml, applyEdits, attrNameAllowed, pageFileCandidates, editHead, readHead, hidesPage, readValues, findNthTag, annotateNthTag, appendIntoNthTag, insertAfterNthTag, removeAnnotations, removeKilnSection, replaceKilnForm, removeKilnForm, kilnFormNeverClosed, formSign, oldFormSwap, replaceOldForm, oldFormAfter, safeStyle } from '../engine.js';
 import { FORM_TYPES, FORM_TEMPLATES, fromTemplate, formForService, formProblem, formHtml as kilnFormHtml, formSection, buttonTextOf, buttonLookOf, pageHasForm, offFormsOn, formsBroughtBack, formIsBehind, FORM_LOOK_CSS } from './forms-panel.js';
 import { sendButton, measureButton, measureBare, lookStyle, isClear } from './button-look.js';
 import { readOldForm, wordsKept, oldFormLine, MAKE_IT_WORK, leftOutLine } from './old-form.js';
@@ -80,7 +80,7 @@ import { scheduleItem, scheduledRow, mergeScheduled, keepRecent, readRecent, can
 import { makeSending, asksBeforeLeaving } from './sending.js';
 import { findEverywhere, replaceEverywhere, changedSinceText, previewText, noMatchText, replacedText } from './find-replace.js';
 import { aiAfter, aiOffered, noAiKey } from './ai-offered.js';
-import { DRAFT_BRANCH, draftSaveMessage, draftDeleteMessage, draftPublishedMessage, blobSha, draftOfPage, draftWords, DRAFT_DELETE_REFUSED } from './draft-state.js';
+import { DRAFT_BRANCH, draftSaveMessage, draftDeleteMessage, draftPublishedMessage, blobSha, draftOfPage, draftWords, draftOverDraft, DRAFT_DELETE_REFUSED } from './draft-state.js';
 import { resumedNote, draftWasPublished, noteIsStale } from './resumed-draft.js';
 import { keepFile, forgetFiles, keptFiles as keptFilesFor, filesToRestore, siteAddress, syncPlan } from './pending-files.js';
 import { openImagePicker, chooseSiteImage, clearImageCache, imagePickerCss } from './image-picker.js';
@@ -107,6 +107,7 @@ import { notDone, whyNot, said } from './plain-failure.js';
 import { pictureNotAdded } from './picture-not-added.js';
 import { saveMenuEverywhere, menuPages, menuStepText, MENU_SAME } from './menu-save.js';
 import { menuLinks, rewriteMenu, placeForNew, placeInRows } from './menu-links.js';
+import { withGoogle, settingsPlaces } from './settings-line.js';
 import { restoreMessage, restoreSheetLine, pageRestoredLine, restoreNote, restoreStart, restoreHolds, restoreMark, readRestoreMark, differsFromNow, historyIntro,
   RESTORE_KEPT, RESTORE_NOTHING_SHOWN, RESTORE_DEPLOY_NAME, RESTORE_NOT_WHOLE, RESTORE_SUGGEST_NOTE, RESTORE_SUGGEST_NOTHING, RESTORE_UNDONE, RESTORE_NOT_READ,
   NOT_BROUGHT_BACK, DEMO_NOT_BROUGHT_BACK } from './restore-page.js';
@@ -1056,6 +1057,13 @@ async function loadPageSource() {
   for (const w of state.fields.warnings) console.warn('[kiln]', w);
   noteFileLists();
   noteFileFields();
+}
+
+/** The page's file read again after a save of something else on it. What waits for Publish still rests on what it was made from. */
+async function rereadPage() {
+  const was = state.baseline || {};
+  await loadPageSource();
+  for (const key of state.pending.keys()) if (key in was) state.baseline[key] = was[key];
 }
 
 /**
@@ -8398,7 +8406,9 @@ function runJournal() {
         keep.push(e);
       }
     }
-    journalSave(keep);
+    // A publish made while this look was under way is on the list by now, and stays on it; what it took the place of does not.
+    const now = journalAll(), looked = new Set(list.map(e => e.id));
+    journalSave([...keep.filter(e => now.some(x => x.id === e.id)), ...now.filter(e => !looked.has(e.id))]);
     if (keep.length && !failed && !keep.every(e => Number(e.quiet) > Date.now())) {
       setStatus(goingLiveLabel(keep), 'saving');
     }
@@ -8943,6 +8953,8 @@ function menuEditor() {
       if (!commit) throw said('No page of the site has this menu marked for Kiln. For the owner: the menu needs a matching data-cms-menu container');
       const thisPage = changed.find(c => c.path === state.page.path);
       if (thisPage) journalAdd({ type: 'compare', target: location.pathname, expect: djb2(thisPage.text), desc: 'Menu update', sha: commit.sha });
+      // The page's file as it is now: the menu opened again shows the links just saved, and saving it keeps them.
+      if (thisPage) await rereadPage().catch(err => console.warn('[kiln] the page could not be read again', err));
       if (!thisPage) {
         // This page's own menu needed no change, so there is nothing to watch for here.
         status.textContent = `The menu is saved on ${changed.length} other page${changed.length === 1 ? '' : 's'}. This page already had it, so it was left as it is.`;
@@ -10369,9 +10381,20 @@ async function saveDraft() {
     setStatus('Publish your new images / added sections first. Drafts save text edits only', 'error');
     return;
   }
+  // A page has one draft. One that was not brought back in this tab, somebody else's perhaps, is replaced only when that is meant.
   setStatus('Saving draft…', 'saving');
+  try {
+    const there = await getFile(state.gh, cfg.repo, state.page.path, DRAFT_BRANCH).catch(() => null);
+    let note = null;
+    try { note = sessionStorage.getItem(draftResumedKey()); } catch { /* no storage: it is asked */ }
+    if (there && djb2(there.text) !== djb2(state.page.text) && noteIsStale(note, there.sha) && there.sha !== state.draftMine) {
+      const other = await draftOfPage({ gh: state.gh, repo: cfg.repo, path: state.page.path, branch: cfg.branch || 'main', pageText: state.page.text });
+      if (other && !(await askFirst(modal, draftOverDraft(other)))) { setStatus('Nothing was saved. Your changes are still here.', 'saved'); return; }
+    }
+  } catch (err) { console.warn('[kiln] could not ask whether this page has a draft', err); }
   // Counted as a save until the draft is written or the attempt has failed (sending.js).
   const sent = state.sending.start();
+  const inDraft = new Map([...state.pending].map(([key, v]) => [key, JSON.stringify(v)]));   // what goes into it: anything typed from here on still waits
   try {
     await ensureDraftBranch();
     const edits = editsForFile(state.page.text, flattenPending(), listsWaiting());
@@ -10381,18 +10404,19 @@ async function saveDraft() {
     // The save says which version of the page the draft was made from, so the
     // next visit can tell a draft that is newer than the page from one the
     // page has since overtaken (draft-state.js).
-    await putFile(state.gh, cfg.repo, state.page.path, {
+    const put = await putFile(state.gh, cfg.repo, state.page.path, {
       text: drafted, sha, branch: DRAFT_BRANCH,
       message: draftSaveMessage(state.page.path, await blobSha(state.page.text)),
     });
-    state.pending.clear();
-    clearSavedPending();
+    state.draftMine = put?.content?.sha || null;   // saved here: saving again goes over it without a question
+    for (const [key, v] of inDraft) if (JSON.stringify(state.pending.get(key)) === v) state.pending.delete(key);
+    if (state.pending.size) savePendingToStorage(); else clearSavedPending();
     forgetResumedDraft();   // saved again: a later publish of something else is not the publish of this draft
     // Retire undo history at the draft boundary too: the edits now live in the
     // draft branch, so ⌘Z would revert the DOM while the draft still carries them
     // (and redo would re-stage an already-saved edit for a second commit).
     forgetEditHistory();
-    document.querySelectorAll('.kiln-modified').forEach(el => el.classList.remove('kiln-modified'));
+    document.querySelectorAll('.kiln-modified').forEach(el => { if (!state.pending.has(el.getAttribute('data-cms') || el.getAttribute('data-cms-repeat'))) el.classList.remove('kiln-modified'); });
     refreshPublishButton();
     setStatus('Draft saved ✓ Nothing is live. Resume it any time from this page', 'saved');
   } catch (err) {
@@ -10539,9 +10563,22 @@ async function checkForDraft() {
     let applied = 0, refused = 0;
     const brought = [];   // the names of the parts the draft brings back
     for (const [key, f] of draftFields) {
+      const liveF = state.fields.fields.get(key);
+      // What stands on the part's own tag: a link's address, a picture, its description, a style.
+      const own = f.kind === 'repeat' || !liveF?.has ? [] : ['href', 'src', 'alt', 'style'].filter(a => f.has.has(a) && f.has.get(a) !== liveF.has.get(a));
+      const at = own.length ? document.querySelector(`[data-cms="${CSS.escape(key)}"]`) : null;
+      if (at && !at.closest('[data-cms-repeat]')) {
+        const attrs = Object.fromEntries(own.map(a => [a, a === 'href' || a === 'src' ? safeUrl(f.has.get(a)) : a === 'style' ? safeStyle(f.has.get(a)) : f.has.get(a)]));
+        beginKey(key, at);
+        for (const n of document.querySelectorAll(`[data-cms="${CSS.escape(key)}"]`)) for (const [a, v] of Object.entries(attrs)) {
+          if (a === 'style') showStyle(n, v); else { if (a === 'src') { n.removeAttribute('data-kiln-src'); oneFile(n); } n.setAttribute(a, v); }
+        }
+        at.classList.add('kiln-modified');
+        stagePending(key, { attrs });
+        applied++; brought.push(key);
+      }
       if (!f.inner) continue;
       const value = draft.text.slice(f.inner.start, f.inner.end);
-      const liveF = state.fields.fields.get(key);
       const liveValue = liveF?.inner ? state.page.text.slice(liveF.inner.start, liveF.inner.end) : null;
       if (value === liveValue) continue;
       const el = document.querySelector(`[data-cms="${CSS.escape(key)}"]`);
@@ -10551,7 +10588,7 @@ async function checkForDraft() {
         writeInside(el, value);
         el.classList.add('kiln-modified');
         stagePending(key, { html: value });
-        applied++; brought.push(key);
+        if (!brought.includes(key)) { applied++; brought.push(key); }
       } else if (liveF?.kind === 'repeat' || el?.hasAttribute('data-cms-repeat')) {
         const cont = document.querySelector(`[data-cms-repeat="${CSS.escape(key)}"]`);
         if (cont) { applyKeyDom(key, value); stagePending(key, { html: value, whole: true }); applied++; brought.push(key); }
@@ -10742,6 +10779,8 @@ function schedulePanel(at, opts) {
     if (!at) return;
     if (cfg.sandbox) { status.textContent = `${demoShort('schedule')} Your edit${state.pending.size > 1 ? 's are' : ' is'} still here, to publish now.`; return; }
     status.textContent = 'Scheduling…';
+    const go = m.querySelector('#kiln-sc-go');
+    go.disabled = true;   // one press, one schedule
     try {
       // Send field-level edits (not a full-page snapshot): the worker re-applies
       // them against the live source at fire time, so edits published in the
@@ -10769,6 +10808,7 @@ function schedulePanel(at, opts) {
       m.querySelector('#kiln-sc-close').textContent = 'Close';
       refreshList();
     } catch (err) {
+      go.disabled = false;
       status.textContent = stopped(err, 'scheduled', () => {
         const chosen = m.isConnected ? m.querySelector('#kiln-sc-at').value : '';
         return chosen ? { name: TYPED.schedule, text: new Date(chosen).toLocaleString(), keep: { where: 'schedule', at: chosen } } : null;
@@ -10893,16 +10933,20 @@ function settingsPanel() {
     }
     status.textContent = 'Saving the site settings…';
     try {
-      const cfgPath = (cfg.root ? cfg.root.replace(/\/+$/, '') + '/' : '') + 'assets/kiln-config.js';
-      const result = await whileSending(() => editFile(state.gh, cfg.repo, cfgPath, cfg.branch || 'main', (text) => {
-        let out = text;
-        const flags = `\n  // Managed by Kiln Settings\n  auth: { google: ${google} },\n`;
-        out = out.replace(/\n\s*\/\/ Managed by Kiln Settings\n\s*(loginButton:[^\n]*\n\s*)?auth:[^\n]*\n/, '\n');
-        out = out.replace(/\n\s*loginButton:[^\n]*\n/, '\n');
-        const close = out.lastIndexOf('};');
-        return out.slice(0, close) + flags + out.slice(close);
-      }, 'Kiln settings (via Kiln)'));
+      let result = null;
+      const places = settingsPlaces(cfg.root, !state.page?.path);
+      for (const cfgPath of places) {
+        try {
+          result = await whileSending(() => editFile(state.gh, cfg.repo, cfgPath, cfg.branch || 'main', (text) => {
+            const out = withGoogle(text, google);
+            if (out === null) throw said('The site’s settings file (kiln-config.js) is written in a way Kiln does not change by itself. For the owner: set auth: { google: ' + google + ' } in it by hand');
+            return out;
+          }, 'Kiln settings (via Kiln)'));
+          break;
+        } catch (err) { if (err?.status !== 404 || cfgPath === places[places.length - 1]) throw err; }
+      }
       journalAdd({ type: 'compare', target: '/assets/kiln-config.js', expect: djb2(result.text), desc: 'Site settings', sha: result.commit?.sha });
+      cfg.auth = { ...(cfg.auth || {}), google };
       status.textContent = 'Saved ✓ Everyone gets it once the site has rebuilt, in about a minute.' + (uiChanged ? ' Reloading…' : '');
       if (uiChanged) { if (showWaiting) showWaitingLater(tabStorage()); setTimeout(() => location.reload(), 1500); }
       else if (showWaiting) openWaitingSheet();
@@ -11997,7 +12041,8 @@ function suggestKey(el) {
     .replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').split('_').slice(0, 3).join('_')
     || el.tagName.toLowerCase();
   let key = base.slice(0, 40), n = 2;
-  while (state.fields.fields.has(key)) key = `${base.slice(0, 38)}_${n++}`;
+  // A name given a moment ago, that waits for Publish, is taken too.
+  while (state.fields.fields.has(key) || elementForKey(key)) key = `${base.slice(0, 38)}_${n++}`;
   return key;
 }
 
@@ -12100,7 +12145,7 @@ async function annotateElement(el, kind, key) {
   // Verify we can locate it in the CURRENT source (fail early), then STAGE the
   // annotation — it's applied to the file at Publish, so it's pending like any
   // other edit (nothing auto-commits).
-  const node = findNthTag(state.page.text, tag, nth);
+  const node = findNthTag(applyStructural(state.page.text), tag, nth);   // with the sections that wait for Publish in it, as on the screen
   if (!node) throw said('Kiln could not find that part in the page’s file. For the owner: if the site builds this page with JavaScript, annotate the source file by hand');
   if (node.shared) throw said('Kiln cannot mark this part by itself: a tag in the page’s file is never closed, so it belongs to other parts too. For the owner: close that tag in the file first');
   const srcText = node.innerText.replace(/\s+/g, ' ').trim().slice(0, 60);
@@ -12179,7 +12224,17 @@ function unmakeDialog(el) {
     el.classList.remove('kiln-field', 'kiln-repeat');
     el.removeAttribute('title');
     unreach(el);
+    if (kindLabel === 'repeating blocks') el.querySelectorAll('.kiln-item-ctl, .kiln-ctl-cell, .kiln-repeat-add').forEach(n => n.remove());
   };
+  // Words changed in it that wait for Publish would be left behind with the marking: they go first.
+  const waits = !cfg.sandbox && [...state.pending.keys()].some(k => k === key || (el.hasAttribute('data-cms-repeat') && elementForKey(k)?.closest('[data-cms-repeat]') === el));
+  if (waits) {
+    m.querySelector('p').textContent = 'You changed this part, and the change is not published yet. Publish it first, then remove the editing.';
+    const go = m.querySelector('#kiln-um-go');
+    go.textContent = 'Publish it';
+    go.onclick = () => { m.remove(); requestPublish(); };
+    return;
+  }
   m.querySelector('#kiln-um-go').onclick = () => {
     // Demo sandbox: no repo — just strip it from the live DOM for the session.
     if (cfg.sandbox) {
@@ -13520,7 +13575,7 @@ function syncKeptFiles() {
 function offerPendingRestore() {
   // Read the uploads an earlier visit left before anything here can tidy them away.
   const kept = cfg.sandbox ? Promise.resolve([]) : keptFiles(pendingStorageKey()).catch(() => []);
-  keptReady = true;
+  keptReady = true;   // but not while the question below is on the screen
   // Back from "Sign in again" in this tab: the edits are put back without asking.
   let back = false;
   try { back = sessionStorage.getItem(BACK_KEY) === '1'; sessionStorage.removeItem(BACK_KEY); } catch { /* private mode */ }
@@ -13545,8 +13600,11 @@ function offerPendingRestore() {
   const when = new Date(ts).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
   // What was being typed when a sign-in ended (a comment, a note, a time) is offered back with the edits, or on its own.
   const typedName = saved.typed ? TYPED[saved.typed.where] : '';
-  let answered;
-  restoreAsked = new Promise((resolve) => { answered = resolve; });
+  // Until it is answered nothing is written over what is kept: a start refreshes the Publish button with nothing staged
+  // yet, and that took the edits away behind the question. Reloaded or closed with the question up, they are asked about again.
+  let answered, chosen = false;
+  keptReady = false;
+  restoreAsked = new Promise((resolve) => { answered = () => { keptReady = true; resolve(); }; });
   const m = modal(`
     <h3>Pick up where you left off?</h3>
     <p class="kiln-dim">${saved.count ? `${mine ? 'You have' : 'Someone else who used this browser left'} ${saved.count} unpublished edit${saved.count > 1 ? 's' : ''} from
@@ -13555,9 +13613,16 @@ function offerPendingRestore() {
     <div class="kiln-modal-actions">
       <button class="kiln-btn-ghost" id="kiln-rest-no">${saved.count ? 'Discard them' : 'Discard it'}</button>
       <button class="kiln-btn-publish" id="kiln-rest-yes">${saved.count ? 'Restore edits' : 'Bring it back'}</button>
-    </div>`, { onClose: () => answered() });
-  m.querySelector('#kiln-rest-no').onclick = () => { clearSavedPending({ all: true }); m.remove(); answered(); };
-  m.querySelector('#kiln-rest-yes').onclick = async () => { await restoreSaved(saved, kept, false, false, prior); m.remove(); answered(); };
+    </div>`, { onClose: async () => {
+    if (chosen) return;
+    chosen = true;
+    // Closed without an answer: the person's own edits come back, where they can still be looked at and discarded. Somebody else's stay put away.
+    keptReady = true;
+    if (mine && saved.count) await restoreSaved(saved, kept, false, false, prior);
+    answered();
+  } });
+  m.querySelector('#kiln-rest-no').onclick = () => { chosen = true; keptReady = true; clearSavedPending({ all: true }); m.remove(); answered(); };
+  m.querySelector('#kiln-rest-yes').onclick = async () => { chosen = true; keptReady = true; await restoreSaved(saved, kept, false, false, prior); m.remove(); answered(); };
 }
 
 /** Put saved edits (what readDraft gives) back on the page, staged as they were. `kept` resolves to the uploads kept beside them. */
