@@ -282,7 +282,10 @@ export function parseToml(text) {
         } else {
           if (o[key[k]] === undefined) o[key[k]] = emptyTable();
           const next = o[key[k]];
-          if (Array.isArray(next)) { o = next[next.length - 1]; path.push(String(next.length - 1)); }
+          if (Array.isArray(next)) {
+            o = next[next.length - 1]; path.push(String(next.length - 1));
+            if (!o || typeof o !== 'object' || Array.isArray(o)) err(`${key.slice(0, k + 1).join('.')} is not an array of tables`);
+          }
           else if (typeof next === 'object') o = next;
           else err(`${key.slice(0, k + 1).join('.')} is already a value`);
         }

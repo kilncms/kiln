@@ -9,7 +9,8 @@ import * as front from '../src/adapters/frontmatter.js';
 
 const TOML = ['[__proto__]\nzz = 1\n', '["__proto__"]\nzz = 1\n', '__proto__.zz = 1\n', 'a = { __proto__ = { zz = 1 } }\n', 'a = { __proto__.zz = 1 }\n',
   '[a.__proto__]\nzz = 1\n', '[[__proto__]]\nzz = 1\n', '[[l]]\nx = 1\n[l.__proto__]\nzz = 1\n', '[__proto__.__proto__]\nzz = 1\n',
-  '[constructor.prototype]\nzz = 1\n', 'constructor.prototype.zz = 1\n', '[a]\nb = 1\n[a.constructor.prototype]\nzz = 1\n'];
+  '[constructor.prototype]\nzz = 1\n', 'constructor.prototype.zz = 1\n', '[a]\nb = 1\n[a.constructor.prototype]\nzz = 1\n',
+  'a = ["x"]\n[a.__proto__]\nzz = 1\n', 'a = [[]]\n[a.__proto__]\nzz = 1\n', 'a = [[]]\n[[a.__proto__]]\nzz = 1\n', 'a = [1]\n[a.__proto__.b]\nzz = 1\n'];
 const YAML = ['__proto__:\n  zz: 1\n', '"__proto__": {zz: 1}\n', 'a:\n  __proto__:\n    zz: 1\n', 'constructor:\n  prototype:\n    zz: 1\n', 'b: &b\n  zz: 1\n__proto__:\n  <<: *b\n', '- __proto__:\n    zz: 1\n'];
 const JSONS = ['{"__proto__":{"zz":1}}', '{"a":{"__proto__":{"zz":1}}}', '{"constructor":{"prototype":{"zz":1}}}'];
 
@@ -19,8 +20,8 @@ function each(mod, texts, name) {
     for (const text of texts) {
       try { f(text, {}); } catch { /* refused is fine */ }
       try { f({}, text); } catch { /* the same */ }
-      const reached = Object.hasOwn(Object.prototype, 'zz');
-      delete Object.prototype.zz;
+      const kinds = [Object, Array, String, Number, Function].map(k => k.prototype), reached = kinds.some(k => Object.hasOwn(k, 'zz') || Object.hasOwn(k, 'b'));
+      for (const k of kinds) { delete k.zz; delete k.b; }
       assert.equal(reached, false, `${name} ${fn} wrote into every object: ${JSON.stringify(text)}`);
     }
   }

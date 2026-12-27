@@ -2475,7 +2475,7 @@ function eventForm(container, key, item) {
       // written inside a link that holds them all, not over it.
       const write = (el, words, name) => {
         let to = el;
-        while (to.children.length === 1 && to.firstElementChild.textContent.trim() === to.textContent.trim()) to = to.firstElementChild;
+        while (to.textContent.trim() && to.children.length === 1 && to.firstElementChild.textContent.trim() === to.textContent.trim()) to = to.firstElementChild;
         to.textContent = words;
         if (!el.closest('[data-cms]') && !el.querySelector('[data-cms]')) el.setAttribute('data-cms', name);
       };
@@ -2715,7 +2715,7 @@ function readBlock(el) {
         for (const a of [...inner.attributes]) if (a.name !== 'data-cms') inner.removeAttribute(a.name);
       }
       // A day is told by its date: many a site's own script writes "3 days ago" in its place while the page is read.
-      own = /^~(when|time)$/.test(plain.get(e) || '') ? [copy, ...copy.querySelectorAll('time')].map((t) => t.getAttribute('datetime') || '').join(' ') : copy.innerHTML;
+      own = /^~(when|time)$/.test(plain.get(e) || '') ? [copy, ...copy.querySelectorAll('time')].map((t) => t.getAttribute('datetime') || '').join(' ').trim() || copy.innerHTML : copy.innerHTML;   // a day in words only ("Every Monday") is told by them
     }
     const holder = k ? e.parentElement.closest('[data-cms]') : null;
     return { key, html: key != null ? e.innerHTML : null, own, attrs, inside: holder ? els.indexOf(holder) : -1 };

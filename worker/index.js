@@ -2090,7 +2090,8 @@ async function runDueSchedules(env) {
     } catch (err) {
       console.error('[kiln-cron]', k.name, err);
     } finally {
-      if (begunNow) await env.KILN.delete(begunKey(k)).catch(() => {});   // the run got past it, whatever came of it
+      // The run got past it, whatever came of it. The store may refuse a second write to one key within a second: then once more.
+      if (begunNow) await env.KILN.delete(begunKey(k)).catch(() => new Promise(r => setTimeout(r, 1100)).then(() => env.KILN.delete(begunKey(k)))).catch(() => {});
     }
   }
   // A due schedule still stored (held, or GitHub could not be reached) is

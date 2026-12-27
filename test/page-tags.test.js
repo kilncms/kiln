@@ -41,3 +41,16 @@ test('ordinary pages are not taken for one', () => {
     assert.equal(tangled(readFileSync(new URL(d + f, import.meta.url), 'utf8')), false, f);
   }
 });
+
+test('old pages people did write, with tags left open or closed in odd ways, are read', () => {
+  const page = (body) => `<!doctype html><html><head><title>x</title></head><body>${body}</body></html>`;
+  assert.equal(tangled(page('<p><b>Question<b> and its answer</p>\n'.repeat(480))), false);
+  const row = `<tr>${'<td><font size=2>A word</td>'.repeat(4)}</tr>\n`;
+  assert.equal(tangled(page(`<table>${row.repeat(300)}</table>`)), false);
+  assert.equal(tangled(page('<p><i class="icon-star" /> A word</p>\n'.repeat(700))), false);
+});
+
+test('closing what is not the hostile one does not hide it', () => {
+  const many = Array.from({ length: 1500 }, (_, i) => `<b id=${i}>`).join('') + '<i>'.repeat(4) + '<i></i>'.repeat(1500);
+  assert.equal(tangled(`${many}${'<p>x'.repeat(1500)}`), true);
+});

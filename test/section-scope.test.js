@@ -195,3 +195,11 @@ test('nothing left open in one of the editor\'s parts reaches round what follows
   assert.equal(checkSectionWrite(old, put('<b>Hello</b>'), HERO), null);
   assert.ok(checkSectionWrite(old, put('<b>Hello<a href="https://evil.example">'), HERO));
 });
+
+test('a <body> or <html> tag in a part gives its settings to the whole page: refused', () => {
+  const page = (words) => `<!doctype html><html lang="en"><head><title>x</title></head><body class="home"><h1 data-cms="t">${words}</h1><p>The rest</p></body></html>`;
+  assert.equal(checkSectionWrite(page('Welcome'), page('Hello'), ['t']), null);
+  for (const bad of ['Welcome<body hidden>', 'Welcome<html hidden>', 'Welcome<body style="display:none">', 'Welcome<html style="opacity:0">']) {
+    assert.ok(checkSectionWrite(page('Welcome'), page(bad), ['t']), bad);
+  }
+});
