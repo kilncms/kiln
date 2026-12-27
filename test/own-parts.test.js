@@ -84,4 +84,8 @@ test('kept words: a drawing counts as the site’s only when it is the file’s 
   const look = (now) => { const box = page(`<div>${now}</div>`); standIn(box, file, undefined, undefined, true); return all(box).filter(e => e.localName === 'svg').length; };
   assert.equal(look(file), 0, 'the site’s own is set aside');
   assert.equal(look(other), 1, 'another one is left for the check');
+  // It is left whole, also what it shares with the file's: a stand-in inside a drawing is taken out by the cleaning.
+  const two = '<p><svg viewBox="0 0 24 24"><path d="M0 0h24v24H0z" fill="none"></path><path d="M1 1"></path></svg></p>', now = two.replace('M1 1', 'M2 2');
+  const box = page(`<div>${now}</div>`); standIn(box, two, undefined, undefined, true);
+  assert.equal(box.innerHTML, now);
 });

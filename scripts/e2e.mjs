@@ -61,6 +61,8 @@
  */
 import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { applyEdits, readValues } from '../src/engine.js';
@@ -115,7 +117,7 @@ export function readConfig(env = process.env, argv = []) {
  * Cloudflare answers "Authentication error [code: 10000]". Say what to do.
  */
 export function kvFailure(args, output) {
-  const text = String(output || '').replace(/\x1b\[[0-9;]*m/g, '');
+  const text = String(output || '').replace(/\x1b\[[0-9;]*m/g, '').replace(KEY_LIKE, '…');
   const line = text.split('\n').map(l => l.trim()).filter(l => /error|not authori[sz]ed|permission|failed/i.test(l))[0] || text.trim().split('\n').pop() || 'no output';
   const what = `wrangler ${args.slice(0, 3).join(' ')}`;
   if (/authentication error|code: 10000|not authori[sz]ed|permission/i.test(text)) {
@@ -154,14 +156,21 @@ export function realIo(cfg) {
   const where = cfg.local ? ['--local'] : ['--env', 'staging', '--remote'];
   const wrangler = (...args) => {
     const r = spawnSync(process.execPath, [path.join(ROOT, 'node_modules', 'wrangler', 'bin', 'wrangler.js'), ...args, '--binding', 'KILN', ...where],
-      { cwd: path.join(ROOT, 'worker'), encoding: 'utf8', env: { ...process.env, CI: 'true', WRANGLER_SEND_METRICS: 'false' } });
+      { cwd: path.join(ROOT, 'worker'), encoding: 'utf8', env: { ...process.env, CI: 'true', WRANGLER_SEND_METRICS: 'false', WRANGLER_WRITE_LOGS: 'false' } });
     if (r.status !== 0) throw new Error(kvFailure(args, `${r.stderr || ''}\n${r.stdout || ''}`));
     return r;
   };
   return {
     fetch: (url, init) => fetch(url, init),
     kvGet: (key) => { try { return wrangler('kv', 'key', 'get', key).stdout.trim() || null; } catch (err) { if (/404|not found/i.test(err.message)) return null; throw err; } },
-    kvPut: (key, value, ttl) => wrangler('kv', 'key', 'put', key, value, ...(ttl ? ['--ttl', String(ttl)] : [])),
+    // By way of a file only this user can read: a session holds a token, and a command line is on show while it runs.
+    kvPut: (key, value, ttl) => {
+      const dir = mkdtempSync(path.join(tmpdir(), 'kiln-e2e-')), file = path.join(dir, 'value');
+      try {
+        writeFileSync(file, value, { mode: 0o600 });
+        return wrangler('kv', 'key', 'put', key, '--path', file, ...(ttl ? ['--ttl', String(ttl)] : []));
+      } finally { rmSync(dir, { recursive: true, force: true }); }
+    },
     kvDelete: (key) => wrangler('kv', 'key', 'delete', key),
     log: (line) => console.log(line),
     sleep: (ms) => new Promise(r => setTimeout(r, ms)),

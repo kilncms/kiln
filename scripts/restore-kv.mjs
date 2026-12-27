@@ -2,10 +2,12 @@
 /**
  * restore-kv — put the KV keys from a backup back into a namespace.
  *
- *   tar -xzf ~/Backups/kiln/kiln-production-….tar.gz -C /tmp/kiln-restore
- *   node scripts/restore-kv.mjs /tmp/kiln-restore/kv.json --env staging --dry-run
- *   node scripts/restore-kv.mjs /tmp/kiln-restore/kv.json --env staging
- *   node scripts/restore-kv.mjs /tmp/kiln-restore/kv.json --local [--persist-to <dir>]
+ *   R=$(mktemp -d)          a folder only you can open: the backup holds the GitHub App's key and people's addresses
+ *   tar -xzf ~/Backups/kiln/kiln-production-….tar.gz -C "$R"
+ *   node scripts/restore-kv.mjs "$R/kv.json" --env staging --dry-run
+ *   node scripts/restore-kv.mjs "$R/kv.json" --env staging
+ *   node scripts/restore-kv.mjs "$R/kv.json" --local [--persist-to <dir>]
+ *   rm -rf "$R"             when you are done
  *   node scripts/restore-kv.mjs … --env production --i-mean-production
  *     --prefix people:   only keys that start with this (repeatable)
  *
@@ -70,7 +72,7 @@ export function restore(opts, { env = process.env, log = console.log } = {}) {
     writeFileSync(file, JSON.stringify(live), { mode: 0o600 });
     const bin = env.KILN_WRANGLER || path.join(ROOT, 'node_modules', 'wrangler', 'bin', 'wrangler.js');
     const r = spawnSync(process.execPath, [bin, 'kv', 'bulk', 'put', file, '--binding', 'KILN', ...where], {
-      cwd: path.join(ROOT, 'worker'), encoding: 'utf8', env: { ...env, CI: 'true', WRANGLER_SEND_METRICS: 'false' },
+      cwd: path.join(ROOT, 'worker'), encoding: 'utf8', env: { ...env, CI: 'true', WRANGLER_SEND_METRICS: 'false', WRANGLER_WRITE_LOGS: 'false' },
     });
     if (r.status !== 0) fail(`\`wrangler kv bulk put\` failed: ${(r.stderr || r.stdout || '').trim().split('\n').pop()}`);
   } finally { rmSync(dir, { recursive: true, force: true }); }

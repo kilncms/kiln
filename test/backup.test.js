@@ -8,7 +8,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync, statSync, existsSync, chmodSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync, statSync, existsSync, chmodSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -90,7 +90,7 @@ test('KLR-03 backup: one dated archive, readable only by its owner, holding the 
   assert.equal(u.kv.find(e => e.key === 'atok:abc').expiration, FAR, 'an expiry travels with its key');
   assert.deepEqual(u.manifest.d1, { database: 'kiln-cloud', rows: { accounts: 1, sites: 2 } });
   assert.equal(u.manifest.kv.keys, 10);
-  assert.deepEqual(u.manifest.kv.byPrefix, { 'app:creds': 1, 'people:': 2, 'atok:': 1, 'cmt:': 1, 'sug:': 1, 'sched:': 1, 'firstseen:': 1, 'rid:': 1, 'rname:': 1, 'cloudgone:': 0 });
+  assert.deepEqual(u.manifest.kv.byPrefix, { 'app:creds': 1, 'people:': 2, 'atok:': 1, 'cmt:': 1, 'sug:': 1, 'sched:': 1, 'firstseen:': 1, 'rid:': 1, 'rname:': 1, 'cloudgone:': 0, 'ops:costs': 0, 'totals:own': 0, 'memclose:': 0, 'rmove:': 0, 'regnote:': 0, 'hostnodate:': 0, 'domainstuck:': 0 });
   assert.equal(u.manifest.source, 'production');
   assert.equal(u.manifest.encrypted, false);
   assert.match(w.lines[0], /^backup ok: .*kiln-production-20261006-031000\.tar\.gz \(\d+ bytes; 1 accounts, 2 sites, 10 KV keys; not encrypted, owner-only\); kept 1, removed 0$/);
@@ -102,7 +102,8 @@ test('KLR-03 backup: sessions, tokens and caches are not in it', async () => {
   const text = JSON.stringify(u.kv);
   for (const secret of ['gho_SECRET_TOKEN', 'ghs_INSTALLATION_TOKEN']) assert.equal(text.includes(secret), false, secret);
   for (const p of ['csess:', 'esess:', 'msess:', 'sid:', 'itok:', 'gcode:', 'cstate:', 'stripeevt:', 'pres:', 'rsee:']) assert.equal(u.kv.some(e => e.key.startsWith(p)), false, p);
-  assert.deepEqual(KV_PREFIXES, ['app:creds', 'people:', 'atok:', 'cmt:', 'sug:', 'sched:', 'firstseen:', 'rid:', 'rname:', 'cloudgone:']);
+  assert.deepEqual(KV_PREFIXES, ['app:creds', 'people:', 'atok:', 'cmt:', 'sug:', 'sched:', 'firstseen:', 'rid:', 'rname:', 'cloudgone:',
+    'ops:costs', 'totals:own', 'memclose:', 'rmove:', 'regnote:', 'hostnodate:', 'domainstuck:']);
 });
 
 test('KLR-03 backup: it only reads from Cloudflare, and says which environment every time', async () => {
@@ -135,6 +136,28 @@ test('KLR-03 backup: more keys than one request carries are fetched in batches, 
   assert.equal(u.manifest.kv.expiredDuringBackup, 1);
   assert.equal(u.kv.some(e => e.key === 'sched:1:x'), false);
   assert.equal(new Set(u.kv.map(e => e.key)).size, u.kv.length);
+});
+
+test('a people list that comes back empty is asked for again, and a backup that would lack it is none', async () => {
+  const w = world({ vanish: ['people:ada/club'] });
+  await assert.rejects(w.run(), (e) => e instanceof BackupError && /came back empty twice \(people:\).*Nothing was kept/s.test(e.message));
+  assert.deepEqual(w.archives(), []);
+  assert.equal(w.calls().filter(c => c[1] === 'bulk').length, 2, 'asked twice');
+});
+
+test('the key never lands in wrangler’s own log, and what a cut-off run left unencrypted goes after a day', async () => {
+  for (const f of ['backup-cloud', 'restore-kv', 'e2e']) {
+    const text = readFileSync(new URL(`../scripts/${f}.mjs`, import.meta.url), 'utf8');
+    assert.equal((text.match(/WRANGLER_SEND_METRICS: 'false'/g) || []).length, (text.match(/WRANGLER_SEND_METRICS: 'false', WRANGLER_WRITE_LOGS: 'false'/g) || []).length, f);
+    assert.match(text, /WRANGLER_WRITE_LOGS: 'false'/, f);
+  }
+  const w = world(), day = 86400000, now = new Date(2026, 9, 6, 3, 10, 0);
+  for (const [name, age] of [['.partial-old', 2 * day], ['.partial-new', 60000]]) {
+    mkdirSync(path.join(w.out, name), { recursive: true });
+    utimesSync(path.join(w.out, name), new Date(now - age), new Date(now - age));
+  }
+  await w.run({}, now);
+  assert.deepEqual(readdirSync(w.out).filter(f => f.startsWith('.partial-')), ['.partial-new']);
 });
 
 test('KLR-03 retention: the newest 14 are kept per source; other files and other sources are left alone', async () => {

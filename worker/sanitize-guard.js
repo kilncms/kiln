@@ -511,7 +511,7 @@ export function checkFragmentOver(held, fragmentHtml) {
 
 function leftOpen(text) {
   // A tag, a quote or a comment left open would take in the page that follows it.
-  let closed = false;
-  walk(parseFragment(text + '<kiln-end>', { sourceCodeLocationInfo: true }), (n) => { if (n.sourceCodeLocation?.startOffset === text.length && n.tagName) closed = true; });
-  return closed ? null : 'unfinished:' + text.slice(-80);
+  // So would a <template>: what comes after it would be its contents, which no page shows.
+  const comesOut = (n) => (n.tagName && n.sourceCodeLocation?.startOffset === text.length) || (n.childNodes || []).some(comesOut);
+  return comesOut(parseFragment(text + '<kiln-end>', { sourceCodeLocationInfo: true })) ? null : 'unfinished:' + text.slice(-80);
 }

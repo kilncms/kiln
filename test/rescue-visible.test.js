@@ -50,6 +50,10 @@ test('visible: an address a script wrote into the page, and the copy holds in an
   assert.deepEqual(lostParts(orig, { [link]: seen({ see: 1 }), [span]: seen({ words: 'hello@site.test', chars: 15 }) }, tree), []);
   assert.deepEqual(lostParts(orig, { [link]: seen({ see: 1 }), [span]: seen({ see: 1, words: 'hello@site.test', chars: 15 }) }, tree), [{ k: link, why: 'cut' }], 'where the element inside is cut off, it is said');
   assert.deepEqual(lostParts(orig, { [link]: seen({ see: 1 }), [span]: seen({ words: 'other words', chars: 11 }) }, tree), [{ k: link, why: 'cut' }]);
+  // "Sale" cut off beside a line that always said "Sale ends Friday", and a picture lost behind the words, are said.
+  const sale = { [link]: seen({ words: 'Sale', chars: 4 }), [span]: seen({ words: 'Sale ends Friday', chars: 16 }) };
+  assert.deepEqual(lostParts(sale, { ...sale, [link]: seen({ see: 1 }) }, tree), [{ k: link, why: 'cut' }]);
+  assert.equal(lostParts({ [link]: seen({ words: 'hello@site.test', chars: 15, bg: '/a.png' }) }, { [link]: seen({ see: 1 }), [span]: seen({ words: 'hello@site.test', chars: 15 }) }, tree).length, 1);
 });
 
 test('visible: a script that only wrote styles is repeated in the style, and one that did neither gets a rule', () => {

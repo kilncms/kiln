@@ -60,8 +60,8 @@ export function standIn(root, file, cares = cleaningTakes, mark = `own${Math.ran
   };
   (function walk(at) {
     for (const el of Array.from(at.children)) {
-      let list = cares(el) ? of.get(opening(el)) : null;
-      if (exact && list && SEALED.test(el.localName) && !list.some(o => o.outerHTML === el.outerHTML)) list = null;
+      const list = cares(el) ? of.get(opening(el)) : null;
+      if (exact && SEALED.test(el.localName) && !(list || []).some(o => o.outerHTML === el.outerHTML)) continue;   // left whole for the check, also what it shares with the file's
       if (!list || !list.length) {
         // The tag is another now (a look was chosen), and the name links lead to is still the file's.
         if (!of.has(opening(el)) && KEEPS.has(el.localName) && el.id && ids.has(`${el.localName}#${el.id}`)) { el.setAttribute(MARK, mark + held.length); held.push({ id: el.id }); }

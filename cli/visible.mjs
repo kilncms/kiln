@@ -684,7 +684,7 @@ export function lostParts(orig, copy, tree) {
       continue;
     }
     // Words a script of the old site wrote straight into the part (an address hidden from robots) stand in the copy in an element inside it.
-    if (c && !c.chars && o.chars && !o.kind && packed(wordsInside(k, copy, tree)).includes(packed(o.words))) continue;
+    if (c && !c.chars && o.chars && !o.kind && !(o.bg && !c.bg) && packed(wordsInside(k, copy, tree)).includes(packed(o.words)) && !packed(wordsInside(k, orig, tree)).includes(packed(o.words))) continue;
     let up = k, gone = false;
     for (; up; up = tree.get(up)?.parent) if (passed(up, orig, tree)) { gone = true; break; }
     if (gone) continue;

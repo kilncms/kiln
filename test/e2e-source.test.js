@@ -254,5 +254,7 @@ test('both scripts: when wrangler may not write to the KV, the message says what
   assert.match(refused, /CLOUDFLARE_API_TOKEN .*CLOUDFLARE_ACCOUNT_ID.*or CLOUDFLARE_API_KEY, CLOUDFLARE_EMAIL and CLOUDFLARE_ACCOUNT_ID/);
   assert.match(refused, /Nothing was written to the repository$/);
   assert.doesNotMatch(refused, /esess:abc/, 'the session id is not echoed');
+  const token = `gho_${'a'.repeat(36)}`;
+  assert.doesNotMatch(kvFailure(['kv', 'key', 'put', 'osess:abc'], `Writing the value "{"token":"${token}"}" to key`), /gho_a/, 'a token in wrangler’s words is not repeated');
   assert.equal(kvFailure(['kv', 'key', 'delete', 'k'], 'fetch failed: ENOTFOUND api.cloudflare.com'), 'wrangler kv key delete failed: fetch failed: ENOTFOUND api.cloudflare.com');
 });

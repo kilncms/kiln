@@ -8,8 +8,15 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [0.22.5] - 2026-12-27
 
-The second part of what reading every line of Kiln found. Nothing in it is a security fault; most of it is about words,
-pictures and links staying as people left them. Update the editor on your sites, and your service if you run one.
+The second part of what reading every line of Kiln found. Most of it is about words, pictures and links staying as people
+left them. Update the editor on your sites, and your service if you run one.
+
+### Security
+- **If you back up your own service with `scripts/backup-cloud.mjs`: delete Wrangler's logs on that computer.** Wrangler keeps
+  what it prints in a log of its own, and for a backup that was the GitHub App's key and the lists of people, in plain text
+  beside the encrypted archive. Only somebody who can open your files on that computer could read it. The folder is
+  `~/Library/Preferences/.wrangler/logs` on a Mac and `~/.config/.wrangler/logs` on Linux. Backups, restores and the
+  end-to-end tests write no such log any more. Sites on Kiln Cloud and people who use no backup script have nothing to do.
 
 ### Fixed: what you edit
 - **An invited person can schedule or suggest a change to a part that holds a film or a form of the site's own.** It was refused, or
@@ -50,6 +57,7 @@ pictures and links staying as people left them. Update the editor on your sites,
 ### Fixed: copying a site
 - Letters of older encodings, style sheets and pictures that were missed, code left standing in a page, and forwarding addresses.
   One odd address no longer ends the whole run. `--again` is needed to write over a copy that was edited.
+- Pictures a style sheet gives in several sizes or kinds (`image-set`) come along.
 - The look that compares the copy with the old site names words that are cut off, tries every question that folds open, and
   sends nothing to the old site.
 
@@ -59,6 +67,8 @@ pictures and links staying as people left them. Update the editor on your sites,
   nothing. The dashboard is told when a person's free days have begun before, so it promises no new ones.
 - The operator's playbook names all eight Stripe events, every timed job, and how two accounts are joined.
 - The setup tool makes the first commit itself, and the package it makes starts.
+- A backup that would lack people's lists fails and says so, in place of "backup ok". A release that stops halfway asks the
+  service what it runs before it says so.
 
 ## [0.22.4] - 2026-12-27
 

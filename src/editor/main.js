@@ -9004,7 +9004,7 @@ function menuEditor() {
       const thisPage = changed.find(c => c.path === state.page.path);
       if (thisPage) journalAdd({ type: 'compare', target: location.pathname, expect: djb2(thisPage.text), desc: 'Menu update', sha: commit.sha });
       // The page's file as it is now: the menu opened again shows the links just saved, and saving it keeps them.
-      if (thisPage) await rereadPage().catch(err => console.warn('[kiln] the page could not be read again', err));
+      if (thisPage) await showReplaced().catch(err => console.warn('[kiln] the page could not be read again', err));
       if (!thisPage) {
         // This page's own menu needed no change, so there is nothing to watch for here.
         status.textContent = `The menu is saved on ${changed.length} other page${changed.length === 1 ? '' : 's'}. This page already had it, so it was left as it is.`;
@@ -9531,8 +9531,10 @@ function previewRestore(changes, label, note, removals = [], whole = null) {
     undoGroup(() => {
       for (const a of applied) {
         // Typed in while it was looked at: those words wait already, with what the older version brought.
-        if (a.value !== undefined && !(waited(a.key) !== a.waits && state.pending.get(a.key)?.html !== undefined)) stagePending(a.key, { html: a.value, whole: isListKey(a.key) });
-        if (a.attrs) stagePending(a.key, { attrs: a.attrs });
+        const now = state.pending.get(a.key), then = JSON.parse(a.waits);
+        if (a.value !== undefined && (now?.html === undefined || now.html === then?.html)) stagePending(a.key, { html: a.value, whole: isListKey(a.key) });
+        const attrs = Object.entries(a.attrs || {}).filter(([name]) => !now?.attrs || !(name in now.attrs) || now.attrs[name] === then?.attrs?.[name]);   // nor a picture chosen meanwhile
+        if (attrs.length) stagePending(a.key, { attrs: Object.fromEntries(attrs) });
       }
       for (const r of removed) {
         const parent = r.node.parentElement, next = r.node.nextSibling;
@@ -10352,14 +10354,14 @@ function openSiteCheck() {
     open: (rel) => { location.href = hrefOf(rel); },
     wrote: async ({ commit, pages }) => {
       if (!pages.includes(state.page?.path)) return;
-      try { await loadPageSource(); } catch (err) { console.warn('[kiln] the page could not be read again', err); return; }
+      try { await showReplaced(); } catch (err) { console.warn('[kiln] the page could not be read again', err); return; }
       journalAdd({ type: 'compare', target: location.pathname, expect: djb2(state.page.text), desc: 'The link', sha: commit.sha });
     } });
 }
 
 // ─── Find & replace (site-wide) ──────────────────────────────────────────────
 
-/** After a replacement: this page still shows, and still edits, the words from before. It is read again and shows what its file says now; what waits for Publish stays as it is. */
+/** After a replacement, or another save that wrote this page's file: this page still shows, and still edits, the words from before. It is read again and shows what its file says now; what waits for Publish stays as it is. */
 async function showReplaced() {
   const was = state.baseline || {};
   await rereadPage();

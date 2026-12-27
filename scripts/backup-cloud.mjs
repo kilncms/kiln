@@ -54,7 +54,12 @@ export function kvValue(entry) {
 // rid: and rname: are which repository (by GitHub id) each stored name is: without
 // them a restored worker would take whatever answers to a name now for the
 // repository its people were added to. rsee: is a ten-minute cache and stays out.
-export const KV_PREFIXES = ['app:creds', 'people:', 'atok:', 'cmt:', 'sug:', 'sched:', 'firstseen:', 'rid:', 'rname:', 'cloudgone:'];
+export const KV_PREFIXES = ['app:creds', 'people:', 'atok:', 'cmt:', 'sug:', 'sched:', 'firstseen:', 'rid:', 'rname:', 'cloudgone:',
+  // the operator's cost lines and own totals; closings and renames still half done; and what a person was told already, which
+  // would be sent again
+  'ops:costs', 'totals:own', 'memclose:', 'rmove:', 'regnote:', 'hostnodate:', 'domainstuck:'];
+// Those that never go by themselves: an empty answer for one is a fault, not a schedule that ran in between.
+const LASTING = /^(app:creds$|people:|rid:|rname:|cloudgone:|ops:costs$|totals:own$)/;
 const D1_NAME = { production: 'kiln-cloud', staging: 'kiln-cloud-staging', local: 'kiln-cloud-local' };
 const CHUNK = 100;   // keys per `kv bulk get`
 
@@ -81,7 +86,8 @@ function wrangler(args, env) {
   const bin = env.KILN_WRANGLER || path.join(ROOT, 'node_modules', 'wrangler', 'bin', 'wrangler.js');
   const r = spawnSync(process.execPath, [bin, ...args], {
     cwd: path.join(ROOT, 'worker'), encoding: 'utf8', maxBuffer: 512 * 1024 * 1024,
-    env: { ...env, CI: 'true', WRANGLER_SEND_METRICS: 'false' },
+    // wrangler keeps what it prints in a log of its own (~/Library/Preferences/.wrangler/logs), and here that is the app's key
+    env: { ...env, CI: 'true', WRANGLER_SEND_METRICS: 'false', WRANGLER_WRITE_LOGS: 'false' },
   });
   if (r.error) fail(`wrangler could not be started (${r.error.message}). Run \`npm ci\` in ${ROOT} and try again.`);
   if (r.status !== 0) {
@@ -113,6 +119,10 @@ export async function backup(opts, { env = process.env, log = console.log, now =
   }
   mkdirSync(out, { recursive: true, mode: 0o700 });
   chmodSync(out, 0o700);
+  // What a run left that was cut off (a restart) is not encrypted: it goes once it is a day old.
+  for (const f of readdirSync(out).filter(n => /^\.partial-/.test(n) || (recipient && /^kiln-[a-z]+-\d{8}-\d{6}\.tar\.gz$/.test(n) && existsSync(path.join(out, `${n}.age`))))) {
+    if (statSync(path.join(out, f)).mtimeMs < now.getTime() - 86400000) rmSync(path.join(out, f), { recursive: true, force: true });
+  }
 
   // `--local` is wrangler's own local state (worker/.wrangler): `d1 export`
   // can read no other local database.
@@ -137,16 +147,21 @@ export async function backup(opts, { env = process.env, log = console.log, now =
       counts[prefix] = keys.length;
       listed.push(...keys);
     }
-    const entries = [];
+    const entries = [], empty = [];
     let vanished = 0;
+    const read = (want, chunk) => {
+      writeFileSync(want, JSON.stringify(chunk.map(k => k.name)), { mode: 0o600 });
+      return jsonFrom(wrangler(['kv', 'bulk', 'get', want, '--binding', 'KILN', ...where], env), '{');
+    };
     for (let i = 0; i < listed.length; i += CHUNK) {
       const chunk = listed.slice(i, i + CHUNK);
       const want = path.join(stage, 'keys.json');
-      writeFileSync(want, JSON.stringify(chunk.map(k => k.name)), { mode: 0o600 });
-      const got = jsonFrom(wrangler(['kv', 'bulk', 'get', want, '--binding', 'KILN', ...where], env), '{');
+      const got = read(want, chunk), none = (k) => (kvValue(got[k.name]) ?? null) === null;
+      const again = chunk.filter(k => none(k) && LASTING.test(k.name));
+      if (again.length) Object.assign(got, read(want, again));   // asked for once more
       for (const k of chunk) {
         const value = kvValue(got[k.name]);
-        if (value === null || value === undefined) { vanished++; continue; }   // expired between list and get
+        if (value === null || value === undefined) { if (LASTING.test(k.name)) empty.push(k.name); else vanished++; continue; }   // the rest ran out, or was done, between list and get
         entries.push({ key: k.name, value: typeof value === 'string' ? value : JSON.stringify(value),
           ...(k.expiration ? { expiration: k.expiration } : {}), ...(k.metadata ? { metadata: k.metadata } : {}) });
       }
@@ -154,6 +169,10 @@ export async function backup(opts, { env = process.env, log = console.log, now =
     }
     if (opts.source === 'production' && !entries.some(e => e.key === 'app:creds')) {
       fail('The KV export does not contain app:creds, the GitHub App credentials every site depends on, so this is not a usable backup of production. Nothing was kept.');
+    }
+    if (empty.length) {
+      const of = [...new Set(empty.map(n => KV_PREFIXES.find(p => n.startsWith(p))))].join(', ');
+      fail(`${empty.length} of ${listed.length} KV keys came back empty twice (${of}). Those do not go by themselves, so this backup would lack them. Nothing was kept. Run it again.`);
     }
     writeFileSync(path.join(stage, 'kv.json'), JSON.stringify(entries, null, 1), { mode: 0o600 });
     writeFileSync(path.join(stage, 'manifest.json'), JSON.stringify({
@@ -180,7 +199,7 @@ export async function backup(opts, { env = process.env, log = console.log, now =
     const drop = mine.slice(0, Math.max(0, mine.length - opts.keep));
     for (const f of drop) rmSync(path.join(out, f), { force: true });
 
-    log(`backup ok: ${final} (${statSync(final).size} bytes; ${rows.accounts} accounts, ${rows.sites} sites, ${entries.length} KV keys${recipient ? '; encrypted' : '; not encrypted, owner-only'}); kept ${mine.length - drop.length}, removed ${drop.length}`);
+    log(`backup ok: ${final} (${statSync(final).size} bytes; ${rows.accounts} accounts, ${rows.sites} sites, ${entries.length} KV keys${vanished ? ` (${vanished} more went meanwhile)` : ''}${recipient ? '; encrypted' : '; not encrypted, owner-only'}); kept ${mine.length - drop.length}, removed ${drop.length}`);
     return { file: final, rows, keys: entries.length, counts, removed: drop };
   } catch (err) {
     rmSync(archive, { force: true });

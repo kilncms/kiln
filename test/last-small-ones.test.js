@@ -115,9 +115,12 @@ test('every link of a menu taken out and new ones put in: the new ones stand in 
 test('a settings file with sign-in on the same line is left alone, not said to be saved', () => {
   assert.equal(withGoogle("window.KILN = { repo: 'a/b', auth: { google: true } };", false), null);
   assert.match(withGoogle("window.KILN = {\n  repo: 'a/b',\n};", true), /auth: \{ google: true \}/);
+  for (const line of ['  "auth": { google: true },', "  'auth': { google: true },", '  /* ours */ auth: { google: true },']) assert.equal(withGoogle(`window.KILN = {\n${line}\n};`, false), null, line);
+  assert.ok(withGoogle("window.KILN = {\n  author: 'Ada',\n};", true));
 });
 
 test('a style sheet’s image-set is read once: the file, not its kind and not the address inside url()', () => {
+  assert.deepEqual(cssUrls('.x{background-image:image-set(URL("a.png") 1x)}'), ['a.png']);
   assert.deepEqual(cssUrls('.x{background-image:image-set(url("a.png") 1x, "b.png" 2x, "c.avif" type("image/avif"))}').sort(), ['a.png', 'b.png', 'c.avif']);
 });
 
@@ -131,6 +134,8 @@ test('a film or a form of the site’s own may stay in words that are scheduled 
   assert.ok(checkFragmentOver(film, `${film}<a href="javascript:go()">x</a>`), 'a script address');
   assert.ok(checkFragmentOver(film, `${film}<a href="`), 'a tag left open');
   assert.ok(checkFragmentOver('', film), 'where the part holds none');
+  assert.ok(checkFragment('<p>Hello</p><template><p>'), 'a <template> left open would take in the page after it');
+  assert.equal(checkFragment('<p>Hello <b>you</b></p>'), null);
 });
 
 test('after the page’s file is read again, a waiting change still rests on what it was made against', () => {

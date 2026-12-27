@@ -2554,8 +2554,9 @@ async function pageNow(env, repo, page, branch = null) {
 
 /** How one edit's HTML is judged against what its part holds on the page now (`source`, null when it could not be read). */
 function overWhatStands(source) {
+  let fields;   // the page is read once, however many edits there are
   return (e) => {
-    const held = typeof source === 'string' && typeof e.key === 'string' ? wordsUnder(source, [{ key: e.key }])[0] : null;
+    const held = typeof source === 'string' && typeof e.key === 'string' ? wordsUnder(source, [{ key: e.key }], fields ||= indexHtml(source).fields)[0] : null;
     return typeof held === 'string' ? checkFragmentOver(held, e.html) : checkFragment(String(e.html));
   };
 }

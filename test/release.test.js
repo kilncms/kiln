@@ -164,7 +164,7 @@ test('KLR-01 a release: migrations, tag, deploy with the commit, tag and message
   await release(io, {});
   assert.deepEqual(ran, [
     'worker$ npx wrangler d1 migrations apply kiln-cloud --env production --remote',
-    'git tag -a prod-2026-10-06 -m Production release of abc1234: worker: a fix',
+    `git tag -a prod-2026-10-06 -m Production release of abc1234: worker: a fix ${SHA}`,
     'worker$ npx wrangler deploy --env production --var KILN_BUILD:abc1234 --tag prod-2026-10-06 --message prod-2026-10-06: worker: a fix',
     'git push origin prod-2026-10-06',
     `git push origin ${SHA}:refs/heads/release`,
@@ -198,11 +198,15 @@ test('KLR-01 when a step fails: before the deploy nothing is left behind; after 
   await assert.rejects(release(mig.io, {}), /stopped at a failing step.*Nothing was deployed to production\./s);
   assert.equal(mig.ran.length, 2, 'asked twice, then no tag, no deploy');
   assert.ok(mig.ran.every(l => l.includes('d1 migrations apply')));
-  const dep = world({ failOn: 'wrangler deploy' });
-  await assert.rejects(release(dep.io, {}), /Nothing was deployed to production\./);
+  const old = { ok: true, build: '0000000' };
+  const dep = world({ failOn: 'wrangler deploy', production: old });
+  await assert.rejects(release(dep.io, {}), /Nothing was deployed to production\. Its database migrations may have been applied/);
   assert.deepEqual(dep.ran.slice(-1), ['git tag -d prod-2026-10-06'], 'the tag is taken back');
   assert.equal(dep.ran.some(l => l.startsWith('git push')), false);
-  const wrong = world({ production: { ok: true, build: '0000000' } });
+  const half = world({ failOn: 'wrangler deploy' });
+  await assert.rejects(release(half.io, {}), /The production worker WAS replaced/, 'wrangler ended in an error, and the new worker answers');
+  assert.equal(half.ran.some(l => l.startsWith('git tag -d')), false, 'the tag says what runs, so it stays');
+  const wrong = world({ production: old });
   await assert.rejects(release(wrong.io, {}), /healthz reports build 0000000, not abc1234.*WAS replaced.*wrangler rollback <the version id before this one> --env production/s);
   assert.equal(wrong.ran.some(l => l.startsWith('git push')), false, 'an unverified deploy is not tagged on origin');
 });
@@ -330,13 +334,28 @@ test('production: the end-to-end tests run on staging first, and a failure there
   assert.deepEqual(bad.ran, ['.$ node scripts/e2e.mjs'], 'no migration, no tag, no deploy, no push');
 });
 
+test('what goes out is what was checked: a file changed while the tests ran stops the release', async () => {
+  const w = world({ env: E2E }), git = w.io.git, run = w.io.run;
+  let late = '';
+  w.io.git = (...a) => (a.join(' ') === 'status --porcelain' ? late : git(...a));
+  w.io.run = (...a) => { late = ' M worker/index.js'; return run(...a); };
+  await assert.rejects(release(w.io, {}), /the folder is not abc1234 any more \(worker\/index\.js changed\).*Nothing was deployed to production\./s);
+  assert.equal(w.ran.some(l => /migrations|wrangler deploy|git tag/.test(l)), false);
+});
+
+test('a release without its end-to-end tests says so in its last lines', async () => {
+  const w = world();
+  await release(w.io, {});
+  assert.match(w.lines.join('\n'), /production now runs abc1234 .*The end-to-end tests did NOT run\./);
+});
+
 test('the migrations step is asked once more when Cloudflare refuses it the first time, and nothing else is', async () => {
   const { io, ran, lines } = world({ failOnce: 'd1 migrations apply' });
   await release(io, {});
   assert.equal(ran.filter(l => l.includes('d1 migrations apply')).length, 2);
   assert.equal(ran.filter(l => l.includes('wrangler deploy')).length, 1);
   assert.match(lines.join('\n'), /that failed once .*asking again/);
-  const deployRefused = world({ failOnce: 'wrangler deploy' });
+  const deployRefused = world({ failOnce: 'wrangler deploy', production: { ok: true, build: '0000000' } });
   await assert.rejects(release(deployRefused.io, {}), /Nothing was deployed to production\./);
   assert.equal(deployRefused.ran.filter(l => l.includes('wrangler deploy')).length, 1, 'a deploy is never asked twice');
 });

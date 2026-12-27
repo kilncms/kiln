@@ -176,7 +176,7 @@ export async function release(io, { target = 'production', dryRun = false, hotfi
     // Asking twice is safe (a migration already applied is skipped), and the
     // first ask is sometimes refused while Cloudflare renews the sign-in.
     { say: `apply database migrations to ${target}`, cmd: wrangler('d1', 'migrations', 'apply', D1[target], '--env', target, '--remote'), retry: true },
-    ...(target === 'production' ? [{ say: `tag this commit ${tag}`, git: ['tag', '-a', tag, '-m', `Production release of ${c.short}: ${c.subject}`] }] : []),
+    ...(target === 'production' ? [{ say: `tag this commit ${tag}`, git: ['tag', '-a', tag, '-m', `Production release of ${c.short}: ${c.subject}`, c.sha] }] : []),
     { say: `deploy ${c.short} to ${target}`, cmd: wrangler('deploy', '--env', target, '--var', `KILN_BUILD:${c.short}`, '--tag', tag, '--message', message) },
     { say: `confirm ${url}/healthz reports build ${c.short}`, verify: true },
     // Plain http must never be answered: it is sent to https (worker/index.js, the front door).
@@ -195,8 +195,12 @@ export async function release(io, { target = 'production', dryRun = false, hotfi
     io.log('Dry run: nothing was changed.');
     return { ...c, tag, steps: steps.map(s => s.say), dryRun: true };
   }
-  let tagged = false;
-  let deployed = false;
+  let tagged = false, deploying = false, deployed = false, migrated = false, skipped = false;
+  // The tests in between take minutes, and what is in the folder is what goes out: it is still the commit that was checked.
+  const same = () => {
+    const head = io.git('rev-parse', 'HEAD'), dirty = io.git('status', '--porcelain').split('\n').filter(Boolean);
+    if (head !== c.sha || dirty.length) throw new Error(`the folder is not ${c.short} any more (${head !== c.sha ? `HEAD is ${head.slice(0, 7)}` : `${dirty[0].slice(3)} changed`}) since the checks`);
+  };
   try {
     for (const s of steps) {
       io.log(`→ ${s.say}`);
@@ -204,6 +208,7 @@ export async function release(io, { target = 'production', dryRun = false, hotfi
         const html = io.env.KILN_E2E_REPO;
         const source = io.env.KILN_E2E_SOURCE_REPO;
         if (!html || !source) {
+          skipped = true;
           io.log('  skipped: KILN_E2E_REPO and KILN_E2E_SOURCE_REPO are not both set, so the end-to-end tests did NOT run. The top of scripts/e2e.mjs says what they need.');
         } else {
           io.run('node', ['scripts/e2e.mjs', ...(io.env.KILN_E2E_RENAME ? ['--rename'] : [])], '.', { KILN_E2E_WORKER: STAGING_URL, KILN_E2E_REPO: html });
@@ -211,6 +216,8 @@ export async function release(io, { target = 'production', dryRun = false, hotfi
         }
       }
       if (s.cmd) {
+        same();
+        if (s.cmd[1][1] === 'deploy') deploying = true; else migrated = true;
         try { io.run(...s.cmd); }
         catch (err) {
           if (!s.retry) throw err;
@@ -218,7 +225,7 @@ export async function release(io, { target = 'production', dryRun = false, hotfi
           if (io.sleep) await io.sleep(5000);
           io.run(...s.cmd);
         }
-        if (s.cmd[1][1] === 'deploy') deployed = true;
+        if (deploying) deployed = true;
       }
       if (s.git && s.optional) {
         try { io.git(...s.git); }
@@ -251,14 +258,20 @@ export async function release(io, { target = 'production', dryRun = false, hotfi
       }
     }
   } catch (err) {
+    // wrangler puts the worker up first and its timers after: a deploy that ended in an error may have replaced it all the same.
+    // What answers says which.
+    for (let ask = 0; deploying && !deployed && ask < 4; ask++) {
+      if (ask && io.sleep) await io.sleep(5000);
+      try { const h = await io.fetchJson(`${url}/healthz`); deployed = !!h.build && c.sha.startsWith(h.build); } catch { deployed = true; }   // no answer: it may have been
+    }
     // A tag must mean "this ran in production". Before the deploy it means nothing yet.
     if (tagged && !deployed) { try { io.git('tag', '-d', tag); } catch { /* leave it */ } }
     const next = deployed
-      ? `The ${target} worker WAS replaced. Check ${url}/healthz now. To go back: \`cd worker && npx wrangler deployments list --env ${target}\`, then \`npx wrangler rollback <the version id before this one> --env ${target}\`.`
-      : `Nothing was deployed to ${target}.`;
+      ? `The ${target} worker WAS replaced, or may have been. Check ${url}/healthz now. To go back: \`cd worker && npx wrangler deployments list --env ${target}\`, then \`npx wrangler rollback <the version id before this one> --env ${target}\`.`
+      : `Nothing was deployed to ${target}.${migrated ? ' Its database migrations may have been applied: they are made to work with the worker that runs now.' : ''}`;
     throw new Error(`The release stopped at a failing step: ${err.message}. ${next}`);
   }
-  io.log(`\n${target} now runs ${c.short} (${tag}).`);
+  io.log(`\n${target} now runs ${c.short} (${tag}).${skipped ? ' The end-to-end tests did NOT run.' : ''}`);
   if (target === 'staging') io.log('Check the change on staging, then: npm run deploy:prod');
   else io.log('Sites still serve the editor they had. Next: `npm run propagate` (the demo first), then `npm run propagate -- --customers`.');
   return { ...c, tag, steps: steps.map(s => s.say), dryRun: false };
