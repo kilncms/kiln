@@ -90,7 +90,7 @@ test('every save: going back, undoing, and the saves of a site built from conten
   counted(main, 'try { await whileSending(() => commitStagedFiles([...refs].map(', "Page settings' Publish on a site built from content files (its pictures)");
   counted(main, "await whileSending(() => publishSource('', { only: refs }));", "Page settings' Publish on a site built from content files");
   counted(main, 'if (mine.size) return whileSending(() => publishSource(note, { only: mine }));', '"Use mine", after someone else changed the same field');
-  counted(main, "await whileSending(() => state.gh.request('POST', `/repos/${cfg.repo}/git/refs`,\n          { ref: `refs/tags/kiln/", 'Naming a version in History');
+  counted(main, "await whileSending(() => state.gh.request('POST', `/repos/${cfg.repo}/git/refs`, { ref, sha: c.sha }));", 'Naming a version in History');
 });
 
 test('every save: "Make this whole page editable"', () => {

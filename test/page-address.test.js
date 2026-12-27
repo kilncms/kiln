@@ -72,7 +72,7 @@ test('an address is only ever plain letters, digits and single hyphens', () => {
 
 test('main.js makes the address with it, and passes the time for a title with no plain letters', () => {
   const make = main.slice(main.indexOf('function newContent()'), main.indexOf('function menuEditor()'));
-  assert.match(main, /import \{ pageAddress \} from '\.\/page-address\.js';/);
+  assert.match(main, /import \{ pageAddress, plainAddress \} from '\.\/page-address\.js';/);
   assert.match(make, /const slug = pageAddress\(title, \{ kind, stamp: Date\.now\(\)\.toString\(36\) \}\);/);
   assert.doesNotMatch(make, /title\.toLowerCase\(\)\.replace\(/);
 });
