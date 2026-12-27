@@ -72,5 +72,16 @@ test('a line somebody typed is still a paragraph, and a part of plain paragraphs
 test('the editor uses it wherever a rich part is cleaned', () => {
   const main = readFileSync(new URL('../src/editor/main.js', import.meta.url), 'utf8');
   assert.equal((main.match(/DOMPurify\.sanitize\([^\n]*\bSANITIZE\b/g) || []).filter(l => !/_SANITIZE/.test(l)).length, 5, 'two pastes, and three in cleaned()');
-  assert.ok(main.includes('standIn(box, inFile(el), isBox)') && main.includes('standIn(box, inFile(el));'));
+  assert.ok(main.includes('standIn(box, inFile(el), isBox)') && main.includes('standIn(box, inFile(el), undefined, undefined, true);'));
+});
+
+test('a film inside a paragraph keeps its paragraph, and the words after it', () => {
+  for (const file of ['<p>Open early.</p><p><iframe src="https://www.youtube.com/embed/x"></iframe></p>', '<p>See <video src="/a.mp4"></video> here.</p>']) assert.equal(kept(file, file), file);
+});
+
+test('kept words: a drawing counts as the site’s only when it is the file’s to the letter', () => {
+  const file = '<p>A <svg viewBox="0 0 1 1"><path d="M0 0"></path></svg></p>', other = file.replace('<path d="M0 0"></path>', '<image href="x" onerror="go()"></image>');
+  const look = (now) => { const box = page(`<div>${now}</div>`); standIn(box, file, undefined, undefined, true); return all(box).filter(e => e.localName === 'svg').length; };
+  assert.equal(look(file), 0, 'the site’s own is set aside');
+  assert.equal(look(other), 1, 'another one is left for the check');
 });

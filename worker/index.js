@@ -136,9 +136,9 @@ import { connectionGroup, connectionHash, prospectsAsk, pruneProspects, sendWait
 import { formsPublic, pruneForms, formsOnlyHost, formsEditor, formsForOwner } from './forms.js';
 import { readBodyCapped, readBytesCapped } from './body.js';   // the body read with a cap on its size (also forms.js)
 import { githubTrouble, googleTrouble, troubleBody, troubleLog, githubSilent, GITHUB_DID_NOT_ANSWER, STALE_SIGN_IN, HALF_A_SIGN_IN, UNCONFIRMED_GOOGLE } from './signin-trouble.js';
-import { applyEdits, indexHtml, readValues, pageFileCandidates, safeUrl } from '../src/engine.js';
+import { applyEdits, indexHtml, readValues, pageFileCandidates, safeUrl, wordsUnder } from '../src/engine.js';
 import { changedUnderRev, changedSinceSuggested, forgetWords, isRev, rememberWords, revOf, revsAfter } from './field-words.js';
-import { addedBuildTag, checkDocumentWrite, checkNewPageWrite, namesScripts, scriptThere, scriptThereOrIn, madeFrom, templatePathsFor, checkFragment, checkFragmentWrite, isHtmlPath } from './sanitize-guard.js';
+import { addedBuildTag, checkDocumentWrite, checkNewPageWrite, namesScripts, scriptThere, scriptThereOrIn, madeFrom, templatePathsFor, checkFragment, checkFragmentOver, checkFragmentWrite, isHtmlPath } from './sanitize-guard.js';
 import { afterMoves, unfinishedMoves } from './own-moved.js';
 import { hostingOn } from './hosting.js';
 import { keyInScope, hasSectionLimit, checkSectionWrite, strictUtf8FromB64, scheduledKeyRefusal, SECTION_REFUSALS } from './section-scope.js';
@@ -1819,9 +1819,11 @@ async function scheduleCreate(request, env) {
       if (out) return sectionRefused(scheduledKeyRefusal(String(out?.key ?? '')), path);
     }
     if (Array.isArray(edits)) {
+      let judge = null;
       for (const e of edits) {
         if (e && e.html !== undefined) {
-          const bad = checkFragment(e.html);
+          let bad = checkFragment(e.html);
+          if (bad) { judge ||= overWhatStands(await pageNow(env, repo, path, branch)); bad = judge(e); }   // a part of the site's own may hold a film or a form
           if (bad) return json({ error: 'scheduled edit contains disallowed markup', detail: bad }, 403);
         }
       }
@@ -2507,10 +2509,10 @@ async function commentDelete(request, env) {
  *  Returns { error, status, detail? } to reject, or the normalized
  *  { page, edits, note, branch, baseSha }. Per-edit rules are validateApiEdits'
  *  — a suggestion inherits exactly the checks a live API write gets. */
-function validateSuggestionInput({ path, edits, note, branch, baseSha } = {}, keys) {
+function validateSuggestionInput({ path, edits, note, branch, baseSha } = {}, keys, judge) {
   const page = normalizePagePath(path);
   if (!page) return { error: 'bad path', status: 400 };
-  const invalid = validateApiEdits(edits, keys);
+  const invalid = validateApiEdits(edits, keys, judge);
   if (invalid) return { error: invalid.error, status: invalid.status, ...(invalid.detail !== undefined && { detail: invalid.detail }) };
   let n = '';
   if (note !== undefined && note !== null) {
@@ -2540,14 +2542,22 @@ function validateSuggestionInput({ path, edits, note, branch, baseSha } = {}, ke
  * read. For what a suggestion remembers of the words it replaces: worth one
  * look, never worth refusing the suggestion.
  */
-async function pageNow(env, repo, page) {
+async function pageNow(env, repo, page, branch = null) {
   try {
     const itok = await installationToken(env, repo);
     if (!itok) return null;
     const h = { Authorization: `Bearer ${itok}`, Accept: 'application/vnd.github+json', 'User-Agent': UA };
-    const res = await fetch(`${GH}/repos/${repo}/contents/${encodeURIComponent(page)}`, { headers: h });
+    const res = await fetch(`${GH}/repos/${repo}/contents/${encodeURIComponent(page)}${branch ? `?ref=${encodeURIComponent(branch)}` : ''}`, { headers: h });
     return res.ok ? utf8FromB64((await withContent(h, repo, await res.json())).content) : null;
   } catch { return null; }
+}
+
+/** How one edit's HTML is judged against what its part holds on the page now (`source`, null when it could not be read). */
+function overWhatStands(source) {
+  return (e) => {
+    const held = typeof source === 'string' && typeof e.key === 'string' ? wordsUnder(source, [{ key: e.key }])[0] : null;
+    return typeof held === 'string' ? checkFragmentOver(held, e.html) : checkFragment(String(e.html));
+  };
 }
 
 async function suggestionCreate(request, env) {
@@ -2558,7 +2568,11 @@ async function suggestionCreate(request, env) {
   // An admin's suggestion would have no reviewer above them — they publish directly.
   if (actor.admin) return json({ error: 'admins publish directly' }, 400);
   if (actor.mode === 'review') return json({ error: 'review-mode: comment-only access' }, 403);
-  const v = validateSuggestionInput({ path, edits, note, branch, baseSha }, actor.keys);
+  let v = validateSuggestionInput({ path, edits, note, branch, baseSha }, actor.keys);
+  const page = v.status === 422 ? normalizePagePath(path) : null;
+  if (page && isHtmlPath(page) && !isSensitivePath(page) && pathInScope(page, actor.paths)) {   // a part of the site's own may hold a film or a form
+    v = validateSuggestionInput({ path, edits, note, branch, baseSha }, actor.keys, overWhatStands(await pageNow(env, repo, page)));
+  }
   if (v.status) return json({ error: v.error, ...(v.detail !== undefined && { detail: v.detail }) }, v.status);
   // Same write scope as a live publish: the session's path grants + the
   // sensitive denylist. A suggestion an admin approves must never reach a page
@@ -5267,7 +5281,7 @@ function apiPageCandidates(path, paths) {
  * `skipped`) — this only rejects values that aren't even attribute-shaped.
  * Returns {status, error, detail?} to short-circuit, or null when acceptable.
  */
-function validateApiEdits(edits, keys) {
+function validateApiEdits(edits, keys, judge = (e) => checkFragment(String(e.html))) {
   if (!Array.isArray(edits) || !edits.length || edits.length > 500) return { status: 400, error: 'bad edits' };
   for (const e of edits) {
     if (!e || typeof e.key !== 'string' || !e.key) return { status: 400, error: 'every edit needs a key' };
@@ -5281,7 +5295,7 @@ function validateApiEdits(edits, keys) {
         return { status: 400, error: 'bad attr edit', detail: e.key };
       }
     } else {
-      const bad = checkFragment(String(e.html));
+      const bad = judge(e);
       if (bad) return { status: 422, error: 'edit contains disallowed markup', detail: bad };
     }
   }

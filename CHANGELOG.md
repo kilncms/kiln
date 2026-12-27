@@ -12,6 +12,8 @@ The second part of what reading every line of Kiln found. Nothing in it is a sec
 pictures and links staying as people left them. Update the editor on your sites, and your service if you run one.
 
 ### Fixed: what you edit
+- **An invited person can schedule or suggest a change to a part that holds a film or a form of the site's own.** It was refused, or
+  the film was cut out.
 - **A changed word no longer takes the site's own furniture with it.** A part that holds a table, a film, a drawing or a box of
   the site's own keeps them exactly as they are in the file when a word beside them changes.
 - **A picture or a link somebody else changed meanwhile is asked about,** as words always were. Before, the later publish
@@ -52,7 +54,7 @@ pictures and links staying as people left them. Update the editor on your sites,
   sends nothing to the old site.
 
 ### Fixed: the service
-- An owner's list shows every suggestion that waits, however many were decided before it.
+- An owner's list shows every suggestion that waits, also after more than 900 were decided (those decided from now on).
 - A refused address says whether the link sent to it still works. Setting a site's status to what it already is changes
   nothing. The dashboard is told when a person's free days have begun before, so it promises no new ones.
 - The operator's playbook names all eight Stripe events, every timed job, and how two accounts are joined.

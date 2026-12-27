@@ -364,7 +364,7 @@ function eachCssUrl(css, to) {
       ? put(m, a ?? b, (r) => `url(${quoted(r, a !== undefined ? '"' : "'")})`)
       : put(m, bare.replace(/\\(.)/g, '$1'), (r) => (/[\s"'()\\]/.test(r) ? `url(${quoted(r, '"')})` : `url(${r})`))))
     .replace(CSS_IMPORT_RE, (m, lead, q, ref) => put(m, ref, (r) => `${lead}${quoted(r, q)}`))
-    .replace(/image-set\((?:[^()]|\([^()]*\))*\)/gi, (set) => set.replace(/([(,]\s*)(["'])([^"'\n]+)\2(?=\s*(?:[,)\d]|type\())/g, (m, lead, q, ref) => put(m, ref, (r) => `${lead}${quoted(r, q)}`)));
+    .replace(/image-set\((?:[^()]|\([^()]*\))*\)/gi, (set) => set.replace(/((?<!url|type)[(,]\s*)(["'])([^"'\n]+)\2(?=\s*(?:[,)\d]|type\())/g, (m, lead, q, ref) => put(m, ref, (r) => `${lead}${quoted(r, q)}`)));
 }
 export const cssUrls = (css) => {
   const out = [];

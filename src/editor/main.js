@@ -1062,9 +1062,14 @@ async function loadPageSource() {
 
 /** The page's file read again after a save of something else on it. What waits for Publish still rests on what it was made from. */
 async function rereadPage() {
-  const was = state.baseline || {};
+  const old = state.page, prior = priorHere();
+  const edits = [...state.pending].flatMap(([key, v]) => [...(v.html !== undefined ? [{ key }] : []), ...Object.keys(v.attrs || {}).map(attr => ({ key, attr }))]);
+  const values = withAttrs(state.baseline || {}, old?.text, edits);
   await loadPageSource();
-  for (const key of state.pending.keys()) if (key in was) state.baseline[key] = was[key];
+  if (!edits.length || !old?.path || old.path !== state.page.path) return;
+  // What an edit was made against is kept as after a reload (before.js), so what is in the file now is asked about before anything is written over it.
+  const held = (e) => { const c = carried(prior, e.key); return e.attr === undefined ? c?.was !== undefined : !!c?.attrs && Object.hasOwn(c.attrs, e.attr); };
+  state.before = reviewed(prior, { path: old.path, sha: prior ? prior.sha : old.sha, keys: edits.filter(e => !held(e)).map(comparedAs), values });
 }
 
 /**
@@ -2939,7 +2944,7 @@ function safeToRestore(html, el = null) {
   box.innerHTML = String(html);
   (drawing ? root.firstChild : root).append(box);
   // What the page's own file has in this part is the site's, not something that came with the kept words.
-  if (el && !drawing && el.isConnected) standIn(box, inFile(el));
+  if (el && !drawing && el.isConnected) standIn(box, inFile(el), undefined, undefined, true);
   try { DOMPurify.sanitize(root, { ...RESTORE_CHECK, IN_PLACE: true }); } catch { return false; }
   // An HTML comment is taken out too, and cannot run: it does not count.
   return DOMPurify.removed.every(r => r.element && r.element.nodeType === Node.COMMENT_NODE);
@@ -9525,7 +9530,8 @@ function previewRestore(changes, label, note, removals = [], whole = null) {
     previewing.clear();
     undoGroup(() => {
       for (const a of applied) {
-        if (a.value !== undefined) stagePending(a.key, { html: a.value, whole: isListKey(a.key) });
+        // Typed in while it was looked at: those words wait already, with what the older version brought.
+        if (a.value !== undefined && !(waited(a.key) !== a.waits && state.pending.get(a.key)?.html !== undefined)) stagePending(a.key, { html: a.value, whole: isListKey(a.key) });
         if (a.attrs) stagePending(a.key, { attrs: a.attrs });
       }
       for (const r of removed) {

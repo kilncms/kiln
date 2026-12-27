@@ -496,7 +496,20 @@ export function checkFragment(fragmentHtml) {
   // A fragment may carry inline styles legitimately (image resize writes them as
   // an attribute, not a <style> tag); only flag genuinely executable tokens.
   const bad = tokensOf(text, parseFragment).find(t => !t.say.startsWith('style:'));
-  if (bad) return bad.say.slice(0, 500);
+  return bad ? bad.say.slice(0, 500) : leftOpen(text);
+}
+
+/**
+ * The same for a part that holds `held` on the page now: a film's frame, a
+ * form or a drawing of the site's own may stand in the new words as often as
+ * it stands there, and nothing else that runs may.
+ */
+export function checkFragmentOver(held, fragmentHtml) {
+  const text = String(fragmentHtml);
+  return firstAdded(tokensOf(String(held), parseFragment), tokensOf(text, parseFragment).filter(t => !t.say.startsWith('style:')), false) || leftOpen(text);
+}
+
+function leftOpen(text) {
   // A tag, a quote or a comment left open would take in the page that follows it.
   let closed = false;
   walk(parseFragment(text + '<kiln-end>', { sourceCodeLocationInfo: true }), (n) => { if (n.sourceCodeLocation?.startOffset === text.length && n.tagName) closed = true; });

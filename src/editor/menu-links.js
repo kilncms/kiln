@@ -259,7 +259,8 @@ export function rewriteMenu(inner, origin, rows) {
     const fresh = filled.filter(r => oneLine(r.label) && (!Number.isInteger(r.from) || to[r.from] === -1));
     if (!fresh.length) return text;
     const write = writerFor(inner, items.slice(0, placeForNew(inner)));
-    const at = Math.min(items[0].start, text.length);
+    // Where the first link's own entry began. What stood before it was not touched, but for the space right in front.
+    const at = inner.slice(0, startOf(entryOf(items[0]))).trimEnd().length;
     return text.slice(0, at) + fresh.map(r => write(oneLine(r.label), safeUrl(oneLine(r.href) || '/'))).join(spaceAmong(inner, items)) + text.slice(at);
   }
   // Moved: each entry of a list with what opens under it, among the entries of its own list.

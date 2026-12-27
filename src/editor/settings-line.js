@@ -13,7 +13,7 @@ const BY_HAND = /\n[ \t]*auth:[ \t]*\{[ \t]*google:[ \t]*(?:true|false)[ \t]*,?[
 /** The file with the line in it, or null when it is written in a way this does not touch. */
 export function withGoogle(text, on) {
   const rest = String(text).replace(OURS, '').replace(BUTTON, '').replace(BY_HAND, '');
-  if (!START.test(rest) || /^[ \t]*auth[ \t]*:/m.test(rest)) return null;
+  if (!START.test(rest) || /(?:^|[,{])[ \t]*auth[ \t]*:/m.test(rest)) return null;
   const nl = /\r\n/.test(rest) ? '\r\n' : '\n';
   return rest.replace(START, (all) => `${all}${nl}  // Managed by Kiln Settings${nl}  auth: { google: ${on ? 'true' : 'false'} },`);
 }

@@ -24,7 +24,7 @@ const MARK = 'data-kiln-source';   // the one attribute of ours the cleaning let
 const KEEPS = new Set(SANITIZE.ALLOWED_TAGS), NAMES = new Set(SANITIZE.ALLOWED_ATTR);
 // Nobody types in these on the page: they come back as the file has them, or not at all.
 const SEALED = /^(?:script|style|iframe|object|embed|video|audio|canvas|svg|math|noscript|template|select|textarea)$/;
-const FIGURE = /^(?:table|caption|colgroup|col|thead|tbody|tfoot|tr|td|th|hr|video|iframe|form|fieldset|details|summary|dl|dt|dd|address|center)$/;
+const FIGURE = /^(?:table|caption|colgroup|col|thead|tbody|tfoot|tr|td|th|hr|form|fieldset|details|summary|dl|dt|dd|address|center)$/;
 
 const opening = (el) => el.cloneNode(false).outerHTML;
 /** Would the cleaning take this element out, or something of its tag? */
@@ -36,9 +36,11 @@ export const isBox = (el) => el.localName === 'div';
  * Puts a stand-in in `root` (a copy of the part) for each element `cares` names
  * that is also in `file`, the part's inside as the file has it. Answers a
  * function that puts them back in a root made from this one, or null when
- * there is none.
+ * there is none. With `exact`, a drawing, a film or a script counts only when it
+ * is the file's to the letter: that is what a look at kept words asks
+ * (safeToRestore), where the words themselves go on the page.
  */
-export function standIn(root, file, cares = cleaningTakes, mark = `own${Math.random().toString(36).slice(2)}-`) {
+export function standIn(root, file, cares = cleaningTakes, mark = `own${Math.random().toString(36).slice(2)}-`, exact = false) {
   if (typeof file !== 'string' || !/<[a-z]/i.test(file)) return null;
   const doc = root.ownerDocument.implementation.createHTMLDocument('');   // runs and loads nothing
   const own = doc.createElement(root.localName), of = new Map(), ids = new Set();
@@ -58,7 +60,8 @@ export function standIn(root, file, cares = cleaningTakes, mark = `own${Math.ran
   };
   (function walk(at) {
     for (const el of Array.from(at.children)) {
-      const list = cares(el) ? of.get(opening(el)) : null;
+      let list = cares(el) ? of.get(opening(el)) : null;
+      if (exact && list && SEALED.test(el.localName) && !list.some(o => o.outerHTML === el.outerHTML)) list = null;
       if (!list || !list.length) {
         // The tag is another now (a look was chosen), and the name links lead to is still the file's.
         if (!of.has(opening(el)) && KEEPS.has(el.localName) && el.id && ids.has(`${el.localName}#${el.id}`)) { el.setAttribute(MARK, mark + held.length); held.push({ id: el.id }); }
