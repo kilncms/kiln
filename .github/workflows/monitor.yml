@@ -6,7 +6,7 @@ name: Monitor
 #
 # GitHub starts scheduled runs late when it is busy, and switches a schedule
 # off after 60 days without a commit to the repository: this is a floor, not a
-# pager. See ENVIRONMENTS.md, "Seeing when it breaks".
+# pager.
 on:
   schedule:
     - cron: '7,37 * * * *'
