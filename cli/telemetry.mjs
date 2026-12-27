@@ -25,7 +25,7 @@ export const LIMIT_MS = 1500;
 export const DOCS = 'https://kilncms.com/docs/telemetry';
 export const NOTICE = [
   'Kiln sends us an anonymous count when you install or update it (the version, the command,',
-  'html or Astro, your Node version and system type), so we know how many people use it.',
+  'html, Astro or React, your Node version and system type), so we know how many people use it.',
   'Nothing about you, your site or your files is in it; turn it off with',
   'npx @kilncms/create telemetry off  or  KILN_TELEMETRY=0.',
   `Details: ${DOCS}`,

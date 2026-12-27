@@ -112,7 +112,9 @@ export function entryForm(doc, collection, { titleField = 'title', skip = [], pi
     const kind = pictures.includes(name) ? null : KIND_OF(f?.node);
     if (!kind) { if (required.has(name)) cannot.push(name); continue; }
     const field = { name, label: readableName(name), kind, required: required.has(name) };
-    if (kind === 'choice') field.options = f.node.enum.map(String);
+    if (kind === 'choice') { field.options = f.node.enum.map(String); field.values = f.node.enum; }
+    const number = kind === 'list' ? f.node.items.type : f.node.type;
+    if (number === 'integer' || (kind === 'list' && number === 'number')) field.number = number;
     if (Number.isInteger(f.node.maxLength)) field.max = f.node.maxLength;
     fields.push(field);
   }
@@ -144,21 +146,27 @@ export function entryValues(form, typed, { doc = null, collection = null } = {})
     if (f.kind === 'date') {
       const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw);
       const d = m && new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
-      if (!d || d.getUTCDate() !== +m[3]) return say(`${f.label} needs to be a date written like 2026-09-20.`);
+      if (!d || d.getUTCDate() !== +m[3] || d.getUTCMonth() !== +m[2] - 1) return say(`${f.label} needs to be a date written like 2026-09-20.`);
       fields[f.name] = raw;
       continue;
     }
     if (f.kind === 'number') {
       if (!/^-?\d+(\.\d+)?$/.test(raw)) return say(`${f.label} needs to be a number, such as 3.`);
+      if (f.number === 'integer' && !Number.isInteger(Number(raw))) return say(`${f.label} needs to be a whole number, such as 3.`);
       fields[f.name] = Number(raw);
       continue;
     }
     if (f.kind === 'yesno') { fields[f.name] = raw === 'true'; continue; }
-    if (f.kind === 'list') { fields[f.name] = raw.split(',').map(s => s.trim()).filter(Boolean); continue; }
+    if (f.kind === 'list') {
+      const items = raw.split(',').map(s => s.trim()).filter(Boolean);
+      if (f.number && !items.every(i => /^-?\d+(\.\d+)?$/.test(i) && (f.number !== 'integer' || Number.isInteger(Number(i))))) return say(`${f.label} needs to be ${f.number === 'integer' ? 'whole numbers' : 'numbers'} with commas between them, such as 1, 2, 3.`);
+      fields[f.name] = f.number ? items.map(Number) : items;
+      continue;
+    }
     if (f.kind === 'choice' && !f.options.includes(raw)) return say(`${f.label} needs to be one of: ${f.options.join(', ')}.`);
     const no = valueProblem(fieldSchema(doc, collection, [f.name]), raw);
     if (no) return say(`${f.label}: ${problemSentence(no)}`);
-    fields[f.name] = raw;
+    fields[f.name] = f.kind === 'choice' && f.values ? f.values.find(v => String(v) === raw) : raw;   // a choice among numbers is a number
   }
   return { fields };
 }

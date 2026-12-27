@@ -62,9 +62,10 @@ export const OWN_PUBLISH_TEXT = 'Published from the page itself';
 export const editorLimitText = (max = EDITOR_SET_PAGES_MAX) => `Kiln publishes ${max} pages at a time for an invited editor. Publish these ${max} first, then the rest.`;
 export const firstPagesLabel = (n) => `Publish these ${n} first`;
 
-/** A set past one of publish-set.js's limits, said in the sheet. */
-export function overText(over) {
+/** A set past one of publish-set.js's limits, said in the sheet. `pages`: how many pages the set holds. One page with too many pictures goes from the page itself. */
+export function overText(over, pages = 2) {
   if (!over) return '';
+  if (over.what === 'pictures' && pages < 2) return `This page holds ${over.count} new pictures, and Kiln sends ${over.max} at a time from this list. Open the page and publish it there.`;
   if (over.what === 'pictures') return `Kiln sends ${over.max} new pictures at a time, and these hold ${over.count}. Publish the first pages now, then the rest.`;
   return `Kiln publishes ${over.max} pages at a time, and this would change ${over.count}. Publish these ${over.max} first, then the rest.`;
 }

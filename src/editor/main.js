@@ -101,7 +101,7 @@ import { lookAtSite, hrefOf, leadsOn, offers, createNew, takeBack, refusedSitema
 import { pageMoved, WRITE_HERE } from './page-from-page.js';
 import { guardedNow, inMembersArea, isSignInPage } from '../members-area.js';
 import { placeOf } from '../place.js';
-import { pageAddress } from './page-address.js';
+import { pageAddress, plainAddress } from './page-address.js';
 import { takeBase, readAttrs } from './baselines.js';
 import { notDone, whyNot, said } from './plain-failure.js';
 import { pictureNotAdded } from './picture-not-added.js';
@@ -3019,6 +3019,14 @@ function applyUndoStep(s, dir) {
     if (back && !ops.includes(back)) ops.push(back);
     return to.isConnected ? to : null;
   }
+  if (s.formAgain) {   // a form made in this visit and changed again before Publish: the form shown and what is staged for it go back and forth together
+    const { was, now, op, before, after } = s.formAgain;
+    const [from, to] = dir === 'before' ? [now, was] : [was, now];
+    if (from.isConnected) from.replaceWith(to);
+    Object.assign(op, dir === 'before' ? before : after);
+    if (swapped.has(op)) swapped.get(op).now = to;
+    return to.isConnected ? to : null;
+  }
   if (s.formGone) {   // a Kiln form removed in its panel: the form shown, its removal and the change that waited before it go back and forth together
     const { node, place, op, prev } = s.formGone;
     const ops = state.pendingStructural, [out, back] = dir === 'before' ? [op, prev] : [prev, op];
@@ -4903,8 +4911,8 @@ async function runSet(note, ui, answers = [], skip = [], max = setPagesMax()) {
         ? { label: 'Publish the other pages', run: (n, u) => runSet(n, u, answers, [...skip, ...withShared], max) } : null);
       return false;
     }
-    const fewer = res.over.what === 'files' ? Math.min(res.over.max, paths.length - 1) : Math.max(1, Math.floor(paths.length / 2));
-    ui.stop(overText(res.over), fewer >= 1 ? { label: firstPagesLabel(fewer), run: (n, u) => runSet(n, u, answers, skip, fewer) } : null);
+    const fewer = Math.floor(paths.length / 2);   // of one page there is no smaller set
+    ui.stop(overText(res.over, paths.length), fewer >= 1 ? { label: firstPagesLabel(fewer), run: (n, u) => runSet(n, u, answers, skip, fewer) } : null);
     return false;
   }
   await afterSet(res, going, snapshot, picFrom);
@@ -8545,7 +8553,7 @@ function newContent() {
     const title = m.querySelector('#kiln-np-title').value.trim();
     const kind = m.querySelector('input[name="kiln-new-kind"]:checked').value;
     const brief = m.querySelector('#kiln-np-brief')?.value.trim() || '';
-    if (!title) return;
+    if (!title) { m.querySelector('#kiln-np-said').textContent = 'Give it a title first.'; m.querySelector('#kiln-np-title').focus(); return; }
     if (cfg.sandbox) { m.querySelector('#kiln-np-said').textContent = demoSays('newpage'); return; }
     // An accented letter becomes its plain letter, and a title with none still gets an address of its own (page-address.js).
     const slug = pageAddress(title, { kind, stamp: Date.now().toString(36) });
@@ -8627,9 +8635,9 @@ function newContent() {
         const postHtml = ready(await aiDraft(applyEdits(tpl.text, [
           { key: 'post_title', html: escapeHtml(title) },
           { key: 'post_date', html: escapeHtml(date) },
-        ]).html.replaceAll('{{title}}', escapeHtml(title))));
+        ]).html.replaceAll('{{title}}', () => escapeHtml(title))));
         const card = cardTpl.text
-          .replaceAll('{{title}}', escapeHtml(title))
+          .replaceAll('{{title}}', () => escapeHtml(title))
           .replaceAll('{{href}}', href)
           .replaceAll('{{date}}', escapeHtml(date));
         // Put into the blog's own page as that page is when the change is made: a draft by AI takes a while, and somebody may publish to it meanwhile.
@@ -8646,7 +8654,7 @@ function newContent() {
         // The template is written for a page at the top of the site; one for members only is a folder down.
         const pageHtml = ready(await aiDraft(applyEdits(members ? pageMoved(tpl.text, 'page.html', 'members/page.html') : tpl.text, [
           { key: 'page_title', html: escapeHtml(title) },
-        ]).html.replaceAll('{{title}}', escapeHtml(title))));
+        ]).html.replaceAll('{{title}}', () => escapeHtml(title))));
         files.push({ path: filePath, text: pageHtml });
       }
 
@@ -9191,6 +9199,7 @@ async function invitePanel() {
         if (!pages.includes(thisPage)) pages.unshift(thisPage);
       }
     } catch (err) { stopped(err); pages = [thisPage]; }
+    const beyond = pages.length - 25;
     pages = pages.slice(0, 25);
 
     // Fetch each page's sections+snippets (current page parses its own source — no round-trip).
@@ -9228,6 +9237,7 @@ async function invitePanel() {
       }
     }
     if (!any && !groups.some(g => g.sections.length)) box.innerHTML = '<p class="kiln-dim" style="margin:6px 2px">These pages have no named sections yet.</p>';
+    if (beyond > 0) box.insertAdjacentHTML('beforeend', `<p class="kiln-dim" style="margin:6px 2px">${beyond === 1 ? '1 more page is' : `${beyond} more pages are`} not listed here. Choose fewer pages to see their parts.</p>`);
   };
 
   // "Choose pages" — checkbox list of the site's pages/folders, written back
@@ -9240,7 +9250,7 @@ async function invitePanel() {
     box.style.display = ''; pagePickBtn.setAttribute('aria-expanded', 'true');
     box.innerHTML = '<p class="kiln-dim" style="margin:6px 2px">Loading pages…</p>';
     try {
-      const pages = (await listSitePages()).slice(0, 100);
+      const all = await listSitePages(), pages = all.slice(0, 1000);
       const dirs = [...new Set(pages.filter(p => p.includes('/')).map(p => p.split('/')[0]))];
       const options = [...dirs.map(d => ({ v: d, label: `${d}/ (folder)` })), ...pages.map(p => ({ v: p, label: p }))];
       const input = m.querySelector('#kiln-p-paths');
@@ -9257,6 +9267,7 @@ async function invitePanel() {
         };
         box.appendChild(row);
       }
+      if (all.length > pages.length) box.insertAdjacentHTML('beforeend', `<p class="kiln-dim" style="margin:6px 2px">and ${all.length - pages.length} more: type a page’s name in the box above.</p>`);
     } catch (err) {
       box.innerHTML = `<p class="kiln-dim" style="margin:6px 2px">${escapeHtml(stopped(err) || notDone('The list of pages could not be read.', err))}</p>`;
     }
@@ -9448,9 +9459,13 @@ function currentDomHtmlFor(key) {
  */
 /** `whole`: a whole-page restore ({ sha, path, when, name, text }) that Keep leaves waiting for Publish (restore-page.js). */
 function previewRestore(changes, label, note, removals = [], whole = null) {
+  // One preview at a time: a second one puts the first away as its own Cancel does.
+  document.querySelector('#kiln-previewbar #kiln-pv-cancel')?.click();
   document.getElementById('kiln-previewbar')?.remove();
   const applied = [];
+  const waited = (key) => JSON.stringify(state.pending.get(key) ?? null);
   for (const { key, value, attrs } of changes) {
+    const waits = waited(key);
     const target = elementForKey(key);
     if (target) beginKey(key, target);   // what Undo goes back to, should this be kept
     const before = value === undefined ? undefined : currentDomHtmlFor(key);
@@ -9468,7 +9483,7 @@ function previewRestore(changes, label, note, removals = [], whole = null) {
     }
     el.classList.add('kiln-modified', 'kiln-flash');
     setTimeout(() => el.classList.remove('kiln-flash'), 1600);
-    applied.push({ key, value, before, el, attrs, attrsBefore });
+    applied.push({ key, value, before, el, attrs, attrsBefore, waits });
     previewing.add(key);
   }
   // Sections that must DISAPPEAR for this restore (e.g. a gallery that publish
@@ -9539,8 +9554,11 @@ function previewRestore(changes, label, note, removals = [], whole = null) {
   bar.querySelector('#kiln-pv-cancel').onclick = () => {
     previewing.clear();
     for (const a of applied) {
-      if (a.value !== undefined) applyKeyDom(a.key, a.before);
+      // Typed in while the older version was shown: those words wait for Publish, so they are what the page shows.
+      const typed = waited(a.key) !== a.waits ? state.pending.get(a.key) : null;
+      if (typed?.html !== undefined) applyKeyDom(a.key, typed.html); else if (a.value !== undefined) applyKeyDom(a.key, a.before);
       for (const [name, v] of Object.entries(a.attrsBefore || {})) {
+        if (typed?.attrs && name in typed.attrs) continue;
         if (name === 'style') showStyle(a.el, v); else if (v === null) a.el.removeAttribute(name); else a.el.setAttribute(name, v);
       }
       if (!state.pending.has(a.key)) {
@@ -9562,7 +9580,7 @@ function previewRestore(changes, label, note, removals = [], whole = null) {
 // allowlisted, so Kiln doesn't offer deletion).
 
 function slugifyVersionName(name) {
-  return String(name).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
+  return plainAddress(name).slice(0, 40).replace(/-+$/, '');   // é becomes e, as in a page's address
 }
 
 /** 'refs/tags/kiln/1724000000-summer-menu' → { stamp, slug, name, date }; null if not ours. */
@@ -9763,14 +9781,14 @@ async function historyPanel(resume = null) {
     const save = async () => {
       const raw = input.value.trim();
       const slug = slugifyVersionName(raw);
-      if (!slug) { status.textContent = 'Give it a name with some letters or numbers.'; input.focus(); return; }
+      if (!slug) { status.textContent = 'Give it a name with letters from a to z, or numbers.'; input.focus(); return; }
       const btn = form.querySelector('[data-nv="save"]');
       btn.disabled = true; btn.textContent = 'Saving…';
       try {
-        await whileSending(() => state.gh.request('POST', `/repos/${cfg.repo}/git/refs`,
-          { ref: `refs/tags/kiln/${Math.floor(Date.now() / 1000)}-${slug}`, sha: c.sha }));
+        const ref = `refs/tags/kiln/${Math.floor(Date.now() / 1000)}-${slug}`;
+        await whileSending(() => state.gh.request('POST', `/repos/${cfg.repo}/git/refs`, { ref, sha: c.sha }));
         closeForm();
-        status.textContent = `Saved as “${raw}”. It’s in Named versions above.`;
+        status.textContent = `Saved as “${parseVersionTag(ref)?.name || raw}”. It’s in Named versions above.`;
         loadNamedVersions();
       } catch (err) {
         btn.disabled = false; btn.textContent = 'Save';
@@ -10035,6 +10053,12 @@ function pickPicture(title, say, took) {
 // ─── The site's icon ─────────────────────────────────────────────────────────
 
 /** Its owner's, on a site whose pages are files: it is a line in the head of each of them. */
+/** A page built from content files: "New", "Page settings" and "History" work on its entries. Asked by the round button's menu and by the top bar. */
+function onEntries() { return !cfg.sandbox && !state.page?.path && (sourceEntriesOn || reactFiles()); }
+function newHere() { return onEntries() ? newEntryPanel({ collection: state.pageEntry?.collection }) : newContent(); }
+function historyHere() { return onEntries() ? sourceHistoryPanel() : historyPanel(); }
+function settingsHere() { return onEntries() ? sourcePageSettings() : pageSettingsPanel(); }
+
 function offersSiteIcon() { return mode === 'admin' && !cfg.sandbox && cfg.mode !== 'source'; }
 
 function siteIconPanel() {
@@ -10175,7 +10199,8 @@ function pageSettingsPanel() {
   }
   m.querySelector('#kiln-ps-go').onclick = async () => {
     // Only what was changed is written: whatever else the page says, and whatever somebody saved meanwhile, stays.
-    const changes = Object.fromEntries(Object.entries(inBoxes()).filter(([k, v]) => v !== first[k]));
+    const sent = inBoxes(), sentPicture = picture;   // what is typed while it is being saved is for the next press
+    const changes = Object.fromEntries(Object.entries(sent).filter(([k, v]) => v !== first[k]));
     if (tick && tick.checked !== cur.hidden) changes.hidden = tick.checked;
     // The services that show a shared link fetch the picture themselves, so its whole address is written.
     if (picture !== undefined) changes.ogImage = picture && wholeAddress(`/${picture.path.slice(top)}`, new URL(seen.address).origin);
@@ -10186,10 +10211,10 @@ function pageSettingsPanel() {
       const result = await whileSending(() => publishSettings(changes, picture));
       if (result.unchanged) { status.textContent = 'Nothing changed.'; return; }
       if (picture) (state.sharedHere ||= new Map()).set(new URL(changes.ogImage, location.href).pathname, picture.url);
-      picture = undefined;
+      if (picture === sentPicture) picture = undefined;
       await loadPageSource();
       Object.assign(cur, readHead(state.page.text));
-      Object.assign(first, inBoxes());
+      Object.assign(first, sent);
       journalAdd({ type: 'compare', target: location.pathname, expect: djb2(result.text), desc: 'Page settings', sha: result.commit?.sha });
       status.textContent = 'Saved ✓ You can close this. Kiln will say when it is live.';
     } catch (err) { status.textContent = stopped(err, 'published', typedIn(m)) || notDone('The settings were not published.', err); }
@@ -10328,6 +10353,13 @@ function openSiteCheck() {
 
 // ─── Find & replace (site-wide) ──────────────────────────────────────────────
 
+/** After a replacement: this page still shows, and still edits, the words from before. It is read again and shows what its file says now; what waits for Publish stays as it is. */
+async function showReplaced() {
+  const was = state.baseline || {};
+  await rereadPage();
+  for (const [key, value] of Object.entries(state.baseline)) if (typeof value === 'string' && value !== was[key] && !state.pending.has(key)) applyKeyDom(key, value);
+}
+
 function findReplacePanel() {
   const m = modal(`
     <h3>Find &amp; replace across the site</h3>
@@ -10384,6 +10416,7 @@ function findReplacePanel() {
           // The number said is the number of places really changed, not the number previewed.
           status.textContent = replacedText(done, changed.length, left, !!thisPage) + rest;
           act.remove();
+          if (thisPage) await showReplaced().catch(err => console.warn('[kiln] the page could not be read again', err));
         } catch (err) {
           // A page changed since the preview read it: its words here are old, so they are not written. Preview again.
           if (err.changedSince) { status.textContent = changedSinceText(err.changedSince); act.remove(); out.innerHTML = ''; return; }
@@ -11479,8 +11512,13 @@ function stageForm({ el = null, anchor = null, old = null, form, button, was = n
   const html = had && inPlace(had) ? markup : formSection(markup);
   if (el && had) {   // made in this visit and changed again before Publish: the same staged section, rewritten
     const wrap = document.createElement('div'); wrap.innerHTML = markup;
-    el.replaceWith(wrap.firstElementChild);
-    Object.assign(had, { html, form, button, ...(had.op === 'swapForm' ? { name: form.name } : {}) });
+    const now = wrap.firstElementChild, after = { html, form, button, ...(had.op === 'swapForm' ? { name: form.name } : {}) };
+    const before = Object.fromEntries(Object.keys(after).map(k => [k, had[k]]));
+    el.replaceWith(now);
+    Object.assign(had, after);
+    if (swapped.has(had)) swapped.get(had).now = now;
+    pushUndoEntry({ steps: [{ formAgain: { was: el, now, op: had, before, after } }] });
+    refreshPublishButton();
     setStatus('The form is changed. Publish to put it on the page.', 'saved');
     return;
   }
@@ -12636,19 +12674,17 @@ function renderAdminBar() {
 
   const close = (fn) => () => { setMenu(false); fn(); };
   fab.querySelector('#kiln-publish').onclick = close(requestPublish);
-  // On a page built from content files these work on its entries.
-  const generated = () => !cfg.sandbox && !state.page?.path && (sourceEntriesOn || reactFiles());
-  fab.querySelector('#kiln-newpost').onclick = close(() => (generated() ? newEntryPanel({ collection: state.pageEntry?.collection }) : newContent()));
+  fab.querySelector('#kiln-newpost').onclick = close(newHere);
   fab.querySelector('#kiln-menu').onclick = close(menuEditor);
   fab.querySelector('#kiln-theme').onclick = close(openThemePanel);
   if (offersSiteIcon()) fab.querySelector('#kiln-siteicon').onclick = close(siteIconPanel);
   const noticeBtn = fab.querySelector('#kiln-sitenotice');
   if (noticeBtn) noticeBtn.onclick = close(openNoticePanel);
-  fab.querySelector('#kiln-history').onclick = close(() => (generated() ? sourceHistoryPanel() : historyPanel()));
+  fab.querySelector('#kiln-history').onclick = close(historyHere);
   fab.querySelector('#kiln-done').onclick = close(doneEditing);
   fab.querySelector('#kiln-discard').onclick = close(discardEdits);
   fab.querySelector('#kiln-waiting').onclick = close(openWaitingSheet);
-  fab.querySelector('#kiln-pagesettings').onclick = close(() => (generated() ? sourcePageSettings() : pageSettingsPanel()));
+  fab.querySelector('#kiln-pagesettings').onclick = close(settingsHere);
   const entriesBtn = fab.querySelector('#kiln-entries');
   if (entriesBtn) entriesBtn.onclick = close(() => entriesPanel(state.pageEntry?.collection));
   fab.querySelector('#kiln-findreplace').onclick = close(findReplacePanel);
@@ -12736,9 +12772,9 @@ function renderTopBar() {
       <button id="kiln-redo-btn" class="kiln-btn-ghost" title="Redo (⌘⇧Z)" aria-label="Redo"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px"><path d="M21 7v6h-6"/><path d="M20.5 13a9 9 0 1 1-2.6-8.4L21 7"/></svg></button>
     </span>
     <button id="kiln-palette-btn" class="kiln-btn-ghost" title="Search &amp; jump (⌘K)">Search</button>
-    <button id="kiln-newpost" class="kiln-btn-ghost">+ New</button>
+    <button id="kiln-newpost" class="kiln-btn-ghost">+ New</button>${sourceEntriesOn && state.sourceCollections?.size ? '\n    <button id="kiln-entries" class="kiln-btn-ghost" title="Entries and drafts">Entries</button>' : ''}
     <button id="kiln-menu" class="kiln-btn-ghost">Menu</button>
-    <button id="kiln-theme" class="kiln-btn-ghost">Theme</button>${offersNotice({ mode, cfg, page: state.page }) ? '\n    <button id="kiln-sitenotice" class="kiln-btn-ghost" title="Notice on every page">Notice</button>' : ''}
+    <button id="kiln-theme" class="kiln-btn-ghost">Theme</button>${offersSiteIcon() ? '\n    <button id="kiln-siteicon" class="kiln-btn-ghost" title="Site icon">Icon</button>' : ''}${offersNotice({ mode, cfg, page: state.page }) ? '\n    <button id="kiln-sitenotice" class="kiln-btn-ghost" title="Notice on every page">Notice</button>' : ''}
     <button id="kiln-pagesettings" class="kiln-btn-ghost">Page</button>
     <button id="kiln-findreplace" class="kiln-btn-ghost">Replace</button>
     <button id="kiln-history" class="kiln-btn-ghost">History</button>
@@ -12767,15 +12803,19 @@ function renderTopBar() {
   bar.querySelector('#kiln-undo-btn').onclick = undoEdit;
   bar.querySelector('#kiln-redo-btn').onclick = redoEdit;
   bar.querySelector('#kiln-publish').onclick = requestPublish;
-  bar.querySelector('#kiln-newpost').onclick = newContent;
+  bar.querySelector('#kiln-newpost').onclick = newHere;
+  const entriesBtn = bar.querySelector('#kiln-entries');
+  if (entriesBtn) entriesBtn.onclick = () => entriesPanel(state.pageEntry?.collection);
+  const iconBtn = bar.querySelector('#kiln-siteicon');
+  if (iconBtn) iconBtn.onclick = siteIconPanel;
   bar.querySelector('#kiln-menu').onclick = menuEditor;
   bar.querySelector('#kiln-theme').onclick = openThemePanel;
   const noticeBtn = bar.querySelector('#kiln-sitenotice');
   if (noticeBtn) noticeBtn.onclick = openNoticePanel;
-  bar.querySelector('#kiln-pagesettings').onclick = pageSettingsPanel;
+  bar.querySelector('#kiln-pagesettings').onclick = settingsHere;
   bar.querySelector('#kiln-findreplace').onclick = findReplacePanel;
   bar.querySelector('#kiln-palette-btn').onclick = openPalette;
-  bar.querySelector('#kiln-history').onclick = historyPanel;
+  bar.querySelector('#kiln-history').onclick = historyHere;
   bar.querySelector('#kiln-comments').onclick = openComments;
   if (drawnByReact(cfg)) appMenu(bar, (fn) => fn);
   bar.querySelector('#kiln-done').onclick = doneEditing;
@@ -13192,6 +13232,7 @@ function modal(bodyHtml, opts = {}) {
   // Esc closes; Tab is trapped inside the dialog so keyboard focus can't wander
   // onto the page behind it.
   const onKey = (e) => {
+    if (!wrap.isConnected) { document.removeEventListener('keydown', onKey, true); return; }   // taken off the page without its Close: it hears nothing more
     if (wrap.id !== 'kiln-modal') return;   // set aside under another dialog: that one has the keyboard
     if (e.key === 'Escape') { e.stopPropagation(); if (!wrap.dataset.busy) close(); return; }
     if (e.key !== 'Tab') return;

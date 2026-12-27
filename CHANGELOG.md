@@ -6,6 +6,58 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.22.5] - 2026-12-27
+
+The second part of what reading every line of Kiln found. Nothing in it is a security fault; most of it is about words,
+pictures and links staying as people left them. Update the editor on your sites, and your service if you run one.
+
+### Fixed: what you edit
+- **A changed word no longer takes the site's own furniture with it.** A part that holds a table, a film, a drawing or a box of
+  the site's own keeps them exactly as they are in the file when a word beside them changes.
+- **A picture or a link somebody else changed meanwhile is asked about,** as words always were. Before, the later publish
+  won without a word.
+- **Words typed while something is being sent stay.** That holds for a suggestion, a schedule, a draft and Page settings: what was
+  typed after the press waits for the next one.
+- **Going back to an earlier version** of a second part puts the first look away properly, and words typed during a look are shown
+  after Cancel, since they still wait for Publish. "Undo this" and Undo after changing a new form twice take back one step.
+- **After Find & replace the page shows the new words at once,** so the next edit builds on them and no longer says that
+  another editor published changes.
+- **A list block whose every word changed is found again** by its price, picture and class. Where nothing tells it, nothing is
+  published and the person is told.
+- **Saving an older whole-page version** says so when it was started and not finished. A page without a title gets one when
+  you give it one, and the title of a drawing in the page is no longer taken for the page's.
+
+### Fixed: menu, theme, pages
+- **Site menu:** removing, moving and adding links keeps the lists they stand in whole, a new link beside a dropdown gets its
+  list item, a menu saved twice no longer doubles, and one page in an old text encoding no longer stops every other page.
+- **Theme** finds a site's style sheets when the site is kept in a folder, refuses a value that would break the sheet, and
+  leaves dark-mode settings alone.
+- **The "Top bar" has the same tools as the round button,** also on a site built from content files: entries and drafts, their
+  history, and the site icon.
+- **Search site text** reads 300 pages and says when a site has more. "Choose pages" lists every page.
+- **A new page needs a title and says so,** and "$$" in a title stays "$$".
+- **Named versions** keep accented letters readable ("Café menu" is "cafe menu").
+- Settings can no longer save a file the editor cannot read, and Google sign-in switched off and on again is on.
+
+### Fixed: content files (Astro, Hugo, Eleventy, Jekyll)
+- **Bold and italics no longer show their marks** where Markdown does not read them, as in "**Price:**10" and in Japanese or
+  Chinese text.
+- **A new entry** is checked for whole numbers, lists of numbers and real dates before it is sent, so the site's build does not
+  turn it away.
+
+### Fixed: copying a site
+- Letters of older encodings, style sheets and pictures that were missed, code left standing in a page, and forwarding addresses.
+  One odd address no longer ends the whole run. `--again` is needed to write over a copy that was edited.
+- The look that compares the copy with the old site names words that are cut off, tries every question that folds open, and
+  sends nothing to the old site.
+
+### Fixed: the service
+- An owner's list shows every suggestion that waits, however many were decided before it.
+- A refused address says whether the link sent to it still works. Setting a site's status to what it already is changes
+  nothing. The dashboard is told when a person's free days have begun before, so it promises no new ones.
+- The operator's playbook names all eight Stripe events, every timed job, and how two accounts are joined.
+- The setup tool makes the first commit itself, and the package it makes starts.
+
 ## [0.22.4] - 2026-12-27
 
 Every line of Kiln is being read once more from the start. This is the first part of what that found. If

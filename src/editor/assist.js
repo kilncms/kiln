@@ -183,7 +183,7 @@ async function runTextAssist(el, key, kind, instruction) {
   try {
     const data = await aiRequest({ kind, text, ...(instruction && { instruction }) });
     setStatus('The AI suggestion is ready. Look it over.', 'idle');
-    previewModal(el, key, kind, instruction, text, data.text);
+    previewModal(el, key, kind, instruction, el.isConnected ? el.innerHTML : text, data.text);   // "Now" is what stands there now: something may have been typed meanwhile
   } catch (err) {
     if (err.notConfigured) explainNotConfigured();
     else failed(err, 'The AI did not come back with a suggestion.', instruction);

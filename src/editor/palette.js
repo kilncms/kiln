@@ -406,6 +406,9 @@ function findSnippets(flat, q) {
   return out;
 }
 
+/** Pages read for a search: each is a request to GitHub, which allows an owner 5,000 an hour. */
+const SEARCHED = 300;
+
 async function runSearch(q) {
   const token = ++searchToken;
   viewMode = 'search';
@@ -414,7 +417,8 @@ async function runSearch(q) {
   listEl.innerHTML = `<div class="kiln-pal-note" id="kiln-pal-prog">Searching…</div>`;
   const st = deps.state;
   if (st.page?.path && st.page.text && !fileCache.has(st.page.path)) fileCache.set(st.page.path, flatten(st.page.text));
-  const paths = (await sitePages()).slice(0, 100);
+  const every = await sitePages(), paths = every.slice(0, SEARCHED);
+  const beyond = every.length > paths.length ? every.length : 0;   // a large site: what was not looked at is said
   if (token !== searchToken || !isOpen()) return;
   const hits = [];
   let next = 0, done = 0;
@@ -426,7 +430,7 @@ async function runSearch(q) {
         if (token !== searchToken) return;
         const f = fileCache.get(p);
         const snips = findSnippets(f.flat, q);
-        if (snips.length) { hits.push({ path: p, title: f.title, snips }); renderHits(q, hits, done, paths.length); }
+        if (snips.length) { hits.push({ path: p, title: f.title, snips }); renderHits(q, hits, done, paths.length, beyond); }
       } catch { /* unreadable file — skip it */ }
       done++;
       const n = listEl.querySelector('#kiln-pal-prog');
@@ -434,15 +438,16 @@ async function runSearch(q) {
     }
   };
   await Promise.all([work(), work(), work(), work(), work(), work()]);
-  if (token === searchToken && isOpen()) renderHits(q, hits, paths.length, paths.length);
+  if (token === searchToken && isOpen()) renderHits(q, hits, paths.length, paths.length, beyond);
 }
 
-function renderHits(q, hits, done, total) {
+function renderHits(q, hits, done, total, beyond = 0) {
   if (viewMode !== 'search' || !isOpen()) return;
   items = [];
   let html = done < total
     ? `<div class="kiln-pal-note" id="kiln-pal-prog">Searching… ${done}/${total}</div>`
-    : (hits.length ? '' : `<div class="kiln-pal-note">No matches for “${deps.escapeHtml(q)}”.</div>`);
+    : (hits.length ? '' : `<div class="kiln-pal-note">No matches for “${deps.escapeHtml(q)}”${beyond ? ` in the first ${total} of ${beyond} pages` : ''}.</div>`)
+      + (hits.length && beyond ? `<div class="kiln-pal-note">From the first ${total} of ${beyond} pages.</div>` : '');
   for (const h of hits) {
     html += `<div class="kiln-pal-sec">${deps.escapeHtml(pageUrl(h.path))}${h.title ? ` (${deps.escapeHtml(h.title)})` : ''}</div>`;
     for (const s of h.snips) {

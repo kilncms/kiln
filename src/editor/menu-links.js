@@ -183,9 +183,12 @@ export function placeInRows(rows, at) {
 function writerFor(inner, items, classesFrom = null) {
   const chainOf = (it) => (entryOf(it) === it.chain[0] ? it.chain : [entryOf(it), ...it.chain]);
   const tagsOf = (it) => chainOf(it).map(e => e.tagName).join(' ');
-  const alike = items.length > 0 && items.every(it => tagsOf(it) === tagsOf(items[0]));
+  // A dropdown's own link is often wrapped another way than the plain ones: a new link is written as most of them are.
+  const same = (it) => items.filter(o => tagsOf(o) === tagsOf(it));
+  const most = items.reduce((best, it) => (same(it).length > best.length ? same(it) : best), []);
+  const alike = most.length * 2 > items.length;
   const shared = (els) => (els.length ? classesOf(els[0]).filter(c => els.every(e => classesOf(e).includes(c))) : []);
-  const wraps = alike ? chainOf(items[0]).slice(0, -1).map((e, level) => ({ tag: e.tagName, cls: shared(items.map(it => chainOf(it)[level])) })) : [];
+  const wraps = alike ? chainOf(most[0]).slice(0, -1).map((e, level) => ({ tag: e.tagName, cls: shared(most.map(it => chainOf(it)[level])) })) : [];
   const linkCls = shared((classesFrom || items).map(it => it.a));
   // The class is written before the address when the page's own links write it so.
   const model = items.find(it => attrOf(it.a, 'class') !== undefined && attrOf(it.a, 'href') !== undefined);

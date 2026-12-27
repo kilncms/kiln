@@ -99,7 +99,7 @@ const GH = 'https://api.github.com';
 const UA = 'kiln-auth-worker';
 // Reported by /healthz for the editor's capability handshake (§13). Keep in
 // step with package.json "version" when cutting a release.
-const WORKER_VERSION = '0.22.4';
+const WORKER_VERSION = '0.22.5';
 
 import { runAutoNotes, stopNotesPage, stopNotes } from './auto-notes.js';
 import { autoNotesMode } from './engage.js';
@@ -2666,9 +2666,9 @@ async function suggestionList(request, env, url) {
   if (!actor) return json({ error: 'unauthorized' }, 401);
   const { names } = await shelf(env, repo);
   const { entries } = await shelfEntries(env, names, name => `sug:${name}:`, Infinity);
-  // One that waits is never left out for ones that are decided: those with an
-  // end of their own are decided already and are read last, and of the decided
-  // only the newest are answered.
+  // One that waits is never left out for ones that are decided: those marked as
+  // decided, or with an end of their own, are read last, and of the decided only
+  // the newest are answered.
   const inOrder = [...entries.filter(e => !e.ends), ...entries.filter(e => e.ends)];
   let truncated = inOrder.length > SUGGESTIONS_READ, open = [], decided = [];
   const newest = (list) => list.sort((a, b) => (b.ts || 0) - (a.ts || 0));
@@ -2727,7 +2727,7 @@ async function suggestionDecide(request, env) {
     sug.decided = decided;
     sug.edits = forgetWords(sug.edits);
     delete sug.asked;
-    await found.save(sug, sug.assistant ? { expirationTtl: ASSISTANT_DECIDED_KEPT } : undefined);
+    await found.save(sug, { metadata: { decided: true }, ...(sug.assistant && { expirationTtl: ASSISTANT_DECIDED_KEPT }) });
     await waitingDone(env, { names: [repo, ...names], item: suggestionItem(id) });
   };
 
@@ -6884,7 +6884,7 @@ async function shelfEntries(env, names, prefixOf, max) {
       for (const k of batch.keys) {
         const rest = k.name.slice(prefix.length);
         if (!at.has(rest) && at.size >= max) { truncated = true; break; }
-        at.set(rest, { key: k.name, ends: !!k.expiration });
+        at.set(rest, { key: k.name, ends: !!k.expiration || !!k.metadata?.decided });
       }
       cursor = truncated || batch.list_complete ? null : batch.cursor;
     } while (cursor);

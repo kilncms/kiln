@@ -57,12 +57,20 @@ export function publicAddress({ home = '', here = '', at = '' }) {
   const url = (s) => { try { const u = new URL(s); return /^https?:$/.test(u.protocol) && ownHost(u.host) ? u : null; } catch { return null; } };
   const said = url(saysOfItself(home).address), open = url(here);
   if (said && open && !sameHost(said.host, open.host)) return null;
-  if (said) return { origin: said.origin, top: said.pathname.replace(/\/index\.html?$/i, '/').replace(/\/+$/, '') };
-  if (!open || !at) return null;
+  // The folder the site is in, as the page that is open shows it: null when its address does not end in its file's name.
+  const openTop = open && at ? folderOf(open, at) : null;
+  if (said) {
+    const top = said.pathname.replace(/\/index\.html?$/i, '/').replace(/\/+$/, '');
+    return openTop !== null && openTop !== top ? null : { origin: said.origin, top };   // a home page that calls itself "/home" is in no folder of that name
+  }
+  return openTop === null ? null : { origin: open.origin, top: openTop };
+}
+
+function folderOf(open, at) {
   const is = placeOf(open.pathname, 'index.html'), want = placeAt(at);
-  if (is === want) return { origin: open.origin, top: '' };
+  if (is === want) return '';
   const tail = want ? `/${want}` : '';
-  return is.endsWith(tail) ? { origin: open.origin, top: `/${is.slice(0, is.length - tail.length)}` } : null;
+  return is.endsWith(tail) ? `/${is.slice(0, is.length - tail.length)}` : null;
 }
 
 /** The site's file a full address names: { name } or null. */

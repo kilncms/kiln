@@ -802,8 +802,11 @@ function linkDest(url) {
 /** A node's inside as inline Markdown. */
 export function inlineMarkdown(node, style, opts = {}) {
   let out = '';
-  for (const ch of childList(node)) {
-    let part = inlineOf(ch, style, opts);
+  const kids = childList(node);
+  const parts = kids.map(ch => inlineOf(ch, style, opts));
+  for (let i = 0; i < kids.length; i++) {
+    const mark = markOf(tagOf(kids[i]), style);
+    let part = mark ? marked(parts[i], mark, out, parts.slice(i + 1).join('')) : parts[i];
     // After a hard break the next line starts at once: the page keeps the
     // file's line break as white space, which must not become a blank line.
     if (/(?:\\|  )\n$/.test(out)) part = part.replace(/^[ \t]*\n?[ \t]*/, '');
@@ -820,9 +823,7 @@ function inlineOf(node, style, opts) {
   if (keep !== null && keep !== '') return keptToken(keep);
   const inner = () => inlineMarkdown(node, style, opts);
   if (tag === 'BR') return style.br === '  ' ? '  \n' : '\\\n';
-  if (tag === 'STRONG' || tag === 'B') return wrap(inner(), style.strong);
-  if (tag === 'EM' || tag === 'I') return wrap(inner(), style.em);
-  if (tag === 'DEL' || tag === 'S' || tag === 'STRIKE') return wrap(inner(), '~~');
+  if (markOf(tag, style)) return wrap(inner(), markOf(tag, style));
   if (tag === 'CODE') return codeSpan(String(node.textContent ?? ''));
   if (tag === 'A') {
     const href = attr(node, 'href') || '';
@@ -842,6 +843,43 @@ function inlineOf(node, style, opts) {
   }
   if (/^(?:P|DIV|H[1-6]|LI|BLOCKQUOTE)$/.test(tag)) return inner();
   return inner();   // a span, a mark, an underline: their words
+}
+
+/** The marks an element is written with: bold, italics, struck through. Null for any other. */
+function markOf(tag, style) {
+  if (tag === 'STRONG' || tag === 'B') return style.strong;
+  if (tag === 'EM' || tag === 'I') return style.em;
+  if (tag === 'DEL' || tag === 'S' || tag === 'STRIKE') return '~~';
+  return null;
+}
+
+/**
+ * A marked part as it can stand between what is `before` and `after` it.
+ * Markdown does not read "**Preis:**10" as bold, nor "un_believ_able" as
+ * italics, and a visitor would see the marks themselves. There, italics are
+ * written with an asterisk, and what no mark can say as an element.
+ */
+function marked(part, mark, before, after) {
+  const m = /^(\s*)([\s\S]*)$/.exec(part);
+  const lead = m[1], tail = /\s*$/.exec(m[2])[0], body = m[2].slice(0, m[2].length - tail.length);
+  if (!body.startsWith(mark) || !body.endsWith(mark) || body.length <= mark.length * 2) return part;
+  const inside = body.slice(mark.length, -mark.length);
+  const prev = lead ? ' ' : before.slice(-2).match(/.$/su)?.[0] ?? ' ';
+  const next = tail ? ' ' : after.match(/^./su)?.[0] ?? ' ';
+  const reads = (c) => {
+    // Marks of the same kind side by side are one run ("***"): what stands inside them counts.
+    const first = inside.replace(new RegExp(`^\\${c}+`), '').match(/^./su)?.[0] ?? ' ', last = inside.replace(new RegExp(`\\${c}+$`), '').match(/.$/su)?.[0] ?? ' ';
+    if (prev === c || next === c) return false;
+    const sign = (x) => /[\p{P}\p{S}]/u.test(x), space = (x) => /\s/u.test(x);
+    const opens = !space(first) && (!sign(first) || space(prev) || sign(prev));
+    const closes = !space(last) && (!sign(last) || space(next) || sign(next));
+    return opens && closes && (c !== '_' || ((space(prev) || sign(prev)) && (space(next) || sign(next))));
+  };
+  if (reads(mark[0])) return part;
+  const other = mark.replace(/_/g, '*');
+  if (other !== mark && !/[*]/.test(inside) && reads('*')) return `${lead}${other}${inside}${other}${tail}`;
+  const el = mark === '~~' ? 'del' : mark.length === 2 ? 'strong' : 'em';
+  return `${lead}<${el}>${inside}</${el}>${tail}`;
 }
 
 /** Marks around words: the white space at the edges stays outside the marks, as Markdown needs. */

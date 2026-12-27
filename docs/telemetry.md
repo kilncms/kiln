@@ -30,7 +30,7 @@ The first time, before anything is sent, the tool says so in the terminal:
 
 ```
 Kiln sends us an anonymous count when you install or update it (the version, the command,
-html or Astro, your Node version and system type), so we know how many people use it.
+html, Astro or React, your Node version and system type), so we know how many people use it.
 Nothing about you, your site or your files is in it; turn it off with
 npx @kilncms/create telemetry off  or  KILN_TELEMETRY=0.
 Details: https://kilncms.com/docs/telemetry
@@ -80,7 +80,7 @@ To see the note without sending it, set `KILN_TELEMETRY_DEBUG=1`: the tool print
 
 ## How long it is kept
 
-Kiln keeps one line per id per day (the fields above and how many notes came that day) for 400 days, then deletes it. We use it only to count: how many copies are in use, which versions, html or Astro, and how many of them publish. The counts are not sold or shared.
+Kiln keeps one line per id per day (the fields above and how many notes came that day) for 400 days, then deletes it. We use it only to count: how many copies are in use, which versions, html, Astro or React, and how many of them publish. The counts are not sold or shared.
 
 ## Questions
 

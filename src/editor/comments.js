@@ -462,8 +462,14 @@ export function resumeComment(typed) {
   openComposer(point, target ? typed.anchor : null, typed.text);
 }
 
+/** Words of a comment that was not posted: its box was put away with Esc, or another was opened. The next box opens with them. */
+let unposted = '';
+
 function openComposer(point, anchor, text = '') {
-  document.getElementById('kiln-cmt-composer')?.remove();
+  const before = document.getElementById('kiln-cmt-composer');
+  before?._put();
+  if (!text) text = unposted;
+  unposted = '';
   composerAnchor = anchor || null;
   const ghost = h('div', 'kiln-cmt-pin kiln-cmt-ghost', '＋');
   ghost.style.left = `${point.x}px`;
@@ -476,7 +482,9 @@ function openComposer(point, anchor, text = '') {
   ta.placeholder = 'Leave a comment…';
   ta.value = text;
   const close = () => { box.remove(); ghost.remove(); offKey(); };
-  const offKey = listen('keydown', onEsc(close));
+  const put = () => { unposted = ta.value.trim() ? ta.value : ''; close(); };
+  box._put = put;
+  const offKey = listen('keydown', onEsc(put));
   const post = btn('kiln-btn-publish', 'Post', async () => {
     const text = ta.value.trim();
     if (!text) { ta.focus(); return; }

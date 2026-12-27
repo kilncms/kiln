@@ -23,8 +23,8 @@ const WORDS = {
   num: 'number', url: 'link', faq: 'FAQ',
 };
 
-/** A stamp the editor itself put into a name ("gallery_mf3k2a9x"): letters and digits mixed, never a word. */
-const isStamp = (word) => word.length >= 5 && /\d/.test(word) && /^[a-z0-9]+$/i.test(word);
+/** A stamp the editor itself put into a name ("gallery_mf3k2a9x"): letters and digits mixed, never a word. "card1" is a word with its number, and keeps it. */
+const isStamp = (word) => word.length >= 5 && /\d/.test(word) && /^[a-z0-9]+$/i.test(word) && !/^(?:[a-z]+\d{1,3}|\d{5,})$/i.test(word);
 
 // A part named from a page builder's class ("elementor_widg_featured_products",
 // "astra_shop_img_2") is shown without the builder's words in front:
