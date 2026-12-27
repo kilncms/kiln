@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import worker from '../worker/index.js';
 import { fakeKV, withFetch } from './worker-harness.js';
-import { cloudEnv, addSite } from './d1-fake.js';
+import { cloudEnv, addSite, d1Skip } from './d1-fake.js';
 
 const sent = [];
 const open = async () => {
@@ -14,7 +14,7 @@ const open = async () => {
   return { env, dash, form, shown: async () => (await dash('GET', '/cloud/forms?site=site-1')) };
 };
 
-test('a stranger without the page cannot make the owner read that hundreds were turned away', async () => {
+test('a stranger without the page cannot make the owner read that hundreds were turned away', { skip: d1Skip }, async () => {
   const { env, form, shown } = await open();
   for (let i = 0; i < 40; i++) {
     const r = await worker.fetch(new Request(`https://worker.example/f/${form.id}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ _kiln_v: 'deadbeef', x: '1' }) }), env);
@@ -23,7 +23,7 @@ test('a stranger without the page cannot make the owner read that hundreds were 
   assert.equal((await shown()).forms[0].behind.count, 3, 'one connection counts three times an hour at most');
 });
 
-test('a form that is full for the day says so to its owner', async () => {
+test('a form that is full for the day says so to its owner', { skip: d1Skip }, async () => {
   const { env, form, shown } = await open();
   await withFetch(async (u) => u.includes('siteverify') ? new Response(JSON.stringify({ success: true, hostname: 'worker.example', action: 'kiln-form', cdata: form.id })) : undefined, async () => {
     const send = (ip) => worker.fetch(new Request(`https://worker.example/f/${form.id}`, { method: 'POST',
