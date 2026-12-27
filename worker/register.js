@@ -887,7 +887,7 @@ export async function sweepRegistrations(env, { notify = null, up = () => false,
     }
     if (standInAsked(env)) return out;   // the stand-in stops at `registered`
     const loose = (await db.prepare(
-      `SELECT r.* FROM registrations r LEFT JOIN domains d ON d.site_id = r.site_id AND d.name = r.name
+      `SELECT r.* FROM registrations r JOIN sites s ON s.id = r.site_id LEFT JOIN domains d ON d.site_id = r.site_id AND d.name = r.name
         WHERE r.state = 'registered' AND d.site_id IS NULL ORDER BY r.registered_at ASC LIMIT ?`).bind(PER_RUN).all()).results || [];
     const tell = teller(env, notify);
     for (const r of loose) {
@@ -938,6 +938,17 @@ const siteRow = async (env, id) => { try { return (await env.kiln_cloud.prepare(
 // The address of the account a name belongs to. It is found by account, since the row outlives its site. Never logged.
 const addressOf = async (env, accountId) => { try { return (await env.kiln_cloud.prepare(`SELECT ${await addressSql(env)} FROM accounts a WHERE a.id = ?`).bind(accountId).first())?.email || null; } catch { return null; } };
 const no = (code, status, error) => ({ status, body: { error, code } });
+
+/**
+ * A name that is no longer ours to hold is no longer the site's address: the site goes back to its temporary one, as when
+ * a domain comes down (hosted.js domainComesDown). Whoever has the name next is not the site, and must not be taken for it.
+ */
+async function addressBack(env, row) {
+  try {
+    await env.kiln_cloud.prepare('UPDATE sites SET origin = (SELECT h.url FROM hosting h WHERE h.site_id = sites.id) WHERE id = ? AND origin IN (?, ?) AND EXISTS (SELECT 1 FROM hosting h WHERE h.site_id = sites.id AND h.url IS NOT NULL)')
+      .bind(row.site_id, `https://${row.name}`, `https://www.${row.name}`).run();
+  } catch (e) { console.warn(JSON.stringify({ evt: 'domain_address_not_set', site: row.site_id, name: row.name, detail: String(e?.message || e).slice(0, 200) })); }
+}
 
 /** The customer hears, once, that a registration failed ('failed') or stopped part way ('stuck'). True when an email went. Never throws. */
 async function tellCustomer(env, row, kind) {
@@ -1049,7 +1060,8 @@ export async function sweepRenewals(env, { notify = null, access = () => false, 
 
     const news = (await db.prepare("SELECT * FROM registrations WHERE state IN ('failed', 'stuck') AND told_at IS NULL AND updated_at > ? ORDER BY updated_at ASC LIMIT ?").bind(now - LATER.tellWithinMs, PER_RUN).all()).results || [];
     for (const r of news) {
-      if (await tellCustomer(env, r, r.state)) out.told++;
+      if (!(await tellCustomer(env, r, r.state))) continue;   // not told yet: the next run tries again, while the news is fresh (tellWithinMs)
+      out.told++;
       await db.prepare('UPDATE registrations SET told_at = ? WHERE id = ? AND told_at IS NULL').bind(now, r.id).run();
     }
 
@@ -1084,6 +1096,7 @@ export async function sweepRenewals(env, { notify = null, access = () => false, 
             const own = await domainRow(env, r.site_id);
             if (own && own.name === r.name) { await saveDomain(env, r.site_id, { state: 'put_away', reason: 'ran_out', checked_at: now }); put = true; }
           } catch { put = false; }
+          await addressBack(env, r);
           console.log(JSON.stringify({ evt: 'name_ran_out', site: r.site_id, name: r.name }));
           await tell(`${r.name} ran out`, [
             `Domain: ${r.name}`,
@@ -1104,7 +1117,8 @@ export async function sweepRenewals(env, { notify = null, access = () => false, 
               const res = await sendOnce(env, `name-runs-out:${which}:${r.id}:${new Date(until).toISOString().slice(0, 10)}`, email,
                 nameRunsOutMail({ name: r.name, runsUntil: until, origin: site && site.origin, dashboard: dashboardOf(env), timeZone: operatorTimeZone(env) }));
               if (res && res.ok) out.reminded++;
-              await db.prepare('UPDATE registrations SET reminded_at = ? WHERE id = ?').bind(now, r.id).run();
+              // Marked only when it went, now or before: one that failed is tried again in the next run.
+              if (res && (res.ok || res.reason === 'already sent')) await db.prepare('UPDATE registrations SET reminded_at = ? WHERE id = ?').bind(now, r.id).run();
             }
           }
         }
@@ -1277,6 +1291,7 @@ export async function handedOver(env, { id = null } = {}, { now = Date.now() } =
   if (!changed(set)) return no('busy', 409, 'This row changed while you pressed. Load the page again and look.');
   let forgot = false;
   try { forgot = changed(await env.kiln_cloud.prepare('DELETE FROM domains WHERE site_id = ? AND name = ?').bind(row.site_id, row.name).run()); } catch { forgot = false; }
+  await addressBack(env, row);
   console.log(JSON.stringify({ evt: 'name_handed_over', site: row.site_id, name: row.name }));
   return { status: 200, body: { ok: true, registration: operatorForm(await operatorRow(env, row.id)), domain_forgotten: forgot, next: `Delete the zone of ${row.name} in Cloudflare's dashboard now.` } };
 }

@@ -60,6 +60,7 @@ const SENTENCES = {
   bad_address: 'That does not look like an email address. Please check it and try again.',
   asked_often: 'Kiln has sent several of these today. Try again tomorrow, or write to hello@kilncms.com.',
   just_sent: `Kiln sent an email to that address a few minutes ago. Open the link in it, or try again in ${ADDRESS_AGAIN_MINUTES} minutes.`,
+  sent_before: `Kiln sent an email to that address a few minutes ago, and its link no longer works. Type the address again in ${ADDRESS_AGAIN_MINUTES} minutes, and a new one comes.`,
   not_sent: 'Kiln could not send the email just now. Nothing was changed. Try again in a minute.',
   try_again: 'That could not be saved just now. Try again in a minute.',
 };
@@ -150,7 +151,7 @@ export async function askAddress(env, accountId, sent, { origin, now = Date.now(
   const back = async () => { for (const key of taken.splice(0)) await giveBack(db, key).catch(() => {}); };
   let today;
   try {
-    if (!(await take(db, againKey, { until: now + ADDRESS_AGAIN_MINUTES * 60e3, now }))) return refuse(429, 'just_sent');
+    if (!(await take(db, againKey, { until: now + ADDRESS_AGAIN_MINUTES * 60e3, now }))) return refuse(429, same(row.email_pending, clean) ? 'just_sent' : 'sent_before');
     taken.push(againKey);
     for (const [key, most, until] of [[askedKey, ADDRESS_ASKS_PER_DAY, now + 2 * DAY], [linksKey, EMAIL_LINKS_PER_DAY, now + DAY]]) {
       if (!(await take(db, key, { most, until, now }))) { await back(); return refuse(429, 'asked_often'); }

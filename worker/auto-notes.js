@@ -79,6 +79,7 @@ import { alertAutoNotes } from './owner-alerts.js';
 import { accountByOldToken } from './joins.js';
 import { NOTE_LABELS as NOTE_LABEL_OF } from './auto-notes-admin.js';   // read when a note is skipped, not when this file loads
 import { NEEDS_HELLO_DAYS, NEEDS_UNTIL_DAYS, NEEDS_ENDED_DAYS, NEEDS_THANKS_DAYS, NEEDS_MONTH_TO_DAYS, NEEDS_TAKEN_OFF_DAYS } from './needs.js';
+import { readBodyCapped } from './body.js';
 
 const MIN = 60e3, HOUR = 3600e3, DAY = 86400e3;
 /** How long a mark that a note went is kept: for good, as far as anyone here can tell. */
@@ -566,9 +567,13 @@ export async function runAutoNotes(env, { now, people, invited = null, trialDays
   const everyone = (world.people || []).slice().sort((a, b) => Number(failedBefore.has(a?.p?.id)) - Number(failedBefore.has(b?.p?.id)));
   // Who may get a note in this mode (noteAudience): "on", everybody not left off the list; "mine", only those left off it as
   // the operator's own; the notes about a move, whoever the move is on for. The operator's own account never.
+  // The notes that went before, read once for the run: a note stays "due" until its window closes, and asking for each of
+  // them again, person by person, used up the requests one run may make once about 45 people had signed up.
+  let gone = new Set();
+  try { gone = new Set(((await env.kiln_cloud.prepare("SELECT key FROM gates WHERE key GLOB 'auto:*' AND until > ? AND n > 0").bind(now).all())?.results || []).map(r => String(r.key))); } catch { /* each note's own mark still says it */ }
   const dueFor = async (entry) => {
     const joined = Number(entry.p?.since) || 0;
-    return noteAudience(env, entry, notesDue(entry, { now, ending: world.ending || {} }).filter(n => settings[n.key]?.on && !(ONBOARDING.includes(n.key) && joined < since)), { mine });
+    return noteAudience(env, entry, notesDue(entry, { now, ending: world.ending || {} }).filter(n => !gone.has(`auto:${n.key}:${entry.p?.id}:${n.site_id || '-'}`) && settings[n.key]?.on && !(ONBOARDING.includes(n.key) && joined < since)), { mine });
   };
   const queue = [];
   for (const entry of everyone) { const due = await dueFor(entry); if (due.length) queue.push({ entry, due }); }
@@ -576,7 +581,8 @@ export async function runAutoNotes(env, { now, people, invited = null, trialDays
   for (const { entry, due } of queue) {
     // The pause is read again before each send, so pressing Pause stops a run that is already sending.
     // A read that fails stops the run too: the next run tries again.
-    if ((await notesPaused(env).catch(() => ({ paused: true }))).paused) { out.reason = 'paused'; break; }
+    const stop = await notesPaused(env).catch((e) => { console.error(JSON.stringify({ evt: 'auto_notes_pause_not_read', err: String(e?.message || e).slice(0, 160) })); return null; });
+    if (!stop || stop.paused) { out.reason = stop ? 'paused' : 'pause_not_read'; break; }
     const r = await deliver(env, entry.p.id, due, { now, origin: world.origin, settings, invited, trialDays });
     if (r.sent) { out.sent++; out.notes.push(r.key); }
     if (r.capped === 'hour') break;
@@ -676,7 +682,7 @@ export function stopNotesPage(url) {
  */
 export async function stopNotes(request, env, { now } = {}) {
   let t = '';
-  try { t = String((await request.formData()).get('t') || ''); } catch { t = ''; }
+  try { t = String(new URLSearchParams((await readBodyCapped(request, 4096)).text || '').get('t') || ''); } catch { t = ''; }
   if (!t) { try { t = String(new URL(request.url).searchParams.get('t') || ''); } catch { t = ''; } }
   const nope = () => page('This link does not work', '<h1>This link does not work</h1><p>Reply to any note from Kiln and ask, and the notes stop.</p>', 404);
   if (t === TRY_TOKEN) return TRY_PAGE();   // a try's sample link: reads and changes nothing

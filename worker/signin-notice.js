@@ -90,7 +90,13 @@ export async function signinChanged(env, accountId, { change, kind, label = null
   const rec = await keepWaiting(env, accountId, { change, kind, label: String(label || '').slice(0, 200) || null, at }, also);
   if (mode === 'ask') return { noticed: true, mode, waiting: true };
   try {
-    const r = await sendSignin(env, accountId, rec, { now: at, via: 'auto', dashboard });
+    let r = await sendSignin(env, accountId, rec, { now: at, via: 'auto', dashboard });
+    if (r.reason === 'already' && Number(rec.at) !== at) {
+      // The notice this change was added to was being sent at that moment, without it: it goes in one of its own.
+      const own = { at, changes: rec.changes.slice(-1), also: also ? [also] : [] };
+      await env.KILN.put(`${WAIT}${accountId}`, JSON.stringify(own), { expirationTtl: SIGNIN_WAIT_DAYS * 24 * 3600 });
+      r = await sendSignin(env, accountId, own, { now: at, via: 'auto', dashboard });
+    }
     return { noticed: true, mode, ...r };
   } catch (e) {
     console.warn(JSON.stringify({ evt: 'signin_notice_not_sent', detail: String(e?.message || e).slice(0, 160) }));

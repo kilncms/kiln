@@ -65,6 +65,7 @@ const SAID = {
   bad_email: 'That email address does not look right. Check it and try again.',
   bad_site: "That site address does not look right. Check it, or leave it empty.",
   turnstile: 'We could not check that you are a person. Reload the page and try again.',
+  crowded: 'Too many people have asked from this connection in the last hour. Try again later, or write to hello@kilncms.com.',
   full: 'This box is full for now. Please write to hello@kilncms.com instead.',
   unavailable: 'This is not working just now. Nothing was sent. Try again later, or write to hello@kilncms.com.',
 };
@@ -257,7 +258,7 @@ export async function prospectsAsk(request, env, { now = Date.now() } = {}) {
   const db = env.kiln_cloud;
   const ip = request.headers.get('CF-Connecting-IP') || '';
   try {
-    if (!(await take(db, await connectionKey(env, ip || 'unknown', now), { most: ASKS_PER_HOUR, until: now + HOUR, now }))) return thanks(request);
+    if (!(await take(db, await connectionKey(env, ip || 'unknown', now), { most: ASKS_PER_HOUR, until: now + HOUR, now }))) return refused(request, 'crowded', 429);
   } catch (e) {
     console.warn(JSON.stringify({ evt: 'prospect_not_counted', detail: String(e?.message || e).slice(0, 160) }));
     return refused(request, 'unavailable', 503);

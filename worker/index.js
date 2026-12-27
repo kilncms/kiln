@@ -1355,6 +1355,8 @@ async function refreshAtGitHub(env, refreshToken) {
   return { tok };
 }
 
+const OWNER_LOOK_AGAIN_MS = [0, 250, 750, 1500];
+
 /**
  * The session with a token that is good for at least five more minutes, or
  * { refuse } when the sign-in has ended (or GitHub cannot be asked just now).
@@ -1369,8 +1371,14 @@ async function freshOwnerSession(env, id, sess) {
   if (r.ended) {
     // A refresh token works once. Two requests at the same moment both try
     // it; the one that lost finds the token the other one stored.
-    const now = await env.KILN.get(`osess:${id}`, 'json');
-    if (now && now.token !== sess.token && (!now.token_exp || now.token_exp - Date.now() > OWNER_RENEW_MS)) return { sess: now };
+    // That one may still be on its way into the store, so it is looked for a few times. Ended at the first look, two tabs
+    // that woke together after eight hours signed their owner out, and the new token was deleted with the old.
+    for (const wait of OWNER_LOOK_AGAIN_MS) {
+      if (wait) await new Promise(r => setTimeout(r, wait));
+      const now = await env.KILN.get(`osess:${id}`, 'json');
+      if (!now) break;
+      if (now.token !== sess.token && (!now.token_exp || now.token_exp - Date.now() > OWNER_RENEW_MS)) return { sess: now };
+    }
     return end();
   }
   const next = {
@@ -2373,7 +2381,7 @@ async function commentList(request, env, url) {
   if (!page) return json({ error: 'bad path' }, 400);
   if (!commentInScope(actor, page)) return json({ error: 'outside your editing scope' }, 403);
   const { names } = await shelf(env, repo);
-  const { entries, truncated } = await shelfEntries(env, names, name => commentKey(name, page, ''), 300);
+  const { entries, truncated } = await shelfEntries(env, names, name => commentKey(name, page, ''), 900);
   const threads = [];
   for (const entry of entries) {
     const v = await shelfRead(env, entry);
@@ -5397,6 +5405,7 @@ async function apiEdits(request, env) {
       });
       if (put.ok) {
         const out = await put.json();
+        await notePublish(env, tok.repo, { by: 'person' });
         return json({ ok: true, commit: { sha: out.commit?.sha, url: out.commit?.html_url }, applied, skipped, revs: revsAfter(source, html, key => keyInScope(key, tok.keys)) });
       }
       const err = await put.json().catch(() => ({}));

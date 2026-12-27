@@ -371,7 +371,7 @@ export async function customerAuto(env, body, { now = Date.now() } = {}) {
   } else if (resume) {
     // Resume lifts every pause, the operator's and the one after an answer, and a stop the operator made. Never a stop the person made.
     if (a.notes_stopped_at && a.notes_stopped_by !== 'operator') throw new Refusal('They stopped the notes themselves, from the link in a note. Resume does not turn them back on.', 'stopped_by_person', 409);
-    await db.prepare('UPDATE accounts SET notes_paused_until = NULL, notes_stopped_at = NULL, notes_stopped_by = NULL, notes_resumed_at = ? WHERE id = ?').bind(now, account_id).run();
+    await db.prepare('UPDATE accounts SET notes_paused_until = NULL, notes_stopped_at = NULL, notes_stopped_by = NULL, notes_resumed_at = ? WHERE id = ? AND (notes_stopped_by IS NULL OR notes_stopped_by = \'operator\')').bind(now, account_id).run();
     said = a.notes_stopped_at ? 'Turned Kiln\'s automatic notes back on' : 'Resumed Kiln\'s automatic notes';
   } else {
     await db.prepare('UPDATE accounts SET notes_stopped_at = ?, notes_stopped_by = \'operator\' WHERE id = ? AND notes_stopped_at IS NULL').bind(now, account_id).run();
@@ -406,8 +406,10 @@ export async function weekFacts(env, { now, customers = [], rows = [], leftOff =
   const own = new Set(ownAccounts(customers));   // their own sites are nobody who began to pay, as in the money below
   const paid = F.acts.filter(a => a.kind === 'subscription_started' && !own.has(a.account_id)).map(a => ({ who: whoBy.get(a.account_id) || 'no name', site: label.get(a.site_id) || null }));
   const reasons = Object.fromEntries(LEFT_REASONS.map(r => [r.code, r.label]));
+  const notCounted = new Set(customers.filter(c => c.operator || c.off_list).map(c => c.id));
+  // A reason with a note beside it is kept as "reason: note" (customer-card.js).
   const left = (await all(db.prepare("SELECT account_id, text FROM customer_log WHERE kind = 'left_reason' AND at >= ? ORDER BY at")
-    .bind(from))).map(l => ({ who: whoBy.get(l.account_id) || 'no name', why: reasons[String(l.text || '').trim()] || 'Other' }));
+    .bind(from))).filter(l => !notCounted.has(l.account_id)).map(l => ({ who: whoBy.get(l.account_id) || 'no name', why: reasons[String(l.text || '').split(': ')[0].trim()] || 'Other' }));
   return { signups, sent: sent.length, answered, paid: activityOn(env) ? paid : null, left, money: await weekMoneyFacts(env, { now, customers, rows, leftOff }) };
 }
 

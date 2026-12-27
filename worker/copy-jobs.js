@@ -88,14 +88,17 @@ export async function watchMinutes(env, { ask, repo, note = async () => {}, now 
   try {
     const last = await env.KILN.get(key, 'json');
     if (last && now - Number(last.at || 0) < LOOK_EVERY_MS) return { looked: false, used: Number(last.used) || 0, of };
-    let used = 0;
+    let used = 0, listed = 0, all = 0;
     for (let page = 1; page <= MOST_PAGES; page++) {
       const r = await ask(`/actions/runs?created=${encodeURIComponent(`>=${month}-01`)}&per_page=100&page=${page}`);
       if (!r.ok) throw new Error(`the month's runs answered ${r.status}`);
-      const runs = (await r.json()).workflow_runs || [];
+      const said = await r.json(), runs = said.workflow_runs || [];
+      listed += runs.length; all = Math.max(all, Number(said.total_count) || 0);
       for (const run of runs) used += runMinutes(run);
       if (runs.length < 100) break;
     }
+    // GitHub lists a thousand runs for one question and says how many there were: the rest are counted at the same average.
+    if (listed && all > listed) used = Math.round(used * all / listed);
     const told = Number(last && last.told) || 0, now_at = TELL_AT.find(x => used >= x * of) || 0;
     // Kept before the note is sent: a note that fails is one mail less, and a record that fails would be a mail every five minutes.
     await env.KILN.put(key, JSON.stringify({ at: now, used, told: Math.max(told, now_at) }), { expirationTtl: KEEP_S });

@@ -260,6 +260,16 @@ export async function askedSetUp(env, accountId, body, { worker = '', dashboard 
       const held = out.site ? null : await copyHeld(env, accountId, at.address, now);
       if (held) {
         const state = held.bring?.state;
+        if (state === 'failed') {
+          // The copy was the person's own try, so nobody had been told: the sentence below says it was passed on, and now it is.
+          const reason = SETUP_VIA.includes(held.bring?.reason) ? held.bring.reason : 'tool';
+          const line = await addLineUnless(env, { account_id: accountId, site_id: held.site_id, kind: 'wants_setup', text: at.address, by: 'person', via: reason, at: now },
+            `NOT EXISTS (SELECT 1 FROM customer_log WHERE ${SAME})`, [accountId, at.address, now - SETUP_AGAIN_DAYS * DAY]);
+          if (line) {
+            await noteActivity(env, { account_id: accountId, kind: 'asked_operator', by: 'person', detail: { step: 'set_up' } });
+            await alertWantsSetup(env, accountId, { line: line.id, address: at.address, why: setUpWhy(reason) });
+          }
+        }
         const message = state === 'done' ? SETUP_SAID.copied : state === 'failed' ? SETUP_SAID.failed : SETUP_SAID.copying;
         return answer({ ok: true, started: false, reason: 'already', address: at.address, message, site_id: held.site_id, bring: held.bring });
       }

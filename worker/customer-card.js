@@ -373,9 +373,11 @@ async function applyCard(env, account, set, { by, now, site_id = null }) {
   let asked = false;
   for (const k of CARD_FIELDS) if (set[k] !== undefined) { after[k] = set[k]; asked = true; }
   if (asked) {
-    await env.kiln_cloud.prepare(`INSERT INTO customer_card (account_id, ${CARD_FIELDS.join(', ')}, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT(account_id) DO UPDATE SET ${CARD_FIELDS.map(k => `${k} = excluded.${k}`).join(', ')}, updated_at = excluded.updated_at`)
-      .bind(account, ...CARD_FIELDS.map(k => after[k]), now).run();
+    // Only the fields that were sent: a reason the person gives in the same moment is not written over with what was read before it.
+    const fields = CARD_FIELDS.filter(k => set[k] !== undefined);
+    await env.kiln_cloud.prepare(`INSERT INTO customer_card (account_id, ${fields.join(', ')}, updated_at) VALUES (${fields.map(() => '?').join(', ')}, ?, ?)
+      ON CONFLICT(account_id) DO UPDATE SET ${fields.map(k => `${k} = excluded.${k}`).join(', ')}, updated_at = excluded.updated_at`)
+      .bind(account, ...fields.map(k => after[k]), now).run();
     if (after.came_for && after.came_for !== before.came_for) await addLine(env, { account_id: account, site_id, kind: 'came_for', text: after.came_for, by, at: now });
     if (after.left_reason && (after.left_reason !== before.left_reason || after.left_note !== before.left_note)) {
       await addLine(env, { account_id: account, site_id, kind: 'left_reason', text: after.left_note ? `${after.left_reason}: ${after.left_note}` : after.left_reason, by, at: now });
