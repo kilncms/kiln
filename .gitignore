@@ -20,6 +20,7 @@ cli/dist/
 cli/worker/
 cli/src/
 cli/templates/
+cli/integrations/
 cli/*.tgz
 cli/LICENSE
 mcp/LICENSE

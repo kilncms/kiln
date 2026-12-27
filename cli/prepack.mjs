@@ -21,6 +21,8 @@ const items = [
   ['src/react-app.js', 'src/react-app.js'],               // worker/prepare.js and worker/firstpass.js import it, and so does the wizard
   ['src/react-firstpass.js', 'src/react-firstpass.js'],   // react-app.js imports it
   ['src/react-lists.js', 'src/react-lists.js'],           // and this one, which imports react-firstpass.js
+  ['src/srcset.js', 'src/srcset.js'],     // rescue.mjs reads it from PKG_ROOT/src
+  ['integrations/astro/index.mjs', 'integrations/astro/index.mjs'],   // the helper the wizard puts into an Astro project
   ['src/autotag.js', 'src/autotag.js'],   // rescue.mjs auto-tags via PKG_ROOT/src/autotag.js
   ['src/builder-words.js', 'src/builder-words.js'],   // autotag.js imports it
   ['src/adapters', 'src/adapters'],       // source mode: wizard detection + doctor + worker copy step
@@ -104,7 +106,7 @@ const looked = new Set();
 })('worker/index.js');
 
 // What this script puts into cli/. All of it is generated and gitignored.
-const VENDORED = ['dist', 'templates', 'src', 'worker', 'LICENSE'];
+const VENDORED = ['dist', 'templates', 'src', 'worker', 'integrations', 'LICENSE'];
 for (const dir of VENDORED) {
   rmSync(path.join(HERE, dir), { recursive: true, force: true });
 }

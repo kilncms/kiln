@@ -16,7 +16,7 @@
  * opens the right page and WAITS, verifying each click before moving on.
  */
 import { execSync, spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync, mkdirSync, cpSync, readdirSync, rmdirSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync, appendFileSync, mkdirSync, cpSync, readdirSync, rmdirSync } from 'node:fs';
 import { createInterface } from 'node:readline/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -1302,6 +1302,7 @@ function rescueHelpText() {
 
   Options
     --out <dir>          the folder to write the copy into
+    --again              write over the copy that is in that folder, and over what was changed in it
     --max-pages <n>      stop after trying this many addresses (50)
     --delay <ms>         how long to wait between requests, in milliseconds (250)
     --dry                read the site and print the report, write nothing
@@ -1403,6 +1404,16 @@ async function wizard() {
     const name = await ask('New repo name', path.basename(process.cwd()));
     const priv = await yes('Private repo?', 'y');
     if (!existsSync('.git')) sh('git init -b main');
+    // gh sends what is committed, and refuses a folder where nothing is
+    if (!shTry('git rev-parse --verify HEAD').ok) {
+      if (!(await yes('Nothing is saved in Git here yet. Save every file in this folder as the first version?', 'y'))) { fail('GitHub takes only what is saved in Git. Commit the files you want there, then run this again.'); process.exit(1); }
+      // passwords and downloaded packages never go to GitHub with it
+      const out = ['.env', '.env.local', '.env.production', '.dev.vars', 'node_modules'].filter(f => existsSync(f) && !shTry(`git check-ignore -q ${f}`).ok);
+      if (out.length) { appendFileSync('.gitignore', `${existsSync('.gitignore') && !/\n$/.test(readFileSync('.gitignore', 'utf8')) ? '\n' : ''}${out.join('\n')}\n`); info(`left out, and named in .gitignore: ${out.join(', ')}`); }
+      const first = shTry('git add -A && git commit -m "First version"');
+      if (!first.ok) { fail(`git could not save the files: ${first.out}`); process.exit(1); }
+      ok('saved every file as the first version');
+    }
     // argv form (no shell) so unusual repo names can't break or inject into the command line
     const create = spawnSync('gh', ['repo', 'create', name, priv ? '--private' : '--public', '--source', '.', '--push'], { stdio: 'inherit' });
     if (create.status !== 0) { fail('gh repo create failed — see the error above, then re-run.'); process.exit(1); }

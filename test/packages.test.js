@@ -10,7 +10,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, cpSync, readFileSync, readdirSync, rmSync, existsSync } from 'node:fs';
+import { mkdtempSync, cpSync, readFileSync, readdirSync, rmSync, existsSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -112,4 +112,16 @@ test('@kilncms/create: every file the tool loads from its own folder is in the p
     }
   }
   assert.ok(files.has('render.mjs'));
+});
+
+test('@kilncms/create: the copying tool starts from the package itself, and the Astro helper is in it', () => {
+  const pkg = path.join(copy, 'as-installed');
+  assert.equal(spawnSync(process.execPath, ['prepack.mjs'], { cwd: path.join(copy, 'cli') }).status, 0);
+  for (const f of manifest('cli').files) cpSync(path.join(copy, 'cli', f), path.join(pkg, f), { recursive: true });
+  cpSync(path.join(copy, 'cli', 'package.json'), path.join(pkg, 'package.json'));
+  spawnSync(process.execPath, ['prepack.mjs', '--clean'], { cwd: path.join(copy, 'cli') });
+  symlinkSync(path.join(ROOT, 'node_modules'), path.join(pkg, 'node_modules'));
+  const r = spawnSync(process.execPath, ['-e', "import('./rescue.mjs').then((m) => console.log(typeof m.cleanPage), (e) => { console.error(e.message); process.exit(1); })"], { cwd: pkg, encoding: 'utf8' });
+  assert.equal(r.stdout.trim(), 'function', r.stderr);
+  assert.ok(existsSync(path.join(pkg, 'integrations', 'astro', 'index.mjs')));
 });

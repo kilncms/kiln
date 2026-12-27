@@ -28,7 +28,8 @@
     "dist",
     "worker",
     "src",
-    "templates"
+    "templates",
+    "integrations"
   ],
   "scripts": {
     "prepack": "node prepack.mjs",

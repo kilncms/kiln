@@ -40,11 +40,11 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parse, serialize } from 'parse5';
 import { graft, menuLines, still } from './menus.mjs';
 import { teller } from './tell.mjs';
-import { inSrcset, srcsetUrls, sharpEnough } from '../src/srcset.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 // git checkout: assets live one level up; published create-kiln: vendored next to us
 const PKG_ROOT = existsSync(path.join(HERE, 'dist', 'kiln.js')) ? HERE : path.resolve(HERE, '..');
+const { inSrcset, srcsetUrls, sharpEnough } = await import(pathToFileURL(path.join(PKG_ROOT, 'src', 'srcset.js')).href);
 
 const UA = 'kiln-rescue/0.1 (+https://kilncms.com)';
 // A font service hands each browser the files that browser can read, and an
@@ -246,6 +246,7 @@ export function pageIdentity(href, base) {
 const fileSeg = (s) => {
   let d; try { d = decodeURIComponent(s); } catch { d = s; }
   d = d.replace(/[^\w.-]+/g, '-').replace(/^[-.]+|[-.]+$/g, '');
+  if (d.length > 100) d = d.slice(0, 90).replace(/[-.]+$/, '') + (/\.html?$/i.exec(d)?.[0] || '');   // a computer takes 255 letters for a name, and stops at more
   return (!d || d === '.' || d === '..') ? '_' : d;
 };
 
@@ -261,7 +262,8 @@ const fileSeg = (s) => {
  * /shop-demo → index.html, /shop-demo/about → about/index.html.
  */
 export function mapUrls(identities, folder = '') {
-  const map = new Map(), taken = new Set();
+  const map = new Map(), taken = new Set(), folders = new Set();   // in small letters: many a computer takes About and about for one
+  const above = (f) => f.split('/').slice(0, -1).map((_, k, a) => a.slice(0, k + 1).join('/').toLowerCase());
   for (const p of identities) {
     if (map.has(p)) continue;
     const at = p.indexOf('?');
@@ -278,12 +280,17 @@ export function mapUrls(identities, folder = '') {
       file = segs.length ? segs.join('/') + '/index.html' : 'index.html';
     }
     const want = file;
-    for (let i = 2; taken.has(file); i++) {
-      file = want.endsWith('/index.html')
+    // /post.html and /post.html/2: the first is a file, so the second cannot stand in a folder of that name, or the other way round
+    const clash = (f) => taken.has(f.toLowerCase()) || folders.has(f.toLowerCase()) || above(f).some(d => taken.has(d));
+    for (let i = 2; clash(file); i++) {
+      const k = above(want).findIndex(d => taken.has(d));
+      if (k !== -1) file = want.split('/').map((s, j) => (j === k ? `${s.replace(/\.html?$/i, '')}-${i}` : s)).join('/');
+      else file = want.endsWith('/index.html')
         ? want.replace(/\/index\.html$/, `-${i}/index.html`)
         : want.replace(/(\.html?)$/i, `-${i}$1`);
     }
-    taken.add(file);
+    taken.add(file.toLowerCase());
+    above(file).forEach(d => folders.add(d));
     map.set(p, file);
   }
   return map;
@@ -343,13 +350,31 @@ function baseOf(doc, pageUrl) {
 }
 
 const CSS_IMPORT_RE = /(@import\s+)(['"])([^'"]+)\2/gi;   // @import "x": the form with no url()
+const WITH_BACKGROUND = new Set(['body', 'table', 'thead', 'tbody', 'tfoot', 'tr', 'td', 'th']);   // <td background="…">, as older pages have it
+const CSS_FILES = /url\(|image-set\(|@import/i;   // does it name a file at all?
+/**
+ * Every address in a style sheet, given to `to`, which answers with another one or null to leave it. A name in quotes may
+ * hold brackets and apostrophes ("hero (1).png"); without quotes they are written with a backslash.
+ */
+function eachCssUrl(css, to) {
+  const put = (m, ref, write) => { const r = ref.trim() ? to(ref.trim()) : null; return r === null ? m : write(r); };
+  const quoted = (r, q) => `${q}${r.replaceAll(q, q === '"' ? '%22' : '%27')}${q}`;
+  return css
+    .replace(/url\(\s*(?:"([^"\n]*)"|'([^'\n]*)'|((?:\\[^\n]|[^\s"'()\\])+))\s*\)/gi, (m, a, b, bare) => (bare === undefined
+      ? put(m, a ?? b, (r) => `url(${quoted(r, a !== undefined ? '"' : "'")})`)
+      : put(m, bare.replace(/\\(.)/g, '$1'), (r) => (/[\s"'()\\]/.test(r) ? `url(${quoted(r, '"')})` : `url(${r})`))))
+    .replace(CSS_IMPORT_RE, (m, lead, q, ref) => put(m, ref, (r) => `${lead}${quoted(r, q)}`))
+    .replace(/image-set\((?:[^()]|\([^()]*\))*\)/gi, (set) => set.replace(/([(,]\s*)(["'])([^"'\n]+)\2(?=\s*(?:[,)\d]|type\())/g, (m, lead, q, ref) => put(m, ref, (r) => `${lead}${quoted(r, q)}`)));
+}
 export const cssUrls = (css) => {
   const out = [];
   // url(#n), or url(%23n) inside a drawing written into the style sheet, names a part of that drawing and no file
-  for (const m of css.matchAll(/url\(\s*(['"]?)([^'")\s][^'")]*)\1\s*\)/gi)) if (!/^(#|%23)/.test(m[2])) out.push(m[2]);
-  for (const m of css.matchAll(CSS_IMPORT_RE)) out.push(m[3]);
+  eachCssUrl(css, (ref) => { if (!/^(#|%23)/.test(ref)) out.push(ref); return null; });
   return out;
 };
+
+/** Where <meta http-equiv="refresh" content="0; url=/home"> sends a visitor on to, or ''. */
+const leadsOn = (n) => ((getAttr(n, 'http-equiv') || '').trim().toLowerCase() === 'refresh' ? (/^\s*[\d.]*\s*[;,\s]\s*(?:url\s*=\s*)?["']?([^"'\s]+)/i.exec(getAttr(n, 'content') || '') || [])[1] || '' : '');
 
 /** One parse per fetched page: same-origin page links + every asset reference,
  *  and the links that are not opened: signin and feeds (addresses of the old
@@ -409,14 +434,18 @@ export function extractRefs(html, pageUrl) {
         break;
       }
       case 'meta': {
+        const on = leadsOn(n), id = on && pageIdentity(on, base);
+        if (id && !isFileId(id) && !leftOutKind(new URL(on, base))) pages.add(id);
         const key = (getAttr(n, 'property') || getAttr(n, 'name') || '').toLowerCase();
         if (PREVIEW_METAS.includes(key) || TILE_RE.test(key)) asset(getAttr(n, 'content'));
         break;
       }
-      case 'use': asset(getAttr(n, 'href') || getAttr(n, 'xlink:href')); break;   // svg sprites
+      case 'use': case 'image': asset(getAttr(n, 'href') || getAttr(n, 'xlink:href')); break;   // svg sprites, and a picture inside a drawing
+      case 'input': if ((getAttr(n, 'type') || '').toLowerCase() === 'image') asset(getAttr(n, 'src')); break;
       case 'style': cssUrls(textOf(n)).forEach(asset); break;
     }
-    if (n.attrs && getAttr(n, 'style')?.includes('url(')) cssUrls(getAttr(n, 'style')).forEach(asset);
+    if (WITH_BACKGROUND.has(n.tagName)) asset(getAttr(n, 'background'));
+    if (n.attrs && CSS_FILES.test(getAttr(n, 'style') || '')) cssUrls(getAttr(n, 'style')).forEach(asset);
   });
   // a big picture a small one opens is one of the site's pictures, however else it is linked to
   for (const k of linked) files.delete(k);
@@ -448,9 +477,7 @@ export function rewriteCssUrls(css, opts = {}) {
     leftBehind.add(siteKey(u, base));
     return base.origin + u.pathname + u.search + u.hash;
   };
-  const out = css
-    .replace(/url\(\s*(['"]?)([^'")\s][^'")]*)\1\s*\)/gi, (m, q, ref) => { const r = to(ref); return r === null ? m : `url(${q}${r}${q})`; })
-    .replace(CSS_IMPORT_RE, (m, lead, q, ref) => { const r = to(ref); return r === null ? m : `${lead}${q}${r}${q}`; });
+  const out = eachCssUrl(css, to);
   return { css: out, offOrigin: [...offOrigin], leftBehind: [...leftBehind] };
 }
 
@@ -506,7 +533,7 @@ export function cleanPage(html, opts = {}) {
   const removals = [];
   // parts the old site kept hidden until a script showed them (see REVEAL)
   const shownNodes = new Set();
-  let needSheet = false, head = null;
+  let needSheet = false, head = null, said = false;   // `said`: the page names its encoding
   // (what the old script drew for its menu is written down as it stood when it showed: menus.mjs)
   const drawn = new Set();
   if (/data-kiln-menu-piece/.test(html)) walkTree(doc, n => { if (n.tagName === 'template' && getAttr(n, 'data-kiln-menu-piece') !== undefined) walkTree(n, c => drawn.add(c)); });
@@ -635,7 +662,13 @@ export function cleanPage(html, opts = {}) {
       }
       case 'meta': {
         const key = (getAttr(n, 'property') || getAttr(n, 'name') || '').toLowerCase();
-        if (key === 'generator') { removals.push(n); cruft++; }
+        const equiv = (getAttr(n, 'http-equiv') || '').trim().toLowerCase();
+        if (getAttr(n, 'charset') !== undefined) { setAttr(n, 'charset', 'utf-8'); said = true; }   // the copy is written so, whatever the old page was
+        else if (equiv === 'content-type') { setAttr(n, 'content', 'text/html; charset=utf-8'); said = true; }
+        // it allows the old site's own scripts and no others: Kiln's would be refused, and nobody could edit
+        else if (/^content-security-policy(-report-only)?$/.test(equiv) && !opts.keepScripts) { removals.push(n); cruft++; }
+        else if (equiv === 'refresh') { const on = leadsOn(n), r = on ? rw(on, 'page') : null; if (r !== null) setAttr(n, 'content', `${parseFloat(getAttr(n, 'content')) || 0}; url=${r}`); }
+        else if (key === 'generator') { removals.push(n); cruft++; }
         else if (PREVIEW_METAS.includes(key)) {
           // the services that draw link previews need the picture's full
           // address, so a copied one keeps the site's name in front of it.
@@ -685,10 +718,11 @@ export function cleanPage(html, opts = {}) {
         break;
       }
       case 'video': case 'audio': rwAttr(n, 'src', 'asset'); rwAttr(n, 'poster', 'asset'); break;
-      case 'use': rwAttr(n, 'href', 'asset'); rwAttr(n, 'xlink:href', 'asset'); break;
+      case 'use': case 'image': rwAttr(n, 'href', 'asset'); rwAttr(n, 'xlink:href', 'asset'); break;
+      case 'input': if ((getAttr(n, 'type') || '').toLowerCase() === 'image') rwAttr(n, 'src', 'asset'); break;
       case 'style': {
         const t = n.childNodes?.[0];
-        if (t && t.value?.includes('url(')) t.value = rwCssText(textOf(n));
+        if (t && CSS_FILES.test(t.value || '')) t.value = rwCssText(textOf(n));
         break;
       }
       case 'form': rwAttr(n, 'action', 'plain'); break;
@@ -720,8 +754,11 @@ export function cleanPage(html, opts = {}) {
         n.attrs = n.attrs.filter(a => a.name !== 'data-cfemail');
       }
     }
-    if (n.attrs && getAttr(n, 'style')?.includes('url(')) setAttr(n, 'style', rwCssText(getAttr(n, 'style')));
+    if (WITH_BACKGROUND.has(n.tagName)) rwAttr(n, 'background', 'asset');
+    if (n.attrs && CSS_FILES.test(getAttr(n, 'style') || '')) setAttr(n, 'style', rwCssText(getAttr(n, 'style')));
   });
+  // a host that names no encoding leaves it to the page: without a word there, é comes out as two odd letters
+  if (!said && head && /[^\x00-\x7f]/.test(html)) head.childNodes.unshift({ nodeName: 'meta', tagName: 'meta', attrs: [{ name: 'charset', value: 'utf-8' }], namespaceURI: head.namespaceURI, childNodes: [], parentNode: head });
   for (const n of removals) {
     const kids = n.parentNode?.childNodes;
     const i = kids ? kids.indexOf(n) : -1;
@@ -930,6 +967,7 @@ export function againCommand(url, args = {}, add = []) {
   const flags = [];
   for (const k of ['out', 'max-pages', 'delay', 'max-asset-mb', 'max-total-mb', 'browser']) if (typeof args[k] === 'string' || typeof args[k] === 'number') flags.push(`--${k}=${quoteArg(String(args[k]))}`);
   for (const k of ['render', 'menu-shim', 'keep-scripts', 'no-tag', 'try']) if (args[k] === true || add.includes(k)) flags.push(`--${k}`);
+  if (!args.dry) flags.push('--again');   // the folder holds this copy: the person is told to write over it here, and means to
   return `npx github:kilncms/kiln#release rescue ${quoteArg(String(url))}${flags.length ? ' ' + flags.join(' ') : ''}`;
 }
 
@@ -1526,10 +1564,30 @@ export function lanes(n) {
   return (job) => new Promise((yes, no) => { line.push({ job, yes, no }); next(); });
 }
 
+/**
+ * The words of a page or a style sheet, whatever they were written in: the encoding the server names, or the file itself in
+ * its first lines, and with none named UTF-8 or, when it is not that, the one most old pages have.
+ */
+export function textIn(buf, ct = '') {
+  const start = buf.subarray(0, 2048).toString('latin1');
+  const mark = /^\xef\xbb\xbf/.test(start) ? 'utf-8' : /^\xff\xfe/.test(start) ? 'utf-16le' : /^\xfe\xff/.test(start) ? 'utf-16be' : '';
+  const own = (/<meta\b[^>]*?\bcharset\s*=\s*["']?\s*([\w:.-]+)/i.exec(start) || /^@charset\s+["']([\w:.-]+)/i.exec(start) || [])[1] || '';
+  for (const name of [mark, (/charset\s*=\s*["']?\s*([\w:.-]+)/i.exec(ct) || [])[1], /^utf-?16/i.test(own) ? 'utf-8' : own]) {
+    if (name) try { return new TextDecoder(name).decode(buf); } catch { /* a name nobody knows: the next */ }
+  }
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch { return new TextDecoder('windows-1252').decode(buf); }
+}
+
+/** A page as it goes into the copy: nothing in it runs. A style sheet that only a handler switched on is one from the start. */
+const quiet = (html) => serialize(still(html.replace(/<link\b[^>]*>/gi, (tag) => (/\bonload\s*=[^>]*stylesheet/i.test(tag) ? tag.replace(/\brel\s*=\s*(["']?)preload\1/i, 'rel="stylesheet"') : tag)), { page: true }));
+
 function assetFileName(key, ct) {
   const u = new URL(key);
   let base = fileSeg(u.pathname.split('/').pop() || '').slice(0, 60) || 'asset';
-  if (!/\.[a-z0-9]{2,5}$/i.test(base)) base += EXT_BY_CT[(ct || '').split(';')[0].trim()] || '';
+  const type = (ct || '').split(';')[0].trim(), ext = EXT_BY_CT[type] || (type === 'text/css' ? '.css' : '');
+  if (!/\.[a-z0-9]{2,5}$/i.test(base)) base += ext;
+  // style.php: a script made it there; here its ending is all that says what it is, and a browser takes a style sheet by nothing else
+  else if (ext && (type === 'text/css' ? !/\.css$/i.test(base) : /\.(php\d?|aspx?|axd|ashx|jsp|cgi|pl|cfm|do)$/i.test(base))) base = base.replace(/\.[^.]+$/, '') + ext;
   return `${createHash('sha256').update(key).digest('hex').slice(0, 8)}-${base}`;
 }
 
@@ -1585,6 +1643,10 @@ export async function rescueCmd(startUrl, args = {}) {
   siteAtHome = atHome(start.href) || (!process.env.GITHUB_ACTIONS && await leadsHome(start.href));
   let origin = start.origin;
   const out = args.out || `rescued-${start.hostname}`;
+  if (!args.dry && !args.again && existsSync(path.join(out, 'RESCUE-REPORT.md'))) {
+    fail(`${out}/ already holds a copy. Copying again would write over it, and over every change made in it since. Give another folder with --out=..., or add --again to write over this one.`);
+    process.exit(1);
+  }
   const maxPages = Math.max(1, Number(args['max-pages']) || 50);
   const delay = args.delay !== undefined ? Math.max(0, Number(args.delay) || 0) : 250;
   const keepScripts = !!args['keep-scripts'];
@@ -1693,7 +1755,7 @@ export async function rescueCmd(startUrl, args = {}) {
   while (queue.length && tried < maxPages) {
     if (Date.now() > stopReading && pages.size) { outOfTime = true; warn(`stopped reading pages: the run may take ${args['max-minutes']} minutes in all (--max-minutes)`); break; }
     let id = queue.shift();
-    if (pages.has(id)) continue;   // already kept under this address (a numbered address forwarded to it)
+    if (pages.has(id) || aliases.has(id)) continue;   // already kept under this address (a numbered address forwarded to it)
     if (tried) await sleep(delay);
     tried++;
     console.log(`  [${tried}/${maxPages}] ${id}`);
@@ -1737,7 +1799,7 @@ export async function rescueCmd(startUrl, args = {}) {
       const ct = (res.headers.get('content-type') || '').toLowerCase();
       if (ct && !ct.includes('text/html') && isAFile(id, ct, nameGiven(res.headers.get('content-disposition')))) { res.body?.cancel?.().catch(() => {}); continue; }
       if (ct && !ct.includes('text/html')) { skip(id, `it is not a page (${ct.split(';')[0]})`); continue; }
-      html = await res.text(); landedUrl = res.url;
+      html = textIn(Buffer.from(await res.arrayBuffer()), ct); landedUrl = res.url;
     }
     const finalId = pageIdentity(landedUrl, origin);
     if (finalId && finalId !== id) {
@@ -1746,7 +1808,7 @@ export async function rescueCmd(startUrl, args = {}) {
       // an address that names a page by number (?p=14) and forwards to the
       // page's proper address: keep the page under the proper one
       if (id.includes('?') && !finalId.includes('?')) { aliases.set(id, finalId); seen.add(finalId); id = finalId; }
-      else aliases.set(finalId, id);
+      else { aliases.set(finalId, id); seen.add(finalId); }
     }
     const firstPage = !pages.size;
     const refs = extractRefs(html, landedUrl);
@@ -1917,7 +1979,8 @@ export async function rescueCmd(startUrl, args = {}) {
       ct = (res.headers.get('content-type') || '').toLowerCase();
       if (file) name = nameGiven(res.headers.get('content-disposition'));
     }
-    const wrong = file && notTheFile(buf, ct, new URL(key).pathname);
+    // a page where a picture or a style sheet was asked for: the old site's "not found", or a page with scripts to be opened here
+    const wrong = file ? notTheFile(buf, ct, new URL(key).pathname) : ct.includes('text/html') || /^\s*<(!doctype html|html)\b/i.test(buf.subarray(0, 200).toString('latin1')) ? 'the site answered with a page and not with the file' : '';
     if (wrong) { skippedAssets.push({ url: key, reason: wrong }); continue; }
     if (buf.length > maxAssetBytes) { skippedAssets.push({ url: key, reason: 'bigger than the limit for one file', bytes: buf.length, tooBig: true }); continue; }
     if (file && totalBytes + buf.length > maxTotalBytes) { filesCapped = true; skippedAssets.push({ url: key, reason: 'the limit for the whole run was reached', bytes: buf.length, capped: true }); continue; }
@@ -1934,13 +1997,13 @@ export async function rescueCmd(startUrl, args = {}) {
     process.stdout.write(`\r  ${downloads.size}/${localize.length + linkedFiles.length}+ downloaded (${mb(totalBytes)})   `);
     // one level deep: fonts/images referenced by a stylesheet we just localized
     if (scan && (ct.includes('text/css') || /\.css$/i.test(new URL(key).pathname))) {
-      for (const ref of cssUrls(buf.toString('utf8'))) {
+      for (const ref of cssUrls(textIn(buf, ct))) {
         try {
           const u = new URL(ref, key);
           // a font service's style sheet named by this one (@import) is read too, for the font files it names
           const fonts = fontService(u);
           if (fonts && !fonts.copy) continue;
-          if (/^https?:$/.test(u.protocol) && !downloads.has(siteKey(u, new URL(key)))) queue.push({ key: siteKey(u, new URL(key)), scan: !!fonts });
+          if (/^https?:$/.test(u.protocol) && !downloads.has(siteKey(u, new URL(key)))) queue.push({ key: siteKey(u, new URL(key)), scan: true });
         } catch { /* skip */ }
       }
     }
@@ -1985,7 +2048,7 @@ export async function rescueCmd(startUrl, args = {}) {
     const early = css && coming.size > 0;
     if (!early) written.add(key);
     if (css) {
-      const r = rewriteCssUrls(d.buf.toString('utf8'), { base: key, assetMap, sameDir: true });
+      const r = rewriteCssUrls(textIn(d.buf, d.ct).replace(/^@charset\s+("[^"]*"|'[^']*')\s*;/i, '@charset "utf-8";'), { base: key, assetMap, sameDir: true });
       if (!early) r.leftBehind.forEach(u => leftBehind.add(u));
       writeFileSync(dest, r.css);
     } else writeFileSync(dest, d.buf);
@@ -2068,7 +2131,8 @@ export async function rescueCmd(startUrl, args = {}) {
   const offOrigin = new Set(skippedAssets.map(s => s.url));
   for (const [id, p] of pages) {
     const fix = mended.get(id);
-    const cleaned = cleanPage(fix?.html || p.html, { baseUrl: p.url, pageMap, assetMap, keepScripts, folder, fileIds, sheet: !!fix?.sheet });
+    const whole = fix?.html || p.html;
+    const cleaned = cleanPage(keepScripts ? whole : quiet(whole), { baseUrl: p.url, pageMap, assetMap, keepScripts, folder, fileIds, sheet: !!fix?.sheet });
     cleaned.shown.parts += fix?.parts || 0;
     scripts += cleaned.scripts; cruft += cleaned.cruft; previews += cleaned.previews; oldHead += cleaned.oldHead; addKinds(kinds, cleaned.kinds);
     cleaned.offOrigin.forEach(u => offOrigin.add(u));
