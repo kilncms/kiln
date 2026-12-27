@@ -1750,9 +1750,11 @@ export async function openChecker({ browser: which, held = () => null, out, shee
   /** What moves on the page as it is open now, and what changes on its header as it is scrolled (moves.mjs), at one width. */
   async function watchMoves(page, w, stamped) {
     if (w === 'wide' && stamped) await page.evaluate((h) => { window.__kilnSeen.pair(h); }, stamped).catch(() => {});
-    const scroll = await within(8000, page.evaluate((o) => window.__kilnMoves.scrolled(o), { guess: habits.guess[w] })).catch(() => null);
+    // Out of time is said in the report. A fault of our own is not "for want of time", so it is said as what it is.
+    const none = (e) => { if (/\b(?:Type|Reference|Syntax|Range)Error\b/.test(String(e?.message))) console.error(`  ⚠ watching what moves stopped with a fault of the tool: ${String(e.message).split('\n')[0].slice(0, 200)}`); return null; };
+    const scroll = await within(8000, page.evaluate((o) => window.__kilnMoves.scrolled(o), { guess: habits.guess[w] })).catch(none);
     if (scroll?.rules.length) habits.guess[w] = Math.max(...scroll.rules.map(r => r.at));
-    const moves = await within(12000, page.evaluate((o) => window.__kilnMoves.watch(o), { known: { still: habits.still } })).catch(() => null);
+    const moves = await within(12000, page.evaluate((o) => window.__kilnMoves.watch(o), { known: { still: habits.still } })).catch(none);
     for (const s of moves?.sets || []) if (s.moved) habits.still[s.kind] = -1000; else if (!s.whole) habits.still[s.kind] = (habits.still[s.kind] || 0) + 1;
     return { scroll, moves };
   }

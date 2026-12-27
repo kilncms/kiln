@@ -177,3 +177,17 @@ test('scheduled: what this browser scheduled or cancelled a moment ago is kept a
   }
   assert.ok(main.includes('rememberRecentSchedules();') && main.includes('recallRecentSchedules();'));
 });
+
+test('a time the service does not take is said before anything is sent', async () => {
+  const { canWaitUntil, PICK_A_TIME } = await import('../src/editor/scheduled-changes.js');
+  const now = Date.parse('2026-12-27T12:00:00Z'), at = (ms) => new Date(now + ms).toISOString(), DAY = 86400000;
+  for (const ms of [-30000, 60000, DAY, 365 * DAY]) assert.equal(canWaitUntil(at(ms), now), true, String(ms));
+  for (const ms of [-3600000, -DAY, 367 * DAY]) assert.equal(canWaitUntil(at(ms), now), false, String(ms));
+  assert.equal(canWaitUntil('not a time', now), false);
+  assert.match(PICK_A_TIME, /up to a year ahead/);
+  // the same span as the service's own
+  const worker = await import('node:fs').then((fs) => fs.readFileSync(new URL('../worker/index.js', import.meta.url), 'utf8'));
+  assert.match(worker, /when < Date\.now\(\) - 60000 \|\| when > Date\.now\(\) \+ 366 \* 24 \* 3600 \* 1000/);
+  const main = await import('node:fs').then((fs) => fs.readFileSync(new URL('../src/editor/main.js', import.meta.url), 'utf8'));
+  assert.equal([...main.matchAll(/canWaitUntil\(/g)].length, [...main.matchAll(/type="datetime-local"/g)].length, 'every box that asks for a time looks at it first');
+});

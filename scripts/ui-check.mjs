@@ -175,6 +175,8 @@ if (SHOTS) mkdirSync(SHOTS, { recursive: true });
 const SIZES = [{ width: 1440, height: 900 }, { width: 390, height: 844 }, { width: 360, height: 740 }];
 const ORIGIN = new URL(URL_ARG).origin;
 const MARGIN = 8;
+/** A time so many days from now, as a time box takes it: a fixed one is in the past one day, and the service takes none. */
+const inDays = (n, clock) => { const d = new Date(Date.now() + n * 864e5), two = (x) => String(x).padStart(2, '0'); return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}T${clock}`; };
 
 let failed = 0;
 const lines = [];
@@ -1967,6 +1969,7 @@ async function runWriting(browser, size) {
       const [n, o] = a, [m, q] = f || a;
       getSelection().setBaseAndExtent(texts[n], o, texts[m], q);
     }, at);
+    const began = (await part.innerHTML()).replace(/&nbsp;/g, ' ');
     for (const s of steps) {
       if (s === 'list') await press(kinds[k][1]);
       else if (s === 'other') await press(kinds[1 - k][1]);
@@ -1984,7 +1987,7 @@ async function runWriting(browser, size) {
     const should = want instanceof RegExp ? new RegExp(as(want.source, k)) : as(want, k);
     check(scope, `${k ? 'Numbered' : 'Bullet'} list, ${name}`, want instanceof RegExp ? should.test(got) : got === should, got.slice(0, 160));
     const store = await kept();
-    if (store !== null) check(scope, `${k ? 'Numbered' : 'Bullet'} list, ${name}: what is kept is what is shown`, store.replace(/&nbsp;/g, ' ') === got, store.slice(0, 160));
+    check(scope, `${k ? 'Numbered' : 'Bullet'} list, ${name}: what is kept is what is shown`, store === null ? got === began : store.replace(/&nbsp;/g, ' ') === got, store === null ? 'nothing is kept' : store.slice(0, 160));
   }
   // The site's own table, film, boxes and drawing around the words: opened and closed, a word in a paragraph, a word in a cell, and after a reload.
   await fresh();
@@ -2062,9 +2065,11 @@ async function runWriting(browser, size) {
 }
 
 const plain = (text) => ({ text });
+// A pasted heading takes the level the page itself uses, and Chrome leaves out a style the site's own rules give already.
+const onThisPage = (html) => html.replace(/ style="max-width: ?100%;?"/g, '').replace(/<(\/?)h[34]>/g, '<$1h3>');
 /** Pastes: the part, the cursor, the clipboard, and what the page keeps ("#" is typed after it). */
 const PASTE_RUNS = [
-  ...Object.entries(PASTED).filter(([, clip]) => /^<h2>|^<p>/.test(clip.gives)).map(([name, clip]) => [`${name} on a new line`, '<p>Before</p>', null, clip, (got) => got.replace('#', '') === `<p>Before</p>${clip.gives}`, ['Enter']]),
+  ...Object.entries(PASTED).filter(([name]) => name !== 'FEW_WORDS').map(([name, clip]) => [`${name} on a new line`, '<p>Before</p>', null, clip, (got) => onThisPage(got.replace('#', '')) === onThisPage(`<p>Before</p>${clip.gives}`), ['Enter']]),
   ['a few words inside a sentence', '<p>One two</p>', [[0, 4]], PASTED.FEW_WORDS, '<p>One a few <b>red</b> words#two</p>'],
   ['a few words inside a list', '<ul><li>One</li><li>Two</li></ul>', [[0, 3]], PASTED.FEW_WORDS, '<ul><li>Onea few <b>red</b> words#</li><li>Two</li></ul>'],
   ['a list inside a list', '<ul><li>One</li><li>Two</li></ul>', [[0, 3]], { text: 'A\nB', html: '<ul style="color:red"><li style="font:9px Times"><span style="color:red">A</span></li><li>B</li></ul>' }, /^<ul><li>One(?:<\/li><li>)?A<\/li><li>B#<\/li><li>Two<\/li><\/ul>$/, ],
@@ -2480,7 +2485,9 @@ async function runSignedIn(browser, size, opts = {}) {
   const scope = `${size.width}x${size.height} ${opts.features ? 'granted     ' : 'signed in   '}`;
   const WORKER = 'https://worker.invalid';
   const REPO = 'acme/site';
-  const source = await (await fetch(URL_ARG)).text();
+  // Two pictures of our own at the end of the page, for "From this site": the demo's front page has only drawings (.svg).
+  const OURS = { '/img/oak-table.png': 'Oak table', '/img/walnut-bench.png': 'Walnut bench' };
+  const source = (await (await fetch(URL_ARG)).text()).replace(/<\/main>/, () => `<section>${Object.entries(OURS).map(([src, alt], n) => `<img data-cms="pick_${n}" data-cms-attr="src" src="${src}" alt="${alt}" width="300" height="200">`).join('')}</section>\n</main>`);
   const file = new URL(URL_ARG).pathname.replace(/^\/+/, '').replace(/(^|\/)$/, '$1index.html');
   const b64 = (text) => Buffer.from(text).toString('base64');
   const context = await browser.newContext({ viewport: size, isMobile: phone, hasTouch: phone });
@@ -2507,6 +2514,8 @@ async function runSignedIn(browser, size, opts = {}) {
     if (u.origin === ORIGIN && u.pathname.endsWith('kiln-config.js')) {
       return route.fulfill({ contentType: 'text/javascript', body: `window.KILN = { repo: '${REPO}', branch: 'main', worker: '${WORKER}', styles: [] };` });
     }
+    if (u.origin === ORIGIN && OURS[u.pathname]) return route.fulfill({ contentType: 'image/png', body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64') });
+    if (u.origin === ORIGIN && req.resourceType() === 'document' && u.pathname === new URL(URL_ARG).pathname) return route.fulfill({ contentType: 'text/html; charset=utf-8', body: source });
     if (u.origin === ORIGIN || u.protocol === 'data:' || u.protocol === 'blob:') return route.continue();
     if (u.origin !== WORKER) return refuse(route, blocked);
     const p = decodeURIComponent(u.pathname);
@@ -2743,7 +2752,8 @@ async function runSignedIn(browser, size, opts = {}) {
   }
 
   // ── "From this site": choose a picture that is already there ───────────────
-  const picture = page.locator('img.kiln-field').first();
+  const picture = page.locator('img.kiln-field[data-cms="pick_0"]');
+  check(scope, 'the page has pictures to choose from', (await picture.count()) === 1 && pictures.length > 1, `${pictures.length} pictures`);
   if ((await picture.count()) && pictures.length > 1) {
     await picture.scrollIntoViewIfNeeded();
     await press(picture);
@@ -2819,7 +2829,7 @@ async function runSignedIn(browser, size, opts = {}) {
     if (await offer.count()) {
       await press(offer);
       await page.waitForTimeout(800);
-      const back = page.locator('img.kiln-field').first();
+      const back = picture;
       check(scope, 'the picture comes back with them, shown from the kept file', (await back.getAttribute('data-kiln-src')) === staged && ((await back.getAttribute('src')) || '').startsWith('blob:'),
         `${await back.getAttribute('data-kiln-src')} ${((await back.getAttribute('src')) || '').slice(0, 24)}`);
       check(scope, 'the picture is drawn, not broken', await back.evaluate((img) => img.complete && img.naturalWidth > 0));
@@ -3276,7 +3286,7 @@ async function runSignInEverywhere(browser, size) {
     await edit();
     await menu('kiln-schedule');
     await page.locator('#kiln-sc-list .kiln-inv-row').first().waitFor({ state: 'visible', timeout: 5000 });
-    const at = '2031-05-17T09:30';
+    const at = inDays(40, '09:30');
     await page.locator('#kiln-sc-at').fill(at);
     // trouble first: nothing is lost and nothing is asked about the sign-in
     worker.fail = /^POST \/schedule$/;
@@ -3392,7 +3402,7 @@ async function runSignInEverywhere(browser, size) {
     await shot('ended-suggestion');
     await signInAgain();
     check(scope, `${name}: after signing in again the edit is back, and the status line says the note is too`, (await words(heading)).includes('Kept words')
-      && (await words(status)) === 'You are signed in again, and your edit is back on this page, with your note. Publish when ready.', await words(status));
+      && (await words(status)) === 'You are signed in again, and your edit is back on this page, with your note. Send for review when ready.', await words(status));
     await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
     await press(page.getByRole('button', { name: /^Send|^Suggest/ }).filter({ visible: true }).first());
     check(scope, `${name}: the note is back in its box`, (await page.locator('#kiln-ps-note').inputValue().catch(() => '')) === 'Corrected the opening line');
@@ -3829,6 +3839,7 @@ async function runRealSites(browser, size) {
       if (await hist.isVisible().catch(() => false)) {
         await press(hist);
         await page.waitForTimeout(900);
+        const framesBefore = await page.locator('iframe').count();
         const goBack = page.locator('#kiln-modal button', { hasText: 'Go back to this' }).first();
         check(scope, 'History lists the publishes with a way back', (await goBack.count()) === 1);
         if (await goBack.count()) {
@@ -3836,7 +3847,7 @@ async function runRealSites(browser, size) {
           await page.waitForTimeout(1500);
           const bar = page.locator('#kiln-previewbar');
           check(scope, '"Go back to this" shows the earlier version on the page itself', await bar.isVisible().catch(() => false), (await page.locator('#kiln-modal').innerText().catch(() => '')).slice(0, 60));
-          check(scope, 'in no frames', (await page.locator('#kiln-modal iframe, iframe.kiln-vrestore-frame').count()) === 0);
+          check(scope, 'in no frames', (await page.locator('iframe').count()) === framesBefore);
           const seen = await page.evaluate((k) => [...document.querySelectorAll(`[data-cms-repeat="${k}"] > .kiln-repeat-item`)].filter(b => getComputedStyle(b).opacity !== '0' && b.getClientRects().length).length, list.key);
           check(scope, 'and the list can be seen in it', seen > 0, `${seen} blocks`);
           await shot('real-history-on-page');
@@ -4808,11 +4819,16 @@ async function runEntries(browser, size) {
     check(scope, 'the draft\'s box says it is a draft', /A draft: it is not on the site\./.test(await modalText()));
     await press(button('Put it on the site later'));
     await page.locator('#kiln-es-at').waitFor({ state: 'visible', timeout: 5000 });
-    await page.locator('#kiln-es-at').fill('2026-10-30T09:00');
+    await page.locator('#kiln-es-at').fill(inDays(-1, '09:00'));
+    await press(page.locator('#kiln-es-go'));
+    await page.waitForTimeout(250);
+    check(scope, 'a time that has passed is not sent, and the box says which times can be picked', worker.schedules.length === 0 && /Pick a time from now on, up to a year ahead\./.test(await modalText()), (await modalText()).replace(/\s+/g, ' ').slice(-120));
+    const entryAt = inDays(20, '09:00');
+    await page.locator('#kiln-es-at').fill(entryAt);
     await press(page.locator('#kiln-es-go'));
     await page.waitForTimeout(500);
     const sched = worker.schedules[0];
-    check(scope, 'scheduling hands the worker the draft mark to take off, at that time', sched?.source?.file === `${DIR}/autumn-walk.md` && sched.source.edits[0].pointer === '/frontmatter/draft' && sched.source.edits[0].value === false && /Scheduled/.test(await modalText()), JSON.stringify(sched).slice(0, 200));
+    check(scope, 'scheduling hands the worker the draft mark to take off, at that time', sched?.source?.file === `${DIR}/autumn-walk.md` && sched.source.edits[0].pointer === '/frontmatter/draft' && sched.source.edits[0].value === false && sched.at === new Date(entryAt).toISOString() && /Scheduled/.test(await modalText()), JSON.stringify(sched).slice(0, 200));
     await page.keyboard.press('Escape');
     await page.waitForTimeout(200);
 
@@ -4828,11 +4844,11 @@ async function runEntries(browser, size) {
     await press(page.locator('#kiln-publish-quick'));
     await page.waitForTimeout(450);
     const sheet = await page.locator('.kiln-pubsheet').innerText().catch(() => '');
-    check(scope, 'the publish sheet says the entries moved, in words', (sheet.match(/Moved in the list\./g) || []).length === 2, sheet.replace(/\s+/g, ' ').slice(0, 160));
+    check(scope, 'the publish sheet says the entry moved, in words, and nothing of the one that was removed', (sheet.match(/Moved in the list\./g) || []).length === 1, sheet.replace(/\s+/g, ' ').slice(0, 160));
     if (await page.locator('#kiln-pubsheet-go').count()) await press(page.locator('#kiln-pubsheet-go'));
     await page.waitForTimeout(1200);
     const orders = Object.fromEntries(worker.commits.map(c => [c.file.split('/').pop(), c.edits.map(e => [e.pointer, e.value])]));
-    check(scope, 'one commit per entry, each with its new order', JSON.stringify(orders) === JSON.stringify({ 'spring-fair.md': [['/frontmatter/order', 2]], 'summer-fete.md': [['/frontmatter/order', 1]] }), JSON.stringify(orders));
+    check(scope, 'one commit, with the new order of the entry that is still there', JSON.stringify(orders) === JSON.stringify({ 'spring-fair.md': [['/frontmatter/order', 2]] }), JSON.stringify(orders));
 
     // The entry's own page: History and Page settings.
     worker.commits.length = 0;
@@ -6221,7 +6237,7 @@ async function runWaiting(browser, size, which = 'waiting') {
       await page.waitForTimeout(350);
       const item = page.locator('#kiln-settings');
       if (await item.isVisible().catch(() => false)) { await press(item); await page.waitForTimeout(400); }
-      check(scope, 'in the demo Settings offers no way of working', (await page.locator('input[name="kiln-way"]').count()) === 0);
+      check(scope, 'in the demo Settings opens and offers no way of working', (await page.locator('#kiln-modal').isVisible().catch(() => false)) && (await page.locator('input[name="kiln-way"]').count()) === 0);
       await context.close();
     }
 
@@ -7074,7 +7090,7 @@ async function runPublished(browser, size) {
     await go('own-event.html');
     await details({ title: 'Summer fair', date: '2027-04-10' });
     await publish();
-    check(scope, 'an event in the site\'s own words: its title and its day are published, its link kept, and the other one left as it was', /<a href="\/fair">Summer fair<\/a><\/h3><p><time datetime="2027-04-10T10:00">Sat, Apr 10/.test(w.files['own-event.html']) && w.files['own-event.html'].includes('<article><h3>Harvest</h3><p><time datetime="2027-09-05T10:00">5 September</time></p></article>'), /<article[\s\S]*<\/article>/.exec(w.files['own-event.html'])[0].slice(0, 500));
+    check(scope, 'an event in the site\'s own words: its title and its day are published, its link kept, and the other one left as it was', /<a href="\/fair">Summer fair<\/a><\/h3><p><time datetime="2027-04-10T10:00">10 April<\/time>/.test(w.files['own-event.html']) && w.files['own-event.html'].includes('<article><h3>Harvest</h3><p><time datetime="2027-09-05T10:00">5 September</time></p></article>'), /<article[\s\S]*<\/article>/.exec(w.files['own-event.html'])[0].slice(0, 500));
     // ── a picture with several sizes ──
     await go('picture.html');
     const hero = page.locator('[data-cms="hero"]');
@@ -7425,10 +7441,10 @@ async function runWholeSite(browser, size) {
     await press(last.getByRole('button', { name: 'The whole site…' }));
     await until(() => page.locator('.kiln-ws-day').count());
     const days = (await page.locator('.kiln-ws-day strong').allInnerTexts());
-    check(scope, 'the days are listed, the newest first', days.some(d => /December 5/.test(d)) && days.findIndex(d => /December 5/.test(d)) < days.findIndex(d => /December 3/.test(d)) && days.findIndex(d => /December 3/.test(d)) < days.findIndex(d => /December 1$|December 1,/.test(d)), days.join(' | '));
+    check(scope, 'the days are listed, the newest first', days.some(d => /December 5\b/.test(d)) && days.findIndex(d => /December 5\b/.test(d)) < days.findIndex(d => /December 3\b/.test(d)) && days.findIndex(d => /December 3\b/.test(d)) < days.findIndex(d => /December 1$|December 1,/.test(d)), days.join(' | '));
     const told = (await page.locator('.kiln-ws-day small').allInnerTexts()).join(' | ');
     check(scope, 'each day says what was changed, of the whole site', /Brought back|Deleted \/about\.html/.test(told) && told.includes('New page: News, and 1 change before it') && told.includes('Edited the home page: intro'), told);
-    const dec3 = page.locator('.kiln-ws-day', { hasText: 'December 3' });
+    const dec3 = page.locator('.kiln-ws-day', { hasText: /December 3(?!\d)/ });
     await press(dec3.locator('summary'));
     await shot('days');
     await inside('the days');

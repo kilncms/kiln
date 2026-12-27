@@ -35,6 +35,13 @@ left them. Update the editor on your sites, and your service if you run one.
   published and the person is told.
 - **Saving an older whole-page version** says so when it was started and not finished. A page without a title gets one when
   you give it one, and the title of a drawing in the page is no longer taken for the page's.
+- **A time that cannot be scheduled is said beside the time,** before anything is sent: "Pick a time from now on, up to a year
+  ahead." Before, the answer was "bad time".
+- **An entry that was moved in its list and then removed** is not published any more. Publish sent its new place for a file
+  that was gone, and that part failed.
+- **Somebody who sends edits for review** is told "Send for review when ready" after signing in again, and not "Publish".
+- **An event keeps the site's own way of writing its day.** "5 September" becomes "10 April", with no weekday, year or hour
+  the site never showed, and a German page gets a German date whatever the owner's browser speaks.
 
 ### Fixed: menu, theme, pages
 - **Site menu:** removing, moving and adding links keeps the lists they stand in whole, a new link beside a dropdown gets its

@@ -68,7 +68,7 @@ test('edit count: the editor counts in one way in all four places', () => {
   const back = between('async function restoreSaved(', '// What was typed into a panel is put back');
   assert.match(back, /const nBack = saved\.count \? changeCount\(\) \|\| saved\.count : 0;/);
   assert.match(back, /setStatus\(restoredLine\(nBack, files\.length\), 'saved'\)/);
-  assert.match(back, /backAfterSignIn\(nBack, files\.length, typedName\)/);
+  assert.match(back, /backAfterSignIn\(nBack, files\.length, typedName, isSuggestMode\(\)\)/);
   assert.doesNotMatch(main, /edit\$\{saved\.count > 1 \? 's' : ''\} restored/);
   assert.match(main, /draftRecord\(withOpenBox\(state\.pending\), withOpenSource\(state\.pendingSource\), Date\.now\(\), state\.typed, state\.shownCount\)/);
 });

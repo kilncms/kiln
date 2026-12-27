@@ -361,10 +361,11 @@ export function editsAsText(items) {
 /**
  * The status line once the edits are back after signing in again. `typed` is
  * how what had been typed into a panel is called ("your comment"), when that
- * is back too.
+ * is back too; `suggest`, whether this person sends edits for review and
+ * publishes nothing.
  */
-export function backAfterSignIn(n, files = 0, typed = '') {
+export function backAfterSignIn(n, files = 0, typed = '', suggest = false) {
   if (!n) return typed ? `You are signed in again, and ${typed} is back on this page.` : 'You are signed in again.';
   const withIt = [files ? 'the files they added' : '', typed].filter(Boolean).join(' and ');
-  return `You are signed in again, and ${n === 1 ? 'your edit is' : `your ${n} edits are`} back on this page${withIt ? `, with ${withIt}` : ''}. Publish when ready.`;
+  return `You are signed in again, and ${n === 1 ? 'your edit is' : `your ${n} edits are`} back on this page${withIt ? `, with ${withIt}` : ''}. ${suggest ? 'Send for review' : 'Publish'} when ready.`;
 }

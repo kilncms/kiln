@@ -37,6 +37,15 @@ export const PUBLISH_FIRST = 'To schedule an edit, publish your new pictures and
 export const CANCEL_YES = 'Yes, cancel it';
 export const CANCEL_NO = 'No, keep it';
 
+/** A time the service does not take: said before anything is sent, beside the time itself. */
+export const PICK_A_TIME = 'Pick a time from now on, up to a year ahead.';
+
+/** Whether an edit can wait until `at`: the service's own rule (worker/index.js, "bad time"). */
+export function canWaitUntil(at, now = Date.now()) {
+  const when = Date.parse(at);
+  return when >= now - 60000 && when <= now + 366 * 24 * 3600 * 1000;
+}
+
 /**
  * The schedule item in the Kiln menu.
  *   may        this person may schedule here

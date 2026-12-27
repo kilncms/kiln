@@ -31,7 +31,7 @@
 /** Runs before the page's own scripts, after visible.mjs inPage: puts the watching functions on window.__kilnMoves. */
 export function movesInPage() {
   if (window.top !== window || !window.__kilnSeen) return;
-  const S = window.__kilnSeen, { finish, clippedAway, squash, isBig, NOTICE, CLONE } = S.help;
+  const S = window.__kilnSeen, { finish, clippedAway, squash, isBig, isNotice, CLONE } = S.help;
   const K = 'data-kx', M = 'data-kxm';
 
   // ── time: the page's own timers can be run ahead of the clock ──
@@ -96,7 +96,7 @@ export function movesInPage() {
   /** The words of a part, without the style sheets and scripts that stand in it. */
   const textOf = (el) => { let t = ''; const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT); for (let n = w.nextNode(); n && t.length < 4000; n = w.nextNode()) if (!n.parentElement.closest(CODE)) t += `${n.nodeValue} `; return squash(t); };
   const words = (t) => (t ? t.split(' ').length : 0);
-  const noted = (el) => { for (let e = el; e && !isBig(e); e = e.parentElement) if (NOTICE.test(`${e.id || ''} ${e.getAttribute('class') || ''}`)) return true; return false; };
+  const noted = (el) => { for (let e = el; e && !isBig(e); e = e.parentElement) if (isNotice(e)) return true; return false; };
   const fixedIn = (el) => { for (let e = el; e && !isBig(e); e = e.parentElement) if (getComputedStyle(e).position === 'fixed') return true; return false; };
   const cuts = (cs, axis) => cs[axis] !== 'visible' && cs.display !== 'inline';
   /** What can be seen of the inside of p: its own edge and those of the boxes it is in. */
@@ -237,7 +237,7 @@ export function movesInPage() {
         const link = t.closest('a[href]');       // it, or what holds it, goes to another page
         if (link && !/^(#|javascript:|$)/i.test(link.getAttribute('href'))) continue;
         const r = t.getBoundingClientRect(), text = squash(t.textContent);
-        if (r.width < 3 || r.height < 3 || cs.visibility !== 'visible' || t.disabled && !g.seen.size || (t.form && /submit/i.test(t.type || '')) || REFUSE.test(`${text} ${t.getAttribute('aria-label') || ''} ${t.title || ''}`) || NOTICE.test(`${t.id} ${t.getAttribute('class') || ''}`)) continue;
+        if (r.width < 3 || r.height < 3 || cs.visibility !== 'visible' || t.disabled && !g.seen.size || (t.form && /submit/i.test(t.type || '')) || REFUSE.test(`${text} ${t.getAttribute('aria-label') || ''} ${t.title || ''}`) || /cookie|consent|gdpr|ccpa/i.test(`${t.id} ${t.getAttribute('class') || ''}`) || noted(t)) continue;
         const row = [...t.parentElement.children].filter(x => x.tagName === t.tagName).length === new Set(g.slides.map(s => s.same).filter(n => n >= 0)).size;
         if (!row && (r.width > 110 || r.height > Math.max(110, box.height + 4) || text.length > 24)) continue;
         out.push(t);

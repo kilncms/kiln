@@ -76,7 +76,8 @@ import { latestStamp, isStale, UPDATE_COMMAND } from './update-check.js';
 import { hasGrant, offersMakeEditable, helpUrl, startLine, offersMenu, offersNewPage } from './grants.js';
 import { limitsSaid, nothingToChange } from './your-pages.js';
 import { addedSectionLine, scheduleHow, scheduledWhen } from './said-plainly.js';
-import { scheduleItem, scheduledRow, mergeScheduled, keepRecent, readRecent, cancelQuestion, cancelledLine, scheduledLine, LIST_TITLE, NOTHING_SCHEDULED, PUBLISH_FIRST, CANCEL_YES, CANCEL_NO } from './scheduled-changes.js';
+import { scheduleItem, scheduledRow, mergeScheduled, keepRecent, readRecent, cancelQuestion, cancelledLine, scheduledLine, LIST_TITLE, NOTHING_SCHEDULED, PUBLISH_FIRST, CANCEL_YES, CANCEL_NO, canWaitUntil, PICK_A_TIME } from './scheduled-changes.js';
+import { writtenIn, daySaid, showsHour } from './event-when.js';
 import { makeSending, asksBeforeLeaving } from './sending.js';
 import { findEverywhere, replaceEverywhere, changedSinceText, previewText, noMatchText, notSearchedText, replacedText } from './find-replace.js';
 import { aiAfter, aiOffered, noAiKey } from './ai-offered.js';
@@ -2435,9 +2436,9 @@ function eventForm(container, key, item) {
     const startAttr = start ? startIso : date;
     // An evening that ends after midnight ends on the next day.
     const endIso = v('end') ? `${start && v('end') < start ? nextDay(date) : date}T${v('end')}` : '';
-    const dateLabel = new Date(startIso).toLocaleDateString(undefined,
-      { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
-    const timeLabel = (iso) => new Date(iso).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+    const locale = writtenIn(document.documentElement.lang, navigator.language);
+    const dateLabel = daySaid(startIso, { locale });
+    const timeLabel = (iso) => new Date(iso).toLocaleTimeString(locale, { hour: 'numeric', minute: '2-digit' });
     const when = `<time datetime="${startAttr}">${escapeHtml(dateLabel)}${start ? ' · ' + escapeHtml(timeLabel(startIso)) : ''}</time>`
       + (endIso ? ` – <time datetime="${endIso}">${escapeHtml(timeLabel(endIso))}</time>` : '');
     const link = v('link') ? safeUrl(fullAddress(v('link'))) : '';
@@ -2498,7 +2499,8 @@ function eventForm(container, key, item) {
         const line = find('.kiln-ev-when'), times = target.querySelectorAll('time[datetime]');
         if (line) line.innerHTML = when;
         else if (times.length && !endIso === !times[1]) {   // the site's own way of writing it: the two times are changed where they stand
-          fresh(times[0], 'datetime', startAttr).textContent = `${dateLabel}${start ? ' · ' + timeLabel(startIso) : ''}`;
+          const was = timeInFile(key, times[0].getAttribute('datetime')) || times[0].textContent, day = daySaid(startIso, { locale, was, wasAt: cur.date && `${cur.date}T12:00` });
+          fresh(times[0], 'datetime', startAttr).textContent = `${day}${start && (start !== cur.start || showsHour(was)) ? ' · ' + timeLabel(startIso) : ''}`;
           if (endIso) fresh(times[1], 'datetime', endIso).textContent = timeLabel(endIso);
         } else {
           times.forEach((t) => t.remove());
@@ -2550,6 +2552,16 @@ function noteFileLists() {
     const f = state.fields.fields.get(list.getAttribute('data-cms-repeat'));
     if (f?.inner) noteList(list, state.page.text.slice(f.inner.start, f.inner.end));
   }
+}
+
+/** How the page's file words a time in a list, by its `datetime`: a site's own script may have written over it ("in 3 days"). */
+function timeInFile(key, at) {
+  const f = state.fields?.fields.get(key);
+  if (!at || !f?.inner) return '';
+  const box = document.createElement('template');   // inert: nothing in it loads or runs
+  box.innerHTML = state.page.text.slice(f.inner.start, f.inner.end);
+  const said = new Set([...box.content.querySelectorAll('time[datetime]')].filter((t) => t.getAttribute('datetime') === at).map((t) => t.textContent.trim()));
+  return said.size === 1 ? [...said][0] : '';
 }
 
 /** The fields of this page that are not in a list, once each. */
@@ -6954,6 +6966,10 @@ async function openEntryPanel(file) {
       const r = await whileSending(() => entryCall('/source/remove', { file }));
       for (const el of entryInfo.get(file)?.els || []) el.classList.add('kiln-entry-removed');
       entryRead.delete(file);
+      // What still waited for this file (its new place in the list, a word) went with it: publishing it would fail.
+      for (const [ref, e] of [...state.pendingSource]) if (parseSourceRef(ref)?.path === file) { swapUpload(e); state.pendingSource.delete(ref); syncSourceDom(ref); }
+      markEntry(file);
+      refreshPublishButton();
       const committed = [{ file, sha: r.commit.sha, parent: r.commit.parent, refs: [] }];
       rememberBuild(committed);
       watchSourceBuild(committed);
@@ -6989,6 +7005,7 @@ function scheduleEntry(file, title, rule, over) {
     const at = m.querySelector('#kiln-es-at').value;
     const said = m.querySelector('#kiln-es-said');
     if (!at) return;
+    if (!canWaitUntil(at)) { said.textContent = PICK_A_TIME; return; }
     const go = m.querySelector('#kiln-es-go');
     go.disabled = true;   // a second press would make a second schedule
     said.textContent = 'Scheduling…';
@@ -10856,6 +10873,7 @@ function schedulePanel(at, opts) {
   if (!listOnly) m.querySelector('#kiln-sc-go').onclick = async () => {
     const at = m.querySelector('#kiln-sc-at').value;
     if (!at) return;
+    if (!canWaitUntil(at)) { status.textContent = PICK_A_TIME; return; }
     if (cfg.sandbox) { status.textContent = `${demoShort('schedule')} Your edit${state.pending.size > 1 ? 's are' : ' is'} still here, to publish now.`; return; }
     status.textContent = 'Scheduling…';
     const go = m.querySelector('#kiln-sc-go');
@@ -10921,6 +10939,7 @@ function scheduleSourcePanel(at) {
     const when = m.querySelector('#kiln-ss-at').value;
     const said = m.querySelector('#kiln-ss-said');
     if (!when) return;
+    if (!canWaitUntil(when)) { said.textContent = PICK_A_TIME; return; }
     said.textContent = 'Scheduling…';
     const groups = groupSourceEdits(state.pendingSource, { repo: cfg.repo, branch: cfg.branch || 'main', adapter: cfg.adapter || 'astro' });
     const whatFor = (g) => `${entryTitle(g.file)}: ${g.refs.map(r => sourceName(r).split(' · ')[0]).join(', ')}`.slice(0, 200);
@@ -13810,7 +13829,7 @@ async function restoreSaved(saved, kept, signedInAgain, quiet = false, prior = n
   const typedName = saved.typed ? resumeTyped(saved.typed) : '';
   // Counted now that they are staged, as the Publish and Discard buttons count them (edit-count.js).
   const nBack = saved.count ? changeCount() || saved.count : 0;
-  if (signedInAgain) setStatus(backAfterSignIn(nBack, files.length, typedName), 'saved');
+  if (signedInAgain) setStatus(backAfterSignIn(nBack, files.length, typedName, isSuggestMode()), 'saved');
   else if (quiet) { const hid = Math.max(0, notPutBack - hidBefore); setStatus(backLine(nBack, hid), hid ? 'error' : 'saved'); }
   else if (saved.count) setStatus(restoredLine(nBack, files.length), 'saved');
 }
