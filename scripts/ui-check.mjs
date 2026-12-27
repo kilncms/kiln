@@ -4851,6 +4851,7 @@ async function runEntries(browser, size) {
  * over with one /auth/adopt when the worker keeps owner sessions, and keeps
  * working the old way, straight to GitHub, with a worker that does not.
  */
+const SHOTS_ASK = process.env.SHOTS_ASK || '';   // a folder for a picture of the question
 async function runOwner(browser, size) {
   const phone = size.width < 600;
   const scope = `${size.width}x${size.height} owner       `;
@@ -4972,6 +4973,16 @@ async function runOwner(browser, size) {
   {
     const { context, page, w, errors } = await open();
     await page.goto(`${URL_ARG}#${new URLSearchParams({ 'kiln-owner': S1, 'kiln-login': 'erik', 'kiln-exp': String(Date.now() + 180 * DAY) })}`, { waitUntil: 'load' });
+    // Nobody pressed a sign-in button in this browser: the page asks, and holds nothing until it is told yes.
+    const ask = page.locator('#kiln-entry');
+    check(scope, 'a sign-in nobody asked for here is asked about first', /Sign in to edit\?/.test(await words(ask)) && (await stored(page)) === null && (await page.locator('#kiln-fab').count()) === 0, await words(ask));
+    if (SHOTS_ASK) await page.screenshot({ path: `${SHOTS_ASK}/ask-${size.width}.png` });
+    await press(page, ask.getByRole('button', { name: 'Not now' }));
+    await page.waitForLoadState('load');
+    check(scope, 'Not now leaves the page as a visitor sees it', (await ask.count()) === 0 && (await stored(page)) === null);
+    await page.goto('about:blank');
+    await page.goto(`${URL_ARG}#${new URLSearchParams({ 'kiln-owner': S1, 'kiln-login': 'erik', 'kiln-exp': String(Date.now() + 180 * DAY) })}`, { waitUntil: 'load' });
+    await press(page, ask.getByRole('button', { name: /^Sign in/ }));
     await started(page);
     const kept = await stored(page);
     check(scope, 'the editor starts for the owner signed in with a session', (await page.locator('#kiln-fab').count()) === 1);
@@ -4993,6 +5004,7 @@ async function runOwner(browser, size) {
 
     // signed in again by address; the worker ends the session while an edit is unpublished
     w.known.add(S3);
+    await page.evaluate(() => localStorage.setItem('kiln_began', Date.now()));   // as a press on a sign-in button leaves it
     await page.goto('about:blank');
     await page.goto(`${URL_ARG}#${new URLSearchParams({ 'kiln-owner': S3, 'kiln-login': 'erik', 'kiln-exp': String(Date.now() + 180 * DAY) })}`, { waitUntil: 'load' });
     await started(page);
