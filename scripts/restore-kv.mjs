@@ -12,7 +12,7 @@
  * This WRITES. Keys in the file replace keys of the same name; keys that are
  * not in the file are left alone. Production is refused unless
  * --i-mean-production is given as well: restore to staging first and look.
- * The database half of a backup is restored with wrangler (ENVIRONMENTS.md).
+ * The database half of a backup is restored with `wrangler d1 execute --file`.
  */
 import { spawnSync } from 'node:child_process';
 import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';

@@ -249,3 +249,20 @@ test('KLN-07 update: a site set up before Kiln wrote a headers file is offered o
   assert.doesNotMatch(r.out, /no _headers file/);
   assert.equal(own.read('_headers'), '/*\n  X-Frame-Options: DENY\n');
 });
+
+test('update --worker keeps the folder out of the site\'s repository, unless it is committed there already', async () => {
+  const init = (s) => { for (const a of [['init', '-b', 'main'], ['config', 'user.email', 'test@example.com'], ['config', 'user.name', 'Test'], ['config', 'commit.gpgsign', 'false']]) spawnSync('git', a, { cwd: s.dir }); };
+  const s = site(); init(s);
+  const r = await run(s, ['update', '--worker'], ['y', 'n']);
+  assert.match(r.out, /Git does not\n {2}keep this folder, so copy a file you changed before you go on\./);
+  assert.match(r.out, /kiln-worker\/ is kept out of your site's repository/);
+  spawnSync('git', ['add', '-A'], { cwd: s.dir });
+  assert.doesNotMatch(spawnSync('git', ['ls-files'], { cwd: s.dir, encoding: 'utf8' }).stdout, /kiln-worker/);
+
+  const t = site(); init(t);
+  spawnSync('git', ['add', '-A'], { cwd: t.dir }); spawnSync('git', ['commit', '-m', 'all of it'], { cwd: t.dir });
+  const u = await run(t, ['update', '--worker'], ['y', 'n']);
+  assert.match(u.out, /git diff\n {2}shows it afterwards and git checkout brings it back\./);
+  assert.match(u.out, /To take it out: git rm -r -q --cached kiln-worker/);
+  assert.ok(!t.has('kiln-worker/.gitignore'));
+});

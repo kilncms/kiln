@@ -4,8 +4,8 @@ Back to the [README](../README.md). `npx github:kilncms/kiln#release --help` pri
 
 ## Commands
 
-`npx github:kilncms/kiln#release` with no arguments runs the setup wizard. Six more commands
-cover the rest of the lifecycle (`--help` lists them with their options). `#release`
+`npx github:kilncms/kiln#release` with no arguments runs the setup wizard. These
+cover the rest (`--help` lists them with their options). `#release`
 fetches the tool as it was last released, which is also what the editor and
 `kiln doctor` mean by "latest":
 
@@ -14,11 +14,15 @@ npx github:kilncms/kiln#release doctor     # health-check an install: worker, ap
 npx github:kilncms/kiln#release update     # re-copy the latest editor bundles into the site, offer to commit
 npx github:kilncms/kiln#release update --worker   # self-hosted: bring the worker in kiln-worker/ up to date, offer to deploy
 npx github:kilncms/kiln#release add-site   # add this site to Kiln Cloud (opens the dashboard)
-npx github:kilncms/kiln#release tag        # conservative auto-annotation pass (see above)
+npx github:kilncms/kiln#release tag        # mark headings, text and images editable, as a careful first pass
 npx github:kilncms/kiln#release new        # scaffold a fresh site from a template repo, wizard-ready
 npx github:kilncms/kiln#release rescue URL # crawl your builder-hosted site into a clean static copy
 npx github:kilncms/kiln#release rescue URL --render   # the same for a site drawn by JavaScript (Lovable, v0, Bolt)
+npx github:kilncms/kiln#release telemetry off   # stop the anonymous usage count (on, off, status)
 ```
+
+One more, `mcp`, lets an AI assistant suggest edits. It needs a package beside it, so it
+has a longer command of its own: see [kiln-mcp](../mcp/README.md).
 
 ## Copying a site out of a website builder
 

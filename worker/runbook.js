@@ -663,7 +663,7 @@ npx wrangler secret list --env production</pre>
       <h2><span class="sn">11</span> Accounts</h2>
       <ul class="plain">
         <li><strong>A person who signs in with GitHub is found by GitHub's permanent number,</strong> not by their login name. A person who renames their GitHub login keeps their dashboard, and the new login is written down at their next sign-in.</li>
-        <li><strong>An account made before Kiln kept that number</strong> gets it the next time its person signs in. To fill the numbers in at once, run <code>node scripts/fill-github-ids.mjs LOGIN</code>. It only prints the database statements, and <code>ENVIRONMENTS.md</code> says how to check and run them.</li>
+        <li><strong>An account made before Kiln kept that number</strong> gets it the next time its person signs in. To fill the numbers in at once, run <code>node scripts/fill-github-ids.mjs LOGIN</code>. It only prints the database statements, and <code>kiln-environments-internal.md</code> in the notes on the Mac Mini says how to check and run them.</li>
         <li><strong>A person who signed in with Google only</strong> has an account by email address, and no login. The admin page shows the address in place of a login.</li>
         <li><strong>A person who signed in with a link sent by email</strong> has an account by the address that link went to (<code>signin_email</code>), and no login. An email sign-in finds an account only by that address or by the one Google confirmed (<code>google_email</code>), never by <code>email</code>, which GitHub reports. If such a person later signs in with Google at the same address, it stays one account. If two accounts have the same confirmed address, an email sign-in signs nobody in and tells the person to use Google.</li>
         <li><strong>A person who began with Google or with an email link can connect GitHub to the same account</strong> from the dashboard. The account then has a login and GitHub's number as well, and the day it was connected (<code>linked_at</code>). Its person reaches it all three ways, and Kiln keeps writing to the address it confirmed, not to the one GitHub shows. On a day they sign in without GitHub, the dashboard asks them to connect again before anything touches a repository of their own. An account that began with a GitHub sign-in has no <code>linked_at</code> and is never found by an address or by Google. A GitHub account that already has a Kiln account cannot be connected to another one: Kiln does not make two accounts into one.</li>
@@ -726,7 +726,7 @@ npx wrangler rollback VERSION_ID --env production</pre>
       <h3 class="sub">Putting the database back to an earlier moment</h3>
       <pre>npx wrangler d1 time-travel info kiln-cloud --env production --timestamp TIME
 npx wrangler d1 time-travel restore kiln-cloud --env production --bookmark BOOKMARK_ID</pre>
-      <p>The first prints a bookmark for that time. The second restores to it. Everything written since is lost, for every customer, so use it only when the database itself is damaged. The nightly backup and its restore steps are in <code>ENVIRONMENTS.md</code> under "Backups and restore".</p>
+      <p>The first prints a bookmark for that time. The second restores to it. Everything written since is lost, for every customer, so use it only when the database itself is damaged. The nightly backup and its restore steps are in <code>kiln-environments-internal.md</code> in the notes on the Mac Mini, under "Backups and restore".</p>
     </section>
 
     <section id="s14">
@@ -836,7 +836,7 @@ npx wrangler d1 execute kiln-cloud --env production --remote --command "SELECT n
       <p>A good answer has no rows. Then, on GitHub, open the repository in <code>kiln-sites</code>, go to Settings, and at the bottom press "Delete this repository". If the answer has a row, the customer came back: leave the repository alone.</p>
       <ol class="steps">
         <li><strong>The timers.</strong> In the logs, search for <code>cron</code> together with <code>false</code> over the last week. One failure now and then is a passing fault. The same job failing every run is not.</li>
-        <li><strong>The backup.</strong> Check that the newest nightly backup is from last night (<code>ENVIRONMENTS.md</code>, "Backups and restore").</li>
+        <li><strong>The backup.</strong> Check that the newest nightly backup is from last night (<code>kiln-environments-internal.md</code> in the notes on the Mac Mini, "Backups and restore").</li>
       </ol>
     </section>
 

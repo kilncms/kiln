@@ -1717,6 +1717,8 @@ export async function rescueCmd(startUrl, args = {}) {
       }
       if (r.reason) { skip(id, r.reason); continue; }
       if (r.moved) { movedAway(id, r.moved); continue; }
+      // The browser follows the first page wherever it leads. What it found at home is not the site's, and is not copied.
+      if (!siteAtHome && r.url && await leadsHome(r.url)) { skip(id, 'it leads to an address on a private network'); continue; }
       if (new URL(r.url).origin !== origin) {
         if (!moved(r.url) && !sameSite(r.url, origin)) { movedAway(id, r.url); continue; }
       }

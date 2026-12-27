@@ -110,7 +110,7 @@ test('wizard §7.2: generator tree asks the mode question; choosing source write
     assert.match(out, /How is this site built\?/);
     assert.match(out, /Found astro\.config\.mjs and 3 content files: this looks like an Astro site\./);
     assert.match(out, /The pages are generated from content files/);
-    // The helper's package is not on npm: the wizard adds the one file instead of naming an install that fails.
+    // The wizard adds the helper as one file in the project, where `update` keeps it current.
     assert.doesNotMatch(out, /npm install @kilncms\/astro/);
     assert.match(out, /import \{ kilnSource, kilnBody, kilnEntry \} from '\.\.\/lib\/kiln-astro\.mjs';/);
     assert.match(out, /kilnEntry\(entry\)/);

@@ -33,7 +33,7 @@ request is answered is the operator's promise to make, in the privacy policy.
 | Comment threads: each message's name, email and words | KV `cmt:<owner/repo>:…` | Never |
 | Suggestions of invited people: who, their note, the edited page and, until it is decided, the words on the page it would replace | KV `sug:<owner/repo>:…` | Never |
 | Suggestions of an API token: the token's name and id (no person), its note, the same words | KV `sug:<owner/repo>:…` | 30 days after the owner decided; never while they wait |
-| Scheduled publishes: who, the edits | KV `sched:…` | 14 days after they fire |
+| Scheduled publishes: who set it (their name, and for a site's owner their GitHub username and number), the edits | KV `sched:…` | 14 days after they fire |
 | A line of the operator's "Needs you" that the operator hid: its kind, an account id, a site id | KV `nhide:…` | 30 days |
 | The operator's own fixed monthly costs, each a name and dollars a month (nothing about any person) | KV `ops:costs` | until the operator changes them |
 | What the operator's own paid sites add to each day's money, one amount a day (nothing about any customer) | KV `totals:own` | 400 days |

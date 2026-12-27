@@ -29,7 +29,8 @@
  * the backup fails rather than fall back to an unencrypted file.
  *
  * A run that fails leaves no archive behind and deletes no older one.
- * Restore: ENVIRONMENTS.md, "Backups and restore".
+ * Restore: scripts/restore-kv.mjs for the key-value half, and wrangler for the
+ * database half (`wrangler d1 execute --file`, the archive holds the SQL).
  */
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync, readdirSync, rmSync, chmodSync, statSync, mkdtempSync } from 'node:fs';

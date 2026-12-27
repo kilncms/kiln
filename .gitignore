@@ -5,8 +5,8 @@ node_modules/
 .DS_Store
 .gstack/
 
-# generated screenshots / candidates (kept locally, not versioned)
-_gen/candidates/
+# pictures made on a maintainer's computer
+_gen/
 
 # editor / IDE / agent local state
 .claude/

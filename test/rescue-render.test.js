@@ -64,6 +64,24 @@ test('render: without playwright-core the command stops and names the one thing 
   assert.ok(r.out.includes('npm install playwright-core'), r.out);
 });
 
+test('render: a first page that forwards to an address on a private network is not copied; one that forwards to a public address is', async () => {
+  let n = 0;
+  const go = async (lands) => {
+    const out = path.join(TMP, `lands-${++n}`);
+    const r = await run(['rescue', 'https://club.invalid/', '--render', '--no-check', '--delay', '0', '--max-pages', '1', '--browser', process.execPath, '--out', out],
+      { env: { ...process.env, KILN_TELEMETRY: '0', KILN_PLAYWRIGHT: path.join(ROOT, 'test', 'fake-playwright-home'), KILN_FAKE_LANDS: lands } });
+    const home = path.join(out, 'index.html');
+    return { ...r, copied: existsSync(home) ? readFileSync(home, 'utf8') : '' };
+  };
+  for (const lands of ['http://127.0.0.1/admin', 'http://192.168.1.1/', 'http://[::1]:8080/']) {
+    const r = await go(lands);
+    assert.match(r.out, /skipped: it leads to an address on a private network/, lands);
+    assert.equal(r.copied, '', `nothing of ${lands} is in a copy`);
+  }
+  const open = await go('https://www.club.invalid/');
+  assert.match(open.copied, /swordfish/, `the stand-in browser is read when the address is public: ${open.out}`);
+});
+
 test('render: --keep-scripts is refused together with --render', async () => {
   const r = await run(['rescue', 'http://127.0.0.1:9/', '--render', '--keep-scripts']);
   assert.equal(r.code, 1);

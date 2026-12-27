@@ -64,14 +64,16 @@ hello@kilncms.com.
 
 ## Supported versions
 
-| Version | Supported |
-|---------|-----------|
-| 0.19.x  | yes       |
-| < 0.19  | no        |
+| Version | Gets security fixes |
+|---------|---------------------|
+| the [latest release](https://github.com/kilncms/kiln/releases/latest) (0.22.x on December 27, 2026) | yes |
+| anything older | no |
 
-Security fixes land on the latest release line. The service we run is always
-on the latest release. If you host Kiln yourself, update to the latest release
-to get them.
+A fix goes into a new release, and older releases do not get it. The service we
+run is always on the latest release. If you host Kiln yourself, update to get a
+fix: `npx github:kilncms/kiln#release update --worker` for your sign-in service,
+then `npx github:kilncms/kiln#release update` for the editor on your site.
+`npx github:kilncms/kiln#release doctor` prints the versions you run and the latest one.
 
 ## Security-sensitive surface
 
@@ -115,8 +117,10 @@ If you are reviewing or reporting, these are the areas that matter most:
   `functions/members/` that validates the HMAC-signed, HttpOnly, Secure cookie
   protecting `/members/` pages and files, and marks what it serves
   `private, no-store`.
-- **The worker's one outbound fetch**: AI assist fetches an image URL the
-  caller names. Only public hosts are allowed, on every redirect hop.
+- **Addresses the worker requests**: AI assist fetches a picture at an address the
+  caller names (public hosts only, checked on every redirect), and Kiln Cloud
+  requests the addresses of its customers' sites. Any way to make the worker
+  reach another address is high severity.
 
 Forged sessions, allowlist escapes, script execution by an invited editor,
 token leakage to the browser, and members-gate bypasses are the

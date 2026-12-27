@@ -138,7 +138,7 @@ test('wizard on an Astro site: every file it wrote, and the template, go into it
   assert.deepEqual(committed, [...KILN_FILES.map(f => `public/${f}`), PAGE, 'src/lib/kiln-astro.mjs'].sort());
 });
 
-test('wizard on an Astro site: the helper that marks fields is added as a file, since its package is not on npm', async () => {
+test('wizard on an Astro site: the helper that marks fields is added as a file', async () => {
   const s = astroSite();
   const r = await wizard(s.dir);
   assert.equal(s.read('src/lib/kiln-astro.mjs'), readFileSync(path.join(ROOT, 'integrations', 'astro', 'index.mjs'), 'utf8'));

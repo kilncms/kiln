@@ -36,10 +36,6 @@ Once you're in, the site looks like itself, with two differences. There is a rou
 button with a pencil on it in the bottom right corner: that is the Kiln button, and
 its menu holds everything this page describes. Visitors never see it.
 
-<!-- A picture belongs here: the round Kiln button in the corner of a page.
-     Files: guide-the-button-1280.png (the corner alone: guide-the-button-corner-1280.png),
-     and for a phone guide-the-button-390.png. -->
-
 And the parts you can edit are outlined. When the page opens, every editable part
 shows a dashed outline for a moment. After that an outline appears when your pointer
 is over one, and on a phone or tablet a faint outline stays on all of them. Click any
@@ -63,10 +59,6 @@ dialog asks for the address: a web address, or a page of the site such as `/abou
 With the cursor in a link, the same button shows its address to change, and **Remove
 link** takes the link off and keeps the words.
 A part you have changed keeps a solid yellow outline until it is published.
-
-<!-- A picture belongs here: a heading with its dashed outline, the pointer on it.
-     Files: guide-the-outline-1280.png, and for a phone guide-the-outline-390.png
-     (the toolbar open: guide-the-toolbar-1280.png; a changed part waiting: guide-the-waiting-edit-1280.png). -->
 
 Some other things you can do, depending on what the owner has set up:
 
@@ -137,9 +129,6 @@ screen, words cut off, words on top of others. **See it on a phone** shows you. 
 under **What changed?**, and it is saved with the change so History reads well. Then
 press the one button at the bottom. Escape or Cancel closes the sheet and keeps
 everything. Ctrl+Enter (Cmd+Enter on a Mac) publishes.
-
-<!-- A picture belongs here: the sheet Publish opens, one edit shown as before and after.
-     Files: guide-the-publish-sheet-1280.png, and for a phone guide-the-publish-sheet-390.png. -->
 
 All your staged changes go out together, and the live site updates about a minute
 later (that minute is the site rebuilding, which is normal). If you never press it,

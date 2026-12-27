@@ -8,13 +8,15 @@ the development workflow, repo layout, and what we expect in a pull request.
 1. **Fork** the repo and clone your fork.
 2. Create a branch: `git checkout -b fix/short-description`.
 3. Make your change, adding or updating tests where it matters (see Development below).
-4. Commit using [Conventional Commits](https://www.conventionalcommits.org/) prefixes —
-   `fix:`, `feat:`, `docs:`, `refactor:`, `test:`, `chore:`.
+4. Commit with a message that says in plain words what changes.
 5. Push to your fork and open a **pull request** against `main`. CI runs the full test
    suite on every PR; please make sure it's green.
 
 Small fixes and docs improvements are welcome as direct PRs. For larger changes or a new
 feature, open an issue first so we can agree on the approach before you build it.
+
+Everyone who takes part keeps to the [code of conduct](CODE_OF_CONDUCT.md). Please
+report a security problem [privately](SECURITY.md#reporting-a-vulnerability).
 
 ## Development
 
@@ -28,7 +30,8 @@ npm run build          # dist/kiln.js + dist/kiln-editor.js + dist/kiln-features
 against stand-ins for GitHub, KV and D1, the CLI, the release and backup
 scripts) and is the fastest signal that a change is sound. It needs Node 20 or
 newer; the database tests need Node 22 and are skipped on 20. `npm run build`
-produces the shipped bundles.
+produces the shipped bundles. A build with no source change still rewrites the
+version stamp in `dist/`; `git checkout dist` puts it back.
 
 **What CI checks** (`.github/workflows/ci.yml`, on every push and pull request):
 
@@ -83,17 +86,23 @@ scripts/             build, release, propagate, backup and restore, e2e (maintai
 What runs in production is marked by a git tag, `prod-YYYY-MM-DD`, which
 `npm run deploy:prod` (`scripts/release.mjs`) creates and pushes when it deploys
 the worker; it refuses unless the commit is on `main`, pushed, green in CI and
-already on staging. `ENVIRONMENTS.md` has the whole procedure, including
-hotfixes and how sites get a new editor.
+already on staging.
 
 Version numbers follow [Semantic Versioning](https://semver.org/). To name a
 version: move the `[Unreleased]` items in `CHANGELOG.md` under a new
 `## [x.y.z]` heading, bump `version` in `package.json` and `WORKER_VERSION` in
-`worker/index.js`, commit, release, and tag that commit `vX.Y.Z`. So far
-`v0.4.0` is the only such tag, and no GitHub Release has been published.
+`worker/index.js`, commit, release, and tag that commit `vX.Y.Z`. Each version
+has a [GitHub Release](https://github.com/kilncms/kiln/releases). The npm packages
+go out by [docs/PUBLISHING.md](docs/PUBLISHING.md).
 
 ## Licensing of contributions
 
-Kiln is **open source** under the GNU AGPL-3.0. By submitting a contribution you
-agree it is licensed under the project's AGPL-3.0 license — inbound license
-equals outbound license.
+Kiln is **open source** under the [GNU AGPL-3.0](LICENSE).
+
+- Your contribution comes in under that same license. You say so by opening the pull request.
+- You keep the copyright in what you wrote.
+- There is nothing else to sign.
+
+Kiln Cloud, the paid service, runs this same public code: the editor and the sign-in
+service in this repository. (The pages of its dashboard, app.kilncms.com, are kept apart
+and are not in this repository.)

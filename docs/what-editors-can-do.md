@@ -136,5 +136,4 @@ words then, the words now and the suggested ones.
 On top of the API, [`mcp/`](../mcp/README.md) ships **kiln-mcp**: point Claude (or any
 MCP client) at your site and every AI edit is field-scoped and script-proof, and waits
 for your yes or is one `git revert` from gone, whichever you chose. "Every Monday, update the specials
-from the sheet" is now a cron job, not a chore. Details in
-[API-VISION.md](API-VISION.md).
+from the sheet" can be a scheduled job. The API is described on [kilncms.com/api](https://kilncms.com/api).

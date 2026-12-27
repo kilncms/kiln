@@ -100,7 +100,7 @@ export async function check(io, { target, hotfix = false }) {
     const allowed = branch === 'main' || (hotfix && /^hotfix\/[\w.-]+$/.test(branch));
     if (!allowed) {
       refuse(hotfix
-        ? `Refusing to release: --hotfix releases a branch named hotfix/<something>, and you are on "${branch}". Create it from the last prod- tag (see ENVIRONMENTS.md) and run this again.`
+        ? `Refusing to release: --hotfix releases a branch named hotfix/<something>, and you are on "${branch}". Create it from the last prod- tag and run this again.`
         : `Refusing to release: you are on branch "${branch}", and production is released only from main. Merge your work to main, run \`git switch main\`, and run this again.`);
     }
   }
@@ -204,7 +204,7 @@ export async function release(io, { target = 'production', dryRun = false, hotfi
         const html = io.env.KILN_E2E_REPO;
         const source = io.env.KILN_E2E_SOURCE_REPO;
         if (!html || !source) {
-          io.log('  skipped: KILN_E2E_REPO and KILN_E2E_SOURCE_REPO are not both set, so the end-to-end tests did NOT run. ENVIRONMENTS.md says what they need.');
+          io.log('  skipped: KILN_E2E_REPO and KILN_E2E_SOURCE_REPO are not both set, so the end-to-end tests did NOT run. The top of scripts/e2e.mjs says what they need.');
         } else {
           io.run('node', ['scripts/e2e.mjs', ...(io.env.KILN_E2E_RENAME ? ['--rename'] : [])], '.', { KILN_E2E_WORKER: STAGING_URL, KILN_E2E_REPO: html });
           io.run('node', ['scripts/e2e-source.mjs'], '.', { KILN_E2E_WORKER: STAGING_URL, KILN_E2E_REPO: source });

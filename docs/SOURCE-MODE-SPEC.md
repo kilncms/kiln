@@ -1,8 +1,9 @@
-# Kiln Source Mode — specification
+# Kiln Source Mode: design notes
+
+Internal design notes, kept because comments in the code cite them by section number. The guide to using source mode is [source-mode.md](source-mode.md).
 
 **Status (7 October 2026):** built for Astro; not built for Eleventy, Hugo, Jekyll or plain data files. What follows is the design as written in August; the section "What is built" below says what exists, and SOURCE-MODE-IMPL.md holds the binding contracts (including the `data-kiln-source` naming).
-**Author:** drafted 2026-08-10 for handoff to an implementation session
-**Scope:** Kiln core (`src/`, `worker/`, `cli/`) — **no customer site work**
+**Scope:** Kiln core (`src/`, `worker/`, `cli/`)
 
 ---
 
@@ -45,14 +46,8 @@ generated page.
 This document is self-contained. It assumes you have the Kiln repo and nothing else.
 
 It describes **one feature**: letting Kiln edit sites whose HTML is *generated at build time*
-rather than committed to the repo. Today Kiln can only edit sites where the HTML file in the
-repository is the content. That excludes every static-site generator — Astro, Eleventy, Hugo,
-Jekyll, Next — which is most of the market Kiln is actually trying to reach.
-
-A real site (`1906atlantaracemassacre.org`, an Astro build) is used throughout as a **reference
-case only**. Do not touch that repository. It is deliberately being held back as an independent
-acceptance test to be run *after* this work reports complete. §17 defines that test; treat it as
-a sealed exam paper, not a worked example.
+rather than committed to the repo. Without it Kiln can only edit sites where the HTML file in the
+repository is the content.
 
 ---
 
@@ -66,17 +61,12 @@ it, so the on-page editor knows what to write. Everything downstream is unchange
 
 ---
 
-## 2. Why this, and why now
-
-**The market.** Kiln today addresses sites whose HTML is hand-written and committed. That is a
-shrinking niche. The sites that most need Kiln are the ones a developer built with a generator
-and handed to a non-technical client who now needs to change a date. Those are Astro, Eleventy,
-Hugo and Jekyll sites, and Kiln cannot touch a single one of them.
+## 2. Why this
 
 **The trap.** Point Kiln at a generator-built repo today and it does something worse than fail: it
 finds no HTML to edit, or — if the build output happens to be committed — it edits the output, the
-next build regenerates it, and the edit vanishes with no error anywhere. Silent data loss on a
-customer's site is the worst possible failure mode for a CMS. This is currently unguarded.
+next build regenerates it, and the edit vanishes with no error anywhere. Silent data loss is the
+worst possible failure mode for a CMS. §7.3 is the guard against it.
 
 **The asymmetry.** The hard part of Kiln is splicing into HTML at byte offsets while preserving
 every surrounding byte. That problem *does not exist* for structured source: YAML frontmatter is
@@ -192,7 +182,7 @@ Reserved top-level pointer segments, by convention across adapters:
 **Why not reuse `data-cms`:** `data-cms` means *"this element's inner HTML is the content; splice
 it here."* `data-kiln-src` means *"this element renders a value stored elsewhere."* Conflating them
 is precisely the silent-overwrite bug. They must be distinguishable at a glance, in the DOM, by a
-human debugging a customer site at 11pm.
+human debugging a site at 11pm.
 
 **Precedence when both appear on one element:** `data-kiln-src` wins, and Kiln logs a warning to
 the editor console naming the element. Never guess silently.
@@ -228,8 +218,8 @@ attribute, exactly as they hand-annotate `data-cms` today.
  └───────────────────────────────────────────────────────────┘
 ```
 
-**One edit may touch several files.** A single page can render values from many sources: on the
-reference site, one screen shows nine event files. Group by file and commit **one commit per file**,
+**One edit may touch several files.** A single page can render values from many sources: one
+screen may show nine event files. Group by file and commit **one commit per file**,
 each with its own `sha` guard. Do not batch across files into a tree commit in v1 — partial failure
 handling gets much harder and the benefit is cosmetic.
 Since 0.11.0 the worker also has a several-files form: `/source/commit` and `/source/revert`
@@ -366,7 +356,7 @@ Kiln must refuse to write, in any mode:
 - `*.ts`, `*.js`, `*.mjs`, `*.astro`, `*.jsx`, `*.vue`, `*.svelte` — **executable or template code**
 - anything matching the adapter's `sensitivePaths()`
 
-The reference site's `src/lib/site.ts` is the canonical example: it is TypeScript, it carries
+A site's own `src/lib/site.ts` is the usual example: it is TypeScript, it carries
 load-bearing comments, and it holds the values a customer most wants to change. **Kiln must not
 edit it.** If that content should be editable, the correct answer is for the site to move those
 values into a data file — not for Kiln to learn TypeScript.
@@ -492,7 +482,7 @@ every element, the developer installs an integration that emits provenance autom
 3. **Offer to install the integration** — for Astro, add `@kilncms/astro` to `astro.config.mjs`.
    This replaces annotation for generated content and is a genuinely better onboarding story than
    HTML mode has ever had.
-4. **Verify the host auto-deploys.** Already the #2 support question; in source mode a
+4. **Verify the host auto-deploys.** In source mode a
    non-connected host means *nothing ever publishes*. Check it and fail loudly.
 5. **Verify Node version** against `buildHints().minNodeVersion` — a mismatch produces a build that
    fails only after the first edit, which is a terrible first experience.
@@ -533,14 +523,10 @@ mental model developers already have.
 | Adapter | Notes |
 |---|---|
 | **Eleventy** | Markdown + frontmatter, data cascade in `_data/`. Closest sibling to Astro. |
-| **Hugo** | TOML/YAML/JSON frontmatter; large install base; very ready for this. |
+| **Hugo** | TOML/YAML/JSON frontmatter. |
 | **Jekyll** | GitHub Pages native — Kiln plus GitHub Pages needs no host at all. |
-| **Data-file** | No generator. Edits `.json`/`.yaml` anywhere. The universal fallback, and the smallest adapter. Consider shipping it **second**, before Eleventy — it makes Kiln useful to any site with a data file. |
-| **Docusaurus / Nuxt Content / Next MDX** | Same shape, bigger audiences, more variance. |
-
-**Strategic note:** the data-file adapter plus the build-status subsystem makes Kiln useful to
-sites it currently cannot touch at all, with no generator knowledge required. That is arguably a
-bigger unlock than Astro specifically.
+| **Data-file** | No generator. Edits `.json`/`.yaml` anywhere. The universal fallback, and the smallest adapter. |
+| **Docusaurus / Nuxt Content / Next MDX** | Same shape, more variance. |
 
 ---
 
@@ -567,44 +553,7 @@ Must pass:
 7. HTML-mode fixture behaves **identically to today** (regression guard)
 8. Site with build tooling + committed output in HTML mode → blocked with the §7.3 message
 
-### 17.2 The sealed test — `1906atlantaracemassacre.org`
-
-**Do not open, clone, or modify this repository while implementing.** It is being held as an
-independent test of whether this spec was implemented well, by someone who did not write it.
-
-It is a live Astro 7 site: 27 pages, 63 content files across 5 collections, 9 events, 25 victim
-entries, generated `.ics` files and JSON-LD, deployed on Cloudflare Pages Git-connected to GitHub.
-It is a real customer site with a hard public deadline.
-
-When implementation reports complete, that site's maintainer will attempt, unaided and without
-reading your code:
-
-1. Connect the repo to Kiln and be correctly identified as source mode
-2. Change an event's start time from the live page and see it publish
-3. Change a venue name, with the `.ics` file and JSON-LD regenerating correctly
-4. Add a new event
-5. Attempt an invalid date and get a comprehensible error, not a failed build
-6. Attempt to edit a value in `src/lib/site.ts` and be told, clearly, that it cannot
-7. Make two edits from two people at once and lose neither
-8. Break the build deliberately, see the failure surfaced, and revert in one click
-
-**Any silent data loss is an automatic fail**, regardless of how much else works.
-
 ---
-
-## 18. Phasing
-
-| Phase | Contents | Done when |
-|---|---|---|
-| **1** | Adapter interface, `data-kiln-src`, Astro adapter (explicit helper), surgical YAML splicing, refusal list, §7.3 guard | Fixture tests 1–5, 7, 8 pass |
-| **2** | Build-status polling, publish states, revert button | Fixture test 6 passes |
-| **3** | Wizard detection + mode dialogue + integration install | A fresh Astro site onboards without hand-editing config |
-| **4** | Typed field controls, `.kiln/schema.json` | Dates use a date picker |
-| **5** | Data-file adapter, then Eleventy/Hugo/Jekyll | Each ships with its own fixture |
-
-Phases 1 and 2 together are the minimum that is safe to put in front of a customer. **Phase 1
-alone is not** — without build feedback, a failed build looks to the customer exactly like a
-change that did nothing.
 
 ---
 
@@ -612,26 +561,8 @@ change that did nothing.
 
 - Editing `.astro`, `.jsx`, `.vue`, `.svelte` or any template/code file.
 - Executing or type-checking TypeScript in the worker.
-- Creating or deleting content files in v1 (test 17.2.4 needs creation — scope it into phase 1 as
-  *duplicate an existing entry*, which is far safer than authoring one from nothing).
+- Authoring a content file from nothing in v1. *Duplicating an existing entry* is far safer.
 - Replacing HTML mode. Both modes are first-class, permanently.
-- Rebuilding any customer site to suit Kiln. If a site cannot be edited, that is Kiln's gap.
-
----
-
-## 20. Open questions
-
-1. **Commit granularity** — one commit per file is specified. Is a squashed multi-file commit
-   wanted later for cleaner history? It complicates partial failure; deferred deliberately.
-2. **Provenance in production HTML** — `data-kiln-src` publicly reveals repo structure. Harmless for
-   an open-source site, possibly unwanted elsewhere. `KILN_DISABLE=1` is proposed; should stripping
-   be the default, with provenance only in preview builds? That would require the editor to run
-   against preview, which is a bigger change.
-3. **Explicit vs automatic Astro provenance** — shipping explicit. Worth deciding now whether the
-   automatic transform is on the roadmap, since it affects how the helper's API should look.
-4. **Content creation UX** — duplicate-an-entry is the safe v1. Full "new entry" needs a schema and
-   a filename convention; which collections should support it first?
-5. **Does the data-file adapter ship before Eleventy?** Argued yes in §16.2; wants a product call.
 
 ---
 
@@ -644,4 +575,3 @@ change that did nothing.
 | **Provenance** | The `data-kiln-src` attribute linking a rendered element back to its source field |
 | **Pointer** | RFC 6901 JSON Pointer identifying a value inside a parsed source file |
 | **Surgical serialisation** | Splicing a value into the original text by byte range, preserving everything else |
-| **Sealed test** | §17.2 — the reference site, deliberately untouched during implementation |

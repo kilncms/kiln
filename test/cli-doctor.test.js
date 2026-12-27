@@ -89,6 +89,19 @@ test('KLN-04 doctor: when GitHub cannot be asked, the name check is skipped rath
   assert.equal(code, 0);
 });
 
+test('doctor: a private GitHub App is a note and never a failed check: it is right for somebody whose sites are all in their own account', () => {
+  const app = 'https://github.com/apps/kiln-test-app';
+  const { out, code } = doctor(healthy({ [app]: { status: 404, body: 'Not Found' } }));
+  assert.match(out, /▸ the GitHub App is private\. That is right when your sites are all in repositories of the account that owns the app/);
+  assert.match(out, /Advanced → Make public/);
+  assert.doesNotMatch(out, /(❌|⚠️).*GitHub App/);
+  assert.match(out, /Kiln is healthy/);
+  assert.equal(code, 0, out);
+  assert.match(doctor(healthy()).out, /✅ GitHub App is public/);
+  // GitHub did not answer: nothing is known, so nothing is said.
+  assert.doesNotMatch(doctor(healthy({ [app]: 'down' })).out, /GitHub App is (private|public)/);
+});
+
 // ─── KLR-08: the worker keeps repository ids and says what it sees ───────────
 
 test('KLR-08 doctor: a private repository that was renamed is caught through the worker, which GitHub alone would not show', () => {

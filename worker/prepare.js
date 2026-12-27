@@ -40,7 +40,7 @@ import { findReactApp, withReactLines, reactBefore, publishInOf } from '../src/r
 const GH = 'https://api.github.com';
 const UA = 'kiln-cloud';
 
-/** Where the editor's files are fetched from: what production runs (ENVIRONMENTS.md, "The release branch"). */
+/** Where the editor's files are fetched from: the `release` branch, which is what production runs. */
 export const RELEASE_BASE = 'https://raw.githubusercontent.com/kilncms/kiln/release';
 export const SETUP_COMMAND = 'npx github:kilncms/kiln#release';
 export const MAX_PAGES = 400;                 // more pages than this is the setup tool's job
