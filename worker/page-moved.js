@@ -15,6 +15,8 @@
  *
  * `t` holds the store's own ways (index.js), so that this file has none.
  */
+import { putSchedule, schedulesNoted, scheduleOf } from './schedules.js';
+
 const COMMENTS_AT_ONCE = 200;      // three questions to the store each
 const SUGGESTIONS_AT_ONCE = 400;
 const TOGETHER = 25;
@@ -78,19 +80,15 @@ export async function carryAlong(env, { repo, from, to, part = 'people', skip = 
     return { moved, next: skip + SUGGESTIONS_AT_ONCE < open.length ? { part: 'suggestions', skip: skip + SUGGESTIONS_AT_ONCE } : { part: 'schedules' } };
   }
   const mine = new Set([repo, ...names]);
-  let cursor;
-  do {
-    const page = await env.KILN.list({ prefix: 'sched:', cursor });
-    for (const k of page.keys) {
-      const v = await env.KILN.get(k.name, 'json');
-      if (!v || !mine.has(v.repo) || v.kind === 'source' || v.path !== from) continue;
-      const keep = t.keepExpiry(k);
-      if (keep === null) continue;
-      await env.KILN.put(k.name, JSON.stringify({ ...v, path: to, desc: v.desc === from ? to : v.desc }), keep);
-      moved++;
-    }
-    cursor = page.list_complete ? null : page.cursor;
-  } while (cursor);
+  for (const s of (await schedulesNoted(env)).all) {
+    if (!mine.has(s.repo)) continue;
+    const v = await scheduleOf(env, s);
+    if (!v || v.kind === 'source' || v.path !== from) continue;
+    const keep = t.keepExpiry(s.key);
+    if (keep === null) continue;
+    await putSchedule(env, s.name, { ...v, path: to, desc: v.desc === from ? to : v.desc }, keep);
+    moved++;
+  }
   return { moved, next: null };
 }
 

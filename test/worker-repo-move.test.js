@@ -49,6 +49,7 @@ function github(names) {
     if (u.origin !== GH) return undefined;
     const p = decodeURIComponent(u.pathname);
     let m;
+    if (p === '/user') return jsonRes({ id: 7, login: 'owner' });
     if ((m = p.match(/^\/repos\/([^/]+\/[^/]+)\/installation$/))) return names[m[1].toLowerCase()] ? jsonRes({ id: 77 }) : undefined;
     if (p === '/app/installations/77/access_tokens' && init.method === 'POST') return jsonRes({ token: 'ghs_installation' }, 201);
     if ((m = p.match(/^\/repos\/([^/]+\/[^/]+)$/)) && init.method === 'GET') {

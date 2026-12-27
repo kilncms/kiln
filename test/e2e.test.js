@@ -44,6 +44,7 @@ function renameable(gh, { id = 4711, admin = true } = {}) {
     name: () => current,
     refuseRename: (fn) => { refuse = fn; },
     handler: async (url, init = {}) => {
+      if (url === 'https://api.github.com/user') return json({ id: 7, login: 'owner' });
       if (url === 'https://api.github.com/app/installations/77/access_tokens') return json({ token: 'installation-token' }, 201);
       const m = /^https:\/\/api\.github\.com\/repos\/([^/]+\/[^/?]+)(.*)$/.exec(url);
       if (!m || !known.has(m[1])) return undefined;

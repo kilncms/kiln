@@ -120,6 +120,7 @@ import { ownerAlertsOn, morningSummary, alertSignInMail, alertNewAddresses } fro
 import { handleGithubWebhook, sweepHosting, publishOwed, previewDecided } from './hosted.js';
 import { VIA_KILN } from './prepare.js';
 import { inKeepOrg, keepsReady, keptStands } from './keeps.js';
+import { liveAccount } from './joins.js';
 import { bringOn } from './bring.js';
 import { waitsForOwner, waitingDone, waitingMoved, sendWaiting, pruneWaiting, suggestionItem, commentItem, ownPath } from './waiting-notices.js';
 import { sweepBrings, sweepRegistrations, sweepRenewals, notePublish, sendCardFailedNotes, writeDailyTotals } from './cloud.js';
@@ -130,6 +131,7 @@ import { addressConfirmOn, usageReceiverOn, prospectsOn, cardFailedNoteOn } from
 import { readPing, receivePing, runPublicNumbers, prunePings, weeklyPing, PING_MAX_BYTES } from './usage.js';
 import { giveBack, pruneGates, take } from './gates.js';
 import { STATIC_SITES, siteAnswersFor } from './whose-address.js';
+import { putSchedule, schedulesNoted, scheduleOf, inTurns, stillMayPush, listedByName, SCHEDULES_A_SITE, SCHEDULES_A_RUN, SITES_A_RUN } from './schedules.js';
 import { connectionGroup, connectionHash, prospectsAsk, pruneProspects, sendWaitingProspects } from './prospects.js';
 import { formsPublic, pruneForms, formsOnlyHost, formsEditor, formsForOwner } from './forms.js';
 import { readBodyCapped, readBytesCapped } from './body.js';   // the body read with a cap on its size (also forms.js)
@@ -1666,11 +1668,48 @@ export { pathInScope, isSensitivePath, normalizePaths, keyInScope, apiPageFilter
 // sched:<id> → { repo, path, branch, content(b64), message, at, desc, by }
 // A cron tick commits every due entry using the App installation token.
 
-/** Who a schedule is filed as. A kept owner is filed under their own name, with the account whose site it is, so the change goes out as theirs. */
-function schedAuthor(actor) {
+/**
+ * Who a schedule is filed as. A kept owner is filed under their own name, with the account whose site it is, so the
+ * change goes out as theirs. Somebody signed in with GitHub is filed with their GitHub name and number (`gh`): whether
+ * they may still change the repository is asked again when it goes out (stillMayPush). Null when GitHub does not say who
+ * they are: nothing is scheduled then, because nobody could ask later.
+ */
+async function schedAuthor(request, env, repo, actor) {
   if (actor.kept) return { by: actor.kept.name, byEmail: actor.kept.email || undefined, admin: true, kept: actor.kept.account_id };
-  return { by: actor.name, byEmail: actor.email, admin: !!actor.admin };
+  if (!actor.admin) return { by: actor.name, byEmail: actor.email, admin: false };
+  const asking = await askingToken(request, env, repo), sess = asking?.owner?.sess;
+  let gh = Number.isInteger(sess?.uid) && typeof sess.login === 'string' && sess.login ? { id: sess.uid, login: sess.login } : null;
+  if (!gh && asking?.token) {
+    try {
+      const r = await fetch(`${GH}/user`, { headers: { Authorization: `Bearer ${asking.token}`, Accept: 'application/vnd.github+json', 'User-Agent': UA } });
+      const u = r.ok ? await r.json() : null;
+      if (u && Number.isInteger(u.id) && typeof u.login === 'string') gh = { id: u.id, login: u.login };
+    } catch { /* said below */ }
+  }
+  return gh ? { by: actor.name, byEmail: actor.email, admin: true, gh } : null;
 }
+
+/**
+ * May a publish be scheduled for this repository, filed under `home`? Null, or the answer that says why not. On Kiln
+ * Cloud it has to be a site there whose plan has not ended (a service somebody runs themselves has no list of sites),
+ * and a site holds so many at a time.
+ */
+async function scheduleRefused(env, repo, home, names) {
+  if (env.kiln_cloud && !listedByName(repo) && !listedByName(home)) {
+    if (await repoPlanEnded(env, repo) || await repoPlanEnded(env, home)) return json({ error: PLAN_ENDED_NO_PUBLISH, code: 'plan_ended' }, 403);
+    let row;
+    try { row = await env.kiln_cloud.prepare('SELECT id FROM sites WHERE lower(repo) IN (lower(?), lower(?)) LIMIT 1').bind(String(repo), String(home)).first(); }
+    catch { return json({ error: 'This cannot be scheduled right now. Please try again in a minute.', code: 'try_again' }, 503); }
+    if (!row) return json({ error: 'Publishing at a set time needs a site on Kiln Cloud, and this repository is not one of them.', code: 'not_on_cloud' }, 403);
+  }
+  if (kvKeptLight(env)) return null;   // one owner's own service: a listing for every schedule is not worth it there
+  const mine = new Set([repo, home, ...names]);
+  if ((await schedulesNoted(env)).all.filter(s => mine.has(s.repo)).length >= SCHEDULES_A_SITE) {
+    return json({ error: `This site already has ${SCHEDULES_A_SITE} changes waiting to be published, which is the most it can hold. Cancel one, or wait until one has gone out.`, code: 'too_many_waiting' }, 409);
+  }
+  return null;
+}
+const WHO_IS_IT = 'GitHub did not say who you are just now, so nothing was scheduled. Please try again in a minute.';
 /** The author's address on a scheduled change: a kept owner's own, and the editors' shared one for everybody else. */
 const schedEmail = (v) => (v && v.kept && v.byEmail) || EDITOR_COMMIT_EMAIL;
 
@@ -1772,9 +1811,13 @@ async function scheduleCreate(request, env) {
   const id = crypto.randomUUID().replaceAll('-', '');
   // Filed under the name the repository's things are under, which is not
   // always the one this site's config has (a renamed repository).
-  const { home } = await shelf(env, repo);
-  await env.KILN.put(`sched:${id}`,
-    JSON.stringify({ repo: home, path, branch, edits: edits || null, content: edits ? null : content, message: message || 'Scheduled publish (via Kiln)', at: when, desc: desc || path, ...schedAuthor(actor) }),
+  const { home, names } = await shelf(env, repo);
+  const no = await scheduleRefused(env, repo, home, names);
+  if (no) return no;
+  const author = await schedAuthor(request, env, repo, actor);
+  if (!author) return json({ error: WHO_IS_IT, code: 'try_again' }, 503);
+  await putSchedule(env, `sched:${id}`,
+    { repo: home, path, branch, edits: edits || null, content: edits ? null : content, message: message || 'Scheduled publish (via Kiln)', at: when, desc: desc || path, ...author },
     { expirationTtl: Math.ceil((when - Date.now()) / 1000) + 14 * 24 * 3600 });
   await noteCronWork(env, when);
   return json({ ok: true, id, at: when });
@@ -1805,11 +1848,15 @@ async function scheduleSourceCreate(request, env, body) {
   const when = Date.parse(at);
   if (!when || when < Date.now() - 60000 || when > Date.now() + 366 * 24 * 3600 * 1000) return json({ error: 'bad time' }, 400);
   const id = crypto.randomUUID().replaceAll('-', '');
-  const { home } = await shelf(env, repo);
+  const { home, names } = await shelf(env, repo);
+  const no = await scheduleRefused(env, repo, home, names);
+  if (no) return no;
+  const author = await schedAuthor(request, env, repo, actor);
+  if (!author) return json({ error: WHO_IS_IT, code: 'try_again' }, 503);
   const edits = v.cleanEdits.map(({ was, ...e }) => e);
-  await env.KILN.put(`sched:${id}`,
-    JSON.stringify({ repo: home, kind: 'source', adapter: v.adapter.id, path: v.file, branch, edits, message: `Scheduled publish: ${v.file} (via Kiln)`,
-      at: when, desc: typeof desc === 'string' && desc.trim() ? desc.trim().slice(0, 200) : v.file, ...schedAuthor(actor) }),
+  await putSchedule(env, `sched:${id}`,
+    { repo: home, kind: 'source', adapter: v.adapter.id, path: v.file, branch, edits, message: `Scheduled publish: ${v.file} (via Kiln)`,
+      at: when, desc: typeof desc === 'string' && desc.trim() ? desc.trim().slice(0, 200) : v.file, ...author },
     { expirationTtl: Math.ceil((when - Date.now()) / 1000) + 14 * 24 * 3600 });
   await noteCronWork(env, when);
   return json({ ok: true, id, at: when });
@@ -1821,15 +1868,11 @@ async function scheduleList(request, env, url) {
   if (!actor) return json({ error: 'forbidden' }, 403);
   const mine = new Set([repo, ...(await shelf(env, repo)).names]);
   const out = [];
-  let cursor;
-  do {
-    const page = await env.KILN.list({ prefix: 'sched:', cursor });
-    for (const k of page.keys) {
-      const v = await env.KILN.get(k.name, 'json');
-      if (v && mine.has(v.repo)) out.push({ id: k.name.slice(6), at: v.at, desc: v.desc, path: v.path, by: v.by, kind: v.kind === 'source' ? 'source' : 'page' });
-    }
-    cursor = page.list_complete ? null : page.cursor;
-  } while (cursor);
+  for (const s of (await schedulesNoted(env)).all) {
+    if (!mine.has(s.repo)) continue;
+    const v = await scheduleOf(env, s);
+    if (v) out.push({ id: s.name.slice(6), at: v.at, desc: v.desc, path: v.path, by: v.by, kind: v.kind === 'source' ? 'source' : 'page' });
+  }
   return json({ schedules: out.sort((a, b) => a.at - b.at) });
 }
 
@@ -1878,127 +1921,153 @@ async function runDueSchedules(env) {
   const due = new Map();
   const gone = new Set();
   const drop = async (name) => { await env.KILN.delete(name); gone.add(name); };
-  let cursor;
-  do {
-    const page = await env.KILN.list({ prefix: 'sched:', cursor });
-    for (const k of page.keys) {
-      let v = await env.KILN.get(k.name, 'json');
+  // Every schedule by its note; only those that are due, or have to be filed under a new name, are read.
+  const { all, missed } = await schedulesNoted(env);
+  const ready = [];
+  for (const s of all) {
+    const move = moving.get(s.repo);
+    if (move) {
+      const v = await scheduleOf(env, s);
       if (!v) continue;
-      const move = moving.get(v.repo);
-      if (move) {
-        v = { ...v, repo: move.to };
-        const keep = keepExpiry(k);
-        if (keep !== null) await env.KILN.put(k.name, JSON.stringify(v), keep);
+      Object.assign(s, { v: { ...v, repo: move.to }, repo: move.to });
+      const keep = keepExpiry(s.key);
+      if (keep !== null) await putSchedule(env, s.name, s.v, keep);
+    }
+    if (s.at > Date.now()) { want(s.at); continue; }
+    due.set(s.name, s.at);
+    ready.push(s);
+  }
+  // One of each site in turn, and so many in a run: no site's schedules can keep another's from going out.
+  const ended = new Map();
+  let did = 0;
+  for (const s of inTurns(ready)) {
+    const k = s.key;
+    // A Cloud site whose plan has ended publishes nothing, as it edits
+    // nothing. The schedule is held, not deleted: renewed within its 14-day
+    // expiry, it goes out on the next run; otherwise it expires on its own.
+    if (!ended.has(s.repo)) {
+      if (ended.size >= SITES_A_RUN) { want(Date.now()); continue; }
+      ended.set(s.repo, await repoPlanEnded(env, s.repo));
+    }
+    if (ended.get(s.repo)) { console.log(`[kiln-cron] ${k.name} held: the site's plan has ended`); continue; }
+    if (did >= SCHEDULES_A_RUN) { want(Date.now()); break; }
+    did++;
+    const v = await scheduleOf(env, s);
+    if (!v) continue;
+    // Scheduled by the owner of a site whose files Kiln keeps: it goes out,
+    // in their name, for as long as that account's site row stands. When the
+    // row is gone it never goes out, and when the database cannot be asked
+    // it waits for the next run.
+    if (v.kept) {
+      // Held to what their /gh proxy writes, here as when it was made: a
+      // schedule stored before that rule was asked at /schedule never goes out.
+      if (!keptFileWriteAllowed(v.path)) { console.log(`[kiln-cron] ${k.name} not published: Kiln does not change that file for the owner of a site it keeps`); await drop(k.name); continue; }
+      let stands = await keptStands(env, { repo: v.repo, account_id: v.kept });
+      if (stands === false) {
+        // Two accounts of one person made one since (joins.js): the site is on the one that stands now.
+        try { const now = await liveAccount(env, v.kept); if (now && now !== v.kept) stands = await keptStands(env, { repo: v.repo, account_id: now }); }
+        catch { stands = null; }
       }
-      if (v.at > Date.now()) { want(Number(v.at)); continue; }
-      due.set(k.name, Number(v.at) || 0);
-      // A Cloud site whose plan has ended publishes nothing, as it edits
-      // nothing. The schedule is held, not deleted: renewed within its 14-day
-      // expiry, it goes out on the next run; otherwise it expires on its own.
-      if (await repoPlanEnded(env, v.repo)) { console.log(`[kiln-cron] ${k.name} held: the site's plan has ended`); continue; }
-      // Scheduled by the owner of a site whose files Kiln keeps: it goes out,
-      // in their name, for as long as that account's site row stands. When the
-      // row is gone it never goes out, and when the database cannot be asked
-      // it waits for the next run.
-      if (v.kept) {
-        // Held to what their /gh proxy writes, here as when it was made: a
-        // schedule stored before that rule was asked at /schedule never goes out.
-        if (!keptFileWriteAllowed(v.path)) { console.log(`[kiln-cron] ${k.name} not published: Kiln does not change that file for the owner of a site it keeps`); await drop(k.name); continue; }
-        const stands = await keptStands(env, { repo: v.repo, account_id: v.kept });
-        if (stands === null) continue;
-        if (!stands && await env.KILN.get(`carry:${v.repo}`)) { want(Date.now()); continue; }   // its site is moving to its owner's repository this minute, and takes it along
-        if (!stands) { console.log(`[kiln-cron] ${k.name} not published: the site it was scheduled for is no longer on Kiln`); await drop(k.name); continue; }
-      }
-      // Whatever answers to the stored name now must be the repository the
-      // schedule was made for. If the name has changed hands, the schedule
-      // waits where it is: for its site to say where the repository went, or
-      // for its expiry.
-      let target;
-      try { target = await publishName(env, v.repo); } catch { continue; }
-      if (!target) { console.log(`[kiln-cron] ${k.name} not published: its repository's name now answers as another repository`); continue; }
-      // Re-validate scope at fire time. A non-admin editor's access may have been
-      // narrowed or their scope changed since they scheduled this (peopleUpsert
-      // purges live sessions but leaves schedules); enforce the CURRENT scope so a
-      // revoked path can't still publish. `admin === false` is stored explicitly;
-      // legacy records without the field are left alone (can't retro-check).
-      let sectionKeys = null;   // the author's CURRENT section limit, if any
-      if (v.admin === false) {
-        const people = await getPeople(env, v.repo);
-        const p = people.find(x => x.email === v.byEmail && x.role === 'editor');
-        if (p && hasSectionLimit(p.keys)) sectionKeys = p.keys;
-        const kindOk = v.kind === 'source' ? !!getAdapter(v.adapter)?.canEdit(v.path) : isHtmlPath(v.path);
-        // Made suggest-only or comment-only, or no longer allowed to schedule,
-        // since this was set: it does not go out.
-        const mayStillPublish = p && p.mode !== 'suggest' && p.mode !== 'review' && hasGrant(p, 'schedule');
-        const kept = v.kind === 'source' ? sourcePathSensitive(v.path, isSensitivePath) : isSensitivePath(v.path);
-        // Limited to some parts of pages since: a content file holds none of them (refuseSourcePath in source.js).
-        if (!p || !mayStillPublish || kept || !pathInScope(v.path, p.paths) || !kindOk || (sectionKeys && v.kind === 'source')) {
-          await drop(k.name);
-          continue;
-        }
-      }
-      // Content files: the same checks and the same commit as /source/commit.
-      if (v.kind === 'source') {
-        try {
-          const h = await installationHeaders(env, target);
-          if (!h) continue;
-          const vs = validateSourceRequest({ file: v.path, edits: v.edits, adapter: v.adapter, actor: { name: v.by, admin: !sectionKeys, keys: sectionKeys || [] } }, { isSensitivePath, pathInScope });
-          if (vs.error) { console.log(`[kiln-cron] ${k.name} not published: ${vs.error}`); await publishNotTaken(env, target, 'scheduled'); await drop(k.name); continue; }
-          const r = await commitSourceEdits(h, target, v.branch, vs, { message: v.message, author: `${v.by} (via Kiln, scheduled)`, email: schedEmail(v) });
-          if (r.status === 200 || r.status === 422 || r.status === 404) await drop(k.name);
-          if (r.status === 200 && !r.body.unchanged && !KILN_BRANCH_RE.test(String(v.branch))) await notePublish(env, target, { by: v.admin === false ? 'editor' : 'person', scheduled: true });
-          if (r.status === 422 || r.status === 404) await publishNotTaken(env, target, 'scheduled');   // given up: it cannot be applied (problems.js)
-          if (r.status !== 200) console.log(`[kiln-cron] ${k.name}: ${r.body.error}`);
-        } catch (err) {
-          console.error('[kiln-cron]', k.name, err);
-        }
+      if (stands === null) continue;
+      if (!stands && await env.KILN.get(`carry:${v.repo}`)) { want(Date.now()); continue; }   // its site is moving to its owner's repository this minute, and takes it along
+      if (!stands) { console.log(`[kiln-cron] ${k.name} not published: the site it was scheduled for is no longer on Kiln`); await drop(k.name); continue; }
+    }
+    // Whatever answers to the stored name now must be the repository the
+    // schedule was made for. If the name has changed hands, the schedule
+    // waits where it is: for its site to say where the repository went, or
+    // for its expiry.
+    let target;
+    try { target = await publishName(env, v.repo); } catch { continue; }
+    if (!target) { console.log(`[kiln-cron] ${k.name} not published: its repository's name now answers as another repository`); continue; }
+    // Scheduled by somebody signed in with GitHub: only while they may still change the repository. One who was
+    // taken off it since does not publish by what they left waiting. When GitHub cannot say, it waits for the next run.
+    if (v.gh) {
+      let may = null;
+      try { const h = await installationHeaders(env, target); may = h && await stillMayPush(h, target, v.gh); } catch { /* the next run asks again */ }
+      if (may === false) { console.log(`[kiln-cron] ${k.name} not published: whoever scheduled it may no longer change the repository`); await drop(k.name); continue; }
+      if (!may) continue;
+    }
+    // Re-validate scope at fire time. A non-admin editor's access may have been
+    // narrowed or their scope changed since they scheduled this (peopleUpsert
+    // purges live sessions but leaves schedules); enforce the CURRENT scope so a
+    // revoked path can't still publish. `admin === false` is stored explicitly;
+    // legacy records without the field are left alone (can't retro-check).
+    let sectionKeys = null;   // the author's CURRENT section limit, if any
+    if (v.admin === false) {
+      const people = await getPeople(env, v.repo);
+      const p = people.find(x => x.email === v.byEmail && x.role === 'editor');
+      if (p && hasSectionLimit(p.keys)) sectionKeys = p.keys;
+      const kindOk = v.kind === 'source' ? !!getAdapter(v.adapter)?.canEdit(v.path) : isHtmlPath(v.path);
+      // Made suggest-only or comment-only, or no longer allowed to schedule,
+      // since this was set: it does not go out.
+      const mayStillPublish = p && p.mode !== 'suggest' && p.mode !== 'review' && hasGrant(p, 'schedule');
+      const kept = v.kind === 'source' ? sourcePathSensitive(v.path, isSensitivePath) : isSensitivePath(v.path);
+      // Limited to some parts of pages since: a content file holds none of them (refuseSourcePath in source.js).
+      if (!p || !mayStillPublish || kept || !pathInScope(v.path, p.paths) || !kindOk || (sectionKeys && v.kind === 'source')) {
+        await drop(k.name);
         continue;
       }
+    }
+    // Content files: the same checks and the same commit as /source/commit.
+    if (v.kind === 'source') {
       try {
-        const itok = await installationToken(env, target);
-        if (!itok) continue;
-        const h = { Authorization: `Bearer ${itok}`, Accept: 'application/vnd.github+json', 'User-Agent': UA, 'Content-Type': 'application/json' };
-        const cur = await fetch(`${GH}/repos/${target}/contents/${encodeURIComponent(v.path)}?ref=${v.branch}`, { headers: h });
-        const curJson = cur.ok ? await withContent(h, target, await cur.json()) : null;
-        const sha = curJson ? curJson.sha : undefined;
-        // Field-level edits: re-apply against the CURRENT source so anything
-        // published in the meantime survives (same merge model as live editing).
-        // A raw `content` snapshot is the legacy, lossy path.
-        let content = v.content;
-        if (v.edits) {
-          if (!curJson) continue;   // page vanished — leave the schedule for the next tick
-          const source = utf8FromB64(curJson.content);
-          const { html, applied } = applyEdits(source, v.edits);
-          // The parts it was to change are gone from the page: there is nothing to publish, now or later.
-          if (!applied.length) { console.log(`[kiln-cron] ${k.name} not published: its parts are no longer on the page`); await publishNotTaken(env, target, 'scheduled'); await drop(k.name); continue; }
-          content = b64FromUtf8(html);
-        }
-        // The content guard, on the whole page as it would go out: each part was
-        // checked when this was scheduled, and parts can add up to more.
-        if (v.admin === false) {
-          const bad = checkDocumentWrite(curJson ? utf8FromB64(curJson.content) : null, utf8FromB64(content));
-          if (bad) { console.log(`[kiln-cron] ${k.name} not published: it would add ${bad.split(':')[0]} to the page`); await publishNotTaken(env, target, 'scheduled'); await drop(k.name); continue; }
-        }
-        // Section scope, held again now: the page as it would go out changes
-        // only the parts the author may edit today. Otherwise it never goes out.
-        if (sectionKeys && !KILN_BRANCH_RE.test(String(v.branch))) {
-          const r = sectionWriteRefusal({ keys: sectionKeys }, v.path, { isNew: !curJson, oldB64: curJson?.content, newB64: content });
-          if (r) { console.log(`[kiln-cron] ${k.name} not published: ${r.error}`); await drop(k.name); continue; }
-        }
-        const res = await fetch(`${GH}/repos/${target}/contents/${encodeURIComponent(v.path)}`, {
-          method: 'PUT', headers: h,
-          body: JSON.stringify({ message: v.message, content, branch: v.branch, sha,
-            author: { name: `${v.by} (via Kiln, scheduled)`, email: schedEmail(v) } }),
-        });
-        if (res.ok || res.status === 409) await drop(k.name);
-        if (res.status === 409) await publishNotTaken(env, target, 'scheduled');   // given up (problems.js)
-        if (res.ok && !KILN_BRANCH_RE.test(String(v.branch))) await notePublish(env, target, { by: v.admin === false ? 'editor' : 'person', scheduled: true });
+        const h = await installationHeaders(env, target);
+        if (!h) continue;
+        const vs = validateSourceRequest({ file: v.path, edits: v.edits, adapter: v.adapter, actor: { name: v.by, admin: !sectionKeys, keys: sectionKeys || [] } }, { isSensitivePath, pathInScope });
+        if (vs.error) { console.log(`[kiln-cron] ${k.name} not published: ${vs.error}`); await publishNotTaken(env, target, 'scheduled'); await drop(k.name); continue; }
+        const r = await commitSourceEdits(h, target, v.branch, vs, { message: v.message, author: `${v.by} (via Kiln, scheduled)`, email: schedEmail(v) });
+        if (r.status === 200 || r.status === 422 || r.status === 404) await drop(k.name);
+        if (r.status === 200 && !r.body.unchanged && !KILN_BRANCH_RE.test(String(v.branch))) await notePublish(env, target, { by: v.admin === false ? 'editor' : 'person', scheduled: true });
+        if (r.status === 422 || r.status === 404) await publishNotTaken(env, target, 'scheduled');   // given up: it cannot be applied (problems.js)
+        if (r.status !== 200) console.log(`[kiln-cron] ${k.name}: ${r.body.error}`);
       } catch (err) {
         console.error('[kiln-cron]', k.name, err);
       }
+      continue;
     }
-    cursor = page.list_complete ? null : page.cursor;
-  } while (cursor);
+    try {
+      const itok = await installationToken(env, target);
+      if (!itok) continue;
+      const h = { Authorization: `Bearer ${itok}`, Accept: 'application/vnd.github+json', 'User-Agent': UA, 'Content-Type': 'application/json' };
+      const cur = await fetch(`${GH}/repos/${target}/contents/${encodeURIComponent(v.path)}?ref=${v.branch}`, { headers: h });
+      const curJson = cur.ok ? await withContent(h, target, await cur.json()) : null;
+      const sha = curJson ? curJson.sha : undefined;
+      // Field-level edits: re-apply against the CURRENT source so anything
+      // published in the meantime survives (same merge model as live editing).
+      // A raw `content` snapshot is the legacy, lossy path.
+      let content = v.content;
+      if (v.edits) {
+        if (!curJson) continue;   // page vanished — leave the schedule for the next tick
+        const source = utf8FromB64(curJson.content);
+        const { html, applied } = applyEdits(source, v.edits);
+        // The parts it was to change are gone from the page: there is nothing to publish, now or later.
+        if (!applied.length) { console.log(`[kiln-cron] ${k.name} not published: its parts are no longer on the page`); await publishNotTaken(env, target, 'scheduled'); await drop(k.name); continue; }
+        content = b64FromUtf8(html);
+      }
+      // The content guard, on the whole page as it would go out: each part was
+      // checked when this was scheduled, and parts can add up to more.
+      if (v.admin === false) {
+        const bad = checkDocumentWrite(curJson ? utf8FromB64(curJson.content) : null, utf8FromB64(content));
+        if (bad) { console.log(`[kiln-cron] ${k.name} not published: it would add ${bad.split(':')[0]} to the page`); await publishNotTaken(env, target, 'scheduled'); await drop(k.name); continue; }
+      }
+      // Section scope, held again now: the page as it would go out changes
+      // only the parts the author may edit today. Otherwise it never goes out.
+      if (sectionKeys && !KILN_BRANCH_RE.test(String(v.branch))) {
+        const r = sectionWriteRefusal({ keys: sectionKeys }, v.path, { isNew: !curJson, oldB64: curJson?.content, newB64: content });
+        if (r) { console.log(`[kiln-cron] ${k.name} not published: ${r.error}`); await drop(k.name); continue; }
+      }
+      const res = await fetch(`${GH}/repos/${target}/contents/${encodeURIComponent(v.path)}`, {
+        method: 'PUT', headers: h,
+        body: JSON.stringify({ message: v.message, content, branch: v.branch, sha,
+          author: { name: `${v.by} (via Kiln, scheduled)`, email: schedEmail(v) } }),
+      });
+      if (res.ok || res.status === 409) await drop(k.name);
+      if (res.status === 409) await publishNotTaken(env, target, 'scheduled');   // given up (problems.js)
+      if (res.ok && !KILN_BRANCH_RE.test(String(v.branch))) await notePublish(env, target, { by: v.admin === false ? 'editor' : 'person', scheduled: true });
+    } catch (err) {
+      console.error('[kiln-cron]', k.name, err);
+    }
+  }
   // A due schedule still stored (held, or GitHub could not be reached) is
   // looked at again next run for an hour after it was due; after that, hourly.
   for (const [name, at] of due) if (!gone.has(name) && Date.now() - at < CRON_HELD_RETRY_MS) want(Date.now());
@@ -2009,7 +2078,7 @@ async function runDueSchedules(env) {
   // name any more. A move that began too shortly before this pass may have a
   // schedule the listing did not show yet (MOVE_LIST_LAG_MS): a later pass
   // marks it.
-  for (const [id, to] of new Map([...moving.values()].map(m => [m.id, m.to]))) {
+  for (const [id, to] of missed ? [] : new Map([...moving.values()].map(m => [m.id, m.to]))) {
     const mv = await env.KILN.get(`rmove:${id}`, 'json');
     if (mv && mv.to === to && !(mv.done && mv.done.sched) && began - (Number(mv.at) || 0) > MOVE_LIST_LAG_MS) {
       await env.KILN.put(`rmove:${id}`, JSON.stringify({ ...mv, done: { ...(mv.done || {}), sched: true } }));
@@ -4079,15 +4148,7 @@ async function takePersonOff(env, repo, email) {
   // here is what makes the site's gate turn them away at its next check.
   for (const r of names) await purgeMemberSessions(env, r, addr);
   // Also drop any pending scheduled posts this person created.
-  let scur;
-  do {
-    const page = await env.KILN.list({ prefix: 'sched:', cursor: scur });
-    for (const k of page.keys) {
-      const v = await env.KILN.get(k.name, 'json');
-      if (v && names.has(v.repo) && v.byEmail === addr) await env.KILN.delete(k.name);
-    }
-    scur = page.list_complete ? null : page.cursor;
-  } while (scur);
+  for (const s of (await schedulesNoted(env)).all) if (names.has(s.repo) && s.by === addr) await env.KILN.delete(s.name);
   return { removed: people.length !== had.length };
 }
 
@@ -6404,6 +6465,7 @@ async function anyNaming(env, prefix, names) {
   do {
     const page = await env.KILN.list({ prefix, cursor });
     for (const k of page.keys) {
+      if (typeof k.metadata?.repo === 'string') { if (names.includes(k.metadata.repo)) return true; continue; }   // said beside it, so it need not be read
       const v = await env.KILN.get(k.name, 'json');
       if (v && names.includes(v.repo)) return true;
     }
@@ -6862,11 +6924,12 @@ async function moveNamed(kv, kind, old, to, cursor, cap) {
       continue;
     }
     for (const k of page.keys) {
+      if (typeof k.metadata?.repo === 'string' && !old.has(k.metadata.repo)) continue;   // said beside it (tokens, schedules)
       const v = await kv.get(k.name, 'json');
       if (!v || !old.has(v.repo)) continue;
       if (kind === 'esess') { await kv.delete(k.name); continue; }
       const keep = keepExpiry(k);
-      if (keep !== null) await kv.put(k.name, JSON.stringify({ ...v, repo: to }), { ...keep, ...(kind === 'atok' ? { metadata: { repo: to } } : {}) });
+      if (keep !== null) await kv.put(k.name, JSON.stringify({ ...v, repo: to }), { ...keep, ...(kind === 'atok' || k.metadata ? { metadata: { ...k.metadata, repo: to } } : {}) });
     }
     if (page.list_complete || !page.cursor) return { done: true };
     cursor = page.cursor;

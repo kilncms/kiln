@@ -183,7 +183,7 @@ test('a link changed on a schedule: held to the rules when it goes out, and to w
     const made = await withFetch(gh.handler, () => call(env, 'POST', '/schedule', { body: { repo: REPO, at: new Date(Date.now() + 36e5).toISOString(), source: { adapter: 'react', file: WORDS, edits: [{ pointer: '/linkTo/href', value, key: 'k', type: 'text' }, { pointer: '/link', value: 'Drinks', key: 'w' }] } } }));
     assert.equal(made.status, 200, JSON.stringify(made.json));
     const key = [...env.KILN.map.keys()].find(k => k.startsWith('sched:'));
-    env.KILN.map.set(key, JSON.stringify({ ...JSON.parse(env.KILN.map.get(key)), at: Date.now() - 1000 }));
+    env.KILN.map.set(key, JSON.stringify({ ...JSON.parse(env.KILN.map.get(key)), at: Date.now() - 1000 })); env.KILN.noted.get(key).at = Date.now() - 1000;
     env.KILN.map.set(`people:${REPO}`, JSON.stringify([{ ...person, keys }]));
     await withFetch(gh.handler, () => worker.scheduled({}, env));
     const w = JSON.parse(gh.read(WORDS));
