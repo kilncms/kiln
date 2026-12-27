@@ -6,6 +6,13 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.22.1] - 2026-12-26
+
+### Changed
+- **The card after the first publish in the demo is in plain words.** It said "That was a Git commit" and showed the commit
+  message. It now says "That’s it. Your change is live.", that only the visitor sees it in the demo, and what happens on a
+  website of their own. After Undo it no longer speaks of commits either. Sites with Kiln on them never showed this card.
+
 ## [0.22.0] - 2026-12-26
 
 ### Added

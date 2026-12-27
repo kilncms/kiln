@@ -2,7 +2,7 @@
 /**
  * demo-video — record the first minute of Kiln as a short video anyone can
  * watch: arrive on the demo, click the headline, type three words, see the
- * publish sheet with before and after, publish, "That was a Git commit", Undo.
+ * publish sheet with before and after, publish, "That’s it. Your change is live.", Undo.
  *
  *   node scripts/demo-video.mjs --site <folder of the demo site> --out <folder for the videos>
  *   node scripts/demo-video.mjs http://localhost:8774/ --out <folder>      (a site you already serve)
@@ -280,13 +280,13 @@ async function record(browser, name, url, rawDir) {
   await go.waitFor({ state: 'visible', timeout: 5000 });
   await sleep(page, 2600);                        // long enough to read both lines
 
-  // ── publish: "That was a Git commit" ───────────────────────────────────────
+  // ── publish: "That’s it. Your change is live." ─────────────────────────────
   mark('publish');
   await press(go, { lead: 480 });
   const card = page.locator('#kiln-guide-card');
   await card.waitFor({ state: 'visible', timeout: 5000 });
   const said = (await card.locator('h3').innerText()).trim();
-  if (said !== 'That was a Git commit') throw new Error(`the card says "${said}"`);
+  if (said !== 'That’s it. Your change is live.') throw new Error(`the card says "${said}"`);
   if (!cut.touch) {                               // off the card it would sit on
     const c = await card.boundingBox();
     await glide({ x: Math.min(cut.width - 60, c.x + c.width + 90), y: c.y + c.height + 6 }, 420);

@@ -3,13 +3,12 @@
  *
  * Small pure helpers behind the always-visible Publish button, plus the
  * three-step guide the public demo shows a first-time visitor (sandbox mode
- * only): click a heading and type → publish it → "That was a Git commit".
+ * only): click a heading and type → publish it → "That’s it. Your change is live."
  *
  * Editor chrome only — main.js hands its seams in via initGuide(deps), the
  * same pattern as palette.js and suggest.js. Everything the guide shows that
  * came from the page goes through textContent, never innerHTML.
  */
-import { undoMessage } from './undo-publish.js';
 import { shortWords } from './keyboard.js';
 
 /** Label for a Publish control: "Publish", "Publish 1 edit", "Publish 3 edits". */
@@ -105,33 +104,34 @@ export function guideStep({ done = false, published = false, undone = false, unp
  * What the last card says. After a publish: what was just saved. After Undo
  * took that publish back: that the edit is on the page again, not published.
  * `invited` is an editor on a real site, who is told what happened to their
- * change, not what Git is or where to get Kiln. `diff` is whether the card
- * shows the before and after texts; `message` is the commit message it shows,
- * or null for none. `edits` is how many edits Undo brought back. `source` is
- * a publish to the content files of a site that has to rebuild.
+ * change, not where to get Kiln. Nobody is told about Git or commits: a shop
+ * owner trying the demo has no use for the words. `diff` is whether the card
+ * shows the before and after texts. `edits` is how many edits Undo brought
+ * back. `source` is a publish to the content files of a site that has to
+ * rebuild.
  */
-export function guideCardCopy({ invited = false, undone = false, edits = 1, message = '', source = false } = {}) {
+export function guideCardCopy({ invited = false, undone = false, edits = 1, source = false } = {}) {
   // A site a generator builds: the change is saved to its content, and it is
   // live only once the site has rebuilt. Nothing here may say "published".
   if (source && !undone) {
-    return { title: 'That is saved', diff: true, message: null,
+    return { title: 'That is saved', diff: true,
       sub: 'Your change is saved to the site’s content, and the site is rebuilding with it. It goes live when that is done, usually in a minute or two. Every version is kept, so nothing is lost for good.' };
   }
   if (undone) {
     const many = edits > 1;
     const title = many ? 'Your edits are back, not published' : 'Your edit is back, not published';
     return invited
-      ? { title, diff: false, message: null,
+      ? { title, diff: false,
         sub: many ? 'Undo took that publish back. Your changes are on this page again, and you can publish them when they are ready.'
           : 'Undo took that publish back. Your change is on this page again, and you can publish it when it is ready.' }
-      : { title, diff: false, message: undoMessage(message),
-        sub: 'Undo took that publish back. On your own site, Undo is one more commit that puts the page as it was, so both versions stay in the history.' };
+      : { title, diff: false,
+        sub: 'Undo took that publish back. It works the same on your own website, and both versions are kept.' };
   }
   return invited
-    ? { title: 'That is published', diff: true, message: null,
+    ? { title: 'That is published', diff: true,
       sub: 'Your change is saved to the site and goes live in about a minute. For ten seconds you can undo it, and every version is kept, so nothing is lost for good.' }
-    : { title: 'That was a Git commit', diff: true, message,
-      sub: 'A commit is a saved change with a note. On your own site, Kiln saves each edit to your GitHub repository this way, and your host puts it live in about a minute.' };
+    : { title: 'That’s it. Your change is live.', diff: true,
+      sub: 'In this demo only you can see it. On your own website everyone sees it in about a minute, and every version is kept, so you can always go back.' };
 }
 
 const squash = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
@@ -251,7 +251,7 @@ export const START_LABEL = 'Put Kiln on my site';
 
 let deps = null;        // { cfg, mobileMq, unpublished(), publishButton(), cardGone()? }
 let done = false;       // skipped or finished: nothing more on this page load
-let published = null;   // { before, after, message } once the visitor has published
+let published = null;   // { before, after, source? } once the visitor has published
 let undone = 0;         // …and then took that publish back with Undo: how many edits came back
 let tip = null;         // the step 1 / step 2 bubble
 let tipStep = 0;
@@ -325,7 +325,7 @@ export function guideWaiting() {
   return !!deps && !done && !published;
 }
 
-/** The visitor published: `info` is { before, after, message } for the last card. */
+/** The visitor published: `info` is { before, after, source? } for the last card. */
 export function guidePublished(info) {
   if (!deps || done || published) return;
   published = info;
@@ -567,7 +567,7 @@ function showCard() {
   }
   card.dataset.kind = kind;
   const invited = deps.audience === 'editor';
-  const copy = guideCardCopy({ invited, undone: undone > 0, edits: undone, message: published.message, source: !!published.source });
+  const copy = guideCardCopy({ invited, undone: undone > 0, edits: undone, source: !!published.source });
   const title = el('h3', null, copy.title);
   title.id = 'kiln-guide-title';
   const sub = el('p', 'kiln-guide-sub', copy.sub);
@@ -579,11 +579,6 @@ function showCard() {
     diff.append(el('span', 'kiln-guide-label', 'Before'), el('span', 'kiln-guide-before', snip.before || '(empty)'),
       el('span', 'kiln-guide-label', 'After'), el('span', 'kiln-guide-after', snip.after || '(empty)'));
     parts.push(diff);
-  }
-  if (copy.message) {
-    const msg = el('div', 'kiln-guide-msg');
-    msg.append(el('span', 'kiln-guide-label', 'Commit message'), el('code', null, copy.message));
-    parts.push(msg);
   }
   const acts = el('div', 'kiln-guide-acts');
   const go = el('a', invited ? 'kiln-btn-ghost' : 'kiln-btn-publish', invited ? 'Read the guide' : START_LABEL);
@@ -630,13 +625,10 @@ function guideCss(mobileMq) {
 @keyframes kilnguidecard{from{opacity:0}to{opacity:1}}
 #kiln-guide-card h3{margin:0 0 6px;font:700 17px/1.3 var(--kiln-font);letter-spacing:-.01em;color:#fff}
 .kiln-guide-sub{margin:0 0 14px;color:#9ca3af;font-size:13px;line-height:1.5}
-.kiln-guide-diff{display:grid;grid-template-columns:auto 1fr;gap:6px 12px;align-items:baseline;margin:0 0 12px}
+.kiln-guide-diff{display:grid;grid-template-columns:auto 1fr;gap:6px 12px;align-items:baseline;margin:0 0 16px}
 .kiln-guide-label{font:600 9.5px var(--kiln-font);letter-spacing:.09em;text-transform:uppercase;color:#9ca3af;white-space:nowrap}
 .kiln-guide-before{color:#9ca3af;text-decoration:line-through;overflow-wrap:anywhere}
 .kiln-guide-after{color:#fff;font-weight:600;overflow-wrap:anywhere}
-.kiln-guide-msg{display:flex;flex-direction:column;gap:5px;margin:0 0 16px}
-.kiln-guide-msg code{display:block;background:rgba(255,255,255,.08);color:#d6d8e1;border-radius:9px;padding:9px 11px;
-  font:12px/1.45 ui-monospace,Menlo,monospace;overflow-wrap:anywhere}
 .kiln-guide-acts{display:flex;flex-wrap:wrap;gap:8px}
 #kiln-guide-card a.kiln-btn-publish{display:inline-flex;align-items:center;color:#fff;text-decoration:none}
 #kiln-guide-card a.kiln-btn-ghost{display:inline-flex;align-items:center;text-decoration:none}

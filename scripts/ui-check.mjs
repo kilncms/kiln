@@ -760,10 +760,10 @@ async function run(browser, size, firstVisit) {
     const card = page.locator('#kiln-guide-card');
     await card.waitFor({ state: 'visible', timeout: 3000 }).catch(() => {});
     const text = (await card.count()) ? await read(card) : '';
-    check(scope, 'guide step 3 is titled "That was a Git commit"', /^That was a Git commit/.test(text));
+    check(scope, 'guide step 3 says the change is live', /^That’s it\. Your change is live\./.test(text), text.slice(0, 80));
     check(scope, 'guide step 3 shows the old and the new text', text.toLowerCase().includes(`before ${before} after ${before} hello`.toLowerCase()),
-      (/before .* commit message/i.exec(text) || [''])[0].slice(0, 120));
-    check(scope, 'guide step 3 shows the commit message', /Edit [\w./-]+: [\w-]+ \(via Kiln\)/.test(text), (/Edit .*\(via Kiln\)/.exec(text) || [''])[0]);
+      (/before .*/i.exec(text) || [''])[0].slice(0, 120));
+    check(scope, 'guide step 3 says nothing of Git or commits', !/\bgit|commit/i.test(text), (/.{0,30}(\bgit|commit).{0,30}/i.exec(text) || [''])[0]);
     const link = card.getByRole('link', { name: 'Put Kiln on my site' });
     check(scope, 'guide step 3 links to the get-started page', (await link.count()) === 1 && (await link.getAttribute('href')) === 'https://kilncms.com/get-started.html');
     if (await card.count()) {
@@ -775,14 +775,14 @@ async function run(browser, size, firstVisit) {
       check(scope, 'guide step 3 covers none of pencil, banner, status', clear);
     }
     await shot('guide-3');
-    // Undo with the card still up: it must stop saying a commit happened.
+    // Undo with the card still up: it must stop saying the change is live.
     if (await undoBtn.count()) {
       check(scope, 'Undo can be pressed while guide step 3 is up', ...Object.values(await hit(undoBtn)));
       await press(undoBtn);
       await page.waitForTimeout(450);
       const after = (await card.count()) ? await read(card) : '';
-      check(scope, 'after Undo the card says the edit is back, not published', /^Your edit is back, not published/.test(after) && !/That was a Git commit/.test(after), after.slice(0, 80));
-      check(scope, 'after Undo the card names the commit an undo makes', /Undo "Edit [\w./-]+: [\w-]+" \(via Kiln\)/.test(after), (/Undo ".*\(via Kiln\)/.exec(after) || [''])[0]);
+      check(scope, 'after Undo the card says the edit is back, not published', /^Your edit is back, not published/.test(after) && !/Your change is live/.test(after), after.slice(0, 80));
+      check(scope, 'after Undo the card says nothing of Git or commits', !/\bgit|commit/i.test(after), after.slice(0, 160));
       const again = page.getByRole('button', { name: /^Publish/ }).filter({ visible: true }).first();
       check(scope, 'after Undo the edit is on the page, unpublished', (await again.count()) === 1 && (await again.textContent()).trim() === 'Publish 1 edit' && (await read(heading)) === `${before} Hello`);
       if (await card.count()) {

@@ -86,35 +86,37 @@ test('guideStep: after Undo the last card stays only while the edit it brought b
 });
 
 test('the last card: after a publish it says what was saved', () => {
-  const demo = guideCardCopy({ message: 'Edit index.html: hero_headline (via Kiln)' });
-  assert.equal(demo.title, 'That was a Git commit');
+  const demo = guideCardCopy();
+  assert.equal(demo.title, 'That’s it. Your change is live.');
   assert.equal(demo.diff, true);
-  assert.equal(demo.message, 'Edit index.html: hero_headline (via Kiln)');
-  const invited = guideCardCopy({ invited: true, message: 'Edit index.html: hero_headline (via Kiln)' });
+  // In the demo "live" is true for the visitor alone, and the card says so.
+  assert.match(demo.sub, /only you can see it/);
+  assert.match(demo.sub, /On your own website everyone sees it in about a minute/);
+  const invited = guideCardCopy({ invited: true });
   assert.equal(invited.title, 'That is published');
   assert.equal(invited.diff, true);
-  assert.equal(invited.message, null);
-  assert.doesNotMatch(invited.title + invited.sub, /Git|commit/i);
 });
 
-test('the last card: after Undo it says the edit is back, not published, and no longer that a commit happened', () => {
+test('the last card never speaks of Git, commits or repositories, to anybody', () => {
+  for (const invited of [false, true]) for (const undone of [false, true]) for (const source of [false, true]) for (const edits of [1, 2]) {
+    const card = guideCardCopy({ invited, undone, source, edits });
+    assert.doesNotMatch(card.title + ' ' + card.sub, /\bgit|commit|repositor/i);
+    assert.equal('message' in card, false, 'no commit message on the card');
+  }
+});
+
+test('the last card: after Undo it says the edit is back, not published, and no longer that the change is live', () => {
   for (const invited of [false, true]) {
-    const card = guideCardCopy({ invited, undone: true, message: 'Edit index.html: hero_headline (via Kiln)' });
+    const card = guideCardCopy({ invited, undone: true });
     assert.equal(card.title, 'Your edit is back, not published');
-    assert.doesNotMatch(card.title + ' ' + card.sub, /That was a Git commit|That is published|goes live|is saved to/);
+    assert.doesNotMatch(card.title + ' ' + card.sub, /Your change is live|That is published|goes live|is saved to/);
     assert.doesNotMatch(card.sub, /\bedits\b|\bchanges\b/);
     assert.match(card.sub, /^Undo took that publish back\./);
     // The before and after pair described the publish that is no longer there.
     assert.equal(card.diff, false);
   }
-  // The demo teaches what Undo is on a real site: one more commit, named as History names it.
-  const demo = guideCardCopy({ undone: true, message: 'Edit index.html: hero_headline (via Kiln)' });
-  assert.equal(demo.message, 'Undo "Edit index.html: hero_headline" (via Kiln)');
-  assert.match(demo.sub, /one more commit/);
-  // An invited editor is not told about Git.
-  const invited = guideCardCopy({ invited: true, undone: true, message: 'Edit index.html: hero_headline (via Kiln)' });
-  assert.equal(invited.message, null);
-  assert.doesNotMatch(invited.sub, /Git|commit/i);
+  // The demo says what Undo does on a real site.
+  assert.match(guideCardCopy({ undone: true }).sub, /the same on your own website, and both versions are kept/);
   // Several edits came back: the card counts them the way the status line does.
   for (const who of [false, true]) assert.equal(guideCardCopy({ invited: who, undone: true, edits: 2 }).title, 'Your edits are back, not published');
   assert.match(guideCardCopy({ invited: true, undone: true, edits: 3 }).sub, /Your changes are on this page again, and you can publish them/);

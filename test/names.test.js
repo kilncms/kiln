@@ -141,10 +141,9 @@ test('names: the last card of the guide puts itself away, and an invited editor 
   assert.match(later, /else finish\(\);/);
   assert.equal(/:hover/.test(later.replace(/\/\*[\s\S]*?\*\//g, '')), false, 'a pointer resting where it last clicked must not keep the card up');
   assert.match(guide, /function finish\(\) \{\s*\n\s*done = true;\s*\n\s*clearTimeout\(cardTimer\);/);
-  // "That was a Git commit" is for the buyer in the demo; an invited editor on a real site gets other words
-  const invited = guideCardCopy({ invited: true, message: 'Edit index.html: hero_headline (via Kiln)' });
+  // "Your change is live" is for the visitor in the demo; an invited editor on a real site gets other words
+  const invited = guideCardCopy({ invited: true });
   assert.equal(invited.title, 'That is published');
-  assert.equal(invited.message, null);
   assert.equal(/Git|commit|repo/i.test(`${invited.title} ${invited.sub}`), false);
-  assert.equal(guideCardCopy({ invited: false, message: 'm' }).title, 'That was a Git commit');
+  assert.equal(guideCardCopy({ invited: false }).title, 'That’s it. Your change is live.');
 });
