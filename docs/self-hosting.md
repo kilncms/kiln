@@ -333,7 +333,9 @@ and it's mostly just configuration:
   ALLOWED_ORIGINS = "https://client-a.com,https://client-b.com,https://your-own-site.com"
   ```
 
-  Adding a site later means adding its origin here and deploying again.
+  Adding a site later means adding its origin here and deploying again. The wizard
+  does that for you: run it in the next site's folder, and when it finds the worker in
+  your Cloudflare account, choose to use it and give the folder of its `wrangler.toml`.
 
 - **Each site's `kiln-config.js`** names its own repo and points `worker:` at the
   same worker URL.

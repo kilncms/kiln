@@ -16,7 +16,7 @@
  * opens the right page and WAITS, verifying each click before moving on.
  */
 import { execSync, spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync, mkdirSync, cpSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync, mkdirSync, cpSync, readdirSync, rmdirSync } from 'node:fs';
 import { createInterface } from 'node:readline/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -82,12 +82,14 @@ const USAGE_PINGS_LINES = (word) => `# Once a week this service sends Kiln an an
 # Details: ${telemetry.DOCS}
 USAGE_PINGS = "${word}"`;
 
+process.env.WRANGLER_HIDE_BANNER ??= 'true';   // its notices would stand between a failure and its reason
 function sh(cmd, opts = {}) {
   // execSync returns null with stdio:'inherit' — optional-chain so show:true doesn't throw on success
   return execSync(cmd, { encoding: 'utf8', stdio: opts.show ? 'inherit' : 'pipe', cwd: opts.cwd })?.toString?.() ?? '';
 }
 function shTry(cmd, opts = {}) {
-  try { return { ok: true, out: sh(cmd, opts) }; } catch (e) { return { ok: false, out: String(e.stdout || e.message) }; }
+  // A tool says why it stopped on stderr: both are kept, or the reason is lost.
+  try { return { ok: true, out: sh(cmd, opts) }; } catch (e) { return { ok: false, out: [e.stdout, e.stderr].filter(Boolean).join('\n').trim() || String(e.message) }; }
 }
 function openUrl(url) {
   const cmd = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'start ""' : 'xdg-open';
@@ -109,22 +111,88 @@ async function fetchJson(url, opts) {
   const res = await fetch(url, opts);
   return { status: res.status, headers: res.headers, json: await res.json().catch(() => ({})) };
 }
-/** Create the KILN KV namespace (or find it on a re-run) and return its id. Exits on failure. */
-function kvNamespaceId(workerDir) {
-  const kv = shTry('npx wrangler kv namespace create KILN', { cwd: workerDir });
-  let kvId = kv.out.match(/id = "([a-f0-9]{32})"/)?.[1];
-  if (!kvId && /already exists/i.test(kv.out)) {
-    // Re-run: the namespace exists, so `create` printed no id. Look it up rather
-    // than writing id = "null" into wrangler.toml (which breaks the next deploy).
-    const list = shTry('npx wrangler kv namespace list', { cwd: workerDir });
-    try {
-      // wrangler may print a banner/update-notice before the JSON — parse from the first '['
-      const entry = JSON.parse(list.out.slice(list.out.indexOf('['))).find(n => /(^|_)KILN$/.test(n.title) || n.title === 'KILN');
-      kvId = entry?.id;
-    } catch { /* fall through to the error below */ }
+/**
+ * Create this worker's storage and return its id. Exits on failure. Storage
+ * that is already in the account under the name KILN is another worker's: its
+ * people, its sessions and the key of its GitHub App are in there, so it is
+ * never taken. This worker then gets storage with its own name.
+ */
+function kvNamespaceId(workerDir, workerName) {
+  // wrangler prints `id = "…"` beside a wrangler.toml and `"id": "…"` where there is no settings file yet.
+  const create = (title) => {
+    const made = shTry(`npx wrangler kv namespace create ${title}`, { cwd: workerDir });
+    return { id: made.ok ? made.out.match(/"?\bid"?\s*[:=]\s*"([a-f0-9]{32})"/)?.[1] : null, taken: !made.ok && /already exists/i.test(made.out), out: made.out };
+  };
+  const own = `KILN_${workerName}`;
+  let kv = create('KILN');
+  if (kv.taken) {
+    info(`The storage called KILN in your Cloudflare account belongs to another worker. This one gets its own, called ${own}.`);
+    kv = create(own);
+    if (kv.taken) {
+      // Its own name: left by an earlier run of this setup that stopped halfway.
+      const list = shTry('npx wrangler kv namespace list', { cwd: workerDir });
+      // wrangler may print a banner or a notice before the JSON: read from the first '['
+      try { kv.id = JSON.parse(list.out.slice(list.out.indexOf('['), list.out.lastIndexOf(']') + 1)).find(n => n.title === own)?.id; } catch { /* the error below */ }
+    }
   }
-  if (!kvId) { fail(`Couldn't determine the KILN KV namespace id:\n${kv.out}`); process.exit(1); }
-  return kvId;
+  if (!kv.id) { fail(`Couldn't create the worker's storage (a Cloudflare KV namespace):\n${kv.out}`); process.exit(1); }
+  return kv.id;
+}
+
+/** Whether the Cloudflare account signed in here has a worker of this name: true, false, or null when it could not be asked. */
+function workerThere(workerDir, name) {
+  const asked = shTry(`npx wrangler deployments list --name ${name}`, { cwd: workerDir });
+  return asked.ok ? true : /does not exist|\b10007\b/i.test(asked.out) ? false : null;
+}
+
+/**
+ * The name of a new worker, or the folder of one that already runs. A fresh
+ * folder is never deployed over a worker that is already in the account: it
+ * serves this person's other sites, and new settings would cut those off.
+ */
+async function whichWorker(freshDir) {
+  for (;;) {
+    const name = (await ask('Worker name', 'kiln-auth')).trim();
+    if (!/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(name)) { warn('A worker name is made of small letters, digits and dashes, like kiln-auth'); continue; }
+    const there = workerThere(freshDir, name);
+    if (there === false) return { workerDir: freshDir, workerName: name };
+    if (there === null) {
+      if (await yes(`Kiln could not ask Cloudflare whether you already have a worker called "${name}". Deploying would replace it. Is the name free?`, 'n')) return { workerDir: freshDir, workerName: name };
+      continue;
+    }
+    warn(`Your Cloudflare account already has a worker called "${name}". Setting it up anew would cut off every site it serves.`);
+    console.log(`   1. Use that worker for this site too (one Kiln worker serves all your sites)
+   2. Set up another one under a new name\n`);
+    if ((await ask('Choose 1 or 2', '1')).trim() === '2') continue;
+    const typed = (await ask('The folder with its wrangler.toml (for example ../my-first-site/kiln-worker)')).trim();
+    const dir = typed.replace(/^~(?=\/)/, process.env.HOME || '~').replace(/[\\/]wrangler\.toml$/, '').replace(/(.)[\\/]+$/, '$1');
+    let has = '';
+    try { has = readFileSync(path.join(dir, 'wrangler.toml'), 'utf8').match(/^\s*name\s*=\s*"([^"]+)"/m)?.[1] || ''; } catch { /* said below */ }
+    if (dir && has === name) return { workerDir: dir, workerName: name };
+    warn(has ? `The wrangler.toml in ${dir} is the one of a worker called "${has}".` : `There is no wrangler.toml in ${dir || 'that folder'}.`);
+  }
+}
+
+/**
+ * Deploy the worker and return its address. Exits on failure. A
+ * Cloudflare account that never had a worker has no such address yet; it is
+ * chosen once, in the dashboard.
+ */
+async function deployWorker(workerDir) {
+  for (let i = 0; ; i++) {
+    const dep = shTry('npx wrangler deploy', { cwd: workerDir });
+    if (dep.ok) {
+      const url = dep.out.match(/https:\/\/[^\s]+workers\.dev/)?.[0];
+      // A worker its owner gave an address of their own (and no workers.dev one).
+      const own = dep.out.match(/^\s*([a-z0-9-]+(?:\.[a-z0-9-]+)+) \(custom domain\b/im)?.[1];
+      if (url || own) return url || `https://${own}`;
+    }
+    const choose = i < 3 && /workers\.dev`? subdomain/i.test(dep.out);
+    if (!choose) { fail(`worker deploy failed:\n${dep.out}`); process.exit(1); }
+    info('Your Cloudflare account has no workers.dev address yet. Cloudflare asks for one once; every worker of yours then lives under it.');
+    openUrl(dep.out.match(/https:\/\/dash\.cloudflare\.com\/[^\s]*workers\/onboarding/)?.[0] || 'https://dash.cloudflare.com/?to=/:account/workers/onboarding');
+    await ask('Press Enter when you have chosen it');
+  }
 }
 
 /**
@@ -1343,7 +1411,30 @@ async function wizard() {
 
   // 2. Worker
   hr('Step 2 · Deploy your Kiln auth worker (free Cloudflare Worker)');
-  const workerDir = 'kiln-worker';
+  let workerDir = 'kiln-worker';
+  mkdirSync(workerDir, { recursive: true });
+  // Cloudflare auth preflight: a piped `wrangler kv/deploy` on a logged-out
+  // (especially headless) machine hangs silently waiting on a browser. Check
+  // first and run the login with visible stdio so the URL/prompts show up.
+  const who = shTry('npx wrangler whoami', { cwd: workerDir });
+  if (!who.ok || /not authenticated|not logged in/i.test(who.out)) {
+    info('Not logged in to Cloudflare — running wrangler login (finish it in your browser)…');
+    if (!shTry('npx wrangler login', { show: true, cwd: workerDir }).ok) {
+      fail('wrangler login failed — run `npx wrangler login` yourself, then re-run this wizard.');
+      process.exit(1);
+    }
+  } else ok('Cloudflare: logged in');
+
+  // No settings here yet: a new worker, or one that already serves another site.
+  let newName = null;
+  if (!existsSync(path.join(workerDir, 'wrangler.toml'))) {
+    const chosen = await whichWorker(workerDir);
+    if (chosen.workerDir !== workerDir) {
+      try { rmdirSync(workerDir); } catch { /* it holds something: left alone */ }
+      workerDir = chosen.workerDir;
+    } else newName = chosen.workerName;
+  }
+
   // The worker is multi-module: worker/index.js imports ./cloud.js (which imports
   // ./runbook.js), ../src/engine.js (which imports the npm package parse5) and
   // ../src/file-policy.js. So the generated directory mirrors the kiln repo layout —
@@ -1361,6 +1452,8 @@ async function wizard() {
     copied++;
   }
   if (copied) ok(`copied worker source into ${workerDir}/ (yours to keep + redeploy)`);
+  const itsVersion = workerVersionIn(path.join(workerDir, 'worker', 'index.js'));
+  if (itsVersion !== kilnVersion()) info(`The worker in ${workerDir}/ is Kiln ${itsVersion || 'of an unknown version'}, and your site gets the editor of ${kilnVersion()}. To bring the worker up to date afterwards: npx github:kilncms/kiln#release update --worker ${workerDir}`);
   keepOutOfSite(workerDir);
   // RE-RUN: workers generated before source mode predate the yaml dependency.
   // Add it (merge, never clobber) so the next deploy's bundle resolves.
@@ -1368,18 +1461,6 @@ async function wizard() {
   const addedDeps = mergeWorkerDeps(workerDir);
   if (hadPackage && addedDeps.length) info(`added ${addedDeps.join(' and ')} to the worker package.json (the worker's code needs ${addedDeps.length === 1 ? 'it' : 'them'})`);
   if (!installWorkerDeps(workerDir)) process.exit(1);
-
-  // Cloudflare auth preflight: a piped `wrangler kv/deploy` on a logged-out
-  // (especially headless) machine hangs silently waiting on a browser. Check
-  // first and run the login with visible stdio so the URL/prompts show up.
-  const who = shTry('npx wrangler whoami', { cwd: workerDir });
-  if (!who.ok || /not authenticated|not logged in/i.test(who.out)) {
-    info('Not logged in to Cloudflare — running wrangler login (finish it in your browser)…');
-    if (!shTry('npx wrangler login', { show: true, cwd: workerDir }).ok) {
-      fail('wrangler login failed — run `npx wrangler login` yourself, then re-run this wizard.');
-      process.exit(1);
-    }
-  } else ok('Cloudflare: logged in');
 
   const tomlPath = path.join(workerDir, 'wrangler.toml');
   let workerName;
@@ -1406,15 +1487,15 @@ async function wizard() {
       info('added [triggers] crons — scheduled publishing will now fire');
     }
     if (!/binding\s*=\s*"KILN"/.test(toml)) {
-      const kvId = kvNamespaceId(workerDir);
+      const kvId = kvNamespaceId(workerDir, workerName);
       toml += `\n[[kv_namespaces]]\nbinding = "KILN"\nid = "${kvId}"\n`;
       info('added the KILN KV binding');
     }
     writeFileSync(tomlPath, toml);
   } else {
-    workerName = await ask('Worker name', 'kiln-auth');
+    workerName = newName;
     info('Creating the KV namespace…');
-    const kvId = kvNamespaceId(workerDir);
+    const kvId = kvNamespaceId(workerDir, workerName);
     writeFileSync(tomlPath, `name = "${workerName}"
 main = "worker/index.js"
 compatibility_date = "2026-06-01"
@@ -1458,9 +1539,7 @@ simple = { limit = 120, period = 60 }
   }
   // Deploying here is required (Steps 3-5 need the worker URL live) and safe on
   // re-runs: the merge above means we deploy the EXISTING origins, not a reset.
-  const dep = shTry('npx wrangler deploy', { cwd: workerDir });
-  const workerUrl = dep.out.match(/https:\/\/[^\s]+workers\.dev/)?.[0];
-  if (!workerUrl) { fail(`worker deploy failed:\n${dep.out}`); process.exit(1); }
+  const workerUrl = await deployWorker(workerDir);
   ok(`worker live: ${workerUrl}`);
 
   // 3. GitHub App — click 1 + click 2

@@ -48,6 +48,14 @@ any of what follows was used by anybody.
 - A code of conduct, forms for reporting a fault or an idea, which versions get security fixes, and what you agree to when
   you contribute.
 
+### Fixed
+- **The setup tool stopped at its second step for a new self-hosted worker.** Cloudflare's `wrangler` prints the id of new
+  storage in another form where there is no settings file yet, and Kiln did not read it. If it stopped for you there, run
+  `npx github:kilncms/kiln#release` again.
+- The setup tool never deploys over a worker that already serves other sites of yours: it offers to use that worker for
+  this site too. It never takes the storage of another worker, helps with a Cloudflare account that has no `workers.dev`
+  address yet, and shows why a step failed.
+
 ## [0.22.1] - 2026-12-26
 
 ### Changed
