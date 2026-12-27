@@ -81,6 +81,16 @@ const telling = (p) => p.key != null && p.key !== '~link';
 const akin = (a, b) => a.html === b.html || (keysOf(a) === keysOf(b)
   && (!a.parts.some(telling) || a.parts.some((p, k) => telling(p) && p.own === b.parts[k].own)));
 
+/** Two parts with the same link, picture or description. */
+const sameSettings = (a, b) => { const x = JSON.stringify(a.attrs || {}); return x !== '{}' && x === JSON.stringify(b.attrs || {}); };
+
+/** A block's text without what its fields hold. */
+function frameOf(tag, raw) {
+  let out = '', at = 0;
+  for (const l of locate(tag, raw) || []) if (l.key != null && l.inner && l.inner.start >= at) { out += raw.slice(at, l.inner.start); at = l.inner.end; }
+  return out + raw.slice(at);
+}
+
 /** Where each element at the top of `text` starts and ends. */
 function topElements(tag, text) {
   const frag = parseFragment(context(tag), text, { sourceCodeLocationInfo: true });
@@ -210,18 +220,28 @@ export function listAsFile({ tag = 'div', text, now, base = null, lost = [], rea
     if (i !== -1) take(j, i);
   });
   // A block that was changed, or copied: the block with the same fields that it reads most like, the nearest first.
+  const guessed = [];   // those whose every word was changed
   nowBlocks.forEach((n, j) => {
     if (from[j] !== -1) return;
     let best = -1, top = -Infinity;
     was.forEach((w, i) => {
       if (keysOf(w) !== keysOf(n)) return;
       let alike = 0;
-      w.parts.forEach((p, k) => { if (p.own === n.parts[k].own) alike++; });
+      w.parts.forEach((p, k) => { if (p.own === n.parts[k].own) alike++; if (sameSettings(p, n.parts[k])) alike++; });
       const score = alike * 4 + (used.has(i) ? 0 : 2) + (i === j ? 1 : 0) - Math.abs(i - j) / 1000;
       if (score > top) { top = score; best = i; }
     });
-    if (best !== -1) take(j, best);
+    if (best === -1) return;
+    take(j, best);
+    if (!was[best].parts.some((p, k) => telling(p) && p.own === n.parts[k].own)) guessed.push(j);
   });
+  // Such a block is told by what stands round its words. Where blocks were moved, copied or taken out, and another block of
+  // the file differs from the one it was taken for only in something cleaning drops (a drawing), nothing tells which it is.
+  const shifted = nowBlocks.length !== blocks.length || from.some((i, j) => i !== j);
+  for (const j of shifted ? guessed : []) {
+    const i = from[j], round = (k) => frameOf(tag, src.slice(blocks[k].start, blocks[k].end));
+    if (was.some((w, k) => k !== i && keysOf(w) === keysOf(was[i]) && w.parts[0].own === was[i].parts[0].own && round(k) !== round(i))) return { ok: false, block: j };
+  }
 
   const out = [];
   for (let j = 0; j < nowBlocks.length; j++) {

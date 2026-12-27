@@ -2715,7 +2715,7 @@ function readBlock(el) {
     const attrs = {};
     for (const a of e.attributes) if (partAttr(key, a.name)) attrs[a.name] = a.value;
     let own = null;
-    if (key != null) {
+    if (key != null || !k) {   // of the block itself what stands round its fields: with every word changed, its price or its picture still tells which one it is
       // the fields it holds are parts of their own
       const copy = e.cloneNode(true);
       for (const inner of copy.querySelectorAll('[data-cms]')) {
@@ -2723,7 +2723,7 @@ function readBlock(el) {
         for (const a of [...inner.attributes]) if (a.name !== 'data-cms') inner.removeAttribute(a.name);
       }
       // A day is told by its date: many a site's own script writes "3 days ago" in its place while the page is read.
-      own = /^~(when|time)$/.test(plain.get(e) || '') ? [copy, ...copy.querySelectorAll('time')].map((t) => t.getAttribute('datetime') || '').join(' ').trim() || copy.innerHTML : copy.innerHTML;   // a day in words only ("Every Monday") is told by them
+      own = /^~(when|time)$/.test(plain.get(e) || '') ? [copy, ...copy.querySelectorAll('time')].map((t) => t.getAttribute('datetime') || '').join(' ').trim() || copy.innerHTML : key == null ? copy.outerHTML : copy.innerHTML;   // a day in words only ("Every Monday") is told by them
     }
     const holder = k ? e.parentElement.closest('[data-cms]') : null;
     return { key, html: key != null ? e.innerHTML : null, own, attrs, inside: holder ? els.indexOf(holder) : -1 };
