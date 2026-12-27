@@ -156,6 +156,11 @@ import { carryAlong } from './page-moved.js';
 import { uploadProblem, editorFileKind, isUploadKind, base64Bytes, base64Head, UPLOAD_MAX_BYTES, FILE_MESSAGES } from '../src/file-policy.js';
 import { tangled } from '../src/page-tags.js';
 
+// One running copy of this service answers for many sites, and in JavaScript a name in somebody's file, `__proto__`, can
+// reach the one object all others take their missing properties from. No reader here lets it (test/hostile-names.test.js);
+// with this, one that ever did would find an ordinary name there. Nothing in the service uses it.
+delete Object.prototype.__proto__;
+
 // UTF-8-safe base64 (GitHub content is base64; edits re-applied at cron time).
 function utf8FromB64(b64) {
   const bin = atob(String(b64).replace(/\s/g, ''));
@@ -2093,7 +2098,8 @@ async function runDueSchedules(env) {
     } catch (err) {
       console.error('[kiln-cron]', k.name, err);
     } finally {
-      if (begunNow) await env.KILN.delete(begunKey(k)).catch(() => {});   // the run got past it, whatever came of it
+      // The run got past it, whatever came of it. The store may refuse a second write to one key within a second: then once more.
+      if (begunNow) await env.KILN.delete(begunKey(k)).catch(() => new Promise(r => setTimeout(r, 1100)).then(() => env.KILN.delete(begunKey(k)))).catch(() => {});
     }
   }
   // A due schedule still stored (held, or GitHub could not be reached) is

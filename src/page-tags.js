@@ -23,17 +23,28 @@ const BEGUN = /<[!/]?[a-z][\w-]*(?=[\s/"']|$)/gi;   // not the "<" of a script: 
 
 // A <b> or <font …> left open is opened again in every paragraph after it, as browsers do it too. A thousand of them, each
 // a little different, before a thousand paragraphs are a million elements made of 30 KB: more than the service has room for.
-const STYLED = /<script\b[\s\S]*?(?:<\/script|$)|<(\/?)(?:b|big|code|em|font|i|s|small|strike|strong|tt|u)(?:\s[^<>]*)?>|<[a-z]/gi;
+// Of those that are the same to the letter only three are opened again.
+const STYLED = /<script\b[\s\S]*?(?:<\/script|$)|<(\/?)(b|big|code|em|font|i|s|small|strike|strong|tt|u)(?:\s[^<>]*)?>|<[a-z]/gi;
 const MADE = 400e3;
 
 /** Is this a page no reader here gets through: thousands of tags opened and none of them closed? */
 export function tangled(text) {
   const s = String(text);
   let open = 0, made = 0;
+  const same = new Map(), left = new Map();   // how many of one wording are open; the open ones of one kind, the last at the end
   for (const m of s.matchAll(STYLED)) {
-    if (m[1] === '') open++;
-    else if (m[1] === '/') open = Math.max(0, open - 1);
-    else if ((made += open) > MADE) return true;
+    if (m[1] === '') {
+      const word = m[0].toLowerCase(), kind = m[2].toLowerCase(), n = same.get(word) || 0;
+      same.set(word, n + 1);
+      if (left.has(kind)) left.get(kind).push(word); else left.set(kind, [word]);
+      if (n < 3) open++;
+    } else if (m[1] === '/') {
+      const word = left.get(m[2].toLowerCase())?.pop();
+      if (word === undefined) continue;
+      const n = same.get(word);
+      same.set(word, n - 1);
+      if (n <= 3) open--;
+    } else if ((made += open) > MADE) return true;
   }
   let cost = 0, to = -1, long = 0;
   for (const m of s.matchAll(BEGUN)) {

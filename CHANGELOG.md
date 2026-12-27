@@ -8,10 +8,16 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [0.22.4] - 2026-12-27
 
-Every line of Kiln is being read once more, by people who did not write it. This is the first part of what that found. If
+Every line of Kiln is being read once more from the start. This is the first part of what that found. If
 you run your own service, update it, and update the editor on your sites.
 
 ### Security
+- **A content file of one site could change what an invited editor of another may do.** A text file with a TOML heading named
+  `__proto__` was read into the one object that every other object in the running service takes its missing settings from.
+  Until Cloudflare started a fresh copy of the service, an editor on another site could be given a right their owner had
+  not given, or be refused one. Only somebody with a site of their own on the same service could do it. The reader keeps each
+  table to itself now, the service no longer has that name at all, and a test gives such files to every reader. Nothing we
+  can see shows that anybody did this.
 - **An invited editor could add a script to a text that already held one of the owner's.** On a site edited from its
   Markdown files, Kiln compares the scripts in a changed text with those that were there. It looked for the end of each in a
   lower-case copy, where the Turkish letter İ is two characters, so a counted number of them hid what was added; and it

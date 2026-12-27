@@ -100,7 +100,12 @@ function indexPage(raw, keys) {
     if (from !== undefined) opened.add(from);
     if (!ctx.top) {
       if (again) carried.add(`${node.tagName} ${(node.attrs || []).map(a => `${a.name}=${a.value}`).join('\n')}`);
-      else if (node.nodeName !== '#document') { shape.push(node.tagName || node.nodeName); shown = !!node.tagName; }
+      else if (node.nodeName !== '#document') {
+        // A <body …> or <html …> written into a part gives its settings to the page's own: they are part of the shape.
+        const whole = node.tagName === 'html' || node.tagName === 'body';
+        shape.push(whole ? `${node.tagName}${JSON.stringify((node.attrs || []).map(a => [a.name, a.value]))}` : node.tagName || node.nodeName);
+        shown = !!node.tagName;
+      }
     }
     if (node.tagName && node.sourceCodeLocation) {
       const loc = node.sourceCodeLocation;
