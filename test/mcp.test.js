@@ -40,6 +40,12 @@ test('parseConfig: missing pieces produce one helpful error', () => {
   assert.match(parseConfig({ KILN_API_TOKEN: 'a'.repeat(64) }, []).error, /KILN_WORKER_URL/);
 });
 
+test('the token never goes over http, except to a service on the same computer', () => {
+  const at = (url) => parseConfig({ KILN_WORKER_URL: url, KILN_API_TOKEN: 'a'.repeat(64) }, []);
+  for (const url of ['http://auth.example.com', 'HTTP://auth.example.com', 'http://localhost.example.com', 'http://127.0.0.1.example.com', 'http://localhost@auth.example.com']) assert.match(at(url).error || '', /https:\/\//, url);
+  for (const url of ['http://localhost:8787', 'http://127.0.0.1:8787/', 'http://[::1]:8787', 'https://auth.example.com']) assert.equal(at(url).error, undefined, url);
+});
+
 test('parseConfig: non-http URL rejected; odd token only warns', () => {
   assert.match(parseConfig({ KILN_WORKER_URL: 'auth.example.com', KILN_API_TOKEN: 'a'.repeat(64) }, []).error, /http\(s\)/);
   const c = parseConfig({ KILN_WORKER_URL: 'https://x.dev', KILN_API_TOKEN: 'not-hex' }, []);

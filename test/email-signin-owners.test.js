@@ -28,6 +28,7 @@ const DASH = 'https://app.example';
 const EVE = 'eve@example.com';
 const FOR = { for: 'dashboard' };
 
+const COMPANY = /1445 Woodmont Ln NW/;
 function world(extra = {}) {
   const sent = [];
   const env = cloudEnv(fakeKV(), { CLOUD_DASHBOARD: DASH, CUSTOMER_MAIL_FROM: 'hello@kilncms.com', NOTIFY: { send: async (m) => { sent.push(m); return { messageId: `m${sent.length}` }; } }, ...extra });
@@ -35,7 +36,7 @@ function world(extra = {}) {
 }
 
 async function hit(w, method, path, form, fetcher = async () => undefined) {
-  const init = { method, redirect: 'manual' };
+  const init = { method, redirect: 'manual', ...(w.ip ? { headers: { 'CF-Connecting-IP': w.ip } } : {}) };
   if (form) init.body = new URLSearchParams(form);
   return withFetch(fetcher, async () => {
     const res = await worker.fetch(new Request(`https://worker.example${path}`, init), w.env);
@@ -56,6 +57,23 @@ async function ask(w, email, place = FOR, fetcher) {
 const session = (w, to) => { const sid = (/#kc_token=([\w-]+)$/.exec(to) || [])[1]; return sid ? JSON.parse(w.env.KILN.map.get(`csess:${sid}`)) : null; };
 const accounts = (w) => w.d1.db.prepare('SELECT id, github_login, email, google_sub, google_email, signin_email FROM accounts ORDER BY created_at, id').all();
 
+test('a few machines that ask for all the emails they may cannot take the place of people who are new here', { skip: d1Skip }, async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-27T15:01:00Z') });
+  const w = world();
+  // Twenty machines, thirty addresses each: all they may ask for in an hour, three times what the service sends to new addresses.
+  for (let i = 0; i < 20; i++) for (let n = 0; n < 30; n++) { w.ip = `198.51.100.${i + 1}`; await ask(w, `made-up-${i}-${n}@example.com`); }
+  assert.ok(w.sent.length <= 160, `the machines got ${w.sent.length} emails out`);
+  w.ip = '203.0.113.9';
+  const eve = await ask(w, EVE);
+  assert.equal(eve.status, 200); assert.ok(eve.mail, 'somebody new gets the email');
+  w.ip = '203.0.113.10';
+  let more = 0; for (let n = 0; n < 5; n++) if ((await ask(w, `office-${n}@example.com`)).mail) more++;
+  assert.equal(more, 3, 'and from one connection there are three such in the hour');
+  // An hour on there is room again.
+  t.mock.timers.setTime(Date.parse('2026-12-27T16:01:00Z'));
+  assert.ok((await ask(w, 'later@example.com')).mail);
+});
+
 test('the dashboard\'s email sign-in: the page asks for any address, sends the link and the code with the dashboard\'s words, and a new address makes an account with no GitHub login', { skip: d1Skip }, async () => {
   const w = world();
   const page = await hit(w, 'GET', '/email/login?for=dashboard');
@@ -72,6 +90,7 @@ test('the dashboard\'s email sign-in: the page asks for any address, sends the l
   assert.equal(a.mail.subject, 'Your sign-in link for Kiln');
   assert.match(a.mail.text, /To sign in to your Kiln dashboard, open this link and press Sign in:/);
   assert.match(a.mail.text, /&for=dashboard/);
+  assert.match(a.mail.text, COMPANY); assert.match(a.mail.html, COMPANY);
   assert.match(a.mail.text, /someone asked for a sign-in link for the Kiln dashboard with this email address\./);
   assert.ok(a.token && a.code && a.req);
   assert.equal(accounts(w).length, 1, 'asking makes nothing yet');

@@ -13,18 +13,18 @@ import { fakeKV, withFetch } from './worker-harness.js';
 import { cloudEnv, addSite, d1Skip } from './d1-fake.js';
 import { fakeGitHub } from './github-fake.js';
 import { withVisits, kilnConfigFile } from '../worker/prepare.js';
-import { pageName, readVisit, dayIn, zoneOr, countVisit, visitsPage, forgetVisits, pruneVisits, forgetKnownSites, visitsSentence, NAMES_A_DAY, VIEWS_A_DAY, OTHERS } from '../worker/visits.js';
+import { pageName, readVisit, dayIn, zoneOr, countVisit, visitsPage, forgetVisits, pruneVisits, forgetKnownSites, forgetConnections, visitsSentence, NAMES_A_DAY, VIEWS_A_DAY, VIEWS_A_MINUTE, OTHERS } from '../worker/visits.js';
 
 const PHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 19_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/19.0 Mobile/15E148 Safari/604.1';
 const NOW = Date.parse('2026-12-26T15:00:00Z');
 const world = (site = {}, extra = {}) => {
-  forgetKnownSites();
+  forgetKnownSites(); forgetConnections();
   const env = cloudEnv(fakeKV({ 'itok:ada/club': 'inst-token' }), { VISITS: 'on', ...extra });
   addSite(env, { visits_on: 5, visits_zone: 'America/New_York', ...site });
   return env;
 };
-const send = (env, body = {}, { origin = 'https://club.example', agent = PHONE, method = 'POST' } = {}) => worker.fetch(new Request('https://worker.example/visit', {
-  method, headers: { ...(origin ? { Origin: origin } : {}), ...(agent ? { 'User-Agent': agent } : {}), 'CF-Connecting-IP': '203.0.113.7' },
+const send = (env, body = {}, { origin = 'https://club.example', agent = PHONE, method = 'POST', ip = '203.0.113.7' } = {}) => worker.fetch(new Request('https://worker.example/visit', {
+  method, headers: { ...(origin ? { Origin: origin } : {}), ...(agent ? { 'User-Agent': agent } : {}), 'CF-Connecting-IP': ip },
   ...(method === 'POST' ? { body: typeof body === 'string' ? body : JSON.stringify({ repo: 'ada/club', path: '/', first: true, from: '', phone: true, ...body }) } : {}),
 }), env);
 const rows = (env, table) => env.kiln_cloud.prepare(`SELECT * FROM ${table} ORDER BY 1, 2, 3, 4`).all().then(r => r.results.map(x => ({ ...x })));
@@ -59,6 +59,18 @@ test('visits, views, pages, where from and phones, in the site\'s own day', { sk
   assert.equal(dayIn('America/New_York', Date.parse('2026-12-27T03:00:00Z')), '2026-12-26', 'an evening in the site\'s own zone');
   const every = JSON.stringify([await rows(env, 'visit_days'), await rows(env, 'visit_parts'), [...env.KILN.store?.entries?.() || []].filter(([k]) => /visit/.test(k))]);
   assert.ok(!/203\.0\.113|iPhone|Mozilla/.test(every), 'no address and no browser is written anywhere');
+});
+
+test('a script that makes up visits is counted for no more than a minute of a busy household, and keeps nobody else out', { skip: d1Skip }, async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOW });
+  const env = world(), views = async () => (await rows(env, 'visit_days'))[0]?.views || 0;
+  for (let i = 0; i < VIEWS_A_MINUTE + 25; i++) assert.equal((await send(env, { path: `/made-up-${i}` })).status, 204, 'and it is not told');
+  assert.equal(await views(), VIEWS_A_MINUTE);
+  await send(env, {}, { ip: '198.51.100.4' });
+  assert.equal(await views(), VIEWS_A_MINUTE + 1, 'somebody else is counted');
+  t.mock.timers.setTime(NOW + 60e3);
+  await send(env, {});
+  assert.equal(await views(), VIEWS_A_MINUTE + 2, 'and in the next minute so is the first');
 });
 
 test('what is not a visit to this site is dropped, with the same empty answer', { skip: d1Skip }, async () => {

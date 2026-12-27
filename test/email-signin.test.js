@@ -335,6 +335,12 @@ test('one network address may have only so many sign-in emails sent in a minute,
   for (let i = 0; i < 3; i++) assert.equal((await ask(w, 'nobody@example.com')).status, 200);
 });
 
+test('the email a self-hosted service sends carries no postal address of the company behind Kiln Cloud', async () => {
+  const { mail } = await ask(world(), 'ada@example.com');
+  assert.doesNotMatch(`${mail.text}\n${mail.html}`, /Woodmont|Wilder|undefined/);
+  assert.match(mail.text, /You are getting this|asked for/); assert.match(mail.html, /<\/div>$/);
+});
+
 test('an IPv6 connection is counted by its block (/64): another address in it is not another connection', async () => {
   const w = world(), keys = [];
   w.env.RL_MAIL = { limit: async ({ key }) => { keys.push(key); return { success: true }; } };

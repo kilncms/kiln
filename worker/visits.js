@@ -44,6 +44,8 @@ export const VIEWS_A_DAY = 100000;
 /** Different names one day of a site may have, by kind. What comes after them is counted under OTHERS. */
 export const NAMES_A_DAY = Object.freeze({ page: 300, from: 150, on: 2 });
 export const OTHERS = '*';
+/** Pages one connection may open on one site in a minute and have counted. A household or an office stays under it; a script that makes up visits does not. */
+export const VIEWS_A_MINUTE = 30;
 const SITE_KEPT_MS = 5 * 60 * 1000, NONE_KEPT_MS = 60 * 1000, SITES_KEPT = 500;
 const DAY = 24 * 3600 * 1000;
 const REPO = /^[A-Za-z0-9][\w-]{0,99}\/(?!\.{1,2}$)[\w.-]{1,100}$/;
@@ -162,9 +164,21 @@ export async function takeVisit(request, env, { hasAccess, address = '', now = D
     const visit = got.tooLarge ? null : readVisit(got.text);
     if (!visit) return nothing();
     const site = await siteFor(env, visit.repo, host, hasAccess, now);
+    if (site && hereOften(`${connectionGroup(address)}\n${site.id}`, now)) return nothing();
     if (site) await countVisit(env, site, visit, now);
   } catch (e) { say('visit_not_counted', e); }
   return nothing();
+}
+// How many views each connection had counted on each site in the minute that runs. It is kept in the memory of this copy
+// of the service and nowhere else, and is gone with the minute: the privacy page says no address is written down.
+let minute = 0, seen = new Map();
+export const forgetConnections = () => { minute = 0; seen = new Map(); };   // for tests
+function hereOften(key, now) {
+  const m = Math.floor(now / 60e3);
+  if (m !== minute || seen.size > 5000) { minute = m; seen = new Map(); }
+  const n = (seen.get(key) || 0) + 1;
+  seen.set(key, n);
+  return n > VIEWS_A_MINUTE;
 }
 function say(evt, e) { try { console.warn(JSON.stringify({ evt, detail: String(e?.message || e).slice(0, 160) })); } catch { /* never */ } }
 

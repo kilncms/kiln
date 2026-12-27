@@ -2826,8 +2826,7 @@ export async function sweepForwards(env, { now = Date.now() } = {}) {
         const sent = await tellAboutForward(env, 'remind', s, { created_at: w.since }, forwardWaitingMail({
           address: w.address, inbox: w.inbox, givesUpAt: Number(w.since) + MAIL_LIMITS.giveUpDays * day, dashboard, timeZone: operatorTimeZone(env),
           ...(w.change ? { keeps: { address: r.address, inbox: r.inbox } } : {}),
-        timeZone: operatorTimeZone(env)
-      }));
+        }));
         if (sent.ok) out.reminded++;
       }
       await saveForward(env, r.site_id, {});   // looked at: the next run begins with the rows that have waited longer for a look

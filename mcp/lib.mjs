@@ -37,6 +37,10 @@ export function parseConfig(env = {}, argv = []) {
   if (!/^https?:\/\//i.test(workerUrl)) {
     return { error: `KILN_WORKER_URL must be an http(s) URL, got: ${workerUrl}` };
   }
+  // The token goes with every request, so it never travels where somebody on the way could read it.
+  if (/^http:/i.test(workerUrl) && !/^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/i.test(workerUrl)) {
+    return { error: `KILN_WORKER_URL must start with https:// (http:// is only for a service on this computer), got: ${workerUrl}` };
+  }
   const warnings = [];
   if (!/^[a-f0-9]{64}$/.test(token)) {
     warnings.push('KILN_API_TOKEN does not look like a Kiln API token (64 hex chars) — expect 401s if it was mistyped.');

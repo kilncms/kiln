@@ -2791,7 +2791,7 @@ async function suggestionDecide(request, env) {
 const AI_API = 'https://api.anthropic.com/v1/messages';
 // The small/fast Claude model — right for copy-editing latency and cost.
 // Self-hosters can override with the AI_MODEL env var.
-const AI_DEFAULT_MODEL = 'claude-haiku-4-5';
+const AI_DEFAULT_MODEL = 'claude-haiku-5-5';
 const AI_TEXT_KINDS = ['improve', 'shorten', 'tone', 'translate', 'custom'];
 // Instruction-bearing kinds: the extra line ("warmer", "Spanish", …) is required.
 const AI_INSTRUCTED = ['tone', 'translate', 'custom'];
@@ -3091,7 +3091,7 @@ async function aiAssist(request, env) {
     if (img.error === 415) return json({ error: 'that URL is not a supported image' }, 415);
     if (img.error) return json({ error: 'could not fetch the image' }, 502);
     const r = await aiMessage(env, {
-      max_tokens: 1024,
+      max_tokens: 4096,   // the model may think first, and that counts here too
       system: 'You write alt text for website images.',
       messages: [{
         role: 'user',
@@ -4402,6 +4402,7 @@ const EMAIL_CODE_TRIES = 5;
 const EMAIL_LINKS_PER_CONNECTION = 30;   // in an hour, from one home, office or server
 const NEW_ADDRESSES_AN_HOUR = 200;       // sign-in emails to addresses with no account yet, for the whole service
 const NEW_ADDRESSES_A_DAY = 600;
+const NEW_ADDRESSES_EACH = 3;            // of the second half of each of those two: to one home, office or server
 const DAY_MS = 24 * 3600e3;
 const EMAIL_LINKS_PER_ADDRESS = 3;   // in any 15 minutes, counted for every address asked for
 // And in any 24 hours, the links that come with a code. Three every 15 minutes with five tries each would
@@ -4603,8 +4604,13 @@ async function emailLoginSend(request, url, env, ctx = null) {
   // An address with no account yet gets its email from a share of its own. The emails a service may send in a day are
   // numbered, and without this a flood of made-up addresses would use up the ones customers sign in with.
   if (place.for === 'dashboard' && env.kiln_cloud && !(await knownToTheDashboard(env, email))) {
-    const day = Math.floor(now / DAY_MS);
-    const room = await counted(`newmail:h:${hour}`, NEW_ADDRESSES_AN_HOUR, (hour + 1) * 3600e3) && await counted(`newmail:d:${day}`, NEW_ADDRESSES_A_DAY, (day + 1) * DAY_MS);
+    const day = Math.floor(now / DAY_MS), hourEnds = (hour + 1) * 3600e3, dayEnds = (day + 1) * DAY_MS;
+    // Half of the hour's share, and of the day's, goes to whoever asks first. The other half is given out NEW_ADDRESSES_EACH
+    // at a time to a connection, so a few machines that ask for as many as they may cannot take the last place from everyone else.
+    const from = await connectionHash(env, addressOf(request), now);
+    const share = async (key, most, until) => await counted(`newmail:${key}`, most / 2, until)
+      || (await counted(`newfrom:${from}:${key}`, NEW_ADDRESSES_EACH, until) && await counted(`newmail2:${key}`, most / 2, until));
+    const room = await share(`h:${hour}`, NEW_ADDRESSES_AN_HOUR, hourEnds) && await share(`d:${day}`, NEW_ADDRESSES_A_DAY, dayEnds);
     if (!room) {
       await Promise.all(gates.map(key => giveBack(env.kiln_cloud, key).catch(() => {})));   // nothing was sent
       await alertNewAddresses(env, { anHour: NEW_ADDRESSES_AN_HOUR, aDay: NEW_ADDRESSES_A_DAY, now });

@@ -755,6 +755,11 @@ const DOWN = new Set(['E_DAILY_LIMIT_EXCEEDED', 'E_RATE_LIMIT_EXCEEDED', 'E_INTE
 /** Nothing can be sent to anybody just now: the fault is not the address's. */
 export const sendingDown = (e) => DOWN.has(e?.code);
 
+// The postal address is the one of the company behind the hosted service. Somebody who runs the sign-in service themselves
+// has no database of customers (kiln_cloud), and the sign-in links they send carry no address of ours.
+const ours = (env) => !!env.kiln_cloud;
+const withoutPostal = (words) => String(words ?? '').split('\n').filter(l => !l.includes(POSTAL) && !l.includes(esc(POSTAL))).join('\n');
+
 /**
  * Send one message. Never throws and never fails the request or the cron run
  * it is part of: the answer says whether it went, and a failure leaves a line
@@ -770,8 +775,8 @@ export async function sendMail(env, to, mail, { repo = null, site_id = null } = 
       from: { email: mailAddress(env.CUSTOMER_MAIL_FROM), name: 'Kiln' },
       replyTo: mailAddress(env.CUSTOMER_MAIL_REPLY_TO) || mailAddress(env.CUSTOMER_MAIL_FROM),
       subject: String(mail.subject).replace(/[\r\n]+/g, ' ').slice(0, 200),
-      text: mail.text,
-      html: mail.html,
+      text: ours(env) ? mail.text : withoutPostal(mail.text),
+      html: ours(env) ? mail.html : withoutPostal(mail.html),
     });
     return { ok: true, id: res?.messageId || null };
   } catch (e) {
