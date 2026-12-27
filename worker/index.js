@@ -99,7 +99,7 @@ const GH = 'https://api.github.com';
 const UA = 'kiln-auth-worker';
 // Reported by /healthz for the editor's capability handshake (§13). Keep in
 // step with package.json "version" when cutting a release.
-const WORKER_VERSION = '0.22.1';
+const WORKER_VERSION = '0.22.2';
 
 import { runAutoNotes, stopNotesPage, stopNotes } from './auto-notes.js';
 import { autoNotesMode } from './engage.js';
@@ -138,7 +138,7 @@ import { readBodyCapped, readBytesCapped } from './body.js';   // the body read 
 import { githubTrouble, googleTrouble, troubleBody, troubleLog, githubSilent, GITHUB_DID_NOT_ANSWER, STALE_SIGN_IN, HALF_A_SIGN_IN, UNCONFIRMED_GOOGLE } from './signin-trouble.js';
 import { applyEdits, indexHtml, readValues, pageFileCandidates, safeUrl } from '../src/engine.js';
 import { changedUnderRev, changedSinceSuggested, forgetWords, isRev, rememberWords, revOf, revsAfter } from './field-words.js';
-import { checkDocumentWrite, checkNewPageWrite, namesScripts, scriptThere, scriptThereOrIn, madeFrom, templatePathsFor, checkFragment, checkFragmentWrite, isHtmlPath } from './sanitize-guard.js';
+import { addedBuildTag, checkDocumentWrite, checkNewPageWrite, namesScripts, scriptThere, scriptThereOrIn, madeFrom, templatePathsFor, checkFragment, checkFragmentWrite, isHtmlPath } from './sanitize-guard.js';
 import { afterMoves, unfinishedMoves } from './own-moved.js';
 import { hostingOn } from './hosting.js';
 import { keyInScope, hasSectionLimit, checkSectionWrite, strictUtf8FromB64, scheduledKeyRefusal, SECTION_REFUSALS } from './section-scope.js';
@@ -146,7 +146,7 @@ import { adapterIds, getAdapter } from '../src/adapters/index.js';
 import { sameCode } from '../src/adapters/astro.js';
 import { isWordsFile } from '../src/adapters/words-file.js';
 import { parsePointer } from '../src/adapters/pointer.js';
-import { sourceModeRefusal, validateSourceRequest, refuseSourcePath, typedEditProblems, changedSinceRead, markdownProblems, picturesToCheck, duplicateCandidates, entryRequest, ENTRY_EXISTS, SOURCE_FILE_GONE, validateSourceSet, validateRevertSet, planSourceSet, SET_HEAD_MOVED, SET_NOTHING_APPLIED, wordsPutBack, WORDS_FILE_STAYS, sourcePathSensitive, appPlaces, componentsOf, bringsPicture, readsWords, namesAddress } from './source.js';
+import { changesBuild, BUILD_SETTING_REFUSED, BUILD_TAG_REFUSED, MDX_CODE_REFUSED, sourceModeRefusal, validateSourceRequest, refuseSourcePath, typedEditProblems, changedSinceRead, markdownProblems, picturesToCheck, duplicateCandidates, entryRequest, ENTRY_EXISTS, SOURCE_FILE_GONE, validateSourceSet, validateRevertSet, planSourceSet, SET_HEAD_MOVED, SET_NOTHING_APPLIED, wordsPutBack, WORDS_FILE_STAYS, sourcePathSensitive, appPlaces, componentsOf, bringsPicture, readsWords, namesAddress } from './source.js';
 import { emailIn } from './replies-in.js';
 import { isSitemapPath, addsOnly } from '../src/sitemap.js';
 import { saysOfItself } from '../src/editor/site-map.js';
@@ -2015,7 +2015,7 @@ async function runDueSchedules(env) {
       try {
         const h = await installationHeaders(env, target);
         if (!h) continue;
-        const vs = validateSourceRequest({ file: v.path, edits: v.edits, adapter: v.adapter, actor: { name: v.by, admin: !sectionKeys, keys: sectionKeys || [] } }, { isSensitivePath, pathInScope });
+        const vs = validateSourceRequest({ file: v.path, edits: v.edits, adapter: v.adapter, actor: { name: v.by, admin: v.admin !== false, keys: sectionKeys || [] } }, { isSensitivePath, pathInScope });
         if (vs.error) { console.log(`[kiln-cron] ${k.name} not published: ${vs.error}`); await publishNotTaken(env, target, 'scheduled'); await drop(k.name); continue; }
         const r = await commitSourceEdits(h, target, v.branch, vs, { message: v.message, author: `${v.by} (via Kiln, scheduled)`, email: schedEmail(v) });
         if (r.status === 200 || r.status === 422 || r.status === 404) await drop(k.name);
@@ -3221,6 +3221,25 @@ function textAdds(file, now, then) {
   return (mdx && !sameCode(now, then)) || markdownProblems([{ pointer: '/body', key: file, value: then }], () => now, { checkFragmentWrite, mdx }).length > 0;
 }
 
+/**
+ * What an invited editor's change of a content file may not do to the site's build (source.js changesBuild): steer it,
+ * add code to an MDX file, or add `{{ … }}` where something other than Astro would fill it in. To Astro that is plain
+ * text, so the repository is looked at only when a text adds one. `before` is null for a new entry that is no copy.
+ * Answers the sentence that refuses it, or null.
+ */
+async function buildRefusal(h, repo, ref, file, before, after, { fresh = false, sameKind = true } = {}) {
+  if (changesBuild(before, after, { fresh })) return BUILD_SETTING_REFUSED;
+  if (/\.mdx$/i.test(file) && !sameCode(sameKind && before ? textUnder(before, file) : '', textUnder(after, file))) return MDX_CODE_REFUSED;
+  if (addedBuildTag(before || '', after)) {
+    const res = await fetch(`${GH}/repos/${repo}/contents?ref=${encodeURIComponent(ref)}`, { headers: h });
+    if (!res.ok) throw new Error(`listing ${res.status}`);
+    const top = await res.json();
+    if (!Array.isArray(top) || !top.some(f => /^astro\.config\.[cm]?[jt]s$/.test(f.name))) return BUILD_TAG_REFUSED;
+  }
+  return null;
+}
+const textUnder = (text, file) => getAdapter('astro').parse(text, file).body;
+
 /** Whether a file is in the repository at `ref` (a picture a commit is about to name). */
 async function repoHas(h, repo, path, ref) {
   const res = await fetch(`${GH}/repos/${repo}/contents/${path.split('/').map(encodeURIComponent).join('/')}?ref=${encodeURIComponent(ref)}`, { method: 'HEAD', headers: h });
@@ -3298,7 +3317,8 @@ async function checkSourceFile(h, repo, ref, v, asked, typedSkips) {
   const { content, applied, skipped } = v.adapter.applyEdits(source, runnable.filter(e => !leftOut.has(e.key)), v.file);
   const allSkipped = [...typedSkips, ...moved, ...marked, ...pics.skips, ...missing, ...skipped];
   // Cheap pre-commit parse check (§9) — the build is the real judge (§12).
-  const invalid = applied.length ? v.adapter.validate(content, v.file) : null;
+  let invalid = applied.length ? v.adapter.validate(content, v.file) : null;
+  if (v.invited && applied.length && !invalid && !isWordsFile(v.file)) invalid = await buildRefusal(h, repo, ref, v.file, source, content);
   return { cur, source, moved, content, applied, allSkipped, invalid };
 }
 
@@ -3565,16 +3585,20 @@ async function sourceCreate(request, env) {
   if (!h) return json({ error: 'app not installed on repo', repo: d.repo }, 503);
   try {
     if (await repoHas(h, d.repo, plan.file, d.branch)) return json({ error: ENTRY_EXISTS, file: plan.file }, 409);
-    let content = plan.content;
+    let content = plan.content, copied = null;
     if (plan.copyOf) {
       const from = await sourceRead(h, d.repo, plan.copyOf, d.branch);
       if (!from) return json({ error: SOURCE_FILE_GONE }, 404);
-      const r = plan.adapter.applyEdits(utf8FromB64(from.content), plan.edits, plan.copyOf);
+      copied = utf8FromB64(from.content);
+      const r = plan.adapter.applyEdits(copied, plan.edits, plan.copyOf);
       if (r.skipped.length) return json({ error: 'the copy could not be made', skipped: r.skipped }, 422);
       content = r.content;
     }
     const invalid = plan.adapter.validate(content, plan.file);
     if (invalid) return json({ error: invalid }, 422);
+    // An invited editor's new entry holds no code the entry it copies does not hold, and a .md copied to a .mdx makes code of its text.
+    const no = d.actor.admin ? null : await buildRefusal(h, d.repo, d.branch, plan.file, copied, content, { fresh: true, sameKind: /\.mdx$/i.test(plan.copyOf || '') });
+    if (no) return json({ error: no }, 403);
     const message = typeof body.message === 'string' && body.message.trim() ? body.message.trim().slice(0, 200)
       : `Kiln: ${plan.copyOf ? `copy ${plan.copyOf} to` : 'add'} ${plan.file}`;
     const put = await fetch(`${GH}/repos/${d.repo}/contents/${plan.file.split('/').map(encodeURIComponent).join('/')}`, {

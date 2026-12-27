@@ -346,7 +346,7 @@ const NOT_A_TAG = {
  * inside may say where the page is written (`permalink: /x.js`) or by which engine it is built. So the block counts as a
  * whole: a page that has one keeps it letter for letter, and one that has none does not get one.
  */
-function settingsBlock(text) {
+export function settingsBlock(text) {
   const t = text.replace(/^\uFEFF/, ''), mark = /^(?:---|\+\+\+)/.exec(t)?.[0];
   if (mark) {
     const line = t.indexOf('\n'), end = line < 0 ? -1 : t.indexOf(`\n${mark}`, line);
@@ -373,6 +373,9 @@ function buildTagsOf(html, page) {
   if (block) out.push({ where: '', say: `code block:${block}` });
   return out;
 }
+
+/** A tag another build would fill in (`{{ … }}`, `{% … %}`) that a content file's new text holds and its old one does not, or null. */
+export const addedBuildTag = (oldText, newText) => firstAdded(buildTagsOf(oldText, false), buildTagsOf(newText, false), false);
 
 /** The first thing `newHtml` holds that `oldHtml` does not account for, in any way the page is read, or null. */
 function addedToPage(oldHtml, newHtml, isNew, { has, page = true } = {}) {

@@ -81,6 +81,13 @@ export function fakeGitHub({ repo = 'acme/site', files = {}, defaultBranch = 'ma
       if (path === '' && method === 'GET') return jsonRes({ full_name: repo, default_branch: defaultBranch, permissions: { push: true, admin: false }, ...api.meta });
       if (path === '/branches' && method === 'GET') return jsonRes([...refs].filter(([k]) => k.startsWith('heads/')).map(([k, s]) => ({ name: k.slice(6), commit: { sha: s } })));
 
+      // The top of the repository, one entry for each file and folder.
+      if (path === '/contents' && method === 'GET') {
+        const tree = treeOf(q.get('ref') || defaultBranch);
+        if (!tree) return notFound();
+        const names = new Map([...tree.keys()].map(p => [p.split('/')[0], p.includes('/') ? 'dir' : 'file']));
+        return jsonRes([...names].map(([name, type]) => ({ name, path: name, type })));
+      }
       if ((m = /^\/contents\/(.+)$/.exec(path))) {
         const file = m[1];
         if (method === 'HEAD') return treeOf(q.get('ref') || defaultBranch)?.get(file) ? new Response(null, { status: 200 }) : notFound();

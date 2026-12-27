@@ -1546,3 +1546,17 @@ test('own domain, fair use: the domain is marked when a site that is not paid fo
     assert.equal((await siteNow(p.env)).status, 'active');
   });
 });
+
+test('own domain: it does not go live here while its site is on its way to a host of its own', { skip: d1Skip }, async () => {
+  const w = world();
+  await withFetch(w.handler, async () => {
+    const row = await changed(w);
+    w.answers(N);
+    w.env.kiln_cloud.exec("UPDATE sites SET plan = 'cloud', move_state = 'waiting' WHERE id = 'site1'");
+    const lines = await hush(async () => assert.deepEqual(await took(w.env, row), { live: false }));
+    assert.match(lines.join('\n'), /domain_waits_for_move/);
+    assert.equal((await domainRow(w.env, 'site1')).state, 'waiting');
+    w.env.kiln_cloud.exec("UPDATE sites SET plan = 'managed', move_state = NULL WHERE id = 'site1'");
+    assert.deepEqual(await took(w.env, row), { live: true }, 'back on the plan with hosting');
+  });
+});

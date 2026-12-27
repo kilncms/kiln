@@ -31,7 +31,7 @@ import { draftFor, notePerson, moveNoteFacts } from '../worker/operator-write.js
 import { siteCopiedMail, trialEndingMail, moveStopsMail, dayWords, POSTAL } from '../worker/mail.js';
 import { ownHostMailFacts, MOVE_WAIT_DAYS, MOVE_OVERLAP_DAYS } from '../worker/own-host.js';
 import { stripeChangePrice, stripeMovePaid } from '../worker/billing.js';
-import { domainOnKiln, liveDomainOnKiln, MOVE_SAID } from '../worker/own-move.js';
+import { domainOnKiln, domainWaiting, liveDomainOnKiln, MOVE_SAID } from '../worker/own-move.js';
 import { domainSentence } from '../worker/domain.js';
 import { fakeKV, withFetch, jsonRes } from './worker-harness.js';
 import { cloudEnv, addSite, addAccount, d1Skip } from './d1-fake.js';
@@ -568,6 +568,11 @@ test('review M2-M4: no hosting price after the move; not Kiln Cloud while a doma
   };
   let co = await checkout();
   assert.deepEqual([co.status, co.body.code, co.body.error, co.stripe], [409, 'has_domain', domainOnKiln('q.example', 'netlify'), []]);
+  // One that is still being connected would go live after the payment and keep our hosting on a plan without it.
+  env.kiln_cloud.exec("UPDATE domains SET state = 'waiting' WHERE site_id = 'site-q'");
+  co = await checkout();
+  assert.deepEqual([co.status, co.body.code, co.body.error, co.stripe], [409, 'domain_waiting', domainWaiting('q.example'), []]);
+  env.kiln_cloud.exec("UPDATE domains SET state = 'live' WHERE site_id = 'site-q'");
   fix = brokenDomains(env);
   co = await checkout();
   assert.deepEqual([co.status, co.body.code, co.body.error, co.stripe], [503, 'check_try_again', MOVE_SAID.check_try_again, []]);

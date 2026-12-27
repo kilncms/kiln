@@ -14,7 +14,8 @@ import { getAdapter, adapterIds } from '../src/adapters/index.js';
 import { safeSourcePath, parsePointer } from '../src/adapters/pointer.js';
 import { riskyUrls, pictureUrls } from '../src/adapters/markdown.js';
 import { picturePlace } from '../src/adapters/pictures.js';
-import { isHtmlPath } from './sanitize-guard.js';
+import { frontmatterRange, readFrontmatterValue } from '../src/adapters/frontmatter.js';
+import { isHtmlPath, settingsBlock } from './sanitize-guard.js';
 import { hasSectionLimit, SECTION_REFUSALS } from './section-scope.js';
 import { isWordsFile, publicFile } from '../src/adapters/words-file.js';
 import { addressProblem, placeKind } from '../src/adapters/app-address.js';
@@ -26,6 +27,42 @@ export const SOURCE_EDITS_MAX = 100;
 /** Exact copy for a vanished content file (IMPL contract rule 5). */
 export const SOURCE_FILE_GONE =
   'That content file no longer exists — the page may have been rebuilt since you loaded it. Reload.';
+
+// ─── What a content file tells the site's build ──────────────────────────────
+// Some settings at the top of a content file do more than hold words: `layout`
+// names a file the build loads and runs (Astro takes an address with code in
+// it), `permalink` says where the page is written, `templateEngineOverride`
+// and `eleventyComputed` make the build run what the file holds. Those are
+// the owner's: an invited editor's change keeps each as it is. A layout named
+// by one plain word is a choice from a list, not a file, and stays open.
+const BUILD_SETTING = /^(?:layout|permalink|templateengineoverride|eleventycomputed|eleventydataschema|setup)$/i;
+const PLAIN_LAYOUT = (name, value) => /^layout$/i.test(name) && typeof value === 'string' && /^[\w -]{1,40}$/.test(value);
+export const BUILD_SETTING_REFUSED = 'only the site owner can change a setting that steers how the site is built';
+export const MDX_CODE_REFUSED = 'only the site owner can add an entry that holds MDX code: components, expressions, imports and exports';
+export const BUILD_TAG_REFUSED = 'only the site owner can add {{ … }} or {% … %} to a site that Astro does not build';
+const steersBuild = (name, value, was) => BUILD_SETTING.test(name) && value !== was && !PLAIN_LAYOUT(name, value);
+
+/** Those settings of a content file, each as text; a block at the top that Kiln and a build may read differently counts as a whole. */
+function buildSettings(text) {
+  const t = String(text ?? '').replace(/^\uFEFF?\s*/, ''), block = settingsBlock(t), out = new Map();
+  if (!block) return out;
+  const r = frontmatterRange(t);
+  let all = null;
+  if (r && r.format !== 'json' && r.fmEnd + 3 === block.length) { try { all = readFrontmatterValue(r.format, t.slice(r.fmStart, r.fmEnd), []); } catch { all = null; } }
+  if (!all || typeof all !== 'object') return out.set('', block);
+  for (const [k, v] of Object.entries(all)) if (BUILD_SETTING.test(k)) out.set(k, typeof v === 'string' ? v : JSON.stringify(v));
+  return out;
+}
+
+/**
+ * Would this change of a content file by an invited editor steer the build? True when a setting above is new or
+ * another, or when a file with no settings gets a block of them. `fresh`: a new entry, which always has a block.
+ */
+export function changesBuild(before, after, { fresh = false } = {}) {
+  const had = buildSettings(before), has = buildSettings(after);
+  if (!fresh && !settingsBlock(String(before ?? '').replace(/^\uFEFF?\s*/, '')) && settingsBlock(String(after).replace(/^\uFEFF?\s*/, ''))) return true;
+  return [...has].some(([k, v]) => (k ? steersBuild(k, v, had.get(k)) : v !== had.get(k)));
+}
 
 /**
  * Rule 1: who may source-edit at all. Suggest-mode has no source pipeline yet
@@ -105,6 +142,11 @@ export function validateSourceRequest({ file, edits, adapter: adapterId, actor }
     if (!e || typeof e !== 'object' || typeof e.pointer !== 'string' || !parsePointer(e.pointer)) {
       return { status: 400, error: 'bad pointer', detail: String((e && e.pointer) ?? '') };
     }
+    // Refused before the file is read, so that a scheduled change hears it at once; judged again from the file (changesBuild).
+    const at = parsePointer(e.pointer);
+    if (!actor.admin && at[0] === 'frontmatter' && at.length > 1 && BUILD_SETTING.test(at[1]) && !(at.length === 2 && PLAIN_LAYOUT(at[1], e.value))) {
+      return { status: 403, error: BUILD_SETTING_REFUSED, detail: at[1] };
+    }
     const clean = { pointer: e.pointer, value: e.value, type: e.type, key: e.key ?? e.pointer };
     // A top-level field the file may not have yet (a draft mark, an order, a description): added on a line of its own.
     if (e.add === true) clean.add = true;
@@ -115,7 +157,7 @@ export function validateSourceRequest({ file, edits, adapter: adapterId, actor }
     if (isSingleValue(e.was)) clean.was = e.was;
     cleanEdits.push(clean);
   }
-  return { adapter, file: p.file, cleanEdits };
+  return { adapter, file: p.file, cleanEdits, ...(!actor.admin && { invited: true }) };
 }
 
 const isSingleValue = (v) => ['string', 'number', 'boolean'].includes(typeof v);
@@ -458,6 +500,7 @@ export function entryRequest({ file, fields, body = '', copyOf, adapter: adapter
   for (const k of names) {
     const v = fields[k];
     if (!FIELD_NAME.test(k)) return { status: 400, error: 'bad field name', detail: k };
+    if (!actor.admin && steersBuild(k, v)) return { status: 403, error: BUILD_SETTING_REFUSED, detail: k };
     if (!(scalar(v) || (Array.isArray(v) && v.length <= 50 && v.every(scalar)))) return { status: 400, error: 'bad field value', detail: k };
     for (const t of Array.isArray(v) ? v : [v]) {
       if (typeof t === 'string' && deps.checkFragment(t)) return { status: 422, error: 'value may not contain script markup', detail: k };

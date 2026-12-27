@@ -139,6 +139,7 @@ test('clock: the sentence is the editor\'s, not the shim\'s, and the shim stays 
   // and by 20 for going on to the part an email leads to (waiting-notices.js).
   // and by 80 for the notice on every page (site-notice.js): gone after its last day, before anything else is asked or loaded.
   // and by 390 for an app that stayed white because its script was not there yet (comeBack), which runs only in a React app.
+  // and by 260 for the question before a sign-in from the address that nobody asked for in this browser (keep, askFirst).
   const built = readFileSync(path.join(ROOT, 'dist', 'kiln.js'));
-  assert.ok(gzipSync(built).length <= 3127 + 300 + 60 + 90 + 480 + 20 + 80 + 390 + 40, `dist/kiln.js is ${built.length} bytes, ${gzipSync(built).length} gzipped`);
+  assert.ok(gzipSync(built).length <= 3127 + 300 + 60 + 90 + 480 + 20 + 80 + 390 + 260 + 40, `dist/kiln.js is ${built.length} bytes, ${gzipSync(built).length} gzipped`);
 });

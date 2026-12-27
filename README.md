@@ -99,7 +99,7 @@ formatting is left as it was and each commit's diff is small.
 
 | Piece | What it is | Size or cost |
 |---|---|---|
-| `kiln.js` | The script every visitor loads | about 10 KB, 4.5 KB compressed |
+| `kiln.js` | The script every visitor loads | about 11 KB, 4.5 KB compressed |
 | `kiln-features.js` | Galleries, filters and calendars for visitors, loaded only on pages that use them | about 25 KB, 8 KB compressed |
 | `kiln-editor.js` | The editor, loaded only after sign-in | about 1.2 MB, 410 KB compressed |
 | Sign-in service (`kiln-auth`) | A Cloudflare Worker: GitHub and Google sign-in, and the commit pipeline every invited editor's change goes through | Cloudflare's free Workers plan for a few editors (see [self-hosting](docs/self-hosting.md)) |

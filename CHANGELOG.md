@@ -6,6 +6,45 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.22.2] - 2026-12-27
+
+A complete audit before a wider launch. If you run your own service, update it. Nothing we can see on Kiln Cloud shows that
+any of what follows was used by anybody.
+
+### Security
+- **A site we keep could be given somebody else's repository.** While a site was moving to a host of its own, two requests
+  sent at the same moment could leave one repository's name beside the checks another one had passed, and the person could
+  then edit a repository on Kiln that is not theirs. Each step is written only while the move is still where it was read,
+  and whose repository it is, is asked of GitHub again right before the site takes its name. Kiln Cloud only.
+- **An invited editor could run code in the site's build, or on its pages.** The ways found are closed: a setting at the
+  top of a content file that names code or steers the build (`layout`, `permalink`, `templateEngineOverride` and their
+  like), a settings block given to a file that had none, a new `.mdx` entry or a `.md` copied to `.mdx`, `{{ … }}` in the
+  text of a site Astro does not build, a page saved under a script's name, a new page that names a script the site does not
+  have, and an older version brought back from a commit that was never the site's. The owner can still do all of it.
+- **A link could change who is signed in on a site.** The small script on each site took any sign-in it found in the page's
+  address. Now only one that was started in the same browser, or that comes from Kiln's own sign-in page or dashboard, is
+  taken without a question. For any other the page asks first. **This takes the new `kiln.js`:** a site we host gets it
+  by itself in the days after this release; for any other, press **Update Kiln** in the dashboard or run
+  `npx github:kilncms/kiln#release update` in the site's folder.
+- Signing out ends an invited editor's session at the service too, and not only in the browser.
+- What a draft, Undo or History brings back onto the page is checked as the page itself would read it.
+- **Scheduled publishing:** one site with very many schedules could hold up everybody else's. A run now takes one of each
+  site in turn, a site holds a hundred at a time, and somebody taken off the repository no longer publishes by what they
+  left waiting. On Kiln Cloud only sites there can schedule.
+- Made-up page views, floods of sign-up emails and an assistant's key sent over plain http are held back.
+- Changing a plan asks whether you may save to the very site whose plan changes, and a site on its way to a host of its own
+  no longer stays on our hosting because its domain was connected late. Kiln Cloud only.
+- `kiln rescue --render` no longer copies what a site's first page forwards to on a private network.
+
+### Changed
+- The self-hosting guide goes all the way from nothing to an editor on your site, on Cloudflare Pages, Netlify, Vercel or
+  GitHub Pages, and says how to set up sign-in links by email. The setup tool asks where your site is published.
+- The example settings for your own service no longer stop one editor after 20 requests a minute.
+- The AI helper uses Claude Haiku 5.5 unless you name another model.
+- An invited editor needs the **New posts & pages** tool to copy an entry, as for any new page.
+- A code of conduct, forms for reporting a fault or an idea, which versions get security fixes, and what you agree to when
+  you contribute.
+
 ## [0.22.1] - 2026-12-26
 
 ### Changed

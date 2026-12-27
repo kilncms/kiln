@@ -43,7 +43,9 @@ test('signed out: Sign out goes to the sign-in page, which says so', () => {
   const local = { kiln_editor: JSON.stringify({ session: 's1', name: 'Rosa', repo: 'acme/site', role: 'editor' }) };
   const editing = loadShim('/about', { local });
   editing.window.Kiln.logout();
-  assert.equal('kiln_editor' in local, false);
+  assert.equal('kiln_editor' in local, false, 'forgotten at once');
+  assert.deepEqual([editing.replaced, editing.timers.at(-1).ms], [[], 3000], 'the service is told to end it first, for three seconds at most');
+  editing.timers.at(-1).fn();
   assert.deepEqual(editing.replaced, ['/kiln#out'], 'the page that follows is the site\'s sign-in page, marked');
 
   const next = loadShim('/kiln', { local, hash: '#out' });
@@ -57,7 +59,7 @@ test('signed out: Sign out goes to the sign-in page, which says so', () => {
 });
 
 test('signed out: the page that follows is the sign-in page this site has', () => {
-  const at = (config) => { const p = loadShim('/about', { local: { kiln_editor: JSON.stringify({ session: 's1', name: 'Rosa', repo: 'acme/site' }) }, config }); p.window.Kiln.logout(); return p.replaced; };
+  const at = (config) => { const p = loadShim('/about', { local: { kiln_editor: JSON.stringify({ session: 's1', name: 'Rosa', repo: 'acme/site' }) }, config }); p.window.Kiln.logout(); p.timers.at(-1)?.fn(); return p.replaced; };
   assert.deepEqual(at({ entry: '/staff/kiln' }), ['/staff/kiln#out']);
   // A site that has turned its sign-in page off goes home, as before.
   assert.deepEqual(at({ entry: false }), ['/']);

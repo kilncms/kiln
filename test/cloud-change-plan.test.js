@@ -498,6 +498,11 @@ test('the route: a preview, a change, and another account\'s site; a site in its
   put(env, 'own', { id: 'site-2', repo: 'bob/oak', origin: 'https://bob.example' });
   out = await call(env, s, { site: 'site-2', plan: 'managed', preview: true });
   assert.deepEqual([out.status, out.body.code], [403, 'not_yours']);
+  // Another site of theirs named beside it is not the one asked about, and a database that does not answer is not "no such site".
+  for (const id of ['site-1', 'site-9']) {
+    out = await call(env, s, { site: 'site-2', id, plan: 'managed' });
+    assert.deepEqual([out.status, out.body.code, row(env, 'site-2')?.plan ?? 'cloud'], [403, 'not_yours', 'cloud'], id);
+  }
 });
 
 // ─── The strict review of 21 December 2026 ──────────────────────────────────────────────────────────────────────────

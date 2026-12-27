@@ -150,7 +150,7 @@ import { switchPlan, previewPlan, movedThenCancelled, endMoveWait, moveWaits } f
 import { ownHostMailFacts } from './own-host.js';
 import { addressConfirmOn, cardEarlyOn, cardFailedNoteOn, cameFromPagesOn, editorDaysOn, firstQuestionsOn, notReady, autoNotesOn, autoNotesMode, usageReceiverOn, oneAccountOn, ownHostMoveMode, ownHostMoveFor } from './engage.js';
 import { ownHostPick, checkoutPlan, publishesFromGitHub, moveWaitingLine, OWN_HOST_SAID } from './own-host.js';
-import { moveStart, moveNameRepo, moveGiveHost, moveGo, moveFacts, moveRow, changeOwnHost, MOVE_SAID, liveDomainOnKiln, domainOnKiln } from './own-move.js';
+import { moveStart, moveNameRepo, moveGiveHost, moveGo, moveFacts, moveRow, changeOwnHost, MOVE_SAID, domainOnKilnRow, domainOnKiln, domainWaiting } from './own-move.js';
 import { ownAccounts, fourNumbers, readCosts, saveCosts, keptStripeFees } from './four-numbers.js';
 import { autoOverview, withoutAutomatic, notesPage, saveNote, previewOf, customerAuto, weekFacts, repliesWaiting, kilnSent, yesterdayStart, noteReadyLines, mailLog } from './auto-notes-admin.js';
 import { askAddress, addressFor, withAddressStates } from './address.js';
@@ -2482,6 +2482,10 @@ export async function domainTookHold(env, { site, row, now = Date.now() } = {}) 
     // The button and the five-minute job can both get here: what the other one finished is not done twice.
     const fresh = await domainRow(env, s.id);
     if (fresh && fresh.state === 'live' && fresh.zone_id === row.zone_id) return { live: true };
+    // On its way to a host of its own (Kiln Cloud, own-moved.js): the domain goes there. Live here, it would keep our
+    // hosting going on a plan without it, since a live domain holds the take-down. It waits; Remove on the site's row ends it.
+    const leaving = await env.kiln_cloud.prepare("SELECT 1 AS y FROM sites WHERE id = ? AND move_state = 'waiting' AND plan = 'cloud'").bind(s.id).first().catch(() => null);
+    if (leaving) { console.log(JSON.stringify({ evt: 'domain_waits_for_move', repo: s.repo, name })); return { live }; }
     const holding = async (waitingFor) => {
       try { if ((fresh || row).reason !== TAKING_HOLD) await saveDomain(env, s.id, { reason: TAKING_HOLD }); }
       catch (e) { console.warn(JSON.stringify({ evt: 'domain_taking_hold_not_written', repo: s.repo, name, detail: why(e) })); }
@@ -4500,9 +4504,12 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     const sent = await request.clone().json().catch(() => ({})) || {};
     const siteId = typeof sent.site === 'string' ? sent.site : '';
     // A site in the person's own repository: they must be able to save to it, as for everything else done to one.
-    const known = siteId ? await env.kiln_cloud.prepare('SELECT id, COALESCE(kept, 0) AS kept FROM sites WHERE id = ? AND account_id = ?').bind(siteId, sess.account_id).first().catch(() => null) : null;
+    // `siteOnly`: the very site whose plan changes is the one asked about, whatever else the request names.
+    let known = null;
+    try { if (siteId) known = await env.kiln_cloud.prepare('SELECT id, COALESCE(kept, 0) AS kept FROM sites WHERE id = ? AND account_id = ?').bind(siteId, sess.account_id).first(); }
+    catch { return json({ error: MOVE_SAID.check_try_again, code: 'check_try_again' }, 503); }
     if (known && !Number(known.kept)) {
-      const asked = await ownedSite(request, env, url, sess, {}, { needToken: false, needAccess: false });
+      const asked = await ownedSite(request, env, url, sess, {}, { needToken: false, needAccess: false, siteOnly: true });
       if (asked.response) return asked.response;
     }
     const installationToken = tools && typeof tools.installationToken === 'function' ? tools.installationToken : null;
@@ -5665,11 +5672,12 @@ export async function handleCloud(request, env, url, path, tools = {}) {
       if (!want) return json({ error: OWN_HOST_SAID.plan, code: 'bad_plan' }, 400);
       if (Number(site.kept) !== 1) return json({ error: OWN_HOST_SAID.not_kept, code: 'plan_not_offered' }, 400);
       if (want === 'cloud' && !publishesFromGitHub(site.own_host)) return json({ error: OWN_HOST_SAID.github_host, code: 'needs_github_host' }, 400);
-      // S3b review M3: not Kiln Cloud while the site's own domain is live on Kiln (the move would take it down), in the move's words.
+      // S3b review M3: not Kiln Cloud while the site's own domain is on Kiln (the move would take it down), in the move's
+      // words. One that is still being connected counts too, as for a change of plan: it would go live after the payment.
       if (want === 'cloud') {
-        let live = null;
-        try { live = await liveDomainOnKiln(env, site.id); } catch { return json({ error: MOVE_SAID.check_try_again, code: 'check_try_again' }, 503); }
-        if (live) return json({ error: domainOnKiln(live.name, site.own_host), code: 'has_domain', domain: live.name }, 409);
+        let d = null;
+        try { d = await domainOnKilnRow(env, site.id); } catch { return json({ error: MOVE_SAID.check_try_again, code: 'check_try_again' }, 503); }
+        if (d) return json(d.state === 'live' ? { error: domainOnKiln(d.name, site.own_host), code: 'has_domain', domain: d.name } : { error: domainWaiting(d.name), code: 'domain_waiting', domain: d.name }, 409);
       }
       sold = { ...site, plan: want };
     }
