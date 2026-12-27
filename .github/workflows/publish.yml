@@ -1,0 +1,61 @@
+name: Publish to npm
+
+# Puts the packages of a released commit on npm: @kilncms/create (cli/), kiln-mcp (mcp/) and @kilncms/astro
+# (integrations/astro/). Started by hand on the `release` branch, never by a push. A package whose version is on npm
+# already is left alone. There is no key anywhere: npm trusts this one workflow of this repository
+# (docs/PUBLISHING.md), and the proof it asks for exists only while the second job runs.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+jobs:
+  look:
+    name: the packages as they would go out
+    if: github.repository == 'kilncms/kiln' && github.ref == 'refs/heads/release'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts
+      - name: kiln-mcp's own tests
+        run: npm ci --ignore-scripts && npm test
+        working-directory: mcp
+      - name: What each package holds
+        run: for d in cli mcp integrations/astro; do (cd "$d" && npm pack --dry-run); done
+
+  publish:
+    name: publish
+    needs: look
+    runs-on: ubuntu-latest
+    environment: npm   # open to the `release` branch alone
+    permissions:
+      contents: read
+      id-token: write   # the proof npm asks for in place of a key
+    steps:
+      # Nothing is installed here: this job runs Kiln's own packing scripts and npm, and no other package's code.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - name: Publish what is not on npm yet
+        run: |
+          npm --version
+          for d in integrations/astro mcp cli; do
+            name=$(node -p "require('./$d/package.json').name"); version=$(node -p "require('./$d/package.json').version")
+            if [ "$(npm view "$name@$version" version 2>/dev/null)" = "$version" ]; then echo "$name $version is on npm already."; continue; fi
+            echo "Publishing $name $version"
+            (cd "$d" && npm publish --access public) || exit 1
+          done

@@ -16,35 +16,42 @@ no message or guide may ever say `npx kiln …`.
 
 ## Every time
 
-Publish from a clean checkout of a released commit (`git status` empty, on a
-`prod-…` tag), so what is on npm matches what production runs. Raise `version` in the
-`package.json` of each package you publish, and commit that first.
+1. Raise `version` in the `package.json` of each package whose folder changed, and release that commit.
+2. On GitHub: **Actions → Publish to npm → Run workflow**, on the `release` branch. Or:
+
+   ```bash
+   gh workflow run publish.yml -R kilncms/kiln --ref release
+   ```
+
+The workflow (`.github/workflows/publish.yml`) packs all three, runs `kiln-mcp`'s tests, and publishes each version that is
+not on npm yet. No password or key is kept anywhere: npm trusts that one workflow of this repository, and only from the
+`npm` environment, which is open to the `release` branch alone.
+
+Then look:
 
 ```bash
-npm login                      # as an account that may publish these packages
-npm ci && npm test             # at the repository root
-
-# 1. @kilncms/astro — no dependencies; a scoped package is public only when told to be
-cd integrations/astro
-npm pack --dry-run             # 4 files: LICENSE, README.md, index.mjs, package.json
-npm publish                    # publishConfig.access is "public"
-cd ../..
-
-# 2. kiln-mcp
-cd mcp
-npm ci && npm test
-npm pack --dry-run             # 5 files: LICENSE, README.md, index.mjs, lib.mjs, package.json
-npm publish
-cd ..
-
-# 3. @kilncms/create — packs the built editor, the worker source and the templates with it.
-cd cli
-npm pack --dry-run             # read the list; prepack copies dist/, worker/, src/, templates/ and LICENSE in, postpack removes them
-npm publish
-cd ..
-
 npm view @kilncms/astro version; npm view kiln-mcp version; npm view @kilncms/create version
 ```
+
+## Setting up that trust (once)
+
+It takes an account that may publish the packages, signed in with its second step, and npm 11.15 or newer:
+
+```bash
+npx npm@11.15 login
+npx npm@11.15 trust github @kilncms/create --file publish.yml --repo kilncms/kiln --env npm --allow-publish
+npx npm@11.15 trust github kiln-mcp --file publish.yml --repo kilncms/kiln --env npm --allow-publish
+npx npm@11.15 trust github @kilncms/astro --file publish.yml --repo kilncms/kiln --env npm --allow-publish
+```
+
+`npx npm@11.15 trust list <package>` shows what is set up.
+
+## By hand, when the workflow cannot run
+
+Publish from a clean checkout of a released commit (`git status` empty, on a `prod-…` tag), so what is on npm matches what
+production runs: `npm login`, then `npm publish` in `integrations/astro/`, `mcp/` or `cli/`. `npm pack --dry-run` lists what
+goes out first: 4 files for `@kilncms/astro`, 5 for `kiln-mcp`, and for `@kilncms/create` the built editor, the worker source and
+the templates as well.
 
 ## What the guides say about npm
 
