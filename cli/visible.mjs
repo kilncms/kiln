@@ -88,8 +88,21 @@ export function inPage() {
   if (window.top !== window) return;
   const K = 'data-kx';
   const SKIP = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'LINK', 'META', 'HEAD', 'TITLE', 'BASE', 'BR', 'WBR', 'SOURCE', 'TRACK', 'PARAM', 'OPTION', 'DATALIST']);
-  const NOTICE = /cookie|consent|gdpr|ccpa|onetrust|(^|[\s_-])(cky|cmplz|cc-window|iubenda|didomi|osano|termly|usercentrics)|intercom|crisp-client|tawk|drift-|hubspot-messages|grecaptcha|recaptcha|adsbygoogle|googlesyndication|google_ads|carbon-?ads|buysellads|native-js|disqus|dsq-/i;
+  // Names of notices, chats and advertisements, wherever they stand...
+  const NOTICE = /(cookies?|gdpr|ccpa|consent)[\w-]*(bar|banner|notice|popup|modal|law|consent|message|overlay|wall|layer|disclaimer|alert|manager)|onetrust|(^|[\s_-])(cky|cmplz|cc-window|iubenda|didomi|osano|termly|usercentrics)|intercom-(container|lightweight|launcher|messenger|app|frame|namespace)|crisp-client|tawk|drift-(widget|frame|conductor)|hubspot-messages|grecaptcha|recaptcha|adsbygoogle|googlesyndication|google_ads|carbon-?ads|buysellads|native-js|disqus|dsq-/i;
+  // ...and words that say it only of a part that floats: a recipe in the category "cookies" is a recipe
+  const FLOATING = /cookie|consent|gdpr|ccpa|intercom|drift-/i;
+  const OF_A_POST = /(^|\s)(category|cat|tag|post|page|term|type|status|format)[-_][^\s]*/gi;   // what WordPress writes on an article out of its own words
+  const isNotice = (el, cs = getComputedStyle(el)) => {
+    if (el.matches('dialog, [role=dialog], [role=alertdialog], [aria-modal=true]')) return true;
+    const name = nameOf(el).replace(OF_A_POST, ' ');
+    return (NOTICE.test(name) || (FLOATING.test(name) && /fixed|sticky|absolute/.test(cs.position))) && !isMost(el);
+  };
+  /** Does this part hold the page itself? Scripts for smooth scrolling put all of it into one fixed box. */
+  const isMost = (el) => !!el.querySelector('h1, main, [role=main], footer') && el.textContent.length * 3 > document.body.textContent.length;
   const CLONE = /clone|duplicate/i;
+  // what stands in a page until its script has the real words: {{ price }}, "Please wait while we look up our hours"
+  const UNFILLED = /\{\{[^{}]{1,80}\}\}|\[\[[^[\]]{1,80}\]\]|<%[^%]{1,80}%>|^(loading|please wait|one moment|just a moment|laden|lädt|bitte warten|einen moment|cargando|espere|chargement|veuillez patienter|caricamento|carregando)\b.{0,80}$|^[-–—….\s]+$/i;
   const sleep = (ms) => new Promise(r => setTimeout(r, ms));
   const squash = (s) => String(s || '').replace(/\s+/g, ' ').trim();
   const classOf = (el) => el.getAttribute('class') || '';
@@ -189,8 +202,8 @@ export function inPage() {
       const visible = cs.visibility === 'visible';
       const hidden = up.hidden || off.length > 0;
       if (!visible && up.visible) off.push('visibility');
-      const fixed = up.fixed || (cs.position === 'fixed' && !isBig(el));
-      const notice = up.notice || (!isBig(el) && (NOTICE.test(nameOf(el)) || el.matches('dialog, [role=dialog], [role=alertdialog], [aria-modal=true]')));
+      const fixed = up.fixed || (cs.position === 'fixed' && !isBig(el) && !isMost(el));
+      const notice = up.notice || (!isBig(el) && isNotice(el, cs));
       const top = up.top || el.matches('header, nav, [role=banner], [role=navigation]');
       const box = { l: r.left + sx, t: r.top + sy, r: r.right + sx, b: r.bottom + sy };
       const clip = cs.position === 'fixed' ? null : cs.position === 'absolute' ? up.clipPos : up.clip;
@@ -250,7 +263,8 @@ export function inPage() {
     for (const i of document.querySelectorAll('img[loading=lazy], iframe[loading=lazy]')) { lazy.add(i); i.loading = 'eager'; }
     const el = document.scrollingElement || document.documentElement;
     scan();
-    const step = Math.max(200, Math.floor(innerHeight * 0.7));
+    const step = Math.max(200, Math.floor(innerHeight * 0.7)), steps = Math.ceil(el.scrollHeight / step);
+    if (steps > most && pause > 50) { pause = Math.max(50, Math.round(pause * most / steps)); most = Math.min(steps, most * 4); }   // a long page: faster, and to its end
     for (let y = 0, n = 0; y < el.scrollHeight && n < most; y += step, n++) {
       scrollTo({ top: y, behavior: 'instant' });
       await sleep(pause);
@@ -399,18 +413,30 @@ export function inPage() {
       moves.push({ k: el.getAttribute(K), to: up.getAttribute(K), after: prev ? prev.getAttribute(K) : null });
     }
     let room = 1500000;
+    const big = [];   // pieces too long to take along: said in the report
+    // the choices of a list a script filled: without them a form that asks for one cannot be sent
+    for (const el of document.body.querySelectorAll(`select[${K}]`)) {
+      const k = el.getAttribute(K), was = from.get(k);
+      if (!was || done.has(k) || el.options.length <= was.options.length || el.options.length > 400) continue;
+      const tidy = (o) => { const n = document.createElement('option'); n.textContent = squash(o.textContent); n.setAttribute('value', o.value); if (o.disabled) n.setAttribute('disabled', ''); return n.outerHTML; };
+      fills.push({ k, html: [...el.options].map(tidy).join(''), words: '', pictures: 0, chars: 0 });
+      done.add(k);
+    }
+    // words inside a part of the browser's own making (a shadow tree) are in no file
+    const shadowWords = () => [...document.body.querySelectorAll('*')].filter(e => e.shadowRoot && !isNotice(e) && squash(e.shadowRoot.textContent).length > 24 && e.getBoundingClientRect().height > 10)
+      .slice(0, 12).map(e => ({ k: (e.closest(`[${K}]`) || document.body).getAttribute(K), words: squash([...e.shadowRoot.querySelectorAll('*')].filter(x => !SKIP.has(x.tagName) && !x.children.length).map(x => x.textContent).join(' ')).slice(0, 80) })).filter(x => x.words);
     const hasForm = (el) => el.matches('form, input:not([type=hidden]), select, textarea') || !!el.querySelector('form, input:not([type=hidden]), select, textarea');
     for (const el of document.body.querySelectorAll(`[${K}]`)) {
       const k = el.getAttribute(K), was = from.get(k);
       if (!was || done.has(k) || el.closest('svg') || [...done].length > 400) continue;
       const before = squash(was.textContent), letters = before.replace(/\s/g, '');
-      const bare = !was.querySelector('img, picture, video, iframe, svg, canvas, input') && (!before || (before.length < 30 && !was.children.length && /^\D{0,3}0([.,]0+)?\s?[^\d]{0,6}$|^(loading|please wait|laden|cargando|chargement)\W*$/i.test(before)));
+      const bare = !was.querySelector('img, picture, video, iframe, svg, canvas, input') && (!before || (before.length < 30 && !was.children.length && /^\D{0,3}0([.,]0+)?\s?[^\d]{0,6}$|^(loading|please wait|laden|cargando|chargement)\W*$/i.test(before)) || (!was.children.length && UNFILLED.test(before)));
       const fresh = [...el.children].filter(c => !c.hasAttribute(K) && !SKIP.has(c.tagName));
       if (bare && (el.children.length || squash(el.textContent)) && !el.querySelector(`[${K}]`) && !el.matches('input, textarea, select, img, video, audio, iframe, canvas, object, embed')) {
         const s = seenIn(el), now = squash(el.textContent);
         if (!s.out && (s.chars || s.pictures) && (now !== before || s.pictures)) {
           if (hasForm(el)) forms.push({ k, words: s.words.slice(0, 80) });
-          else { const h = piece(el, true); if (h.length < 400000 && (room -= h.length) > 0) fills.push({ k, html: h, words: s.words.slice(0, 80), pictures: s.pictures, chars: s.chars }); }
+          else { const h = piece(el, true); if (h.length < 400000 && (room -= h.length) > 0) fills.push({ k, html: h, words: s.words.slice(0, 80), pictures: s.pictures, chars: s.chars, late: before ? 1 : 0 }); else big.push({ k, words: s.words.slice(0, 80) }); }
           done.add(k);
         }
         continue;
@@ -425,12 +451,12 @@ export function inPage() {
         let prev = c.previousElementSibling;
         while (prev && !(prev.hasAttribute(K) && from.get(prev.getAttribute(K))?.parentElement === was)) prev = prev.previousElementSibling;
         const h = piece(c, false);
-        if (h.length > 400000 || (room -= h.length) < 0) continue;
+        if (h.length > 400000 || (room -= h.length) < 0) { big.push({ k, words: s.words.slice(0, 80) }); continue; }
         pieces.push({ el: c, words: s.words.slice(0, 40) });
         made.push({ k, after: prev ? prev.getAttribute(K) : null, html: h, words: s.words.slice(0, 160), pictures: s.pictures, chars: s.chars });
       }
     }
-    return { fills, made, forms, moves, look: lookOf([...fills.map(f => document.querySelector(`[${K}="${f.k}"]`)), ...pieces.map(p => p.el)].filter(Boolean), src) };
+    return { fills, made, forms, moves, big, shadows: shadowWords(), look: lookOf([...fills.map(f => document.querySelector(`[${K}="${f.k}"]`)), ...pieces.map(p => p.el)].filter(Boolean), src) };
   }
 
   /**
@@ -517,7 +543,7 @@ export function inPage() {
    * tab) and note what it opened. Menus, dialogs, links to other pages and
    * anything in a form are not pressed.
    */
-  async function openers({ most = 40, time = 7000 } = {}) {
+  async function openers({ most = 120, time = 12000, but = [] } = {}) {
     const stop = Date.now() + time, out = [];
     const shown = (el) => { if (!el || !el.isConnected) return false; const r = el.getBoundingClientRect(); return r.height > 4 && r.width > 4 && el.checkVisibility({ opacityProperty: true, visibilityProperty: true, contentVisibilityAuto: false }); };
     const reads = (el) => squash(el.innerText).length;
@@ -527,7 +553,9 @@ export function inPage() {
       return byId(named.split(/\s+/)[0]);
     };
     const floats = (el) => { for (let e = el; e && !isBig(e); e = e.parentElement) if (getComputedStyle(e).position === 'fixed') return true; return false; };
-    const barred = (t) => !shown(t) || floats(t) || t.closest('header, nav, [role=navigation], [role=menubar], [role=menu], form, dialog, [role=dialog], [data-kiln-menu-toggle]') || NOTICE.test(nameOf(t))
+    // (a question may stand in the <header> of its own article: only the page's header is a menu's)
+    const inHeader = (t) => { const h = t.closest('header'); return !!h && !h.parentElement.closest('article, section, main, li'); };
+    const barred = (t) => !shown(t) || floats(t) || inHeader(t) || t.closest('nav, [role=navigation], [role=menubar], [role=menu], form, dialog, [role=dialog], [data-kiln-menu-toggle]') || isNotice(t)
       || /menu|dialog|listbox|true/.test(t.getAttribute('aria-haspopup') || '') || (t.tagName === 'A' && !/^(#|javascript:|$)/i.test(t.getAttribute('href') || '')) || (!!t.form && /submit/i.test(t.type || ''));
     const list = [];
     for (const t of document.querySelectorAll('[role=tab], [aria-expanded=false], [data-toggle=collapse], [data-bs-toggle=collapse], [data-toggle=tab], [data-bs-toggle=tab]')) if (!barred(t)) list.push({ t, p: target(t), tab: t.matches('[role=tab], [data-toggle=tab], [data-bs-toggle=tab]') });
@@ -551,13 +579,27 @@ export function inPage() {
     // the tab that is open when the page comes is looked at first, before a press shuts it
     const isOn = (x) => (x.tab && (x.t.getAttribute('aria-selected') === 'true' || shown(x.p)) ? 1 : 0), lit = new Map();
     list.sort((a, b) => isOn(b) - isOn(a));
+    // the tabs that take turns: those of one list, or, where no list says so, of the nearest box that holds another tab
+    const boxes = new Map();
+    const groupOf = (t) => {
+      let g = t.closest('[role=tablist], ul, .nav, .tabs');
+      if (!g) for (g = t.parentElement; g && !list.some(x => x.tab && x.t !== t && x.p !== target(t) && g.contains(x.t)); g = g.parentElement);
+      if (!g) return 'g';
+      if (num(g) !== null) return num(g);
+      if (!boxes.has(g)) boxes.set(g, `b${boxes.size + 1}`);
+      return boxes.get(g);
+    };
+    // every other button of the same part: one row of titles for computers and another for phones
+    const twins = (t, p) => list.filter(x => x.t !== t && x.p && x.p === p && num(x.t) !== null).map(x => num(x.t)).concat(p && p.id ? [...document.querySelectorAll(`[aria-controls="${CSS.escape(p.id)}"]`)].filter(x => x !== t && num(x) !== null).map(num) : []).filter((k, i, a) => a.indexOf(k) === i);
+    let tried = 0;
     for (const { t, p, tab } of list.slice(0, most)) {
       if (Date.now() > stop || location.href.split('#')[0] !== where) break;
-      if (num(t) === null) continue;
-      const group = tab ? t.closest('[role=tablist], ul, .nav, .tabs') : null;
+      tried++;
+      if (num(t) === null || (p && but.includes(num(p)))) continue;
+      const group = tab ? t.closest('[role=tablist], ul, .nav, .tabs') : null, gid = tab ? groupOf(t) : '';
       if (tab && (t.getAttribute('aria-selected') === 'true' || shown(p))) {
         if (p && num(p) === null || !p) continue;
-        const o = { t: num(t), p: num(p), tab: true, group: num(group) || 'g', on: true, swaps: [] }, els = [t, ...t.querySelectorAll('*'), ...(t.parentElement !== group ? [t.parentElement] : []), p].filter(e => num(e) !== null);
+        const o = { t: num(t), p: num(p), tab: true, group: gid, on: true, also: twins(t, p), swaps: [] }, els = [t, ...t.querySelectorAll('*'), ...(t.parentElement !== group ? [t.parentElement] : []), p].filter(e => num(e) !== null);
         out.push(o);
         if (!lit.has(o.group)) lit.set(o.group, { o, was: classes(els) });
         continue;
@@ -571,14 +613,16 @@ export function inPage() {
       let panel = p;
       for (let i = 0; i < 6; i++) { await sleep(70); finish(); panel = target(t) || p; if (shown(panel) && reads(panel) > 1) break; }
       if (!panel || !shown(panel) || reads(panel) < 2 || panel.contains(t) || floats(panel)) continue;
-      const outer = num(panel) !== null ? panel : null, first = tab && lit.get(num(group) || 'g');
+      const outer = num(panel) !== null ? panel : null, first = tab && lit.get(gid);
       // what the open tab looks like once another is pressed
       if (first && !first.o.swaps.length) first.o.swaps = [...first.was].filter(([e, c]) => classOf(e) !== c).map(([e]) => ({ k: num(e), cls: classOf(e) }));
       const fresh = outer && !panel.querySelector(`[${K}]`) && panel.children.length ? piece(panel, true) : '';
-      if (outer) out.push({ t: num(t), p: num(panel), tab, group: tab ? num(group) || 'g' : '', on: false, display: getComputedStyle(panel).display, fresh, words: squash(panel.innerText).slice(0, 80),
+      if (outer) out.push({ t: num(t), p: num(panel), tab, group: gid, on: false, also: twins(t, panel), display: getComputedStyle(panel).display, fresh, words: squash(panel.innerText).slice(0, 80),
         swaps: watch.filter(e => classOf(e) !== was.get(e)).map(e => ({ k: num(e), cls: classOf(e) })) });
       if (!tab) { go(t); await sleep(40); }
     }
+    // what was found and not pressed, for want of time or because there were too many
+    if (list.length > tried) out.push({ rest: list.length - tried });
     return out;
   }
 
@@ -600,7 +644,7 @@ export function inPage() {
     for (const k of ks) { const e = document.querySelector(`[data-kx="${k}"]`); if (e) out[k] = { cls: classOf(e), style: e.getAttribute('style') || '', data: dataOf(e) }; }
     return out;
   }
-  window.__kilnSeen = { askedFor, wrote, tour, scan, told, pair, pairFirst, added, addresses, sliders, calledBy, openers, cover, stillSeen, piece, clear: () => best.clear(), help: { finish, clippedAway, squash, isBig, NOTICE, CLONE } };
+  window.__kilnSeen = { askedFor, wrote, tour, scan, told, pair, pairFirst, added, addresses, sliders, calledBy, openers, cover, stillSeen, piece, clear: () => best.clear(), help: { finish, clippedAway, squash, isBig, isNotice, CLONE } };
 }
 
 // ─── what is missing, and why ────────────────────────────────────────────────
@@ -916,8 +960,11 @@ export const OPEN_SHIM = `/* Kiln: opens and closes the tabs and accordions of a
   function set(t, open) {
     var key = t.getAttribute('data-kiln-opens');
     if ((t.getAttribute('data-kiln-is-open') === 'yes') === open) return;
-    t.setAttribute('data-kiln-is-open', open ? 'yes' : 'no');
-    t.setAttribute(isTab(t) ? 'aria-selected' : 'aria-expanded', String(open));
+    // one part can have two buttons, one for computers and one for phones: both know
+    all('[data-kiln-opens="' + key + '"]').forEach(function (b) {
+      b.setAttribute('data-kiln-is-open', open ? 'yes' : 'no');
+      b.setAttribute(isTab(b) ? 'aria-selected' : 'aria-expanded', String(open));
+    });
     all('[data-kiln-panel="' + key + '"]').forEach(function (p) {
       if (open) { p.setAttribute('data-kiln-open', ''); p.removeAttribute('data-kiln-shut'); }
       else { p.removeAttribute('data-kiln-open'); if (isTab(t)) p.setAttribute('data-kiln-shut', ''); }
@@ -930,7 +977,7 @@ export const OPEN_SHIM = `/* Kiln: opens and closes the tabs and accordions of a
   }
   function press(t) {
     if (!isTab(t)) { set(t, t.getAttribute('data-kiln-is-open') !== 'yes'); return; }
-    all('[data-kiln-tab-of="' + t.getAttribute('data-kiln-tab-of') + '"]').forEach(function (o) { if (o !== t) set(o, false); });
+    all('[data-kiln-tab-of="' + t.getAttribute('data-kiln-tab-of') + '"]').forEach(function (o) { if (o.getAttribute('data-kiln-opens') !== t.getAttribute('data-kiln-opens')) set(o, false); });
     set(t, true);
   }
   function plain(t) { return !/^(A|BUTTON|SUMMARY|INPUT)$/.test(t.tagName); }
@@ -1062,6 +1109,13 @@ export function changePage(stamped, ch) {
     putAttr(t, 'data-kiln-opens', key);
     putAttr(p, 'data-kiln-panel', key);
     if (o.tab) putAttr(t, 'data-kiln-tab-of', `t${o.group}`);
+    for (const k of o.also || []) {
+      const twin = by.get(k);
+      if (!twin || getAttr(twin, 'data-kiln-opens')) continue;
+      putAttr(twin, 'data-kiln-opens', key);
+      if (o.tab) putAttr(twin, 'data-kiln-tab-of', `t${o.group}`);
+      if (o.on) putAttr(twin, 'data-kiln-is-open', 'yes');
+    }
     if (o.on) { putAttr(t, 'data-kiln-is-open', 'yes'); putAttr(p, 'data-kiln-open', ''); }
     if (o.fresh) p.childNodes = grow(p, o.fresh);
     if (o.display && !/^(block|none|contents|inline)$/.test(o.display)) { const st = parseStyle(getAttr(p, 'style')); st.set('--kiln-as', o.display); putAttr(p, 'style', styleText(st)); }
@@ -1252,17 +1306,17 @@ export function planChanges({ orig, copy, tree, rules, force = false, shim = tru
 
   // tabs and accordions: only those whose words cannot be read in the copy
   if (!force) {
-    const readable = (p) => { const v = (function under(x) { return [x, ...(tree.get(x)?.kids || []).flatMap(under)]; })(p).map(x => copy.wide.parts[x]).filter(v => v && v.chars); return v.length > 0 && v.some(x => x.see === 2); };
+    const readable = (p, w = 'wide') => { const v = (function under(x) { return [x, ...(tree.get(x)?.kids || []).flatMap(under)]; })(p).map(x => copy[w].parts[x]).filter(v => v && v.chars); return v.length > 0 && v.some(x => x.see === 2); };
     const tabs = new Map();
     for (const o of orig.openers || []) {
       if (!tree.has(o.t) || !tree.has(o.p)) continue;
       if (o.tab) { if (!tabs.has(o.group)) tabs.set(o.group, []); tabs.get(o.group).push(o); continue; }
-      if (readable(o.p)) continue;
+      if (readable(o.p, o.phone ? 'narrow' : 'wide')) continue;
       if (shim) ch.opens.push(o);
       else openWide(o);
     }
     for (const list of tabs.values()) {
-      const shut = list.filter(o => !readable(o.p));
+      const shut = list.filter(o => !readable(o.p, o.phone ? 'narrow' : 'wide') || (o.also?.length && !readable(o.p, 'narrow')));
       if (!shut.length) continue;
       if (shim) { if (!list.some(o => o.on)) list[0].on = readable(list[0].p); ch.opens.push(...list); }
       else shut.forEach(openWide);
@@ -1344,8 +1398,8 @@ export function missingLines({ href, orig, copy, tree, pieces = [], left = [], h
     counted.add(k);
     const v = orig[w].parts[k], under = heading(k), phone = w === 'narrow', c = copy[w].parts[k];
     if (why === 'picture' && c && (v.kind ? c.src && there(c.src) : c.bg && there(c.bg))) continue;
-    const g = groups.get(`${under}|${phone}`) || { under, phone, pictures: 0, words: [], chars: 0, canvas: 0, cut: 0 };
-    if (why === 'cut') { if (v.kind || v.bg) g.cut++; groups.set(`${under}|${phone}`, g); continue; }
+    const g = groups.get(`${under}|${phone}`) || { under, phone, pictures: 0, words: [], chars: 0, canvas: 0, cut: 0, cutWords: [] };
+    if (why === 'cut') { if (v.kind || v.bg) g.cut++; if (v.chars > 1) g.cutWords.push(v.words); groups.set(`${under}|${phone}`, g); continue; }
     if (v.kind === 'canvas') g.canvas++; else if ((v.kind || v.bg) && v.box[2] >= 40 && v.box[3] >= 40) g.pictures++;
     if (v.chars) { g.words.push(v.words); g.chars += v.chars; }
     groups.set(`${under}|${phone}`, g);
@@ -1356,13 +1410,26 @@ export function missingLines({ href, orig, copy, tree, pieces = [], left = [], h
     else if (g.pictures) L.push(`${g.pictures === 1 ? 'A picture' : 'Two pictures'} ${at} did not come across.`);
     if (g.cut >= 2) L.push(`Part of a slider or a moving strip ${at} stays out of sight: ${g.cut} of its pictures.`);
     if (g.canvas) L.push(`Something drawn by a script ${at} did not come across.`);
-    if (g.chars >= 25) L.push(`Some words ${at} do not show: ${quoted(g.words.find(x => x.length > 12) || g.words[0])}${g.words.length > 1 ? ` and ${g.words.length - 1} more` : ''}.`);
+    else if (g.cutWords.join('').length >= 12) L.push(`Some words ${at} are cut off, and nothing on the page opens them: ${quoted(g.cutWords.find(x => x.length > 12) || g.cutWords[0])}${g.cutWords.length > 1 ? ` and ${g.cutWords.length - 1} more` : ''}.`);
+    if (g.chars >= 25 || g.words.some(x => /\d/.test(x) && x.length > 2)) L.push(`Some words ${at} do not show: ${quoted(g.words.find(x => x.length > 12) || g.words[0])}${g.words.length > 1 ? ` and ${g.words.length - 1} more` : ''}.`);
   }
   for (const p of pieces) {
     const at = `${heading(p.k) ? `under ${quoted(heading(p.k), 50)} ` : ''}on ${where}`;
     if (p.pictures >= 3) L.push(`The photo gallery ${at} did not come across: ${p.pictures} of its pictures are missing.`);
     else if (p.pictures || p.chars >= 25) L.push(`Something a script puts ${at} did not come across${p.words ? `: ${quoted(p.words)}` : ''}.`);
   }
+  // words a script put in the place of others: what stands in the file is what the copy shows
+  const other = Object.entries(orig.wide.parts).filter(([k, o]) => {
+    const c = copy.wide.parts[k], n = orig.narrow?.parts[k];
+    return isContent(o) && c?.see === 2 && c.words && o.words && !o.kind && alike(o.words) !== alike(c.words) && (!n || !n.words || alike(n.words) === alike(o.words)) && !counted.has(k);
+  });
+  for (const [k, o] of other.slice(0, 6)) L.push(`Words ${heading(k) ? `under ${quoted(heading(k), 50)} ` : ''}on ${where} are written by a script on the old site, so the copy shows others: ${quoted(copy.wide.parts[k].words)} where it said ${quoted(o.words)}.`);
+  if (other.length > 6) L.push(`${other.length - 6} more pieces of text on ${where} were written by a script, and the copy shows what stood there before.`);
+  const late = (orig.added?.fills || []).filter(f => f.late && f.words);
+  if (late.length) L.push(`${late.length === 1 ? 'Words' : `${late.length} pieces of text`} on ${where} came from a script. The copy keeps them as they were when it was made, so change them when they change: ${late.slice(0, 3).map(f => quoted(f.words)).join(', ')}${late.length > 3 ? ', and more' : ''}.`);
+  for (const b of orig.added?.big || []) L.push(`Something a script puts ${heading(b.k) ? `under ${quoted(heading(b.k), 50)} ` : ''}on ${where} is too long to take along, so it did not come across${b.words ? `: ${quoted(b.words)}` : ''}.`);
+  for (const b of orig.added?.shadows || []) L.push(`Something a script draws ${heading(b.k) ? `under ${quoted(heading(b.k), 50)} ` : ''}on ${where} did not come across: ${quoted(b.words)}.`);
+  if (orig.untried) L.push(`${orig.untried} more questions or tabs on ${where} were not tried out, for want of time. Press them in the copy: one that does not open has its words in the page's file.`);
   for (const f of orig.added?.forms || []) L.push(`A form on ${where} was put there by a script and did not come across${f.words ? ` (${quoted(f.words, 40)})` : ''}. Add a new form in its place.`);
   for (const w of WIDTHS) {
     const o = orig[w], c = copy[w];
@@ -1373,6 +1440,8 @@ export function missingLines({ href, orig, copy, tree, pieces = [], left = [], h
   }
   return [...new Set(L)];
 }
+
+const alike = (w) => String(w).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
 
 /** For each number, the words of the last heading before it in the page. */
 function headings(tree, parts) {
@@ -1639,9 +1708,18 @@ export async function openChecker({ browser: which, held = () => null, out, shee
       await Promise.all(news.splice(0).map(c => c.close().catch(() => {})));
       await page.setViewportSize(WIDE);
       await page.waitForTimeout(150);
-      const opened = await within(12000, page.evaluate(() => window.__kilnSeen.openers())).catch(() => []);
+      // (nothing that is pressed here may send a vote or an order to the old site)
+      hands = true;
+      const opened = await within(16000, page.evaluate(() => window.__kilnSeen.openers())).catch(() => []);
+      // what folds only on a phone: a footer's headings, titles a computer never shows
+      await page.setViewportSize(NARROW); await page.waitForTimeout(150);
+      const phone = await within(9000, page.evaluate((but) => window.__kilnSeen.openers({ most: 60, time: 6000, but }), opened.map(o => o.p).filter(Boolean))).catch(() => []);
+      await page.setViewportSize(WIDE); await page.waitForTimeout(100);
+      hands = false;
+      const pressed = new Set(opened.flatMap(o => [o.t, ...(o.also || [])]));
+      opened.push(...phone.filter(o => o.t && !pressed.has(o.t) && !opened.some(x => x.p === o.p)).map(o => ({ ...o, phone: true, group: o.tab ? `p${o.group}` : '' })));
       held_still = true;
-      const all = { ...seen, ...seenWide, missing, openers: opened };
+      const all = { ...seen, ...seenWide, missing, openers: opened.filter(o => o.t), untried: Math.max(0, ...opened.map(o => o.rest || 0), ...phone.map(o => o.rest || 0)) };
       if (!menu) return all;
       stays = true;
       const wideSeen = Object.entries(seen.wide.parts).filter(([, v]) => v.see === 2).map(([k]) => k);

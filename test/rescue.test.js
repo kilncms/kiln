@@ -815,8 +815,8 @@ test('rescue: plainMenu finds the phone menu button of a plain copy and marks wh
 test('rescue: the report offers --menu-shim for a plain copy, and says when it was added', () => {
   const menus = [{ href: '/', found: true, known: true, label: 'Open menu' }, { href: '/about/', found: true, known: true, label: 'Open menu' }, { href: '/thanks/', found: false }];
   const cmds = { shim: againCommand('https://site.com/', { out: 'copy', 'max-pages': '12' }, ['menu-shim']), render: againCommand('https://site.com/', {}, ['render', 'menu-shim']) };
-  assert.equal(cmds.shim, 'npx github:kilncms/kiln#release rescue https://site.com/ --out=copy --max-pages=12 --menu-shim');
-  assert.equal(cmds.render, 'npx github:kilncms/kiln#release rescue https://site.com/ --render --menu-shim');
+  assert.equal(cmds.shim, 'npx github:kilncms/kiln#release rescue https://site.com/ --out=copy --max-pages=12 --menu-shim --again');
+  assert.equal(cmds.render, 'npx github:kilncms/kiln#release rescue https://site.com/ --render --menu-shim --again');
   const offer = plainMenuLine(menus, false, cmds);
   assert.match(offer, /^- Phone menu: the button "Open menu" does not open the menu on a phone \(on \/, \/about\/\)\. One of the old site's scripts ran it/);
   assert.ok(offer.includes('`' + cmds.shim + '`'), offer);
@@ -951,7 +951,7 @@ test('rescue: a WordPress shop with plain addresses, living in a folder, comes o
   assert.match(report, /## Files already missing on the old site\n\n1 file these pages ask for is already missing[^\n]+\n\n- gone\.png: /);
   assert.doesNotMatch(report, /## Files not copied|will disappear|no home page/);
   assert.match(report, /- Forms that posted into the old site: 1\. /);
-  assert.match(report, /- Phone menu: the button "Open menu" does not open the menu on a phone \(on \/\)\.[^\n]+ --out=[^\n]+ --max-pages=12 --delay=0 --menu-shim`/);
+  assert.match(report, /- Phone menu: the button "Open menu" does not open the menu on a phone \(on \/\)\.[^\n]+ --out=[^\n]+ --max-pages=12 --delay=0 --menu-shim --again`/);
   assert.ok(report.indexOf('## This site is a shop') < report.indexOf('## What to check'), 'the shop paragraph is near the top');
 
   // asked for, the menu script is added and the button and its box are marked

@@ -1811,7 +1811,9 @@ export async function rescueCmd(startUrl, args = {}) {
       else { aliases.set(finalId, id); seen.add(finalId); }
     }
     const firstPage = !pages.size;
-    const refs = extractRefs(html, landedUrl);
+    let refs;
+    try { refs = extractRefs(html, landedUrl); }
+    catch (e) { if (!(e instanceof RangeError)) throw e; skip(id, 'its parts stand thousands deep in each other, which this tool cannot read'); continue; }
     if (firstPage) {
       folder = siteFolder(landedUrl, refs.pages);
       // the address given forwarded into the folder the site lives in: keep
