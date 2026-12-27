@@ -43,6 +43,15 @@ test('visible: what is hidden is traced to the part that hides it, whatever its 
   assert.deepEqual(lostParts(orig, copy, tree), []);
 });
 
+test('visible: an address a script wrote into the page, and the copy holds in an element inside, is not said to be cut off', () => {
+  const tree = treeOf(stampPage('<body><p><a href="mailto:hello@site.test"><span>hello@site.test</span></a></p></body>'));
+  const [, , , link, span] = [...tree.keys()];
+  const orig = { [link]: seen({ words: 'hello@site.test', chars: 15 }) };
+  assert.deepEqual(lostParts(orig, { [link]: seen({ see: 1 }), [span]: seen({ words: 'hello@site.test', chars: 15 }) }, tree), []);
+  assert.deepEqual(lostParts(orig, { [link]: seen({ see: 1 }), [span]: seen({ see: 1, words: 'hello@site.test', chars: 15 }) }, tree), [{ k: link, why: 'cut' }], 'where the element inside is cut off, it is said');
+  assert.deepEqual(lostParts(orig, { [link]: seen({ see: 1 }), [span]: seen({ words: 'other words', chars: 11 }) }, tree), [{ k: link, why: 'cut' }]);
+});
+
 test('visible: a script that only wrote styles is repeated in the style, and one that did neither gets a rule', () => {
   assert.deepEqual(replayOf(seen({ style: 'opacity: 1; color: red' }), { cls: '', style: 'opacity: 0; color: red', hidden: false }).style, { opacity: '1' });
   assert.equal(replayOf(seen({ cls: 'a' }), { cls: 'a', style: '', hidden: false }), null);

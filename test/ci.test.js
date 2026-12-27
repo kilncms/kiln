@@ -54,7 +54,7 @@ test('KLR-19 ci.yml: the worker is bundled in all three configurations, mcp test
   assert.ok(steps(jobs.links).includes('node scripts/check-links.mjs'));
 });
 
-test('KLR-19 no workflow deploys, publishes or pushes, and every action is pinned to a commit', () => {
+test('KLR-19 no workflow deploys or pushes, one publishes to npm, and every action is pinned to a commit', () => {
   for (const f of readdirSync(WF).filter(n => /\.ya?ml$/.test(n))) {
     const text = readFileSync(path.join(WF, f), 'utf8');
     const wf = YAML.parse(text);
@@ -64,11 +64,27 @@ test('KLR-19 no workflow deploys, publishes or pushes, and every action is pinne
       for (const s of job.steps) {
         if (s.uses) assert.match(s.uses, /^[\w-]+\/[\w-]+@[0-9a-f]{40}$/, `${f}: ${s.uses} is not pinned to a commit`);
         const run = s.run || '';
-        assert.doesNotMatch(run, /npm publish|git push|wrangler (deploy|versions|rollback|secret)(?!.*--dry-run)|release\.mjs|propagate/, `${f}: ${run}`);
+        if (f !== 'publish.yml') assert.doesNotMatch(run, /npm publish/, `${f}: ${run}`);
+        assert.doesNotMatch(run, /git push|wrangler (deploy|versions|rollback|secret)(?!.*--dry-run)|release\.mjs|propagate/, `${f}: ${run}`);
         assert.doesNotMatch(run, /--remote/, `${f}: ${run}`);
       }
     }
   }
+});
+
+test('KLR-19 publish.yml: by hand, from the release branch alone, with no key, and nobody else’s code where the proof is', () => {
+  const wf = load('publish.yml'), { look, publish } = wf.jobs;
+  assert.deepEqual(Object.keys(wf.on), ['workflow_dispatch'], 'never by a push');
+  assert.match(look.if, /github\.repository == 'kilncms\/kiln' && github\.ref == 'refs\/heads\/release'/);
+  assert.equal(publish.needs, 'look');
+  assert.equal(publish.environment, 'npm');
+  assert.deepEqual(publish.permissions, { contents: 'read', 'id-token': 'write' });
+  assert.equal(look.permissions, undefined, 'the first job has no proof to give');
+  for (const s of publish.steps) {
+    assert.doesNotMatch(s.run || '', /npm (ci|i|install|test|exec)\b|npx/, 'nothing is installed or run beside Kiln’s own packing');
+    if (s.uses) assert.match(s.uses, /^actions\/(checkout|setup-node)@/);
+  }
+  assert.doesNotMatch(readFileSync(path.join(WF, 'publish.yml'), 'utf8'), /secrets\.|NODE_AUTH_TOKEN|NPM_TOKEN/);
 });
 
 test('KLR-19 weekly.yml: web links and advisories of any severity, on a schedule and by hand', () => {

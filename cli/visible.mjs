@@ -683,6 +683,8 @@ export function lostParts(orig, copy, tree) {
       else if (o.bg && !c.bg && o.box[2] >= 40 && o.box[3] >= 40) out.push({ k, why: 'picture' });
       continue;
     }
+    // Words a script of the old site wrote straight into the part (an address hidden from robots) stand in the copy in an element inside it.
+    if (c && !c.chars && o.chars && !o.kind && packed(wordsInside(k, copy, tree)).includes(packed(o.words))) continue;
     let up = k, gone = false;
     for (; up; up = tree.get(up)?.parent) if (passed(up, orig, tree)) { gone = true; break; }
     if (gone) continue;
@@ -694,6 +696,8 @@ export function lostParts(orig, copy, tree) {
   }
   return out;
 }
+const packed = (s) => String(s || '').replace(/\s+/g, '');
+const wordsInside = (k, parts, tree) => (tree.get(k)?.kids || []).map(x => `${parts[x]?.see === 2 ? parts[x].words : ''}${wordsInside(x, parts, tree)}`).join('');
 const hiderOf = (k, copy, tree) => { for (let up = k; up; up = tree.get(up)?.parent) if (copy[up]?.off?.length) return up; return null; };
 
 /** The element that hides each lost part: itself or something it is in, hidden in the copy in a way it is not in the original. Map of number → the ways. */
