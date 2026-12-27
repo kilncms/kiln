@@ -2,53 +2,78 @@
 # it builds the site and puts the finished pages on a branch named
 # kiln-built, and Kiln's hosting shows those pages at your site's address.
 # It uses no password or key of yours, only the pass GitHub gives each run,
-# which works for this repository alone and ends when the run ends. The steps
-# that install and build your site are not given that pass.
+# which works for this repository alone and ends when the run ends. The part
+# that runs your site's code gets a pass that cannot change the repository.
 name: Kiln build
 on:
   push:
     branches: [main]
   workflow_dispatch:
-permissions:
-  contents: write    # to put the finished pages on the kiln-built branch
-  statuses: write    # to mark each change as building, built or failed
 concurrency:         # one build at a time; the newest change that came in meanwhile is next
   group: kiln-build
   cancel-in-progress: false
+env:                 # marks each change as building, built or failed. Kiln and its editor read that mark.
+  MARK: gh api --silent repos/${{ github.repository }}/statuses/${{ github.sha }} -f context=kiln-build -f target_url=${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
 jobs:
   build:
     runs-on: ubuntu-latest
-    env:
-      MARK: gh api --silent repos/${{ github.repository }}/statuses/${{ github.sha }} -f context=kiln-build -f target_url=${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    permissions:
+      contents: read
+      statuses: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
-      # Mark this change as building. Kiln and its editor read that mark.
+          package-manager-cache: false
       - run: $MARK -f state=pending
         env:
           GH_TOKEN: ${{ github.token }}
       - run: npm ci
       - run: npm run build
-      # The finished pages are in the folder dist. They go to the kiln-built
-      # branch as one fresh commit, so that branch holds only the newest pages.
-      - name: Hand the pages to Kiln
-        working-directory: dist
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          git init -q -b kiln-built
-          git add -A
-          git -c user.name="Kiln build" -c user.email="build@kilncms.com" commit -q -m "Built from $GITHUB_SHA"
-          git push -q -f "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY.git" kiln-built
-      - if: success()
-        run: $MARK -f state=success
-        env:
-          GH_TOKEN: ${{ github.token }}
+      # The finished pages are in the folder dist.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pages
+          path: dist
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
       - if: failure()
         run: $MARK -f state=failure
         env:
           GH_TOKEN: ${{ github.token }}
+  # Runs none of the site's code. The pages go to the kiln-built branch as one
+  # fresh commit, so that branch holds only the newest pages.
+  hand-over:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write    # to put the finished pages on the kiln-built branch
+      statuses: write
+      actions: write     # to throw the handed-over copy away, so it takes none of your storage
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: pages
+          path: pages
+      - name: Hand the pages to Kiln
+        working-directory: pages
+        run: |
+          find . -name .git -prune -exec rm -rf {} +
+          git init -q -b kiln-built
+          git add -A
+          git -c user.name="Kiln build" -c user.email="build@kilncms.com" commit -q -m "Built from $GITHUB_SHA"
+          git push -q -f "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY.git" kiln-built
+      - run: $MARK -f state=success
+      - if: failure()
+        run: $MARK -f state=failure
+      - if: always()
+        run: |
+          for id in $(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" --jq '.artifacts[].id'); do
+            gh api --silent -X DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$id" || true
+          done

@@ -84,17 +84,24 @@ async function liveWorld(files = withFile(), pages = built(), options = {}) {
 
 test('built site: the build file is the template, short enough to read and with no secret in it', () => {
   assert.equal(BUILD_FILE_TEXT, WORKFLOW, 'worker/hosting.js and templates/kiln-build.yml hold the same text');
-  assert.ok(WORKFLOW.split('\n').length <= 58, 'short enough to read on one screen or two');
+  assert.ok(WORKFLOW.split('\n').length <= 82, 'short enough to read on two screens');
   assert.doesNotMatch(WORKFLOW, /secrets\./, 'no secret but the run\'s own token');
-  // The site's own install and build steps run code the site's owner did not write (its packages), so the run's
-  // token is kept from them: it is not left on disk by the checkout, not set for the whole job, and given only to
-  // the steps that mark the change and hand the pages over.
-  assert.match(WORKFLOW, /uses: actions\/checkout@v4\n\s+with:\n\s+persist-credentials: false\n/);
-  assert.doesNotMatch(WORKFLOW, /\n    env:\n(?:      [^\n]*\n)*      GH_TOKEN:/, 'not for the whole job');
-  assert.match(WORKFLOW, /\n      - run: npm ci\n      - run: npm run build\n      #/, 'the two steps that run the site\'s code carry no env of their own');
-  assert.equal((WORKFLOW.match(/GH_TOKEN: \$\{\{ github\.token \}\}/g) || []).length, 4, 'pending, hand over, success, failure');
+  // The site's own install and build steps run code the site's owner did not write (its packages). They stand in a job
+  // whose token cannot change the repository, are not given even that one, and the job that can change it runs nothing
+  // of the site's: it takes the finished pages, without any .git folder among them (its settings can start programs).
+  const [build, hand] = WORKFLOW.split('\n  hand-over:\n');
+  assert.match(build, /\n    permissions:\n      contents: read\n      statuses: write\n    steps:/);
+  assert.doesNotMatch(build, /contents: write|actions: write|\npermissions:/);
+  assert.match(build, /uses: actions\/checkout@v\d+\n\s+with:\n\s+persist-credentials: false\n/);
+  assert.doesNotMatch(build, /\n    env:\n(?:      [^\n]*\n)*      GH_TOKEN:|\nenv:[^\n]*\n(?:  [^\n]*\n)*  GH_TOKEN:/, 'not for the whole job');
+  assert.match(build, /\n      - run: npm ci\n      - run: npm run build\n      #/, 'the two steps that run the site\'s code carry no env of their own');
+  assert.match(build, /include-hidden-files: true/, 'a page in .well-known goes along');
+  assert.match(hand, /needs: build/);
+  assert.match(hand, /contents: write[^\n]*\n\s+statuses: write[^\n]*\n\s+actions: write/);
+  assert.doesNotMatch(hand, /checkout|setup-node|npm|pnpm|needs\.build\.outputs/, 'nothing of the site\'s runs here, and nothing the first job says is put in a command');
+  assert.ok(hand.indexOf('-name .git -prune -exec rm') < hand.indexOf('git init') && hand.includes('-name .git -prune -exec rm'));
+  assert.match(hand, /if: always\(\)\n\s+run: \|\n[\s\S]*-X DELETE/, 'the copy handed over is thrown away whatever happens');
   assert.match(WORKFLOW, /Built from \$GITHUB_SHA/);
-  assert.match(WORKFLOW, /contents: write[^\n]*\n\s+statuses: write/);
   assert.match(WORKFLOW, /cancel-in-progress: false/, "stopping a build that is just starting takes GitHub five minutes, and the next one waits for it");
   const pnpm = buildFile({ tool: 'pnpm', branch: 'trunk' });
   assert.match(pnpm, /pnpm install --frozen-lockfile/);
