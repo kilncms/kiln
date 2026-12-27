@@ -48,7 +48,7 @@ function parseSource(text, path) {
 }
 
 /** The same code, in the same order, none added: what an MDX body edit must keep. */
-function sameCode(oldBody, newBody) {
+export function sameCode(oldBody, newBody) {
   const a = mdxCode(oldBody);
   const b = mdxCode(newBody);
   return a.length === b.length && a.every((x, i) => x === b[i]);

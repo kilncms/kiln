@@ -42,6 +42,7 @@ const items = [
   ['worker/files-in.js', 'worker/files-in.js'],             // imported by worker/cloud.js: a site from a folder or a .zip on the person's computer (FILES_UPLOAD)
   ['worker/keeps.js', 'worker/keeps.js'],                   // imported by worker/cloud.js and worker/index.js: a site whose files Kiln keeps, for someone with no GitHub account
   ['worker/app-build.js', 'worker/app-build.js'],   // imported by worker/hosting.js: an app made with Vite and React, built by GitHub
+  ['worker/schedules.js', 'worker/schedules.js'],   // imported by worker/index.js: what is waiting to be published at a set time
   ['worker/whose-address.js', 'worker/whose-address.js'],   // imported by worker/index.js and worker/cloud.js: whose site an address is, asked before members are let in
   ['worker/prepare.js', 'worker/prepare.js'],               // ditto — adding Kiln to a repository from the dashboard
   ['worker/firstpass.js', 'worker/firstpass.js'],           // ditto — the first pass at what can be edited (uses src/autotag.js)

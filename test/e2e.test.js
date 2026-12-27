@@ -22,7 +22,7 @@ const PAGE = '<!doctype html>\n<html>\n<head><title>Test site</title></head>\n<b
 // The starting page for new pages, with a script of the site's own, as Kiln's starter site has for its phone menu.
 const MENU = "document.querySelector('.menu-button').addEventListener('click', () => document.body.classList.toggle('menu-open'));";
 const STARTING_PAGE = `<!doctype html>\n<html>\n<head><title>{{title}}</title></head>\n<body>\n  <button class="menu-button">Menu</button>\n  <h1 data-cms="page_title">{{title}}</h1>\n  <script>${MENU}</script>\n</body>\n</html>\n`;
-const FILES = { 'index.html': PAGE, 'assets/site.css': 'h1{color:teal}', '.kiln-e2e': '', '_templates/page.html': STARTING_PAGE };
+const FILES = { 'index.html': PAGE, 'assets/site.css': 'h1{color:teal}', 'assets/kiln.js': '', 'assets/kiln-config.js': '', '.kiln-e2e': '', '_templates/page.html': STARTING_PAGE };
 
 /** A real RSA key, so the worker can sign its App token for a name it has no cached token for (a renamed repository). */
 const { privateKey } = await crypto.subtle.generateKey({ name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' }, true, ['sign', 'verify']);
@@ -147,7 +147,7 @@ test('KLR-22 it leaves the repository as it found it: same head, same page, no b
   assert.equal(s.gh.head(), s.startHead);
   assert.equal(s.gh.read('index.html'), PAGE);
   assert.deepEqual([...s.gh.refs.keys()].sort(), s.startRefs, 'only main, as before');
-  assert.deepEqual(s.gh.paths(), ['.kiln-e2e', '_templates/page.html', 'assets/site.css', 'index.html'], 'no upload, page or stylesheet left behind');
+  assert.deepEqual(s.gh.paths(), ['.kiln-e2e', '_templates/page.html', 'assets/kiln-config.js', 'assets/kiln.js', 'assets/site.css', 'index.html'], 'no upload, page or stylesheet left behind');
   assert.equal(s.gh.read('_templates/page.html'), STARTING_PAGE, 'the starting page is as it was');
   assert.equal([...s.kv.map.keys()].some(k => k.startsWith('esess:')), false);
   assert.deepEqual(s.kvCalls.map(c => c[0]), ['put', 'put', 'put', 'put', 'put', 'delete', 'delete', 'delete', 'delete', 'delete']);   // the People list with the run's editors, three of them, and the one limited to some parts

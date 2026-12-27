@@ -514,7 +514,7 @@ test('no answer, and the page is not there: the failure is told as it was; no wa
 
 /** The editor's way to GitHub: through the service, with an editor session. */
 async function asEditor(files, session, fn) {
-  const git = fakeGitHub({ repo: REPO, files });
+  const git = fakeGitHub({ repo: REPO, files: { 'assets/kiln.js': '', 'assets/kiln-config.js': '', ...files } });   // a site on Kiln has its files
   const env = editorEnv({ features: ['newpost', 'menu'], ...session });
   const gh = { request: async (method, path, body) => {
     const r = await call(env, method, `/gh${path}`, { body });

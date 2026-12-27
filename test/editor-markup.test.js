@@ -179,7 +179,7 @@ test('a page of tags one inside the other is refused at once, and never holds up
 });
 
 test('honest pages: a script line with a builder\'s own marks, a copied row with a tick box, a base of the site itself', async () => {
-  const git = fakeGitHub({ repo: REPO, files: { 'index.html': page('<ul><li><input type="checkbox" name="q" id="a">One</li></ul>') } });
+  const git = fakeGitHub({ repo: REPO, files: { 'index.html': page('<ul><li><input type="checkbox" name="q" id="a">One</li></ul>'), 'js/jquery.min.js': '', 'js/require.js': '' } });
   const twice = page('<ul><li><input type="checkbox" name="q" id="a">One</li><li><input type="checkbox" name="q" id="b">Two</li></ul>');
   assert.ok((await save(git, editor(), 'one file', 'index.html', twice)).status < 300, 'a copied row');
   const scripts = page('<script src="/js/jquery.min.js" data-wp-strategy="defer" data-cfasync="false" fetchpriority="low" charset="utf-8" nonce="n"></script>');

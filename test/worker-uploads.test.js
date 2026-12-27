@@ -175,7 +175,7 @@ function gitRepo({ before = [], after, rawSupported = true, sizes = {}, failBlob
   };
 }
 const commit = (env) => call(env, 'POST', `/gh/repos/${REPO}/git/commits`, { body: { message: 'Upload 1 file (via Kiln)', tree: 'newtree', parents: ['parent'] } });
-const SITE = [{ path: 'index.html', bytes: PAGE }];
+const SITE = [{ path: 'index.html', bytes: PAGE }, { path: 'assets/kiln.js', bytes: '' }];
 const commitsMade = (calls) => calls.filter(c => c.method === 'POST' && c.url.endsWith('/git/commits'));
 
 test('KLN-01 git-data commit: a staged upload that is an SVG is refused, and no commit is made', async () => {
@@ -371,6 +371,7 @@ test('KLN-01 suggestions: only HTML pages can be suggested on, and a stored sugg
 // /source/revert restores a file to its content at ANY commit the caller names.
 const revertRepo = ({ current, old, file = 'index.html' }) => async (url, init) => {
   if (init.method === 'PUT') return jsonRes({ commit: { sha: 'c9', parents: [{ sha: 'p' }] } }, 201);
+  if (url.includes(`/compare/${'f'.repeat(40)}...main`)) return jsonRes({ status: 'ahead' });
   if (url === `${GH}/repos/${REPO}` && init.method === 'GET') return jsonRes({ permissions: { push: true } });
   if (url.includes(`/contents/${encodeURIComponent(file)}?ref=${'f'.repeat(40)}`)) return jsonRes({ sha: 'old', content: b64(old) });
   if (url.includes(`/contents/${encodeURIComponent(file)}?ref=main`)) return current === null ? undefined : jsonRes({ sha: 'cur', content: b64(current) });

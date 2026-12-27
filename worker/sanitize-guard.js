@@ -17,9 +17,8 @@
  * injected <script> is new, and rejected.
  *
  * For a BRAND-NEW file (no prior version) the only executable markup allowed is
- * a relative-src external <script> naming a .js or .mjs file (a reference to an
- * owner-committed file — and editors cannot commit those, they are sensitive
- * paths). Everything
+ * a relative-src external <script> naming a .js or .mjs file the site already
+ * has (editors cannot commit those, they are sensitive paths). Everything
  * else — inline scripts, absolute/protocol-relative script src, handlers,
  * dangerous URLs, frame/form tags — is rejected.
  *
@@ -118,9 +117,10 @@ function risksOf(tag, attrs, text = '', foreign = false) {
       // On a brand-new page: a relative reference to an owner's script file.
       // Editors can't commit .js files, but they can commit others (a
       // stylesheet, a PDF) that a browser would run if a script named them.
+      // Whether the site has such a file is asked where its files are known (scriptThere).
       const own = /^[./]/.test(src) && onThisSite(src);
       const fresh = !!own && /\.m?js$/i.test(own.pathname) && attrs.every(a => PLAIN_SCRIPT_ATTR.test(a.name.toLowerCase()));
-      add(`script-src:${src}${rest}`, { fresh });
+      add(`script-src:${src}${rest}`, { fresh, ...(fresh && { script: src }) });
     } else {
       add(`script-inline${rest && `(${rest.trim()})`}:${text.trim()}`);
     }
@@ -279,11 +279,45 @@ export function isHtmlPath(p) {
 /**
  * Guard a full-document write. `oldHtml` is the current committed source (or
  * null/'' for a brand-new file). Returns the first offending token string, or
- * null if the write introduces nothing disallowed.
+ * null if the write introduces nothing disallowed. `page: false` is for a content
+ * file (Markdown, JSON), whose settings block is there to be edited; `has` says
+ * which scripts the site has (scriptThere).
  */
-export function checkDocumentWrite(oldHtml, newHtml) {
+export function checkDocumentWrite(oldHtml, newHtml, { has, page = true } = {}) {
   const isNew = oldHtml == null || oldHtml === '';
-  return addedToPage(isNew ? '' : String(oldHtml), String(newHtml), isNew);
+  return addedToPage(isNew ? '' : String(oldHtml), String(newHtml), isNew, { has, page });
+}
+
+/** Does this text name a script a brand-new page may only name when the site has it? Then the site's files are worth asking for. */
+export const namesScripts = (html) => /<script/i.test(String(html || ''));
+
+/**
+ * Whether a script a new page names is a file the site has: `has(src)`, for checkDocumentWrite and checkNewPageWrite.
+ * `files` are the repository's paths as they were before the write, `page` the new page's own. An address that names no
+ * such file can still be answered by the host with something else, and an editor may have written that.
+ * The site may lie in a folder of its repository, and a GitHub Pages site lies under the repository's name.
+ */
+export function scriptThere(files, page, repo = '') {
+  const all = [...files], named = `${String(repo).split('/')[1] || ''}/`.toLowerCase();
+  return (src) => {
+    const at = scriptAt(src, page);
+    const is = (path) => !!path && all.some(f => f === path || f.endsWith(`/${path}`));
+    return is(at) || (named !== '/' && !!at && at.toLowerCase().startsWith(named) && is(at.slice(named.length)));
+  };
+}
+/** The file an address names, seen from a page of the site: '../js/x.js' on blog/a.html is 'js/x.js'. '' when it names none. */
+function scriptAt(src, page) {
+  const folder = String(page).split('/').slice(0, -1).map(s => encodeURIComponent(s) + '/').join('');
+  try { return decodeURIComponent(new URL(src, `https://site.invalid/${folder}`).pathname).replace(/^\/+/, ''); } catch { return ''; }
+}
+/**
+ * The same question for a page made from another one of the site's (`from`: [{ path, html }]): a script that page names
+ * counts too, whether or not the site still has the file. From another folder the same file is written another way.
+ */
+export function scriptThereOrIn(has, page, from) {
+  const named = new Set();
+  for (const f of from) walk(parse(String(f.html)), (n) => { const src = n.tagName === 'script' && n.attrs.find(a => a.name === 'src')?.value; if (src && onThisSite(src)) named.add(scriptAt(src, f.path)); });
+  return (src) => has(src) || named.has(scriptAt(src, page));
 }
 
 // How a file that passes for UTF-8 is still read by a browser as UTF-16 (NUL) or
@@ -293,7 +327,7 @@ const OTHER_ENCODING = /[\0\x1b]/g;
 /**
  * What a site's own build would run, or fill in, before any browser sees the page. An .html file can be the source of a
  * page: Eleventy, Jekyll and Hugo read `{{ … }}` and `{% … %}` in it, others `<% … %>`, PHP `<?php`, and Eleventy runs a
- * block at the top that opens with `---js`. To a browser it is all text, so the reading below never sees it. On a site
+ * block at the top that opens with `---js` (settingsBlock). To a browser it is all text, so the reading below never sees it. On a site
  * that is plain files it does nothing, but this guard is not told which kind a site is: such a tag is let through only
  * where the page, or the template a new page is made from, already has the very same one.
  */
@@ -306,8 +340,22 @@ const NOT_A_TAG = {
   '{%': /^(?:\d|[A-F][0-9A-F])/,
   '<%': /^["'`\\)\]]/,
 };
-const BUILD_CODE_BLOCK = /^\uFEFF?---[ \t]*[a-z][^\n]*/i;
-function buildTagsOf(html) {
+/**
+ * The block at the very top of a file that a site's build reads as settings (front matter): `---`, `+++` or `{`, first in
+ * the file. What follows on the first line may name a language to run it in, with any kind of space before it, and what is
+ * inside may say where the page is written (`permalink: /x.js`) or by which engine it is built. So the block counts as a
+ * whole: a page that has one keeps it letter for letter, and one that has none does not get one.
+ */
+function settingsBlock(text) {
+  const t = text.replace(/^\uFEFF/, ''), mark = /^(?:---|\+\+\+)/.exec(t)?.[0];
+  if (mark) {
+    const line = t.indexOf('\n'), end = line < 0 ? -1 : t.indexOf(`\n${mark}`, line);
+    return end < 0 ? t : t.slice(0, end + 4);
+  }
+  if (t[0] === '{' && !/^\{[{%]/.test(t)) { const page = t.search(/\n\s*</); return page < 0 ? t : t.slice(0, page); }
+  return '';
+}
+function buildTagsOf(html, page) {
   const text = String(html || ''), out = [], gone = new Set();   // gone: closers that do not come any more, looked for once
   BUILD_OPENER.lastIndex = 0;
   for (let m; (m = BUILD_OPENER.exec(text));) {
@@ -321,20 +369,19 @@ function buildTagsOf(html) {
     out.push({ where: '', say: `build tag:${text.slice(m.index, end)}` });
     BUILD_OPENER.lastIndex = end;
   }
-  const block = BUILD_CODE_BLOCK.exec(text);
-  // The whole block counts, not its first line: a page that has one may not have another put in its place.
-  if (block) out.push({ where: '', say: `code block:${text.slice(0, (text.indexOf('\n---', block[0].length) + 4) || undefined)}` });
+  const block = page ? settingsBlock(text) : '';
+  if (block) out.push({ where: '', say: `code block:${block}` });
   return out;
 }
 
 /** The first thing `newHtml` holds that `oldHtml` does not account for, in any way the page is read, or null. */
-function addedToPage(oldHtml, newHtml, isNew) {
+function addedToPage(oldHtml, newHtml, isNew, { has, page = true } = {}) {
   const odd = (html) => (html.match(OTHER_ENCODING) || []).length;
   if (odd(newHtml) > odd(oldHtml)) return 'encoding:control character';
-  const built = firstAdded(buildTagsOf(oldHtml), buildTagsOf(newHtml), isNew);
+  const built = firstAdded(buildTagsOf(oldHtml, page), buildTagsOf(newHtml, page), isNew);
   if (built != null) return built;
   for (const as of readingsOf(newHtml)) {
-    const bad = firstAdded(oldHtml ? tokensOf(as(oldHtml), parse) : [], tokensOf(as(newHtml), parse), isNew);
+    const bad = firstAdded(oldHtml ? tokensOf(as(oldHtml), parse) : [], tokensOf(as(newHtml), parse), isNew, has);
     if (bad != null) return bad;
   }
   return null;
@@ -343,9 +390,10 @@ function addedToPage(oldHtml, newHtml, isNew) {
 /**
  * The first token in `newTokens` that `oldTokens` does not account for, as a
  * text, or null. Counted: a token the old text has once covers one in the new
- * text, not two. `isNew` also lets through what any brand-new page may carry.
+ * text, not two. `isNew` also lets through what any brand-new page may carry:
+ * of scripts, those the site has (`has`), where its files are known.
  */
-function firstAdded(oldTokens, newTokens, isNew) {
+function firstAdded(oldTokens, newTokens, isNew, has) {
   const counts = new Map();
   const key = (t) => JSON.stringify([t.where, t.say]);
   for (const t of oldTokens) counts.set(key(t), (counts.get(key(t)) || 0) + 1);
@@ -356,7 +404,7 @@ function firstAdded(oldTokens, newTokens, isNew) {
     if (c > 0 && !t.again) counts.set(key(t), c - 1);
     if (c > 0 && !t.never) continue;
     // Token not present in the current version.
-    if (isNew && t.fresh && !(rebased && t.say.startsWith('script'))) continue;
+    if (isNew && t.fresh && !(rebased && t.say.startsWith('script')) && (!t.script || !has || has(t.script))) continue;
     return t.say.slice(0, 500);
   }
   return null;
@@ -391,9 +439,9 @@ export function templatePathsFor(path) {
  * together, so a page cannot carry a script twice because two templates each
  * have it once. Returns the first offending token, or null.
  */
-export function checkNewPageWrite(newHtml, templates = []) {
+export function checkNewPageWrite(newHtml, templates = [], { has } = {}) {
   const page = String(newHtml);
-  const bad = addedToPage('', page, true);
+  const bad = addedToPage('', page, true, { has });
   if (bad == null) return null;
   // What is named when the page is refused: the first thing the first
   // template does not account for (the script that was added, not the
@@ -401,7 +449,7 @@ export function checkNewPageWrite(newHtml, templates = []) {
   let beyondTemplate = null;
   for (const t of templates || []) {
     if (t == null || t === '') continue;
-    const extra = addedToPage(String(t), page, true);
+    const extra = addedToPage(String(t), page, true, { has });
     if (extra == null) return null;
     if (beyondTemplate == null) beyondTemplate = extra;
   }

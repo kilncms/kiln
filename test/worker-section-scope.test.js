@@ -57,13 +57,16 @@ test('PUT: a change to a part outside the editor’s parts is refused and never 
   });
 });
 
+/** The same page without its script line, which a new page may only have when the site has that file. */
+const PLAIN = PAGE.replace('<script src="/assets/kiln.js" defer></script>', '');
+
 test('PUT: page settings, an attribute of a part outside, and a new page are refused', async () => {
   await withFetch(github, async (calls) => {
     const title = await put(editorEnv(LIMITED), 'index.html', PAGE.replace('<title>Bakery</title>', '<title>Cakes</title>'));
     refusedHere(title);
     assert.match(title.json.error, /page’s settings/);
     refusedHere(await put(editorEnv({ keys: ['price'] }), 'index.html', edited([{ key: 'hero_img', attr: 'src', value: '/b.jpg' }])), 'hero_img');
-    const fresh = await put(editorEnv({ ...LIMITED, features: ['newpost'] }), 'new.html', PAGE, { sha: undefined });
+    const fresh = await put(editorEnv({ ...LIMITED, features: ['newpost'] }), 'new.html', PLAIN, { sha: undefined });
     refusedHere(fresh);
     assert.match(fresh.json.error, /cannot add a new page/);
     assert.equal(githubWrites(calls).length, 0);
@@ -149,7 +152,7 @@ test('git-data commit: a picture plus the editor’s own part is committed; the 
     assert.equal(commitsMade(calls).length, 0);
   });
   // A new page in the commit: refused.
-  await withFetch(treeGitHub([{ path: 'index.html', bytes: PAGE }, { path: 'news/new.html', bytes: PAGE }]), async (calls) => {
+  await withFetch(treeGitHub([{ path: 'index.html', bytes: PAGE }, { path: 'news/new.html', bytes: PLAIN }]), async (calls) => {
     const r = await commit(editorEnv({ ...LIMITED, features: ['newpost'] }));
     refusedHere(r);
     assert.equal(r.json.path, 'news/new.html');

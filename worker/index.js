@@ -138,11 +138,12 @@ import { readBodyCapped, readBytesCapped } from './body.js';   // the body read 
 import { githubTrouble, googleTrouble, troubleBody, troubleLog, githubSilent, GITHUB_DID_NOT_ANSWER, STALE_SIGN_IN, HALF_A_SIGN_IN, UNCONFIRMED_GOOGLE } from './signin-trouble.js';
 import { applyEdits, indexHtml, readValues, pageFileCandidates, safeUrl } from '../src/engine.js';
 import { changedUnderRev, changedSinceSuggested, forgetWords, isRev, rememberWords, revOf, revsAfter } from './field-words.js';
-import { checkDocumentWrite, checkNewPageWrite, madeFrom, templatePathsFor, checkFragment, checkFragmentWrite, isHtmlPath } from './sanitize-guard.js';
+import { checkDocumentWrite, checkNewPageWrite, namesScripts, scriptThere, scriptThereOrIn, madeFrom, templatePathsFor, checkFragment, checkFragmentWrite, isHtmlPath } from './sanitize-guard.js';
 import { afterMoves, unfinishedMoves } from './own-moved.js';
 import { hostingOn } from './hosting.js';
 import { keyInScope, hasSectionLimit, checkSectionWrite, strictUtf8FromB64, scheduledKeyRefusal, SECTION_REFUSALS } from './section-scope.js';
 import { adapterIds, getAdapter } from '../src/adapters/index.js';
+import { sameCode } from '../src/adapters/astro.js';
 import { isWordsFile } from '../src/adapters/words-file.js';
 import { parsePointer } from '../src/adapters/pointer.js';
 import { sourceModeRefusal, validateSourceRequest, refuseSourcePath, typedEditProblems, changedSinceRead, markdownProblems, picturesToCheck, duplicateCandidates, entryRequest, ENTRY_EXISTS, SOURCE_FILE_GONE, validateSourceSet, validateRevertSet, planSourceSet, SET_HEAD_MOVED, SET_NOTHING_APPLIED, wordsPutBack, WORDS_FILE_STAYS, sourcePathSensitive, appPlaces, componentsOf, bringsPicture, readsWords, namesAddress } from './source.js';
@@ -3197,6 +3198,28 @@ async function putBackRules(h, repo, file, ref, actor, then) {
   return { addresses: !!actor.admin || !hasSectionLimit(actor.keys), ...(bare && { ownPicture: await ownPictures(h, repo, file, ref) }) };
 }
 
+/**
+ * Is this commit part of the branch's own past? A commit's name says nothing about that: GitHub answers for any commit
+ * of any copy (fork) of the repository, also one a stranger made. The branch is then `ahead` of it, or at it.
+ */
+async function inHistory(h, repo, sha, branch) {
+  const res = await fetch(`${GH}/repos/${repo}/compare/${sha}...${refPath(branch)}?per_page=1&page=2`, { headers: h });
+  if (res.status === 404) return false;
+  if (!res.ok) throw new Error(`compare ${res.status}`);
+  return ['ahead', 'identical'].includes((await res.json())?.status);
+}
+const NOT_IN_HISTORY = { error: 'That version was never on this site, so it cannot be restored.', code: 'not_in_history' };
+
+/**
+ * An invited editor puts an older text back (Markdown, MDX): it may hold no script, handler, frame or running link, and
+ * no MDX code, that the file does not hold now. An HTML page has its own check (checkDocumentWrite), a words file too.
+ */
+function textAdds(file, now, then) {
+  if (!/\.(?:md|mdx|markdown)$/i.test(file)) return false;
+  const mdx = /\.mdx$/i.test(file);
+  return (mdx && !sameCode(now, then)) || markdownProblems([{ pointer: '/body', key: file, value: then }], () => now, { checkFragmentWrite, mdx }).length > 0;
+}
+
 /** Whether a file is in the repository at `ref` (a picture a commit is about to name). */
 async function repoHas(h, repo, path, ref) {
   const res = await fetch(`${GH}/repos/${repo}/contents/${path.split('/').map(encodeURIComponent).join('/')}?ref=${encodeURIComponent(ref)}`, { method: 'HEAD', headers: h });
@@ -3453,6 +3476,7 @@ async function sourceRevertSet(request, env, body) {
   const h = await installationHeaders(env, repo);
   if (!h) return json({ error: 'app not installed on repo', repo }, 503);
   try {
+    if (!actor.admin && !(await inHistory(h, repo, toSha, branch))) return json(NOT_IN_HISTORY, 403);
     const olds = [];
     for (const file of set.files) {
       const old = await sourceRead(h, repo, file, toSha);
@@ -3474,8 +3498,8 @@ async function sourceRevertSet(request, env, body) {
         // The same content guard as the one-file revert: nothing that runs which the file does not have now. Fails closed.
         if (!actor.admin) {
           if (isHtmlPath(o.file) && strictUtf8FromB64(o.old.content) === null) return json({ ...NOT_UTF8, file: o.file }, 403);
-          const bad = checkDocumentWrite(cur ? utf8FromB64(cur.content) : null, utf8FromB64(o.old.content));
-          if (bad) return json({ error: 'That version would add scripts to the page, so only the site owner can restore it.', detail: bad, code: 'adds_scripts', file: o.file }, 403);
+          const bad = checkDocumentWrite(cur ? utf8FromB64(cur.content) : null, then, { page: isHtmlPath(o.file) });
+          if (bad || textAdds(o.file, cur ? utf8FromB64(cur.content) : '', then)) return json({ error: 'That version would add scripts to the page, so only the site owner can restore it.', ...(bad && { detail: bad }), code: 'adds_scripts', file: o.file }, 403);
           if (hasSectionLimit(actor.keys) && isHtmlPath(o.file) && !KILN_BRANCH_RE.test(branch)) {
             const r = sectionWriteRefusal(actor, o.file, { isNew: !cur, oldB64: cur?.content, newB64: o.old.content });
             if (r) return sectionRefused(r, o.file);
@@ -3727,6 +3751,7 @@ async function sourceRevert(request, env) {
   if (!itok) return json({ error: 'app not installed on repo', repo }, 503);
   const h = { Authorization: `Bearer ${itok}`, Accept: 'application/vnd.github+json', 'User-Agent': UA, 'Content-Type': 'application/json' };
   try {
+    if (!actor.admin && !(await inHistory(h, repo, toSha, branch))) return json(NOT_IN_HISTORY, 403);
     const old = await sourceRead(h, repo, p.file, toSha);
     if (!old) return json({ error: 'that file does not exist at that commit — nothing to revert to' }, 404);
     // Base64 passed through untouched (whitespace stripped) — exact bytes back.
@@ -3750,8 +3775,8 @@ async function sourceRevert(request, env) {
       // have. Undoing a text edit passes untouched. Fails CLOSED.
       if (!actor.admin) {
         if (isHtmlPath(p.file) && strictUtf8FromB64(old.content) === null) return json({ ...NOT_UTF8, file: p.file }, 403);
-        const bad = checkDocumentWrite(cur ? utf8FromB64(cur.content) : null, utf8FromB64(old.content));
-        if (bad) return json({ error: 'That version would add scripts to the page, so only the site owner can restore it.', detail: bad }, 403);
+        const bad = checkDocumentWrite(cur ? utf8FromB64(cur.content) : null, then, { page: isHtmlPath(p.file) });
+        if (bad || textAdds(p.file, cur ? utf8FromB64(cur.content) : '', then)) return json({ error: 'That version would add scripts to the page, so only the site owner can restore it.', ...(bad && { detail: bad }) }, 403);
         // Section scope: putting an HTML page back changes only the editor's parts of it.
         if (hasSectionLimit(actor.keys) && isHtmlPath(p.file) && !KILN_BRANCH_RE.test(branch)) {
           const r = sectionWriteRefusal(actor, p.file, { isNew: !cur, oldB64: cur?.content, newB64: old.content });
@@ -3793,6 +3818,7 @@ async function sourceDuplicate(request, env) {
   if (isWordsFile(p.file)) return json({ error: WORDS_FILE_STAYS }, 400);
   // A copy is a new page or entry: outside every part of a page.
   if (!actor.admin && hasSectionLimit(actor.keys)) return sectionRefused(SECTION_REFUSALS.duplicate, p.file);
+  if (!hasGrant(actor, 'newpost')) return grantRefusal('newpost', p.file);   // as for any other new page or entry
 
   const itok = await installationToken(env, repo);
   if (!itok) return json({ error: 'app not installed on repo', repo }, 503);
@@ -5352,7 +5378,9 @@ function isSensitivePath(p) {
   //   these stops a scoped editor committing JS/WASM the page could load (which
   //   would run with the site's full privileges) and complements the HTML
   //   content guard (checkDocumentWrite) below.
-  if (/\.(m?js|cjs|jsx|tsx?|wasm)$/i.test(lower)) return true;
+  //   On any part of the path, and with .html after it: a host answers /x.js with
+  //   x.js/index.html or x.js.html, and a page that names /x.js runs what it gets.
+  if (/\.(m?js|cjs|jsx|tsx?|wasm)(\.html?)?(\/|$)/i.test(lower)) return true;
   return false;
 }
 
@@ -5834,12 +5862,13 @@ async function ghProxy(request, env, ghPath) {
       }
       let bad = checkDocumentWrite(oldHtml, newHtml);
       // A new page may carry what one of the site's own page templates
-      // carries (a copy of the owner's phone-menu script, say). Only asked
-      // of GitHub when the page would otherwise be refused, and read from
-      // the head of the very branch this write names.
-      if (bad && !curSha) {
-        const templates = await branchTemplates(env, sess.repo, parsedBody.branch, filePath);
-        if (templates.length) bad = checkNewPageWrite(newHtml, templates);
+      // carries (a copy of the owner's phone-menu script, say), and name a
+      // script the site has. Only asked of GitHub when the page would
+      // otherwise be refused or names a script, and read from the head of the
+      // very branch this write names.
+      if (!curSha && (bad || namesScripts(newHtml))) {
+        const { templates, files } = await branchTemplates(env, sess.repo, parsedBody.branch, filePath);
+        bad = checkNewPageWrite(newHtml, templates, { has: scriptThere(files, filePath, sess.repo) });
       }
       if (bad) return json({ error: 'blocked: editors cannot add scripts or executable markup to a page', detail: bad }, 403);
     }
@@ -6055,10 +6084,11 @@ async function refWriteCheck(env, itok, sess, method, cleanPath, body) {
  * page is then held to what any new file may carry.
  */
 async function branchTemplates(env, repo, branch, path) {
-  if (branch !== undefined && (typeof branch !== 'string' || !branch)) return [];
+  const none = { templates: [], files: [] };
+  if (branch !== undefined && (typeof branch !== 'string' || !branch)) return none;
   try {
     const itok = await installationToken(env, repo);
-    if (!itok) return [];
+    if (!itok) return none;
     const gh = async (p) => {
       const r = await fetch(`${GH}${p}`, { headers: { Authorization: `Bearer ${itok}`, Accept: 'application/vnd.github+json', 'User-Agent': UA } });
       if (!r.ok) throw new Error(`gh ${p} ${r.status}`);
@@ -6066,21 +6096,21 @@ async function branchTemplates(env, repo, branch, path) {
     };
     let name = branch;
     if (name === undefined) name = (await gh(`/repos/${repo}`)).default_branch;
-    if (typeof name !== 'string' || !name) return [];
+    if (typeof name !== 'string' || !name) return none;
     const ref = await gh(`/repos/${repo}/git/ref/heads/${name.split('/').map(encodeURIComponent).join('/')}`);
     const head = String(ref?.object?.sha || '');
-    if (!COMMIT_SHA_RE.test(head)) return [];
+    if (!COMMIT_SHA_RE.test(head)) return none;
     const commit = await gh(`/repos/${repo}/git/commits/${head}`);
     const tree = await gh(`/repos/${repo}/git/trees/${commit.tree.sha}?recursive=1`);
-    if (tree.truncated) return [];
+    if (tree.truncated) return none;
     const wanted = new Set(templatePathsFor(path));
     const out = [];
     for (const e of tree.tree || []) {
       if (e.type !== 'blob' || !wanted.has(e.path)) continue;
       out.push(utf8FromB64((await gh(`/repos/${repo}/git/blobs/${e.sha}`)).content));
     }
-    return out;
-  } catch { return []; }
+    return { templates: out, files: (tree.tree || []).filter(e => e.type === 'blob').map(e => e.path) };
+  } catch { return none; }
 }
 
 /**
@@ -6212,7 +6242,8 @@ async function commitDiffInScope(env, itok, sess, bodyText, { branch } = {}) {
       if (strictUtf8FromB64(await blobB64(after.get(p))) === null) return json({ ...NOT_UTF8, path: p }, 403);
       const newHtml = await blobText(after.get(p));
       const oldHtml = before.has(p) ? await blobText(before.get(p)) : null;
-      let bad = checkDocumentWrite(oldHtml, newHtml);
+      const has = before.has(p) ? undefined : scriptThere(before.keys(), p, sess.repo);
+      let bad = checkDocumentWrite(oldHtml, newHtml, { has });
       // A new page may carry what one of the site's own page templates
       // carries. The templates are read as every "before" text here is: from
       // the tree of the commit this one sits on (the branch's head, when a
@@ -6220,16 +6251,16 @@ async function commitDiffInScope(env, itok, sess, bodyText, { branch } = {}) {
       // changed or added by this same commit does not count.
       if (bad && !before.has(p)) {
         const templates = [];
-        for (const t of templatePathsFor(p)) if (before.has(t)) templates.push(await blobText(before.get(t)));
+        for (const t of templatePathsFor(p)) if (before.has(t)) templates.push({ path: t, html: await blobText(before.get(t)) });
         // A site with no templates: the page the commit names as the one its
         // new page was made from stands in for one (sanitize-guard.js
         // madeFrom), from the same "before" tree, and only when this person
         // may edit all of that page themselves.
         const source = templates.length ? '' : madeFrom(message);
         if (source && before.has(source) && !isSensitivePath(source) && pathInScope(source, sess.paths) && !hasSectionLimit(sess.keys)) {
-          templates.push(await blobText(before.get(source)));
+          templates.push({ path: source, html: await blobText(before.get(source)) });
         }
-        if (templates.length) bad = checkNewPageWrite(newHtml, templates);
+        if (templates.length) bad = checkNewPageWrite(newHtml, templates.map(t => t.html), { has: scriptThereOrIn(has, p, templates) });
       }
       if (bad) return json({ error: 'blocked: editors cannot add scripts or executable markup to a page', path: p, detail: bad }, 403);
     }
