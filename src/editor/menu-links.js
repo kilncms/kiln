@@ -180,12 +180,13 @@ export function placeInRows(rows, at) {
 }
 
 /** How a link added to this page is written, from the links the page has. */
-function writerFor(inner, items) {
-  const tagsOf = (it) => it.chain.map(e => e.tagName).join(' ');
+function writerFor(inner, items, classesFrom = null) {
+  const chainOf = (it) => (entryOf(it) === it.chain[0] ? it.chain : [entryOf(it), ...it.chain]);
+  const tagsOf = (it) => chainOf(it).map(e => e.tagName).join(' ');
   const alike = items.length > 0 && items.every(it => tagsOf(it) === tagsOf(items[0]));
   const shared = (els) => (els.length ? classesOf(els[0]).filter(c => els.every(e => classesOf(e).includes(c))) : []);
-  const wraps = alike ? items[0].chain.slice(0, -1).map((e, level) => ({ tag: e.tagName, cls: shared(items.map(it => it.chain[level])) })) : [];
-  const linkCls = shared(items.map(it => it.a));
+  const wraps = alike ? chainOf(items[0]).slice(0, -1).map((e, level) => ({ tag: e.tagName, cls: shared(items.map(it => chainOf(it)[level])) })) : [];
+  const linkCls = shared((classesFrom || items).map(it => it.a));
   // The class is written before the address when the page's own links write it so.
   const model = items.find(it => attrOf(it.a, 'class') !== undefined && attrOf(it.a, 'href') !== undefined);
   const where = model && (model.a.sourceCodeLocation.attrs || model.a.sourceCodeLocation.startTag?.attrs || {});
@@ -235,48 +236,133 @@ export function rewriteMenu(inner, origin, rows) {
     return (ws.includes('\n') ? ws : '') + fresh.join(gap) + (ws.includes('\n') ? inner.slice(ws.length) || '\n' : '');
   }
   const to = matchLinks(origin || [], items);
-  const lead = inner.slice(0, items[0].start);
-  const tail = inner.slice(items[items.length - 1].end);
-  const gaps = items.slice(1).map((it, i) => inner.slice(items[i].end, it.start));
-  const gap = usualGap(gaps, lead);
-  // A new link is written like the links it stands among: a button at the end has classes of its own, and often stands outside the list.
-  const at = placeForNew(inner);
-  const plain = writerFor(inner, items.slice(0, at)), any = writerFor(inner, items);
-  let after = -1;   // which of this page's links the last one written was
-  const out = [];
   // A link the dialog never showed (this page's menu has it alone, or somebody added it a moment ago) is nobody's to
   // take out: it stays behind the link it stands behind. Only where every link the dialog did show was found here:
   // where one was not, the unknown one may be that very link under another name.
   const known = new Set(to), sure = to.every(j => j !== -1);
-  const stays = (j) => { while (sure && ++j < items.length && !known.has(j)) out.push({ own: j, text: inner.slice(items[j].start, items[j].end) }); };
-  // Links removed in the dialog: those behind each stay where they stood, before the next link that is written.
-  const removed = to.filter((j, i) => j !== -1 && !filled.some(row => row.from === i)).sort((x, y) => x - y);
-  const behindRemoved = (j) => { while (removed.length && removed[0] < j) stays(removed.shift()); };
-  stays(-1);
-  for (const row of filled) {
-    const label = oneLine(row.label);
-    const was = Number.isInteger(row.from) ? origin[row.from] : null;
-    const j = was ? to[row.from] : -1;
-    if (was && j !== -1) {
-      const newWords = label !== was.label;
-      const newAddress = oneLine(row.href) !== oneLine(was.href);
-      if (newWords && !label) { behindRemoved(j); stays(j); continue; }   // its words were cleared: the link is taken out, as it always was
-      behindRemoved(j);
-      after = j;
-      out.push({ text: edited(inner, items[j], newWords ? label : null, newAddress ? safeUrl(oneLine(row.href) || '/') : null) });
-      stays(j);
-    } else if (label) {
-      out.push({ added: true, text: (after < at ? plain : any)(label, safeUrl(oneLine(row.href) || '/')) });
-    }
-  }
-  behindRemoved(items.length);
-  let text = lead;
-  // A new link stands right behind the one before it. What the page has between two of its own links (it may be the end of a list) stays between them.
-  let own = 0;
-  out.forEach((item, k) => {
-    const between = item.added || own === 0 ? gap : gaps[own - 1] ?? gap;
-    text += (k ? between : '') + item.text;
-    if (!item.added) own++;
+  // What becomes of each link of this page: the row that is about it, null to leave it as it is, undefined to take it out.
+  const rowAt = items.map((_, j) => (known.has(j) || !sure ? undefined : null));
+  const order = filled.map(() => -1);
+  filled.forEach((row, n) => {
+    const j = Number.isInteger(row.from) ? to[row.from] ?? -1 : -1;
+    if (j === -1 || !oneLine(row.label) && oneLine(origin[row.from].label)) return;   // its words were cleared: the link is taken out, as it always was
+    rowAt[j] = row; order[n] = j;
   });
-  return text + tail;
+  // Taken out from the last to the first, so the places of those before stay what they are.
+  let text = inner, left = rowAt.map((row, j) => ({ row, j }));
+  for (let j = items.length - 1; j >= 0; j--) if (rowAt[j] === undefined) { text = without(text, j); left.splice(j, 1); }
+  if (!left.length) {
+    // Every link of this page went. New ones, if there are any, stand where the first one stood.
+    const fresh = filled.filter(r => oneLine(r.label) && (!Number.isInteger(r.from) || to[r.from] === -1));
+    if (!fresh.length) return text;
+    const write = writerFor(inner, items.slice(0, placeForNew(inner)));
+    const at = Math.min(items[0].start, text.length);
+    return text.slice(0, at) + fresh.map(r => write(oneLine(r.label), safeUrl(oneLine(r.href) || '/'))).join(spaceAmong(inner, items)) + text.slice(at);
+  }
+  // Moved: each entry of a list with what opens under it, among the entries of its own list.
+  const placeOf = new Map(order.map((j, n) => [j, n]));
+  let last = -1;
+  const rank = left.map(({ row, j }) => { if (row) last = placeOf.get(j); return row ? last : last + 0.5; });
+  const moved = inOrder(text, rank);
+  text = moved.text; left = moved.places.map(k => left[k]);
+  // New words, new addresses, and the links that were added: each stands behind the one it stands behind in the dialog.
+  const now = read(text), splices = [];
+  left.forEach(({ row }, k) => {
+    if (!row) return;
+    const was = origin[row.from], label = oneLine(row.label), it = now[k];
+    const words = label !== was.label ? label : null, address = oneLine(row.href) !== oneLine(was.href) ? safeUrl(oneLine(row.href) || '/') : null;
+    if (words !== null || address !== null) splices.push({ start: it.start, end: it.end, text: edited(text, it, words, address) });
+  });
+  const at = placeForNew(text), added = new Map();   // the link they stand behind, -1 for the start → the new ones
+  let behind = -1;
+  filled.forEach((row, n) => {
+    if (order[n] !== -1) { behind = left.findIndex(x => x.row === row); while (left[behind + 1] && !left[behind + 1].row) behind++; return; }
+    if (!oneLine(row.label) || (Number.isInteger(row.from) && to[row.from] !== -1)) return;
+    added.set(behind, [...(added.get(behind) || []), row]);
+  });
+  for (const [k, list] of added) {
+    const spot = spotBehind(now, k), write = writerFor(text, isButton(now[spot.like]) && k + 1 > at ? now.filter(it => entryOf(it).parentNode === entryOf(now[spot.like]).parentNode) : spot.among(now), isButton(now[spot.like]) ? now : null);
+    const space = spaceAmong(text, now, entryOf(now[spot.like]).parentNode);
+    const made = list.map(r => write(oneLine(r.label), safeUrl(oneLine(r.href) || '/'))).map(m => (spot.list && !/^<li\b/.test(m) ? `<li>${m}</li>` : m));
+    splices.push(spot.before ? { start: spot.at, end: spot.at, text: made.map(m => m + space).join('') } : { start: spot.at, end: spot.at, text: made.map(m => space + m).join('') });
+  }
+  for (const c of splices.sort((x, y) => y.start - x.start || y.end - x.end)) text = text.slice(0, c.start) + c.text + text.slice(c.end);
+  return text;
+}
+
+/** The entry of its list a link stands for: the list item it is the first link of, or its own unit. */
+function entryOf(item) {
+  const li = item.a.parentNode;
+  return item.chain.length === 1 && isEl(li) && li.tagName === 'li' && li.sourceCodeLocation && anchorsIn(li)[0] === item.a ? li : item.chain[0];
+}
+const startOf = (n) => n.sourceCodeLocation.startOffset, endOf = (n) => n.sourceCodeLocation.endOffset;
+
+/** The menu without its link number `i`. One that a list opens under gives its place to the links of that list. */
+function without(inner, i) {
+  const items = read(inner), it = items[i], li = it.a.parentNode;
+  const put = (start, end, text) => inner.slice(0, start) + text + inner.slice(end);
+  if (it.chain.length === 1 && isEl(li) && li.tagName === 'li' && li.sourceCodeLocation && anchorsIn(li).length > 1) {
+    const lists = [];
+    const look = (n) => { for (const c of kids(n)) if (isEl(c)) { if (/^[uo]l$/.test(c.tagName) && c.sourceCodeLocation?.startTag && c.sourceCodeLocation.endTag) lists.push(c); else look(c); } };
+    look(li);
+    if (anchorsIn(li)[0] === it.a && lists.length === 1 && anchorsIn(lists[0]).length === anchorsIn(li).length - 1) {
+      const at = lists[0].sourceCodeLocation;
+      return put(startOf(li), endOf(li), inner.slice(at.startTag.endOffset, at.endTag.startOffset).trim());
+    }
+    // Something else opens under it: only the link goes, its words stay over what opens.
+    const a = it.a.sourceCodeLocation, cls = attrOf(it.a, 'class');
+    return put(a.startOffset, a.endOffset, `<span${cls ? ` class="${escAttr(cls)}"` : ''}>${inner.slice(a.startTag.endOffset, a.endTag ? a.endTag.startOffset : a.endOffset)}</span>`);
+  }
+  const before = items[i - 1], after = items[i + 1];
+  const joins = (from, to) => from <= to && !inner.slice(from, to).includes('<');
+  if (before && joins(before.end, it.start)) return put(before.end, it.end, '');
+  if (after && joins(it.end, after.start)) return put(it.start, after.start, '');
+  return put(it.start - /\s*$/.exec(inner.slice(0, it.start))[0].length, it.end, '');
+}
+
+/**
+ * The menu with its links in the order of `rank` (one number for each link): { text, places }, `places` the links as
+ * they stand now, each by the number it had. Whole entries change places, and only within their own list.
+ */
+function inOrder(inner, rank) {
+  const all = rank.map((_, k) => k);
+  if (rank.every((r, k) => !k || r >= rank[k - 1])) return { text: inner, places: all };
+  const root = parseFragment(inner, { sourceCodeLocationInfo: true });
+  const number = new Map(anchorsIn(root).sort((x, y) => startOf(x) - startOf(y)).map((a, k) => [startOf(a), k]));
+  const rankOf = (n) => {
+    const links = n.tagName === 'a' ? [n] : anchorsIn(n);
+    const own = links.map(a => rank[number.get(startOf(a))]);
+    return n.tagName === 'li' ? own[0] : Math.min(...own);
+  };
+  const places = [];
+  const written = (node) => {
+    if (node.tagName === 'a') { places.push(number.get(startOf(node))); return inner.slice(startOf(node), endOf(node)); }
+    const slots = kids(node).filter(c => isEl(c) && c.sourceCodeLocation && (c.tagName === 'a' || anchorsIn(c).length));
+    const inside = node.tagName === 'li' ? slots : slots.map((c, k) => ({ c, k, r: rankOf(c) })).sort((x, y) => x.r - y.r || x.k - y.k).map(x => x.c);
+    const from = node === root ? 0 : startOf(node), to = node === root ? inner.length : endOf(node);
+    let out = '', at = from;
+    slots.forEach((slot, k) => { out += inner.slice(at, startOf(slot)) + written(inside[k]); at = endOf(slot); });
+    return out + inner.slice(at, to);
+  };
+  return { text: written(root), places };
+}
+
+/** Where a link added behind link `k` goes (-1: at the start): { at, before, like, among }, `like` the link it stands beside. */
+function spotBehind(items, k) {
+  const list = (it) => entryOf(it).parentNode, next = items[k + 1], prev = items[k];
+  const among = (like) => (all) => { const near = all.filter(it => list(it) === list(items[like])); const plain = near.filter(it => !isButton(it)); return plain.length ? plain : near; };
+  if (!prev || (next && list(prev) !== list(next) && entryOf(next).tagName === 'li')) return { at: startOf(entryOf(next)), before: true, like: k + 1, among: among(k + 1) };
+  if (next) return { at: endOf(entryOf(prev)), before: false, like: k, among: among(k) };
+  // Behind the last one: in the list the whole menu is, not in one that opens under a link.
+  let top = entryOf(prev);
+  for (let n = top.parentNode; isEl(n); n = n.parentNode) if (n.tagName === 'li' && n.sourceCodeLocation) top = n;
+  const beside = items.map((it, i) => i).filter(i => list(items[i]) === top.parentNode), like = beside.length ? beside[beside.length - 1] : k;
+  return { at: endOf(top), before: false, like, among: among(like), list: top.tagName === 'li' };
+}
+
+/** What sets two entries of one list apart (`parent`: that list), or two links of the menu. */
+function spaceAmong(inner, items, parent = null) {
+  const between = (list) => list.slice(1).map((n, i) => inner.slice(endOf(list[i]), startOf(n))).filter(g => !g.includes('<'));
+  const own = parent ? between([...new Set(items.map(entryOf))].filter(n => n.parentNode === parent)) : [];
+  return usualGap(own.length ? own : between(items.map(it => it.chain[0])), inner.slice(0, items[0].start));
 }
