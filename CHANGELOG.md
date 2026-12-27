@@ -20,10 +20,13 @@ any of what follows was used by anybody.
   top of a content file that names code or steers the build (`layout`, `permalink`, `templateEngineOverride` and their
   like), a settings block given to a file that had none, a new `.mdx` entry or a `.md` copied to `.mdx`, `{{ … }}` in the
   text of a site Astro does not build, a page saved under a script's name, a new page that names a script the site does not
-  have, and an older version brought back from a commit that was never the site's. The owner can still do all of it.
+  have, and an older version brought back from a commit that was never the site's. In an `.mdx` file an invited editor adds
+  no `{ … }` and no tag at all, wherever it stands: MDX also runs those in a table, a footnote or an indented line. The
+  owner can still do all of it.
 - **A link could change who is signed in on a site.** The small script on each site took any sign-in it found in the page's
   address. Now only one that was started in the same browser, or that comes from Kiln's own sign-in page or dashboard, is
-  taken without a question. For any other the page asks first. **This takes the new `kiln.js`:** a site we host gets it
+  taken without a question. For any other the page asks first, and the address a sign-in goes back to can no longer hold
+  another one. **This takes the new `kiln.js`:** a site we host gets it
   by itself in the days after this release; for any other, press **Update Kiln** in the dashboard or run
   `npx github:kilncms/kiln#release update` in the site's folder.
 - Signing out ends an invited editor's session at the service too, and not only in the browser.
@@ -33,7 +36,7 @@ any of what follows was used by anybody.
   left waiting. On Kiln Cloud only sites there can schedule.
 - Made-up page views, floods of sign-up emails and an assistant's key sent over plain http are held back.
 - Changing a plan asks whether you may save to the very site whose plan changes, and a site on its way to a host of its own
-  no longer stays on our hosting because its domain was connected late. Kiln Cloud only.
+  no longer stays on our hosting because its domain was connected late: such a domain can be let go of. Kiln Cloud only.
 - `kiln rescue --render` no longer copies what a site's first page forwards to on a private network.
 
 ### Changed

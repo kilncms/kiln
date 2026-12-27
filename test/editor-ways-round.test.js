@@ -26,16 +26,21 @@ const commit = (gh, env, files) => withFetch(gh.handler, async () => {
   return t.status > 299 ? t : call(env, 'POST', `/gh/repos/${REPO}/git/commits`, { body: { message: 'New page', tree: t.json.sha, parents: [head] } });
 });
 
-test('a script\'s ending on any part of a path is a script', () => {
-  for (const p of ['blog/two.js/index.html', 'blog/one.js.html', 'x.mjs/index.html', 'a/b.JS.HTM', 'x.wasm/y.html', 'app.tsx/index.html']) assert.equal(isSensitivePath(p), true, p);
-  for (const p of ['blog/about-js.html', 'js/index.html', 'node.html', 'blog/three.jsonly/index.html', 'news/v1.2/index.html']) assert.equal(isSensitivePath(p), false, p);
+test('a script is a sensitive path; a page in a folder named like one is not', () => {
+  for (const p of ['app.js', 'a/b.MJS', 'x.tsx', 'x.wasm']) assert.equal(isSensitivePath(p), true, p);
+  for (const p of ['blog/next.js/index.html', 'blog/next.js/index.md', 'blog/about-js.html', 'js/index.html', 'news/v1.2/index.html']) assert.equal(isSensitivePath(p), false, p);
 });
 
-test('a page a host would answer as a script: refused, alone and in a commit', async () => {
-  const gh = fakeGitHub({ repo: REPO, files: { 'index.html': page('<h1 data-cms="t">Hi</h1>'), 'assets/kiln.js': 'x' } }), env = editorEnv(ADDS);
-  assert.equal((await put(gh, env, 'blog/two.js/index.html', 'steal()')).status, 403);
-  assert.equal((await put(gh, env, 'blog/one.js.html', 'steal()')).status, 403);
-  assert.equal((await commit(gh, env, { 'blog/two.js/index.html': 'steal()' })).status, 403);
+test('a new page a host would answer as a script: refused, alone and in a commit; one that is there is edited as any', async () => {
+  const old = page('<h1 data-cms="t">Hi</h1>');
+  const gh = fakeGitHub({ repo: REPO, files: { 'index.html': old, 'blog/next.js/index.html': old, 'assets/kiln.js': 'x' } }), env = editorEnv(ADDS);
+  for (const p of ['blog/two.js/index.html', 'blog/one.js.html', 'x.mjs/index.html', 'a/b.JS.HTM', 'x.wasm/y.html', 'app.tsx/index.html']) {
+    assert.equal((await put(gh, env, p, 'steal()')).status, 403, p);
+    assert.equal((await commit(gh, env, { [p]: 'steal()' })).status, 403, p);
+  }
+  assert.ok((await commit(gh, env, { 'blog/next.js/index.html': old.replace('Hi', 'Hello') })).status < 300);
+  assert.equal((await commit(gh, env, { 'blog/next.js/index.html': old.replace('<h1', '<script>steal()</script><h1') })).status, 403);
+  assert.ok((await commit(gh, env, { 'blog/about-js.html': old })).status < 300);
 });
 
 test('a new page may name a script the site has, and no other', async () => {

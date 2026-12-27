@@ -327,7 +327,7 @@
   /** ?to=: the page of this site the person was on or was sent to, always with the site's own address before it, or ''. */
   function cameTo() {
     var to = /[?&]to=(%2F[^&]*)/.exec(location.search);
-    try { return to ? location.origin + decodeURIComponent(to[1]) : ''; } catch (e) { return ''; }
+    try { return to ? location.origin + decodeURIComponent(to[1]).split('#')[0] : ''; } catch (e) { return ''; }
   }
 
   function loginButton(kind, title, sub, href) {
@@ -370,10 +370,11 @@
     document.body.appendChild(btn);
   }
 
-  function matchFragment(re) { return location.hash.match(re); }
+  /** Read behind the last `#`: the service writes there, and a link may bring one of its own before it. */
+  function matchFragment(re) { return location.hash.split('#').pop().match(re); }
 
   function cleanFragment(keys) {
-    var hash = location.hash.replace(/^#/, '').split('&').filter(function (part) {
+    var hash = location.hash.split('#').pop().split('&').filter(function (part) {
       return keys.every(function (k) { return part.indexOf(k + '=') !== 0; });
     }).join('&');
     history.replaceState(null, '', location.pathname + location.search + (hash ? '#' + hash : ''));

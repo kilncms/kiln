@@ -19,11 +19,11 @@ const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const SHIM = readFileSync(path.join(ROOT, 'src', 'kiln.js'), 'utf8');
 const SESSION = 'ab'.repeat(32);
 
-function loadShim(pathname, store, { hash = '', answer = Promise.resolve({ ok: true }), referrer = 'https://worker.example/', worker = 'https://worker.example' } = {}) {
+function loadShim(pathname, store, { hash = '', answer = Promise.resolve({ ok: true }), referrer = 'https://worker.example/', worker = 'https://worker.example', search = '' } = {}) {
   const replaced = [], added = [], sent = [], urls = [], made = [];
   const el = () => made[made.push({ style: {}, children: [], innerHTML: '', querySelector() { return el(); }, appendChild(c) { this.children.push(c); } }) - 1];
   const window = { KILN: { repo: 'acme/site', worker, siteName: 'Acme' } };
-  const location = { pathname, hash, search: '', origin: 'https://site.example', replace: (to) => replaced.push(to), reload() { replaced.push('again'); } };
+  const location = { pathname, hash, search, origin: 'https://site.example', replace: (to) => replaced.push(to), reload() { replaced.push('again'); } };
   const context = {
     window,
     document: {
@@ -166,4 +166,21 @@ test('Edit site in the dashboard, and the page the emailed link opens, sign in w
     loadShim('/kiln', store, { hash: LINK.owner, worker, referrer });
     assert.equal('kiln_admin' in store, kept, `${referrer} for ${worker}`);
   }
+});
+
+// Two ways round the question, found before the release: a link to the site's own sign-in page that sends the person on to
+// an address with a stranger's sign-in in it, and a sign-in that comes back behind one the link already held.
+test('the sign-in page sends nobody on to an address that holds a sign-in, and what stands before the service\'s own is not read', async () => {
+  const store = {};
+  const page = loadShim('/kiln', store, { search: `?to=${encodeURIComponent('/blog/' + LINK.editor)}` });
+  await new Promise(r => setTimeout(r, 5));
+  for (const b of page.buttons) b.onclick();
+  assert.ok(String(page.location.href).includes('return_to=%2Fblog%2F&'), page.location.href);
+  assert.equal(/esession/.test(String(page.location.href)), false);
+  const mine = { kiln_admin: MINE };
+  assert.deepEqual(loadShim('/kiln', mine, { search: `?to=${encodeURIComponent('/blog/' + LINK.editor)}` }).replaced, ['https://site.example/blog/']);
+  const began = { kiln_began: String(Date.now()) };
+  const two = loadShim('/', began, { hash: `${LINK.editor}#kiln-esession=${'cd'.repeat(32)}&kiln-name=Sam&kiln-exp=99999999999999` });
+  assert.equal(JSON.parse(began.kiln_editor).session, 'cd'.repeat(32));
+  assert.equal(two.location.hash, '');
 });

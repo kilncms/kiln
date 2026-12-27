@@ -144,6 +144,7 @@ import { hostingOn } from './hosting.js';
 import { keyInScope, hasSectionLimit, checkSectionWrite, strictUtf8FromB64, scheduledKeyRefusal, SECTION_REFUSALS } from './section-scope.js';
 import { adapterIds, getAdapter } from '../src/adapters/index.js';
 import { sameCode } from '../src/adapters/astro.js';
+import { addsMdxMarks } from '../src/adapters/markdown.js';
 import { isWordsFile } from '../src/adapters/words-file.js';
 import { parsePointer } from '../src/adapters/pointer.js';
 import { changesBuild, BUILD_SETTING_REFUSED, BUILD_TAG_REFUSED, MDX_CODE_REFUSED, sourceModeRefusal, validateSourceRequest, refuseSourcePath, typedEditProblems, changedSinceRead, markdownProblems, picturesToCheck, duplicateCandidates, entryRequest, ENTRY_EXISTS, SOURCE_FILE_GONE, validateSourceSet, validateRevertSet, planSourceSet, SET_HEAD_MOVED, SET_NOTHING_APPLIED, wordsPutBack, WORDS_FILE_STAYS, sourcePathSensitive, appPlaces, componentsOf, bringsPicture, readsWords, namesAddress } from './source.js';
@@ -1035,12 +1036,18 @@ async function setupStatus(env) {
 
 // ─── Admin OAuth (GitHub App user flow) ──────────────────────────────────────
 
+/**
+ * The page of the site to go back to after a sign-in, without what stands behind a `#`: the sign-in itself travels there,
+ * and anybody can write a link that already holds one of their own.
+ */
+const wayBack = (to) => String(to || '/').split('#')[0] || '/';
+
 async function authLogin(url, env) {
   const creds = await env.KILN.get('app:creds', 'json');
   if (!creds) return html('<h1>Kiln is not set up yet</h1><p>Visit <a href="/setup">/setup</a> first.</p>', 503);
 
   const origin = url.searchParams.get('origin') || '';
-  const returnTo = url.searchParams.get('return_to') || '/';
+  const returnTo = wayBack(url.searchParams.get('return_to'));
   if (!(await originAllowed(env, origin))) return originRefused(env, origin);
   if (!returnTo.startsWith('/')) return html('<h1>Bad return_to</h1>', 400);
 
@@ -3218,7 +3225,7 @@ const NOT_IN_HISTORY = { error: 'That version was never on this site, so it cann
 function textAdds(file, now, then) {
   if (!/\.(?:md|mdx|markdown)$/i.test(file)) return false;
   const mdx = /\.mdx$/i.test(file);
-  return (mdx && !sameCode(now, then)) || markdownProblems([{ pointer: '/body', key: file, value: then }], () => now, { checkFragmentWrite, mdx }).length > 0;
+  return (mdx && (!sameCode(now, then) || addsMdxMarks(now, then))) || markdownProblems([{ pointer: '/body', key: file, value: then }], () => now, { checkFragmentWrite, mdx }).length > 0;
 }
 
 /**
@@ -3229,12 +3236,17 @@ function textAdds(file, now, then) {
  */
 async function buildRefusal(h, repo, ref, file, before, after, { fresh = false, sameKind = true } = {}) {
   if (changesBuild(before, after, { fresh })) return BUILD_SETTING_REFUSED;
-  if (/\.mdx$/i.test(file) && !sameCode(sameKind && before ? textUnder(before, file) : '', textUnder(after, file))) return MDX_CODE_REFUSED;
-  if (addedBuildTag(before || '', after)) {
+  if (/\.mdx$/i.test(file)) {
+    // The same code as it was, as Kiln reads it, and nothing new that MDX could read as code (addsMdxMarks).
+    const had = sameKind && before ? textUnder(before, file) : '', has = textUnder(after, file);
+    if (!sameCode(had, has) || addsMdxMarks(had, has)) return MDX_CODE_REFUSED;
+  }
+  const steersElsewhere = changesBuild(before, after, { fresh, elsewhere: true });
+  if (steersElsewhere || addedBuildTag(before || '', after)) {
     const res = await fetch(`${GH}/repos/${repo}/contents?ref=${encodeURIComponent(ref)}`, { headers: h });
     if (!res.ok) throw new Error(`listing ${res.status}`);
     const top = await res.json();
-    if (!Array.isArray(top) || !top.some(f => /^astro\.config\.[cm]?[jt]s$/.test(f.name))) return BUILD_TAG_REFUSED;
+    if (!Array.isArray(top) || !top.some(f => /^astro\.config\.[cm]?[jt]s$/.test(f.name))) return steersElsewhere ? BUILD_SETTING_REFUSED : BUILD_TAG_REFUSED;
   }
   return null;
 }
@@ -4216,7 +4228,7 @@ async function googleLogin(url, env) {
       <code>GOOGLE_CLIENT_SECRET</code> to this worker. See the Kiln README.</p>`, 503);
   }
   const origin = url.searchParams.get('origin') || '';
-  const returnTo = url.searchParams.get('return_to') || '/';
+  const returnTo = wayBack(url.searchParams.get('return_to'));
   const repo = url.searchParams.get('repo') || '';
   if (!(await originAllowed(env, origin))) return originRefused(env, origin);
   if (!returnTo.startsWith('/') || !/^[\w.-]+\/[\w.-]+$/.test(repo)) return html('<h1>Bad request</h1>', 400);
@@ -4488,7 +4500,7 @@ async function emailPlace(env, get) {
   const join = /^[0-9a-f]{64}$/.test(String(get('join') || '')) ? String(get('join')) : null;
   if (get('for') === 'dashboard') return env.kiln_cloud ? { place: { ...dashboardPlace(env), ...(join ? { join } : {}) } } : { res: html('<h1>Not found</h1>', 404) };
   const origin = String(get('origin') || '');
-  const returnTo = String(get('return_to') || '/');
+  const returnTo = wayBack(get('return_to'));
   const repo = String(get('repo') || '');
   if (!(await originAllowed(env, origin))) return { res: await originRefused(env, origin) };
   if (!returnTo.startsWith('/') || !/^[\w.-]+\/[\w.-]+$/.test(repo)) return { res: html('<h1>Bad request</h1>', 400) };
@@ -5413,11 +5425,15 @@ function isSensitivePath(p) {
   //   these stops a scoped editor committing JS/WASM the page could load (which
   //   would run with the site's full privileges) and complements the HTML
   //   content guard (checkDocumentWrite) below.
-  //   On any part of the path, and with .html after it: a host answers /x.js with
-  //   x.js/index.html or x.js.html, and a page that names /x.js runs what it gets.
-  if (/\.(m?js|cjs|jsx|tsx?|wasm)(\.html?)?(\/|$)/i.test(lower)) return true;
+  if (/\.(m?js|cjs|jsx|tsx?|wasm)$/i.test(lower)) return true;
   return false;
 }
+
+/**
+ * A page a host would answer a script's address with: /x.js is x.js.html or x.js/index.html, and a page that names /x.js
+ * runs what it gets. An invited editor makes no such page. One that is there already (a post in next.js/) is edited as any.
+ */
+const answersForScript = (p) => isHtmlPath(p) && /\.(m?js|cjs|jsx|tsx?|wasm)(\.html?)?(\/|$)/i.test(String(p));
 
 // Allowlist of the exact GitHub endpoints the editor/admin frontend uses.
 // `exact` rules match the path verbatim (after stripping any querystring);
@@ -5844,7 +5860,7 @@ async function ghProxy(request, env, ghPath) {
     // The one PUT the allowlist has: a file, named by the whole of what follows the repository's /contents/.
     const filePath = contentsFile(cleanPath, sess.repo);
     if (!filePath) return json({ error: 'bad path' }, 400);
-    if (isSensitivePath(filePath)) return json({ error: 'forbidden path for editor' }, 403);
+    if (isSensitivePath(filePath) || (!parsedBody?.sha && answersForScript(filePath))) return json({ error: 'forbidden path for editor' }, 403);
     // GitHub writes over a file only for a request that names its version (`sha`), so one without it adds.
     if (!pathInScope(filePath, sess.paths) && !memberPictureAllowed(filePath, sess.paths, !parsedBody?.sha)) return json({ error: 'outside your editing scope', path: filePath }, 403);
     // File-type gate: an editor writes pages, stylesheets and a short list of
@@ -6218,7 +6234,7 @@ async function commitDiffInScope(env, itok, sess, bodyText, { branch } = {}) {
       if (isSitemapPath(p) && !isSensitivePath(p) && before.has(p) && after.has(p) && await sitemapGoesAlong(p, { before, after, changed, entry, read: (sha) => blobB64(sha) })) along.add(p);
     }
     for (const p of changed) {
-      if (isSensitivePath(p)) return json({ error: 'commit touches a forbidden path', path: p }, 403);
+      if (isSensitivePath(p) || (!before.has(p) && answersForScript(p))) return json({ error: 'commit touches a forbidden path', path: p }, 403);
       if (along.has(p)) continue;
       if (!pathInScope(p, sess.paths) && !memberPictureAllowed(p, sess.paths, !before.has(p))) return json({ error: 'commit touches a path outside your scope', path: p }, 403);
     }

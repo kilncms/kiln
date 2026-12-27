@@ -4978,7 +4978,7 @@ async function runOwner(browser, size) {
     check(scope, 'a sign-in nobody asked for here is asked about first', /Sign in to edit\?/.test(await words(ask)) && (await stored(page)) === null && (await page.locator('#kiln-fab').count()) === 0, await words(ask));
     if (SHOTS_ASK) await page.screenshot({ path: `${SHOTS_ASK}/ask-${size.width}.png` });
     await press(page, ask.getByRole('button', { name: 'Not now' }));
-    await page.waitForLoadState('load');
+    await ask.waitFor({ state: 'detached', timeout: 8000 }).catch(() => {});   // the page loads again
     check(scope, 'Not now leaves the page as a visitor sees it', (await ask.count()) === 0 && (await stored(page)) === null);
     await page.goto('about:blank');
     await page.goto(`${URL_ARG}#${new URLSearchParams({ 'kiln-owner': S1, 'kiln-login': 'erik', 'kiln-exp': String(Date.now() + 180 * DAY) })}`, { waitUntil: 'load' });

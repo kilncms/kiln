@@ -19,6 +19,7 @@ import {
   buildRecord, buildStanding, resumePlan, BUILD_WATCH_MS, BUILD_KEPT_MS,
 } from '../src/editor/source-fields.js';
 import { parseSourceRef } from '../src/adapters/pointer.js';
+import { BUILD_SETTING_REFUSED, BUILD_TAG_REFUSED, MDX_CODE_REFUSED } from '../worker/source.js';
 import { guideCardCopy } from '../src/editor/firstrun.js';
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
@@ -228,6 +229,8 @@ test('refused: the worker\'s words are told as sentences', () => {
   assert.equal(skipSentence('type mismatch'), 'This holds something other than words, so it can’t be changed here.');
   assert.equal(skipSentence('something new'), 'The site did not accept it.');
   assert.equal(refusalSentence(400, 'file type not editable by this adapter'), 'This is kept in one of the site’s own files, which Kiln never changes.');
+  for (const e of [MDX_CODE_REFUSED, BUILD_TAG_REFUSED]) assert.match(refusalSentence(422, e), /^Part of it would run as code on this site/);
+  assert.match(refusalSentence(403, BUILD_SETTING_REFUSED), /^Only the site’s owner can change this setting/);
   assert.equal(refusalSentence(403, 'forbidden path for editor'), 'This is kept in one of the site’s own files, which Kiln never changes.');
   assert.equal(refusalSentence(403, 'outside your editing scope'), 'You have not been given this part of the site to edit.');
   assert.equal(refusalSentence(404, 'That content file no longer exists — the page may have been rebuilt since you loaded it. Reload.'), 'The site’s content no longer has this, so reload the page to see how it is now.');

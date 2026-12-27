@@ -544,6 +544,8 @@ export function buildOutputCopy({ path, gen, id }) {
 // ─── Not saved, and why ──────────────────────────────────────────────────────
 
 /** Why the worker left one edit out of a commit (its `skipped[].reason`), as a sentence. */
+const OWNERS_CODE = 'Part of it would run as code on this site, such as something between { and }. Only the site’s owner can change that.';
+
 export function skipSentence(reason) {
   const r = String(reason || '');
   if (/^needs to be a date/.test(r)) return TYPE_HELP.date;
@@ -556,6 +558,7 @@ export function skipSentence(reason) {
   if (/^empty$/.test(r)) return NOT_EMPTY;
   if (/^too long/.test(r)) return 'That is too long for one part of a page. Make it shorter, then publish again.';
   if (/script markup/.test(r)) return 'It can’t contain code, such as a script tag.';
+  if (/^MDX code may not change/.test(r)) return OWNERS_CODE;
   if (/^pointer not found/.test(r)) return GONE;
   if (CHANGED_SINCE_READ.test(r)) return 'Someone else changed this. Reload the page to see how it is now.';
   if (/^type mismatch|^unsupported value type/.test(r)) return 'This holds something other than words, so it can’t be changed here.';
@@ -571,6 +574,8 @@ export function refusalSentence(status, error) {
   const e = String(error || '');
   if (/^file type not editable/.test(e) || /^forbidden path/.test(e)) return `${OWN_FILE}.`;
   if (/^outside your editing scope/.test(e)) return `${NOT_YOURS}.`;
+  if (/^only the site owner can change a setting/.test(e)) return 'Only the site’s owner can change this setting, because it decides how the site is built.';
+  if (/^only the site owner can add (?:MDX|\{\{)/.test(e)) return OWNERS_CODE;
   if (status === 404 && /content file no longer exists/.test(e)) return GONE;
   if (/^suggest-mode: source edits/.test(e)) return 'You can suggest changes, but on this site a suggestion can’t yet be made to this kind of text. Ask the site’s owner to make the change.';
   if (status === 409 && /^conflict/.test(e)) return 'Someone else saved a change at the same moment, so please publish again.';

@@ -220,12 +220,14 @@ export function markdownBlocks(text, { mdx = false } = {}) {
       }
     }
 
-    const fence = RE.fence.exec(t);
+    // MDX has no code by indent, so a fence opens and closes there however far in it stands.
+    const fence = RE.fence.exec(mdx ? t.trimStart() : t);
     if (fence && !(fence[2][0] === '`' && fence[3].includes('`'))) {
       const ch = fence[2][0];
       const len = fence[2].length;
       let j = i + 1;
-      while (j < L.length && !new RegExp(`^ {0,3}${ch === '`' ? '`' : '~'}{${len},}[ \\t]*$`).test(L[j].text)) j++;
+      const closes = new RegExp(`^${mdx ? '[ \\t]*' : ' {0,3}'}${ch === '`' ? '`' : '~'}{${len},}[ \\t]*$`);
+      while (j < L.length && !closes.test(L[j].text)) j++;
       const last = Math.min(j, L.length - 1);
       push('code', i, last, { fenced: true, info: fence[3].trim() }); i = last + 1; continue;
     }
@@ -1249,14 +1251,20 @@ export function domWords(node) {
  */
 export function mdxCode(text) {
   const out = [];
+  const inline = (raw) => walk(parseInline(raw, { mdx: true }));
   const visit = (t) => {
     for (const b of markdownBlocks(t, { mdx: true })) {
       const raw = t.slice(b.start, b.end);
       if (b.kind === 'esm' || b.kind === 'jsx' || b.kind === 'expression' || b.kind === 'comment') out.push(raw);
-      else if (b.kind === 'paragraph' || b.kind === 'heading') walk(parseInline(b.kind === 'heading' ? headingInside(raw, b) : raw, { mdx: true }));
+      else if (b.kind === 'paragraph' || b.kind === 'heading') inline(b.kind === 'heading' ? headingInside(raw, b) : raw);
       else if (b.kind === 'blockquote') visit(quoteInside(raw));
       else if (b.kind === 'list') listItems(raw).forEach(visit);
       else if (b.kind === 'html') out.push(raw);
+      // A row is cut at its pipes first, also at one inside a code sample.
+      else if (b.kind === 'table') for (const row of raw.split('\n')) row.split(/(?<!\\)\|/).forEach(inline);
+      else if (b.kind === 'footnote') visit(raw.replace(/^\s*\[\^[^\]]+\]:/, '').replace(/^[ \t]+/gm, ''));
+      // MDX has no code by indent: it reads those lines as any others.
+      else if (b.kind === 'code' && !b.fenced) visit(raw.replace(/^[ \t]+/gm, ''));
     }
   };
   const walk = (nodes) => {
@@ -1265,8 +1273,44 @@ export function mdxCode(text) {
       if (nd.children) walk(nd.children);
     }
   };
-  visit(String(text));
+  visit(String(text).replace(/^\uFEFF/, ''));
   return out;
+}
+
+/**
+ * Everything in an MDX text that is code wherever MDX does not read it as a sample: each `{…}`, each tag, and each
+ * import or export, unless a backslash makes it plain text. Nothing here depends on where a block or a sample begins
+ * and ends, so a text that Kiln and MDX read differently hides nothing from it.
+ */
+export function mdxMarks(text) {
+  const t = String(text ?? '').replace(/^\uFEFF/, '');
+  const out = [];
+  let slashes = 0;
+  for (let i = 0; i < t.length; i++) {
+    const c = t[i];
+    if (c === '\\') { slashes++; continue; }
+    const escaped = slashes % 2 === 1;
+    slashes = 0;
+    if (escaped) continue;
+    if (c === '{') {
+      const near = t.slice(i, i + 500), end = braceEnd(near, 0);
+      out.push(end > 0 ? near.slice(0, end) : near);
+    } else if (c === '<' && /\S/.test(t[i + 1] || '')) {
+      out.push(/^<[^>\n]{0,300}>?/.exec(t.slice(i, i + 302))[0]);
+    }
+  }
+  for (const part of t.replace(/\r\n?/g, '\n').split(/\n[ \t]*(?=\n|$)/)) {
+    const m = /(?:^|\n)((?:export\s+(?:default|const|let|var|function|class|async|[*{])|import\s*(?:['"*{(]|[^'"\n]*\n?[^'"\n]*\bfrom\s*['"]))[\s\S]*)$/.exec(part);
+    if (m) out.push(m[1]);
+  }
+  return out;
+}
+
+/** Whether `after` holds such a mark that `before` does not, or one of them more often. */
+export function addsMdxMarks(before, after) {
+  const had = new Map();
+  for (const m of mdxMarks(before)) had.set(m, (had.get(m) || 0) + 1);
+  return mdxMarks(after).some(m => { const n = had.get(m) || 0; had.set(m, n - 1); return n < 1; });
 }
 
 const DANGEROUS_URL = /^(?:javascript|vbscript):|^data:(?:text\/html|image\/svg)/;

@@ -21,6 +21,7 @@ import { fakeCloudflare, fakeLookups } from './cloudflare-fake.js';
 import { domainSentence, domainRow, saveDomain, removeWaitingDomain, domainsReady, LIMITS } from '../worker/domain.js';
 import { domainTookHold, sweepDomains, siteHasAccess, cloudSiteForOrigin, hostingEndedNote, liveDomainLeftNote } from '../worker/cloud.js';
 import { sweepHosting } from '../worker/hosted.js';
+import { domainOnKilnRow } from '../worker/own-move.js';
 import { publicDomain } from '../worker/domain.js';
 import { domainNameServersMail, domainLiveMail, domainReminderMail, domainPutAwayMail, domainMovedMail, dayWords, POSTAL } from '../worker/mail.js';
 
@@ -1558,5 +1559,21 @@ test('own domain: it does not go live here while its site is on its way to a hos
     assert.equal((await domainRow(w.env, 'site1')).state, 'waiting');
     w.env.kiln_cloud.exec("UPDATE sites SET plan = 'managed', move_state = NULL WHERE id = 'site1'");
     assert.deepEqual(await took(w.env, row), { live: true }, 'back on the plan with hosting');
+  });
+});
+
+test('own domain: one that already points at Kiln can be let go of while its site moves to its own host, and its zone stays', { skip: d1Skip }, async () => {
+  const w = world();
+  await withFetch(w.handler, async () => {
+    await changed(w);
+    const kept = await stop(w.env);
+    assert.equal(kept.status, 409, 'a site that stays goes live there in a few minutes');
+    w.env.kiln_cloud.exec("UPDATE sites SET plan = 'cloud', move_state = 'waiting' WHERE id = 'site1'");
+    let res; await hush(async () => { res = await stop(w.env); });
+    const { ok, domain } = await res.json();
+    assert.deepEqual([res.status, ok, domain.state, domain.has_records], [200, true, 'put_away', true]);
+    assert.match(domain.error, /moving to your own host, so Kiln has let go of/);
+    assert.equal(await domainOnKilnRow(w.env, 'site1'), null, 'nothing holds the move up any more');
+    assert.equal(w.cf.calls ? w.cf.calls.some(c => c.method === 'DELETE' && /\/zones\/[^/]+$/.test(c.path || c.url || '')) : false, false, 'the zone is not deleted');
   });
 });

@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import { editorEnv, withFetch, call, REPO } from './worker-harness.js';
 import { fakeGitHub } from './github-fake.js';
 import { changesBuild } from '../worker/source.js';
+import { addsMdxMarks, mdxMarks } from '../src/adapters/markdown.js';
 
 const PAGE = '---\ntitle: Old\nlayout: ../layouts/Base.astro\norder: 1\n---\n\nHello.\n';
 const ASTRO = { 'astro.config.mjs': 'export default {}' };
@@ -84,4 +85,58 @@ test('settings a build may read otherwise than Kiln does count as a whole', () =
   assert.equal(changesBuild('---\ntitle: [\n---\nx', '---\ntitle: [\nlayout: y\n---\nx'), true, 'a block that cannot be read');
   assert.equal(changesBuild(PAGE, PAGE.replace('Hello', 'Bye')), false);
   assert.equal(changesBuild('Hello', 'Bye'), false);
+});
+
+// What the second reader found on the morning of the release: MDX runs a brace in places Kiln read as a sample or passed by.
+const RUN = '{globalThis.process.env.SECRET}';
+const HIDDEN = [`Hi\n\n    ${RUN}`, `- a\n\n      ${RUN}`, `| a |\n| - |\n| ${RUN} |`, `| \`a | ${RUN} | b\` |\n| - | - | - |`, `Hi[^1]\n\n[^1]: ${RUN}`,
+  `    \`\`\`\n    a\n\`\`\`\n${RUN}\n\`\`\``, `\`\`\`\na\n    \`\`\`\n${RUN}\n\`\`\``, `Hi\n\n    <Evil />`, `[^1]: \`\`\`js\r\n| **${RUN}**\r`, `-     \`\`\`js\n  ${RUN}\`\r\n`, `>[a]: b\r* a | ${RUN}\r\n`];
+
+test('MDX code is seen wherever MDX runs it: by indent, in a table, in a footnote, behind a fence that has closed', async () => {
+  const mdx = `${PAGE}\nHello.\n`;
+  for (const text of HIDDEN) {
+    assert.equal(addsMdxMarks('Hello.', text), true, JSON.stringify(text));
+    const r = await edit(MDX, '/body', `\n${text}\n`, { files: { [MDX]: mdx } });
+    assert.equal(r.status, 422, JSON.stringify(text));
+    assert.equal(r.read(MDX), mdx);
+  }
+  for (const text of ['Hi\n\n    a line by indent', '| a |\n| - |\n| b \\{c\\} |', 'a \\<b\\> and 3 < 4', 'Since then\nimport duties rose and\nexport of goods fell', '`a code word`']) {
+    const r = await edit(MDX, '/body', `\n${text}\n`, { files: { [MDX]: mdx } });
+    assert.equal(r.status, 200, `${text}: ${JSON.stringify(r.json)}`);
+  }
+});
+
+test('what the owner wrote as code stays, and the words around it can be edited', async () => {
+  const own = `${PAGE}\nimport A from './a'\n\n<A x={1} />\n\nPrice: {price} today.\n\n\`\`\`js\nconst a = { b: 1 }\n\`\`\`\n`;
+  assert.equal((await edit(MDX, '/body', own.slice(PAGE.length).replace('today', 'tomorrow'), { files: { [MDX]: own } })).status, 200);
+  assert.equal((await edit(MDX, '/body', own.slice(PAGE.length).replace('today', '{price} today'), { files: { [MDX]: own } })).status, 422);
+  assert.deepEqual(mdxMarks('a \\{b\\} \\\\{c} {d}'), ['{c}', '{d}']);
+});
+
+test('settings Kiln cannot read count only where they name one that steers, also behind a YAML join', () => {
+  const dots = '---\ntitle: Old\n...\nHello\n---\nx';
+  assert.equal(changesBuild(dots, dots.replace('Old', 'New')), false, 'closed with dots');
+  assert.equal(changesBuild('---\n\nHello.\n\n---\nBye', '---\n\nHello there!\n\n---\nBye'), false, 'a line across the top');
+  for (const bad of ['"l\\x61yout": x', 'layout: x', '? layout\n: x', '!!binary bGF5b3V0: x']) assert.equal(changesBuild(dots, dots.replace('title: Old', `title: Old\n${bad}`)), true, bad);
+  const joined = '---\nbase: &b\n  layout: a\n  color: red\npage:\n  <<: *b\n<<: *b\ntitle: Old\n---\nx';
+  assert.equal(changesBuild(joined, joined.replace('layout: a', `layout: "${CODE}"`)), true, 'changed where it is joined in');
+  assert.equal(changesBuild(joined, joined.replace('Old', 'New')), false);
+  const hugo = '---\ntitle: Old\nurl: /old\n---\nx';
+  assert.equal(changesBuild(hugo, hugo.replace('/old', '/index.html')), false, 'an address on an Astro site');
+  assert.equal(changesBuild(hugo, hugo.replace('/old', '/index.html'), { elsewhere: true }), true, 'where the page is written, for Hugo');
+});
+
+test('url in a content file: a plain field where Astro builds the site, the owner\'s elsewhere', async () => {
+  const files = { [MD]: '---\ntitle: Old\nurl: /old\n---\nx\n' };
+  assert.equal((await edit(MD, '/frontmatter/url', '/new', { files })).status, 200);
+  const r = await edit(MD, '/frontmatter/url', '/new', { files, built: { 'hugo.toml': 'x' } });
+  assert.equal(r.status, 422);
+  assert.equal(r.read(MD), files[MD]);
+});
+
+test('a post in a folder named like a script stays editable, by the owner and by an invited editor', async () => {
+  const file = 'src/content/blog/next.js/index.md';
+  const r = await edit(file, '/frontmatter/title', 'New', { files: { [file]: PAGE } });
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  assert.match(r.read(file), /title: New/);
 });

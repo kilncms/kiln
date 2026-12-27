@@ -167,7 +167,7 @@ import { keepsReady, inKeepOrg, keepSentence, keptSite, keptIds, keptNames, kept
 import { filesUploadOn, filesStart, filesIn, forgetUpload, uploadOf, uploadedHostingNote } from './files-in.js';
 import { bringOn, bringIn, bringLook, bringAgain, copyOf, copiesForAccount, copyAnswered, copyTold, copyPictured, pictureOf, forgetPictures, sweepCopies, MOST_ANSWER, MOST_TOLD, MOST_PICTURE } from './bring.js';
 import { operatorCopy, operatorRecopy, withCopies, canOperatorCopy } from './operator-copy.js';
-import { hostingRow, hostingForAccount, publicHosting, publishSite, forgetHosting, siteForHostingAddress, lookAgain } from './hosted.js';
+import { hostingRow, hostingForAccount, publicHosting, publishSite, forgetHosting, siteForHostingAddress, lookAgain, domainComesDown } from './hosted.js';
 import { lookAfter, lookedAfter, careOwed, planCharset, applyCharset, charsetSentence, publicCharset } from './lookafter.js';
 import {
   domainsOn, domainsReady, cleanDomain, lookUp, whatStops, sellerHelp, prepareDomain, domainStatus, removeWaitingDomain, exportRecords,
@@ -2444,6 +2444,9 @@ async function setAddressOnRecord(env, s, address, name) {
   catch (e) { console.warn(JSON.stringify({ evt: 'domain_address_not_set', repo: s.repo, name, address, detail: why(e) })); return false; }
 }
 
+/** Whether a site we keep is on its way to a host of its own: paid as Kiln Cloud, and the move not done yet. */
+const movesToOwnHost = async (env, siteId) => !!(await env.kiln_cloud.prepare("SELECT 1 AS y FROM sites WHERE id = ? AND move_state = 'waiting' AND plan = 'cloud'").bind(siteId).first().catch(() => null));
+
 /**
  * The step that makes a domain live. POST /cloud/sites/domain with action
  * "check" calls it the moment Cloudflare says the domain's name servers point
@@ -2484,8 +2487,7 @@ export async function domainTookHold(env, { site, row, now = Date.now() } = {}) 
     if (fresh && fresh.state === 'live' && fresh.zone_id === row.zone_id) return { live: true };
     // On its way to a host of its own (Kiln Cloud, own-moved.js): the domain goes there. Live here, it would keep our
     // hosting going on a plan without it, since a live domain holds the take-down. It waits; Remove on the site's row ends it.
-    const leaving = await env.kiln_cloud.prepare("SELECT 1 AS y FROM sites WHERE id = ? AND move_state = 'waiting' AND plan = 'cloud'").bind(s.id).first().catch(() => null);
-    if (leaving) { console.log(JSON.stringify({ evt: 'domain_waits_for_move', repo: s.repo, name })); return { live }; }
+    if (await movesToOwnHost(env, s.id)) { console.log(JSON.stringify({ evt: 'domain_waits_for_move', repo: s.repo, name })); return { live }; }
     const holding = async (waitingFor) => {
       try { if ((fresh || row).reason !== TAKING_HOLD) await saveDomain(env, s.id, { reason: TAKING_HOLD }); }
       catch (e) { console.warn(JSON.stringify({ evt: 'domain_taking_hold_not_written', repo: s.repo, name, detail: why(e) })); }
@@ -5078,7 +5080,14 @@ export async function handleCloud(request, env, url, path, tools = {}) {
           return refuse('not_asked', 502, { domain: publicDomain(row) });
         }
         // The name servers were changed while this waited. The zone answers for the domain now, so the set-up is not thrown away.
-        if (row.state === 'waiting' && !gone.removed && gone.status === 'active') return refuse('changed', 409, { domain: publicDomain(row) });
+        if (row.state === 'waiting' && !gone.removed && gone.status === 'active') {
+          if (!(await movesToOwnHost(env, site.id))) return refuse('changed', 409, { domain: publicDomain(row) });
+          // Its site moves to a host of its own, so it never goes live here (domainTookHold), and the move waits for this:
+          // our two names come off, and the zone stays for the domain's email.
+          try { await domainComesDown(env, site.id, { reason: 'moving_away', removed: true, strict: true }); }
+          catch { return refuse('not_asked', 502, { domain: publicDomain(row) }); }
+          return json({ ok: true, domain: publicDomain(await domainRow(env, site.id)) });
+        }
       }
       await forgetDomain(env, site.id);
       return json({ ok: true, domain: null });

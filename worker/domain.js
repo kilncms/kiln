@@ -734,6 +734,7 @@ export function domainSentence(code, { name = null, seller = null } = {}) {
     case 'ran_out': return `Kiln put this set-up away because ${domain} was not renewed and its year ended. To have a domain again, pay for a yearly plan and choose a name.`;
     case 'hosting_ended': return `Kiln took this site down from its hosting, so it no longer answers at ${domain}. The other records of ${domain}, such as its email, keep working. To move the domain away, download its records from this page first, and then change its name servers at ${who}.`;
     case 'site_removed': return `Your site no longer answers at ${domain}. The other records of ${domain}, such as its email, keep working. To move the domain away, change its name servers at ${who}. For a file of the domain's records, write to hello@kilncms.com.`;
+    case 'moving_away': return `Your site is moving to your own host, so Kiln has let go of ${domain}. Its other records, such as its email, keep working here. To use ${domain} at your new host, download its records from this page first, and then change its name servers at ${who}.`;
     case 'has_one': return 'This site already has a domain. Stop using that one first, and then set up another.';
     case 'no_domain': return 'This site has no domain set up yet. Type the domain you want to use, and set it up first.';
     case 'busy': return 'Kiln is already setting up a domain for this site. Give it a minute, then reload this page.';

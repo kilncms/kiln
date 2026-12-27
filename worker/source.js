@@ -38,30 +38,49 @@ export const SOURCE_FILE_GONE =
 const BUILD_SETTING = /^(?:layout|permalink|templateengineoverride|eleventycomputed|eleventydataschema|setup)$/i;
 const PLAIN_LAYOUT = (name, value) => /^layout$/i.test(name) && typeof value === 'string' && /^[\w -]{1,40}$/.test(value);
 export const BUILD_SETTING_REFUSED = 'only the site owner can change a setting that steers how the site is built';
-export const MDX_CODE_REFUSED = 'only the site owner can add an entry that holds MDX code: components, expressions, imports and exports';
+export const MDX_CODE_REFUSED = 'only the site owner can add MDX code: components, { … }, imports and exports';
 export const BUILD_TAG_REFUSED = 'only the site owner can add {{ … }} or {% … %} to a site that Astro does not build';
-const steersBuild = (name, value, was) => BUILD_SETTING.test(name) && value !== was && !PLAIN_LAYOUT(name, value);
+// Read by Hugo and Jekyll: where a page is written, what reads its text, and settings handed on to the pages under it.
+// Elsewhere `url` is a plain address, so these count only where Astro does not build the site (`elsewhere`).
+const BUILD_SETTING_ELSEWHERE = /^(?:url|markup|aliases|cascade|outputs|redirect_from|redirect_to)$/i;
 
-/** Those settings of a content file, each as text; a block at the top that Kiln and a build may read differently counts as a whole. */
-function buildSettings(text) {
-  const t = String(text ?? '').replace(/^\uFEFF?\s*/, ''), block = settingsBlock(t), out = new Map();
+const atTop = (text) => String(text ?? '').replace(/^\uFEFF?\s*/, '');
+const asText = (v) => (typeof v === 'string' ? v : JSON.stringify(v));
+/** A block that names no such setting in any way a build could read: no word of them, and nothing YAML spells or joins otherwise. */
+const saysNothing = (block) => !/layout|permalink|templateengine|eleventy|setup|url|markup|aliases|cascade|outputs|redirect_|<<|\\|(?:^|[\s[{,:?-])!/im.test(block) && /^(?:---|\+\+\+)[ \t]*\r?\n/.test(block);
+
+/**
+ * Those settings of a content file, each as text, by where it stands. A block that Kiln and a build may read differently
+ * counts as a whole, unless it names none of them. A block that joins one group into another (`<<`) is looked through.
+ */
+function buildSettings(text, counts) {
+  const t = atTop(text), block = settingsBlock(t), out = new Map();
   if (!block) return out;
   const r = frontmatterRange(t);
   let all = null;
   if (r && r.format !== 'json' && r.fmEnd + 3 === block.length) { try { all = readFrontmatterValue(r.format, t.slice(r.fmStart, r.fmEnd), []); } catch { all = null; } }
-  if (!all || typeof all !== 'object') return out.set('', block);
-  for (const [k, v] of Object.entries(all)) if (BUILD_SETTING.test(k)) out.set(k, typeof v === 'string' ? v : JSON.stringify(v));
+  if (!all || typeof all !== 'object') return saysNothing(block) ? out : out.set('', block);
+  const joins = block.includes('<<');
+  const look = (group, at) => {
+    for (const [k, v] of Object.entries(group)) {
+      if (k === '<<' || counts(k)) out.set(at + k, asText(v));
+      if (joins && v && typeof v === 'object') look(v, `${at}${k}/`);
+    }
+  };
+  look(all, '');
   return out;
 }
 
 /**
  * Would this change of a content file by an invited editor steer the build? True when a setting above is new or
  * another, or when a file with no settings gets a block of them. `fresh`: a new entry, which always has a block.
+ * `elsewhere`: a site that something other than Astro builds.
  */
-export function changesBuild(before, after, { fresh = false } = {}) {
-  const had = buildSettings(before), has = buildSettings(after);
-  if (!fresh && !settingsBlock(String(before ?? '').replace(/^\uFEFF?\s*/, '')) && settingsBlock(String(after).replace(/^\uFEFF?\s*/, ''))) return true;
-  return [...has].some(([k, v]) => (k ? steersBuild(k, v, had.get(k)) : v !== had.get(k)));
+export function changesBuild(before, after, { fresh = false, elsewhere = false } = {}) {
+  const counts = (k) => BUILD_SETTING.test(k) || (elsewhere && BUILD_SETTING_ELSEWHERE.test(k));
+  const had = buildSettings(before, counts), has = buildSettings(after, counts);
+  if (!fresh && !settingsBlock(atTop(before)) && settingsBlock(atTop(after))) return true;
+  return [...has].some(([k, v]) => v !== had.get(k) && !PLAIN_LAYOUT(k, v));
 }
 
 /**
@@ -500,7 +519,7 @@ export function entryRequest({ file, fields, body = '', copyOf, adapter: adapter
   for (const k of names) {
     const v = fields[k];
     if (!FIELD_NAME.test(k)) return { status: 400, error: 'bad field name', detail: k };
-    if (!actor.admin && steersBuild(k, v)) return { status: 403, error: BUILD_SETTING_REFUSED, detail: k };
+    if (!actor.admin && BUILD_SETTING.test(k) && !PLAIN_LAYOUT(k, v)) return { status: 403, error: BUILD_SETTING_REFUSED, detail: k };
     if (!(scalar(v) || (Array.isArray(v) && v.length <= 50 && v.every(scalar)))) return { status: 400, error: 'bad field value', detail: k };
     for (const t of Array.isArray(v) ? v : [v]) {
       if (typeof t === 'string' && deps.checkFragment(t)) return { status: 422, error: 'value may not contain script markup', detail: k };

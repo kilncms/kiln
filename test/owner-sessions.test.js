@@ -93,6 +93,15 @@ test('keep=server: the site gets an owner session, its login and when it ends, a
   assert.equal([...e.KILN.map.keys()].filter(k => k.startsWith('sid:')).length, 0, 'no old-style refresh record');
 });
 
+test('the way back never holds a sign-in of its own: what stands behind a # in return_to is cut', async () => {
+  for (const extra of ['&keep=server', '']) {
+    const { res } = await signIn(env(), `origin=${encodeURIComponent(ORIGIN)}&return_to=${encodeURIComponent('/about#kiln-owner=' + 'ee'.repeat(32) + '&x=1')}&repo=${REPO}${extra}`);
+    const to = res.headers.get('Location');
+    assert.equal(to.split('#').length, 2, to);
+    assert.ok(to.startsWith(`${ORIGIN}/about#kiln-`) && !to.includes('eeee'), to);
+  }
+});
+
 test('without keep=server the sign-in answers the old way, exactly as before', async () => {
   const e = env();
   const { res } = await signIn(e, `origin=${encodeURIComponent(ORIGIN)}&return_to=/`);
