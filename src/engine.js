@@ -618,15 +618,21 @@ export function wordsUnder(raw, edits, fields = indexHtml(raw).fields) {
  * `root` is an optional repo subdirectory the site is served from (e.g. 'demo').
  */
 export function pageFileCandidates(pathname, root = '') {
-  let p = decodeURIComponent(pathname).replace(/^\/+/, '');
+  let p = pathname;
+  try { p = decodeURIComponent(pathname); } catch { /* a stray % is part of the name as it stands */ }
+  p = p.replace(/^\/+/, '');
   const prefix = root ? root.replace(/\/+$/, '') + '/' : '';
   if (p === '' ) return [prefix + 'index.html'];
   if (p.endsWith('/')) return [prefix + p + 'index.html'];
-  const last = p.split('/').pop();
-  if (last.includes('.')) return [prefix + p];
+  // A dot in the name is no ending of its own: "dr.-smith" is the page dr.-smith.html, at most hosts' short addresses.
+  if (/\.(?:html?|xhtml|php|aspx?)$/i.test(p)) return [prefix + p];
+  if (p.split('/').pop().includes('.')) return [prefix + p, prefix + p + '.html', prefix + p + '/index.html'];
   return [prefix + p + '.html', prefix + p + '/index.html'];
 }
 
+/** The page's own title. An icon drawn in the page (<svg>) can hold a <title> too: that names the icon. */
+const isPageTitle = (n) => n.tagName === 'title' && !/svg/i.test(n.namespaceURI || '');
+const isDescription = (n) => n.tagName === 'meta' && /^description$/i.test(n.attrs?.find(a => a.name === 'name')?.value || '');
 /** Does what a robots line says keep the page out of search engines? */
 export const hidesPage = (content) => /(?:^|[\s,])(?:noindex|none)(?:$|[\s,])/i.test(String(content || ''));
 const isRobots = (n) => n.tagName === 'meta' && /^(?:robots|googlebot)$/i.test(n.attrs?.find(a => a.name === 'name')?.value || '');
@@ -651,9 +657,9 @@ export function editHead(raw, { title, description, ogImage, shareTitle, shareDe
   const doc = parse(raw, { sourceCodeLocationInfo: true });
   let titleNode = null, metaDesc = null, headNode = null, ogImgNode = null;
   walk(doc, (n) => {
-    if (n.tagName === 'title' && !titleNode) titleNode = n;
+    if (isPageTitle(n) && !titleNode) titleNode = n;
     if (n.tagName === 'head' && !headNode) headNode = n;
-    if (n.tagName === 'meta' && n.attrs?.some(a => a.name === 'name' && a.value === 'description')) metaDesc = n;
+    if (isDescription(n)) metaDesc = n;
     if (n.tagName === 'meta' && n.attrs?.some(a => a.name === 'property' && a.value === 'og:image')) ogImgNode = n;
   });
   const splices = [];
@@ -704,6 +710,10 @@ export function editHead(raw, { title, description, ogImage, shareTitle, shareDe
   if (title !== undefined && titleNode?.sourceCodeLocation?.startTag && titleNode.sourceCodeLocation.endTag) {
     splices.push({ start: titleNode.sourceCodeLocation.startTag.endOffset,
       end: titleNode.sourceCodeLocation.endTag.startOffset, text: esc(title) });
+  } else if (title && !titleNode && headNode?.sourceCodeLocation?.startTag) {
+    // A page without a title gets one.
+    const at = headNode.sourceCodeLocation.startTag.endOffset;
+    splices.push({ start: at, end: at, text: `\n  <title>${esc(title)}</title>` });
   }
   if (description !== undefined) {
     if (metaDesc?.sourceCodeLocation) {
@@ -800,8 +810,8 @@ export function readHead(raw) {
   let title = '', description = '', ogImage = '', hidden = false;
   walk(doc, (n) => {
     if (isRobots(n) && hidesPage(contentOf(n))) hidden = true;
-    if (n.tagName === 'title' && n.childNodes?.[0]?.value) title = n.childNodes[0].value;
-    if (n.tagName === 'meta' && n.attrs?.some(a => a.name === 'name' && a.value === 'description')) {
+    if (!title && isPageTitle(n) && n.childNodes?.[0]?.value) title = n.childNodes[0].value;
+    if (isDescription(n)) {
       description = n.attrs.find(a => a.name === 'content')?.value || '';
     }
     if (n.tagName === 'meta' && n.attrs?.some(a => a.name === 'property' && a.value === 'og:image')) {

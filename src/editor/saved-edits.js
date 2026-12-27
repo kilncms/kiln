@@ -247,6 +247,11 @@ export function savedMore(saved) {
     if (typeof m.was === 'string') one.was = m.was;
     if (typeof m.base === 'string' && edit.html !== undefined) one.base = m.base;
     if (m.shared === true) one.shared = true;
+    // What a picture's file or a link's address was, for the attributes this edit changes.
+    if (plainObject(m.attrs) && plainObject(edit.attrs)) {
+      const attrs = Object.fromEntries(Object.entries(m.attrs).filter(([a, v]) => typeof v === 'string' && Object.hasOwn(edit.attrs, a)));
+      if (Object.keys(attrs).length) one.attrs = attrs;
+    }
     if (Object.keys(one).length) Object.defineProperty(out, key, { value: one, enumerable: true, writable: true, configurable: true });
   }
   return out;

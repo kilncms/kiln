@@ -20,6 +20,23 @@
  * Pure: tested in node (test/before.test.js).
  */
 import { savedPage, savedMore, savedSourceWas } from './saved-edits.js';
+import { wordsUnder } from '../engine.js';
+
+// A picture's file, its description and a link's address are attributes of a part. Each is compared under a name of its
+// own beside the part's words: "hero\u0001src".
+const ATTR = '\u0001';
+/** The name one edit is compared under. */
+export const comparedAs = (e) => (e.attr === undefined ? e.key : `${e.key}${ATTR}${e.attr}`);
+/** The part a compared name belongs to. */
+export const partNamed = (name) => String(name).split(ATTR)[0];
+/** `values` with what `text` holds for each attribute the edits change. */
+export function withAttrs(values, text, edits) {
+  const of = (edits || []).filter(e => e.attr !== undefined);
+  if (!of.length || typeof text !== 'string') return values;
+  const out = Object.assign(Object.create(null), values);
+  wordsUnder(text, of).forEach((v, i) => { if (typeof v === 'string') out[comparedAs(of[i])] = v; });
+  return out;
+}
 
 /** From a copy read back from storage: what its edits were made against, or null when it says nothing. */
 export function priorFacts(stored) {
@@ -38,6 +55,7 @@ export function carried(prior, key) {
   const out = {};
   if (typeof m.was === 'string') out.was = m.was;
   if (typeof m.base === 'string') out.base = m.base;
+  if (m.attrs && typeof m.attrs === 'object') out.attrs = m.attrs;
   return Object.keys(out).length ? out : null;
 }
 
@@ -77,12 +95,14 @@ export function factsSha(prior, path, sha) {
  * With no `prior` this is exactly the check a one-page publish always made.
  */
 export function changedUnder({ keys, freshSha, freshValues, pageSha, baseline = {}, prior = null }) {
-  const before = (k) => {
-    const c = carried(prior, k);
-    return c && c.was !== undefined ? c.was : baseline[k];
+  const kept = (k) => {
+    const c = carried(prior, partNamed(k)), attr = String(k).split(ATTR)[1];
+    if (attr === undefined) return c ? c.was : undefined;
+    return c?.attrs && Object.hasOwn(c.attrs, attr) ? c.attrs[attr] : undefined;
   };
+  const before = (k) => { const was = kept(k); return was !== undefined ? was : baseline[k]; };
   // An edit put back after a reload rests on an older reading than this page's: then the file is compared even when it has not changed since the page was loaded.
-  const older = keys.some(k => { const c = carried(prior, k); return !!c && c.was !== undefined && c.was !== baseline[k]; });
+  const older = keys.some(k => { const was = kept(k); return was !== undefined && was !== baseline[k]; });
   if (freshSha === pageSha && !older) return [];
   const now = freshValues() || {};
   return keys.filter(k => Object.hasOwn(now, k) && before(k) !== undefined && now[k] !== before(k));
@@ -116,7 +136,8 @@ export function reviewed(prior, { path, sha, keys, values }) {
   const more = { ...base.more };
   for (const k of keys) {
     if (!Object.hasOwn(values, k)) continue;
-    Object.defineProperty(more, k, { value: { ...(Object.hasOwn(more, k) ? more[k] : {}), was: values[k] }, enumerable: true, writable: true, configurable: true });
+    const part = partNamed(k), attr = String(k).split(ATTR)[1], had = Object.hasOwn(more, part) ? more[part] : {};
+    Object.defineProperty(more, part, { value: attr === undefined ? { ...had, was: values[k] } : { ...had, attrs: { ...had.attrs, [attr]: values[k] } }, enumerable: true, writable: true, configurable: true });
   }
   return { ...base, path, sha, more };
 }

@@ -122,7 +122,7 @@ test('scheduled changes: the editor draws the list from these words, again after
   assert.ok(cancelled.indexOf('state.scheduledGone.set(s.id') < cancelled.indexOf('setStatus(line'), 'only once the cancel was taken');
   assert.doesNotMatch(cancelled.slice(0, cancelled.indexOf('state.scheduledGone.set(s.id')), /setStatus\(/);
   // After a schedule: the true sentence in the dialog and on the status line, the part that schedules goes, the list is drawn again.
-  const made = panel.slice(panel.indexOf('retireStaged();'));
+  const made = panel.slice(panel.indexOf('retireStaged(sent);'));
   assert.ok(made.includes('const line = scheduledLine(data.at);'));
   assert.ok(made.includes('status.textContent = line;'));
   assert.match(made, /setStatus\(line, 'idle', \{ hold: \d+ \}\)/);

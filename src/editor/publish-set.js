@@ -41,10 +41,11 @@
  * browser, so that is handed in as `readList`. Tested in node
  * (test/publish-set.test.js).
  */
-import { indexHtml, applyEdits } from '../engine.js';
+import { indexHtml, applyEdits, wordsUnder } from '../engine.js';
 import { getFile, branchHead, commitFilesOn, HeadMoved } from '../github.js';
 import { listAsFile, ListLoss } from './list-as-file.js';
 import { savedPage, savedMore } from './saved-edits.js';
+import { comparedAs } from './before.js';
 import { MEMBER_FILES } from '../members-area.js';
 
 /** No more files than this are written in one set. */
@@ -119,6 +120,7 @@ function readCopy(copy) {
       key, entry, edits,
       was: typeof m.was === 'string' ? m.was : undefined,
       base: typeof m.base === 'string' ? m.base : null,
+      attrs: m.attrs || {},
       shared: m.shared === true,
     });
   }
@@ -185,7 +187,7 @@ export async function planSet({ copies, files, complete = true, read, readList =
   const left = [], dropped = [], conflicts = [], blocked = [], published = [], unread = [];
   const going = [], waiting = [];   // the values in the commit, and those of changes not in it
   const id = (path, key) => `${path}\u0000${key}`;
-  const answered = new Map((answers || []).filter(a => a && typeof a === 'object').map(a => [id(a.path, a.key), a]));
+  const answered = new Map((answers || []).filter(a => a && typeof a === 'object').map(a => [id(a.path, comparedAs(a)), a]));
   const leave = (path, part, reason, extra = {}) => { left.push({ path, key: part.key, reason, ...extra }); waiting.push(...valuesOf(part.edits)); };
   const text = async (path) => {
     try { return { text: await read(path) }; }
@@ -251,6 +253,21 @@ export async function planSet({ copies, files, complete = true, read, readList =
         if (pick === 'theirs') { dropped.push({ path, key: p.key, reason: 'theirs' }); out(); continue; }
         if (pick !== 'mine') { conflicts.push({ path, key: p.key, was: p.was, theirs, mine, shared: p.shared }); waiting.push(...valuesOf(p.edits)); continue; }
       }
+      // The same for a picture's file, its description or a link's address.
+      let asked = false;
+      const now = sameFile ? [] : wordsUnder(got.text, p.edits, fields);
+      p.edits = p.edits.filter((e, i) => {
+        if (sameFile || e.attr === undefined || !Object.hasOwn(p.attrs, e.attr)) return true;
+        const at = now[i], value = String(e.value ?? '');
+        if (typeof at !== 'string' || at === p.attrs[e.attr] || at === value) return true;
+        const a = answered.get(id(path, comparedAs(e)));
+        const pick = a && a.theirs === at ? a.pick : null;
+        if (pick === 'theirs') return false;
+        if (pick !== 'mine') { asked = true; conflicts.push({ path, key: p.key, attr: e.attr, was: p.attrs[e.attr], theirs: at, mine: value, shared: p.shared }); }
+        return true;
+      });
+      if (asked) { waiting.push(...valuesOf(p.edits)); continue; }
+      if (!p.edits.length) { dropped.push({ path, key: p.key, reason: 'theirs' }); out(); continue; }
       if (!p.shared) { w.edits.push(...p.edits); w.lists.set(p.key, p); w.keys.add(p.key); }
     }
     work.set(path, w);

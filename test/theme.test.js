@@ -348,7 +348,7 @@ test('Theme: the history entry and the status line say what changed in plain wor
   // the status line: a theme change brings its own sentence, a page edit keeps its own
   assert.equal(THEME_LIVE, 'The new theme is live ✓');
   assert.equal(/Your page edit|—/.test(THEME_LIVE), false);
-  assert.match(themeSrc, /journalAdd\(\{ type: 'compare', target: '\/' \+ path, [^\n]*desc: 'The new theme', live: THEME_LIVE/);
+  assert.match(themeSrc, /journalAdd\(\{ type: 'compare', target: '\/' \+ onSite\(path\), [^\n]*desc: 'The new theme', live: THEME_LIVE/);
   // "View site" is not offered for a theme change: what it would open is the style sheet
   assert.match(mainSrc, /if \(e\.live\) setStatus\(e\.live, 'saved', \{ hold, rest: true \}\);\n\s+else if \(e\.deployed\) setStatus\('Live ✓ View site'/);
   // every other publish says what it always said

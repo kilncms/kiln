@@ -140,18 +140,22 @@ export function onTheLine(commits) {
 
 /**
  * The site's changes as days, newest first: [{ day, changes: [{ sha, at, by, message }] }],
- * the changes of a day newest first too. The newest change of all is how the
+ * the changes of a day newest first too. `unfinished` marks the day of the
+ * newest change: its last line is the site before that one, not the day's end.
+ * The newest change of all is how the
  * site is now, so it is no way back and is left out (`now`: its sha). GitHub
  * lists the changes of a branch that was merged in, too: the site never looked
  * like one of those, so only the line of first parents counts.
  */
 export function daysOf(commits, { now = '' } = {}) {
   const days = [];
+  let today = '';   // the day the newest change was made on: what stands before it there is not that day's end
   for (const c of onTheLine(commits)) {
     const at = new Date(c.commit?.committer?.date || c.commit?.author?.date || 0);
-    if (c.sha === now || Number.isNaN(at.getTime())) continue;
+    if (Number.isNaN(at.getTime())) continue;
     const day = `${at.getFullYear()}-${at.getMonth()}-${at.getDate()}`;
-    if (days.at(-1)?.day !== day) days.push({ day, changes: [] });
+    if (c.sha === now) { today = day; continue; }
+    if (days.at(-1)?.day !== day) days.push({ day, changes: [], ...(day === today ? { unfinished: true } : {}) });
     days.at(-1).changes.push({ sha: c.sha, at, by: oneLine(c.commit?.author?.name).replace(/\s*\(via Kiln[^)]*\)\s*$/, ''), message: c.commit?.message || '' });
   }
   return days;
@@ -243,7 +247,7 @@ export function wholeSitePanel(deps) {
     box.innerHTML = list.length ? `<div class="kiln-inv-list">${list.map((d, i) => `
       <div class="kiln-inv-row kiln-ws-day"><span><strong>${esc(dayName(d.changes[0].at))}</strong>
         <small>${esc(describe(d.changes[0].message))}${d.changes.length > 1 ? `, and ${count(d.changes.length - 1, 'change', 'changes')} before it` : ''}</small></span>
-        <span class="kiln-hist-acts"><button type="button" class="kiln-btn-ghost" data-at="${i}:0" aria-label="The site as it was at the end of ${esc(dayName(d.changes[0].at))}">End of this day</button></span>
+        <span class="kiln-hist-acts"><button type="button" class="kiln-btn-ghost" data-at="${i}:0" aria-label="The site as it was ${d.unfinished ? 'before its last change on' : 'at the end of'} ${esc(dayName(d.changes[0].at))}">${d.unfinished ? 'Before the last change' : 'End of this day'}</button></span>
         ${d.changes.length > 1 ? `<details><summary>Another time that day</summary>${d.changes.slice(1).map((c, n) => `<div class="kiln-ws-time"><span>${esc(c.at.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }))} · ${esc(describe(c.message))}</span>
           <button type="button" class="kiln-btn-ghost" data-at="${i}:${n + 1}" aria-label="The site as it was ${esc(momentName(c.at))}">After this</button></div>`).join('')}</details>` : ''}</div>`).join('')}</div>
       ${end ? '' : '<div class="kiln-hist-more"><button type="button" class="kiln-btn-ghost" id="kiln-ws-more">Show earlier days</button></div>'}`

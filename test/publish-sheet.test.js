@@ -30,8 +30,8 @@ test('publish sheet: a long text with one changed word stays cheap and readable'
 test('publish sheet: the note is one line of plain text with a length limit', () => {
   assert.equal(cleanNote('  New autumn   menu \n and prices '), 'New autumn menu and prices');
   assert.equal(cleanNote('<script>alert(1)</script>Fixed the <b>phone</b> number'), 'alert(1) Fixed the phone number');
-  assert.equal(cleanNote('a < b > c'), 'a c', 'anything between angle brackets goes');
-  assert.equal(cleanNote('5 > 3 and 2 < 4'), '5 3 and 2 4');
+  assert.equal(cleanNote('Kids <12 free, adults >12 pay full price'), 'Kids <12 free, adults >12 pay full price', 'smaller and larger than are words, not tags');
+  assert.equal(cleanNote('5 > 3 and 2 < 4'), '5 > 3 and 2 < 4');
   assert.equal(cleanNote('tab\there' + String.fromCharCode(0, 7, 27) + 'bell'), 'tab here bell');
   assert.equal(cleanNote('zero' + String.fromCharCode(0x200b) + 'width' + String.fromCharCode(0x202e) + 'flip' + String.fromCharCode(0x2028) + 'line'), 'zero width flip line');
   assert.equal(cleanNote('x'.repeat(500)).length, 140);

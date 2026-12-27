@@ -136,8 +136,8 @@ export async function sendSuggestion(note, onStatus = () => {}) {
 }
 
 async function sendSuggestionNow(note, onStatus) {
-  const { state, cfg, flattenPending, ask, retireStaged } = deps;
-  const edits = flattenPending();
+  const { state, cfg, flattenPending, ask, retireStaged, stagedNow } = deps;
+  const edits = flattenPending(), sent = stagedNow();
   onStatus('Sending your suggestion…');
   // Best-effort preview branch: the suggestion must go through even when the
   // scratch-branch write fails (no branch-deploy host, network blip, …).
@@ -157,7 +157,7 @@ async function sendSuggestionNow(note, onStatus) {
   if (!data.suggestion) throw said(data.error || 'The site did not take the suggestion');
   // The edits now live in the suggestion on the worker — retire them here,
   // exactly like a schedule handoff (stage + undo history + markers).
-  retireStaged();
+  retireStaged(sent);
   // "My suggestions" is in the menu from now on, without waiting for the next look at the service.
   signs = { waiting: 0, mine: [data.suggestion, ...signs.mine.filter(s => s.id !== data.suggestion.id)] };
   paintSuggestSigns();

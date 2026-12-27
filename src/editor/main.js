@@ -14,7 +14,7 @@
  */
 
 import DOMPurify from 'dompurify';
-import { indexHtml, applyEdits, attrNameAllowed, pageFileCandidates, editHead, readHead, hidesPage, readValues, findNthTag, annotateNthTag, appendIntoNthTag, insertAfterNthTag, removeAnnotations, removeKilnSection, replaceKilnForm, removeKilnForm, kilnFormNeverClosed, formSign, oldFormSwap, replaceOldForm, oldFormAfter, safeStyle } from '../engine.js';
+import { indexHtml, applyEdits, wordsUnder, attrNameAllowed, pageFileCandidates, editHead, readHead, hidesPage, readValues, findNthTag, annotateNthTag, appendIntoNthTag, insertAfterNthTag, removeAnnotations, removeKilnSection, replaceKilnForm, removeKilnForm, kilnFormNeverClosed, formSign, oldFormSwap, replaceOldForm, oldFormAfter, safeStyle } from '../engine.js';
 import { FORM_TYPES, FORM_TEMPLATES, fromTemplate, formForService, formProblem, formHtml as kilnFormHtml, formSection, buttonTextOf, buttonLookOf, pageHasForm, offFormsOn, formsBroughtBack, formIsBehind, FORM_LOOK_CSS } from './forms-panel.js';
 import { sendButton, measureButton, measureBare, lookStyle, isClear } from './button-look.js';
 import { readOldForm, wordsKept, oldFormLine, MAKE_IT_WORK, leftOutLine } from './old-form.js';
@@ -87,7 +87,7 @@ import { openImagePicker, chooseSiteImage, clearImageCache, imagePickerCss } fro
 import { openPublishSheet, openSetSheet, publishSheetCss, previewOff, setPreviewOff, noteMessage, listChanges, countChanges, plainText,
   imageSources, linkProblems, itemWarnings } from './publish-sheet.js';
 import { draftRecord, besideOtherTabs, readDraft, draftHolds, TYPED, openBoxEdit, openListEdit, pageRecord, savedMore, copyIsMine, personMark, emptyPageClears } from './saved-edits.js';
-import { priorFacts, carried, keepWaiting, factsSha, changedUnder, changedSinceLook, CHANGED_JUST_NOW, reviewed } from './before.js';
+import { priorFacts, carried, keepWaiting, factsSha, changedUnder, changedSinceLook, CHANGED_JUST_NOW, reviewed, comparedAs, partNamed, withAttrs } from './before.js';
 import { TYPING_PAUSE, afterLastKey } from './typing-counts.js';
 import { wayOf, onLoadFailure, endedNotice, notStartedNotice, signInUrl, readFailure, whatSurvives, publishEnded, publishRefused, publishTrouble, readRefused, editsAsText, backAfterSignIn } from './sign-in-ended.js';
 import { makeAsk } from './worker-call.js';
@@ -4172,11 +4172,22 @@ function flattenPending() {
  * crash-recovery copy, the undo history (⌘Z must not revert the DOM out from
  * under an already-handed-off edit) and the modified markers.
  */
-function retireStaged() {
+/** What waits on this page now, to compare with after it was sent (retireStaged). */
+const stagedNow = () => new Map([...state.pending].map(([key, entry]) => [key, JSON.stringify(entry)]));
+
+/**
+ * The edits that were sent off (a suggestion, a schedule) are put away. `sent`
+ * is stagedNow() from the moment of sending: what was typed while the sending
+ * was under way was not in it, so it goes on waiting here.
+ */
+function retireStaged(sent = null) {
+  const later = sent ? [...state.pending].filter(([key, entry]) => sent.get(key) !== JSON.stringify(entry)) : [];
   state.pending.clear();
   clearSavedPending();
   forgetEditHistory();
-  document.querySelectorAll('.kiln-modified').forEach(el => el.classList.remove('kiln-modified'));
+  for (const [key, entry] of later) state.pending.set(key, entry);
+  if (later.length) savePendingToStorage();
+  document.querySelectorAll('.kiln-modified').forEach(el => { if (!state.pending.has(el.getAttribute('data-cms'))) el.classList.remove('kiln-modified'); });
   // Source edits never ride a schedule/suggestion — any still pending keep
   // their modified markers (the blanket sweep above just removed them).
   for (const ref of state.pendingSource.keys()) syncSourceDom(ref);
@@ -4845,7 +4856,7 @@ async function runSet(note, ui, answers = [], skip = [], max = setPagesMax()) {
     const picks = [];
     for (const c of res.conflicts) {
       const page = c.path === state.page?.path ? null : nameOf(c.path);
-      const a = await askWhich(modal, setTheirsOrMine({ part: readableName(c.key), page, theirs: plainText(c.theirs ?? ''), mine: plainText(c.mine ?? '') }));
+      const a = await askWhich(modal, setTheirsOrMine({ part: readableName(c.key), page, theirs: c.attr ? c.theirs : plainText(c.theirs ?? ''), mine: c.attr ? c.mine : plainText(c.mine ?? '') }));
       if (a !== 'theirs' && a !== 'mine') { ui.stop(setConflictText(res.conflicts.length)); return false; }
       picks.push({ ...c, pick: a });
     }
@@ -5212,8 +5223,8 @@ async function publishNow(opts = {}) {
         state.gh, cfg.repo, state.page.path, cfg.branch || 'main',
         (text) => {
           // Asked again of the very text this is written over: somebody may have published since the look above.
-          if (localEdits.length && changedSinceLook({ keys: [...new Set(localEdits.map(e => e.key))], seen: looked.values, now: readValues(text),
-            sameFile: text === state.page.text, baseline: state.baseline || {}, prior: priorHere() }).length) throw Object.assign(said(CHANGED_JUST_NOW), { lookAgain: true });
+          if (localEdits.length && changedSinceLook({ keys: [...new Set(localEdits.map(comparedAs))], seen: looked.values, now: withAttrs(readValues(text), text, localEdits),
+            sameFile: text === state.page.text, baseline: withAttrs(state.baseline || {}, state.page.text, localEdits), prior: priorHere() }).length) throw Object.assign(said(CHANGED_JUST_NOW), { lookAgain: true });
           textBefore = text;
           // Structural changes (make/unmake editable) first, so field edits can
           // reference newly-annotated keys; then splice the field edits.
@@ -5467,15 +5478,15 @@ async function confirmOverwrites(localEdits) {
     // Compared with what each edit was made against: this page's reading of the file, or, for an edit
     // put back after a reload, what it rested on then (before.js). Nothing changed under us: no question.
     let freshVals = null;
-    const values = () => (freshVals = freshVals || readValues(fresh.text));
-    const conflicted = changedUnder({ keys: [...new Set(localEdits.map(e => e.key))], freshSha: fresh.sha, freshValues: values,
-      pageSha: state.page.sha, baseline: state.baseline || {}, prior: priorHere() });
+    const values = () => (freshVals = freshVals || withAttrs(readValues(fresh.text), fresh.text, localEdits));
+    const conflicted = changedUnder({ keys: [...new Set(localEdits.map(comparedAs))], freshSha: fresh.sha, freshValues: values,
+      pageSha: state.page.sha, baseline: withAttrs(state.baseline || {}, state.page.text, localEdits), prior: priorHere() });
     if (!conflicted.length) return { values: values() };   // their edits touch other fields — clean merge
     return await new Promise((resolve) => {
       const m = modal(`
         <h3>Someone else changed this page</h3>
         <p class="kiln-dim">While you were editing, another editor published changes to
-        <strong>${conflicted.map(escapeHtml).join(', ')}</strong>, the same content you're about to publish.
+        <strong>${[...new Set(conflicted.map(partNamed))].map(k => escapeHtml(readableName(k))).join(', ')}</strong>, the same content you're about to publish.
         Publishing now replaces their version with yours.</p>
         <div class="kiln-modal-actions">
           <button class="kiln-btn-ghost" id="kiln-conf-reload">Reload &amp; review (keeps your edits)</button>
@@ -10786,7 +10797,7 @@ function schedulePanel(at, opts) {
       // Send field-level edits (not a full-page snapshot): the worker re-applies
       // them against the live source at fire time, so edits published in the
       // meantime aren't wiped.
-      const edits = flattenPending();
+      const edits = flattenPending(), sent = stagedNow();
       const data = await whileSending(() => ask('/schedule', { method: 'POST',
         body: { repo: cfg.repo, path: state.page.path, branch: cfg.branch || 'main',
           edits, at: new Date(at).toISOString(),
@@ -10794,7 +10805,7 @@ function schedulePanel(at, opts) {
           desc: `${state.page.path} (${[...state.pending.keys()].slice(0, 3).join(', ')})` } }));
       if (!data.ok) throw said(data.error || 'The site did not take the schedule');
       // The edits now live in the schedule on the worker — retire the stage.
-      retireStaged();
+      retireStaged(sent);
       state.scheduledMine.add(data.id);
       state.scheduledMade.push({ id: data.id, at: data.at, path: state.page.path, kind: 'page', by: mode === 'admin' ? 'admin' : state.user, madeAt: Date.now() });
       rememberRecentSchedules();
@@ -12340,7 +12351,7 @@ function renderAdminBar() {
       },
     }),
     sourceFieldRows: () => [...(state.sourceFields || [])].map(([ref, f]) => ({ ref, name: sourceName(ref), el: f.els.find(el => el.isConnected && !el.classList.contains('kiln-source-locked')) })).filter(r => r.el) });
-  initSuggest({ state, cfg, mode, modal, setStatus, escapeHtml, ask, stopped, flattenPending, retireStaged, whileSending,
+  initSuggest({ state, cfg, mode, modal, setStatus, escapeHtml, ask, stopped, flattenPending, retireStaged, stagedNow, whileSending,
     saveDraft, journalAdd, humanizeKey, noteTyped, suggestMode: isSuggestMode,
     note: () => keptNote, noteDone: () => { keptNote = ''; },
     fetchFile: (p) => getFile(state.gh, cfg.repo, p, cfg.branch || 'main'),
@@ -13443,6 +13454,11 @@ function pageFacts(record) {
       if (c && c.base !== undefined) m.base = c.base;
       else if (typeof state.undoBase.get(key) === 'string') m.base = state.undoBase.get(key);
     }
+    if (v.attrs) {
+      const names = Object.keys(v.attrs), at = attrsInFile(key, names);
+      const was = Object.fromEntries(names.map((a, i) => [a, c?.attrs && Object.hasOwn(c.attrs, a) ? c.attrs[a] : at[i]]).filter(([, w]) => typeof w === 'string'));
+      if (Object.keys(was).length) m.attrs = was;
+    }
     let el = null;
     try { el = document.querySelector('[data-cms="' + key + '"]'); } catch { el = null; }
     if (el && el.closest('[data-cms-partial]')) m.shared = true;
@@ -13458,6 +13474,15 @@ function pageFacts(record) {
     by: signedInAs(),
     more, sourceWas: was,
   };
+}
+
+/** What this page's file holds for some attributes of a part: null for what it does not say. The file is read into parts once. */
+let filed = { text: null, fields: null };
+function attrsInFile(key, names) {
+  const text = state.page?.text;
+  if (typeof text !== 'string') return names.map(() => null);
+  if (filed.text !== text) filed = { text, fields: indexHtml(text).fields };
+  return wordsUnder(text, names.map(attr => ({ key, attr })), filed.fields);
 }
 
 /** What edits put back on this page were made against (before.js), or null. */

@@ -51,6 +51,7 @@
 .kiln-plain .kiln-ev-link{text-decoration:underline}
 .kiln-evbar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin:0 0 14px}
 .kiln-evbar-views,.kiln-evbar-nav{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.kiln-evbar-nav[hidden],[data-kiln-events][hidden]{display:none!important}
 .kiln-evbar-label{font-weight:600;min-width:12ch;text-align:center}
 .kiln-cal-month{display:grid;grid-template-columns:repeat(7,1fr);gap:4px}
 .kiln-cal-dow{font-size:.75em;text-transform:uppercase;letter-spacing:.05em;opacity:.6;padding:4px 6px}

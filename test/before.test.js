@@ -94,7 +94,7 @@ test('the editor keeps and uses these facts in both publish paths', () => {
   assert.ok(facts.includes('carried(prior, key)') && facts.includes('factsSha(prior, state.page.path, state.page.sha)'));
   const offer = between('function offerPendingRestore()', '\n}\n');
   assert.ok(offer.includes('prior = priorFacts(stored)'), 'read when the copy is read, before any answer');
-  assert.equal((offer.match(/restoreSaved\([^)]*prior\)/g) || []).length, 3, 'all three ways of putting edits back carry it');
+  assert.equal((offer.match(/restoreSaved\([^)]*prior\)/g) || []).length, 4, 'every way of putting edits back carries it, closing the question without an answer too');
   const restore = between('async function restoreSaved(', '\n}\n');
   assert.ok(restore.indexOf('state.before = prior') > restore.indexOf("n.classList.add('kiln-modified')"), 'set once the edits are staged again');
   const save = between('function savePendingToStorage()', '\n}\n');

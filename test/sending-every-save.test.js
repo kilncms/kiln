@@ -76,7 +76,7 @@ test('every save: scheduling a change and cancelling one', () => {
 test('every save: suggestions', () => {
   counted(suggest, 'return deps.whileSending(() => sendSuggestionNow(note, onStatus));', 'Sending a suggestion');
   counted(suggest, "data = await deps.whileSending(() => ask('/suggestions/decide', { method: 'POST',", 'Approving or declining a suggestion');
-  counted(main, 'flattenPending, retireStaged, whileSending,', 'Suggestions (they are handed the counting by the editor)');
+  counted(main, 'flattenPending, retireStaged, stagedNow, whileSending,', 'Suggestions (they are handed the counting by the editor)');
   // The preview branch of a suggestion is written inside the sending of it.
   const send = part(suggest, 'async function sendSuggestionNow(note, onStatus) {', '\n}\n');
   assert.ok(send.includes('await writePreviewBranch(edits)') && send.includes("await ask('/suggestions', { method: 'POST', body });"));

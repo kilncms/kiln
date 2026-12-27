@@ -58,10 +58,10 @@ export function clockTime(at, locale) {
  * is taken off first.
  */
 export function withLastLive(line, lastLive, { locale } = {}) {
-  const base = String(line || '').replace(/\.? ?Your last publish went live[^.]*\.$/, '');
+  const base = String(line || '').replace(/\.? ?Your last publish went live.*$/, '');
   if (!lastLive || !lastLive.at) return base + (/[.!?]$/.test(String(line || '')) && !/[.!?]$/.test(base) ? '.' : '');
   const when = clockTime(lastLive.at, locale);
-  return `${base}${/[.!?]$/.test(base) ? '' : '.'} Your last publish went live${when ? ` at ${when}` : ''}.`;
+  return `${base}${/[.!?]$/.test(base) ? '' : '.'} Your last publish went live${when ? ` at ${when}` : ''}${/\.$/.test(when) ? '' : '.'}`;
 }
 
 /**

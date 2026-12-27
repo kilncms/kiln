@@ -299,6 +299,12 @@ const dirty = new Map();
 // list of fonts can always offer it back exactly as it was written.
 const asOpened = new Map();
 
+const siteRoot = () => String(deps.cfg.root || '').replace(/^\/+|\/+$/g, '');
+/** Where a style sheet of the site stands in its repository: under the site's own folder, when it has one. */
+const inRepo = (p) => (siteRoot() ? `${siteRoot()}/${p}` : p);
+/** And the address that file has on the site. */
+const onSite = (path) => (siteRoot() && path.startsWith(`${siteRoot()}/`) ? path.slice(siteRoot().length + 1) : path);
+
 /**
  * The page's same-origin stylesheets, mapped to repo paths and fetched FROM
  * THE REPO (offsets must match the committed file, not whatever the CDN
@@ -314,12 +320,14 @@ async function loadSheets() {
   for (const link of document.querySelectorAll('link[rel~="stylesheet"][href]')) {
     let u;
     try { u = new URL(link.getAttribute('href'), location.href); } catch { continue; }
-    if (u.origin !== location.origin || u.search) continue;
+    // "style.css?v=3": a version behind the address, and the same file. Anything else after a ? is made by a program.
+    if (u.origin !== location.origin || (u.search && !/^\?(?:v|ver|version|rev|t)=[\w.-]*$|^\?[\w.-]+$/i.test(u.search))) continue;
     const p = u.pathname.replace(/^\/+/, '');
     if (!p.toLowerCase().endsWith('.css') || seen.has(p)) continue;
     seen.add(p);
-    if (mode === 'editor' && !pageInScope(p)) continue;
-    if (sheetCache.has(p)) { sheets.push(sheetCache.get(p)); continue; }
+    const path = cfg.sandbox ? p : inRepo(p);
+    if (mode === 'editor' && !pageInScope(path)) continue;
+    if (sheetCache.has(path)) { sheets.push(sheetCache.get(path)); continue; }
     try {
       let text;
       if (cfg.sandbox) {
@@ -327,10 +335,10 @@ async function loadSheets() {
         if (!res.ok) continue;
         text = await res.text();
       } else {
-        ({ text } = await fetchFile(p));
+        ({ text } = await fetchFile(path));
       }
-      const entry = { path: p, text, tokens: discoverTokens(text, p) };
-      sheetCache.set(p, entry);
+      const entry = { path, text, tokens: discoverTokens(text, path) };
+      sheetCache.set(path, entry);
       sheets.push(entry);
     } catch (err) {
       console.warn('[kiln] theme', p, err);
@@ -587,7 +595,7 @@ properties on <code>:root</code> in your stylesheet and this panel becomes contr
           committed += appliedNames.length;
           // Mirror menuEditor: the journal probes the live file and reports in the
           // status line ("The new theme is live ✓") even after this modal closes.
-          journalAdd({ type: 'compare', target: '/' + path, expect: djb2(result.text), desc: 'The new theme', live: THEME_LIVE, sha: result.commit?.sha });
+          journalAdd({ type: 'compare', target: '/' + onSite(path), expect: djb2(result.text), desc: 'The new theme', live: THEME_LIVE, sha: result.commit?.sha });
           const entry = { path, text: result.text, tokens: discoverTokens(result.text, path) };
           sheetCache.set(path, entry);
           const idx = sheets.findIndex(s => s.path === path);

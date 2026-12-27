@@ -81,8 +81,7 @@ export function trimDiff(parts, keep = 6) {
  */
 export function cleanNote(text, max = NOTE_MAX) {
   return String(text ?? '')
-    .replace(/<[^>]*>/g, ' ')
-    .replace(/[<>]/g, ' ')
+    .replace(/<(?=[a-z/!?])[^>]*>/gi, ' ')
     .split('').map(ch => (invisible(ch.charCodeAt(0)) ? ' ' : ch)).join('')
     .replace(/\s+/g, ' ')
     .trim()
@@ -579,8 +578,8 @@ export function openSetSheet(deps) {
     step: (text) => tell(text),
     stop: (text, after = null) => {
       sending(false); next = after;
-      tell(text);
       if (m.isConnected) render();
+      tell(text);   // after the drawing, which writes the limit's line in the same place
     },
   };
   // Opened to say why a set sent at once could not go ("Publish without the preview"): the sentence, and the way on.
