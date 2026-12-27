@@ -341,3 +341,13 @@ test('the migrations step is asked once more when Cloudflare refuses it the firs
   assert.equal(deployRefused.ran.filter(l => l.includes('wrangler deploy')).length, 1, 'a deploy is never asked twice');
 });
 
+// 0.22.3 went out with a service that still called itself 0.22.2: the update tool compares the two, so it would have told
+// everybody who runs their own service that it is out of date, right after they updated it.
+test('the service, the package, its lock file and the change log name the same version', async () => {
+  const { readFileSync } = await import('node:fs');
+  const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
+  const version = JSON.parse(read('package.json')).version, lock = JSON.parse(read('package-lock.json'));
+  assert.equal(/^const WORKER_VERSION = '([^']+)';/m.exec(read('worker/index.js'))?.[1], version, 'worker/index.js WORKER_VERSION');
+  assert.deepEqual([lock.version, lock.packages[''].version], [version, version], 'package-lock.json');
+  assert.equal(/^## \[(\d[^\]]*)\]/m.exec(read('CHANGELOG.md'))?.[1], version, 'the newest version in CHANGELOG.md');
+});
