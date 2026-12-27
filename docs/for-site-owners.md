@@ -436,6 +436,11 @@ file types:
 - fonts (WOFF, WOFF2, TTF, OTF);
 - audio and video (MP3, M4A, MP4, MOV, WebM, OGG, WAV).
 
+On a site built from content files (Astro), an editor changes the words and values of an
+entry. What tells the build which file to run or where to write a page stays yours: the
+settings `layout` and `permalink` at the top of a file, and the code in an `.mdx` file
+(imports, exports, components and `{…}`).
+
 Each file can be up to 15 MB, and an upload has to be what its name says: the worker
 looks at the first bytes of the file, so a script saved as `photo.png` is refused.
 Everything else is refused too, with a plain message in the editor. That includes

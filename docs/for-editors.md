@@ -24,6 +24,12 @@ That's the whole login. You stay signed in for as many days as the owner chose w
 they added you (anywhere from 1 to 360 days, or indefinitely). When it runs out, you
 just sign in again the same way.
 
+### The page asks "Sign in to edit?"
+
+The link you opened holds a sign-in that was not started in this browser. If you asked
+for it, press **Sign in**. If somebody sent it to you unasked, press **Not now**: nothing
+changes.
+
 ### "You're not on the list (yet)"
 
 If you see this after signing in, the site works fine — the owner just hasn't added
