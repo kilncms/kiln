@@ -4165,9 +4165,13 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     const address = await addressFor(env, sess.account_id);
     // `waiting_mail`: whether this person gets the email when suggestions or comments wait for them, and on each site `waiting`:
     // how many do (and how many of them are suggestions), with the link that opens them in the editor (waiting-notices.js). Left out while WAITING_NOTICES is off.
+    // `days_begun`: an account with no site now that started one before (keeps.js counts a kept site's free days from its first
+    // start, also after that site was removed): the wizard then promises no new seven days.
+    let begun = false;
+    if (!rows.length) { try { begun = !!(await env.kiln_cloud.prepare('SELECT 1 AS yes FROM kept_starts WHERE account_id = ? AND site_id IS NOT NULL LIMIT 1').bind(sess.account_id).first()); } catch { /* no table yet, or it could not be read: left out */ } }
     const waiting = await waitingForAccount(env, sess.account_id);
     if (waiting) for (const r of rows) { const w = waiting.sites[r.id]; r.waiting = w ? { n: w.n, suggestions: w.suggestions, panel: w.panel, link: answerLink(r.origin, w.panel, w.path) } : { n: 0 }; }
-    return json({ account, ...(waiting ? { waiting_mail: waiting.mail } : {}), operator: isCloudAdmin(sess, env), run_by: operatorFirst(env) || null, ...(welcome ? { welcome } : {}), ...(address ? { address } : {}), ...(setUp ? { set_up: setUp } : {}), sites: rows, ...(filesUploadOn(env) ? { files_upload: true } : {}), billing: billingOn(env), mail: customerMailOn(env), prepare: can, firstpass: can, editor_latest: editors.latest, hosting: can && hostingOn(env), domains, forwarding, keeps: can && keepsReady(env), brings: can && bringOn(env), looks: true, registers, ...(billingOn(env) && yearlyOn(env) ? { yearly: true } : {}), ...(cloudYearlyOn(env) ? { yearly_cloud: true } : {}), ...(ownHost ? { own_host_move: true } : {}), ...(ownHost && billingOn(env) ? { change_plan: true } : {}), ...(can && membersAreaOn(env) ? { members_area: true } : {}), ...(formsOn(env) ? { forms: true } : {}), ...(visitsOn(env) ? { visits: true } : {}), ...(tools.tokens ? { assistants: true } : {}) });
+    return json({ account, ...(waiting ? { waiting_mail: waiting.mail } : {}), ...(begun ? { days_begun: true } : {}), operator: isCloudAdmin(sess, env), run_by: operatorFirst(env) || null, ...(welcome ? { welcome } : {}), ...(address ? { address } : {}), ...(setUp ? { set_up: setUp } : {}), sites: rows, ...(filesUploadOn(env) ? { files_upload: true } : {}), billing: billingOn(env), mail: customerMailOn(env), prepare: can, firstpass: can, editor_latest: editors.latest, hosting: can && hostingOn(env), domains, forwarding, keeps: can && keepsReady(env), brings: can && bringOn(env), looks: true, registers, ...(billingOn(env) && yearlyOn(env) ? { yearly: true } : {}), ...(cloudYearlyOn(env) ? { yearly_cloud: true } : {}), ...(ownHost ? { own_host_move: true } : {}), ...(ownHost && billingOn(env) ? { change_plan: true } : {}), ...(can && membersAreaOn(env) ? { members_area: true } : {}), ...(formsOn(env) ? { forms: true } : {}), ...(visitsOn(env) ? { visits: true } : {}), ...(tools.tokens ? { assistants: true } : {}) });
   }
 
   // Which repositories Kiln's GitHub App can reach for the person signed in:
@@ -6017,9 +6021,15 @@ export async function handleCloud(request, env, url, path, tools = {}) {
         if (given) return json(given.body, given.status);
       }
       if (!['active', 'trialing', 'past_due', 'canceled'].includes(status)) return json({ error: 'bad status' }, 400);
-      // The operator's word is final: no leftover date keeps a site open (or shut).
+      // The status it has already changes nothing: writing it anew would take away the day a customer who cancelled has
+      // paid until, or the days left after a failed charge, and shut them out on the spot.
+      const now = await env.kiln_cloud.prepare('SELECT status FROM sites WHERE id = ?').bind(String(site_id || '')).first();
+      if (now && now.status === status) return json({ ok: true, unchanged: true });
+      // The operator's word is final: no leftover date keeps a site open (or shut). A site set to a failed charge by hand
+      // gets the days one has that failed at the billing company: with no day it would be shut at once, and hosted for good.
+      const until = status === 'past_due' ? Date.now() + PAST_DUE_GRACE_DAYS * 86400 * 1000 : null;
       await withAccessUntil(
-        () => env.kiln_cloud.prepare('UPDATE sites SET status = ?, access_until = NULL WHERE id = ?').bind(status, site_id).run(),
+        () => env.kiln_cloud.prepare('UPDATE sites SET status = ?, access_until = ? WHERE id = ?').bind(status, until, site_id).run(),
         () => env.kiln_cloud.prepare('UPDATE sites SET status = ? WHERE id = ?').bind(status, site_id).run(),
       );
       await noteActivity(env, { site_id, kind: 'operator_status_set', by: 'operator', detail: { status } });

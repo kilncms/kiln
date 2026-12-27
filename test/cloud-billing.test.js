@@ -218,11 +218,21 @@ test('S6 the rest of the product agrees: the dashboard list, a trial that ran ou
   // The operator sets a status by hand: it means exactly that, with no date left behind.
   const admin = { ...env, CLOUD_ADMIN: 'ada' };
   const grant = (status) => worker.fetch(new Request('https://worker.example/admin/cloud/grant', { method: 'POST', headers: { Authorization: 'Bearer tok' }, body: JSON.stringify({ site_id: 'site-1', status }) }), admin);
+  // The status it has already is no change: pressed by mistake, it used to take the paid days away on the spot.
+  await grant('canceled');
+  assert.equal(row(env).access_until, until, 'the day a cancelled customer has paid until went');
+  assert.equal(await canEdit(env), true);
+  await grant('active');
+  assert.equal(row(env).access_until, null);
+  assert.equal(await canEdit(env), true);
   await grant('canceled');
   assert.equal(row(env).access_until, null);
   assert.equal(await canEdit(env), false);
-  await grant('active');
+  // A failed charge set by hand has the same days as one the billing company reports.
+  await grant('past_due');
+  assert.ok(Math.abs(row(env).access_until - (Date.now() + 7 * DAY)) < 60e3, String(row(env).access_until));
   assert.equal(await canEdit(env), true);
+  await grant('active');
   // A free trial that never subscribed still ends at seven days, with no allowance.
   const trial = fresh({ status: 'trialing', created_at: Date.now() - 8 * DAY });
   assert.equal(await canEdit(trial), true);

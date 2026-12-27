@@ -136,13 +136,15 @@ test('the same address within 30 days sends nothing and answers the same; after 
   });
 });
 
-test('six asks from one connection in an hour: the sixth sends nothing, is not checked with Turnstile, and answers the same', { skip: d1Skip }, async () => {
+test('six asks from one connection in an hour: the sixth sends nothing, is not checked with Turnstile, and says so', { skip: d1Skip }, async () => {
   const { env, sent } = world();
   await turnstile(async (calls) => {
     for (let i = 1; i <= 5; i++) assert.equal((await ask(env, good(`p${i}@bakery-atl.com`), { now: T0 + i })).status, 200);
     assert.equal(sent.length, 5);
     const sixth = await ask(env, good('p6@bakery-atl.com'), { now: T0 + 10 * 60e3 });
-    assert.deepEqual(sixth.json, { ok: true, message: THANKS });
+    // Told, and not thanked: "we will write to you" for an ask nobody will see is untrue, and the connection is their own.
+    assert.equal(sixth.status, 429);
+    assert.match(sixth.json.error, /^Too many people have asked from this connection in the last hour\./);
     assert.equal(sent.length, 5);
     assert.equal(calls.length, 5);
     await ask(env, good('p6@bakery-atl.com'), { now: T0 + HOUR + 1 });   // the next hour
@@ -638,7 +640,7 @@ test('an IPv6 connection is counted by its /64, so moving inside it gets no more
     const inside = ['2001:db8:1:2::a', '2001:db8:1:2::b', '2001:db8:1:2:aaaa::1', '2001:0db8:0001:0002::ffff', '2001:db8:1:2:1:2:3:4'];
     for (const [i, ip] of inside.entries()) await ask(env, good(`v${i}@bakery-atl.com`), { now: T0 + i, ip });
     assert.equal(sent.length, 5);
-    assert.deepEqual((await ask(env, good('v9@bakery-atl.com'), { now: T0 + 10, ip: '2001:db8:1:2::c' })).json, { ok: true, message: THANKS });
+    assert.equal((await ask(env, good('v9@bakery-atl.com'), { now: T0 + 10, ip: '2001:db8:1:2::c' })).status, 429);
     assert.equal(calls.length, 5);   // the sixth from the /64 is not even checked with Turnstile
     await ask(env, good('w1@bakery-atl.com'), { now: T0 + 11, ip: '2001:db8:1:3::1' });
     assert.equal(calls.length, 6);   // another /64 gets past the connection count

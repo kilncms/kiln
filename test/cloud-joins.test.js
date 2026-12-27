@@ -249,9 +249,10 @@ test('migration 0034 only adds a table, and runs twice; the by-hand delete remov
   after.db.exec(readFileSync(schemaFiles()[n - 1], 'utf8'));
   const command = RUNBOOK_HTML.match(/--command "(DELETE FROM activity[^"]*)"/)[1];
   assert.ok(command.indexOf('account_joins') < command.indexOf('DELETE FROM accounts'));
-  after.exec("INSERT INTO account_joins VALUES ('gone-1', 'acct-1', '{}', 1, 'person'), ('acct-1', 'other', '{}', 2, 'operator'), ('gone-2', 'other', '{}', 3, 'person')");
-  after.db.exec(command.replaceAll('ACCOUNT_ID', 'acct-1'));
-  assert.deepEqual(after.db.prepare('SELECT from_id FROM account_joins').all().map(r => r.from_id), ['gone-2']);
+  const whole = fakeD1();   // the command names every table there is today
+  whole.exec("INSERT INTO account_joins VALUES ('gone-1', 'acct-1', '{}', 1, 'person'), ('acct-1', 'other', '{}', 2, 'operator'), ('gone-2', 'other', '{}', 3, 'person')");
+  whole.db.exec(command.replaceAll('ACCOUNT_ID', 'acct-1'));
+  assert.deepEqual(whole.db.prepare('SELECT from_id FROM account_joins').all().map(r => r.from_id), ['gone-2']);
   assert.match(readFileSync(new URL('../docs/deleting-data.md', import.meta.url), 'utf8'), /DELETE FROM account_joins WHERE from_id = '<id>' OR into_id = '<id>';/);
 });
 

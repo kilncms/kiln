@@ -38,6 +38,7 @@ const SENTENCE = {
   bad_address: 'That does not look like an email address. Please check it and try again.',
   asked_often: 'Kiln has sent several of these today. Try again tomorrow, or write to hello@kilncms.com.',
   just_sent: 'Kiln sent an email to that address a few minutes ago. Open the link in it, or try again in 10 minutes.',
+  sent_before: 'Kiln sent an email to that address a few minutes ago, and its link no longer works. Type the address again in 10 minutes, and a new one comes.',
   not_sent: 'Kiln could not send the email just now. Nothing was changed. Try again in a minute.',
 };
 const refused = (status, code) => ({ status, body: { error: SENTENCE[code], code } });
@@ -215,7 +216,7 @@ test('B9 only the newest request counts: an earlier link is refused as not the n
   assert.deepEqual([acct(env).email, acct(env).email_pending], ['ben2@example.com', null]);
 
   // Changing the address in use goes through the link too, and until then the old one stays in use.
-  assert.deepEqual(await give(env, BEN), refused(429, 'just_sent'), 'the first email to this address was minutes ago');
+  assert.deepEqual(await give(env, BEN), refused(429, 'sent_before'), 'the first email to this address was minutes ago, and its link confirms nothing any more');
   later(env);
   assert.deepEqual(await give(env, BEN), { status: 200, body: { ok: true, pending: BEN, email: 'ben2@example.com' } });
   assert.equal(await accountAddress(env, 'acct-ben'), 'ben2@example.com');

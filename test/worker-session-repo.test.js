@@ -552,8 +552,8 @@ test('API token, normal: the check is one more KV read, GitHub is asked nothing 
   await withFetch(github(same()), async (calls) => {
     const r = await writeEdit(w.env);
     assert.equal(r.status, 200, JSON.stringify(r.json));
-    assert.deepEqual(w.reads(), [ATOK, `rsee:${OLD}`, `itok:${OLD}`], 'two reads before tokens carried an id; the remembered answer is the third');
-    assert.deepEqual(w.writes(), []);
+    assert.deepEqual(w.reads(), [ATOK, `rsee:${OLD}`, `itok:${OLD}`, 'usage:published'], 'two reads before tokens carried an id; the remembered answer is the third, and the count of published changes the fourth');
+    assert.deepEqual(w.writes(), ['put usage:published'], 'a change published through the API counts like one from the editor');
     assert.deepEqual(carriedOut(calls), [`GET /repos/${OLD}/contents/index.html`, `PUT /repos/${OLD}/contents/index.html`]);
     assert.deepEqual(asks(calls), []);
     assert.equal((await readFields(w.env)).status, 200);
@@ -572,8 +572,8 @@ test('API token from before ids were carried: it takes the id on record for its 
     // From then on it is a token like any other: one read more than before, nothing written.
     w.ops.length = 0;
     assert.equal((await writeEdit(w.env)).status, 200);
-    assert.deepEqual(w.reads(), [ATOK, `rsee:${OLD}`, `itok:${OLD}`]);
-    assert.deepEqual(w.writes(), []);
+    assert.deepEqual(w.reads(), [ATOK, `rsee:${OLD}`, `itok:${OLD}`, 'usage:published']);
+    assert.deepEqual(w.writes(), ['put usage:published']);
     assert.deepEqual(w.json('atok:other'), apiToken('someone/else'), 'another site\'s token is not touched');
     assert.deepEqual(asks(calls), []);
   });

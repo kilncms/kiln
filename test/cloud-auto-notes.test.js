@@ -46,7 +46,7 @@ const activity = (env, kind, at, over = {}) => env.kiln_cloud.exec('INSERT INTO 
 const line = (env, kind, at, over = {}) => env.kiln_cloud.exec('INSERT INTO customer_log (account_id, site_id, at, kind, text, "by", via) VALUES (?, ?, ?, ?, ?, ?, ?)', over.account_id || 'acct-ada', over.site_id ?? null, at, kind, over.text ?? null, over.by || 'person', over.via ?? null);
 const keys = (sent) => sent.map(m => m.subject);
 /** An alert to the operator, as the fake binding gets it: its subject. */
-const alertOf = (m) => ({ subject: (String(m.raw || '').match(/^Subject: (.*)$/m) || [])[1] || '' });
+const alertOf = (m) => ({ subject: (String(m.raw || '').match(/^Subject: (.*)$/m) || [])[1] || '', text: String(m.raw || '').replace(/=\r?\n/g, '').replace(/\s+/g, ' ') });
 
 /**
  * Each note of the table: how to set a person up so it is due at `at`, and
@@ -256,11 +256,11 @@ test('rule 6: 30 runs at once send each due note once; a failed send ends the ru
   d.env.NOTIFY.send = async (m) => { if (m.to === 'owner@example.com') d.alerts.push(alertOf(m)); else if (m.to === 'ada@example.com') throw new Error('refused'); else d.sent.push(m); };
   for (let k = 0; k < 3; k++) await run(d.env, T0 + k * 5 * MIN);
   assert.deepEqual(d.sent.map(m => m.to).sort(), ['ben@example.com', 'cy@example.com']);
-  assert.equal(d.alerts.filter(m => /gave|given up/i.test(m.subject) || m.subject === 'Kiln: an automatic note could not be sent').length, 0, 'one run with others: not given up yet');
+  assert.equal(d.alerts.filter(m => /it is given up/.test(m.text)).length, 0, 'one run with others: not given up yet');
   addAccount(d.env, { id: 'acct-dee', github_login: 'dee', email: 'dee@example.com', created_at: T0 - HOUR });
   await run(d.env, T0 + 20 * MIN);
   assert.ok(d.sent.some(m => m.to === 'dee@example.com'));
-  assert.equal(d.alerts.filter(m => m.subject === 'Kiln: an automatic note could not be sent').length, 1, 'given up, and the operator told');
+  assert.equal(d.alerts.filter(m => /it is given up/.test(m.text)).length, 1, 'given up, and the operator told');
   d.env.NOTIFY.send = async (m) => { d.sent.push(m); };
   await run(d.env, T0 + 25 * MIN);
   assert.equal(d.sent.filter(m => m.to === 'ada@example.com').length, 0, 'given up for good');

@@ -151,7 +151,12 @@ export async function askAddress(env, accountId, sent, { origin, now = Date.now(
   const back = async () => { for (const key of taken.splice(0)) await giveBack(db, key).catch(() => {}); };
   let today;
   try {
-    if (!(await take(db, againKey, { until: now + ADDRESS_AGAIN_MINUTES * 60e3, now }))) return refuse(429, same(row.email_pending, clean) ? 'just_sent' : 'sent_before');
+    if (!(await take(db, againKey, { until: now + ADDRESS_AGAIN_MINUTES * 60e3, now }))) {
+      // Its link still works while this address is the one that waits. Read again: an ask at the same moment may just have
+      // put it there. With another address waiting or in use since, that link confirms nothing, and the sentence says so.
+      const as = await db.prepare('SELECT email, email_pending FROM accounts WHERE id = ?').bind(accountId).first() || row;
+      return refuse(429, same(as.email_pending, clean) || (!as.email_pending && !as.email) ? 'just_sent' : 'sent_before');
+    }
     taken.push(againKey);
     for (const [key, most, until] of [[askedKey, ADDRESS_ASKS_PER_DAY, now + 2 * DAY], [linksKey, EMAIL_LINKS_PER_DAY, now + DAY]]) {
       if (!(await take(db, key, { most, until, now }))) { await back(); return refuse(429, 'asked_often'); }
