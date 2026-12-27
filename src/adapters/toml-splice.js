@@ -18,6 +18,13 @@ const MAX_TOML = 512 * 1024;
 
 class TomlError extends Error {}
 
+/**
+ * A table with nothing in it, not even what every JavaScript object has from birth. In an ordinary object the name
+ * `__proto__` is the one object all others take their missing properties from: a file with a table of that name
+ * wrote into it, and changed what every other request in the same running service was told, other customers' too.
+ */
+const emptyTable = () => Object.create(null);
+
 const BARE_KEY = /[A-Za-z0-9_-]/;
 
 /**
@@ -29,7 +36,7 @@ export function parseToml(text) {
   if (typeof text !== 'string') throw new TomlError('not text');
   if (text.length > MAX_TOML) throw new TomlError('file too large');
   let i = 0;
-  const root = {};
+  const root = emptyTable();
   const entries = [];
   let table = root;
   let tablePath = [];
@@ -216,7 +223,7 @@ export function parseToml(text) {
   }
   function readInlineTable(path) {
     i++;
-    const out = {};
+    const out = emptyTable();
     skipWs();
     if (peek() === '}') { i++; return { value: out, style: 'table' }; }
     for (;;) {
@@ -236,7 +243,7 @@ export function parseToml(text) {
   function setPath(obj, key, value, base) {
     let o = obj;
     for (let k = 0; k < key.length - 1; k++) {
-      if (o[key[k]] === undefined) o[key[k]] = {};
+      if (o[key[k]] === undefined) o[key[k]] = emptyTable();
       else if (typeof o[key[k]] !== 'object' || Array.isArray(o[key[k]])) err(`key ${key.slice(0, k + 1).join('.')} is already a value`);
       o = o[key[k]];
     }
@@ -268,12 +275,12 @@ export function parseToml(text) {
         if (last && arrayOfTables) {
           if (o[key[k]] === undefined) o[key[k]] = [];
           if (!Array.isArray(o[key[k]])) err(`${key.join('.')} is not an array of tables`);
-          const t = {};
+          const t = emptyTable();
           o[key[k]].push(t);
           path.push(String(o[key[k]].length - 1));
           o = t;
         } else {
-          if (o[key[k]] === undefined) o[key[k]] = {};
+          if (o[key[k]] === undefined) o[key[k]] = emptyTable();
           const next = o[key[k]];
           if (Array.isArray(next)) { o = next[next.length - 1]; path.push(String(next.length - 1)); }
           else if (typeof next === 'object') o = next;
