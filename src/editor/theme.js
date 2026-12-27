@@ -120,6 +120,7 @@ export function discoverTokens(cssText, path = '') {
   const n = css.length;
   let i = 0;
   let runStart = 0;   // where the current selector/prelude run began
+  const within = [];   // the blocks open round it that hold only on a condition: a dark mode, a small screen
   while (i < n) {
     const c = masked[i];
     if (c === '{') {
@@ -127,19 +128,31 @@ export function discoverTokens(cssText, path = '') {
         let depth = 1;
         let j = i + 1;
         while (j < n && depth) { if (masked[j] === '{') depth++; else if (masked[j] === '}') depth--; j++; }
+        const from = out.length;
         harvest(css, masked, i + 1, depth ? n : j - 1, path, out);
+        if (within.some(Boolean)) for (const t of out.slice(from)) t.conditional = true;
         i = j;
       } else {
+        within.push(!/^\s*@layer\b/.test(masked.slice(runStart, i)));
         i++;   // @media / other selectors — keep scanning inside for :root
       }
       runStart = i;
-    } else if (c === '}' || c === ';') { i++; runStart = i; }
+    } else if (c === '}' || c === ';') { if (c === '}') within.pop(); i++; runStart = i; }
     else i++;
   }
   return out;
 }
 
 // ─── Application (pure) ──────────────────────────────────────────────────────
+
+/** Can this stand as one value in a style sheet? A bracket or a quote left open takes everything after it along, on every page. */
+export function wholeValue(value) {
+  const v = String(value), rest = v.replace(/"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'/g, '');
+  if (!v.trim() || /["'\\;{}!]|\/\*|\*\//.test(rest)) return false;
+  const open = [];
+  for (const c of rest) { if (c === '(' || c === '[') open.push(c); else if (c === ')' || c === ']') { if (open.pop() !== (c === ')' ? '(' : '[')) return false; } }
+  return !open.length;
+}
 
 /**
  * Splice new token values into cssText at their recorded offsets.
@@ -152,6 +165,8 @@ export function discoverTokens(cssText, path = '') {
  */
 export function applyTokenEdits(cssText, edits) {
   const css = String(cssText);
+  const broken = edits.find(e => !wholeValue(e.newValue));
+  if (broken) throw new Error(`${broken.name}: a value that would end the style sheet early`);
   const mismatched = edits.filter(e => css.slice(e.start, e.end) !== e.value).map(e => e.name);
   if (mismatched.length) return { css, applied: [], mismatched };
   let out = css;
@@ -330,7 +345,8 @@ async function loadSheets() {
 /** Cascade winners: later stylesheet / later declaration overrides. name → token. */
 function winningTokens(sheets) {
   const map = new Map();
-  for (const sheet of sheets) for (const t of sheet.tokens) map.set(t.name, t);
+  // A value for the dark mode, or for small screens, is not the site's: changing it would leave the page most people see as it was.
+  for (const sheet of sheets) for (const t of sheet.tokens) if (!t.conditional) map.set(t.name, t);
   return map;
 }
 
@@ -416,19 +432,29 @@ export async function openThemePanel() {
 
   function updateButtons() {
     const n = dirty.size;
-    applyBtn.disabled = !n;
+    applyBtn.disabled = !n || bad.size > 0;
     applyBtn.textContent = n ? `Apply ${n} change${n > 1 ? 's' : ''}` : 'Apply';
     // Said before anything is published: what Apply is about to change, in the settings' own names.
+    const [name, typed] = [...bad][0] || [];
+    if (name) { what.textContent = `“${typed}” is not a ${kindOf(name)} a browser can read, so it can’t be applied.`; return; }
     what.textContent = whatChanges([...dirty.values()].map(d => tokenPhrase(d.token.name, d.token.kind)), { demo: !!cfg.sandbox });
   }
 
   const rootStyle = document.documentElement.style;
+  const bad = new Map();   // name → what was typed that cannot be a value there
+  const kindOf = (name) => ({ color: 'color', size: 'size', font: 'font' })[winningTokens(sheets).get(name)?.kind] || 'value';
+  const fits = (token, v) => wholeValue(v) && (typeof CSS === 'undefined' || !CSS.supports || /\bvar\(/.test(v)
+    || (token.kind === 'color' ? CSS.supports('color', v) : token.kind === 'size' ? CSS.supports('width', v) || CSS.supports('margin', v) || CSS.supports('line-height', v) || CSS.supports('box-shadow', v) : true));
 
   function stage(token, raw) {
     const v = String(raw).trim();
+    bad.delete(token.name);
     if (!v || v === token.value) {   // back to the committed value — no longer staged
       dirty.delete(token.name);
       rootStyle.removeProperty(token.name);
+    } else if (!fits(token, v)) {   // half typed, or not a color at all: neither shown nor published
+      dirty.delete(token.name);
+      bad.set(token.name, v);
     } else {
       dirty.set(token.name, { token, value: v });
       // Live preview: an inline custom property on <html> outranks every stylesheet.
@@ -544,7 +570,7 @@ properties on <code>:root</code> in your stylesheet and this panel becomes contr
           if (attempt.mismatched.length) {
             // The file changed since discovery — re-discover and re-apply by NAME
             // against the fresh text; tokens that vanished are skipped, not guessed.
-            const fresh = new Map(discoverTokens(text, path).map(t => [t.name, t]));
+            const fresh = new Map(discoverTokens(text, path).filter(t => !t.conditional).map(t => [t.name, t]));
             const redone = [];
             for (const e of edits) {
               const t = fresh.get(e.name);

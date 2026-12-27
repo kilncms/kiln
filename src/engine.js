@@ -54,6 +54,12 @@ export function safeUrl(value) {
 }
 
 /**
+ * Where a new attribute goes in the text of a start tag: before its ">", or before a "/" of its own in front of that. The
+ * "/" of <a href=/> is the address, written without quotes (Hugo writes pages small in that way), and stays with it.
+ */
+export const attrsEnd = (tag) => tag.length - (tag.endsWith('/>') && !/=\s*[^\s"'>]*\/>$/.test(tag) ? 2 : 1);
+
+/**
  * Inline-style values may size and space things (the editor's image resize
  * writes width/height styles) but never smuggle in fetches or behaviors:
  * url(), expression(), @import and friends are rejected wholesale.
@@ -139,7 +145,7 @@ export function indexHtml(raw) {
       // Where a brand-new attribute can be inserted: just before the start
       // tag's closing '>' (or '/>').
       const tagText = raw.slice(loc.startTag.startOffset, loc.startTag.endOffset);
-      field.attrInsert = loc.startTag.endOffset - (tagText.endsWith('/>') ? 2 : 1);
+      field.attrInsert = loc.startTag.startOffset + attrsEnd(tagText);
       if (loc.startTag.attrs) {
         for (const [name, aloc] of Object.entries(loc.startTag.attrs)) {
           const valueRange = attrValueRange(raw, aloc);
@@ -325,7 +331,7 @@ export function findNthTag(raw, tag, nth) {
   return {
     start: loc.startOffset,
     end: loc.endOffset,
-    attrInsert: loc.endOffset - (text.endsWith('/>') ? 2 : 1),
+    attrInsert: loc.startOffset + attrsEnd(text),
     text,
     innerText: textOf(found),
     shared: sharesItsTag(doc, found),
@@ -708,7 +714,7 @@ export function editHead(raw, { title, description, ogImage, shareTitle, shareDe
         // gets a properly double-quoted value instead of a splice that can break out.
         if (range) splices.push({ start: range.start, end: range.end, text: emitAttrValue(description, range.quote) });
       } else {
-        const at = metaDesc.sourceCodeLocation.endOffset - (raw.slice(metaDesc.sourceCodeLocation.startOffset, metaDesc.sourceCodeLocation.endOffset).endsWith('/>') ? 2 : 1);
+        const at = metaDesc.sourceCodeLocation.startOffset + attrsEnd(raw.slice(metaDesc.sourceCodeLocation.startOffset, metaDesc.sourceCodeLocation.endOffset));
         splices.push({ start: at, end: at, text: ` content="${esc(description)}"` });
       }
     } else if (titleNode?.sourceCodeLocation) {

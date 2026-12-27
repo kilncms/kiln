@@ -21,7 +21,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   findEverywhere, replaceEverywhere, findPages, findReplaceRequests, countMatches, replaceWords, leftAloneText, previewText, noMatchText, replacedText,
-  changedSinceText, FIND_PAGES_MAX,
+  changedSinceText, notSearchedText, FIND_PAGES_MAX,
 } from '../src/editor/find-replace.js';
 import { getFile } from '../src/github.js';
 import { repoInMemory } from './repo-in-memory.js';
@@ -161,11 +161,12 @@ test('find & replace: the tool in the editor works through this, and says what i
   assert.match(panel, /stopped\(err, '', typedIn\(m\)\) \|\| notDone\('The pages could not be searched\.', err\)/);
   for (const said of ['Scanning every page…', 'Scanning… ${done}/${of}', 'Replacing…', 'Replace in ${nPlaces(count)}']) assert.ok(panel.includes(said), said);
   // what it says comes from find-replace.js, where it is tested: nothing is said about a count the tool did not make
-  assert.match(panel, /const \{ hits, left \} = await findEverywhere\(/);
-  assert.match(panel, /if \(!hits\.length\) \{ status\.textContent = noMatchText\(find, left\); return; \}/);
-  assert.match(panel, /status\.textContent = previewText\(find, count, hits\.length, left\);/);
+  assert.match(panel, /const looked = await findEverywhere\(/);
+  assert.match(panel, /const \{ hits, left \} = looked, rest = notSearchedText\(looked\);/);
+  assert.match(panel, /if \(!hits\.length\) \{ status\.textContent = noMatchText\(find, left\) \+ rest; return; \}/);
+  assert.match(panel, /status\.textContent = previewText\(find, count, hits\.length, left\) \+ rest;/);
   assert.match(panel, /const \{ changed, commit, count: done \} = await whileSending\(\(\) => replaceEverywhere\(/);
-  assert.match(panel, /status\.textContent = replacedText\(done, changed\.length, left, !!thisPage\);/);
+  assert.match(panel, /status\.textContent = replacedText\(done, changed\.length, left, !!thisPage\) \+ rest;/);
   // the preview shows each page's count and its first places, as they are and as they would be, every word of it escaped
   assert.match(panel, /<small>\$\{nPlaces\(h\.count\)\}<\/small>/);
   assert.match(panel, /<div><span>Now<\/span> \$\{shown\(s, find\)\}<\/div><div><span>After<\/span> \$\{shown\(s, repl\)\}<\/div>/);
@@ -310,13 +311,25 @@ test('find & replace: what is saved is what the preview showed, and the count sa
   assert.equal(replacedText(2, 1, 0, false), 'Replaced in 2 places on 1 page. The site is updating, and will show it in a minute or two. You can close this.');
 });
 
-test('find & replace: a page that is not UTF-8 stops the search as it did before, and nothing is written anywhere', async () => {
+test('find & replace: a page that is not UTF-8 is left out and named, and the others are searched', async () => {
   const repo = fakeRepo(site(3));
   const before = new Map(repo.live());
   const gh = { request: async (method, path, body) => (method === 'GET' && /\/contents\/pages\/p1\.html\?/.test(path)
     ? { content: Buffer.from([0x3c, 0x70, 0x3e, 0x34, 0x30, 0x34, 0xe9, 0x3c, 0x2f, 0x70, 0x3e]).toString('base64'), sha: 'latin1' }
     : repo.gh.request(method, path, body)) };
-  await assert.rejects(findEverywhere({ gh, repo: REPO, branch: 'main', find: FIND, getFile }), e => e.code === 'NOT_UTF8');
+  const looked = await findEverywhere({ gh, repo: REPO, branch: 'main', find: FIND, getFile });
+  assert.deepEqual(looked.unread, ['pages/p1.html']);
+  assert.ok(looked.hits.length && looked.hits.every(h => h.path !== 'pages/p1.html'), 'the other pages are found');
+  assert.match(notSearchedText(looked), /pages\/p1\.html could not be read \(not saved as UTF-8\), so it was left out\.$/);
   assert.deepEqual([...repo.live()], [...before]);
   assert.equal(repo.calls.filter(c => c.method !== 'GET').length, 0);
+});
+
+test('find & replace: a site of more pages than are searched is told so', async () => {
+  const repo = fakeRepo(site(FIND_PAGES_MAX + 30));
+  const looked = await findEverywhere({ gh: repo.gh, repo: REPO, branch: 'main', find: 'a word on no page', getFile });
+  assert.equal(looked.pages, FIND_PAGES_MAX);
+  assert.ok(looked.of >= FIND_PAGES_MAX + 30);
+  assert.equal(notSearchedText(looked), ` Only the first ${FIND_PAGES_MAX} of the site’s ${looked.of} pages were searched.`);
+  assert.equal(notSearchedText({ pages: 12, of: 12, unread: [] }), '', 'nothing is said when every page was read');
 });

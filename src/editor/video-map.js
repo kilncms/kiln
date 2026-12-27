@@ -18,7 +18,7 @@
  */
 
 import { parse, defaultTreeAdapter as T } from 'parse5';
-import { attrValueRange, emitAttrValue } from '../engine.js';
+import { attrsEnd, attrValueRange, emitAttrValue } from '../engine.js';
 import { FRAME_ATTRS, embedFrom, embedKind, embedLink } from '../embeds.js';
 
 // ─── The page's file ─────────────────────────────────────────────────────────
@@ -71,7 +71,7 @@ export function changeFrame(html, { was, nth = 0, to }) {
     const at = start.attrs?.[name], range = at && attrValueRange(html, at);
     if (range) cuts.push({ ...range, text: emitAttrValue(value, range.quote) });
     else if (at) cuts.push({ start: at.startOffset, end: at.endOffset, text: `${name}="${emitAttrValue(value, '"')}"` });
-    else { const end = start.endOffset - (html.slice(start.startOffset, start.endOffset).endsWith('/>') ? 2 : 1); cuts.push({ start: end, end, text: ` ${name}="${emitAttrValue(value, '"')}"` }); }
+    else { const end = start.startOffset + attrsEnd(html.slice(start.startOffset, start.endOffset)); cuts.push({ start: end, end, text: ` ${name}="${emitAttrValue(value, '"')}"` }); }
   };
   set(f.place, to.src);
   if (to.title !== undefined && to.title !== (attrOf(f.node, 'title') || '')) set('title', to.title);

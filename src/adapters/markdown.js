@@ -769,6 +769,9 @@ const childList = (node) => Array.from(node?.childNodes || []);
 const tagOf = (node) => String(node?.tagName || '').toUpperCase();
 const attr = (node, name) => (typeof node?.getAttribute === 'function' ? node.getAttribute(name) : null);
 
+/** What would start a block, kept as words. Of "1." it is the dot that gets the backslash: before a digit Markdown shows it. */
+const kept = (ch) => (/^\d/.test(ch) ? `${ch}\\` : `\\${ch}`);
+
 /** Text written so that Markdown reads it as the same words. */
 export function escapeText(s, { mdx = false, lineStart = false } = {}) {
   let out = String(s).replace(/ /g, ' ')
@@ -777,7 +780,7 @@ export function escapeText(s, { mdx = false, lineStart = false } = {}) {
     .replace(/&(?=#?\w+;)/g, '\\&')
     .replace(/!(?=\\\[)/g, '\\!');
   if (mdx) out = out.replace(/[{}]/g, '\\$&');
-  if (lineStart) out = out.replace(/^([ \t]*)([#>+-]|\d+(?=[.)][ \t]|[.)]$))/gm, (m, sp, ch) => `${sp}\\${ch}`).replace(/^([ \t]*)(=+)[ \t]*$/gm, '$1\\$2');
+  if (lineStart) out = out.replace(/^([ \t]*)([#>+-]|\d+(?=[.)][ \t]|[.)]$))/gm, (m, sp, ch) => sp + kept(ch)).replace(/^([ \t]*)(=+)[ \t]*$/gm, '$1\\$2');
   return out;
 }
 
@@ -825,7 +828,8 @@ function inlineOf(node, style, opts) {
     const href = attr(node, 'href') || '';
     const words = inner();
     const title = attr(node, 'title');
-    if (!title && /^(?:https?:|mailto:)/i.test(href) && words === escapeText(href.replace(/^mailto:/i, ''), opts) && !/[\s<>]/.test(href)) return `<${href.replace(/^mailto:/i, '')}>`;
+    // MDX has no <https://…>: there it would begin a component, and the site would not build.
+    if (!title && !opts.mdx && /^(?:https?:|mailto:)/i.test(href) && words === escapeText(href.replace(/^mailto:/i, ''), opts) && !/[\s<>]/.test(href)) return `<${href.replace(/^mailto:/i, '')}>`;
     return `[${words}](${linkDest(href)}${title ? ` "${title.replace(/"/g, '\\"')}"` : ''})`;
   }
   if (tag === 'IMG') {
@@ -878,7 +882,7 @@ export function blockMarkdown(node, style, opts = {}) {
 /** Lines that would start a block are given a backslash, so they stay words. */
 function escapeLineStarts(s, opts) {
   return s.split('\n').map((l, k) => (k === 0 || !/^\\\s*$/.test(l) ? l : l)).join('\n')
-    .replace(/(^|\n)([ \t]*)([#>+-]|\d+(?=[.)](?:[ \t]|$)))/g, (m, nl, sp, ch) => `${nl}${sp}\\${ch}`)
+    .replace(/(^|\n)([ \t]*)([#>+-]|\d+(?=[.)](?:[ \t]|$)))/g, (m, nl, sp, ch) => nl + sp + kept(ch))
     .replace(/(^|\n)([ \t]*)(=+|-+)[ \t]*(?=\n|$)/g, (m, nl, sp, ch) => `${nl}${sp}\\${ch}`);
 }
 

@@ -39,7 +39,7 @@
  */
 import { parse } from 'parse5';
 import { inSrcset } from '../srcset.js';
-import { indexHtml, isNotice } from '../engine.js';
+import { indexHtml, isNotice, attrsEnd } from '../engine.js';
 import { keepNotice, withoutOver } from '../site-notice.js';
 
 // ─── Small readers ───────────────────────────────────────────────────────────
@@ -108,7 +108,7 @@ export function startTag(html, n, set) {
     else cuts.push({ start, end, text: `${name}="${escAttr(value)}"` });
   }
   tag = cut(tag, cuts);
-  if (add.length) { const end = tag.length - (tag.endsWith('/>') ? 2 : 1); tag = tag.slice(0, end).replace(/\s+$/, '') + add.join('') + tag.slice(end); }
+  if (add.length) { const end = attrsEnd(tag); tag = tag.slice(0, end).replace(/\s+$/, '') + add.join('') + tag.slice(end); }
   return tag;
 }
 

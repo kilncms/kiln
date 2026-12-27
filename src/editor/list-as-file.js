@@ -44,7 +44,7 @@
  */
 
 import { parseFragment, defaultTreeAdapter, html as H } from 'parse5';
-import { attrNameAllowed, safeUrl, safeStyle, attrValueRange, emitAttrValue, otherSizes, VOID_TAGS } from '../engine.js';
+import { attrsEnd, attrNameAllowed, safeUrl, safeStyle, attrValueRange, emitAttrValue, otherSizes, VOID_TAGS } from '../engine.js';
 
 /** What the editor says when a list cannot be written without losing something. */
 export const LIST_NOT_WHOLE = (name) => `Nothing was published. The list “${name}” holds something that Kiln cannot write back exactly as it is, so publishing would have changed more than you did. Your edits are still here. Reload the page and make the change again. If you see this again, that list has to be changed in the page’s file.`;
@@ -120,7 +120,7 @@ function locate(tag, raw) {
         key: cms ? cms.value : plain,
         start: st.startOffset,
         inner: VOID_TAGS.has(node.tagName) ? null : { start: st.endOffset, end: loc.endTag ? loc.endTag.startOffset : loc.endOffset },
-        attrInsert: st.endOffset - (tagText.endsWith('/>') ? 2 : 1),
+        attrInsert: st.startOffset + attrsEnd(tagText),
         attrs,
         // the picture's other sizes, which go when the picture is changed (engine.js says why)
         others: node.tagName !== 'img' ? [] : [...otherSizes(raw, st.attrs),

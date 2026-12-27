@@ -29,7 +29,7 @@
 
 import { parse } from 'parse5';
 import { isBuilderName } from './builder-words.js';
-import { isNotice } from './engine.js';
+import { isNotice, attrsEnd } from './engine.js';
 import { attrOf, elementChildren, textOf, wordsOf, factOf, closedThatDay, notItsWords, filledByScripts, isFilledBy, isWorded, mostlyLinks, nameWords, wordsBeside } from './plain-words.js';
 
 const FIELD_TAGS = new Set(['h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'p', 'blockquote', 'figcaption']);
@@ -285,7 +285,7 @@ export function autotag(raw) {
     const loc = node.sourceCodeLocation?.startTag;
     if (!loc) return null;
     const text = raw.slice(loc.startOffset, loc.endOffset);
-    return loc.endOffset - (text.endsWith('/>') ? 2 : 1);
+    return loc.startOffset + attrsEnd(text);
   };
   const marked = new Set();   // what this run has marked: never the same element twice
   // A tag that is never closed ("<b>Open 9 to 5</div>") is repeated by the

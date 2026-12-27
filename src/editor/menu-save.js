@@ -104,7 +104,9 @@ function oneChange({ gh, repo, branch, menuKey, newInner, rewrite, applyEdits, o
     let skipped = 0, same = 0;
     for (let i = 0; i < pages.length; i++) {
       onStep({ step: 'reading', done: done.size + i + 1, of: done.size + pages.length });
-      const file = await read(pages[i], shas.get(pages[i]));
+      // A page in an older encoding is not written, here as elsewhere: it keeps the menu it has, and the others are saved.
+      const file = await read(pages[i], shas.get(pages[i])).catch((err) => { if (err.code === 'NOT_UTF8') return null; throw err; });
+      if (!file) { skipped++; continue; }
       if (file.bom) marked.add(pages[i]);
       let inner = newInner;
       if (rewrite) {

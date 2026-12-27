@@ -78,7 +78,7 @@ import { limitsSaid, nothingToChange } from './your-pages.js';
 import { addedSectionLine, scheduleHow, scheduledWhen } from './said-plainly.js';
 import { scheduleItem, scheduledRow, mergeScheduled, keepRecent, readRecent, cancelQuestion, cancelledLine, scheduledLine, LIST_TITLE, NOTHING_SCHEDULED, PUBLISH_FIRST, CANCEL_YES, CANCEL_NO } from './scheduled-changes.js';
 import { makeSending, asksBeforeLeaving } from './sending.js';
-import { findEverywhere, replaceEverywhere, changedSinceText, previewText, noMatchText, replacedText } from './find-replace.js';
+import { findEverywhere, replaceEverywhere, changedSinceText, previewText, noMatchText, notSearchedText, replacedText } from './find-replace.js';
 import { aiAfter, aiOffered, noAiKey } from './ai-offered.js';
 import { DRAFT_BRANCH, draftSaveMessage, draftDeleteMessage, draftPublishedMessage, blobSha, draftOfPage, draftWords, draftOverDraft, DRAFT_DELETE_REFUSED } from './draft-state.js';
 import { resumedNote, draftWasPublished, noteIsStale } from './resumed-draft.js';
@@ -10319,9 +10319,10 @@ function findReplacePanel() {
       // reads or hears are matched: `left` counts the other places that hold
       // the word (addresses, style names, scripts), which are not changed.
       const branch = cfg.branch || 'main';
-      const { hits, left } = await findEverywhere({ gh: state.gh, repo: cfg.repo, branch, find, getFile,
+      const looked = await findEverywhere({ gh: state.gh, repo: cfg.repo, branch, find, getFile,
         onStep: ({ done, of }) => { status.textContent = `Scanning… ${done}/${of}`; } });
-      if (!hits.length) { status.textContent = noMatchText(find, left); return; }
+      const { hits, left } = looked, rest = notSearchedText(looked);
+      if (!hits.length) { status.textContent = noMatchText(find, left) + rest; return; }
       // The preview says what would happen before anything does: for each page how
       // many places, and the first few with the words around them, now and after.
       const shown = (s, word) => `${escapeHtml(s.pre)}<mark>${escapeHtml(word)}</mark>${escapeHtml(s.post)}`;
@@ -10331,7 +10332,7 @@ function findReplacePanel() {
           <div><span>Now</span> ${shown(s, find)}</div><div><span>After</span> ${shown(s, repl)}</div></div>`).join('')}
           ${h.count > h.samples.length ? `<small>and ${h.count - h.samples.length} more on this page</small>` : ''}</div>`).join('');
       const count = hits.reduce((n, h) => n + h.count, 0);
-      status.textContent = previewText(find, count, hits.length, left);
+      status.textContent = previewText(find, count, hits.length, left) + rest;
       const act = document.createElement('div');
       act.className = 'kiln-modal-actions kiln-fr-act';
       act.innerHTML = `<button class="kiln-btn-ghost" data-close>Cancel</button>
@@ -10344,7 +10345,7 @@ function findReplacePanel() {
           const thisPage = changed.find(c => c.path === state.page.path);
           if (thisPage) journalAdd({ type: 'compare', target: location.pathname, expect: djb2(thisPage.text), desc: 'Find & replace', sha: commit.sha });
           // The number said is the number of places really changed, not the number previewed.
-          status.textContent = replacedText(done, changed.length, left, !!thisPage);
+          status.textContent = replacedText(done, changed.length, left, !!thisPage) + rest;
           act.remove();
         } catch (err) {
           // A page changed since the preview read it: its words here are old, so they are not written. Preview again.

@@ -60,10 +60,20 @@ import { isNotice } from '../engine.js';
 /** No more pages than this are searched in one go. */
 export const FIND_PAGES_MAX = 100;
 
+const isPage = (t) => t.type === 'blob' && typeof t.path === 'string' && t.path.endsWith('.html');
+
+/** What was not searched, as a sentence to follow what was found; nothing when every page was. */
+export function notSearchedText({ pages, of, unread = [] }) {
+  const said = [];
+  if (of > pages) said.push(` Only the first ${pages} of the site’s ${of} pages were searched.`);
+  if (unread.length) said.push(` ${unread.slice(0, 3).join(', ')}${unread.length > 3 ? ` and ${unread.length - 3} more` : ''} could not be read (not saved as UTF-8), so ${unread.length === 1 ? 'it was' : 'they were'} left out.`);
+  return said.join('');
+}
+
 /** The pages of a repository's file listing that are searched, each with its version. */
 export function findPages(tree) {
   return ((tree && tree.tree) || [])
-    .filter(t => t.type === 'blob' && typeof t.path === 'string' && t.path.endsWith('.html'))
+    .filter(isPage)
     .map(t => ({ path: t.path, sha: t.sha }))
     .slice(0, FIND_PAGES_MAX);
 }
@@ -286,17 +296,18 @@ const listing = (gh, repo, branch) => gh.request('GET', `/repos/${repo}/git/tree
  * `onStep` is told { done, of } as each is read.
  */
 export async function findEverywhere({ gh, repo, branch, find, getFile, onStep = () => {} }) {
-  const pages = findPages(await listing(gh, repo, branch));
-  const hits = [];
+  const tree = await listing(gh, repo, branch), pages = findPages(tree);
+  const hits = [], unread = [];
   let left = 0;
   for (let i = 0; i < pages.length; i++) {
     onStep({ done: i + 1, of: pages.length });
-    const file = await getFile(gh, repo, pages[i].path, branch);
+    const file = await getFile(gh, repo, pages[i].path, branch).catch((err) => { if (err.code === 'NOT_UTF8') return null; throw err; });
+    if (!file) { unread.push(pages[i].path); continue; }
     const found = replaceWords(file.text, find, '');
     left += found.left;
     if (found.count) hits.push({ path: pages[i].path, count: found.count, left: found.left, samples: found.samples, text: file.text, sha: file.sha });
   }
-  return { pages: pages.length, hits, left };
+  return { pages: pages.length, of: ((tree && tree.tree) || []).filter(isPage).length, unread, hits, left };
 }
 
 /** The line that says a page changed between the preview and the replace. */
