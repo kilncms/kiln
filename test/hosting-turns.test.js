@@ -6,7 +6,7 @@ import worker from '../worker/index.js';
 import { sweepHosting, hostingRow } from '../worker/hosted.js';
 import { siteHasAccess } from '../worker/cloud.js';
 import { fakeKV, withFetch } from './worker-harness.js';
-import { cloudEnv, addSite } from './d1-fake.js';
+import { cloudEnv, addSite, d1Skip } from './d1-fake.js';
 import { fakeGitHub } from './github-fake.js';
 import { fakeCloudflare } from './cloudflare-fake.js';
 
@@ -19,7 +19,7 @@ for (const [when, step] of [
   ['while its files go up', (m, u) => m === 'POST' && /assets-upload-session$/.test(u)],
   ['as it is put on its address', (m, u) => m === 'PUT' && /\/workers\/scripts\/[^/]+$/.test(u)],
 ]) {
-  test(`a site removed ${when} does not stay on the web`, async () => {
+  test(`a site removed ${when} does not stay on the web`, { skip: d1Skip }, async () => {
     const cf = fakeCloudflare();
     const env = cloudEnv(fakeKV({ 'itok:ada/club': 'inst-token' }), { HOSTING_ACCOUNT_ID: cf.account, HOSTING_API_TOKEN: cf.token, HOSTING_SUBDOMAIN: 'kiln-sites', NOTIFY: { send: async () => ({}) } });
     const gh = fakeGitHub({ repo: 'ada/club', files: { 'index.html': '<title>Club</title><h1>Private words</h1>' } });
@@ -41,7 +41,7 @@ for (const [when, step] of [
 }
 
 for (const why of ['Cloudflare refuses them', 'Kiln was taken off their repositories']) {
-  test(`five sites that fail every time (${why}) do not hold up another site's copy`, async () => {
+  test(`five sites that fail every time (${why}) do not hold up another site's copy`, { skip: d1Skip }, async () => {
     const mode = why.startsWith('Kiln') ? 'gone' : 'refused';
     const cf = fakeCloudflare();
     const env = cloudEnv(fakeKV({}), { HOSTING_ACCOUNT_ID: cf.account, HOSTING_API_TOKEN: cf.token, HOSTING_SUBDOMAIN: 'kiln-sites' });
