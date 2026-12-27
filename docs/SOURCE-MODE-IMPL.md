@@ -1,8 +1,9 @@
-# Source Mode — implementation contracts (phase 1+2)
+# Source Mode: how it is built
 
-Companion to SOURCE-MODE-SPEC.md. The spec says WHAT; this pins the interfaces
-so worker, editor and CLI work can proceed in parallel without drift. If a
-contract here must change, change this file in the same commit.
+Internal design notes, kept because comments in the code cite them. The guide to using
+source mode is [source-mode.md](source-mode.md). SOURCE-MODE-SPEC.md says what source mode
+does; this file fixes the interfaces between the worker, the editor and the command-line
+tool. A change to one of them changes this file in the same commit.
 
 ## Deviation from the spec draft (final)
 
@@ -28,7 +29,7 @@ exports `SOURCE_ATTR` — use it, never the literal string.
 - `src/adapters/detect.js` — **yaml-free**; with `markdown.js` (which imports
   nothing), the only adapter modules the editor bundle may import besides pointer.js.
 
-## Worker endpoints (owner: worker workstream)
+## Worker endpoints
 
 All under the existing worker; auth = the same session resolution as `/presence`
 (admin `Authorization: Bearer` GitHub token, or `X-Kiln-Session` for invited
@@ -118,11 +119,11 @@ Where the contract above left room, these are the decisions now in code:
   head → the PUT (no sha) recreates it.
 - **Default commit messages:** `Kiln: update <file>`,
   `Kiln: revert <file> to <sha7>`, `Kiln: duplicate <file>`.
-- **For the CLI workstream:** cli/prepack.mjs's vendored worker file list needs
+- **For the command-line tool:** cli/prepack.mjs's vendored worker file list needs
   `worker/source.js` (new import of worker/index.js — a self-host deploy fails
   without it, same failure mode sanitize-guard.js had).
 
-## Editor behaviour (owner: editor workstream)
+## Editor behaviour
 
 - Feature-detect: no `[data-kiln-source]` on the page → not one new code path
   runs (§13). Never import yaml-splice/astro/index from the editor — only
@@ -581,7 +582,7 @@ is the contract now.
   bytes and none is larger than `MAX_REACT_MODULE_BYTES`. Otherwise the pass
   goes on as before, without shared lists.
 
-## CLI + fixtures + integration (owner: cli workstream)
+## CLI + fixtures + integration
 
 - Wizard: detection step via `detectGenerators` on the local file listing;
   §7.2 dialogue; source-mode selection records `mode: 'source', adapter: 'astro'`
@@ -596,7 +597,7 @@ is the contract now.
   + integration tests for spec §17.1 items not already covered by unit tests.
 - `integrations/astro/` — `@kilncms/astro` package: the explicit `kilnSource()`
   helper stamping `data-kiln-source` (+ `?type=`), `KILN_DISABLE=1` no-op,
-  README. Schema export (.kiln/schema.json) is phase 4 — document as such.
+  README.
 
 ## Config surface
 

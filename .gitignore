@@ -5,9 +5,6 @@ node_modules/
 .DS_Store
 .gstack/
 
-# generated screenshots / candidates (kept locally, not versioned)
-_gen/candidates/
-
 # editor / IDE / agent local state
 .claude/
 .vscode/

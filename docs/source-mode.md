@@ -1,6 +1,6 @@
 # Source mode: editing a site that a generator builds
 
-Back to the [README](../README.md). Setting it up on a self-hosted worker is in [self-hosting.md](self-hosting.md#a-site-a-generator-builds-source-mode); the full design is [SOURCE-MODE-SPEC.md](SOURCE-MODE-SPEC.md).
+Back to the [README](../README.md). Setting it up on a self-hosted worker is in [self-hosting.md](self-hosting.md#a-site-a-generator-builds-source-mode).
 
 On a plain HTML site, the HTML in your repo *is* the page. On an Astro site it
 isn't: the repo holds content files and the pages are generated from them at build
@@ -34,8 +34,9 @@ per field:
 <div {...kilnBody(entry)}><Content /></div>
 ```
 
-(The package is not on npm yet. Until it is, the wizard copies the helper into your
-project as `src/lib/kiln-astro.mjs`, and you import from that path.)
+(Install it with `npm install @kilncms/astro`. The setup wizard instead copies the same
+file into your project as `src/lib/kiln-astro.mjs`; then import from that path, and
+`npx github:kilncms/kiln#release update` offers a newer copy when there is one.)
 
 The wizard does the rest: run `npx github:kilncms/kiln#release` in a generator-built repo
 and it detects the generator, shows what it found ("Found astro.config.mjs and 63
@@ -147,4 +148,5 @@ Honest scope, today:
   Comments is not in the menu on such a page: nothing is offered there that
   would then be refused.
 
-The full design is [SOURCE-MODE-SPEC.md](SOURCE-MODE-SPEC.md).
+For people who work on Kiln's code: the design is in [SOURCE-MODE-SPEC.md](SOURCE-MODE-SPEC.md),
+and how it is built in [SOURCE-MODE-IMPL.md](SOURCE-MODE-IMPL.md).

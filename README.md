@@ -500,7 +500,7 @@ or write to hello@kilncms.com. [SECURITY.md](SECURITY.md) lists what matters mos
 | [kiln-mcp](mcp/README.md) | Letting an AI assistant edit the site safely |
 | [@kilncms/astro](integrations/astro/) | The Astro helper for source mode |
 | [Deleting what Kiln keeps](docs/deleting-data.md) | Where data lives and how each part is removed |
-| [Feature inventory](docs/FEATURE-INVENTORY.md) | Everything Kiln has, by part |
+| [Settings](ENVIRONMENTS.md) | Every setting of the sign-in service |
 | [kilncms.com/docs](https://kilncms.com/docs) | Every tool, with pictures |
 | [kilncms.com/how-it-works](https://kilncms.com/how-it-works) | Which sites work, and who runs what |
 | [kilncms.com/api](https://kilncms.com/api) | The API, for scripts and AI assistants |

@@ -29,7 +29,7 @@ export async function world(folder, sizeName) {
   const app = JSON.parse(readFileSync(join(resolve(folder), 'try.json'), 'utf8'));
   const size = SIZES[sizeName];
   const engine = process.env.BROWSER || 'chromium';
-  const pw = createRequire(import.meta.url)(process.env.PLAYWRIGHT_DIR || '/Users/shmergle/repos/atlcare.org/node_modules/playwright');
+  const pw = createRequire(import.meta.url)(process.env.PLAYWRIGHT_DIR || 'playwright');
   const browser = await pw[engine].launch();
   const phone = size.width < 600;
   const shots = join(resolve(folder), '..', 'shots');
