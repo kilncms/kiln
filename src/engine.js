@@ -83,6 +83,12 @@ function ancestorHasAttr(node, attr) {
   return false;
 }
 
+/** Where `srcset` and `sizes` stand in a tag, each with the space before it. `attrs` is parse5's map of places. */
+export function otherSizes(raw, attrs) {
+  return ['srcset', 'sizes'].map((name) => attrs?.[name]).filter(Boolean)
+    .map((at) => ({ start: at.startOffset - (/\s/.test(raw[at.startOffset - 1] || '') ? 1 : 0), end: at.endOffset }));
+}
+
 export function indexHtml(raw) {
   const doc = parse(raw, { sourceCodeLocationInfo: true });
   const fields = new Map();
@@ -141,6 +147,10 @@ export function indexHtml(raw) {
         }
       }
     }
+
+    // The other sizes of a picture (srcset) are other files of the same picture, and a browser takes one of them
+    // before src: they go when the picture is changed, or visitors would go on seeing the old one.
+    if (node.tagName === 'img') field.otherSizes = otherSizes(raw, loc.startTag?.attrs || loc.attrs);
 
     // Responsive images: if this swappable <img> sits inside a <picture>, record the
     // sibling <source> ranges so a src-swap can strip them. A <source srcset> would
@@ -239,6 +249,9 @@ export function applyEdits(raw, edits) {
         : edit.attr === 'style' ? safeStyle(edit.value)
         : String(edit.value);
       const range = field.attrs.get(edit.attr);
+      if (edit.attr === 'src' && field.otherSizes && field.has.get('src') !== attrVal) {
+        for (const at of field.otherSizes) splices.push({ start: at.start, end: at.end, text: '', key: edit.key });
+      }
       if (!range) {
         // Attribute doesn't exist in the source yet — insert it into the start tag.
         if (field.attrInsert === undefined) {

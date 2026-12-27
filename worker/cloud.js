@@ -116,6 +116,7 @@
 
 import { connectionHash, prospectsPage } from './prospects.js';
 import { addressOfAnother } from './whose-address.js';
+import { readBodyCapped } from './body.js';
 import { formsCloud, formsOn } from './forms.js';
 import { RUNBOOK_HTML } from './runbook.js';
 import { membersAreaOn, areaLook, areaSentence, switchOn, switchOff } from './members-area.js';
@@ -1823,7 +1824,7 @@ async function lookAtRepo(env, { sess, repo, origin, tools = {}, worker, now = D
         // Ready: what the commit "Add Kiln to this site" would add and change, by name, so the wizard can show it before
         // anything is made; with it, what "Mark a first pass of what can be edited" would mark (read only, as its GET).
         const publisher = plan.react ? publisherOf(o) : null;   // Lovable or Bolt shows the app itself: a change goes live when Publish is pressed there
-        prepare = plan.state === 'ready' || plan.state === 'prepared' ? { ...publicPlan(plan, { repo }), state: plan.state, ...(publisher ? { publish_in: publisher } : {}) } : { state: plan.state, sentence: prepareSentence(plan.state, { repo }) };
+        prepare = plan.state === 'ready' || plan.state === 'prepared' ? { ...publicPlan(plan, { repo }), state: plan.state, ...(publisher ? { publish_in: publisher } : {}) } : { state: plan.state, sentence: prepareSentence(plan.state, { repo, folder: plan.folder }) };
         if (plan.state === 'ready') {
           try {
             const fp = publicFirstPass(await planFirstPass({ token, repo, astroChange: true }), { repo });
@@ -4746,7 +4747,7 @@ export async function handleCloud(request, env, url, path, tools = {}) {
       }
       if (plan.state !== 'ready') {
         // A site this cannot take: say why, and what does take it.
-        const body = { ok: false, ...shown, error: prepareSentence(plan.state, { repo: site.repo, generator: plan.generator }), code: plan.state,
+        const body = { ok: false, ...shown, error: prepareSentence(plan.state, { repo: site.repo, generator: plan.generator, folder: plan.folder }), code: plan.state,
           ...(['built', 'too_big', 'astro_no_layout', 'astro_unusual', 'react_no_layout'].includes(plan.state) ? { command: SETUP_COMMAND } : {}) };
         return json(body, write ? 409 : 200);
       }
@@ -6202,7 +6203,10 @@ const idOf = (v) => (typeof v === 'string' ? v : v && typeof v === 'object' ? v.
  * fails leaves Stripe's next try to do it.
  */
 async function stripeWebhook(request, env) {
-  const bodyText = await request.text();
+  // A notice is a few KB. Read with a cap, since who sent it is known only once all of it is here.
+  const got = await readBodyCapped(request, 1024 * 1024);
+  if (got.tooLarge) return json({ error: 'too large' }, 413);
+  const bodyText = got.text;
   if (!(await verifyStripeSignature(request.headers.get('Stripe-Signature'), bodyText, env.STRIPE_WEBHOOK_SECRET))) {
     console.warn(JSON.stringify({ evt: 'webhook_rejected', provider: 'stripe', reason: env.STRIPE_WEBHOOK_SECRET ? 'bad or old signature' : 'no webhook secret configured', bytes: bodyText.length }));
     await noteSecurity(env, { kind: 'bad_signature', detail: 'stripe' });   // the security log (security-log.js)

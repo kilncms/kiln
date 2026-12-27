@@ -46,7 +46,7 @@ import {
   prepare as richPrepare, plan as richPlan, prepSentence, planSentence, keepSentence, sheetWords, KEEP_ATTR,
 } from './source-rich.js';
 import { pictureTarget, inlinePicture, pictureName, addressValue, placeSentence } from './source-media.js';
-import { collectionsOn, entryFileName, entryForm, entryValues, cannotSentence, draftRule, isDraft, orderRule, moveEntry, versionWords } from './source-entries.js';
+import { collectionsOn, entryFileName, entryOrder, entryForm, entryValues, cannotSentence, draftRule, isDraft, orderRule, moveEntry, versionWords } from './source-entries.js';
 import { pictureValue, pictureFileName } from '../adapters/pictures.js';
 import { fieldSchema, valueProblem, problemSentence, readSchemaDoc } from './source-schema.js';
 import { initPalette, openPalette, forgetPages } from './palette.js';
@@ -115,7 +115,7 @@ import { plainName, readableName } from './names.js';
 import { reachable, typing, isReachable, unreach, stripFocus, partLabel, lockedLabel, TOOL_NAMES, TOGGLES, arrowStep } from './keyboard.js';
 import { linkDialogCopy, LINK_NEEDS_WORDS, fullAddress } from './link-dialog.js';
 import { stillThere, restLine, withLastLive, lineLeaves, LIVE_STAYS, LIVE_STAYS_PHONE, PUBLISHED_NOT_SEEN, PUBLISHED_NOT_WATCHED, SHARED_NOT_PUBLISHED } from './went-live.js';
-import { listAsFile, ListLoss, LIST_NOT_WHOLE, LIST_NOT_WHOLE_DRAFT } from './list-as-file.js';
+import { listAsFile, ListLoss, LIST_NOT_WHOLE, LIST_NOT_WHOLE_DRAFT, plainPart, partAttr } from './list-as-file.js';
 import { holdsBlocks, BLOCK_CMDS, NO_LIST_HERE, NO_FORMAT_HERE, NO_LIST_TITLE, holdsBlockMarkup, inlineHtml, isBlockTag } from './one-paragraph.js';
 import { richHtml, headingsOf } from './paste-rich.js';
 import { newWords, newDetails } from './new-words.js';
@@ -872,7 +872,8 @@ async function checkForUpdate() {
   try {
     const cached = JSON.parse(readLS('kiln_update_check') || 'null');
     if (cached && Date.now() - cached.at < 6 * 3600 * 1000) {
-      if (cached.stale && cached.latest !== readLS('kiln_update_dismissed')) showUpdateNotice(cached.latest);
+      // Compared with the editor that runs now: it may have been brought up to date since the answer was kept.
+      if (cached.latest && isStale(mine, cached.latest) && cached.latest !== readLS('kiln_update_dismissed')) showUpdateNotice(cached.latest);
       return;
     }
     // What was released (the `release` branch), not whatever is on main.
@@ -2121,13 +2122,22 @@ function attachItemControls(container, key, item) {
   }
 
   // Drag to reorder (↑↓ still work; this is for mouse users)
+  let order = null;
   item.draggable = true;
   item.addEventListener('dragstart', (e) => {
     if (state.active) { e.preventDefault(); return; }
     e.dataTransfer.effectAllowed = 'move';
     item.classList.add('kiln-dragging');
+    order = [...container.children];
   });
-  item.addEventListener('dragend', () => item.classList.remove('kiln-dragging'));
+  // The blocks change places while one is dragged, so the order they are left in is what waits for Publish,
+  // wherever the mouse was let go: also in the gap between two blocks, where nothing is "dropped on".
+  item.addEventListener('dragend', () => {
+    item.classList.remove('kiln-dragging');
+    const now = [...container.children], was = order;
+    order = null;
+    if (was && (was.length !== now.length || was.some((el, i) => el !== now[i]))) stageContainer(container, key);
+  });
   item.addEventListener('dragover', (e) => {
     e.preventDefault();
     const dragging = container.querySelector('.kiln-dragging');
@@ -2136,10 +2146,7 @@ function attachItemControls(container, key, item) {
     const before = (e.clientY - r.top) < r.height / 2;
     container.insertBefore(dragging, before ? item : item.nextSibling);
   });
-  item.addEventListener('drop', (e) => {
-    e.preventDefault();
-    stageContainer(container, key);
-  });
+  item.addEventListener('drop', (e) => e.preventDefault());   // kept in dragend, which follows
 }
 
 /**
@@ -2314,8 +2321,11 @@ function addGalleryPhotos(container, key, add) {
   input.onchange = async () => {
     const files = [...input.files];
     if (!files.length) return;
-    try {
-      for (let i = 0; i < files.length; i++) {
+    // One that cannot be read does not take the others with it: those that are in the gallery wait for Publish.
+    let added = 0, tooBig = '';
+    const failed = [];
+    for (let i = 0; i < files.length; i++) {
+      try {
         setStatus(`Uploading photo ${i + 1}/${files.length}…`, 'saving');
         const scaled = await downscale(files[i]);
         const fig = document.createElement('figure');
@@ -2323,7 +2333,8 @@ function addGalleryPhotos(container, key, add) {
         img.alt = '';
         img.loading = 'lazy';
         if (cfg.sandbox) {
-          if (refusedByDemo(scaled)) return;
+          const no = tooBigForDemo(scaled.blob.size);
+          if (no) { tooBig = no; failed.push(files[i].name); continue; }
           img.src = `data:${scaled.type};base64,${scaled.base64}`;
         } else {
           const slug = files[i].name.replace(/\.[^.]+$/, '').toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'photo';
@@ -2344,18 +2355,24 @@ function addGalleryPhotos(container, key, add) {
         decorateField(img, 'gallery_photo');
         decorateField(cap, 'gallery_caption');
         attachItemControls(container, key, fig);
+        added++;
+      } catch (err) {
+        console.error('[kiln] gallery upload', files[i].name, err);
+        failed.push(files[i].name);
       }
-      stageContainer(container, key);
-      setStatus(`${files.length} photo${files.length > 1 ? 's' : ''} added. Publish to put them live`, 'saved');
-    } catch (err) {
-      console.error('[kiln] gallery upload', err);
-      setStatus(notDone('The photo upload did not go through.', err), 'error');
     }
+    if (added) stageContainer(container, key);
+    const said = added ? `${added} photo${added > 1 ? 's' : ''} added. Publish to put ${added > 1 ? 'them' : 'it'} live` : '';
+    if (!failed.length) setStatus(said, 'saved');
+    else setStatus(`${said && `${said}. `}Not added: ${failed.map((n) => `“${n}”`).join(', ')}. ${tooBig || 'This browser cannot open that kind of picture, or it is too big.'}`, 'error', { hold: 12000 });
   };
   input.click();
 }
 
-/** Structured add/edit for events — writes the canonical event block markup. */
+/** The day after `date` (YYYY-MM-DD). */
+const nextDay = (date) => new Date(Date.parse(`${date}T00:00:00Z`) + 86400e3).toISOString().slice(0, 10);
+
+/** Structured add/edit for events: a new one is written as Kiln's own block, and one that is there is changed where it stands. */
 function eventForm(container, key, item) {
   const cur = { title: '', date: '', start: '', end: '', loc: '', link: '', desc: '' };
   if (item) {
@@ -2402,18 +2419,25 @@ function eventForm(container, key, item) {
     // calendar renders it as all-day; a "…T00:00" value would show a bogus
     // "12:00 AM" chip (features.js only treats date-only values as all-day).
     const startAttr = start ? startIso : date;
-    const endIso = v('end') ? `${date}T${v('end')}` : '';
+    // An evening that ends after midnight ends on the next day.
+    const endIso = v('end') ? `${start && v('end') < start ? nextDay(date) : date}T${v('end')}` : '';
     const dateLabel = new Date(startIso).toLocaleDateString(undefined,
       { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
     const timeLabel = (iso) => new Date(iso).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
     const when = `<time datetime="${startAttr}">${escapeHtml(dateLabel)}${start ? ' · ' + escapeHtml(timeLabel(startIso)) : ''}</time>`
       + (endIso ? ` – <time datetime="${endIso}">${escapeHtml(timeLabel(endIso))}</time>` : '');
+    const link = v('link') ? safeUrl(fullAddress(v('link'))) : '';
+    const lines = {
+      loc: `<p class="kiln-ev-loc" data-cms="ev_loc">${escapeHtml(v('loc'))}</p>`,
+      desc: `<p class="kiln-ev-desc" data-cms="ev_desc">${escapeHtml(v('desc'))}</p>`,
+      link: `<p><a class="kiln-ev-link" href="${escapeHtml(link)}">More info →</a></p>`,
+    };
     const html = `
       <h3 class="kiln-ev-title" data-cms="ev_title">${escapeHtml(title)}</h3>
       <p class="kiln-ev-when">${when}</p>
-      ${v('loc') ? `<p class="kiln-ev-loc" data-cms="ev_loc">${escapeHtml(v('loc'))}</p>` : ''}
-      ${v('desc') ? `<p class="kiln-ev-desc" data-cms="ev_desc">${escapeHtml(v('desc'))}</p>` : ''}
-      ${v('link') ? `<p><a class="kiln-ev-link" href="${escapeHtml(safeUrl(v('link')))}">More info →</a></p>` : ''}`;
+      ${v('loc') ? lines.loc : ''}
+      ${v('desc') ? lines.desc : ''}
+      ${link ? lines.link : ''}`;
     let target = item;
     if (!target) {
       target = document.createElement('article');
@@ -2431,7 +2455,40 @@ function eventForm(container, key, item) {
         if (add) container.insertBefore(target, add); else container.appendChild(target);
       }
     }
-    target.innerHTML = html;
+    // An event that is there keeps everything the form does not ask about (a poster, a price): only what was changed
+    // in the form is changed in it.
+    if (item) {
+      const find = (sel) => target.querySelector(sel), at = { title: '.kiln-ev-title, h1, h2, h3, h4', loc: '.kiln-ev-loc', desc: '.kiln-ev-desc' };
+      const add = (piece, ...after) => {
+        const el = document.createRange().createContextualFragment(piece).firstElementChild;
+        const prev = after.map(find).find(Boolean)?.closest('p, h1, h2, h3, h4');
+        if (prev && target.contains(prev)) prev.after(el); else target.append(el);
+      };
+      if (title !== cur.title) { const h = find(at.title); if (h) h.textContent = title; else target.insertAdjacentHTML('afterbegin', `<h3 class="kiln-ev-title" data-cms="ev_title">${escapeHtml(title)}</h3>`); }
+      if (date !== cur.date || start !== cur.start || v('end') !== cur.end) {
+        const line = find('.kiln-ev-when'), times = target.querySelectorAll('time[datetime]');
+        if (line) line.innerHTML = when;
+        else if (times.length && !endIso === !times[1]) {   // the site's own way of writing it: the two times are changed where they stand
+          times[0].setAttribute('datetime', startAttr);
+          times[0].textContent = `${dateLabel}${start ? ' · ' + timeLabel(startIso) : ''}`;
+          if (endIso) { times[1].setAttribute('datetime', endIso); times[1].textContent = timeLabel(endIso); }
+        } else {
+          times.forEach((t) => t.remove());
+          add(`<p class="kiln-ev-when">${when}</p>`, at.title);
+        }
+      }
+      for (const [name, ...after] of [['loc', '.kiln-ev-when', at.title], ['desc', '.kiln-ev-loc', '.kiln-ev-when', at.title]]) {
+        if (v(name) === cur[name]) continue;
+        const el = find(at[name]);
+        if (!v(name)) el?.remove(); else if (el) el.textContent = v(name); else add(lines[name], ...after);
+      }
+      if (v('link') !== cur.link) {
+        const a = find('a.kiln-ev-link');
+        if (a && link) a.setAttribute('href', link);
+        else if (a) { const p = a.parentElement; a.remove(); if (p !== target && p.tagName === 'P' && !p.textContent.trim() && !p.children.length) p.remove(); }
+        else if (link) add(lines.link, '.kiln-ev-desc', '.kiln-ev-loc', '.kiln-ev-when', at.title);
+      }
+    } else target.innerHTML = html;
     target.querySelectorAll('[data-cms]').forEach(n => decorateField(n, n.getAttribute('data-cms')));
     attachItemControls(container, key, target);
     stageContainer(container, key);
@@ -2621,11 +2678,20 @@ function readBlock(el) {
   DOMPurify.sanitize(box, { ...CONTAINER_SANITIZE, IN_PLACE: true });
   if (box.childNodes.length !== 1 || box.children.length !== 1) return null;
   const root = box.firstElementChild;
-  const els = [root, ...root.querySelectorAll('[data-cms]')];
+  const plainOf = (e) => (e === root || e.hasAttribute('data-cms') ? null : plainPart(e.localName, (name) => e.getAttribute(name)));
+  const els = [root], plain = new Map();   // the block, its fields, and what an event's form fills in (list-as-file.js plainPart)
+  for (const e of root.querySelectorAll('[data-cms], .kiln-ev-when, .kiln-ev-link, time')) {
+    if (!e.hasAttribute('data-cms')) {
+      const as = plainOf(e);
+      if (!as || e.parentElement.closest('[data-cms]') || [...plain.keys()].some((p) => p.contains(e))) continue;
+      plain.set(e, as);
+    }
+    els.push(e);
+  }
   const parts = els.map((e, k) => {
-    const key = e.getAttribute('data-cms');
+    const key = e.getAttribute('data-cms') ?? plain.get(e) ?? null;
     const attrs = {};
-    for (const a of e.attributes) if (attrNameAllowed(a.name)) attrs[a.name] = a.value;
+    for (const a of e.attributes) if (partAttr(key, a.name)) attrs[a.name] = a.value;
     let own = null;
     if (key != null) {
       // the fields it holds are parts of their own
@@ -2899,6 +2965,7 @@ function showWaiting(key) {
       const file = back(src);
       if (!file) continue;
       img.setAttribute('data-kiln-src', src);
+      oneFile(img);
       img.src = `data:image/${/\.jpe?g$/i.test(src) ? 'jpeg' : /\.png$/i.test(src) ? 'png' : 'webp'};base64,${file}`;
     }
   }
@@ -3242,11 +3309,16 @@ function commitEdit(el, key) {
   if (unchanged) {
     if (state.pending.has(key)) {
       const prev = state.pending.get(key);
-      state.pending.delete(key);
-      el.classList.remove('kiln-modified');
+      // Only the words are as they were. What waits for the element itself (a link's new address) goes on waiting.
+      const { html: words, ...rest } = JSON.parse(JSON.stringify(prev));
+      const more = rest.attrs && Object.keys(rest.attrs).length ? rest : undefined;
+      if (more) state.pending.set(key, more);
+      else { state.pending.delete(key); el.classList.remove('kiln-modified'); }
       // Record the un-stage as a normal undo step so ⌘Z still restores it.
-      pushUndoEntry({ steps: [{ key, prevEntry: JSON.parse(JSON.stringify(prev)), nextEntry: undefined,
-        beforeHtml: prev.html, afterHtml: base }] });
+      if (!more || words !== undefined) {
+        pushUndoEntry({ steps: [{ key, prevEntry: JSON.parse(JSON.stringify(prev)), nextEntry: more && JSON.parse(JSON.stringify(more)),
+          beforeHtml: words, afterHtml: base }] });
+      }
     }
     state.active = null;
     // Drawn again whether or not a staged edit went: the count may hold words that were
@@ -3356,7 +3428,8 @@ function imageToolbar(img, key) {
   // spawns a fresh handle (showResizeNow), and treating it as an outside click
   // closed this toolbar after the first drag.
   const removeHandles = () => document.querySelectorAll('.kiln-img-handle').forEach(h => h.remove());
-  tb.querySelector('[data-act="done"]').onclick = (e) => { e.stopPropagation(); finish(); removeHandles(); };
+  // Done ends all of it: listening on for "a click elsewhere" put an undone description back at the next click.
+  tb.querySelector('[data-act="done"]').onclick = (e) => { e.stopPropagation(); finish(); removeHandles(); document.removeEventListener('click', away); };
   const away = (e) => {
     // the picture chooser is part of this toolbar's work: it stays for the description
     if (!tb.contains(e.target) && e.target !== img && !e.target.closest('.kiln-img-handle, #kiln-modal')) {
@@ -3422,6 +3495,28 @@ function enableImageDragResize(img, key, stage = true) {
   return handle;
 }
 
+/**
+ * A picture is about to show a file of its own. Its other sizes (srcset, and the sources of a <picture>) are files of
+ * the old one, and a browser takes them before src: the owner and every visitor would go on seeing the old picture.
+ */
+function oneFile(img) {
+  img.removeAttribute('srcset');
+  img.removeAttribute('sizes');
+  if (img.parentElement?.localName === 'picture') img.parentElement.querySelectorAll(':scope > source').forEach((s) => s.remove());
+}
+
+/** A GIF that moves: drawn again it would stand still, so its file is used as it is. */
+async function movingGif(file) {
+  if (file.type !== 'image/gif' || file.size > 12 * 1048576) return null;
+  const b = new Uint8Array(await file.arrayBuffer());
+  let frames = 0;
+  for (let i = 0; i + 2 < b.length && frames < 2; i++) if (b[i] === 0x21 && b[i + 1] === 0xf9 && b[i + 2] === 4) frames++;
+  if (frames < 2) return null;
+  let bin = '';
+  for (let i = 0; i < b.length; i += 0x8000) bin += String.fromCharCode(...b.subarray(i, i + 0x8000));
+  return { blob: file, base64: btoa(bin), ext: 'gif', type: 'image/gif' };
+}
+
 /** Load any URL (data:, blob:, /path) into an ImageBitmap. */
 async function urlToBitmap(url) {
   const res = await fetch(url, { cache: 'no-store' });
@@ -3441,7 +3536,8 @@ async function resampleToDisplay(img, key, cssWidth, stage = true) {
     master = safeUrl(master);
     // SVGs are vector — they scale losslessly, so there's nothing to re-sample.
     // Just set the display width and stage it.
-    if (/\.svg(\?|#|$)/i.test(master) || /^data:image\/svg/i.test(master)) {
+    // A GIF would stop moving: it keeps its file too.
+    if (/\.(?:svg|gif)(\?|#|$)/i.test(master) || /^data:image\/(?:svg|gif)/i.test(master)) {
       img.style.width = `${cssWidth}px`;
       img.style.height = 'auto';
       img.removeAttribute('data-kiln-master');
@@ -3478,6 +3574,7 @@ async function resampleToDisplay(img, key, cssWidth, stage = true) {
     if (refusedByDemo(scaled)) return;
     img.style.width = `${cssWidth}px`;
     img.style.height = 'auto';
+    oneFile(img);
     if (cfg.sandbox) {
       img.src = `data:${scaled.type};base64,${base64}`;
       if (stage) stageImageEl(img, key);
@@ -3491,7 +3588,10 @@ async function resampleToDisplay(img, key, cssWidth, stage = true) {
     // file queued IS the original: dropping it published data-kiln-master
     // pointing at a file that was never saved.
     const prev = img.getAttribute('data-kiln-src');
-    if (prev && safeUrl(prev) !== master) state.pendingBinaries.delete((cfg.root ? cfg.root.replace(/\/+$/, '') + '/' : '') + prev.replace(/^\//, ''));
+    // It is put aside, for the Undo that needs it again, and it stays while another picture on the page shows it (a copy of the block).
+    const gone = prev && safeUrl(prev) !== master ? (cfg.root ? cfg.root.replace(/\/+$/, '') + '/' : '') + prev.replace(/^\//, '') : null;
+    const shownToo = gone && [...document.querySelectorAll('img[data-kiln-src]')].some((i) => i !== img && i.getAttribute('data-kiln-src') === prev);
+    if (gone && !shownToo && state.pendingBinaries.has(gone)) { putAside.set(gone, state.pendingBinaries.get(gone)); state.pendingBinaries.delete(gone); }
     const name = `img-${Date.now().toString(36)}.${scaled.ext}`;
     const at = picturesAt(img);
     const repoPath = (cfg.root ? cfg.root.replace(/\/+$/, '') + '/' : '') + `${at}/${name}`;
@@ -3579,7 +3679,7 @@ function replaceImage(img, key) {
     modal,
     upload: () => pickImage(img, key, () => describeReplaced(img, key, oldAlt)),
     choose: (image) => {
-      if (!chooseSiteImage(img, key, image.url, { stagePending, stageContainer, safeUrl })) return;
+      if (!chooseSiteImage(img, key, image.url, { stagePending, stageContainer, safeUrl, oneFile })) return;
       setStatus(cfg.sandbox ? `“${image.name}” is in place. Publish to save it to your demo` : `“${image.name}” is in place. Publish to put it live`, 'saved');
       describeReplaced(img, key, oldAlt);
     },
@@ -3685,6 +3785,14 @@ function refusedByDemo(file) {
  * thrown away).
  */
 async function addImageWithMaster(img, key, file) {
+  const moving = await movingGif(file);
+  if (moving) {
+    if (cfg.sandbox && refusedByDemo(moving)) return;
+    img.removeAttribute('data-kiln-master');   // that was the original of the picture before
+    await stageImageSwap(img, key, moving, file.name, { 'data-kiln-master': '' });
+    showResizeNow(img, key);
+    return true;
+  }
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
   const cssW = Math.round(img.getBoundingClientRect().width) || 600;
   const bmp = await createImageBitmap(file);
@@ -3701,6 +3809,7 @@ async function addImageWithMaster(img, key, file) {
     const master = `/kiln-demo-master-${Date.now().toString(36)}`;   // a name for the picture in memory, not an address
     masterBitmaps.set(master, bmp);
     img.setAttribute('data-kiln-master', master);
+    oneFile(img);
     img.src = `data:${display.type};base64,${display.base64}`;
     img.classList.add('kiln-modified');
     const rpt = img.closest('[data-cms-repeat]');
@@ -3724,6 +3833,7 @@ async function addImageWithMaster(img, key, file) {
   const display = await bitmapToScaled(bmp, displayW);
   const dispUrl = `/${at}/img-${stamp}.${display.ext}`;
   stageBinary(root + `${at}/img-${stamp}.${display.ext}`, display.base64);
+  oneFile(img);
   img.src = URL.createObjectURL(display.blob);
   img.setAttribute('data-kiln-src', dispUrl);
   img.classList.add('kiln-modified');
@@ -3803,10 +3913,11 @@ async function resampleImage(img, key, maxDim) {
 
 /** Shared tail of every image swap: sandbox keeps a data URL; real sites upload
  *  to the repo, preview locally, and stage the future URL. */
-async function stageImageSwap(img, key, { blob, base64, ext }, originalName) {
+async function stageImageSwap(img, key, { blob, base64, ext }, originalName, more = {}) {
   if (cfg.sandbox) {
     if (refusedByDemo({ blob })) return;
     const dataUrl = `data:image/${ext === 'jpg' ? 'jpeg' : ext};base64,${base64}`;
+    oneFile(img);
     img.src = dataUrl;
     img.classList.add('kiln-modified');
     const rpt = img.closest('[data-cms-repeat]');
@@ -3825,12 +3936,13 @@ async function stageImageSwap(img, key, { blob, base64, ext }, originalName) {
   stageBinary(repoPath, base64);   // committed with Publish, not now
   // Show the LOCAL image immediately — the real URL only exists after the
   // next deploy, so pointing at it now would render a broken image.
+  oneFile(img);
   img.src = URL.createObjectURL(blob);
   img.setAttribute('data-kiln-src', urlPath);
   img.classList.add('kiln-modified');
   const repeat = img.closest('[data-cms-repeat]');
   if (repeat) stageContainer(repeat, repeat.getAttribute('data-cms-repeat'));
-  else stagePending(key, { attrs: { src: safeUrl(urlPath) } });
+  else stagePending(key, { attrs: { src: safeUrl(urlPath), ...more } });
   setStatus('Image added. Hit Publish to put it live', 'saved');
 }
 
@@ -3847,6 +3959,8 @@ function applyImageSize(img, key, val) {
 }
 
 async function downscale(file, maxDim = 1600) {
+  const moving = await movingGif(file);
+  if (moving) return moving;
   const bitmap = await createImageBitmap(file);
   const scale = Math.min(1, maxDim / Math.max(bitmap.width, bitmap.height));
   const canvas = document.createElement('canvas');
@@ -3930,13 +4044,17 @@ function uploadAnyFile() {
         const buf = new Uint8Array(await file.arrayBuffer());
         let bin = '';
         for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.subarray(i, i + 0x8000));
-        const safe = file.name.toLowerCase().replace(/[^a-z0-9.]+/g, '-');
+        // Its name, with something of its own after it: "меню.pdf" and "прайс.pdf" both came down to "-.pdf", and a new
+        // "menu.pdf" took the place of the one older links open.
+        const dot = file.name.lastIndexOf('.'), plain = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+        const end = dot > 0 ? plain(file.name.slice(dot + 1)) : '';
+        const safe = `${plain(dot > 0 ? file.name.slice(0, dot) : file.name).slice(0, 80) || 'file'}-${Date.now().toString(36)}${end && `.${end}`}`;
         const gated = inMembersArea(location.pathname);
         const dir = gated ? 'members/files' : 'assets/files';
         const repoPath = (cfg.root ? cfg.root.replace(/\/+$/, '') + '/' : '') + `${dir}/${safe}`;
         stageBinary(repoPath, btoa(bin));   // committed with Publish, not now
         setStatus(`${file.name} added ✓${gated ? ' (members-only)' : ''} It goes live with your next Publish`, 'saved');
-        resolve({ path: `/${dir}/${safe}`, name: file.name, size: file.size });
+        resolve({ path: `/${dir}/${safe}`, name: file.name, size: file.size, waits: repoPath });
       } catch (err) {
         console.error('[kiln] file upload', err);
         setStatus(notDone('The file was not uploaded.', err), 'error');
@@ -3978,7 +4096,12 @@ async function insertDocument(el, savedRange) {
     <div class="kiln-modal-actions">
       <button class="kiln-btn-ghost" data-close>Cancel</button>
       <button class="kiln-btn-publish" id="kiln-doc-go">Insert</button>
-    </div>`);
+    </div>`, { onClose: () => {
+    // Not inserted after all: the file does not wait for Publish either.
+    if (!up.waits || !state.pendingBinaries.delete(up.waits)) return;
+    refreshPublishButton();
+    setStatus(`${up.name} was not added.`, 'idle');
+  } });
   m.querySelector('#kiln-doc-go').onclick = () => {
     const label = escapeHtml(m.querySelector('#kiln-doc-label').value.trim() || up.name);
     const kind = m.querySelector('input[name="kiln-doc-kind"]:checked').value;
@@ -4876,8 +4999,10 @@ async function sendSuggestionFromSheet(note) {
  * about to be committed, as one string.
  */
 async function commitStagedFiles(haystack, { prune = true } = {}) {
-  if (!state.pendingBinaries.size) return;
   const named = (path) => { const base = path.split('/').pop(); return !!base && haystack.includes(base); };
+  // A file that was put aside and is named after all goes with the rest: a page never names a file that was not saved.
+  for (const [path, base64] of putAside) if (!state.pendingBinaries.has(path) && named(path)) { state.pendingBinaries.set(path, base64); putAside.delete(path); }
+  if (!state.pendingBinaries.size) return;
   // A publish of everything: what nothing names is dropped. A publish of a
   // few fields (Page settings) commits what they name and leaves the rest queued.
   if (prune) {
@@ -4963,7 +5088,8 @@ async function publishNow(opts = {}) {
   const partialKeys = new Set();
   for (const key of state.pending.keys()) {
     let el = null;
-    try { el = document.querySelector('[data-cms="' + key + '"]'); } catch { el = null; }
+    const at = CSS.escape(key);
+    try { el = document.querySelector(`[data-cms="${at}"], [data-cms-repeat="${at}"]`); } catch { el = null; }
     if (el && el.closest('[data-cms-partial]')) partialKeys.add(key);
   }
   const localEdits = [], partialEdits = [];
@@ -4985,7 +5111,7 @@ async function publishNow(opts = {}) {
   // we're about to write since we loaded the page, ask before overwriting.
   // (Different-field edits merge automatically — editFile re-applies our edits
   // by key against the fresh source.)
-  const looked = localEdits.length ? await confirmOverwrites(localEdits) : {};
+  const looked = localEdits.length || partialEdits.length ? await confirmOverwrites([...localEdits, ...partialEdits]) : {};
   if (!looked) return;
 
   // Each list is written from the file's own text. One that cannot be, without
@@ -5001,7 +5127,7 @@ async function publishNow(opts = {}) {
     catch (err) { setStatus(stopped(err) || notDone(RESTORE_NOT_READ, err), 'error'); return; }
   }
   const startText = restoring ? restoring.text : state.page.text;
-  try { if (startText) editsForFile(startText, localEdits, lists); }
+  try { if (startText) editsForFile(startText, [...localEdits, ...partialEdits], lists); }
   catch (err) {
     if (err instanceof ListLoss) { setStatus(LIST_NOT_WHOLE(readableName(err.key)), 'error'); return; }
     console.warn('[kiln] the lists could not be read before publishing', err);
@@ -5095,7 +5221,7 @@ async function publishNow(opts = {}) {
         if (result && !result.unchanged) record.restoring = restoring;
       }
     }
-    if (partialEdits.length) await publishPartials(partialEdits, noteMsg);
+    if (partialEdits.length) await publishPartials(partialEdits, noteMsg, lists);
     sharedDone = true;
     // Retire only the keys we published and that are unchanged since the snapshot.
     // Anything the user edited (or added) during the commit stays pending and keeps
@@ -5331,22 +5457,19 @@ async function confirmOverwrites(localEdits) {
         <div class="kiln-modal-actions">
           <button class="kiln-btn-ghost" id="kiln-conf-reload">Reload &amp; review (keeps your edits)</button>
           <button class="kiln-btn-publish" id="kiln-conf-mine">Publish mine anyway</button>
-        </div>`);
+        </div>`, { onClose: () => resolve(false) });   // put away, with Esc or ✕ or beside it: nothing is published
       // Looking again: what the file holds now is what these edits rest on, so the question does not come back after the reload.
       m.querySelector('#kiln-conf-reload').onclick = () => {
         state.before = reviewed(priorHere(), { path: state.page.path, sha: fresh.sha, keys: conflicted, values: values() });
         savePendingToStorage(); location.reload();
       };
-      m.querySelector('#kiln-conf-mine').onclick = () => { m.remove(); resolve({ values: values() }); };
-      m.addEventListener('click', (e) => {
-        if (e.target === m || e.target.closest('[data-close]')) resolve(false);
-      });
+      m.querySelector('#kiln-conf-mine').onclick = () => { resolve({ values: values() }); m._kilnClose(); };
     });
   } catch { return {}; /* the look could not be made: the write does the comparing */ }
 }
 
 /** Apply shared-partial edits to every page that carries those keys, in one commit, made on the very files that were read (commitFresh). */
-async function publishPartials(edits, noteMsg = '') {
+async function publishPartials(edits, noteMsg = '', lists = new Map()) {
   // As many pages as one change of the site holds at a time (menu-save.js); an edit that is there already is no edit, so a second press goes on where the first one stopped.
   const slow = patient(state.gh, { onWait: () => setStatus(WAITS, 'saving') }), done = new Set();
   for (let more = true; more; ) {
@@ -5355,7 +5478,7 @@ async function publishPartials(edits, noteMsg = '') {
       const tree = await list(), files = [];
       pages = menuPages(tree, done);
       for (const path of pages) {
-        const file = await read(path, tree.tree.find(t => t.path === path).sha), { html, applied } = applyEdits(file.text, edits);
+        const file = await read(path, tree.tree.find(t => t.path === path).sha), { html, applied } = applyEdits(file.text, editsForFile(file.text, edits, lists));
         if (applied.length && html !== file.text) files.push({ path, text: (file.bom ? '\ufeff' : '') + html });
       }
       return { files, more: menuPages(tree, new Set([...done, ...pages])).length > 0, message: noteMsg || `Update shared content on ${files.length} page${files.length > 1 ? 's' : ''} (via Kiln)` };
@@ -6110,7 +6233,9 @@ async function readRichText(parsed) {
   return typeof data.value === 'string' ? data.value : String(data.value ?? '');
 }
 
+let richTurn = 0;   // which box was asked for last: a text is read from its file first, and another box may be opened meanwhile
 async function startRichSource(el, ref, parsed) {
+  const turn = ++richTurn;
   if (sourceActive && sourceActive.el !== el) commitSourceEdit({ away: true });
   if (state.active) commitEdit(state.active, state.active.getAttribute('data-cms'));
   const f = state.sourceFields.get(ref);
@@ -6122,6 +6247,11 @@ async function startRichSource(el, ref, parsed) {
     catch (err) {
       console.warn('[kiln] could not read', parsed.path, err);
       setStatus(prepSentence('unreadable'), 'error', { hold: 9000 });
+      return;
+    }
+    if (turn !== richTurn || sourceActive || state.active) {   // the person went on to another box: it stays theirs
+      f.richRead = text;
+      if (turn === richTurn) setStatus('', 'idle');
       return;
     }
     // Matched against the page as it was before any edit staged here; the
@@ -6786,6 +6916,8 @@ function scheduleEntry(file, title, rule, over) {
     const at = m.querySelector('#kiln-es-at').value;
     const said = m.querySelector('#kiln-es-said');
     if (!at) return;
+    const go = m.querySelector('#kiln-es-go');
+    go.disabled = true;   // a second press would make a second schedule
     said.textContent = 'Scheduling…';
     try {
       const data = await whileSending(() => ask('/schedule', { method: 'POST', body: { repo: cfg.repo, branch: cfg.branch || 'main', at: new Date(at).toISOString(),
@@ -6793,6 +6925,7 @@ function scheduleEntry(file, title, rule, over) {
         source: { adapter: cfg.adapter || 'astro', file, edits: [{ pointer: `/frontmatter/${rule.name}`, value: !rule.value, type: 'boolean', add: true }] } } }));
       said.textContent = `Scheduled: it goes on the site ${new Date(data.at).toLocaleString()}. You can close this.`;
     } catch (err) {
+      go.disabled = false;
       said.textContent = stopped(err, 'scheduled') || notDone('Nothing was scheduled.', err);
     }
   };
@@ -6856,6 +6989,7 @@ async function newEntryPanel({ collection = null, copyOf = null, title = '' } = 
       try {
         const r = await whileSending(() => entryCall('/source/create', { file, fields, ...(copyOf && { copyOf }) }));
         col.files.push(r.file);
+        (col.made ||= []).push(r.file);
         m._kilnClose();
         const committed = [{ file: r.file, sha: r.commit.sha, parent: r.commit.parent, refs: [], created: true }];
         rememberBuild(committed);
@@ -6894,33 +7028,52 @@ async function entriesPanel(collection = null) {
   try {
     const tree = await state.gh.request('GET', `/repos/${cfg.repo}/git/trees/${encodeURIComponent(cfg.branch || 'main')}?recursive=1`);
     const pre = col.folder ? `${col.folder}/` : '';
-    files = (tree.tree || []).filter(t => t.type === 'blob' && t.path.startsWith(pre) && /\.(md|mdx|markdown)$/i.test(t.path)).map(t => t.path).slice(0, 60);
+    files = entryOrder((tree.tree || []).filter(t => t.type === 'blob' && t.path.startsWith(pre) && /\.(md|mdx|markdown)$/i.test(t.path)).map(t => t.path), col.made);
   } catch (err) { list.textContent = stopped(err) || 'The entries could not be read just now. Try again in a moment.'; return; }
   if (!files.length) { list.textContent = 'There are no entries in this collection yet.'; return; }
-  const read = [];
-  for (let i = 0; i < files.length; i += 6) {
-    read.push(...await Promise.all(files.slice(i, i + 6).map(f => readEntry(f).then(r => ({ file: f, fields: r.fields })).catch(() => ({ file: f, fields: {} })))));
-    if (!m.isConnected) return;
-  }
-  const rules = await entryRules(col.name, [...new Set(read.flatMap(r => Object.keys(r.fields)))]);
-  read.sort((a, b) => Number(isDraft(rules.draft, b.fields)) - Number(isDraft(rules.draft, a.fields)) || String(a.fields.title || a.file).localeCompare(String(b.fields.title || b.file)));
   list.textContent = '';
-  for (const r of read) {
-    const row = document.createElement('div');
-    row.className = 'kiln-inv-row';
-    const name = document.createElement('span');
-    const strong = document.createElement('strong');
-    strong.textContent = String(r.fields.title || readableName(r.file.split('/').pop().replace(/\.[^.]+$/, '')));
-    const small = document.createElement('small');
-    small.textContent = rules.draft ? (isDraft(rules.draft, r.fields) ? 'Draft' : 'On the site') : r.file.split('/').pop();
-    name.append(strong, small);
-    const open = document.createElement('button');
-    open.className = 'kiln-btn-ghost';
-    open.textContent = 'Open';
-    open.onclick = () => openEntryPanel(r.file);
-    row.append(name, open);
-    list.append(row);
-  }
+  const more = document.createElement('button');
+  more.className = 'kiln-btn-ghost';
+  more.onclick = () => showEntries();
+  let from = 0;
+  // A long collection comes in parts: each entry's file is read for its title and its draft mark.
+  const showEntries = async () => {
+    const part = files.slice(from, from + 60);
+    more.disabled = true;
+    more.textContent = 'Reading the entries…';
+    list.append(more);
+    const read = [];
+    for (let i = 0; i < part.length; i += 6) {
+      read.push(...await Promise.all(part.slice(i, i + 6).map(f => readEntry(f).then(r => ({ file: f, fields: r.fields })).catch(() => ({ file: f, fields: {} })))));
+      if (!m.isConnected) return;
+    }
+    from += part.length;
+    const rules = await entryRules(col.name, [...new Set(read.flatMap(r => Object.keys(r.fields)))]);
+    read.sort((a, b) => Number(isDraft(rules.draft, b.fields)) - Number(isDraft(rules.draft, a.fields)) || String(a.fields.title || a.file).localeCompare(String(b.fields.title || b.file)));
+    more.remove();
+    for (const r of read) {
+      const row = document.createElement('div');
+      row.className = 'kiln-inv-row';
+      const name = document.createElement('span');
+      const strong = document.createElement('strong');
+      strong.textContent = String(r.fields.title || readableName(r.file.split('/').pop().replace(/\.[^.]+$/, '')));
+      const small = document.createElement('small');
+      small.textContent = rules.draft ? (isDraft(rules.draft, r.fields) ? 'Draft' : 'On the site') : r.file.split('/').pop();
+      name.append(strong, small);
+      const open = document.createElement('button');
+      open.className = 'kiln-btn-ghost';
+      open.textContent = 'Open';
+      open.onclick = () => openEntryPanel(r.file);
+      row.append(name, open);
+      list.append(row);
+    }
+    if (from < files.length) {
+      more.disabled = false;
+      more.textContent = `Show more (${files.length - from} left)`;
+      list.append(more);
+    }
+  };
+  await showEntries();
 }
 
 /** History for a page built from content files: each file's versions, a preview, and a way back. */
@@ -7481,6 +7634,7 @@ async function publishSource(note = '', opts = {}) {
       continue;
     }
     anyOk = true;
+    entryRead.delete(g.file);   // an entry's box reads its file again: it has just changed
     const appliedRefs = new Set(matchAppliedRefs(g, data.applied));
     const done = [];
     for (const ref of g.refs) {
@@ -7497,6 +7651,7 @@ async function publishSource(note = '', opts = {}) {
         const rf = state.sourceFields?.get(ref);
         if (v.md && rf) { rf.richRead = v.value; rf.richPrep = null; rf.richHtml = v.html; rf.richWords = v.words; }
         if (rf?.picture) { rf.read = v.value; rf.shownDisplay = v.display; }
+        else if (rf?.hidden) rf.read = v.value;
         syncSourceDom(ref);
       }
     }
@@ -13439,6 +13594,7 @@ async function restoreSaved(saved, kept, signedInAgain, quiet = false, prior = n
         catch { break; }
       }
       img.setAttribute('data-kiln-src', url);
+      oneFile(img);
       img.src = preview;
     }
   }

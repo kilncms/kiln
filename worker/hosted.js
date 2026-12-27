@@ -36,6 +36,7 @@
 import { noteSecurity } from './security-log.js';
 import { noteProblem } from './problems.js';
 import { hold, noteUntil } from './gates.js';
+import { readBodyCapped } from './body.js';
 import { hostingOn, siteName, siteAddress, deploySite, removeSite, hostingSentence, HostingError, isPreviewBranch, previewAlias, previewName, BUILT_BRANCH, buildShown, buildFailed, leftOutShown } from './hosting.js';
 import { closingsOwed, finishClosing, forgetClosing, gateAnswers, shut, shutSince } from './members-area.js';
 import { gh, refPath, VIA_KILN } from './prepare.js';
@@ -62,6 +63,7 @@ const NEWEST = 'newest';                     // in `wanted_sha`: the branch has 
 const OWED_A_MINUTE = 5;                     // sites publishOwed copies in one run at most
 const COPY_FORM = 1;                         // raise it when what we add to every copy changes (1: the page for an address that is not there)
 const RETRY_AFTER_MS = 2 * 60 * 1000;        // a failed copy is tried again this long after it failed
+const ORPHAN_AFTER_MS = 10 * 60 * 1000;      // a hosting record with no site is cleared away when nothing has changed it for this long
 const SWEEP_PUBLISH = 5;                     // copies one sweep makes at most
 const SWEEP_BUILDS = 10;                     // built sites that wait for a build, looked at in one sweep at most
 const SWEEP_LOOK = 20;                       // repositories one sweep looks at for a change nobody announced
@@ -265,15 +267,19 @@ export async function publishSite(env, { site, token, wanted = null, onlyNew = f
         console.warn(JSON.stringify({ evt: 'hosting_failed', repo: site.repo, name: row.name, reason, detail: e instanceof HostingError ? e.detail : String(e?.message || e).slice(0, 300) }));
         if (reason === 'overtaken') return { state: 'busy' };   // the copy that has the lock now records how the site stands; after a shut gate the one that closes the area does (publishOwed, finishClosing)
         await noteProblem(env, { kind: 'hosting_failed', site_id: site.id, detail: reason });   // the problem tally (problems.js)
-        await save(env, site.id, { state: 'failed', reason, ...(wanted && !row.wanted_sha ? { wanted_sha: wanted } : {}) });
+        await save(env, site.id, { state: 'failed', reason, checked_at: Date.now(), ...(wanted && !row.wanted_sha ? { wanted_sha: wanted } : {}) });   // looked at: the sweep takes the others first
         break;
       }
+      // Removed while its copy ran: what has just gone up comes down again, and nothing is written down for it.
+      if (!(await stillASite(env, site.id))) return await comesDownAgain(env, { site, name: row.name });
       await record(env, { site, row, out });
       // Shut in the very moment this copy, which has the pages, went up: its gate is shut as well, and the copy without them comes next.
       if (out.state === 'live' && out.members === 'on' && await shutSince(env, site.id, round)) await shut(env, site);
       sent += out.sent || 0;
+      const name = row.name;
       row = await hostingRow(env, site.id);
-      if (!row || row.state === MOVED || row.state === PARKED || row.state === 'removing') break;
+      if (!row || (row.state === 'removing' && !(await stillASite(env, site.id)))) return await comesDownAgain(env, { site, name });
+      if (row.state === MOVED || row.state === PARKED || row.state === 'removing') break;
       const asked = row.wanted_sha || null;
       const newer = await newerThan(out, { token, repo: site.repo, asked });
       const again = n < COPIES_AT_ONCE && Date.now() - began < COPY_AGAIN_MS && sent <= COPY_AGAIN_SENT;
@@ -304,6 +310,28 @@ export async function publishSite(env, { site, token, wanted = null, onlyNew = f
     try { if (lock) await lock.drop(); } catch { /* it runs out by itself */ }
   }
 }
+/** Is the site still on Kiln? Remove takes its hosting down first and its row a moment later, so both are looked at. */
+async function stillASite(env, siteId) {
+  const row = await env.kiln_cloud.prepare('SELECT s.id, h.state FROM sites s JOIN hosting h ON h.site_id = s.id WHERE s.id = ?').bind(siteId).first();
+  return !!row && row.state !== 'removing';
+}
+/** A site that was removed while its copy went up: no Worker stays public with nobody who could take it down. The sweep does it when Cloudflare does not answer now. */
+async function comesDownAgain(env, { site, name }) {
+  try {
+    await removeSite(env, name);
+    await env.kiln_cloud.prepare('DELETE FROM hosting WHERE site_id = ?').bind(site.id).run();
+  } catch (e) {
+    console.warn(JSON.stringify({ evt: 'hosting_remove_failed', name, why: 'removed_meanwhile', detail: String(e?.detail || e?.message || e).slice(0, 200) }));
+    const now = Date.now();
+    try {
+      await env.kiln_cloud.prepare("INSERT INTO hosting (site_id, name, url, state, created_at, updated_at) VALUES (?,?,?,'removing',?,?) ON CONFLICT(site_id) DO UPDATE SET state = 'removing', updated_at = excluded.updated_at")
+        .bind(site.id, name, siteAddress(env, name), now, now).run();
+    } catch { /* the log line above is what is left */ }
+  }
+  console.log(JSON.stringify({ evt: 'hosting_not_up', repo: site.repo, name, reason: 'site_removed' }));
+  return { state: 'failed', reason: 'site_removed', error: hostingSentence('site_removed') };
+}
+
 /** Write down how one look at a site went (`out` is deploySite's answer, `row` the record before it). What was asked for is not touched here. */
 async function record(env, { site, row, out }) {
   // What is on record about the build of a site Astro builds. A site that is
@@ -638,7 +666,10 @@ export async function handleGithubWebhook(request, env, ctx, tools) {
   const json = (obj, status = 200) => new Response(JSON.stringify(obj), { status, headers: { 'Content-Type': 'application/json' } });
   // With no secret set, nothing can be verified: the route does not exist.
   if (!env.GH_WEBHOOK_SECRET) return json({ error: 'not found' }, 404);
-  const body = await request.text();
+  // GitHub sends 25 MB at most. Read with that cap, since who sent it is known only once all of it is here.
+  const got = await readBodyCapped(request, 25 * 1024 * 1024);
+  if (got.tooLarge) return json({ error: 'too large' }, 413);
+  const body = got.text;
   const given = String(request.headers.get('X-Hub-Signature-256') || '');
   const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(env.GH_WEBHOOK_SECRET), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
   const expected = `sha256=${hex(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(body)))}`;
@@ -758,7 +789,8 @@ export async function sweepHosting(env, { installationToken, hasAccess, endsAt =
   } catch { return { published, looked, editors, cared }; }   // migration 0005 has not reached this database
 
   for (const r of rows) {
-    if (r.state !== 'removing') continue;
+    // Marked for removal, or left with no site at all (one removed while its first copy was still going up).
+    if (r.state !== 'removing' && (r.id || now - Number(r.updated_at) < ORPHAN_AFTER_MS)) continue;
     try { await removeSite(env, r.name); await env.kiln_cloud.prepare('DELETE FROM hosting WHERE name = ?').bind(r.name).run(); }
     catch (e) { console.warn(JSON.stringify({ evt: 'hosting_remove_failed', name: r.name, detail: String(e?.detail || e?.message || e).slice(0, 200) })); }
   }
@@ -812,9 +844,11 @@ export async function sweepHosting(env, { installationToken, hasAccess, endsAt =
   // Not a site that moved to its own host: nothing is published for it, and nothing is committed into its repository.
   const live = rows.filter(r => r.state !== 'removing' && r.state !== MOVED && r.state !== PARKED && r.id && hasAccess(r));
   const owed = live.filter(r => !done.has(r.id) && ((r.wanted_sha && r.wanted_sha !== r.commit_sha) || ((r.state === 'failed' || r.state === 'starting') && now - Number(r.updated_at) > RETRY_AFTER_MS)));
+  // A site Kiln cannot reach has had its turn all the same: those looked at longest ago come first, so it goes to the back.
+  const turnTaken = async (r) => { try { await env.kiln_cloud.prepare('UPDATE hosting SET checked_at = ? WHERE site_id = ?').bind(now, r.id).run(); } catch { /* the next run comes to it first again */ } };
   for (const r of owed.slice(0, SWEEP_PUBLISH)) {
     const token = await installationToken(env, r.repo);
-    if (!token) continue;
+    if (!token) { await turnTaken(r); continue; }
     const out = await publishSite(env, { site: r, token, onlyNew: true });
     done.add(r.id);
     if (out.state === 'live' && out.deployed_at !== r.deployed_at) published++;
@@ -841,7 +875,7 @@ export async function sweepHosting(env, { installationToken, hasAccess, endsAt =
   for (const r of live.filter(x => !done.has(x.id) && (x.state === 'live' || x.state === 'waiting')).slice(0, SWEEP_LOOK)) {   // not 'ended': its owner puts it back
     if (published >= SWEEP_PUBLISH) break;
     const token = await installationToken(env, r.repo);
-    if (!token) continue;
+    if (!token) { await turnTaken(r); continue; }
     looked++;
     let head = null;
     try {

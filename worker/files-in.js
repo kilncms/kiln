@@ -49,7 +49,7 @@
  * Nothing in this file ever deletes, renames or transfers a repository.
  */
 import { gh, refPath, kilnConfigFile } from './prepare.js';
-import { previewPattern, LIMITS } from './hosting.js';
+import { previewPattern, LIMITS, isHidden } from './hosting.js';
 import { keepsReady, keepToken, forgetKeepToken, startKept } from './keeps.js';
 
 const CONFIG_FILE = 'assets/kiln-config.js';
@@ -161,8 +161,10 @@ export function cleanPath(raw) {
   while (p.startsWith('./')) p = p.slice(2);
   const parts = p.split('/');
   if (parts.some(s => s === '..' || s === '.' || s === '')) return { refuse: 'bad_path' };
-  if (parts.some(s => s.startsWith('.') || QUIET.has(s))) return { skip: 'hidden', path: p };
+  if (isHidden(parts) || parts.some(s => QUIET.has(s))) return { skip: 'hidden', path: p };
   if (p.length > 300 || parts.length > 20 || parts.some(s => AWKWARD.test(s))) return { skip: 'name', path: p };
+  // In the public folder /.well-known/ a file often has no ending (Apple Pay's proof of a domain, the apps that open a link).
+  if (parts[0] === '.well-known' && !extensionOf(p)) return { path: p };
   if (!(TYPES.has(extensionOf(p)) || (parts.length === 1 && TOP_SETTINGS.has(p)))) return { skip: 'type', path: p };
   return { path: p };
 }

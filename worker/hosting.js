@@ -152,20 +152,26 @@ const TYPES = {
   ppsx: 'application/vnd.openxmlformats-officedocument.presentationml.slideshow', odt: 'application/vnd.oasis.opendocument.text', ods: 'application/vnd.oasis.opendocument.spreadsheet', odp: 'application/vnd.oasis.opendocument.presentation',
 };
 const extensionOf = (path) => { const name = String(path).split('/').pop(); const dot = name.lastIndexOf('.'); return dot > 0 ? name.slice(dot + 1).toLowerCase() : ''; };
-export const contentType = (path) => TYPES[extensionOf(path)] || 'application/octet-stream';
+/** What a file is sent as. Those in /.well-known/ often have no ending: text, or for Apple's list of apps JSON. */
+export const contentType = (path) => TYPES[extensionOf(path)]
+  || (!/^\/?\.well-known\//.test(path) ? 'application/octet-stream' : /\/apple-app-site-association$/.test(path) ? 'application/json' : 'text/plain; charset=utf-8');
 
 // Not part of the website: anything hidden, packages, and the folder Cloudflare
 // Pages reads its functions from (they are programs, not pages, and a hosted
 // site runs none).
-const SKIP_TOP = new Set(['node_modules', 'functions']);
+const PROGRAM = new Set(['js', 'mjs', 'cjs', 'jsx', 'ts', 'mts', 'cts', 'tsx', 'json', 'wasm', 'toml', 'sql', 'map', 'md']);
+/** A program in the top folder functions/. A page, a picture or a style there is the site's own: a hall's "Functions" page, say. */
+const isFunction = (parts) => parts[0] === 'functions' && parts.length > 1 && (PROGRAM.has(extensionOf(parts.join('/'))) || !extensionOf(parts.join('/')));
+/** Hidden files are not the website, apart from the public folder /.well-known/: who may use a domain with Apple Pay, which app opens a link, whom to tell of a fault. */
+export const isHidden = (parts) => parts.some((p, i) => p.startsWith('.') && !(i === 0 && p === '.well-known' && parts.length > 1));
 const SETTINGS = new Set(['_headers', '_redirects', '_routes.json']);
 
 /**
  * Which of a repository's files are the website, from GitHub's own listing
  * (`entries`: { path, type, sha, size, mode }). The whole repository is the
  * site, as it is on a host that publishes a repository as it stands. Left out:
- * hidden files and folders, node_modules, functions/, and the three settings
- * files. A file Cloudflare would refuse, for its size or its name, is left out
+ * hidden files and folders (not /.well-known/), node_modules, the programs in
+ * functions/, and the three settings files. A file Cloudflare would refuse, for its size or its name, is left out
  * and named: it refuses the whole list for one of them.
  */
 export function publishedFiles(entries) {
@@ -174,8 +180,7 @@ export function publishedFiles(entries) {
   for (const e of entries || []) {
     if (e.type !== 'blob') continue;
     const parts = String(e.path).split('/');
-    if (parts.some(p => p.startsWith('.')) || parts.includes('node_modules')) continue;
-    if (SKIP_TOP.has(parts[0])) continue;
+    if (isHidden(parts) || parts.includes('node_modules') || isFunction(parts)) continue;
     if (parts.length === 1 && SETTINGS.has(parts[0])) {
       if (parts[0] === '_headers') headers = e;
       if (parts[0] === '_redirects') redirects = e;
@@ -803,6 +808,7 @@ export function hostingSentence(code, { repo = 'the repository', planEnded = nul
     case 'too_big': return `This site has more files than Kiln's hosting takes on by itself. Write to hello@kilncms.com and we will look at it with you.`;
     case 'no_access': return 'The Kiln app is not installed on that repository yet, or it was removed, so Kiln cannot read the site\'s files.';
     case 'not_set_up': return 'Hosting is not switched on for this service yet.';
+    case 'site_removed': return 'This site was removed while it was being put up, so it was taken down again.';
     case 'move_unfinished': return 'The move to your own host was not finished within 21 days of subscribing, so the temporary address stopped showing the site. Its files are kept. You can carry on moving it, or press Change plan under Plan and choose Kiln Cloud + hosting to have it back up.';
     case 'trial_ended': return `Kiln took this site down from its hosting because the free days ran out. ${kept ? "Kiln keeps your site's files." : 'Your repository is untouched.'} ${paid ? 'Now that the site is subscribed, press the button to put it up again.' : 'To put the site back, subscribe and then press the button to put it up.'}`;
     case 'plan_ended': return `Kiln took this site down from its hosting because its plan ended${Number(planEnded) ? ` on ${dayWords(Number(planEnded), timeZone)}` : ''}. ${kept ? "Kiln keeps your site's files." : 'Your repository still has everything.'} ${paid ? 'Now that the site is subscribed again, press the button to put it up.' : 'To put the site back, subscribe again and then press the button to put it up.'}`;

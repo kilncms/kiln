@@ -99,7 +99,7 @@ const GH = 'https://api.github.com';
 const UA = 'kiln-auth-worker';
 // Reported by /healthz for the editor's capability handshake (§13). Keep in
 // step with package.json "version" when cutting a release.
-const WORKER_VERSION = '0.22.3';
+const WORKER_VERSION = '0.22.4';
 
 import { runAutoNotes, stopNotesPage, stopNotes } from './auto-notes.js';
 import { autoNotesMode } from './engage.js';
@@ -5200,7 +5200,7 @@ function apiPageFilter(tree, paths) {
   for (const e of tree || []) {
     if (!e || e.type !== 'blob' || typeof e.path !== 'string') continue;
     if (!isHtmlPath(e.path)) continue;
-    if (e.path.startsWith('_templates/') || e.path.startsWith('functions/')) continue;
+    if (e.path.startsWith('_templates/')) continue;
     if (isSensitivePath(e.path) || !pathInScope(e.path, paths)) continue;
     pages.push(e.path);
     if (pages.length >= 500) break;
@@ -5415,8 +5415,9 @@ function isSensitivePath(p) {
   // Code that a host EXECUTES at the edge or at build time — an editor writing
   // any of these escalates from content into running code / deploy hijack.
   // Matched at ANY path depth (not just root) so nested build dirs can't slip by.
-  //   Cloudflare Pages Functions, advanced-mode worker, Jekyll plugins.
-  if (/(^|\/)functions\//.test(lower) || /(^|\/)_worker\.js$/i.test(lower) || /(^|\/)_plugins\//.test(lower)) return true;
+  //   Cloudflare Pages Functions, advanced-mode worker, Jekyll plugins. Pages and pictures in a folder of that name
+  //   (a hall's "Functions" page) are run by nobody: they are content, and pass the content guard like any other.
+  if ((/(^|\/)functions\//.test(lower) && !/\.(html?|png|jpe?g|gif|webp|avif|pdf)$/.test(lower)) || /(^|\/)_worker\.js$/i.test(lower) || /(^|\/)_plugins\//.test(lower)) return true;
   //   Host build/deploy config (Netlify, Vercel, Cloudflare, GitLab, Docker, npm scripts, Jekyll…)
   if (/(^|\/)(netlify\.toml|vercel\.json|wrangler\.toml|dockerfile|procfile|package\.json|package-lock\.json|_config\.ya?ml|gemfile|now\.json|render\.yaml)$/i.test(lower)) return true;
   //   Any CI/workflow YAML, and dotfiles that change tooling.

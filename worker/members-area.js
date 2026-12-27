@@ -179,7 +179,7 @@ export const SIGN_IN_SCRIPT = `(function () {
 })();`;
 
 const escAttr = (s) => String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
-const beforeBodyEnds = (html, text) => { const at = html.toLowerCase().lastIndexOf('</body>'); return at < 0 ? `${html}\n${text}\n` : `${html.slice(0, at)}${text}\n${html.slice(at)}`; };
+const beforeBodyEnds = (html, text) => { const at = [...html.matchAll(/<\/body>/gi)].pop()?.index ?? -1; return at < 0 ? `${html}\n${text}\n` : `${html.slice(0, at)}${text}\n${html.slice(at)}`; };
 
 /** A page with nothing of the site's look, for a site none of whose pages can be read apart from its own words. */
 const barePage = (title, body) => `<!doctype html>

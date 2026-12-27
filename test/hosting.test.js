@@ -297,3 +297,11 @@ test('hosting: a copy that ends writes one line with its size, and never a token
   assert.deepEqual({ ...second, ms: 0 }, { evt: 'hosting_copied', repo: 'ada/club', files: 8, sent: 0, bytes: 0, groups: 0, largest: 0, ms: 0 }, 'a copy with nothing new says so');
   for (const l of lines) for (const secret of ['inst-token', w.cf.token, site['index.html']]) assert.ok(!l.includes(secret), 'no token and no contents in a line');
 });
+
+test('hosting: a folder of pages called "functions" and what stands under .well-known are part of the website', () => {
+  const e = (path) => ({ path, type: 'blob', sha: 'c'.repeat(40), size: 10 });
+  const out = publishedFiles(['index.html', 'functions/index.html', 'functions/room.jpg', 'functions/_middleware.js', 'functions/api/x.ts',
+    '.well-known/security.txt', '.well-known/apple-developer-merchantid-domain-association', '.well-known/.git/x', '.git/config'].map(e));
+  assert.deepEqual(out.files.map(f => f.path), ['/.well-known/apple-developer-merchantid-domain-association', '/.well-known/security.txt',
+    '/functions/index.html', '/functions/room.jpg', '/index.html']);
+});

@@ -171,3 +171,10 @@ test('the new-entry box from the real fixture\'s schema: title and date, the des
   assert.deepEqual(draftRule({ doc, collection: 'posts' }), { name: 'draft', value: true });
   assert.equal(orderRule({ doc, collection: 'posts' }), 'order');
 });
+
+test('the entries list reads what is new first', async () => {
+  const { entryOrder } = await import('../src/editor/source-entries.js');
+  const at = (n) => `src/content/posts/${n}.md`;
+  assert.deepEqual(entryOrder(['about', '2024-01-02-old', 'b', '2026-12-01-new', 'zebra'].map(at), [at('zebra')]).map(p => p.split('/').pop()),
+    ['zebra.md', '2026-12-01-new.md', '2024-01-02-old.md', 'about.md', 'b.md']);
+});

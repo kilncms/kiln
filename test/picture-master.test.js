@@ -30,8 +30,9 @@ const main = readFileSync(path.join(ROOT, 'src', 'editor', 'main.js'), 'utf8');
 const resample = main.slice(main.indexOf('async function resampleToDisplay('), main.indexOf('function stageImageEl('));
 
 test('a drag never drops the upload that the picture names as its original', () => {
-  assert.match(resample, /const prev = img\.getAttribute\('data-kiln-src'\);\n\s+if \(prev && safeUrl\(prev\) !== master\) state\.pendingBinaries\.delete\(/);
-  assert.doesNotMatch(resample, /if \(prev\) state\.pendingBinaries\.delete\(/);
+  assert.match(resample, /const gone = prev && safeUrl\(prev\) !== master \? /);
+  // and it is put aside for Undo, and stays while a copy of the block shows it
+  assert.match(resample, /if \(gone && !shownToo && state\.pendingBinaries\.has\(gone\)\) \{ putAside\.set\(gone, state\.pendingBinaries\.get\(gone\)\); state\.pendingBinaries\.delete\(gone\); \}/);
   // one drop only, and the original is named before it
   assert.equal((resample.match(/state\.pendingBinaries\.delete\(/g) || []).length, 1);
   assert.ok(resample.indexOf("img.setAttribute('data-kiln-master', master)") < resample.indexOf('state.pendingBinaries.delete('));

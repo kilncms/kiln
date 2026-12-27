@@ -35,7 +35,8 @@
  *   { html,    the block as the editor would write it by itself (cleaned)
  *     lost,    true when cleaning took something out of it
  *     parts }  the block's own element first, then every `data-cms` element
- *              in it, in order. Each: { key, html, own, attrs, inside } where
+ *              in it and every place an event's form fills in (plainPart),
+ *              in order. Each: { key, html, own, attrs, inside } where
  *              key is null for a block that is not itself a field, `html` is
  *              its inside, `own` is its inside with the fields it holds
  *              emptied, `attrs` the attributes a tool may set, and `inside`
@@ -43,7 +44,7 @@
  */
 
 import { parseFragment, defaultTreeAdapter, html as H } from 'parse5';
-import { attrNameAllowed, safeUrl, safeStyle, attrValueRange, emitAttrValue, VOID_TAGS } from '../engine.js';
+import { attrNameAllowed, safeUrl, safeStyle, attrValueRange, emitAttrValue, otherSizes, VOID_TAGS } from '../engine.js';
 
 /** What the editor says when a list cannot be written without losing something. */
 export const LIST_NOT_WHOLE = (name) => `Nothing was published. The list “${name}” holds something that Kiln cannot write back exactly as it is, so publishing would have changed more than you did. Your edits are still here. Reload the page and make the change again. If you see this again, that list has to be changed in the page’s file.`;
@@ -53,6 +54,20 @@ export const LIST_NOT_WHOLE_DRAFT = (name) => `The draft was not saved. The list
 export class ListLoss extends Error {
   constructor(key) { super(`the list "${key}" cannot be written without loss`); this.name = 'ListLoss'; this.key = key; }
 }
+
+/**
+ * An event's day and time and its link are no fields, and the event's form changes them (eventForm). So that such a
+ * change is seen, and written where it stands, they are parts of the block too, by these names. `attr(name)` is the
+ * element's attribute, or null. One that is inside a field, or inside another of these, is no part of its own.
+ */
+export function plainPart(tag, attr) {
+  const cls = ` ${attr('class') || ''} `;
+  if (cls.includes(' kiln-ev-when ')) return '~when';
+  if (tag === 'a' && cls.includes(' kiln-ev-link ')) return '~link';
+  return tag === 'time' && attr('datetime') != null ? '~time' : null;
+}
+/** The attributes of a part that may differ from the file's: what a tool may set, and the day a time stands for. */
+export const partAttr = (key, name) => attrNameAllowed(name) || (key === '~time' && name === 'datetime');
 
 const context = (tag) => defaultTreeAdapter.createElement(String(tag || 'div').toLowerCase(), H.NS.HTML, []);
 const blank = (s) => !/\S/.test(s);
@@ -77,24 +92,29 @@ function locate(tag, raw) {
   if (!root) return null;
   const out = [];
   let whole = true;
-  const visit = (node, isRoot) => {
+  const visit = (node, isRoot, inside = false) => {
     if (!node.tagName) return;
     const cms = node.attrs.find(a => a.name === 'data-cms');
-    if (isRoot || cms) {
+    const plain = isRoot || cms || inside ? null : plainPart(node.tagName, (name) => node.attrs.find(a => a.name === name)?.value ?? null);
+    if (isRoot || cms || plain) {
       const loc = node.sourceCodeLocation, st = loc && loc.startTag;
       if (!st) { whole = false; return; }
       const tagText = raw.slice(st.startOffset, st.endOffset);
       const attrs = new Map();
       for (const [name, a] of Object.entries(st.attrs || {})) attrs.set(name, { start: a.startOffset, end: a.endOffset, value: attrValueRange(raw, a) });
       out.push({
-        key: cms ? cms.value : null,
+        key: cms ? cms.value : plain,
         start: st.startOffset,
         inner: VOID_TAGS.has(node.tagName) ? null : { start: st.endOffset, end: loc.endTag ? loc.endTag.startOffset : loc.endOffset },
         attrInsert: st.endOffset - (tagText.endsWith('/>') ? 2 : 1),
         attrs,
+        // the picture's other sizes, which go when the picture is changed (engine.js says why)
+        others: node.tagName !== 'img' ? [] : [...otherSizes(raw, st.attrs),
+          ...(node.parentNode?.tagName === 'picture' ? node.parentNode.childNodes : []).filter(s => s.tagName === 'source' && s.sourceCodeLocation)
+            .map(s => ({ start: s.sourceCodeLocation.startOffset, end: s.sourceCodeLocation.endOffset }))],
       });
     }
-    for (const c of node.childNodes || []) visit(c, false);
+    for (const c of node.childNodes || []) visit(c, false, inside || !!cms || !!plain);
   };
   visit(root, true);
   return whole ? out : null;
@@ -118,8 +138,9 @@ function writeParts(tag, raw, now, was) {
     if (l.start < writtenUntil) continue;
     for (const name of new Set([...Object.keys(n.attrs || {}), ...Object.keys(w.attrs || {})])) {
       const to = (n.attrs || {})[name], from = (w.attrs || {})[name];
-      if (to === from || !attrNameAllowed(name)) continue;
+      if (to === from || !partAttr(n.key, name)) continue;
       const at = l.attrs.get(name);
+      if (name === 'src' && to !== undefined) for (const o of l.others) splices.push({ start: o.start, end: o.end, text: '' });
       if (to === undefined) {
         // taken off: the attribute goes, with the space before it
         if (at) splices.push({ start: at.start - (/\s/.test(raw[at.start - 1] || '') ? 1 : 0), end: at.end, text: '' });

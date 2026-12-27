@@ -194,6 +194,15 @@ test('pageFileCandidates mapping', () => {
   assert.deepEqual(pageFileCandidates('/', 'demo'), ['demo/index.html']);
 });
 
+test('a picture that is changed no longer offers the old one in other sizes', () => {
+  const html = `<img data-cms="hero" data-cms-attr="src" src="/old.jpg" srcset="/old-400.jpg 400w, /old.jpg 800w" sizes="(max-width: 600px) 100vw, 50vw" alt="x">`;
+  assert.equal(applyEdits(html, [{ key: 'hero', attr: 'src', value: '/new.webp' }]).html,
+    `<img data-cms="hero" data-cms-attr="src" src="/new.webp" alt="x">`);
+  // its description or its size alone: the same picture, in all its sizes
+  assert.ok(applyEdits(html, [{ key: 'hero', attr: 'alt', value: 'A jar' }]).html.includes('srcset="/old-400.jpg 400w'));
+  assert.ok(applyEdits(html, [{ key: 'hero', attr: 'src', value: '/old.jpg' }, { key: 'hero', attr: 'style', value: 'width: 200px' }]).html.includes('srcset='));
+});
+
 test('swapping an <img> inside a <picture> strips the shadowing <source> siblings', () => {
   const html = `<picture><source type="image/webp" srcset="old.webp"><img data-cms="hero" data-cms-attr="src" src="old.jpg" alt="x"></picture>`;
   const r = applyEdits(html, [{ key: 'hero', attr: 'src', value: 'new.webp' }]);

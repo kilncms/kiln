@@ -730,7 +730,13 @@ export async function formsPublic(request, env, { now = Date.now() } = {}) {
   if (!entry.ok) {
     // Refused for a field this visitor's page may not have: the page carries a list the form no longer honours.
     // Counted by the form (the problem tally), so the dashboard can tell the owner; the editor offers the fix.
-    if (entry.behind) { try { await noteProblem(env, { kind: BEHIND_KIND, site_id: form.site_id, detail: form.id, at: now }); } catch { /* counted or not, the answer is the same */ } }
+    // Nobody has been checked to be a person yet, so one connection is counted three times an hour at most.
+    if (entry.behind) {
+      try {
+        const from = await connectionKey(env, form.site_id, request.headers.get('CF-Connecting-IP') || 'unknown', now);
+        if (await take(db, `${from}:behind`, { most: 3, until: now + HOUR, now })) await noteProblem(env, { kind: BEHIND_KIND, site_id: form.site_id, detail: form.id, at: now });
+      } catch { /* counted or not, the answer is the same */ }
+    }
     return refuse(entry.code, 400, entry.label || '', entry.name || '');
   }
   const page = pageOf(firstOf(values, PAGE_FIELD), request.headers.get('Referer'));
@@ -758,9 +764,14 @@ export async function formsPublic(request, env, { now = Date.now() } = {}) {
   const sendKey = SEND_KEY.test(sent) ? `fsent:${form.id}:${sent}` : '';
   let row = null;
   try {
-    if (!(await take(db, `fday:${form.site_id}`, { most: ENTRIES_PER_DAY, until: now + DAY, now }))) return refuse('busy', 429);
+    // Turned away because the site is full, for the day or altogether: counted by the form, so its owner is told (fullCounts).
+    const full = async (code) => {
+      try { await noteProblem(env, { kind: FULL_KIND, site_id: form.site_id, detail: form.id, at: now }); } catch { /* counted or not, the answer is the same */ }
+      return refuse(code, 429);
+    };
+    if (!(await take(db, `fday:${form.site_id}`, { most: ENTRIES_PER_DAY, until: now + DAY, now }))) return await full('busy');
     const kept = Number((await db.prepare('SELECT COUNT(*) AS n FROM form_entries WHERE site_id = ?').bind(form.site_id).first())?.n) || 0;
-    if (kept >= MOST_KEPT) return refuse('busy', 429);
+    if (kept >= MOST_KEPT) return await full('closed');
     if (sendKey && !(await take(db, sendKey, { most: 1, until: now + DAY, now }))) {
       try { await giveBack(db, `fday:${form.site_id}`); } catch { /* the day's count is one too high */ }
       return thanked();
@@ -1181,11 +1192,16 @@ export const BEHIND_DAYS = 30;
  * the form that is too old (checkEntry's `behind`), from the problem tally: Map<form id, { count, last_at }>. null
  * where the tally is off (PROBLEM_TALLY) or cannot be read: the dashboard then says nothing, never "none".
  */
-async function behindCounts(env, db, siteId, now) {
+const behindCounts = (env, db, siteId, now) => countsByForm(env, db, BEHIND_KIND, siteId, now);
+/** The tally's kind for an entry turned away because the site had taken all it takes in a day, or keeps as many as it can. */
+export const FULL_KIND = 'form_full';
+/** For each form of a site, the entries turned away in the last BEHIND_DAYS days because the site was full: as behindCounts. */
+const fullCounts = (env, db, siteId, now) => countsByForm(env, db, FULL_KIND, siteId, now);
+async function countsByForm(env, db, kind, siteId, now) {
   if (!problemsOn(env)) return null;
   try {
     const { results } = await db.prepare('SELECT detail, SUM(count) AS n, MAX(last_at) AS last FROM problem_tally WHERE kind = ? AND site_id = ? AND day >= ? GROUP BY detail')
-      .bind(BEHIND_KIND, siteId, easternDay(now - BEHIND_DAYS * DAY)).all();
+      .bind(kind, siteId, easternDay(now - BEHIND_DAYS * DAY)).all();
     return new Map((results || []).map(r => [String(r.detail), { count: Number(r.n) || 0, last_at: Number(r.last) || null }]));
   } catch { return null; }
 }
@@ -1213,10 +1229,10 @@ export async function formsCloud(request, env, url, path, sess, { now = Date.now
       const stops = await stopsFor(db, sess.account_id, recipients);
       // Asked only where forms are on and the site has one. Each form's `updated_at` is the mark a save sends back as `was`.
       const counting = formsOn(env) && (results || []).length > 0;
-      const behind = counting ? await behindCounts(env, db, site.id, now) : null;
+      const behind = counting ? await behindCounts(env, db, site.id, now) : null, full = counting ? await fullCounts(env, db, site.id, now) : null;
       return out({ ok: true, on: formsOn(env), recipients_on: extra, keep_days: FORM_KEEP_DAYS, most_recipients: extra ? MOST_RECIPIENTS : 0, owner_mail: await ownerMail(env, sess.account_id),
-        ...(counting ? { behind_counted: !!behind, behind_days: BEHIND_DAYS } : {}),
-        forms: (results || []).map(r => ({ ...formOut(env, url, r, recipients.filter(x => x.form_id === r.id), stops), ...(behind ? { behind: behind.get(r.id) || { count: 0, last_at: null } } : {}) })) });
+        ...(counting ? { behind_counted: !!behind, behind_days: BEHIND_DAYS, most_a_day: ENTRIES_PER_DAY } : {}),
+        forms: (results || []).map(r => ({ ...formOut(env, url, r, recipients.filter(x => x.form_id === r.id), stops), ...(behind ? { behind: behind.get(r.id) || { count: 0, last_at: null } } : {}), ...(full ? { full: full.get(r.id) || { count: 0, last_at: null } } : {}) })) });
     }
 
     if (path === '/cloud/forms' && write) {

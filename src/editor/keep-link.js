@@ -42,7 +42,7 @@ export function wholeLink(html) {
   const open = opens[0];
   if (!/\shref\s*=\s*["']?[^"'\s>]/i.test(open)) return null;
   const start = s.indexOf(open);
-  const end = s.toLowerCase().lastIndexOf('</a>');
+  const end = [...s.matchAll(/<\/a>/gi)].pop()?.index ?? -1;   // in the text itself: a lower-case copy is longer where it holds an İ
   if (end < start) return null;
   const before = s.slice(0, start), after = s.slice(end + 4);
   if (words(before) || words(after) || /<img\b/i.test(before + after)) return null;

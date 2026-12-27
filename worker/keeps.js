@@ -460,7 +460,7 @@ export async function startKept(env, { accountId, from = '', name, worker, by = 
     await env.KILN.put(hour, String(started + 1), { expirationTtl: 2 * 3600 });
     // One new id for both: the repository's name ends with the start of the site's id.
     id = crypto.randomUUID();
-    stays = true;   // from here on a repository may have been made, so this start is counted whatever follows
+    stays = true;   // from here on a repository may have been made, so this start is counted, unless GitHub answers that it was not
     made = await makeRepo(env, token, { name: called, id });
     if (!made.private) throw new KeepError('not_private', `${made.repo} was made, and GitHub does not say it is private`);
     // An empty one keeps GitHub's first commit and nothing else: whoever asked for it fills it, settings file and all.
@@ -482,6 +482,8 @@ export async function startKept(env, { accountId, from = '', name, worker, by = 
     console.warn(JSON.stringify({ evt: 'keep_start_failed', code: (e && e.code) || 'error', repo: made ? made.repo : null, detail }));
     await noteProblem(env, { kind: 'setup_failed', repo: made ? made.repo : null, detail: 'keep_start' });   // the problem tally (problems.js)
     if (!made) {
+      // GitHub said no, so nothing was made: the person is told to try again, and the try is not one of their starts.
+      if (!(e && e.maybe)) stays = false;
       if (e && e.maybe) { try { await note(`Kiln may have made ${e.maybe} and no site uses it`, [`Started by: ${by}`, `What went wrong: ${detail}`, 'Look for the repository on GitHub. If it is there, no site uses it and it may be removed by hand.']); } catch { /* logged above */ } }
       return refusal('not_started');
     }

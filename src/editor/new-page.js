@@ -100,8 +100,10 @@ function withKiln(html, files) {
   if (!hasEditor) { lines.push(`<script src="${attr(editor)}" defer></script>`); added.push('editor'); }
   if (!lines.length) return { html, added };
   // The settings go in front of the editor that reads them; both go at the end of the body.
-  let at = hasEditor ? hasEditor.index : seen.toLowerCase().lastIndexOf('</body>');
-  if (at === -1) at = seen.toLowerCase().lastIndexOf('</html>');
+  // Looked for in the text itself: in a lower-case copy of it the letter İ is two characters, and every place after one is off.
+  const last = (re) => [...seen.matchAll(re)].pop()?.index ?? -1;
+  let at = hasEditor ? hasEditor.index : last(/<\/body>/gi);
+  if (at === -1) at = last(/<\/html>/gi);
   if (at === -1) return { html: html + (!html || html.endsWith('\n') ? '' : '\n') + lines.join('\n') + '\n', added };
   return { html: linesBefore(html, at, lines), added };
 }

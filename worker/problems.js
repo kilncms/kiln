@@ -42,11 +42,13 @@
  *   form_page_behind     an entry refused because the visitor's page has a copy of the form that is too old
  *                        (forms.js): the form's id. Counted for the site's owner, who is shown it in the
  *                        dashboard; one of PROBLEM_KINDS_WHEN_SEEN, listed for the operator only once seen
+ *   form_full            an entry turned away because the site had taken all it takes in a day, or keeps as many as
+ *                        it can (forms.js): the form's id. Shown to the owner like the one above
  */
 
 export const PROBLEM_KINDS = Object.freeze(['publish_failed', 'signin_not_finished', 'email_not_sent', 'copy_failed', 'setup_failed', 'domain_failed', 'hosting_failed']);
 /** Kinds that are counted like the others and are on the operator's page only once one was seen (problemsPage lists every kind it finds). */
-export const PROBLEM_KINDS_WHEN_SEEN = Object.freeze(['form_page_behind']);
+export const PROBLEM_KINDS_WHEN_SEEN = Object.freeze(['form_page_behind', 'form_full']);
 export const PROBLEM_KEEP_DAYS = 400;
 export const PROBLEM_PAGE_DAYS = 14;
 export const PROBLEM_ROWS_MAX = 500;

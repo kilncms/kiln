@@ -82,13 +82,14 @@ export function formatSize(bytes) {
 
 /**
  * Point an image at a picture that is already on the site and stage that.
- * deps: { stagePending(key, patch), stageContainer(container, key), safeUrl(url) }.
+ * deps: { stagePending(key, patch), stageContainer(container, key), safeUrl(url), oneFile(img) }.
  * Nothing here can queue a file: this module is not given the means to.
  */
 export function chooseSiteImage(img, key, url, deps) {
   const ref = deps.safeUrl(url);
   if (!ref) return false;
   img.removeAttribute('data-kiln-src');          // an upload waiting to be published is no longer the picture
+  deps.oneFile?.(img);
   img.setAttribute('src', ref);
   img.setAttribute('data-kiln-master', ref);     // the file itself is the largest version there is
   img.classList.add('kiln-modified');

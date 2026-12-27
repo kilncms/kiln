@@ -194,14 +194,16 @@ function tagAt(text, at) {
  */
 function tagsIn(text, { except = new Set(), whole = false, budget = { read: 0 } } = {}) {
   const tokens = [];
-  const lower = whole ? text.toLowerCase() : '';
   for (const { index } of text.matchAll(TAG_START)) {
     if (except.has(index)) continue;
     const tag = tagAt(text, index);
     let end = index;
     if (whole && (tag?.tagName === 'script' || tag?.tagName === 'style')) {
-      end = lower.indexOf('</' + tag.tagName, index);
-      if (end === -1) end = text.length;
+      // In the text itself, never in a lower-case copy of it: there the letter İ is two characters, so every place
+      // after one is off, and with a counted number of them a script added to the owner's was not seen.
+      const close = new RegExp('</' + tag.tagName, 'gi');
+      close.lastIndex = index;
+      end = close.exec(text)?.index ?? text.length;
     }
     budget.read += (tag ? tag.length : LONGEST_TAG) + end - index + EACH_TAG;
     if (budget.read > MOST_READ) { tokens.push(UNREAD); break; }

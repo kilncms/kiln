@@ -6983,6 +6983,112 @@ async function ownSite(browser, size, { files, css = '', name = 'own', more = nu
 }
 
 /**
+ * What a visitor gets after Publish ("what is published"): on the page every one of these looked done, and what was
+ * written was something else. An event moved to another day, a picture with several sizes replaced, a picture made
+ * smaller twice and taken back once, a link's new address looked at again, two documents whose names hold no Latin
+ * letter, and, with a mouse, a card let go in the gap between two others.
+ */
+async function runPublished(browser, size) {
+  const scope = `${size.width}x${size.height} what is published`;
+  const PIC = `data:image/svg+xml;base64,${Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="800" height="600"><rect width="800" height="600" fill="#b44"/></svg>').toString('base64')}`;
+  const wrap = (main) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Mill</title><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/mill.css"></head><body><main>${main}<p id="foot">The end.</p></main><script src="/assets/kiln-config.js"></script><script src="/assets/kiln.js" defer></script></body></html>`;
+  const own = await ownSite(browser, size, { name: 'published', css: 'body{margin:0;font:18px/1.6 Georgia,serif}main{padding:90px 6vw 260px}img{max-width:100%;height:auto}.card{min-height:100px;margin:0 0 60px;border:1px solid #ccc}', files: {
+    'event.html': wrap(`<div data-cms-repeat="ev" data-kiln-events><article class="kiln-event"><h3 class="kiln-ev-title" data-cms="ev_title">Spring fair</h3>
+      <p class="kiln-ev-when"><time datetime="2027-03-05T10:00">Fri, Mar 5, 2027 · 10:00 AM</time></p><p><img src="${PIC}" alt="poster" width="100"></p></article></div>`),
+    'picture.html': wrap(`<p><img data-cms="hero" data-cms-attr="src" src="/a.png" srcset="/a.png 800w, /a2x.png 1600w" sizes="100vw" alt="Old" width="300" height="200"></p>`),
+    'link.html': wrap(`<p><a data-cms="cta" href="/old">Book now</a></p><h2 data-cms="h">Hello</h2>`),
+    'cards.html': wrap(`<div data-cms-repeat="cards">${['One', 'Two', 'Three'].map(t => `<div class="card"><p data-cms="t">${t}</p></div>`).join('')}</div>`),
+    'papers.html': wrap(`<p data-cms="papers">Here is </p>`),
+  }, more: async ({ p, m, at, json, w }) => m === 'POST' && p === `${at}/git/blobs` && (await json({ sha: `blob${(w.blobs = (w.blobs || 0) + 1)}` }, 201), true) });
+  const { context, page, w, press, go, shot, phone } = own;
+  const bar = (sel) => page.locator(`#kiln-toolbar ${sel}`);
+  const rest = async () => { const done = bar('.kiln-tb-save'); if (await done.isVisible().catch(() => false)) await press(done); await page.waitForTimeout(250); };
+  const publish = async () => {
+    await page.evaluate(() => (document.getElementById('kiln-publish-quick') || document.getElementById('kiln-publish')).click());
+    await page.locator('#kiln-pubsheet-go').click({ timeout: 5000 });
+    for (let i = 0, n = w.puts.length; i < 60 && w.puts.length === n; i++) await page.waitForTimeout(100);
+    await page.waitForTimeout(400);
+  };
+  /** The files of the site this page names that no publish has sent. */
+  const lost = (file) => [...w.files[file].matchAll(/\/(assets\/(?:uploads|files)\/[\w.-]+)/g)].map(x => x[1]).filter(f => !w.trees.some(t => t.tree.some(x => x.path === f)));
+  try {
+    const png = await (async () => { await go('link.html'); return page.screenshot({ clip: { x: 0, y: 0, width: 300, height: 200 } }); })();
+    // ── a link's address, and the link looked at again ──
+    const cta = page.locator('[data-cms="cta"]');
+    await press(cta); await bar('.kiln-href-input').fill('/new'); await press(bar('.kiln-tb-save')); await page.waitForTimeout(250);
+    await press(cta); await page.waitForTimeout(200); await press(bar('.kiln-tb-save')); await page.waitForTimeout(250);
+    await publish();
+    check(scope, 'a link\'s new address is published after the link was looked at once more', /href="\/new">Book now/.test(w.files['link.html']), /<a [^>]*>/.exec(w.files['link.html'])[0]);
+    // ── an event moved to another day ──
+    await go('event.html');
+    const details = async (fill) => {
+      await page.evaluate(() => [...document.querySelectorAll('.kiln-item-ctl button')].find(b => /event details/.test(b.title)).click());
+      for (const [k, v] of Object.entries(fill)) await page.locator(`#kiln-ev-${k}`).fill(v);
+      await press(page.locator('#kiln-ev-go')); await page.waitForTimeout(300);
+    };
+    await details({ date: '2027-04-10' });
+    await publish();
+    check(scope, 'an event moved to another day is on that day in what is published, and keeps its poster', /datetime="2027-04-10T10:00">Sat, Apr 10/.test(w.files['event.html']) && /alt="poster"/.test(w.files['event.html']), /<article[\s\S]*<\/article>/.exec(w.files['event.html'])[0].slice(0, 300));
+    await details({ start: '22:00', end: '02:00', link: 'tickets.example/fair' });
+    await publish();
+    check(scope, 'one that ends after midnight ends the next day, and its link goes to the other site', /datetime="2027-04-11T02:00"/.test(w.files['event.html']) && /href="https:\/\/tickets\.example\/fair"/.test(w.files['event.html']), /<article[\s\S]*<\/article>/.exec(w.files['event.html'])[0].slice(0, 500));
+    // ── a picture with several sizes ──
+    await go('picture.html');
+    const hero = page.locator('[data-cms="hero"]');
+    await press(hero); await press(bar('[data-act="replace"]'));
+    const [chosen] = await Promise.all([page.waitForEvent('filechooser', { timeout: 6000 }), press(page.locator('#kiln-pick-upload'))]);
+    await chosen.setFiles({ name: 'New.png', mimeType: 'image/png', buffer: png });
+    for (let i = 0; i < 50 && !(await hero.getAttribute('data-kiln-src')); i++) await page.waitForTimeout(100);
+    await page.waitForTimeout(500);
+    check(scope, 'the page shows the new picture', /^blob:/.test(await hero.evaluate(el => el.currentSrc)), await hero.evaluate(el => el.currentSrc));
+    await shot('picture');
+    await page.evaluate(() => document.querySelector('#kiln-modal')?._kilnClose?.());
+    await press(bar('[data-act="done"]')); await page.waitForTimeout(250); await publish();
+    const tag = () => /<img[^>]*data-cms="hero"[^>]*>/.exec(w.files['picture.html'])[0];
+    check(scope, 'and what is published holds the new picture alone, not the old one in other sizes', /src="\/assets\/uploads\//.test(tag()) && !/srcset|sizes=/.test(tag()) && !lost('picture.html').length, `${tag()} missing: ${lost('picture.html')}`);
+    // ── made smaller twice, and one of the two taken back ──
+    if (!phone) {
+      const smaller = async (by) => {
+        await press(hero); await page.waitForTimeout(200);
+        const b = await page.locator('.kiln-img-handle').boundingBox(), was = await hero.getAttribute('data-kiln-src');
+        await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2); await page.mouse.down(); await page.mouse.move(b.x + b.width / 2 - by, b.y + b.height / 2, { steps: 4 }); await page.mouse.up();
+        for (let i = 0; i < 50 && (await hero.getAttribute('data-kiln-src')) === was; i++) await page.waitForTimeout(100);
+        await page.waitForTimeout(200); await press(bar('[data-act="done"]')); await page.waitForTimeout(200);
+      };
+      await smaller(60); await smaller(60);
+      await page.keyboard.press('ControlOrMeta+z'); await page.waitForTimeout(400);
+      check(scope, 'a picture made smaller twice is still there after one Undo', await hero.evaluate(el => el.complete && el.naturalWidth > 0));
+      await publish();
+      check(scope, 'and the file it names is sent with it', !lost('picture.html').length, lost('picture.html').join(', '));
+      // ── a card let go in the gap ──
+      await go('cards.html');
+      const box = await page.locator('.card').nth(0).boundingBox(), to = await page.locator('.card').nth(1).boundingBox();
+      await page.mouse.move(box.x + box.width / 2, box.y + 85); await page.mouse.down();
+      await page.mouse.move(to.x + to.width / 2, to.y + 60, { steps: 6 }); await page.mouse.move(to.x + to.width / 2, to.y + 95, { steps: 4 });
+      await page.mouse.move(to.x + to.width / 2, to.y + to.height + 24, { steps: 4 }); await page.mouse.up(); await page.waitForTimeout(400);
+      const order = (html) => [...html.matchAll(/data-cms="t"[^>]*>(\w+)/g)].map(x => x[1]).join(' ');
+      const seen = order(await page.locator('[data-cms-repeat="cards"]').innerHTML());
+      check(scope, 'a card is moved with the mouse', seen === 'Two One Three', seen);
+      await publish();
+      check(scope, 'and is published where it was let go, in the gap between two others', order(w.files['cards.html']) === seen, order(w.files['cards.html']));
+    }
+    // ── two documents ──
+    await go('papers.html');
+    const papers = page.locator('[data-cms="papers"]');
+    for (const [name, words] of [['меню.pdf', '%PDF-1.4 the menu'], ['прайс.pdf', '%PDF-1.4 the prices']]) {
+      await press(papers); await page.waitForTimeout(200);
+      const [fc] = await Promise.all([page.waitForEvent('filechooser', { timeout: 6000 }), press(bar('[data-cmd="doc"]'))]);
+      await fc.setFiles({ name, mimeType: 'application/pdf', buffer: Buffer.from(words) });
+      await press(page.locator('#kiln-doc-go')); await page.waitForTimeout(300); await rest();
+    }
+    await publish();
+    const links = [...w.files['papers.html'].matchAll(/href="\/(assets\/files\/[^"]+)"/g)].map(x => x[1]);
+    check(scope, 'two documents with names in another alphabet are two files', links.length === 2 && links[0] !== links[1] && !lost('papers.html').length, links.join(' '));
+    check(scope, 'no script errors', w.errors.length === 0, w.errors.join(' | ').slice(0, 200));
+  } finally { await context.close(); }
+}
+
+/**
  * What is made from a site's own pages ("made from own pages"), on a stand-in for a copied site: every page starts
  * with a small label in capitals, and the home page has reviews that lie over each other, one of them up.
  *   - New post or page: the new page's text is in the style of the running text, and looks the same while it is typed
@@ -8580,6 +8686,8 @@ try {
   for (const size of SIZES.slice(0, 3)) await guarded(`${size.width}x${size.height} forms       `, () => runForms(browser, size));
   // a new page's text, a list under a small label, and the pictures in "Add a section", on a site whose pages start with a label in capitals
   for (const size of [SIZES[0], SIZES[1]]) await guarded(`${size.width}x${size.height} made from own pages`, () => runFromOwnPages(browser, size));
+  // what a visitor gets after Publish: an event's day, a picture's sizes, a file taken back by Undo, a card let go in a gap
+  for (const size of [SIZES[0], SIZES[1]]) await guarded(`${size.width}x${size.height} what is published`, () => runPublished(browser, size));
   // the page as a phone shows it, looked at before publishing
   for (const size of [SIZES[0], SIZES[1]]) await guarded(`${size.width}x${size.height} on a phone`, () => runPhoneLook(browser, size));
   // a page deleted with its address leading on, the check of the whole site, and the whole site back to an earlier day

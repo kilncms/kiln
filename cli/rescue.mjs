@@ -1003,7 +1003,8 @@ export function wireKiln(html, opts = {}) {
   if (opts.kiln !== false && !/assets\/kiln\.js/.test(out)) tags.push(...KILN_TAGS);
   if (!tags.length) return out;
   const block = tags.join('\n') + '\n';
-  const i = out.toLowerCase().lastIndexOf('</body>');
+  // Looked for in the text itself: in a lower-case copy of it the letter İ is two characters, and every place after one is off.
+  const i = [...out.matchAll(/<\/body>/gi)].pop()?.index ?? -1;
   return i === -1 ? out + '\n' + block : out.slice(0, i) + block + out.slice(i);
 }
 

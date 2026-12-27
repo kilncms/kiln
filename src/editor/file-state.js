@@ -77,6 +77,8 @@ export function publishedAttrs(live, file, { field = false, media = false } = {}
     else if (onPage.has(name)) out.push([name, onPage.get(name)]);   // changed in the editor, or left as it was
   }
   for (const [name, value] of live) if (fromPage(name) && !inFile.has(name)) out.push([name, value]);
+  // Another picture was put there: the file's list of the old one's sizes goes with the old one (oneFile in main.js).
+  if (field && media && onPage.get('src') !== inFile.get('src') && !onPage.has('srcset')) return out.filter(([name]) => name !== 'srcset' && name !== 'sizes');
   return out;
 }
 

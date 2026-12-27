@@ -606,10 +606,10 @@ test('a start that ends before a repository is asked for is not counted, and one
   w = world({ fail: 'starter' });
   assert.equal((await start(w)).json.code, 'not_started');
   assert.equal(starts(w.env).length, 0);
-  // GitHub refused to make the repository: it was asked, so the start counts
+  // GitHub refused to make the repository: there is none, and the person was told to try again, as often as it takes
   w = world({ fail: 'create' });
-  assert.equal((await start(w)).json.code, 'not_started');
-  assert.equal(starts(w.env).length, 1);
+  for (let i = 0; i < 5; i++) assert.equal((await start(w)).json.code, 'not_started');
+  assert.equal(starts(w.env).length, 0);
   // the repository was made and the site was not finished: counted, with no site named on the row
   w = world({ fail: 'commit' });
   assert.equal((await start(w)).json.code, 'half_made');

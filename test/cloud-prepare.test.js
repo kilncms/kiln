@@ -840,3 +840,14 @@ test('prepare, Astro on Kiln\'s hosting: Kiln is added the same way, nothing is 
   });
   assert.deepEqual(gh.paths(), [...Object.keys(ASTRO_SITE), ...ASTRO_ADDS].sort());
 });
+
+test('a site whose pages are all in one folder is not given an editor its host would not find', async () => {
+  const { servedFolder } = await import('../worker/prepare.js');
+  assert.equal(servedFolder(['README.md', 'docs/index.html', 'docs/menu/index.html', 'docs/style.css']), 'docs');
+  assert.equal(servedFolder(['website/index.html', 'website/about.html']), 'website');
+  assert.equal(servedFolder(['index.html', 'docs/index.html']), null, 'served from the top');
+  assert.equal(servedFolder(['en/index.html', 'en/about.html']), null, 'a language is part of the address');
+  assert.equal(servedFolder(['shop/index.html', '_redirects']), null, 'the top sends people there');
+  assert.equal(servedFolder(['docs/index.html', 'assets/kiln-config.js']), null, 'Kiln is there already');
+  assert.equal(servedFolder(['docs/menu.html', 'docs/about.html']), null, 'no home page of its own');
+});

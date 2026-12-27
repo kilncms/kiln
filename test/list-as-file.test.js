@@ -14,9 +14,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseFragment, serialize, serializeOuter, defaultTreeAdapter as T, html as H } from 'parse5';
-import { listAsFile, LIST_NOT_WHOLE } from '../src/editor/list-as-file.js';
+import { listAsFile, LIST_NOT_WHOLE, plainPart, partAttr } from '../src/editor/list-as-file.js';
 import { CONTAINER_SANITIZE } from '../src/editor/sanitize.js';
-import { applyEdits, indexHtml, attrNameAllowed } from '../src/engine.js';
+import { applyEdits, indexHtml } from '../src/engine.js';
 import { checkDocumentWrite } from '../worker/sanitize-guard.js';
 
 const TAGS = new Set(CONTAINER_SANITIZE.ALLOWED_TAGS);
@@ -52,12 +52,19 @@ const reader = (tag) => (html) => {
     const root = box.childNodes[0];
     const after = serialize(box);
     const els = [];
-    const walk = (n, top) => { if (!n.tagName) return; if (top || attr(n, 'data-cms') !== undefined) els.push(n); for (const c of n.childNodes) walk(c, false); };
+    const plain = new Map();
+    const walk = (n, top, inside = false) => {
+      if (!n.tagName) return;
+      const field = attr(n, 'data-cms') !== undefined, as = top || field || inside ? null : plainPart(n.tagName, (name) => attr(n, name) ?? null);
+      if (as) plain.set(n, as);
+      if (top || field || as) els.push(n);
+      for (const c of n.childNodes) walk(c, false, inside || field || !!as);
+    };
     walk(root, true);
     const parts = els.map((el) => {
-      const key = attr(el, 'data-cms') ?? null;
+      const key = attr(el, 'data-cms') ?? plain.get(el) ?? null;
       const attrs = {};
-      for (const a of el.attrs) if (attrNameAllowed(a.name)) attrs[a.name] = a.value;
+      for (const a of el.attrs) if (partAttr(key, a.name)) attrs[a.name] = a.value;
       let own = null, inner = null;
       if (key != null) {
         inner = serialize(el);
@@ -237,4 +244,39 @@ test('what the editor says when it will not publish a list is a plain sentence',
   const said = LIST_NOT_WHOLE('Features Items');
   assert.match(said, /^Nothing was published\./);
   assert.ok(!said.includes('—') && said.includes('“Features Items”'));
+});
+
+// ─── What an event's form changes, and a picture with several sizes ───────────
+
+const EVENTS = `<!doctype html><html><body><div data-cms-repeat="features_items">
+  <article class="kiln-event" x-data="1">
+    <h3 class="kiln-ev-title" data-cms="ev_title">Spring fair</h3>
+    <p class="kiln-ev-when"><time datetime="2027-03-05T10:00">Fri, Mar 5</time></p>
+    <p><a class="kiln-ev-link" href="https://a.example">More info</a></p>
+    ${ICON('M1 1')}
+  </article>
+  <article class="kiln-event" x-data="2"><h3 class="kiln-ev-title" data-cms="ev_title">Fete</h3><time datetime="2027-07-01">Thu, Jul 1</time></article>
+</div></body></html>`;
+
+test('an event whose date, time or link alone was changed is published with that change, and nothing else', () => {
+  const { tag, text } = listOf(EVENTS);
+  const now = staged(tag, text);
+  const moved = now.replace('datetime="2027-03-05T10:00">Fri, Mar 5<', 'datetime="2027-04-10T10:00">Sat, Apr 10<');
+  assert.equal(publish(EVENTS, moved), EVENTS.replace('datetime="2027-03-05T10:00">Fri, Mar 5<', 'datetime="2027-04-10T10:00">Sat, Apr 10<'));
+  const linked = now.replace('https://a.example', 'https://b.example');
+  assert.equal(publish(EVENTS, linked), EVENTS.replace('https://a.example', 'https://b.example'));
+  const own = now.replace('datetime="2027-07-01">Thu, Jul 1<', 'datetime="2027-07-02">Fri, Jul 2<');
+  assert.equal(publish(EVENTS, own), EVENTS.replace('datetime="2027-07-01">Thu, Jul 1<', 'datetime="2027-07-02">Fri, Jul 2<'));
+});
+
+test('a picture in a list that is changed no longer offers the old one in other sizes', () => {
+  const page = PAGE.replace('<img data-cms="feature_photo" src="/img/crunch.jpg" alt="A jar">',
+    '<picture><source type="image/webp" srcset="/img/crunch.webp"><img data-cms="feature_photo" src="/img/crunch.jpg" srcset="/img/c-400.jpg 400w" sizes="50vw" alt="A jar"></picture>');
+  const { tag, text } = listOf(page);
+  const now = staged(tag, text);
+  const swapped = now.replace(/<source[^>]*>/, '').replace(/ srcset="[^"]*" sizes="50vw"/, '').replace('/img/crunch.jpg', '/assets/uploads/new.webp');
+  const out = publish(page, swapped);
+  assert.ok(out.includes('<picture><img data-cms="feature_photo" src="/assets/uploads/new.webp" alt="A jar"></picture>'), out.match(/<picture>[^]*?<\/picture>/)[0]);
+  // only described anew: every size stays
+  assert.ok(publish(page, now.replace('alt="A jar"', 'alt="A full jar"')).includes('srcset="/img/c-400.jpg 400w" sizes="50vw" alt="A full jar"'));
 });

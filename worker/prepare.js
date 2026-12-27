@@ -57,7 +57,7 @@ const SKIP_DIRS = new Set(['node_modules', '_templates', 'dist', '_site']);
 // Build and host folders whose names are also ordinary words in a site's
 // addresses (/lists/public/, /brand/assets/): left out only as the first
 // folder of a path. Deeper down they are folders of pages.
-const SKIP_TOP_DIRS = new Set(['functions', 'assets', 'build', 'public', 'out']);
+const SKIP_TOP_DIRS = new Set(['assets', 'build', 'public', 'out']);   // not functions/: only programs there are no part of the site (hosting.js), and a page is a page
 const OWN_PAGES = new Set(['kiln.html', 'members-login.html']);
 
 export const EDITOR_FILES = [
@@ -337,7 +337,8 @@ export function isWholePage(html) {
  */
 export function withKilnTags(html, lines = KILN_TAGS) {
   if (LOADS_KILN.test(html)) return { html, state: 'already' };
-  const at = html.toLowerCase().lastIndexOf('</body>');
+  // Looked for in the text itself: in a lower-case copy of it the letter İ is two characters, and every place after one is off.
+  const at = [...html.matchAll(/<\/body>/gi)].pop()?.index ?? -1;
   if (at === -1) return { html, state: 'no-body' };
   const nl = html.includes('\r\n') ? '\r\n' : '\n';
   const tags = lines.filter(t => !(t.includes('kiln-config.js') && /kiln-config\.js/.test(html)));
@@ -446,6 +447,7 @@ export async function readSettingsFile({ token, repo }) {
  *   prepared   Kiln is already on every page and every file is there
  *   built      a generator builds this site: the setup tool's job
  *   no_pages   no pages found
+ *   in_folder  every page is in one folder of the repository (`folder`)
  *   too_big    more pages than this adds itself to
  *   empty      the repository has no files yet
  *   no_access  the App cannot read the repository (not installed, or removed)
@@ -524,6 +526,20 @@ export async function readPages({ token, repo }) {
   return { ...base, state: 'ok', entries, paths, total: pages.length, files, skipped, templates };
 }
 
+/**
+ * The one folder a host serves this site from ("docs", "website"), when Kiln is not in the repository yet: every page is
+ * in it, its own home page too. Kiln's files go to the top, where such a host never looks, so every page would load an
+ * editor that is not there. A folder named like a language (en/, pt-br/) or one that a file at the top sends people to
+ * is part of the address, and that site is served from the top.
+ */
+export function servedFolder(paths) {
+  const pages = paths.filter(isSitePage), folder = pages[0]?.split('/')[0];
+  if (!folder || !pages.every(p => p.startsWith(`${folder}/`)) || !pages.includes(`${folder}/index.html`)) return null;
+  if (/^[a-z]{2}(-[a-z]{2,4})?$/i.test(folder)) return null;
+  if (paths.some(p => ['_redirects', '_headers', 'vercel.json', 'netlify.toml', 'staticwebapp.config.json', '.htaccess', CONFIG_FILE].includes(p))) return null;
+  return folder;
+}
+
 export async function planPrepare({ token, repo, worker, read = null, astro = true }) {
   // `read` is what readPages answered, when the caller has read the pages already.
   const site = read || await readPages({ token, repo });
@@ -535,6 +551,8 @@ export async function planPrepare({ token, repo, worker, read = null, astro = tr
   if (site.state !== 'ok') return site;
   const { entries, paths } = site;
   const base = { branch: site.branch, head: site.head, treeSha: site.treeSha };
+  const folder = servedFolder(paths);
+  if (folder) return { ...base, state: 'in_folder', folder };
   const pages = { length: site.total };
   const changes = [], skipped = [...site.skipped];
   let already = 0;
@@ -880,7 +898,7 @@ export async function commitChange({ token, repo, branch, head, treeSha, entries
 }
 
 /** The sentence a person reads for each way this can end without a change. */
-export function prepareSentence(code, { repo = 'the repository', generator = '', branch = 'main' } = {}) {
+export function prepareSentence(code, { repo = 'the repository', generator = '', branch = 'main', folder = '' } = {}) {
   switch (code) {
     case 'built': return `This site is built by ${generator || 'a site generator'} before it is published, so its pages are made from other files, and Kiln cannot add itself from here yet. Run the setup tool in the site's folder instead.`;
     case 'astro_no_layout': return 'Kiln could not find the file that ends your pages (a layout with a closing body tag) in the src folder. Nothing was changed. Ask the person who built the site to run the setup tool in the site\'s folder.';
@@ -888,6 +906,7 @@ export function prepareSentence(code, { repo = 'the repository', generator = '',
     case 'react_no_layout': return 'Kiln could not find the file that writes the <body> of this app\'s pages. Nothing was changed. Ask the person who built the app to run the setup tool in its folder.';
     case 'react_unusual': return 'This app is set up in a way Kiln cannot add itself to yet, such as an address or a folder of its own for its pages. Nothing was changed. Write to hello@kilncms.com and we will look at it with you.';
     case 'no_pages': return `Kiln found no web pages (files ending in .html) in ${repo}. It looks at the top of the repository and in its folders, apart from build folders such as public and dist. If the site's pages are in another repository, add that one instead.`;
+    case 'in_folder': return `The site's pages are in a folder of ${repo}${folder ? ` called "${folder}"` : ''}, and Kiln puts its own files at the top, where a host that serves that folder does not find them. Nothing was changed. Write to hello@kilncms.com and we will set it up with you.`;
     case 'too_big': return `This site has more than ${MAX_PAGES} pages, which is more than Kiln adds itself to from here. Run the setup tool in the site's folder instead.`;
     case 'empty': return `${repo} has no files yet. Put the site's pages in it first, then come back.`;
     case 'no_access': return 'The Kiln app is not installed on that repository yet, or it was removed.';

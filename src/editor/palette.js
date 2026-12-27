@@ -145,6 +145,10 @@ function initials(q, name) {
   return from(0, 0) ? 10 - String(name).length / 50 : -1;
 }
 
+/** What was typed, looked for whatever its capitals. In the text itself: a lower-case copy is longer where it holds an İ. */
+const asTyped = (q) => new RegExp(String(q).replace(/[.*+?^${}()|[\]\\/]/g, '\\$&'), 'giu');
+const placeOf = (q, text) => asTyped(q).exec(text)?.index ?? -1;
+
 /**
  * How well a row answers what was typed, or -1. The typed words found as
  * they stand anywhere in the row (its name, its key, all of its text) come
@@ -152,7 +156,7 @@ function initials(q, name) {
  * Nothing looser: a row is listed because it holds what was typed.
  */
 export function rowScore(q, row) {
-  const at = String(row.text).toLowerCase().indexOf(q.toLowerCase());
+  const at = placeOf(q, String(row.text));
   if (at !== -1) return 1000 - Math.min(at, 500);
   return initials(q, row.name);
 }
@@ -293,7 +297,7 @@ function linked() {
  */
 function found(q, row) {
   if (!q || !row.full) return row;
-  const at = row.full.toLowerCase().indexOf(q.toLowerCase());
+  const at = placeOf(q, row.full);
   if (at === -1) return row;
   const inside = [...row.el.querySelectorAll('[data-cms], .kiln-repeat-item')]
     .filter(n => (n.textContent || '').toLowerCase().includes(q.toLowerCase()))
@@ -307,16 +311,16 @@ function found(q, row) {
  */
 function elsewhereRows(q) {
   if (q.length < 3) return [];
-  const rows = [], seen = new Set(), ql = q.toLowerCase();
+  const rows = [], seen = new Set();
   const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
   for (let node = walk.nextNode(); node && rows.length < 5; node = walk.nextNode()) {
-    const at = node.nodeValue.toLowerCase().indexOf(ql);
+    const at = placeOf(q, node.nodeValue);
     const el = node.parentElement;
     if (at === -1 || !el || seen.has(el) || el.closest(`script, style, noscript, [data-cms], [data-cms-repeat], [data-kiln-source], ${deps.chrome || '#kiln-fab-wrap'}`)) continue;
     if (!el.getClientRects().length) continue;   // not shown
     seen.add(el);
     const text = node.nodeValue.replace(/\s+/g, ' ');
-    rows.push({ name: snippetAt(text, Math.max(0, text.toLowerCase().indexOf(ql)), q.length), text, hint: 'not editable here',
+    rows.push({ name: snippetAt(text, Math.max(0, placeOf(q, text)), q.length), text, hint: 'not editable here',
       run: () => { flashTo(el); deps.setStatus('These words are in a part of the page that is not set up to be changed here.', 'idle', { hold: 7000 }); } });
   }
   return rows;
@@ -393,15 +397,11 @@ function flatten(raw) {
 
 /** Up to 3 case-insensitive matches with ~80 chars of context each. */
 function findSnippets(flat, q) {
-  const hay = flat.toLowerCase(), needle = q.toLowerCase(), out = [];
-  let at = 0;
-  while (out.length < 3) {
-    const i = hay.indexOf(needle, at);
-    if (i < 0) break;
-    const a = Math.max(0, i - 38), b = Math.min(flat.length, i + needle.length + 38);
-    out.push({ pre: (a > 0 ? '…' : '') + flat.slice(a, i), hit: flat.slice(i, i + needle.length),
-      post: flat.slice(i + needle.length, b) + (b < flat.length ? '…' : '') });
-    at = i + needle.length;
+  const out = [];
+  for (const m of flat.matchAll(asTyped(q))) {
+    const i = m.index, end = i + m[0].length, a = Math.max(0, i - 38), b = Math.min(flat.length, end + 38);
+    out.push({ pre: (a > 0 ? '…' : '') + flat.slice(a, i), hit: m[0], post: flat.slice(end, b) + (b < flat.length ? '…' : '') });
+    if (out.length === 3) break;
   }
   return out;
 }

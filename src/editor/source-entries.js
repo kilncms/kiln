@@ -28,6 +28,15 @@ export function entrySlug(title) {
   return s || 'entry';
 }
 
+/**
+ * The entries of a collection in the order the list reads them: those made in this visit first, then those whose file
+ * name begins with a date, newest first, then the rest by name. The list comes in parts, so what is new must not be last.
+ */
+export function entryOrder(paths, made = []) {
+  const name = (p) => p.split('/').pop(), day = (p) => (/^\d{4}-\d{2}(-\d{2})?/.exec(name(p)) || [''])[0];
+  return [...paths].sort((a, b) => made.includes(b) - made.includes(a) || day(b).localeCompare(day(a)) || name(a).localeCompare(name(b)));
+}
+
 /** `folder/slug.ext`, or `folder/slug-2.ext` and on when a name is taken. */
 export function entryFileName(title, { folder, ext = '.md', taken = new Set() } = {}) {
   const base = `${folder ? `${folder}/` : ''}${entrySlug(title)}`;

@@ -191,7 +191,7 @@ export function charsetSentence(code, { repo = 'the repository', generator = '',
 
 // Why the pages of a repository could not be read at all. The next step would
 // read them again and be told the same, so it is not asked.
-const UNREAD = new Set(['no_access', 'github', 'empty', 'built', 'no_pages', 'too_big']);
+const UNREAD = new Set(['no_access', 'github', 'empty', 'built', 'no_pages', 'in_folder', 'too_big']);
 
 /**
  * Get a site ready for Kiln's hosting, before its first copy: Kiln's files,
@@ -232,7 +232,7 @@ export async function lookAfter(env, { site, token, author, worker, firstpassAt 
   try {
     // 1. Kiln's files, and the two lines on each page.
     let plan = null;
-    const kilnSays = (code) => prepareSentence(code, { repo, generator: plan?.generator, branch: plan?.branch || undefined });
+    const kilnSays = (code) => prepareSentence(code, { repo, generator: plan?.generator, folder: plan?.folder, branch: plan?.branch || undefined });
     try {
       plan = await planPrepare({ token, repo, worker });
       if (plan.state === 'prepared') {
@@ -535,9 +535,10 @@ export async function keepEditorsCurrent(env, sites, { installationToken, now = 
 
     for (const s of due) {
       try {
-        const token = await installationToken(env, s.repo);
-        if (!token) continue;
+        // Written first: a site Kiln cannot reach has had its turn too. Two of them, always at the front, kept every other site from its new editor.
         await env.KILN.put(`hostupd:${s.id}`, String(now), { expirationTtl: DAY_S });
+        const token = await installationToken(env, s.repo);
+        if (!token) { console.warn(JSON.stringify({ evt: 'hosting_editor_not_updated', repo: s.repo, reason: 'no_access' })); continue; }
         looked++;
         const plan = await planUpdate({ token, repo: s.repo, releaseBase: env.KILN_RELEASE_BASE });
         if (plan.state === 'current') { await noteRepoBuild(env, s.repo, plan.installed); continue; }

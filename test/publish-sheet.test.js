@@ -174,6 +174,6 @@ test('publish sheet: every Publish control opens the sheet; the note reaches eac
   assert.match(main, /fab\.querySelector\('#kiln-publish'\)\.onclick = close\(requestPublish\)/);
   assert.match(main, /bar\.querySelector\('#kiln-publish'\)\.onclick = requestPublish/);
   assert.match(main, /noteMsg \|\| editCommitMessage\(/);
-  assert.match(main, /publishPartials\(partialEdits, noteMsg\)/);
+  assert.match(main, /publishPartials\(partialEdits, noteMsg, lists\)/);
   assert.match(main, /if \(previewOff\(localStorage\)\) return publish\(\)/);
 });

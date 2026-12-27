@@ -930,7 +930,7 @@ function sitePages(root = '.') {
   // a build or a host puts them. Deeper down they are folders of pages: a
   // copied site with a page at /lists/public was passed over without a word.
   const NEVER = ['node_modules', '_templates', 'dist', '_site', '.git'];
-  const NOT_AT_TOP = ['functions', 'assets', 'build', 'public', 'out'];
+  const NOT_AT_TOP = ['assets', 'build', 'public', 'out'];
   (function walk(dir, top) {
     for (const e of readdirSync(dir, { withFileTypes: true })) {
       if (e.name.startsWith('.') || NEVER.includes(e.name) || (top && NOT_AT_TOP.includes(e.name))) continue;
@@ -956,7 +956,7 @@ const WHOLE_PAGE = /<(?:html|head|body)(?:\s[^>]*)?>/i;
 function pageTemplates(root = '.') {
   const files = [];
   const NEVER = ['node_modules', 'dist', '_site', '.git'];
-  const NOT_AT_TOP = ['functions', 'assets', 'build', 'public', 'out'];
+  const NOT_AT_TOP = ['assets', 'build', 'public', 'out'];
   (function walk(dir, top, inTemplates) {
     for (const e of readdirSync(dir, { withFileTypes: true })) {
       if (e.name.startsWith('.') || NEVER.includes(e.name) || (top && NOT_AT_TOP.includes(e.name))) continue;
@@ -979,7 +979,8 @@ function pageTemplates(root = '.') {
  */
 function withKilnTags(html, lines = KILN_TAGS) {
   if (LOADS_KILN.test(html)) return { html, state: 'already' };
-  const at = html.toLowerCase().lastIndexOf('</body>');
+  // Looked for in the text itself: in a lower-case copy of it the letter İ is two characters, and every place after one is off.
+  const at = [...html.matchAll(/<\/body>/gi)].pop()?.index ?? -1;
   if (at === -1) return { html, state: 'no-body' };
   const nl = html.includes('\r\n') ? '\r\n' : '\n';
   const tags = lines.filter(t => !(t.includes('kiln-config.js') && /kiln-config\.js/.test(html)));

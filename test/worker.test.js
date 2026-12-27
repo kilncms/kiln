@@ -41,7 +41,9 @@ test('isSensitivePath: blocks host-executed code and build/deploy config', () =>
     assert.equal(isSensitivePath(p), true, `should block: ${p}`);
   // Ordinary content must still pass.
   for (const p of ['index.html', 'about/index.html', 'assets/uploads/a.webp',
-    'assets/files/report.pdf', 'blog/post.html', 'data.json'])
+    'assets/files/report.pdf', 'blog/post.html', 'data.json',
+    // a folder of pages may be called "functions" (a venue's): only what a host runs is kept from an editor
+    'functions/index.html', 'functions/weddings.html', 'functions/hall.webp', 'functions/menu.pdf'])
     assert.equal(isSensitivePath(p), false, `should allow: ${p}`);
 });
 
@@ -62,18 +64,19 @@ test('keyInScope: empty grants all, otherwise exact or prefix (editor semantics)
   assert.equal(keyInScope('hero', ['hero_headline']), false);      // prefix goes one way
 });
 
-test('apiPageFilter: html blobs only, excludes templates/functions/sensitive/out-of-scope, caps at 500', () => {
+test('apiPageFilter: html blobs only, excludes templates/programs/sensitive/out-of-scope, caps at 500', () => {
   const tree = [
     { type: 'blob', path: 'index.html' },
     { type: 'blob', path: 'blog/post.html' },
     { type: 'tree', path: 'blog' },                       // not a blob
     { type: 'blob', path: 'style.css' },                  // not html
     { type: 'blob', path: '_templates/post.html' },       // template source
-    { type: 'blob', path: 'functions/api/x.html' },       // host-executed dir
+    { type: 'blob', path: 'functions/index.html' },       // a folder of pages with that name
+    { type: 'blob', path: 'functions/api/x.js' },         // a program
     { type: 'blob', path: '.github/pages/x.html' },       // sensitive
     null,
   ];
-  assert.deepEqual(apiPageFilter(tree, ['']), ['index.html', 'blog/post.html']);
+  assert.deepEqual(apiPageFilter(tree, ['']), ['index.html', 'blog/post.html', 'functions/index.html']);
   assert.deepEqual(apiPageFilter(tree, ['blog']), ['blog/post.html']);
   const big = Array.from({ length: 600 }, (_, i) => ({ type: 'blob', path: `p/${i}.html` }));
   assert.equal(apiPageFilter(big, ['']).length, 500);
@@ -100,7 +103,8 @@ test('apiPageCandidates: URL-ish paths resolve via pageFileCandidates, scope-fil
   assert.deepEqual(apiPageCandidates('/about', ['about']), { candidates: ['about/index.html'] }); // about.html out of scope
   assert.deepEqual(apiPageCandidates('/about.html', ['blog']), { error: 403 });
   assert.deepEqual(apiPageCandidates('/blog/../CNAME', ['']), { error: 403 });   // traversal → sensitive → dropped
-  assert.deepEqual(apiPageCandidates('/functions/x.html', ['']), { error: 403 }); // sensitive
+  assert.deepEqual(apiPageCandidates('/functions/x.html', ['']), { candidates: ['functions/x.html'] }); // a page, not a program
+  assert.deepEqual(apiPageCandidates('/.github/x.html', ['']), { error: 403 }); // sensitive
   assert.deepEqual(apiPageCandidates('/style.css', ['']), { error: 400 });
 });
 

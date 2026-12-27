@@ -6,6 +6,40 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.22.4] - 2026-12-27
+
+Every line of Kiln is being read once more, by people who did not write it. This is the first part of what that found. If
+you run your own service, update it, and update the editor on your sites.
+
+### Security
+- **An invited editor could add a script to a text that already held one of the owner's.** On a site edited from its
+  Markdown files, Kiln compares the scripts in a changed text with those that were there. It looked for the end of each in a
+  lower-case copy, where the Turkish letter İ is two characters, so a counted number of them hid what was added. The text
+  itself is read now. Nothing we can see shows that anybody did this. Sites of plain web pages were never affected.
+- **A site's own build no longer holds a key that can write to its repository.** For a site GitHub builds and Kiln hosts,
+  building and publishing are two jobs now, and only the second, which runs nothing of the site's, may write.
+
+### Fixed
+In the editor:
+- An event moved to another day, or given another link, is published with it. The page showed the change, the publish
+  sheet named it, and the file kept the old day. Editing an event also leaves a poster or anything else in it alone.
+- A picture that has several sizes (`srcset`) is really replaced. Visitors went on seeing the old one.
+- A picture made smaller twice, then taken back with Undo or shown in a copied block, is still there after Publish.
+- A link's new address is kept when the link is clicked once more. A block let go in the gap between two others stays there.
+  A photo that cannot be read no longer takes the others of a gallery with it. An animated GIF goes on moving.
+- Two documents whose names hold no Latin letters are two files, and a new `menu.pdf` no longer replaces the one older links
+  open.
+- "Entries & drafts" lists every entry of a long collection, the newest first, and an entry's box is right after a publish.
+- Words typed into one part while another is still opening are kept. A description taken back stays taken back.
+
+On sites and in the service:
+- Kiln's lines go in the right place on pages in Turkish and Azerbaijani, where they used to split the closing tag.
+- Pages and pictures in a folder called `functions` belong to the site, and so does what stands under `.well-known`.
+- A repository whose site is in a folder (`docs`) is told so, and is not given an editor its host would not find.
+- Kiln Cloud: a site removed while its files go up does not stay on the web; a payment that arrives for a site that is gone
+  is given back; an address left behind by an ended site can be used again; one site that cannot be reached no longer holds
+  up the others; reminders of a trial's end go out before anything stops; and a form that is full says so to its owner.
+
 ## [0.22.3] - 2026-12-27
 
 ### Fixed

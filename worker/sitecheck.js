@@ -292,8 +292,8 @@ function repositoryLines(plan, { repo, installUrl, canAdd }) {
       : 'This site has more pages than Kiln reads from here.';
     return [reach, line('files', null, `Not checked. ${why} The setup tool handles a site like this: run it in the site's folder. The lines about the live site below still say whether the published pages load Kiln.`, { command: SETUP_COMMAND })];
   }
-  // no_pages, empty: there is nothing here to add Kiln to yet.
-  return [reach, line('files', false, prepareSentence(plan.state, { repo }))];
+  // no_pages, empty, in_folder: there is nothing here to add Kiln to yet.
+  return [reach, line('files', false, prepareSentence(plan.state, { repo, folder: plan.folder }))];
 }
 
 /** Line `settings`. */
