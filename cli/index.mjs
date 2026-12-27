@@ -127,6 +127,95 @@ function kvNamespaceId(workerDir) {
   return kvId;
 }
 
+/**
+ * The Pages projects of the Cloudflare account signed in here: [{ name, address }],
+ * where the address is the one Cloudflare gave the project. null when the list
+ * could not be read. `<name>.pages.dev` is never worked out from the name:
+ * when that address belongs to somebody else, Cloudflare gives another.
+ */
+function pagesProjects(workerDir) {
+  const field = (row, name) => String(row[name] || '').trim();
+  const asList = (rows) => rows.map(r => ({ name: field(r, 'Project Name'), address: field(r, 'Project Domains').split(/[,\s]+/).find(d => /^[a-z0-9-]+\.pages\.dev$/i.test(d)) || '' })).filter(p => p.name);
+  const json = shTry('npx wrangler pages project list --json', { cwd: workerDir });
+  if (json.ok) { try { return asList(JSON.parse(json.out.slice(json.out.indexOf('['), json.out.lastIndexOf(']') + 1))); } catch { /* the table below */ } }
+  // A wrangler from before --json prints a table.
+  const table = shTry('npx wrangler pages project list', { cwd: workerDir });
+  if (!table.ok) return null;
+  const rows = table.out.split('\n').filter(l => /^\s*[│|]/.test(l)).map(l => l.split(/[│|]/).slice(1, -1).map(c => c.trim()));
+  const head = rows.findIndex(r => r[0] === 'Project Name');
+  return head === -1 ? null : asList(rows.slice(head + 1).map(r => Object.fromEntries(rows[head].map((h, i) => [h, r[i]]))));
+}
+
+/** A typed address as { origin, folder }, or null when it is none. https, unless it is this computer. */
+function typedAddress(typed) {
+  let u;
+  try { u = new URL(/^https?:\/\//i.test(typed) ? typed : `https://${typed}`); } catch { return null; }
+  const here = ['localhost', '127.0.0.1'].includes(u.hostname);
+  if (!here && !/^[^.]+(\.[^.]+)+$/.test(u.hostname)) return null;
+  if (!here) u.protocol = 'https:';
+  return { origin: u.origin, folder: u.pathname.replace(/\/[^/]*\.html?$/i, '').replace(/\/+$/, '') };
+}
+async function askSiteAddress(question) {
+  for (;;) {
+    const at = typedAddress(await ask(question));
+    if (!at) { warn('That is not a web address. One looks like https://example.com'); continue; }
+    if (at.folder) warn(`Kiln's files are read from the top of an address (${at.origin}/assets/kiln.js), so the editor does not start on a site in a folder like ${at.folder}/. On GitHub Pages, give the site a domain of its own, or name its repository <you>.github.io.`);
+    return at.origin;
+  }
+}
+
+/**
+ * The self-hosted route's step 5 on Cloudflare Pages. Returns { address, project }.
+ * The address comes from the person's own list of projects, or from the person.
+ * A *.pages.dev address that answers proves nothing: it may be anybody's.
+ */
+async function pagesSite(repo, workerDir, siteMode) {
+  const want = (await ask('Pages project name', repo.split('/')[1])).trim();
+  const before = pagesProjects(workerDir);
+  let mine = before?.find(p => p.name === want) || null;
+  if (mine) ok(`Pages project "${mine.name}" is in your Cloudflare account`);
+  else {
+    info(`Opening the dashboard — Workers & Pages → Create → Pages → Connect to Git → ${repo}.`);
+    info(siteMode?.mode !== 'source' ? 'Leave build command EMPTY, output directory "/". Then come back here.'
+      : siteMode.hints?.outputDir ? `Build command: npm run build. Output directory: ${siteMode.hints.outputDir}. Then come back here.`
+      : `Choose the framework preset for ${siteMode.generator}, which fills in the build command and the output directory. Then come back here.`);
+    openUrl('https://dash.cloudflare.com/?to=/:account/workers-and-pages/create/pages');
+    if (before) {
+      await pollUntil('waiting for the new project to appear in your Cloudflare account', async () => {
+        const now = (pagesProjects(workerDir) || []).filter(p => p.address);
+        mine = now.find(p => p.name === want) || now.find(p => !before.some(b => b.name === p.name)) || null;
+        return !!mine;
+      }, 6000);
+      if (mine && mine.name !== want && !await yes(`Is "${mine.name}" (https://${mine.address}) this site?`, 'y')) mine = null;
+    }
+  }
+  if (mine?.address) { ok(`its address: https://${mine.address}`); return { address: `https://${mine.address}`, project: mine.name }; }
+  warn(before ? 'Cloudflare\'s list does not show an address for that project.' : 'Kiln could not read the list of Pages projects in your Cloudflare account.');
+  return { address: await askSiteAddress('The address Cloudflare shows for the project (https://….pages.dev)'), project: mine?.name || want };
+}
+
+/**
+ * The service's folder sits in the site's folder, and many hosts publish the
+ * whole repository. A .gitignore inside it keeps every file of it, this one
+ * included, out of the site's repository, and so off the site. The folder stays
+ * where `update --worker` looks for it. One that is already committed is left
+ * as it is, and the command that takes it out is named.
+ */
+function keepOutOfSite(workerDir) {
+  const inside = path.resolve(workerDir).startsWith(path.resolve('.') + path.sep);
+  if (!inside || existsSync(path.join(workerDir, '.git'))) return;
+  if (inGit(workerDir)) {
+    info(`${workerDir}/ is committed with your site, so a host that publishes the whole repository publishes it too. To take it out: git rm -r -q --cached ${workerDir}, then run this command again and commit.`);
+    return;
+  }
+  const file = path.join(workerDir, '.gitignore');
+  if (existsSync(file)) return;
+  writeFileSync(file, '# Your Kiln sign-in service. Everything in this folder stays out of the site\'s\n# repository, so it is not published with the site. Keep a copy of wrangler.toml.\n*\n');
+  ok(`${workerDir}/ is kept out of your site's repository (by ${workerDir}/.gitignore), so it is not published with the site`);
+}
+/** Whether Git keeps any file of this folder. */
+const inGit = (dir) => { const r = spawnSync('git', ['ls-files', '--', dir], { encoding: 'utf8' }); return r.status === 0 && !!r.stdout.trim(); };
+
 // ─── source mode: local-tree detection (SOURCE-MODE-SPEC §7) ─────────────────
 
 const OUTPUT_DIRS = ['dist', '_site', 'build', 'out'];
@@ -242,8 +331,8 @@ async function detectSiteMode({ cloud = false } = {}) {
   console.log(`
    1. Tell Kiln where each value on a page lives, one line per field (the
       same mental model as data-cms). The helper for that is one file,
-      src/lib/kiln-astro.mjs, which this wizard adds below (the
-      @kilncms/astro package is not on npm yet):
+      src/lib/kiln-astro.mjs, which this wizard adds below (the same helper
+      is on npm as @kilncms/astro):
         import { kilnSource, kilnBody, kilnEntry } from '../lib/kiln-astro.mjs';
         <h3 {...kilnSource(entry, 'title')}>{entry.data.title}</h3>
         <Image {...kilnSource(entry, 'cover', { type: 'image', alt: 'coverAlt' })} … />
@@ -431,10 +520,12 @@ async function doctor(args) {
   const status = await fetchJson(`${worker}/setup/status`).catch(() => ({ json: {} }));
   check('GitHub App registered', !!status.json.configured, status.json.slug || 'visit /setup');
   if (status.json.slug) {
-    // A private app can only install on its owner account, so it can never serve a customer's repo.
-    const pub = await fetch(`https://github.com/apps/${status.json.slug}`).then(r => r.ok).catch(() => false);
-    check('app installable on any account (required for Kiln Cloud / inviting editors)', pub,
-      pub ? '' : 'app is private — Settings → "Make this GitHub App public"', true);
+    // Only GitHub's own 404 says the app is private; no answer says nothing.
+    // Private is right for somebody whose sites are all in their own account:
+    // a note, never a failed check.
+    const page = await fetch(`https://github.com/apps/${status.json.slug}`).then(r => r.status).catch(() => 0);
+    if (page === 200) check('GitHub App is public', true, 'it can be installed on any account');
+    else if (page === 404) info('the GitHub App is private. That is right when your sites are all in repositories of the account that owns the app, and people you invite never need the app. To use it for a repository in another account or an organization, make it public on GitHub: Settings → Developer settings → GitHub Apps → your app → Advanced → Make public');
   }
 
   if (repo) {
@@ -731,7 +822,7 @@ ${isSource ? `  mode:   'source',\n  adapter: '${siteMode.adapter}',\n` : ''}  s
     ok(`${shown('_headers')} already present (left untouched). The lines Kiln suggests: ${HEADERS_DOC}`);
   }
   // The Astro helper (kilnSource, kilnBody) is one file with no dependencies.
-  // Its package is not on npm yet, so it goes into the project itself.
+  // It goes into the project itself, where `update` keeps it current (npm has it as @kilncms/astro).
   if (isSource && siteMode.adapter === 'astro') {
     const helper = path.join(PKG_ROOT, 'integrations', 'astro', 'index.mjs');
     const dest = path.join('src', 'lib', 'kiln-astro.mjs');
@@ -1077,7 +1168,7 @@ function versionLine() {
 function helpText() {
   return `${versionLine()} — click-to-edit for static sites
 
-  Usage: npx @kilncms/create [command] [options]   in your site's folder (or npx github:kilncms/kiln#release)
+  Usage: npx github:kilncms/kiln#release [command] [options]   in your site's folder (npx @kilncms/create can be much older)
 
   (no command)     Set Kiln up for the site in this folder. Asks a few questions,
                    copies the editor in, adds it to your pages, offers to commit.
@@ -1098,7 +1189,7 @@ function helpText() {
                      --max-total-mb <n>  in all, in MB (250)  --max-minutes <n>  --check-minutes <n>
                      --render [--browser <path>] [--menu-shim [--no-menu-check]]  for a site drawn by JavaScript
                      --try  also set the copy up to try editing on this computer  --pictures <dir>  --tell <address>
-  mcp              Let an AI assistant suggest edits; the dashboard gives its settings, under People.
+  mcp              Let an AI assistant suggest edits. Needs one more package: see mcp/README.md
   telemetry <word>  Anonymous usage counts: off, on, or status. ${telemetry.DOCS}
 
   --help, -h       This text. With a command too: nothing is run, nothing is changed.
@@ -1217,7 +1308,7 @@ async function wizard() {
   } else {
     console.log(`\n  Self-host wires GitHub + Cloudflare (and optionally Google) for the site
   in the CURRENT directory. Everything scriptable happens automatically;
-  you'll be asked to click exactly three green buttons along the way.`);
+  for the few steps that need a click from you, it opens the page and waits.`);
   }
 
   // 1. GitHub repo
@@ -1270,6 +1361,7 @@ async function wizard() {
     copied++;
   }
   if (copied) ok(`copied worker source into ${workerDir}/ (yours to keep + redeploy)`);
+  keepOutOfSite(workerDir);
   // RE-RUN: workers generated before source mode predate the yaml dependency.
   // Add it (merge, never clobber) so the next deploy's bundle resolves.
   const hadPackage = existsSync(path.join(workerDir, 'package.json'));
@@ -1342,13 +1434,26 @@ id = "${kvId}"
 [triggers]
 crons = ["*/5 * * * *"]
 
-# Per-IP rate limiting on the abuse-prone sign-in routes — uncomment to enable.
-# (The worker degrades safely to no throttling while this stays commented out.)
-# [[unsafe.bindings]]
-# name = "RL"
-# type = "ratelimit"
-# namespace_id = "1001"          # any unique number across this worker's limiters
-# simple = { limit = 20, period = 60 }   # 20 requests per 60s per IP
+# Limits a minute: RL for each network address, RL_ROOMY for each person at
+# work. Remove them and the worker does not limit. A namespace_id is a number you
+# choose; two workers of one Cloudflare account that use the same number share
+# one count, so give a second worker numbers of its own.
+[[ratelimits]]
+name = "RL"
+namespace_id = "1001"
+simple = { limit = 100, period = 60 }
+
+[[ratelimits]]
+name = "RL_ROOMY"
+namespace_id = "1003"
+simple = { limit = 120, period = 60 }
+
+# Sign-in links by email (optional). First set your domain up for sending:
+# Cloudflare dashboard → Email Service → Email Sending → Onboard Domain. Then take
+# the "#" off the two lines below, and add this line under [vars] above:
+#   CUSTOMER_MAIL_FROM = "hello@your-domain.com"
+# [[send_email]]
+# name = "NOTIFY"
 `);
   }
   // Deploying here is required (Steps 3-5 need the worker URL live) and safe on
@@ -1359,7 +1464,7 @@ crons = ["*/5 * * * *"]
   ok(`worker live: ${workerUrl}`);
 
   // 3. GitHub App — click 1 + click 2
-  hr('Step 3 · Register the GitHub App (click 1 of 3)');
+  hr('Step 3 · Register the GitHub App');
   const status = await fetchJson(`${workerUrl}/setup/status`);
   if (!status.json.configured) {
     info('Opening the one-button registration page…');
@@ -1373,10 +1478,11 @@ crons = ["*/5 * * * *"]
   const slug = (await fetchJson(`${workerUrl}/setup/status`)).json.slug;
   if (!slug) { fail(`The worker reports no App slug yet — finish registration at ${workerUrl}/setup and re-run.`); process.exit(1); }
 
-  hr('Step 4 · Install the App on your repo (click 2 of 3)');
+  hr('Step 4 · Install the App on your repo');
   const installed = (await fetchJson(`${workerUrl}/setup/install-check?repo=${repo}`)).json.installed;
   if (!installed) {
     info(`Opening the install page — choose "Only select repositories" → ${repo}`);
+    info(`If GitHub does not offer ${repo.split('/')[0]} there, the app is private and ${repo.split('/')[0]} is another account than the app's. Make it public first: GitHub → Settings → Developer settings → GitHub Apps → ${slug} → Advanced → Make public.`);
     openUrl(`https://github.com/apps/${slug}/installations/new`);
     if (!(await pollUntil('waiting for the install',
       async () => (await fetchJson(`${workerUrl}/setup/install-check?repo=${repo}`)).json.installed))) {
@@ -1385,31 +1491,34 @@ crons = ["*/5 * * * *"]
     }
   } else ok('App already installed on this repo');
 
-  // 4. Cloudflare Pages — click 3
-  hr('Step 5 · Host the site on Cloudflare Pages (click 3 of 3)');
-  const project = await ask('Pages project name', repo.split('/')[1]);
-  const exists = shTry(`npx wrangler pages project list`, { cwd: workerDir });
-  if (exists.out.includes(project)) {
-    ok(`Pages project "${project}" already exists`);
-  } else {
-    info(`Opening the dashboard — Workers & Pages → Create → Pages → Connect to Git → ${repo}.`);
-    info('Leave build command EMPTY, output directory "/". Then come back here.');
-    openUrl('https://dash.cloudflare.com/?to=/:account/workers-and-pages/create/pages');
-    if (!(await pollUntil(`waiting for ${project}.pages.dev to answer`,
-      () => fetch(`https://${project}.pages.dev/`).then(r => r.ok), 6000))) {
-      fail(`Timed out waiting for ${project}.pages.dev.\n  Finish Connect-to-Git in the Cloudflare dashboard, then re-run: npx github:kilncms/kiln#release`);
-      process.exit(1);
-    }
+  // 4. Where the site is published. Only Cloudflare Pages has a step here.
+  hr('Step 5 · Where the site is published');
+  console.log(`   1. Cloudflare Pages, or nowhere yet (free; this tool takes you through it)
+   2. Somewhere else that publishes from GitHub: Netlify, Vercel, GitHub Pages or another host\n`);
+  let where = (await ask('Choose 1 or 2', '1')).trim();
+  if (!['1', '2'].includes(where)) where = '1';   // unrecognized input → the shown default
+  const onPages = where === '1';
+  const { address: siteUrl, project } = onPages
+    ? await pagesSite(repo, workerDir, siteMode)
+    : { address: await askSiteAddress('Your site\'s address (https://…)'), project: null };
+  if (!onPages) {
+    if (await fetch(siteUrl).then(r => r.ok).catch(() => false)) ok(`${siteUrl} answers`);
+    else warn(`${siteUrl} does not answer yet. Setup goes on; check the address if your site should be live there.`);
+    info(`Your host has to publish ${repo} by itself on every push: that is how an edit goes live.`);
   }
-  const siteUrl = `https://${project}.pages.dev`;
 
   // 5. Allow origin + (optional) custom domain (apex AND www — visitors reach both)
   hr('Step 6 · Allow your site to talk to the worker');
-  const custom = await ask('Custom domain (Enter to skip)', '');
+  const custom = await ask(onPages ? 'Custom domain (Enter to skip)' : 'Another address of the same site (Enter to skip)', '');
   // strip scheme, leading www., and any trailing slash/path — "example.com/" must
   // not become an origin like "https://example.com/" that never matches
-  const bare = custom.replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/[/?#].*$/, '').trim();
+  const bareOf = (address) => address.replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/[/?#].*$/, '').trim();
+  const bare = bareOf(custom);
+  // A domain typed as the site's address is reached with and without www too.
+  const own = !onPages && !/(^|\.)(netlify\.app|vercel\.app|github\.io|pages\.dev|localhost)(:\d+)?$|^127\./i.test(bareOf(siteUrl)) ? bareOf(siteUrl) : '';
   const wanted = [siteUrl,
+    own && `https://${own}`,
+    own && `https://www.${own}`,
     bare && `https://${bare}`,
     bare && `https://www.${bare}`,
     'http://localhost:8788'].filter(Boolean);
@@ -1440,7 +1549,8 @@ crons = ["*/5 * * * *"]
   kilnFiles.push(...await offerAutotag(siteMode));
 
   // 8. Members (optional)
-  if (await yes('\nSet up a members-only area (gated pages + documents)?', 'n')) {
+  if (!onPages) info('A members-only area is not offered here: its gate runs on Cloudflare Pages or on Kiln\'s own hosting.');
+  else if (await yes('\nSet up a members-only area (gated pages + documents)?', 'n')) {
     cpSync(path.join(PKG_ROOT, 'templates', 'functions'), 'functions', { recursive: true });
     kilnFiles.push('functions');
     kilnFiles.push(...installRoutes());
@@ -1451,7 +1561,7 @@ crons = ["*/5 * * * *"]
     mkdirSync('members', { recursive: true });
     const secret = [...crypto.getRandomValues(new Uint8Array(32))].map(b => b.toString(16).padStart(2, '0')).join('');
     const missed = [];
-    for (const [k, v] of [['KILN_MEMBER_SECRET', secret], ['KILN_REPO', repo], ['KILN_WORKER', workerUrl]]) {
+    for (const [k, v] of [['KILN_MEMBER_SECRET', secret], ['KILN_WORKER', workerUrl]]) {
       const r = spawnSync('npx', ['wrangler', 'pages', 'secret', 'put', k, '--project-name', project],
         { input: v, encoding: 'utf8' });
       if (r.status !== 0) missed.push(k);
@@ -1459,7 +1569,7 @@ crons = ["*/5 * * * *"]
     if (missed.length) {
       fail(`couldn't set Pages secret(s): ${missed.join(', ')} — the members area will 503 until you set them:`);
       for (const k of missed) console.log(`      npx wrangler pages secret put ${k} --project-name ${project}`);
-    } else ok('members functions copied + 3 Pages secrets set (active after your next deploy)');
+    } else ok('members functions copied + 2 Pages secrets set (active after your next deploy)');
   }
 
   // 9. Google (optional, manual client creation — Google has no API for it)
@@ -1496,6 +1606,8 @@ crons = ["*/5 * * * *"]
   Annotate  sign in → ✨ Make text/images editable (click sections to tag them),
             or paste KILN_PROMPT.md into your AI to bulk-tag every page
 `);
+  if (!onPages) info(`On Vercel the sign-in page is at ${siteUrl}/kiln.html, unless the site's vercel.json has "cleanUrls": true.`);
+  if (!inGit(workerDir)) info(`${workerDir}/ stays on this computer and is not part of your site's repository. Keep a copy of ${workerDir}/wrangler.toml: update --worker needs it.`);
   await leave(0);
 }
 
@@ -1703,8 +1815,7 @@ async function updateWorker(args) {
     console.log(`
   Not touched: ${workerDir}/wrangler.toml (your settings), your secrets, and
   everything the worker has stored (sign-ins, people lists, the GitHub App).
-  If you changed any of these files yourself, that change is replaced. In a git
-  repository, git diff shows it afterwards and git checkout brings it back.
+  If you changed any of these files yourself, that change is replaced. ${inGit(workerDir) ? 'git diff\n  shows it afterwards and git checkout brings it back.' : 'Git does not\n  keep this folder, so copy a file you changed before you go on.'}
 `);
     if (!(await yes(`${todo.length === 1 ? 'Replace it' : `Replace these ${todo.length} files`} with the current worker code?`, 'y'))) {
       info('nothing was changed.');
@@ -1712,6 +1823,7 @@ async function updateWorker(args) {
     }
     for (const f of todo) { mkdirSync(path.dirname(f.to), { recursive: true }); cpSync(f.from, f.to); }
     ok(`${workerDir}/ now holds worker ${carried} (${todo.length} file${todo.length === 1 ? '' : 's'} written)`);
+    keepOutOfSite(workerDir);
   }
   const addedDeps = mergeWorkerDeps(workerDir);
   if (addedDeps.length) info(`added ${addedDeps.join(' and ')} to ${workerDir}/package.json (the worker's code needs ${addedDeps.length === 1 ? 'it' : 'them'})`);
