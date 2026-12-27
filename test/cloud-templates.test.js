@@ -212,7 +212,7 @@ test('templates: the setup tool finds the same templates by the same rule', () =
   assert.equal(cli.match(rule)[1], service.match(rule)[1], 'the same line says what a whole page is');
   // The tool's own function, run on a folder of files.
   const source = cli.slice(cli.indexOf('function pageTemplates('), cli.indexOf('/**\n * A page with the two script tags'));
-  const pageTemplates = new Function('readdirSync', 'readFileSync', 'path', `const WHOLE_PAGE = ${cli.match(rule)[1]};\n${source}\nreturn pageTemplates;`)(fs.readdirSync, fs.readFileSync, path);
+  const pageTemplates = new Function('readdirSync', 'readFileSync', 'path', `const WHOLE_PAGE = ${cli.match(rule)[1]};\nconst runsFunctions = () => false;\n${source}\nreturn pageTemplates;`)(fs.readdirSync, fs.readFileSync, path);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kiln-templates-'));
   try {
     const files = { ...SITE, 'blog/_templates/entry.html': PAGE_TPL, 'node_modules/pkg/_templates/a.html': PAGE_TPL, 'dist/_templates/a.html': PAGE_TPL, 'public/_templates/a.html': PAGE_TPL, '_templates/kiln.html': PAGE_TPL, '_templates/notes.md': '# notes' };

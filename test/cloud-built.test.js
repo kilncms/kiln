@@ -100,7 +100,8 @@ test('built site: the build file is the template, short enough to read and with 
   assert.match(hand, /contents: write[^\n]*\n\s+statuses: write[^\n]*\n\s+actions: write/);
   assert.doesNotMatch(hand, /checkout|setup-node|npm|pnpm|needs\.build\.outputs/, 'nothing of the site\'s runs here, and nothing the first job says is put in a command');
   assert.ok(hand.indexOf('-name .git -prune -exec rm') < hand.indexOf('git init') && hand.includes('-name .git -prune -exec rm'));
-  assert.match(hand, /if: always\(\)\n\s+run: \|\n[\s\S]*-X DELETE/, 'the copy handed over is thrown away whatever happens');
+  assert.match(hand, /if: success\(\)[^\n]*\n\s+run: \|\n[\s\S]*-X DELETE/, 'the copy handed over is thrown away once it has arrived');
+  assert.match(build, /retention-days: 1\b/, 'one that has not is there for a day, so the job can be run again');
   assert.match(WORKFLOW, /Built from \$GITHUB_SHA/);
   assert.match(WORKFLOW, /cancel-in-progress: false/, "stopping a build that is just starting takes GitHub five minutes, and the next one waits for it");
   const pnpm = buildFile({ tool: 'pnpm', branch: 'trunk' });
