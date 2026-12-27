@@ -120,10 +120,22 @@ export async function moveRow(env, siteId) {
   try { return await env.kiln_cloud.prepare('SELECT * FROM own_moves WHERE site_id = ?').bind(String(siteId)).first() || null; }
   catch { return null; }
 }
+/**
+ * Another request changed this move since its row was read here (a second tab, or somebody naming another repository
+ * while this one was being checked). Nothing was written: what this request found out was about a row that is gone.
+ */
+class Overtaken extends Stop { constructor() { super('try_again'); } }
+
+/**
+ * Writes to the row only while it is still the one that was read: the same repository, at the same step. Without that,
+ * two requests at once could leave one repository's name beside the checks another one passed, and the move would
+ * finish with a repository that is somebody else's.
+ */
 async function save(env, j, fields, now) {
   const keys = Object.keys(fields);
-  await env.kiln_cloud.prepare(`UPDATE own_moves SET ${keys.map(k => `${k} = ?`).join(', ')}, updated_at = ? WHERE site_id = ?`)
-    .bind(...keys.map(k => fields[k]), now, j.site_id).run();
+  const out = await env.kiln_cloud.prepare(`UPDATE own_moves SET ${keys.map(k => `${k} = ?`).join(', ')}, updated_at = ? WHERE site_id = ? AND repo IS ? AND repo_id IS ? AND step = ?`)
+    .bind(...keys.map(k => fields[k]), now, j.site_id, j.repo ?? null, j.repo_id ?? null, j.step).run();
+  if (out?.meta?.changes === 0) throw new Overtaken();
   Object.assign(j, fields, { updated_at: now });
   return j;
 }
@@ -287,9 +299,14 @@ export async function moveNameRepo(env, ctx, name) {
   const repo = typeof name === 'string' ? name.trim().replace(/^https:\/\/github\.com\//i, '').replace(/\.git$/i, '').replace(/\/+$/, '') : '';
   if (!REPO_NAME.test(repo) || repo.includes('..')) return stopped(site, j, new Stop('bad_repo'));
   if (inKeepOrg(env, repo)) return stopped(site, j, new Stop('in_keep_org'));
-  if (!ctx.account?.github_id) { await save(env, j, { step: 'github', stop: 'needs_github' }, now); return stopped(site, j, new Stop('needs_github')); }
-  // Whether another site uses the repository is said only after it is known to be the person's (repoChecks).
-  await save(env, j, { step: 'install', stop: null, repo, repo_id: null, branch: null, checked_head: null, source_sha: null, files_done: 0, files_all: 0, first_commit: null, copy_commit: null }, now);
+  try {
+    if (!ctx.account?.github_id) { await save(env, j, { step: 'github', stop: 'needs_github' }, now); return stopped(site, j, new Stop('needs_github')); }
+    // Whether another site uses the repository is said only after it is known to be the person's (repoChecks).
+    await save(env, j, { step: 'install', stop: null, repo, repo_id: null, branch: null, checked_head: null, source_sha: null, files_done: 0, files_all: 0, first_commit: null, copy_commit: null }, now);
+  } catch (e) {
+    if (!(e instanceof Overtaken)) throw e;
+    return stopped(site, await moveRow(env, site.id), e);
+  }
   return moveGo(env, ctx);
 }
 
@@ -338,6 +355,8 @@ export async function moveGo(env, ctx) {
     return facts(site, j, j.step === 'copying' ? { wait: await turnWait(env, j, Date.now(), { asked: false }) } : {});
   } catch (e) {
     if (!(e instanceof Stop)) throw e;
+    // The other request carries the move on. This one says where it stands now and leaves no stop on a row that is not its own.
+    if (e instanceof Overtaken) return facts(site, await moveRow(env, site.id));
     if (e instanceof Wait && j.step === 'copying') {
       // Not a stop: how far it got is on the row, and the next turn starts when GitHub said.
       try { await env.KILN.put(waitKey(j.site_id), String(Date.now() + e.seconds * 1000), { expirationTtl: Math.max(60, e.seconds) }); } catch { /* the next turn asks GitHub again */ }
@@ -370,7 +389,8 @@ export async function moveGiveHost(env, ctx, address) {
   const given = await ownHostAddress(env, { siteId: site.id, repo: j.repo, not: site.origin }, address);
   if (given.code) return stopped(site, j, new Stop(given.code));
   const { where } = given;
-  await save(env, j, { step: 'checking', stop: null, host_origin: where, seen_at: null }, now);
+  try { await save(env, j, { step: 'checking', stop: null, host_origin: where, seen_at: null }, now); }
+  catch (e) { if (e instanceof Overtaken) return facts(site, await moveRow(env, site.id)); throw e; }
   return moveGo(env, ctx);
 }
 
@@ -395,9 +415,11 @@ async function hostingAddress(env, siteId, origin) {
   } catch { return false; }
 }
 
-/** Kiln's app on the repository, the repository the person's own, and empty. On a pass the step is `copying`. */
-async function repoChecks(env, ctx, j) {
-  const { now = Date.now() } = ctx;
+/**
+ * The repository is the person's own and has Kiln's app on it: { token, about, repo }, or a stop. Asked when it is
+ * named, and once more right before the site's row is given its name (finish), whatever the move's row says by then.
+ */
+async function theirRepository(env, ctx, j) {
   // Whose it is, before Kiln's app is asked anything about it: a repository of another GitHub account gets one answer
   // whether or not it exists, has Kiln's app on it, or is used by a site on Kiln.
   if (!(await ownerIsTheirs(ctx, j.repo.split('/')[0])) && !(ctx.canPush && await ctx.canPush(j.repo))) throw new Stop('not_yours');
@@ -416,6 +438,13 @@ async function repoChecks(env, ctx, j) {
   if (!theirs) throw new Stop('not_yours');
   // Asked again as the checks pass (another move of the same person may have passed meanwhile), and only of the owner.
   if (await repoTaken(env, repo, j.site_id)) throw new Stop('repo_taken');
+  return { token, about, repo };
+}
+
+/** Kiln's app on the repository, the repository the person's own, and empty. On a pass the step is `copying`. */
+async function repoChecks(env, ctx, j) {
+  const { now = Date.now() } = ctx;
+  const { token, about, repo } = await theirRepository(env, ctx, j);
   if (about.archived) throw new Stop('not_empty');
   const branch = typeof about.default_branch === 'string' && about.default_branch ? about.default_branch : 'main';
   const head = await headOf(token, repo, branch);
@@ -636,6 +665,10 @@ async function finish(env, ctx, j) {
   if (await env.kiln_cloud.prepare('SELECT id FROM sites WHERE lower(origin) = lower(?) AND id <> ?').bind(origin, site.id).first()) throw new Stop(j.host_origin !== origin && j.host_origin !== `${origin}/` ? 'pages_shared' : 'address_taken');
   // A domain connected to Kiln since the start stops the move here too (review M2), as it would have at the start.
   await noDomainOnKiln(env, site);
+  // Whose repository it is, asked of GitHub once more, and that it is the very one the copy went into: the site, its
+  // people, its assistants' tokens and its scheduled changes all go to the name written below.
+  const { about: theirs } = await theirRepository(env, ctx, j);
+  if (j.repo_id == null || theirs.id !== Number(j.repo_id)) throw new Stop('changed');
   // Stripe once more before the row changes: money refunded in full or disputed since the start stops the move here.
   await paidAtStripe(ctx);
   // The row, its hosting row (marked moved, so Kiln's hosting jobs leave the site and the person's repository alone)
@@ -646,8 +679,8 @@ async function finish(env, ctx, j) {
   let out;
   try {
     out = await env.kiln_cloud.batch([
-      env.kiln_cloud.prepare("UPDATE sites SET kept = 0, repo = ?, origin = ?, plan = 'cloud', move_state = 'done' WHERE id = ? AND account_id = ? AND kept = 1 AND move_state = 'waiting' AND repo = ?")
-        .bind(j.repo, origin, site.id, site.account_id, from),
+      env.kiln_cloud.prepare("UPDATE sites SET kept = 0, repo = ?, origin = ?, plan = 'cloud', move_state = 'done' WHERE id = ? AND account_id = ? AND kept = 1 AND move_state = 'waiting' AND repo = ? AND EXISTS (SELECT 1 FROM own_moves WHERE site_id = sites.id AND step = 'checking' AND repo = ? AND repo_id = ? AND copy_commit = ?)")
+        .bind(j.repo, origin, site.id, site.account_id, from, j.repo, j.repo_id, j.copy_commit),
       env.kiln_cloud.prepare(`UPDATE hosting SET state = '${HOSTING_MOVED}', reason = NULL, wanted_sha = NULL, updated_at = ? WHERE site_id = ? AND state != 'removing' AND EXISTS (SELECT 1 FROM sites WHERE id = ? AND move_state = 'done' AND kept = 0 AND repo = ?)`)
         .bind(now, site.id, site.id, j.repo),
       env.kiln_cloud.prepare("UPDATE own_moves SET step = 'done', stop = NULL, done_at = ?, updated_at = ? WHERE site_id = ? AND step = 'checking' AND EXISTS (SELECT 1 FROM sites WHERE id = ? AND move_state = 'done' AND kept = 0 AND repo = ?)")

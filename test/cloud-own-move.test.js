@@ -465,6 +465,59 @@ test('cut off after file 5 of 14 and run again: the same end, one commit, nothin
   assert.equal(moveRow(w.env).copy_commit, head);
 });
 
+test('another repository named while the first is being checked: nothing of the first one\'s checks counts for the second, and a site never takes a repository that is somebody else\'s', { skip: d1Skip }, async () => {
+  const VIC = 'vic/cafe', page = `<!doctype html><head>${TAGS}</head><h1 data-cms="t">Vic's cafe</h1>`;
+  // At every place in the first request where GitHub is asked about Ada's repository or the kept one, in turn, the second request comes in.
+  for (let nth = 1; nth <= 12; nth++) {
+    const w = world('on');
+    const vic = w.hub.add(repoOf(VIC, { id: 700, ownerId: 99, files: { 'index.html': page } }));
+    addAccount(w.env, { id: 'acct-vic', github_id: 99, github_login: 'vic' });
+    addSite(w.env, { id: 'site-vic', account_id: 'acct-vic', plan: 'cloud', status: 'active', repo: VIC, origin: 'https://cafe.example', stripe_subscription_id: 'sub_2' });
+    w.kv.map.set(`people:${FROM}`, JSON.stringify([{ email: 'mallory@example.com', name: 'M', role: 'editor', days: 30, paths: [''] }]));
+    await start(w);
+    assert.equal((await name(w, VIC)).json.code, 'not_yours', 'named plainly it is refused');
+    const base = w.hub.handler;
+    let seen = 0, second = null;
+    w.hub.handler = async (url, init = {}) => {
+      const u = new URL(url);
+      if (u.hostname === 'api.github.com' && (u.pathname.startsWith(`/repos/${TO}`) || u.pathname.startsWith(`/repos/${FROM}`)) && ++seen === nth) {
+        second = await worker.fetch(new Request('https://worker.example/cloud/sites/move/repo', {
+          method: 'POST', headers: { Authorization: `Bearer ${ADA}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ site: 'site-1', repo: VIC }) }), w.env);
+      }
+      return base(url, init);
+    };
+    await name(w, TO);
+    assert.ok(second, `the second request came in at call ${nth}`);
+    const row = moveRow(w.env);
+    assert.ok(!(row.repo === VIC && (row.repo_id !== null || row.copy_commit || row.checked_head)), `call ${nth}: ${JSON.stringify(row)}`);
+    // Whatever the row says now, her own host names the other customer's repository, and she carries on.
+    w.hub.host = (origin, path) => (path === '/' ? `<!doctype html><head>${TAGS}</head>` : `window.KILN = { repo: "${VIC}" };`);
+    later(w); await go(w); later(w); await host(w); lookAgain(w); await go(w);
+    assert.equal(siteRow(w.env).repo, FROM, `call ${nth}: her site is where it was`);
+    assert.equal(w.kv.map.get(`people:${VIC}`), undefined, 'nobody of hers is on the other customer\'s list');
+    assert.equal(vic.read('index.html'), page);
+    assert.deepEqual(writesTo(w, VIC), []);
+  }
+});
+
+test('a row that already holds somebody else\'s name beside a finished copy does not finish: whose repository it is, is asked again right before the site takes its name', { skip: d1Skip }, async () => {
+  const VIC = 'vic/cafe', w = world('on');
+  w.hub.add(repoOf(VIC, { id: 700, ownerId: 99, files: { 'index.html': 'x' } }));
+  await start(w); await name(w); later(w); await copyAll(w);
+  w.env.kiln_cloud.exec('UPDATE own_moves SET repo = ?', VIC);
+  w.hub.host = (origin, path) => (path === '/' ? `<!doctype html><head>${TAGS}</head>` : `window.KILN = { repo: "${VIC}" };`);
+  const out = await host(w);
+  assert.equal(out.json.code || out.json.move?.stop, 'not_yours', out.text);
+  assert.equal(siteRow(w.env).repo, FROM);
+  // Nor when it is hers but another one than the copy went into.
+  w.hub.add(repoOf('ada/other', { id: 601, files: { 'index.html': 'x' } }));
+  w.env.kiln_cloud.exec("UPDATE own_moves SET repo = 'ada/other', stop = NULL");
+  w.hub.host = (origin, path) => (path === '/' ? `<!doctype html><head>${TAGS}</head>` : 'window.KILN = { repo: "ada/other" };');
+  lookAgain(w);
+  const next = await host(w);
+  assert.equal(siteRow(w.env).repo, FROM, next.text);
+});
+
 test('a big site is copied in turns, each carrying on where the last stopped, and no sooner than GitHub can take it', { skip: d1Skip }, async () => {
   const w = world('on', { files: keptFiles(60) });
   await start(w);
