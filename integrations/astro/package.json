@@ -1,6 +1,6 @@
 {
   "name": "@kilncms/astro",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Kiln source-mode provenance helpers for Astro — stamp data-kiln-source on the fields your components render, one line per field.",
   "license": "AGPL-3.0-only",
   "type": "module",
