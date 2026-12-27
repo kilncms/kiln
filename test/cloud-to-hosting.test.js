@@ -71,3 +71,22 @@ test('confirmed, but refused by the hosting before anything went up (the free da
   assert.equal(r.body.code, 'free_limit');
   assert.deepEqual(row(env), { plan: 'cloud', origin: 'https://shop.example' });
 });
+
+test('a payment page opened before the switch is closed, and one just paid holds the switch', { skip: d1Skip }, async () => {
+  for (const [state, status, plan] of [['open', 200, 'managed'], ['complete', 409, 'cloud']]) {
+    const env = world({ ...HOSTING, STRIPE_SECRET_KEY: 'sk_test_x' });
+    env.KILN.map.set('checkoutopen:site-1', 'cs_1');
+    let page = state;
+    const answered = await withFetch(async (url, init) => {
+      if (url.startsWith('https://api.stripe.com/v1/checkout/sessions/cs_1/expire')) { page = 'expired'; return jsonRes({ id: 'cs_1', status: page }); }
+      if (url.startsWith('https://api.stripe.com/v1/checkout/sessions/cs_1')) return jsonRes({ id: 'cs_1', status: page, subscription: page === 'complete' ? { id: 'sub_1', status: 'active' } : null });
+      return (await github(url)) || (/api\.cloudflare\.com|api\.github\.com/.test(url) ? jsonRes({ success: false, errors: [], message: 'Not Found' }, 404) : undefined);
+    }, async () => {
+      const res = await worker.fetch(new Request('https://worker.example/cloud/sites/to-hosting', { method: 'POST', headers: { Authorization: 'Bearer tok', Origin: 'https://app.example', 'Content-Type': 'application/json' }, body: JSON.stringify({ site: 'site-1', confirm: true }) }), env);
+      return { status: res.status, body: await res.json() };
+    });
+    assert.equal(row(env).plan, plan, `${state}: ${JSON.stringify(answered)}`);
+    if (status === 409) { assert.equal(answered.status, 409); assert.equal(answered.body.code, 'payment_confirming'); }
+    else assert.equal(page, 'expired');
+  }
+});

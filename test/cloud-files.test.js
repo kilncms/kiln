@@ -107,7 +107,7 @@ test('files: a site with another default branch is asked for at that branch, and
 });
 
 test('files: with editing switched off the files can still be taken', { skip: d1Skip }, async () => {
-  const w = world({ site: { status: 'canceled' } });
+  const w = world({ site: { status: 'canceled', paid_until: Date.now() - 3 * DAY } });
   w.env.kiln_cloud.exec("UPDATE sites SET access_until = ? WHERE id = 'kept1'", Date.now() - 3 * DAY);
   const out = await files(w);
   assert.equal(out.status, 200);
@@ -181,4 +181,18 @@ test('files: the name of the file is what the owner called the site, without any
   assert.equal(keptFilesName({ name: '', repo: REPO }), 'oak-bakery-1a2b3c4d.zip');
   assert.equal(keptFilesName({}), 'site.zip');
   assert.equal(keptFilesName({ name: 'x'.repeat(200), repo: REPO }).length, 84);
+});
+
+test('files: a card held for the free days, or taken back before the first charge, is not a site paid for', { skip: d1Skip }, async () => {
+  for (const site of [{ status: 'trialing' }, { status: 'canceled', created_at: Date.now() - 4 * DAY, access_until: Date.now() + 3 * DAY }, { status: 'past_due' }]) {
+    const w = world({ site });
+    const out = await files(w);
+    assert.equal(out.status, 403, site.status);
+    assert.equal(out.json.code, 'paid_first');
+    assert.equal(out.calls.length, 0);
+  }
+  for (const site of [{ status: 'past_due', paid_until: Date.now() - DAY }, { status: 'canceled', created_at: Date.now() - 90 * DAY, access_until: Date.now() - DAY }]) {
+    const w = world({ site });
+    assert.equal((await files(w)).status, 200, `${site.status}, paid before`);
+  }
 });

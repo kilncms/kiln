@@ -15,7 +15,7 @@ import worker from '../worker/index.js';
 import { expireStaleTrials, remindEndingTrials, noticeEndingHosting, hostingDownAt, hostingEndsAt } from '../worker/cloud.js';
 import { mailAddress, dayWords, siteAddedMail, siteStartedMail, siteCopiedMail, trialEndingMail, trialEndedMail, editingStoppedMail, hostingEndingMail, sendMail, customerMailOn, operatorFirst, POSTAL } from '../worker/mail.js';
 import { fakeKV, withFetch, jsonRes } from './worker-harness.js';
-import { cloudEnv, addSite, d1Skip } from './d1-fake.js';
+import { cloudEnv, addSite, addAccount, d1Skip } from './d1-fake.js';
 
 const ZONE = 'America/New_York';   // the operator's, when OPERATOR_TIMEZONE is not set: the hosting emails count their day in it
 const DAY = 86400e3;
@@ -677,4 +677,29 @@ test('the days in the emails follow the service\'s OPERATOR_TIMEZONE, as the ope
 test('the emails name the button as the dashboard does: Edit site', () => {
   const of = { name: 'Oak Bakery', address: 'https://oak.kiln-sites.workers.dev', from: 'https://old.example', pages: 5, endsAt: Date.now() + DAY, dashboard: DASH };
   for (const m of [siteStartedMail(of), siteCopiedMail(of)]) { assert.match(m.text, /press Edit site on the site's row/); assert.doesNotMatch(m.text, /Open the editor/); }
+});
+
+test('a busy day: everybody hears two days before their free days end, and everybody hears that they ended', { skip: d1Skip }, async () => {
+  const mail = box(), env = cloud(mail), many = 60, start = Date.now() - 30 * DAY;
+  const to = (re) => mail.out.filter((m) => re.test(m.subject || '')).map((m) => String(m.to?.email || m.to)).sort();
+  // Sixty people inside one minute, and one with no address, who holds nobody up.
+  for (let i = 0; i < many; i++) {
+    addAccount(env, { id: `b${i}`, email: `p${i}@example.com` });
+    addSite(env, { id: `b${i}`, account_id: `b${i}`, repo: `r/x${i}`, origin: `https://x${i}.example`, status: 'trialing', created_at: start + i * 1000 });
+  }
+  const real = Date.now;
+  let t = start + 5 * DAY + many * 1000;
+  Date.now = () => t;
+  try {
+    for (let run = 0; run < 3; run++, t += 300e3) await expireStaleTrials(env);
+    assert.equal(new Set(to(/ends/)).size, many, 'all of them within three runs, fifteen minutes');
+    t = start + 7 * DAY + many * 1000;
+    const live = () => env.kiln_cloud.row("SELECT COUNT(*) n FROM sites WHERE status = 'trialing' AND id LIKE 'b%'").n;
+    await expireStaleTrials(env);
+    assert.equal(live(), many - 25, 'a run ends only the trials whose owners it writes to');
+    for (let run = 0; run < 2; run++) { t += 300e3; await expireStaleTrials(env); }
+    assert.equal(live(), 0);
+    assert.equal(new Set(to(/has ended/)).size, many);
+    assert.equal(to(/has ended/).length, many, 'once each');
+  } finally { Date.now = real; }
 });

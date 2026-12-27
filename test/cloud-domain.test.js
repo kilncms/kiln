@@ -15,7 +15,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import worker from '../worker/index.js';
 import { otherDay, fakeKV, withFetch, call } from './worker-harness.js';
-import { cloudEnv, addSite, d1Skip } from './d1-fake.js';
+import { cloudEnv, addSite, addAccount, d1Skip } from './d1-fake.js';
 import { fakeGitHub } from './github-fake.js';
 import { fakeCloudflare, fakeLookups } from './cloudflare-fake.js';
 import { domainSentence, domainRow, saveDomain, removeWaitingDomain, domainsReady, LIMITS } from '../worker/domain.js';
@@ -1575,5 +1575,58 @@ test('own domain: one that already points at Kiln can be let go of while its sit
     assert.match(domain.error, /moving to your own host, so Kiln has let go of/);
     assert.equal(await domainOnKilnRow(w.env, 'site1'), null, 'nothing holds the move up any more');
     assert.equal(w.cf.calls ? w.cf.calls.some(c => c.method === 'DELETE' && /\/zones\/[^/]+$/.test(c.path || c.url || '')) : false, false, 'the zone is not deleted');
+  });
+});
+
+const older = (env, over) => addSite(env, { id: 'old-site-0001', repo: 'ada/old', origin: `https://${N}`, plan: 'cloud', status: 'canceled', created_at: Date.now() - 60 * DAY, ...over });
+/** The operator's notes about whose address it is, by subject (mail.js writes a long one in pieces of base64). */
+const aboutAddress = (w) => w.notes().map((m) => /^Subject: ([\s\S]*?)\r\n(?! )/m.exec(m.raw)[1].replace(/\s*=\?UTF-8\?B\?([^?]*)\?=/g, (_, b) => Buffer.from(b, 'base64').toString()))
+  .filter((x) => /moved from one site|cannot be edited there/.test(x));
+const oldAddress = (env) => env.kiln_cloud.row("SELECT origin FROM sites WHERE id = 'old-site-0001'").origin;
+
+test('own domain: a site whose free days ran out gives the address up when the domain goes live on another, and one in use there stops the set-up', { skip: d1Skip }, async () => {
+  const w = world({ env: { NOTIFY_TO: 'ops@example.com' } });
+  older(w.env, {});
+  await withFetch(w.handler, async () => {
+    const row = await changed(w);
+    w.answers(N);
+    await hush(async () => assert.deepEqual(await took(w.env, row), { live: true }));
+    assert.equal(await originOf(w.env), `https://${N}`, 'editing at the domain is this site\'s');
+    assert.equal(oldAddress(w.env), `https://was-old-site.${N}`);
+    assert.deepEqual(aboutAddress(w), [`Kiln: ${N} moved from one site to another`]);
+  });
+  // In use: the same person's own site in its free days, or anybody's that is paid for.
+  for (const over of [{ status: 'trialing', created_at: Date.now() }, { account_id: 'acct-b', status: 'active', stripe_subscription_id: 'sub_b' }]) {
+    const used = world();
+    if (over.account_id) addAccount(used.env, { id: 'acct-b', email: 'bea@example.com' });
+    older(used.env, over);
+    await withFetch(used.handler, async () => {
+      const res = await setup(used.env);
+      assert.equal(res.status, 409);
+      const said = await res.json();
+      assert.equal(said.code, 'taken');
+      plain(said.error);
+      assert.equal(oldAddress(used.env), `https://${N}`);
+    });
+  }
+});
+
+test('own domain: an address a paid site still holds is told to the operator once, and written as soon as it is free', { skip: d1Skip }, async () => {
+  const w = world({ env: { NOTIFY_TO: 'ops@example.com' } });
+  await withFetch(w.handler, async () => {
+    const row = await changed(w);
+    w.answers(N);
+    addAccount(w.env, { id: 'acct-b', email: 'bea@example.com' });
+    older(w.env, { account_id: 'acct-b', status: 'active', stripe_subscription_id: 'sub_b' });   // typed for a site while the name servers changed
+    const before = await originOf(w.env);
+    await hush(async () => assert.deepEqual(await took(w.env, row), { live: true }));
+    assert.equal(await originOf(w.env), before);
+    assert.equal(oldAddress(w.env), `https://${N}`, 'a paid site is not pushed off its address');
+    assert.deepEqual(aboutAddress(w), [`Kiln: ${N} is live, and its site cannot be edited there yet`]);
+    await sweep(w.env, Date.now() + 2 * 3600e3);
+    assert.equal(aboutAddress(w).length, 1, 'told once');
+    w.env.kiln_cloud.exec("DELETE FROM sites WHERE id = 'old-site-0001'");
+    await sweep(w.env, Date.now() + 4 * 3600e3);
+    assert.equal(await originOf(w.env), `https://${N}`);
   });
 });

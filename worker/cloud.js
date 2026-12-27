@@ -2013,6 +2013,8 @@ async function startCheckout(env, site, { email = null, period = 'month', accoun
 const CHECKOUT_KEPT_S = 2 * 86400;
 const CHECKOUT_CONFIRMING = 'This site has just been paid for, and the payment is being confirmed, which can take a minute. '
   + 'Nothing more is needed: the dashboard shows the site as subscribed once it is confirmed.';
+/** The same moment, for what cannot be done in it: removing the site, or changing its plan. */
+const PAID_JUST_NOW = 'This site has just been paid for, and the payment is still being confirmed. Nothing was changed. Try again in a minute.';
 /**
  * Before a new payment page for a site: the last one opened for it. Paid, while Stripe's notice has not yet put its
  * subscription on the site (the row has none, or an older one that has ended), the answer is `paid`, and no second
@@ -2384,6 +2386,10 @@ async function lookAtDomain(env, site, typed) {
   if (mine && (mine.state === 'waiting' || mine.state === 'live')) return stopped('has_one');
   const holder = await domainForName(env, name);
   if (holder && holder.site_id !== site.id) return stopped('taken');
+  // An address stands on one site's row only (setAddressOnRecord). Another site of the same person that is in use there,
+  // or anybody's that is paid for, is not pushed off it: they stop using it there first.
+  const owner = (await env.kiln_cloud.prepare('SELECT account_id FROM sites WHERE id = ?').bind(site.id).first())?.account_id;
+  if ((await sitesAtDomain(env, site.id, name)).some((r) => siteHasAccess(r) && (r.account_id === owner || subscriptionOf(r)))) return stopped('taken');
   const look = await lookUp(name);
   return { name, look, stop: whatStops(look) };
 }
@@ -2442,6 +2448,35 @@ async function tellAboutDomain(env, kind, s, row, mail) {
 async function setAddressOnRecord(env, s, address, name) {
   try { await env.kiln_cloud.prepare('UPDATE sites SET origin = ? WHERE id = ?').bind(address, s.id).run(); return true; }
   catch (e) { console.warn(JSON.stringify({ evt: 'domain_address_not_set', repo: s.repo, name, address, detail: why(e) })); return false; }
+}
+
+/** The other sites whose address on record is this domain, with or without www. */
+async function sitesAtDomain(env, siteId, name) {
+  return (await env.kiln_cloud.prepare('SELECT * FROM sites WHERE origin IN (?, ?) AND id <> ?').bind(`https://${name}`, `https://www.${name}`, siteId).all())?.results || [];
+}
+
+/**
+ * The address of a site that has gone live on its own domain. An address stands on one row only, and anybody may have
+ * typed this one for a site before. The domain now answers with this site, and only who holds the domain can bring that
+ * about, so a row whose free days ran out, or run still, gives the address up: it gets one under the domain that nothing
+ * answers at, and its owner can set another on its row. A paid one keeps it, and the operator is told. Until it is
+ * written, editing at the domain does not work, so sweepDomains tries again (`domainaddr:<site>`) at each look.
+ */
+async function giveDomainAddress(env, s, address, name) {
+  const key = `domainaddr:${s.id}`;
+  try {
+    for (const r of await sitesAtDomain(env, s.id, name)) {
+      if (siteHasAccess(r) && subscriptionOf(r)) continue;
+      await env.kiln_cloud.prepare('UPDATE sites SET origin = ? WHERE id = ? AND origin = ?').bind(`https://was-${String(r.id).slice(0, 8)}.${name}`, r.id, r.origin).run();
+      console.log(JSON.stringify({ evt: 'address_given_up', repo: r.repo, to: s.repo, name }));
+      await notifyOwner(env, `Kiln: ${name} moved from one site to another`, [`Now the address of: ${s.repo}, which went live there on our hosting.`, `Before, it stood on: ${r.repo} (${r.status}), which has no address of its own now. Nothing is needed unless its owner writes.`]).catch(() => {});
+    }
+  } catch (e) { console.warn(JSON.stringify({ evt: 'address_not_freed', repo: s.repo, name, detail: why(e) })); }
+  if (await setAddressOnRecord(env, s, address, name)) { await env.KILN.delete(key).catch(() => {}); return true; }
+  let before = null;
+  try { before = await env.KILN.get(key); await env.KILN.put(key, address, { expirationTtl: 60 * 86400 }); } catch { /* the operator is told all the same */ }
+  if (!before) await notifyOwner(env, `Kiln: ${name} is live, and its site cannot be edited there yet`, [`Site: ${s.repo}`, `Another site in Kiln that is paid for has ${name} as its address, so it could not be written on this one. Kiln tries again every hour. Please sort out with both owners whose it is.`]).catch(() => {});
+  return false;
 }
 
 /** Whether a site we keep is on its way to a host of its own: paid as Kiln Cloud, and the move not done yet. */
@@ -2513,7 +2548,7 @@ export async function domainTookHold(env, { site, row, now = Date.now() } = {}) 
     if (await domainFreeDays(env, s.id, name, { now, goesLive: true })) console.log(JSON.stringify({ evt: 'domain_free_days_over', repo: s.repo, name }));
     const www = hostName(s.origin) === `www.${name}`;
     const address = `https://${www ? 'www.' : ''}${name}`;
-    await setAddressOnRecord(env, s, address, name);
+    await giveDomainAddress(env, s, address, name);
     let oneAddress = true;
     for (const [step, run] of [['redirect', () => redirectToOne(env, { zoneId: row.zone_id, name, www })], ['https', () => alwaysHttps(env, { zoneId: row.zone_id })]]) {
       try { await run(); }
@@ -2642,7 +2677,11 @@ export async function sweepDomains(env, { now = Date.now() } = {}) {
       };
 
       if (r.state === 'live') {
-        if (status !== 'moved' && status !== 'gone') { await looked(); continue; }
+        if (status !== 'moved' && status !== 'gone') {
+          await looked();
+          if (![name, `www.${name}`].includes(hostName(r.origin))) { const owed = await env.KILN.get(`domainaddr:${s.id}`).catch(() => null); if (owed) await giveDomainAddress(env, s, owed, name); }
+          continue;
+        }
         await saveDomain(env, s.id, { state: 'put_away', reason: 'moved', checked_at: now });
         // Back to the temporary address, unless the address on record is no longer the domain's.
         const back = r.temp_url && [name, `www.${name}`].includes(hostName(r.origin)) && await setAddressOnRecord(env, s, r.temp_url, name);
@@ -2951,12 +2990,15 @@ export async function remindEndingTrials(env, now = Date.now()) {
     const ask = async (more, join) => env.kiln_cloud.prepare(
       `SELECT s.id, s.origin, s.plan, s.created_at, a.name AS name, ${address}${more} FROM sites s JOIN accounts a ON a.id = s.account_id${join}
        WHERE s.status = 'trialing' AND ${await subscriptionSql(env, 's.')} IS NULL AND s.created_at <= ? AND s.created_at > ?
-       ORDER BY s.created_at LIMIT ${MAILS_PER_RUN}`
+       ORDER BY s.created_at DESC LIMIT ${MAILS_PER_RUN * 8}`
     ).bind(now - (TRIAL_GRACE_DAYS - TRIAL_NOTICE_DAYS) * day, now - TRIAL_GRACE_DAYS * day).all();
     // `last_publish` says whether the person has published a change yet, which the mail speaks to; a database
     // without the column is asked without it, and the mail then says neither.
     const rows = await ask(`${LEAVING_COLUMNS}, s.last_publish, 1 AS knows_publish`, LEAVING_JOIN).catch(() => ask(LEAVING_COLUMNS, LEAVING_JOIN)).catch(() => ask('', ''));
+    // The newest first: those just come into their last two days are the ones not written to yet. Only a mail that
+    // went counts towards the run's number, so people told already, or with no address, hold nobody up.
     for (const r of rows?.results || []) {
+      if (sent >= MAILS_PER_RUN) break;
       if (!mailAddress(r.email)) continue;
       const res = await sendOnce(env, `trial-soon:${r.id}`, r.email, trialEndingMail({ origin: r.origin, plan: r.plan, kept: !!r.kept, own: r.kept ? await ownHostMailFacts(env, r.id) : null, domain: r.domain || null, endsAt: trialEndsAt(r.created_at, TRIAL_GRACE_DAYS), dashboard: env.CLOUD_DASHBOARD || 'https://app.kilncms.com',
         published: r.knows_publish ? !!r.last_publish : null, operator: operatorName(env) || null, first: firstName(r.name) || null,
@@ -2986,16 +3028,21 @@ export async function expireStaleTrials(env) {
     ).bind(cutoff).all();
     expiring = await ask(LEAVING_COLUMNS, LEAVING_JOIN).catch(() => ask('', ''));
   } catch { /* a reduced D1 stand-in has no .all(): expiry still proceeds, just unannounced */ }
-  await env.kiln_cloud.prepare(
-    `UPDATE sites SET status = 'canceled' WHERE status = 'trialing' AND ${await subscriptionSql(env)} IS NULL AND created_at < ?`
-  ).bind(cutoff).run();
-  const rows = expiring?.results || [];
+  // A run writes to so many people at most, so it ends only the trials whose owners it can tell: the others stay as
+  // they are and are found by the next run, five minutes later.
+  let rows = expiring?.results || [], told = 0;
+  if (customerMailOn(env)) rows = rows.filter((r) => !mailAddress(r.email) || ++told <= MAILS_PER_RUN);
+  const end = async (only = '', ids = []) => env.kiln_cloud.prepare(
+    `UPDATE sites SET status = 'canceled' WHERE status = 'trialing' AND ${await subscriptionSql(env)} IS NULL AND created_at < ?${only}`
+  ).bind(cutoff, ...ids).run();
+  if (rows.length === (expiring?.results || []).length) await end();
+  else for (let i = 0; i < rows.length; i += 50) { const ids = rows.slice(i, i + 50).map((r) => r.id); await end(` AND id IN (${ids.map(() => '?').join(',')})`, ids); }
   // The activity record (activity.js): one line for each site whose free days just ended.
   if (activityOn(env)) for (const r of rows) if (r.id) await noteActivity(env, { site_id: r.id, kind: 'free_days_ended', by: 'kiln' });
   if (rows.length) {
     await notifyOwner(env, `Kiln: ${rows.length} trial${rows.length === 1 ? '' : 's'} expired unpaid`, rows.map(r => `${r.repo} (${r.origin})`));
     // The owner of each is told too, once: the trial used to end in silence.
-    for (const r of rows.slice(0, MAILS_PER_RUN)) {
+    for (const r of rows) {
       if (r.id && mailAddress(r.email)) await sendOnce(env, `trial-ended:${r.id}`, r.email, trialEndedMail({ origin: r.origin, plan: r.plan, kept: !!r.kept, domain: r.domain || null, dashboard: env.CLOUD_DASHBOARD || 'https://app.kilncms.com', operator: operatorName(env) || null, first: firstName(r.name) || null,
         downAt: Number(r.created_at) ? trialEndsAt(r.created_at, TRIAL_GRACE_DAYS) + HOSTING_AFTER_TRIAL_DAYS * 86400 * 1000 : null,
         timeZone: operatorTimeZone(env)
@@ -3473,7 +3520,7 @@ export async function keptOwnerAtSite(env, { sub = null, email = null, name = nu
 export async function keptOwnerAddress(env, { email, repo } = {}) {
   if (!env.kiln_cloud || !repo) return false;
   try {
-    const found = await confirmedAccounts(env, email, { one: false });   // a site's sign-in: as it was, whatever ONE_ACCOUNT says
+    const found = await confirmedAccounts(env, email);   // the same rule as keptOwnerAtSite, which opens the link this sends
     // Asked for an address with no account too ('' is no account's id): one read fewer would tell that it has none.
     return !!(await env.kiln_cloud.prepare('SELECT id FROM sites WHERE account_id = ? AND lower(repo) = lower(?) AND kept = 1').bind(found.length === 1 ? found[0].id : '', String(repo)).first());
   } catch { return false; }
@@ -4881,6 +4928,8 @@ export async function handleCloud(request, env, url, path, tools = {}) {
       ],
     };
     if (sent?.confirm !== true) return json({ ok: true, preview }, 200, { 'Cache-Control': 'no-store' });
+    // A payment page opened before the switch is for the other plan: closed, or, when it was just paid, waited for.
+    if (await lastCheckout(env, site) === 'paid') return refuse('payment_confirming', PAID_JUST_NOW);
     const was = { plan: site.plan, origin: site.origin };
     const done = await env.kiln_cloud.prepare(`UPDATE sites SET plan = 'managed', origin = ? WHERE id = ? AND account_id = ? AND plan = 'cloud' AND ${await subscriptionSql(env)} IS NULL`).bind(temp, site.id, sess.account_id).run();
     if (!(Number(done?.meta?.changes) > 0)) return refuse('changed', TO_HOSTING_SAY.changed);
@@ -5307,8 +5356,9 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     const { site } = asked;
     const kept = await keptSite(env, site.id);
     if (!kept || kept.account_id !== sess.account_id) return json({ error: FILES_NOT_KEPT, code: 'not_kept' }, 403);
-    const more = await env.kiln_cloud.prepare(`SELECT name, ${await subscriptionSql(env)} AS subscription_id FROM sites WHERE id = ? AND account_id = ?`).bind(site.id, sess.account_id).first().catch(() => null);
-    if (billingOn(env) && !subscriptionOf(more)) return json({ error: FILES_PAID_FIRST, code: 'paid_first' }, 403);
+    const more = await env.kiln_cloud.prepare(`SELECT name, status, paid_until, access_until, created_at, ${await subscriptionSql(env)} AS subscription_id FROM sites WHERE id = ? AND account_id = ?`).bind(site.id, sess.account_id).first().catch(() => null);
+    // Paid for: a subscription that has charged something. A card held for the free days is one too, and has not yet.
+    if (billingOn(env) && !(subscriptionOf(more) && (more.status === 'active' || Number(more.paid_until) > 0 || (more.status === 'canceled' && !neverCharged(more))))) return json({ error: FILES_PAID_FIRST, code: 'paid_first' }, 403);
     const link = await keptFilesLink(env, { repo: site.repo, sign: appJwt, pkcs1: tools.pkcs1 || null });
     if (!link.url) {
       console.warn(JSON.stringify({ evt: 'kept_files_failed', repo: site.repo, detail: String(link.error || '').slice(0, 300) }));
@@ -5489,6 +5539,9 @@ export async function handleCloud(request, env, url, path, tools = {}) {
     const { id } = await request.json().catch(() => ({}));
     const site = await env.kiln_cloud.prepare('SELECT * FROM sites WHERE id = ? AND account_id = ?').bind(id || '', sess.account_id).first();
     if (!site) return json({ ok: true });   // not theirs, or already gone
+    // A payment page still open for it is closed first, and one just paid holds the removal until Stripe's notice
+    // has put its subscription on the row: otherwise the payment would have no site (paymentForNoSite).
+    if (await lastCheckout(env, site) === 'paid') return json({ error: PAID_JUST_NOW, code: 'payment_confirming' }, 409);
     // Removing the site removes Manage billing with it, so the subscription
     // is cancelled first, and the site stays if that cannot be confirmed.
     const cancel = await cancelSubscription(env, site);
@@ -6000,8 +6053,9 @@ export async function handleCloud(request, env, url, path, tools = {}) {
       const { site_id, force } = await request.json().catch(() => ({}));
       const site = await env.kiln_cloud.prepare('SELECT * FROM sites WHERE id = ?').bind(site_id || '').first();
       if (!site) return json({ ok: true });
-      // Same rule as the customer's own Remove. `force` is for the operator who
+      // Same rules as the customer's own Remove. `force` is for the operator who
       // has already ended the subscription with the billing company by hand.
+      if (await lastCheckout(env, site) === 'paid' && !force) return json({ error: PAID_JUST_NOW, code: 'payment_confirming' }, 409);
       const cancel = force ? { ok: true, state: 'forced' } : await cancelSubscription(env, site);
       if (!cancel.ok) {
         return json({ error: `subscription ${subscriptionOf(site)} could not be cancelled (${cancel.state}); cancel it in ${providerName(subscriptionProvider(site))}, then remove with force`, code: 'subscription_not_cancelled', reason: cancel.state }, 502);
@@ -6287,14 +6341,53 @@ async function secondSubscription(env, site, subId, invoice = null) {
   return { ignored: 'second subscription for this site, cancelled' };
 }
 
+/**
+ * A payment for a site that is no longer here: its payment page was still open, or its notice still on the way, when
+ * the site was removed. The person would be charged every month for nothing, and has no row to stop it from. So a
+ * subscription made in the last two days is cancelled, what it charged (`invoice`, its first invoice) is refunded, and
+ * the operator is told. An older one is never touched by itself (its site may have gone with a database put back from a
+ * copy): the operator is told, once. Only a subscription one of Kiln's own payment pages made is looked at (`tags`, what
+ * billing.js stripeCheckout writes on it). One that is over already is nothing: Remove cancels before the site goes, and
+ * an older notice may come after that; `page`, the payment page's own notice, is refunded all the same.
+ */
+const NEW_PAYMENT_MS = 2 * 86400 * 1000;
+async function paymentForNoSite(env, { subId, tags, invoice = null, madeAt, page = false }) {
+  if (!subId || !tags || !tags.site_id || (tags.plan !== 'cloud' && tags.plan !== 'managed')) return null;
+  const doneKey = `dupsub:${subId}`, refundKey = `dupref:${subId}`, toldKey = `nosite:${subId}`;
+  const lines = [`The site had the number ${String(tags.site_id).slice(0, 80)}. It is not in Kiln any more.`];
+  if (!(madeAt > Date.now() - NEW_PAYMENT_MS)) {
+    if (!(await env.KILN.get(toldKey))) {
+      await env.KILN.put(toldKey, '1', { expirationTtl: 400 * 86400 });
+      await notifyOwner(env, 'Kiln billing: a subscription is charging for a site that is gone', [...lines, `Subscription: ${subId}. Nothing was changed. Please look at it in Stripe, and cancel it there if the site was really removed.`]);
+    }
+    return { ignored: 'no such site; the operator was told' };
+  }
+  const cancel = (await env.KILN.get(doneKey)) ? null : await stripeCancel(env, subId);
+  if (cancel && cancel.state === 'already_cancelled' && !page) return { ignored: 'no such site, and the subscription is over' };
+  if (cancel && cancel.ok) await env.KILN.put(doneKey, '1', { expirationTtl: 30 * 86400 });
+  const refund = invoice && !(await env.KILN.get(refundKey)) ? await stripeRefundInvoice(env, invoice) : null;
+  if (refund && refund.ok) await env.KILN.put(refundKey, '1', { expirationTtl: 30 * 86400 });
+  console.warn(JSON.stringify({ evt: 'payment_for_no_site', site: tags.site_id, cancel: cancel && cancel.state, refund: refund && refund.state }));
+  if (cancel || (refund && refund.state !== 'nothing_paid')) {
+    await notifyOwner(env, `Kiln billing: a payment for a site that was just removed${cancel && !cancel.ok ? ' could NOT be cancelled' : ' was cancelled'}`, [
+      ...lines, `Subscription: ${subId}, cancel: ${cancel ? cancel.state : 'done before'}${refund ? `, refund of its first invoice: ${refund.state}` : ''}.`,
+      ...((cancel && !cancel.ok) || (refund && !refund.ok) ? ['Please cancel or refund it by hand in Stripe: it may still charge the customer.'] : []),
+    ]);
+  }
+  return { ignored: 'no such site, cancelled' };
+}
+
 async function stripeCheckoutDone(env, s, at) {
   if (s.mode !== 'subscription') return { ignored: 'not a subscription checkout' };
   const subId = idOf(s.subscription), customer = idOf(s.customer);
   const site = await stripeSite(env, (s.metadata && s.metadata.site_id) || s.client_reference_id, subId);
-  if (!site || !subId) return { ignored: 'no site or no subscription' };
   // A session with nothing due today: Stripe says `no_payment_required`, or, as it does under Managed Payments,
   // `paid` with an amount of 0 (it pays the trial's $0 first invoice). Either way nothing was charged.
   const zero = s.amount_total !== undefined && s.amount_total !== null && Number(s.amount_total) === 0;
+  if (!site || !subId) {
+    const stray = !site && await paymentForNoSite(env, { subId, tags: s.metadata, invoice: s.payment_status === 'paid' && !zero ? idOf(s.invoice) : null, madeAt: Number(s.created) ? Number(s.created) * 1000 : at * 1000, page: true });
+    return stray || { ignored: 'no site or no subscription' };
+  }
   const nothingDue = s.payment_status === 'no_payment_required' || (s.payment_status === 'paid' && zero);
   const second = await secondSubscription(env, site, subId, s.payment_status === 'paid' && !zero ? idOf(s.invoice) : null);
   if (second) return second;
@@ -6330,8 +6423,12 @@ async function stripeCheckoutDone(env, s, at) {
 async function stripeSubscriptionChanged(env, type, sub, at) {
   const subId = idOf(sub);
   const site = await stripeSite(env, sub.metadata && sub.metadata.site_id, subId);
-  if (!site || !subId) return { ignored: 'unknown site' };
   const state = type === 'customer.subscription.deleted' ? STRIPE_STATE.canceled : stripeStateFor(sub);
+  if (!site || !subId) {
+    const stray = !site && state && state.access === 'yes'
+      && await paymentForNoSite(env, { subId, tags: sub.metadata, invoice: sub.status === 'active' ? idOf(sub.latest_invoice) : null, madeAt: Number(sub.created) * 1000 });
+    return stray || { ignored: 'unknown site' };
+  }
   if (!state) return { ignored: `status ${sub.status || 'unknown'}` };
   // A second subscription for a site that has a live one (two payment pages finished) is cancelled, not recorded.
   // Its first invoice is refunded only while it is new (made in the last two days), never an older one's.
@@ -6366,6 +6463,9 @@ async function stripeSubscriptionChanged(env, type, sub, at) {
     try {
       await env.kiln_cloud.prepare('UPDATE sites SET plan = ? WHERE id = ?').bind(paidPlan, site.id).run();
       planNote = `Plan: now ${paidPlan} (was ${site.plan || 'not set'}), because that is the plan the subscription pays for.`;
+      if (paidPlan === 'cloud' && isUp(await hostingRow(env, site.id).catch(() => null)) && !(await keptSite(env, site.id))) {
+        planNote += ' The site is still up on our hosting, which this plan does not include. Please ask the customer which plan they want: Kiln does not take it down by itself.';
+      }
     } catch (e) {
       planNote = `Plan: the subscription pays for ${paidPlan} but the site says ${site.plan || 'nothing'}, and the record could not be changed (${String(e?.message || e).slice(0, 120)}).`;
     }
