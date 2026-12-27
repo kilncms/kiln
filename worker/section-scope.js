@@ -88,16 +88,18 @@ export function strictUtf8FromB64(b64) {
  * Every element with its offsets; marked parts in tree order, each told whether it is the editor's; `shape`, the page
  * outside the editor's parts as a list of what opens and closes; and `carried`, the elements there that no tag of their
  * own made. A <b> or a link left open in one part is opened again by every browser round all that follows: such an
- * element stands nowhere in the file.
+ * element has the place of the tag it was opened by, which is another element's already.
  */
 function indexPage(raw, keys) {
   const doc = parse(raw, { sourceCodeLocationInfo: true });
   const elements = [];
-  const marked = [], shape = [], carried = new Set();
+  const marked = [], shape = [], carried = new Set(), opened = new Set();
   const visit = (node, ctx) => {
     let here = ctx, shown = false;
+    const from = node.tagName ? node.sourceCodeLocation?.startOffset : undefined, again = from !== undefined && opened.has(from);
+    if (from !== undefined) opened.add(from);
     if (!ctx.top) {
-      if (node.tagName && !node.sourceCodeLocation) carried.add(`${node.tagName} ${(node.attrs || []).map(a => `${a.name}=${a.value}`).join('\n')}`);
+      if (again) carried.add(`${node.tagName} ${(node.attrs || []).map(a => `${a.name}=${a.value}`).join('\n')}`);
       else if (node.nodeName !== '#document') { shape.push(node.tagName || node.nodeName); shown = !!node.tagName; }
     }
     if (node.tagName && node.sourceCodeLocation) {
@@ -259,9 +261,13 @@ export function checkSectionWrite(oldText, newText, keys) {
   if (!sameParts) return changed({ what: 'the page outside your parts', part: null });   // step 2 differs first; kept as a floor
 
   //    And everything else there is read as before too. A picture that is swapped drops its <source> siblings.
-  const less = (d, drop) => (drop ? d.shape.join(' ').replace(/ source \//g, '') : d.shape.join(' '));
-  const swapped = aParts.some(x => x.sources && x.sources.length);
-  if (less(a, swapped) !== less(b, swapped) || [...b.carried].some(e => !a.carried.has(e))) {
+  //    An edit that closes what was left open before is a repair: then only the order of things has to be the same.
+  const swapped = aParts.some(x => x.sources && x.sources.length), mended = a.carried.size > 0 && !b.carried.size;
+  const read = (d) => {
+    const all = d.shape.join(' '), said = swapped ? all.replace(/ source \//g, '') : all;
+    return mended ? said.replace(/ \//g, '') : said;
+  };
+  if (read(a) !== read(b) || [...b.carried].some(e => !a.carried.has(e))) {
     return refusal(`${LIMITED}. This save leaves something open at the end of one of them, which would change how the rest of the page shows, so it was not saved.`);
   }
 

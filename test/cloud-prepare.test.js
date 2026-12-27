@@ -427,7 +427,8 @@ test('prepare: the service adds what the setup tool adds (the same two lines, th
   assert.deepEqual(Function(`return [${tags}]`)(), KILN_TAGS);
   const signIn = cli.match(/writeFileSync\(signIn, react\?\.signIn\.text \|\| `([\s\S]+?)`\);/)[1];
   assert.equal(signIn, KILN_PAGE);
-  const list = (name) => Function(`return ${cli.match(new RegExp(`const ${name} = (\\[[^\\]]+\\]);`))[1]}`)();
+  // functions/ is left alone by both only when it holds programs (runsFunctions, tried further down)
+  const list = (name) => Function('runsFunctions', 'root', `return ${cli.match(new RegExp(`const ${name} = (\\[.+\\]);`))[1]}`)(() => false, '.');
   const never = list('NEVER').filter(d => d !== '.git'), notAtTop = list('NOT_AT_TOP');
   assert.ok(never.includes('node_modules') && notAtTop.includes('public'));
   for (const dir of [...never, ...notAtTop]) assert.equal(isSitePage(`${dir}/index.html`), false, dir);
@@ -842,7 +843,7 @@ test('prepare, Astro on Kiln\'s hosting: Kiln is added the same way, nothing is 
 });
 
 test('a site whose pages are all in one folder is not given an editor its host would not find', async () => {
-  const { servedFolder } = await import('../worker/prepare.js');
+  const { servedFolder, sitePagesOf } = await import('../worker/prepare.js');
   assert.equal(servedFolder(['README.md', 'docs/index.html', 'docs/menu/index.html', 'docs/style.css']), 'docs');
   assert.equal(servedFolder(['website/index.html', 'website/about.html']), 'website');
   assert.equal(servedFolder(['index.html', 'docs/index.html']), null, 'served from the top');
@@ -850,4 +851,7 @@ test('a site whose pages are all in one folder is not given an editor its host w
   assert.equal(servedFolder(['shop/index.html', '_redirects']), null, 'the top sends people there');
   assert.equal(servedFolder(['docs/index.html', 'assets/kiln-config.js']), null, 'Kiln is there already');
   assert.equal(servedFolder(['docs/menu.html', 'docs/about.html']), null, 'no home page of its own');
+  assert.equal(servedFolder(['docs/index.html', 'docs/assets/kiln-config.js']), null, 'Kiln is there already, in the folder');
+  assert.deepEqual(sitePagesOf(['index.html', 'functions/index.html']), ['index.html', 'functions/index.html']);
+  assert.deepEqual(sitePagesOf(['index.html', 'functions/mail/welcome.html', 'functions/api/send.js']), ['index.html']);
 });

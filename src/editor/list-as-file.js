@@ -73,9 +73,13 @@ const context = (tag) => defaultTreeAdapter.createElement(String(tag || 'div').t
 const blank = (s) => !/\S/.test(s);
 const keysOf = (block) => block.parts.map(p => (p.key == null ? '' : `=${p.key}`)).join('\u0001');
 
-/** Is this block of the page the same block as that one of the file? It reads the same, or has the same fields and at least one of them reads the same. */
+/**
+ * Is this block of the page the same block as that one of the file? It reads the same, or has the same fields and at
+ * least one of them reads the same. ("More info" reads the same in every event and says nothing.)
+ */
+const telling = (p) => p.key != null && p.key !== '~link';
 const akin = (a, b) => a.html === b.html || (keysOf(a) === keysOf(b)
-  && (!a.parts.some(p => p.key != null) || a.parts.some((p, k) => p.key != null && p.own === b.parts[k].own)));
+  && (!a.parts.some(telling) || a.parts.some((p, k) => telling(p) && p.own === b.parts[k].own)));
 
 /** Where each element at the top of `text` starts and ends. */
 function topElements(tag, text) {

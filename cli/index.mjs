@@ -718,7 +718,7 @@ async function doctor(args) {
 
 /** The worker's code as the self-host wizard lays it out in kiln-worker/. The
  *  worker is several modules: worker/index.js imports ./cloud.js (which imports
- *  ./runbook.js, ./mail.js, ./prepare.js, ./firstpass.js which uses ../src/autotag.js, ../src/astro-firstpass.js and ../src/react-app.js, ./update.js, ./sitecheck.js, ./hosting.js which uses ./members-gate.js, ./not-found.js, ./settings-files.js and ../src/members-area.js, ./members-area.js which uses ../src/github.js and ../src/editor/new-from-site.js, ./hosted.js, ./lookafter.js, ./domain.js, ./domain-mail.js, ./old-files.js, ./keeps.js, ./bring.js, ./register.js), ./keeps.js, ./sanitize-guard.js, ./section-scope.js, ./signin-trouble.js, ./source.js, ../src/engine.js,
+ *  ./runbook.js, ./mail.js, ./prepare.js, ./firstpass.js which uses ../src/autotag.js, ../src/astro-firstpass.js and ../src/react-app.js, ./update.js, ./sitecheck.js, ./hosting.js which uses ./members-gate.js, ./not-found.js, ./settings-files.js and ../src/members-area.js, ./members-area.js which uses ../src/github.js and ../src/editor/new-from-site.js, ./hosted.js, ./lookafter.js, ./domain.js, ./domain-mail.js, ./old-files.js, ./keeps.js, ./bring.js, ./register.js), ./keeps.js, ./sanitize-guard.js, ./section-scope.js, ./signin-trouble.js, ./source.js, ../src/engine.js, ../src/page-tags.js,
  *  ../src/file-policy.js and ../src/adapters/. The folder mirrors this
  *  repository's layout so every relative import still resolves. One list, for
  *  the wizard that first writes them and for `update --worker` that replaces
@@ -728,6 +728,7 @@ const WORKER_FILES = [
   ...['index.js', 'activity.js', 'address.js', 'alerts.js', 'app-build.js', 'asks.js', 'auto-notes.js', 'auto-notes-admin.js', 'billing.js', 'card-failed.js', 'copy-jobs.js', 'waiting-notices.js', 'visits.js', 'daily-check.js', 'daily-totals.js', 'four-numbers.js', 'field-words.js', 'forms.js', 'github-token.js', 'body.js', 'bring.js', 'files-in.js', 'cloud.js', 'customer-card.js', 'domain-mail.js', 'domain.js', 'editor-days.js', 'engage.js', 'first-answers.js', 'gates.js', 'firstpass.js', 'hosted.js', 'hosting.js', 'host-signals.js', 'joins.js', 'keeps.js', 'live-match.js', 'lookafter.js', 'mail.js', 'members-area.js', 'members-gate.js', 'not-found.js', 'settings-files.js', 'needs.js', 'old-files.js', 'operator-copy.js', 'operator-write.js', 'own-host.js', 'own-move.js', 'own-moved.js', 'owner-alerts.js', 'page-moved.js', 'past-sites.js', 'prepare.js', 'prospects.js', 'register.js', 'replies-in.js', 'runbook.js', 'sanitize-guard.js', 'schedules.js', 'section-scope.js', 'security-log.js', 'problems.js', 'feature-use.js', 'signin-notice.js', 'signin-trouble.js', 'sitecheck.js', 'source.js', 'update.js', 'usage.js', 'whose-address.js'].map(f => ['worker', f]),
   ['src', 'astro-firstpass.js'],   // firstpass.js reads a site Astro builds with it
   ['src', 'react-app.js'],         // prepare.js and firstpass.js know an app React draws by it
+  ['src', 'page-tags.js'],         // prepare.js, sitecheck.js, live-match.js, react-app.js and index.js: tags looked for in one pass
   ['src', 'react-firstpass.js'],   // react-app.js reads its components with it
   ['src', 'react-lists.js'],       // and the lists they share with this
   ['src', 'autotag.js'],
@@ -922,6 +923,11 @@ const ASTRO_TAGS = KILN_TAGS.map(t => t.replace('<script ', '<script is:inline '
 // The same as src/page-tags.js kilnScript, which this tool cannot load: one match runs to the next ">", so a page is read once.
 const loadsKiln = (html) => [...html.matchAll(/<script\b[^>]*/gi)].some(([tag]) => [...tag.matchAll(/\bsrc=["']([^"']*)["']/gi)].some(([, src]) => /\bkiln\.js(?:\?|$)/i.test(src)));
 
+/** Whether functions/ is the folder Cloudflare Pages runs programs from, and so holds no pages of the site (worker/prepare.js runsFunctions). */
+function runsFunctions(root) {
+  try { return readdirSync(path.join(root, 'functions'), { recursive: true }).some(f => /\.(?:[cm]?[jt]sx?|wasm|py)$/i.test(String(f))); } catch { return false; }
+}
+
 /** The pages of a plain-HTML site: every .html file outside build and tool folders, Kiln's own two pages excepted. */
 function sitePages(root = '.') {
   const files = [];
@@ -931,7 +937,7 @@ function sitePages(root = '.') {
   // a build or a host puts them. Deeper down they are folders of pages: a
   // copied site with a page at /lists/public was passed over without a word.
   const NEVER = ['node_modules', '_templates', 'dist', '_site', '.git'];
-  const NOT_AT_TOP = ['assets', 'build', 'public', 'out'];
+  const NOT_AT_TOP = ['assets', 'build', 'public', 'out', ...(runsFunctions(root) ? ['functions'] : [])];
   (function walk(dir, top) {
     for (const e of readdirSync(dir, { withFileTypes: true })) {
       if (e.name.startsWith('.') || NEVER.includes(e.name) || (top && NOT_AT_TOP.includes(e.name))) continue;
@@ -957,7 +963,7 @@ const WHOLE_PAGE = /<(?:html|head|body)(?:\s[^>]*)?>/i;
 function pageTemplates(root = '.') {
   const files = [];
   const NEVER = ['node_modules', 'dist', '_site', '.git'];
-  const NOT_AT_TOP = ['assets', 'build', 'public', 'out'];
+  const NOT_AT_TOP = ['assets', 'build', 'public', 'out', ...(runsFunctions(root) ? ['functions'] : [])];
   (function walk(dir, top, inTemplates) {
     for (const e of readdirSync(dir, { withFileTypes: true })) {
       if (e.name.startsWith('.') || NEVER.includes(e.name) || (top && NOT_AT_TOP.includes(e.name))) continue;

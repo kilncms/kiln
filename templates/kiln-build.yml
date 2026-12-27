@@ -72,7 +72,7 @@ jobs:
       - run: $MARK -f state=success
       - if: failure()
         run: $MARK -f state=failure
-      - if: always()
+      - if: success()   # kept when something went wrong, so the job can be run again; GitHub deletes them after a day
         run: |
           for id in $(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" --jq '.artifacts[].id'); do
             gh api --silent -X DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$id" || true

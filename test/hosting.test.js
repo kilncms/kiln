@@ -300,7 +300,10 @@ test('hosting: a copy that ends writes one line with its size, and never a token
 
 test('hosting: a folder of pages called "functions" and what stands under .well-known are part of the website', () => {
   const e = (path) => ({ path, type: 'blob', sha: 'c'.repeat(40), size: 10 });
-  const out = publishedFiles(['index.html', 'functions/index.html', 'functions/room.jpg', 'functions/_middleware.js', 'functions/api/x.ts',
+  // Where the folder holds programs, nothing in it is the website: not a key, a table or an email they use either.
+  const run = publishedFiles(['index.html', 'functions/_middleware.js', 'functions/server.key', 'functions/prices.csv', 'functions/mail/welcome.html'].map(e));
+  assert.deepEqual(run.files.map(f => f.path), ['/index.html']);
+  const out = publishedFiles(['index.html', 'functions/index.html', 'functions/room.jpg',
     '.well-known/security.txt', '.well-known/apple-developer-merchantid-domain-association', '.well-known/.git/x', '.git/config'].map(e));
   assert.deepEqual(out.files.map(f => f.path), ['/.well-known/apple-developer-merchantid-domain-association', '/.well-known/security.txt',
     '/functions/index.html', '/functions/room.jpg', '/index.html']);

@@ -39,7 +39,7 @@
  * page, is plain files as before. See "The members area" below.
  */
 
-import { gh, refPath, prepareSentence, readAstroSettings } from './prepare.js';
+import { gh, refPath, prepareSentence, readAstroSettings, runsFunctions } from './prepare.js';
 import { detectGenerators } from '../src/adapters/detect.js';
 import { appKind, APP_INSTALL, withoutCatchAll } from './app-build.js';
 import { membersArea, SIGN_IN_FILE, FIRST_PAGE, CLOSED_FILE } from '../src/members-area.js';
@@ -158,10 +158,7 @@ export const contentType = (path) => TYPES[extensionOf(path)]
 
 // Not part of the website: anything hidden, packages, and the folder Cloudflare
 // Pages reads its functions from (they are programs, not pages, and a hosted
-// site runs none).
-const PROGRAM = new Set(['js', 'mjs', 'cjs', 'jsx', 'ts', 'mts', 'cts', 'tsx', 'json', 'wasm', 'toml', 'sql', 'map', 'md']);
-/** A program in the top folder functions/. A page, a picture or a style there is the site's own: a hall's "Functions" page, say. */
-const isFunction = (parts) => parts[0] === 'functions' && parts.length > 1 && (PROGRAM.has(extensionOf(parts.join('/'))) || !extensionOf(parts.join('/')));
+// site runs none; prepare.js runsFunctions).
 /** Hidden files are not the website, apart from the public folder /.well-known/: who may use a domain with Apple Pay, which app opens a link, whom to tell of a fault. */
 export const isHidden = (parts) => parts.some((p, i) => p.startsWith('.') && !(i === 0 && p === '.well-known' && parts.length > 1));
 const SETTINGS = new Set(['_headers', '_redirects', '_routes.json']);
@@ -170,17 +167,18 @@ const SETTINGS = new Set(['_headers', '_redirects', '_routes.json']);
  * Which of a repository's files are the website, from GitHub's own listing
  * (`entries`: { path, type, sha, size, mode }). The whole repository is the
  * site, as it is on a host that publishes a repository as it stands. Left out:
- * hidden files and folders (not /.well-known/), node_modules, the programs in
- * functions/, and the three settings files. A file Cloudflare would refuse, for its size or its name, is left out
+ * hidden files and folders (not /.well-known/), node_modules, functions/
+ * where it holds programs, and the three settings files. A file Cloudflare would refuse, for its size or its name, is left out
  * and named: it refuses the whole list for one of them.
  */
 export function publishedFiles(entries) {
   const files = [], skipped = [];
   let headers = null, redirects = null;
+  const programs = runsFunctions((entries || []).filter(e => e.type === 'blob').map(e => String(e.path)));
   for (const e of entries || []) {
     if (e.type !== 'blob') continue;
     const parts = String(e.path).split('/');
-    if (isHidden(parts) || parts.includes('node_modules') || isFunction(parts)) continue;
+    if (isHidden(parts) || parts.includes('node_modules') || (programs && parts[0] === 'functions' && parts.length > 1)) continue;
     if (parts.length === 1 && SETTINGS.has(parts[0])) {
       if (parts[0] === '_headers') headers = e;
       if (parts[0] === '_redirects') redirects = e;
@@ -949,7 +947,7 @@ export const BUILD_FILE_TEXT = [
   '      - run: $MARK -f state=success',
   '      - if: failure()',
   '        run: $MARK -f state=failure',
-  '      - if: always()',
+  '      - if: success()   # kept when something went wrong, so the job can be run again; GitHub deletes them after a day',
   '        run: |',
   '          for id in $(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" --jq \'.artifacts[].id\'); do',
   '            gh api --silent -X DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$id" || true',

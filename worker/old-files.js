@@ -15,7 +15,7 @@
  * of it is stored. The route is in cloud.js (/cloud/sites/domain).
  */
 import { readTree } from './hosting.js';
-import { isSitePage, readText } from './prepare.js';
+import { sitePagesOf, readText } from './prepare.js';
 
 export const LIMITS = {
   pages: 40,                 // pages read for one list, the home page first
@@ -82,7 +82,8 @@ export async function filesAtOldAddress({ token, repo, name, ms = LIMITS.ms }) {
     const tree = await readTree({ token, repo });
     if (tree.state !== 'ok') return;
     const blobs = tree.entries.filter(e => e.type === 'blob'), have = new Set(blobs.map(e => `/${e.path}`));
-    const pages = blobs.filter(e => isSitePage(e.path));
+    const own = new Set(sitePagesOf(blobs.map(e => e.path)));
+    const pages = blobs.filter(e => own.has(e.path));
     const read = pages.filter(e => Number(e.size) <= LIMITS.pageBytes)
       .sort((a, b) => a.path.split('/').length - b.path.split('/').length || (b.path === 'index.html') - (a.path === 'index.html') || (a.path < b.path ? -1 : 1))
       .slice(0, LIMITS.pages);

@@ -33,6 +33,14 @@ test('an invited editor cannot add a script to a text that holds one of the owne
   assert.ok(r.file.includes('İletişim: İstanbul') && r.file.includes(kept));
 });
 
+test('nor by writing the end of a script in a way no browser takes for one', async () => {
+  for (const more of ['</scriptx/.test(alert(1))', '</script-x>alert(1)', '</SCRIPTS>alert(1)', '</script\u00a0>alert(1)', '</scrİpt>alert(1)', '</script\u000balert(1)']) {
+    const r = await save(body.replace('startChat("oak");', `startChat("oak");${more}`));
+    assert.equal(r.status, 422, more);
+    assert.equal(r.file, FILE);
+  }
+});
+
 test('Kiln\'s two lines go before the end of the body on a page in Turkish', () => {
   for (const n of [1, 2, 6, 9, 12, 20]) {
     const page = `<!doctype html><html lang="tr"><body><p>${'İletişim '.repeat(n)}</p></BODY></html>`;

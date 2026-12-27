@@ -14,8 +14,8 @@ you run your own service, update it, and update the editor on your sites.
 ### Security
 - **An invited editor could add a script to a text that already held one of the owner's.** On a site edited from its
   Markdown files, Kiln compares the scripts in a changed text with those that were there. It looked for the end of each in a
-  lower-case copy, where the Turkish letter İ is two characters, so a counted number of them hid what was added. The text
-  itself is read now. Nothing we can see shows that anybody did this. Sites of plain web pages were never affected.
+  lower-case copy, where the Turkish letter İ is two characters, so a counted number of them hid what was added; and it
+  took `</scriptx>` for the end, which no browser does. Both are closed. Nothing we can see shows that anybody did this. Sites of plain web pages were never affected.
 - **One page could hold up the job that looks after every site.** A page of thousands of tags that are never closed took the
   service longer to read than Cloudflare allows a run, so the run was ended, and the next one began with the same page. While
   that went on, notices and scheduled publishes of other sites waited. Such a page is told apart before it is read, the
@@ -24,7 +24,8 @@ you run your own service, update it, and update the editor on your sites.
 - **An editor limited to some parts of a page could change how the rest of it shows,** by leaving a link or a hidden tag open
   at the end of their own part. Such a save is refused.
 - **A site's own build no longer holds a key that can write to its repository.** For a site GitHub builds and Kiln hosts,
-  building and publishing are two jobs now, and only the second, which runs nothing of the site's, may write.
+  building and publishing are two jobs now, and only the second, which runs nothing of the site's, may write. This is so for
+  sites set up from now on; one that has the earlier build file goes on working with it.
 
 ### Fixed
 In the editor:
@@ -41,7 +42,7 @@ In the editor:
 
 On sites and in the service:
 - Kiln's lines go in the right place on pages in Turkish and Azerbaijani, where they used to split the closing tag.
-- Pages and pictures in a folder called `functions` belong to the site, and so does what stands under `.well-known`.
+- A folder of pages called `functions` belongs to the site, unless it holds programs, and so does what stands under `.well-known`.
 - A repository whose site is in a folder (`docs`) is told so, and is not given an editor its host would not find.
 - Kiln Cloud: a site removed while its files go up does not stay on the web; a payment that arrives for a site that is gone
   is given back; an address left behind by an ended site can be used again; one site that cannot be reached no longer holds

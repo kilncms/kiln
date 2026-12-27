@@ -6993,6 +6993,10 @@ async function runPublished(browser, size) {
   const PIC = `data:image/svg+xml;base64,${Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="800" height="600"><rect width="800" height="600" fill="#b44"/></svg>').toString('base64')}`;
   const wrap = (main) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Mill</title><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/mill.css"></head><body><main>${main}<p id="foot">The end.</p></main><script src="/assets/kiln-config.js"></script><script src="/assets/kiln.js" defer></script></body></html>`;
   const own = await ownSite(browser, size, { name: 'published', css: 'body{margin:0;font:18px/1.6 Georgia,serif}main{padding:90px 6vw 260px}img{max-width:100%;height:auto}.card{min-height:100px;margin:0 0 60px;border:1px solid #ccc}', files: {
+    // events in the site's own markup, whose days its own script writes anew while the page is read
+    'own-event.html': wrap(`<div data-cms-repeat="ev" data-kiln-events><article><h3><a href="/fair">Spring fair</a></h3><p><time datetime="2027-03-05T10:00">5 March</time></p></article>
+      <article><h3>Harvest</h3><p><time datetime="2027-09-05T10:00">5 September</time></p></article></div>
+      <script>document.querySelectorAll('time').forEach(t => { t.textContent = 'soon'; });<\/script>`),
     'event.html': wrap(`<div data-cms-repeat="ev" data-kiln-events><article class="kiln-event"><h3 class="kiln-ev-title" data-cms="ev_title">Spring fair</h3>
       <p class="kiln-ev-when"><time datetime="2027-03-05T10:00">Fri, Mar 5, 2027 · 10:00 AM</time></p><p><img src="${PIC}" alt="poster" width="100"></p></article></div>`),
     'picture.html': wrap(`<p><img data-cms="hero" data-cms-attr="src" src="/a.png" srcset="/a.png 800w, /a2x.png 1600w" sizes="100vw" alt="Old" width="300" height="200"></p>`),
@@ -7032,6 +7036,10 @@ async function runPublished(browser, size) {
     await details({ start: '22:00', end: '02:00', link: 'tickets.example/fair' });
     await publish();
     check(scope, 'one that ends after midnight ends the next day, and its link goes to the other site', /datetime="2027-04-11T02:00"/.test(w.files['event.html']) && /href="https:\/\/tickets\.example\/fair"/.test(w.files['event.html']), /<article[\s\S]*<\/article>/.exec(w.files['event.html'])[0].slice(0, 500));
+    await go('own-event.html');
+    await details({ title: 'Summer fair', date: '2027-04-10' });
+    await publish();
+    check(scope, 'an event in the site\'s own words: its title and its day are published, its link kept, and the other one left as it was', /<a href="\/fair">Summer fair<\/a><\/h3><p><time datetime="2027-04-10T10:00">Sat, Apr 10/.test(w.files['own-event.html']) && w.files['own-event.html'].includes('<article><h3>Harvest</h3><p><time datetime="2027-09-05T10:00">5 September</time></p></article>'), /<article[\s\S]*<\/article>/.exec(w.files['own-event.html'])[0].slice(0, 500));
     // ── a picture with several sizes ──
     await go('picture.html');
     const hero = page.locator('[data-cms="hero"]');

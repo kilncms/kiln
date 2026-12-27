@@ -2464,14 +2464,28 @@ function eventForm(container, key, item) {
         const prev = after.map(find).find(Boolean)?.closest('p, h1, h2, h3, h4');
         if (prev && target.contains(prev)) prev.after(el); else target.append(el);
       };
-      if (title !== cur.title) { const h = find(at.title); if (h) h.textContent = title; else target.insertAdjacentHTML('afterbegin', `<h3 class="kiln-ev-title" data-cms="ev_title">${escapeHtml(title)}</h3>`); }
+      // Another element in its place: one the file has is published with the file's own attributes (file-state.js).
+      const fresh = (el, name, value) => {
+        const to = el.cloneNode(true);
+        to.setAttribute(name, value);
+        el.replaceWith(to);
+        return to;
+      };
+      // Words of the site's own that carry no name yet are given one, so the change is found in the file; and they are
+      // written inside a link that holds them all, not over it.
+      const write = (el, words, name) => {
+        let to = el;
+        while (to.children.length === 1 && to.firstElementChild.textContent.trim() === to.textContent.trim()) to = to.firstElementChild;
+        to.textContent = words;
+        if (!el.closest('[data-cms]') && !el.querySelector('[data-cms]')) el.setAttribute('data-cms', name);
+      };
+      if (title !== cur.title) { const h = find(at.title); if (h) write(h, title, 'ev_title'); else target.insertAdjacentHTML('afterbegin', `<h3 class="kiln-ev-title" data-cms="ev_title">${escapeHtml(title)}</h3>`); }
       if (date !== cur.date || start !== cur.start || v('end') !== cur.end) {
         const line = find('.kiln-ev-when'), times = target.querySelectorAll('time[datetime]');
         if (line) line.innerHTML = when;
         else if (times.length && !endIso === !times[1]) {   // the site's own way of writing it: the two times are changed where they stand
-          times[0].setAttribute('datetime', startAttr);
-          times[0].textContent = `${dateLabel}${start ? ' · ' + timeLabel(startIso) : ''}`;
-          if (endIso) { times[1].setAttribute('datetime', endIso); times[1].textContent = timeLabel(endIso); }
+          fresh(times[0], 'datetime', startAttr).textContent = `${dateLabel}${start ? ' · ' + timeLabel(startIso) : ''}`;
+          if (endIso) fresh(times[1], 'datetime', endIso).textContent = timeLabel(endIso);
         } else {
           times.forEach((t) => t.remove());
           add(`<p class="kiln-ev-when">${when}</p>`, at.title);
@@ -2480,11 +2494,11 @@ function eventForm(container, key, item) {
       for (const [name, ...after] of [['loc', '.kiln-ev-when', at.title], ['desc', '.kiln-ev-loc', '.kiln-ev-when', at.title]]) {
         if (v(name) === cur[name]) continue;
         const el = find(at[name]);
-        if (!v(name)) el?.remove(); else if (el) el.textContent = v(name); else add(lines[name], ...after);
+        if (!v(name)) el?.remove(); else if (el) write(el, v(name), `ev_${name}`); else add(lines[name], ...after);
       }
       if (v('link') !== cur.link) {
         const a = find('a.kiln-ev-link');
-        if (a && link) a.setAttribute('href', link);
+        if (a && link) fresh(a, 'href', link);
         else if (a) { const p = a.parentElement; a.remove(); if (p !== target && p.tagName === 'P' && !p.textContent.trim() && !p.children.length) p.remove(); }
         else if (link) add(lines.link, '.kiln-ev-desc', '.kiln-ev-loc', '.kiln-ev-when', at.title);
       }
@@ -2700,7 +2714,8 @@ function readBlock(el) {
         inner.innerHTML = '';
         for (const a of [...inner.attributes]) if (a.name !== 'data-cms') inner.removeAttribute(a.name);
       }
-      own = copy.innerHTML;
+      // A day is told by its date: many a site's own script writes "3 days ago" in its place while the page is read.
+      own = /^~(when|time)$/.test(plain.get(e) || '') ? [copy, ...copy.querySelectorAll('time')].map((t) => t.getAttribute('datetime') || '').join(' ') : copy.innerHTML;
     }
     const holder = k ? e.parentElement.closest('[data-cms]') : null;
     return { key, html: key != null ? e.innerHTML : null, own, attrs, inside: holder ? els.indexOf(holder) : -1 };

@@ -57,7 +57,7 @@ const SKIP_DIRS = new Set(['node_modules', '_templates', 'dist', '_site']);
 // Build and host folders whose names are also ordinary words in a site's
 // addresses (/lists/public/, /brand/assets/): left out only as the first
 // folder of a path. Deeper down they are folders of pages.
-const SKIP_TOP_DIRS = new Set(['assets', 'build', 'public', 'out']);   // not functions/: only programs there are no part of the site (hosting.js), and a page is a page
+const SKIP_TOP_DIRS = new Set(['assets', 'build', 'public', 'out']);   // functions/ only when it holds programs (runsFunctions)
 const OWN_PAGES = new Set(['kiln.html', 'members-login.html']);
 
 export const EDITOR_FILES = [
@@ -301,6 +301,15 @@ export function withVisits(text, on) {
   return { state: 'done', text: `${src.slice(0, nl + 1)}  visits: true,${src[nl - 1] === '\r' ? '\r\n' : '\n'}${src.slice(nl + 1)}` };
 }
 
+/**
+ * Whether the top folder functions/ is the one Cloudflare Pages runs programs from: it holds one. Nothing in it is part
+ * of the website then, not the emails and the data its programs use either. One that holds none is a folder of pages
+ * like any other: a hall's "Functions" page, say.
+ */
+export const runsFunctions = (paths) => (paths || []).some(p => /^functions\/.+\.(?:[cm]?[jt]sx?|wasm|py)$/i.test(p));
+/** The site's own pages among a repository's paths. */
+export const sitePagesOf = (paths) => { const runs = runsFunctions(paths); return paths.filter(p => isSitePage(p) && !(runs && p.startsWith('functions/'))); };
+
 /** Is this path one of the site's own pages? Build folders, tool folders and Kiln's own two pages are not. */
 export function isSitePage(path) {
   const parts = String(path).split('/');
@@ -492,10 +501,11 @@ export async function readPages({ token, repo }) {
   if (generator) return { ...base, state: 'built', generator: generator.displayName, kind: generator.id, entries, paths, cut: !!tree.truncated };
   // An app React draws: its one page holds no words, so it is not a site of plain pages either. `app` is what
   // src/react-app.js found. Nothing more is read for a repository whose files do not look like one.
-  const app = tree.truncated ? null : await findReactApp({ paths, pages: paths.filter(isSitePage), read: fileReader({ token, repo, entries }) });
+  const app = tree.truncated ? null : await findReactApp({ paths, pages: sitePagesOf(paths), read: fileReader({ token, repo, entries }) });
   if (app?.state === 'github') return { state: 'github' };
   if (app) return { ...base, state: 'built', generator: app.name, kind: 'react', app, entries, paths, cut: false };
-  const pages = entries.filter(e => isSitePage(e.path)).sort((a, b) => (a.path < b.path ? -1 : 1));
+  const own = new Set(sitePagesOf(paths));
+  const pages = entries.filter(e => own.has(e.path)).sort((a, b) => (a.path < b.path ? -1 : 1));
   if (!pages.length) return { ...base, state: 'no_pages' };
   if (tree.truncated || pages.length > MAX_PAGES) return { ...base, state: 'too_big', pageCount: pages.length };
 
@@ -534,10 +544,10 @@ export async function readPages({ token, repo }) {
  * is part of the address, and that site is served from the top.
  */
 export function servedFolder(paths) {
-  const pages = paths.filter(isSitePage), folder = pages[0]?.split('/')[0];
+  const pages = sitePagesOf(paths), folder = pages[0]?.split('/')[0];
   if (!folder || !pages.every(p => p.startsWith(`${folder}/`)) || !pages.includes(`${folder}/index.html`)) return null;
   if (/^[a-z]{2}(-[a-z]{2,4})?$/i.test(folder)) return null;
-  if (paths.some(p => ['_redirects', '_headers', 'vercel.json', 'netlify.toml', 'staticwebapp.config.json', '.htaccess', CONFIG_FILE].includes(p))) return null;
+  if (paths.some(p => ['_redirects', '_headers', 'vercel.json', 'netlify.toml', 'staticwebapp.config.json', '.htaccess', CONFIG_FILE, `${folder}/${CONFIG_FILE}`].includes(p))) return null;
   return folder;
 }
 

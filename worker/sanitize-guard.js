@@ -200,8 +200,9 @@ function tagsIn(text, { except = new Set(), whole = false, budget = { read: 0 } 
     let end = index;
     if (whole && (tag?.tagName === 'script' || tag?.tagName === 'style')) {
       // In the text itself, never in a lower-case copy of it: there the letter İ is two characters, so every place
-      // after one is off, and with a counted number of them a script added to the owner's was not seen.
-      const close = new RegExp('</' + tag.tagName, 'gi');
+      // after one is off, and with a counted number of them a script added to the owner's was not seen. And it ends
+      // where a browser ends it: </scriptx> is still the script's own text.
+      const close = new RegExp(`</${tag.tagName}(?=[\\t\\n\\f\\r />])`, 'gi');
       close.lastIndex = index;
       end = close.exec(text)?.index ?? text.length;
     }
