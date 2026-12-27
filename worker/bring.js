@@ -23,6 +23,7 @@
  *
  * Nothing in this file ever deletes, renames or transfers a repository.
  */
+import { QUIET_MS, overJobs, watchMinutes } from './copy-jobs.js';
 import { gh, kilnConfigFile } from './prepare.js';
 import { previewPattern } from './hosting.js';
 import { keepsReady, keepOrg, keepToken, forgetKeepToken, cleanName, startKept, keptLook } from './keeps.js';
@@ -909,30 +910,45 @@ async function publishedMeanwhile(env, row, site, note) {
 // ─── The five-minute job ──────────────────────────────────────────────────────
 
 /**
- * Gives up on a copy whose job has said nothing for 30 minutes: the row is
- * failed with `no_answer`, its owner gets the mail, and the operator is told.
- * Ten at most in one run. Never throws.
+ * Gives up on a copy whose job has said nothing for 30 minutes (`no_answer`),
+ * and, sooner, on one whose job GitHub has ended without a word to Kiln
+ * (copy-jobs.js: `no_job` when it was never begun, `tool` when it stopped).
+ * The row is failed, its owner gets the mail, and the operator is told. Ten at
+ * most in one run. With `sign`, GitHub is asked about the jobs, and the month's
+ * minutes are counted now and then. Never throws.
  */
-export async function sweepCopies(env, { now = Date.now(), note = async () => {}, dashboard = '', failed = null } = {}) {
+export async function sweepCopies(env, { now = Date.now(), note = async () => {}, dashboard = '', failed = null, sign = null, pkcs1 = null } = {}) {
   const out = { failed: 0 };
   if (!env || !env.kiln_cloud || !convertSecret(env)) return out;
+  const ask = sign && bringOn(env) ? async (path) => {
+    const r = await gh(await keepToken(env, { sign, pkcs1 }), 'GET', `/repos/${convertRepo(env)}${path}`);
+    if (r.status === 401) await forgetKeepToken(env);   // the remembered token is dead before its time: the next run asks with a new one
+    return r;
+  } : null;
   try {
-    const rows = await env.kiln_cloud.prepare("SELECT * FROM conversions WHERE state = 'copying' AND asked_at < ? ORDER BY asked_at LIMIT ?").bind(now - COPY_MINUTES * 60000, SWEEP_AT_ONCE).all();
-    for (const row of rows?.results || []) {
+    const rows = (await env.kiln_cloud.prepare("SELECT * FROM conversions WHERE state = 'copying' AND asked_at < ? ORDER BY asked_at LIMIT ?").bind(now - (ask ? QUIET_MS : COPY_MINUTES * 60000), SWEEP_AT_ONCE).all())?.results || [];
+    const over = ask ? await overJobs(rows.filter(r => !stale(r, now)), { ask, now }) : new Map();
+    for (const row of rows) {
+      const reason = stale(row, now) ? 'no_answer' : over.get(row.id);
+      if (!reason) continue;
       try {
-        const took = await env.kiln_cloud.prepare("UPDATE conversions SET state = 'failed', reason = 'no_answer', done_at = ?, updated_at = ? WHERE id = ? AND state = 'copying'").bind(now, now, row.id).run();
+        const took = await env.kiln_cloud.prepare("UPDATE conversions SET state = 'failed', reason = ?, done_at = ?, updated_at = ? WHERE id = ? AND state = 'copying'").bind(reason, now, now, row.id).run();
         if (!changed(took)) continue;
         out.failed++;
         const site = await ownSite(env, row.account_id, row.site_id);
-        if (site) await tellOwner(env, row, { site, state: 'failed', reason: 'no_answer', dashboard });
-        if (site) await copyFailed(failed, row, 'no_answer');
+        if (site) await tellOwner(env, row, { site, state: 'failed', reason, dashboard });
+        if (site) await copyFailed(failed, row, reason);
+        const repo = convertRepo(env), org = repo.split('/')[0];
         try {
-          await note(`Kiln's copy of ${row.address} gave no answer in ${COPY_MINUTES} minutes`, [`Job: ${row.id}`, `Repository: ${site ? site.repo : 'the site was removed'}`,
-            `Try: ${row.tries} of ${MOST_TRIES}`, byOperator(row) ? `Look for the job's run in ${convertRepo(env)} on GitHub. ${STARTED_BY_OPERATOR}`
-              : `Look for the job's run in ${convertRepo(env)} on GitHub. The site's owner was told and can press Try again while a try is left.`]);
+          await note(reason === 'no_answer' ? `Kiln's copy of ${row.address} gave no answer in ${COPY_MINUTES} minutes` : reason === 'no_job' ? `GitHub did not run the job that copies ${row.address}` : `GitHub ended the job that copies ${row.address}`,
+            [`Job: ${row.id}`, `Repository: ${site ? site.repo : 'the site was removed'}`, `Try: ${row.tries} of ${MOST_TRIES}`,
+              ...(reason === 'no_job' ? [`GitHub ended it at once. Most often the month's minutes of ${org} are used up, or a payment failed: https://github.com/organizations/${org}/settings/billing. Until that is put right no site can be copied.`] : []),
+              byOperator(row) ? `Look for the job's run in ${repo} on GitHub. ${STARTED_BY_OPERATOR}`
+                : `Look for the job's run in ${repo} on GitHub. The site's owner was told and can press Try again while a try is left.`]);
         } catch { /* the row says it */ }
       } catch (e) { console.warn(JSON.stringify({ evt: 'bring_sweep_row_failed', job: row.id, detail: String((e && e.message) || e).slice(0, 300) })); }
     }
   } catch (e) { console.warn(JSON.stringify({ evt: 'bring_sweep_failed', detail: String((e && e.message) || e).slice(0, 300) })); }
+  if (ask) await watchMinutes(env, { ask, repo: convertRepo(env), note, now });
   return out;
 }

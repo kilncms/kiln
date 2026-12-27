@@ -6,6 +6,18 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.22.3] - 2026-12-27
+
+### Fixed
+- **A copy of a site whose job never began is given up on in minutes.** When the month's free minutes on GitHub are used up,
+  GitHub still takes the order for a job and ends it at once without a word. The person then waited half an hour for a copy
+  that was never begun. Kiln now asks how its jobs stand, tells the person and the operator within about five minutes, and
+  says why. Kiln Cloud only.
+
+### Added
+- The operator is told when copying sites has used 60, and 90, in a hundred of the month's GitHub minutes
+  (`CONVERT_MONTH_MINUTES`, 2,000 unless set). Kiln Cloud only.
+
 ## [0.22.2] - 2026-12-27
 
 A complete audit before a wider launch. If you run your own service, update it. Nothing we can see on Kiln Cloud shows that

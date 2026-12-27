@@ -65,6 +65,8 @@ function fakeHub({ fail = null } = {}) {
       hub.jobs.push(body);
       return new Response(null, { status: 204 });
     }
+    if (p === '/repos/kiln-sites/kiln-converter/actions/runs' && m === 'GET') return jsonRes({ workflow_runs: hub.runs || [] });
+    if (p === '/repos/kiln-sites/kiln-converter/actions/runs/7/jobs' && m === 'GET') return jsonRes({ jobs: [{ steps: [] }] });   // the five-minute job looks how the copying jobs stand
     const hit = p.match(/^\/repos\/(kiln-sites\/[^/]+)\/contents\/(.+)$/);
     const repo = hit && hub.repos.get(hit[1]);
     if (repo && m === 'GET') { const f = repo.files.get(hit[2]); return f ? jsonRes({ path: hit[2], sha: f.sha }) : jsonRes({ message: 'Not Found' }, 404); }
@@ -803,7 +805,8 @@ test('the five-minute job gives up on a copy that has said nothing for 30 minute
     assert.ok(w.sent[0].text.includes('The copy did not finish in 30 minutes.'));
     assert.equal(w.notes.length, 2, 'the operator is told');
     assert.deepEqual(await sweepBrings(w.env, { now: at(40) }), { failed: 0 });
-    assert.deepEqual([w.sent.length, w.notes.length, calls.length], [1, 2, 0], 'once, and GitHub is not asked');
+    assert.deepEqual([w.sent.length, w.notes.length], [1, 2], 'once');
+    assert.equal(calls.every(c => c.method === 'GET' || /access_tokens$/.test(c.url)), true, 'GitHub is only asked how the jobs stand');
   });
   // the job answers after all: too late, and Try again is there
   assert.deepEqual((await answer(w, { job: copy.id, ok: true, pages: 25 })).json, { ok: true, already: true });
@@ -826,6 +829,32 @@ test('the five-minute job gives up on a copy that has said nothing for 30 minute
   assert.deepEqual(await sweepCopies({ CONVERT_SECRET: 's', kiln_cloud: { prepare() { throw new Error('the database is away'); } } }), { failed: 0 });
   assert.deepEqual(await sweepCopies(world({ env: { d1: { upTo: 8 } } }).env), { failed: 0 });
   assert.deepEqual(await sweepCopies(many.env, { note: async () => { throw new Error('no mail today'); } }), { failed: 0 });
+});
+
+test('the five-minute job gives up at once on a copy whose job GitHub ended without running it, and says why', { skip: d1Skip }, async () => {
+  const w = world({ mail: true });
+  await bring(w);
+  const [copy] = copies(w.env);
+  const at = (minutes) => copy.asked_at + minutes * 60000, iso = (minutes) => new Date(at(minutes)).toISOString();
+  const run = (over) => ({ id: 7, display_title: `copy ${copy.id}`, status: 'completed', conclusion: 'failure', created_at: iso(0), run_started_at: iso(0), updated_at: iso(0.04), ...over });
+  await withFetch(w.hub.handler, async (calls) => {
+    w.hub.runs = [run({ status: 'in_progress', conclusion: null })];
+    assert.deepEqual(await sweepBrings(w.env, { now: at(5) }), { failed: 0 }, 'still at work');
+    w.hub.runs = [run()];
+    assert.deepEqual(await sweepBrings(w.env, { now: at(2) }), { failed: 0 }, 'too young to be asked after');
+    assert.deepEqual(await sweepBrings(w.env, { now: at(5) }), { failed: 1 });
+    assert.deepEqual([copies(w.env)[0].state, copies(w.env)[0].reason], ['failed', 'no_job']);
+    assert.deepEqual([w.sent.length, w.sent[0].subject], [1, 'The copy of www.oakbakery.com did not work']);
+    assert.ok(w.sent[0].text.includes('Kiln could not start copying the site just now.'));
+    const note = w.notes.at(-1);
+    assert.match(note, /Subject: GitHub did not run the job that copies https:\/\/www\.oakbakery\.com/);
+    assert.match(note.replace(/=\r?\n/g, ''), /organizations\/kiln-sites\/settings\/billing/);
+    assert.equal(calls.some(c => c.method === 'POST' && !/access_tokens$/.test(c.url)), false, 'nothing is started');
+    assert.deepEqual([(await sweepBrings(w.env, { now: at(9) })).failed, w.sent.length], [0, 1], 'told once');
+  });
+  // the owner can try again, and the count of the month was kept
+  assert.equal((await ask(w, 'GET', '/cloud/me')).json.sites[0].bring.again, true);
+  assert.equal([...w.env.KILN.map.keys()].filter(k => k.startsWith('copymins:')).length, 1);
 });
 
 // ─── The two mails ────────────────────────────────────────────────────────────

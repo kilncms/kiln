@@ -227,8 +227,8 @@ export default {
       await sweepRenewals(env);
       // A forwarded email address at such a domain: switched on once its inbox has confirmed, reminded, given up on (cloud.js). It never throws either.
       await sweepForwards(env);
-      // A site being brought in whose copying job has said nothing for half an hour: given up on, its owner and the operator told (bring.js). It never throws either.
-      await sweepBrings(env);
+      // A site being brought in whose copying job is over at GitHub without a word, or has said nothing for half an hour: given up on, its owner and the operator told (bring.js). It never throws either.
+      await sweepBrings(env, { pkcs1: (pem) => bufToB64(pkcs1PemToPkcs8Der(pem)) });
       return sweepHosting(env, { installationToken, hasAccess: siteHasAccess, endReason: hostingEndReason,
         endsAt: (site) => hostingDownAt(env, site, { deployed: !!site.deployed_at }), ended: (site, reason, domain) => hostingEndedNote(env, site, reason, domain), closed: (site) => membersClosedNote(env, site),
         care: { prepared: (id, sha) => markPrepared(env, id, sha, 'kiln'), firstPass: (id, sha) => markFirstPass(env, id, sha, 'kiln') } });

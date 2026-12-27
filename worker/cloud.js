@@ -3645,9 +3645,9 @@ async function listedSite(request, env, url, tools, id) {
   } catch { return null; }
 }
 
-/** The five-minute job's step for sites being brought in (bring.js): a copy whose job has said nothing for half an hour is given up on. Never throws. */
-export function sweepBrings(env, { now = Date.now() } = {}) {
-  return sweepCopies(env, { now, dashboard: env.CLOUD_DASHBOARD || 'https://app.kilncms.com', note: (subject, lines) => notifyOwner(env, subject, lines),
+/** The five-minute job's step for sites being brought in (bring.js): a copy whose job is over without a word, or has said nothing for half an hour, is given up on. Never throws. */
+export function sweepBrings(env, { now = Date.now(), pkcs1 = null } = {}) {
+  return sweepCopies(env, { now, sign: appJwt, pkcs1, dashboard: env.CLOUD_DASHBOARD || 'https://app.kilncms.com', note: (subject, lines) => notifyOwner(env, subject, lines),
     failed: (row, reason) => setUpCopyFailed(env, row, reason, { now }) });
 }
 
