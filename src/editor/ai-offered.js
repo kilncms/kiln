@@ -67,6 +67,6 @@ export function aiOffered({ granted, sandbox = false, known = null }) {
 export function aiNotSetUpWords(mode) {
   const gone = 'AI is not set up on this site, so the AI tools have been put away.';
   return mode === 'admin'
-    ? `${gone} To turn them on, give the Kiln service an Anthropic key: wrangler secret put AI_API_KEY`
+    ? `${gone} To turn them on, give the Kiln service an Anthropic key: npx wrangler secret put AI_API_KEY --config wrangler.self.toml`
     : `${gone} The site’s owner can turn them on.`;
 }

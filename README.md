@@ -277,9 +277,15 @@ Cloudflare account (the free plan is enough for a few editors).
 git clone https://github.com/kilncms/kiln && cd kiln
 npm install
 cd worker
-cp wrangler.example.toml wrangler.self.toml      # your own config; git ignores it
-npx wrangler kv namespace create KILN            # prints an id; answer no when it offers to add it for you
-#   in wrangler.self.toml set: name, the KV id, ALLOWED_ORIGINS (your site's address)
+cp wrangler.example.toml wrangler.self.toml
+npx wrangler kv namespace create KILN
+```
+
+The last command prints an id. Answer no when it offers to add it for you. `wrangler.self.toml` is
+your own configuration, and git ignores it. Set three things in it: `name`, the KV id, and
+`ALLOWED_ORIGINS` (your site's address). Then:
+
+```bash
 npx wrangler deploy --config wrangler.self.toml
 ```
 
@@ -330,7 +336,7 @@ An AI-built React app (Lovable, v0, Bolt) can [stay an app](docs/react-apps.md) 
 its own repository. To leave the app behind, copy it into plain HTML once:
 
 ```bash
-npm install playwright-core            # small, downloads no browser
+npm install playwright-core
 npx github:kilncms/kiln#release rescue https://your-site.lovable.app --render --menu-shim
 ```
 
@@ -513,8 +519,8 @@ or write to hello@kilncms.com. [SECURITY.md](SECURITY.md) lists what matters mos
 - **Static sites only.** Your host must redeploy when the repository changes, and a
   publish takes about a minute to go live (that is the host's deploy, not Kiln).
 - **Astro is the only site generator Kiln edits.** On Eleventy, Hugo and Jekyll it can't edit
-  the content files yet, and refuses to edit their built pages, which the next build would
-  erase.
+  the content files, and refuses to edit their built pages, which the next build would
+  erase. The finished site can be copied by its address into plain HTML, which Kiln edits in full.
 - **In a React app, Kiln edits words, pictures and links.** New list items, new pages, page titles
   and words from a database stay in the code. A Vue or Svelte app can only be copied into plain HTML.
 - **One configuration edits one repository.** A monorepo works through the `root` setting.

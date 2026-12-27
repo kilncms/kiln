@@ -66,7 +66,7 @@ test('ai: the first seconds after sign-in, on a site with no AI, with AI, and on
 
 test('ai: the one line a person reads says the tools are gone, and who can turn them on', () => {
   assert.equal(aiNotSetUpWords('editor'), 'AI is not set up on this site, so the AI tools have been put away. The site’s owner can turn them on.');
-  assert.equal(aiNotSetUpWords('admin'), 'AI is not set up on this site, so the AI tools have been put away. To turn them on, give the Kiln service an Anthropic key: wrangler secret put AI_API_KEY');
+  assert.equal(aiNotSetUpWords('admin'), 'AI is not set up on this site, so the AI tools have been put away. To turn them on, give the Kiln service an Anthropic key: npx wrangler secret put AI_API_KEY --config wrangler.self.toml');
   for (const mode of ['admin', 'editor']) assert.equal(/[—–]/.test(aiNotSetUpWords(mode)), false, 'no dashes');
   assert.match(assist, /function explainNotConfigured\(\) \{\n  const \{ mode, setStatus \} = deps;\n  setStatus\(aiNotSetUpWords\(mode\), 'error'\);\n\}/);
   assert.equal(noAiKey('https://auth.example'), 'kiln_no_ai:https://auth.example');

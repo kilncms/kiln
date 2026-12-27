@@ -10,7 +10,7 @@ type; Kiln saves the change to the underlying content file, commits it, and your
 host rebuilds the site.
 
 Source mode exists for **Astro**, and in a form of its own for
-[React apps](react-apps.md). It does not exist yet for Eleventy, Hugo or
+[React apps](react-apps.md). It does not exist for Eleventy, Hugo or
 Jekyll: on those sites the wizard and `kiln doctor` say Kiln can't edit their
 content files, Kiln edits only HTML files committed in the repository, and a
 page that is their build output is refused with a sentence instead of being
@@ -142,8 +142,7 @@ Honest scope, today:
   older one both say they can't, as before.)
 - **Not yet:** date-picker-style controls (typed values are edited as text, in
   the form they are stored: a date is typed `2026-09-20` even where the page
-  writes it out), Eleventy / Hugo / Jekyll adapters (Astro first; none of the
-  three is built yet), suggestions for content files, and comments on a
+  writes it out), Eleventy / Hugo / Jekyll adapters, suggestions for content files, and comments on a
   generated page. A suggest-only editor finds these fields read-only, and
   Comments is not in the menu on such a page: nothing is offered there that
   would then be refused.

@@ -94,7 +94,7 @@ test('main.js: a field that is committed has its one link put back, through the 
   // from what the part held when the person began, never for a plain-text part
   assert.match(commit, /keepLink\(activeOriginalHtml, html\)/);
   assert.match(commit, /plain \|\| state\.active !== el/);
-  assert.match(commit, /DOMPurify\.sanitize\(linked, SANITIZE\)/);
+  assert.match(commit, /cleaned\(linked, el\)/);
   // before anything is staged: a block in a list is staged from the page
   assert.ok(commit.indexOf('keepLink(') < commit.indexOf('stageContainer('));
   assert.ok(commit.indexOf('keepLink(') < commit.indexOf('const unchanged'));

@@ -414,7 +414,7 @@ export function editingStoppedMail({ origin, plan, repo, endsAt, pastDue = false
       ? `The last payment for ${host} has not gone through, so editing through Kiln is switched off for now.`
       : `The Kiln plan for ${host} has ended, so editing through Kiln is switched off for now.`,
     `We still host the site. It stays online at its address until ${day}, and then it comes down.`,
-    `To turn editing back on and keep the site up, ${takeUpAgain(plan, pastDue)} Editing comes back as soon as the payment is confirmed.`,
+    `To turn editing back on and keep the site up, ${takeUpAgain(plan, pastDue)} Editing comes back as soon as the payment is confirmed. Until then a form you made with Kiln takes no entries, and a visitor who sends one is told so.`,
     dashboard,
     // With a domain of its own, the last paragraph says how to move, so this one does not say it a second time.
     `${kept ? KEPT_FILES : `Everything on the site is still in your own GitHub repository${repo ? ` (${repo})` : ''}.`}${domain ? '' : ' If you would rather move the site to another host, you can do that at any time.'}`,

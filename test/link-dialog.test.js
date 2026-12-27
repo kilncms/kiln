@@ -99,7 +99,7 @@ test('link dialog: what an address may be is unchanged', () => {
   }
   // the edit is still committed through the sanitizer
   const commit = main.slice(main.indexOf('function fieldValue('), main.indexOf('function commitEdit('));
-  assert.match(commit, /return DOMPurify\.sanitize\(d\.innerHTML, SANITIZE\);/);
+  assert.match(commit, /return cleaned\(d\.innerHTML, el\);/);
 });
 
 test('link dialog: a link the selection is wholly inside is changed in place, or taken off with its words kept', () => {

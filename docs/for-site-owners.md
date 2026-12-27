@@ -132,8 +132,8 @@ a component in MDX, a picture taken from another website. The full list is in
 pages together is under
 [Publishing several pages together](#publishing-several-pages-together).
 
-**Eleventy, Hugo and Jekyll.** Not built yet: Kiln can't edit their content
-files. The wizard and `kiln doctor` recognize them and say so, and Kiln edits
+**Eleventy, Hugo and Jekyll.** Kiln can't edit their content files. It can copy
+the finished site by its address into plain HTML pages, which it edits in full. The wizard and `kiln doctor` recognize them and say so, and Kiln edits
 only the HTML files committed in the repository. If the repository holds the
 built pages, the editor refuses to edit them and says why: the next build would
 erase the edit.
@@ -463,7 +463,7 @@ Setup is one command on your auth worker — the key is stored as a secret and
 never reaches the browser:
 
 ```bash
-npx wrangler secret put AI_API_KEY
+npx wrangler secret put AI_API_KEY --config wrangler.self.toml
 ```
 
 Two things worth knowing:

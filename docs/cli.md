@@ -74,6 +74,7 @@ says that it was not compared.
 | `--tell ADDRESS` | For a service that starts a copy and waits for it: how far the copy is (the step, and how many of how many) is sent to this https address every few seconds, with the word in the variable `KILN_TELL_WORD`. Nothing about the site itself is sent, and a message that does not arrive changes nothing. |
 | `--pictures DIR` | Keeps two small pictures, the old page and the copy, of the pages that came out most different (six at most, and the home page), in a folder you name outside the copy. `pictures.json` there says which page each number is, the most different first. |
 | `--no-menu-check` | With `--menu-shim`: the old site's phone menu is not opened. The menu button is then marked from the page alone, as the common themes write it. |
+| `--again` | Writes over the copy that is already in the folder, and over what was changed in it since. Without it, a folder that holds a copy is left alone. |
 | `--menu-shim` | Lets the copy have two small scripts of Kiln's own. One opens the phone menu. The other opens tabs and accordions, moves a row of slides with the old site's arrows and dots, and changes the header once the page is scrolled, where the old header did. Without it, tabs and accordions stand open, a row of slides is moved by hand, and such a header scrolls away with the page. |
 
 ## If your AI built a React app
@@ -98,7 +99,7 @@ an empty shell and the words are added by script, so plain `rescue` copies
 nothing useful. `--render` does:
 
 ```bash
-npm install playwright-core            # small, downloads no browser
+npm install playwright-core
 npx github:kilncms/kiln#release rescue https://your-site.lovable.app --render --menu-shim
 ```
 

@@ -40,8 +40,8 @@ request is answered is the operator's promise to make, in the privacy policy.
 | What customers were charged, Stripe's fees and what is left, as three totals for each of three windows (nothing about any person or payment) | KV `ops:stripe-fees` | replaced once a day |
 | API tokens (in the dashboard: AI assistants): the name the owner gave it, its repository, the folders and parts it is held to, what it may do, when it was made and when it ends. The token itself is never kept, only a SHA-256 of it, which is the entry's key | KV `atok:…` | After their days; never when 0; at once when the owner stops its access |
 | When a site address was first registered (for the trial) | KV `firstseen:<origin>` | Never |
-| That a repository was removed from Kiln Cloud (keeps its tokens and schedules stopped) | KV `cloudgone:<owner/repo>` | Never; cleared if the site is added again |
-| A repository's identity (its name may be a person's login) | KV `rid:…`, `rname:…` | Never |
+| That a repository was removed from Kiln Cloud (keeps its tokens and schedules stopped) | KV `cloudgone:<owner/repo>` | Never; cleared if the site is added again, and deleted when the person asks for that too |
+| A repository's identity (its name may be a person's login) | KV `rid:…`, `rname:…` | Never; deleted when the person asks for that too (the trial record goes the same way) |
 | Which editor build a site last ran | KV `ebuild:<owner/repo>` | Never |
 | Who is editing which page now | KV `pres:…` | 6½ minutes |
 | Daily backups of D1 and of the KV entries above | the operator's machine | After 14 backups |
@@ -87,6 +87,7 @@ There is no button for this yet: the operator does it.
    DELETE FROM customer_log WHERE account_id = '<id>'; DELETE FROM
    customer_card WHERE account_id = '<id>'; DELETE FROM activity WHERE
    account_id = '<id>'; DELETE FROM kept_starts WHERE account_id = '<id>';
+   DELETE FROM own_moves WHERE account_id = '<id>';
    DELETE FROM conversions WHERE account_id = '<id>'; DELETE FROM
    security_log WHERE account_id = '<id>'; DELETE FROM gates WHERE key GLOB
    'auto*:<id>:*' OR key GLOB 'auto*:<id>' OR key GLOB 'asks:*:<id>:*' OR
@@ -118,7 +119,7 @@ There is no button for this yet: the operator does it.
 3. Delete the KV entries written under the account's id. List each prefix
    (`npx wrangler kv key list --binding KILN --remote --prefix <prefix>`) and
    delete what it lists (`npx wrangler kv key delete --binding KILN --remote
-   <key>`): `brought:<id>:` (sites they brought in), `keptup:<id>:` and
+   <key>`): `signinwait:<id>` (a new way to sign in that waits), `brought:<id>:` (sites they brought in), `keptup:<id>:` and
    `keeplock:<id>` (kept sites), `welcomen:<id>:` (first-visit answers asked),
    `cgh:<id>` (GitHub repositories they made, also `cgh:<id>:…`), `cghn:<id>:`
    and `linkn:<id>:` (counts, two hours), `changes:<id>`, `look:<id>`,
@@ -141,7 +142,9 @@ There is no button for this yet: the operator does it.
    A site made from files on the person's computer also has a row in
    `uploads` (migration 0040: the site, a random key, counts and the commit,
    no file and no file name): `DELETE FROM uploads WHERE account_id = '<id>';`
-4. For each repository the sites had, delete the KV entries that name it:
+4. For each repository the sites had, delete the KV entries that name it
+   (and `cloudgone:<repo>`, `rname:<repo>` and its `rid:<number>` when the
+   person asks for the kept names and the trial record to go too):
    `people:<repo>`, `ebuild:<repo>`, every `cmt:<repo>:…`, every `sug:<repo>:…`, and the `sched:`,
    `atok:`, `esess:` and `msess:` entries whose value names the repository
    (`npx wrangler kv key list --binding KILN --remote --prefix <prefix>`, then
@@ -154,12 +157,12 @@ There is no button for this yet: the operator does it.
    domain have free days once more. Delete them when the person asks for
    everything to go. `copied:<address>`, which counts how often an old site
    was copied in, goes by itself 30 days after the last copy.
-7. Ask them to uninstall the Kiln GitHub App from their repositories. Until
+6. Ask them to uninstall the Kiln GitHub App from their repositories. Until
    they do, an API token or a schedule left in KV could still commit, so step 4
    comes before telling them it is done.
-8. In Stripe, delete the customer if they ask for their billing record
+7. In Stripe, delete the customer if they ask for their billing record
    to go too.
-9. The daily backups still hold the data until they roll over (14 days). Say so
+8. The daily backups still hold the data until they roll over (14 days). Say so
    in the answer.
 
 ## Someone who used the box on kilncms.com asks to be removed

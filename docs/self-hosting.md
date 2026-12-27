@@ -49,10 +49,13 @@ repository, so your host never publishes it. Keep a copy of
 git clone https://github.com/kilncms/kiln && cd kiln   # or your fork
 npm install
 cd worker
-cp wrangler.example.toml wrangler.self.toml      # your own config; git ignores it
-npx wrangler kv namespace create KILN            # prints an id; answer no when it offers to add it for you
+cp wrangler.example.toml wrangler.self.toml
+npx wrangler kv namespace create KILN
 ```
 
+The last command prints an id. Answer no when it offers to add it for you.
+
+`wrangler.self.toml` is your own configuration, and git ignores it.
 **Your own copy of the example is not optional**: `worker/wrangler.toml` is the
 maintainers' file, and its top level holds placeholders that cannot be deployed.
 
@@ -313,8 +316,9 @@ So after an upgrade, deploy the worker as well as the editor, and check
 wizard copied in. When it is an older copy, `update` says so and asks before
 replacing it with the newer one (`kilnEntry`, the `alt` and `href` options,
 `kiln()` publishing the schema); a file there that is not Kiln's is left alone.
-Eleventy, Hugo and Jekyll sites have no source mode yet: Kiln edits only the HTML files
-committed in their repositories.
+Eleventy, Hugo and Jekyll sites have no source mode: Kiln edits only the HTML files
+committed in their repositories, or a plain HTML copy of the finished site
+(`rescue`, in [cli.md](cli.md)).
 
 ### When someone asks for their data to be deleted
 
