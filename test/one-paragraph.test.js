@@ -119,5 +119,5 @@ test('the editor brings a paste into a single paragraph through these rules, and
   const main = readFileSync(path.join(ROOT, 'src/editor/main.js'), 'utf8');
   assert.match(main, /addEventListener\('paste'[\s\S]{0,700}holdsBlocks\(el\.tagName\)\) return;[\s\S]{0,400}inlineHtml\([\s\S]{0,120}\{ strict: true \}\)/);
   assert.match(main, /return holdsBlockMarkup\(box\) \? inlineHtml\(box\) : box\.innerHTML;/);
-  assert.match(main, /return DOMPurify\.sanitize\(asHeld\(clone, el\), SANITIZE\);/);
+  assert.match(main, /return cleaned\(asHeld\(clone, el\), el\);/);
 });

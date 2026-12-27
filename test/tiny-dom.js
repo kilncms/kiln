@@ -7,7 +7,7 @@
  *   h1.innerHTML, h1.children, el.getAttribute('class'), el.cloneNode(true) …
  *
  * Not a browser: no layout, no styles, no events, and `matches` knows only
- * `.class`, `#id` and a comma between them.
+ * `*`, a tag, `.class`, `#id`, `[attribute]` and a comma between them.
  */
 import { parseFragment } from 'parse5';
 
@@ -40,7 +40,9 @@ class Element extends Node {
   hasAttribute(n) { return this.attrs.some(a => a.name === n); }
   setAttribute(n, v) { const a = this.attrs.find(x => x.name === n); if (a) a.value = String(v); else this.attrs.push({ name: n, value: String(v) }); }
   removeAttribute(n) { this.attrs = this.attrs.filter(a => a.name !== n); }
-  get ownerDocument() { return { createElement: (tag) => new Element(tag) }; }
+  get ownerDocument() { const doc = { createElement: (tag) => new Element(tag), importNode: (n, deep) => n.cloneNode(deep), implementation: { createHTMLDocument: () => doc } }; return doc; }
+  get localName() { return this.tagName.toLowerCase(); }
+  get id() { return this.getAttribute('id') || ''; }
   get children() { return this.childNodes.filter(n => n.nodeType === 1); }
   get firstChild() { return this.childNodes[0] || null; }
   get textContent() { return this.childNodes.map(n => n.textContent).join(''); }
@@ -53,6 +55,7 @@ class Element extends Node {
     return node;
   }
   appendChild(node) { return this.insertBefore(node, null); }
+  replaceChild(node, old) { this.insertBefore(node, old); old.remove(); return old; }
   cloneNode(deep) {
     const c = new Element(this.tagName);
     c.attrs = this.attrs.map(a => ({ ...a }));
@@ -61,7 +64,7 @@ class Element extends Node {
   }
   matches(selector) {
     const cls = (this.getAttribute('class') || '').split(/\s+/);
-    return selector.split(',').map(s => s.trim()).some(s => (s[0] === '.' ? cls.includes(s.slice(1)) : s[0] === '#' ? this.getAttribute('id') === s.slice(1) : this.tagName === s.toUpperCase()));
+    return selector.split(',').map(s => s.trim()).some(s => (s === '*' || (/^\[[\w-]+\]$/.test(s) && this.hasAttribute(s.slice(1, -1))) || (s[0] === '.' ? cls.includes(s.slice(1)) : s[0] === '#' ? this.getAttribute('id') === s.slice(1) : this.tagName === s.toUpperCase())));
   }
   querySelectorAll(selector) { return all(this).filter(el => el.matches(selector)); }
   get innerHTML() { return this.childNodes.map(n => (n.nodeType === 1 ? n.outerHTML : esc(n.data))).join(''); }

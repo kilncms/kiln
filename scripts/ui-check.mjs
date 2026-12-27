@@ -1920,6 +1920,10 @@ const LIST_RUNS = [
   ['a part laid out over several lines of its file', '\n  <p>One\n  two</p>\n  <p>\n    Three four\n  </p>\n', [[3, 11]], ['list', '+#'], /^\s*<p>One\s+two<\/p>\s*<LIST><li>\s*Three #four\s*<\/li><\/LIST>\s*$/],
 ];
 
+// What a part marked by hand can hold besides words: one word changed takes nothing of it out (own-parts.js).
+const SITES_OWN = '<h2 id="hours">Hours</h2><p>We open early.</p><table class="t"><tbody><tr><th scope="row">Mon</th><td>9 to 5</td></tr></tbody></table>'
+  + '<iframe src="about:blank" title="A film" allowfullscreen=""></iframe><div class="btns"><a href="/book">Book</a></div>'
+  + '<div class="box"><p>Boxed words.</p><svg viewBox="0 0 1 1" width="9" height="9"><path d="M0 0h1v1z"></path></svg></div>';
 async function runWriting(browser, size) {
   const phone = size.width < 600;
   const scope = `${size.width}x${size.height} writing`;
@@ -1928,7 +1932,8 @@ async function runWriting(browser, size) {
   const front = new URL(URL_ARG).href;
   const kinds = [['UL', 'insertUnorderedList'], ['OL', 'insertOrderedList']];
   const as = (html, k) => String(html).replace(/LIST/g, kinds[k][0].toLowerCase()).replace(/OTHER/g, kinds[1 - k][0].toLowerCase());
-  const parts = LIST_RUNS.flatMap((r, i) => kinds.map((_, k) => `<div data-cms="writing_${i}_${k}">${as(r[1], k)}</div>`)).join('\n') + '\n<h3 data-cms="writing_own" style="font-weight:700">Fresh <span style="color:#b45309">bread</span> daily</h3>';
+  const parts = LIST_RUNS.flatMap((r, i) => kinds.map((_, k) => `<div data-cms="writing_${i}_${k}">${as(r[1], k)}</div>`)).join('\n') + '\n<h3 data-cms="writing_own" style="font-weight:700">Fresh <span style="color:#b45309">bread</span> daily</h3>'
+    + `\n<div data-cms="writing_site">${SITES_OWN}</div>`;
   await context.route('**/*', async (route) => {
     const u = route.request().url();
     if (u === front) {
@@ -1981,6 +1986,36 @@ async function runWriting(browser, size) {
     const store = await kept();
     if (store !== null) check(scope, `${k ? 'Numbered' : 'Bullet'} list, ${name}: what is kept is what is shown`, store.replace(/&nbsp;/g, ' ') === got, store.slice(0, 160));
   }
+  // The site's own table, film, boxes and drawing around the words: opened and closed, a word in a paragraph, a word in a cell, and after a reload.
+  await fresh();
+  const site = page.locator('[data-cms="writing_site"]');
+  const siteKept = () => page.evaluate(() => { for (const v of Object.values(localStorage)) { try { const h = JSON.parse(v)?.edits?.writing_site?.html; if (h) return h; } catch { /* not ours */ } } return ''; });
+  const inSite = async (words, typed) => {
+    const spot = site.getByText(words, { exact: true });
+    await spot.scrollIntoViewIfNeeded();
+    await (phone && BROWSER !== 'firefox' ? spot.tap() : spot.click());
+    await page.locator('#kiln-toolbar').waitFor({ state: 'visible' });
+    await spot.evaluate((el) => { const t = el.lastChild; getSelection().collapse(t, t.data.length); });
+    if (typed) await page.keyboard.type(typed);
+    await page.waitForTimeout(60);
+    await page.locator('#kiln-toolbar .kiln-tb-save').click();
+    await page.waitForTimeout(80);
+    return siteKept();
+  };
+  let holds = await inSite('We open early.', '');
+  check(scope, 'a part with a table, a film and boxes, opened and closed again: nothing waits', holds === '' && await site.innerHTML() === SITES_OWN, holds);
+  holds = await inSite('We open early.', ' More.');
+  let after = SITES_OWN.replace('early.', 'early. More.');
+  check(scope, 'a word typed beside them: they are all still there', holds === after && await site.innerHTML() === after, holds);
+  holds = await inSite('9 to 5', '30');
+  after = after.replace('9 to 5', '9 to 530');
+  check(scope, 'a word typed in the table: it is still a table', holds === after && await site.innerHTML() === after, holds);
+  await page.goto(URL_ARG, { waitUntil: 'load' });
+  await page.locator('#kiln-fab').waitFor({ state: 'visible', timeout: 15000 });
+  await page.waitForTimeout(700);
+  const again = page.getByRole('button', { name: /^(Bring|Put) .*back|^Restore|^Keep (them|it|editing)/i }).first();
+  if (await again.isVisible().catch(() => false)) { await again.click(); await page.waitForTimeout(300); }
+  check(scope, 'and the edit comes back after a reload', await site.innerHTML() === after, (await site.innerHTML()).slice(0, 200));
   // A colored word of the page's own, which a fade-in has written on: a letter, B and Clear take nothing but what they are for.
   await fresh();
   const own = page.locator('[data-cms="writing_own"]');

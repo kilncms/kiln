@@ -212,7 +212,7 @@ test('the editor: the buttons, Backspace, Undo and what is kept all go through t
   assert.match(main, /e\.inputType === 'deleteContentBackward' \? richPartAt\(e\.target\) : null;/);
   assert.match(main, /afterUndo\(el, e\.inputType, browserList\(\)\);\s*\n\s*showAsKept\(el\);/);
   assert.match(main, /if \(state\.active === el && openedWith\.was !== null\) withoutLooks\(box, openedWith\.was, openedWith\.pressed\);/);
-  assert.match(main, /if \(holdsBlocks\(el\.tagName\)\) return tidyTyped\(box, state\.active === el \? openedWith : \{\}\)\.innerHTML;/);
+  assert.match(main, /if \(holdsBlocks\(el\.tagName\)\) \{\s*\n[^\n]*isBox\);[^\n]*\n\s*const held = tidyTyped\(box, state\.active === el \? openedWith : \{\}\);/);
   const open = main.slice(main.indexOf('function withOpenBox('), main.indexOf('function openListHtml('));
   assert.equal(open.match(/heldHtml\(el/g).length, 4, 'the copy kept in the browser while typing, and what it is compared with');
 });

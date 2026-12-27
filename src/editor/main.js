@@ -211,6 +211,7 @@ let healthzAsk = null;
 
 import { addedWords, clearPerson, seatOf, signInAddress } from './people-form.js';
 import { SANITIZE, CONTAINER_SANITIZE, BLOCK_SANITIZE, OWN_SANITIZE, RESTORE_CHECK } from './sanitize.js';
+import { standIn, isBox } from './own-parts.js';
 import { nthLike } from './own-sections.js';
 
 // Any anchor opening a new tab gets rel="noopener" so the opened page can't
@@ -2937,6 +2938,8 @@ function safeToRestore(html, el = null) {
   if (drawing) root.append(doc.createElementNS('http://www.w3.org/2000/svg', 'svg'));
   box.innerHTML = String(html);
   (drawing ? root.firstChild : root).append(box);
+  // What the page's own file has in this part is the site's, not something that came with the kept words.
+  if (el && !drawing && el.isConnected) standIn(box, inFile(el));
   try { DOMPurify.sanitize(root, { ...RESTORE_CHECK, IN_PLACE: true }); } catch { return false; }
   // An HTML comment is taken out too, and cannot run: it does not count.
   return DOMPurify.removed.every(r => r.element && r.element.nodeType === Node.COMMENT_NODE);
@@ -3263,7 +3266,11 @@ document.addEventListener('input', (e) => {
  * inside another paragraph is out of it (list-button.js).
  */
 function asHeld(box, el) {
-  if (holdsBlocks(el.tagName)) return tidyTyped(box, state.active === el ? openedWith : {}).innerHTML;
+  if (holdsBlocks(el.tagName)) {
+    const back = standIn(box, inFile(el), isBox);   // a box of the page's own is no line somebody typed
+    const held = tidyTyped(box, state.active === el ? openedWith : {});
+    return (back ? back(held) : held).innerHTML;
+  }
   if (state.active === el && openedWith.was !== null) withoutLooks(box, openedWith.was, openedWith.pressed);
   return holdsBlockMarkup(box) ? inlineHtml(box) : box.innerHTML;
 }
@@ -3277,8 +3284,27 @@ function heldHtml(el, html = null) {
   return el.hasAttribute('data-cms-plain') ? box.innerHTML : asHeld(box, el);
 }
 
+/** A part's inside as the page's file has it, for telling what is the site's own (own-parts.js); null where the file does not say. */
+function inFile(el) {
+  const key = el.getAttribute('data-cms');
+  // A repeated block's parts share their names, so there the part is asked what it held when it was opened.
+  if (el.closest('[data-cms-repeat]')) return state.active === el && typeof activeOriginalHtml === 'string' ? activeOriginalHtml : null;
+  const had = key ? attrsInFile(key, [undefined])[0] : null;
+  return typeof had === 'string' ? had : key && state.undoBase.get(key) !== undefined ? state.undoBase.get(key) : null;
+}
+/** Words of a rich part cleaned, with what the site itself has in it put back (own-parts.js). */
+function cleaned(html, el) {
+  const own = el ? inFile(el) : null;
+  if (!own) return DOMPurify.sanitize(html, SANITIZE);
+  const box = document.implementation.createHTMLDocument('').createElement(el.localName);
+  box.innerHTML = html;
+  const back = standIn(box, own);
+  if (!back) return DOMPurify.sanitize(html, SANITIZE);
+  return back(DOMPurify.sanitize(box.innerHTML, { ...SANITIZE, RETURN_DOM: true })).innerHTML;
+}
+
 /** The committed value of a field's HTML (sanitized rich text, or escaped plain text). */
-function fieldValue(html, plain) {
+function fieldValue(html, plain, el = null) {
   // Editing chrome can sit inside a field's DOM (row controls, the toolbar).
   // Remove it as ELEMENTS first — sanitizing alone strips the tags but keeps
   // their text, which is how ↑↓＋🏷✕ once ended up inside a table cell's value.
@@ -3286,7 +3312,7 @@ function fieldValue(html, plain) {
   d.innerHTML = html;
   d.querySelectorAll('.kiln-item-ctl, .kiln-ctl-cell, .kiln-repeat-add, #kiln-toolbar').forEach(n => n.remove());
   if (plain) return escapeHtml(d.textContent);
-  return DOMPurify.sanitize(d.innerHTML, SANITIZE);
+  return cleaned(d.innerHTML, el);
 }
 
 function commitEdit(el, key) {
@@ -3300,10 +3326,10 @@ function commitEdit(el, key) {
   // file's own, and it goes through the sanitizer like everything else.
   const linked = plain || state.active !== el ? html : keepLink(activeOriginalHtml, html);
   const linkKept = linked !== html;
-  if (linkKept) html = DOMPurify.sanitize(linked, SANITIZE);
+  if (linkKept) html = cleaned(linked, el);
   // The page shows what will be published: what the sanitizer does not keep goes now.
   // So does a block put inside one paragraph or heading (each Enter makes one): it is shown as what it is kept as.
-  if (linkKept || fieldValue(el.innerHTML, plain) !== el.innerHTML || (!plain && heldHtml(el) !== el.innerHTML)) writeInside(el, html);
+  if (linkKept || fieldValue(el.innerHTML, plain, el) !== el.innerHTML || (!plain && heldHtml(el) !== el.innerHTML)) writeInside(el, html);
   el.contentEditable = 'false';
   el.classList.remove('kiln-editing');
   el.closest('.kiln-repeat-item')?.classList.remove('kiln-row-editing');
@@ -3328,7 +3354,7 @@ function commitEdit(el, key) {
   // Unchanged is "reads as its baseline does", both as the file would hold them:
   // an animation that moved on while the field was open is not a change.
   const base = state.undoBase.get(key);
-  const unchanged = !repeat && base !== undefined && fieldValue(heldHtml(el, base), plain) === html && !hrefChanged;
+  const unchanged = !repeat && base !== undefined && fieldValue(heldHtml(el, base), plain, el) === html && !hrefChanged;
   if (unchanged) {
     if (state.pending.has(key)) {
       const prev = state.pending.get(key);
@@ -3385,7 +3411,7 @@ function committedHtml(el, plain = el.hasAttribute('data-cms-plain')) {
     img.setAttribute('src', img.getAttribute('data-kiln-src'));
     img.removeAttribute('data-kiln-src');
   });
-  return DOMPurify.sanitize(asHeld(clone, el), SANITIZE);
+  return cleaned(asHeld(clone, el), el);
 }
 
 /**
@@ -13526,12 +13552,12 @@ function withOpenBox(pending) {
   const list = el.closest('[data-cms-repeat]');
   if (list) {
     const plain = el.hasAttribute('data-cms-plain');
-    const now = fieldValue(heldHtml(el), plain);
-    const before = typeof activeOriginalHtml === 'string' ? fieldValue(heldHtml(el, activeOriginalHtml), plain) : undefined;
+    const now = fieldValue(heldHtml(el), plain, el);
+    const before = typeof activeOriginalHtml === 'string' ? fieldValue(heldHtml(el, activeOriginalHtml), plain, el) : undefined;
     return openListEdit(pending, list.getAttribute('data-cms-repeat'), { now, before, listHtml: now === before ? null : openListHtml(list, el, now) });
   }
-  return openBoxEdit(pending, key, fieldValue(heldHtml(el), el.hasAttribute('data-cms-plain')),
-    state.undoBase.has(key) ? fieldValue(heldHtml(el, state.undoBase.get(key)), el.hasAttribute('data-cms-plain')) : undefined);
+  return openBoxEdit(pending, key, fieldValue(heldHtml(el), el.hasAttribute('data-cms-plain'), el),
+    state.undoBase.has(key) ? fieldValue(heldHtml(el, state.undoBase.get(key)), el.hasAttribute('data-cms-plain'), el) : undefined);
 }
 /** The list as it would be staged, with the open box `el` holding `value` (the box's words as its field keeps them). */
 function openListHtml(list, el, value) {
