@@ -12,8 +12,8 @@ and you choose which menu tools they get (drafts, history, new posts, scheduling
 menu, find & replace, comments, AI assist, blocks, theme) — plus two publishing modes:
 **suggest-only** (their edits become suggestions you approve) and **review-only** (a
 comment-only seat that cannot write at all). Leave it all blank for the whole site. They sign in at `yoursite.com/kiln` with their Google account, with no GitHub account
-ever and no links to leak. Removing someone revokes their access immediately, including any
-active session. Editor commits are authored with their name and committed by your GitHub App's
+ever and no links to leak. Removing an editor ends their access at once, and a member's within about
+five minutes. Editor commits are authored with their name and committed by your GitHub App's
 bot, and the worker enforces a strict allowlist: that one repo, only the paths granted to them,
 never CNAME/_redirects/.github, and no deletes.
 

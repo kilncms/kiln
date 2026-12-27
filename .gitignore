@@ -5,6 +5,9 @@ node_modules/
 .DS_Store
 .gstack/
 
+# pictures made on a maintainer's computer
+_gen/
+
 # editor / IDE / agent local state
 .claude/
 .vscode/

@@ -153,7 +153,7 @@ site needs an address of its own and cannot sit in a folder of another site.
 |---|---|---|
 | Cloudflare Pages | Connect to Git. For plain HTML: no build command, output directory `/` | the members area works here |
 | Netlify | Import the repository. For plain HTML: no build command, publish directory `.` | |
-| Vercel | Import the repository. For plain HTML: framework preset **Other**, no build command | put `{ "cleanUrls": true }` in `vercel.json`. Without it the sign-in page is at `/kiln.html`, and `/kiln` is not found |
+| Vercel | Import the repository. For plain HTML: framework preset **Other**, no build command | the free plan is for personal sites that are not a business. Put `{ "cleanUrls": true }` in `vercel.json`. Without it the sign-in page is at `/kiln.html`, and `/kiln` is not found |
 | GitHub Pages | Settings → Pages → Deploy from a branch | give the site a domain of its own, or name the repository `<you>.github.io`. A site at `<you>.github.io/repo/` is in a folder, and the editor does not start there |
 
 The members area needs a gate in front of its pages, which runs on Cloudflare Pages or

@@ -19,13 +19,13 @@ Three ways to run it:
 
 | Route | Price | Who runs the worker |
 |---|---|---|
-| Self-host | free | you (about 10 minutes of setup, [guide](self-hosting.md)) |
+| Self-host | free | you (about 30 to 45 minutes the first time, [guide](self-hosting.md)) |
 | Kiln Cloud | $4.99/mo per site | we do; your content stays in your repo and host |
 | Kiln Cloud + hosting | $14.99/mo per site | we do, and we host the site on your own domain |
 
-All three run the same open-source (AGPL-3.0) engine. Nothing is gated or crippled in
-the free version, and you can move between routes because the content never leaves
-your repo.
+All three run the same open source (AGPL-3.0) editor. [Forms](#forms), visitor numbers and
+the emails about waiting suggestions need Kiln Cloud. The [AI writing helper](#ai-assist-optional)
+needs a service you run yourself. You can move between the three.
 
 ## Getting started
 
@@ -55,7 +55,7 @@ push, visit `yoursite.com/kiln`, and sign in with GitHub.
 `npx github:kilncms/kiln#release --help` lists every command.
 
 There is deliberately no edit button on the site itself. `/kiln` is the only door in,
-and visitors never see any of this — they get your plain site plus a ~4 KB script.
+and visitors never see any of this — they get your plain site plus a script of about 4.5 KB.
 
 Health-check an install any time:
 
@@ -443,9 +443,8 @@ SVG, XML and XSL files and `.xhtml` pages (a browser can run script from all of 
 Markdown and other content files a generator builds from (those are edited through
 source mode, not uploaded), and older `.doc`, `.xls` and `.ppt` files.
 
-None of this applies to you. As the owner you commit with your own GitHub sign-in,
-straight to GitHub, so you can still add an SVG logo or any other file, from the
-editor or from git.
+You are not held to this list: as the owner you can still add an SVG logo or any other
+file, from the editor or from git.
 
 ## AI assist (optional)
 
@@ -849,7 +848,7 @@ If you write one, this is what Kiln itself needs allowed:
 | `script-src` | `'self'` | `kiln-config.js`, `kiln.js` and the editor are files on your own site. Kiln uses no inline script and no `eval`. |
 | `style-src` | `'self' 'unsafe-inline'` | The editor, and the gallery, filter and calendar features, style themselves from script. |
 | `img-src` | `'self' data: blob:` | Previews of images you have picked but not published yet. |
-| `connect-src` | `'self' data: blob:`, your worker's address, `https://api.github.com`, `https://raw.githubusercontent.com` | Sign-in and publishing go to the worker (`worker` in `kiln-config.js`; `https://auth.kilncms.com` on Kiln Cloud). The owner's edits go straight to GitHub, and the editor asks GitHub whether a newer version exists. |
+| `connect-src` | `'self' data: blob:`, your worker's address, `https://api.github.com`, `https://raw.githubusercontent.com` | Sign-in and publishing go to the worker (`worker` in `kiln-config.js`; `https://auth.kilncms.com` on Kiln Cloud). Edits go through the worker. The editor asks GitHub whether a newer version exists. |
 | `frame-src` | `'self'` | The block previews. |
 
 A starting point, with your own worker's address in place of the example:

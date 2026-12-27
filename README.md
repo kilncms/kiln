@@ -58,11 +58,11 @@ plain files they own. Kiln is open source, and developers can run it themselves 
 
 ## Try it in a minute
 
-<a href="https://demo.kilncms.com"><img src="https://kilncms.com/assets/video/kiln-demo-desktop.webp" alt="A screen recording of the Kiln demo: a headline is clicked, changed and published" width="800"></a>
+<a href="https://demo.kilncms.com"><img src="docs/img/kiln-demo.webp" alt="The Kiln demo as it opens: a T-shirt shop's page with dashed outlines around the words that can be changed, a hint at the headline that says Click this and type, and the round Kiln button in the corner" width="800"></a>
 
 Open the live demo at **[demo.kilncms.com](https://demo.kilncms.com)**, click a word
-that has a dashed outline, type, and publish. The recording above is one edit on that
-demo, from click to saved version.
+that has a dashed outline, type, and publish. The picture above is that demo as it opens.
+What you change there is saved only for you.
 
 The home page of **[kilncms.com](https://kilncms.com)** is itself a Kiln site: the
 **Edit this page** link at the bottom opens the same editor on the page that describes it.
@@ -89,7 +89,7 @@ flowchart LR
     D --> E["Live site"]
 ```
 
-Visitors to the site load one small script (about 4 KB compressed) and nothing else.
+Visitors to the site load one small script (about 4.5 KB compressed) and nothing else.
 The editor itself loads only after someone signs in. On a plain HTML site Kiln edits the
 page's own HTML at the exact place that changed, so the rest of your hand-written
 formatting is left as it was and each commit's diff is small.
@@ -99,7 +99,7 @@ formatting is left as it was and each commit's diff is small.
 
 | Piece | What it is | Size or cost |
 |---|---|---|
-| `kiln.js` | The script every visitor loads | about 9 KB, 4 KB compressed |
+| `kiln.js` | The script every visitor loads | about 10 KB, 4.5 KB compressed |
 | `kiln-features.js` | Galleries, filters and calendars for visitors, loaded only on pages that use them | about 25 KB, 8 KB compressed |
 | `kiln-editor.js` | The editor, loaded only after sign-in | about 1.2 MB, 410 KB compressed |
 | Sign-in service (`kiln-auth`) | A Cloudflare Worker: GitHub and Google sign-in, and the commit pipeline every invited editor's change goes through | Cloudflare's free Workers plan for a few editors (see [self-hosting](docs/self-hosting.md)) |
@@ -121,7 +121,8 @@ the way the site was built.
   site already has, crop it, describe it, and set its size. The full-size original is kept.
 - **Videos, maps and booking pages:** from a link. Editors add videos (YouTube, Vimeo) and maps
   (Google Maps, OpenStreetMap); the owner also a booking page (Calendly, Cal.com, Acuity,
-  Google Calendar). The service refuses a frame from any other site.
+  Google Calendar). The service refuses a frame from any
+  other site when an invited editor saves it.
 - **Documents:** add a PDF or another file to a text as a link, a chip or a card.
 - **Repeating blocks:** duplicate, reorder and remove cards, list items and table rows.
 - **Site-wide tools:** the site menu on every page in one commit, a notice on every page
@@ -179,7 +180,7 @@ the way the site was built.
   and comments, at most every six hours.
 - **Who else is here:** editors see who else is signed in, and on which page.
 - **Members area:** pages and files under `/members/` that only signed-in members can
-  open, on Cloudflare Pages.
+  open, on Cloudflare Pages or Kiln's own hosting.
 
 ### Content types
 
@@ -222,7 +223,7 @@ needs the same, plus Node 20 or newer and git. Kiln Cloud + hosting needs neithe
 
 The setup tool runs straight from this repository with `npx github:kilncms/kiln#release`,
 which always gives the newest release. It is also on npm as `@kilncms/create`, which can be
-a release or two behind. Not `npx create-kiln`: that name on npm belongs to an unrelated
+many releases behind. Not `npx create-kiln`: that name on npm belongs to an unrelated
 project. Kiln Cloud needs no command at all: the dashboard adds Kiln to your repository
 for you.
 
@@ -254,14 +255,16 @@ Cloudflare account (the free plan is enough for a few editors).
    ```bash
    npx github:kilncms/kiln#release
    ```
-   It deploys the sign-in service to your Cloudflare account, creates its storage, and
-   wires the site's config to it.
+   It deploys the sign-in service to your Cloudflare account and creates its storage.
+   Then it asks where your site is published (Cloudflare Pages, or another host such as
+   Netlify, Vercel or GitHub Pages) and puts the editor on your pages.
 2. If the setup tool has not taken you there, open `https://<your-worker>.workers.dev/setup`
    and press the button. It registers your
    own GitHub App, and the service keeps its credentials: you never copy a secret. Then
    install the app on your site's repository.
 3. To invite editors or members, add [Google sign-in](docs/google-sign-in.md) (two
-   secrets, about five minutes).
+   secrets, about five minutes) or
+   [sign-in links by email](docs/self-hosting.md#sign-in-links-by-email).
 4. Check the setup, then open `yoursite.com/kiln` and sign in:
    ```bash
    npx github:kilncms/kiln#release doctor
@@ -274,18 +277,18 @@ Cloudflare account (the free plan is enough for a few editors).
 git clone https://github.com/kilncms/kiln && cd kiln
 npm install
 cd worker
-npx wrangler kv namespace create KILN            # prints an id
 cp wrangler.example.toml wrangler.self.toml      # your own config; git ignores it
+npx wrangler kv namespace create KILN            # prints an id; answer no when it offers to add it for you
 #   in wrangler.self.toml set: name, the KV id, ALLOWED_ORIGINS (your site's address)
 npx wrangler deploy --config wrangler.self.toml
 ```
 
 `worker/wrangler.example.toml` is a complete configuration for your own account, with
 the three values to change marked. (`worker/wrangler.toml` is the maintainers' file; its
-top level holds placeholders and cannot be deployed.) Then build the editor with
-`npm run build`, copy `dist/kiln.js`, `dist/kiln-editor.js` and `dist/kiln-features.js`
-into your site's `/assets/`, and add a `kiln.html` sign-in page at the site root. The
-whole walkthrough is in [self-hosting.md](docs/self-hosting.md).
+top level holds placeholders and cannot be deployed.) Then register the GitHub App and
+put the editor on your site: three files from `dist/`, which are already built, a small
+config file, two lines on every page, and a sign-in page. The whole walkthrough is in
+[self-hosting.md](docs/self-hosting.md).
 
 </details>
 
@@ -426,7 +429,7 @@ later.
 | **Price** | $0, open source | $4.99 a month or $49.99 a year, per site | $14.99 a month or $149.99 a year, per site |
 | **Who runs what** | You run the sign-in service on your own Cloudflare account, with your own GitHub App | We run the sign-in service, the GitHub App and Google sign-in for your editors | Everything in Kiln Cloud, and your site is served from Kiln's Cloudflare account on your own domain |
 | **Your part** | About 30 to 45 minutes the first time, for developers at home in a terminal | Install the GitHub App and add the site in the dashboard, a few minutes | Add the site in the dashboard and point your domain's name servers at Kiln; no GitHub account needed |
-| **Included** | Every editing feature, including the AI writing helper with your own Anthropic key (no [forms](docs/for-site-owners.md#forms)) | Blog posts and new pages, editors, members, drafts, History, scheduling, comments and suggestions, and [forms](docs/for-site-owners.md#forms) that email you each entry (not the AI writing helper) | Everything in Kiln Cloud, email forwarding on your domain if it has no email yet, and your support requests answered first |
+| **Included** | Every editing feature, including the AI writing helper with your own Anthropic key (no [forms](docs/for-site-owners.md#forms), visitor numbers or emails about waiting suggestions) | Blog posts and new pages, editors, members, drafts, History, scheduling, comments and suggestions, and [forms](docs/for-site-owners.md#forms) that email you each entry (not the AI writing helper) | Everything in Kiln Cloud, email forwarding on your domain if it has no email yet, and your support requests answered first |
 | **Trial** | | 7 days free, no card | 7 days free, no card |
 
 Plans are per site, not per person: add as many editors and members as the site needs.
@@ -517,8 +520,8 @@ or write to hello@kilncms.com. [SECURITY.md](SECURITY.md) lists what matters mos
 - **One configuration edits one repository.** A monorepo works through the `root` setting.
 - **Editors and members sign in with Google, or with a link sent to their email address.**
   The email link needs a service that can send email: Kiln Cloud can. A worker you run
-  yourself sends none until Cloudflare's email sending is set up for it (`NOTIFY` and
-  `CUSTOMER_MAIL_FROM`), and until then its sign-in page says email sign-in is not set up.
+  yourself sends none until [Cloudflare's email sending is set up for it](docs/self-hosting.md#sign-in-links-by-email),
+  and until then its sign-in page says email sign-in is not set up.
 - **Uploads are not tidied.** Pictures already in the repository can be picked again, but
   nothing lists unused uploads or removes them.
 - **The first-pass tagger marks a table's cells, not its rows.** The words can be changed; to let people add and remove rows, mark the `<tbody>` by hand. A table of more than 300 cells is left alone.
@@ -560,15 +563,19 @@ scripts/             build, release, propagate, backup and restore, end-to-end, 
 
 </details>
 
-How the development, staging and live environments fit together, and how a change is
-released, is in [ENVIRONMENTS.md](ENVIRONMENTS.md). How to contribute is in
-[CONTRIBUTING.md](CONTRIBUTING.md).
+How to run the sign-in service on your own computer, and every setting it reads, is in
+[ENVIRONMENTS.md](ENVIRONMENTS.md). How to contribute is in
+[CONTRIBUTING.md](CONTRIBUTING.md), and how we treat each other in the
+[code of conduct](CODE_OF_CONDUCT.md).
 
 ## License
 
 Kiln is open source under the [GNU AGPL-3.0](LICENSE): free to use, run yourself, change
-and build on, including for commercial and client work. If you run a changed version of
-Kiln as a public network service, the AGPL asks you to make your changes available to its
-users.
+and build on, including for commercial and client work.
+
+- **Your website stays yours.** The license covers Kiln's own code. Putting Kiln on a
+  website does not put that website's pages, words, pictures or design under it.
+- **If you change Kiln's code** and let other people use your changed service, you must
+  offer them your changed source.
 
 Kiln is built and run by Wilder Idea LLC. Questions: hello@kilncms.com.
