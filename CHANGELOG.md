@@ -16,6 +16,13 @@ you run your own service, update it, and update the editor on your sites.
   Markdown files, Kiln compares the scripts in a changed text with those that were there. It looked for the end of each in a
   lower-case copy, where the Turkish letter İ is two characters, so a counted number of them hid what was added. The text
   itself is read now. Nothing we can see shows that anybody did this. Sites of plain web pages were never affected.
+- **One page could hold up the job that looks after every site.** A page of thousands of tags that are never closed took the
+  service longer to read than Cloudflare allows a run, so the run was ended, and the next one began with the same page. While
+  that went on, notices and scheduled publishes of other sites waited. Such a page is told apart before it is read, the
+  patterns that were slow on it are gone, and a check, a repair or a scheduled publish that a run does not come back from is
+  not first in line again.
+- **An editor limited to some parts of a page could change how the rest of it shows,** by leaving a link or a hidden tag open
+  at the end of their own part. Such a save is refused.
 - **A site's own build no longer holds a key that can write to its repository.** For a site GitHub builds and Kiln hosts,
   building and publishing are two jobs now, and only the second, which runs nothing of the site's, may write.
 

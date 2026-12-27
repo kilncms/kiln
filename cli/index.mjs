@@ -647,7 +647,7 @@ async function doctor(args) {
     // editor never starts: sign-in at /kiln returns to a page with no editor.
     // (An empty answer from the site says nothing either way.)
     if (homeHtml.trim()) {
-      check('home page loads kiln.js', LOADS_KILN.test(homeHtml), LOADS_KILN.test(homeHtml) ? '' :
+      check('home page loads kiln.js', loadsKiln(homeHtml), loadsKiln(homeHtml) ? '' :
         `the home page has no <script> for kiln.js, so the editor never starts. Add before </body>: ${KILN_TAGS.join(' ')} — or run the setup wizard again and let it add them`);
     }
 
@@ -919,7 +919,8 @@ const KILN_TAGS = ['<script src="/assets/kiln-config.js"></script>', '<script sr
 // `is:inline` tells it these are files served as they are, and is left out of
 // the built page.
 const ASTRO_TAGS = KILN_TAGS.map(t => t.replace('<script ', '<script is:inline '));
-const LOADS_KILN = /<script\b[^>]*\bsrc=["'][^"']*\bkiln\.js(?:\?[^"']*)?["']/i;
+// The same as src/page-tags.js kilnScript, which this tool cannot load: one match runs to the next ">", so a page is read once.
+const loadsKiln = (html) => [...html.matchAll(/<script\b[^>]*/gi)].some(([tag]) => [...tag.matchAll(/\bsrc=["']([^"']*)["']/gi)].some(([, src]) => /\bkiln\.js(?:\?|$)/i.test(src)));
 
 /** The pages of a plain-HTML site: every .html file outside build and tool folders, Kiln's own two pages excepted. */
 function sitePages(root = '.') {
@@ -978,7 +979,7 @@ function pageTemplates(root = '.') {
  * cannot be done ('no-body'). The config tag is not repeated if it is there.
  */
 function withKilnTags(html, lines = KILN_TAGS) {
-  if (LOADS_KILN.test(html)) return { html, state: 'already' };
+  if (loadsKiln(html)) return { html, state: 'already' };
   // Looked for in the text itself: in a lower-case copy of it the letter İ is two characters, and every place after one is off.
   const at = [...html.matchAll(/<\/body>/gi)].pop()?.index ?? -1;
   if (at === -1) return { html, state: 'no-body' };

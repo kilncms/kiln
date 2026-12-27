@@ -35,6 +35,7 @@
  */
 
 import { detectGenerators } from '../src/adapters/detect.js';
+import { kilnScript, tangled } from '../src/page-tags.js';
 import { findReactApp, withReactLines, reactBefore, publishInOf } from '../src/react-app.js';
 
 const GH = 'https://api.github.com';
@@ -52,7 +53,6 @@ const AT_ONCE = 6;                            // a Worker waits on six connectio
 // tool (cli/index.mjs: KILN_TAGS, sitePages, wireSite). test/cloud-prepare.test.js
 // holds the two to each other.
 export const KILN_TAGS = ['<script src="/assets/kiln-config.js"></script>', '<script src="/assets/kiln.js" defer></script>'];
-const LOADS_KILN = /<script\b[^>]*\bsrc=["'][^"']*\bkiln\.js(?:\?[^"']*)?["']/i;
 const SKIP_DIRS = new Set(['node_modules', '_templates', 'dist', '_site']);
 // Build and host folders whose names are also ordinary words in a site's
 // addresses (/lists/public/, /brand/assets/): left out only as the first
@@ -336,7 +336,7 @@ export function isWholePage(html) {
  * cannot be done ('no-body'). The settings tag is not repeated if it is there.
  */
 export function withKilnTags(html, lines = KILN_TAGS) {
-  if (LOADS_KILN.test(html)) return { html, state: 'already' };
+  if (kilnScript(html) !== null) return { html, state: 'already' };
   // Looked for in the text itself: in a lower-case copy of it the letter İ is two characters, and every place after one is off.
   const at = [...html.matchAll(/<\/body>/gi)].pop()?.index ?? -1;
   if (at === -1) return { html, state: 'no-body' };
@@ -387,7 +387,8 @@ export async function readText(token, repo, sha) {
   try {
     // fatal: bytes that are not UTF-8 are refused, never guessed at. ignoreBOM:
     // a byte-order mark at the top stays in the text, so it is written back.
-    return { text: new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(await r.arrayBuffer()) };
+    const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(await r.arrayBuffer());
+    return tangled(text) ? { notText: true } : { text };   // no page anybody could read (page-tags.js)
   } catch { return { notText: true }; }
 }
 

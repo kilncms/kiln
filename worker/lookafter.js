@@ -71,7 +71,7 @@ const names = (paths) => `${paths.slice(0, 6).join(', ')}${paths.length > 6 ? `,
 
 export const CHARSET_TAG = '<meta charset="utf-8">';
 // <meta charset=…>, and <meta http-equiv="Content-Type" content="…; charset=…"> alike.
-const DECLARES = /<meta\b[^>]*\bcharset\s*=/i;
+const declares = (html) => [...html.matchAll(/<meta\b[^>]*/gi)].some(([tag]) => /\bcharset\s*=/i.test(tag));
 const HEAD = /<head(?:\s[^>]*)?>/i;
 const COMMENT = /<!--[\s\S]*?(?:-->|$)/g;
 
@@ -88,7 +88,7 @@ export function withCharset(html) {
   if (html.charCodeAt(0) === 0xFEFF) return { html, state: 'already' };
   // Comments are blanked, not cut, so every position stays where it was.
   const seen = html.replace(COMMENT, c => ' '.repeat(c.length));
-  if (DECLARES.test(seen)) return { html, state: 'already' };
+  if (declares(seen)) return { html, state: 'already' };
   const head = HEAD.exec(seen);
   if (!head) return { html, state: 'no-head' };
   const at = head.index + head[0].length;
@@ -364,6 +364,8 @@ export async function finishCare(env, sites, { installationToken, record = {}, n
       const token = await installationToken(env, s.repo);
       if (!token) continue;
       tried++;
+      // Counted before it starts: a try that ends the whole run is a try too, and the next run comes to other sites.
+      await env.KILN.put(owedKey(s.id), JSON.stringify({ ...note, at: now, tries: note.tries + 1 }), { expirationTtl: OWED_S });
       const steps = await lookAfter(env, {
         site: s, token, author: note.author, worker: note.worker, firstpassAt: s.firstpass_at || null, tries: note.tries + 1,
         record: { prepared: (sha) => record.prepared?.(s.id, sha), firstPass: (sha) => record.firstPass?.(s.id, sha) },

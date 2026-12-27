@@ -84,13 +84,22 @@ export function strictUtf8FromB64(b64) {
   return strictUtf8(bytes);
 }
 
-/** Every element with its offsets; marked parts in tree order, each told whether it is the editor's. */
+/**
+ * Every element with its offsets; marked parts in tree order, each told whether it is the editor's; `shape`, the page
+ * outside the editor's parts as a list of what opens and closes; and `carried`, the elements there that no tag of their
+ * own made. A <b> or a link left open in one part is opened again by every browser round all that follows: such an
+ * element stands nowhere in the file.
+ */
 function indexPage(raw, keys) {
   const doc = parse(raw, { sourceCodeLocationInfo: true });
   const elements = [];
-  const marked = [];
+  const marked = [], shape = [], carried = new Set();
   const visit = (node, ctx) => {
-    let here = ctx;
+    let here = ctx, shown = false;
+    if (!ctx.top) {
+      if (node.tagName && !node.sourceCodeLocation) carried.add(`${node.tagName} ${(node.attrs || []).map(a => `${a.name}=${a.value}`).join('\n')}`);
+      else if (node.nodeName !== '#document') { shape.push(node.tagName || node.nodeName); shown = !!node.tagName; }
+    }
     if (node.tagName && node.sourceCodeLocation) {
       const loc = node.sourceCodeLocation;
       const el = { tag: node.tagName, start: loc.startOffset, end: loc.endOffset, depth: ctx.depth, head: ctx.head || HEAD_TAGS.has(node.tagName), mark: null };
@@ -127,9 +136,10 @@ function indexPage(raw, keys) {
       }
     }
     for (const c of node.childNodes || []) visit(c, here);
+    if (shown) shape.push('/');
   };
   visit(doc, { depth: 0, head: false, top: null, inRepeat: false });
-  return { elements, marked };
+  return { elements, marked, shape, carried };
 }
 
 /** The text of a page outside the editor's parts, as pieces between those parts. */
@@ -247,6 +257,13 @@ export function checkSectionWrite(oldText, newText, keys) {
   }
   if (aTop.length !== bTop.length) return moved(aTop.length > bTop.length ? aTop[n] : bTop[n]);
   if (!sameParts) return changed({ what: 'the page outside your parts', part: null });   // step 2 differs first; kept as a floor
+
+  //    And everything else there is read as before too. A picture that is swapped drops its <source> siblings.
+  const less = (d, drop) => (drop ? d.shape.join(' ').replace(/ source \//g, '') : d.shape.join(' '));
+  const swapped = aParts.some(x => x.sources && x.sources.length);
+  if (less(a, swapped) !== less(b, swapped) || [...b.carried].some(e => !a.carried.has(e))) {
+    return refusal(`${LIMITED}. This save leaves something open at the end of one of them, which would change how the rest of the page shows, so it was not saved.`);
+  }
 
   // 3. Each of the editor's parts: only the settings an edit can make, and no
   //    part taken in from elsewhere.

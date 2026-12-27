@@ -25,6 +25,7 @@
  *             too little to compare, nothing would be changed, GitHub did not
  *             answer (`why` says which)
  */
+import { kilnScript } from '../src/page-tags.js';
 import { visit } from './sitecheck.js';
 import { gh, refPath } from './prepare.js';
 
@@ -32,7 +33,6 @@ const MAX_LINES = 12;
 const MAX_FILES = 60;       // files compared at most, the shallowest first
 const MIN_LINE = 20;        // characters: shorter lines ("Home", "Read more") prove nothing
 const MAX_LINE = 240;
-const LOADS_KILN = /<script\b[^>]*\bsrc=["'][^"']*\bkiln\.js(?:\?[^"']*)?["']/i;
 const ASTRO_HOME = ['src/pages/index.astro', 'src/pages/index.md', 'src/pages/index.mdx', 'src/pages/index.html'];
 
 const BLOCK = /<\/?(?:p|h[1-6]|li|ul|ol|div|section|header|footer|nav|main|article|aside|br|hr|td|th|tr|table|title|button|figcaption|blockquote|dt|dd|dl|form|label|option|a)\b[^>]*>/gi;
@@ -82,7 +82,7 @@ function wordsOf(text) {
  * the most of the live page's words, or (differs) the home page Kiln would change.
  */
 export function compareLive(html, files, { complete = true } = {}) {
-  if (LOADS_KILN.test(String(html))) return { state: 'match', why: 'kiln_live', file: null, found: 0, checked: 0, title_found: false };
+  if (kilnScript(html) !== null) return { state: 'match', why: 'kiln_live', file: null, found: 0, checked: 0, title_found: false };
   const { title, lines } = livePieces(html);
   const read = files.map(f => ({ path: f.path, words: wordsOf(f.text || '') }));
   const has = (piece) => read.filter(f => f.words.some(w => w.includes(piece))).map(f => f.path);

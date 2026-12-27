@@ -56,7 +56,7 @@ const said = (evt, site, e) => console.warn(JSON.stringify({ evt, site: site || 
 
 /**
  * One run: old rows go, then at most `slice` sites that are due are checked,
- * one after another, and each gets one row. A site that does not answer gets
+ * one after another, and each gets one row, written before the site is asked and filled in after. A site that does not answer gets
  * a row that says so, and the run goes on. Answers what it did.
  */
 export async function runDailySiteChecks(env, { now = Date.now(), slice = DAILY_CHECK_SLICE, check = checkPublic } = {}) {
@@ -71,13 +71,17 @@ export async function runDailySiteChecks(env, { now = Date.now(), slice = DAILY_
   ).bind(now, now - DAILY_CHECK_EVERY_MS, Math.max(0, Math.floor(Number(slice) || 0))).all())?.results || [];
   let checked = 0;
   for (const s of due) {
+    // Its row first, saying nothing was found out yet: a site whose page ends the whole run has had its check for the
+    // day, and is not first in line again five minutes later.
+    try { await db.prepare('INSERT INTO site_checks (site_id, at, ok, summary) VALUES (?, ?, 0, ?)').bind(s.id, now, JSON.stringify(checkSummary(null, null))).run(); }
+    catch (e) { said('site_check_daily_not_kept', s.id, e); continue; }
     let found = null;
     try { found = await check({ origin: s.origin }); } catch (e) { said('site_check_daily_failed', s.id, e); }
     let editor = null;
     try { editor = s.repo ? (await env.KILN.get(`ebuild:${s.repo}`, 'json'))?.build || null : null; } catch { editor = null; }
     const ok = !!found && ['address', 'live', 'signin'].every(id => (found.lines || []).some(l => l.id === id && l.ok === true));
     try {
-      await db.prepare('INSERT INTO site_checks (site_id, at, ok, summary) VALUES (?, ?, ?, ?)').bind(s.id, now, ok ? 1 : 0, JSON.stringify(checkSummary(found, editor))).run();
+      await db.prepare('UPDATE site_checks SET ok = ?, summary = ? WHERE site_id = ? AND at = ?').bind(ok ? 1 : 0, JSON.stringify(checkSummary(found, editor)), s.id, now).run();
       checked++;
     } catch (e) { said('site_check_daily_not_kept', s.id, e); }
   }

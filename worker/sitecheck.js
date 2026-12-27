@@ -29,6 +29,7 @@
  * The route is in cloud.js (GET /cloud/sites/check).
  */
 
+import { kilnScript, tangled } from '../src/page-tags.js';
 import { publisherOf } from '../src/react-app.js';
 import { planPrepare, planPrepareReact, publicPlan, prepareSentence, withKilnTags, SETUP_COMMAND, settingsEntry, withPreview } from './prepare.js';
 import { membersArea, MEMBERS_OFF_SENTENCE } from './hosting.js';
@@ -102,7 +103,8 @@ async function readSome(res, limit) {
   const all = new Uint8Array(size);
   let at = 0;
   for (const p of parts) { all.set(p, at); at += p.byteLength; }
-  return { text: new TextDecoder().decode(all), cut };
+  const text = new TextDecoder().decode(all);
+  return { text: tangled(text) ? '' : text, cut };   // no page anybody could read (page-tags.js)
 }
 
 /** One request, with its time limit. Redirects are not followed here. */
@@ -357,7 +359,6 @@ function addressLine(home, base, timeoutMs, hosted = false, ownDomain = false) {
 const NOT_PUBLISHED = 'Your host has not published the change yet, or it publishes from another repository or branch. Wait a minute or two and check again. If nothing changes, look at which repository and branch your host publishes from.';
 /** The same for a site on Kiln's hosting, where Kiln is the one that publishes. */
 const NOT_PUBLISHED_BY_KILN = 'Kiln has not published the change yet. Press Publish again on the site\'s row, wait a few seconds, and check again.';
-const KILN_SRC = /<script\b[^>]*\bsrc=["']([^"']*\bkiln\.js(?:\?[^"']*)?)["']/i;
 
 /** Lines `live` and `signin`. */
 async function liveLines(home, base, plan, timeoutMs, hosted = false) {
@@ -381,7 +382,7 @@ async function liveLines(home, base, plan, timeoutMs, hosted = false) {
   let asset = `${base}/assets/kiln.js`;
   if (loads) {
     try {
-      const src = new URL(home.text.match(KILN_SRC)[1], home.url);
+      const src = new URL(kilnScript(home.text), home.url);
       src.hash = '';
       if (sameSite(src, new URL(base)) && !refusedAddress(src.href)) asset = src.href;
     } catch { /* the usual place */ }

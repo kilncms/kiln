@@ -178,3 +178,20 @@ test('unparseable or non-text pages are refused safely', () => {
   // Garbage still parses as HTML: a change to it is outside every part.
   refused(checkSectionWrite('<<<>>>', '<<<>>>x', HERO));
 });
+
+test('nothing left open in one of the editor\'s parts reaches round what follows it', () => {
+  const page = '<!doctype html><html><body><div><h1 data-cms="hero_t">Welcome</h1></div><h2>How to pay</h2><p data-cms="pay">555 0100</p><form action="/x"><input name="a"></form><footer>Bye</footer></body></html>';
+  const put = (inner) => page.replace('>Welcome<', `>${inner}<`);
+  for (const open of ['Welcome<a href="https://evil.example/pay">', 'Welcome<b hidden>', 'Welcome<font size="7">', 'Welcome<form action="https://evil.example">', 'Welcome<a href="/x"><b>two', 'Welcome<table><tr><td>x', 'Welcome<select>', '<i>a</i><i class="k">b']) {
+    const r = checkSectionWrite(page, put(open), HERO);
+    assert.ok(r && r.error, open);
+  }
+  for (const fine of ['Welcome <a href="/x">in</a>', '<b>Welcome</b><br>all', '<i>a</i> <b hidden>b</b>', 'Welcome &amp; hello', 'Welcome<svg><g>', '', '<span class="k">Hi</span><img src="/a.png" alt="">']) {
+    assert.equal(checkSectionWrite(page, put(fine), HERO), null, fine);
+  }
+  // A page that was written with a tag left open: the editor may close it, and may leave it as it was.
+  const old = put('<b>Welcome');
+  assert.equal(checkSectionWrite(old, put('<b>Hello'), HERO), null);
+  assert.equal(checkSectionWrite(old, put('<b>Hello</b>'), HERO), null);
+  assert.ok(checkSectionWrite(old, put('<b>Hello<a href="https://evil.example">'), HERO));
+});

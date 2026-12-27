@@ -154,6 +154,7 @@ import { saysOfItself } from '../src/editor/site-map.js';
 import { isOwnPage } from '../src/editor/new-from-site.js';
 import { carryAlong } from './page-moved.js';
 import { uploadProblem, editorFileKind, isUploadKind, base64Bytes, base64Head, UPLOAD_MAX_BYTES, FILE_MESSAGES } from '../src/file-policy.js';
+import { tangled } from '../src/page-tags.js';
 
 // UTF-8-safe base64 (GitHub content is base64; edits re-applied at cron time).
 function utf8FromB64(b64) {
@@ -1949,6 +1950,9 @@ async function runDueSchedules(env) {
   // One of each site in turn, and so many in a run: no site's schedules can keep another's from going out.
   const ended = new Map();
   let did = 0;
+  // How often a schedule was begun and the run never got past it: a page can be made that no run survives, and
+  // the same one came first again five minutes later, with everybody else's behind it.
+  const begunKey = (k) => `schedbegun:${k.name}`;
   for (const s of inTurns(ready)) {
     const k = s.key;
     // A Cloud site whose plan has ended publishes nothing, as it edits
@@ -2034,6 +2038,7 @@ async function runDueSchedules(env) {
       }
       continue;
     }
+    let begunNow = false;
     try {
       const itok = await installationToken(env, target);
       if (!itok) continue;
@@ -2048,6 +2053,10 @@ async function runDueSchedules(env) {
       if (v.edits) {
         if (!curJson) continue;   // page vanished — leave the schedule for the next tick
         const source = utf8FromB64(curJson.content);
+        const begun = Number(await env.KILN.get(begunKey(k))) || 0;
+        if (begun >= 2 || tangled(source)) { console.warn(`[kiln-cron] ${k.name} not published: its page cannot be read`); await publishNotTaken(env, target, 'scheduled'); await drop(k.name); await env.KILN.delete(begunKey(k)); continue; }
+        await env.KILN.put(begunKey(k), String(begun + 1), { expirationTtl: 24 * 3600 });
+        begunNow = true;
         const { html, applied } = applyEdits(source, v.edits);
         // The parts it was to change are gone from the page: there is nothing to publish, now or later.
         if (!applied.length) { console.log(`[kiln-cron] ${k.name} not published: its parts are no longer on the page`); await publishNotTaken(env, target, 'scheduled'); await drop(k.name); continue; }
@@ -2075,6 +2084,8 @@ async function runDueSchedules(env) {
       if (res.ok && !KILN_BRANCH_RE.test(String(v.branch))) await notePublish(env, target, { by: v.admin === false ? 'editor' : 'person', scheduled: true });
     } catch (err) {
       console.error('[kiln-cron]', k.name, err);
+    } finally {
+      if (begunNow) await env.KILN.delete(begunKey(k)).catch(() => {});   // the run got past it, whatever came of it
     }
   }
   // A due schedule still stored (held, or GitHub could not be reached) is

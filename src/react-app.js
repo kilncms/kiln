@@ -25,6 +25,7 @@
  */
 
 import { parse } from '@babel/parser';
+import { kilnScript } from './page-tags.js';
 import { placeKind } from './adapters/app-address.js';
 import { isWordsFile } from './adapters/words-file.js';
 import { appSettings, SETTINGS_FILES, changeReact, checkReactChange, namedElsewhere, open, passingParts, placesKept, readReact, REASONS, skippedPath, tallyReact, withoutMarks, wordsImportOf, wordsPathFor, withWordsBack, WORDS_NAME } from './react-firstpass.js';
@@ -49,7 +50,6 @@ const MAX_BASES = 40;              // a repository with more packages than this 
  * still come first, and Next.js stops a build over a script that is not.
  */
 export const REACT_TAGS = ['<script src="/assets/kiln-config.js" defer />', '<script src="/assets/kiln.js" defer />'];
-const LOADS_KILN = /<script\b[^>]*\bsrc=["'][^"']*\bkiln\.js(?:\?[^"']*)?["']/i;
 
 const NOT_THE_APP = /(?:^|\/)(?:node_modules|\.[^/]+|dist|build|out|coverage)\//;
 const COMPONENT = /\.(?:tsx|jsx)$/;
@@ -269,7 +269,7 @@ const holdsBody = (text, path) => typeof text === 'string' && /<\/body>/.test(te
  */
 export function withReactLines(text, path, page) {
   if (/\.html$/.test(path)) { const r = page(text); return { text: r.html, state: r.state }; }
-  if (LOADS_KILN.test(text)) return { text, state: 'already' };
+  if (kilnScript(text) !== null) return { text, state: 'already' };
   const ends = bodyEnds(text, path);
   if (!ends?.length) return { text, state: 'no-body' };
   const nl = text.includes('\r\n') ? '\r\n' : '\n';

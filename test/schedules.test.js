@@ -138,3 +138,17 @@ test('two accounts made one: what the first had scheduled for a kept site still 
   assert.equal(gh.wrote.length, 1);
   assert.equal([...kv.map.keys()].some(k => k.startsWith('sched:')), false, 'the stranger\'s is dropped');
 });
+
+test('a schedule whose page no run gets past is given up on, and everybody else\'s go out', async () => {
+  const env = { ALLOWED_ORIGINS: ORIGIN, KILN: fakeKV(itoks('mallory/bomb', 'mallory/odd', REPO)) };
+  await put(env, 'b'.repeat(32), record('mallory/bomb', Date.now() - 9000));
+  await put(env, 'c'.repeat(32), record('mallory/odd', Date.now() - 8000));
+  await put(env, 'd'.repeat(32), record(REPO, Date.now() - 1000));
+  await env.KILN.put(`schedbegun:sched:${'c'.repeat(32)}`, '2');   // begun twice, and the run never came back
+  const bomb = '<body><p>' + Array.from({ length: 3000 }, (_, i) => `<b id=${i}>`).join('') + '<p>x'.repeat(3000) + '<h1 data-cms="t">Old</h1>';
+  const gh = github();
+  const handler = (url, init) => (/bomb\/contents/.test(url) && init?.method !== 'PUT' ? jsonRes({ sha: 'cur', content: b64(bomb) }) : gh.handler(url, init));
+  await withFetch(handler, () => run(env));
+  assert.deepEqual(gh.wrote, [REPO]);
+  assert.deepEqual([...env.KILN.map.keys()].filter(k => /^sched(begun)?:/.test(k)), [], 'neither is tried again, and no mark is left behind');
+});

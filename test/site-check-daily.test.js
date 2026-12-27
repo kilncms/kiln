@@ -128,3 +128,18 @@ test('switched on, the five-minute run does one slice, and only the operator rea
   assert.deepEqual(read.json.checks.map(c => c.site_id).sort(), ['s1', 's2', 's3', 's4']);
   assert.deepEqual(read.json.checks.find(c => c.site_id === 's3'), { site_id: 's3', at: read.json.checks.find(c => c.site_id === 's3').at, ok: true, summary: { address: 'answers', live: 'loads kiln', signin: 'answers', editor: '0.11.0' } });
 });
+
+test('a site whose page ends the whole run has had its check for the day: the next run comes to the others', { skip: d1Skip }, async () => {
+  const { env } = world();
+  // The run never comes back from this page, as when Cloudflare ends it.
+  let stuck; const ended = new Promise(() => {});
+  const asked = [];
+  runDailySiteChecks(env, { check: ({ origin }) => { asked.push(origin); stuck = origin; return ended; } });
+  await new Promise(r => setTimeout(r, 50));
+  assert.equal(asked.length, 1);
+  const then = [];
+  await runDailySiteChecks(env, { check: async ({ origin }) => { then.push(origin); return { lines: [], home: {} }; } });
+  assert.equal(then.length, DAILY_CHECK_SLICE);
+  assert.ok(!then.includes(stuck));
+  assert.equal(rows(env).filter(r => r.ok === 0 && JSON.parse(r.summary).address === 'not checked').length >= 1, true, 'its row says nothing was found out');
+});
