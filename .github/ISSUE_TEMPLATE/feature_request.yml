@@ -1,0 +1,27 @@
+name: Suggest an improvement
+description: Something Kiln should do, or do better
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do, and what gets in the way?
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like to happen?
+    validations:
+      required: true
+  - type: textarea
+    id: now
+    attributes:
+      label: How do you get by today?
+      description: Other ways you tried or thought about, if any.
+  - type: checkboxes
+    id: help
+    attributes:
+      label: Would you like to build it?
+      options:
+        - label: I can open a pull request for this

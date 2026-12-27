@@ -1,0 +1,78 @@
+name: Something is not working
+description: Report a fault in the editor, the sign-in service or the command-line tool
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Found a security problem? Please [report it privately](https://github.com/kilncms/kiln/security/advisories/new).
+        This form is public, so leave out passwords, tokens and email addresses.
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened, and what did you expect?
+      description: A screenshot helps.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we see it ourselves?
+      description: The steps, one a line. The address of the page, if you can share it.
+      placeholder: |
+        1. Open yoursite.com/kiln and sign in
+        2. Click …
+        3. …
+    validations:
+      required: true
+  - type: dropdown
+    id: run
+    attributes:
+      label: How do you run Kiln?
+      options:
+        - I run it myself (self-hosted)
+        - Kiln Cloud
+        - Kiln Cloud + hosting
+        - I only use the command-line tool
+        - I am not sure
+    validations:
+      required: true
+  - type: dropdown
+    id: host
+    attributes:
+      label: Where is the site published?
+      options:
+        - Cloudflare Pages
+        - Netlify
+        - Vercel
+        - GitHub Pages
+        - Kiln's own hosting
+        - Somewhere else
+        - It is not published yet
+    validations:
+      required: true
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What kind of site is it?
+      options:
+        - Plain HTML pages
+        - Astro
+        - A React app (Lovable, Bolt, v0 or another)
+        - Something else
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: "For the command-line tool: `npx github:kilncms/kiln#release --version`. For a site, the “versions” line that `doctor` prints."
+  - type: textarea
+    id: doctor
+    attributes:
+      label: What does doctor say?
+      description: "In your site's folder, run `npx github:kilncms/kiln#release doctor` and paste what it prints."
+      render: text
+  - type: input
+    id: browser
+    attributes:
+      label: Browser and device
+      placeholder: Safari on an iPhone

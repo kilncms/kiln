@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security problem
+    url: https://github.com/kilncms/kiln/security/advisories/new
+    about: Please report it privately here. An issue is public from the moment you open it.
+  - name: Ask a question
+    url: https://kilncms.com/docs
+    about: The docs cover setup and every tool. For anything else, write to hello@kilncms.com.
