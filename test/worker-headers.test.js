@@ -36,8 +36,8 @@ test('a page of the service may not be framed; a JSON answer is left without fra
   const page = await get(e, `/email/login?origin=${encodeURIComponent(ORIGIN)}&return_to=/&repo=acme/club`);
   assert.match(page.headers.get('Content-Type'), /text\/html/);
   assert.equal(page.headers.get('X-Frame-Options'), 'DENY');
-  assert.equal(page.headers.get('Content-Security-Policy'), "frame-ancestors 'none'");
-  assert.equal(page.headers.get('Cache-Control'), 'no-store', 'what the page said of itself is kept');
+  assert.match(page.headers.get('Content-Security-Policy'), /(^|; )frame-ancestors 'none'(;|$)/);
+  assert.equal(page.headers.get('Cache-Control'), 'no-store, no-transform', 'what the page said of itself is kept');
   assert.ok((await page.text()).includes('<form'), 'and so is its body');
   const json = await get(e, '/healthz');
   assert.equal(json.headers.get('X-Frame-Options'), null);

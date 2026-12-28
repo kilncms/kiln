@@ -6,6 +6,15 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.22.10] - 2026-12-28
+
+For every service, also one you run yourself. The editor on your sites is the same as in 0.22.6.
+
+### Security
+- **No script runs on the service's own pages, whoever adds it:** on a domain with Cloudflare's visitor count switched on,
+  Cloudflare wrote its script into every page, also the one a sign-in link opens. The service now tells it to leave the pages
+  as they are, and the pages allow no script at all.
+
 ## [0.22.9] - 2026-12-28
 
 For every service, also one you run yourself. The editor on your sites is the same as in 0.22.6.

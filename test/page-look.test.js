@@ -45,6 +45,18 @@ test('the page that stops the notes lets its own letters and K through its rules
   assert.doesNotMatch(rules, /https|\*/);
 });
 
+test('no script runs on a page of the service, and nothing on the way may write one into it', { skip: d1Skip }, async () => {
+  const env = world();
+  for (const path of ['/email/login?for=dashboard', `/email/open?t=${'a'.repeat(64)}&for=dashboard`, '/setup', '/auth/callback', `/notes/stop?t=${'a'.repeat(32)}`]) {
+    const res = await worker.fetch(new Request(`https://worker.example${path}`, { redirect: 'manual' }), env);
+    const rules = res.headers.get('Content-Security-Policy');
+    assert.match(rules, /default-src 'none'/, path); assert.doesNotMatch(rules, /script-src/, path); assert.match(rules, /frame-ancestors 'none'/, path);
+    assert.match(res.headers.get('Cache-Control'), /no-transform/, path);
+  }
+  const answer = await worker.fetch(new Request('https://worker.example/healthz'), env);
+  assert.doesNotMatch(answer.headers.get('Cache-Control') || '', /no-transform/, 'only pages');
+});
+
 test('the line over the heading and the tab hold words, never a part of the page', () => {
   const page = bare(lookPage('<h1>A <em>b</em> c</h1>', { kick: '"><script>x</script>' }));
   assert.match(page, /<p class="kick">&quot;&gt;&lt;script&gt;x&lt;\/script&gt;<\/p>/);

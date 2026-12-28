@@ -128,7 +128,7 @@ test('opening the link only shows a Sign in button: the GET does not use the lin
     assert.equal(page.status, 200);
     assert.match(page.text, /<form method="post" action="\/email\/open">/);
     assert.match(page.text, /This link signs in <strong>ada@example\.com<\/strong>\./);
-    assert.equal(page.res.headers.get('Cache-Control'), 'no-store');
+    assert.equal(page.res.headers.get('Cache-Control'), 'no-store, no-transform');
   }
   assert.equal(w.keys('esess:').length, 0, 'nobody is signed in by opening the link');
   assert.equal((await pressSignIn(w, a.token)).status, 302);

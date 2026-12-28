@@ -99,7 +99,7 @@ const GH = 'https://api.github.com';
 const UA = 'kiln-auth-worker';
 // Reported by /healthz for the editor's capability handshake (§13). Keep in
 // step with package.json "version" when cutting a release.
-const WORKER_VERSION = '0.22.9';
+const WORKER_VERSION = '0.22.10';
 
 import { runAutoNotes, stopNotesPage, stopNotes } from './auto-notes.js';
 import { autoNotesMode } from './engage.js';
@@ -357,6 +357,9 @@ function guarded(res) {
       // The one page that names who may frame it (the forms check frame, forms.js) keeps that, with no X-Frame-Options to say otherwise.
       if (!h.has('X-Frame-Options') && !/frame-ancestors\s+(?!'none')/.test(h.get('Content-Security-Policy') || '')) h.set('X-Frame-Options', 'DENY');
       if (!h.has('Content-Security-Policy')) h.set('Content-Security-Policy', "frame-ancestors 'none'");
+      // Nothing between here and the browser may write into a page. Cloudflare otherwise adds its visitor count, a script from
+      // an address of its own, to every page of a domain that has the count switched on: also to the one a sign-in link opens.
+      if (!/no-transform/i.test(h.get('Cache-Control') || '')) h.append('Cache-Control', 'no-transform');
     }
     return new Response(res.body, { status: res.status, statusText: res.statusText, headers: h });
   } catch { return res; }
@@ -7299,7 +7302,10 @@ function esc(s) {
   return String(s).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
 }
 
+/** What a page of the service may use: its own styles, letters and K, and no script from anywhere. */
+const PAGE_RULES = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; frame-ancestors 'none'";
+
 /** A page of the service itself (page-look.js); `look` is what lookPage takes. */
 function html(body, status = 200, look = {}) {
-  return new Response(lookPage(body, look), { status, headers: { 'Content-Type': 'text/html; charset=utf-8' } });
+  return new Response(lookPage(body, look), { status, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': PAGE_RULES } });
 }
