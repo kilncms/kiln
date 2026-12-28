@@ -305,7 +305,7 @@ export async function commitFilesOn(gh, repo, branch, head, files, message, { se
   let size = 0;
   for (const f of files) {
     if (f.gone) { batches[0].push({ path: f.path, mode: '100644', type: 'blob', sha: null }); continue; }
-    if (f.sha && f.text === undefined && f.base64 === undefined) { batches[0].push({ path: f.path, mode: '100644', type: 'blob', sha: f.sha }); continue; }
+    if (f.sha && f.text === undefined && f.base64 === undefined) { batches[0].push({ path: f.path, mode: f.mode || '100644', type: 'blob', sha: f.sha }); continue; }
     if (f.base64 === undefined && typeof f.text === 'string' && f.text) {
       if (size && size + f.text.length > TREE_TEXT_MAX) { batches.push([]); size = 0; }
       batches[batches.length - 1].push({ path: f.path, mode: '100644', type: 'blob', content: f.text });

@@ -19,6 +19,7 @@ run one.
 ### Fixed: what you edit
 - **Going back to an older version of a list** brings a block's look back too, when only its class had changed. Before,
   nothing happened and nothing was said.
+- **Taking the whole site back to an earlier day** leaves programs and links in the repository what they were, not plain files.
 - **Events that share a place or a day:** a change goes to the event it was made on.
 - **Publish all from another page** sends words beside the site's own map or video, checked against that page's file.
 - **A link inside a link cannot be made** any more, and an invited person can add a link to a page with an old open anchor.

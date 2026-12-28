@@ -47,11 +47,16 @@ export function staysAsItIs(rel) {
     || /^(?:_headers|_redirects|_routes\.json|cname|readme[^/]*|licen[cs]e[^/]*|package(?:-lock)?\.json|[^/]*\.(?:toml|ya?ml|lock)|vercel\.json|now\.json|firebase\.json|dockerfile|procfile|gemfile)$/i.test(p);
 }
 
-/** The files of a commit's tree: path → sha, or null when GitHub did not list them all. */
+/** The files of a commit's tree: path → sha, or null when GitHub did not list them all. `modes` has the ones that are more than a plain file: a program, a link. */
 async function filesAt(gh, repo, tree) {
   const t = await gh.request('GET', `/repos/${repo}/git/trees/${tree}?recursive=1`);
-  return t.truncated ? null : new Map((t.tree || []).filter(e => e.type === 'blob').map(e => [e.path, e.sha]));
+  if (t.truncated) return null;
+  const files = (t.tree || []).filter(e => e.type === 'blob'), out = new Map(files.map(e => [e.path, e.sha]));
+  out.modes = new Map(files.filter(e => e.mode && e.mode !== '100644').map(e => [e.path, e.mode]));
+  return out;
 }
+/** A file as a commit had it: its contents, and what kind of file it was. */
+const asIn = (then, path, sha) => ({ path, sha, ...(then.modes?.has(path) && { mode: then.modes.get(path) }) });
 
 /**
  * What taking the site from `now` to `then` does: { files, changed, back, gone, others }.
@@ -63,7 +68,7 @@ export function difference(then, now, root = '') {
   const ours = (p) => p.startsWith(at) && !staysAsItIs(p.slice(at.length));
   for (const [path, sha] of then) {
     if (!ours(path) || now.get(path) === sha) continue;
-    out.files.push({ path, sha });
+    out.files.push(asIn(then, path, sha));
     if (isSitePage(path)) out[now.has(path) ? 'changed' : 'back'].push(path); else out.others++;
   }
   for (const path of now.keys()) {
@@ -120,7 +125,7 @@ export async function undoSiteBack({ gh, repo, branch, commit, before }) {
   const was = await gh.request('GET', `/repos/${repo}/git/commits/${before}`);
   const [now, then] = await Promise.all([filesAt(gh, repo, head.tree), filesAt(gh, repo, was.tree.sha)]);
   if (!now || !then) return { ok: false, reason: 'large' };
-  const files = [...[...then].filter(([p, sha]) => now.get(p) !== sha).map(([path, sha]) => ({ path, sha })),
+  const files = [...[...then].filter(([p, sha]) => now.get(p) !== sha).map(([path, sha]) => asIn(then, path, sha)),
     ...[...now.keys()].filter(p => !then.has(p)).map(path => ({ path, gone: true }))];
   try { return { ok: true, commit: await commitFilesOn(gh, repo, branch, head, files, 'Undo "Whole site back to an earlier day" (via Kiln)') }; }
   catch (err) { if (err instanceof HeadMoved) return { ok: false, reason: 'since' }; throw err; }

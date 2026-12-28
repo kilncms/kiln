@@ -40,6 +40,20 @@ test('the site goes back in one change: pages, pictures and styles; its workings
   });
 });
 
+test('a program and a link among the files come back as what they were, not as plain files', async () => {
+  const { g, run } = start({ ...FILES, 'tool.sh': '#!/bin/sh', 'latest.html': 'menu.html' });
+  const kinds = (ref) => { const t = g.trees.get(g.commits.get(ref).tree); return ['tool.sh', 'latest.html', 'about.html'].map(p => t.get(p).mode); };
+  const t = g.trees.get(g.commits.get(g.head()).tree);
+  t.get('tool.sh').mode = '100755'; t.get('latest.html').mode = '120000';
+  const then = g.head();
+  g.commit({ 'tool.sh': 'changed', 'latest.html': 'changed', 'about.html': 'changed' });
+  await run(async (at) => {
+    const r = await takeSiteBack({ ...at, look: await lookBack({ ...at, sha: then }), when: 'x' });
+    assert.equal(r.ok, true);
+    assert.deepEqual(kinds(g.head()), ['100755', '120000', '100644']);
+  });
+});
+
 test('somebody publishes meanwhile: nothing is written, neither by the step nor by its undo', async () => {
   const { g, run } = start();
   const then = g.head();
