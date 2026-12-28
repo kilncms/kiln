@@ -115,3 +115,9 @@ test('a picture that came only as its small stand-in is told, though the stand-i
   assert.deepEqual(say({ nw: 40, src: 'data:image/png;base64,AAAA' }), ['A picture under "Soak" on the home page did not come across.']);
   assert.deepEqual(say({ nw: 1600, src: 'http://copy/assets/a.jpg' }), []);
 });
+
+test('a clock and a counter that ran on are no words a script put there; a year, a price and other words are', async () => {
+  const { ticks } = await import('../cli/visible.mjs');
+  for (const [a, b] of [['10:00:00', '10:00:01'], ['Now 9:59 am', 'Now 10:00 am'], ['12', '13'], ['Guests so far: 12', 'Guests so far: 15']]) assert.ok(ticks(a, b), `${a} | ${b}`);
+  for (const [a, b] of [['© 2024', '© 2026'], ['$12', '$13'], ['12', '40'], ['13', '12'], ['Open', 'Closed'], ['5 rooms left', '5 rooms free']]) assert.ok(!ticks(a, b), `${a} | ${b}`);
+});

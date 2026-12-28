@@ -35,6 +35,7 @@ run one.
 ### Fixed: bringing a site in
 - **A link in the title of a folded part** leads where it did.
 - **A picture that came only as its small stand-in** is listed in the report as missing.
+- **A clock or a counter that ran on** while the two sites were compared is no longer listed as words a script put there.
 - **A page nested thousands of parts deep** is told in the report and does not stop the copy.
 
 ## [0.22.5] - 2026-12-27

@@ -1392,6 +1392,15 @@ const quoted = (s, n = 60) => { const t = String(s || '').replace(/\s+/g, ' ').t
  * is that file in the copy? A picture whose file is there did come across,
  * however slowly the browser showed it, and is never called missing.
  */
+/** `later` is `first` a moment on: a clock, or a counter a few steps further. A year and a price are no such thing. */
+export function ticks(first, later) {
+  const clock = /\b\d{1,2}:\d{2}(?::\d{2})?\b/g, bare = (x) => String(x).replace(clock, '0:00');
+  const a = bare(first), b = bare(later), num = /\d+/g;
+  if (a.replace(num, '0') !== b.replace(num, '0')) return false;
+  const was = a.match(num) || [], is = b.match(num) || [];
+  return !/[$€£¥%]/.test(a) && was.every((x, i) => x === is[i] || (!/^(19|20)\d\d$/.test(x) && Number(is[i]) > Number(x) && Number(is[i]) - Number(x) <= 9));
+}
+
 export function missingLines({ href, orig, copy, tree, pieces = [], left = [], heap = [], there = () => false }) {
   const L = [], where = named(href), groups = new Map(), counted = new Set();
   const heading = headings(tree, orig.wide.parts);
@@ -1427,7 +1436,7 @@ export function missingLines({ href, orig, copy, tree, pieces = [], left = [], h
   // words a script put in the place of others: what stands in the file is what the copy shows
   const other = Object.entries(orig.wide.parts).filter(([k, o]) => {
     const c = copy.wide.parts[k], n = orig.narrow?.parts[k];
-    return isContent(o) && c?.see === 2 && c.words && o.words && !o.kind && alike(o.words) !== alike(c.words) && (!n || !n.words || alike(n.words) === alike(o.words)) && !counted.has(k);
+    return isContent(o) && c?.see === 2 && c.words && o.words && !o.kind && alike(o.words) !== alike(c.words) && !ticks(c.words, o.words) && (!n || !n.words || alike(n.words) === alike(o.words)) && !counted.has(k);
   });
   for (const [k, o] of other.slice(0, 6)) L.push(`Words ${heading(k) ? `under ${quoted(heading(k), 50)} ` : ''}on ${where} are written by a script on the old site, so the copy shows others: ${quoted(copy.wide.parts[k].words)} where it said ${quoted(o.words)}.`);
   if (other.length > 6) L.push(`${other.length - 6} more pieces of text on ${where} were written by a script, and the copy shows what stood there before.`);
