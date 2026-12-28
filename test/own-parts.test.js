@@ -72,7 +72,7 @@ test('a line somebody typed is still a paragraph, and a part of plain paragraphs
 test('the editor uses it wherever a rich part is cleaned', () => {
   const main = readFileSync(new URL('../src/editor/main.js', import.meta.url), 'utf8');
   assert.equal((main.match(/DOMPurify\.sanitize\([^\n]*\bSANITIZE\b/g) || []).filter(l => !/_SANITIZE/.test(l)).length, 5, 'two pastes, and three in cleaned()');
-  assert.ok(main.includes('standIn(box, inFile(el), isBox)') && main.includes('standIn(box, inFile(el), undefined, undefined, true);'));
+  assert.ok(main.includes('standIn(box, inFile(el), isBox)') && main.includes('el.isConnected ? inFile(el) : null;\n  if (filed !== null) standIn(box, filed, undefined, undefined, true);'));
 });
 
 test('a film inside a paragraph keeps its paragraph, and the words after it', () => {
