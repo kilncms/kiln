@@ -6,6 +6,35 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.22.6] - 2026-12-28
+
+The last of what reading every line of Kiln found: the small ones. Update the editor on your sites, and your service if you
+run one.
+
+### Security
+- **A page being copied cannot reach your own network by a name that leads there.** The address
+  behind every name is looked at before the page's own scripts may ask for it. Before, only addresses written as numbers were.
+- **Code hidden behind the inner end of a script** is found when an invited person's change is looked through.
+
+### Fixed: what you edit
+- **Going back to an older version of a list** brings a block's look back too, when only its class had changed. Before,
+  nothing happened and nothing was said.
+- **Events that share a place or a day:** a change goes to the event it was made on.
+- **Publish all from another page** sends words beside the site's own map or video, checked against that page's file.
+- **A link inside a link cannot be made** any more, and an invited person can add a link to a page with an old open anchor.
+- **A heading that ends in #** keeps it in a Markdown file, and a number that stands for no letter no longer stops the page.
+- **A shared picture taken off a page** takes its large card on X with it.
+- **The AI helper says when the words changed** while it was working on them.
+
+### Fixed: the service
+- **Comments that wait for an answer are always listed,** also on a site with many hundreds of settled ones.
+- **Stop on the set-up of a name bought through Kiln** is a stop. Before, the name was put on the site again within minutes.
+
+### Fixed: bringing a site in
+- **A link in the title of a folded part** leads where it did.
+- **A picture that came only as its small stand-in** is listed in the report as missing.
+- **A page nested thousands of parts deep** is told in the report and does not stop the copy.
+
 ## [0.22.5] - 2026-12-27
 
 The second part of what reading every line of Kiln found. Most of it is about words, pictures and links staying as people
