@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://kilncms.com"><img src="https://kilncms.com/assets/img/kiln-k.png" alt="Kiln" width="96" height="96"></a>
+  <a href="https://kilncms.com"><img src="https://kilncms.com/assets/img/kiln-k.png" alt="Kiln" width="74" height="96"></a>
 </p>
 
 <h1 align="center">Kiln</h1>
