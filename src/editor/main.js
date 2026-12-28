@@ -115,7 +115,7 @@ import { restoreMessage, restoreSheetLine, pageRestoredLine, restoreNote, restor
 import { discardLabel, discardQuestion, unpublishedHeading, restoredLine } from './edit-count.js';
 import { plainName, readableName } from './names.js';
 import { reachable, typing, isReachable, unreach, stripFocus, partLabel, lockedLabel, TOOL_NAMES, TOGGLES, arrowStep } from './keyboard.js';
-import { linkDialogCopy, LINK_NEEDS_WORDS, fullAddress } from './link-dialog.js';
+import { linkDialogCopy, LINK_NEEDS_WORDS, LINK_IN_LINK, fullAddress } from './link-dialog.js';
 import { stillThere, restLine, withLastLive, lineLeaves, LIVE_STAYS, LIVE_STAYS_PHONE, PUBLISHED_NOT_SEEN, PUBLISHED_NOT_WATCHED, SHARED_NOT_PUBLISHED } from './went-live.js';
 import { listAsFile, ListLoss, LIST_NOT_WHOLE, LIST_NOT_WHOLE_DRAFT, plainPart, partAttr } from './list-as-file.js';
 import { holdsBlocks, BLOCK_CMDS, NO_LIST_HERE, NO_FORMAT_HERE, NO_LIST_TITLE, holdsBlockMarkup, inlineHtml, isBlockTag } from './one-paragraph.js';
@@ -13128,6 +13128,8 @@ function linkDialog(el) {
   const node = range ? range.commonAncestorContainer : null;
   const found = (node && node.nodeType === 1 ? node : node?.parentElement)?.closest('a');
   const link = found && found !== el && el.contains(found) ? found : null;
+  // Words that stand in a link already (a card that is one): a browser ends the one round them where another begins, and the card falls apart.
+  if (!link && el.closest('a[href]')) { setStatus(LINK_IN_LINK, 'idle'); el.focus(); return; }
   if (!link && (!range || range.collapsed)) {
     setStatus(LINK_NEEDS_WORDS, 'idle');
     el.focus();

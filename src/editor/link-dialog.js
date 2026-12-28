@@ -68,3 +68,4 @@ export function fullAddress(typed) {
 
 /** What the status line says when the button is pressed with nothing selected and no link under the cursor. */
 export const LINK_NEEDS_WORDS = 'Select the words to turn into a link first.';
+export const LINK_IN_LINK = 'These words are inside a link already. Change where that one leads.';

@@ -93,13 +93,18 @@ export function strictUtf8FromB64(b64) {
 function indexPage(raw, keys) {
   const doc = parse(raw, { sourceCodeLocationInfo: true });
   const elements = [];
-  const marked = [], shape = [], carried = new Set(), opened = new Set();
+  const marked = [], shape = [], carried = new Set(), opened = new Set(), loose = new Set();
+  const named = (node) => `${node.tagName} ${(node.attrs || []).map(a => `${a.name}=${a.value}`).join('\n')}`;
+  // An old <a name="top"> nobody closed stands round all that follows and does nothing there. The next link on the page
+  // ends it, so where it is cannot say whether a save kept the rest as it was.
+  const idle = (node) => node.tagName === 'a' && !(node.attrs || []).some(a => a.name === 'href') && !node.sourceCodeLocation?.endTag;
   const visit = (node, ctx) => {
     let here = ctx, shown = false;
     const from = node.tagName ? node.sourceCodeLocation?.startOffset : undefined, again = from !== undefined && opened.has(from);
     if (from !== undefined) opened.add(from);
     if (!ctx.top) {
-      if (again) carried.add(`${node.tagName} ${(node.attrs || []).map(a => `${a.name}=${a.value}`).join('\n')}`);
+      if (again) carried.add(named(node));
+      else if (idle(node)) loose.add(named(node));
       else if (node.nodeName !== '#document') {
         // A <body …> or <html …> written into a part gives its settings to the page's own: they are part of the shape.
         const whole = node.tagName === 'html' || node.tagName === 'body';
@@ -146,7 +151,7 @@ function indexPage(raw, keys) {
     if (shown) shape.push('/');
   };
   visit(doc, { depth: 0, head: false, top: null, inRepeat: false });
-  return { elements, marked, shape, carried };
+  return { elements, marked, shape, carried, loose };
 }
 
 /** The text of a page outside the editor's parts, as pieces between those parts. */
@@ -272,7 +277,7 @@ export function checkSectionWrite(oldText, newText, keys) {
     const all = d.shape.join(' '), said = swapped ? all.replace(/ source \//g, '') : all;
     return mended ? said.replace(/ \//g, '') : said;
   };
-  if (read(a) !== read(b) || [...b.carried].some(e => !a.carried.has(e))) {
+  if (read(a) !== read(b) || [...b.carried].some(e => !a.carried.has(e) && !a.loose.has(e)) || [...b.loose].some(e => !a.loose.has(e) && !a.carried.has(e))) {
     return refusal(`${LIMITED}. This save leaves something open at the end of one of them, which would change how the rest of the page shows, so it was not saved.`);
   }
 

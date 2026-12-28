@@ -70,3 +70,33 @@ test('an invited editor cannot add code behind the inner end of a script that ho
   assert.ok(!refused(checkFragmentWrite(plain, plain.replace('Words', 'More'))), 'an ordinary script ends where it ends');
 });
 const refused = (r) => (r && typeof r === 'object' && 'ok' in r ? !r.ok : !!r);
+
+test('comments: one that waits is listed and counted however many are resolved, and keeps its place through a rename', async () => {
+  const { REPO, editorEnv, withFetch, call } = await import('./worker-harness.js');
+  const page = 'index.html', at = (id) => `cmt:${REPO}:${encodeURIComponent(page)}:${id}`, id = (n) => n.toString(16).padStart(12, '0');
+  const seed = {};
+  for (let n = 0; n < 1100; n++) seed[at(id(n))] = { id: id(n), page, status: n === 1099 ? 'open' : 'resolved', created: n, messages: [{ by: 'A', ts: n, text: 'x' }] };
+  const env = editorEnv({ features: ['comments'] }, seed);
+  // as the service itself writes them: resolved ones are marked beside the key
+  for (let n = 0; n < 1099; n++) await env.KILN.put(at(id(n)), JSON.stringify(seed[at(id(n))]), { metadata: { decided: true } });
+  await withFetch(async () => undefined, async () => {
+    const list = await call(env, 'GET', `/comments?repo=${REPO}&path=${page}`);
+    assert.ok(list.json.threads.some(t => t.id === id(1099)), 'the open one is in the list');
+    assert.equal(list.json.truncated, true);
+    assert.deepEqual((await call(env, 'GET', `/comments/counts?repo=${REPO}`)).json, { counts: { [page]: 1 }, total: 1 });
+    // resolving marks, reopening takes the mark off
+    const marked = async () => (await env.KILN.list({ prefix: at(id(1099)) })).keys[0].metadata?.decided === true;
+    for (const resolved of [true, false]) {
+      assert.equal((await call(env, 'POST', '/comments/resolve', { body: { repo: REPO, path: page, thread: id(1099), resolved } })).status, 200);
+      assert.equal(await marked(), resolved);
+    }
+  });
+});
+
+test('an editor with parts of their own can add a link after an old <a name="top"> nobody closed, and still cannot end a box early', async () => {
+  const { checkSectionWrite } = await import('../worker/section-scope.js');
+  const page = (words) => `<!doctype html><html><body><a name="top"><div class="hero"><h1 data-cms="t">${words}</h1><p>Fixed</p></div><h2>Hours</h2><p>Nine to five</p></body></html>`;
+  assert.equal(checkSectionWrite(page('Welcome'), page('Welcome <a href="/in">in</a>'), ['t']), null);
+  assert.equal(checkSectionWrite(page('Welcome <a href="/in">in</a>'), page('Welcome'), ['t']), null, 'and take it out again');
+  for (const bad of ['Welcome</h1></div>', 'Welcome <a href="/in">in</a></h1></div>', 'Welcome<a href="https://evil.example">', '<b hidden>Welcome']) assert.ok(checkSectionWrite(page('Welcome'), page(bad), ['t']), bad);
+});

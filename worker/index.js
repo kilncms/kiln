@@ -2389,14 +2389,22 @@ async function commentList(request, env, url) {
   if (!page) return json({ error: 'bad path' }, 400);
   if (!commentInScope(actor, page)) return json({ error: 'outside your editing scope' }, 403);
   const { names } = await shelf(env, repo);
-  const { entries, truncated } = await shelfEntries(env, names, name => commentKey(name, page, ''), 900);
+  const { entries, truncated } = waitingFirst((await shelfEntries(env, names, name => commentKey(name, page, ''), Infinity)).entries, THREADS_READ);
   const threads = [];
-  for (const entry of entries) {
-    const v = await shelfRead(env, entry);
-    if (v) threads.push(v);
+  for (let i = 0; i < entries.length; i += 25) {
+    for (const v of await Promise.all(entries.slice(i, i + 25).map(e => shelfRead(env, e)))) if (v) threads.push(v);
   }
   threads.sort((a, b) => (b.created || 0) - (a.created || 0));
   return json(truncated ? { threads, truncated: true } : { threads });
+}
+
+/** A thread that is resolved says so beside its key too: a list can then read those that wait first. */
+const threadMark = (t) => (t.status === 'open' ? {} : { metadata: { decided: true } });
+const THREADS_READ = 900;      // a request may read about a thousand entries
+/** The entries to read, those that wait first; `rest` is how many are left out. */
+function waitingFirst(entries, most) {
+  const inOrder = [...entries.filter(e => !e.decided), ...entries.filter(e => e.decided)];
+  return { entries: inOrder.slice(0, most), truncated: inOrder.length > most };
 }
 
 async function commentCounts(request, env, url) {
@@ -2410,14 +2418,16 @@ async function commentCounts(request, env, url) {
   // The badge asks on every page load and reads up to a thousand threads, so
   // this is the one reader that leaves an unfinished move to the others.
   const { names } = await shelf(env, repo, { step: false });
-  const { entries, truncated } = await shelfEntries(env, names, name => `cmt:${name}:`, 1000);
-  for (const entry of entries) {
-    const v = await shelfRead(env, entry);
-    if (!v || v.status !== 'open') continue;
-    // Out-of-scope pages are left out entirely — not even their names.
-    if (!commentInScope(actor, v.page)) continue;
-    counts[v.page] = (counts[v.page] || 0) + 1;
-    total++;
+  const waiting = (await shelfEntries(env, names, name => `cmt:${name}:`, Infinity)).entries.filter(e => !e.decided);
+  const { entries, truncated } = waitingFirst(waiting, THREADS_READ);
+  for (let i = 0; i < entries.length; i += 25) {
+    for (const v of await Promise.all(entries.slice(i, i + 25).map(e => shelfRead(env, e)))) {
+      if (!v || v.status !== 'open') continue;
+      // Out-of-scope pages are left out entirely — not even their names.
+      if (!commentInScope(actor, v.page)) continue;
+      counts[v.page] = (counts[v.page] || 0) + 1;
+      total++;
+    }
   }
   return json(truncated ? { counts, total, truncated: true } : { counts, total });
 }
@@ -2444,7 +2454,7 @@ async function commentPost(request, env) {
     if ((t.messages || []).length >= 200) return json({ error: 'thread full' }, 413);
     t.messages = [...(t.messages || []), msg];
     // Replying to a resolved thread does NOT reopen it — reopening is explicit.
-    await found.save(t);
+    await found.save(t, threadMark(t));
     if (t.status === 'open') await waitsForOwner(env, { names: [repo, ...names], item: commentItem(v.page, thread), at: msg.ts, actor });
     return json({ thread: t });
   }
@@ -2473,7 +2483,7 @@ async function commentResolve(request, env) {
   const t = found.value;
   t.status = resolved ? 'resolved' : 'open';
   t.resolved = resolved ? { by: actor.name, ts: Date.now() } : null;
-  await found.save(t);
+  await found.save(t, threadMark(t));
   if (resolved) await waitingDone(env, { names: [repo, ...names], item: commentItem(page, thread) });
   return json({ thread: t });
 }
@@ -6899,13 +6909,13 @@ async function shelfEntries(env, names, prefixOf, max) {
       for (const k of batch.keys) {
         const rest = k.name.slice(prefix.length);
         if (!at.has(rest) && at.size >= max) { truncated = true; break; }
-        at.set(rest, { key: k.name, ends: !!k.expiration || !!k.metadata?.decided });
+        at.set(rest, { key: k.name, ends: !!k.expiration || !!k.metadata?.decided, decided: !!k.metadata?.decided });
       }
       cursor = truncated || batch.list_complete ? null : batch.cursor;
     } while (cursor);
     if (truncated) break;
   }
-  return { entries: [...at].map(([rest, { key, ends }]) => ({ key, home: home + rest, ends })), truncated };
+  return { entries: [...at].map(([rest, { key, ends, decided }]) => ({ key, home: home + rest, ends, decided })), truncated };
 }
 
 /** Read one such entry. If it moved between the listing and now, it is under the home name. */
@@ -7024,7 +7034,7 @@ async function movePrefix(kv, fromPrefix, toPrefix, cap) {
       const dst = toPrefix + k.name.slice(fromPrefix.length);
       const value = await kv.get(k.name);
       const keep = keepExpiry(k);
-      if (value !== null && keep !== null && (await kv.get(dst)) === null) await kv.put(dst, value, keep);
+      if (value !== null && keep !== null && (await kv.get(dst)) === null) await kv.put(dst, value, { ...keep, ...(k.metadata && { metadata: k.metadata }) });
       await kv.delete(k.name);
     }
   }

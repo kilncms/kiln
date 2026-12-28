@@ -183,7 +183,8 @@ async function runTextAssist(el, key, kind, instruction) {
   try {
     const data = await aiRequest({ kind, text, ...(instruction && { instruction }) });
     setStatus('The AI suggestion is ready. Look it over.', 'idle');
-    previewModal(el, key, kind, instruction, el.isConnected ? el.innerHTML : text, data.text);   // "Now" is what stands there now: something may have been typed meanwhile
+    const now = el.isConnected ? el.innerHTML : text;
+    previewModal(el, key, kind, instruction, now, data.text, now !== text);   // "Now" is what stands there now: something may have been typed meanwhile
   } catch (err) {
     if (err.notConfigured) explainNotConfigured();
     else failed(err, 'The AI did not come back with a suggestion.', instruction);
@@ -198,7 +199,7 @@ const PANE_CSS = 'border:1px solid rgba(128,128,128,.35);border-radius:8px;paddi
  * result through commitEdit — the EXACT path a hand-typed edit takes, so
  * repeat containers, undo, and publish-time sanitizing all behave identically.
  */
-function previewModal(el, key, kind, instruction, beforeHtml, afterRaw) {
+function previewModal(el, key, kind, instruction, beforeHtml, afterRaw, typedSince = false) {
   const { modal, setStatus, commitEdit, humanizeKey, escapeHtml } = deps;
   // Both panes render sanitized: the AI result MUST pass through SANITIZE before
   // innerHTML, and running the before-side through the same config keeps the
@@ -208,6 +209,7 @@ function previewModal(el, key, kind, instruction, beforeHtml, afterRaw) {
   const m = modal(`
     <h3>✨ ${escapeHtml(humanizeKey(key))}</h3>
     <p class="kiln-dim">Look over the suggestion. Apply adds it to your edits like any other, and nothing goes live until you Publish.</p>
+    ${typedSince ? '<p id="kiln-ai-since" role="status">You changed these words while the AI was working. Its suggestion is for the words before that. “Try again” asks about the new ones.</p>' : ''}
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:6px 0 2px">
       <div><p class="kiln-dim" style="margin:0 0 4px;font-size:12px">Now</p><div style="${PANE_CSS}" id="kiln-ai-before"></div></div>
       <div><p class="kiln-dim" style="margin:0 0 4px;font-size:12px">AI suggests</p><div style="${PANE_CSS}" id="kiln-ai-after"></div></div>
@@ -227,6 +229,7 @@ function previewModal(el, key, kind, instruction, beforeHtml, afterRaw) {
       const data = await aiRequest({ kind, text: beforeHtml, ...(instruction && { instruction }) });
       cleanAfter = DOMPurify.sanitize(data.text, SANITIZE);
       m.querySelector('#kiln-ai-after').innerHTML = cleanAfter;
+      m.querySelector('#kiln-ai-since')?.remove();
     } catch (err) {
       failed(err, 'The AI did not come back with a suggestion.', instruction);
     }
