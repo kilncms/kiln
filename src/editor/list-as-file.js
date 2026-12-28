@@ -81,6 +81,20 @@ const telling = (p) => p.key != null && p.key !== '~link';
 const akin = (a, b) => a.html === b.html || (keysOf(a) === keysOf(b)
   && (!a.parts.some(telling) || a.parts.some((p, k) => telling(p) && p.own === b.parts[k].own)));
 
+/** The blocks of `shown` in the order of `file`: for each place the one that reads the same, and then the one most like it. */
+function besideFile(shown, file) {
+  const out = file.map(() => null), left = new Set(shown.keys()), put = (i, j) => { out[i] = shown[j]; left.delete(j); };
+  file.forEach((f, i) => { if (shown[i].html === f.html) put(i, i); });
+  file.forEach((f, i) => { if (!out[i]) for (const j of left) if (shown[j].html === f.html) { put(i, j); break; } });
+  const keys = file.map(keysOf), open = file.map((f, i) => i).filter(i => !out[i]), pairs = [];
+  for (const j of left) {
+    const s = shown[j], own = keysOf(s);
+    for (const i of open) pairs.push({ i, j, d: (keys[i] !== own ? -1 : s.parts.reduce((n, p, k) => n + (p.own === file[i].parts[k].own) + sameSettings(p, file[i].parts[k]), 0)) + (i === j ? 0.5 : 0) });
+  }
+  for (const { i, j } of pairs.sort((x, y) => y.d - x.d)) if (!out[i] && left.has(j)) put(i, j);
+  return out;
+}
+
 /** Two parts with the same link, picture or description. */
 const sameSettings = (a, b) => { const x = JSON.stringify(a.attrs || {}); return x !== '{}' && x === JSON.stringify(b.attrs || {}); };
 
@@ -205,7 +219,10 @@ export function listAsFile({ tag = 'div', text, now, base = null, lost = [], rea
   let was = fileRead;
   if (base != null) {
     const b = read(base);
-    if (b.length === blocks.length && b.every((r, i) => akin(r, fileRead[i]))) was = b;
+    // The page may show the blocks in another order than the file (events a script puts by day), and two of them can have
+    // the same place: each is put beside the block of the file it reads most like, one that reads the same first.
+    const order = b.length === blocks.length ? besideFile(b, fileRead) : null;
+    if (order && order.every((r, i) => akin(r, fileRead[i]))) was = order;
   }
   const nowBlocks = read(now);
 

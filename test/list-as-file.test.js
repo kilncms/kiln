@@ -280,3 +280,14 @@ test('a picture in a list that is changed no longer offers the old one in other 
   // only described anew: every size stays
   assert.ok(publish(page, now.replace('alt="A jar"', 'alt="A full jar"')).includes('srcset="/img/c-400.jpg 400w" sizes="50vw" alt="A full jar"'));
 });
+
+test('events with the same place, shown in another order than the file has them: the change goes to the event it was made on', () => {
+  const event = (title, when, more = '') => `<li class="kiln-event"><h3 data-cms="title">${title}</h3><time data-cms="when">${when}</time><p data-cms="place">The hall</p>${more}</li>`;
+  const text = event('Bake sale', '2027-03-09', '<!-- a note of the owner -->') + event('Choir', '2027-01-02');
+  // the site's script puts them by day and writes the days in words
+  const base = event('Choir', 'January 2') + event('Bake sale', 'March 9');
+  const res = listAsFile({ tag: 'ul', text, now: base.replace('Bake sale', 'Cake sale'), base, read: reader('ul') });
+  assert.equal(res.ok, true);
+  assert.ok(res.html.includes(event('Cake sale', '2027-03-09', '<!-- a note of the owner -->')), res.html);
+  assert.ok(res.html.includes(event('Choir', '2027-01-02')), res.html);
+});
