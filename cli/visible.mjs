@@ -1403,7 +1403,7 @@ export function missingLines({ href, orig, copy, tree, pieces = [], left = [], h
     if (counted.has(k)) continue;
     counted.add(k);
     const v = orig[w].parts[k], under = heading(k), phone = w === 'narrow', c = copy[w].parts[k];
-    if (why === 'picture' && c && (v.kind ? c.src && there(c.src) : c.bg && there(c.bg))) continue;
+    if (why === 'picture' && c && (v.kind ? !(c.nw > 1) && c.src && there(c.src) : c.bg && there(c.bg))) continue;   // its file is in the copy and had only not come yet; a small stand-in that did come is no picture
     const g = groups.get(`${under}|${phone}`) || { under, phone, pictures: 0, words: [], chars: 0, canvas: 0, cut: 0, cutWords: [] };
     if (why === 'cut') { if (v.kind || v.bg) g.cut++; if (v.chars > 1) g.cutWords.push(v.words); groups.set(`${under}|${phone}`, g); continue; }
     if (v.kind === 'canvas') g.canvas++; else if ((v.kind || v.bg) && v.box[2] >= 40 && v.box[3] >= 40) g.pictures++;

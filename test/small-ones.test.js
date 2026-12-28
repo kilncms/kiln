@@ -100,3 +100,13 @@ test('an editor with parts of their own can add a link after an old <a name="top
   assert.equal(checkSectionWrite(page('Welcome <a href="/in">in</a>'), page('Welcome'), ['t']), null, 'and take it out again');
   for (const bad of ['Welcome</h1></div>', 'Welcome <a href="/in">in</a></h1></div>', 'Welcome<a href="https://evil.example">', '<b hidden>Welcome']) assert.ok(checkSectionWrite(page('Welcome'), page(bad), ['t']), bad);
 });
+
+test('a picture that came only as its small stand-in is told, though the stand-in is a file of the copy', async () => {
+  const { missingLines, treeOf, stampPage } = await import('../cli/visible.mjs');
+  const tree = treeOf(stampPage('<body><h2>Soak</h2><img src="/a.jpg"></body>')), a = [...tree].find(([, v]) => v.tag === 'img')[0];
+  const pic = (more) => ({ box: [0, 0, 600, 400], see: 2, end: 0, off: [], words: '', chars: 0, kind: 'picture', bg: '', nw: 1600, src: 'blob:https://old.example/1', ...more });
+  const side = (p) => ({ wide: { parts: { [a]: p }, height: 900, chars: 0 }, narrow: { parts: {}, height: 900, chars: 0 } });
+  const say = (copy) => missingLines({ href: '/', orig: side(pic()), copy: side(pic(copy)), tree, there: () => true });
+  assert.deepEqual(say({ nw: 40, src: 'data:image/png;base64,AAAA' }), ['A picture under "Soak" on the home page did not come across.']);
+  assert.deepEqual(say({ nw: 1600, src: 'http://copy/assets/a.jpg' }), []);
+});
