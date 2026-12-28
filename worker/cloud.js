@@ -3198,6 +3198,25 @@ export function cameFromPages(body) {
   if (from) referrer = plainHost(from.replace(/^[a-z][a-z0-9+.-]*:\/\//, '').split(/[/?#]/)[0].replace(/^.*@/, '').replace(/:\d*$/, ''), 100);
   return landing || referrer ? { landing, referrer } : null;
 }
+/**
+ * What brought a person to the dashboard, as an address's query, for the way back from a sign-in link by email: which
+ * button they pressed (start) and the same labels /cloud/account/came-from takes. The browser inside Instagram's and
+ * Facebook's apps, where people who tap an ad land, cannot sign in with Google, and the link in the email opens in
+ * another browser, which has kept nothing. It comes from a browser, so each part is cleaned as it is there, and what
+ * does not fit is left out: it can name no address to go to. '' for nothing.
+ */
+export function wayBrought(env, text) {
+  if (typeof text !== 'string' || !text || text.length > 1500) return '';
+  const q = new URLSearchParams(text), out = new URLSearchParams();
+  if (/^(github|bring|hosting|choose)$/.test(q.get('start') || '')) out.set('start', q.get('start'));
+  if (String(env.CAMPAIGN_TAGS || '').trim() === 'on') {
+    const tags = campaignTags(Object.fromEntries(q)), pages = cameFromPagesOn(env) ? cameFromPages({ landing: q.get('kiln_landing'), referrer: q.get('kiln_ref') }) : null;
+    for (const k of ['source', 'medium', 'campaign']) if (tags && tags[k]) out.set(`utm_${k}`, tags[k]);
+    if (pages && pages.landing) out.set('kiln_landing', pages.landing);
+    if (pages && pages.referrer) out.set('kiln_ref', pages.referrer);
+  }
+  return out.toString();
+}
 /** The two columns the customers' download gains while CAME_FROM_PAGES is on (customer-card.js customersCsv, `extra`). */
 /**
  * Writes the address Kiln uses for an account at once, with no link sent to confirm it: the account page and the
@@ -3583,7 +3602,7 @@ export async function googleDashboardSignIn(env, state, { identity = null, page 
  * where a Google one has `google`. Anything that goes wrong is a plain page
  * with the way back to the dashboard.
  */
-export async function emailDashboardSignIn(env, { email, exp, join = null } = {}, { page = plainPage } = {}) {
+export async function emailDashboardSignIn(env, { email, exp, join = null, way = '' } = {}, { page = plainPage } = {}) {
   const dash = env.CLOUD_DASHBOARD || 'https://app.kilncms.com';
   const refuse = async (trouble, detail = '') => {
     console.warn(JSON.stringify({ evt: 'cloud_signin_not_finished', stage: `email_${trouble.code}`, detail: String(detail || '').slice(0, 160) }));
@@ -3604,7 +3623,7 @@ export async function emailDashboardSignIn(env, { email, exp, join = null } = {}
   await env.KILN.put(`csess:${sid}`, JSON.stringify({ account_id: found.account.id, login: null, uid: null, gh: null, byEmail: { email: address, name: found.account.name || null } }), { expirationTtl: 30 * 24 * 3600 });
   await noteSeen(env, found.account.id);
   if (found.joined) return alreadyHere(env, page, { dash, sid, way: 'email', account_id: found.account.id, email: address });
-  return Response.redirect(`${dash}#kc_token=${sid}`, 302);
+  return Response.redirect(`${dash}${way ? `/?${way}` : ''}#kc_token=${sid}`, 302);   // `way`: wayBrought's
 }
 
 // ─── One person, one account (ONE_ACCOUNT, engage.js) ────────────────────────

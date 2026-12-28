@@ -308,3 +308,42 @@ test('the service says how the owner of a site signs in there: by the site, and 
   assert.deepEqual(await asked({ ...w.env, GOOGLE_CLIENT_ID: '' }, 'kiln-sites/oak-bakery-1a2b3c4d'), [['email'], false, true]);
   assert.deepEqual(await asked(w.env, ''), [undefined, undefined, true], 'asked about no site, it says what it always said');
 });
+
+// Somebody who taps an ad lands in the browser inside Instagram's or Facebook's app. Google signs nobody in there, so they ask for a link by
+// email, and the link opens in another browser, which knows nothing of the ad or of the button they pressed.
+test('a sign-in link by email brings along the button that was pressed and the ad that brought the person', { skip: d1Skip }, async () => {
+  const way = 'start=hosting&utm_source=instagram&utm_medium=paid&utm_campaign=jan-quarry&kiln_landing=kilncms.com&kiln_ref=l.instagram.com';
+  const want = { start: 'hosting', utm_source: 'instagram', utm_medium: 'paid', utm_campaign: 'jan-quarry', kiln_landing: 'kilncms.com', kiln_ref: 'l.instagram.com' };
+  const back = (to) => { const u = new URL(to); assert.equal(u.origin, DASH); assert.match(u.hash, /^#kc_token=[\w-]+$/); return Object.fromEntries(u.searchParams); };
+  const w = world({ CAMPAIGN_TAGS: 'on', CAME_FROM_PAGES: 'on' });
+  const page = await hit(w, 'GET', `/email/login?for=dashboard&way=${encodeURIComponent(way)}`);
+  assert.equal(page.status, 200);
+  const field = (page.page.match(/name="way" value="([^"]*)"/) || [])[1].replace(/&amp;/g, '&');
+  assert.deepEqual(Object.fromEntries(new URLSearchParams(field)), want, 'the page that asks for the address carries it on');
+
+  const byLink = await ask(w, EVE, { ...FOR, way: field });
+  assert.ok(!byLink.mail.text.includes('jan-quarry'), 'the email itself says nothing of it');
+  assert.match(byLink.page, /href="\/email\/login\?for=dashboard&(amp;)?way=start%3Dhosting/, 'asking for a new link keeps it');
+  assert.deepEqual(back((await hit(w, 'POST', '/email/open', { t: byLink.token })).to), want, 'the link in the email, in whatever browser');
+
+  const byCode = await ask(w, 'zoe@example.com', { ...FOR, way: field });
+  assert.deepEqual(back((await hit(w, 'POST', '/email/code', { ...FOR, way: field, req: byCode.req, code: byCode.code })).to), want, 'the code, in the window that asked');
+
+  // Nothing brought along: the way back is what it always was.
+  const plain = await ask(w, 'ann@example.com');
+  assert.match((await hit(w, 'POST', '/email/open', { t: plain.token })).to, /^https:\/\/app\.example\/?#kc_token=[\w-]+$/);
+});
+
+test('what a sign-in link brings along can hold labels only: no address to go to, no code for the page', { skip: d1Skip }, async () => {
+  const w = world({ CAMPAIGN_TAGS: 'on', CAME_FROM_PAGES: 'on' });
+  const bad = 'start=evil&utm_source=%22%3E%3Cscript%3E&utm_campaign=ok-1&kiln_landing=evil.example%2Fx&kiln_ref=news.example.com&kc_token=stolen&next=https%3A%2F%2Fevil.example';
+  const page = await hit(w, 'GET', `/email/login?for=dashboard&way=${encodeURIComponent(bad)}`);
+  assert.ok(!/<script>|stolen|evil/.test(page.page), 'none of it reaches the page');
+  const r = await ask(w, EVE, { ...FOR, way: bad });
+  const u = new URL((await hit(w, 'POST', '/email/open', { t: r.token })).to);
+  assert.equal(u.origin, DASH); assert.equal(u.search, '?utm_campaign=ok-1&kiln_ref=news.example.com');
+  assert.match((await hit(w, 'POST', '/email/open', { t: (await ask(w, 'long@example.com', { ...FOR, way: `utm_campaign=${'a'.repeat(1600)}` })).token })).to, /^https:\/\/app\.example\/?#kc_token=/, 'too long is left out whole');
+  // The labels are not looked at where the service does not record them; the button pressed still is.
+  const off = world(), o = await ask(off, EVE, { ...FOR, way: 'start=bring&utm_campaign=jan-quarry' });
+  assert.match((await hit(off, 'POST', '/email/open', { t: o.token })).to, /^https:\/\/app\.example\/\?start=bring#kc_token=/);
+});

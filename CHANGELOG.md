@@ -6,6 +6,15 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.22.8] - 2026-12-28
+
+For a service that hosts sites. The editor on your sites is the same as in 0.22.6.
+
+### Fixed
+- **A sign-in link by email keeps what brought the person:** the button they pressed on the website, and the ad or post they
+  came from. Before, both were lost when the link opened in another browser, as it does for somebody who taps an ad in
+  Instagram or Facebook.
+
 ## [0.22.7] - 2026-12-28
 
 For a service that hosts sites. The editor on your sites is the same as in 0.22.6.
