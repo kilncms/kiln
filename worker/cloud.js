@@ -181,7 +181,7 @@ import {
   forwardRow, forwardsForAccount, forwardsConfirming, forwardsReady, saveForward, forgetForward, publicForward, ownsInbox, dropOtherAskings, inboxInUse, forgetInboxesOf, takeInboxLock, dropInboxLock, whatWaits, NO_CHANGE, MailError, MAIL_LIMITS,
 } from './domain-mail.js';
 import { registerReady, holderOf, registerSentence, offersForAccount, searchNames, registerName, siteRegistration, standingForAccount, publicRegistration, sweepRegistrations as sweepRegistered,
-  sweepRenewals as sweepRenewed, registrationsForAccount, leaveName, registeredFor, removedNote, registrationsForOperator, freeRow, markRegistered, handedOver, stayOff } from './register.js';
+  sweepRenewals as sweepRenewed, registrationsForAccount, leaveName, registeredFor, removedNote, registrationsForOperator, freeRow, markRegistered, handedOver, stayOff, boughtHere, ontoSite } from './register.js';
 
 const GH = 'https://api.github.com';
 const UA = 'kiln-cloud';
@@ -2391,6 +2391,9 @@ async function lookAtDomain(env, site, typed) {
   // or anybody's that is paid for, is not pushed off it: they stop using it there first.
   const owner = (await env.kiln_cloud.prepare('SELECT account_id FROM sites WHERE id = ?').bind(site.id).first())?.account_id;
   if ((await sitesAtDomain(env, site.id, name)).some((r) => siteHasAccess(r) && (r.account_id === owner || subscriptionOf(r)))) return stopped('taken');
+  // A name bought here for this very site is registered at Cloudflare, by Kiln: nothing about it stands in the way.
+  const own = await boughtHere(env, site.id, name);
+  if (own) return { name, look: { ...nothing(name), registered: true }, stop: null, own };
   const look = await lookUp(name);
   return { name, look, stop: whatStops(look) };
 }
@@ -5055,10 +5058,15 @@ export async function handleCloud(request, env, url, path, tools = {}) {
       if (await env.KILN.get(lock)) return refuse('busy', 409);
       await env.KILN.put(lock, '1', { expirationTtl: DOMAIN_LOCK_S });
       try {
-        const { name, look, stop } = await lookAtDomain(env, site, body.name);
+        const { name, look, stop, own } = await lookAtDomain(env, site, body.name);
         const seller = look.seller ? sellerHelp(look.seller).name : null;
         if (stop) return refuse(stop, stop === 'not_a_domain' ? 400 : stop === 'not_set_up' ? 503 : 409, { name, seller });
         if (!(await setUpsLeft(env, 'domain', sess.account_id))) return json(MANY_SET_UPS, 429);
+        if (own) {   // bought here, and stopped once: put on its site as the five-minute job does it, and kept there again
+          await stayOff(env, site.id, name, false);
+          const went = await ontoSite(env, own, { up: isUp });
+          return went.done ? json({ ok: true, domain: publicDomain(await domainRow(env, site.id)) }) : refuse('not_asked', 502, { name });
+        }
         const failed = async (e, stage) => {
           const code = e instanceof DomainError ? e.code : 'cloudflare';
           console.warn(JSON.stringify({ evt: 'domain_setup_failed', repo: site.repo, name, stage, reason: code, detail: detail(e) }));
@@ -5087,7 +5095,6 @@ export async function handleCloud(request, env, url, path, tools = {}) {
           catch (left) { console.warn(JSON.stringify({ evt: 'domain_cleanup_failed', name, zone: made.zoneId, detail: detail(left) })); }
           return failed(e, 'record');
         }
-        await stayOff(env, site.id, name, false).catch(() => {});   // one it bought here and had stopped: from now on it is kept on the site again
         const fresh = await domainRow(env, site.id);
         await tellNameServers(env, sess.account_id, site, fresh);
         await notifyOwner(env, `Kiln is setting up ${name} for ${site.repo}`, [
@@ -5144,7 +5151,7 @@ export async function handleCloud(request, env, url, path, tools = {}) {
           return json({ ok: true, domain: publicDomain(await domainRow(env, site.id)) });
         }
       }
-      if (row.registered) await stayOff(env, site.id, row.name);
+      await stayOff(env, site.id, row.name);   // writes nothing for a name that was not bought here
       await forgetDomain(env, site.id);
       return json({ ok: true, domain: null });
     }

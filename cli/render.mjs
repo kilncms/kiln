@@ -629,17 +629,19 @@ export async function openRenderer(opts = {}) {
 
   const cache = new Map(), pending = new Set();
   const maxOne = opts.maxAssetBytes || 20 * 1024 * 1024, maxAll = opts.maxTotalBytes || 250 * 1024 * 1024;
-  let held = 0, requests = 0;
+  let held = 0, requests = 0, viaProxy = Promise.resolve(false);
   context.on('request', () => { requests++; });
   context.on('response', (res) => {
     if (res.request().method() !== 'GET' || res.status() !== 200) return;
     const type = res.request().resourceType();
+    // A computer with a proxy of its own answers everything from this computer's address, the page itself too: then an address says nothing.
+    if (type === 'document' && opts.keepFrom) viaProxy = res.serverAddr().then(a => !!a && /^(127\.|\[?::1\]?$)/.test(a.ipAddress)).catch(() => false);
     if (!['stylesheet', 'image', 'font', 'media'].includes(type)) return;
     let key; try { const u = new URL(res.url()); if (!/^https?:$/.test(u.protocol)) return; key = u.origin + u.pathname + u.search; } catch { return; }
     if (cache.has(key)) return;
     // what the browser had from a machine on a private network never goes into a copy (rescue.mjs says which those are)
-    const p = Promise.all([res.body(), opts.keepFrom ? res.serverAddr().catch(() => null) : null]).then(([buf, from]) => {
-      if (from && !opts.keepFrom(from.ipAddress)) return;
+    const p = Promise.all([res.body(), opts.keepFrom ? res.serverAddr().catch(() => null) : null]).then(async ([buf, from]) => {
+      if (from && !opts.keepFrom(from.ipAddress) && !(await viaProxy)) return;
       if (buf.length > maxOne || held + buf.length > maxAll || cache.has(key)) return;
       held += buf.length;
       cache.set(key, { buf, ct: (res.headers()['content-type'] || '').toLowerCase() });

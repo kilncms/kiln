@@ -29,6 +29,7 @@ test('a page whose shared picture is taken off no longer says "show it large"', 
 test('the words of a live page: text full of "<p=" and no ">" takes no time, and ordinary pages read as before', () => {
   const t0 = performance.now();
   livePieces('<body>' + '<p='.repeat(22000));
+  livePieces('<body>' + '<style '.repeat(22000));
   assert.ok(performance.now() - t0 < 300, `${Math.round(performance.now() - t0)} ms`);
   assert.deepEqual(livePieces('<title>Hill Bakery</title><body><h1 title="x">Bread for <b>the whole</b> street</h1><p>Open when 5 < 6 and every day but Monday</p>').lines, ['bread for the whole street', 'open when 5 < 6 and every day but monday']);
 });
@@ -58,7 +59,7 @@ test('a name that leads home at the moment of asking is not asked, nor kept from
     await assert.rejects(get(`http://turns-round.invalid:${server.address().port}/`));
     assert.equal(asked, 0);
   } finally { dns.lookup = was; server.close(); }
-  assert.match(readFileSync(new URL('../cli/render.mjs', import.meta.url), 'utf8'), /if \(from && !opts\.keepFrom\(from\.ipAddress\)\) return;/);
+  assert.match(readFileSync(new URL('../cli/render.mjs', import.meta.url), 'utf8'), /if \(from && !opts\.keepFrom\(from\.ipAddress\) && !\(await viaProxy\)\) return;/);
 });
 
 test('an invited editor cannot add code behind the inner end of a script that holds "<!--<script>"', async () => {
@@ -98,6 +99,10 @@ test('an editor with parts of their own can add a link after an old <a name="top
   const page = (words) => `<!doctype html><html><body><a name="top"><div class="hero"><h1 data-cms="t">${words}</h1><p>Fixed</p></div><h2>Hours</h2><p>Nine to five</p></body></html>`;
   assert.equal(checkSectionWrite(page('Welcome'), page('Welcome <a href="/in">in</a>'), ['t']), null);
   assert.equal(checkSectionWrite(page('Welcome <a href="/in">in</a>'), page('Welcome'), ['t']), null, 'and take it out again');
+  // One that gives the rest of the page a look is no such anchor: a link in the part would take the look off all that follows.
+  const dark = (words) => page(words).replace('<a name="top">', '<a class="dark" style="color:red">');
+  assert.ok(checkSectionWrite(dark('Welcome'), dark('Welcome <a href="/in">in</a>'), ['t']), 'the look of the rest goes');
+  assert.equal(checkSectionWrite(dark('Welcome'), dark('Hello'), ['t']), null, 'words can change there all the same');
   for (const bad of ['Welcome</h1></div>', 'Welcome <a href="/in">in</a></h1></div>', 'Welcome<a href="https://evil.example">', '<b hidden>Welcome']) assert.ok(checkSectionWrite(page('Welcome'), page(bad), ['t']), bad);
 });
 

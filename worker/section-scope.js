@@ -95,9 +95,9 @@ function indexPage(raw, keys) {
   const elements = [];
   const marked = [], shape = [], carried = new Set(), opened = new Set(), loose = new Set();
   const named = (node) => `${node.tagName} ${(node.attrs || []).map(a => `${a.name}=${a.value}`).join('\n')}`;
-  // An old <a name="top"> nobody closed stands round all that follows and does nothing there. The next link on the page
+  // An old <a name="top"> nobody closed stands round all that follows and does nothing there (one with a class or a style gives them a look, and is no such thing). The next link on the page
   // ends it, so where it is cannot say whether a save kept the rest as it was.
-  const idle = (node) => node.tagName === 'a' && !(node.attrs || []).some(a => a.name === 'href') && !node.sourceCodeLocation?.endTag;
+  const idle = (node) => node.tagName === 'a' && (node.attrs || []).every(a => a.name === 'name' || a.name === 'id') && !node.sourceCodeLocation?.endTag;
   const visit = (node, ctx) => {
     let here = ctx, shown = false;
     const from = node.tagName ? node.sourceCodeLocation?.startOffset : undefined, again = from !== undefined && opened.has(from);

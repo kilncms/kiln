@@ -12,8 +12,8 @@ The last of what reading every line of Kiln found: the small ones. Update the ed
 run one.
 
 ### Security
-- **A page being copied cannot reach your own network by a name that leads there.** The address
-  behind every name is looked at before the page's own scripts may ask for it. Before, only addresses written as numbers were.
+- **A copy never holds anything from your own network,** also when a name leads there: Kiln looks at the address behind every
+  name before it fetches a file, and keeps nothing the browser had from such an address. Before, only some names were looked at.
 - **Code hidden behind the inner end of a script** is found when an invited person's change is looked through.
 
 ### Fixed: what you edit
@@ -27,8 +27,10 @@ run one.
 - **The AI helper says when the words changed** while it was working on them.
 
 ### Fixed: the service
-- **Comments that wait for an answer are always listed,** also on a site with many hundreds of settled ones.
-- **Stop on the set-up of a name bought through Kiln** is a stop. Before, the name was put on the site again within minutes.
+- **Comments that wait for an answer are read first,** so many hundreds of settled ones no longer push them out. That holds for
+  comments settled from this version on.
+- **Stop on the set-up of a name bought through Kiln** is a stop. Before, the name was put on the site again within
+  minutes. Setting it up again later works too: it was refused, because the name is registered at Cloudflare.
 
 ### Fixed: bringing a site in
 - **A link in the title of a folded part** leads where it did.

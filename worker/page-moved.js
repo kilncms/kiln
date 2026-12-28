@@ -58,9 +58,8 @@ export async function carryAlong(env, { repo, from, to, part = 'people', skip = 
     const { entries } = await t.shelfEntries(env, names, name => t.commentKey(name, from, ''), COMMENTS_AT_ONCE);
     await inPieces(entries, async (e) => {
       const v = await t.shelfRead(env, e), key = t.commentKey(home, to, e.key.slice(e.key.lastIndexOf(':') + 1));
-      const keep = e.ends ? await expiryOf(env, e.key, t) : {};
-      if (!v || keep === null) return;
-      await env.KILN.put(key, JSON.stringify({ ...v, page: to }), { ...keep, ...(e.decided && { metadata: { decided: true } }) });
+      if (!v) return;
+      await env.KILN.put(key, JSON.stringify({ ...v, page: to }), e.decided ? { metadata: { decided: true } } : {});   // a comment never runs out
       for (const old of new Set([e.key, e.home])) if (old && old !== key) await env.KILN.delete(old);
       moved++;
     });

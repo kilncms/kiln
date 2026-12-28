@@ -8708,8 +8708,8 @@ const browser = await engine.launch();
 const outside = [];
 const ANSWERED_HERE = /(^|\.)(invalid|example|example\.(com|org|net)|api\.github\.com|raw\.githubusercontent\.com|youtube\.com|youtube-nocookie\.com|vimeo\.com|google\.com|calendly\.com|instagram\.com)$/;
 const openContext = browser.newContext.bind(browser);
-browser.newContext = async (...args) => {
-  const context = await openContext(...args);
+browser.newContext = async (options, ...more) => {
+  const context = await openContext({ locale: 'en-US', ...options }, ...more);   // Firefox writes dates as this computer does otherwise
   const local = (u) => u.startsWith(ORIGIN) || /^(data|blob|about):/.test(u);
   await context.route('**/*', (route) => (local(route.request().url()) ? route.continue() : route.abort()));   // a pass's own rule is asked first
   const guide = (request) => request.isNavigationRequest() && request.url().startsWith('https://kilncms.com/');   // Help, pressed: the guide in a tab of its own

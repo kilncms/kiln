@@ -571,6 +571,26 @@ test('Stop on the set-up of a bought name is a stop: the five-minute job leaves 
   for (let i = 0; i < 2; i++) assert.equal((await timer(w)).onSite, 0);
   assert.equal((await all(w.env, 'SELECT name FROM domains')).length, 0);
   assert.equal((await regs(w.env))[0].state, 'registered');
+  // Set up again by its owner: the look finds nothing in the way, the name goes on the site at once and stays there.
+  const put = await withFetch(w.handler, async () => (await ask(w.env, '/cloud/sites/domain', 'POST', { id: 'site1', action: 'setup', name: 'oakbakery.com' })).json());
+  assert.equal(put.ok, true, JSON.stringify(put));
+  assert.equal(put.domain.name, 'oakbakery.com');
+  assert.deepEqual((await all(w.env, 'SELECT name, registered FROM domains')).map(r => [r.name, r.registered]), [['oakbakery.com', 1]]);
+  // and a second Stop is a stop as well
+  assert.deepEqual(await withFetch(w.handler, async () => (await ask(w.env, '/cloud/sites/domain', 'POST', { id: 'site1', action: 'stop' })).json()), { ok: true, domain: null });
+  assert.equal((await timer(w)).onSite, 0);
+});
+
+test('names whose set-up was stopped take no other name\'s turn in the five-minute job', { skip: d1Skip }, async () => {
+  const w = world();
+  for (let i = 0; i < 25; i++) {
+    addSite(w.env, { id: `more-${i}`, account_id: 'acct-1', repo: `acme/more-${i}`, origin: `https://more-${i}.example` });
+    had(w.env, { id: `old-${i}`, site_id: `more-${i}`, name: `stopped-${i}.example`, subscription_id: `sub-old-${i}`, state: 'registered', registered_at: Date.now() - (40 - i) * DAY });
+    await w.env.KILN.put(`regstop:old-${i}`, '1');
+  }
+  had(w.env, { registered_at: Date.now() - DAY });
+  assert.equal((await timer(w)).onSite, 1);
+  assert.deepEqual((await all(w.env, 'SELECT name FROM domains')).map(r => r.name), ['oakbakery.com']);
 });
 
 test('a database without migration 0016 does not break the five-minute job', { skip: d1Skip }, async () => {

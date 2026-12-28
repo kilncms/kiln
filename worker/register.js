@@ -816,7 +816,13 @@ async function zoneFor(env, name) {
 }
 
 // Its owner pressed Stop on the set-up: the name stays theirs, and the five-minute job does not put it on the site again.
+const LOOSE_MOST = 300;
 const stoppedKey = (id) => `regstop:${id}`;
+/** The registration by which a site has a name bought here, or null. */
+export async function boughtHere(env, siteId, name) {
+  if (!(await registerReady(env))) return null;
+  return (await env.kiln_cloud.prepare("SELECT * FROM registrations WHERE site_id = ? AND name = ? AND state = 'registered' ORDER BY created_at DESC LIMIT 1").bind(siteId, name).first()) || null;
+}
 export async function stayOff(env, siteId, name, off = true) {
   if (!(await registerReady(env))) return;
   const rows = (await env.kiln_cloud.prepare("SELECT id FROM registrations WHERE site_id = ? AND name = ? AND state = 'registered'").bind(siteId, name).all()).results || [];
@@ -896,10 +902,13 @@ export async function sweepRegistrations(env, { notify = null, up = () => false,
     if (standInAsked(env)) return out;   // the stand-in stops at `registered`
     const loose = (await db.prepare(
       `SELECT r.* FROM registrations r JOIN sites s ON s.id = r.site_id LEFT JOIN domains d ON d.site_id = r.site_id AND d.name = r.name
-        WHERE r.state = 'registered' AND d.site_id IS NULL ORDER BY r.registered_at ASC LIMIT ?`).bind(PER_RUN).all()).results || [];
+        WHERE r.state = 'registered' AND d.site_id IS NULL ORDER BY r.registered_at ASC LIMIT ?`).bind(LOOSE_MOST).all()).results || [];
     const tell = teller(env, notify);
+    let tried = 0;
     for (const r of loose) {
-      if (await env.KILN.get(stoppedKey(r.id))) continue;
+      if (tried >= PER_RUN) break;
+      if (await env.KILN.get(stoppedKey(r.id))) continue;   // the stopped ones take nobody's turn
+      tried++;
       const went = await ontoSite(env, r, { up });
       if (went.done) { out.onSite++; continue; }
       if (now - Number(r.registered_at || now) < TIMES.lateAfterMs) continue;

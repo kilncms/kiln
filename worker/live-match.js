@@ -66,9 +66,23 @@ function decode(text) {
 }
 /** Lower case, curly quotes made straight, every run of space one space. */
 const plain = (text) => decode(text).replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/\s+/g, ' ').trim().toLowerCase();
-const withoutCode = (html) => String(html)
-  .replace(/<!--[\s\S]*?(?:-->|$)/g, ' ')
-  .replace(/<(script|style|noscript|svg|template)\b[\s\S]*?<\/\1\s*>/gi, ' ');
+/** Code, drawings and comments taken out. One walk: a page full of "<style " with no end cost two seconds before. */
+function withoutCode(html) {
+  const src = String(html).replace(/<!--[\s\S]*?(?:-->|$)/g, ' ');
+  const open = /<(script|style|noscript|svg|template)\b/gi, endless = new Set(), out = [];
+  let at = 0;
+  for (let m; (m = open.exec(src));) {
+    const name = m[1].toLowerCase();
+    if (endless.has(name)) continue;
+    const close = new RegExp(`</${name}\\s*>`, 'gi');
+    close.lastIndex = open.lastIndex;
+    if (!close.exec(src)) { endless.add(name); continue; }
+    out.push(src.slice(at, m.index), ' ');
+    at = open.lastIndex = close.lastIndex;
+  }
+  out.push(src.slice(at));
+  return out.join('');
+}
 
 /** The live page's title and its longer lines of words, in the order they come. */
 export function livePieces(html) {
