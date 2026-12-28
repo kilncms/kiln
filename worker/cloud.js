@@ -168,7 +168,7 @@ import { keepsReady, inKeepOrg, keepSentence, keptSite, keptIds, keptNames, kept
 import { filesUploadOn, filesStart, filesIn, forgetUpload, uploadOf, uploadedHostingNote } from './files-in.js';
 import { bringOn, bringIn, bringLook, bringAgain, copyOf, copiesForAccount, copyAnswered, copyTold, copyPictured, pictureOf, forgetPictures, sweepCopies, MOST_ANSWER, MOST_TOLD, MOST_PICTURE } from './bring.js';
 import { operatorCopy, operatorRecopy, withCopies, canOperatorCopy } from './operator-copy.js';
-import { hostingRow, hostingForAccount, publicHosting, publishSite, forgetHosting, siteForHostingAddress, lookAgain, domainComesDown } from './hosted.js';
+import { hostingRow, hostingForAccount, publicHosting, publishSite, forgetHosting, siteForHostingAddress, lookAgain, domainComesDown, wwwKey } from './hosted.js';
 import { lookAfter, lookedAfter, careOwed, planCharset, applyCharset, charsetSentence, publicCharset } from './lookafter.js';
 import {
   domainsOn, domainsReady, cleanDomain, lookUp, whatStops, sellerHelp, prepareDomain, domainStatus, removeWaitingDomain, exportRecords,
@@ -2550,7 +2550,10 @@ export async function domainTookHold(env, { site, row, now = Date.now() } = {}) 
     live = true;
     // The domain's own free days (domainFreeDays): the mark is written here, and a site that goes live on a domain that has had them gets no fresh ones.
     if (await domainFreeDays(env, s.id, name, { now, goesLive: true })) console.log(JSON.stringify({ evt: 'domain_free_days_over', repo: s.repo, name }));
-    const www = hostName(s.origin) === `www.${name}`;
+    // The site went by its `www` name before it was taken down (hosted.js domainComesDown): it does again.
+    const wasWww = await env.KILN.get(wwwKey(s.id)).catch(() => null) === name;
+    const www = wasWww || hostName(s.origin) === `www.${name}`;
+    if (wasWww) await env.KILN.delete(wwwKey(s.id)).catch(() => {});
     const address = `https://${www ? 'www.' : ''}${name}`;
     await giveDomainAddress(env, s, address, name);
     let oneAddress = true;

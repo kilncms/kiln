@@ -6,6 +6,16 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.22.7] - 2026-12-28
+
+For a service that hosts sites. The editor on your sites is the same as in 0.22.6.
+
+### Changed
+- **A hosted site that was taken down comes back by itself** within a few minutes of its owner paying, or being given more
+  free days. Before, its owner also had to press a button. The button is still there.
+- **Its own domain comes back with it,** at the name the site went by, when the domain still points here. Before, the domain
+  had to be set up again.
+
 ## [0.22.6] - 2026-12-28
 
 The last of what reading every line of Kiln found: the small ones. Update the editor on your sites, and your service if you

@@ -41,7 +41,7 @@ import { hostingOn, siteName, siteAddress, deploySite, removeSite, hostingSenten
 import { closingsOwed, finishClosing, forgetClosing, gateAnswers, shut, shutSince } from './members-area.js';
 import { gh, refPath, VIA_KILN } from './prepare.js';
 import { keepEditorsCurrent, finishCare, setPreviews } from './lookafter.js';
-import { domainRow, saveDomain, forgetDomain, detachDomain, removeWaitingDomain } from './domain.js';
+import { domainRow, saveDomain, forgetDomain, detachDomain, removeWaitingDomain, domainStatus, prepareDomain } from './domain.js';
 import { forwardRow, saveForward, forgetForward, forgetInboxesOf, stopForwarding, MailError } from './domain-mail.js';
 import { subscriptionSql } from './billing.js';
 import { noteActivity } from './activity.js';
@@ -818,8 +818,8 @@ export async function sweepHosting(env, { installationToken, hasAccess, endsAt =
   // when: a free trial nobody subscribed for, a few days after it ran out
   // (`trial_ended`), or a site that was paid for, thirty days after its plan
   // ended (`plan_ended`). Its record stays, so the dashboard can say why, and
-  // subscribing puts it back: `deployed_at` is cleared so its address is
-  // switched on again then.
+  // subscribing puts it back (below, and at once with the button on its row):
+  // `deployed_at` is cleared so its address is switched on again then.
   for (const r of rows) {
     if (r.state === 'removing' || r.state === 'ended' || r.state === MOVED || r.state === PARKED || !r.id || hasAccess(r)) continue;   // a moved site: own-moved.js takes its temporary address down, with no email
     // `endsAt` answers with a time, or with { at, ready }: a site whose owner
@@ -843,7 +843,9 @@ export async function sweepHosting(env, { installationToken, hasAccess, endsAt =
   await sweepPreviews(env, now);
   // Not a site that moved to its own host: nothing is published for it, and nothing is committed into its repository.
   const live = rows.filter(r => r.state !== 'removing' && r.state !== MOVED && r.state !== PARKED && r.id && hasAccess(r));
-  const owed = live.filter(r => !done.has(r.id) && ((r.wanted_sha && r.wanted_sha !== r.commit_sha) || ((r.state === 'failed' || r.state === 'starting') && now - Number(r.updated_at) > RETRY_AFTER_MS)));
+  // A site that was taken down, and that its owner has paid for since (or that was given more days), is put up again by itself.
+  const back = (r) => r.state === 'ended' && r.plan === 'managed';
+  const owed = live.filter(r => !done.has(r.id) && (back(r) || (r.wanted_sha && r.wanted_sha !== r.commit_sha) || ((r.state === 'failed' || r.state === 'starting') && now - Number(r.updated_at) > RETRY_AFTER_MS)));
   // A site Kiln cannot reach has had its turn all the same: those looked at longest ago come first, so it goes to the back.
   const turnTaken = async (r) => { try { await env.kiln_cloud.prepare('UPDATE hosting SET checked_at = ? WHERE site_id = ?').bind(now, r.id).run(); } catch { /* the next run comes to it first again */ } };
   for (const r of owed.slice(0, SWEEP_PUBLISH)) {
@@ -853,6 +855,7 @@ export async function sweepHosting(env, { installationToken, hasAccess, endsAt =
     done.add(r.id);
     if (out.state === 'live' && out.deployed_at !== r.deployed_at) published++;
   }
+  await domainsComeBack(env, new Set(live.map(r => r.id)), now);
   // A step that could not be done when a site was put up (GitHub did not
   // answer, say) is tried again for one site. Like the editor below, this only
   // moves the repository's branch; the look below, or GitHub's notice, publishes it.
@@ -872,7 +875,7 @@ export async function sweepHosting(env, { installationToken, hasAccess, endsAt =
     const out = await lookAgain(env, { site: r, token });
     if (out.state === 'live' && out.deployed_at !== r.deployed_at) published++;
   }
-  for (const r of live.filter(x => !done.has(x.id) && (x.state === 'live' || x.state === 'waiting')).slice(0, SWEEP_LOOK)) {   // not 'ended': its owner puts it back
+  for (const r of live.filter(x => !done.has(x.id) && (x.state === 'live' || x.state === 'waiting')).slice(0, SWEEP_LOOK)) {   // not 'ended': that one is owed a copy, above
     if (published >= SWEEP_PUBLISH) break;
     const token = await installationToken(env, r.repo);
     if (!token) { await turnTaken(r); continue; }
@@ -1023,11 +1026,54 @@ export async function domainComesDown(env, siteId, { reason = 'hosting_ended', r
   catch (e) { warn('domain_not_put_away', row, e); }
   if (!removed) {
     try {
+      // Which of its two names the site went by, for the day it comes back (domainsComeBack, cloud.js domainTookHold).
+      const at = await env.kiln_cloud.prepare('SELECT origin FROM sites WHERE id = ?').bind(siteId).first();
+      if (at?.origin === `https://www.${row.name}`) await env.KILN.put(wwwKey(siteId), row.name, { expirationTtl: 400 * 86400 });
+    } catch (e) { warn('domain_www_not_kept', row, e); }
+    try {
       const h = await hostingRow(env, siteId);
       if (h?.url) await env.kiln_cloud.prepare('UPDATE sites SET origin = ? WHERE id = ? AND origin IN (?, ?)').bind(h.url, siteId, `https://${row.name}`, `https://www.${row.name}`).run();
     } catch (e) { warn('domain_address_not_set', row, e); }
   }
   return out;
+}
+
+/** Kept while a site is down: its owner's domain, when the site went by its `www` name. */
+export const wwwKey = (siteId) => `domainwww:${siteId}`;
+
+const DOMAINS_BACK = 5;   // domains one sweep takes up again at most
+
+/**
+ * The five-minute run's part for an own domain whose site was taken down and is up again: the domain was put away
+ * with its zone (domainComesDown), and its name servers still point here, so its two names go onto the site's Worker
+ * again and the row waits. sweepDomains then makes it live, once a visitor's browser gets an answer there. A zone
+ * that is gone, or whose owner pointed the domain elsewhere meanwhile, is left alone and not asked about again. What
+ * Cloudflare will not do now is tried on the next run. `paid`: the ids of the sites that may be edited. Another may
+ * still count as up while it is half taken down. Never throws.
+ */
+export async function domainsComeBack(env, paid, now = Date.now()) {
+  let rows = [], back = 0;
+  try {
+    rows = (await env.kiln_cloud.prepare(
+      `SELECT d.site_id, d.name, d.zone_id, d.registered, h.name AS worker FROM domains d JOIN hosting h ON h.site_id = d.site_id
+        WHERE d.state = 'put_away' AND d.reason = 'hosting_ended' AND d.zone_id IS NOT NULL AND h.state = 'live'
+        ORDER BY COALESCE(d.checked_at, 0)`).all())?.results || [];
+    rows = rows.filter(r => paid.has(r.site_id)).slice(0, DOMAINS_BACK);
+  } catch { return back; }   // a database without the table, or without the column
+  for (const r of rows) {
+    try {
+      const { status } = await domainStatus(env, { zoneId: r.zone_id });
+      if (status !== 'active') { await saveDomain(env, r.site_id, { ...(status === 'gone' || status === 'moved' ? { reason: status } : {}), checked_at: now }); continue; }
+      const made = await prepareDomain(env, { name: r.name, worker: r.worker, earlier: r.zone_id });
+      await saveDomain(env, r.site_id, { state: 'waiting', zone_id: made.zoneId, ns1: made.nameServers[0], ns2: made.nameServers[1], records: made.records, registered: r.registered ? 1 : 0 });
+      console.log(JSON.stringify({ evt: 'domain_back', site: r.site_id, name: r.name }));
+      back++;
+    } catch (e) {
+      console.warn(JSON.stringify({ evt: 'domain_not_back', site: r.site_id, name: r.name, detail: String(e?.detail || e?.message || e).slice(0, 200) }));
+      try { await saveDomain(env, r.site_id, { checked_at: now }); } catch { /* the next run comes to it first again */ }
+    }
+  }
+  return back;
 }
 
 /**

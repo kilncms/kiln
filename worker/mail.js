@@ -432,7 +432,7 @@ export function editingStoppedMail({ origin, plan, repo, endsAt, pastDue = false
  */
 export function cardFailedMail({ origin, stopsAt = null, downAt = null, isDown = false, dashboard, timeZone = DAY_ZONE }) {
   const host = hostOf(origin);
-  const hosting = isDown ? " The site is offline too. Once a payment goes through, press Put it back up on the site's row on your Kiln account page."
+  const hosting = isDown ? " The site is offline too. Once a payment goes through, it comes back online by itself within a few minutes."
     : downAt ? ` We still host the site. It comes down on ${dayWords(downAt, timeZone)} unless a payment goes through before then.` : '';
   return message(`Your Kiln payment for ${host} didn't go through`, [
     'Hello,',

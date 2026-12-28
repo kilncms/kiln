@@ -124,7 +124,7 @@ ${POSTAL}
   assert.equal(second(), off, 'a site on a host of its own: nothing about its hosting');
   // A site we host: the day it comes down, or that it is down.
   assert.equal(second({ downAt: Date.UTC(2027, 0, 26, 15) }), `${off} We still host the site. It comes down on Tuesday, January 26 unless a payment goes through before then.`);
-  assert.equal(second({ isDown: true }), `${off} The site is offline too. Once a payment goes through, press Put it back up on the site's row on your Kiln account page.`);
+  assert.equal(second({ isDown: true }), `${off} The site is offline too. Once a payment goes through, it comes back online by itself within a few minutes.`);
 });
 
 test('card failed: the day is the operator\'s, as in the operator\'s own alert, never the day after', { skip: d1Skip }, async () => {

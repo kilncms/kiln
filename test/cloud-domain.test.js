@@ -20,7 +20,7 @@ import { fakeGitHub } from './github-fake.js';
 import { fakeCloudflare, fakeLookups } from './cloudflare-fake.js';
 import { domainSentence, domainRow, saveDomain, removeWaitingDomain, domainsReady, LIMITS } from '../worker/domain.js';
 import { domainTookHold, sweepDomains, siteHasAccess, cloudSiteForOrigin, hostingEndedNote, liveDomainLeftNote } from '../worker/cloud.js';
-import { sweepHosting } from '../worker/hosted.js';
+import { sweepHosting, domainsComeBack } from '../worker/hosted.js';
 import { domainOnKilnRow } from '../worker/own-move.js';
 import { publicDomain } from '../worker/domain.js';
 import { domainNameServersMail, domainLiveMail, domainReminderMail, domainPutAwayMail, domainMovedMail, dayWords, POSTAL } from '../worker/mail.js';
@@ -1135,6 +1135,64 @@ test('hosting ends: a live domain is detached and put away, its zone and its ema
     assert.equal(downNote(w).length, 1);
     assert.ok(downNote(w)[0].raw.includes(liveDomainLeftNote(N)));
     plain(liveDomainLeftNote(N));
+  });
+});
+
+/** The five-minute run once the owner has paid: hosting first, then the domains. */
+const paidRun = async (w, now) => { const lines = await hush(() => sweepHosting(w.env, { installationToken: async () => 'inst-token', hasAccess: () => true })); return [...lines, (await sweep(w.env, now)).lines].join('\n'); };
+
+test('paid again: the site and its own domain both come back by themselves, at the name the site went by, with the email records as they were', { skip: d1Skip }, async () => {
+  for (const www of [false, true]) {
+    const w = world();
+    await withFetch(w.handler, async () => {
+      if (www) await w.env.kiln_cloud.prepare("UPDATE sites SET origin = ? WHERE id = 'site1'").bind(`https://www.${N}`).run();
+      await goLive(w);
+      const at = await originOf(w.env);
+      assert.equal(at, `https://${www ? 'www.' : ''}${N}`);
+      await takeDown(w);
+      assert.equal(await originOf(w.env), TEMP);
+      await paidRun(w, Date.now() + 1000);
+      assert.equal((await hostingOf(w.env)).state, 'live');
+      assert.equal(w.cf.workerDomains.size, 2, 'both names are on its Worker again');
+      assert.equal(hasMail(w), true);
+      assert.deepEqual(await (async () => { const r = await domainRow(w.env, 'site1'); return [r.name, r.state, r.reason]; })(), [N, 'live', null]);
+      assert.equal(await originOf(w.env), at, 'the address it went by');
+      assert.equal(await w.env.KILN.get('domainwww:site1'), null);
+    });
+  }
+});
+
+test('paid again: a domain whose owner has pointed it elsewhere, or whose zone is gone, is left alone and not asked about again', { skip: d1Skip }, async () => {
+  for (const gone of [false, true]) {
+    const w = world();
+    await withFetch(w.handler, async (calls) => {
+      await goLive(w);
+      await takeDown(w);
+      if (gone) w.cf.zones.delete(w.cf.zoneOf(N).id); else w.cf.setStatus(N, 'moved');
+      await paidRun(w);
+      assert.equal((await hostingOf(w.env)).state, 'live', 'the site itself is back');
+      assert.equal(w.cf.workerDomains.size, 0);
+      const r = await domainRow(w.env, 'site1');
+      assert.deepEqual([r.state, r.reason], ['put_away', gone ? 'gone' : 'moved']);
+      assert.equal(await originOf(w.env), TEMP);
+      const n = calls.length;
+      await hush(() => domainsComeBack(w.env, new Set(['site1'])));
+      assert.equal(calls.length, n, 'nothing is asked');
+    });
+  }
+});
+
+test('paid again: when Cloudflare refuses, the domain is tried again on the next run', { skip: d1Skip }, async () => {
+  const w = world();
+  await withFetch(w.handler, async () => {
+    await goLive(w);
+    await takeDown(w);
+    w.cf.failOn((method, path) => method === 'PUT' && /workers\/domains/.test(path));
+    assert.match(await paidRun(w), /domain_not_back/);
+    assert.equal((await domainRow(w.env, 'site1')).state, 'put_away');
+    w.cf.failOn(null);
+    await paidRun(w, Date.now() + 1000);
+    assert.equal((await domainRow(w.env, 'site1')).state, 'live');
   });
 });
 

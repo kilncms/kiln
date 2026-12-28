@@ -501,7 +501,7 @@ npx wrangler secret list --env production</pre>
       <p>It works only for a site nobody pays for. A site with a subscription has its dates in Stripe.</p>
       <p>A site whose card was taken on its free days (CARD_EARLY) has a subscription in Stripe's trial, so the button and the reply-in both answer that it is subscribed. To give it more days, move the trial's end in Stripe: open the subscription and change the day its free trial ends. Kiln reads the new day from Stripe's notice, and the first charge moves with it. A payment page opened before a grant and finished after it keeps the old day, so its first charge can come up to seven days early: change the day in Stripe then too.</p>
       <p>The mark of the site's own domain moves with the days. The other marks above are left alone. If the customer removes the site and adds it again, Kiln counts from those marks and may close it at once. Clear them (hand job 2) if that happens.</p>
-      <p>A site on Kiln's hosting that was already taken down stays down: its owner presses <strong>Put it back up</strong> on their dashboard.</p>
+      <p>A site on Kiln's hosting that was already taken down goes back up by itself within about five minutes, and its own domain follows. Its owner can also press <strong>Put it back up</strong> on their dashboard.</p>
 
       <h3 class="sub">Hand job 3: reopen a site that was closed, without the admin page</h3>
       <p>The button does this for you. By hand: first find the site's id by its repository, then reopen it. The second command only touches a site that has no subscription.</p>

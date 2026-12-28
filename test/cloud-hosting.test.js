@@ -324,15 +324,23 @@ test('hosting: a hosted site whose free days ran out unpaid comes down three day
     assert.equal(row(w.env).state, 'ended');
     assert.equal(row(w.env).reason, 'trial_ended');
     await sweep(w.env);
-    assert.equal(w.cf.scripts.size, 0, 'and it is not put back by the sweep');
+    assert.equal(w.cf.scripts.size, 0, 'and it is not put back while nothing is paid');
     // Subscribed: the owner puts it up again, and its address is switched on again.
     w.env.kiln_cloud.exec("UPDATE sites SET status = 'active', stripe_subscription_id = '77' WHERE id = 'site1'");
     const shown = (await standing(w.env)).hosting;
     assert.equal(shown.state, 'ended');
     assert.match(shown.error, /because the free days ran out\. Your repository is untouched\./);
-    const res = await switchOn(w.env);
-    assert.equal(res.status, 200);
-    assert.equal((await res.json()).hosting.state, 'live');
+    // On the plan without hosting it stays down: that site lives on its owner's own host.
+    w.env.kiln_cloud.exec("UPDATE sites SET plan = 'cloud' WHERE id = 'site1'");
+    await sweep(w.env);
+    assert.equal(w.cf.scripts.size, 0, 'Kiln Cloud has no hosting in it');
+    // On the plan with hosting it is up again within five minutes, and nobody has pressed anything.
+    w.env.kiln_cloud.exec("UPDATE sites SET plan = 'managed' WHERE id = 'site1'");
+    await sweep(w.env);
+    assert.deepEqual({ state: row(w.env).state, reason: row(w.env).reason }, { state: 'live', reason: null });
+    assert.ok(row(w.env).deployed_at);
+    // Its owner can still press the button.
+    assert.equal((await switchOn(w.env)).status, 200);
   });
   assert.equal(w.cf.scripts.get('club-site1').address, true);
   assert.equal(served(w, '/index.html'), pages['index.html']);
@@ -392,19 +400,16 @@ test('hosting: a site that was paid for comes down thirty days after its plan en
     assert.deepEqual({ state: row(w.env).state, reason: row(w.env).reason, deployed_at: row(w.env).deployed_at }, { state: 'ended', reason: 'plan_ended', deployed_at: null });
     const down = (await standing(w.env)).hosting;
     assert.equal(down.state, 'ended');
-    assert.equal(down.error, `Kiln took this site down from its hosting because its plan ended on ${dayWords(over, 'America/New_York')}. Your repository still has everything. To put the site back, subscribe again and then press the button to put it up.`);
+    assert.equal(down.error, `Kiln took this site down from its hosting because its plan ended on ${dayWords(over, 'America/New_York')}. Your repository still has everything. Subscribe again, and the site goes back up by itself within a few minutes.`);
     assert.equal('ends_at' in down, false, 'a site that is down has no day to come down on');
     assert.equal(/[—–]|!/.test(down.error), false);
     await sweep(w.env);
-    assert.equal(w.cf.scripts.size, 0, 'and it is not put back by the sweep');
-    // Subscribed again: the sweep still leaves it, and its owner puts it up with the button.
+    assert.equal(w.cf.scripts.size, 0, 'and it is not put back while nothing is paid');
+    // Subscribed again: the owner reads that it comes back, and the next run brings it back.
     stopped('active', null);
+    assert.equal((await standing(w.env)).hosting.error, 'Kiln took this site down from its hosting because its plan ended. Your repository still has everything. Now that the site is subscribed again, it goes back up by itself within a few minutes.', 'an owner who has subscribed again is not told to subscribe');
     await sweep(w.env);
-    assert.equal(w.cf.scripts.size, 0);
-    assert.equal((await standing(w.env)).hosting.error, 'Kiln took this site down from its hosting because its plan ended. Your repository still has everything. Now that the site is subscribed again, press the button to put it up.', 'an owner who has subscribed again is not told to subscribe');
-    const res = await switchOn(w.env);
-    assert.equal(res.status, 200);
-    assert.equal((await res.json()).hosting.state, 'live');
+    assert.equal((await standing(w.env)).hosting.state, 'live');
   });
   assert.equal(w.cf.scripts.get('club-site1').address, true);
   assert.equal(served(w, '/index.html'), '<!doctype html><h1>After the plan</h1>');
