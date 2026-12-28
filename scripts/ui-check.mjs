@@ -5392,6 +5392,13 @@ async function runCropping(browser, size) {
   const near = (a, b, by = 0.03) => Math.abs(a - b) <= by;
   const { context, page, w, errors } = await asInvited(browser, size, source);
   const crop = page.locator('#kiln-toolbar [data-act="crop"]'), keep = page.locator('.kiln-crop-keep'), go = page.locator('#kiln-crop-go'), shape = (name) => page.locator('.kiln-crop-shapes button', { hasText: name });
+  /** Presses the dialog's button and waits until the cut picture is on the page: a slow computer needed more than a fixed 600 ms (2026-12-28). */
+  const cutOf = async (sel) => {
+    const old = await page.locator(sel).getAttribute('src');
+    await press(go);
+    await page.waitForFunction(([q, was]) => document.querySelector(q).getAttribute('src') !== was && !document.querySelector('.kiln-crop'), [sel, old], { timeout: 15000 }).catch(() => {});
+    await page.waitForTimeout(250);
+  };
   const undo = async (b = true) => { await page.evaluate((x) => document.getElementById(x ? 'kiln-undo-btn' : 'kiln-redo-btn').click(), b); await page.waitForTimeout(250); };
 
   await press(page.locator('#plain'));
@@ -5410,8 +5417,7 @@ async function runCropping(browser, size) {
   const fit = await sideways(page), small = await page.locator('#kiln-modal button').evaluateAll(xs => xs.filter(x => x.getBoundingClientRect().height && x.getBoundingClientRect().height < 40).map(x => x.textContent));
   check(scope, 'the dialog fits the screen and its buttons a finger', fit.sw === fit.cw && (!phone || !small.length) && (await hit(go)).ok, `${fit.who} ${small}`);
   await shot(page, '2-dialog');
-  await press(go);
-  await page.waitForTimeout(600);
+  await cutOf('#plain');
   const a = await seen(page, '#plain');
   check(scope, 'what stays is what was in the frame: the green quarter', a.corners === 'green green green green' && near(a.ratio, 4 / 3), JSON.stringify(a));
   await undo();
@@ -5431,8 +5437,7 @@ async function runCropping(browser, size) {
   for (let i = 0; i < 9; i++) await page.keyboard.press('-');
   for (let i = 0; i < 20; i++) await page.keyboard.press('ArrowLeft');
   for (let i = 0; i < 20; i++) await page.keyboard.press('ArrowUp');
-  await press(go);
-  await page.waitForTimeout(600);
+  await cutOf('#cover');
   const b = await seen(page, '#cover');
   check(scope, 'with the keys alone the red quarter is what stays, in the shape of its place', b.corners === 'red red red red' && near(b.ratio, 1), JSON.stringify(b));
   if (await page.locator('#kiln-toolbar [data-act="done"]').count()) await press(page.locator('#kiln-toolbar [data-act="done"]'));
@@ -5443,8 +5448,7 @@ async function runCropping(browser, size) {
   await press(page.locator('#kiln-imgpop [data-crop]'));
   await keep.waitFor({ state: 'visible', timeout: 5000 });
   await press(shape('Square'));
-  await press(go);
-  await page.waitForTimeout(600);
+  await cutOf('[data-cms="crop_text"] img');
   const t = await seen(page, '[data-cms="crop_text"] img');
   check(scope, 'a picture inside a text is cropped where it stands', near(t.ratio, 1) && (await page.locator('[data-cms="crop_text"] img').getAttribute('alt')) === 'In a text', JSON.stringify(t));
   const saveText = page.locator('#kiln-toolbar').getByRole('button', { name: /^(Done|Save)/ });
