@@ -6,6 +6,17 @@ aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.22.9] - 2026-12-28
+
+For every service, also one you run yourself. The editor on your sites is the same as in 0.22.6.
+
+### Changed
+- **The service's own pages look like Kiln:** the sign-in by email, a link that no longer works, `/setup` and the page that
+  stops the notes were plain text on an empty page. They now have the dashboard's card, colors and letters, say more in
+  fewer words, and work the same on a phone. A page still asks nothing of any other address: the letters and the logo are
+  part of it.
+- What went wrong with an address or a code is said right over its field, and screen readers read it out with the field.
+
 ## [0.22.8] - 2026-12-28
 
 For a service that hosts sites. The editor on your sites is the same as in 0.22.6.

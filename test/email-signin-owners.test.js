@@ -78,13 +78,13 @@ test('the dashboard\'s email sign-in: the page asks for any address, sends the l
   const w = world();
   const page = await hit(w, 'GET', '/email/login?for=dashboard');
   assert.equal(page.status, 200);
-  assert.match(page.page, /Type your email address\. We will send it a link to sign in to your Kiln dashboard, and a code you can type here instead\. There is no password\. If you are new to Kiln, signing in this way makes your account\./);
+  assert.match(page.page, /No password to remember\. If you are new to Kiln, this makes your account\./);
   assert.match(page.page, /<input type="hidden" name="for" value="dashboard">/);
   assert.match(page.page, new RegExp(`href="${DASH}/?">Back to the Kiln dashboard`));
 
   const a = await ask(w, ' Eve@Example.com ');
   assert.equal(a.status, 200);
-  assert.match(a.page, /A link to sign in to your Kiln dashboard is on its way to Eve@Example\.com\. The link works once, for 15 minutes\./);
+  assert.match(a.page, /A sign-in link is on its way to <strong>Eve@Example\.com<\/strong>\. The link works once, for 15 minutes\./);
   assert.match(a.page, /check that you typed the address the way you meant to\./);
   assert.equal(a.mail.to, EVE);
   assert.equal(a.mail.subject, 'Your sign-in link for Kiln');
@@ -98,7 +98,7 @@ test('the dashboard\'s email sign-in: the page asks for any address, sends the l
   // Opening the link (a GET, as a mail scanner does) uses nothing up.
   const open = await hit(w, 'GET', `/email/open?t=${a.token}&for=dashboard`);
   assert.match(open.page, /<h1>Sign in to your Kiln dashboard<\/h1>/);
-  assert.match(open.page, /This link signs in eve@example\.com\. Press Sign in to go on\./);
+  assert.match(open.page, /This link signs in <strong>eve@example\.com<\/strong>\./);
   const done = await hit(w, 'POST', '/email/open', { t: a.token, for: 'dashboard' });
   assert.equal(done.status, 302);
   assert.match(done.to, /^https:\/\/app\.example\/?#kc_token=/);
@@ -286,7 +286,7 @@ test('at the site: nobody else gets an owner session by email, not an address Gi
   const a = await ask(typed, EVE, AT_SITE, github);
   assert.equal(a.status, 200);
   assert.equal(a.mail, null, 'the same page, and nothing sent');
-  assert.match(a.page, /If eve@example\.com can sign in to oak-bakery-1a2b3c4d\.kiln-sites\.workers\.dev, a link is on its way to it\./);
+  assert.match(a.page, /If <strong>eve@example\.com<\/strong> can sign in to oak-bakery-1a2b3c4d\.kiln-sites\.workers\.dev, a link is on its way to it\./);
 
   // Another address: the same page, nothing sent.
   const w = keptWorld();

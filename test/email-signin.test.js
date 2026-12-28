@@ -99,7 +99,7 @@ test('an invited editor gets a link and a code by email, and the link signs them
   const a = await ask(w, '  Ada@Example.com ');
   assert.equal(a.status, 200);
   assert.match(a.text, /Check your email/);
-  assert.match(a.text, /If Ada@Example\.com can sign in to site\.example, a link is on its way to it\. The link works once, for 15 minutes\./);
+  assert.match(a.text, /If <strong>Ada@Example\.com<\/strong> can sign in to site\.example, a link is on its way to it\. The link works once, for 15 minutes\./);
   assert.equal(w.sent.length, 1);
   assert.equal(a.mail.to, 'ada@example.com', 'sent to the address as matched: trimmed and lower-cased');
   assert.equal(a.mail.subject, 'Your sign-in link for site.example');
@@ -127,7 +127,7 @@ test('opening the link only shows a Sign in button: the GET does not use the lin
     const page = await openLink(w, a.token);
     assert.equal(page.status, 200);
     assert.match(page.text, /<form method="post" action="\/email\/open">/);
-    assert.match(page.text, /This link signs in ada@example\.com\. Press Sign in to go on\./);
+    assert.match(page.text, /This link signs in <strong>ada@example\.com<\/strong>\./);
     assert.equal(page.res.headers.get('Cache-Control'), 'no-store');
   }
   assert.equal(w.keys('esess:').length, 0, 'nobody is signed in by opening the link');

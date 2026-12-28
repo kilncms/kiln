@@ -108,7 +108,7 @@ test('a site: when emails cannot be sent, an address on the list and one that is
     const off = same(await ask(env, { ...AT_SITE, email: 'not@example.com' }, ctx), 'not@example.com');
     assert.deepEqual(on, off);
     assert.equal(on.status, 200);
-    assert.match(on.page, /If ADDRESS can sign in to /);
+    assert.match(on.page, /If <strong>ADDRESS<\/strong> can sign in to /);
     await Promise.all(later);
     assert.equal(alerts.length, 1);
     assert.ok(alerts[0].includes(`for ${new URL(ORIGIN).host}`));
@@ -130,7 +130,7 @@ test('a site: the answer does not wait for the email, so the time it takes does 
   assert.equal(sent[0].to, 'ada@example.com');
   const token = /email\/open\?t=([a-f0-9]{64})/.exec(sent[0].text)[1];
   const open = await withFetch(async () => undefined, async () => (await worker.fetch(new Request(`https://worker.example/email/open?t=${token}`), env)).text());
-  assert.match(open, /This link signs in ada@example\.com\./, 'the link works');
+  assert.match(open, /This link signs in <strong>ada@example\.com<\/strong>\./, 'the link works');
 });
 
 const blocked = async () => { throw Object.assign(new Error('recipient is suppressed'), { code: 'E_RECIPIENT_SUPPRESSED' }); };

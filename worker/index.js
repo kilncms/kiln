@@ -99,7 +99,7 @@ const GH = 'https://api.github.com';
 const UA = 'kiln-auth-worker';
 // Reported by /healthz for the editor's capability handshake (§13). Keep in
 // step with package.json "version" when cutting a release.
-const WORKER_VERSION = '0.22.8';
+const WORKER_VERSION = '0.22.9';
 
 import { runAutoNotes, stopNotesPage, stopNotes } from './auto-notes.js';
 import { autoNotesMode } from './engage.js';
@@ -135,6 +135,7 @@ import { putSchedule, schedulesNoted, scheduleOf, inTurns, stillMayPush, listedB
 import { connectionGroup, connectionHash, prospectsAsk, pruneProspects, sendWaitingProspects } from './prospects.js';
 import { formsPublic, pruneForms, formsOnlyHost, formsEditor, formsForOwner } from './forms.js';
 import { readBodyCapped, readBytesCapped } from './body.js';   // the body read with a cap on its size (also forms.js)
+import { lookPage } from './page-look.js';
 import { githubTrouble, googleTrouble, troubleBody, troubleLog, githubSilent, GITHUB_DID_NOT_ANSWER, STALE_SIGN_IN, HALF_A_SIGN_IN, UNCONFIRMED_GOOGLE } from './signin-trouble.js';
 import { applyEdits, indexHtml, readValues, pageFileCandidates, safeUrl, wordsUnder } from '../src/engine.js';
 import { changedUnderRev, changedSinceSuggested, forgetWords, isRev, rememberWords, revOf, revsAfter } from './field-words.js';
@@ -990,7 +991,7 @@ async function setupPage(url, env) {
   return html(`
     <h1>Set up Kiln's GitHub App</h1>
     <p>This registers <strong>Kiln CMS</strong> as a GitHub App under your account.
-       Everything is pre-filled — GitHub will show you a confirmation page with one green button.</p>
+       Everything is filled in already: GitHub shows you one page with a green button to confirm.</p>
     <p>If the name "Kiln CMS" is taken, just edit the name on GitHub's page before confirming.</p>
     <form action="https://github.com/settings/apps/new" method="post">
       <input type="hidden" name="manifest" value="${esc(JSON.stringify(manifest))}">
@@ -4514,7 +4515,8 @@ const placeFields = (place) => (place.for ? `<input type="hidden" name="for" val
 const askAgainLink = (place) => (place.for ? `/email/login?for=dashboard${place.join ? `&join=${place.join}` : ''}${place.way ? `&way=${encodeURIComponent(place.way)}` : ''}` : `/email/login?${new URLSearchParams({ origin: place.origin, return_to: place.returnTo, repo: place.repo })}`);
 const backToSite = (place) => (place.for ? `<p><a href="${esc(place.dash)}">Back to the Kiln dashboard</a></p>` : `<p><a href="${esc(place.origin + place.returnTo)}">Back to the site</a></p>`);
 const dashboardPlace = (env) => ({ for: 'dashboard', dash: env.CLOUD_DASHBOARD || 'https://app.kilncms.com' });
-const FIELD = 'font:inherit;width:100%;box-sizing:border-box;padding:10px 12px;border:1px solid #ccc;border-radius:8px;margin-top:4px';
+/** The look of a page of the sign-in by email: the card in the middle, and over the heading what one signs in to. */
+const mailLook = (place) => ({ mid: true, kick: place && place.for ? 'Kiln Cloud' : place && place.origin ? siteWords(place.origin) : '' });
 
 const emailOff = (place) => `<h1>Email sign-in is not set up on this service</h1>
   <p>This Kiln service cannot send email, so it cannot send sign-in links. ${place.for
@@ -4565,45 +4567,41 @@ async function emailPlace(env, get) {
 
 function emailAskPage(place, { note = '', email = '' } = {}, status = 200) {
   return privatePage(html(`<h1>Get a sign-in link by email</h1>
-    ${place.for
-      ? '<p>Type your email address. We will send it a link to sign in to your Kiln dashboard, and a code you can type here instead. There is no password. If you are new to Kiln, signing in this way makes your account.</p>'
-      : `<p>Type the email address the owner of ${esc(siteWords(place.origin))} added for you. We will send it a link to sign in, and a code you can type here instead.</p>`}
-    ${note ? `<p><strong>${esc(note)}</strong></p>` : ''}
+    <p>${place.for ? 'No password to remember. If you are new to Kiln, this makes your account.' : 'Use the address the site’s owner added for you.'}</p>
     <form method="post" action="/email/login">${placeFields(place)}
-      <p><label for="email">Email address</label><br>
-      <input id="email" name="email" type="email" autocomplete="email" required value="${esc(email)}" style="${FIELD}"></p>
-      <p><button class="btn" type="submit">Send the link</button></p>
+      ${noteLine(note)}
+      <p><label for="email">Email address</label>
+      <input id="email" name="email" type="email" autocomplete="email" required value="${esc(email)}"${note ? ' aria-invalid="true" aria-describedby="note"' : ''}></p>
+      <button class="btn" type="submit">Send the link</button>
     </form>
-    ${backToSite(place)}`, status));
+    ${backToSite(place)}`, status, mailLook(place)));
 }
 
+/** What went wrong, over the field it is about. */
+const noteLine = (note) => (note ? `<p class="note" id="note" role="alert">${esc(note)}</p>` : '');
+
 function emailCheckPage(place, { req, email = '', note = '', linkOnly = false }, status = 200) {
-  const site = esc(siteWords(place.origin));
+  const site = esc(siteWords(place.origin)), who = email ? `<strong>${esc(email)}</strong>` : 'the address you typed';
   return privatePage(html(`<h1>Check your email</h1>
-    ${place.for
-      ? `<p>A link to sign in to your Kiln dashboard is on its way to ${email ? esc(email) : 'the address you typed'}. The link works once, for 15 minutes.</p>`
-      : email
-      ? `<p>If ${esc(email)} can sign in to ${site}, a link is on its way to it. The link works once, for 15 minutes.</p>`
-      : `<p>If the address you typed can sign in to ${site}, a link is on its way to it. The link works once, for 15 minutes.</p>`}
+    <p>${place.for ? `A sign-in link is on its way to ${who}.` : `If ${who} can sign in to ${site}, a link is on its way to it.`} The link works once, for 15 minutes.</p>
     ${linkOnly
       ? `<p>Open the link in the email to sign in. Sign-in links for this address were asked for ${EMAIL_LINKS_PER_DAY} times in the last day, so for now its emails come with the link and no code to type.</p>`
-      : `<p>You can also type the code from the email here.</p>
-    ${note ? `<p><strong>${esc(note)}</strong></p>` : ''}
-    <form method="post" action="/email/code">${placeFields(place)}<input type="hidden" name="req" value="${esc(req)}">
-      <p><label for="code">Code from the email</label><br>
-      <input id="code" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required style="${FIELD}"></p>
-      <p><button class="btn" type="submit">Sign in</button></p>
+      : `<form method="post" action="/email/code">${placeFields(place)}<input type="hidden" name="req" value="${esc(req)}">
+      ${noteLine(note)}
+      <p><label for="code">Or type the code from the email</label>
+      <input class="code" id="code" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required${note ? ' aria-invalid="true" aria-describedby="note"' : ''}></p>
+      <button class="btn" type="submit">Sign in</button>
     </form>`}
     <p class="dim">No email after a few minutes? Look in your spam folder, and ${place.for
       ? 'check that you typed the address the way you meant to.'
-      : "check that this is the address the site's owner added for you. If it is not on the site's list, no email is sent."} <a href="${esc(askAgainLink(place))}">Ask for a new link</a></p>`, status));
+      : "check that this is the address the site's owner added for you. If it is not on the site's list, no email is sent."} <a href="${esc(askAgainLink(place))}">Ask for a new link</a></p>`, status, mailLook(place)));
 }
 
 /** GET /email/login: the page that asks for an address, or says this service sends no email. */
 async function emailLoginPage(url, env) {
   const { place, res } = await emailPlace(env, (k) => url.searchParams.get(k));
   if (res) return res;
-  if (!customerMailOn(env)) return html(emailOff(place), 503);
+  if (!customerMailOn(env)) return html(emailOff(place), 503, mailLook(place));
   return emailAskPage(place);
 }
 
@@ -4641,7 +4639,7 @@ async function emailLoginSend(request, url, env, ctx = null) {
   const get = (k) => (form ? form.get(k) : null);
   const { place, res } = await emailPlace(env, get);
   if (res) return res;
-  if (!customerMailOn(env)) return html(emailOff(place), 503);
+  if (!customerMailOn(env)) return html(emailOff(place), 503, mailLook(place));
   const typed = String(get('email') || '').trim();
   const email = typed.toLowerCase();
   if (!mailAddress(email)) return emailAskPage(place, { note: 'That does not look like an email address. Check it and try again.', email: typed }, 400);
@@ -4658,7 +4656,7 @@ async function emailLoginSend(request, url, env, ctx = null) {
     await noteSecurity(env, { kind: 'rate_limited', repo: place.repo, detail: 'signin_email' });   // the security log (security-log.js): never the address
     return privatePage(html(`<h1>Too many sign-in links for this address</h1>
       <p>Sign-in links for this address were asked for ${EMAIL_LINKS_PER_ADDRESS} times in the last 15 minutes, so no more are sent for now. Use a link or code you already have, or try again in 15 minutes.</p>
-      ${backToSite(place)}`, 429));
+      ${backToSite(place)}`, 429, mailLook(place)));
   };
   if (count.n >= EMAIL_LINKS_PER_ADDRESS) return tooManyLinks();
   // Past the day's count the email carries the link and no code (see EMAIL_LINKS_PER_DAY). Like the counts,
@@ -4675,7 +4673,7 @@ async function emailLoginSend(request, url, env, ctx = null) {
       await noteSecurity(env, { kind: 'rate_limited', repo: place.repo, detail: 'signin_network' });   // the security log (security-log.js)
       return privatePage(html(`<h1>Too many sign-in links from here</h1>
         <p>Many sign-in links were asked for from this network in the last minute, so this one was not sent. Wait a minute and try again.</p>
-        ${backToSite(place)}`, 429));
+        ${backToSite(place)}`, 429, mailLook(place)));
     }
   }
   // The same by the hour, exactly: a home, an office or a class asks for a few, a machine that writes to strangers for thousands.
@@ -4684,7 +4682,7 @@ async function emailLoginSend(request, url, env, ctx = null) {
     await noteSecurity(env, { kind: 'rate_limited', repo: place.repo, detail: 'signin_network' });
     return privatePage(html(`<h1>Too many sign-in links from here</h1>
       <p>Many sign-in links were asked for from this network in the last hour, so this one was not sent. Try again in an hour, or sign in another way.</p>
-      ${backToSite(place)}`, 429));
+      ${backToSite(place)}`, 429, mailLook(place)));
   }
   // Counted for the address only now: requests this service turned away for where they come from send nothing, and must
   // not use up the links of the person whose address was typed.
@@ -4703,7 +4701,7 @@ async function emailLoginSend(request, url, env, ctx = null) {
     if (!room) {
       await Promise.all(gates.map(key => giveBack(env.kiln_cloud, key).catch(() => {})));   // nothing was sent
       await alertNewAddresses(env, { anHour: NEW_ADDRESSES_AN_HOUR, aDay: NEW_ADDRESSES_A_DAY, now });
-      return privatePage(html(emailNotSent(place), 503));
+      return privatePage(html(emailNotSent(place), 503, mailLook(place)));
     }
   }
   await Promise.all([
@@ -4740,7 +4738,7 @@ async function emailLoginSend(request, url, env, ctx = null) {
       const went = await send();
       if (!went.ok) {
         await Promise.all([...[countKey, dayKey].map(key => uncountLink(env, key, ctx)), ...(env.kiln_cloud ? gates.map(key => giveBack(env.kiln_cloud, key).catch(() => {})) : [])]);
-        return went.reason === 'address blocked' ? emailAskPage(place, { note: ADDRESS_BLOCKED, email: typed }, 400) : privatePage(html(emailNotSent(place), 503));
+        return went.reason === 'address blocked' ? emailAskPage(place, { note: ADDRESS_BLOCKED, email: typed }, 400) : privatePage(html(emailNotSent(place), 503, mailLook(place)));
       }
     }
     else if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(send().catch(e => console.warn(JSON.stringify({ evt: 'signin_mail_not_sent', detail: String(e?.message || e).slice(0, 160) }))));
@@ -4762,15 +4760,18 @@ async function emailOpenPage(url, env) {
   // A link that confirms an address (address.js) signs nobody in: its page has one Confirm button. The record
   // says which kind a link is.
   if (rec ? rec.for === 'address' : url.searchParams.get('for') === 'address') {
-    return privatePage(addressLinkOpen(env, rec) ? html(addressPages.ask(rec, token)) : html(addressPages.gone(dashboardPlace(env).dash), 410));
+    return privatePage(addressLinkOpen(env, rec) ? html(addressPages.ask(rec, token), 200, mailLook(dashboardPlace(env))) : html(addressPages.gone(dashboardPlace(env).dash), 410, mailLook(dashboardPlace(env))));
   }
   // `for` in the address only picks the words of the page for a link that no longer works.
-  if (!rec || !(rec.exp > Date.now())) return privatePage(html(linkGone(url.searchParams.get('for') === 'dashboard' ? dashboardPlace(env) : null), 410));
+  if (!rec || !(rec.exp > Date.now())) {
+    const dash = url.searchParams.get('for') === 'dashboard' ? dashboardPlace(env) : null;
+    return privatePage(html(linkGone(dash), 410, mailLook(dash)));
+  }
   const page = privatePage(html(`<h1>${rec.for ? 'Sign in to your Kiln dashboard' : `Sign in to ${esc(siteWords(rec.origin))}`}</h1>
-    <p>This link signs in ${esc(rec.email)}. Press Sign in to go on.</p>
+    <p>This link signs in <strong>${esc(rec.email)}</strong>.</p>
     <form method="post" action="/email/open"><input type="hidden" name="t" value="${esc(token)}">${rec.for ? placeFields(rec) : ''}
-      <p><button class="btn" type="submit">Sign in</button></p>
-    </form>`));
+      <button class="btn" type="submit">Sign in</button>
+    </form>`, 200, mailLook(rec)));
   // The site is told that this service sent the person (its address, never the link): it then takes the sign-in
   // without asking again, also in a browser that did not ask for the email (src/kiln.js keep).
   page.headers.set('Referrer-Policy', 'origin');
@@ -4781,7 +4782,8 @@ async function emailOpenPage(url, env) {
 async function emailOpenFinish(request, env) {
   const form = await request.formData().catch(() => null);
   const token = String((form && form.get('t')) || '');
-  const gone = () => privatePage(html(form && form.get('for') === 'address' ? addressPages.gone(dashboardPlace(env).dash) : linkGone(form && form.get('for') === 'dashboard' ? dashboardPlace(env) : null), 410));
+  const kind = form && form.get('for'), dash = kind === 'address' || kind === 'dashboard' ? dashboardPlace(env) : null;
+  const gone = () => privatePage(html(kind === 'address' ? addressPages.gone(dash.dash) : linkGone(dash), 410, mailLook(dash)));
   if (!/^[a-f0-9]{64}$/.test(token)) return gone();
   const key = `elink:${await sha256Hex(token)}`;
   const rec = await env.KILN.get(key, 'json');
@@ -4802,16 +4804,16 @@ async function addressOpenFinish(env, key, rec) {
   const dash = dashboardPlace(env).dash;
   const out = await confirmAddress(env, rec);
   if (out !== 'try_again') await env.KILN.delete(key);
-  if (out === 'confirmed') return privatePage(html(addressPages.done(rec, dash)));
-  if (out === 'not_newest') return privatePage(html(addressPages.notNewest(dash), 409));
-  if (out === 'try_again') return privatePage(html(addressPages.tryAgain(), 503));
-  return privatePage(html(addressPages.gone(dash), 410));
+  if (out === 'confirmed') return privatePage(html(addressPages.done(rec, dash), 200, mailLook(dashboardPlace(env))));
+  if (out === 'not_newest') return privatePage(html(addressPages.notNewest(dash), 409, mailLook(dashboardPlace(env))));
+  if (out === 'try_again') return privatePage(html(addressPages.tryAgain(), 503, mailLook(dashboardPlace(env))));
+  return privatePage(html(addressPages.gone(dash), 410, mailLook(dashboardPlace(env))));
 }
 
 /** Where a sign-in by email ends once the address is known to be the person's: the dashboard's, or the site's. */
 function emailSignedIn(env, rec) {
   // A record that confirms an address is never a sign-in, however it got here.
-  if (rec.for === 'address') return privatePage(html(addressPages.gone(dashboardPlace(env).dash), 410));
+  if (rec.for === 'address') return privatePage(html(addressPages.gone(dashboardPlace(env).dash), 410, mailLook(dashboardPlace(env))));
   if (rec.for === 'dashboard') return emailDashboardSignIn(env, { email: rec.email, exp: rec.exp, join: rec.join || null, way: rec.way || '' }, { page: html });
   return signInAtSite(env, { origin: rec.origin, returnTo: rec.returnTo, repo: rec.repo }, { email: rec.email });
 }
@@ -4850,12 +4852,12 @@ async function emailCodeFinish(request, env) {
   if (res) return res;
   const req = String(get('req') || '');
   const code = String(get('code') || '').replace(/\s+/g, '');
-  if (!/^[a-f0-9]{64}$/.test(req)) return privatePage(html(codeGone(place), 410));
+  if (!/^[a-f0-9]{64}$/.test(req)) return privatePage(html(codeGone(place), 410, mailLook(place)));
   const key = `ecode:${await sha256Hex(req)}`;
   const rec = await env.KILN.get(key, 'json');
   // A window's code is for the site and the page it was asked for at, and no other.
   if (!rec || !(rec.exp > Date.now()) || rec.for !== place.for || rec.origin !== place.origin || rec.repo !== place.repo || rec.returnTo !== place.returnTo) {
-    return privatePage(html(codeGone(place), 410));
+    return privatePage(html(codeGone(place), 410, mailLook(place)));
   }
   // The try is counted before it is judged, in one step, so that guesses sent side by side cannot all be the first.
   const nth = await codeTry(env, key, rec);
@@ -4875,7 +4877,7 @@ async function emailCodeFinish(request, env) {
       await noteSecurity(env, { kind: 'rate_limited', repo: place.repo, detail: 'code_tries' });
       return privatePage(html(`<h1>This code no longer works</h1>
         <p>The code was typed wrong ${EMAIL_CODE_TRIES} times, so it no longer works. The link in the same email still does, until its 15 minutes are over.</p>
-        <p><a class="btn" href="${esc(askAgainLink(place))}">Ask for a new link</a></p>`, 403));
+        <p><a class="btn" href="${esc(askAgainLink(place))}">Ask for a new link</a></p>`, 403, mailLook(place)));
     }
     const left = EMAIL_CODE_TRIES - tries;
     return emailCheckPage(place, { req, note: `That code is not right. You can try ${left} more ${left === 1 ? 'time' : 'times'}.` }, 400);
@@ -7297,19 +7299,7 @@ function esc(s) {
   return String(s).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
 }
 
-function html(body, status = 200) {
-  // The tab is named after the page's own heading: these pages are read by
-  // editors and members signing in, not only by someone setting Kiln up.
-  const heading = String((String(body).match(/<h1[^>]*>([\s\S]*?)<\/h1>/) || [])[1] || '').replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim();
-  return new Response(`<!DOCTYPE html><html><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>${heading ? `${heading} · Kiln` : 'Kiln'}</title>
-<style>
-  body{font:16px/1.6 -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;color:#2c2c2c;background:#faf9f7;
-       max-width:560px;margin:8vh auto;padding:0 24px}
-  h1{font-size:1.5rem} h2{font-size:1.1rem;margin-top:2em}
-  .btn{display:inline-block;background:#1a1a2e;color:#fff;border:0;padding:12px 22px;border-radius:8px;
-       font-size:15px;cursor:pointer;text-decoration:none}
-  .dim{color:#888;font-size:14px} pre{background:#eee;padding:12px;border-radius:6px;overflow:auto}
-  code{background:#eee;padding:1px 5px;border-radius:4px}
-</style></head><body>${body}</body></html>`, { status, headers: { 'Content-Type': 'text/html; charset=utf-8' } });
+/** A page of the service itself (page-look.js); `look` is what lookPage takes. */
+function html(body, status = 200, look = {}) {
+  return new Response(lookPage(body, look), { status, headers: { 'Content-Type': 'text/html; charset=utf-8' } });
 }

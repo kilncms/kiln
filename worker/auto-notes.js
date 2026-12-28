@@ -80,6 +80,7 @@ import { accountByOldToken } from './joins.js';
 import { NOTE_LABELS as NOTE_LABEL_OF } from './auto-notes-admin.js';   // read when a note is skipped, not when this file loads
 import { NEEDS_HELLO_DAYS, NEEDS_UNTIL_DAYS, NEEDS_ENDED_DAYS, NEEDS_THANKS_DAYS, NEEDS_MONTH_TO_DAYS, NEEDS_TAKEN_OFF_DAYS } from './needs.js';
 import { readBodyCapped } from './body.js';
+import { lookPage } from './page-look.js';
 
 const MIN = 60e3, HOUR = 3600e3, DAY = 86400e3;
 /** How long a mark that a note went is kept: for good, as far as anyone here can tell. */
@@ -654,14 +655,12 @@ export async function autoMoreDays(env, accountId, siteId, { now, grant, origin 
 // ─── The stop link ──────────────────────────────────────────────────────────
 
 const TOKEN_RE = /^[A-Za-z0-9_-]{32}$/;
-const TRY_PAGE = () => page('This was a try', '<h1>This was a try</h1><p>This note was a try the operator sent to their own inbox. There is nothing to stop, and nothing was changed.</p>');
+const TRY_PAGE = () => page('<h1>This was a try</h1><p>This note was a try the operator sent to their own inbox. There is nothing to stop, and nothing was changed.</p>');
 const PAGE_HEADERS = {
   'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Robots-Tag': 'noindex',
-  'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+  'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
 };
-const page = (title, body, status = 200) => new Response(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title>
-<style>body{font:17px/1.5 system-ui,sans-serif;margin:0;padding:48px 16px;background:#fbfaf7;color:#1d1b16}main{max-width:460px;margin:auto}h1{font-size:24px;margin:0 0 12px}button{font:inherit;padding:10px 18px;border:0;border-radius:8px;background:#1d1b16;color:#fff;cursor:pointer}</style></head>
-<body><main>${body}</main></body></html>`, { status, headers: PAGE_HEADERS });
+const page = (body, status = 200) => new Response(lookPage(body, { mid: true }), { status, headers: PAGE_HEADERS });
 
 /**
  * GET /notes/stop?t=: the page with one button. It reads and changes nothing,
@@ -669,9 +668,9 @@ const page = (title, body, status = 200) => new Response(`<!doctype html><html l
  */
 export function stopNotesPage(url) {
   const t = String(url.searchParams.get('t') || '');
-  if (!TOKEN_RE.test(t)) return page('This link does not work', '<h1>This link does not work</h1><p>Reply to any note from Kiln and ask, and the notes stop.</p>', 404);
+  if (!TOKEN_RE.test(t)) return page('<h1>This link does not work</h1><p>Reply to any note from Kiln and ask, and the notes stop.</p>', 404);
   if (t === TRY_TOKEN) return TRY_PAGE();
-  return page('Stop these notes?', `<h1>Stop these notes?</h1><p>Kiln will not send you notes like this again. Mail about your free days, your payments and your site still comes.</p>
+  return page(`<h1>Stop these notes?</h1><p>Kiln will not send you notes like this again. Mail about your free days, your payments and your site still comes.</p>
 <form method="post" action="/notes/stop"><input type="hidden" name="t" value="${t}"><button type="submit">Stop the notes</button></form>`);
 }
 
@@ -684,7 +683,7 @@ export async function stopNotes(request, env, { now } = {}) {
   let t = '';
   try { t = String(new URLSearchParams((await readBodyCapped(request, 4096)).text || '').get('t') || ''); } catch { t = ''; }
   if (!t) { try { t = String(new URL(request.url).searchParams.get('t') || ''); } catch { t = ''; } }
-  const nope = () => page('This link does not work', '<h1>This link does not work</h1><p>Reply to any note from Kiln and ask, and the notes stop.</p>', 404);
+  const nope = () => page('<h1>This link does not work</h1><p>Reply to any note from Kiln and ask, and the notes stop.</p>', 404);
   if (t === TRY_TOKEN) return TRY_PAGE();   // a try's sample link: reads and changes nothing
   if (!TOKEN_RE.test(t) || !env.kiln_cloud) return nope();
   let row;
@@ -701,7 +700,7 @@ export async function stopNotes(request, env, { now } = {}) {
     try { await addLine(env, { account_id: row.id, kind: 'note', text: 'Stopped Kiln\'s automatic notes, from the link in a note', by: 'person', at: now }); }
     catch (e) { console.warn(JSON.stringify({ evt: 'customer_log_not_written', detail: String(e?.message || e).slice(0, 160) })); }
   }
-  return page('Stopped', '<h1>Stopped</h1><p>Kiln will not send you these notes again. Mail about your free days, your payments and your site still comes.</p>');
+  return page('<h1>Stopped</h1><p>Kiln will not send you these notes again. Mail about your free days, your payments and your site still comes.</p>');
 }
 
 // ─── A try (POST /admin/cloud/notes/try) ────────────────────────────────────
