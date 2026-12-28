@@ -2940,7 +2940,7 @@ let cameBack = null;   // the block the last write of a list put on the page (ap
  * first among them, are let through for this check (RESTORE_CHECK): without
  * that, a list with one link that opens in a new tab never came back.
  */
-function safeToRestore(html, el = null) {
+function safeToRestore(html, el = null, file = null) {
   if (html === undefined || html === null) return true;
   // Read as the page would read it, in a document that runs nothing: a table row means nothing outside a table, and
   // words in a drawing are read by other rules. It is cleaned in place, so a tag a browser would file under the
@@ -2956,7 +2956,8 @@ function safeToRestore(html, el = null) {
   box.innerHTML = String(html);
   (drawing ? root.firstChild : root).append(box);
   // What the page's own file has in this part is the site's, not something that came with the kept words.
-  if (el && !drawing && el.isConnected) standIn(box, inFile(el), undefined, undefined, true);
+  const filed = typeof file === 'string' ? file : el && !drawing && el.isConnected ? inFile(el) : null;
+  if (filed !== null) standIn(box, filed, undefined, undefined, true);
   try { DOMPurify.sanitize(root, { ...RESTORE_CHECK, IN_PLACE: true }); } catch { return false; }
   // An HTML comment is taken out too, and cannot run: it does not count.
   return DOMPurify.removed.every(r => r.element && r.element.nodeType === Node.COMMENT_NODE);
@@ -4798,6 +4799,9 @@ async function askDropPage(p) {
   return true;
 }
 
+/** The same for words of a page that is not open here: beside what the part held before. The page's file has the last word when the set is planned. */
+const restorable = (html, file) => safeToRestore(html, null, file);
+
 /** The sheet's pages, this page first when it has edits. */
 function setGroups() {
   const groups = [];
@@ -4808,7 +4812,7 @@ function setGroups() {
   for (const p of otherWaiting()) {
     const saved = readSaved(p.key);
     if (!saved) continue;
-    const { held } = holdBack(saved, safeToRestore);
+    const { held } = holdBack(saved, restorable);
     groups.push({ id: p.key, title: p.title || p.url || p.path, address: p.url || p.path, ago: editedAgo(p.age),
       gone: p.path ? '' : 'Kiln does not know which file holds this page. Open it to publish its changes.',
       items: savedRows(p, saved, held), open: p.url ? () => { location.href = p.url; } : null, drop: () => askDropPage(p) });
@@ -4829,7 +4833,7 @@ function setEntries() {
     const saved = readSaved(p.key);
     const path = copyPath(saved);
     // Values from storage are not trusted: an HTML value a restore would not put back is not published either.
-    const { copy } = holdBack(saved, safeToRestore);
+    const { copy } = holdBack(saved, restorable);
     if (copy && path) entries.push({ key: p.key, at: p.at, path, copy, here: false });
   }
   return entries;
@@ -4891,6 +4895,7 @@ async function runSet(note, ui, answers = [], skip = [], max = setPagesMax()) {
   let res;
   try {
     res = await publishSet({
+      mayHold: (html, file, path) => path === state.page.path || restorable(html, file),   // what was typed here was cleaned as it was typed
       gh: state.gh, repo: cfg.repo, branch: cfg.branch || 'main', copies: going.map(e => e.copy), pictures, answers, readList,
       maxFiles: setPagesMax(), onStep: (s) => ui.step(setStepText(s)),
       message: (plan) => setCommitMessage(noteMessage(note), plan.files.map(f => ({ path: f.path, keys: plan.published.find(p => p.path === f.path)?.keys || [] }))),

@@ -208,3 +208,19 @@ test('a shared part that takes a set over the limit is said as that, and the way
   assert.ok(run.includes("if (res.over.what === 'files') {") && run.includes("ui.stop(sharedOverText(res.over, mode === 'editor'),"));
   assert.ok(run.includes("{ label: 'Publish the other pages', run: (n, u) => runSet(n, u, answers, [...skip, ...withShared], max) }"));
 });
+
+test('words beside the site\'s own map or video go with "Publish all" from another page, checked against that page\'s file', async () => {
+  const { planSet } = await import('../src/editor/publish-set.js');
+  const map = '<iframe src="https://maps.example/hall"></iframe>', bad = '<iframe src="https://evil.example/"></iframe>';
+  const frames = (h) => String(h ?? '').match(/<iframe[^>]*>/g) || [];
+  const may = (html, was) => frames(html).every(f => frames(was).includes(f));
+  const saved = (html, was) => ({ ts: 1, page: { path: 'b.html' }, edits: { t: { html } }, more: { t: { was } } });
+  assert.deepEqual(holdBack(saved(`New ${map}`, `Old ${map}`), may).held, []);
+  assert.deepEqual(holdBack(saved(`New ${bad}`, `Old ${map}`), may).held, ['t']);
+  // what the browser kept is not taken at its word: the file decides
+  const plan = (html, was) => planSet({ copies: [holdBack(saved(html, was), may).copy], files: new Map([['b.html', 'sha']]), read: async () => `<div data-cms="t">Old ${map}</div>`, mayHold: may });
+  const good = await plan(`New ${map}`, `Old ${map}`);
+  assert.equal(good.files.length, 1);
+  const lie = await plan(`New ${bad}`, `Old ${map}${bad}`);
+  assert.deepEqual([lie.files.length, lie.left.map(l => l.reason)], [0, ['not_in_file']]);
+});

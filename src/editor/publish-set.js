@@ -183,7 +183,7 @@ function uploadName(path) {
  *   ok:        true when there is no conflict, nothing blocked and nothing over:
  *              only then may anything be written
  */
-export async function planSet({ copies, files, complete = true, read, readList = null, answers = [], pictures = [], maxFiles = SET_FILES_MAX, onStep = () => {} }) {
+export async function planSet({ copies, files, complete = true, read, readList = null, answers = [], pictures = [], maxFiles = SET_FILES_MAX, onStep = () => {}, mayHold = () => true }) {
   const left = [], dropped = [], conflicts = [], blocked = [], published = [], unread = [];
   const going = [], waiting = [];   // the values in the commit, and those of changes not in it
   const id = (path, key) => `${path}\u0000${key}`;
@@ -246,6 +246,8 @@ export async function planSet({ copies, files, complete = true, read, readList =
       if (pictureGone(p)) { leave(path, p, 'picture_gone'); out(); continue; }
       const theirs = f.inner ? got.text.slice(f.inner.start, f.inner.end) : null;
       const mine = typeof p.entry.html === 'string' ? p.entry.html : null;
+      // What a restore would not put back is not published either, unless the page's own file has it there (a video, a map).
+      if (mine !== null && !mayHold(mine, theirs || '', path)) { leave(path, p, 'not_in_file'); out(); continue; }
       const sameFile = !!p.sha && p.sha === files.get(path);
       if (p.was !== undefined && !sameFile && theirs !== p.was && theirs !== mine) {
         const a = answered.get(id(path, p.key));
@@ -359,7 +361,7 @@ export async function planSet({ copies, files, complete = true, read, readList =
  *   onStep:  told { step: 'reading' | 'checking' | 'saving' | 'again', pages } (setStepText)
  *   wait:    how the pause before another try is taken (handed in for tests)
  */
-export async function publishSet({ gh, repo, branch, copies, pictures = [], answers = [], message, readList = null, maxFiles = SET_FILES_MAX, tries = SET_TRIES, onStep = () => {}, wait = (ms) => new Promise(r => setTimeout(r, ms)) }) {
+export async function publishSet({ gh, repo, branch, copies, pictures = [], answers = [], message, readList = null, mayHold, maxFiles = SET_FILES_MAX, tries = SET_TRIES, onStep = () => {}, wait = (ms) => new Promise(r => setTimeout(r, ms)) }) {
   if (typeof message !== 'string' && typeof message !== 'function') throw new TypeError('publishSet needs the commit message');
   const sent = new Map();    // pictures already sent, by path: a second try sends none twice
   const texts = new Map();   // files already read, by the sha of their content: a second try reads only what changed
@@ -379,7 +381,7 @@ export async function publishSet({ gh, repo, branch, copies, pictures = [], answ
         throw err;
       }
     };
-    const plan = await planSet({ copies, files, complete: !(listing && listing.truncated), read, readList, answers, pictures, maxFiles, onStep });
+    const plan = await planSet({ copies, files, complete: !(listing && listing.truncated), read, readList, mayHold, answers, pictures, maxFiles, onStep });
     const all = [...plan.pictures.send, ...plan.files];
     if (!plan.ok || !all.length) return { ...plan, commit: null, head: head.sha, tries: attempt };
     onStep({ step: 'saving', pages: plan.files.length });

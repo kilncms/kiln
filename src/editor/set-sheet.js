@@ -104,6 +104,7 @@ const LEFT_WHY = {
   not_utf8: 'its page is not saved as plain text Kiln can write',
   no_page: 'Kiln does not know which file it belongs to',
   picture_gone: 'this browser no longer holds the picture it added',
+  not_in_file: 'it holds code that the page’s file does not have there',
 };
 
 /** The line when a set is done: "Published 3 pages as one change. 1 edit is still waiting: …". */
@@ -146,7 +147,7 @@ export function setTheirsOrMine({ part, page, theirs, mine } = {}) {
 
 /**
  * A saved copy of a page that is not open, with every HTML value that fails
- * `safe` taken out. Those stay waiting in storage and are not published.
+ * `safe(value, what the part held before)` taken out. Those stay waiting in storage and are not published.
  * Returns { copy, held: [key] }; `copy` is null when nothing is left to send.
  */
 export function holdBack(saved, safe) {
@@ -156,7 +157,7 @@ export function holdBack(saved, safe) {
     if (!e || typeof e !== 'object') continue;
     const values = [e.html, ...(e.attrs && typeof e.attrs === 'object' ? Object.values(e.attrs) : [])];
     let ok = true;
-    try { ok = (e.html === undefined || typeof e.html === 'string') && safe(e.html); } catch { ok = false; }
+    try { ok = (e.html === undefined || typeof e.html === 'string') && safe(e.html, saved.more?.[key]?.was); } catch { ok = false; }
     if (ok && e.attrs) ok = values.slice(1).every(v => typeof v === 'string' && !/^\s*(javascript|vbscript|data:text\/html)/i.test(v));
     if (ok) edits[key] = e; else held.push(key);
   }
