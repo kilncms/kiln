@@ -12,7 +12,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-import { planBlocks, carriedClass } from '../src/editor/keep-blocks.js';
+import { planBlocks, carriedClass, classBack } from '../src/editor/keep-blocks.js';
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const main = readFileSync(path.join(ROOT, 'src', 'editor', 'main.js'), 'utf8');
@@ -115,4 +115,19 @@ test('keep-blocks: the editor writes a list\'s HTML through writeBlocks, never w
   assert.ok(decorate.indexOf("el.classList.add('kiln-field');") < decorate.indexOf('if (decorated.has(el)) return;'), 'marked before the guard');
   // the handler reads the field's name when it is pressed: a part un-made and made editable again under another name works, and an un-made one is left alone
   assert.match(decorate, /const key = el\.getAttribute\('data-cms'\);\s*\n\s*if \(!key\) return;/);
+});
+
+test('keep-blocks: a version in which only a class of a block differs puts that class back', () => {
+  // the version had the block marked, the file has not
+  assert.deepEqual(classBack('card', 'card visible', 'card featured'), { file: 'card featured', live: 'card visible featured' });
+  // the file has it marked, the version had not; what a script added on this visit stays on the page only
+  assert.deepEqual(classBack('card featured', 'card featured visible', 'card'), { file: 'card', live: 'card visible' });
+  assert.deepEqual(classBack('on', 'on', ''), { file: '', live: '' });
+});
+
+test('keep-blocks: what the site\'s scripts did on this visit is not taken for a class of the version', () => {
+  assert.equal(classBack('card', 'card visible', 'card visible'), null);   // kept with a visit's state in it
+  assert.equal(classBack('card hidden', 'card', 'card'), null);            // a script took it off, in both
+  assert.equal(classBack('card', 'card visible kiln-repeat-item', 'card kiln-repeat-item'), null);
+  assert.equal(classBack('card', 'card', 'card'), null);
 });

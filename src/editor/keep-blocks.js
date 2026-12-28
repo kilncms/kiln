@@ -23,7 +23,7 @@
  * planBlocks and carriedClass are pure and tested in node; the rest needs a page.
  */
 
-import { fileTrue, noteAsWritten } from './file-state.js';
+import { fileTrue, noteAsWritten, fileFor, noteAs, pairTrees } from './file-state.js';
 
 const KEPT_MAX = 80;   // blocks kept aside per list
 let aside = new WeakMap();   // list element → blocks taken off the page, oldest first
@@ -86,6 +86,36 @@ export function carriedClass(fresh, ...others) {
     extra = extra ? extra.filter(w => more.includes(w)) : more;
   }
   return extra && extra.length ? [...mine, ...extra].join(' ') : null;
+}
+
+/**
+ * A block that stays the element it is, in a version whose classes are other
+ * ones: what its class attribute becomes. `file` is what the file has now,
+ * `live` what is on the page, `want` what the version says. A class that is in
+ * the version and on the page but not in the file (or the other way round) is
+ * what the site's scripts did on this visit, and stays theirs.
+ * Returns { file, live }, or null when nothing changes.
+ */
+export function classBack(file, live, want) {
+  const inFile = words(file), onPage = words(live), wanted = words(want);
+  const add = wanted.filter(w => !inFile.includes(w) && !onPage.includes(w) && !w.startsWith('kiln-'));
+  const drop = inFile.filter(w => !wanted.includes(w) && onPage.includes(w));
+  if (!add.length && !drop.length) return null;
+  const turn = (list) => [...list.filter(w => !drop.includes(w)), ...add].join(' ');
+  return { file: turn(inFile), live: turn(onPage) };
+}
+
+/** The classes of `want` (a block as the version has it) put on `live`, the same block on the page. */
+function takeClasses(live, want) {
+  for (const [el, as] of pairTrees(live, want, parts)) {
+    const file = fileFor(el);
+    if (!file) continue;   // not known what the file says: nothing to tell a script's class by
+    const now = classBack(file.getAttribute('class'), el.getAttribute('class'), as.getAttribute('class'));
+    if (!now) continue;
+    const said = file.cloneNode(false);
+    for (const [to, cls] of [[said, now.file], [el, now.live]]) if (cls) to.setAttribute('class', cls); else to.removeAttribute('class');
+    noteAs(el, said);
+  }
 }
 
 const CHROME = '.kiln-item-ctl, .kiln-ctl-cell, .kiln-repeat-add';
@@ -165,8 +195,8 @@ export function writeBlocks(list, html, tidy) {
   const out = [...want.childNodes].map((node) => {
     if (node.nodeType !== 1) return node;
     const p = plan[i++];
-    if (p.from === 'live') { usedLive.add(p.at); return live[p.at]; }
-    if (p.from === 'kept') { usedKept.add(p.at); return kept[p.at]; }
+    if (p.from === 'live') { usedLive.add(p.at); takeClasses(live[p.at], node); return live[p.at]; }
+    if (p.from === 'kept') { usedKept.add(p.at); takeClasses(kept[p.at], node); return kept[p.at]; }
     // A new element: what `html` says of it is what the file would say. Noted
     // before it is given the classes the site's scripts gave its neighbours.
     noteAsWritten(node);
