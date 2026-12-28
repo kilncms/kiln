@@ -8706,7 +8706,7 @@ const browser = await engine.launch();
 // there is counted at the end of the pass. Names that lead nowhere (.invalid, .example) are the passes' own stand-ins,
 // and the hosts named here are answered by a pass or are what it puts on the page to look at.
 const outside = [];
-const ANSWERED_HERE = /(^|\.)(invalid|example|example\.(com|org|net)|api\.github\.com|raw\.githubusercontent\.com|youtube\.com|youtube-nocookie\.com|vimeo\.com|google\.com)$/;
+const ANSWERED_HERE = /(^|\.)(invalid|example|example\.(com|org|net)|api\.github\.com|raw\.githubusercontent\.com|youtube\.com|youtube-nocookie\.com|vimeo\.com|google\.com|calendly\.com|instagram\.com)$/;
 const openContext = browser.newContext.bind(browser);
 browser.newContext = async (...args) => {
   const context = await openContext(...args);
