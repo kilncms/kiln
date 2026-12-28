@@ -1862,7 +1862,7 @@ async function runListsAndLinks(browser, size) {
 
   const body = page.locator('p[data-cms]').filter({ hasText: /\w{4}/ }).nth(1);
   await open(body);
-  for (const [typed, want] of [['muskratandrorke.com', 'https://muskratandrorke.com'], ['www.example.com/page', 'https://www.example.com/page'], ['pat@example.com', 'mailto:pat@example.com'], ['about.html', 'about.html'], ['/about', '/about']]) {
+  for (const [typed, want] of [['example.com', 'https://example.com'], ['www.example.com/page', 'https://www.example.com/page'], ['pat@example.com', 'mailto:pat@example.com'], ['about.html', 'about.html'], ['/about', '/about']]) {
     await body.evaluate((el) => {
       el.querySelectorAll('a').forEach(a => a.replaceWith(...a.childNodes));
       el.normalize();
@@ -2041,7 +2041,7 @@ async function runWriting(browser, size) {
   let has = await inOwn(17, 17, '+!');
   check(scope, 'a letter typed beside a colored word: the color stays, and what a script wrote does not come along', COLOR.test(has) && has.endsWith('daily!'), has);
   has = await inOwn(12, 17, 'bold');
-  check(scope, 'B on a word of a heading makes it lighter, and it stays so', BROWSER === 'firefox' || (/font-weight: ?normal/.test(has) && COLOR.test(has)), has);
+  if (BROWSER !== 'firefox') check(scope, 'B on a word of a heading makes it lighter, and it stays so', /font-weight: ?normal/.test(has) && COLOR.test(has), has);   // Firefox writes it another way
   has = await inOwn(0, 18, 'removeFormat');
   check(scope, 'Clear takes the look off', has === 'Fresh bread daily!', has);
   // the words of that heading, pasted into a text of several paragraphs, are words there (Safari, driven, would write to the clipboard of the person whose computer this is)
@@ -2152,6 +2152,7 @@ async function runPasting(browser, size) {
   check(scope, 'words cut out of a part and pasted back are as they were', /^(?:<p>)?One <span class="kw-own">styled<\/span> word(?:<\/p>)?<p>Two<\/p>$/.test(back), back);
   }
   // one Undo takes a paste back whole
+  // (only Chromium lets a program make up a paste, so it is looked at there)
   const again = await open('pasting_undo', null);
   await page.keyboard.press('Enter');
   if (BROWSER === 'chromium') {
@@ -4009,12 +4010,12 @@ async function runGenerated(browser, size) {
   const tail = '<script src="/assets/kiln-config.js"></script><script src="/assets/kiln.js" defer></script>';
   const nav = `<header><strong>Remembrance</strong><a href="${AT}">Home</a><a href="${AT}about/">About</a><a href="/kiln.html">Sign in</a></header>`;
   const pages = {
-    [AT]: `<!doctype html><html lang="en"><head>${head}<title>Week of Remembrance</title></head><body>${nav}<main>
-      <h1 data-kiln-source="src/content/site/home.md#/frontmatter/heading">Week of Remembrance</h1>
+    [AT]: `<!doctype html><html lang="en"><head>${head}<title>Week of Welcome</title></head><body>${nav}<main>
+      <h1 data-kiln-source="src/content/site/home.md#/frontmatter/heading">Week of Welcome</h1>
       <p data-kiln-source="src/content/site/home.md#/frontmatter/intro">Three gatherings, one week.</p>
       <article><h3 data-kiln-source="${ONE}#/frontmatter/title">Interfaith Worship Service</h3>
       <time data-kiln-source="${ONE}#/frontmatter/start?type=time">18:00</time>
-      <p data-kiln-source="${ONE}#/frontmatter/venue">Big Bethel AME</p>
+      <p data-kiln-source="${ONE}#/frontmatter/venue">Hill Chapel</p>
       <a href="${AT}events/one/">Details</a></article></main>${tail}</body></html>`,
     [`${AT}about/`]: `<!doctype html><html lang="en"><head>${head}<title>About the week</title></head><body>${nav}<main><h1>About the week</h1><p>Seven days, open to everyone.</p></main>${tail}</body></html>`,
     [`${AT}events/one/`]: `<!doctype html><html lang="en"><head>${head}<title>Interfaith Worship Service</title></head><body>${nav}<main><h1 data-kiln-source="${ONE}#/frontmatter/title">Interfaith Worship Service</h1></main>${tail}</body></html>`,
@@ -4111,11 +4112,11 @@ async function runGenerated(browser, size) {
     await retitle(page, 'The editor renamed this');
     const venue = page.locator(`[data-kiln-source="${ONE}#/frontmatter/venue"]`);
     await press(venue); await page.waitForTimeout(200);
-    await page.keyboard.press(process.platform === 'darwin' ? 'Meta+A' : 'Control+A'); await page.keyboard.type('Ebenezer Baptist');
+    await page.keyboard.press(process.platform === 'darwin' ? 'Meta+A' : 'Control+A'); await page.keyboard.type('River Chapel');
     await press(page.locator('#kiln-toolbar .kiln-tb-save')); await page.waitForTimeout(200);
     await publish(page);
     const first = worker.commits[0]?.edits || [];
-    check(scope, 'each edit says what its field showed when the page was read', first.length === 2 && first[0].was === 'Interfaith Worship Service' && first[1].was === 'Big Bethel AME', JSON.stringify(first.map(e => e.was)));
+    check(scope, 'each edit says what its field showed when the page was read', first.length === 2 && first[0].was === 'Interfaith Worship Service' && first[1].was === 'Hill Chapel', JSON.stringify(first.map(e => e.was)));
     const words = await dialogWords(page);
     check(scope, 'a field someone else changed is asked about, with theirs and yours', /Someone else changed this/.test(words) && /Theirs\s+The owner renamed this/.test(words) && /Yours\s+The editor renamed this/.test(words), words.replace(/\s+/g, ' ').slice(0, 160));
     check(scope, 'its two buttons say what they do', (await page.locator('#kiln-which-theirs').innerText().catch(() => '')) === 'Keep theirs' && (await page.locator('#kiln-which-mine').innerText().catch(() => '')) === 'Use mine');
@@ -4197,8 +4198,8 @@ async function runGenerated(browser, size) {
     await page.keyboard.press('End'); await page.keyboard.type(' Hall');
     await page.keyboard.press('Escape'); await page.waitForTimeout(150);
     const back = await focused(page);
-    check(scope, 'keyboard: Esc throws the typing away and the keyboard stays on the part', back.src === VENUE && back.role === 'button' && !back.editing && back.label === 'Edit Venue: Big Bethel AME'
-      && (await page.locator(`[data-kiln-source="${VENUE}"]`).textContent()) === 'Big Bethel AME' && !(await page.locator('#kiln-toolbar').count()), JSON.stringify({ venue, back }));
+    check(scope, 'keyboard: Esc throws the typing away and the keyboard stays on the part', back.src === VENUE && back.role === 'button' && !back.editing && back.label === 'Edit Venue: Hill Chapel'
+      && (await page.locator(`[data-kiln-source="${VENUE}"]`).textContent()) === 'Hill Chapel' && !(await page.locator('#kiln-toolbar').count()), JSON.stringify({ venue, back }));
     await publish(page);
     const sent = JSON.stringify(worker.commits);
     check(scope, 'keyboard: what is published is the typed words, nothing the editor added for the keyboard', worker.commits.length === 1 && /Interfaith Worship Service at noon/.test(sent) && !/tabindex|aria-|data-kiln-focus|role/.test(sent), sent.slice(0, 200));
@@ -4957,23 +4958,23 @@ async function runOwner(browser, size) {
       if (p === '/auth/login') {
         w.logins.push(Object.fromEntries(u.searchParams));
         w.known.add(S4);
-        return route.fulfill({ status: 302, headers: { Location: `${ORIGIN}${u.searchParams.get('return_to') || '/'}#${new URLSearchParams({ 'kiln-owner': S4, 'kiln-login': 'erik', 'kiln-exp': String(Date.now() + 180 * DAY) })}` } });
+        return route.fulfill({ status: 302, headers: { Location: `${ORIGIN}${u.searchParams.get('return_to') || '/'}#${new URLSearchParams({ 'kiln-owner': S4, 'kiln-login': 'robin', 'kiln-exp': String(Date.now() + 180 * DAY) })}` } });
       }
       if (p === '/auth/adopt') {
         w.adopt.push(JSON.parse(req.postData() || '{}'));
         if (!ownerSessions) return json({ error: 'Not Found' }, 404);
         w.known.add(S2);
-        return json({ ok: true, session: S2, login: 'erik', exp: Date.now() + 180 * DAY });
+        return json({ ok: true, session: S2, login: 'robin', exp: Date.now() + 180 * DAY });
       }
       if (p === '/auth/logout') { w.logout.push(session); w.known.delete(session); return json({ ok: true }); }
       if (p === '/auth/session' && w.sessionAnswer) return json(w.sessionAnswer.body, w.sessionAnswer.status);
-      if (p === '/auth/session') return signedIn ? json({ ok: true, role: 'owner', login: 'erik', repo: REPO, exp: Date.now() + 180 * DAY }) : json({ code: 'signin_ended' }, 401);
+      if (p === '/auth/session') return signedIn ? json({ ok: true, role: 'owner', login: 'robin', repo: REPO, exp: Date.now() + 180 * DAY }) : json({ code: 'signin_ended' }, 401);
       if (!signedIn && !(u.origin === WORKER && h.authorization === 'Bearer ghu_old')) return json({ code: 'signin_ended' }, 401);
       if (p === '/presence') return json({ ok: true, others: [], online: [], scope: null });
       if (p === '/admin/people') { w.people.push(session); return json({ ok: true, googleConfigured: true, people: [] }); }
       if (!p.startsWith('/gh/')) return json({ ok: true, items: [], comments: [], suggestions: [], schedules: [] });
       if (u.origin === WORKER) w.gh.push({ path: p, session });
-      if (p === '/gh/user') return json({ login: 'erik' });
+      if (p === '/gh/user') return json({ login: 'robin' });
       if (p === `/gh/repos/${REPO}/contents/${file}`) {
         if (req.method() === 'GET') return json({ sha: w.sha, content: Buffer.from(w.current).toString('base64') });
         const body = JSON.parse(req.postData());
@@ -5023,7 +5024,7 @@ async function runOwner(browser, size) {
   // ── a new sign-in: the worker comes back with a session ────────────────────
   {
     const { context, page, w, errors } = await open();
-    await page.goto(`${URL_ARG}#${new URLSearchParams({ 'kiln-owner': S1, 'kiln-login': 'erik', 'kiln-exp': String(Date.now() + 180 * DAY) })}`, { waitUntil: 'load' });
+    await page.goto(`${URL_ARG}#${new URLSearchParams({ 'kiln-owner': S1, 'kiln-login': 'robin', 'kiln-exp': String(Date.now() + 180 * DAY) })}`, { waitUntil: 'load' });
     // Nobody pressed a sign-in button in this browser: the page asks, and holds nothing until it is told yes.
     const ask = page.locator('#kiln-entry');
     check(scope, 'a sign-in nobody asked for here is asked about first', /Sign in to edit\?/.test(await words(ask)) && (await stored(page)) === null && (await page.locator('#kiln-fab').count()) === 0, await words(ask));
@@ -5032,12 +5033,12 @@ async function runOwner(browser, size) {
     await ask.waitFor({ state: 'detached', timeout: 8000 }).catch(() => {});   // the page loads again
     check(scope, 'Not now leaves the page as a visitor sees it', (await ask.count()) === 0 && (await stored(page)) === null);
     await page.goto('about:blank');
-    await page.goto(`${URL_ARG}#${new URLSearchParams({ 'kiln-owner': S1, 'kiln-login': 'erik', 'kiln-exp': String(Date.now() + 180 * DAY) })}`, { waitUntil: 'load' });
+    await page.goto(`${URL_ARG}#${new URLSearchParams({ 'kiln-owner': S1, 'kiln-login': 'robin', 'kiln-exp': String(Date.now() + 180 * DAY) })}`, { waitUntil: 'load' });
     await press(page, ask.getByRole('button', { name: /^Sign in/ }));
     await started(page);
     const kept = await stored(page);
     check(scope, 'the editor starts for the owner signed in with a session', (await page.locator('#kiln-fab').count()) === 1);
-    check(scope, 'the browser keeps the session, the name and the repository, and no GitHub token', JSON.stringify(Object.keys(kept || {}).sort()) === '["exp","login","repo","session"]' && kept.session === S1 && kept.repo === REPO && kept.login === 'erik', JSON.stringify(kept));
+    check(scope, 'the browser keeps the session, the name and the repository, and no GitHub token', JSON.stringify(Object.keys(kept || {}).sort()) === '["exp","login","repo","session"]' && kept.session === S1 && kept.repo === REPO && kept.login === 'robin', JSON.stringify(kept));
     check(scope, 'no token in the address, in localStorage or in sessionStorage, and the address is cleaned', !(await tokenAnywhere(page)) && !/kiln-/.test(page.url()), page.url());
     await editAndPublish(page, ' Owner words');
     check(scope, 'an edit is published through the worker', w.puts.length === 1 && Buffer.from(w.puts[0].content, 'base64').toString().includes('Owner words'), `${w.puts.length} writes`);
@@ -5057,7 +5058,7 @@ async function runOwner(browser, size) {
     w.known.add(S3);
     await page.evaluate(() => localStorage.setItem('kiln_began', Date.now()));   // as a press on a sign-in button leaves it
     await page.goto('about:blank');
-    await page.goto(`${URL_ARG}#${new URLSearchParams({ 'kiln-owner': S3, 'kiln-login': 'erik', 'kiln-exp': String(Date.now() + 180 * DAY) })}`, { waitUntil: 'load' });
+    await page.goto(`${URL_ARG}#${new URLSearchParams({ 'kiln-owner': S3, 'kiln-login': 'robin', 'kiln-exp': String(Date.now() + 180 * DAY) })}`, { waitUntil: 'load' });
     await started(page);
     w.known.delete(S3);
     const heading = await editAndPublish(page, ' Kept words');
@@ -5072,7 +5073,7 @@ async function runOwner(browser, size) {
 
   // ── page load with a session the worker no longer has ──────────────────────
   {
-    const { context, page, w } = await open({ seed: { session: '9'.repeat(64), login: 'erik', repo: REPO, exp: Date.now() + DAY } });
+    const { context, page, w } = await open({ seed: { session: '9'.repeat(64), login: 'robin', repo: REPO, exp: Date.now() + DAY } });
     await page.goto(URL_ARG, { waitUntil: 'load' });
     const notice = page.locator('#kiln-notice');
     await notice.waitFor({ state: 'visible', timeout: 15000 }).catch(() => {});
@@ -5089,7 +5090,7 @@ async function runOwner(browser, size) {
 
   // ── page load while GitHub is out of the worker's reach, or this address is refused: the session is kept ──
   for (const [status, code] of [[503, 'github_unreachable'], [403, 'owner_origin']]) {
-    const { context, page, w } = await open({ seed: { session: S1, login: 'erik', repo: REPO, exp: Date.now() + DAY } });
+    const { context, page, w } = await open({ seed: { session: S1, login: 'robin', repo: REPO, exp: Date.now() + DAY } });
     w.sessionAnswer = { status, body: { code, error: 'Not now.' } };
     await page.goto(URL_ARG, { waitUntil: 'load' });
     const notice = page.locator('#kiln-notice');
@@ -5129,6 +5130,15 @@ async function runOwner(browser, size) {
   }
 }
 
+/** The width and height a JPEG says it has, read from its own header. */
+function jpegSize(b) {
+  for (let i = 2; i + 9 < b.length && b[i] === 0xff;) {
+    if (b[i + 1] >= 0xc0 && b[i + 1] <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(b[i + 1])) return { height: b[i + 5] * 256 + b[i + 6], width: b[i + 7] * 256 + b[i + 8] };
+    i += 2 + b[i + 2] * 256 + b[i + 3];
+  }
+  return null;
+}
+
 /**
  * The page opened by an invited editor on a real (not sandbox) site, or with
  * `sandbox` by a visitor of the demo. The worker is played here: `w.current`
@@ -5140,7 +5150,7 @@ async function asInvited(browser, size, source, { keys = [], scopeMode = null, s
   const b64 = (text) => Buffer.from(text).toString('base64');
   const context = await browser.newContext({ viewport: size, isMobile: phone, hasTouch: phone });
   // `owner`: signed in as the site's owner. `site`: its other pages, path → text, for what reads them all.
-  await context.addInitScript(([repo, signedIn, owner]) => { try { if (owner) localStorage.setItem('kiln_admin', JSON.stringify({ session: 'a'.repeat(64), login: 'erik', repo, exp: Date.now() + 9e9 })); else if (signedIn) localStorage.setItem('kiln_editor', JSON.stringify({ session: 'a'.repeat(64), name: 'Sam', repo, role: 'editor' })); localStorage.setItem('kiln_guide', '1'); } catch { /* ignore */ } }, [REPO, !sandbox, owner]);
+  await context.addInitScript(([repo, signedIn, owner]) => { try { if (owner) localStorage.setItem('kiln_admin', JSON.stringify({ session: 'a'.repeat(64), login: 'robin', repo, exp: Date.now() + 9e9 })); else if (signedIn) localStorage.setItem('kiln_editor', JSON.stringify({ session: 'a'.repeat(64), name: 'Sam', repo, role: 'editor' })); localStorage.setItem('kiln_guide', '1'); } catch { /* ignore */ } }, [REPO, !sandbox, owner]);
   const w = { puts: [], current: source, files: new Map(Object.entries(site || {}).map(([p, t]) => [p, Buffer.from(t)])), blobs: [], tree: [], commits: [] };
   await context.route('**/*', async (route) => {
     const req = route.request(), u = new URL(req.url());
@@ -5155,7 +5165,7 @@ async function asInvited(browser, size, source, { keys = [], scopeMode = null, s
     if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: { 'Access-Control-Allow-Origin': ORIGIN, 'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-Kiln-Session', 'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE' } });
     if (p === '/presence') return json({ ok: true, others: [], online: [], scope: { paths: [''], keys, features: ['pagesettings', 'history', 'draft', 'makeeditable'], mode: scopeMode } });
     if (p === '/healthz') return json({ ok: true, modes: ['html', 'source'], adapters: ['astro'], ...(owner && { ownerSessions: true }) });
-    if (owner && p === '/auth/session') return json({ ok: true, login: 'erik', exp: Date.now() + 9e9 });
+    if (owner && p === '/auth/session') return json({ ok: true, login: 'robin', exp: Date.now() + 9e9 });
     if (site && req.method() === 'GET' && p.startsWith(`/gh/repos/${REPO}/git/trees/`)) return json({ tree: [{ type: 'blob', path: file, sha: `sha${w.puts.length}` }, ...[...w.files].map(([path, b]) => ({ type: 'blob', path, sha: `f${path}${b.length}` }))] });
     if (site && req.method() === 'GET' && w.files.has(p.slice(`/gh/repos/${REPO}/contents/`.length))) { const path = p.slice(`/gh/repos/${REPO}/contents/`.length), b = w.files.get(path); return json({ sha: `f${path}${b.length}`, content: b.toString('base64') }); }
     if (p === `/gh/repos/${REPO}/contents/${file}`) {
@@ -6392,7 +6402,7 @@ async function runForms(browser, size) {
       real.addEventListener('scroll', () => kb.dispatchEvent(new Event('scroll')));
       Object.defineProperty(window, 'visualViewport', { configurable: true, get: () => kb });
       window.__uiKeyboard = (px) => { up = px; kb.dispatchEvent(new Event('resize')); };
-    }, [{ session: S1, login: 'erik', repo: REPO, exp: Date.now() + 180 * DAY }, phone]);
+    }, [{ session: S1, login: 'robin', repo: REPO, exp: Date.now() + 180 * DAY }, phone]);
     const w = { answer, gets: 0, posts: [], backs: [], checks: [], kept: [], told: [], conflicts: [], elsewhere: null, failPut: false, failOff: 0, clock: 100, refusal: null, formsHost: [], puts: [], blocked: [], dialogs: [], current: start || source, sha: 'sha0' };
     await context.route('**/*', async (route) => {
       const req = route.request();
@@ -6415,7 +6425,7 @@ async function runForms(browser, size) {
       if (req.headers()['x-kiln-session'] !== S1) return json({ code: 'signin_ended' }, 401);
       // The service says forms are on in its answer about the session, and says nothing of them when they are off.
       const formsOn = w.answer.status === 200 && w.answer.body.on === true;
-      if (p === '/auth/session') return json({ ok: true, role: 'owner', login: 'erik', repo: REPO, exp: Date.now() + 180 * DAY, ...(formsOn ? { forms: true } : {}) });
+      if (p === '/auth/session') return json({ ok: true, role: 'owner', login: 'robin', repo: REPO, exp: Date.now() + 180 * DAY, ...(formsOn ? { forms: true } : {}) });
       if (p === '/editor/forms' && req.method() === 'GET') { w.gets++; return json(formsOn ? { ...w.answer.body, forms: [...(w.answer.body.forms || []), ...w.kept] } : w.answer.body, w.answer.status); }
       if (p === '/editor/forms' && req.method() === 'POST') {
         const body = JSON.parse(req.postData() || '{}');
@@ -6457,7 +6467,7 @@ async function runForms(browser, size) {
       }
       if (p === '/presence') return json({ ok: true, others: [], online: [], scope: null });
       if (!p.startsWith('/gh/')) return json({ ok: true, items: [], comments: [], suggestions: [], schedules: [] });
-      if (p === '/gh/user') return json({ login: 'erik' });
+      if (p === '/gh/user') return json({ login: 'robin' });
       if (p === `/gh/repos/${REPO}/contents/${file}`) {
         if (req.method() === 'GET') return json({ sha: w.sha, content: Buffer.from(w.current).toString('base64') });
         if (w.failPut) return json({ message: 'Server Error' }, 500);   // the page's own save fails
@@ -6979,7 +6989,7 @@ async function ownSite(browser, size, { files, css = '', name = 'own', more = nu
   const w = { files, trees: [], puts: [], site: [], blocked: [], errors: [] };
   const context = await browser.newContext({ viewport: size, isMobile: phone, hasTouch: phone });
   if (invited) await context.addInitScript((repo) => { try { localStorage.setItem('kiln_guide', '1'); localStorage.setItem('kiln_editor', JSON.stringify({ session: 'a'.repeat(64), name: 'Sam', repo, role: 'editor' })); } catch { /* ignore */ } }, REPO);
-  else await context.addInitScript(([S, repo]) => { try { localStorage.setItem('kiln_guide', '1'); localStorage.setItem('kiln_admin', JSON.stringify({ session: S, login: 'erik', repo, exp: Date.now() + 9e9 })); } catch { /* ignore */ } }, [S, REPO]);
+  else await context.addInitScript(([S, repo]) => { try { localStorage.setItem('kiln_guide', '1'); localStorage.setItem('kiln_admin', JSON.stringify({ session: S, login: 'robin', repo, exp: Date.now() + 9e9 })); } catch { /* ignore */ } }, [S, REPO]);
   await context.route('**/*', async (route) => {
     const req = route.request(), u = new URL(req.url()), m = req.method(), p = decodeURIComponent(u.pathname);
     const json = (body, status = 200) => route.fulfill({ status, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': ORIGIN }, body: JSON.stringify(body) });
@@ -6999,7 +7009,7 @@ async function ownSite(browser, size, { files, css = '', name = 'own', more = nu
     const told = await service?.({ p, m, req, json, w, WORKER });   // what this pass has the service answer for itself
     if (told) return told;
     if (p === '/healthz') return json({ ok: true, modes: ['html', 'source'], adapters: ['astro'], ownerSessions: true });
-    if (p === '/auth/session') return json({ ok: true, role: 'owner', login: 'erik', repo: REPO, exp: Date.now() + 9e9 });
+    if (p === '/auth/session') return json({ ok: true, role: 'owner', login: 'robin', repo: REPO, exp: Date.now() + 9e9 });
     if (p === '/presence') return json({ ok: true, others: [], online: [], scope: null });
     if (!p.startsWith('/gh/')) return json({ ok: true, items: [], comments: [], suggestions: [], schedules: [], people: [] });
     const at = `/gh/repos/${REPO}`;
@@ -7012,7 +7022,7 @@ async function ownSite(browser, size, { files, css = '', name = 'own', more = nu
       w.puts.push({ path: f, message: body.message, text: w.files[f] });
       return json({ commit: { sha: `put${w.puts.length}` }, content: { sha: `s${w.files[f].length}` } });
     }
-    if (p === '/gh/user') return json({ login: 'erik' });
+    if (p === '/gh/user') return json({ login: 'robin' });
     if (p.startsWith(`${at}/contents/`)) { const f = w.files[p.slice(`${at}/contents/`.length)]; return f ? json({ sha: `s${f.length}`, content: Buffer.from(f).toString('base64'), encoding: 'base64' }) : json({ message: 'Not Found' }, 404); }
     if (p === `${at}/git/ref/heads/main`) return json({ object: { sha: 'head' } });
     if (p.startsWith(`${at}/git/commits/`) && m === 'GET') return json({ sha: 'head', tree: { sha: 'tree' } });
@@ -7117,8 +7127,9 @@ async function runPublished(browser, size) {
       await smaller(60); await smaller(60);
       await page.keyboard.press('ControlOrMeta+z'); await page.waitForTimeout(400);
       check(scope, 'a picture made smaller twice is still there after one Undo', await hero.evaluate(el => el.complete && el.naturalWidth > 0));
+      const trees = w.trees.length;
       await publish();
-      check(scope, 'and the file it names is sent with it', !lost('picture.html').length, lost('picture.html').join(', '));
+      check(scope, 'and the file it names is sent with it', w.trees.length > trees && !lost('picture.html').length, lost('picture.html').join(', '));
       // ── a card let go in the gap ──
       await go('cards.html');
       const box = await page.locator('.card').nth(0).boundingBox(), to = await page.locator('.card').nth(1).boundingBox();
@@ -7325,6 +7336,8 @@ async function runWarnings(browser, size) {
     const undo = page.locator('#kiln-undo-btn').filter({ visible: true }).first();
     if (await undo.count()) {
       await press(undo); await page.waitForTimeout(250);
+      const altNow = async () => (await page.locator('[data-cms="intro"] img').getAttribute('alt')) || '';
+      check(scope, 'one Undo takes back the heading only', (await html('sub')).replace(/<br>/g, '').trim() === '' && (await altNow()) !== '', `${await html('sub')} / ${await altNow()}`);
       await press(undo); await page.waitForTimeout(250);
       check(scope, 'Undo takes back one of these at a time', (await html('sub')).replace(/<br>/g, '').trim() === '' && ((await page.locator('[data-cms="intro"] img').getAttribute('alt')) || '') === '', `${await html('sub')} / ${await html('intro')}`);
       const redo = page.locator('#kiln-redo-btn').filter({ visible: true }).first();
@@ -7381,7 +7394,7 @@ async function runWholeSite(browser, size) {
     const bad = await modal.last().locator('button:visible, input:not([type=checkbox]):visible, select:visible, summary:visible').evaluateAll(els => els.map(e => { const r = e.getBoundingClientRect(); return { t: (e.innerText || e.getAttribute('aria-label') || e.tagName).slice(0, 24), h: Math.round(r.height), out: r.left < 0 || r.right > innerWidth + 1 }; }));
     const wide = await sideways(page);
     if (phone) check(scope, `${what}: every control is at least 40 px tall on a phone`, bad.every(x => x.h >= 40), JSON.stringify(bad.filter(x => x.h < 40)));
-    check(scope, `${what}: every control is on the screen and nothing goes sideways`, bad.every(x => !x.out) && wide.sw === wide.cw, `${JSON.stringify(bad.filter(x => x.out))} ${wide.sw}/${wide.cw} ${wide.what}`);
+    check(scope, `${what}: every control is on the screen and nothing goes sideways`, bad.every(x => !x.out) && wide.sw === wide.cw, `${JSON.stringify(bad.filter(x => x.out))} ${wide.sw}/${wide.cw} ${wide.who}`);
   };
   /** Search & jump, a word, and the entry with this name. */
   const jump = async (word, name) => {
@@ -7553,7 +7566,8 @@ async function runLook(browser, size) {
       check(scope, `${who}: one change with the page${invited ? '' : ', the sitemap'} and the picture, and nothing else`, changed.length === (invited ? 2 : 3) && !!pic && g.commits.size === 2, `${changed.join(' ')} ${g.commits.size}`);
       check(scope, `${who}: the page names the picture by its whole address`, now.includes(`<meta property="og:image" content="https://mill.example/${pic}" />`) && now.includes('summary_large_image'), now.slice(0, 900));
       const bytes = [...g.blobs.values()].find(b => b[0] === 0xff && b[1] === 0xd8);
-      check(scope, `${who}: the picture is a JPEG of the right shape and a light one`, !!bytes && bytes.length < 200000, String(bytes?.length));
+      const shape = bytes ? jpegSize(bytes) : null;
+      check(scope, `${who}: the picture is a JPEG of the right shape and a light one`, !!bytes && bytes.length < 200000 && shape?.width === 1200 && shape?.height === 630, `${bytes?.length} ${JSON.stringify(shape)}`);
       check(scope, `${who}: the service takes the page`, checkDocumentWrite(first['about.html'], now) === null, String(checkDocumentWrite(first['about.html'], now)));
       if (!invited) {
         check(scope, 'the page tells search engines to leave it out, and the sitemap does not name it', /<meta name="robots" content="noindex" \/>/.test(now) && !g.read('sitemap.xml').includes('about.html'));
@@ -7566,7 +7580,7 @@ async function runLook(browser, size) {
         await page.locator('#kiln-ps-title').fill('About the mill | The Mill');
         await press(page.locator('#kiln-ps-go'));
         await until(async () => /Saved/.test(await page.locator('#kiln-ps-status').innerText()));
-        const back = g.read('about.html').replace(/\n  <meta name="description"[^>]*>/, '').replace(/\n  <meta name="twitter:card"[^>]*>/, '');
+        const back = g.read('about.html').replace(/\n  <meta name="description"[^>]*>/, '');
         check(scope, 'shown again and without its picture, the page is as it was, and it is in the sitemap', back === first['about.html'] && /mill\.example\/about\.html/.test(g.read('sitemap.xml')), back.slice(0, 700));
       }
       check(scope, `${who}: no script errors`, w.errors.length === 0, w.errors.join(' | ').slice(0, 300));
@@ -7888,7 +7902,7 @@ async function runOldForm(browser, size) {
   const kept = [], checks = [];
   const service = ({ p, m, req, json: answer, WORKER }) => {
     const json = (body) => answer(body).then(() => true);
-    if (p === '/auth/session') return json({ ok: true, role: 'owner', login: 'erik', repo: 'acme/site', exp: Date.now() + 9e9, forms: true });
+    if (p === '/auth/session') return json({ ok: true, role: 'owner', login: 'robin', repo: 'acme/site', exp: Date.now() + 9e9, forms: true });
     if (p !== '/editor/forms') return null;
     if (m === 'GET') return json({ ok: true, on: true, forms: kept });
     const body = JSON.parse(req.postData() || '{}'), f = body.form || {};
@@ -8335,7 +8349,7 @@ async function runReact(browser, size) {
     // the text toolbar keeps to one row, also on a phone and with the most buttons it can have
     await open(page, `${HOME}#/button`);
     const tops = await page.locator('#kiln-toolbar button').evaluateAll(els => els.filter(el => el.getClientRects().length).map(el => { const r = el.getBoundingClientRect(); return Math.round(r.top + r.height / 2); }));
-    check(scope, 'the text toolbar is one row', Math.max(...tops) - Math.min(...tops) < 8, tops.join());
+    check(scope, 'the text toolbar is one row', tops.length > 1 && Math.max(...tops) - Math.min(...tops) < 8, tops.join());
     await shot('toolbar');
     await page.keyboard.press('Escape'); await page.waitForTimeout(150);
 
@@ -8680,6 +8694,19 @@ async function runReact(browser, size) {
 }
 
 const browser = await engine.launch();
+// Whatever a pass does about it itself: no browser of any pass gets outside the local server, and what one asked for
+// there is counted at the end of the pass. Names that lead nowhere (.invalid, .example) are the passes' own stand-ins,
+// and the hosts named here are answered by a pass or are what it puts on the page to look at.
+const outside = [];
+const ANSWERED_HERE = /(^|\.)(invalid|example|example\.(com|org|net)|api\.github\.com|raw\.githubusercontent\.com|youtube\.com|youtube-nocookie\.com|vimeo\.com|google\.com)$/;
+const openContext = browser.newContext.bind(browser);
+browser.newContext = async (...args) => {
+  const context = await openContext(...args);
+  const local = (u) => u.startsWith(ORIGIN) || /^(data|blob|about):/.test(u);
+  await context.route('**/*', (route) => (local(route.request().url()) ? route.continue() : route.abort()));   // a pass's own rule is asked first
+  context.on('request', (request) => { if (!local(request.url())) outside.push(sitesOwnStylesheet(request).then(own => (own ? null : request.url()), () => request.url())); });
+  return context;
+};
 const guarded = async (label, fn) => {
   if (ONLY && !label.includes(ONLY)) return;
   // What stopped it, and on what: Playwright names the element it was waiting for on a later line.
@@ -8688,6 +8715,8 @@ const guarded = async (label, fn) => {
     const waiting = said.find(l => /waiting for (locator|getBy|selector)/.test(l));
     check(label, 'ran to the end', false, `${said[0].slice(0, 700)}${waiting ? `; ${waiting.trim().slice(0, 200)}` : ''}`);
   }
+  const asked = (await Promise.all(outside.splice(0))).filter(u => { try { return u && !ANSWERED_HERE.test(new URL(u).hostname); } catch { return false; } });
+  check(label, 'nothing on the internet was asked for', !asked.length, [...new Set(asked)].slice(0, 3).join(', '));
 };
 try {
   for (const size of SIZES) {
@@ -8763,4 +8792,5 @@ try {
 console.log(lines.join('\n'));
 const total = lines.length;
 console.log(`\nui-check: ${total - failed}/${total} checks passed at ${SIZES.map(s => `${s.width}x${s.height}`).join(', ')}${failed ? ` — ${failed} FAILED` : ''}`);
-process.exit(failed ? 1 : 0);
+if (!total) console.log('Nothing was looked at: --only names no pass.');
+process.exit(failed || !total ? 1 : 0);
