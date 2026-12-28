@@ -7,7 +7,7 @@
  *   node scripts/react-try/make.mjs next|start|vite <empty folder outside the repository>
  * OLD=1: with React 18, and Next.js 14, which most apps of 2023 and 2024 have.
  */
-import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
@@ -21,7 +21,9 @@ import { NEXT_MORE, START_MORE, VITE_MORE, RADIX, EDITS, BY_HAND } from './parts
 
 const [kind, to] = process.argv.slice(2);
 if (!EDITS[kind] || !to) { console.error('node scripts/react-try/make.mjs next|start|vite <folder>'); process.exit(2); }
-const out = resolve(to);
+const out = resolve(to), repo = fileURLToPath(new URL('../../', import.meta.url));
+if (`${out}/`.startsWith(repo)) { console.error('That folder is inside the repository: name an empty one outside it.'); process.exit(2); }
+if (existsSync(out) && readdirSync(out).length && !existsSync(join(out, 'try.json'))) { console.error('That folder holds something this program did not make: name an empty one.'); process.exit(2); }
 const dist = fileURLToPath(new URL('../../dist/', import.meta.url));
 
 let files = { ...{ next: NEXT, start: START, vite: VITE }[kind] };

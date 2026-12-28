@@ -210,7 +210,7 @@ console.log(`install: ${install}`);
 let r = run(install, 10);
 if (!r.ok) { console.log(r.out.slice(-3000)); finish('skipped: it does not install as it is', 0); }
 const build = () => { for (const d of ['dist', 'out', '.next', '.output', 'node_modules/.vite']) rmSync(join(dir, d), { recursive: true, force: true }); return run('npm run build', 12); };
-const types = () => { const p = has('tsconfig.app.json') ? 'tsconfig.app.json' : has('tsconfig.json') ? 'tsconfig.json' : null; if (!p || !has('node_modules/typescript')) return null; return run(`npx tsc --noEmit -p ${p}`, 8).out.split('\n').filter(l => /error TS\d+/.test(l)).map(l => l.replace(/\(\d+,\d+\)/, '')); };
+const types = () => { const p = has('tsconfig.app.json') ? 'tsconfig.app.json' : has('tsconfig.json') ? 'tsconfig.json' : null; if (!p || !has('node_modules/typescript')) return null; const r = run(`npx tsc --noEmit -p ${p}`, 8), said = r.out.split('\n').filter(l => /error TS\d+/.test(l)).map(l => l.replace(/\(\d+,\d+\)/, '')); return r.ok || said.length ? said : ['the type check itself stopped']; };
 r = build();
 if (!r.ok) { console.log(r.out.slice(-3000)); finish('skipped: it does not build as it is', 0); }
 

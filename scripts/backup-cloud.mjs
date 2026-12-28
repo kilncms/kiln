@@ -57,7 +57,7 @@ export function kvValue(entry) {
 export const KV_PREFIXES = ['app:creds', 'people:', 'atok:', 'cmt:', 'sug:', 'sched:', 'firstseen:', 'rid:', 'rname:', 'cloudgone:',
   // the operator's cost lines and own totals; closings and renames still half done; and what a person was told already, which
   // would be sent again
-  'ops:costs', 'totals:own', 'memclose:', 'rmove:', 'regnote:', 'hostnodate:', 'domainstuck:'];
+  'ops:costs', 'totals:own', 'memclose:', 'rmove:', 'regnote:', 'regstop:', 'hostnodate:', 'domainstuck:'];
 // Those that never go by themselves: an empty answer for one is a fault, not a schedule that ran in between.
 const LASTING = /^(app:creds$|people:|rid:|rname:|cloudgone:|ops:costs$|totals:own$)/;
 const D1_NAME = { production: 'kiln-cloud', staging: 'kiln-cloud-staging', local: 'kiln-cloud-local' };

@@ -1024,6 +1024,7 @@ async function runSafetyNet(browser, size) {
   }
   // ✨: says what it is, beside the button
   const spark = page.locator('#kiln-toolbar #kiln-ai');
+  check(scope, 'the ✨ button is there to be looked at', (await spark.count()) > 0);
   if (await spark.count()) {
     await press(spark);
     await page.waitForTimeout(400);
@@ -1042,6 +1043,7 @@ async function runSafetyNet(browser, size) {
   let said = '';
   // the link button: the editor's own dialog, never the browser's box, and the edit stays open under it
   const linkBtn = page.locator('#kiln-toolbar [data-cmd="link"]');
+  check(scope, 'the link button is there to be looked at', (await linkBtn.count()) > 0);
   if (await linkBtn.count()) {
     const picked = await heading.evaluate((el) => {
       const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
@@ -1241,6 +1243,7 @@ async function runSafetyNet(browser, size) {
   await heading.scrollIntoViewIfNeeded();
   await press(heading);
   await page.waitForTimeout(350);
+  check(scope, 'the clock of a section is there to be looked at', (await page.locator('#kiln-toolbar [data-cmd="hist"]').count()) > 0);
   if (await page.locator('#kiln-toolbar [data-cmd="hist"]').count()) {
     await press(page.locator('#kiln-toolbar [data-cmd="hist"]'));
     await page.waitForTimeout(500);
@@ -1282,6 +1285,7 @@ async function runSafetyNet(browser, size) {
 
   // Settings, Top bar: the top of the page is not slid under the bar
   await item('kiln-settings');
+  check(scope, 'the top bar in Settings is there to be looked at', (await page.locator('input[name="kiln-uimode"][value="bar"]').count()) > 0);
   if (await page.locator('input[name="kiln-uimode"][value="bar"]').count()) {
     await page.locator('input[name="kiln-uimode"][value="bar"]').check();
     await press(page.locator('#kiln-set-save'));
@@ -1632,13 +1636,14 @@ async function runFirstEdits(browser, size) {
     const at = await page.locator('[data-ui-check-twin]').evaluate((f) => { const r = f.getBoundingClientRect(); return { top: Math.round(r.top), bottom: Math.round(r.bottom), vh: innerHeight }; });
     check(scope, '"Show me" brings the part that can be changed onto the screen', at.top > 0 && at.bottom < at.vh, JSON.stringify(at));
     const photo = page.locator(`[data-cms-repeat="${key}"] > .kiln-repeat-item img:not([data-cms])`).first();
+    check(scope, 'a photo is there to be looked at', (await photo.count()) > 0);
     if (await photo.count()) {
       await press(photo);
       await page.waitForTimeout(600);
       said = await line();
       check(scope, 'a picture nobody marked, in a block whose words are editable, says so', /^This picture isn’t set up to be changed here\./.test(said), said);
     }
-  } else check(scope, 'the page shows something twice, once editable and once not (nothing to check here)', true);
+  } else console.log(`  (${scope}: nothing on this page shows twice, once editable and once not, so that was not looked at)`);
 
   // ── the menu, Search & jump ────────────────────────────────────────────────
   await press(page.locator('#kiln-fab'));
@@ -1707,6 +1712,7 @@ async function runFirstEdits(browser, size) {
 
   // ── pictures in the demo ───────────────────────────────────────────────────
   const picture = page.locator('img.kiln-field[data-cms-attr="src"]').first();
+  check(scope, 'a picture is there to be looked at', (await picture.count()) > 0);
   if (await picture.count()) {
     const upload = async (file) => {
       const altWas = (await picture.getAttribute('alt')) || '';
@@ -2324,6 +2330,7 @@ async function runKeyboard(browser, size) {
     await page.evaluate(() => document.getElementById('kiln-fab').focus());
     await key('Enter');
     const invite = page.locator('#kiln-invite');
+    check(scope, 'People & access is there to be looked at', (await invite.count()) > 0);
     if (await invite.count()) {
       await invite.focus();
       await key('Enter');
@@ -2649,6 +2656,7 @@ async function runSignedIn(browser, size, opts = {}) {
   // An upload the worker will not take is turned away the moment it is picked…
   const para = page.locator('p.kiln-field:not([data-cms-plain])').first();
   let staged = false;
+  check(scope, 'a paragraph is there to be looked at', (await para.count()) > 0);
   if (await para.count()) {
     const pick = async (name, mimeType, bytes) => {
       await para.scrollIntoViewIfNeeded();
