@@ -815,6 +815,14 @@ async function zoneFor(env, name) {
   return zone ? String(zone.id) : null;
 }
 
+// Its owner pressed Stop on the set-up: the name stays theirs, and the five-minute job does not put it on the site again.
+const stoppedKey = (id) => `regstop:${id}`;
+export async function stayOff(env, siteId, name, off = true) {
+  if (!(await registerReady(env))) return;
+  const rows = (await env.kiln_cloud.prepare("SELECT id FROM registrations WHERE site_id = ? AND name = ? AND state = 'registered'").bind(siteId, name).all()).results || [];
+  for (const { id } of rows) await (off ? env.KILN.put(stoppedKey(id), '1') : env.KILN.delete(stoppedKey(id)));
+}
+
 /**
  * Onto the site (the design's step 7): the name Kiln registered becomes a
  * waiting row of the own-domain piece, marked `registered`, which the
@@ -891,6 +899,7 @@ export async function sweepRegistrations(env, { notify = null, up = () => false,
         WHERE r.state = 'registered' AND d.site_id IS NULL ORDER BY r.registered_at ASC LIMIT ?`).bind(PER_RUN).all()).results || [];
     const tell = teller(env, notify);
     for (const r of loose) {
+      if (await env.KILN.get(stoppedKey(r.id))) continue;
       const went = await ontoSite(env, r, { up });
       if (went.done) { out.onSite++; continue; }
       if (now - Number(r.registered_at || now) < TIMES.lateAfterMs) continue;

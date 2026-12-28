@@ -181,7 +181,7 @@ import {
   forwardRow, forwardsForAccount, forwardsConfirming, forwardsReady, saveForward, forgetForward, publicForward, ownsInbox, dropOtherAskings, inboxInUse, forgetInboxesOf, takeInboxLock, dropInboxLock, whatWaits, NO_CHANGE, MailError, MAIL_LIMITS,
 } from './domain-mail.js';
 import { registerReady, holderOf, registerSentence, offersForAccount, searchNames, registerName, siteRegistration, standingForAccount, publicRegistration, sweepRegistrations as sweepRegistered,
-  sweepRenewals as sweepRenewed, registrationsForAccount, leaveName, registeredFor, removedNote, registrationsForOperator, freeRow, markRegistered, handedOver } from './register.js';
+  sweepRenewals as sweepRenewed, registrationsForAccount, leaveName, registeredFor, removedNote, registrationsForOperator, freeRow, markRegistered, handedOver, stayOff } from './register.js';
 
 const GH = 'https://api.github.com';
 const UA = 'kiln-cloud';
@@ -5087,6 +5087,7 @@ export async function handleCloud(request, env, url, path, tools = {}) {
           catch (left) { console.warn(JSON.stringify({ evt: 'domain_cleanup_failed', name, zone: made.zoneId, detail: detail(left) })); }
           return failed(e, 'record');
         }
+        await stayOff(env, site.id, name, false).catch(() => {});   // one it bought here and had stopped: from now on it is kept on the site again
         const fresh = await domainRow(env, site.id);
         await tellNameServers(env, sess.account_id, site, fresh);
         await notifyOwner(env, `Kiln is setting up ${name} for ${site.repo}`, [
@@ -5143,6 +5144,7 @@ export async function handleCloud(request, env, url, path, tools = {}) {
           return json({ ok: true, domain: publicDomain(await domainRow(env, site.id)) });
         }
       }
+      if (row.registered) await stayOff(env, site.id, row.name);
       await forgetDomain(env, site.id);
       return json({ ok: true, domain: null });
     }

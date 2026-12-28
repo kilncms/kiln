@@ -561,6 +561,18 @@ test('a registered name that waits is not reminded and not put away by the domai
   assert.deepEqual(w.mails().map(m => m.subject), [`${N} is yours`]);
 });
 
+test('Stop on the set-up of a bought name is a stop: the five-minute job leaves the site without it, and the name stays its owner\'s', { skip: d1Skip }, async () => {
+  const w = world();
+  had(w.env);
+  assert.equal((await timer(w)).onSite, 1);
+  assert.equal((await all(w.env, 'SELECT name FROM domains')).length, 1);
+  const stopped = await withFetch(w.handler, async () => (await ask(w.env, '/cloud/sites/domain', 'POST', { id: 'site1', action: 'stop' })).json());
+  assert.deepEqual(stopped, { ok: true, domain: null });
+  for (let i = 0; i < 2; i++) assert.equal((await timer(w)).onSite, 0);
+  assert.equal((await all(w.env, 'SELECT name FROM domains')).length, 0);
+  assert.equal((await regs(w.env))[0].state, 'registered');
+});
+
 test('a database without migration 0016 does not break the five-minute job', { skip: d1Skip }, async () => {
   const before = schemaFiles().findIndex(f => f.endsWith('0016_registrations.sql'));
   assert.ok(before > 0);
