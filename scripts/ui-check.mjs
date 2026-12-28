@@ -8712,7 +8712,8 @@ browser.newContext = async (...args) => {
   const context = await openContext(...args);
   const local = (u) => u.startsWith(ORIGIN) || /^(data|blob|about):/.test(u);
   await context.route('**/*', (route) => (local(route.request().url()) ? route.continue() : route.abort()));   // a pass's own rule is asked first
-  context.on('request', (request) => { if (!local(request.url())) outside.push(sitesOwnStylesheet(request).then(own => (own ? null : request.url()), () => request.url())); });
+  const guide = (request) => request.isNavigationRequest() && request.url().startsWith('https://kilncms.com/');   // Help, pressed: the guide in a tab of its own
+  context.on('request', (request) => { if (!local(request.url()) && !guide(request)) outside.push(sitesOwnStylesheet(request).then(own => (own ? null : request.url()), () => request.url())); });
   return context;
 };
 const guarded = async (label, fn) => {
