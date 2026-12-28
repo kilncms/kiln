@@ -637,7 +637,9 @@ export async function openRenderer(opts = {}) {
     if (!['stylesheet', 'image', 'font', 'media'].includes(type)) return;
     let key; try { const u = new URL(res.url()); if (!/^https?:$/.test(u.protocol)) return; key = u.origin + u.pathname + u.search; } catch { return; }
     if (cache.has(key)) return;
-    const p = res.body().then(buf => {
+    // what the browser had from a machine on a private network never goes into a copy (rescue.mjs says which those are)
+    const p = Promise.all([res.body(), opts.keepFrom ? res.serverAddr().catch(() => null) : null]).then(([buf, from]) => {
+      if (from && !opts.keepFrom(from.ipAddress)) return;
       if (buf.length > maxOne || held + buf.length > maxAll || cache.has(key)) return;
       held += buf.length;
       cache.set(key, { buf, ct: (res.headers()['content-type'] || '').toLowerCase() });

@@ -34,6 +34,7 @@
  */
 import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
+import dns from 'node:dns';
 import { lookup } from 'node:dns/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -1524,7 +1525,26 @@ export function leadsHome(url, { ask = lookup } = {}) {
  * built on this computer) is copied like any other.
  */
 let siteAtHome = false;
+const homeAddress = (ip) => atHome(`http://${String(ip).includes(':') ? `[${String(ip).replace(/^\[|\]$/g, '')}]` : ip}/`);
+
+// The question above and the request each ask where a name leads, and a name can lead elsewhere a moment later. So the
+// request's own question is looked at too: `fetch` has no way in for that, but it asks through this one function.
+let watching = false;
+function watchNames() {
+  if (watching) return;
+  watching = true;
+  const plain = dns.lookup;
+  dns.lookup = function (host, options, done) {
+    const cb = typeof options === 'function' ? options : done, opts = typeof options === 'function' ? {} : options;
+    return plain.call(dns, host, opts, (err, address, family) => {
+      const all = err ? [] : Array.isArray(address) ? address.map(a => a.address) : [address];
+      if (!siteAtHome && !atHome(`http://${host}/`) && all.some(homeAddress)) return cb(Object.assign(new Error('an address on a private network, not asked'), { code: 'EKILNHOME' }));
+      cb(err, address, family);
+    });
+  };
+}
 export async function get(url) {
+  watchNames();
   const signal = AbortSignal.timeout(15000);
   for (let at = String(url), hop = 0; ; hop++) {
     if (!siteAtHome && await leadsHome(at)) throw Object.assign(new Error('an address on a private network, not asked'), { settled: true });
@@ -1676,7 +1696,7 @@ export async function rescueCmd(startUrl, args = {}) {
   if (args.render) {
     if (keepScripts) { fail('--keep-scripts cannot be used with --render. A frozen page that still ran the app would be redrawn by it, and edits would be lost.'); process.exit(1); }
     const { openRenderer } = await import('./render.mjs');
-    renderer = await openRenderer({ browser: args.browser, menuShim: !!args['menu-shim'], maxAssetBytes, maxTotalBytes });
+    renderer = await openRenderer({ browser: args.browser, menuShim: !!args['menu-shim'], maxAssetBytes, maxTotalBytes, keepFrom: (ip) => siteAtHome || !homeAddress(ip) });
     if (renderer.error) { fail(renderer.error); process.exit(1); }
     info(`rendering with ${renderer.browserPath}`);
   }

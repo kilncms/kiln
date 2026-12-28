@@ -990,6 +990,8 @@ export const OPEN_SHIM = `/* Kiln: opens and closes the tabs and accordions of a
   });
   document.addEventListener('click', function (ev) {
     var t = ev.target && ev.target.closest && ev.target.closest('[data-kiln-opens]');
+    var a = t && ev.target.closest('a[href]');   // a link of its own inside the title leads where it says
+    if (a && a !== t && t.contains(a) && !/^(#|javascript:|$)/i.test(a.getAttribute('href') || '')) return;
     if (t) { ev.preventDefault(); press(t); }
   });
   document.addEventListener('keydown', function (ev) {
@@ -2073,8 +2075,13 @@ export async function compareAll({ checker, rules, pages, clean, fetch: files, u
   const learned = learn(taught);
   const rest = [...waiting, ...pages.filter(p => out.get(p.id)?.checked === false)];
   for (const p of rest) {
-    const stamped = stampPage(p.html), ch = applyLearned(stamped, learned, { shim });
-    const base = isEmpty(ch) ? stamped : changePage(stamped, ch);
+    let stamped, ch, base;
+    try { stamped = stampPage(p.html); ch = applyLearned(stamped, learned, { shim }); base = isEmpty(ch) ? stamped : changePage(stamped, ch); }
+    catch (e) {   // parts thousands deep in each other: this page stays as it is, and the others are compared
+      if (!(e instanceof RangeError)) throw e;
+      out.set(p.id, { ...(out.get(p.id) || {}), href: p.href, checked: false, menu: null, html: null, parts: 0, sheet: false, uses: [], opens: 0, missing: [] });
+      continue;
+    }
     out.set(p.id, { ...(out.get(p.id) || {}), href: p.href, checked: false, menu: fitted.length ? carried(p, base) : null, html: isEmpty(ch) ? null : unstampPage(base), parts: changedParts(ch), sheet: ch.force.size > 0, uses: rulesOf(ch), opens: 0, script: usesScript(ch), bars: [], missing: [], doubt: ch.doubt });
   }
   return { pages: out, unchecked: rest.map(p => p.href), learned };

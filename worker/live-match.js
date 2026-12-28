@@ -35,7 +35,23 @@ const MIN_LINE = 20;        // characters: shorter lines ("Home", "Read more") p
 const MAX_LINE = 240;
 const ASTRO_HOME = ['src/pages/index.astro', 'src/pages/index.md', 'src/pages/index.mdx', 'src/pages/index.html'];
 
-const BLOCK = /<\/?(?:p|h[1-6]|li|ul|ol|div|section|header|footer|nav|main|article|aside|br|hr|td|th|tr|table|title|button|figcaption|blockquote|dt|dd|dl|form|label|option|a)\b[^>]*>/gi;
+const BLOCK = /^<\/?(?:p|h[1-6]|li|ul|ol|div|section|header|footer|nav|main|article|aside|br|hr|td|th|tr|table|title|button|figcaption|blockquote|dt|dd|dl|form|label|option|a)\b/i;
+/** The words with the tags taken out, a new line where a block begins or ends. One walk: text full of "<p=" and no ">" cost seconds before. */
+function untagged(src, instead = (tag) => (BLOCK.test(tag) ? '\n' : '')) {
+  const out = [];
+  let at = 0, from = 0;
+  for (;;) {
+    const i = src.indexOf('<', from);
+    if (i < 0) break;
+    if (!/[a-z/!?]/i.test(src[i + 1] || '')) { from = i + 1; continue; }   // "a < b" is no tag
+    const end = src.indexOf('>', i);
+    if (end < 0) break;
+    out.push(src.slice(at, i), instead(src.slice(i, i + 14)));
+    at = from = end + 1;
+  }
+  out.push(src.slice(at));
+  return out.join('');
+}
 const NAMED = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', rsquo: '’', lsquo: '‘', rdquo: '”', ldquo: '“', mdash: '—', ndash: '–', hellip: '…', copy: '©', middot: '\u00b7', bull: '\u2022', laquo: '\u00ab', raquo: '\u00bb', reg: '\u00ae', trade: '\u2122', times: '\u00d7' };
 
 /** Entities written out, so "Tom &amp; Ann" in a file and "Tom & Ann" on a page are the same words. */
@@ -58,7 +74,7 @@ const withoutCode = (html) => String(html)
 export function livePieces(html) {
   const src = withoutCode(html);
   const title = plain((/<title\b[^>]*>([\s\S]*?)<\/title>/i.exec(src) || [])[1] || '');
-  const body = src.replace(/<head\b[\s\S]*?<\/head\s*>/i, ' ').replace(BLOCK, '\n').replace(/<[^>]*>/g, '');
+  const body = untagged(src.replace(/<head\b[\s\S]*?<\/head\s*>/i, ' '));
   const seen = new Set(), lines = [];
   for (const raw of body.split('\n')) {
     const line = plain(raw);
@@ -73,7 +89,7 @@ export function livePieces(html) {
 /** A file's words two ways: as written (a title in an attribute, words in a script) and with its tags taken out. */
 function wordsOf(text) {
   const src = withoutCode(text).replace(/<(script|style)\b[^>]*>/gi, ' ');
-  return [plain(String(text)), plain(src.replace(/<[^>]*>/g, ' ')), plain(src.replace(/<[^>]*>/g, ''))];
+  return [plain(String(text)), plain(untagged(src, () => ' ')), plain(untagged(src, () => ''))];
 }
 
 /**

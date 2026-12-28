@@ -456,7 +456,7 @@ export function parseInline(src, { mdx = false, refs = {} } = {}) {
     if (c === '&') {
       const m = /^&(?:#(\d{1,7})|#[xX]([0-9a-fA-F]{1,6})|([A-Za-z][A-Za-z0-9]{1,31}));/.exec(src.slice(i, i + 40));
       if (m) {
-        const v = m[1] ? String.fromCodePoint(Number(m[1]) || 0xfffd) : m[2] ? String.fromCodePoint(parseInt(m[2], 16) || 0xfffd) : ENTITIES[m[3]];
+        const v = m[1] ? letter(Number(m[1])) : m[2] ? letter(parseInt(m[2], 16)) : ENTITIES[m[3]];
         if (v !== undefined) { text += v; i += m[0].length; continue; }
       }
       text += c; i++; continue;
@@ -773,6 +773,9 @@ const attr = (node, name) => (typeof node?.getAttribute === 'function' ? node.ge
 const kept = (ch) => (/^\d/.test(ch) ? `${ch}\\` : `\\${ch}`);
 
 /** Text written so that Markdown reads it as the same words. */
+/** The letter of a number written as &#…; and the sign for "no such letter" where there is none. */
+const letter = (n) => (n > 0 && n <= 0x10ffff && !(n >= 0xd800 && n <= 0xdfff) ? String.fromCodePoint(n) : '\ufffd');
+
 export function escapeText(s, { mdx = false, lineStart = false } = {}) {
   let out = String(s).replace(/ /g, ' ')
     .replace(/[\\`*_[\]<]/g, '\\$&')
@@ -900,7 +903,7 @@ export function blockMarkdown(node, style, opts = {}) {
   if (keep !== null && keep !== '') return keptToken(keep);
   if (tag === 'P') return trimLines(escapeLineStarts(inlineMarkdown(node, style, opts), opts));
   const h = /^H([1-6])$/.exec(tag);
-  if (h) return `${'#'.repeat(+h[1])} ${inlineMarkdown(node, style, opts).replace(/\\?\n|  \n/g, ' ').replace(/\s+/g, ' ').trim()}`;
+  if (h) return `${'#'.repeat(+h[1])} ${inlineMarkdown(node, style, opts).replace(/\\?\n|  \n/g, ' ').replace(/\s+/g, ' ').trim().replace(/(^| )(#+)$/, '$1\\$2')}`;   // "Room #": a mark at the end would be read as the heading's own
   if (tag === 'HR') return style.hr || '---';
   if (tag === 'UL' || tag === 'OL') return listMarkdown(node, style, opts);
   if (tag === 'BLOCKQUOTE') {

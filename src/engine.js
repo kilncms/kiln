@@ -696,7 +696,7 @@ export function editHead(raw, { title, description, ogImage, shareTitle, shareDe
     if (at !== undefined) splices.push({ start: at, end: at, text: `\n  ${tag}` });
   };
   const picture = ogImgNode && oneSpace(contentOf(ogImgNode));
-  if (ogImage === null) { drop(ogImgNode); for (const l of was.pictures) if (l.follows) drop(l.node); }
+  if (ogImage === null) { drop(ogImgNode); drop(was.large); for (const l of was.pictures) if (l.follows) drop(l.node); }
   if (ogImage === null || (ogImage && ogImgNode && safeUrl(ogImage) !== picture)) for (const n of was.ofPicture) drop(n);
   if (hidden !== undefined) {
     const robots = [];
@@ -783,7 +783,8 @@ function shareLines(doc) {
     titles: pick(TITLE_METAS, v => !v || v === title || siteName(title, v) !== null || siteName(v, title) !== null),
     descriptions: pick(TEXT_METAS, v => !v || v === description),
     pictures: pick(PICTURE_METAS, v => v === picture),
-    ofPicture: metas.filter(m => OF_THE_PICTURE.includes(m.name)).map(m => m.node), card: metas.some(m => m.name === 'twitter:card') };
+    ofPicture: metas.filter(m => OF_THE_PICTURE.includes(m.name)).map(m => m.node), card: metas.some(m => m.name === 'twitter:card'),
+    large: metas.find(m => m.name === 'twitter:card' && m.value.toLowerCase() === 'summary_large_image')?.node };   // "show it large", which says nothing once there is no picture
 }
 
 /** What stands behind `short` in `long` when that is a divider and a name (" | Hill Bakery"), else null. */

@@ -188,6 +188,23 @@ function tagAt(text, at) {
 }
 
 /**
+ * Where a browser ends the script or style that begins at `from`. In a script, "<!--" and then "<script" make the next
+ * "</script>" part of the script's own text: what stands behind that one still runs.
+ */
+function codeEnds(text, name, from) {
+  const marks = new RegExp(name === 'script' ? '<!--|-->|<(/?)script(?=[\\t\\n\\f\\r />])' : `<(/)${name}(?=[\\t\\n\\f\\r />])`, 'gi');
+  marks.lastIndex = from + 1;
+  let commented = false, inner = false;
+  for (let m; (m = marks.exec(text));) {
+    if (m[0] === '<!--') { if (!commented) { commented = true; marks.lastIndex = m.index + 2; } }   // "<!-->" opens and closes at once
+    else if (m[0] === '-->') commented = inner = false;
+    else if (m[1]) { if (!inner) return m.index; inner = false; }
+    else if (commented) inner = true;
+  }
+  return text.length;
+}
+
+/**
  * The risk tokens of every start tag in `text`, wherever it stands: in a
  * comment, in a script, in a quoted value. `except` holds the places of tags
  * that are accounted for; `whole` takes a script's text with its tag.
@@ -202,9 +219,7 @@ function tagsIn(text, { except = new Set(), whole = false, budget = { read: 0 } 
       // In the text itself, never in a lower-case copy of it: there the letter İ is two characters, so every place
       // after one is off, and with a counted number of them a script added to the owner's was not seen. And it ends
       // where a browser ends it: </scriptx> is still the script's own text.
-      const close = new RegExp(`</${tag.tagName}(?=[\\t\\n\\f\\r />])`, 'gi');
-      close.lastIndex = index;
-      end = close.exec(text)?.index ?? text.length;
+      end = codeEnds(text, tag.tagName, index);
     }
     budget.read += (tag ? tag.length : LONGEST_TAG) + end - index + EACH_TAG;
     if (budget.read > MOST_READ) { tokens.push(UNREAD); break; }
